@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.env
+.venv/
+env/
+venv/
+
+# Audio Exports & Audition Previews (Large generated media)
+exports/*.mp3
+data/previews/*.mp3
+*.mp3
+
+# Scratch & logs
+scratch/
+.system_generated/
+*.log

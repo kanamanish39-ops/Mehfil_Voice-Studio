@@ -1,0 +1,21 @@
+{
+  ".env.example": "854fe41990d1d48902fb57ffcc3badaf4ac291efc4ef09f5b3106f8beaf8bd9b",
+  ".gitignore": "8a4d0b4ee796872fb908effdfe6cc596347df66f6dcd9bd077e48d6d3a1043e8",
+  "main.py": "6ed65c7bf92ccc5e1d52bc71cf693975a6af84039b190baee5a20fd74c28aa29",
+  "README.md": "147f1d89e52d102b2de12afd7853708269b7fd29d39fa19145b1989d9e8c8d21",
+  "requirements.txt": "60be4d29ff07ad6bff557a20fb9acd28cce47544ebd1a4d339861599bfba4071",
+  "run_server.bat": "29a436fde661560a9cd89b2c82e161f5a0ed1f357fc07fd8118e4625351676d8",
+  "backend/audio_mixer.py": "32bf50d25c47341d3bc1092db759454f712eaaa2a64de0d9710dc39442abbade",
+  "backend/config.py": "582dbeac552b271cf1e325392d1987cc98d988c3a3c32f09076f44cde0efd51e",
+  "backend/poetic_prosody.py": "ad0ed1799802f6b5819d7ead6e0dcdc342f7bc6e3b90425367316b9d25d90b5d",
+  "backend/processor.py": "0d76eb1ad9e7ad321e154104fdf3471c5e61b64496635c69c2d036f3661e1412",
+  "backend/rhythmic_learner.py": "4af29b41780efe0c9a9023c3e33eb442109d3df6ad8957cc055e42371ea1d59c",
+  "backend/soundscapes.py": "2f10fa81a0bf7f9b4d3e7469f2a97b744bfb16e9d6d8b944e7e8ea2934978aea",
+  "backend/tts_engine.py": "4b3ddd0aa68db6390522fe12aa6c8865e157031e64366e5e9af1ef4f466377dc",
+  "backend/voice_registry.py": "c796f5c99daf09e894fc39b4810c3b6c35f13b77b9e43731a24f72b861e75e49",
+  "data/learned_voice_profiles.json": "32619ff40cc51f79f6d2139654058ff0ade733988361b3b8d4cd5e0f0844de30",
+  "data/voices_cache.json": "8cdc22313053505b331b9dfc57aee10e0e0d6ce1df031ac701bc0f1ab39eff8e",
+  "static/app.js": "1c63dee8360c7918ab4f8f22726a0e699527853dcbfee401fdcff338aa24f582",
+  "static/index.html": "5819426c3a8b84d76fab440b817571a211556bad74b6699ebfc993e9af226a17",
+  "static/style.css": "74dfc260e645002d470ba6d98e6fac3433e98458afedb2dab7694d0f1266bafb"
+}
