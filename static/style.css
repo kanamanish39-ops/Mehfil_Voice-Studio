@@ -1,135 +1,236 @@
-@import url('https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400&family=Noto+Serif+Devanagari:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;0,900;1,600&display=swap');
 
 :root {
-  --twilight-950: #070D14;
-  --twilight-900: #0D1B2A;
-  --twilight-800: #1B263B;
-  --twilight-700: #415A77;
-  --twilight-600: #778DA9;
-  --twilight-100: #E0E1DD;
-  --amber-gold: #E09F3E;
-  --amber-light: #F4A261;
-  --amber-glow: rgba(224, 159, 62, 0.25);
-  --ruby-accent: #E76F51;
+  --canvas-bg: #070B14;
+  --card-bg: #0F172A;
+  --card-border: rgba(30, 41, 59, 0.85);
+  --card-border-hover: rgba(245, 158, 11, 0.4);
+  --amber-primary: #F59E0B;
+  --amber-dark: #D97706;
+  --amber-light: #FCD34D;
+  --text-ivory: #F8FAFC;
+  --text-muted: #94A3B8;
+  --text-subtle: #64748B;
+  --ruby-accent: #EF4444;
+  --emerald-accent: #10B981;
 }
 
 body {
-  font-family: 'Plus Jakarta Sans', sans-serif;
-  background-color: var(--twilight-950);
-  color: var(--twilight-100);
+  font-family: 'Inter', sans-serif;
+  background-color: var(--canvas-bg);
+  color: var(--text-ivory);
   background-image: 
-    radial-gradient(circle at 15% 15%, rgba(224, 159, 62, 0.08) 0%, transparent 40%),
-    radial-gradient(circle at 85% 85%, rgba(27, 38, 59, 0.45) 0%, transparent 50%),
-    radial-gradient(circle at 50% 50%, rgba(13, 27, 42, 0.6) 0%, transparent 100%);
+    radial-gradient(circle at 20% 10%, rgba(245, 158, 11, 0.07) 0%, transparent 45%),
+    radial-gradient(circle at 80% 80%, rgba(30, 41, 59, 0.5) 0%, transparent 55%),
+    radial-gradient(circle at 50% 50%, rgba(15, 23, 42, 0.7) 0%, transparent 100%);
   background-attachment: fixed;
   min-height: 100vh;
 }
 
-.poetic-font {
-  font-family: 'Noto Serif Devanagari', 'Amiri', serif;
+/* Typography Classes */
+.font-serif-brand {
+  font-family: 'Playfair Display', serif;
 }
 
-.urdu-font {
-  font-family: 'Amiri', 'Noto Serif Devanagari', serif;
+.poetry-font {
+  font-family: 'Noto Serif Devanagari', Georgia, serif;
 }
 
-/* Glassmorphism panels */
-.glass-panel {
-  background: rgba(13, 27, 42, 0.75);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(65, 90, 119, 0.35);
-  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.5);
+.mono-font, .font-mono {
+  font-family: 'JetBrains Mono', monospace;
 }
 
-.glass-panel:hover {
-  border-color: rgba(224, 159, 62, 0.4);
+/* Studio Glass Card Containers */
+.studio-card {
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 1rem;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.6), 0 8px 10px -6px rgba(0, 0, 0, 0.5);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
 }
 
-.glass-card {
-  background: rgba(27, 38, 59, 0.6);
-  border: 1px solid rgba(119, 141, 169, 0.2);
+.studio-card:hover {
+  border-color: var(--card-border-hover);
 }
 
-.glass-card:hover {
-  background: rgba(27, 38, 59, 0.85);
-  border-color: rgba(224, 159, 62, 0.35);
+.studio-card-inner {
+  background: rgba(11, 19, 36, 0.7);
+  border: 1px solid rgba(51, 65, 85, 0.5);
 }
 
-/* Selected Voice Card Glow */
-.voice-card.is-selected {
-  border-color: #E09F3E !important;
-  background: rgba(224, 159, 62, 0.14) !important;
-  box-shadow: 0 0 16px rgba(224, 159, 62, 0.25) !important;
+/* Poetry Editor Textareas */
+.poetry-editor {
+  font-family: 'Noto Serif Devanagari', serif;
+  font-size: 17px;
+  line-height: 1.9;
+  letter-spacing: 0.015em;
+  border-left: 3px solid var(--amber-primary);
 }
 
-/* Amber Glowing buttons */
-.btn-amber {
-  background: linear-gradient(135deg, #E09F3E 0%, #D48B28 100%);
-  color: #0D1B2A;
-  box-shadow: 0 4px 20px var(--amber-glow);
-  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+.poetry-editor::placeholder {
+  color: rgba(148, 163, 184, 0.45);
 }
 
-.btn-amber:hover {
+/* Dynamic State: Pronunciation & Waqfa Script */
+.script-card-bypassed {
+  opacity: 0.65;
+  filter: grayscale(25%);
+  transition: all 0.3s ease;
+}
+
+.script-card-active {
+  opacity: 1;
+  filter: none;
+  border-color: rgba(245, 158, 11, 0.55) !important;
+  box-shadow: 0 0 20px rgba(245, 158, 11, 0.12);
+  transition: all 0.3s ease;
+}
+
+/* Amber Hero CTA Button */
+.btn-amber-hero {
+  background: linear-gradient(135deg, #F59E0B 0%, #D97706 100%);
+  color: #070B14;
+  box-shadow: 0 4px 20px rgba(245, 158, 11, 0.28);
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-amber-hero:hover {
   transform: translateY(-2px);
-  box-shadow: 0 8px 28px rgba(224, 159, 62, 0.45);
-  background: linear-gradient(135deg, #F4A261 0%, #E09F3E 100%);
+  box-shadow: 0 8px 28px rgba(245, 158, 11, 0.45);
+  background: linear-gradient(135deg, #FBBF24 0%, #F59E0B 100%);
 }
 
-.btn-amber:active {
+.btn-amber-hero:active {
   transform: translateY(0);
 }
 
-/* Custom Scrollbar */
+/* Tactile Toggle Switch */
+.toggle-track {
+  width: 48px;
+  height: 26px;
+  background-color: #1E293B;
+  border-radius: 9999px;
+  padding: 3px;
+  transition: background-color 0.25s ease;
+  cursor: pointer;
+  position: relative;
+}
+
+.toggle-thumb {
+  width: 20px;
+  height: 20px;
+  background-color: #64748B;
+  border-radius: 9999px;
+  transition: transform 0.25s ease, background-color 0.25s ease;
+}
+
+.toggle-track.is-on {
+  background-color: rgba(245, 158, 11, 0.25);
+  border: 1px solid rgba(245, 158, 11, 0.6);
+}
+
+.toggle-track.is-on .toggle-thumb {
+  transform: translateX(22px);
+  background-color: #F59E0B;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.6);
+}
+
+/* Voice Card Selection */
+.voice-grid-card {
+  background: rgba(11, 19, 36, 0.7);
+  border: 1px solid rgba(51, 65, 85, 0.6);
+  transition: all 0.2s ease;
+}
+
+.voice-grid-card:hover {
+  background: rgba(15, 23, 42, 0.95);
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.voice-grid-card.is-selected {
+  background: rgba(245, 158, 11, 0.1) !important;
+  border-color: #F59E0B !important;
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.22) !important;
+}
+
+/* 2x2 Persona Style Cards */
+.persona-card {
+  background: rgba(11, 19, 36, 0.7);
+  border: 1px solid rgba(51, 65, 85, 0.6);
+  transition: all 0.2s ease;
+  cursor: pointer;
+}
+
+.persona-card:hover {
+  background: rgba(15, 23, 42, 0.9);
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.persona-card.is-active {
+  background: rgba(245, 158, 11, 0.12) !important;
+  border-color: #F59E0B !important;
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.2) !important;
+}
+
+/* Custom Sliders */
+input[type="range"] {
+  accent-color: #F59E0B;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  background: #0B1324;
+  height: 6px;
+  border-radius: 9999px;
+  border: 1px solid rgba(51, 65, 85, 0.6);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  height: 16px;
+  width: 16px;
+  border-radius: 9999px;
+  background: #F59E0B;
+  margin-top: -5px;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.5);
+  border: 2px solid #070B14;
+}
+
+/* Custom Scrollbars */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
+
 ::-webkit-scrollbar-track {
-  background: rgba(13, 27, 42, 0.6);
+  background: #070B14;
 }
+
 ::-webkit-scrollbar-thumb {
-  background: rgba(65, 90, 119, 0.5);
+  background: rgba(51, 65, 85, 0.8);
   border-radius: 4px;
 }
+
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--amber-gold);
+  background: #F59E0B;
 }
 
-/* Waveform pulse animation */
-@keyframes audio-pulse {
-  0%, 100% { height: 6px; }
-  50% { height: 28px; }
+/* Equalizer Bars Animation for Audition */
+@keyframes eq-bounce-1 { 0%, 100% { height: 4px; } 50% { height: 16px; } }
+@keyframes eq-bounce-2 { 0%, 100% { height: 14px; } 50% { height: 6px; } }
+@keyframes eq-bounce-3 { 0%, 100% { height: 6px; } 50% { height: 18px; } }
+
+.audition-eq-bar:nth-child(1) { animation: eq-bounce-1 0.7s infinite ease-in-out; }
+.audition-eq-bar:nth-child(2) { animation: eq-bounce-2 0.7s infinite ease-in-out 0.2s; }
+.audition-eq-bar:nth-child(3) { animation: eq-bounce-3 0.7s infinite ease-in-out 0.4s; }
+
+/* Subtle Glow Highlights */
+.glow-amber-subtle {
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.2);
 }
 
-.waveform-bar {
-  width: 4px;
-  height: 6px;
-  background-color: var(--twilight-600);
-  border-radius: 9999px;
-  transition: all 0.25s ease;
-}
-
-.is-playing .waveform-bar {
-  background-color: var(--amber-gold);
-  animation: audio-pulse 1.2s ease-in-out infinite;
-}
-
-.is-playing .waveform-bar:nth-child(2) { animation-delay: 0.15s; }
-.is-playing .waveform-bar:nth-child(3) { animation-delay: 0.3s; }
-.is-playing .waveform-bar:nth-child(4) { animation-delay: 0.45s; }
-.is-playing .waveform-bar:nth-child(5) { animation-delay: 0.6s; }
-.is-playing .waveform-bar:nth-child(6) { animation-delay: 0.75s; }
-.is-playing .waveform-bar:nth-child(7) { animation-delay: 0.9s; }
-.is-playing .waveform-bar:nth-child(8) { animation-delay: 1.05s; }
-
-/* Custom range input */
-input[type="range"] {
-  accent-color: var(--amber-gold);
-}
-
-/* Pulse glow for badges */
-.glow-amber {
-  box-shadow: 0 0 12px rgba(224, 159, 62, 0.3);
+.glow-emerald-subtle {
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.2);
 }

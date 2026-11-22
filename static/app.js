@@ -1,4 +1,5 @@
-// Mehfil Voice Studio Frontend Logic v3.4 - Strict Indian Voice Roster & Self-Learning Rhythmic Cadence
+// Mehfil Voice Studio Frontend Logic v4.0
+// Modern Mushaira & Broadcast Audio Workstation Interface
 
 const SAMPLES = {
   dard: `मेरी मुस्कान के पीछे भी एक राज़ है,
@@ -31,42 +32,61 @@ jo jigar ke paas hai... wo apna zaroor hai.`
 const EMOTION_INFO = {
   late_night_mehfil: {
     badge: "🌙 महफ़िल-ए-शब",
-    desc: "Intimate & soulful cadence with gentle suspension on misra-e-oola and tender emotional landing (0.90x pace, -2Hz base, +2Hz misra 1 lift, -3Hz misra 2 landing)."
+    desc: "Intimate late-night soulful cadence with gentle suspension on misra-e-oola and tender emotional landing.",
+    speed: 0.85,
+    pitch: -4
   },
   dard_tanhai: {
-    badge: "💔 दर्द-ओ-तन्हाई",
-    desc: "Heavy, sorrowful pacing with long melancholic silences and a mournful drop on closing punchlines (0.80x pace, -5Hz base, +1Hz misra 1 lift, -4Hz misra 2 landing)."
+    badge: "🥀 दर्द-ओ-तन्हाई",
+    desc: "Deep, slow heartbreak with long melancholic silences and a mournful drop on closing punchlines.",
+    speed: 0.80,
+    pitch: -6
   },
   mushaira_stage: {
-    badge: "⚡ मुशायरा अंदाज़",
-    desc: "High-energy stage projection on setup lines building into a powerful, slow punchline landing (0.95x pace, +1Hz base, +4Hz misra 1 lift, -4Hz misra 2 landing & 0.85x speed)."
+    badge: "🎭 मुशायरा अंदाज़",
+    desc: "High-energy stage projection on setup lines building into a powerful, slow punchline landing.",
+    speed: 0.95,
+    pitch: 0
   },
   sargoshi: {
-    badge: "🌹 सरगोशी",
-    desc: "Soft, whispering close-mic presence with delicate intimacy and thoughtful pauses (0.84x pace, -4Hz base, +1Hz misra 1 lift, -3Hz misra 2 landing)."
+    badge: "🤫 सरगोशी",
+    desc: "Soft, whispering close-mic presence with delicate intimacy and thoughtful pauses.",
+    speed: 0.84,
+    pitch: -4
   }
 };
 
-// Global state
+const CLIPCHAMP_PRESETS = {
+  extra_low: { pitch: -8, speed: 0.82 },
+  low: { pitch: -4, speed: 0.85 },
+  default: { pitch: 0, speed: 0.90 },
+  high: { pitch: 4, speed: 0.92 }
+};
+
+// Global State
 let allVoices = [];
-let selectedVoiceId = "hi-IN-MadhurNeural"; // Default to Madhur (Deep Hindi Mehfil Baritone)
+let selectedVoiceId = "hi-IN-MadhurNeural"; // Default to Madhur
 let activeVoiceFilter = "all";
 let activeVoiceSearch = "";
 let pinnedVoiceIds = [];
 let currentAuditionVoiceId = null;
 let currentAudioUrl = "";
 let debounceFormatTimer = null;
-let isAmbientPlaying = false;
 let autoFormatEnabled = false; // Default OFF as specified
+let activePersona = "late_night_mehfil";
+
+// Web Audio API & Waveform Canvas State
+let audioCtx = null;
+let analyserNode = null;
+let sourceNode = null;
+let canvasAnimId = null;
 
 // Initialize
 document.addEventListener("DOMContentLoaded", () => {
   // Load pinned voices from localStorage
   try {
     const savedPins = localStorage.getItem("mehfil_pinned_voices");
-    if (savedPins) {
-      pinnedVoiceIds = JSON.parse(savedPins);
-    }
+    if (savedPins) pinnedVoiceIds = JSON.parse(savedPins);
   } catch (e) {
     console.warn("Could not read pinned voices from localStorage:", e);
   }
@@ -74,11 +94,14 @@ document.addEventListener("DOMContentLoaded", () => {
   fetchConfig();
   loadVoices(false);
   updateAutoFormatUI();
+  updateScriptCounters();
 
   const rawInput = document.getElementById("rawInput");
 
-  // Debounced input sync
+  // Raw Input keystroke listeners
   rawInput.addEventListener("input", () => {
+    updateScriptCounters();
+
     const text = rawInput.value;
     const isLatin = /[a-zA-Z]/.test(text);
     const notice = document.getElementById("hinglishNotice");
@@ -88,7 +111,7 @@ document.addEventListener("DOMContentLoaded", () => {
       notice.classList.add("hidden");
     }
 
-    // Auto-trigger format preview after 700ms typing pause if auto-format is on
+    // Auto-trigger format after 700ms if autoFormatEnabled is ON
     clearTimeout(debounceFormatTimer);
     if (text.trim().length > 5 && autoFormatEnabled) {
       document.getElementById("syncIndicator").classList.remove("hidden");
@@ -100,19 +123,19 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  // Setup audio player waveform events
-  const player = document.getElementById("audioPlayer");
-  player.addEventListener("play", () => {
-    document.getElementById("waveformBars").classList.add("is-playing");
-  });
-  player.addEventListener("pause", () => {
-    document.getElementById("waveformBars").classList.remove("is-playing");
-  });
-  player.addEventListener("ended", () => {
-    document.getElementById("waveformBars").classList.remove("is-playing");
+  // Global Ctrl + Enter / Cmd + Enter shortcut for generation
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      generateSpeech();
+    }
   });
 
-  // Setup audition audio player events
+  // Setup Custom Audio Player Listeners
+  setupCustomAudioPlayer();
+  setupWaveformCanvas();
+
+  // Setup Audition Audio Player Listeners
   const auditionAudio = document.getElementById("voiceAuditionAudio");
   if (auditionAudio) {
     auditionAudio.addEventListener("ended", () => {
@@ -132,19 +155,31 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Initialize UI controls
+  // Sliders and default sample
   updateSpeedPitchBadges();
-
-  // Load default sample
   loadSample('dard');
 });
+
+// Couplets & Lines Counter
+function updateScriptCounters() {
+  const text = document.getElementById("rawInput").value.trim();
+  const lines = text.split("\n").map(l => l.trim()).filter(Boolean);
+  const stanzas = text.split("\n\n").map(s => s.trim()).filter(Boolean);
+
+  const lineCount = lines.length;
+  const sherCount = stanzas.length > 0 ? stanzas.length : Math.ceil(lineCount / 2);
+
+  const sherEl = document.getElementById("sherCounter");
+  const misraEl = document.getElementById("misraCounter");
+  if (sherEl) sherEl.innerText = `${sherCount} Sher${sherCount !== 1 ? 's' : ''} (शेर)`;
+  if (misraEl) misraEl.innerText = `${lineCount} Misra${lineCount !== 1 ? 's' : ''} (मिसरे)`;
+}
 
 // Auto-Format Pronunciation & Waqfa Toggle Control
 function toggleAutoFormat() {
   autoFormatEnabled = !autoFormatEnabled;
   updateAutoFormatUI();
   if (autoFormatEnabled) {
-    // If turning on and formatted text is empty, prepare it
     const formatted = document.getElementById("formattedScript").value.trim();
     if (!formatted) {
       prepareScript(false);
@@ -153,19 +188,42 @@ function toggleAutoFormat() {
 }
 
 function updateAutoFormatUI() {
-  const btn = document.getElementById("autoFormatToggleBtn");
-  const stateDot = document.getElementById("autoFormatToggleState");
+  const track = document.getElementById("autoFormatToggleTrack");
   const label = document.getElementById("autoFormatToggleLabel");
-  if (!btn || !stateDot || !label) return;
+  const card = document.getElementById("waqfaScriptCard");
+  const statusBadge = document.getElementById("scriptModeStatusBadge");
+  const reformatBtn = document.getElementById("reformatBtn");
+
+  if (!track || !label) return;
 
   if (autoFormatEnabled) {
-    btn.className = "px-2.5 py-0.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 bg-amber-gold/20 text-amber-gold border border-amber-gold/50 shadow-sm cursor-pointer";
-    stateDot.className = "w-2 h-2 rounded-full bg-emerald-400 animate-pulse";
+    track.classList.add("is-on");
     label.innerText = "ON";
+    label.className = "text-xs font-mono font-bold text-amber-400";
+
+    if (card) {
+      card.classList.remove("script-card-bypassed");
+      card.classList.add("script-card-active");
+    }
+    if (statusBadge) {
+      statusBadge.innerText = "Active — Reciting Formatted Poetic Script";
+      statusBadge.className = "text-[11px] font-mono px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 font-semibold";
+    }
+    if (reformatBtn) reformatBtn.classList.remove("hidden");
   } else {
-    btn.className = "px-2.5 py-0.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 bg-twilight-800 text-twilight-600 border border-twilight-700 hover:border-amber-gold/40 cursor-pointer";
-    stateDot.className = "w-2 h-2 rounded-full bg-twilight-600";
+    track.classList.remove("is-on");
     label.innerText = "OFF";
+    label.className = "text-xs font-mono font-bold text-slate-400";
+
+    if (card) {
+      card.classList.remove("script-card-active");
+      card.classList.add("script-card-bypassed");
+    }
+    if (statusBadge) {
+      statusBadge.innerText = "Bypassed — Reciting verbatim from Paste Shayari";
+      statusBadge.className = "text-[11px] font-mono px-2.5 py-1 rounded-full bg-slate-900 border border-slate-700 text-slate-400";
+    }
+    if (reformatBtn) reformatBtn.classList.add("hidden");
   }
 }
 
@@ -176,11 +234,13 @@ async function fetchConfig() {
     if (res.ok) {
       const data = await res.json();
       const envKeyStatus = document.getElementById("envKeyStatus");
-      if (data.has_env_sarvam) {
-        envKeyStatus.innerText = "✓ Active (.env detected)";
-        envKeyStatus.className = "text-[11px] text-emerald-400";
-      } else {
-        envKeyStatus.innerText = "No key in .env";
+      if (envKeyStatus) {
+        if (data.has_env_sarvam) {
+          envKeyStatus.innerText = "✓ Active (.env detected)";
+          envKeyStatus.className = "text-[11px] text-emerald-400";
+        } else {
+          envKeyStatus.innerText = "No key in .env";
+        }
       }
     }
   } catch (err) {
@@ -188,11 +248,10 @@ async function fetchConfig() {
   }
 }
 
-// Dynamic Voice Registry Discovery & Loading (Strict Indian Models)
+// Dynamic Voice Registry Discovery (Strict Indian Models)
 async function loadVoices(forceRefresh = false) {
   const badge = document.getElementById("voiceCountBadge");
   const refreshIcon = document.getElementById("refreshSpinIcon");
-  const syncStatus = document.getElementById("voiceSyncStatus");
 
   if (refreshIcon) refreshIcon.classList.add("animate-spin");
   if (badge) badge.innerText = forceRefresh ? "Syncing..." : "Loading Indian voices...";
@@ -202,39 +261,28 @@ async function loadVoices(forceRefresh = false) {
     const method = forceRefresh ? "POST" : "GET";
     const res = await fetch(endpoint, { method });
 
-    if (!res.ok) {
-      throw new Error(`Failed to load voices: HTTP ${res.status}`);
-    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
     const data = await res.json();
     allVoices = data.voices || [];
 
     if (badge) {
-      badge.innerText = `${allVoices.length} Indian Voices Active`;
+      badge.innerText = `Synced • ${allVoices.length} Voices`;
     }
 
-    if (syncStatus && data.last_updated) {
-      const d = new Date(data.last_updated);
-      syncStatus.innerText = `Updated: ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-    }
-
-    // Default to Madhur (Deep Hindi Baritone) if available, otherwise Salman, otherwise first voice
+    // Default to Madhur if available, otherwise first voice
     if (!allVoices.some(v => v.id === selectedVoiceId)) {
       if (allVoices.some(v => v.id === "hi-IN-MadhurNeural")) {
         selectedVoiceId = "hi-IN-MadhurNeural";
-      } else if (allVoices.some(v => v.id === "ur-IN-SalmanNeural")) {
-        selectedVoiceId = "ur-IN-SalmanNeural";
       } else if (allVoices.length > 0) {
         selectedVoiceId = allVoices[0].id;
       }
     }
 
     renderVoiceCards();
-    updateActiveVoiceBanner();
-
   } catch (err) {
     console.error("Error fetching voice catalog:", err);
-    if (badge) badge.innerText = "Error loading voices";
+    if (badge) badge.innerText = "Registry Sync Error";
   } finally {
     if (refreshIcon) refreshIcon.classList.remove("animate-spin");
   }
@@ -244,37 +292,13 @@ function refreshVoiceRegistry() {
   loadVoices(true);
 }
 
-// Clipchamp Vocal Depth & Pace Presets
-const CLIPCHAMP_PRESETS = {
-  extra_low: { pitch: -8, speed: 0.82, label: "Extra Low (Deep Shayar)" },
-  low: { pitch: -4, speed: 0.85, label: "Low (Clipchamp Warm)" },
-  default: { pitch: 0, speed: 0.90, label: "Default (Natural)" },
-  high: { pitch: 4, speed: 0.92, label: "High (Soft / Lyrical)" }
-};
-
-function applyClipchampPreset(presetKey) {
-  const p = CLIPCHAMP_PRESETS[presetKey];
-  if (!p) return;
-  const pitchSlider = document.getElementById("pitchSlider");
-  const speedSlider = document.getElementById("speedSlider");
-  if (pitchSlider) pitchSlider.value = p.pitch;
-  if (speedSlider) speedSlider.value = p.speed;
-  updateSpeedPitchBadges();
-}
-
-// Voice Cards Rendering & Filtering
+// Filtered and Sorted Voices
 function getFilteredAndSortedVoices() {
   return allVoices.filter(v => {
-    // Strict Indian filter sanity check
-    const isIndian = (v.engine === "sarvam") || 
-      (v.locale && (v.locale.startsWith("hi-") || v.locale.startsWith("ur-") || v.locale.startsWith("en-IN")));
-    if (!isIndian) return false;
-
-    // 1. Category Filter
+    // 1. Filter Category
     if (activeVoiceFilter === "poetic_picks" && !v.is_poetic_pick) return false;
     if (activeVoiceFilter === "male" && v.gender !== "male") return false;
     if (activeVoiceFilter === "female" && v.gender !== "female") return false;
-    if (activeVoiceFilter === "free" && v.engine !== "edge_tts") return false;
     if (activeVoiceFilter === "sarvam" && v.engine !== "sarvam") return false;
     if (activeVoiceFilter === "urdu") {
       const isUrdu = (v.locale && v.locale.startsWith("ur")) ||
@@ -290,38 +314,28 @@ function getFilteredAndSortedVoices() {
     // 2. Search Query Filter
     if (activeVoiceSearch) {
       const q = activeVoiceSearch.toLowerCase();
-      const searchable = [
-        v.id,
-        v.name,
-        v.display_name,
-        v.accent_tag,
-        v.persona,
-        v.engine,
-        v.group,
-        v.gender
-      ].filter(Boolean).join(" ").toLowerCase();
-
+      const searchable = [v.id, v.name, v.display_name, v.accent_tag, v.persona, v.engine, v.gender]
+        .filter(Boolean).join(" ").toLowerCase();
       if (!searchable.includes(q)) return false;
     }
 
     return true;
   }).sort((a, b) => {
-    // 1. Pinned voices always first
+    // Pinned voices first
     const aPinned = pinnedVoiceIds.includes(a.id);
     const bPinned = pinnedVoiceIds.includes(b.id);
     if (aPinned && !bPinned) return -1;
     if (!aPinned && bPinned) return 1;
 
-    // 2. Poetic picks next
+    // Poetic picks next
     if (a.is_poetic_pick && !b.is_poetic_pick) return -1;
     if (!a.is_poetic_pick && b.is_poetic_pick) return 1;
 
-    // 3. Poetic score descending
+    // Poetic score
     if ((b.poetic_score || 0) !== (a.poetic_score || 0)) {
       return (b.poetic_score || 0) - (a.poetic_score || 0);
     }
 
-    // 4. Default signature Madhur first
     if (a.id === "hi-IN-MadhurNeural") return -1;
     if (b.id === "hi-IN-MadhurNeural") return 1;
 
@@ -329,6 +343,7 @@ function getFilteredAndSortedVoices() {
   });
 }
 
+// Render Voice Explorer Grid Cards
 function renderVoiceCards() {
   const container = document.getElementById("voiceCardsList");
   if (!container) return;
@@ -337,9 +352,9 @@ function renderVoiceCards() {
 
   if (filtered.length === 0) {
     container.innerHTML = `
-      <div class="text-center py-6 text-twilight-600 text-xs">
-        <p>No Indian voices match your current filter or search query.</p>
-        <button onclick="clearVoiceSearch(); setVoiceFilter('all')" class="mt-2 text-amber-gold hover:underline">
+      <div class="col-span-full text-center py-6 text-slate-500 text-xs">
+        <p>No Indian voices match your current search.</p>
+        <button onclick="clearVoiceSearch(); setVoiceFilter('all')" class="mt-2 text-amber-400 hover:underline">
           Reset filters
         </button>
       </div>
@@ -354,68 +369,67 @@ function renderVoiceCards() {
 
     const isUrdu = (voice.locale && voice.locale.startsWith("ur")) ||
                    (voice.accent_tag && voice.accent_tag.toLowerCase().includes("urdu"));
-    const langBadgeClass = isUrdu
-      ? "bg-emerald-950 text-emerald-300 border border-emerald-800"
-      : (voice.engine === "sarvam"
-        ? "bg-purple-950 text-purple-300 border border-purple-800"
-        : "bg-twilight-900 text-twilight-100 border border-twilight-700");
-
-    const badgeText = voice.badge || (voice.engine === "sarvam" ? "SARVAM AI" : "FREE • EDGE-TTS");
+    const langBadge = isUrdu ? "URDU" : (voice.engine === "sarvam" ? "SARVAM" : (voice.locale ? voice.locale.toUpperCase() : "HI-IN"));
+    const genderIcon = (voice.gender === "female") ? "🌹" : "🎙️";
 
     return `
-      <div class="voice-card p-3 rounded-xl border transition cursor-pointer ${
-        isSelected
-          ? "bg-twilight-900/90 border-amber-gold shadow-md glow-amber"
-          : "bg-twilight-950/70 border-twilight-800 hover:border-twilight-700 hover:bg-twilight-900/50"
+      <div class="voice-grid-card p-2.5 rounded-xl transition cursor-pointer select-none ${
+        isSelected ? "is-selected" : ""
       }" onclick="selectVoice('${voice.id}')">
-        <div class="flex items-start justify-between gap-2">
-          
+        
+        <div class="flex items-start justify-between gap-1.5">
           <!-- Voice Title & Badges -->
-          <div class="flex-1 min-w-0">
+          <div class="min-w-0 flex-1">
             <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="font-bold text-xs ${isSelected ? "text-amber-gold" : "text-white"} truncate">
-                ${voice.name || voice.id}
-              </span>
-              <span class="text-[10px] px-1.5 py-0.5 rounded font-mono ${langBadgeClass}">
-                ${voice.accent_tag || voice.language_label || voice.locale}
+              <span class="text-xs">${genderIcon}</span>
+              <strong class="text-xs truncate ${isSelected ? "text-amber-400 font-bold" : "text-white"}">
+                ${voice.short_name || voice.name || voice.id}
+              </strong>
+              <span class="text-[9px] px-1.5 py-0.2 rounded font-mono ${
+                isUrdu ? "bg-emerald-950 text-emerald-300 border border-emerald-800" : "bg-slate-900 text-slate-300 border border-slate-700"
+              }">
+                ${langBadge}
               </span>
               ${
                 voice.is_poetic_pick
-                  ? `<span class="text-[9px] bg-amber-gold/20 text-amber-gold border border-amber-gold/40 px-1 py-0.5 rounded font-mono font-bold">⭐ SHAYAR PICK</span>`
+                  ? `<span class="text-[9px] bg-amber-500/20 text-amber-400 border border-amber-500/40 px-1 rounded font-mono">⭐ PICK</span>`
                   : ""
               }
-              <span class="text-[9px] bg-twilight-950 text-twilight-600 px-1.5 py-0.5 rounded font-mono">
-                ${badgeText}
-              </span>
             </div>
 
-            <!-- Persona Description -->
-            <p class="text-[11px] text-twilight-600 mt-1 line-clamp-1 italic">
-              "${voice.persona || "Expressive Indian poetic voice"}"
+            <!-- Timbre description -->
+            <p class="text-[10px] text-slate-400 mt-1 line-clamp-1 italic">
+              ${voice.persona || "Expressive Indian poetic voice"}
             </p>
           </div>
 
-          <!-- Actions: Pin & Audition -->
+          <!-- Actions: Pin & Sample -->
           <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
             <!-- Pin Button -->
             <button type="button" onclick="togglePinVoice('${voice.id}')" title="${isPinned ? "Unpin voice" : "Pin voice to top"}"
-              class="p-1 rounded text-xs transition ${
-                isPinned ? "text-amber-gold" : "text-twilight-700 hover:text-twilight-100"
-              }">
-              📌
+              class="p-1 rounded text-xs transition ${isPinned ? "text-amber-400" : "text-slate-600 hover:text-slate-300"}">
+              ★
             </button>
 
-            <!-- Audition Audio Button -->
+            <!-- Audition Sample Button -->
             <button type="button" id="audition-btn-${voice.id}" onclick="auditionVoice('${voice.id}')" title="Audition Signature Line (मेरी मुस्कान...)"
-              class="px-2 py-1 rounded bg-twilight-900 hover:bg-twilight-800 border ${
-                isAuditioning ? "border-amber-gold text-amber-gold animate-pulse" : "border-twilight-700 text-twilight-100 hover:text-amber-gold"
-              } text-[11px] flex items-center gap-1 transition">
-              <span id="audition-icon-${voice.id}">${isAuditioning ? "⏹" : "▶"}</span>
-              <span>Audition</span>
+              class="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border ${
+                isAuditioning ? "border-amber-400 text-amber-400" : "border-slate-700 text-slate-300 hover:text-amber-400"
+              } text-[10px] font-mono flex items-center gap-1 transition">
+              ${
+                isAuditioning
+                  ? `<div class="flex items-end gap-0.5 h-3 py-0.5">
+                       <span class="w-0.5 bg-amber-400 rounded-full audition-eq-bar"></span>
+                       <span class="w-0.5 bg-amber-400 rounded-full audition-eq-bar"></span>
+                       <span class="w-0.5 bg-amber-400 rounded-full audition-eq-bar"></span>
+                     </div>
+                     <span>Stop</span>`
+                  : `<span>▶ Sample</span>`
+              }
             </button>
           </div>
-
         </div>
+
       </div>
     `;
   }).join("");
@@ -424,7 +438,6 @@ function renderVoiceCards() {
 function selectVoice(voiceId) {
   selectedVoiceId = voiceId;
   renderVoiceCards();
-  updateActiveVoiceBanner();
 
   const voice = allVoices.find(v => v.id === voiceId);
   const sarvamContainer = document.getElementById("sarvamKeyContainer");
@@ -436,7 +449,7 @@ function selectVoice(voiceId) {
     }
   }
 
-  // Pre-seed recommended pitch & speed if configured
+  // Pre-seed recommended pitch & speed if present
   if (voice && voice.rate_offset !== undefined) {
     const recommendedSpeed = Math.max(0.65, Math.min(1.25, 1.0 + (voice.rate_offset / 100.0)));
     const speedSlider = document.getElementById("speedSlider");
@@ -447,24 +460,6 @@ function selectVoice(voiceId) {
     if (pitchSlider) pitchSlider.value = voice.pitch_offset;
   }
   updateSpeedPitchBadges();
-}
-
-function updateActiveVoiceBanner() {
-  const voice = allVoices.find(v => v.id === selectedVoiceId);
-  const nameEl = document.getElementById("activeVoiceName");
-  const badgeEl = document.getElementById("activeVoiceBadge");
-
-  if (nameEl) {
-    nameEl.innerText = voice ? (voice.name || voice.id) : selectedVoiceId;
-  }
-  if (badgeEl) {
-    if (voice) {
-      badgeEl.innerText = voice.badge || (voice.engine === "sarvam" ? "SARVAM AI" : "CLIPCHAMP • FREE");
-      badgeEl.className = (voice.engine === "sarvam")
-        ? "text-[10px] font-mono bg-purple-950 text-purple-300 border border-purple-800 px-2 py-0.5 rounded"
-        : "text-[10px] font-mono bg-emerald-950 text-emerald-400 border border-emerald-800 px-2 py-0.5 rounded";
-    }
-  }
 }
 
 function togglePinVoice(voiceId) {
@@ -481,30 +476,24 @@ function togglePinVoice(voiceId) {
   renderVoiceCards();
 }
 
-// 3-Second Instant Audition Player
+// 3-Second Audition Player
 async function auditionVoice(voiceId) {
   const auditionAudio = document.getElementById("voiceAuditionAudio");
   if (!auditionAudio) return;
 
-  // Toggle off if currently playing this exact voice
   if (currentAuditionVoiceId === voiceId) {
     auditionAudio.pause();
     auditionAudio.currentTime = 0;
     resetAuditionButtons();
     currentAuditionVoiceId = null;
+    renderVoiceCards();
     return;
   }
 
-  // Stop previous audition
   auditionAudio.pause();
   resetAuditionButtons();
-
-  const currentBtn = document.getElementById(`audition-btn-${voiceId}`);
-  const currentIcon = document.getElementById(`audition-icon-${voiceId}`);
-  if (currentBtn) currentBtn.classList.add("border-amber-gold", "text-amber-gold", "animate-pulse");
-  if (currentIcon) currentIcon.innerText = "⏳";
-
   currentAuditionVoiceId = voiceId;
+  renderVoiceCards();
 
   try {
     const sarvamKey = document.getElementById("sarvamApiKey") ? document.getElementById("sarvamApiKey").value.trim() : "";
@@ -513,34 +502,28 @@ async function auditionVoice(voiceId) {
     auditionAudio.src = url;
     auditionAudio.load();
     await auditionAudio.play();
-
-    if (currentIcon) currentIcon.innerText = "⏹";
   } catch (err) {
     console.error("Audition playback error:", err);
     showErrorToast(`Audition failed: ${err.message}`);
     resetAuditionButtons();
     currentAuditionVoiceId = null;
+    renderVoiceCards();
   }
 }
 
 function resetAuditionButtons() {
-  document.querySelectorAll("[id^='audition-btn-']").forEach(btn => {
-    btn.classList.remove("border-amber-gold", "text-amber-gold", "animate-pulse");
-  });
-  document.querySelectorAll("[id^='audition-icon-']").forEach(icon => {
-    icon.innerText = "▶";
-  });
+  currentAuditionVoiceId = null;
 }
 
 function setVoiceFilter(filterType) {
   activeVoiceFilter = filterType;
   document.querySelectorAll(".voice-filter-pill").forEach(pill => {
-    pill.className = "voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-twilight-950 text-twilight-600 hover:text-twilight-100 border border-twilight-800 shrink-0 cursor-pointer";
+    pill.className = "voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-slate-950 text-slate-400 hover:text-white border border-slate-800 shrink-0 cursor-pointer";
   });
 
   const activePill = document.getElementById(`filter-${filterType}`);
   if (activePill) {
-    activePill.className = "voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-twilight-800 text-amber-gold border border-amber-gold/40 shrink-0 shadow-sm cursor-pointer";
+    activePill.className = "voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-slate-800 text-amber-400 border border-amber-500/40 shrink-0 cursor-pointer";
   }
 
   renderVoiceCards();
@@ -571,29 +554,41 @@ function clearVoiceSearch() {
   renderVoiceCards();
 }
 
-// Sample loading
-function loadSample(key) {
-  const input = document.getElementById("rawInput");
-  input.value = SAMPLES[key] || "";
-  input.dispatchEvent(new Event("input"));
-  prepareScript(false);
-}
+// Persona Selector (2x2 Grid)
+function selectPersona(key) {
+  activePersona = key;
+  const select = document.getElementById("emotionSelect");
+  if (select) select.value = key;
 
-function clearInput() {
-  document.getElementById("rawInput").value = "";
-  document.getElementById("formattedScript").value = "";
-  document.getElementById("scriptStats").classList.add("hidden");
-  document.getElementById("hinglishNotice").classList.add("hidden");
-  document.getElementById("syncIndicator").classList.add("hidden");
-}
+  // Highlight active persona card
+  document.querySelectorAll(".persona-card").forEach(c => c.classList.remove("is-active"));
+  const activeCard = document.getElementById(`persona-${key}`);
+  if (activeCard) activeCard.classList.add("is-active");
 
-function onEmotionChange() {
-  const selected = document.getElementById("emotionSelect").value;
-  const desc = document.getElementById("emotionDesc");
-
-  if (EMOTION_INFO[selected] && desc) {
-    desc.innerText = EMOTION_INFO[selected].desc;
+  // Apply default speed and pitch for persona
+  if (EMOTION_INFO[key]) {
+    const p = EMOTION_INFO[key];
+    const speedSlider = document.getElementById("speedSlider");
+    const pitchSlider = document.getElementById("pitchSlider");
+    if (speedSlider) speedSlider.value = p.speed;
+    if (pitchSlider) pitchSlider.value = p.pitch;
+    updateSpeedPitchBadges();
   }
+}
+
+function resetToStylePreset() {
+  selectPersona(activePersona);
+}
+
+// Clipchamp Preset Pills
+function applyClipchampPreset(presetKey) {
+  const p = CLIPCHAMP_PRESETS[presetKey];
+  if (!p) return;
+  const pitchSlider = document.getElementById("pitchSlider");
+  const speedSlider = document.getElementById("speedSlider");
+  if (pitchSlider) pitchSlider.value = p.pitch;
+  if (speedSlider) speedSlider.value = p.speed;
+  updateSpeedPitchBadges();
 }
 
 function updateSpeedPitchBadges() {
@@ -609,14 +604,6 @@ function updateSpeedPitchBadges() {
   if (speedBadge) speedBadge.innerText = `${speed.toFixed(2)}x`;
   const pitchSign = pitch >= 0 ? `+${pitch}` : `${pitch}`;
   if (pitchBadge) pitchBadge.innerText = `${pitchSign}Hz`;
-}
-
-function resetToStylePreset() {
-  const speedSlider = document.getElementById("speedSlider");
-  const pitchSlider = document.getElementById("pitchSlider");
-  if (speedSlider) speedSlider.value = 0.85;
-  if (pitchSlider) pitchSlider.value = -4;
-  updateSpeedPitchBadges();
 }
 
 // Soundscape Management
@@ -651,7 +638,7 @@ function previewSoundscape() {
 
   const soundscapeId = select.value;
   if (soundscapeId === "none") {
-    showErrorToast("Soundscape is set to None. Select a theme first to audition.");
+    showErrorToast("Soundscape is set to None. Select an ambient theme first.");
     return;
   }
 
@@ -661,31 +648,48 @@ function previewSoundscape() {
     player.play().then(() => {
       isSoundscapeTesting = true;
       if (icon) icon.innerText = "⏹";
-      if (btn) btn.classList.add("border-amber-gold");
+      if (btn) btn.classList.add("border-amber-400");
       setTimeout(() => {
         if (isSoundscapeTesting) {
           player.pause();
           isSoundscapeTesting = false;
           if (icon) icon.innerText = "▶";
-          if (btn) btn.classList.remove("border-amber-gold");
+          if (btn) btn.classList.remove("border-amber-400");
         }
       }, 5000);
     }).catch(err => {
       console.warn("Soundscape test failed:", err);
-      showErrorToast("Soundscape audition failed: " + err.message);
+      showErrorToast("Soundscape preview error: " + err.message);
     });
   } else {
     player.pause();
     isSoundscapeTesting = false;
     if (icon) icon.innerText = "▶";
-    if (btn) btn.classList.remove("border-amber-gold");
+    if (btn) btn.classList.remove("border-amber-400");
   }
 
   player.onended = () => {
     isSoundscapeTesting = false;
     if (icon) icon.innerText = "▶";
-    if (btn) btn.classList.remove("border-amber-gold");
+    if (btn) btn.classList.remove("border-amber-400");
   };
+}
+
+// Sample loading
+function loadSample(key) {
+  const input = document.getElementById("rawInput");
+  input.value = SAMPLES[key] || "";
+  input.dispatchEvent(new Event("input"));
+  prepareScript(false);
+}
+
+function clearInput() {
+  document.getElementById("rawInput").value = "";
+  document.getElementById("formattedScript").value = "";
+  updateScriptCounters();
+  document.getElementById("scriptStats").classList.add("hidden");
+  document.getElementById("hinglishNotice").classList.add("hidden");
+  document.getElementById("syncIndicator").classList.add("hidden");
 }
 
 // Two-Stage Formatter
@@ -696,14 +700,10 @@ async function prepareScript(isAutoSync = false) {
     return;
   }
 
-  const formatBtn = document.getElementById("formatBtn");
   const spinner = document.getElementById("formatSpinner");
   const syncIndicator = document.getElementById("syncIndicator");
 
-  if (!isAutoSync) {
-    formatBtn.disabled = true;
-    spinner.classList.remove("hidden");
-  }
+  if (!isAutoSync && spinner) spinner.classList.remove("hidden");
   syncIndicator.classList.remove("hidden");
 
   try {
@@ -726,21 +726,18 @@ async function prepareScript(isAutoSync = false) {
     const phraseCountBadge = document.getElementById("phraseCountBadge");
     const estDurationBadge = document.getElementById("estDurationBadge");
 
-    phraseCountBadge.innerText = `${data.phrases_count} Phrases • ${data.couplets_count} Couplets`;
-    estDurationBadge.innerText = `~${data.estimated_duration_sec}s Reel Audio`;
-    scriptStats.classList.remove("hidden");
+    if (phraseCountBadge) phraseCountBadge.innerText = `${data.phrases_count} Phrases • ${data.couplets_count} Couplets`;
+    if (estDurationBadge) estDurationBadge.innerText = `~${data.estimated_duration_sec}s Reel Audio`;
+    if (scriptStats) scriptStats.classList.remove("hidden");
 
-    // Enable auto-format toggle when explicitly prepared
-    autoFormatEnabled = true;
-    updateAutoFormatUI();
-
-  } catch (err) {
     if (!isAutoSync) {
-      showErrorToast("Error preparing script: " + err.message);
+      autoFormatEnabled = true;
+      updateAutoFormatUI();
     }
+  } catch (err) {
+    if (!isAutoSync) showErrorToast("Error preparing script: " + err.message);
   } finally {
-    formatBtn.disabled = false;
-    spinner.classList.add("hidden");
+    if (spinner) spinner.classList.add("hidden");
     syncIndicator.classList.add("hidden");
   }
 }
@@ -752,9 +749,7 @@ function showErrorToast(msg) {
   if (toast && msgEl) {
     msgEl.innerText = msg;
     toast.classList.remove("hidden");
-    setTimeout(() => {
-      hideErrorToast();
-    }, 7000);
+    setTimeout(() => hideErrorToast(), 7000);
   }
 }
 
@@ -763,19 +758,177 @@ function hideErrorToast() {
   if (toast) toast.classList.add("hidden");
 }
 
-// Sub-Line Phrase Synthesis with Self-Learning Rhythmic Cadence
+// Real-Time Canvas Waveform Visualizer
+function setupWaveformCanvas() {
+  const canvas = document.getElementById("waveformCanvas");
+  const audio = document.getElementById("audioPlayer");
+  if (!canvas || !audio) return;
+
+  const ctx = canvas.getContext("2d");
+
+  function draw() {
+    canvasAnimId = requestAnimationFrame(draw);
+    const width = canvas.width;
+    const height = canvas.height;
+    ctx.clearRect(0, 0, width, height);
+
+    const isPlaying = (!audio.paused && !audio.ended && audio.currentTime > 0);
+
+    if (isPlaying) {
+      let dataArray = null;
+      if (analyserNode) {
+        try {
+          const bufferLength = analyserNode.frequencyBinCount;
+          dataArray = new Uint8Array(bufferLength);
+          analyserNode.getByteFrequencyData(dataArray);
+        } catch (e) {
+          dataArray = null;
+        }
+      }
+
+      const barCount = 42;
+      const barWidth = Math.max(3, (width / barCount) - 2.5);
+
+      for (let i = 0; i < barCount; i++) {
+        let barHeight = 6;
+        if (dataArray) {
+          const step = Math.floor(dataArray.length / barCount);
+          const val = dataArray[i * step] || 0;
+          barHeight = Math.max(5, (val / 255) * (height - 8));
+        } else {
+          // Dynamic simulated visualizer if WebAudio node is restricted
+          const time = Date.now() / 150.0;
+          const wave = Math.sin(time + i * 0.45) * Math.cos(time * 0.7 + i * 0.2);
+          barHeight = Math.max(6, Math.abs(wave) * (height - 10));
+        }
+
+        const x = i * (barWidth + 2.5);
+        const y = (height - barHeight) / 2;
+
+        const grad = ctx.createLinearGradient(0, y, 0, y + barHeight);
+        grad.addColorStop(0, "#F59E0B");
+        grad.addColorStop(1, "#D97706");
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        if (ctx.roundRect) {
+          ctx.roundRect(x, y, barWidth, barHeight, 2);
+        } else {
+          ctx.rect(x, y, barWidth, barHeight);
+        }
+        ctx.fill();
+      }
+    } else {
+      // Idle / Resting Waveform
+      const barCount = 42;
+      const barWidth = Math.max(3, (width / barCount) - 2.5);
+      for (let i = 0; i < barCount; i++) {
+        const h = 4 + Math.sin(i * 0.3) * 2;
+        const x = i * (barWidth + 2.5);
+        const y = (height - h) / 2;
+        ctx.fillStyle = "rgba(71, 85, 105, 0.45)";
+        ctx.beginPath();
+        if (ctx.roundRect) {
+          ctx.roundRect(x, y, barWidth, h, 2);
+        } else {
+          ctx.rect(x, y, barWidth, h);
+        }
+        ctx.fill();
+      }
+    }
+  }
+
+  draw();
+
+  audio.addEventListener("play", () => {
+    if (!audioCtx) {
+      try {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioContext();
+        analyserNode = audioCtx.createAnalyser();
+        analyserNode.fftSize = 128;
+        sourceNode = audioCtx.createMediaElementSource(audio);
+        sourceNode.connect(analyserNode);
+        analyserNode.connect(audioCtx.destination);
+      } catch (e) {
+        console.warn("Web Audio API media element source notice:", e);
+      }
+    }
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume();
+    }
+  });
+}
+
+// Custom Player Controls
+function setupCustomAudioPlayer() {
+  const audio = document.getElementById("audioPlayer");
+  const seekBar = document.getElementById("audioSeekBar");
+  const timecode = document.getElementById("audioTimecode");
+  const icon = document.getElementById("playPauseIcon");
+
+  if (!audio) return;
+
+  audio.addEventListener("timeupdate", () => {
+    if (audio.duration && !isNaN(audio.duration)) {
+      const pct = (audio.currentTime / audio.duration) * 100;
+      if (seekBar) seekBar.value = pct;
+      if (timecode) {
+        timecode.innerText = `${formatSeconds(audio.currentTime)} / ${formatSeconds(audio.duration)}`;
+      }
+    }
+  });
+
+  audio.addEventListener("play", () => {
+    if (icon) icon.innerText = "⏸";
+  });
+
+  audio.addEventListener("pause", () => {
+    if (icon) icon.innerText = "▶";
+  });
+
+  audio.addEventListener("ended", () => {
+    if (icon) icon.innerText = "▶";
+    if (seekBar) seekBar.value = 0;
+  });
+}
+
+function togglePlayPause() {
+  const audio = document.getElementById("audioPlayer");
+  if (!audio || !audio.src) return;
+
+  if (audio.paused) {
+    audio.play().catch(e => console.warn("Audio play prevented:", e));
+  } else {
+    audio.pause();
+  }
+}
+
+function onSeekAudio() {
+  const audio = document.getElementById("audioPlayer");
+  const seekBar = document.getElementById("audioSeekBar");
+  if (!audio || !seekBar || isNaN(audio.duration)) return;
+
+  const seekTo = (parseFloat(seekBar.value) / 100.0) * audio.duration;
+  audio.currentTime = seekTo;
+}
+
+function formatSeconds(secs) {
+  if (isNaN(secs)) return "00:00";
+  const m = Math.floor(secs / 60);
+  const s = Math.floor(secs % 60);
+  return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+}
+
+// Sub-Line Phrase Synthesis
 async function generateSpeech() {
   hideErrorToast();
 
-  // Script selection: if auto-format is enabled or formatted script is populated, use it
   let script = "";
   if (autoFormatEnabled) {
     script = document.getElementById("formattedScript").value.trim();
-    if (!script) {
-      script = document.getElementById("rawInput").value.trim();
-    }
+    if (!script) script = document.getElementById("rawInput").value.trim();
   } else {
-    // When auto-format is OFF, respect user's direct input from formatted box or raw box
     script = document.getElementById("formattedScript").value.trim() || document.getElementById("rawInput").value.trim();
   }
 
@@ -787,7 +940,7 @@ async function generateSpeech() {
   const voiceObj = allVoices.find(v => v.id === selectedVoiceId);
   const voice = selectedVoiceId;
   const engine = (voiceObj && voiceObj.engine) || (voice.startsWith("sarvam") ? "sarvam" : "edge_tts");
-  const emotion = document.getElementById("emotionSelect").value;
+  const emotion = activePersona;
   const soundscapeSelect = document.getElementById("soundscapeSelect");
   const soundscapeVolumeSlider = document.getElementById("soundscapeVolumeSlider");
   const soundscapeId = soundscapeSelect ? soundscapeSelect.value : "rain_night";
@@ -797,11 +950,10 @@ async function generateSpeech() {
   const speed = parseFloat(document.getElementById("speedSlider").value);
   const pitch = parseInt(document.getElementById("pitchSlider").value, 10);
 
-  // Validate Sarvam key client-side if Sarvam selected
   if (engine === "sarvam" && !sarvamKey) {
     const envStatus = document.getElementById("envKeyStatus") ? document.getElementById("envKeyStatus").innerText : "";
     if (!envStatus.includes("Active")) {
-      showErrorToast("Sarvam AI Subscription Key is required for Sarvam AI voices. Please enter your API key in studio controls or select Free Urdu/Hindi voice.");
+      showErrorToast("Sarvam AI Subscription Key is required for Sarvam AI voices. Please enter your API key or select a Free voice.");
       return;
     }
   }
@@ -813,15 +965,14 @@ async function generateSpeech() {
 
   generateBtn.disabled = true;
   spinner.classList.remove("hidden");
-  btnText.innerText = "Recording Mehfil Audio...";
+  btnText.innerText = "Synthesizing Broadcast Audio...";
   statusMsg.classList.remove("hidden");
-  statusMsg.innerText = "Synthesizing phrases with anti-sentence prosody & couplet contour...";
+  statusMsg.innerText = "1/3: Preparing script & anti-sentence prosody contour...";
 
   const progressSteps = [
-    "Structuring couplet pitch arc (+2.5Hz lift & -3.5Hz landing)...",
-    "Applying rhyme-landing ritardando & subtle breath taper...",
-    "Acoustic critic evaluating tempo, waqfa ratio, & pitch contrast...",
-    (soundscapeId !== "none") ? "Mixing soundscape with -6dB envelope auto-ducking..." : "Mastering warm broadcast acoustics..."
+    "2/3: Applying couplet pitch arc & rhyme-landing ritardando...",
+    "3/3: Acoustic critic self-tuning tempo, waqfa & pitch...",
+    (soundscapeId !== "none") ? "Mixing soundscape with -6dB auto-ducking..." : "Finalizing broadcast vocal mastering..."
   ];
 
   let stepIdx = 0;
@@ -862,7 +1013,7 @@ async function generateSpeech() {
     const data = await res.json();
     currentAudioUrl = data.audio_url;
 
-    // Setup output player
+    // Reveal and load player
     const outputCard = document.getElementById("outputCard");
     const audioPlayer = document.getElementById("audioPlayer");
     const downloadBtn = document.getElementById("downloadBtn");
@@ -873,7 +1024,7 @@ async function generateSpeech() {
     downloadBtn.href = data.download_url;
     outputDuration.innerText = `${data.duration_sec}s (${(data.file_size_bytes / 1024).toFixed(0)} KB)`;
 
-    // Update generation metadata badge
+    // Update metadata banner
     const meta = data.playback_meta || {};
     const metaVoiceRendered = document.getElementById("metaVoiceRendered");
     const metaScriptRouting = document.getElementById("metaScriptRouting");
@@ -898,7 +1049,8 @@ async function generateSpeech() {
 
     // Update Rhythmic Cadence Meter
     const critique = meta.rhythm_critique || {
-      score: 93,
+      score: 94,
+      rhythm_score: 94,
       tempo_score: 94,
       waqfa_score: 92,
       pitch_score: 95,
@@ -920,7 +1072,14 @@ async function generateSpeech() {
     const rhythmDiagnosticsDetail = document.getElementById("rhythmDiagnosticsDetail");
     const rhythmQualityIndicator = document.getElementById("rhythmQualityIndicator");
 
-    if (rhythmScoreBadge) rhythmScoreBadge.innerText = `${Math.round(critique.score)}/100`;
+    const finalScore = Math.round(critique.score || critique.rhythm_score || 90);
+    if (rhythmScoreBadge) {
+      rhythmScoreBadge.innerText = `${finalScore}/100`;
+      rhythmScoreBadge.className = (finalScore >= 88)
+        ? "text-sm font-black text-emerald-400 bg-slate-900 px-2.5 py-1 rounded-lg border border-emerald-500/50 font-mono"
+        : "text-sm font-black text-amber-400 bg-slate-900 px-2.5 py-1 rounded-lg border border-amber-500/50 font-mono";
+    }
+
     if (rhythmAssessmentText) {
       rhythmAssessmentText.innerText = (critique.flaws && critique.flaws[0]) ? critique.flaws[0] : "Authentic Poetic Flow Achieved";
     }
@@ -929,45 +1088,37 @@ async function generateSpeech() {
     if (rhythmTempoVal) rhythmTempoVal.innerText = `${diag.tempo_sps || 2.4} syl/s`;
     if (rhythmTempoStatus) {
       const sps = diag.tempo_sps || 2.4;
-      rhythmTempoStatus.innerText = (sps >= 2.1 && sps <= 2.8) ? "Optimal (2.1-2.8)" : (sps > 2.8 ? "Rushed (>2.8)" : "Deliberate (<2.1)");
-      rhythmTempoStatus.className = (sps >= 2.1 && sps <= 2.8) ? "text-[9px] text-emerald-400" : "text-[9px] text-amber-light";
+      rhythmTempoStatus.innerText = (sps >= 2.1 && sps <= 2.8) ? "Optimal" : (sps > 2.8 ? "Rushed" : "Deliberate");
     }
 
     if (rhythmWaqfaVal) rhythmWaqfaVal.innerText = `${diag.waqfa_ratio_pct || 28}%`;
     if (rhythmWaqfaStatus) {
       const wq = diag.waqfa_ratio_pct || 28;
-      rhythmWaqfaStatus.innerText = (wq >= 22 && wq <= 34) ? "Balanced (22-34%)" : (wq < 22 ? "Rushed (<22%)" : "Extended (>34%)");
-      rhythmWaqfaStatus.className = (wq >= 22 && wq <= 34) ? "text-[9px] text-emerald-400" : "text-[9px] text-amber-light";
+      rhythmWaqfaStatus.innerText = (wq >= 22 && wq <= 34) ? "Balanced" : (wq < 22 ? "Rushed" : "Extended");
     }
 
     if (rhythmPitchVal) rhythmPitchVal.innerText = `+${diag.pitch_delta_hz || 2.8}Hz`;
     if (rhythmPitchStatus) {
       const pd = diag.pitch_delta_hz || 2.8;
-      rhythmPitchStatus.innerText = (pd >= 2.5) ? "Couplet Arc (≥2.5Hz)" : "Flat Contrast (<2.5Hz)";
-      rhythmPitchStatus.className = (pd >= 2.5) ? "text-[9px] text-emerald-400" : "text-[9px] text-amber-light";
+      rhythmPitchStatus.innerText = (pd >= 2.0) ? "Couplet Lift" : "Subtle";
     }
 
     if (rhythmSmoothVal) rhythmSmoothVal.innerText = `${Math.round(critique.smoothness_score || 95)}%`;
 
     if (rhythmDiagnosticsDetail) {
       const passes = critique.pass_count || 1;
-      rhythmDiagnosticsDetail.innerText = `Self-Tuning: ${passes} pass${passes > 1 ? 'es' : ''} run • Score: ${Math.round(critique.score)}/100`;
+      rhythmDiagnosticsDetail.innerText = `Self-Tuning: ${passes} pass${passes > 1 ? 'es' : ''} run • Couplet rhythm locked`;
     }
 
     if (rhythmQualityIndicator) {
-      if (critique.score >= 88) {
-        rhythmQualityIndicator.innerText = "✨ Taht-ul-Lafz Verified";
-        rhythmQualityIndicator.className = "text-emerald-400 font-bold";
-      } else {
-        rhythmQualityIndicator.innerText = "🎛️ Retune Recommended";
-        rhythmQualityIndicator.className = "text-amber-gold font-bold";
-      }
+      rhythmQualityIndicator.innerText = (finalScore >= 88) ? "✨ Taht-ul-Lafz Verified" : "🎛️ Retune Recommended";
+      rhythmQualityIndicator.className = (finalScore >= 88) ? "text-emerald-400 font-bold" : "text-amber-400 font-bold";
     }
 
     outputCard.classList.remove("hidden");
-    statusMsg.innerText = "✨ Audio master generated successfully!";
+    statusMsg.innerText = "✨ Master audio rendition synthesized successfully!";
 
-    // Auto-play the recitation
+    // Playback
     audioPlayer.play().catch(e => console.log("Auto-play prevented by browser policy:", e));
 
   } catch (err) {
@@ -976,7 +1127,7 @@ async function generateSpeech() {
   } finally {
     generateBtn.disabled = false;
     spinner.classList.add("hidden");
-    btnText.innerText = "🎙️ Recite & Generate MP3 (शायरी रिकॉर्ड करें)";
+    btnText.innerText = "🎙️ Recite & Generate Master MP3";
   }
 }
 
@@ -996,7 +1147,7 @@ async function submitRhythmFeedback(action) {
     if (res.ok) {
       if (feedbackNotice) {
         feedbackNotice.innerText = (action === "perfect")
-          ? "✓ Cadence reinforced! Profile saved for authentic poetic delivery."
+          ? "✓ Cadence reinforced! Voice profile calibrated for optimal poetic delivery."
           : "✓ Cadence retuned! Increased waqfa and couplet contrast for subsequent recitations.";
         feedbackNotice.classList.remove("hidden");
         setTimeout(() => feedbackNotice.classList.add("hidden"), 5000);

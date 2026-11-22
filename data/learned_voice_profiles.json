@@ -1,11 +1,11 @@
 {
   "hi-IN-MadhurNeural": {
-    "waqfa_scale": 1.1,
-    "m1_pitch_bias": 2.8,
-    "m2_pitch_bias": -4.1,
-    "ritardando_factor": 0.9,
-    "speed_bias": -0.02,
+    "waqfa_scale": 1.21,
+    "m1_pitch_bias": 3.4,
+    "m2_pitch_bias": -4.7,
+    "ritardando_factor": 0.88,
+    "speed_bias": -0.04,
     "learned_score": 85.0,
-    "sample_count": 4
+    "sample_count": 6
   }
 }
