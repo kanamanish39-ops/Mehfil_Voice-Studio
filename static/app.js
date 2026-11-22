@@ -123,11 +123,13 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  // Global Ctrl + Enter / Cmd + Enter shortcut for generation
+  // Global shortcuts (Ctrl+Enter to generate, Esc to close modal)
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
       generateSpeech();
+    } else if (e.key === "Escape") {
+      closeRecitationModal();
     }
   });
 
@@ -886,7 +888,7 @@ function setupWaveformCanvas() {
   });
 }
 
-// Custom Player Controls
+// Custom Player Controls & Mehfil Stage Sync
 function setupCustomAudioPlayer() {
   const audio = document.getElementById("audioPlayer");
   const seekBar = document.getElementById("audioSeekBar");
@@ -899,23 +901,35 @@ function setupCustomAudioPlayer() {
     if (audio.duration && !isNaN(audio.duration)) {
       const pct = (audio.currentTime / audio.duration) * 100;
       if (seekBar) seekBar.value = pct;
-      if (timecode) {
-        timecode.innerText = `${formatSeconds(audio.currentTime)} / ${formatSeconds(audio.duration)}`;
-      }
+      const formatted = `${formatSeconds(audio.currentTime)} / ${formatSeconds(audio.duration)}`;
+      if (timecode) timecode.innerText = formatted;
+
+      const miniSeekBar = document.getElementById("miniAudioSeekBar");
+      const miniTimecode = document.getElementById("miniAudioTimecode");
+      if (miniSeekBar) miniSeekBar.value = pct;
+      if (miniTimecode) miniTimecode.innerText = formatted;
     }
   });
 
   audio.addEventListener("play", () => {
     if (icon) icon.innerText = "⏸";
+    const miniIcon = document.getElementById("miniPlayPauseIcon");
+    if (miniIcon) miniIcon.innerText = "⏸";
   });
 
   audio.addEventListener("pause", () => {
     if (icon) icon.innerText = "▶";
+    const miniIcon = document.getElementById("miniPlayPauseIcon");
+    if (miniIcon) miniIcon.innerText = "▶";
   });
 
   audio.addEventListener("ended", () => {
     if (icon) icon.innerText = "▶";
     if (seekBar) seekBar.value = 0;
+    const miniIcon = document.getElementById("miniPlayPauseIcon");
+    if (miniIcon) miniIcon.innerText = "▶";
+    const miniSeekBar = document.getElementById("miniAudioSeekBar");
+    if (miniSeekBar) miniSeekBar.value = 0;
   });
 }
 
@@ -937,6 +951,38 @@ function onSeekAudio() {
 
   const seekTo = (parseFloat(seekBar.value) / 100.0) * audio.duration;
   audio.currentTime = seekTo;
+}
+
+function onSeekMiniAudio() {
+  const audio = document.getElementById("audioPlayer");
+  const miniSeekBar = document.getElementById("miniAudioSeekBar");
+  if (!audio || !miniSeekBar || isNaN(audio.duration)) return;
+
+  const seekTo = (parseFloat(miniSeekBar.value) / 100.0) * audio.duration;
+  audio.currentTime = seekTo;
+}
+
+// Floating Mehfil Stage Modal Controls
+function openRecitationModal() {
+  const modal = document.getElementById("recitationModal");
+  const miniDock = document.getElementById("miniPlayerDock");
+  if (modal) modal.classList.remove("hidden");
+  if (miniDock) miniDock.classList.add("hidden");
+}
+
+function closeRecitationModal() {
+  const modal = document.getElementById("recitationModal");
+  const miniDock = document.getElementById("miniPlayerDock");
+  if (modal) modal.classList.add("hidden");
+  if (currentAudioUrl && miniDock) {
+    miniDock.classList.remove("hidden");
+  }
+}
+
+function onModalBackdropClick(event) {
+  if (event.target.id === "recitationModal") {
+    closeRecitationModal();
+  }
 }
 
 function formatSeconds(secs) {
@@ -1047,8 +1093,14 @@ async function generateSpeech() {
 
     audioPlayer.src = `${data.audio_url}?t=${Date.now()}`;
     audioPlayer.load();
-    downloadBtn.href = data.download_url;
-    outputDuration.innerText = `${data.duration_sec}s (${(data.file_size_bytes / 1024).toFixed(0)} KB)`;
+    if (downloadBtn) downloadBtn.href = data.download_url;
+    const miniDownloadBtn = document.getElementById("miniDownloadBtn");
+    if (miniDownloadBtn) miniDownloadBtn.href = data.download_url;
+    if (outputDuration) outputDuration.innerText = `${data.duration_sec}s • ${(data.file_size_bytes / 1024).toFixed(0)} KB`;
+
+    // Update poetic lyrics in modal
+    const modalLyricsBox = document.getElementById("modalLyricsBox");
+    if (modalLyricsBox) modalLyricsBox.innerText = script.trim();
 
     // Update metadata banner
     const meta = data.playback_meta || {};
@@ -1141,7 +1193,15 @@ async function generateSpeech() {
       rhythmQualityIndicator.className = (finalScore >= 88) ? "text-emerald-400 font-bold" : "text-amber-400 font-bold";
     }
 
-    outputCard.classList.remove("hidden");
+    // Update mini player voice & score badge
+    const miniVoiceBadge = document.getElementById("miniVoiceBadge");
+    if (miniVoiceBadge) {
+      const shortVoice = (meta.voice_rendered || voice).split('(')[0].trim();
+      miniVoiceBadge.innerText = `${shortVoice} • Score ${finalScore}/100`;
+    }
+
+    if (outputCard) outputCard.classList.remove("hidden");
+    openRecitationModal();
     statusMsg.innerText = "✨ Master audio rendition synthesized successfully!";
 
     // Playback
@@ -1157,9 +1217,16 @@ async function generateSpeech() {
   }
 }
 
-// User Feedback Reinforcement
+// User Feedback Reinforcement & In-Place Retuning
 async function submitRhythmFeedback(action) {
   const feedbackNotice = document.getElementById("feedbackNotice");
+  const retuneBtn = document.getElementById("reinforceRetuneBtn");
+
+  if (action === "retune" && retuneBtn) {
+    retuneBtn.innerHTML = `<svg class="animate-spin w-3 h-3 text-amber-400 inline" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg> <span>Retuning...</span>`;
+    retuneBtn.disabled = true;
+  }
+
   try {
     const res = await fetch("/api/rhythm/feedback", {
       method: "POST",
@@ -1171,15 +1238,35 @@ async function submitRhythmFeedback(action) {
     });
 
     if (res.ok) {
-      if (feedbackNotice) {
-        feedbackNotice.innerText = (action === "perfect")
-          ? "✓ Cadence reinforced! Voice profile calibrated for optimal poetic delivery."
-          : "✓ Cadence retuned! Increased waqfa and couplet contrast for subsequent recitations.";
-        feedbackNotice.classList.remove("hidden");
-        setTimeout(() => feedbackNotice.classList.add("hidden"), 5000);
+      if (action === "retune") {
+        if (feedbackNotice) {
+          feedbackNotice.innerText = "✓ Retuning cadence weights & regenerating in-place...";
+          feedbackNotice.classList.remove("hidden");
+        }
+        // Re-generate audio in-place
+        await generateSpeech();
+        if (feedbackNotice) {
+          feedbackNotice.innerText = "✓ Cadence retuned & audio updated in-place!";
+          setTimeout(() => feedbackNotice.classList.add("hidden"), 5000);
+        }
+      } else {
+        if (feedbackNotice) {
+          feedbackNotice.innerText = "✓ Cadence reinforced! Voice profile calibrated for optimal poetic delivery.";
+          feedbackNotice.classList.remove("hidden");
+          setTimeout(() => feedbackNotice.classList.add("hidden"), 5000);
+        }
       }
     }
   } catch (e) {
     console.error("Feedback error:", e);
+    if (feedbackNotice) {
+      feedbackNotice.innerText = "Feedback error: " + e.message;
+      feedbackNotice.classList.remove("hidden");
+    }
+  } finally {
+    if (retuneBtn) {
+      retuneBtn.innerHTML = `<span>🎛️ Retune</span>`;
+      retuneBtn.disabled = false;
+    }
   }
 }
