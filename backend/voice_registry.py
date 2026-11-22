@@ -23,6 +23,7 @@ from backend.config import (
 )
 from backend.audio_mixer import apply_warm_mehfil_acoustics
 from backend.processor import devanagari_to_urdu_script, devanagari_to_roman_hinglish
+from backend.poetic_prosody import clamp_neural_safe_zone, apply_dsp_pitch_and_time
 
 # Ensure ffmpeg
 setup_ffmpeg()
@@ -43,18 +44,20 @@ INDIAN_ALLOWED_LOCALES = {"hi-IN", "ur-IN", "ur-PK", "en-IN"}
 
 # Curated Native Poetic Voice Roster (Strictly Indian Hindi, Urdu, and Hinglish trained voices)
 CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
-    # 1. Madhur - Classic Heavy Hindi Baritone Male (Default Mehfil Voice)
+    # 1. Madhur - Darbari Baritone Male (Default Mehfil Voice)
     "hi-IN-MadhurNeural": {
-        "name": "Madhur (मधुर) — Deep Hindi Mehfil Baritone Male",
+        "name": "Madhur (मधुर) — Darbari Baritone Male",
         "short_name": "Madhur",
         "gender": "male",
         "locale": "hi-IN",
         "language_label": "Hindi",
         "group": "Native Poetic Voices",
-        "persona": "Traditional deep Indian baritone narration voice for classic mehfil, nazms & ghazals",
+        "persona": "Regal, deep Indian baritone with majestic chest resonance for classic mehfil, nazms & ghazals",
         "rate_offset": -14,
-        "pitch_offset": -4,
+        "pitch_offset": -8,
+        "pitch_semitones": -4.0,
         "timbre_profile": "baritone_heavy",
+        "waqfa_scale": 1.15,
         "poetic_score": 100,
         "is_poetic_pick": True,
         "is_clipchamp": True,
@@ -70,10 +73,12 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "locale": "ur-IN",
         "language_label": "Indian Urdu",
         "group": "Native Poetic Voices",
-        "persona": "Authentic Indian Urdu (Lucknow/Delhi) voice with true nuqta pronunciation (ख़, ग़, ज़, क़, फ़)",
-        "rate_offset": -12,
-        "pitch_offset": -3,
+        "persona": "Authentic Lucknow/Delhi Urdu voice with crisp talaffuz and authentic nuqta pronunciation (ख़, ग़, ज़, क़, फ़)",
+        "rate_offset": -10,
+        "pitch_offset": -2,
+        "pitch_semitones": -1.0,
         "timbre_profile": "classical_orator",
+        "waqfa_scale": 1.00,
         "poetic_score": 99,
         "is_poetic_pick": True,
         "is_clipchamp": True,
@@ -89,10 +94,12 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "locale": "ur-PK",
         "language_label": "Classic Urdu",
         "group": "Native Poetic Voices",
-        "persona": "Deep, resonant classic ghazal & mushaira cadence with lingering gravity",
-        "rate_offset": -14,
-        "pitch_offset": -5,
+        "persona": "Deep, resonant classic ghazal & mushaira cadence with lingering dramatic gravity",
+        "rate_offset": -12,
+        "pitch_offset": -6,
+        "pitch_semitones": -3.0,
         "timbre_profile": "baritone_heavy",
+        "waqfa_scale": 1.12,
         "poetic_score": 98,
         "is_poetic_pick": True,
         "is_clipchamp": True,
@@ -108,10 +115,12 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "locale": "hi-IN",
         "language_label": "Hindi",
         "group": "Native Poetic Voices",
-        "persona": "Expressive, clear Hindi poetic female voice for emotional poetry, geet & nazms",
+        "persona": "Crystal-clear, emotionally expressive Hindi soprano for classical poetry, geet & literary nazms",
         "rate_offset": -8,
         "pitch_offset": 0,
-        "timbre_profile": "expressive_alto",
+        "pitch_semitones": 0.0,
+        "timbre_profile": "expressive_soprano",
+        "waqfa_scale": 1.00,
         "poetic_score": 98,
         "is_poetic_pick": True,
         "is_clipchamp": True,
@@ -121,16 +130,18 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
     },
     # 5. Gul - Graceful Indian Urdu Female
     "ur-IN-GulNeural": {
-        "name": "Gul (गुल) — Graceful Indian Urdu Female",
+        "name": "Gul (गुल) — Lucknow Adaa Mezzo Female",
         "short_name": "Gul",
         "gender": "female",
         "locale": "ur-IN",
         "language_label": "Indian Urdu",
         "group": "Native Poetic Voices",
-        "persona": "Graceful Indian Urdu poetic voice for delicate ghazals and soulful nazms",
+        "persona": "Graceful Indian Urdu poetic mezzo voice for delicate ghazals and soulful romantic nazms",
         "rate_offset": -10,
-        "pitch_offset": -1,
-        "timbre_profile": "expressive_alto",
+        "pitch_offset": -3,
+        "pitch_semitones": -1.5,
+        "timbre_profile": "storyteller_warm",
+        "waqfa_scale": 0.95,
         "poetic_score": 97,
         "is_poetic_pick": True,
         "is_clipchamp": True,
@@ -140,16 +151,18 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
     },
     # 6. Uzma - Soulful Midnight Urdu Female
     "ur-PK-UzmaNeural": {
-        "name": "Uzma (उज़मा) — Soulful Midnight Urdu Female",
+        "name": "Uzma (उज़मा) — Midnight Contralto Urdu Female",
         "short_name": "Uzma",
         "gender": "female",
         "locale": "ur-PK",
         "language_label": "Classic Urdu",
         "group": "Native Poetic Voices",
-        "persona": "Soulful midnight Urdu ghazal voice with lingering contemplation",
+        "persona": "Soulful midnight Urdu ghazal voice with smoky chest resonance and deep emotional heartache",
         "rate_offset": -12,
-        "pitch_offset": -3,
+        "pitch_offset": -7,
+        "pitch_semitones": -3.5,
         "timbre_profile": "expressive_alto",
+        "waqfa_scale": 1.10,
         "poetic_score": 96,
         "is_poetic_pick": True,
         "is_clipchamp": True,
@@ -157,18 +170,20 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "fallback_voice_id": "ur-PK-UzmaNeural",
         "tags": ["urdu", "midnight", "soulful", "female", "free", "poetic_pick"]
     },
-    # 7. Prabhat - Modern Expressive Indian Male (Aarav / Rehaan)
+    # 7. Prabhat - Modern Expressive Indian Male
     "en-IN-PrabhatNeural": {
-        "name": "Prabhat (प्रभात) — Modern Expressive Indian Male",
+        "name": "Prabhat (प्रभात) — Contemporary Orator Male",
         "short_name": "Prabhat",
         "gender": "male",
         "locale": "en-IN",
         "language_label": "Indian Hinglish",
         "group": "Native Poetic Voices",
-        "persona": "Warm, modern, expressive Indian male voice with natural emotional inflection",
+        "persona": "Clear, dignified modern Indian male voice with confident poetic projection and nuanced diction",
         "rate_offset": -8,
         "pitch_offset": 0,
+        "pitch_semitones": 0.0,
         "timbre_profile": "classical_orator",
+        "waqfa_scale": 0.95,
         "poetic_score": 95,
         "is_poetic_pick": False,
         "is_clipchamp": True,
@@ -176,18 +191,20 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "fallback_voice_id": "en-IN-PrabhatNeural",
         "tags": ["hinglish", "modern", "expressive", "male", "free"]
     },
-    # 8. Neerja - Soft Warm Indian Narrative Female (Ananya / Kavya)
+    # 8. Neerja - Soft Warm Indian Narrative Female
     "en-IN-NeerjaNeural": {
-        "name": "Neerja (नीरजा) — Soft Warm Narrative Female",
+        "name": "Neerja (नीरजा) — Warm Narrative Storyteller Female",
         "short_name": "Neerja",
         "gender": "female",
         "locale": "en-IN",
         "language_label": "Indian Hinglish",
         "group": "Native Poetic Voices",
-        "persona": "Soft, intimate, emotionally nuanced Indian female voice for romantic couplets",
+        "persona": "Soft, empathetic storytelling female voice with warm intimate presence for reflective verse",
         "rate_offset": -10,
-        "pitch_offset": 0,
+        "pitch_offset": -3,
+        "pitch_semitones": -1.5,
         "timbre_profile": "storyteller_warm",
+        "waqfa_scale": 1.00,
         "poetic_score": 95,
         "is_poetic_pick": False,
         "is_clipchamp": True,
@@ -197,16 +214,18 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
     },
     # 9. Neerja Expressive - Emotionally Nuanced Indian Female
     "en-IN-NeerjaExpressiveNeural": {
-        "name": "Neerja Expressive (नीरजा) — Nuanced Dramatic Female",
+        "name": "Neerja Exp (नीरजा) — Dramatic Alto Female",
         "short_name": "Neerja Exp",
         "gender": "female",
         "locale": "en-IN",
         "language_label": "Indian Hinglish",
         "group": "Native Poetic Voices",
-        "persona": "Deeply emotional Indian female recitation with dramatic breath inflections",
+        "persona": "Deeply moving Indian female recitation with dramatic breath inflections and sorrowful cadence",
         "rate_offset": -12,
-        "pitch_offset": -2,
+        "pitch_offset": -5,
+        "pitch_semitones": -2.5,
         "timbre_profile": "expressive_alto",
+        "waqfa_scale": 1.08,
         "poetic_score": 94,
         "is_poetic_pick": False,
         "is_clipchamp": True,
@@ -216,16 +235,18 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
     },
     # 10. Aarav - Modern Expressive Tenor Male
     "hi-IN-AaravNeural": {
-        "name": "Aarav (आरव) — Modern Expressive Male",
+        "name": "Aarav (आरव) — Modern Tenor Male",
         "short_name": "Aarav",
         "gender": "male",
         "locale": "en-IN",
         "language_label": "Indian Hinglish",
         "group": "Native Poetic Voices",
-        "persona": "Modern, warm, expressive Indian male voice with natural emotional inflection",
-        "rate_offset": -10,
-        "pitch_offset": -1,
+        "persona": "Warm, modern Indian tenor male voice with natural emotional inflection and buoyant rhythm",
+        "rate_offset": -6,
+        "pitch_offset": 4,
+        "pitch_semitones": 2.2,
         "timbre_profile": "romantic_tenor",
+        "waqfa_scale": 0.90,
         "poetic_score": 95,
         "is_poetic_pick": False,
         "is_clipchamp": True,
@@ -235,16 +256,18 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
     },
     # 11. Ananya - Soft Warm Emotional Female
     "hi-IN-AnanyaNeural": {
-        "name": "Ananya (अनन्या) — Soft Warm Female",
+        "name": "Ananya (अनन्या) — Deep Emotional Contralto Female",
         "short_name": "Ananya",
         "gender": "female",
         "locale": "en-IN",
         "language_label": "Indian Hinglish",
         "group": "Native Poetic Voices",
-        "persona": "Soft, warm, emotionally nuanced Indian female voice with deep heart resonance",
+        "persona": "Velvety, dark, emotionally wounded feminine voice with deep chest resonance for dard-e-judai",
         "rate_offset": -12,
-        "pitch_offset": -3,
+        "pitch_offset": -8,
+        "pitch_semitones": -4.0,
         "timbre_profile": "expressive_alto",
+        "waqfa_scale": 1.12,
         "poetic_score": 95,
         "is_poetic_pick": False,
         "is_clipchamp": True,
@@ -254,16 +277,18 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
     },
     # 12. Rehaan - Smooth Youthful Romantic Male
     "hi-IN-RehaanNeural": {
-        "name": "Rehaan (रेहान) — Smooth Romantic Male",
+        "name": "Rehaan (रेहान) — Youthful Romantic Tenor Male",
         "short_name": "Rehaan",
         "gender": "male",
         "locale": "en-IN",
         "language_label": "Indian Hinglish",
         "group": "Native Poetic Voices",
-        "persona": "Smooth, youthful romantic shayari male voice with bright poetic sheen",
-        "rate_offset": -6,
-        "pitch_offset": 2,
+        "persona": "Smooth, passionate romantic shayari tenor with bright acoustic sheen and melodious flow",
+        "rate_offset": -4,
+        "pitch_offset": 8,
+        "pitch_semitones": 3.8,
         "timbre_profile": "romantic_tenor",
+        "waqfa_scale": 0.85,
         "poetic_score": 94,
         "is_poetic_pick": False,
         "is_clipchamp": True,
@@ -273,16 +298,18 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
     },
     # 13. Kunal - Calm Late-Night Mehfil Baritone
     "hi-IN-KunalNeural": {
-        "name": "Kunal (कुणाल) — Calm Late-Night Mehfil Baritone",
+        "name": "Kunal (कुणाल) — Late-Night Dastango Baritone Male",
         "short_name": "Kunal",
         "gender": "male",
         "locale": "hi-IN",
         "language_label": "Hindi",
         "group": "Native Poetic Voices",
-        "persona": "Calm, intimate late-night storytelling male baritone voice with heavy proximity warmth",
-        "rate_offset": -16,
-        "pitch_offset": -8,
+        "persona": "Intimate close-mic late-night storytelling baritone with gravelly proximity warmth and meditative pacing",
+        "rate_offset": -14,
+        "pitch_offset": -6,
+        "pitch_semitones": -2.8,
         "timbre_profile": "storyteller_warm",
+        "waqfa_scale": 1.10,
         "poetic_score": 94,
         "is_poetic_pick": False,
         "is_clipchamp": True,
@@ -292,16 +319,18 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
     },
     # 14. Kavya - Gentle Lyrical Melodic Female
     "hi-IN-KavyaNeural": {
-        "name": "Kavya (काव्या) — Gentle Lyrical Female",
+        "name": "Kavya (काव्या) — Airy Lyrical Soprano Female",
         "short_name": "Kavya",
         "gender": "female",
         "locale": "en-IN",
         "language_label": "Indian Hinglish",
         "group": "Native Poetic Voices",
-        "persona": "Gentle, lyrical nazm recitation voice with airy soprano brilliance",
+        "persona": "Delicate, sweet, airy soprano recitation voice with silky breath air for romantic nazms",
         "rate_offset": -4,
-        "pitch_offset": 4,
+        "pitch_offset": 8,
+        "pitch_semitones": 4.2,
         "timbre_profile": "lyrical_soprano",
+        "waqfa_scale": 0.85,
         "poetic_score": 94,
         "is_poetic_pick": False,
         "is_clipchamp": True,
@@ -316,17 +345,19 @@ SARVAM_SPEAKERS: List[Dict[str, Any]] = [
     {
         "id": "sarvam_abhilash",
         "speaker": "abhilash",
-        "name": "Abhilash (अभिलाष) — Deep Mehfil Male",
+        "name": "Abhilash (अभिलाष) — Darbari Baritone Male",
         "short_name": "Abhilash",
         "engine": "sarvam",
         "gender": "male",
         "locale": "hi-IN",
         "language_label": "Hindi / Urdu",
         "badge": "SARVAM AI • BULBUL V2",
-        "persona": "Hyper-realistic Indian AI speech model with authentic phonetics and deep resonance",
-        "rate_offset": -10,
-        "pitch_offset": -4,
+        "persona": "Hyper-realistic deep Indian AI baritone with majestic chest resonance and authoritative gravity",
+        "rate_offset": -12,
+        "pitch_offset": -8,
+        "pitch_semitones": -4.0,
         "timbre_profile": "baritone_heavy",
+        "waqfa_scale": 1.15,
         "poetic_score": 95,
         "is_poetic_pick": True,
         "tags": ["sarvam", "mehfil", "deep", "male", "ai", "poetic_pick"]
@@ -341,10 +372,12 @@ SARVAM_SPEAKERS: List[Dict[str, Any]] = [
         "locale": "hi-IN",
         "language_label": "Hindi / Urdu",
         "badge": "SARVAM AI • BULBUL V2",
-        "persona": "Soulful, warm Indian male AI voice with natural emotional cadence",
-        "rate_offset": -8,
-        "pitch_offset": -2,
+        "persona": "Soulful, intimate late-night conversational Indian male voice with natural emotional cadence",
+        "rate_offset": -10,
+        "pitch_offset": -5,
+        "pitch_semitones": -2.5,
         "timbre_profile": "storyteller_warm",
+        "waqfa_scale": 1.05,
         "poetic_score": 94,
         "is_poetic_pick": True,
         "tags": ["sarvam", "warm", "storytelling", "male", "ai", "poetic_pick"]
@@ -359,10 +392,12 @@ SARVAM_SPEAKERS: List[Dict[str, Any]] = [
         "locale": "hi-IN",
         "language_label": "Hindi / Urdu",
         "badge": "SARVAM AI • BULBUL V2",
-        "persona": "Authoritative baritone projection with clear articulation for dramatic shers",
-        "rate_offset": -6,
-        "pitch_offset": -6,
+        "persona": "Authoritative, booming baritone projection with dramatic pause command for powerful shers",
+        "rate_offset": -12,
+        "pitch_offset": -9,
+        "pitch_semitones": -4.5,
         "timbre_profile": "baritone_heavy",
+        "waqfa_scale": 1.15,
         "poetic_score": 93,
         "is_poetic_pick": True,
         "tags": ["sarvam", "baritone", "dramatic", "male", "ai", "poetic_pick"]
@@ -377,10 +412,12 @@ SARVAM_SPEAKERS: List[Dict[str, Any]] = [
         "locale": "hi-IN",
         "language_label": "Hindi / Urdu",
         "badge": "SARVAM AI • BULBUL V2",
-        "persona": "Dignified classical orator voice suited for reflective and philosophical poetry",
-        "rate_offset": -6,
-        "pitch_offset": -3,
+        "persona": "Dignified classical orator voice suited for reflective, philosophical, and sufiana poetry",
+        "rate_offset": -8,
+        "pitch_offset": -2,
+        "pitch_semitones": -1.0,
         "timbre_profile": "classical_orator",
+        "waqfa_scale": 1.00,
         "poetic_score": 91,
         "is_poetic_pick": False,
         "tags": ["sarvam", "classical", "reflective", "male", "ai"]
@@ -388,17 +425,19 @@ SARVAM_SPEAKERS: List[Dict[str, Any]] = [
     {
         "id": "sarvam_anushka",
         "speaker": "anushka",
-        "name": "Anushka (अनुष्का) — Soft Poetic Female",
+        "name": "Anushka (अनुष्का) — Soft Poetic Soprano Female",
         "short_name": "Anushka",
         "engine": "sarvam",
         "gender": "female",
         "locale": "hi-IN",
         "language_label": "Hindi / Urdu",
         "badge": "SARVAM AI • BULBUL V2",
-        "persona": "Soft, expressive female recitation model for delicate poetry and romantic nazms",
+        "persona": "Soft, delicate, expressive feminine model for airy poetry, sweet ghazals and romantic nazms",
         "rate_offset": -4,
-        "pitch_offset": 2,
+        "pitch_offset": 7,
+        "pitch_semitones": 3.5,
         "timbre_profile": "lyrical_soprano",
+        "waqfa_scale": 0.88,
         "poetic_score": 94,
         "is_poetic_pick": True,
         "tags": ["sarvam", "delicate", "romantic", "female", "ai", "poetic_pick"]
@@ -406,17 +445,19 @@ SARVAM_SPEAKERS: List[Dict[str, Any]] = [
     {
         "id": "sarvam_manisha",
         "speaker": "manisha",
-        "name": "Manisha (मनीषा) — Emotional Shayara",
+        "name": "Manisha (मनीषा) — Emotional Contralto Shayara",
         "short_name": "Manisha",
         "engine": "sarvam",
         "gender": "female",
         "locale": "hi-IN",
         "language_label": "Hindi / Urdu",
         "badge": "SARVAM AI • BULBUL V2",
-        "persona": "Heartfelt, evocative feminine voice that brings pain and longing to life",
-        "rate_offset": -8,
-        "pitch_offset": -3,
+        "persona": "Heartfelt, evocative feminine voice with heavy chest resonance that brings pain and longing to life",
+        "rate_offset": -12,
+        "pitch_offset": -8,
+        "pitch_semitones": -4.0,
         "timbre_profile": "expressive_alto",
+        "waqfa_scale": 1.12,
         "poetic_score": 93,
         "is_poetic_pick": True,
         "tags": ["sarvam", "emotional", "ghazal", "female", "ai", "poetic_pick"]
@@ -424,17 +465,19 @@ SARVAM_SPEAKERS: List[Dict[str, Any]] = [
     {
         "id": "sarvam_vidya",
         "speaker": "vidya",
-        "name": "Vidya (विद्या) — Gentle Melodic Female",
+        "name": "Vidya (विद्या) — Gentle Melodic Soprano Female",
         "short_name": "Vidya",
         "engine": "sarvam",
         "gender": "female",
         "locale": "hi-IN",
         "language_label": "Hindi / Urdu",
         "badge": "SARVAM AI • BULBUL V2",
-        "persona": "Sweet, melodic voice with gentle cadence for soothing romantic verses",
+        "persona": "Sweet, melodic voice with gentle lilt and delicate cadence for soothing romantic verses",
         "rate_offset": -4,
-        "pitch_offset": 3,
+        "pitch_offset": 9,
+        "pitch_semitones": 4.5,
         "timbre_profile": "lyrical_soprano",
+        "waqfa_scale": 0.85,
         "poetic_score": 92,
         "is_poetic_pick": True,
         "tags": ["sarvam", "melodic", "soothing", "female", "ai", "poetic_pick"]
@@ -442,17 +485,19 @@ SARVAM_SPEAKERS: List[Dict[str, Any]] = [
     {
         "id": "sarvam_arya",
         "speaker": "arya",
-        "name": "Arya (आर्या) — Lyrical Nazm Female",
+        "name": "Arya (आर्या) — Lyrical Nazm Mezzo Female",
         "short_name": "Arya",
         "engine": "sarvam",
         "gender": "female",
         "locale": "hi-IN",
         "language_label": "Hindi / Urdu",
         "badge": "SARVAM AI • BULBUL V2",
-        "persona": "Clear, youthful feminine voice for contemporary nazms and free verse",
-        "rate_offset": -4,
-        "pitch_offset": 0,
-        "timbre_profile": "romantic_tenor",
+        "persona": "Clear, youthful feminine voice for contemporary nazms, free verse, and conversational poetry",
+        "rate_offset": -8,
+        "pitch_offset": -2,
+        "pitch_semitones": -1.0,
+        "timbre_profile": "storyteller_warm",
+        "waqfa_scale": 0.95,
         "poetic_score": 92,
         "is_poetic_pick": True,
         "tags": ["sarvam", "youthful", "contemporary", "female", "ai", "poetic_pick"]
@@ -530,7 +575,10 @@ def auto_tag_edge_voice(raw_voice: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "badge": "FREE • EDGE-TTS",
         "persona": f"Native neural {gender} voice for {lang_label} poetry recitations",
         "rate_offset": -14 if gender == "male" else -10,
-        "pitch_offset": -4 if gender == "male" else 0,
+        "pitch_offset": -6 if gender == "male" else 0,
+        "pitch_semitones": -3.0 if gender == "male" else 0.0,
+        "timbre_profile": "baritone_heavy" if gender == "male" else "expressive_soprano",
+        "waqfa_scale": 1.10 if gender == "male" else 1.00,
         "poetic_score": 85,
         "is_poetic_pick": False,
         "is_clipchamp": False,
@@ -638,6 +686,20 @@ def load_voices_from_cache() -> Optional[Dict[str, Any]]:
                     loc = v.get("locale", "")
                     eng = v.get("engine", "")
                     if eng == "sarvam" or any(loc.startswith(al) for al in INDIAN_ALLOWED_LOCALES):
+                        v_id = v.get("id")
+                        if v_id in CURATED_POETIC_METADATA:
+                            cur = CURATED_POETIC_METADATA[v_id]
+                            for field in ["pitch_semitones", "timbre_profile", "waqfa_scale", "pitch_offset", "rate_offset", "persona", "name"]:
+                                if field in cur:
+                                    v[field] = cur[field]
+                        else:
+                            for s in SARVAM_SPEAKERS:
+                                if s.get("id") == v_id or s.get("speaker") == v_id:
+                                    for field in ["pitch_semitones", "timbre_profile", "waqfa_scale", "pitch_offset", "rate_offset", "persona", "name"]:
+                                        if field in s:
+                                            v[field] = s[field]
+                                    break
+
                         v["display_name"] = v.get("display_name") or v.get("name", v.get("id"))
                         v["accent_tag"] = v.get("accent_tag") or v.get("language_label", v.get("locale", ""))
                         valid_voices.append(v)
@@ -757,8 +819,13 @@ async def generate_voice_preview(
     locale = voice_meta.get("locale", "hi-IN")
     actual_voice = voice_meta.get("synthesis_voice_id", voice_meta.get("id", "hi-IN-MadhurNeural"))
 
-    rate_offset = -14
-    pitch_offset = -4
+    pitch_semitones = float(voice_meta.get("pitch_semitones", 0.0))
+    pitch_offset = voice_meta.get("pitch_offset", 0)
+    rate_offset = voice_meta.get("rate_offset", -10)
+    timbre_profile = voice_meta.get("timbre_profile", "default")
+
+    target_speed = max(0.65, min(1.25, 1.0 + (rate_offset / 100.0)))
+    safe_rate_pct, safe_pitch_hz, dsp_stretch, dsp_pitch = clamp_neural_safe_zone(target_speed, pitch_semitones)
 
     if engine == "sarvam":
         effective_key = sarvam_api_key or os.environ.get("SARVAM_API_KEY", "")
@@ -768,12 +835,13 @@ async def generate_voice_preview(
         if effective_key.strip():
             try:
                 speaker = voice_meta.get("speaker", "abhilash")
+                sarvam_p = max(-0.5, min(0.5, round(pitch_semitones / 12.0, 2)))
                 payload = {
                     "inputs": [SIGNATURE_PREVIEW_LINE_HINDI],
                     "target_language_code": "hi-IN",
                     "speaker": speaker,
-                    "pitch": round(pitch_offset / 20.0, 2),
-                    "pace": 0.85,
+                    "pitch": sarvam_p,
+                    "pace": round(target_speed, 2),
                     "loudness": 1.0,
                     "speech_sample_rate": 22050,
                     "enable_preprocessing": True,
@@ -795,29 +863,20 @@ async def generate_voice_preview(
             except Exception as e:
                 logger.warning(f"Sarvam preview API call failed: {e}")
 
-        # If Sarvam key missing or API call failed, synthesize demo audition with matching Indian voice
+        # If Sarvam key missing or API call failed, synthesize demo audition with matching Indian voice + distinct DSP timbre & semitones
         if not sarvam_success or raw_seg is None:
             gender = voice_meta.get("gender", "male")
-            speaker = voice_meta.get("speaker", "abhilash").lower()
             if gender == "female":
-                if speaker in ["anushka", "arya"]:
-                    fallback_voice = "hi-IN-SwaraNeural"
-                    synth_pitch = 0
-                else:
-                    fallback_voice = "en-IN-NeerjaNeural"
-                    synth_pitch = -2
+                fallback_voice = "hi-IN-SwaraNeural" if timbre_profile in ["lyrical_soprano", "expressive_soprano"] else "en-IN-NeerjaNeural"
             else:
-                if speaker in ["abhilash", "hitesh"]:
-                    fallback_voice = "hi-IN-MadhurNeural"
-                    synth_pitch = -4
-                else:
-                    fallback_voice = "en-IN-PrabhatNeural"
-                    synth_pitch = -2
+                fallback_voice = "hi-IN-MadhurNeural" if timbre_profile == "baritone_heavy" else "en-IN-PrabhatNeural"
 
             text_to_speak = SIGNATURE_PREVIEW_LINE_HINDI if fallback_voice.startswith("hi-") else devanagari_to_roman_hinglish(SIGNATURE_PREVIEW_LINE_HINDI)
+            rate_str = f"{safe_rate_pct:+d}%"
+            pitch_str = f"{safe_pitch_hz:+d}Hz"
             audio_bytes = bytearray()
             try:
-                comm = edge_tts.Communicate(text=text_to_speak, voice=fallback_voice, rate="-10%", pitch=f"{synth_pitch:+d}Hz")
+                comm = edge_tts.Communicate(text=text_to_speak, voice=fallback_voice, rate=rate_str, pitch=pitch_str)
                 async for chunk in comm.stream():
                     if chunk["type"] == "audio":
                         audio_bytes.extend(chunk["data"])
@@ -831,6 +890,13 @@ async def generate_voice_preview(
                         audio_bytes.extend(chunk["data"])
 
             raw_seg = AudioSegment.from_file(io.BytesIO(audio_bytes), format="mp3")
+            # Apply distinct physical timbre formant and semitone shift to differentiate from base
+            raw_seg = apply_dsp_pitch_and_time(
+                raw_seg,
+                stretch_ratio=dsp_stretch,
+                pitch_scale=dsp_pitch,
+                timbre_profile=timbre_profile
+            )
     else:
         # Edge-TTS
         if locale.startswith("ur-") or actual_voice.startswith("ur-"):
@@ -840,8 +906,8 @@ async def generate_voice_preview(
         else:
             text_to_speak = SIGNATURE_PREVIEW_LINE_HINDI
 
-        rate_str = f"{rate_offset:+d}%"
-        pitch_str = f"{pitch_offset:+d}Hz"
+        rate_str = f"{safe_rate_pct:+d}%"
+        pitch_str = f"{safe_pitch_hz:+d}Hz"
 
         audio_bytes = bytearray()
         try:
@@ -867,9 +933,16 @@ async def generate_voice_preview(
             raise RuntimeError(f"Edge-TTS preview returned empty audio for {actual_voice}")
 
         raw_seg = AudioSegment.from_file(io.BytesIO(audio_bytes), format="mp3")
+        # Apply distinct musical semitones, rate stretch, and physical vocal tract formant EQ
+        raw_seg = apply_dsp_pitch_and_time(
+            raw_seg,
+            stretch_ratio=dsp_stretch,
+            pitch_scale=dsp_pitch,
+            timbre_profile=timbre_profile
+        )
 
     processed = raw_seg.set_frame_rate(44100)
-    mastered = apply_warm_mehfil_acoustics(processed, acoustic_profile="classic_mehfil", pitch_hz=pitch_offset)
+    mastered = apply_warm_mehfil_acoustics(processed, acoustic_profile="classic_mehfil", pitch_hz=int(round(pitch_semitones * 2)))
     mastered = mastered.fade_in(50).fade_out(150)
 
     mastered.export(str(preview_file), format="mp3", bitrate="192k")

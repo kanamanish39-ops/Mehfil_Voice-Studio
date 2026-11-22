@@ -348,6 +348,18 @@ function getFilteredAndSortedVoices() {
   });
 }
 
+function getVoiceArchetypeLabel(voice) {
+  const timbre = voice.timbre_profile || "";
+  if (timbre === "baritone_heavy") return "Baritone";
+  if (timbre === "storyteller_warm") return (voice.gender === "female") ? "Warm Mezzo" : "Dastango";
+  if (timbre === "romantic_tenor") return "Tenor";
+  if (timbre === "classical_orator") return "Orator";
+  if (timbre === "lyrical_soprano") return "Lyrical Soprano";
+  if (timbre === "expressive_alto") return "Contralto";
+  if (timbre === "expressive_soprano") return "Soprano";
+  return (voice.gender === "female") ? "Soprano" : "Baritone";
+}
+
 // Render Voice Explorer Grid Cards
 function renderVoiceCards() {
   const container = document.getElementById("voiceCardsList");
@@ -376,6 +388,10 @@ function renderVoiceCards() {
                    (voice.accent_tag && voice.accent_tag.toLowerCase().includes("urdu"));
     const langBadge = isUrdu ? "URDU" : (voice.engine === "sarvam" ? "SARVAM" : (voice.locale ? voice.locale.toUpperCase() : "HI-IN"));
     const genderIcon = (voice.gender === "female") ? "🌹" : "🎙️";
+    const archetype = getVoiceArchetypeLabel(voice);
+    const semitones = (voice.pitch_semitones !== undefined && voice.pitch_semitones !== null)
+      ? (voice.pitch_semitones > 0 ? `+${voice.pitch_semitones}st` : `${voice.pitch_semitones}st`)
+      : "";
 
     return `
       <div class="voice-grid-card p-2.5 rounded-xl transition cursor-pointer select-none ${
@@ -394,6 +410,9 @@ function renderVoiceCards() {
                 isUrdu ? "bg-emerald-950 text-emerald-300 border border-emerald-800" : "bg-slate-900 text-slate-300 border border-slate-700"
               }">
                 ${langBadge}
+              </span>
+              <span class="text-[9px] px-1.5 py-0.2 rounded font-mono bg-purple-950/60 text-purple-300 border border-purple-800/60">
+                ${archetype}${semitones ? ` • ${semitones}` : ""}
               </span>
               ${
                 voice.is_poetic_pick

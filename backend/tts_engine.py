@@ -70,7 +70,7 @@ async def synthesize_phrase_edge_tts(
     text: str,
     voice: str,
     target_speed: float = 0.85,
-    target_pitch_hz: float = -4.0,
+    target_pitch_semitones: float = 0.0,
     is_misra_e_sani: bool = False,
     ritardando_factor: float = 0.92,
     timbre_profile: str = "default",
@@ -78,7 +78,7 @@ async def synthesize_phrase_edge_tts(
 ) -> AudioSegment:
     """
     Safe-Zone Neural Synthesis + Poetic DSP Post-Processing:
-    1. Clamps Edge-TTS neural rate strictly to [-10%, +8%] and pitch to [-4Hz, +4Hz]
+    1. Clamps Edge-TTS neural rate strictly to [-10%, +8%] and pitch to [-3Hz, +3Hz]
        to eliminate neural vocoder crackle, phoneme warble, and robotization.
     2. Executes Edge-TTS with fallback to raw voice if rejected.
     3. Strips dead air while preserving an 80ms room tail.
@@ -86,7 +86,7 @@ async def synthesize_phrase_edge_tts(
        along with persona-specific vocal timbre coloration EQ.
     5. On closing even lines (misra-e-sani), applies Rhyme-Landing Ritardando.
     """
-    safe_rate_pct, safe_pitch_hz, dsp_stretch_ratio, dsp_pitch_scale = clamp_neural_safe_zone(target_speed, target_pitch_hz)
+    safe_rate_pct, safe_pitch_hz, dsp_stretch_ratio, dsp_pitch_scale = clamp_neural_safe_zone(target_speed, target_pitch_semitones)
     rate_str, pitch_str = format_edge_prosody(safe_rate_pct, safe_pitch_hz)
 
     audio_bytes = bytearray()
@@ -243,16 +243,24 @@ async def synthesize_single_pass(
     Renders one full recitation pass according to specified prosody profile.
     Returns (assembled_speech, odd_segments, even_segments).
     """
+    # Base pitch from voice's physical vocal register (in semitones)
+    voice_semitones = float(voice_info.get("pitch_semitones", 0.0))
+    v_pitch_offset = voice_info.get("pitch_offset", 0)
+    # Relative adjustment from user slider (3Hz per semitone)
+    slider_delta_st = (effective_pitch - v_pitch_offset) / 3.0 if v_pitch_offset != 0 else (effective_pitch / 3.0)
+    final_base_st = max(-8.0, min(8.0, voice_semitones + slider_delta_st))
+
     # Couplet Cadence & Rhyme-Landing Contour
-    # Misra 1 (Setup line: gentle pitch lift for anticipation)
+    # Misra 1 (Setup line: gentle pitch lift for anticipation +0.3 semitones)
     m1_speed = effective_speed
-    m1_pitch = effective_pitch + preset.get("base_pitch_offset", -2) + profile.get("m1_pitch_bias", 2.2)
+    m1_pitch = final_base_st + profile.get("m1_pitch_bias", 0.3)
 
-    # Misra 2 (Closing punchline: deep emotional landing drop and slightly slower pace)
+    # Misra 2 (Closing punchline: deep emotional landing drop -0.6 semitones and slightly slower pace)
     m2_speed = max(0.65, min(1.25, round(effective_speed + (preset.get("misra2_rate_offset", -5) / 100.0), 2)))
-    m2_pitch = effective_pitch + preset.get("base_pitch_offset", -2) + profile.get("m2_pitch_bias", -3.5)
+    m2_pitch = final_base_st + profile.get("m2_pitch_bias", -0.6)
 
-    waqfa_scale = profile.get("waqfa_scale", 1.0)
+    voice_waqfa_scale = float(voice_info.get("waqfa_scale", 1.0))
+    waqfa_scale = profile.get("waqfa_scale", 1.0) * voice_waqfa_scale
     ritardando_factor = profile.get("ritardando_factor", 0.92)
 
     assembled_audio = AudioSegment.silent(duration=200, frame_rate=44100)
@@ -274,7 +282,7 @@ async def synthesize_single_pass(
             timbre_profile = voice_info.get("timbre_profile", "default")
 
             if (engine == "sarvam" or voice_info.get("engine") == "sarvam") and effective_sarvam_key.strip():
-                sarvam_p = max(-0.5, min(0.5, round(target_m_pitch / 20.0, 2)))
+                sarvam_p = max(-0.5, min(0.5, round(target_m_pitch / 12.0, 2)))
                 phrase_audio = synthesize_phrase_sarvam(
                     text=text,
                     speaker=voice_info.get("speaker", actual_voice),
@@ -297,7 +305,7 @@ async def synthesize_single_pass(
                     text=text_to_speak,
                     voice=actual_voice,
                     target_speed=target_m_speed,
-                    target_pitch_hz=target_m_pitch,
+                    target_pitch_semitones=target_m_pitch,
                     is_misra_e_sani=is_misra_e_sani,
                     ritardando_factor=ritardando_factor,
                     timbre_profile=timbre_profile
@@ -401,13 +409,12 @@ async def synthesize_shayari_pipeline(
     # Load learned profile for this specific voice
     current_profile = get_voice_learned_profile(voice_key)
 
-    # Base speed combines user slider, voice delivery pace, and self-learning bias
-    base_voice_speed = 1.0 + (v_rate_offset / 100.0)
-    effective_speed = max(0.60, min(1.30, round(speed * base_voice_speed + current_profile.get("speed_bias", 0.0), 2)))
-    effective_pitch = pitch + v_pitch_offset
+    # Speed combines user slider and self-learning bias
+    effective_speed = max(0.60, min(1.30, round(speed + current_profile.get("speed_bias", 0.0), 2)))
+    effective_pitch = pitch
 
     # Deterministic SHA256 Cache Key MUST USE voice_key (NOT actual_voice!)
-    cache_payload = f"{full_script}|{voice_key}|{speed:.2f}|{pitch}|{emotion_key}|{effective_soundscape}|{effective_volume:.1f}|{engine}|fmt:{auto_format_enabled}"
+    cache_payload = f"{full_script}|{voice_key}|{speed:.2f}|{pitch}|{emotion_key}|{effective_soundscape}|{effective_volume:.1f}|{engine}|fmt:{auto_format_enabled}|v4"
     cache_hash = hashlib.sha256(cache_payload.encode('utf-8')).hexdigest()[:16]
     output_path = EXPORTS_DIR / f"mehfil_{cache_hash}.mp3"
 

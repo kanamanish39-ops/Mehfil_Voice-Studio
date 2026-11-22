@@ -53,35 +53,31 @@ def shape_anti_sentence_punctuation(lines: list[str]) -> list[dict]:
 
 def clamp_neural_safe_zone(
     target_speed: float,
-    target_pitch_hz: float
+    target_pitch_semitones: float
 ) -> tuple[int, int, float, float]:
     """
     Clamps raw Edge-TTS neural prosody strictly inside its vocoder sweet spot:
     - Rate: [-10%, +8%] (prevents metallic warble and phoneme clipping)
-    - Pitch: [-4Hz, +4Hz] (prevents unnatural vocoder distortion)
+    - Pitch: [-3Hz, +3Hz] (safe subtle neural inflection)
     Calculates remaining time-stretch and musical pitch-shift scale factor for FFmpeg DSP.
     Returns:
     - (safe_rate_pct, safe_pitch_hz, dsp_stretch_ratio, dsp_pitch_scale)
     """
     req_rate_pct = int(round((target_speed - 1.0) * 100))
-    req_pitch_hz = int(round(target_pitch_hz))
-
     safe_rate_pct = max(-10, min(8, req_rate_pct))
-    safe_pitch_hz = max(-4, min(4, int(round(req_pitch_hz / 3.0))))
+
+    # Safe neural pitch offset in Hz (-3Hz to +3Hz)
+    req_pitch_hz = int(round(target_pitch_semitones * 1.5))
+    safe_pitch_hz = max(-3, min(3, req_pitch_hz))
 
     # Remaining speed time-stretch ratio for DSP
     s_neural = 1.0 + (safe_rate_pct / 100.0)
-    if s_neural > 0.05:
-        dsp_stretch_ratio = float(target_speed / s_neural)
-    else:
-        dsp_stretch_ratio = 1.0
+    dsp_stretch_ratio = float(target_speed / s_neural) if s_neural > 0.05 else 1.0
 
     # Remaining musical semitones for DSP pitch shifting
-    # Total semitone target: req_pitch_hz / 5.0 semitones
-    # Neural shift handles approximately safe_pitch_hz / 3.5 semitones
-    total_semitones = req_pitch_hz / 5.0
-    neural_semitones = safe_pitch_hz / 3.5
-    rem_semitones = total_semitones - neural_semitones
+    # Subtract the small portion absorbed by neural vocoder (approx 0.5 semitone per 3Hz)
+    neural_semitones_absorbed = float(safe_pitch_hz / 3.0) * 0.5
+    rem_semitones = float(target_pitch_semitones) - neural_semitones_absorbed
     dsp_pitch_scale = float(2.0 ** (rem_semitones / 12.0))
 
     return safe_rate_pct, safe_pitch_hz, dsp_stretch_ratio, dsp_pitch_scale
@@ -93,33 +89,43 @@ def apply_dsp_pitch_and_time(
     timbre_profile: str = "default"
 ) -> AudioSegment:
     """
-    High-fidelity formant-safe time-stretching, pitch-shifting, and timbre EQ using FFmpeg librubberband.
+    High-fidelity formant-safe time-stretching, pitch-shifting, and physical vocal tract formant EQ
+    using FFmpeg librubberband (pitchq=quality mode).
     """
     if not FFMPEG_PATH or len(segment) < 150:
         return segment
 
-    ratio = max(0.60, min(1.35, stretch_ratio))
-    pitch = max(0.70, min(1.40, pitch_scale))
+    ratio = max(0.55, min(1.45, stretch_ratio))
+    pitch = max(0.65, min(1.50, pitch_scale))
 
     filters = []
-    need_dsp = (abs(ratio - 1.0) > 0.015 or abs(pitch - 1.0) > 0.015)
+    need_dsp = (abs(ratio - 1.0) > 0.012 or abs(pitch - 1.0) > 0.012)
 
     if need_dsp:
-        filters.append(f"rubberband=pitch={pitch:.4f}:tempo={ratio:.4f}")
+        filters.append(f"rubberband=pitch={pitch:.4f}:tempo={ratio:.4f}:pitchq=quality")
 
-    # Timbre coloration EQ per distinct voice personality
+    # Physical human vocal tract & chest resonance formant EQ
     if timbre_profile == "baritone_heavy":
-        filters.append("equalizer=f=110:t=q:w=1.2:g=3.5,equalizer=f=3200:t=q:w=1.5:g=-1.0")
+        # Deep chest fundamental, warm proximity, roll-off on harsh treble
+        filters.append("equalizer=f=105:t=q:w=1.0:g=4.5,equalizer=f=3200:t=q:w=1.5:g=-1.5,equalizer=f=5500:t=q:w=2.0:g=-2.0")
     elif timbre_profile == "storyteller_warm":
-        filters.append("equalizer=f=180:t=q:w=1.4:g=2.8,equalizer=f=2800:t=q:w=1.5:g=1.2")
+        # Intimate late-night close-mic proximity warmth + soft presence
+        filters.append("equalizer=f=160:t=q:w=1.2:g=3.2,equalizer=f=2200:t=q:w=1.5:g=1.8")
     elif timbre_profile == "romantic_tenor":
-        filters.append("equalizer=f=2200:t=q:w=1.5:g=2.5,equalizer=f=90:t=q:w=1.0:g=-1.5")
+        # Youthful romantic tenor: vocal sheen, air, reduced boominess
+        filters.append("highpass=f=120,equalizer=f=2600:t=q:w=1.5:g=3.5,equalizer=f=90:t=q:w=1.0:g=-3.0")
     elif timbre_profile == "classical_orator":
-        filters.append("equalizer=f=140:t=q:w=1.0:g=2.2,equalizer=f=1400:t=q:w=1.5:g=1.8")
+        # Lucknow Tehzeeb / Orator: crisp consonant & nuqta friction
+        filters.append("equalizer=f=1300:t=q:w=1.5:g=2.5,equalizer=f=4200:t=q:w=1.5:g=2.2")
     elif timbre_profile == "lyrical_soprano":
-        filters.append("equalizer=f=3400:t=q:w=1.5:g=2.8,highpass=f=110")
+        # Sweet Lyrical Soprano: highpass bass rumble, open vocal air & silky presence
+        filters.append("highpass=f=135,equalizer=f=3500:t=q:w=1.5:g=3.5,equalizer=f=7500:t=q:w=1.2:g=3.2")
     elif timbre_profile == "expressive_alto":
-        filters.append("equalizer=f=240:t=q:w=1.5:g=2.6,equalizer=f=5000:t=q:w=2.0:g=-1.0")
+        # Deep Contralto / Melancholic Shayara: deep warm chest resonance, velvet body
+        filters.append("equalizer=f=210:t=q:w=1.2:g=4.2,equalizer=f=6000:t=q:w=2.0:g=-2.0")
+    elif timbre_profile == "expressive_soprano":
+        # Classic Expressive Hindi Soprano: balanced vocal body, centered clarity
+        filters.append("equalizer=f=320:t=q:w=1.2:g=2.2,equalizer=f=2500:t=q:w=1.5:g=2.2,equalizer=f=4500:t=q:w=1.5:g=2.0")
 
     if not filters:
         return segment
@@ -139,7 +145,7 @@ def apply_dsp_pitch_and_time(
             input=in_io.getvalue(),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            timeout=12
+            timeout=14
         )
         if proc.returncode == 0 and len(proc.stdout) > 200:
             return AudioSegment.from_file(io.BytesIO(proc.stdout), format="wav")
