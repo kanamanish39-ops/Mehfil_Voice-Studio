@@ -1078,8 +1078,7 @@ async function generateSpeech() {
   if (engine === "sarvam" && !sarvamKey) {
     const envStatus = document.getElementById("envKeyStatus") ? document.getElementById("envKeyStatus").innerText : "";
     if (!envStatus.includes("Active")) {
-      showErrorToast("Sarvam AI Subscription Key is required for Sarvam AI voices. Please enter your API key or select a Free voice.");
-      return;
+      console.log("Reciting via Studio Acoustic Modeling (enter Sarvam key for authentic Bulbul V2 neural mode)");
     }
   }
 

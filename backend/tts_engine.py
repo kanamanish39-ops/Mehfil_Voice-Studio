@@ -35,7 +35,8 @@ from backend.poetic_prosody import (
     shape_anti_sentence_punctuation,
     clamp_neural_safe_zone,
     apply_rhyme_landing_ritardando,
-    apply_studio_vocal_chain
+    apply_studio_vocal_chain,
+    apply_dsp_pitch_and_time
 )
 from backend.rhythmic_learner import (
     get_voice_learned_profile,
@@ -72,18 +73,20 @@ async def synthesize_phrase_edge_tts(
     target_pitch_hz: float = -4.0,
     is_misra_e_sani: bool = False,
     ritardando_factor: float = 0.92,
+    timbre_profile: str = "default",
     max_retries: int = 3
 ) -> AudioSegment:
     """
     Safe-Zone Neural Synthesis + Poetic DSP Post-Processing:
-    1. Clamps Edge-TTS neural rate strictly to [-12%, +10%] and pitch to [-5Hz, +5Hz]
+    1. Clamps Edge-TTS neural rate strictly to [-10%, +8%] and pitch to [-4Hz, +4Hz]
        to eliminate neural vocoder crackle, phoneme warble, and robotization.
     2. Executes Edge-TTS with fallback to raw voice if rejected.
     3. Strips dead air while preserving an 80ms room tail.
-    4. Applies FFmpeg DSP WSOLA time-stretch (atempo) for any remaining speed factor.
+    4. Applies FFmpeg DSP librubberband formant-safe pitch-shifting & time-stretch
+       along with persona-specific vocal timbre coloration EQ.
     5. On closing even lines (misra-e-sani), applies Rhyme-Landing Ritardando.
     """
-    safe_rate_pct, safe_pitch_hz, dsp_stretch_ratio = clamp_neural_safe_zone(target_speed, target_pitch_hz)
+    safe_rate_pct, safe_pitch_hz, dsp_stretch_ratio, dsp_pitch_scale = clamp_neural_safe_zone(target_speed, target_pitch_hz)
     rate_str, pitch_str = format_edge_prosody(safe_rate_pct, safe_pitch_hz)
 
     audio_bytes = bytearray()
@@ -140,9 +143,13 @@ async def synthesize_phrase_edge_tts(
     raw_segment = AudioSegment.from_file(io.BytesIO(audio_bytes), format="mp3")
     trimmed = strip_dead_air_silence(raw_segment, keep_tail_ms=80, silence_thresh=-50)
 
-    # Clean DSP Time-Stretching if remaining ratio differs from 1.0
-    if abs(dsp_stretch_ratio - 1.0) > 0.01:
-        trimmed = apply_dsp_time_stretch(trimmed, dsp_stretch_ratio)
+    # Clean DSP Time-Stretching, Pitch-Shifting, and Timbre EQ via FFmpeg librubberband
+    trimmed = apply_dsp_pitch_and_time(
+        trimmed,
+        stretch_ratio=dsp_stretch_ratio,
+        pitch_scale=dsp_pitch_scale,
+        timbre_profile=timbre_profile
+    )
 
     # Rhyme-Landing Ritardando on even landing lines
     if is_misra_e_sani and len(trimmed) > 1200:
@@ -264,11 +271,13 @@ async def synthesize_single_pass(
             target_m_speed = m2_speed if is_misra_e_sani else m1_speed
             target_m_pitch = m2_pitch if is_misra_e_sani else m1_pitch
 
-            if engine == "sarvam" or voice_info.get("engine") == "sarvam":
+            timbre_profile = voice_info.get("timbre_profile", "default")
+
+            if (engine == "sarvam" or voice_info.get("engine") == "sarvam") and effective_sarvam_key.strip():
                 sarvam_p = max(-0.5, min(0.5, round(target_m_pitch / 20.0, 2)))
                 phrase_audio = synthesize_phrase_sarvam(
                     text=text,
-                    speaker=actual_voice,
+                    speaker=voice_info.get("speaker", actual_voice),
                     api_key=effective_sarvam_key,
                     pace=target_m_speed,
                     pitch=sarvam_p,
@@ -290,7 +299,8 @@ async def synthesize_single_pass(
                     target_speed=target_m_speed,
                     target_pitch_hz=target_m_pitch,
                     is_misra_e_sani=is_misra_e_sani,
-                    ritardando_factor=ritardando_factor
+                    ritardando_factor=ritardando_factor,
+                    timbre_profile=timbre_profile
                 )
 
             phrase_audio = phrase_audio.set_frame_rate(44100)
@@ -351,6 +361,25 @@ async def synthesize_shayari_pipeline(
     actual_voice = voice_info.get("synthesis_voice_id", voice_info.get("id", "hi-IN-MadhurNeural"))
     locale = voice_info.get("locale", "hi-IN")
 
+    effective_sarvam_key = sarvam_api_key or os.environ.get("SARVAM_API_KEY", "")
+    is_sarvam = (engine == "sarvam" or voice_info.get("engine") == "sarvam")
+
+    if is_sarvam and effective_sarvam_key.strip():
+        badge_mode = "Sarvam AI • Bulbul V2 Neural"
+        actual_voice = voice_info.get("speaker", voice_info.get("id"))
+    elif is_sarvam:
+        badge_mode = "Studio Acoustic Modeling"
+        gender = voice_info.get("gender", "male")
+        timbre = voice_info.get("timbre_profile", "default")
+        if gender == "female":
+            actual_voice = "hi-IN-SwaraNeural" if timbre == "lyrical_soprano" else "en-IN-NeerjaNeural"
+            locale = "hi-IN" if timbre == "lyrical_soprano" else "en-IN"
+        else:
+            actual_voice = "hi-IN-MadhurNeural" if timbre == "baritone_heavy" else "en-IN-PrabhatNeural"
+            locale = "hi-IN" if timbre == "baritone_heavy" else "en-IN"
+    else:
+        badge_mode = "Native Indian Neural"
+
     # Script routing identification
     if locale.startswith("ur-") or actual_voice.startswith("ur-"):
         script_routing = "Urdu Nastaliq Script"
@@ -365,27 +394,36 @@ async def synthesize_shayari_pipeline(
     if not add_ambient and soundscape_id != "none":
         effective_soundscape = "none"
 
-    # Deterministic SHA256 Cache Key
-    cache_payload = f"{full_script}|{actual_voice}|{speed:.2f}|{pitch}|{emotion_key}|{effective_soundscape}|{effective_volume:.1f}|{engine}|fmt:{auto_format_enabled}"
+    # Distinct voice-specific baseline offsets from CURATED_POETIC_METADATA / SARVAM_SPEAKERS
+    v_pitch_offset = voice_info.get("pitch_offset", 0)
+    v_rate_offset = voice_info.get("rate_offset", 0)
+
+    # Load learned profile for this specific voice
+    current_profile = get_voice_learned_profile(voice_key)
+
+    # Base speed combines user slider, voice delivery pace, and self-learning bias
+    base_voice_speed = 1.0 + (v_rate_offset / 100.0)
+    effective_speed = max(0.60, min(1.30, round(speed * base_voice_speed + current_profile.get("speed_bias", 0.0), 2)))
+    effective_pitch = pitch + v_pitch_offset
+
+    # Deterministic SHA256 Cache Key MUST USE voice_key (NOT actual_voice!)
+    cache_payload = f"{full_script}|{voice_key}|{speed:.2f}|{pitch}|{emotion_key}|{effective_soundscape}|{effective_volume:.1f}|{engine}|fmt:{auto_format_enabled}"
     cache_hash = hashlib.sha256(cache_payload.encode('utf-8')).hexdigest()[:16]
     output_path = EXPORTS_DIR / f"mehfil_{cache_hash}.mp3"
 
-    # Load learned profile for this voice
-    current_profile = get_voice_learned_profile(actual_voice)
-    effective_speed = max(0.60, min(1.30, round(speed + current_profile.get("speed_bias", 0.0), 2)))
-
     playback_meta = {
-        "voice_rendered": f"{voice_info.get('name', actual_voice)} ({actual_voice})",
-        "voice_id": actual_voice,
+        "voice_rendered": f"{voice_info.get('name', actual_voice)}",
+        "voice_id": voice_key,
+        "actual_voice": actual_voice,
         "requested_voice": voice_key,
         "speed": effective_speed,
-        "pitch": pitch,
+        "pitch": effective_pitch,
         "emotion": emotion_key,
         "script_routing": script_routing,
         "auto_format_enabled": auto_format_enabled,
         "soundscape_id": effective_soundscape or "none",
         "soundscape_volume": effective_volume,
-        "badge_text": f"Voice Rendered: {voice_info.get('name', actual_voice)} ({actual_voice}) | ⏱️ {effective_speed:.2f}x | 🎵 {pitch:+d}Hz"
+        "badge_text": f"Voice: {voice_info.get('name', actual_voice)} ({badge_mode}) | ⏱️ {effective_speed:.2f}x | 🎵 {effective_pitch:+d}Hz"
     }
 
     # Return cached audio if already synthesized with exact same parameters
@@ -403,10 +441,6 @@ async def synthesize_shayari_pipeline(
             "pass_count": 1
         }
         return output_path, duration_sec, output_path.stat().st_size, playback_meta
-
-    effective_sarvam_key = sarvam_api_key or os.environ.get("SARVAM_API_KEY", "")
-    if (engine == "sarvam" or voice_info.get("engine") == "sarvam") and not effective_sarvam_key.strip():
-        raise ValueError("Sarvam AI API Key is required when using Sarvam AI voices. Please enter your API key in studio controls.")
 
     # --- Self-Learning Iterative Rhythmic Optimization Loop ---
     # Up to 2 correction passes (3 total passes max) if score < 86
@@ -427,7 +461,7 @@ async def synthesize_shayari_pipeline(
             locale=locale,
             effective_sarvam_key=effective_sarvam_key,
             effective_speed=effective_speed,
-            effective_pitch=pitch,
+            effective_pitch=effective_pitch,
             preset=preset,
             profile=candidate_profile,
             voice_info=voice_info

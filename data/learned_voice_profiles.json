@@ -1,12 +1,12 @@
 {
   "hi-IN-MadhurNeural": {
-    "waqfa_scale": 1.21,
-    "m1_pitch_bias": 3.4,
-    "m2_pitch_bias": -4.7,
-    "ritardando_factor": 0.88,
-    "speed_bias": -0.04,
-    "learned_score": 85.5,
-    "sample_count": 7
+    "waqfa_scale": 1.12,
+    "m1_pitch_bias": 2.9,
+    "m2_pitch_bias": -4.2,
+    "ritardando_factor": 0.9,
+    "speed_bias": -0.022,
+    "learned_score": 87.3,
+    "sample_count": 10
   },
   "ur-PK-AsadNeural": {
     "waqfa_scale": 1.1,
@@ -16,5 +16,32 @@
     "speed_bias": -0.02,
     "learned_score": 85.0,
     "sample_count": 0
+  },
+  "en-IN-PrabhatNeural": {
+    "waqfa_scale": 1.0,
+    "m1_pitch_bias": 2.2,
+    "m2_pitch_bias": -3.5,
+    "ritardando_factor": 0.92,
+    "speed_bias": -0.032,
+    "learned_score": 88.0,
+    "sample_count": 1
+  },
+  "hi-IN-SwaraNeural": {
+    "waqfa_scale": 0.91,
+    "m1_pitch_bias": 2.2,
+    "m2_pitch_bias": -3.5,
+    "ritardando_factor": 0.92,
+    "speed_bias": -0.032,
+    "learned_score": 87.2,
+    "sample_count": 1
+  },
+  "en-IN-NeerjaNeural": {
+    "waqfa_scale": 1.0,
+    "m1_pitch_bias": 2.2,
+    "m2_pitch_bias": -3.5,
+    "ritardando_factor": 0.92,
+    "speed_bias": 0.0,
+    "learned_score": 87.2,
+    "sample_count": 1
   }
 }
