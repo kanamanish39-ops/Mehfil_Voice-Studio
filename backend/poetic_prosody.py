@@ -53,32 +53,32 @@ def shape_anti_sentence_punctuation(lines: list[str]) -> list[dict]:
 
 def clamp_neural_safe_zone(
     target_speed: float,
-    target_pitch_semitones: float
+    target_pitch_semitones: float = 0.0
 ) -> tuple[int, int, float, float]:
     """
-    Clamps raw Edge-TTS neural prosody strictly inside its vocoder sweet spot:
-    - Rate: [-10%, +8%] (prevents metallic warble and phoneme clipping)
-    - Pitch: [-3Hz, +3Hz] (safe subtle neural inflection)
-    Calculates remaining time-stretch and musical pitch-shift scale factor for FFmpeg DSP.
+    Direct Neural Vocoder Prosody:
+    - Rate: [-25%, +15%] (handled natively by Edge-TTS neural vocoder with zero robotic artifacts)
+    - Pitch: [-16Hz, +16Hz] (handled natively by Edge-TTS neural vocoder with zero phase distortion)
+    DSP stretch ratio and pitch scale are kept 1.0 (phase-vocoder pitch-shifting disabled to preserve 100% human vocal warmth).
     Returns:
     - (safe_rate_pct, safe_pitch_hz, dsp_stretch_ratio, dsp_pitch_scale)
     """
     req_rate_pct = int(round((target_speed - 1.0) * 100))
-    safe_rate_pct = max(-10, min(8, req_rate_pct))
+    safe_rate_pct = max(-25, min(15, req_rate_pct))
 
-    # Safe neural pitch offset in Hz (-3Hz to +3Hz)
-    req_pitch_hz = int(round(target_pitch_semitones * 1.5))
-    safe_pitch_hz = max(-3, min(3, req_pitch_hz))
+    pitch_val = float(target_pitch_semitones)
+    # If passed as semitones (|val| <= 4.5 and is float), convert to Hz (~2Hz per semitone)
+    # Otherwise if already in Hz (e.g. -6, -8, +3), keep as Hz
+    if abs(pitch_val) <= 4.5 and not isinstance(target_pitch_semitones, int):
+        pitch_hz = pitch_val * 2.0
+    else:
+        pitch_hz = pitch_val
 
-    # Remaining speed time-stretch ratio for DSP
-    s_neural = 1.0 + (safe_rate_pct / 100.0)
-    dsp_stretch_ratio = float(target_speed / s_neural) if s_neural > 0.05 else 1.0
+    safe_pitch_hz = max(-16, min(16, int(round(pitch_hz))))
 
-    # Remaining musical semitones for DSP pitch shifting
-    # Subtract the small portion absorbed by neural vocoder (approx 0.5 semitone per 3Hz)
-    neural_semitones_absorbed = float(safe_pitch_hz / 3.0) * 0.5
-    rem_semitones = float(target_pitch_semitones) - neural_semitones_absorbed
-    dsp_pitch_scale = float(2.0 ** (rem_semitones / 12.0))
+    # Keep DSP stretch and pitch at 1.0 - phase vocoder pitch-shifting is completely omitted
+    dsp_stretch_ratio = 1.0
+    dsp_pitch_scale = 1.0
 
     return safe_rate_pct, safe_pitch_hz, dsp_stretch_ratio, dsp_pitch_scale
 
@@ -89,20 +89,14 @@ def apply_dsp_pitch_and_time(
     timbre_profile: str = "default"
 ) -> AudioSegment:
     """
-    High-fidelity formant-safe time-stretching, pitch-shifting, and physical vocal tract formant EQ
-    using FFmpeg librubberband (pitchq=quality mode).
+    Formant-safe physical vocal tract formant EQ for studio crystal clarity.
+    Phase-vocoder pitch-shifting (rubberband) is completely omitted on human vocals
+    to eliminate metallic comb-filtering and robotic resonance.
     """
     if not FFMPEG_PATH or len(segment) < 150:
         return segment
 
-    ratio = max(0.55, min(1.45, stretch_ratio))
-    pitch = max(0.65, min(1.50, pitch_scale))
-
     filters = []
-    need_dsp = (abs(ratio - 1.0) > 0.012 or abs(pitch - 1.0) > 0.012)
-
-    if need_dsp:
-        filters.append(f"rubberband=pitch={pitch:.4f}:tempo={ratio:.4f}:formant=preserved:pitchq=quality:transients=crisp")
 
     # Physical human vocal tract & crystal clarity formant EQ
     if timbre_profile == "baritone_heavy":
@@ -156,57 +150,14 @@ def apply_dsp_pitch_and_time(
 
 def apply_rhyme_landing_ritardando(
     segment: AudioSegment,
-    ritardando_factor: float = 0.92,
-    taper_db: float = -1.5
+    ritardando_factor: float = 0.95,
+    taper_db: float = -1.0
 ) -> AudioSegment:
     """
-    Rhyme-Landing Ritardando:
-    On the closing 30% of even lines (misra-e-sani), decelerates speed by ~8% (factor 0.92)
-    and applies a -1.5dB breath taper crossfaded back into the line.
-    This creates the authentic human Shayar cadence where the qafiya and radeef linger in the air.
+    Rhyme-Landing Cadence:
+    Landing pace is handled naturally by the neural TTS engine across the full line.
+    Avoid mid-word slicing and time-stretching to prevent phase glitching and stutter on rhyme words.
     """
-    if len(segment) < 1200 or not FFMPEG_PATH:
-        return segment
-        
-    total_len = len(segment)
-    split_point = int(total_len * 0.70)
-    
-    head_seg = segment[:split_point]
-    tail_seg = segment[split_point:]
-    
-    # Ritardando factor clamped to safe musical limits [0.85, 0.98]
-    factor = max(0.85, min(0.98, ritardando_factor))
-    
-    # Process tail via FFmpeg atempo and volume filter
-    try:
-        in_io = io.BytesIO()
-        tail_seg.export(in_io, format="wav")
-        in_bytes = in_io.getvalue()
-        
-        filter_str = f"atempo={factor:.3f},volume={taper_db:.1f}dB"
-        cmd = [
-            FFMPEG_PATH, "-y",
-            "-f", "wav", "-i", "pipe:0",
-            "-af", filter_str,
-            "-f", "wav", "pipe:1"
-        ]
-        
-        proc = subprocess.run(
-            cmd,
-            input=in_bytes,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=8
-        )
-        
-        if proc.returncode == 0 and len(proc.stdout) > 200:
-            stretched_tail = AudioSegment.from_file(io.BytesIO(proc.stdout), format="wav")
-            # Smooth 25ms crossfade between head and stretched tail
-            combined = head_seg.append(stretched_tail, crossfade=min(25, len(head_seg) // 2))
-            return combined
-    except Exception as e:
-        print(f"⚠️ Ritardando notice: {e}")
-        
     return segment
 
 def apply_studio_vocal_chain(

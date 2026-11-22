@@ -243,21 +243,18 @@ async def synthesize_single_pass(
     Renders one full recitation pass according to specified prosody profile.
     Returns (assembled_speech, odd_segments, even_segments).
     """
-    # Base pitch from voice's physical vocal register (in semitones)
-    voice_semitones = float(voice_info.get("pitch_semitones", 0.0))
-    v_pitch_offset = voice_info.get("pitch_offset", 0)
-    # Relative adjustment from user slider (3Hz per semitone)
-    slider_delta_st = (effective_pitch - v_pitch_offset) / 3.0 if v_pitch_offset != 0 else (effective_pitch / 3.0)
-    final_base_st = max(-8.0, min(8.0, voice_semitones + slider_delta_st))
+    # Base pitch is in Hz directly (Edge-TTS neural vocoder natively handles Hz offsets)
+    base_pitch_hz = float(effective_pitch)
+    base_speed = float(effective_speed)
 
     # Couplet Cadence & Rhyme-Landing Contour
-    # Misra 1 (Setup line: gentle pitch lift for anticipation +0.3 semitones)
-    m1_speed = effective_speed
-    m1_pitch = final_base_st + profile.get("m1_pitch_bias", 0.3)
+    # Misra 1 (Setup line: gentle pitch lift for anticipation +1.0 to +1.5 Hz)
+    m1_speed = base_speed
+    m1_pitch = base_pitch_hz + max(0.0, min(3.0, float(profile.get("m1_pitch_bias", 1.5))))
 
-    # Misra 2 (Closing punchline: deep emotional landing drop -0.6 semitones and slightly slower pace)
-    m2_speed = max(0.65, min(1.25, round(effective_speed + (preset.get("misra2_rate_offset", -5) / 100.0), 2)))
-    m2_pitch = final_base_st + profile.get("m2_pitch_bias", -0.6)
+    # Misra 2 (Closing punchline: slightly slower pace and gentle emotional landing -1.5 to -2.5 Hz)
+    m2_speed = max(0.65, min(1.20, round(base_speed - 0.04, 2)))
+    m2_pitch = base_pitch_hz + max(-4.0, min(0.0, float(profile.get("m2_pitch_bias", -2.0))))
 
     voice_waqfa_scale = float(voice_info.get("waqfa_scale", 1.0))
     waqfa_scale = profile.get("waqfa_scale", 1.0) * voice_waqfa_scale
@@ -414,7 +411,7 @@ async def synthesize_shayari_pipeline(
     effective_pitch = pitch
 
     # Deterministic SHA256 Cache Key MUST USE voice_key (NOT actual_voice!)
-    cache_payload = f"{full_script}|{voice_key}|{speed:.2f}|{pitch}|{emotion_key}|{effective_soundscape}|{effective_volume:.1f}|{engine}|fmt:{auto_format_enabled}|v5_crystal"
+    cache_payload = f"{full_script}|{voice_key}|{speed:.2f}|{pitch}|{emotion_key}|{effective_soundscape}|{effective_volume:.1f}|{engine}|fmt:{auto_format_enabled}|v6_pure_neural"
     cache_hash = hashlib.sha256(cache_payload.encode('utf-8')).hexdigest()[:16]
     output_path = EXPORTS_DIR / f"mehfil_{cache_hash}.mp3"
 

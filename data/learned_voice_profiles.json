@@ -1,47 +1,47 @@
 {
   "hi-IN-MadhurNeural": {
-    "waqfa_scale": 1.12,
-    "m1_pitch_bias": 2.9,
-    "m2_pitch_bias": -4.2,
-    "ritardando_factor": 0.9,
-    "speed_bias": -0.022,
-    "learned_score": 87.3,
-    "sample_count": 10
+    "waqfa_scale": 1.0,
+    "m1_pitch_bias": 1.5,
+    "m2_pitch_bias": -2.0,
+    "ritardando_factor": 0.95,
+    "speed_bias": 0.0,
+    "learned_score": 88.0,
+    "sample_count": 0
   },
   "ur-PK-AsadNeural": {
-    "waqfa_scale": 1.1,
-    "m1_pitch_bias": 2.8,
-    "m2_pitch_bias": -4.1,
-    "ritardando_factor": 0.9,
-    "speed_bias": -0.02,
-    "learned_score": 85.0,
+    "waqfa_scale": 1.0,
+    "m1_pitch_bias": 1.5,
+    "m2_pitch_bias": -2.0,
+    "ritardando_factor": 0.95,
+    "speed_bias": 0.0,
+    "learned_score": 88.0,
     "sample_count": 0
   },
   "en-IN-PrabhatNeural": {
     "waqfa_scale": 1.0,
-    "m1_pitch_bias": 2.2,
-    "m2_pitch_bias": -3.5,
-    "ritardando_factor": 0.92,
-    "speed_bias": -0.032,
+    "m1_pitch_bias": 1.5,
+    "m2_pitch_bias": -2.0,
+    "ritardando_factor": 0.95,
+    "speed_bias": 0.0,
     "learned_score": 88.0,
-    "sample_count": 1
+    "sample_count": 0
   },
   "hi-IN-SwaraNeural": {
-    "waqfa_scale": 0.91,
-    "m1_pitch_bias": 2.2,
-    "m2_pitch_bias": -3.5,
-    "ritardando_factor": 0.92,
-    "speed_bias": -0.032,
-    "learned_score": 87.2,
-    "sample_count": 1
+    "waqfa_scale": 1.0,
+    "m1_pitch_bias": 1.5,
+    "m2_pitch_bias": -2.0,
+    "ritardando_factor": 0.95,
+    "speed_bias": 0.0,
+    "learned_score": 88.0,
+    "sample_count": 0
   },
   "en-IN-NeerjaNeural": {
     "waqfa_scale": 1.0,
-    "m1_pitch_bias": 2.2,
-    "m2_pitch_bias": -3.5,
-    "ritardando_factor": 0.92,
+    "m1_pitch_bias": 1.5,
+    "m2_pitch_bias": -2.0,
+    "ritardando_factor": 0.95,
     "speed_bias": 0.0,
-    "learned_score": 87.2,
-    "sample_count": 1
+    "learned_score": 88.0,
+    "sample_count": 0
   }
 }

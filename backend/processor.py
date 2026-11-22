@@ -757,8 +757,11 @@ def parse_into_recitation_units(formatted_text: str) -> list[dict]:
             # In poetry couplets:
             # l_idx == 0: misra-e-oola (setup)
             # l_idx == 1: misra-e-sani (punchline/landing)
-            is_odd_misra = (l_idx % 2 == 0) and (l_idx + 1 < n_lines)
-            is_misra_e_sani = not is_odd_misra
+            if n_lines == 1:
+                is_misra_e_sani = (misra_counter % 2 == 0)
+            else:
+                is_misra_e_sani = (l_idx % 2 == 1)
+            is_odd_misra = not is_misra_e_sani
             is_last_line_in_stanza = (l_idx == n_lines - 1)
 
             # Ensure odd misra has ellipses if missing for suspense prosody

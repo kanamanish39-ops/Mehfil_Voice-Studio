@@ -15,9 +15,9 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_VOICE_PROFILE = {
     "waqfa_scale": 1.0,          # Multiplier for breath pauses
-    "m1_pitch_bias": 2.2,        # Misra 1 pitch lift (Hz)
-    "m2_pitch_bias": -3.5,       # Misra 2 pitch landing (Hz)
-    "ritardando_factor": 0.92,   # Rhyme deceleration factor
+    "m1_pitch_bias": 1.5,        # Misra 1 pitch lift (Hz)
+    "m2_pitch_bias": -2.0,       # Misra 2 pitch landing (Hz)
+    "ritardando_factor": 0.95,   # Rhyme deceleration factor
     "speed_bias": 0.0,           # Fine speed nudge
     "learned_score": 88.0,
     "sample_count": 0
@@ -300,11 +300,11 @@ def mutate_profile_for_retry(
     elif tempo_sps < 2.0:
         mutated["speed_bias"] = round(mutated.get("speed_bias", 0.0) + 0.03, 3)
         
-    # 3. Couplet Pitch Lift & Landing Tuning
-    if pitch_delta < 2.2:
-        mutated["m1_pitch_bias"] = round(mutated.get("m1_pitch_bias", 2.2) + 0.8, 1)
-        mutated["m2_pitch_bias"] = round(mutated.get("m2_pitch_bias", -3.5) - 0.8, 1)
-        mutated["ritardando_factor"] = round(max(0.86, mutated.get("ritardando_factor", 0.92) - 0.02), 2)
+    # 3. Couplet Pitch Lift & Landing Tuning (Strictly bounded in Hz)
+    if pitch_delta < 2.0:
+        mutated["m1_pitch_bias"] = round(min(3.0, mutated.get("m1_pitch_bias", 1.5) + 0.4), 1)
+        mutated["m2_pitch_bias"] = round(max(-3.5, mutated.get("m2_pitch_bias", -2.0) - 0.4), 1)
+        mutated["ritardando_factor"] = round(max(0.90, mutated.get("ritardando_factor", 0.95) - 0.02), 2)
         
     return mutated
 
@@ -325,12 +325,12 @@ def update_learned_profile_success(
     alpha = 0.25 if count > 5 else 0.40
     
     updated = {
-        "waqfa_scale": round((1 - alpha) * existing.get("waqfa_scale", 1.0) + alpha * winning_profile.get("waqfa_scale", 1.0), 2),
-        "m1_pitch_bias": round((1 - alpha) * existing.get("m1_pitch_bias", 2.2) + alpha * winning_profile.get("m1_pitch_bias", 2.2), 1),
-        "m2_pitch_bias": round((1 - alpha) * existing.get("m2_pitch_bias", -3.5) + alpha * winning_profile.get("m2_pitch_bias", -3.5), 1),
-        "ritardando_factor": round((1 - alpha) * existing.get("ritardando_factor", 0.92) + alpha * winning_profile.get("ritardando_factor", 0.92), 2),
-        "speed_bias": round((1 - alpha) * existing.get("speed_bias", 0.0) + alpha * winning_profile.get("speed_bias", 0.0), 3),
-        "learned_score": round((1 - alpha) * existing.get("learned_score", 88.0) + alpha * score, 1),
+        "waqfa_scale": round(max(0.80, min(1.30, (1 - alpha) * existing.get("waqfa_scale", 1.0) + alpha * winning_profile.get("waqfa_scale", 1.0))), 2),
+        "m1_pitch_bias": round(max(0.0, min(3.0, (1 - alpha) * existing.get("m1_pitch_bias", 1.5) + alpha * winning_profile.get("m1_pitch_bias", 1.5))), 1),
+        "m2_pitch_bias": round(max(-3.5, min(0.0, (1 - alpha) * existing.get("m2_pitch_bias", -2.0) + alpha * winning_profile.get("m2_pitch_bias", -2.0))), 1),
+        "ritardando_factor": round(max(0.90, min(1.0, (1 - alpha) * existing.get("ritardando_factor", 0.95) + alpha * winning_profile.get("ritardando_factor", 0.95))), 2),
+        "speed_bias": round(max(-0.06, min(0.06, (1 - alpha) * existing.get("speed_bias", 0.0) + alpha * winning_profile.get("speed_bias", 0.0))), 3),
+        "learned_score": round(max(70.0, min(99.0, (1 - alpha) * existing.get("learned_score", 88.0) + alpha * score)), 1),
         "sample_count": count
     }
     
@@ -353,12 +353,12 @@ def apply_user_cadence_feedback(
         prof["learned_score"] = min(99.0, prof.get("learned_score", 88.0) + 2.0)
         prof["sample_count"] = prof.get("sample_count", 0) + 2
     elif action == "retune":
-        # Deepen poetic characteristics
-        prof["waqfa_scale"] = round(min(1.35, prof.get("waqfa_scale", 1.0) * 1.10), 2)
-        prof["m1_pitch_bias"] = round(prof.get("m1_pitch_bias", 2.2) + 0.6, 1)
-        prof["m2_pitch_bias"] = round(prof.get("m2_pitch_bias", -3.5) - 0.6, 1)
-        prof["ritardando_factor"] = round(max(0.86, prof.get("ritardando_factor", 0.92) - 0.02), 2)
-        prof["speed_bias"] = round(prof.get("speed_bias", 0.0) - 0.02, 3)
+        # Deepen poetic characteristics safely bounded
+        prof["waqfa_scale"] = round(min(1.25, prof.get("waqfa_scale", 1.0) * 1.08), 2)
+        prof["m1_pitch_bias"] = round(min(2.5, prof.get("m1_pitch_bias", 1.5) + 0.3), 1)
+        prof["m2_pitch_bias"] = round(max(-3.0, prof.get("m2_pitch_bias", -2.0) - 0.3), 1)
+        prof["ritardando_factor"] = round(max(0.90, prof.get("ritardando_factor", 0.95) - 0.02), 2)
+        prof["speed_bias"] = round(max(-0.05, min(0.05, prof.get("speed_bias", 0.0) - 0.02)), 3)
         prof["learned_score"] = 85.0
         
     profiles[voice_id] = prof
