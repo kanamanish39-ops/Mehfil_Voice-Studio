@@ -1,74 +1,69 @@
-@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600;1,700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Serif+Devanagari:wght@400;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;0,900;1,600;1,700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap');
 
 /* ==========================================================================
-   Sufi Raat (Serene Spiritual Midnight) Design Tokens
-   Primary Palette: Deep Cypress, Dark Jade Slate, Luminous Emerald & Soft Moonlight
+   Purana Kagaz (Aged Parchment & Fountain Ink) Design Tokens
+   Primary Accent: #9A3412 (Sepia Rust)
+   Secondary Accent: #B45309 (Warm Ochre / Brass)
    ========================================================================== */
 :root {
-  --canvas-bg: #04110E;           /* Deep Cypress Night */
-  --card-bg: #0A1F1A;             /* Dark Jade Slate */
-  --card-border: #153B32;
-  --card-border-hover: rgba(16, 185, 129, 0.45);
+  --canvas-bg: #EFE5D8;           /* Warm Aged Parchment */
+  --card-bg: #FAF6EE;             /* Soft Cream Handmade Paper */
+  --card-border: #D6C7B2;
+  --card-border-hover: rgba(154, 52, 18, 0.50);
   
-  --emerald-primary: #10B981;     /* Emerald Noor */
-  --emerald-dark: #059669;
-  --emerald-light: #34D399;
-  --emerald-subtle: rgba(16, 185, 129, 0.15);
+  --sepia-primary: #9A3412;       /* Sepia Rust */
+  --sepia-dark: #7C2D12;
+  --sepia-light: #C2410C;
+  --sepia-subtle: rgba(154, 52, 18, 0.10);
   
-  --moonlight-gold: #FCD34D;      /* Soft Moonlight Gold */
-  --moonlight-subtle: rgba(252, 211, 77, 0.12);
-  --moonlight-border: rgba(252, 211, 77, 0.40);
-
-  /* Legacy aliases for backward compatibility */
-  --amber-primary: #10B981;
-  --amber-dark: #059669;
-  --sepia-primary: #10B981;
-  --sepia-dark: #059669;
-  --sepia-light: #34D399;
-  --sepia-subtle: rgba(16, 185, 129, 0.15);
-  --ochre-accent: #FCD34D;
+  --ochre-accent: #B45309;        /* Warm Ochre / Brass */
+  --amber-primary: #9A3412;       /* Aliased for legacy references */
+  --amber-dark: #7C2D12;
+  --emerald-primary: #15803D;
+  --emerald-dark: #166534;
   
-  --text-primary: #ECFDF5;        /* Luminous Mint-Ivory */
-  --text-reading: #D1FAE5;        /* Secondary Poetic Reading */
-  --text-muted: #6B9080;          /* Muted Moss & Cypress */
-  --text-muted-light: rgba(110, 231, 183, 0.70);
+  --ink-primary: #1F1A17;         /* Deep Charcoal Fountain Ink */
+  --ink-espresso: #4A3D33;        /* Warm Espresso */
+  --ink-muted: #7A6858;           /* Faded Sepia */
   
-  --input-well: #061612;          /* Recessed Deep Cypress Well */
-  --input-border: #153B32;
-  --editor-bg: #061612;
+  --input-well: #F2E8DA;          /* Recessed Control & Input Well */
+  --input-border: #CBB9A1;
+  --editor-bg: #FCF9F2;           /* Cream Ruled Writing Sheet */
   
-  --danger-accent: #EF4444;
+  --danger-accent: #B91C1C;
 }
 
 body {
   font-family: 'Inter', sans-serif;
   background-color: var(--canvas-bg);
-  color: var(--text-primary);
-  /* Serene Top-Center Moonlight-Emerald Radial Glow */
-  background-image: radial-gradient(circle at 50% 0%, rgba(16, 185, 129, 0.09) 0%, rgba(4, 17, 14, 1) 72%);
+  color: var(--ink-primary);
+  /* Pure CSS Paper-Edge Vignette & Subtle Warm Grain Texture */
+  background-image: 
+    radial-gradient(circle at 50% 20%, #F5EDE2 0%, #E7D9C6 100%),
+    repeating-radial-gradient(circle at 17% 23%, rgba(122, 104, 88, 0.02) 0px, rgba(122, 104, 88, 0.02) 1px, transparent 1px, transparent 4px);
   background-attachment: fixed;
   min-height: 100vh;
 }
 
 /* Typography Classes */
 .font-serif-brand {
-  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-family: 'Playfair Display', Georgia, serif;
 }
 
 .poetry-font {
-  font-family: 'Noto Serif Devanagari', 'Tiro Devanagari Hindi', Georgia, serif;
+  font-family: 'Tiro Devanagari Hindi', 'Noto Serif Devanagari', Georgia, serif;
 }
 
 .mono-font, .font-mono {
   font-family: 'JetBrains Mono', monospace;
 }
 
-/* Studio Dark Jade Slate Cards */
+/* Studio Diary Sheet Cards */
 .studio-card {
   background: var(--card-bg);
   border: 1px solid var(--card-border);
   border-radius: 1rem;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 4px 20px rgba(68, 44, 24, 0.07), 0 1px 3px rgba(68, 44, 24, 0.04);
   transition: border-color 0.25s ease, box-shadow 0.25s ease;
 }
 
@@ -81,26 +76,26 @@ body {
   border: 1px solid var(--input-border);
 }
 
-/* Poetry Editor: Deep Cypress Well with Emerald Margin & Subtle Cadence Rules */
+/* Poetry Editor: Hand-Ruled Poet's Diary Paper */
 .poetry-editor {
-  font-family: 'Noto Serif Devanagari', 'Tiro Devanagari Hindi', Georgia, serif;
+  font-family: 'Tiro Devanagari Hindi', 'Noto Serif Devanagari', Georgia, serif;
   font-size: 17px;
-  line-height: 33px; /* Exact match to 33px ruled cadence */
+  line-height: 33px; /* Exact match to 33px ruled lines */
   letter-spacing: 0.015em;
   background-color: var(--editor-bg) !important;
-  background-image: repeating-linear-gradient(to bottom, transparent 0px, transparent 32px, rgba(16, 185, 129, 0.08) 33px) !important;
-  border-left: 4px solid var(--emerald-primary) !important;
-  color: var(--text-primary) !important;
+  background-image: repeating-linear-gradient(to bottom, transparent 0px, transparent 32px, rgba(154, 52, 18, 0.09) 33px) !important;
+  border-left: 4px solid rgba(154, 52, 18, 0.75) !important;
+  color: var(--ink-primary) !important;
 }
 
 .poetry-editor::placeholder {
-  color: rgba(107, 144, 128, 0.55);
+  color: rgba(122, 104, 88, 0.55);
 }
 
 /* Dynamic State: Pronunciation & Waqfa Script */
 .script-card-bypassed {
-  opacity: 0.65;
-  background: var(--input-well) !important;
+  opacity: 0.72;
+  background: var(--canvas-bg) !important;
   border-color: var(--card-border) !important;
   transition: all 0.3s ease;
 }
@@ -108,36 +103,36 @@ body {
 .script-card-active {
   opacity: 1;
   background: var(--card-bg) !important;
-  border-color: var(--emerald-primary) !important;
-  box-shadow: 0 0 20px rgba(16, 185, 129, 0.15);
+  border-color: rgba(154, 52, 18, 0.75) !important;
+  box-shadow: 0 0 20px rgba(154, 52, 18, 0.12);
   transition: all 0.3s ease;
 }
 
-/* Emerald Noor Hero CTA Button */
-.btn-emerald-hero, .btn-amber-hero, .btn-sepia-hero {
-  background: linear-gradient(135deg, #10B981 0%, #059669 100%);
-  color: #ECFDF5 !important;
-  box-shadow: 0 4px 18px rgba(16, 185, 129, 0.28);
+/* Sepia Rust Hero CTA Button */
+.btn-amber-hero, .btn-sepia-hero, .btn-emerald-hero, .btn-vu-hero {
+  background: linear-gradient(135deg, #9A3412 0%, #7C2D12 100%);
+  color: #FAF6EE !important;
+  box-shadow: 0 4px 18px rgba(154, 52, 18, 0.28);
   transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.btn-emerald-hero:hover, .btn-amber-hero:hover, .btn-sepia-hero:hover {
+.btn-amber-hero:hover, .btn-sepia-hero:hover, .btn-emerald-hero:hover, .btn-vu-hero:hover {
   transform: translateY(-2px);
-  box-shadow: 0 8px 24px rgba(16, 185, 129, 0.38);
-  background: linear-gradient(135deg, #34D399 0%, #10B981 100%);
+  box-shadow: 0 8px 24px rgba(154, 52, 18, 0.38);
+  background: linear-gradient(135deg, #C2410C 0%, #9A3412 100%);
   color: #FFFFFF !important;
 }
 
-.btn-emerald-hero:active, .btn-amber-hero:active, .btn-sepia-hero:active {
+.btn-amber-hero:active, .btn-sepia-hero:active, .btn-emerald-hero:active, .btn-vu-hero:active {
   transform: translateY(0);
 }
 
-/* Tactile Toggle Switch (Deep Cypress & Emerald Noor) */
+/* Tactile Toggle Switch (Warm Parchment & Sepia Rust) */
 .toggle-track {
   width: 48px;
   height: 26px;
-  background-color: var(--input-well);
-  border: 1px solid var(--input-border);
+  background-color: #D6C7B2;
+  border: 1px solid #CBB9A1;
   border-radius: 9999px;
   padding: 3px;
   transition: background-color 0.25s ease, border-color 0.25s ease;
@@ -148,58 +143,58 @@ body {
 .toggle-thumb {
   width: 20px;
   height: 20px;
-  background-color: #6B9080;
+  background-color: #FAF6EE;
   border-radius: 9999px;
   transition: transform 0.25s ease, background-color 0.25s ease;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 1px 4px rgba(68, 44, 24, 0.25);
 }
 
 .toggle-track.is-on {
-  background-color: var(--emerald-primary);
-  border-color: var(--emerald-dark);
+  background-color: #9A3412;
+  border-color: #7C2D12;
 }
 
 .toggle-track.is-on .toggle-thumb {
   transform: translateX(22px);
-  background-color: #ECFDF5;
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+  background-color: #FAF6EE;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3);
 }
 
 /* Voice Card Selection */
 .voice-grid-card {
-  background: var(--input-well);
-  border: 1px solid var(--card-border);
+  background: #FAF6EE;
+  border: 1px solid #D6C7B2;
   transition: all 0.2s ease;
 }
 
 .voice-grid-card:hover {
-  background: var(--card-bg);
-  border-color: rgba(16, 185, 129, 0.45);
+  background: #F5EDE2;
+  border-color: rgba(154, 52, 18, 0.45);
 }
 
 .voice-grid-card.is-selected {
-  background: rgba(16, 185, 129, 0.15) !important;
-  border-color: var(--emerald-primary) !important;
-  box-shadow: 0 0 15px rgba(16, 185, 129, 0.18) !important;
+  background: rgba(154, 52, 18, 0.10) !important;
+  border-color: #9A3412 !important;
+  box-shadow: 0 0 14px rgba(154, 52, 18, 0.18) !important;
 }
 
 /* 2x2 Persona Style Cards */
 .persona-card {
-  background: var(--input-well);
-  border: 1px solid var(--card-border);
+  background: #FAF6EE;
+  border: 1px solid #D6C7B2;
   transition: all 0.2s ease;
   cursor: pointer;
 }
 
 .persona-card:hover {
-  background: var(--card-bg);
-  border-color: rgba(16, 185, 129, 0.45);
+  background: #F5EDE2;
+  border-color: rgba(154, 52, 18, 0.45);
 }
 
 .persona-card.is-active {
-  background: rgba(16, 185, 129, 0.15) !important;
-  border-color: var(--emerald-primary) !important;
-  box-shadow: 0 0 15px rgba(16, 185, 129, 0.18) !important;
+  background: rgba(154, 52, 18, 0.10) !important;
+  border-color: #9A3412 !important;
+  box-shadow: 0 0 12px rgba(154, 52, 18, 0.18) !important;
 }
 
 /* Soundscape Pill Buttons */
@@ -207,36 +202,36 @@ body {
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   cursor: pointer;
   user-select: none;
-  background-color: var(--input-well);
-  border: 1px solid var(--card-border);
-  color: var(--text-reading);
+  background-color: #F2E8DA;
+  border: 1px solid #D6C7B2;
+  color: #4A3D33;
 }
 
 .soundscape-pill:hover {
-  border-color: rgba(16, 185, 129, 0.5) !important;
-  background-color: var(--card-bg);
-  color: var(--text-primary);
+  border-color: rgba(154, 52, 18, 0.50) !important;
+  background-color: #FAF6EE;
+  color: #1F1A17;
 }
 
 .soundscape-pill.is-active {
-  border-color: var(--emerald-primary) !important;
-  background-color: rgba(16, 185, 129, 0.15) !important;
-  color: var(--text-primary) !important;
+  border-color: #9A3412 !important;
+  background-color: rgba(154, 52, 18, 0.12) !important;
+  color: #7C2D12 !important;
   font-weight: 600;
-  box-shadow: 0 0 15px rgba(16, 185, 129, 0.18);
+  box-shadow: 0 0 10px rgba(154, 52, 18, 0.16);
 }
 
-/* Custom Sliders (Sufi Raat Theme) */
+/* Custom Sliders */
 input[type="range"] {
-  accent-color: var(--emerald-primary);
+  accent-color: #9A3412;
   cursor: pointer;
 }
 
 input[type="range"]::-webkit-slider-runnable-track {
-  background: #153B32;
+  background: #E5D7C5;
   height: 6px;
   border-radius: 9999px;
-  border: 1px solid #153B32;
+  border: 1px solid #D6C7B2;
 }
 
 input[type="range"]::-webkit-slider-thumb {
@@ -244,27 +239,27 @@ input[type="range"]::-webkit-slider-thumb {
   height: 16px;
   width: 16px;
   border-radius: 9999px;
-  background: #10B981;
+  background: #9A3412;
   margin-top: -5px;
-  box-shadow: 0 0 8px rgba(16, 185, 129, 0.5);
-  border: 2px solid #ECFDF5;
+  box-shadow: 0 0 6px rgba(154, 52, 18, 0.40);
+  border: 2px solid #FAF6EE;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 input[type="range"]::-webkit-slider-thumb:hover {
   transform: scale(1.15);
-  box-shadow: 0 0 12px rgba(252, 211, 77, 0.5);
+  box-shadow: 0 0 10px rgba(180, 83, 9, 0.50);
 }
 
 input[type="range"]:focus::-webkit-slider-thumb {
-  border-color: #FCD34D;
-  box-shadow: 0 0 10px rgba(252, 211, 77, 0.6);
+  border-color: #FAF6EE;
+  box-shadow: 0 0 10px rgba(154, 52, 18, 0.60);
 }
 
-/* Custom Scrollbars (Sufi Raat Palette) */
+/* Custom Scrollbars (Aged Parchment Palette) */
 .custom-scrollbar {
   scrollbar-width: thin;
-  scrollbar-color: #153B32 #04110E;
+  scrollbar-color: #C4B299 #EFE5D8;
 }
 
 .custom-scrollbar::-webkit-scrollbar {
@@ -273,17 +268,17 @@ input[type="range"]:focus::-webkit-slider-thumb {
 }
 
 .custom-scrollbar::-webkit-scrollbar-track {
-  background: #04110E;
+  background: #EFE5D8;
   border-radius: 4px;
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: #153B32;
+  background: #C4B299;
   border-radius: 4px;
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: #10B981;
+  background: #9A3412;
 }
 
 /* Global Fallback Scrollbars */
@@ -293,16 +288,16 @@ input[type="range"]:focus::-webkit-slider-thumb {
 }
 
 ::-webkit-scrollbar-track {
-  background: #04110E;
+  background: #EFE5D8;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #153B32;
+  background: #C4B299;
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #10B981;
+  background: #9A3412;
 }
 
 /* Equalizer Bars Animation for Audition */
@@ -315,10 +310,10 @@ input[type="range"]:focus::-webkit-slider-thumb {
 .audition-eq-bar:nth-child(3) { animation: eq-bounce-3 0.7s infinite ease-in-out 0.4s; }
 
 /* Subtle Glow Highlights */
-.glow-emerald-subtle {
-  box-shadow: 0 0 16px rgba(16, 185, 129, 0.22);
+.glow-sepia-subtle, .glow-amber-subtle, .glow-vu-subtle {
+  box-shadow: 0 0 16px rgba(154, 52, 18, 0.18);
 }
 
-.glow-moonlight-subtle {
-  box-shadow: 0 0 14px rgba(252, 211, 77, 0.25);
+.glow-ochre-subtle {
+  box-shadow: 0 0 14px rgba(180, 83, 9, 0.20);
 }
