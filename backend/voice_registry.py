@@ -3,6 +3,8 @@ import io
 import re
 import json
 import base64
+import shutil
+import logging
 import asyncio
 from pathlib import Path
 from typing import Dict, List, Any, Optional
@@ -10,6 +12,8 @@ from datetime import datetime, timezone, timedelta
 import requests
 import edge_tts
 from pydub import AudioSegment
+
+logger = logging.getLogger(__name__)
 
 from backend.config import (
     BASE_DIR,
@@ -715,9 +719,12 @@ async def generate_voice_preview(
     """
     safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', voice_id)
     preview_file = PREVIEWS_DIR / f"{safe_name}.mp3"
+    hyphen_variant = PREVIEWS_DIR / f"{safe_name.replace('_', '-')}.mp3"
+    underscore_variant = PREVIEWS_DIR / f"{safe_name.replace('-', '_')}.mp3"
 
-    if preview_file.exists() and preview_file.stat().st_size > 1000:
-        return preview_file
+    for cand in [preview_file, hyphen_variant, underscore_variant]:
+        if cand.exists() and cand.stat().st_size > 1000:
+            return cand
 
     voice_meta = resolve_voice_info(voice_id)
     engine = voice_meta.get("engine", "edge_tts")
@@ -729,31 +736,75 @@ async def generate_voice_preview(
 
     if engine == "sarvam":
         effective_key = sarvam_api_key or os.environ.get("SARVAM_API_KEY", "")
-        if not effective_key.strip():
-            raise ValueError(f"Sarvam AI API Key is required to preview {voice_meta.get('name')}.")
+        sarvam_success = False
+        raw_seg = None
 
-        speaker = voice_meta.get("speaker", "abhilash")
-        payload = {
-            "inputs": [SIGNATURE_PREVIEW_LINE_HINDI],
-            "target_language_code": "hi-IN",
-            "speaker": speaker,
-            "pitch": round(pitch_offset / 20.0, 2),
-            "pace": 0.85,
-            "loudness": 1.0,
-            "speech_sample_rate": 22050,
-            "enable_preprocessing": True,
-            "model": SARVAM_DEFAULT_MODEL
-        }
-        headers = {
-            "api-subscription-key": effective_key.strip(),
-            "Content-Type": "application/json"
-        }
-        res = requests.post(SARVAM_API_URL, json=payload, headers=headers, timeout=20)
-        if res.status_code != 200:
-            raise RuntimeError(f"Sarvam preview error: {res.text}")
-        data = res.json()
-        b64_audio = data.get("audios", [None])[0] or data.get("audio_content")
-        raw_seg = AudioSegment.from_file(io.BytesIO(base64.b64decode(b64_audio)))
+        if effective_key.strip():
+            try:
+                speaker = voice_meta.get("speaker", "abhilash")
+                payload = {
+                    "inputs": [SIGNATURE_PREVIEW_LINE_HINDI],
+                    "target_language_code": "hi-IN",
+                    "speaker": speaker,
+                    "pitch": round(pitch_offset / 20.0, 2),
+                    "pace": 0.85,
+                    "loudness": 1.0,
+                    "speech_sample_rate": 22050,
+                    "enable_preprocessing": True,
+                    "model": SARVAM_DEFAULT_MODEL
+                }
+                headers = {
+                    "api-subscription-key": effective_key.strip(),
+                    "Content-Type": "application/json"
+                }
+                res = requests.post(SARVAM_API_URL, json=payload, headers=headers, timeout=15)
+                if res.status_code == 200:
+                    data = res.json()
+                    b64_audio = data.get("audios", [None])[0] or data.get("audio_content")
+                    if b64_audio:
+                        raw_seg = AudioSegment.from_file(io.BytesIO(base64.b64decode(b64_audio)))
+                        sarvam_success = True
+                else:
+                    logger.warning(f"Sarvam preview API status {res.status_code}: {res.text}")
+            except Exception as e:
+                logger.warning(f"Sarvam preview API call failed: {e}")
+
+        # If Sarvam key missing or API call failed, synthesize demo audition with matching Indian voice
+        if not sarvam_success or raw_seg is None:
+            gender = voice_meta.get("gender", "male")
+            speaker = voice_meta.get("speaker", "abhilash").lower()
+            if gender == "female":
+                if speaker in ["anushka", "arya"]:
+                    fallback_voice = "hi-IN-SwaraNeural"
+                    synth_pitch = 0
+                else:
+                    fallback_voice = "en-IN-NeerjaNeural"
+                    synth_pitch = -2
+            else:
+                if speaker in ["abhilash", "hitesh"]:
+                    fallback_voice = "hi-IN-MadhurNeural"
+                    synth_pitch = -4
+                else:
+                    fallback_voice = "en-IN-PrabhatNeural"
+                    synth_pitch = -2
+
+            text_to_speak = SIGNATURE_PREVIEW_LINE_HINDI if fallback_voice.startswith("hi-") else devanagari_to_roman_hinglish(SIGNATURE_PREVIEW_LINE_HINDI)
+            audio_bytes = bytearray()
+            try:
+                comm = edge_tts.Communicate(text=text_to_speak, voice=fallback_voice, rate="-10%", pitch=f"{synth_pitch:+d}Hz")
+                async for chunk in comm.stream():
+                    if chunk["type"] == "audio":
+                        audio_bytes.extend(chunk["data"])
+            except Exception:
+                pass
+
+            if not audio_bytes:
+                comm = edge_tts.Communicate(text=text_to_speak, voice=fallback_voice)
+                async for chunk in comm.stream():
+                    if chunk["type"] == "audio":
+                        audio_bytes.extend(chunk["data"])
+
+            raw_seg = AudioSegment.from_file(io.BytesIO(audio_bytes), format="mp3")
     else:
         # Edge-TTS
         if locale.startswith("ur-") or actual_voice.startswith("ur-"):
@@ -796,4 +847,12 @@ async def generate_voice_preview(
     mastered = mastered.fade_in(50).fade_out(150)
 
     mastered.export(str(preview_file), format="mp3", bitrate="192k")
+    try:
+        if "_" in safe_name:
+            shutil.copyfile(str(preview_file), str(hyphen_variant))
+        elif "-" in safe_name:
+            shutil.copyfile(str(preview_file), str(underscore_variant))
+    except Exception:
+        pass
+
     return preview_file

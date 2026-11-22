@@ -486,16 +486,24 @@ async function auditionVoice(voiceId) {
   const auditionAudio = document.getElementById("voiceAuditionAudio");
   if (!auditionAudio) return;
 
+  // Stop currently playing audition
   if (currentAuditionVoiceId === voiceId) {
     auditionAudio.pause();
     auditionAudio.currentTime = 0;
+    if (auditionAudio.src && auditionAudio.src.startsWith("blob:")) {
+      URL.revokeObjectURL(auditionAudio.src);
+    }
     resetAuditionButtons();
     currentAuditionVoiceId = null;
     renderVoiceCards();
     return;
   }
 
+  // Switch to new audition
   auditionAudio.pause();
+  if (auditionAudio.src && auditionAudio.src.startsWith("blob:")) {
+    URL.revokeObjectURL(auditionAudio.src);
+  }
   resetAuditionButtons();
   currentAuditionVoiceId = voiceId;
   renderVoiceCards();
@@ -504,12 +512,57 @@ async function auditionVoice(voiceId) {
     const sarvamKey = document.getElementById("sarvamApiKey") ? document.getElementById("sarvamApiKey").value.trim() : "";
     const url = `/api/voices/preview?voice_id=${encodeURIComponent(voiceId)}${sarvamKey ? `&sarvam_api_key=${encodeURIComponent(sarvamKey)}` : ""}&t=${Date.now()}`;
 
-    auditionAudio.src = url;
-    auditionAudio.load();
+    const res = await fetch(url);
+    if (!res.ok) {
+      let errDetail = `Audition request failed (${res.status})`;
+      try {
+        const errJson = await res.json();
+        if (errJson && errJson.detail) errDetail = errJson.detail;
+      } catch (_) {}
+
+      showErrorToast(`Audition notice: ${errDetail}`);
+
+      // If Sarvam key is missing or invalid, open drawer and highlight input
+      if (voiceId.startsWith("sarvam") || errDetail.toLowerCase().includes("sarvam")) {
+        const sarvamContainer = document.getElementById("sarvamKeyContainer");
+        if (sarvamContainer) sarvamContainer.classList.remove("hidden");
+        const sarvamInput = document.getElementById("sarvamApiKey");
+        if (sarvamInput) {
+          sarvamInput.focus();
+          sarvamInput.classList.add("ring-2", "ring-purple-400");
+          setTimeout(() => sarvamInput.classList.remove("ring-2", "ring-purple-400"), 3000);
+        }
+      }
+
+      resetAuditionButtons();
+      currentAuditionVoiceId = null;
+      renderVoiceCards();
+      return;
+    }
+
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    auditionAudio.src = objectUrl;
+
+    auditionAudio.onended = () => {
+      URL.revokeObjectURL(objectUrl);
+      resetAuditionButtons();
+      currentAuditionVoiceId = null;
+      renderVoiceCards();
+    };
+
+    auditionAudio.onerror = (e) => {
+      URL.revokeObjectURL(objectUrl);
+      console.warn("Audition audio element error:", e);
+      resetAuditionButtons();
+      currentAuditionVoiceId = null;
+      renderVoiceCards();
+    };
+
     await auditionAudio.play();
   } catch (err) {
     console.error("Audition playback error:", err);
-    showErrorToast(`Audition failed: ${err.message}`);
+    showErrorToast(`Audition notice: ${err.message}`);
     resetAuditionButtons();
     currentAuditionVoiceId = null;
     renderVoiceCards();
