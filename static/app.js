@@ -204,7 +204,7 @@ function updateAutoFormatUI() {
   if (autoFormatEnabled) {
     track.classList.add("is-on");
     label.innerText = "ON";
-    label.className = "text-xs font-mono font-bold text-amber-400";
+    label.className = "text-xs font-mono font-bold text-[#9A3412]";
 
     if (card) {
       card.classList.remove("script-card-bypassed");
@@ -212,13 +212,13 @@ function updateAutoFormatUI() {
     }
     if (statusBadge) {
       statusBadge.innerText = "Active — Reciting Formatted Poetic Script";
-      statusBadge.className = "text-[11px] font-mono px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 font-semibold";
+      statusBadge.className = "text-[11px] font-mono px-2.5 py-1 rounded-full bg-[#FAF6EE] border border-[#9A3412] text-[#7C2D12] font-semibold";
     }
     if (reformatBtn) reformatBtn.classList.remove("hidden");
   } else {
     track.classList.remove("is-on");
     label.innerText = "OFF";
-    label.className = "text-xs font-mono font-bold text-slate-400";
+    label.className = "text-xs font-mono font-bold text-[#7A6858]";
 
     if (card) {
       card.classList.remove("script-card-active");
@@ -226,7 +226,7 @@ function updateAutoFormatUI() {
     }
     if (statusBadge) {
       statusBadge.innerText = "Bypassed — Reciting verbatim from Paste Shayari";
-      statusBadge.className = "text-[11px] font-mono px-2.5 py-1 rounded-full bg-slate-900 border border-slate-700 text-slate-400";
+      statusBadge.className = "text-[11px] font-mono px-2.5 py-1 rounded-full bg-[#EFE5D8] border border-[#D6C7B2] text-[#7A6858]";
     }
     if (reformatBtn) reformatBtn.classList.add("hidden");
   }
@@ -369,9 +369,9 @@ function renderVoiceCards() {
 
   if (filtered.length === 0) {
     container.innerHTML = `
-      <div class="col-span-full text-center py-6 text-slate-500 text-xs">
+      <div class="col-span-full text-center py-6 text-[#7A6858] text-xs">
         <p>No Indian voices match your current search.</p>
-        <button onclick="clearVoiceSearch(); setVoiceFilter('all')" class="mt-2 text-amber-400 hover:underline">
+        <button onclick="clearVoiceSearch(); setVoiceFilter('all')" class="mt-2 text-[#9A3412] hover:underline font-semibold">
           Reset filters
         </button>
       </div>
@@ -403,26 +403,26 @@ function renderVoiceCards() {
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="text-xs">${genderIcon}</span>
-              <strong class="text-xs truncate ${isSelected ? "text-amber-400 font-bold" : "text-white"}">
+              <strong class="text-xs truncate ${isSelected ? "text-[#7C2D12] font-bold" : "text-[#1F1A17]"}">
                 ${voice.short_name || voice.name || voice.id}
               </strong>
               <span class="text-[9px] px-1.5 py-0.2 rounded font-mono ${
-                isUrdu ? "bg-emerald-950 text-emerald-300 border border-emerald-800" : "bg-slate-900 text-slate-300 border border-slate-700"
+                isUrdu ? "bg-emerald-100 text-emerald-800 border border-emerald-300" : "bg-[#F2E8DA] text-[#4A3D33] border border-[#D6C7B2]"
               }">
                 ${langBadge}
               </span>
-              <span class="text-[9px] px-1.5 py-0.2 rounded font-mono bg-purple-950/60 text-purple-300 border border-purple-800/60">
+              <span class="text-[9px] px-1.5 py-0.2 rounded font-mono bg-[#9A3412]/10 text-[#7C2D12] border border-[#9A3412]/20">
                 ${archetype}${semitones ? ` • ${semitones}` : ""}
               </span>
               ${
                 voice.is_poetic_pick
-                  ? `<span class="text-[9px] bg-amber-500/20 text-amber-400 border border-amber-500/40 px-1 rounded font-mono">⭐ PICK</span>`
+                  ? `<span class="text-[9px] bg-amber-100 text-[#9A3412] border border-amber-300 px-1 rounded font-mono font-bold">⭐ PICK</span>`
                   : ""
               }
             </div>
 
             <!-- Timbre description -->
-            <p class="text-[10px] text-slate-400 mt-1 line-clamp-1 italic">
+            <p class="text-[10px] text-[#7A6858] mt-1 line-clamp-1 italic">
               ${voice.persona || "Expressive Indian poetic voice"}
             </p>
           </div>
@@ -431,23 +431,23 @@ function renderVoiceCards() {
           <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
             <!-- Pin Button -->
             <button type="button" onclick="togglePinVoice('${voice.id}')" title="${isPinned ? "Unpin voice" : "Pin voice to top"}"
-              class="p-1 rounded text-xs transition ${isPinned ? "text-amber-400" : "text-slate-600 hover:text-slate-300"}">
+              class="p-1 rounded text-xs transition ${isPinned ? "text-[#9A3412]" : "text-[#CBB9A1] hover:text-[#7A6858]"}">
               ★
             </button>
 
             <!-- Audition Sample Button -->
             <button type="button" id="audition-btn-${voice.id}" onclick="auditionVoice('${voice.id}')" title="Audition Signature Line (मेरी मुस्कान...)"
-              class="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border ${
-                isAuditioning ? "border-amber-400 text-amber-400" : "border-slate-700 text-slate-300 hover:text-amber-400"
+              class="px-2 py-0.5 rounded bg-[#FAF6EE] hover:bg-[#F2E8DA] border ${
+                isAuditioning ? "border-[#9A3412] text-[#9A3412]" : "border-[#D6C7B2] text-[#4A3D33] hover:text-[#9A3412]"
               } text-[10px] font-mono flex items-center gap-1 transition">
               ${
                 isAuditioning
                   ? `<div class="flex items-end gap-0.5 h-3 py-0.5">
-                       <span class="w-0.5 bg-amber-400 rounded-full audition-eq-bar"></span>
-                       <span class="w-0.5 bg-amber-400 rounded-full audition-eq-bar"></span>
-                       <span class="w-0.5 bg-amber-400 rounded-full audition-eq-bar"></span>
+                       <span class="w-0.5 bg-[#9A3412] rounded-full audition-eq-bar"></span>
+                       <span class="w-0.5 bg-[#9A3412] rounded-full audition-eq-bar"></span>
+                       <span class="w-0.5 bg-[#9A3412] rounded-full audition-eq-bar"></span>
                      </div>
-                     <span>Stop</span>`
+                     <span class="font-bold">Stop</span>`
                   : `<span>▶ Sample</span>`
               }
             </button>
@@ -595,12 +595,12 @@ function resetAuditionButtons() {
 function setVoiceFilter(filterType) {
   activeVoiceFilter = filterType;
   document.querySelectorAll(".voice-filter-pill").forEach(pill => {
-    pill.className = "voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-slate-950 text-slate-400 hover:text-white border border-slate-800 shrink-0 cursor-pointer";
+    pill.className = "voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#F2E8DA] text-[#4A3D33] hover:text-[#1F1A17] border border-[#D6C7B2] shrink-0 cursor-pointer";
   });
 
   const activePill = document.getElementById(`filter-${filterType}`);
   if (activePill) {
-    activePill.className = "voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-slate-800 text-amber-400 border border-amber-500/40 shrink-0 cursor-pointer";
+    activePill.className = "voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#9A3412]/15 text-[#7C2D12] border border-[#9A3412]/50 shrink-0 cursor-pointer font-semibold";
   }
 
   renderVoiceCards();
@@ -697,13 +697,13 @@ function selectSoundscape(id) {
 
 function updateSoundscapePillUI(activeId) {
   document.querySelectorAll(".soundscape-pill").forEach(pill => {
-    pill.classList.remove("is-active", "border-amber-500", "bg-amber-500/15", "text-amber-200");
-    pill.classList.add("border-slate-800", "bg-slate-950/80", "text-slate-400");
+    pill.classList.remove("is-active", "border-[#9A3412]", "bg-[#9A3412]/12", "text-[#7C2D12]");
+    pill.classList.add("border-[#D6C7B2]", "bg-[#F2E8DA]", "text-[#4A3D33]");
   });
   const activePill = document.getElementById(`soundscape-pill-${activeId}`);
   if (activePill) {
-    activePill.classList.remove("border-slate-800", "bg-slate-950/80", "text-slate-400");
-    activePill.classList.add("is-active", "border-amber-500", "bg-amber-500/15", "text-amber-200");
+    activePill.classList.remove("border-[#D6C7B2]", "bg-[#F2E8DA]", "text-[#4A3D33]");
+    activePill.classList.add("is-active", "border-[#9A3412]", "bg-[#9A3412]/12", "text-[#7C2D12]");
   }
 }
 
@@ -748,13 +748,13 @@ function previewSoundscape() {
     player.play().then(() => {
       isSoundscapeTesting = true;
       if (icon) icon.innerText = "⏹";
-      if (btn) btn.classList.add("border-amber-400");
+      if (btn) btn.classList.add("border-[#9A3412]");
       setTimeout(() => {
         if (isSoundscapeTesting) {
           player.pause();
           isSoundscapeTesting = false;
           if (icon) icon.innerText = "▶";
-          if (btn) btn.classList.remove("border-amber-400");
+          if (btn) btn.classList.remove("border-[#9A3412]");
         }
       }, 5000);
     }).catch(err => {
@@ -765,13 +765,13 @@ function previewSoundscape() {
     player.pause();
     isSoundscapeTesting = false;
     if (icon) icon.innerText = "▶";
-    if (btn) btn.classList.remove("border-amber-400");
+    if (btn) btn.classList.remove("border-[#9A3412]");
   }
 
   player.onended = () => {
     isSoundscapeTesting = false;
     if (icon) icon.innerText = "▶";
-    if (btn) btn.classList.remove("border-amber-400");
+    if (btn) btn.classList.remove("border-[#9A3412]");
   };
 }
 
@@ -906,8 +906,8 @@ function setupWaveformCanvas() {
         const y = (height - barHeight) / 2;
 
         const grad = ctx.createLinearGradient(0, y, 0, y + barHeight);
-        grad.addColorStop(0, "#F59E0B");
-        grad.addColorStop(1, "#D97706");
+        grad.addColorStop(0, "#9A3412");
+        grad.addColorStop(1, "#C2410C");
 
         ctx.fillStyle = grad;
         ctx.beginPath();
@@ -926,7 +926,7 @@ function setupWaveformCanvas() {
         const h = 4 + Math.sin(i * 0.3) * 2;
         const x = i * (barWidth + 2.5);
         const y = (height - h) / 2;
-        ctx.fillStyle = "rgba(71, 85, 105, 0.45)";
+        ctx.fillStyle = "rgba(154, 52, 18, 0.22)";
         ctx.beginPath();
         if (ctx.roundRect) {
           ctx.roundRect(x, y, barWidth, h, 2);
@@ -1225,8 +1225,8 @@ async function generateSpeech() {
     if (rhythmScoreBadge) {
       rhythmScoreBadge.innerText = `${finalScore}/100`;
       rhythmScoreBadge.className = (finalScore >= 88)
-        ? "text-sm font-black text-emerald-400 bg-slate-900 px-2.5 py-1 rounded-lg border border-emerald-500/50 font-mono"
-        : "text-sm font-black text-amber-400 bg-slate-900 px-2.5 py-1 rounded-lg border border-amber-500/50 font-mono";
+        ? "text-sm font-black text-emerald-800 bg-[#F2E8DA] px-2.5 py-1 rounded-lg border border-emerald-600/40 font-mono"
+        : "text-sm font-black text-[#9A3412] bg-[#F2E8DA] px-2.5 py-1 rounded-lg border border-[#9A3412]/40 font-mono";
     }
 
     if (rhythmAssessmentText) {
@@ -1261,7 +1261,7 @@ async function generateSpeech() {
 
     if (rhythmQualityIndicator) {
       rhythmQualityIndicator.innerText = (finalScore >= 88) ? "✨ Taht-ul-Lafz Verified" : "🎛️ Retune Recommended";
-      rhythmQualityIndicator.className = (finalScore >= 88) ? "text-emerald-400 font-bold" : "text-amber-400 font-bold";
+      rhythmQualityIndicator.className = (finalScore >= 88) ? "text-emerald-800 font-bold" : "text-[#9A3412] font-bold";
     }
 
     // Update mini player voice & score badge
