@@ -297,7 +297,25 @@ function refreshVoiceRegistry() {
   loadVoices(true);
 }
 
-// Filtered and Sorted Voices
+// Language Rank for Poetic Sorting: Hindi (0) -> Urdu (1) -> Hinglish (2)
+function getVoiceLanguageRank(voice) {
+  const locale = (voice.locale || "").toLowerCase();
+  const label = (voice.language_label || "").toLowerCase();
+  const tag = (voice.accent_tag || "").toLowerCase();
+
+  // 1. Hindi (hi-IN, or label/tag contains hindi)
+  if (locale.startsWith("hi") || label.includes("hindi") || tag.includes("hindi")) {
+    return 0;
+  }
+  // 2. Urdu (ur-IN, ur-PK, or label/tag contains urdu)
+  if (locale.startsWith("ur") || label.includes("urdu") || tag.includes("urdu")) {
+    return 1;
+  }
+  // 3. Hinglish / English (en-IN or label contains hinglish/english)
+  return 2;
+}
+
+// Filtered and Sorted Voices: Male first, Female second, then by Language
 function getFilteredAndSortedVoices() {
   return allVoices.filter(v => {
     // 1. Filter Category
@@ -326,25 +344,40 @@ function getFilteredAndSortedVoices() {
 
     return true;
   }).sort((a, b) => {
-    // Pinned voices first
+    // 0. Pinned voices first
     const aPinned = pinnedVoiceIds.includes(a.id);
     const bPinned = pinnedVoiceIds.includes(b.id);
     if (aPinned && !bPinned) return -1;
     if (!aPinned && bPinned) return 1;
 
-    // Poetic picks next
+    // 1. Primary Sort: Male voices first (0), Female voices second (1)
+    const aGender = (a.gender === "male") ? 0 : 1;
+    const bGender = (b.gender === "male") ? 0 : 1;
+    if (aGender !== bGender) {
+      return aGender - bGender;
+    }
+
+    // 2. Secondary Sort: Language (Hindi 0 -> Urdu 1 -> Hinglish 2)
+    const aLang = getVoiceLanguageRank(a);
+    const bLang = getVoiceLanguageRank(b);
+    if (aLang !== bLang) {
+      return aLang - bLang;
+    }
+
+    // 3. Poetic picks next
     if (a.is_poetic_pick && !b.is_poetic_pick) return -1;
     if (!a.is_poetic_pick && b.is_poetic_pick) return 1;
 
-    // Poetic score
+    // 4. Poetic score descending
     if ((b.poetic_score || 0) !== (a.poetic_score || 0)) {
       return (b.poetic_score || 0) - (a.poetic_score || 0);
     }
 
+    // 5. Signature default voice tie-breaker
     if (a.id === "hi-IN-MadhurNeural") return -1;
     if (b.id === "hi-IN-MadhurNeural") return 1;
 
-    return 0;
+    return (a.short_name || a.name || "").localeCompare(b.short_name || b.name || "");
   });
 }
 
@@ -379,21 +412,60 @@ function renderVoiceCards() {
     return;
   }
 
-  container.innerHTML = filtered.map(voice => {
+  let lastGender = null;
+  let cardsHtml = "";
+
+  filtered.forEach(voice => {
     const isSelected = (voice.id === selectedVoiceId);
     const isPinned = pinnedVoiceIds.includes(voice.id);
     const isAuditioning = (currentAuditionVoiceId === voice.id);
+    const gender = voice.gender || "male";
+
+    // Section Header when browsing All or Picks and gender changes
+    if (gender !== lastGender && (activeVoiceFilter === "all" || activeVoiceFilter === "poetic_picks")) {
+      lastGender = gender;
+      const isMale = (gender === "male");
+      const sectionCount = filtered.filter(v => (v.gender || "male") === gender).length;
+      cardsHtml += `
+        <div class="col-span-full ${isMale ? "pt-0.5" : "pt-2.5"} pb-1 flex items-center justify-between border-b border-[#D6C7B2]/70 text-[11px] font-mono select-none">
+          <span class="flex items-center gap-1.5 font-bold text-[#7C2D12]">
+            <span>${isMale ? "🎙️" : "🌹"}</span>
+            <span class="uppercase tracking-wider">${isMale ? "Male Voices (पुरुष स्वर)" : "Female Voices (स्त्री स्वर)"}</span>
+            <span class="text-[10px] text-[#7A6858] font-normal font-sans">(${sectionCount} voices)</span>
+          </span>
+          <span class="text-[10px] text-[#7A6858] hidden sm:inline">Hindi → Urdu → Hinglish</span>
+        </div>
+      `;
+    }
 
     const isUrdu = (voice.locale && voice.locale.startsWith("ur")) ||
-                   (voice.accent_tag && voice.accent_tag.toLowerCase().includes("urdu"));
-    const langBadge = isUrdu ? "URDU" : (voice.engine === "sarvam" ? "SARVAM" : (voice.locale ? voice.locale.toUpperCase() : "HI-IN"));
+                   (voice.accent_tag && voice.accent_tag.toLowerCase().includes("urdu")) ||
+                   (voice.language_label && voice.language_label.toLowerCase().includes("urdu"));
+    const isHinglish = (voice.locale && voice.locale.startsWith("en")) ||
+                       (voice.language_label && voice.language_label.toLowerCase().includes("hinglish"));
+    const isSarvam = (voice.engine === "sarvam");
+
+    let langBadge = "HINDI";
+    let langBadgeClass = "bg-amber-100 text-[#9A3412] border border-amber-300 font-semibold";
+
+    if (isUrdu) {
+      langBadge = "URDU";
+      langBadgeClass = "bg-emerald-100 text-emerald-800 border border-emerald-300 font-semibold";
+    } else if (isSarvam) {
+      langBadge = "SARVAM";
+      langBadgeClass = "bg-purple-100 text-purple-800 border border-purple-300 font-semibold";
+    } else if (isHinglish) {
+      langBadge = "HINGLISH";
+      langBadgeClass = "bg-[#F2E8DA] text-[#4A3D33] border border-[#D6C7B2]";
+    }
+
     const genderIcon = (voice.gender === "female") ? "🌹" : "🎙️";
     const archetype = getVoiceArchetypeLabel(voice);
     const semitones = (voice.pitch_semitones !== undefined && voice.pitch_semitones !== null)
       ? (voice.pitch_semitones > 0 ? `+${voice.pitch_semitones}st` : `${voice.pitch_semitones}st`)
       : "";
 
-    return `
+    cardsHtml += `
       <div class="voice-grid-card p-2.5 rounded-xl transition cursor-pointer select-none ${
         isSelected ? "is-selected" : ""
       }" onclick="selectVoice('${voice.id}')">
@@ -406,9 +478,7 @@ function renderVoiceCards() {
               <strong class="text-xs truncate ${isSelected ? "text-[#7C2D12] font-bold" : "text-[#1F1A17]"}">
                 ${voice.short_name || voice.name || voice.id}
               </strong>
-              <span class="text-[9px] px-1.5 py-0.2 rounded font-mono ${
-                isUrdu ? "bg-emerald-100 text-emerald-800 border border-emerald-300" : "bg-[#F2E8DA] text-[#4A3D33] border border-[#D6C7B2]"
-              }">
+              <span class="text-[9px] px-1.5 py-0.2 rounded font-mono ${langBadgeClass}">
                 ${langBadge}
               </span>
               <span class="text-[9px] px-1.5 py-0.2 rounded font-mono bg-[#9A3412]/10 text-[#7C2D12] border border-[#9A3412]/20">
@@ -456,7 +526,9 @@ function renderVoiceCards() {
 
       </div>
     `;
-  }).join("");
+  });
+
+  container.innerHTML = cardsHtml;
 }
 
 function selectVoice(voiceId) {
