@@ -155,8 +155,11 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Sliders and default sample
+  // Sliders, soundscape and default sample
   updateSpeedPitchBadges();
+  updateSoundscapeVolumeBadge();
+  const initSoundscape = document.getElementById("soundscapeSelect")?.value || "rain_night";
+  updateSoundscapePillUI(initSoundscape);
   loadSample('dard');
 });
 
@@ -609,10 +612,33 @@ function updateSpeedPitchBadges() {
 // Soundscape Management
 let isSoundscapeTesting = false;
 
+function selectSoundscape(id) {
+  const select = document.getElementById("soundscapeSelect");
+  if (select) {
+    select.value = id;
+  }
+  updateSoundscapePillUI(id);
+  onSoundscapeChange();
+}
+
+function updateSoundscapePillUI(activeId) {
+  document.querySelectorAll(".soundscape-pill").forEach(pill => {
+    pill.classList.remove("is-active", "border-amber-500", "bg-amber-500/15", "text-amber-200");
+    pill.classList.add("border-slate-800", "bg-slate-950/80", "text-slate-400");
+  });
+  const activePill = document.getElementById(`soundscape-pill-${activeId}`);
+  if (activePill) {
+    activePill.classList.remove("border-slate-800", "bg-slate-950/80", "text-slate-400");
+    activePill.classList.add("is-active", "border-amber-500", "bg-amber-500/15", "text-amber-200");
+  }
+}
+
 function onSoundscapeChange() {
   const select = document.getElementById("soundscapeSelect");
   const volumeContainer = document.getElementById("soundscapeVolumeContainer");
   if (!select) return;
+
+  updateSoundscapePillUI(select.value);
 
   if (select.value === "none") {
     if (volumeContainer) volumeContainer.classList.add("opacity-40", "pointer-events-none");
@@ -625,7 +651,7 @@ function updateSoundscapeVolumeBadge() {
   const slider = document.getElementById("soundscapeVolumeSlider");
   const badge = document.getElementById("soundscapeVolumeBadge");
   if (slider && badge) {
-    badge.innerText = `${slider.value}% (Subtle Auto-Ducked)`;
+    badge.innerText = `${slider.value}%`;
   }
 }
 

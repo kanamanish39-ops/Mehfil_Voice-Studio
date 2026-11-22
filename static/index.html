@@ -105,13 +105,13 @@
   </header>
 
   <!-- Main Studio Cockpit Workspace -->
-  <main class="max-w-7xl mx-auto px-4 sm:px-6 pt-6">
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 pt-5">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
 
       <!-- ========================================== -->
       <!-- LEFT COLUMN: The Shayari Desk (7 Columns)  -->
       <!-- ========================================== -->
-      <div class="lg:col-span-7 space-y-5">
+      <div class="lg:col-span-7 space-y-4">
 
         <!-- Card 1: Paste Shayari -->
         <section class="studio-card p-5 relative overflow-hidden">
@@ -137,9 +137,9 @@
 
           <!-- Textarea Editor with Literary Typography -->
           <div class="relative">
-            <textarea id="rawInput" rows="6" 
+            <textarea id="rawInput" rows="4" 
               placeholder="अपनी शायरी यहाँ पेस्ट करें (Hindi, Urdu, or Hinglish)...&#10;&#10;जैसे:&#10;मेरी मुस्कान के पीछे भी एक राज़ है,&#10;कहने को हम एक खुली किताब हैं...&#10;लेकिन रूह में दफ़न, आज भी कुछ जज़्बात हैं।"
-              class="w-full bg-slate-950/80 border border-slate-800 focus:border-amber-500/80 focus:ring-1 focus:ring-amber-500/30 rounded-xl p-4 text-white poetry-editor transition outline-none resize-y"></textarea>
+              class="w-full bg-slate-950/80 border border-slate-800 focus:border-amber-500/80 focus:ring-1 focus:ring-amber-500/30 rounded-xl p-3.5 text-white poetry-editor min-h-[115px] leading-relaxed transition outline-none resize-y"></textarea>
           </div>
 
           <!-- Card 1 Footer Telemetry: Couplets & Lines Counter -->
@@ -245,9 +245,9 @@
 
           <!-- Editable Formatted Textarea -->
           <div class="relative">
-            <textarea id="formattedScript" rows="7" 
+            <textarea id="formattedScript" rows="4" 
               placeholder="टर्न 'Use Auto-Format' ON to generate speech with authentic Urdu Nuqtas (ज़, ख़, ग़, फ़, क़), breath commas, and couplet pauses..."
-              class="w-full bg-slate-950/90 border border-slate-800 focus:border-amber-500/80 focus:ring-1 focus:ring-amber-500/30 rounded-xl p-4 text-amber-100 poetry-editor transition outline-none resize-y"></textarea>
+              class="w-full bg-slate-950/90 border border-slate-800 focus:border-amber-500/80 focus:ring-1 focus:ring-amber-500/30 rounded-xl p-3.5 text-amber-100 poetry-editor min-h-[115px] leading-relaxed transition outline-none resize-y"></textarea>
           </div>
 
           <div class="mt-2.5 flex items-center justify-between text-[11px] text-slate-400">
@@ -256,12 +256,146 @@
           </div>
         </section>
 
+        <!-- Card 3: Background Soundscape & Auto-Ducking (Compact Left-Right Split Card) -->
+        <section class="studio-card p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="w-6 h-6 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center text-xs font-bold border border-amber-500/30">
+                3
+              </span>
+              <div>
+                <h3 class="text-white font-semibold text-sm flex items-center gap-2">
+                  <span>Background Soundscape (संगीत वातावरण)</span>
+                </h3>
+                <p class="text-[11px] text-slate-400">Ambient poetic musical atmospheres with automatic dialogue ducking</p>
+              </div>
+            </div>
+
+            <!-- Auto-Ducking Status Pill -->
+            <div class="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-mono text-emerald-400">
+              <span class="text-amber-400">⚡</span>
+              <span>-6dB Voice Ducking Active</span>
+            </div>
+          </div>
+
+          <!-- Hidden Synchronized Select for 100% JS API Compatibility -->
+          <select id="soundscapeSelect" onchange="onSoundscapeChange()" class="hidden">
+            <option value="rain_night" selected>🌧️ Midnight Rain & Thunder (मध्यरात्रि वर्षा)</option>
+            <option value="tanpura_mehfil">🪕 Classical Tanpura & Sarangi (तानपूरा व सारंगी)</option>
+            <option value="guitar_vinyl">🎸 Acoustic Guitar & Vinyl (विंटेज गिटार)</option>
+            <option value="bansuri_night">🎋 Bansuri Flute & Night Breeze (बाँसुरी व शांत पवन)</option>
+            <option value="sad_piano">🎹 Melancholic Felt Piano (दर्द भरा फेल्ट पियानो)</option>
+            <option value="cello_dramatic">🎻 Deep Cello & Cinematic Pulse (सिनेमैटिक ताल)</option>
+            <option value="none">🚫 None / A Cappella (No Background Music)</option>
+          </select>
+
+          <!-- Compact Left-Right Split Grid -->
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-center pt-0.5">
+            
+            <!-- Left Half (md:col-span-7): 2x4 Compact Single-Line Pill Grid -->
+            <div class="md:col-span-7">
+              <div class="grid grid-cols-2 gap-1.5 text-xs font-medium">
+                
+                <!-- Pill 1: Rain Night (Default Active) -->
+                <button type="button" id="soundscape-pill-rain_night" onclick="selectSoundscape('rain_night')"
+                  class="soundscape-pill is-active flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500 bg-amber-500/15 text-amber-200 text-left transition truncate">
+                  <span class="text-sm">🌧️</span>
+                  <span class="truncate">Midnight Rain</span>
+                </button>
+
+                <!-- Pill 2: Tanpura Mehfil -->
+                <button type="button" id="soundscape-pill-tanpura_mehfil" onclick="selectSoundscape('tanpura_mehfil')"
+                  class="soundscape-pill flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-950/80 text-slate-400 hover:text-white text-left transition truncate">
+                  <span class="text-sm">🪕</span>
+                  <span class="truncate">Tanpura & Sarangi</span>
+                </button>
+
+                <!-- Pill 3: Guitar Vinyl -->
+                <button type="button" id="soundscape-pill-guitar_vinyl" onclick="selectSoundscape('guitar_vinyl')"
+                  class="soundscape-pill flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-950/80 text-slate-400 hover:text-white text-left transition truncate">
+                  <span class="text-sm">🎸</span>
+                  <span class="truncate">Guitar & Vinyl</span>
+                </button>
+
+                <!-- Pill 4: Bansuri Flute -->
+                <button type="button" id="soundscape-pill-bansuri_night" onclick="selectSoundscape('bansuri_night')"
+                  class="soundscape-pill flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-950/80 text-slate-400 hover:text-white text-left transition truncate">
+                  <span class="text-sm">🎋</span>
+                  <span class="truncate">Bansuri Flute</span>
+                </button>
+
+                <!-- Pill 5: Sad Piano -->
+                <button type="button" id="soundscape-pill-sad_piano" onclick="selectSoundscape('sad_piano')"
+                  class="soundscape-pill flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-950/80 text-slate-400 hover:text-white text-left transition truncate">
+                  <span class="text-sm">🎹</span>
+                  <span class="truncate">Felt Piano</span>
+                </button>
+
+                <!-- Pill 6: Deep Cello -->
+                <button type="button" id="soundscape-pill-cello_dramatic" onclick="selectSoundscape('cello_dramatic')"
+                  class="soundscape-pill flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-950/80 text-slate-400 hover:text-white text-left transition truncate">
+                  <span class="text-sm">🎻</span>
+                  <span class="truncate">Deep Cello</span>
+                </button>
+
+                <!-- Pill 7: None (Acapella) -->
+                <button type="button" id="soundscape-pill-none" onclick="selectSoundscape('none')"
+                  class="soundscape-pill flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-800 bg-slate-950/80 text-slate-400 hover:text-white text-left transition truncate">
+                  <span class="text-sm">🚫</span>
+                  <span class="truncate">None (Acapella)</span>
+                </button>
+
+                <!-- Pill 8: Custom Studio Slot Indicator -->
+                <div class="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border border-dashed border-slate-800 text-[11px] text-slate-500 font-mono select-none">
+                  <span>✨ Studio Sound</span>
+                </div>
+
+              </div>
+            </div>
+
+            <!-- Right Half (md:col-span-5): Audition & Volume Controls -->
+            <div class="md:col-span-5 bg-slate-950/70 p-3 rounded-xl border border-slate-800/80 space-y-2.5">
+              
+              <!-- Row 1: Test BGM Toggle & Mobile Ducking Pill -->
+              <div class="flex items-center justify-between gap-2">
+                <button type="button" onclick="previewSoundscape()" id="testBgmBtn"
+                  class="flex-1 text-xs font-semibold text-amber-400 hover:text-amber-300 flex items-center justify-center gap-1.5 transition py-1.5 px-3 rounded-lg bg-slate-900 border border-slate-800 hover:border-amber-500/40 cursor-pointer shadow-sm">
+                  <span id="bgmTestIcon">▶</span> <span>Test BGM</span>
+                </button>
+
+                <div class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[11px] font-mono text-emerald-400 flex items-center gap-1 shrink-0">
+                  <span class="text-amber-400">⚡</span> -6dB
+                </div>
+              </div>
+
+              <!-- Row 2: Compact BGM Volume Slider -->
+              <div id="soundscapeVolumeContainer" class="space-y-1">
+                <div class="flex items-center justify-between text-xs">
+                  <label for="soundscapeVolumeSlider" class="text-slate-300 text-[11px] font-medium">BGM Volume</label>
+                  <span id="soundscapeVolumeBadge" class="text-[11px] font-bold text-amber-400 bg-slate-900 px-1.5 py-0.5 rounded border border-amber-500/30 font-mono">
+                    20%
+                  </span>
+                </div>
+                <input type="range" id="soundscapeVolumeSlider" min="5" max="45" value="20" step="1" oninput="updateSoundscapeVolumeBadge()"
+                  class="w-full h-1.5 bg-slate-900 rounded-lg appearance-none cursor-pointer">
+                <div class="flex justify-between text-[9px] text-slate-500 font-mono">
+                  <span>5% (Faint)</span>
+                  <span>20% (Default)</span>
+                  <span>45% (Full)</span>
+                </div>
+              </div>
+
+            </div>
+
+          </div>
+        </section>
+
       </div>
 
       <!-- ======================================================== -->
       <!-- RIGHT COLUMN: Acoustic Console & Output Deck (5 Columns) -->
       <!-- ======================================================== -->
-      <div class="lg:col-span-5 space-y-5">
+      <div class="lg:col-span-5 space-y-4">
 
         <!-- Card 1: Interactive Voice Explorer -->
         <section class="studio-card p-5 space-y-3.5">
@@ -326,8 +460,8 @@
             </div>
           </div>
 
-          <!-- Compact 2-Column Scrollable Voice Grid -->
-          <div id="voiceCardsList" class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
+          <!-- Compact 2-Column Scrollable Voice Grid (max-h-48) -->
+          <div id="voiceCardsList" class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
             <!-- Dynamically rendered by app.js -->
           </div>
 
@@ -344,7 +478,7 @@
         </section>
 
         <!-- Card 2: Reciter Style & Prosody Controls -->
-        <section class="studio-card p-5 space-y-4">
+        <section class="studio-card p-5 space-y-3.5">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">
               <span class="text-base">🎭</span>
@@ -363,51 +497,51 @@
             <option value="sargoshi">Sargoshi Whisper</option>
           </select>
 
-          <!-- 2x2 Persona Selector Grid -->
-          <div class="grid grid-cols-2 gap-2.5">
+          <!-- 2x2 Persona Selector Grid (Tightened) -->
+          <div class="grid grid-cols-2 gap-2">
             <!-- Persona 1: Mehfil-e-Shab -->
             <div id="persona-late_night_mehfil" onclick="selectPersona('late_night_mehfil')" 
-              class="persona-card p-3 rounded-xl is-active">
-              <div class="flex items-center gap-2">
-                <span class="text-base">🌙</span>
+              class="persona-card p-2.5 rounded-xl is-active">
+              <div class="flex items-center gap-1.5">
+                <span class="text-sm">🌙</span>
                 <span class="text-xs font-bold text-white">महफ़िल-ए-शब</span>
               </div>
-              <p class="text-[10px] text-slate-400 mt-1 line-clamp-1 italic">Intimate late-night soulful cadence</p>
+              <p class="text-[10px] text-slate-400 mt-0.5 truncate italic">Late-night soulful cadence</p>
             </div>
 
             <!-- Persona 2: Dard-o-Tanhai -->
             <div id="persona-dard_tanhai" onclick="selectPersona('dard_tanhai')" 
-              class="persona-card p-3 rounded-xl">
-              <div class="flex items-center gap-2">
-                <span class="text-base">🥀</span>
+              class="persona-card p-2.5 rounded-xl">
+              <div class="flex items-center gap-1.5">
+                <span class="text-sm">🥀</span>
                 <span class="text-xs font-bold text-white">दर्द-ओ-तन्हाई</span>
               </div>
-              <p class="text-[10px] text-slate-400 mt-1 line-clamp-1 italic">Deep, slow heartbreak & mourning</p>
+              <p class="text-[10px] text-slate-400 mt-0.5 truncate italic">Heartbreak & mourning</p>
             </div>
 
             <!-- Persona 3: Mushaira Stage -->
             <div id="persona-mushaira_stage" onclick="selectPersona('mushaira_stage')" 
-              class="persona-card p-3 rounded-xl">
-              <div class="flex items-center gap-2">
-                <span class="text-base">🎭</span>
+              class="persona-card p-2.5 rounded-xl">
+              <div class="flex items-center gap-1.5">
+                <span class="text-sm">🎭</span>
                 <span class="text-xs font-bold text-white">मुशायरा अंदाज़</span>
               </div>
-              <p class="text-[10px] text-slate-400 mt-1 line-clamp-1 italic">Dramatic stage lift & punchline</p>
+              <p class="text-[10px] text-slate-400 mt-0.5 truncate italic">Stage projection & punchline</p>
             </div>
 
             <!-- Persona 4: Sargoshi -->
             <div id="persona-sargoshi" onclick="selectPersona('sargoshi')" 
-              class="persona-card p-3 rounded-xl">
-              <div class="flex items-center gap-2">
-                <span class="text-base">🤫</span>
+              class="persona-card p-2.5 rounded-xl">
+              <div class="flex items-center gap-1.5">
+                <span class="text-sm">🤫</span>
                 <span class="text-xs font-bold text-white">सरगोशी</span>
               </div>
-              <p class="text-[10px] text-slate-400 mt-1 line-clamp-1 italic">Soft, whispering close-mic presence</p>
+              <p class="text-[10px] text-slate-400 mt-0.5 truncate italic">Whispering close-mic</p>
             </div>
           </div>
 
           <!-- Quick Pitch Preset Pills -->
-          <div class="space-y-1.5 pt-1">
+          <div class="space-y-1 pt-0.5">
             <span class="text-[11px] text-slate-400 font-medium">Quick Depth Presets (Clipchamp Style):</span>
             <div class="grid grid-cols-4 gap-1.5 text-xs font-mono">
               <button type="button" onclick="applyClipchampPreset('extra_low')"
@@ -429,97 +563,39 @@
             </div>
           </div>
 
-          <!-- Speed & Pitch Sliders -->
-          <div class="space-y-3.5 pt-1">
+          <!-- Speed & Pitch Sliders Side-by-Side (Single Row) -->
+          <div class="grid grid-cols-2 gap-3 pt-1">
             <!-- Speed Slider -->
-            <div>
-              <div class="flex justify-between text-xs mb-1">
-                <label for="speedSlider" class="text-slate-300 font-medium">⏱️ Speech Speed (रफ़्तार)</label>
-                <span id="speedBadge" class="text-xs font-bold text-amber-400 bg-slate-950 px-2 py-0.5 rounded border border-amber-500/30 font-mono">
+            <div class="space-y-1">
+              <div class="flex justify-between text-xs">
+                <label for="speedSlider" class="text-slate-300 font-medium text-[11px]">⏱️ Speed (रफ़्तार)</label>
+                <span id="speedBadge" class="text-[11px] font-bold text-amber-400 bg-slate-950 px-1.5 py-0.5 rounded border border-amber-500/30 font-mono">
                   0.85x
                 </span>
               </div>
               <input type="range" id="speedSlider" min="0.65" max="1.25" value="0.85" step="0.05" oninput="updateSpeedPitchBadges()"
                 class="w-full h-1.5 bg-slate-950 rounded-lg appearance-none cursor-pointer">
-              <div class="flex justify-between text-[10px] text-slate-500 mt-1 font-mono">
-                <span>0.65x (Meditative)</span>
-                <span>0.85x (Poetic)</span>
-                <span>1.0x (Normal)</span>
+              <div class="flex justify-between text-[9px] text-slate-500 font-mono">
+                <span>0.65x (Slow)</span>
                 <span>1.25x (Fast)</span>
               </div>
             </div>
 
             <!-- Pitch Slider -->
-            <div>
-              <div class="flex justify-between text-xs mb-1">
-                <label for="pitchSlider" class="text-slate-300 font-medium">🎵 Pitch / Gravitas (गंभीरता)</label>
-                <span id="pitchBadge" class="text-xs font-bold text-amber-400 bg-slate-950 px-2 py-0.5 rounded border border-amber-500/30 font-mono">
+            <div class="space-y-1">
+              <div class="flex justify-between text-xs">
+                <label for="pitchSlider" class="text-slate-300 font-medium text-[11px]">🎵 Pitch (गंभीरता)</label>
+                <span id="pitchBadge" class="text-[11px] font-bold text-amber-400 bg-slate-950 px-1.5 py-0.5 rounded border border-amber-500/30 font-mono">
                   -4Hz
                 </span>
               </div>
               <input type="range" id="pitchSlider" min="-18" max="18" value="-4" step="2" oninput="updateSpeedPitchBadges()"
                 class="w-full h-1.5 bg-slate-950 rounded-lg appearance-none cursor-pointer">
-              <div class="flex justify-between text-[10px] text-slate-500 mt-1 font-mono">
+              <div class="flex justify-between text-[9px] text-slate-500 font-mono">
                 <span>-18Hz (Deep)</span>
-                <span>-4Hz (Mehfil)</span>
-                <span>0Hz (Natural)</span>
-                <span>+18Hz (Treble)</span>
+                <span>+18Hz (High)</span>
               </div>
             </div>
-          </div>
-        </section>
-
-        <!-- Card 3: Background Soundscape & Auto-Ducking -->
-        <section class="studio-card p-5 space-y-3.5">
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <span class="text-base">🎼</span>
-              <h3 class="text-white font-semibold text-sm uppercase tracking-wider">Background Soundscape (संगीत)</h3>
-            </div>
-            <button type="button" onclick="previewSoundscape()" id="testBgmBtn"
-              class="text-xs font-medium text-amber-400 hover:text-amber-300 flex items-center gap-1.5 transition px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 hover:border-amber-500/40 cursor-pointer">
-              <span id="bgmTestIcon">▶</span> Test BGM
-            </button>
-          </div>
-
-          <!-- Soundscape Selector -->
-          <div>
-            <select id="soundscapeSelect" onchange="onSoundscapeChange()"
-              class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white focus:border-amber-500/60 outline-none cursor-pointer">
-              <option value="rain_night" selected>🌧️ Midnight Rain & Thunder (मध्यरात्रि वर्षा)</option>
-              <option value="tanpura_mehfil">🪕 Classical Tanpura & Sarangi (तानपूरा व सारंगी)</option>
-              <option value="guitar_vinyl">🎸 Acoustic Guitar & Vinyl (विंटेज गिटार)</option>
-              <option value="bansuri_night">🎋 Bansuri Flute & Night Breeze (बाँसुरी व शांत पवन)</option>
-              <option value="sad_piano">🎹 Melancholic Felt Piano (दर्द भरा फेल्ट पियानो)</option>
-              <option value="cello_dramatic">🎻 Deep Cello & Cinematic Pulse (सिनेमैटिक ताल)</option>
-              <option value="none">🚫 None / A Cappella (No Background Music)</option>
-            </select>
-          </div>
-
-          <!-- BGM Volume Slider -->
-          <div id="soundscapeVolumeContainer">
-            <div class="flex items-center justify-between text-xs mb-1">
-              <label for="soundscapeVolumeSlider" class="text-slate-300 font-medium">BGM Volume</label>
-              <span id="soundscapeVolumeBadge" class="text-xs font-bold text-amber-400 bg-slate-950 px-2 py-0.5 rounded border border-amber-500/30 font-mono">
-                20% (Subtle Auto-Ducked)
-              </span>
-            </div>
-            <input type="range" id="soundscapeVolumeSlider" min="5" max="45" value="20" step="1" oninput="updateSoundscapeVolumeBadge()"
-              class="w-full h-1.5 bg-slate-950 rounded-lg appearance-none cursor-pointer">
-            <div class="flex justify-between text-[10px] text-slate-500 mt-1 font-mono">
-              <span>5% (Faint)</span>
-              <span>20% (Recommended)</span>
-              <span>45% (Prominent)</span>
-            </div>
-          </div>
-
-          <!-- Auto-Ducking Info Badge -->
-          <div class="text-[11px] text-slate-400 bg-slate-950/80 p-2.5 rounded-xl border border-slate-800 flex items-center justify-between">
-            <span class="flex items-center gap-1.5">
-              <span class="text-amber-400">⚡</span>
-              <span>Dynamic Auto-Ducking:</span>
-            </span>
-            <span class="font-mono text-emerald-400 font-semibold">-6dB Ducked During Voice</span>
           </div>
         </section>
 
