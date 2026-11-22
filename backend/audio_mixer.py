@@ -210,60 +210,54 @@ def apply_warm_mehfil_acoustics(
     pitch_hz: int = -3
 ) -> AudioSegment:
     """
-    Applies authentic acoustic staging tailored to the chosen reciter style (अंदाज़-ए-बयाँ):
-    - 'classic_mehfil': Traditional carpeted mehfil room reflections and analog warmth.
-    - 'dark_melancholy': Deep, sorrowful rain-drenched midnight warmth with 6800Hz roll-off.
-    - 'mushaira_resonant': Open mushaira hall projection with lively slapback reflection.
-    - 'close_mic_intimate': Crisp, dry, personal close-mic intimacy with soft breath clarity.
+    Applies crystalline acoustic staging tailored to the chosen reciter style (अंदाज़-ए-बयाँ):
+    - 'close_mic_intimate': 100% dry, pristine direct vocal with maximum crystalline presence.
+    - 'classic_mehfil': Warm acoustic room depth (95% dry) keeping full 20kHz bandwidth and consonant crispness.
+    - 'dark_melancholy': Deep, intimate midnight atmosphere with velvet clarity and zero high-frequency truncation.
+    - 'mushaira_resonant': Dynamic stage projection with spacious mushaira hall depth and crisp articulation.
     """
+    if len(audio_segment) < 200 or acoustic_profile == "close_mic_intimate":
+        return audio_segment
+
     sr = audio_segment.frame_rate
     samples = np.array(audio_segment.get_array_of_samples(), dtype=np.float32)
     is_stereo = audio_segment.channels == 2
     if is_stereo:
         samples = samples.reshape((-1, 2))
 
-    # Profile-specific cutoff frequency
+    # The direct voice stays 100% full-bandwidth and crystal clear (no low-pass cutoff).
+    direct_voice = samples
+
+    # Subtle acoustic reflection parameters (subtle room aura at -22dB to -26dB)
     if acoustic_profile == "dark_melancholy":
-        cutoff_hz = 6800.0
+        taps = [(int(sr * 0.042), 0.05), (int(sr * 0.085), 0.03)]
+        wet_mix = 0.06
     elif acoustic_profile == "mushaira_resonant":
-        cutoff_hz = 8800.0
-    elif acoustic_profile == "close_mic_intimate":
-        cutoff_hz = 9600.0
-    else:
-        cutoff_hz = 7800.0
-
-    # Low-pass filter to eliminate digital sibilance
-    b_lp, a_lp = signal.butter(2, min(cutoff_hz, sr / 2.0 - 500) / (sr / 2.0), btype='low')
-
-    if is_stereo:
-        filtered = np.zeros_like(samples)
-        filtered[:, 0] = signal.lfilter(b_lp, a_lp, samples[:, 0])
-        filtered[:, 1] = signal.lfilter(b_lp, a_lp, samples[:, 1])
-    else:
-        filtered = signal.lfilter(b_lp, a_lp, samples)
-
-    # Profile-specific early reflection taps
-    if acoustic_profile == "dark_melancholy":
-        taps = [(int(sr * 0.038), 0.14), (int(sr * 0.072), 0.09)]
-        wet_mix = 0.16
-    elif acoustic_profile == "mushaira_resonant":
-        taps = [(int(sr * 0.030), 0.18), (int(sr * 0.062), 0.14), (int(sr * 0.110), 0.09)]
-        wet_mix = 0.22
-    elif acoustic_profile == "close_mic_intimate":
-        taps = [(int(sr * 0.020), 0.05)]
-        wet_mix = 0.05
+        taps = [(int(sr * 0.035), 0.07), (int(sr * 0.075), 0.05), (int(sr * 0.120), 0.03)]
+        wet_mix = 0.08
     else:
         # Classic Mehfil
-        taps = [(int(sr * 0.032), 0.12), (int(sr * 0.058), 0.08), (int(sr * 0.094), 0.05)]
-        wet_mix = 0.14
+        taps = [(int(sr * 0.036), 0.06), (int(sr * 0.068), 0.04)]
+        wet_mix = 0.05
 
-    reverb = np.zeros_like(filtered)
+    # Band-pass the reflection send only (350Hz - 6000Hz) to prevent low-end mud and harsh sibilant splash
+    b_hp, a_hp = signal.butter(1, 350.0 / (sr / 2.0), btype='high')
+    b_lp, a_lp = signal.butter(1, 6000.0 / (sr / 2.0), btype='low')
+
+    if is_stereo:
+        send = np.zeros_like(direct_voice)
+        send[:, 0] = signal.lfilter(b_lp, a_lp, signal.lfilter(b_hp, a_hp, direct_voice[:, 0]))
+        send[:, 1] = signal.lfilter(b_lp, a_lp, signal.lfilter(b_hp, a_hp, direct_voice[:, 1]))
+    else:
+        send = signal.lfilter(b_lp, a_lp, signal.lfilter(b_hp, a_hp, direct_voice))
+
+    reverb = np.zeros_like(send)
     for delay, gain in taps:
-        if len(filtered) > delay:
-            reverb[delay:] += filtered[:-delay] * gain
+        if len(send) > delay:
+            reverb[delay:] += send[:-delay] * gain
 
     dry_mix = 1.0 - wet_mix
-    final = filtered * dry_mix + reverb * wet_mix
+    final = direct_voice * dry_mix + reverb * wet_mix
     max_val = np.max(np.abs(final))
     if max_val > 0:
         final = final / max_val * 31500.0

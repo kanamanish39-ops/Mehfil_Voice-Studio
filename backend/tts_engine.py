@@ -414,7 +414,7 @@ async def synthesize_shayari_pipeline(
     effective_pitch = pitch
 
     # Deterministic SHA256 Cache Key MUST USE voice_key (NOT actual_voice!)
-    cache_payload = f"{full_script}|{voice_key}|{speed:.2f}|{pitch}|{emotion_key}|{effective_soundscape}|{effective_volume:.1f}|{engine}|fmt:{auto_format_enabled}|v4"
+    cache_payload = f"{full_script}|{voice_key}|{speed:.2f}|{pitch}|{emotion_key}|{effective_soundscape}|{effective_volume:.1f}|{engine}|fmt:{auto_format_enabled}|v5_crystal"
     cache_hash = hashlib.sha256(cache_payload.encode('utf-8')).hexdigest()[:16]
     output_path = EXPORTS_DIR / f"mehfil_{cache_hash}.mp3"
 
