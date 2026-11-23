@@ -1,69 +1,74 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Serif+Devanagari:wght@400;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;0,900;1,600;1,700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap');
 
 /* ==========================================================================
-   Akashvani ’78 (Vintage Radio & Vinyl Broadcast Console) Design Tokens
-   Primary Accent: #E06D2B (Analog VU-Meter Orange)
-   Secondary Accent: #F59E0B (Warm Tungsten Dial Gold)
-   Backgrounds: #141210 (Studio Charcoal), #201D1A (Smoked Walnut), #171412 (Well)
-   Borders: #38322C (Bakelite/Brushed Metal)
-   Typography: #F5EFE6 (Dial Cream), #E6DCCF (Reading Text), #A39686 (Studio Ash)
+   Purana Kagaz (Aged Parchment & Fountain Ink — Warm Light Mode) Design Tokens
+   Primary Accent: #9A3412 (Sepia Rust)
+   Secondary Accent: #B45309 (Warm Ochre / Brass)
+   Canvas: #EFE5D8 (Warm Aged Parchment)
+   Cards: #FAF6EE (Soft Cream Handmade Paper)
+   Wells: #F2E8DA (Recessed Input Well)
+   Borders: #D6C7B2
+   Typography: #1F1A17 (Deep Charcoal Ink), #4A3D33 (Espresso), #7A6858 (Sepia Ash)
    ========================================================================== */
 :root {
-  --canvas-bg: #141210;           /* Warm Studio Charcoal */
-  --card-bg: #201D1A;             /* Smoked Walnut */
-  --card-border: #38322C;
-  --card-border-hover: rgba(224, 109, 43, 0.50);
+  --canvas-bg: #EFE5D8;           /* Warm Aged Parchment */
+  --card-bg: #FAF6EE;             /* Soft Cream Handmade Paper */
+  --card-border: #D6C7B2;
+  --card-border-hover: rgba(154, 52, 18, 0.50);
   
-  --vu-primary: #E06D2B;          /* Analog VU-Meter Orange */
-  --vu-dark: #C85A1C;
-  --vu-light: #F08343;
-  --vu-subtle: rgba(224, 109, 43, 0.15);
+  --sepia-primary: #9A3412;       /* Sepia Rust */
+  --sepia-dark: #7C2D12;
+  --sepia-light: #C2410C;
+  --sepia-subtle: rgba(154, 52, 18, 0.10);
   
-  --tungsten-accent: #F59E0B;     /* Warm Tungsten Dial Gold */
-  --amber-primary: #E06D2B;       /* Aliased for legacy references */
-  --amber-dark: #C85A1C;
+  --ochre-accent: #B45309;        /* Warm Ochre / Brass */
+  --tungsten-accent: #B45309;     /* Aliased for legacy references */
+  --vu-primary: #9A3412;          /* Aliased for legacy references */
+  --amber-primary: #9A3412;       /* Aliased for legacy references */
+  --amber-dark: #7C2D12;
   
-  --cream-primary: #F5EFE6;       /* Vintage Dial Cream */
-  --cream-soft: #E6DCCF;          /* Warm Reading Tone */
-  --cream-muted: #A39686;         /* Studio Ash */
+  --ink-primary: #1F1A17;         /* Deep Charcoal Fountain Ink */
+  --ink-espresso: #4A3D33;        /* Warm Espresso Reading */
+  --ink-muted: #7A6858;           /* Faded Sepia Ash */
   
-  --well-bg: #171412;             /* Recessed Tape-Deck & Control Well */
-  --well-border: #38322C;
-  --editor-bg: #171412;
+  --well-bg: #F2E8DA;             /* Recessed Control & Input Well */
+  --well-border: #CBB9A1;
+  --editor-bg: #FCF9F2;           /* Cream Ruled Writing Sheet */
   
-  --danger-accent: #EF4444;
+  --danger-accent: #B91C1C;
 }
 
 body {
   font-family: 'Inter', sans-serif;
   background-color: var(--canvas-bg);
-  color: var(--cream-primary);
-  /* 1970s AIR Console Ambient Glow */
+  color: var(--ink-primary);
+  /* Pure CSS Paper-Edge Vignette & Subtle Warm Grain Texture */
   background-image: 
-    radial-gradient(circle at 50% 0%, rgba(224, 109, 43, 0.08) 0%, rgba(20, 18, 16, 1) 72%);
+    radial-gradient(circle at 50% 20%, #F5EDE2 0%, #E7D9C6 100%),
+    repeating-radial-gradient(circle at 17% 23%, rgba(122, 104, 88, 0.02) 0px, rgba(122, 104, 88, 0.02) 1px, transparent 1px, transparent 4px);
   background-attachment: fixed;
   min-height: 100vh;
 }
 
 /* Typography Classes */
 .font-serif-brand, .font-console-header {
-  font-family: 'Space Grotesk', sans-serif;
+  font-family: 'Playfair Display', Georgia, serif;
 }
 
 .poetry-font {
-  font-family: 'Noto Serif Devanagari', Georgia, serif;
+  font-family: 'Tiro Devanagari Hindi', 'Noto Serif Devanagari', Georgia, serif;
 }
 
 .mono-font, .font-mono {
   font-family: 'JetBrains Mono', monospace;
 }
 
-/* Analog Studio Cards */
+/* Studio Diary Sheet Cards */
 .studio-card {
   background: var(--card-bg);
   border: 1px solid var(--card-border);
   border-radius: 1rem;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 4px 20px rgba(68, 44, 24, 0.07), 0 1px 3px rgba(68, 44, 24, 0.04);
   transition: border-color 0.25s ease, box-shadow 0.25s ease;
 }
 
@@ -76,25 +81,25 @@ body {
   border: 1px solid var(--well-border);
 }
 
-/* Poetry Editor: Analog Console Lined Teleprompter */
+/* Poetry Editor: Hand-Ruled Poet's Diary Paper */
 .poetry-editor {
-  font-family: 'Noto Serif Devanagari', Georgia, serif;
-  font-size: 16px;
-  line-height: 32px;
+  font-family: 'Tiro Devanagari Hindi', 'Noto Serif Devanagari', Georgia, serif;
+  font-size: 17px;
+  line-height: 33px; /* Exact match to 33px ruled lines */
   letter-spacing: 0.015em;
   background-color: var(--editor-bg) !important;
-  background-image: repeating-linear-gradient(to bottom, transparent 0px, transparent 31px, rgba(224, 109, 43, 0.07) 32px) !important;
-  border-left: 4px solid rgba(224, 109, 43, 0.75) !important;
-  color: var(--cream-primary) !important;
+  background-image: repeating-linear-gradient(to bottom, transparent 0px, transparent 32px, rgba(154, 52, 18, 0.09) 33px) !important;
+  border-left: 4px solid rgba(154, 52, 18, 0.70) !important;
+  color: var(--ink-primary) !important;
 }
 
 .poetry-editor::placeholder {
-  color: rgba(163, 150, 134, 0.55);
+  color: rgba(122, 104, 88, 0.55);
 }
 
 /* Dynamic State: Pronunciation & Waqfa Script */
 .script-card-bypassed {
-  opacity: 0.72;
+  opacity: 0.75;
   background: var(--canvas-bg) !important;
   border-color: var(--card-border) !important;
   transition: all 0.3s ease;
@@ -103,23 +108,23 @@ body {
 .script-card-active {
   opacity: 1;
   background: var(--card-bg) !important;
-  border-color: rgba(224, 109, 43, 0.75) !important;
-  box-shadow: 0 0 20px rgba(224, 109, 43, 0.15);
+  border-color: rgba(154, 52, 18, 0.75) !important;
+  box-shadow: 0 0 20px rgba(154, 52, 18, 0.12);
   transition: all 0.3s ease;
 }
 
-/* VU-Meter Hero CTA Button */
+/* Sepia Rust Hero CTA Button */
 .btn-vu-hero, .btn-amber-hero, .btn-sepia-hero, .btn-emerald-hero {
-  background: linear-gradient(135deg, #E06D2B 0%, #C85A1C 100%);
-  color: #F5EFE6 !important;
-  box-shadow: 0 4px 18px rgba(224, 109, 43, 0.28);
+  background: linear-gradient(135deg, #9A3412 0%, #7C2D12 100%);
+  color: #FAF6EE !important;
+  box-shadow: 0 4px 18px rgba(154, 52, 18, 0.28);
   transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .btn-vu-hero:hover, .btn-amber-hero:hover, .btn-sepia-hero:hover, .btn-emerald-hero:hover {
   transform: translateY(-2px);
-  box-shadow: 0 8px 24px rgba(224, 109, 43, 0.38);
-  background: linear-gradient(135deg, #F08343 0%, #E06D2B 100%);
+  box-shadow: 0 8px 24px rgba(154, 52, 18, 0.38);
+  background: linear-gradient(135deg, #C2410C 0%, #9A3412 100%);
   color: #FFFFFF !important;
 }
 
@@ -127,12 +132,12 @@ body {
   transform: translateY(0);
 }
 
-/* Tactile Analog Toggle Switch */
+/* Tactile Toggle Switch (Warm Parchment & Sepia Rust) */
 .toggle-track {
   width: 48px;
   height: 26px;
-  background-color: #2D2722;
-  border: 1px solid #38322C;
+  background-color: #D6C7B2;
+  border: 1px solid #CBB9A1;
   border-radius: 9999px;
   padding: 3px;
   transition: background-color 0.25s ease, border-color 0.25s ease;
@@ -143,59 +148,59 @@ body {
 .toggle-thumb {
   width: 20px;
   height: 20px;
-  background-color: #A39686;
+  background-color: #FAF6EE;
   border-radius: 9999px;
   transition: transform 0.25s ease, background-color 0.25s ease;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 1px 4px rgba(68, 44, 24, 0.25);
 }
 
 .toggle-track.is-on {
-  background-color: #E06D2B;
-  border-color: #C85A1C;
+  background-color: #9A3412;
+  border-color: #7C2D12;
 }
 
 .toggle-track.is-on .toggle-thumb {
   transform: translateX(22px);
-  background-color: #F5EFE6;
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+  background-color: #FAF6EE;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3);
 }
 
 /* Voice Card Selection */
 .voice-grid-card {
-  background: #201D1A;
-  border: 1px solid #38322C;
+  background: #FAF6EE;
+  border: 1px solid #D6C7B2;
   transition: all 0.2s ease;
 }
 
 .voice-grid-card:hover {
-  background: #27231F;
-  border-color: rgba(224, 109, 43, 0.45);
+  background: #F5EDE2;
+  border-color: rgba(154, 52, 18, 0.45);
 }
 
 .voice-grid-card.is-selected {
-  background: rgba(224, 109, 43, 0.15) !important;
-  border-color: #E06D2B !important;
-  box-shadow: 0 0 14px rgba(224, 109, 43, 0.22) !important;
+  background: rgba(154, 52, 18, 0.10) !important;
+  border: 2px solid #9A3412 !important;
+  box-shadow: 0 0 14px rgba(154, 52, 18, 0.18) !important;
 }
 
 /* 2x2 Persona Style Cards */
 .persona-card {
-  background: #201D1A;
-  border: 1px solid #38322C;
+  background: #FAF6EE;
+  border: 1px solid #D6C7B2;
   transition: all 0.2s ease;
   cursor: pointer;
   position: relative;
 }
 
 .persona-card:hover {
-  background: #27231F;
-  border-color: rgba(224, 109, 43, 0.45);
+  background: #F5EDE2;
+  border-color: rgba(154, 52, 18, 0.45);
 }
 
 .persona-card.is-active {
-  background: rgba(224, 109, 43, 0.15) !important;
-  border-color: #E06D2B !important;
-  box-shadow: 0 0 12px rgba(224, 109, 43, 0.22) !important;
+  background: rgba(154, 52, 18, 0.10) !important;
+  border: 2px solid #9A3412 !important;
+  box-shadow: 0 0 12px rgba(154, 52, 18, 0.18) !important;
 }
 
 /* Soundscape Pill Buttons */
@@ -203,22 +208,23 @@ body {
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   cursor: pointer;
   user-select: none;
-  background-color: #171412;
-  border: 1px solid #38322C;
-  color: #E6DCCF;
+  background-color: #F2E8DA;
+  border: 1px solid #D6C7B2;
+  color: #4A3D33;
 }
 
 .soundscape-pill:hover {
-  border-color: rgba(224, 109, 43, 0.50) !important;
-  color: #F5EFE6;
+  border-color: rgba(154, 52, 18, 0.50) !important;
+  background-color: #FAF6EE;
+  color: #1F1A17;
 }
 
 .soundscape-pill.is-active {
-  border-color: #E06D2B !important;
-  background-color: rgba(224, 109, 43, 0.15) !important;
-  color: #F5EFE6 !important;
+  border: 2px solid #9A3412 !important;
+  background-color: rgba(154, 52, 18, 0.12) !important;
+  color: #7C2D12 !important;
   font-weight: 600;
-  box-shadow: 0 0 15px rgba(224, 109, 43, 0.22);
+  box-shadow: 0 0 10px rgba(154, 52, 18, 0.16);
 }
 
 /* Tactile Favorite Star Buttons */
@@ -235,29 +241,29 @@ body {
 }
 
 .fav-star-btn.is-fav {
-  color: #F59E0B !important;
-  filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.65));
+  color: #B45309 !important;
+  filter: drop-shadow(0 0 6px rgba(180, 83, 9, 0.55));
 }
 
 .fav-star-btn.not-fav {
-  color: #A39686 !important;
+  color: #7A6858 !important;
 }
 
 .fav-star-btn.not-fav:hover {
-  color: #F59E0B !important;
+  color: #B45309 !important;
 }
 
 /* Custom Sliders */
 input[type="range"] {
-  accent-color: #E06D2B;
+  accent-color: #9A3412;
   cursor: pointer;
 }
 
 input[type="range"]::-webkit-slider-runnable-track {
-  background: #38322C;
+  background: #E5D7C5;
   height: 6px;
   border-radius: 9999px;
-  border: 1px solid #38322C;
+  border: 1px solid #D6C7B2;
 }
 
 input[type="range"]::-webkit-slider-thumb {
@@ -265,27 +271,27 @@ input[type="range"]::-webkit-slider-thumb {
   height: 16px;
   width: 16px;
   border-radius: 9999px;
-  background: #E06D2B;
+  background: #9A3412;
   margin-top: -5px;
-  box-shadow: 0 0 6px rgba(224, 109, 43, 0.50);
-  border: 2px solid #201D1A;
+  box-shadow: 0 0 6px rgba(154, 52, 18, 0.40);
+  border: 2px solid #FAF6EE;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 input[type="range"]::-webkit-slider-thumb:hover {
   transform: scale(1.15);
-  box-shadow: 0 0 10px rgba(245, 158, 11, 0.60);
+  box-shadow: 0 0 10px rgba(180, 83, 9, 0.50);
 }
 
 input[type="range"]:focus::-webkit-slider-thumb {
-  border-color: #F5EFE6;
-  box-shadow: 0 0 10px rgba(224, 109, 43, 0.70);
+  border-color: #FAF6EE;
+  box-shadow: 0 0 10px rgba(154, 52, 18, 0.60);
 }
 
-/* Custom Scrollbars (Akashvani Console Palette) */
+/* Custom Scrollbars (Aged Parchment Palette) */
 .custom-scrollbar {
   scrollbar-width: thin;
-  scrollbar-color: #38322C #141210;
+  scrollbar-color: #C4B299 #EFE5D8;
 }
 
 .custom-scrollbar::-webkit-scrollbar {
@@ -294,17 +300,17 @@ input[type="range"]:focus::-webkit-slider-thumb {
 }
 
 .custom-scrollbar::-webkit-scrollbar-track {
-  background: #141210;
+  background: #EFE5D8;
   border-radius: 4px;
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: #38322C;
+  background: #C4B299;
   border-radius: 4px;
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: #E06D2B;
+  background: #9A3412;
 }
 
 /* Global Fallback Scrollbars */
@@ -314,16 +320,16 @@ input[type="range"]:focus::-webkit-slider-thumb {
 }
 
 ::-webkit-scrollbar-track {
-  background: #141210;
+  background: #EFE5D8;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #38322C;
+  background: #C4B299;
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #E06D2B;
+  background: #9A3412;
 }
 
 /* Equalizer Bars Animation for Audition */
@@ -336,10 +342,10 @@ input[type="range"]:focus::-webkit-slider-thumb {
 .audition-eq-bar:nth-child(3) { animation: eq-bounce-3 0.7s infinite ease-in-out 0.4s; }
 
 /* Subtle Glow Highlights */
-.glow-vu-subtle, .glow-amber-subtle, .glow-sepia-subtle {
-  box-shadow: 0 0 16px rgba(224, 109, 43, 0.22);
+.glow-sepia-subtle, .glow-amber-subtle, .glow-vu-subtle {
+  box-shadow: 0 0 16px rgba(154, 52, 18, 0.18);
 }
 
-.glow-tungsten-subtle, .glow-ochre-subtle {
-  box-shadow: 0 0 14px rgba(245, 158, 11, 0.25);
+.glow-ochre-subtle, .glow-tungsten-subtle {
+  box-shadow: 0 0 14px rgba(180, 83, 9, 0.20);
 }

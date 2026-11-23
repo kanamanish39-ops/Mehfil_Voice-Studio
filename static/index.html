@@ -3,91 +3,91 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Mehfil Voice Studio | Akashvani ’78 Vintage Radio & Vinyl Broadcast Console</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220%22%20%22100%22%20%22100%22><text y=%22.9em%22 font-size=%2290%22>🎙️</text></svg>">
+  <title>Mehfil Voice Studio | Purana Kagaz • Fountain Ink & Aged Parchment Console</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220%22%20%22100%22%20%22100%22><text y=%22.9em%22 font-size=%2290%22>📜</text></svg>">
   
-  <!-- Google Fonts CDN: Space Grotesk, Noto Serif Devanagari, Inter & JetBrains Mono -->
+  <!-- Google Fonts CDN: Playfair Display, Tiro Devanagari Hindi, Noto Serif Devanagari, Inter & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Serif+Devanagari:wght@400;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;0,900;1,600;1,700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
   
-  <!-- Tailwind CSS CDN with Akashvani ’78 Console Palette Extension -->
+  <!-- Tailwind CSS CDN with Purana Kagaz Parchment & Fountain Ink Palette Extension -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
       theme: {
         extend: {
           colors: {
-            charcoal: '#141210',
-            walnut: '#201D1A',
-            well: '#171412',
-            borderconsole: '#38322C',
-            vu: {
-              DEFAULT: '#E06D2B',
-              dark: '#C85A1C',
-              light: '#F08343'
+            canvas: '#EFE5D8',
+            creamcard: '#FAF6EE',
+            inputwell: '#F2E8DA',
+            bordercolor: '#D6C7B2',
+            sepia: {
+              DEFAULT: '#9A3412',
+              dark: '#7C2D12',
+              light: '#C2410C'
             },
-            tungsten: '#F59E0B',
-            cream: {
-              DEFAULT: '#F5EFE6',
-              soft: '#E6DCCF',
-              muted: '#A39686'
+            ochre: '#B45309',
+            ink: {
+              DEFAULT: '#1F1A17',
+              espresso: '#4A3D33',
+              muted: '#7A6858'
             }
           }
         }
       }
     }
   </script>
-  <link rel="stylesheet" href="/static/style.css?v=9.0">
+  <link rel="stylesheet" href="/static/style.css?v=10.0">
 </head>
-<body class="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-[#141210] text-[#F5EFE6] selection:bg-[#E06D2B] selection:text-[#141210] antialiased">
+<body class="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-[#EFE5D8] text-[#1F1A17] selection:bg-[#9A3412] selection:text-[#FAF6EE] antialiased">
 
-  <!-- Ambient 1970s Warm Tungsten Console Glows -->
-  <div class="fixed top-0 left-1/2 -translate-x-1/2 w-[720px] h-[360px] bg-[#E06D2B]/[0.08] rounded-full blur-[140px] pointer-events-none"></div>
-  <div class="fixed bottom-10 right-10 w-[460px] h-[460px] bg-[#F59E0B]/[0.03] rounded-full blur-[160px] pointer-events-none"></div>
+  <!-- Ambient Aged Paper Vignette & Warm Glows -->
+  <div class="fixed top-0 left-1/2 -translate-x-1/2 w-[720px] h-[360px] bg-[#9A3412]/[0.04] rounded-full blur-[140px] pointer-events-none"></div>
+  <div class="fixed bottom-10 right-10 w-[460px] h-[460px] bg-[#B45309]/[0.03] rounded-full blur-[160px] pointer-events-none"></div>
 
   <!-- Toast Notification Container -->
   <div id="toastContainer" class="fixed top-5 right-5 z-50 max-w-md w-full px-4 pointer-events-none space-y-2">
-    <!-- Favorite Notice Toast (Sleek Gold/Walnut) -->
-    <div id="favToast" class="hidden pointer-events-auto bg-[#201D1A]/95 border border-[#F59E0B]/50 text-[#F5EFE6] px-4 py-2.5 rounded-xl text-xs flex items-center justify-between gap-3 shadow-2xl backdrop-blur-md transition-all duration-300 font-mono">
+    <!-- Favorite Notice Toast (Warm Cream / Ochre) -->
+    <div id="favToast" class="hidden pointer-events-auto bg-[#FAF6EE] border border-[#B45309]/40 text-[#1F1A17] px-4 py-2.5 rounded-xl text-xs flex items-center justify-between gap-3 shadow-2xl backdrop-blur-md transition-all duration-300 font-mono">
       <div class="flex items-center gap-2">
-        <span id="favToastIcon" class="text-[#F59E0B] text-sm">★</span>
-        <span id="favToastMessage" class="text-xs text-[#F5EFE6] font-medium">Added to Favorites</span>
+        <span id="favToastIcon" class="text-[#B45309] text-sm">★</span>
+        <span id="favToastMessage" class="text-xs text-[#1F1A17] font-medium">Added to Favorites</span>
       </div>
-      <button onclick="hideFavToast()" class="text-[#A39686] hover:text-[#F5EFE6] text-xs">✕</button>
+      <button onclick="hideFavToast()" class="text-[#7A6858] hover:text-[#1F1A17] text-xs">✕</button>
     </div>
 
     <!-- Error/Notice Toast -->
-    <div id="errorToast" class="hidden pointer-events-auto bg-[#201D1A] border border-red-500/80 text-red-200 px-4 py-3 rounded-xl text-sm flex items-start gap-3 shadow-2xl backdrop-blur-md">
+    <div id="errorToast" class="hidden pointer-events-auto bg-[#FAF6EE] border border-red-500/80 text-red-900 px-4 py-3 rounded-xl text-sm flex items-start gap-3 shadow-2xl backdrop-blur-md">
       <span class="text-lg">⚠️</span>
       <div class="flex-1">
-        <strong class="font-semibold block text-red-300 text-xs font-mono">Console Broadcast Notice</strong>
-        <p id="errorToastMessage" class="text-xs text-red-200/90 mt-0.5"></p>
+        <strong class="font-semibold block text-red-800 text-xs font-mono">Studio System Notice</strong>
+        <p id="errorToastMessage" class="text-xs text-red-900/90 mt-0.5"></p>
       </div>
-      <button onclick="hideErrorToast()" class="text-red-400 hover:text-red-200 text-base leading-none">✕</button>
+      <button onclick="hideErrorToast()" class="text-red-700 hover:text-red-900 text-base leading-none">✕</button>
     </div>
   </div>
 
-  <!-- Top Studio Header Bar (Akashvani ’78 Masthead) -->
-  <header class="shrink-0 py-2 px-4 sm:px-6 border-b border-[#38322C] bg-[#201D1A]/95 backdrop-blur-md z-40">
+  <!-- Top Studio Header Bar (Purana Kagaz Masthead) -->
+  <header class="shrink-0 py-2 px-4 sm:px-6 border-b border-[#D6C7B2] bg-[#FAF6EE]/95 backdrop-blur-md z-40">
     <div class="max-w-[1440px] mx-auto flex items-center justify-between">
       
       <!-- Brand Identity -->
       <div class="flex items-center gap-2.5">
-        <div class="w-8 h-8 rounded-lg bg-[#E06D2B]/15 border border-[#E06D2B]/30 flex items-center justify-center text-lg shadow-inner glow-vu-subtle">
-          🎙️
+        <div class="w-8 h-8 rounded-lg bg-[#9A3412]/10 border border-[#9A3412]/30 flex items-center justify-center text-lg shadow-inner glow-sepia-subtle">
+          🖋️
         </div>
         <div>
           <div class="flex items-center gap-2">
-            <h1 class="text-base sm:text-lg font-bold tracking-tight text-[#F5EFE6] font-console-header">
+            <h1 class="text-base sm:text-lg font-bold tracking-tight text-[#1F1A17] font-serif-brand">
               Mehfil Voice Studio
             </h1>
-            <span class="text-[10px] px-1.5 py-0.5 rounded-full bg-[#E06D2B]/15 text-[#E06D2B] border border-[#E06D2B]/30 font-semibold poetry-font">
-              आकाशवाणी ’78
+            <span class="text-[10px] px-1.5 py-0.5 rounded-full bg-[#9A3412]/10 text-[#7C2D12] border border-[#9A3412]/30 font-semibold poetry-font">
+              पुराना काग़ज़
             </span>
           </div>
-          <p class="text-[10px] text-[#A39686] tracking-wide hidden sm:block font-mono">
-            AIR Vintage Radio & Vinyl Console • Urdu Talaffuz & Hinglish Engine (Taht-ul-Lafz)
+          <p class="text-[10px] text-[#7A6858] tracking-wide hidden sm:block font-mono">
+            Aged Parchment & Fountain Ink • Urdu Talaffuz & Hinglish Engine (Taht-ul-Lafz)
           </p>
         </div>
       </div>
@@ -95,31 +95,31 @@
       <!-- Quick Actions & Status -->
       <div class="flex items-center gap-2 sm:gap-3">
         <!-- Quick Sample Chips -->
-        <div class="hidden md:flex items-center gap-1.5 text-xs bg-[#171412] border border-[#38322C] px-2.5 py-1 rounded-xl">
-          <span class="text-[#A39686] text-[10px] mr-0.5 font-mono">Archive:</span>
-          <button onclick="loadSample('dard')" class="px-1.5 py-0.5 rounded hover:bg-[#201D1A] hover:text-[#E06D2B] text-[#E6DCCF] transition text-[11px] font-medium">
+        <div class="hidden md:flex items-center gap-1.5 text-xs bg-[#F2E8DA] border border-[#D6C7B2] px-2.5 py-1 rounded-xl">
+          <span class="text-[#7A6858] text-[10px] mr-0.5 font-mono">Archive:</span>
+          <button onclick="loadSample('dard')" class="px-1.5 py-0.5 rounded hover:bg-[#FAF6EE] hover:text-[#9A3412] text-[#4A3D33] transition text-[11px] font-medium">
             📖 खुली किताब
           </button>
-          <span class="text-[#38322C]">|</span>
-          <button onclick="loadSample('ishq')" class="px-1.5 py-0.5 rounded hover:bg-[#201D1A] hover:text-[#E06D2B] text-[#E6DCCF] transition text-[11px] font-medium">
+          <span class="text-[#D6C7B2]">|</span>
+          <button onclick="loadSample('ishq')" class="px-1.5 py-0.5 rounded hover:bg-[#FAF6EE] hover:text-[#9A3412] text-[#4A3D33] transition text-[11px] font-medium">
             🥀 तन्हाई
           </button>
-          <span class="text-[#38322C]">|</span>
-          <button onclick="loadSample('hinglish')" class="px-1.5 py-0.5 rounded hover:bg-[#201D1A] hover:text-[#E06D2B] text-[#E6DCCF] transition text-[11px] font-medium">
+          <span class="text-[#D6C7B2]">|</span>
+          <button onclick="loadSample('hinglish')" class="px-1.5 py-0.5 rounded hover:bg-[#FAF6EE] hover:text-[#9A3412] text-[#4A3D33] transition text-[11px] font-medium">
             ⚡ मुशायरा
           </button>
         </div>
 
         <!-- One-Click "★ Load My Favorites" Studio Shortcut -->
         <button id="loadFavoritesBtn" onclick="loadMyFavorites()" title="Instantly load your #1 favorite Voice, Style, and Soundscape"
-          class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#171412] hover:bg-[#201D1A] text-[#F59E0B] border border-[#F59E0B]/40 hover:border-[#F59E0B] text-xs font-mono font-semibold transition shrink-0 cursor-pointer shadow-sm glow-tungsten-subtle">
+          class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#F2E8DA] hover:bg-[#FAF6EE] text-[#B45309] border border-[#B45309]/40 hover:border-[#B45309] text-xs font-mono font-semibold transition shrink-0 cursor-pointer shadow-sm glow-ochre-subtle">
           <span class="text-xs">★</span>
           <span>Load My Favorites</span>
         </button>
 
-        <!-- Registry Status Badge (Warm Tungsten Dial Indicator) -->
-        <div id="registryStatusBadge" class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#F59E0B]/12 border border-[#F59E0B]/40 text-[11px] font-mono text-[#F59E0B] shadow-sm">
-          <span class="w-2 h-2 rounded-full bg-[#F59E0B] animate-pulse"></span>
+        <!-- Registry Status Badge (Warm Ochre Seal Indicator) -->
+        <div id="registryStatusBadge" class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#B45309]/10 border border-[#B45309]/30 text-[11px] font-mono text-[#B45309] shadow-sm">
+          <span class="w-2 h-2 rounded-full bg-[#B45309] animate-pulse"></span>
           <span id="voiceCountBadge">Synced • 22 Voices</span>
         </div>
       </div>
@@ -139,37 +139,37 @@
       <section class="studio-card p-3 sm:p-3.5 relative flex flex-col flex-1 min-h-[125px] overflow-hidden">
         <div class="flex items-center justify-between mb-1.5 shrink-0">
           <div class="flex items-center gap-2">
-            <span class="w-5 h-5 rounded-md bg-[#E06D2B]/15 text-[#E06D2B] flex items-center justify-center text-xs font-bold border border-[#E06D2B]/30 font-mono">
+            <span class="w-5 h-5 rounded-md bg-[#9A3412]/10 text-[#7C2D12] flex items-center justify-center text-xs font-bold border border-[#9A3412]/30 font-mono">
               1
             </span>
-            <h2 class="text-[#F5EFE6] font-semibold text-sm font-console-header">Paste Shayari (शायरी दर्ज करें)</h2>
+            <h2 class="text-[#1F1A17] font-semibold text-sm font-serif-brand">Paste Shayari (शायरी दर्ज करें)</h2>
           </div>
           <div class="flex items-center gap-2">
-            <span id="sherCounter" class="font-mono bg-[#171412] border border-[#38322C] px-2 py-0.5 rounded text-[#E06D2B] font-semibold text-[11px]">
+            <span id="sherCounter" class="font-mono bg-[#F2E8DA] border border-[#D6C7B2] px-2 py-0.5 rounded text-[#9A3412] font-semibold text-[11px]">
               0 Shers (शेर)
             </span>
-            <span id="misraCounter" class="font-mono bg-[#171412] border border-[#38322C] px-2 py-0.5 rounded text-[#E6DCCF] text-[11px]">
+            <span id="misraCounter" class="font-mono bg-[#F2E8DA] border border-[#D6C7B2] px-2 py-0.5 rounded text-[#4A3D33] text-[11px]">
               0 Misras (मिसरे)
             </span>
-            <span id="syncIndicator" class="hidden text-[11px] text-[#E06D2B] font-mono animate-pulse font-semibold">⚡ Syncing...</span>
-            <button onclick="clearInput()" title="Clear Shayari" class="text-xs text-[#A39686] hover:text-red-400 px-2 py-0.5 rounded hover:bg-[#171412] transition">
+            <span id="syncIndicator" class="hidden text-[11px] text-[#9A3412] font-mono animate-pulse font-semibold">⚡ Syncing...</span>
+            <button onclick="clearInput()" title="Clear Shayari" class="text-xs text-[#7A6858] hover:text-red-600 px-2 py-0.5 rounded hover:bg-[#F2E8DA] transition">
               Clear
             </button>
           </div>
         </div>
 
-        <div id="hinglishNotice" class="hidden text-[10px] text-[#E06D2B] font-mono pb-1 shrink-0 flex items-center gap-1 font-semibold">
+        <div id="hinglishNotice" class="hidden text-[10px] text-[#9A3412] font-mono pb-1 shrink-0 flex items-center gap-1 font-semibold">
           <span>🔤 Casual Hinglish detected — Auto-converts cleanly with Urdu Nuqtas</span>
         </div>
 
         <!-- Scrollable Hand-Ruled Textarea Inside Box -->
         <textarea id="rawInput" 
           placeholder="अपनी शायरी यहाँ पेस्ट करें (Hindi, Urdu, or Hinglish)...&#10;&#10;जैसे:&#10;मेरी मुस्कान के पीछे भी एक राज़ है,&#10;कहने को हम एक खुली किताब हैं...&#10;लेकिन रूह में दफ़न, आज भी कुछ जज़्बात हैं।"
-          class="flex-1 min-h-0 w-full overflow-y-auto resize-none custom-scrollbar bg-[#171412] border border-[#38322C] focus:border-[#E06D2B] focus:ring-1 focus:ring-[#E06D2B]/30 rounded-xl p-3 text-[#F5EFE6] poetry-editor leading-relaxed text-[15px] sm:text-[16px] transition outline-none"></textarea>
+          class="flex-1 min-h-0 w-full overflow-y-auto resize-none custom-scrollbar bg-[#FCF9F2] border border-[#D6C7B2] focus:border-[#9A3412] focus:ring-1 focus:ring-[#9A3412]/30 rounded-xl p-3 text-[#1F1A17] poetry-editor leading-relaxed text-[15px] sm:text-[16px] transition outline-none"></textarea>
       </section>
 
       <!-- Zone 2: Middle Bridge: Auto-Format Waqfa Strip (Shrink-0) -->
-      <div class="studio-card py-2 px-3.5 border border-[#38322C] bg-[#201D1A] shrink-0">
+      <div class="studio-card py-2 px-3.5 border border-[#D6C7B2] bg-[#FAF6EE] shrink-0">
         <div class="flex items-center justify-between gap-3">
           
           <!-- Toggle Switch & Description -->
@@ -180,10 +180,10 @@
             </div>
 
             <div class="flex items-center gap-2">
-              <span class="text-xs font-bold text-[#F5EFE6] tracking-wide uppercase font-console-header">
+              <span class="text-xs font-bold text-[#1F1A17] tracking-wide uppercase font-serif-brand">
                 Use Auto-Format Pronunciation & Waqfa:
               </span>
-              <span id="autoFormatToggleLabel" class="text-xs font-mono font-bold text-[#A39686]">
+              <span id="autoFormatToggleLabel" class="text-xs font-mono font-bold text-[#7A6858]">
                 OFF
               </span>
             </div>
@@ -191,8 +191,8 @@
 
           <!-- Secondary Action Button -->
           <button id="reformatBtn" onclick="prepareScript(false)" 
-            class="hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#171412] hover:bg-[#201D1A] text-[#E06D2B] border border-[#E06D2B]/40 text-xs font-semibold transition shrink-0 cursor-pointer shadow-sm">
-            <svg id="formatSpinner" class="hidden animate-spin w-3 h-3 text-[#E06D2B]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+            class="hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#F2E8DA] hover:bg-[#FAF6EE] text-[#9A3412] border border-[#9A3412]/40 text-xs font-semibold transition shrink-0 cursor-pointer shadow-sm">
+            <svg id="formatSpinner" class="hidden animate-spin w-3 h-3 text-[#9A3412]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
               <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
               <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
             </svg>
@@ -206,46 +206,46 @@
       <section id="waqfaScriptCard" class="studio-card p-3 sm:p-3.5 relative flex flex-col flex-1 min-h-[125px] overflow-hidden script-card-bypassed transition-all duration-300">
         <div class="flex items-center justify-between mb-1.5 shrink-0 flex-wrap gap-1.5">
           <div class="flex items-center gap-2">
-            <span class="w-5 h-5 rounded-md bg-[#E06D2B]/15 text-[#E06D2B] flex items-center justify-center text-xs font-bold border border-[#E06D2B]/30 font-mono">
+            <span class="w-5 h-5 rounded-md bg-[#9A3412]/10 text-[#7C2D12] flex items-center justify-center text-xs font-bold border border-[#9A3412]/30 font-mono">
               2
             </span>
-            <h2 class="text-[#F5EFE6] font-semibold text-sm font-console-header">Pronunciation & Waqfa Script</h2>
+            <h2 class="text-[#1F1A17] font-semibold text-sm font-serif-brand">Pronunciation & Waqfa Script</h2>
           </div>
 
           <!-- Status Pill & Stats -->
           <div class="flex items-center gap-2">
-            <span id="scriptModeStatusBadge" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#171412] border border-[#38322C] text-[#A39686]">
+            <span id="scriptModeStatusBadge" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#F2E8DA] border border-[#D6C7B2] text-[#7A6858]">
               Bypassed — Reading Paste Shayari
             </span>
             <div id="scriptStats" class="hidden flex items-center gap-1 text-[10px]">
-              <span id="phraseCountBadge" class="bg-[#171412] text-[#E06D2B] border border-[#38322C] px-1.5 py-0.5 rounded font-mono font-semibold">0 Phrases</span>
-              <span id="estDurationBadge" class="bg-[#171412] text-[#E6DCCF] border border-[#38322C] px-1.5 py-0.5 rounded font-mono">~0s</span>
+              <span id="phraseCountBadge" class="bg-[#F2E8DA] text-[#9A3412] border border-[#D6C7B2] px-1.5 py-0.5 rounded font-mono font-semibold">0 Phrases</span>
+              <span id="estDurationBadge" class="bg-[#F2E8DA] text-[#4A3D33] border border-[#D6C7B2] px-1.5 py-0.5 rounded font-mono">~0s</span>
             </div>
           </div>
         </div>
 
-        <!-- Compact Inline Waqfa & Nuqta Legend (Tungsten & VU Badges) -->
-        <div class="flex items-center justify-between text-[10px] text-[#A39686] mb-1.5 bg-[#171412] px-2.5 py-1 rounded-lg border border-[#38322C] font-mono shrink-0">
-          <span><strong class="text-[#F59E0B]">...</strong> suspense</span>
-          <span><strong class="text-[#E06D2B]">,</strong> breath</span>
-          <span><strong class="text-[#F59E0B]">ज़ ख़ ग़ फ़</strong> nuqta</span>
-          <span><strong class="text-[#E06D2B]">line break</strong> couplet pause</span>
+        <!-- Compact Inline Waqfa & Nuqta Legend (Sepia & Ochre Badges) -->
+        <div class="flex items-center justify-between text-[10px] text-[#7A6858] mb-1.5 bg-[#F2E8DA] px-2.5 py-1 rounded-lg border border-[#D6C7B2] font-mono shrink-0">
+          <span><strong class="text-[#B45309]">...</strong> suspense</span>
+          <span><strong class="text-[#9A3412]">,</strong> breath</span>
+          <span><strong class="text-[#B45309]">ज़ ख़ ग़ फ़</strong> nuqta</span>
+          <span><strong class="text-[#9A3412]">line break</strong> couplet pause</span>
         </div>
 
         <!-- Scrollable Hand-Ruled Textarea Inside Box -->
         <textarea id="formattedScript" 
           placeholder="टर्न 'Use Auto-Format' ON to generate speech with authentic Urdu Nuqtas (ज़, ख़, ग़, फ़, क़), breath commas, and couplet pauses..."
-          class="flex-1 min-h-0 w-full overflow-y-auto resize-none custom-scrollbar bg-[#171412] border border-[#38322C] focus:border-[#E06D2B] focus:ring-1 focus:ring-[#E06D2B]/30 rounded-xl p-3 text-[#F5EFE6] poetry-editor leading-relaxed text-[15px] sm:text-[16px] transition outline-none"></textarea>
+          class="flex-1 min-h-0 w-full overflow-y-auto resize-none custom-scrollbar bg-[#FCF9F2] border border-[#D6C7B2] focus:border-[#9A3412] focus:ring-1 focus:ring-[#9A3412]/30 rounded-xl p-3 text-[#1F1A17] poetry-editor leading-relaxed text-[15px] sm:text-[16px] transition outline-none"></textarea>
       </section>
 
       <!-- Zone 4: Card 3 - Background Soundscape & Auto-Ducking (Compact Locked Strip, Shrink-0) -->
       <section class="studio-card p-3 space-y-2 shrink-0">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-2">
-            <span class="w-5 h-5 rounded-md bg-[#E06D2B]/15 text-[#E06D2B] flex items-center justify-center text-xs font-bold border border-[#E06D2B]/30 font-mono">
+            <span class="w-5 h-5 rounded-md bg-[#9A3412]/10 text-[#7C2D12] flex items-center justify-center text-xs font-bold border border-[#9A3412]/30 font-mono">
               3
             </span>
-            <h3 class="text-[#F5EFE6] font-semibold text-xs uppercase tracking-wider font-console-header">
+            <h3 class="text-[#1F1A17] font-semibold text-xs uppercase tracking-wider font-serif-brand">
               Background Soundscape (संगीत वातावरण)
             </h3>
           </div>
@@ -253,13 +253,13 @@
           <div class="flex items-center gap-2">
             <!-- Soundscape Favorites Filter Toggle Chip -->
             <button type="button" id="soundscapeFavFilterBtn" onclick="toggleSoundscapeFavFilter()" title="Filter by favorited soundscapes"
-              class="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#171412] hover:bg-[#201D1A] border border-[#38322C] hover:border-[#F59E0B]/50 text-[10px] font-mono text-[#A39686] hover:text-[#F59E0B] transition cursor-pointer select-none">
+              class="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F2E8DA] hover:bg-[#FAF6EE] border border-[#D6C7B2] hover:border-[#B45309]/50 text-[10px] font-mono text-[#7A6858] hover:text-[#B45309] transition cursor-pointer select-none">
               <span id="soundscapeFavFilterIcon">★</span>
               <span id="soundscapeFavFilterLabel">Favs (0)</span>
             </button>
 
-            <!-- Auto-Ducking Status Pill (Warm Tungsten) -->
-            <div class="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F59E0B]/12 border border-[#F59E0B]/40 text-[10px] font-mono text-[#F59E0B]">
+            <!-- Auto-Ducking Status Pill (Warm Ochre) -->
+            <div class="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#B45309]/10 border border-[#B45309]/30 text-[10px] font-mono text-[#B45309]">
               <span>⚡</span>
               <span>-6dB Voice Ducking Active</span>
             </div>
@@ -290,16 +290,16 @@
           </div>
 
           <!-- Right Half (md:col-span-5): Audition & Fader Controls -->
-          <div class="md:col-span-5 bg-[#171412] p-2.5 rounded-xl border border-[#38322C] space-y-2">
+          <div class="md:col-span-5 bg-[#F2E8DA] p-2.5 rounded-xl border border-[#D6C7B2] space-y-2">
             
             <!-- Row 1: Test BGM Toggle & Auto-Duck Pill -->
             <div class="flex items-center justify-between gap-2">
               <button type="button" onclick="previewSoundscape()" id="testBgmBtn"
-                class="flex-1 text-xs font-semibold text-[#E06D2B] hover:text-[#F08343] flex items-center justify-center gap-1.5 transition py-1 px-2.5 rounded-lg bg-[#201D1A] border border-[#38322C] hover:border-[#E06D2B]/60 cursor-pointer shadow-sm font-mono">
+                class="flex-1 text-xs font-semibold text-[#9A3412] hover:text-[#7C2D12] flex items-center justify-center gap-1.5 transition py-1 px-2.5 rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] hover:border-[#9A3412]/60 cursor-pointer shadow-sm font-mono">
                 <span id="bgmTestIcon">▶</span> <span>Test BGM</span>
               </button>
 
-              <div class="px-2 py-0.5 rounded-lg bg-[#201D1A] border border-[#38322C] text-[10px] font-mono text-[#F59E0B] flex items-center gap-1 shrink-0">
+              <div class="px-2 py-0.5 rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono text-[#B45309] flex items-center gap-1 shrink-0">
                 <span>⚡</span> Auto-Duck -6dB
               </div>
             </div>
@@ -307,14 +307,14 @@
             <!-- Row 2: Compact BGM Fader Slider -->
             <div id="soundscapeVolumeContainer" class="space-y-0.5">
               <div class="flex items-center justify-between text-xs">
-                <label for="soundscapeVolumeSlider" class="text-[#E6DCCF] text-[10px] font-medium font-console-header">BGM Level</label>
-                <span id="soundscapeVolumeBadge" class="text-[10px] font-bold text-[#E06D2B] bg-[#201D1A] px-1.5 py-0.5 rounded border border-[#38322C] font-mono">
+                <label for="soundscapeVolumeSlider" class="text-[#4A3D33] text-[10px] font-medium font-serif-brand">BGM Level</label>
+                <span id="soundscapeVolumeBadge" class="text-[10px] font-bold text-[#9A3412] bg-[#FAF6EE] px-1.5 py-0.5 rounded border border-[#D6C7B2] font-mono">
                   20%
                 </span>
               </div>
               <input type="range" id="soundscapeVolumeSlider" min="5" max="45" value="20" step="1" oninput="updateSoundscapeVolumeBadge()"
-                class="w-full h-1 bg-[#38322C] rounded-lg appearance-none cursor-pointer">
-              <div class="flex justify-between text-[8px] text-[#A39686] font-mono">
+                class="w-full h-1 bg-[#D6C7B2] rounded-lg appearance-none cursor-pointer">
+              <div class="flex justify-between text-[8px] text-[#7A6858] font-mono">
                 <span>5% (Faint)</span>
                 <span>20% (Default)</span>
                 <span>45% (Full)</span>
@@ -339,12 +339,12 @@
           <div class="flex items-center gap-2">
             <span class="text-base">🎙️</span>
             <div>
-              <h3 class="text-[#F5EFE6] font-semibold text-xs uppercase tracking-wider font-console-header">Voice & Engine (आवाज़ चुनें)</h3>
-              <p class="text-[10px] text-[#A39686] font-mono">Verified Indian Neural Models (Edge-TTS & Sarvam AI)</p>
+              <h3 class="text-[#1F1A17] font-semibold text-xs uppercase tracking-wider font-serif-brand">Voice & Engine (आवाज़ चुनें)</h3>
+              <p class="text-[10px] text-[#7A6858] font-mono">Verified Indian Neural Models (Edge-TTS & Sarvam AI)</p>
             </div>
           </div>
           <button type="button" id="refreshVoiceBtn" onclick="refreshVoiceRegistry()" title="Sync upstream Edge-TTS & Sarvam voices"
-            class="p-1 rounded-lg bg-[#171412] border border-[#38322C] hover:border-[#E06D2B]/60 text-[#A39686] hover:text-[#E06D2B] transition cursor-pointer">
+            class="p-1 rounded-lg bg-[#F2E8DA] border border-[#D6C7B2] hover:border-[#9A3412]/60 text-[#7A6858] hover:text-[#9A3412] transition cursor-pointer">
             <span id="refreshSpinIcon" class="inline-block text-xs">🔄</span>
           </button>
         </div>
@@ -353,12 +353,12 @@
         <div class="space-y-1.5 shrink-0">
           <!-- Search Bar -->
           <div class="relative">
-            <span class="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-[#A39686] text-xs">
+            <span class="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-[#7A6858] text-xs">
               🔍
             </span>
             <input type="text" id="voiceSearchInput" oninput="onVoiceSearch()" placeholder="Search Madhur, Salman, Swara, Urdu, Sarvam..."
-              class="w-full bg-[#171412] border border-[#38322C] focus:border-[#E06D2B] focus:ring-1 focus:ring-[#E06D2B]/30 rounded-lg pl-7 pr-7 py-1.5 text-xs text-[#F5EFE6] placeholder-[#A39686] outline-none transition font-mono">
-            <button id="clearVoiceSearch" onclick="clearVoiceSearch()" class="hidden absolute inset-y-0 right-0 pr-2.5 flex items-center text-[#A39686] hover:text-[#F5EFE6] text-xs">
+              class="w-full bg-[#F2E8DA] border border-[#D6C7B2] focus:border-[#9A3412] focus:ring-1 focus:ring-[#9A3412]/30 rounded-lg pl-7 pr-7 py-1.5 text-xs text-[#1F1A17] placeholder-[#7A6858]/70 outline-none transition font-mono">
+            <button id="clearVoiceSearch" onclick="clearVoiceSearch()" class="hidden absolute inset-y-0 right-0 pr-2.5 flex items-center text-[#7A6858] hover:text-[#1F1A17] text-xs">
               ✕
             </button>
           </div>
@@ -367,36 +367,36 @@
           <div class="flex items-center gap-1 overflow-x-auto pb-0.5 text-[10px] no-scrollbar">
             <!-- All Filter -->
             <button type="button" onclick="setVoiceFilter('all')" id="filter-all"
-              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#E06D2B]/15 text-[#F5EFE6] border border-[#E06D2B] shrink-0 cursor-pointer font-semibold shadow-[0_0_10px_rgba(224,109,43,0.18)] font-mono">
+              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#9A3412]/10 text-[#7C2D12] border border-[#9A3412] shrink-0 cursor-pointer font-semibold shadow-sm font-mono">
               All
             </button>
             <!-- ★ My Favorites Filter Pill with Live Badge -->
             <button type="button" onclick="setVoiceFilter('favorites')" id="filter-favorites"
-              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#171412] text-[#F59E0B] hover:text-[#F5EFE6] border border-[#F59E0B]/30 hover:border-[#F59E0B] shrink-0 cursor-pointer font-mono font-semibold">
+              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#F2E8DA] text-[#B45309] hover:text-[#1F1A17] border border-[#D6C7B2] shrink-0 cursor-pointer font-mono font-semibold">
               <span id="voiceFavFilterLabel">★ Favorites (0)</span>
             </button>
             <button type="button" onclick="setVoiceFilter('poetic_picks')" id="filter-poetic_picks"
-              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#171412] text-[#E6DCCF] hover:text-[#F5EFE6] border border-[#38322C] shrink-0 cursor-pointer font-mono">
+              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#F2E8DA] text-[#4A3D33] hover:text-[#1F1A17] border border-[#D6C7B2] shrink-0 cursor-pointer font-mono">
               ⭐ Picks
             </button>
             <button type="button" onclick="setVoiceFilter('male')" id="filter-male"
-              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#171412] text-[#E6DCCF] hover:text-[#F5EFE6] border border-[#38322C] shrink-0 cursor-pointer font-mono">
+              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#F2E8DA] text-[#4A3D33] hover:text-[#1F1A17] border border-[#D6C7B2] shrink-0 cursor-pointer font-mono">
               🎙️ Male
             </button>
             <button type="button" onclick="setVoiceFilter('female')" id="filter-female"
-              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#171412] text-[#E6DCCF] hover:text-[#F5EFE6] border border-[#38322C] shrink-0 cursor-pointer font-mono">
+              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#F2E8DA] text-[#4A3D33] hover:text-[#1F1A17] border border-[#D6C7B2] shrink-0 cursor-pointer font-mono">
               🌹 Female
             </button>
             <button type="button" onclick="setVoiceFilter('hindi')" id="filter-hindi"
-              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#171412] text-[#E6DCCF] hover:text-[#F5EFE6] border border-[#38322C] shrink-0 cursor-pointer font-mono">
+              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#F2E8DA] text-[#4A3D33] hover:text-[#1F1A17] border border-[#D6C7B2] shrink-0 cursor-pointer font-mono">
               📖 Hindi
             </button>
             <button type="button" onclick="setVoiceFilter('urdu')" id="filter-urdu"
-              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#171412] text-[#E6DCCF] hover:text-[#F5EFE6] border border-[#38322C] shrink-0 cursor-pointer font-mono">
+              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#F2E8DA] text-[#4A3D33] hover:text-[#1F1A17] border border-[#D6C7B2] shrink-0 cursor-pointer font-mono">
               🌙 Urdu
             </button>
             <button type="button" onclick="setVoiceFilter('sarvam')" id="filter-sarvam"
-              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#171412] text-[#E6DCCF] hover:text-[#F5EFE6] border border-[#38322C] shrink-0 cursor-pointer font-mono">
+              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#F2E8DA] text-[#4A3D33] hover:text-[#1F1A17] border border-[#D6C7B2] shrink-0 cursor-pointer font-mono">
               👑 Sarvam
             </button>
           </div>
@@ -408,14 +408,14 @@
         </div>
 
         <!-- Smart Sarvam Key Drawer (Collapsible) -->
-        <div id="sarvamKeyContainer" class="hidden bg-[#171412] p-2 rounded-lg border border-amber-500/40 space-y-1 transition-all shrink-0">
+        <div id="sarvamKeyContainer" class="hidden bg-[#F2E8DA] p-2 rounded-lg border border-amber-600/40 space-y-1 transition-all shrink-0">
           <div class="flex items-center justify-between text-[11px]">
-            <span class="font-semibold text-amber-300 font-mono">Sarvam AI API Subscription Key</span>
-            <span id="envKeyStatus" class="text-[10px] text-[#A39686] font-mono">Checking .env...</span>
+            <span class="font-semibold text-amber-800 font-mono">Sarvam AI API Subscription Key</span>
+            <span id="envKeyStatus" class="text-[10px] text-[#7A6858] font-mono">Checking .env...</span>
           </div>
           <input type="password" id="sarvamApiKey" placeholder="Enter Sarvam Subscription Key (or set in .env)"
-            class="w-full bg-[#201D1A] border border-[#38322C] rounded-md px-2.5 py-1 text-xs text-[#F5EFE6] focus:border-amber-400 outline-none font-mono">
-          <p class="text-[10px] text-[#A39686]">Required for Sarvam models. Edge-TTS models remain free without key.</p>
+            class="w-full bg-[#FAF6EE] border border-[#D6C7B2] rounded-md px-2.5 py-1 text-xs text-[#1F1A17] focus:border-[#9A3412] outline-none font-mono">
+          <p class="text-[10px] text-[#7A6858]">Required for Sarvam models. Edge-TTS models remain free without key.</p>
         </div>
       </section>
 
@@ -424,9 +424,9 @@
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-1.5">
             <span class="text-sm">🎭</span>
-            <h3 class="text-[#F5EFE6] font-semibold text-xs uppercase tracking-wider font-console-header">Poet Reciter Style (अंदाज़-ए-बयाँ)</h3>
+            <h3 class="text-[#1F1A17] font-semibold text-xs uppercase tracking-wider font-serif-brand">Poet Reciter Style (अंदाज़-ए-बयाँ)</h3>
           </div>
-          <button type="button" onclick="resetToStylePreset()" class="text-[11px] text-[#E06D2B] hover:text-[#F08343] underline font-mono font-medium">
+          <button type="button" onclick="resetToStylePreset()" class="text-[11px] text-[#9A3412] hover:text-[#7C2D12] underline font-mono font-medium">
             ↺ Reset to Style
           </button>
         </div>
@@ -449,22 +449,22 @@
       <section class="studio-card p-3 space-y-2 shrink-0">
         <!-- Quick Depth Presets Pills -->
         <div class="space-y-1">
-          <span class="text-[10px] text-[#A39686] font-medium font-console-header">Quick Depth Presets (Tape Speed & Bias):</span>
+          <span class="text-[10px] text-[#7A6858] font-medium font-serif-brand">Quick Depth Presets (Fountain Pen Pressure & Pace):</span>
           <div class="grid grid-cols-4 gap-1.5 text-xs font-mono">
             <button type="button" onclick="applyClipchampPreset('extra_low')"
-              class="px-1.5 py-0.5 rounded bg-[#171412] text-[#E6DCCF] hover:text-[#E06D2B] border border-[#38322C] transition text-center text-[11px] font-medium">
+              class="px-1.5 py-0.5 rounded bg-[#F2E8DA] text-[#4A3D33] hover:text-[#9A3412] border border-[#D6C7B2] transition text-center text-[11px] font-medium">
               👑 -8Hz
             </button>
             <button type="button" onclick="applyClipchampPreset('low')"
-              class="px-1.5 py-0.5 rounded bg-[#171412] text-[#E06D2B] border border-[#E06D2B]/50 transition text-center text-[11px] font-bold">
+              class="px-1.5 py-0.5 rounded bg-[#F2E8DA] text-[#9A3412] border border-[#9A3412]/50 transition text-center text-[11px] font-bold">
               🎵 -4Hz
             </button>
             <button type="button" onclick="applyClipchampPreset('default')"
-              class="px-1.5 py-0.5 rounded bg-[#171412] text-[#E6DCCF] hover:text-[#E06D2B] border border-[#38322C] transition text-center text-[11px] font-medium">
+              class="px-1.5 py-0.5 rounded bg-[#F2E8DA] text-[#4A3D33] hover:text-[#9A3412] border border-[#D6C7B2] transition text-center text-[11px] font-medium">
               🎙️ 0Hz
             </button>
             <button type="button" onclick="applyClipchampPreset('high')"
-              class="px-1.5 py-0.5 rounded bg-[#171412] text-[#E6DCCF] hover:text-[#E06D2B] border border-[#38322C] transition text-center text-[11px] font-medium">
+              class="px-1.5 py-0.5 rounded bg-[#F2E8DA] text-[#4A3D33] hover:text-[#9A3412] border border-[#D6C7B2] transition text-center text-[11px] font-medium">
               ✨ +4Hz
             </button>
           </div>
@@ -475,14 +475,14 @@
           <!-- Speed Fader -->
           <div class="space-y-0.5">
             <div class="flex justify-between text-xs">
-              <label for="speedSlider" class="text-[#E6DCCF] font-medium text-[10px] font-console-header">⏱️ Speed (रफ़्तार)</label>
-              <span id="speedBadge" class="text-[10px] font-bold text-[#E06D2B] bg-[#171412] px-1 py-0.5 rounded border border-[#38322C] font-mono">
+              <label for="speedSlider" class="text-[#4A3D33] font-medium text-[10px] font-serif-brand">⏱️ Speed (रफ़्तार)</label>
+              <span id="speedBadge" class="text-[10px] font-bold text-[#9A3412] bg-[#F2E8DA] px-1 py-0.5 rounded border border-[#D6C7B2] font-mono">
                 0.85x
               </span>
             </div>
             <input type="range" id="speedSlider" min="0.65" max="1.25" value="0.85" step="0.05" oninput="updateSpeedPitchBadges()"
-              class="w-full h-1 bg-[#38322C] rounded-lg appearance-none cursor-pointer">
-            <div class="flex justify-between text-[8px] text-[#A39686] font-mono">
+              class="w-full h-1 bg-[#D6C7B2] rounded-lg appearance-none cursor-pointer">
+            <div class="flex justify-between text-[8px] text-[#7A6858] font-mono">
               <span>0.65x (Slow)</span>
               <span>1.25x (Fast)</span>
             </div>
@@ -491,14 +491,14 @@
           <!-- Pitch Fader -->
           <div class="space-y-0.5">
             <div class="flex justify-between text-xs">
-              <label for="pitchSlider" class="text-[#E6DCCF] font-medium text-[10px] font-console-header">🎵 Pitch (गंभीरता)</label>
-              <span id="pitchBadge" class="text-[10px] font-bold text-[#E06D2B] bg-[#171412] px-1 py-0.5 rounded border border-[#38322C] font-mono">
+              <label for="pitchSlider" class="text-[#4A3D33] font-medium text-[10px] font-serif-brand">🎵 Pitch (गंभीरता)</label>
+              <span id="pitchBadge" class="text-[10px] font-bold text-[#9A3412] bg-[#F2E8DA] px-1 py-0.5 rounded border border-[#D6C7B2] font-mono">
                 -4Hz
               </span>
             </div>
             <input type="range" id="pitchSlider" min="-18" max="18" value="-4" step="2" oninput="updateSpeedPitchBadges()"
-              class="w-full h-1 bg-[#38322C] rounded-lg appearance-none cursor-pointer">
-            <div class="flex justify-between text-[8px] text-[#A39686] font-mono">
+              class="w-full h-1 bg-[#D6C7B2] rounded-lg appearance-none cursor-pointer">
+            <div class="flex justify-between text-[8px] text-[#7A6858] font-mono">
               <span>-18Hz (Deep)</span>
               <span>+18Hz (High)</span>
             </div>
@@ -509,8 +509,8 @@
       <!-- Pinned Bottom Hero Button (Shrink-0) -->
       <div class="shrink-0 pt-0.5">
         <button id="generateBtn" onclick="generateSpeech()"
-          class="w-full btn-vu-hero py-3 px-6 rounded-xl font-bold text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer shadow-xl transition font-console-header">
-          <svg id="generateSpinner" class="hidden animate-spin w-4 h-4 text-[#F5EFE6]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+          class="w-full btn-amber-hero py-3 px-6 rounded-xl font-bold text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer shadow-xl transition font-serif-brand">
+          <svg id="generateSpinner" class="hidden animate-spin w-4 h-4 text-[#FAF6EE]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
             <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
             <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
           </svg>
@@ -519,7 +519,7 @@
         </button>
 
         <!-- Status / Progress Text -->
-        <div id="statusMessage" class="hidden text-center text-[10px] text-[#A39686] pt-1 font-mono"></div>
+        <div id="statusMessage" class="hidden text-center text-[10px] text-[#7A6858] pt-1 font-mono"></div>
       </div>
 
     </div>
@@ -527,17 +527,17 @@
   </main>
 
   <!-- Slim Docked Mini-Player Bar (Revealed When Modal Is Closed) -->
-  <div id="miniPlayerDock" class="hidden shrink-0 bg-[#201D1A]/95 backdrop-blur-md border-t border-[#E06D2B]/40 px-4 sm:px-6 py-2 flex items-center justify-between gap-3 sm:gap-4 z-40 transition-all shadow-2xl">
+  <div id="miniPlayerDock" class="hidden shrink-0 bg-[#FAF6EE]/95 backdrop-blur-md border-t border-[#9A3412]/40 px-4 sm:px-6 py-2 flex items-center justify-between gap-3 sm:gap-4 z-40 transition-all shadow-2xl">
     <!-- Left: Play/Pause + Timecode + Badge -->
     <div class="flex items-center gap-2.5 shrink-0">
       <button type="button" id="miniPlayPauseBtn" onclick="togglePlayPause()"
-        class="w-7 h-7 rounded-full bg-[#E06D2B] hover:bg-[#C85A1C] text-[#141210] flex items-center justify-center font-bold text-xs shrink-0 transition shadow cursor-pointer">
+        class="w-7 h-7 rounded-full bg-[#9A3412] hover:bg-[#7C2D12] text-[#FAF6EE] flex items-center justify-center font-bold text-xs shrink-0 transition shadow cursor-pointer">
         <span id="miniPlayPauseIcon">▶</span>
       </button>
-      <span id="miniAudioTimecode" class="text-xs font-mono text-[#E6DCCF] shrink-0">
+      <span id="miniAudioTimecode" class="text-xs font-mono text-[#4A3D33] shrink-0">
         00:00 / 00:00
       </span>
-      <span id="miniVoiceBadge" class="hidden sm:inline-block text-[10px] font-mono text-[#E06D2B] bg-[#171412] px-2 py-0.5 rounded border border-[#38322C]">
+      <span id="miniVoiceBadge" class="hidden sm:inline-block text-[10px] font-mono text-[#9A3412] bg-[#F2E8DA] px-2 py-0.5 rounded border border-[#D6C7B2]">
         Madhur • Score 94/100
       </span>
     </div>
@@ -545,17 +545,17 @@
     <!-- Center: Clickable Mini Progress Bar -->
     <div class="hidden md:flex flex-1 max-w-md items-center">
       <input type="range" id="miniAudioSeekBar" min="0" max="100" value="0" step="0.1" oninput="onSeekMiniAudio()"
-        class="w-full h-1.5 bg-[#38322C] rounded-lg appearance-none cursor-pointer">
+        class="w-full h-1.5 bg-[#D6C7B2] rounded-lg appearance-none cursor-pointer">
     </div>
 
     <!-- Right: Open Stage & Download Actions -->
     <div class="flex items-center gap-2 shrink-0">
       <button type="button" onclick="openRecitationModal()"
-        class="px-2.5 py-1 rounded-lg bg-[#171412] hover:bg-[#201D1A] text-[#E06D2B] border border-[#E06D2B]/40 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-sm font-mono">
+        class="px-2.5 py-1 rounded-lg bg-[#F2E8DA] hover:bg-[#FAF6EE] text-[#9A3412] border border-[#9A3412]/40 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-sm font-mono">
         <span>↗ Open Stage & Telemetry</span>
       </button>
       <a id="miniDownloadBtn" href="#" download="shayari_voiceover.mp3"
-        class="btn-vu-hero px-3 py-1 rounded-lg font-bold text-xs flex items-center gap-1 transition shadow cursor-pointer font-console-header">
+        class="btn-amber-hero px-3 py-1 rounded-lg font-bold text-xs flex items-center gap-1 transition shadow cursor-pointer font-serif-brand">
         <span>⬇ Download MP3</span>
       </a>
     </div>
@@ -563,34 +563,34 @@
 
   <!-- Floating Mehfil Stage Pop-Up Modal -->
   <div id="recitationModal" onclick="onModalBackdropClick(event)" 
-    class="hidden fixed inset-0 z-50 flex items-center justify-center bg-[#0B0908]/80 backdrop-blur-sm p-3 sm:p-4 transition-all duration-200">
+    class="hidden fixed inset-0 z-50 flex items-center justify-center bg-[#1F1A17]/55 backdrop-blur-sm p-3 sm:p-4 transition-all duration-200">
     
-    <div id="outputCard" class="w-full max-w-xl bg-[#201D1A] border border-[#E06D2B]/45 rounded-2xl shadow-2xl p-4 sm:p-5 flex flex-col gap-3.5 max-h-[92vh] overflow-y-auto custom-scrollbar relative glow-vu-subtle" onclick="event.stopPropagation()">
+    <div id="outputCard" class="w-full max-w-xl bg-[#FAF6EE] border border-[#9A3412]/45 rounded-2xl shadow-2xl p-4 sm:p-5 flex flex-col gap-3.5 max-h-[92vh] overflow-y-auto custom-scrollbar relative glow-sepia-subtle" onclick="event.stopPropagation()">
       
       <!-- Modal Header -->
-      <div class="flex items-center justify-between pb-2 border-b border-[#38322C] shrink-0">
+      <div class="flex items-center justify-between pb-2 border-b border-[#D6C7B2] shrink-0">
         <div class="flex items-center gap-2">
-          <span class="w-2.5 h-2.5 rounded-full bg-[#E06D2B] animate-pulse"></span>
-          <h3 class="text-[#F5EFE6] font-bold text-sm sm:text-base font-console-header">
+          <span class="w-2.5 h-2.5 rounded-full bg-[#9A3412] animate-pulse"></span>
+          <h3 class="text-[#1F1A17] font-bold text-sm sm:text-base font-serif-brand">
             🎙️ Master Recitation Stage (शायरी तैयार है)
           </h3>
-          <span id="outputDuration" class="text-[11px] font-mono text-[#E06D2B] bg-[#171412] px-2 py-0.5 rounded border border-[#38322C] font-semibold">
+          <span id="outputDuration" class="text-[11px] font-mono text-[#9A3412] bg-[#F2E8DA] px-2 py-0.5 rounded border border-[#D6C7B2] font-semibold">
             0.0s • 0 KB
           </span>
         </div>
         <button type="button" id="closeModalBtn" onclick="closeRecitationModal()" title="Close Stage Modal"
-          class="text-[#A39686] hover:text-[#F5EFE6] hover:bg-[#171412] px-2 py-1 rounded-lg transition text-xs font-mono flex items-center gap-1 cursor-pointer">
+          class="text-[#7A6858] hover:text-[#1F1A17] hover:bg-[#F2E8DA] px-2 py-1 rounded-lg transition text-xs font-mono flex items-center gap-1 cursor-pointer">
           <span>✕ Close</span>
         </button>
       </div>
 
       <!-- Voice & Mix Summary Strip -->
-      <div id="outputMetaBadge" class="bg-[#171412] p-2.5 rounded-xl border border-[#38322C] font-mono text-xs space-y-1 shrink-0">
-        <div class="flex items-center justify-between text-[#F5EFE6] font-bold flex-wrap gap-2">
+      <div id="outputMetaBadge" class="bg-[#F2E8DA] p-2.5 rounded-xl border border-[#D6C7B2] font-mono text-xs space-y-1 shrink-0">
+        <div class="flex items-center justify-between text-[#1F1A17] font-bold flex-wrap gap-2">
           <span id="metaVoiceRendered" class="truncate max-w-[280px]">Voice: Madhur (hi-IN-MadhurNeural)</span>
-          <span id="metaScriptRouting" class="bg-[#201D1A] text-[#E6DCCF] px-2 py-0.5 rounded border border-[#38322C] text-[10px]">Devanagari</span>
+          <span id="metaScriptRouting" class="bg-[#FAF6EE] text-[#4A3D33] px-2 py-0.5 rounded border border-[#D6C7B2] text-[10px]">Devanagari</span>
         </div>
-        <div class="flex items-center justify-between text-[11px] text-[#A39686] flex-wrap gap-2 pt-1 border-t border-[#38322C]">
+        <div class="flex items-center justify-between text-[11px] text-[#7A6858] flex-wrap gap-2 pt-1 border-t border-[#D6C7B2]">
           <span id="metaSpeed">⏱️ Speed: 0.85x</span>
           <span id="metaPitch">🎵 Pitch: -4Hz</span>
           <span id="metaStyle">🎭 Style: Mehfil-e-Shab</span>
@@ -598,36 +598,36 @@
         </div>
       </div>
 
-      <!-- Poetic Lyrics Display Box (AIR Studio Teleprompter Styling) -->
-      <div class="bg-[#171412] p-3.5 rounded-xl border border-[#38322C] text-center shrink-0">
-        <div class="text-[10px] text-[#E06D2B] uppercase font-mono tracking-wider mb-1 font-semibold">Poetic Verses (मिसरे)</div>
-        <div id="modalLyricsBox" class="max-h-28 overflow-y-auto custom-scrollbar poetry-font text-[#F5EFE6] text-[18px] leading-[2.1rem] whitespace-pre-line italic px-2">
+      <!-- Poetic Lyrics Display Box (Handmade Cream Paper Scroll) -->
+      <div class="bg-[#FCF9F2] p-3.5 rounded-xl border border-[#D6C7B2] text-center shrink-0">
+        <div class="text-[10px] text-[#9A3412] uppercase font-mono tracking-wider mb-1 font-semibold">Poetic Verses (मिसरे)</div>
+        <div id="modalLyricsBox" class="max-h-28 overflow-y-auto custom-scrollbar poetry-font text-[#1F1A17] text-[18px] leading-[2.1rem] whitespace-pre-line italic px-2">
           <!-- Populated dynamically with recited shayari verses -->
         </div>
       </div>
 
-      <!-- HTML5 Canvas Frequency VU Waveform & Custom Player Bar -->
-      <div class="bg-[#171412] p-3 rounded-xl border border-[#38322C] space-y-2.5 shrink-0">
+      <!-- HTML5 Canvas Frequency Waveform & Custom Player Bar -->
+      <div class="bg-[#F2E8DA] p-3 rounded-xl border border-[#D6C7B2] space-y-2.5 shrink-0">
         <!-- Canvas Visualizer Container -->
-        <div class="w-full flex items-center justify-center bg-[#141210] rounded-lg p-1.5 border border-[#38322C]">
+        <div class="w-full flex items-center justify-center bg-[#FAF6EE] rounded-lg p-1.5 border border-[#D6C7B2]">
           <canvas id="waveformCanvas" width="460" height="38" class="w-full h-9 block"></canvas>
         </div>
 
         <!-- Custom Playback Seek & Controls -->
         <div class="flex items-center gap-3">
           <button type="button" id="playPauseBtn" onclick="togglePlayPause()"
-            class="w-8 h-8 rounded-full bg-[#E06D2B] hover:bg-[#C85A1C] text-[#141210] flex items-center justify-center font-bold text-xs shrink-0 transition shadow cursor-pointer">
+            class="w-8 h-8 rounded-full bg-[#9A3412] hover:bg-[#7C2D12] text-[#FAF6EE] flex items-center justify-center font-bold text-xs shrink-0 transition shadow cursor-pointer">
             <span id="playPauseIcon">▶</span>
           </button>
           
           <!-- Progress Bar -->
           <div class="flex-1">
             <input type="range" id="audioSeekBar" min="0" max="100" value="0" step="0.1" oninput="onSeekAudio()"
-              class="w-full h-1.5 bg-[#38322C] rounded-lg appearance-none cursor-pointer">
+              class="w-full h-1.5 bg-[#D6C7B2] rounded-lg appearance-none cursor-pointer">
           </div>
 
           <!-- Timecode -->
-          <span id="audioTimecode" class="text-xs font-mono text-[#A39686] shrink-0">
+          <span id="audioTimecode" class="text-xs font-mono text-[#7A6858] shrink-0">
             00:00 / 00:00
           </span>
         </div>
@@ -636,17 +636,17 @@
       </div>
 
       <!-- Compact Rhythmic Cadence Telemetry Section -->
-      <div id="rhythmCadenceMeter" class="bg-[#201D1A] rounded-xl p-3 border border-[#E06D2B]/35 space-y-2 shrink-0">
+      <div id="rhythmCadenceMeter" class="bg-[#FAF6EE] rounded-xl p-3 border border-[#9A3412]/35 space-y-2 shrink-0">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-2">
             <span class="text-sm">🎼</span>
             <div>
-              <h5 class="text-xs font-bold text-[#F5EFE6] uppercase tracking-wider font-console-header">Rhythmic Cadence Telemetry</h5>
-              <p id="rhythmAssessmentText" class="text-[11px] text-[#E06D2B] font-mono truncate max-w-[280px]">Authentic Poetic Flow Achieved</p>
+              <h5 class="text-xs font-bold text-[#1F1A17] uppercase tracking-wider font-serif-brand">Rhythmic Cadence Telemetry</h5>
+              <p id="rhythmAssessmentText" class="text-[11px] text-[#9A3412] font-mono truncate max-w-[280px]">Authentic Poetic Flow Achieved</p>
             </div>
           </div>
           <div>
-            <span id="rhythmScoreBadge" class="text-sm font-black text-[#F59E0B] bg-[#171412] px-2.5 py-1 rounded-lg border border-[#F59E0B]/40 font-mono shadow-[0_0_12px_rgba(245,158,11,0.20)]">
+            <span id="rhythmScoreBadge" class="text-sm font-black text-[#B45309] bg-[#F2E8DA] px-2.5 py-1 rounded-lg border border-[#B45309]/40 font-mono shadow-[0_0_12px_rgba(180,83,9,0.15)]">
               94/100
             </span>
           </div>
@@ -654,61 +654,61 @@
 
         <!-- 4 Metric Pills -->
         <div class="grid grid-cols-4 gap-1.5 text-[10px] font-mono">
-          <div class="bg-[#171412] p-1.5 rounded-lg border border-[#38322C] text-center">
-            <div class="text-[#A39686] text-[9px]">⏱️ PACE</div>
-            <div id="rhythmTempoVal" class="text-[#E06D2B] font-bold text-xs mt-0.5">2.4 syl/s</div>
-            <div id="rhythmTempoStatus" class="text-[9px] text-[#F59E0B] font-semibold">Optimal</div>
+          <div class="bg-[#F2E8DA] p-1.5 rounded-lg border border-[#D6C7B2] text-center">
+            <div class="text-[#7A6858] text-[9px]">⏱️ PACE</div>
+            <div id="rhythmTempoVal" class="text-[#9A3412] font-bold text-xs mt-0.5">2.4 syl/s</div>
+            <div id="rhythmTempoStatus" class="text-[9px] text-[#B45309] font-semibold">Optimal</div>
           </div>
-          <div class="bg-[#171412] p-1.5 rounded-lg border border-[#38322C] text-center">
-            <div class="text-[#A39686] text-[9px]">🌬️ WAQFA</div>
-            <div id="rhythmWaqfaVal" class="text-[#E06D2B] font-bold text-xs mt-0.5">28%</div>
-            <div id="rhythmWaqfaStatus" class="text-[9px] text-[#F59E0B] font-semibold">Balanced</div>
+          <div class="bg-[#F2E8DA] p-1.5 rounded-lg border border-[#D6C7B2] text-center">
+            <div class="text-[#7A6858] text-[9px]">🌬️ WAQFA</div>
+            <div id="rhythmWaqfaVal" class="text-[#9A3412] font-bold text-xs mt-0.5">28%</div>
+            <div id="rhythmWaqfaStatus" class="text-[9px] text-[#B45309] font-semibold">Balanced</div>
           </div>
-          <div class="bg-[#171412] p-1.5 rounded-lg border border-[#38322C] text-center">
-            <div class="text-[#A39686] text-[9px]">🎵 PITCH Δ</div>
-            <div id="rhythmPitchVal" class="text-[#E06D2B] font-bold text-xs mt-0.5">+2.8Hz</div>
-            <div id="rhythmPitchStatus" class="text-[9px] text-[#F59E0B] font-semibold">Couplet Lift</div>
+          <div class="bg-[#F2E8DA] p-1.5 rounded-lg border border-[#D6C7B2] text-center">
+            <div class="text-[#7A6858] text-[9px]">🎵 PITCH Δ</div>
+            <div id="rhythmPitchVal" class="text-[#9A3412] font-bold text-xs mt-0.5">+2.8Hz</div>
+            <div id="rhythmPitchStatus" class="text-[9px] text-[#B45309] font-semibold">Couplet Lift</div>
           </div>
-          <div class="bg-[#171412] p-1.5 rounded-lg border border-[#38322C] text-center">
-            <div class="text-[#A39686] text-[9px]">✨ SMOOTH</div>
-            <div id="rhythmSmoothVal" class="text-[#E06D2B] font-bold text-xs mt-0.5">96%</div>
-            <div id="rhythmSmoothStatus" class="text-[9px] text-[#F59E0B] font-semibold">Velvet</div>
+          <div class="bg-[#F2E8DA] p-1.5 rounded-lg border border-[#D6C7B2] text-center">
+            <div class="text-[#7A6858] text-[9px]">✨ SMOOTH</div>
+            <div id="rhythmSmoothVal" class="text-[#9A3412] font-bold text-xs mt-0.5">96%</div>
+            <div id="rhythmSmoothStatus" class="text-[9px] text-[#B45309] font-semibold">Velvet</div>
           </div>
         </div>
 
         <!-- Diagnostic Detail -->
-        <div class="text-[11px] text-[#A39686] bg-[#171412] px-2.5 py-1 rounded-lg border border-[#38322C] flex items-center justify-between font-mono">
+        <div class="text-[11px] text-[#7A6858] bg-[#F2E8DA] px-2.5 py-1 rounded-lg border border-[#D6C7B2] flex items-center justify-between font-mono">
           <span id="rhythmDiagnosticsDetail">Self-Tuning: 1 pass run • Couplet rhythm locked</span>
-          <span id="rhythmQualityIndicator" class="text-[#F59E0B] font-bold">✨ Taht-ul-Lafz Verified</span>
+          <span id="rhythmQualityIndicator" class="text-[#B45309] font-bold">✨ Taht-ul-Lafz Verified</span>
         </div>
 
         <!-- Interactive Reinforcement Buttons -->
         <div class="flex items-center gap-2 pt-0.5">
           <button type="button" id="reinforcePerfectBtn" onclick="submitRhythmFeedback('perfect')"
-            class="flex-1 py-1.5 px-3 rounded-lg bg-[#171412] hover:bg-[#201D1A] text-amber-200 hover:text-amber-100 border border-amber-500/40 font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer font-console-header">
+            class="flex-1 py-1.5 px-3 rounded-lg bg-[#F2E8DA] hover:bg-[#FAF6EE] text-[#7C2D12] hover:text-[#9A3412] border border-[#9A3412]/30 font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer font-serif-brand">
             <span>✨ Perfect Rhythm</span>
           </button>
           <button type="button" id="reinforceRetuneBtn" onclick="submitRhythmFeedback('retune')"
-            class="flex-1 py-1.5 px-3 rounded-lg bg-[#171412] hover:bg-[#201D1A] text-[#F59E0B] hover:text-amber-300 border border-[#F59E0B]/40 font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer font-console-header">
+            class="flex-1 py-1.5 px-3 rounded-lg bg-[#F2E8DA] hover:bg-[#FAF6EE] text-[#B45309] hover:text-[#9A3412] border border-[#B45309]/30 font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer font-serif-brand">
             <span>🎛️ Retune</span>
           </button>
         </div>
-        <div id="feedbackNotice" class="hidden text-center text-[10px] text-[#E06D2B] font-mono py-0.5 font-semibold"></div>
+        <div id="feedbackNotice" class="hidden text-center text-[10px] text-[#9A3412] font-mono py-0.5 font-semibold"></div>
       </div>
 
       <!-- Modal Footer Action Bar -->
-      <div class="flex items-center justify-between gap-3 pt-1 border-b-0 border-[#38322C] shrink-0">
+      <div class="flex items-center justify-between gap-3 pt-1 border-t border-[#D6C7B2] shrink-0">
         <button type="button" onclick="closeRecitationModal()"
-          class="px-4 py-2 rounded-xl bg-[#171412] hover:bg-[#201D1A] text-[#E6DCCF] text-xs font-semibold transition cursor-pointer border border-[#38322C] font-mono">
-          Close Console
+          class="px-4 py-2 rounded-xl bg-[#F2E8DA] hover:bg-[#FAF6EE] text-[#4A3D33] text-xs font-semibold transition cursor-pointer border border-[#D6C7B2] font-mono">
+          Close Stage
         </button>
 
         <a id="downloadBtn" href="#" download="shayari_voiceover.mp3"
-          class="btn-vu-hero py-2.5 px-5 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 text-center cursor-pointer shadow-md font-console-header">
+          class="btn-amber-hero py-2.5 px-5 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 text-center cursor-pointer shadow-md font-serif-brand">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
           </svg>
-          <span>⬇ Download Broadcast MP3 (AIR Tape)</span>
+          <span>⬇ Download Broadcast MP3 (Purana Master)</span>
         </a>
       </div>
 
@@ -719,6 +719,6 @@
   <audio id="soundscapePreviewPlayer" class="hidden"></audio>
   <audio id="voiceAuditionAudio" class="hidden"></audio>
 
-  <script src="/static/app.js?v=9.0"></script>
+  <script src="/static/app.js?v=10.0"></script>
 </body>
 </html>
