@@ -577,9 +577,10 @@ def mix_voice_with_soundscape(
     # Build continuous gain envelope
     gain_envelope = np.full(actual_samples, base_gain, dtype=np.float32)
 
-    # Detect speech intervals in padded voice
+    # Detect speech intervals in padded voice with sensitive threshold to preserve tails
     from pydub.silence import detect_nonsilent
-    speech_ranges = detect_nonsilent(padded_voice, min_silence_len=200, silence_thresh=-45)
+    from pydub.effects import normalize as pydub_normalize
+    speech_ranges = detect_nonsilent(padded_voice, min_silence_len=200, silence_thresh=-50)
 
     ramp_ms = 180
     ramp_samples = int(sr * (ramp_ms / 1000.0))
@@ -589,9 +590,10 @@ def mix_voice_with_soundscape(
         metadata["speech_windows_count"] = len(speech_ranges)
 
         for st_ms, end_ms in speech_ranges:
-            # Add subtle margins around speech
-            duck_st = max(0, int(((st_ms - 60) / 1000.0) * sr))
-            duck_end = min(actual_samples, int(((end_ms + 100) / 1000.0) * sr))
+            # Add subtle margins around speech: 80ms attack margin, 350ms release hold
+            # to let consonant tails and vocal resonance decay naturally without BGM surge
+            duck_st = max(0, int(((st_ms - 80) / 1000.0) * sr))
+            duck_end = min(actual_samples, int(((end_ms + 350) / 1000.0) * sr))
             if duck_end <= duck_st:
                 continue
 
@@ -620,7 +622,8 @@ def mix_voice_with_soundscape(
 
     ducked_bgm_segment = _numpy_to_audiosegment(ducked_left, ducked_right, sr)
 
-    # Overlay padded voice over ducked soundscape
+    # Overlay padded voice over ducked soundscape and normalize with headroom to eliminate DAC clipping
     mixed_audio = ducked_bgm_segment.overlay(padded_voice)
+    mixed_audio = pydub_normalize(mixed_audio, headroom=1.2)
     return mixed_audio, metadata
 

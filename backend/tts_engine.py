@@ -55,10 +55,11 @@ def cleanup_stale_exports(exports_dir: Path = EXPORTS_DIR, max_age_seconds: int 
 # Ensure ffmpeg
 setup_ffmpeg()
 
-def strip_dead_air_silence(segment: AudioSegment, keep_tail_ms: int = 80, silence_thresh: int = -50) -> AudioSegment:
+def strip_dead_air_silence(segment: AudioSegment, keep_tail_ms: int = 240, silence_thresh: int = -50) -> AudioSegment:
     """
-    Strips true dead-air silence (below -50dB) while preserving an 80ms natural
+    Strips true dead-air silence (below -50dB) while preserving a 240ms natural
     room and consonant tail so that word endings (nuqtas, breath, sibilants) are never clipped.
+    Applies gentle micro-fades to guarantee zero clicks or pops at boundaries.
     """
     if len(segment) <= 100:
         return segment
@@ -68,7 +69,12 @@ def strip_dead_air_silence(segment: AudioSegment, keep_tail_ms: int = 80, silenc
             start_ms = max(0, ranges[0][0] - 25)
             end_ms = min(len(segment), ranges[-1][1] + keep_tail_ms)
             if end_ms > start_ms:
-                return segment[start_ms:end_ms]
+                trimmed = segment[start_ms:end_ms]
+                fade_in_len = min(20, len(trimmed) // 4)
+                fade_out_len = min(40, len(trimmed) // 4)
+                if fade_in_len > 0 and fade_out_len > 0:
+                    trimmed = trimmed.fade_in(fade_in_len).fade_out(fade_out_len)
+                return trimmed
     except Exception:
         pass
     return segment
@@ -147,7 +153,7 @@ async def synthesize_phrase_edge_tts(
         raise RuntimeError(f"Edge-TTS failed to synthesize line '{text[:30]}...' with voice '{voice}': {last_err}")
 
     raw_segment = AudioSegment.from_file(io.BytesIO(audio_bytes), format="mp3")
-    trimmed = strip_dead_air_silence(raw_segment, keep_tail_ms=80, silence_thresh=-50)
+    trimmed = strip_dead_air_silence(raw_segment, keep_tail_ms=240, silence_thresh=-50)
     return trimmed
 
 def synthesize_phrase_sarvam(
@@ -212,7 +218,7 @@ def synthesize_phrase_sarvam(
     b64_audio = audios[0]
     audio_data = base64.b64decode(b64_audio)
     raw_segment = AudioSegment.from_file(io.BytesIO(audio_data))
-    trimmed = strip_dead_air_silence(raw_segment, keep_tail_ms=80, silence_thresh=-50)
+    trimmed = strip_dead_air_silence(raw_segment, keep_tail_ms=240, silence_thresh=-50)
     return trimmed
 
 async def synthesize_single_pass(
@@ -302,8 +308,10 @@ async def synthesize_single_pass(
             pause_seg = AudioSegment.silent(duration=max(150, dur), frame_rate=44100)
             assembled_audio = assembled_audio + pause_seg
 
-    # Room settling tail
-    assembled_audio = assembled_audio + AudioSegment.silent(duration=350, frame_rate=44100)
+    # Final vocal decay and room settling tail
+    if len(assembled_audio) > 100:
+        assembled_audio = assembled_audio.fade_out(50)
+    assembled_audio = assembled_audio + AudioSegment.silent(duration=600, frame_rate=44100)
     return assembled_audio, odd_segments, even_segments
 
 async def synthesize_shayari_pipeline(
@@ -439,7 +447,7 @@ async def synthesize_shayari_pipeline(
     playback_meta["rhythm_critique"] = critique
 
     # Studio Normalization (gentle headroom)
-    assembled_audio = normalize(assembled_speech, headroom=0.5)
+    assembled_audio = normalize(assembled_speech, headroom=0.8)
 
     # Soundscape Audio Mixing with Dynamic Envelope Auto-Ducking
     final_audio, bgm_mix_meta = mix_voice_with_soundscape(
@@ -448,6 +456,11 @@ async def synthesize_shayari_pipeline(
         bgm_volume_pct=effective_volume
     )
     playback_meta["bgm_mixing"] = bgm_mix_meta
+
+    # Ensure clean intro/outro room silence on final exported track
+    # so decoders/players never crackle or truncate endpoints
+    final_audio = AudioSegment.silent(duration=150, frame_rate=44100) + final_audio + AudioSegment.silent(duration=350, frame_rate=44100)
+    final_audio = normalize(final_audio, headroom=1.0)
 
     # Export MP3
     final_audio.export(str(output_path), format="mp3", bitrate="192k")
