@@ -710,7 +710,7 @@ function renderVoiceCards() {
           <p class="text-sm font-semibold text-[#B45309]">★ No starred voices match this filter</p>
           <p class="mt-1 text-[11px] text-[#7A6858]">You haven't pinned any ${voiceGenderFilter !== "all" ? voiceGenderFilter : ""} ${voiceLangFilter !== "all" ? voiceLangFilter : ""} voices to Favorites yet.</p>
           <button type="button" onclick="resetVoiceFilters()" class="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] text-[#9A3412] hover:bg-[#F2E8DA] font-semibold font-mono text-[11px] shadow-sm transition">
-            <span>↺ Show All Voices</span>
+            <span>↺ Show All</span>
           </button>
         </div>
       `;
@@ -720,7 +720,7 @@ function renderVoiceCards() {
           <p class="font-semibold text-[#4A3D33]">No Indian voices match your current filters.</p>
           <p class="mt-1 text-[11px] text-[#7A6858]">Try adjusting your search query, gender, or language selection.</p>
           <button type="button" onclick="resetVoiceFilters()" class="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] text-[#9A3412] hover:bg-[#F2E8DA] font-semibold font-mono text-[11px] shadow-sm transition">
-            <span>↺ Reset Filters</span>
+            <span>↺ Show All</span>
           </button>
         </div>
       `;
@@ -739,21 +739,22 @@ function renderVoiceCards() {
     const vLang = getVoiceLanguage(voice);
     const groupKey = `${vGender.toUpperCase()} • ${vLang.toUpperCase()}`;
 
-    // Inline Section Divider whenever Gender + Language changes
+    // Inline Section Divider whenever Gender + Language changes (10px uppercase Space Grotesk muted ash #A39686 with thin #38322C rule)
     if (groupKey !== lastGroupKey) {
       lastGroupKey = groupKey;
       const groupCount = filtered.filter(v => getVoiceGender(v) === vGender && getVoiceLanguage(v) === vLang).length;
       const genderIcon = (vGender === "Female") ? "🌹" : "🎙️";
       cardsHtml += `
-        <div class="col-span-full pt-2.5 pb-1 flex items-center justify-between gap-2 border-b border-[#D6C7B2] text-[10px] font-mono select-none">
-          <span class="flex items-center gap-1.5 font-bold text-[#9A3412] uppercase tracking-wider">
+        <div class="col-span-full pt-3 pb-1 flex items-center gap-2 select-none">
+          <span class="flex items-center gap-1.5 font-['Space_Grotesk',sans-serif] text-[10px] font-bold uppercase tracking-wider text-[#A39686]">
             <span>${genderIcon}</span>
             <span>${groupKey}</span>
-            <span class="text-[9px] px-1.5 py-0.2 rounded bg-[#F2E8DA] text-[#7A6858] border border-[#D6C7B2] font-normal lowercase tracking-normal font-sans">
+            <span class="text-[9px] px-1.5 py-0.2 rounded bg-[#F2E8DA] text-[#7A6858] border border-[#D6C7B2] font-mono lowercase tracking-normal font-normal">
               ${groupCount} ${groupCount === 1 ? "voice" : "voices"}
             </span>
           </span>
-          <span class="text-[9px] text-[#7A6858] font-mono hidden sm:inline">
+          <div class="flex-1 h-px bg-[#38322C]/40 border-b border-[#38322C]/20"></div>
+          <span class="text-[9px] text-[#A39686] font-['Space_Grotesk',sans-serif] uppercase tracking-wider hidden sm:inline">
             ${vLang === "Hindi" ? "हिंदी" : (vLang === "Urdu" ? "اردو" : "Hinglish")}
           </span>
         </div>
