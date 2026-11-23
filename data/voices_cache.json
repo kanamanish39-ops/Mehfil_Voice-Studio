@@ -1,5 +1,5 @@
 {
-  "last_updated": "2026-11-23T10:50:51.709312+00:00",
+  "last_updated": "2026-11-23T11:50:20.658177+00:00",
   "total_count": 22,
   "voices": [
     {
@@ -36,8 +36,8 @@
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
       "language": "Hindi",
-      "accent_tag": "Hindi",
-      "display_name": "Madhur (मधुर) — Darbari Baritone Male"
+      "display_name": "Madhur (मधुर) — Darbari Baritone Male",
+      "accent_tag": "Hindi"
     },
     {
       "name": "Salman (सलमान) — Lucknow Tehzeeb Urdu Male",
@@ -71,8 +71,8 @@
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
       "language": "Urdu",
-      "accent_tag": "Urdu",
-      "display_name": "Salman (सलमान) — Lucknow Tehzeeb Urdu Male"
+      "display_name": "Salman (सलमान) — Lucknow Tehzeeb Urdu Male",
+      "accent_tag": "Urdu"
     },
     {
       "name": "Asad (असद) — Classic Mushaira Baritone Male",
@@ -106,8 +106,8 @@
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
       "language": "Urdu",
-      "accent_tag": "Urdu",
-      "display_name": "Asad (असद) — Classic Mushaira Baritone Male"
+      "display_name": "Asad (असद) — Classic Mushaira Baritone Male",
+      "accent_tag": "Urdu"
     },
     {
       "name": "Swara (स्वरा) — Classic Expressive Hindi Female",
@@ -139,8 +139,8 @@
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
       "language": "Hindi",
-      "accent_tag": "Hindi",
-      "display_name": "Swara (स्वरा) — Classic Expressive Hindi Female"
+      "display_name": "Swara (स्वरा) — Classic Expressive Hindi Female",
+      "accent_tag": "Hindi"
     },
     {
       "name": "Gul (गुल) — Lucknow Adaa Mezzo Female",
@@ -173,8 +173,8 @@
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
       "language": "Urdu",
-      "accent_tag": "Urdu",
-      "display_name": "Gul (गुल) — Lucknow Adaa Mezzo Female"
+      "display_name": "Gul (गुल) — Lucknow Adaa Mezzo Female",
+      "accent_tag": "Urdu"
     },
     {
       "name": "Uzma (उज़मा) — Midnight Contralto Urdu Female",
@@ -207,8 +207,8 @@
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
       "language": "Urdu",
-      "accent_tag": "Urdu",
-      "display_name": "Uzma (उज़मा) — Midnight Contralto Urdu Female"
+      "display_name": "Uzma (उज़मा) — Midnight Contralto Urdu Female",
+      "accent_tag": "Urdu"
     },
     {
       "id": "sarvam_abhilash",
@@ -237,8 +237,8 @@
         "poetic_pick"
       ],
       "language": "Hindi",
-      "accent_tag": "Hindi",
-      "display_name": "Abhilash (अभिलाष) — Darbari Baritone Male"
+      "display_name": "Abhilash (अभिलाष) — Darbari Baritone Male",
+      "accent_tag": "Hindi"
     },
     {
       "id": "sarvam_karun",
@@ -267,8 +267,8 @@
         "poetic_pick"
       ],
       "language": "Hindi",
-      "accent_tag": "Hindi",
-      "display_name": "Karun (करुण) — Warm Storyteller Male"
+      "display_name": "Karun (करुण) — Warm Storyteller Male",
+      "accent_tag": "Hindi"
     },
     {
       "id": "sarvam_anushka",
@@ -297,8 +297,8 @@
         "poetic_pick"
       ],
       "language": "Hindi",
-      "accent_tag": "Hindi",
-      "display_name": "Anushka (अनुष्का) — Soft Poetic Soprano Female"
+      "display_name": "Anushka (अनुष्का) — Soft Poetic Soprano Female",
+      "accent_tag": "Hindi"
     },
     {
       "id": "sarvam_hitesh",
@@ -327,8 +327,8 @@
         "poetic_pick"
       ],
       "language": "Hindi",
-      "accent_tag": "Hindi",
-      "display_name": "Hitesh (हितेश) — Resonant Baritone Male"
+      "display_name": "Hitesh (हितेश) — Resonant Baritone Male",
+      "accent_tag": "Hindi"
     },
     {
       "id": "sarvam_manisha",
@@ -357,8 +357,8 @@
         "poetic_pick"
       ],
       "language": "Hindi",
-      "accent_tag": "Hindi",
-      "display_name": "Manisha (मनीषा) — Emotional Contralto Shayara"
+      "display_name": "Manisha (मनीषा) — Emotional Contralto Shayara",
+      "accent_tag": "Hindi"
     },
     {
       "id": "sarvam_vidya",
@@ -387,8 +387,8 @@
         "poetic_pick"
       ],
       "language": "Hindi",
-      "accent_tag": "Hindi",
-      "display_name": "Vidya (विद्या) — Gentle Melodic Soprano Female"
+      "display_name": "Vidya (विद्या) — Gentle Melodic Soprano Female",
+      "accent_tag": "Hindi"
     },
     {
       "id": "sarvam_arya",
@@ -417,8 +417,8 @@
         "poetic_pick"
       ],
       "language": "Hindi",
-      "accent_tag": "Hindi",
-      "display_name": "Arya (आर्या) — Lyrical Nazm Mezzo Female"
+      "display_name": "Arya (आर्या) — Lyrical Nazm Mezzo Female",
+      "accent_tag": "Hindi"
     },
     {
       "name": "Prabhat (प्रभात) — Contemporary Orator Male",
@@ -450,8 +450,8 @@
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
       "language": "Hinglish",
-      "accent_tag": "Hinglish",
-      "display_name": "Prabhat (प्रभात) — Contemporary Orator Male"
+      "display_name": "Prabhat (प्रभात) — Contemporary Orator Male",
+      "accent_tag": "Hinglish"
     },
     {
       "name": "Neerja (नीरजा) — Warm Narrative Storyteller Female",
@@ -483,8 +483,8 @@
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
       "language": "Hinglish",
-      "accent_tag": "Hinglish",
-      "display_name": "Neerja (नीरजा) — Warm Narrative Storyteller Female"
+      "display_name": "Neerja (नीरजा) — Warm Narrative Storyteller Female",
+      "accent_tag": "Hinglish"
     },
     {
       "name": "Aarav (आरव) — Modern Tenor Male",
@@ -516,8 +516,8 @@
       "is_live_edge": false,
       "badge": "CLIPCHAMP • NEURAL",
       "language": "Hinglish",
-      "accent_tag": "Hinglish",
-      "display_name": "Aarav (आरव) — Modern Tenor Male"
+      "display_name": "Aarav (आरव) — Modern Tenor Male",
+      "accent_tag": "Hinglish"
     },
     {
       "name": "Ananya (अनन्या) — Deep Emotional Contralto Female",
@@ -549,8 +549,8 @@
       "is_live_edge": false,
       "badge": "CLIPCHAMP • NEURAL",
       "language": "Hinglish",
-      "accent_tag": "Hinglish",
-      "display_name": "Ananya (अनन्या) — Deep Emotional Contralto Female"
+      "display_name": "Ananya (अनन्या) — Deep Emotional Contralto Female",
+      "accent_tag": "Hinglish"
     },
     {
       "name": "Neerja Exp (नीरजा) — Dramatic Alto Female",
@@ -582,8 +582,8 @@
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
       "language": "Hinglish",
-      "accent_tag": "Hinglish",
-      "display_name": "Neerja Exp (नीरजा) — Dramatic Alto Female"
+      "display_name": "Neerja Exp (नीरजा) — Dramatic Alto Female",
+      "accent_tag": "Hinglish"
     },
     {
       "name": "Rehaan (रेहान) — Youthful Romantic Tenor Male",
@@ -615,8 +615,8 @@
       "is_live_edge": false,
       "badge": "CLIPCHAMP • NEURAL",
       "language": "Hinglish",
-      "accent_tag": "Hinglish",
-      "display_name": "Rehaan (रेहान) — Youthful Romantic Tenor Male"
+      "display_name": "Rehaan (रेहान) — Youthful Romantic Tenor Male",
+      "accent_tag": "Hinglish"
     },
     {
       "name": "Kunal (कुणाल) — Late-Night Dastango Baritone Male",
@@ -648,8 +648,8 @@
       "is_live_edge": false,
       "badge": "CLIPCHAMP • NEURAL",
       "language": "Hindi",
-      "accent_tag": "Hindi",
-      "display_name": "Kunal (कुणाल) — Late-Night Dastango Baritone Male"
+      "display_name": "Kunal (कुणाल) — Late-Night Dastango Baritone Male",
+      "accent_tag": "Hindi"
     },
     {
       "name": "Kavya (काव्या) — Airy Lyrical Soprano Female",
@@ -681,8 +681,8 @@
       "is_live_edge": false,
       "badge": "CLIPCHAMP • NEURAL",
       "language": "Hinglish",
-      "accent_tag": "Hinglish",
-      "display_name": "Kavya (काव्या) — Airy Lyrical Soprano Female"
+      "display_name": "Kavya (काव्या) — Airy Lyrical Soprano Female",
+      "accent_tag": "Hinglish"
     },
     {
       "id": "sarvam_arvind",
@@ -710,8 +710,8 @@
         "ai"
       ],
       "language": "Hindi",
-      "accent_tag": "Hindi",
-      "display_name": "Arvind (अरविंद) — Classical Reciter Male"
+      "display_name": "Arvind (अरविंद) — Classical Reciter Male",
+      "accent_tag": "Hindi"
     }
   ]
 }
