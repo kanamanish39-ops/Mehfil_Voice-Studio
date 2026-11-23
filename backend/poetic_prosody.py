@@ -89,63 +89,10 @@ def apply_dsp_pitch_and_time(
     timbre_profile: str = "default"
 ) -> AudioSegment:
     """
-    Formant-safe physical vocal tract formant EQ for studio crystal clarity.
-    Phase-vocoder pitch-shifting (rubberband) is completely omitted on human vocals
-    to eliminate metallic comb-filtering and robotic resonance.
+    Formant-safe physical vocal tract formant EQ:
+    Clean transparent no-op to preserve pure original neural TTS vocoder quality
+    without unnatural phase artifacts or robotic resonance.
     """
-    if not FFMPEG_PATH or len(segment) < 150:
-        return segment
-
-    filters = []
-
-    # Physical human vocal tract & crystal clarity formant EQ
-    if timbre_profile == "baritone_heavy":
-        # Deep chest fundamental + de-mud cut at 340Hz + presence at 3.8kHz + air sheen
-        filters.append("equalizer=f=105:t=q:w=1.2:g=3.2,equalizer=f=340:t=q:w=1.8:g=-2.5,equalizer=f=3800:t=q:w=1.5:g=2.2,treble=g=2.2:f=10000")
-    elif timbre_profile == "storyteller_warm":
-        # Intimate proximity warmth + de-mud + clear presence + air sheen
-        filters.append("equalizer=f=160:t=q:w=1.2:g=2.2,equalizer=f=360:t=q:w=1.8:g=-2.0,equalizer=f=3200:t=q:w=1.5:g=2.2,treble=g=2.2:f=10500")
-    elif timbre_profile == "romantic_tenor":
-        # Youthful romantic tenor: sub-rumble cut, de-mud, bright forward sheen, breath air
-        filters.append("highpass=f=110,equalizer=f=340:t=q:w=1.8:g=-2.2,equalizer=f=2800:t=q:w=1.5:g=3.0,treble=g=2.8:f=10500")
-    elif timbre_profile == "classical_orator":
-        # Lucknow Tehzeeb / Orator: tight low-end, vowel clarity, crisp nuqta friction at 4.5kHz, brilliant air
-        filters.append("highpass=f=90,equalizer=f=1400:t=q:w=1.5:g=2.0,equalizer=f=4500:t=q:w=1.5:g=3.2,treble=g=2.6:f=11000")
-    elif timbre_profile == "lyrical_soprano":
-        # Sweet Lyrical Soprano: highpass bass rumble, open vocal air & silky presence
-        filters.append("highpass=f=125,equalizer=f=3600:t=q:w=1.5:g=3.2,treble=g=3.5:f=11000")
-    elif timbre_profile == "expressive_alto":
-        # Deep Contralto / Melancholic Shayara: deep warm body, de-mud cut at 420Hz, crystalline presence at 4.2kHz, air sheen
-        filters.append("equalizer=f=210:t=q:w=1.2:g=2.8,equalizer=f=420:t=q:w=1.8:g=-2.5,equalizer=f=4200:t=q:w=1.5:g=2.8,treble=g=2.5:f=10000")
-    elif timbre_profile == "expressive_soprano":
-        # Classic Expressive Hindi Soprano: balanced vocal body, clear articulation, crystal sheen
-        filters.append("highpass=f=95,equalizer=f=280:t=q:w=1.2:g=1.8,equalizer=f=3800:t=q:w=1.5:g=2.8,treble=g=2.8:f=10500")
-
-    if not filters:
-        return segment
-
-    filter_chain = ",".join(filters)
-    try:
-        in_io = io.BytesIO()
-        segment.export(in_io, format="wav")
-        cmd = [
-            FFMPEG_PATH, "-y",
-            "-f", "wav", "-i", "pipe:0",
-            "-af", filter_chain,
-            "-f", "wav", "pipe:1"
-        ]
-        proc = subprocess.run(
-            cmd,
-            input=in_io.getvalue(),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=14
-        )
-        if proc.returncode == 0 and len(proc.stdout) > 200:
-            return AudioSegment.from_file(io.BytesIO(proc.stdout), format="wav")
-    except Exception as e:
-        print(f"⚠️ apply_dsp_pitch_and_time error: {e}")
-
     return segment
 
 def apply_rhyme_landing_ritardando(
@@ -165,58 +112,7 @@ def apply_studio_vocal_chain(
     dsp_stretch_ratio: float = 1.0
 ) -> AudioSegment:
     """
-    Mastering chain for poetry voice track:
-    1. WSOLA time stretch via atempo if dsp_stretch_ratio differs from 1.0
-    2. High-pass filter at 75Hz (strips mic rumble / sub-bass pops)
-    3. Warm broadcast chest EQ (+3.0dB boost at 135Hz, Q=1.2)
-    4. Subtle de-essing (-2.5dB dip at 6500Hz, Q=2.0)
-    5. Gentle leveling compression (-18dB threshold, 2.5:1 ratio, 15ms attack, 120ms release)
+    Clean transparent no-op: Preserves natural neural vocal timbre, dynamics, and breath.
+    Eliminates all destructive EQ filters, compression, and phase distortions.
     """
-    if not FFMPEG_PATH or len(segment) < 200:
-        return segment
-        
-    filters = []
-    
-    # 1. DSP atempo if needed
-    if abs(dsp_stretch_ratio - 1.0) > 0.01:
-        ratio = max(0.65, min(1.40, dsp_stretch_ratio))
-        # atempo supports 0.5 to 2.0 per instance
-        filters.append(f"atempo={ratio:.3f}")
-        
-    # 2. Studio Crystal Clarity EQ & Compressor chain
-    filters.extend([
-        "highpass=f=80",
-        "equalizer=f=340:t=q:w=1.8:g=-2.2",
-        "equalizer=f=4200:t=q:w=1.5:g=2.2",
-        "treble=g=2.2:f=10000:t=q:w=1.0",
-        "acompressor=threshold=-19dB:ratio=2.2:attack=12:release=140:makeup=1.2"
-    ])
-    
-    filter_chain = ",".join(filters)
-    
-    try:
-        in_io = io.BytesIO()
-        segment.export(in_io, format="wav")
-        in_bytes = in_io.getvalue()
-        
-        cmd = [
-            FFMPEG_PATH, "-y",
-            "-f", "wav", "-i", "pipe:0",
-            "-af", filter_chain,
-            "-f", "wav", "pipe:1"
-        ]
-        
-        proc = subprocess.run(
-            cmd,
-            input=in_bytes,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=12
-        )
-        
-        if proc.returncode == 0 and len(proc.stdout) > 200:
-            return AudioSegment.from_file(io.BytesIO(proc.stdout), format="wav")
-    except Exception as e:
-        print(f"⚠️ Studio vocal chain notice: {e}")
-        
     return segment

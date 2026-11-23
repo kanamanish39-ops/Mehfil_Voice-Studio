@@ -33,27 +33,27 @@ jo jigar ke paas hai... wo apna zaroor hai.`
 const EMOTION_INFO = {
   late_night_mehfil: {
     badge: "🌙 महफ़िल-ए-शब",
-    desc: "Intimate late-night soulful cadence with gentle suspension on misra-e-oola and tender emotional landing.",
-    speed: 0.85,
-    pitch: -4
+    desc: "Intimate late-night recitation — calm conversational pace (-10% rate, -1Hz pitch) and gentle couplet lift.",
+    speed: 0.90,
+    pitch: -1
   },
   dard_tanhai: {
     badge: "🥀 दर्द-ओ-तन्हाई",
-    desc: "Deep, slow heartbreak with long melancholic silences and a mournful drop on closing punchlines.",
-    speed: 0.80,
-    pitch: -6
+    desc: "Deep heartbreak & solitude — unhurried reflective pace (-17% rate, -3Hz pitch) and extended emotional silences.",
+    speed: 0.83,
+    pitch: -3
   },
   mushaira_stage: {
     badge: "🎭 मुशायरा अंदाज़",
-    desc: "High-energy stage projection on setup lines building into a powerful, slow punchline landing.",
-    speed: 0.95,
-    pitch: 0
+    desc: "Expressive live stage delivery — confident projected setup (-4% rate, +2Hz pitch) and resonant punchline landing.",
+    speed: 0.96,
+    pitch: 2
   },
   sargoshi: {
     badge: "🤫 सरगोशी",
-    desc: "Soft, whispering close-mic presence with delicate intimacy and thoughtful pauses.",
-    speed: 0.84,
-    pitch: -4
+    desc: "Soft midnight confessional — gentle whisper-like intimacy (-15% rate, -2Hz pitch) and measured pauses.",
+    speed: 0.85,
+    pitch: -2
   }
 };
 
@@ -407,7 +407,7 @@ async function quickFavAndStart() {
     showFavToast(`★ 1-Click: ${loadedNames.join(" • ")} — Formatting & reciting...`, true);
     await prepareScript(false);
   } else {
-    showFavToast(`★ 1-Click: ${loadedNames.join(" • ")} — Reciting...`, true);
+    showFavToast(`★ 1-Click: ${loadedNames.join(" • ")} — Reciting verbatim from Paste Shayari...`, true);
   }
 
   // 6. Recite immediately in single click!
@@ -456,8 +456,8 @@ function updateAutoFormatUI() {
     label.className = "text-xs font-mono font-bold text-[#9A3412]";
 
     if (card) {
-      card.classList.remove("script-card-bypassed");
-      card.classList.add("script-card-active");
+      card.classList.remove("script-card-bypassed", "opacity-60");
+      card.classList.add("script-card-active", "opacity-100");
     }
     if (statusBadge) {
       statusBadge.innerText = "Active — Formatted Poetic Script";
@@ -470,11 +470,11 @@ function updateAutoFormatUI() {
     label.className = "text-xs font-mono font-bold text-[#7A6858]";
 
     if (card) {
-      card.classList.remove("script-card-active");
-      card.classList.add("script-card-bypassed");
+      card.classList.remove("script-card-active", "opacity-100");
+      card.classList.add("script-card-bypassed", "opacity-60");
     }
     if (statusBadge) {
-      statusBadge.innerText = "Bypassed — Reading Paste Shayari";
+      statusBadge.innerText = "Bypassed — Reciting verbatim from Paste Shayari";
       statusBadge.className = "text-[11px] font-mono px-2.5 py-1 rounded-full bg-[#F2E8DA] border border-[#D6C7B2] text-[#7A6858]";
     }
     if (reformatBtn) reformatBtn.classList.add("hidden");
@@ -1238,7 +1238,9 @@ function loadSample(key) {
   const input = document.getElementById("rawInput");
   input.value = SAMPLES[key] || "";
   input.dispatchEvent(new Event("input"));
-  prepareScript(false);
+  if (autoFormatEnabled) {
+    prepareScript(false);
+  }
 }
 
 function clearInput() {
@@ -1288,8 +1290,7 @@ async function prepareScript(isAutoSync = false) {
     if (estDurationBadge) estDurationBadge.innerText = `~${data.estimated_duration_sec}s Reel Audio`;
     if (scriptStats) scriptStats.classList.remove("hidden");
 
-    if (!isAutoSync) {
-      autoFormatEnabled = true;
+    if (autoFormatEnabled) {
       updateAutoFormatUI();
     }
   } catch (err) {
@@ -1564,8 +1565,11 @@ async function generateSpeech() {
       speed: speed,
       pitch: pitch,
       soundscape: soundscape,
+      soundscape_id: soundscape,
       soundscape_volume: soundscapeVolume,
-      sarvam_api_key: sarvamKey
+      sarvam_api_key: sarvamKey,
+      use_auto_format: autoFormatEnabled,
+      auto_format_enabled: autoFormatEnabled
     };
 
     const res = await fetch("/api/synthesize", {

@@ -942,9 +942,7 @@ async def generate_voice_preview(
         )
 
     processed = raw_seg.set_frame_rate(44100)
-    mastered = apply_studio_vocal_chain(processed)
-    mastered = apply_warm_mehfil_acoustics(mastered, acoustic_profile="classic_mehfil", pitch_hz=int(round(pitch_semitones * 2)))
-    mastered = mastered.fade_in(50).fade_out(150)
+    mastered = processed.fade_in(50).fade_out(150)
 
     mastered.export(str(preview_file), format="mp3", bitrate="192k")
     try:

@@ -118,6 +118,7 @@ class SynthesizeRequest(BaseModel):
     add_ambient: Optional[bool] = True
     ambient_volume_db: Optional[float] = -20.0
     auto_format_enabled: Optional[bool] = False
+    use_auto_format: Optional[bool] = False
 
 class RhythmFeedbackRequest(BaseModel):
     voice_id: str
@@ -276,15 +277,16 @@ async def api_synthesize(req: SynthesizeRequest):
         raise HTTPException(status_code=400, detail="Script text cannot be empty.")
 
     # Script selection based on auto-format toggle
+    is_auto = bool(req.use_auto_format or req.auto_format_enabled)
     effective_script = script
-    if req.auto_format_enabled:
+    if is_auto:
         effective_script = format_shayar_breathing_script(script)
 
-    units = parse_into_recitation_units(effective_script)
+    units = parse_into_recitation_units(effective_script, is_auto_format=is_auto)
     if not units or not any(u["type"] == "phrase" for u in units):
         raise HTTPException(status_code=400, detail="No readable poetic lines found in script.")
 
-    print(f"🎙️ [SYNTHESIS]: Voice={req.voice} | Style={req.emotion} | Speed={req.speed} | Pitch={req.pitch} | AutoFormat={req.auto_format_enabled} | Soundscape={req.soundscape_id} ({req.soundscape_volume}%)")
+    print(f"🎙️ [SYNTHESIS]: Voice={req.voice} | Style={req.emotion} | Speed={req.speed} | Pitch={req.pitch} | AutoFormat={is_auto} | Soundscape={req.soundscape_id} ({req.soundscape_volume}%)")
 
     try:
         output_path, duration_sec, file_size, playback_meta = await synthesize_shayari_pipeline(
@@ -300,7 +302,8 @@ async def api_synthesize(req: SynthesizeRequest):
             add_ambient=req.add_ambient if req.add_ambient is not None else True,
             ambient_volume_db=req.ambient_volume_db if req.ambient_volume_db is not None else -20.0,
             full_script=effective_script,
-            auto_format_enabled=bool(req.auto_format_enabled)
+            auto_format_enabled=is_auto,
+            use_auto_format=is_auto
         )
 
         filename = output_path.name

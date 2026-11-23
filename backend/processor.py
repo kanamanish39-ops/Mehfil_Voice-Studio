@@ -2,6 +2,7 @@ import re
 import io
 import subprocess
 import unicodedata
+from typing import Optional, Tuple, Dict, Any, List
 import requests
 from pydub import AudioSegment
 from indic_transliteration import sanscript
@@ -508,97 +509,203 @@ def transliterate_to_devanagari(text: str) -> str:
     full_trans = "\n".join(transliterated_lines)
     return apply_urdu_talaffuz_dictionary(full_trans)
 
+# Poet Reciter Styles (अंदाज़-ए-बयाँ) with authentic human poetic cadences
+POET_RECITER_STYLES: dict[str, dict[str, Any]] = {
+    "late_night_mehfil": {
+        "id": "late_night_mehfil",
+        "name": "🌙 Mehfil-e-Shab (महफ़िल-ए-शब)",
+        "badge": "🌙 महफ़िल-ए-शब",
+        "base_speed": 0.90,
+        "base_rate": -10,
+        "base_pitch": -1,
+        "odd_rate": -10,
+        "odd_pitch": 0,    # -1Hz base + 1Hz lift
+        "even_rate": -10,
+        "even_pitch": -3,  # -1Hz base - 2Hz settling
+        "misra_pause_ms": 600,
+        "sher_pause_ms": 1400,
+        "acoustic_profile": "classic_mehfil"
+    },
+    "dard_tanhai": {
+        "id": "dard_tanhai",
+        "name": "🥀 Taranum & Dard (तरन्नुम व दर्द)",
+        "badge": "🥀 तरन्नुम व दर्द",
+        "base_speed": 0.83,
+        "base_rate": -17,
+        "base_pitch": -3,
+        "odd_rate": -17,
+        "odd_pitch": -3,
+        "even_rate": -17,
+        "even_pitch": -4,
+        "misra_pause_ms": 850,
+        "sher_pause_ms": 1850,
+        "acoustic_profile": "dark_melancholy"
+    },
+    "mushaira_stage": {
+        "id": "mushaira_stage",
+        "name": "🎭 Mushaira Andaaz (मुशायरा अंदाज़)",
+        "badge": "🎭 मुशायरा अंदाज़",
+        "base_speed": 0.96,
+        "base_rate": -4,
+        "base_pitch": 2,
+        "odd_rate": -4,
+        "odd_pitch": 2,
+        "even_rate": -13,
+        "even_pitch": -2,
+        "misra_pause_ms": 650,
+        "sher_pause_ms": 1500,
+        "acoustic_profile": "mushaira_resonant"
+    },
+    "sargoshi": {
+        "id": "sargoshi",
+        "name": "🤫 Sargoshi (सरगोशी)",
+        "badge": "🤫 सरगोशी",
+        "base_speed": 0.85,
+        "base_rate": -15,
+        "base_pitch": -2,
+        "odd_rate": -15,
+        "odd_pitch": -2,
+        "even_rate": -15,
+        "even_pitch": -3,
+        "misra_pause_ms": 700,
+        "sher_pause_ms": 1550,
+        "acoustic_profile": "close_mic_intimate"
+    }
+}
+
+def compute_line_prosody(
+    style_key: str,
+    is_misra_e_sani: bool,
+    manual_speed: Optional[float] = None,
+    manual_pitch: Optional[int] = None
+) -> tuple[int, int, str, str]:
+    """
+    Combines reciter style preset with user manual speed/pitch offsets additively,
+    then strictly clamps within the neural safe-zone (rate: [-18%, +15%], pitch: [-6Hz, +6Hz]).
+    Formats edge-tts parameters with explicit leading signs: f"{rate:+d}%" and f"{pitch:+d}Hz".
+    """
+    style = POET_RECITER_STYLES.get(style_key, POET_RECITER_STYLES["late_night_mehfil"])
+
+    if is_misra_e_sani:
+        line_rate = style["even_rate"]
+        line_pitch = style["even_pitch"]
+    else:
+        line_rate = style["odd_rate"]
+        line_pitch = style["odd_pitch"]
+
+    style_base_speed = style["base_speed"]
+    if manual_speed is not None:
+        delta_rate = int(round((manual_speed - style_base_speed) * 100))
+    else:
+        delta_rate = 0
+
+    style_base_pitch = style["base_pitch"]
+    if manual_pitch is not None:
+        delta_pitch = int(manual_pitch - style_base_pitch)
+    else:
+        delta_pitch = 0
+
+    combined_rate = line_rate + delta_rate
+    combined_pitch = line_pitch + delta_pitch
+
+    # Safe-Zone Prosody Clamping
+    final_rate = max(-18, min(15, combined_rate))
+    final_pitch = max(-6, min(6, combined_pitch))
+
+    rate_str = f"{final_rate:+d}%"
+    pitch_str = f"{final_pitch:+d}Hz"
+
+    return final_rate, final_pitch, rate_str, pitch_str
+
 def insert_line_midpoint_comma(line: str) -> str:
     """
-    Stage 2 Helper: Inserts a soft breath comma (,) at a natural mid-line pause
-    for long lines (6+ words), keeping enclitics (भी, ही, तो, तक) attached to their clause.
+    Stage 2 Helper: Inserts at most one soft breath comma (,) at a natural poetic caesura
+    on long lines (6+ words), keeping bound phrases intact.
+    Never splits:
+      - compound postpositions: के पीछे, में दफ़न, से ही, की ज़िद, के पास, के साथ, के लिए
+      - izafat / ataf connectors: [शब्द]-[ए|ओ]-[शब्द]
+      - short lines under 6 words
     """
     cleaned = line.strip()
     if not cleaned or ',' in cleaned or '?' in cleaned or '…' in cleaned:
         return cleaned
 
     words = cleaned.split()
-    # Only insert on long lines (6+ words)
+    # Never place commas on short lines (under 6 words)
     if len(words) < 6:
         return cleaned
 
-    # 1. Postpositional compounds with enclitics: के पीछे भी, के पास है, के साथ तो
-    compound_matches = list(re.finditer(
-        r'(?:के|की|का|को|से|में|पर)\s+(?:पीछे|आगे|पास|साथ|बाद|लिए|सामने|अंदर|बाहर)(?:\s+(?:है|था|थी|हैं))?(?:\s+(?:भी|ही|तो|तक))?',
-        cleaned
-    ))
-    if compound_matches:
-        m = compound_matches[0]
-        prefix = cleaned[:m.end()].strip()
-        suffix = cleaned[m.end():].strip()
-        if len(prefix.split()) >= 2 and len(suffix.split()) >= 2:
-            return f"{prefix}, {suffix}"
+    # Bound phrases that must NEVER be split by a comma
+    BOUND_PATTERNS = [
+        re.compile(r'\b(?:के|की|का|को|से|में|पर)\s+(?:पीछे|आगे|पास|साथ|बाद|लिए|सामने|अंदर|बाहर|दफ़न|गुम|दूर|पार|ही|भी|तो)\b'),
+        re.compile(r'\b(?:की|के|का)\s+ज़िद\b'),
+        re.compile(r'\b(?:में|से)\s+दफ़न\b'),
+        re.compile(r'\S+-(?:ए|ओ)-\S+'),
+    ]
 
-    # 2. Topic phrase at the start (e.g. 'दिल की ज़िद', 'रूह के घाव')
-    topic_matches = list(re.finditer(
-        r'^(?:दिल|मन|रूह|आँखों|मेरी|तेरी|हमारी|अपनी|उसकी)\s+(?:की|का|के)\s+\S+(?:\s+(?:भी|ही|तो|तक))?',
-        cleaned
-    ))
-    if topic_matches:
-        m = topic_matches[0]
-        prefix = cleaned[:m.end()].strip()
-        suffix = cleaned[m.end():].strip()
-        if len(prefix.split()) >= 2 and len(suffix.split()) >= 2:
-            return f"{prefix}, {suffix}"
+    def violates_bound_phrase(split_idx: int) -> bool:
+        # Check boundary between words[split_idx] and words[split_idx + 1]
+        start_char = len(" ".join(words[:split_idx])) + (1 if split_idx > 0 else 0)
+        end_char = start_char + len(words[split_idx]) + 1 + len(words[split_idx + 1])
+        sub = cleaned[max(0, start_char - 15):min(len(cleaned), end_char + 15)]
+        for pat in BOUND_PATTERNS:
+            for match in pat.finditer(cleaned):
+                # If split point falls strictly inside the match
+                if match.start() <= start_char + len(words[split_idx]) < match.end():
+                    return True
+        return False
 
-    # 3. Verbal infinitives with 'तो': साथ छूटना तो, करना तो, होना तो
-    verb_matches = list(re.finditer(
-        r'(?:^|\s+)\S+(?:ना|ता|ती|ते|कर)\s+तो(?=\s+|$)',
-        cleaned
-    ))
-    if verb_matches:
-        m = verb_matches[0]
-        prefix = cleaned[:m.end()].strip()
-        suffix = cleaned[m.end():].strip()
-        if len(prefix.split()) >= 2 and len(suffix.split()) >= 2:
-            return f"{prefix}, {suffix}"
+    # Find candidate caesura positions with at least 2 words on either side
+    # Best candidate score based on emphatic particles and natural clauses
+    best_idx = -1
+    best_score = -1
 
-    # 4. Before interrogatives: किसका, क्या, क्यों, कहाँ, कैसे, कब
-    q_matches = list(re.finditer(r'\s+(?:भी\s+)?(किसका|किसकी|किसे|क्या|क्यों|कहाँ|कैसे|कब)(?![\u0900-\u097F])', cleaned))
-    if q_matches:
-        m = q_matches[0]
-        prefix = cleaned[:m.start()].strip()
-        suffix = cleaned[m.start():].strip()
-        if len(prefix.split()) >= 2:
-            return f"{prefix}, {suffix}"
-
-    # 5. Before strong clause conjunctions: लेकिन, मगर, बल्कि, वरना
-    conj_matches = list(re.finditer(r'\s+(लेकिन|मगर|बल्कि|वरना)(?![\u0900-\u097F])', cleaned))
-    if conj_matches:
-        m = conj_matches[0]
-        prefix = cleaned[:m.start()].strip()
-        suffix = cleaned[m.start():].strip()
-        if len(prefix.split()) >= 2 and len(suffix.split()) >= 2:
-            return f"{prefix}, {suffix}"
-
-    # 6. Fallback to natural midpoint
     mid = len(words) // 2
-    split_idx = mid
-    if mid > 1 and words[mid - 1] in {'के', 'की', 'को', 'से', 'में', 'पर', 'ने'}:
-        split_idx = mid
-    elif words[mid] in {'के', 'की', 'को', 'से', 'में', 'पर', 'ने'}:
-        split_idx = mid + 1
+    for i in range(1, len(words) - 2):
+        if violates_bound_phrase(i):
+            continue
 
-    if split_idx < len(words) and words[split_idx] in {'ही', 'भी', 'तो', 'तक'}:
-        split_idx += 1
+        w = words[i]
+        next_w = words[i + 1] if i + 1 < len(words) else ""
 
-    words[split_idx - 1] = words[split_idx - 1] + ','
-    return " ".join(words)
+        # Postpositions alone should not be comma-terminated (e.g. "के,", "में,")
+        if w in {'के', 'की', 'को', 'से', 'में', 'पर', 'ने', 'का'}:
+            continue
 
-def format_shayar_breathing_script(text: str) -> str:
+        score = 0
+        dist_from_mid = abs(i - mid)
+
+        # 1. After emphatic particles: भी, तो, ही, पर, अब, जब, यहाँ, वहाँ
+        if w in {'भी', 'तो', 'ही', 'पर', 'अब', 'जब', 'यहाँ', 'वहाँ'}:
+            score = 100 - (dist_from_mid * 5)
+        # 2. Before strong conjunctions: लेकिन, मगर, बल्कि, वरना
+        elif next_w in {'लेकिन', 'मगर', 'बल्कि', 'वरना', 'फिर'}:
+            score = 90 - (dist_from_mid * 5)
+        # 3. After verbal endings
+        elif re.search(r'(?:ना|ता|ती|ते|कर|रहा|रही|रहे|गया|गई|गए|था|थी|थे)$', w):
+            score = 75 - (dist_from_mid * 5)
+        # 4. Fallback midpoint
+        else:
+            score = 50 - (dist_from_mid * 8)
+
+        if score > best_score:
+            best_score = score
+            best_idx = i
+
+    if best_idx > 0:
+        words[best_idx] = words[best_idx] + ','
+        return " ".join(words)
+
+    return cleaned
+
+def format_shayari_for_poetry(text: str) -> str:
     """
-    Two-Stage Formatter:
+    Upgraded Poetic Punctuation Formatter (Taht-ul-Lafz Phrasing):
     1. Transliterates Hinglish if present using poetic lookup & phonetic rules.
-    2. Applies Automatic Waqfa (Poetic Breath) Formatter:
-       - Soft breath comma (,) at natural mid-line pauses on long lines (6+ words).
-       - Suspense ellipses (...) at the end of every odd line (misra-e-oola).
-       - Period (।) or question mark (?) at the end of even lines (misra-e-sani).
-       - Preserves blank lines between couplets (shers).
+    2. Enforces Urdu nuqta precision (राज़, जज़्बात, ज़िद, ज़रूर, ज़िंदगी, नज़र, इंतज़ार, ग़ज़ल, ख़ुद, ख़ामोशी, ख़्वाब, ख़याल, ख़ुदा, ग़ुरूर, ग़म, दफ़न, फ़िक्र, अफ़सोस, वफ़ा, हैं, मैं, यहाँ, नहीं).
+    3. Strict line (\n) and couplet preservation.
+    4. Gentle breath comma (,) on 6+ word lines at natural poetic caesura without breaking bound phrases (के पीछे, में दफ़न, से ही, की ज़िद).
+    5. Couplet ending punctuation: soft ellipses (...) on odd lines (suspense), poorna viram (।) or question mark (?) on even lines (resolution).
     """
     devanagari_text = transliterate_to_devanagari(text)
     talaffuz_text = apply_urdu_talaffuz_dictionary(devanagari_text)
@@ -634,21 +741,20 @@ def format_shayar_breathing_script(text: str) -> str:
         n_lines = len(stanza)
         for i, line in enumerate(stanza):
             clean_line = re.sub(r'[\s.,।?!…]+$', '', line).strip()
-            # Normalize existing ellipses to single comma if internal
             clean_line = re.sub(r'\s*\.{2,}\s*', ', ', clean_line)
             clean_line = re.sub(r',\s*,', ',', clean_line)
 
-            # Insert soft mid-line breath comma on long lines
+            # Insert soft mid-line breath comma on long lines (6+ words)
             clean_line = insert_line_midpoint_comma(clean_line)
 
-            is_question = bool(re.search(r'(?<![\u0900-\u097F])(क्या|क्यों|किसका|किसकी|किसे|कहाँ|कैसे|कब)(?![\u0900-\u097F])', clean_line))
+            is_question = bool(re.search(r'(?<![\u0900-\u097F])(क्या|क्यों|किसका|किसकी|किसे|कहाँ|कैसे|कब|किधर|किससे)(?![\u0900-\u097F])', clean_line))
 
             # Odd lines (misra-e-oola: i % 2 == 0) get suspense ellipses (...)
             if i % 2 == 0 and (i + 1 < n_lines):
                 formatted_lines.append(f"{clean_line}...")
             else:
                 # Even lines (misra-e-sani) get question mark or full stop
-                if is_question:
+                if is_question or clean_line.endswith('?'):
                     formatted_lines.append(f"{clean_line}?")
                 else:
                     formatted_lines.append(f"{clean_line}।")
@@ -657,84 +763,25 @@ def format_shayar_breathing_script(text: str) -> str:
 
     return "\n\n".join(formatted_stanzas)
 
+# Alias for backwards compatibility
+format_shayar_breathing_script = format_shayari_for_poetry
+
 def apply_dsp_time_stretch(segment: AudioSegment, stretch_ratio: float) -> AudioSegment:
-    """
-    Applies high-precision WSOLA time-stretching via FFmpeg's `atempo` filter
-    when requested speed exceeds the neural safe-zone.
-    Avoids neural vocoder phase artifacts and metallic distortion.
-    """
-    if abs(stretch_ratio - 1.0) <= 0.015:
-        return segment
-
-    ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
-    # FFmpeg atempo accepts between 0.5 and 2.0 per filter instance
-    ratio = max(0.5, min(2.0, stretch_ratio))
-
-    try:
-        wav_io = io.BytesIO()
-        segment.export(wav_io, format="wav")
-        wav_bytes = wav_io.getvalue()
-
-        cmd = [
-            ffmpeg_bin, "-y", "-f", "wav", "-i", "pipe:0",
-            "-af", f"atempo={ratio:.4f}",
-            "-f", "wav", "pipe:1"
-        ]
-        proc = subprocess.run(cmd, input=wav_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if proc.returncode == 0 and len(proc.stdout) > 44:
-            return AudioSegment.from_file(io.BytesIO(proc.stdout), format="wav")
-    except Exception as e:
-        print(f"⚠️ [DSP ATEMPO]: FFmpeg time-stretch error: {e}. Keeping raw audio.")
-
+    """Clean transparent pass-through: avoids artificial time-stretch artifacts."""
     return segment
 
 def apply_studio_vocal_mastering(segment: AudioSegment) -> AudioSegment:
-    """
-    Runs the synthesized vocal track through a studio broadcast mastering chain:
-    - highpass=f=75: removes low-end mud/plosive rumble
-    - equalizer=f=135:t=q:w=1.2:g=3.0: adds rich chest baritone warmth
-    - equalizer=f=6500:t=q:w=2.0:g=-2.5: softens harsh digital 'S/Sh' sibilance
-    - acompressor=threshold=-18dB:ratio=2.5:attack=15:release=120: smooths volume levels across lines
-    """
-    if len(segment) < 200:
-        return segment
-
-    ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
-    filter_chain = (
-        "highpass=f=75,"
-        "equalizer=f=135:t=q:w=1.2:g=3.0,"
-        "equalizer=f=6500:t=q:w=2.0:g=-2.5,"
-        "acompressor=threshold=-18dB:ratio=2.5:attack=15:release=120"
-    )
-
-    try:
-        wav_io = io.BytesIO()
-        segment.export(wav_io, format="wav")
-        wav_bytes = wav_io.getvalue()
-
-        cmd = [
-            ffmpeg_bin, "-y", "-f", "wav", "-i", "pipe:0",
-            "-af", filter_chain,
-            "-f", "wav", "pipe:1"
-        ]
-        proc = subprocess.run(cmd, input=wav_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if proc.returncode == 0 and len(proc.stdout) > 44:
-            return AudioSegment.from_file(io.BytesIO(proc.stdout), format="wav")
-    except Exception as e:
-        print(f"⚠️ [STUDIO MASTERING]: FFmpeg mastering chain error: {e}. Keeping raw audio.")
-
+    """Clean transparent pass-through: removes aggressive EQ and dynamic compression."""
     return segment
 
-def parse_into_recitation_units(formatted_text: str) -> list[dict]:
+def parse_into_recitation_units(formatted_text: str, is_auto_format: bool = True) -> list[dict]:
     """
     Whole-Misra Poetic FlowEngine Parser:
     Parses poetry into full-line recitation units (whole misras), preserving internal
     commas (,) and ellipses (...) so that the neural TTS engine breathes naturally
     across the entire line without choppy fragmentation.
 
-    Inserts:
-    - misra pause (550ms - 800ms) after odd lines (misra-e-oola suspense)
-    - sher pause (1300ms - 1700ms) between couplets (deep contemplative silence)
+    When is_auto_format is False, lines are kept verbatim from user text without altering words.
     """
     units = []
     stanzas = [s.strip() for s in formatted_text.split("\n\n") if s.strip()]
@@ -764,10 +811,11 @@ def parse_into_recitation_units(formatted_text: str) -> list[dict]:
             is_odd_misra = not is_misra_e_sani
             is_last_line_in_stanza = (l_idx == n_lines - 1)
 
-            # Ensure odd misra has ellipses if missing for suspense prosody
+            # Ensure odd misra has ellipses if missing for suspense prosody (only in auto-format mode)
             tts_line = line_clean
-            if is_odd_misra and not (tts_line.endswith('...') or tts_line.endswith('…')):
-                tts_line = re.sub(r'[।\.,?!]+$', '', tts_line) + '...'
+            if is_auto_format:
+                if is_odd_misra and not (tts_line.endswith('...') or tts_line.endswith('…')):
+                    tts_line = re.sub(r'[।\.,?!]+$', '', tts_line) + '...'
 
             units.append({
                 "type": "phrase",
