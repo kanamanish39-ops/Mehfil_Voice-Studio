@@ -1,7 +1,7 @@
 import os
 import io
 import re
-import uuid
+import time
 import base64
 import hashlib
 import asyncio
@@ -18,8 +18,7 @@ from backend.config import (
     EXPORTS_DIR,
     EMOTION_PRESETS,
     SARVAM_API_URL,
-    SARVAM_DEFAULT_MODEL,
-    AMBIENT_PIANO_PATH
+    SARVAM_DEFAULT_MODEL
 )
 from backend.audio_mixer import apply_warm_mehfil_acoustics
 from backend.soundscapes import mix_voice_with_soundscape
@@ -27,24 +26,31 @@ from backend.processor import (
     format_edge_prosody,
     devanagari_to_urdu_script,
     devanagari_to_roman_hinglish,
-    apply_dsp_time_stretch,
-    apply_studio_vocal_mastering,
     compute_line_prosody
 )
 from backend.voice_registry import resolve_voice_info
-from backend.poetic_prosody import (
-    shape_anti_sentence_punctuation,
-    clamp_neural_safe_zone,
-    apply_rhyme_landing_ritardando,
-    apply_studio_vocal_chain,
-    apply_dsp_pitch_and_time
-)
+from backend.poetic_prosody import clamp_neural_safe_zone
 from backend.rhythmic_learner import (
     get_voice_learned_profile,
-    analyze_poetic_rhythm,
-    mutate_profile_for_retry,
-    update_learned_profile_success
+    analyze_poetic_rhythm
 )
+
+def cleanup_stale_exports(exports_dir: Path = EXPORTS_DIR, max_age_seconds: int = 3600):
+    """
+    Auto-purges temporary rendered audio files older than max_age_seconds (default 60 minutes)
+    to prevent disk bloat during long sessions.
+    """
+    try:
+        now = time.time()
+        for f in exports_dir.glob("*.mp3"):
+            if f.is_file():
+                try:
+                    if (now - f.stat().st_mtime) > max_age_seconds:
+                        f.unlink(missing_ok=True)
+                except Exception:
+                    pass
+    except Exception as e:
+        print(f"⚠️ Auto-purge note: {e}")
 
 # Ensure ffmpeg
 setup_ffmpeg()
@@ -445,6 +451,9 @@ async def synthesize_shayari_pipeline(
 
     # Export MP3
     final_audio.export(str(output_path), format="mp3", bitrate="192k")
+
+    # Housekeeping: auto-purge renders older than 60 minutes
+    cleanup_stale_exports(EXPORTS_DIR, max_age_seconds=3600)
 
     duration_sec = round(len(final_audio) / 1000.0, 2)
     file_size = output_path.stat().st_size

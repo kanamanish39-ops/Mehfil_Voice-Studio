@@ -21,9 +21,8 @@ from backend.config import (
     SARVAM_API_URL,
     SARVAM_DEFAULT_MODEL
 )
-from backend.audio_mixer import apply_warm_mehfil_acoustics
 from backend.processor import devanagari_to_urdu_script, devanagari_to_roman_hinglish
-from backend.poetic_prosody import clamp_neural_safe_zone, apply_dsp_pitch_and_time, apply_studio_vocal_chain
+from backend.poetic_prosody import clamp_neural_safe_zone, apply_dsp_pitch_and_time
 
 # Ensure ffmpeg
 setup_ffmpeg()

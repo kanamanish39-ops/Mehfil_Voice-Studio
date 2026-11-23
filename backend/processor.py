@@ -1,13 +1,11 @@
 import re
 import io
-import subprocess
 import unicodedata
-from typing import Optional, Tuple, Dict, Any, List
+from typing import Optional, Dict, Any
 import requests
 from pydub import AudioSegment
 from indic_transliteration import sanscript
 from indic_transliteration.sanscript import transliterate
-from backend.config import FFMPEG_PATH
 
 # Regex for script identification
 LATIN_REGEX = re.compile(r'[a-zA-Z]')

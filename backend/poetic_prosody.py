@@ -1,9 +1,5 @@
-import io
 import re
-import subprocess
-import numpy as np
 from pydub import AudioSegment
-from backend.config import FFMPEG_PATH
 
 def shape_anti_sentence_punctuation(lines: list[str]) -> list[dict]:
     """

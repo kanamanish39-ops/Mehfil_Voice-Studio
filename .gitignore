@@ -2,6 +2,8 @@
 __pycache__/
 *.py[cod]
 *$py.class
+.pytest_cache/
+.env
 *.env
 .venv/
 env/
@@ -10,9 +12,18 @@ venv/
 # Audio Exports & Audition Previews (Large generated media)
 exports/*.mp3
 data/previews/*.mp3
+temp/
+outputs/
 *.mp3
+!assets/
+!assets/**
 
-# Scratch & logs
+# Scratch, backups & logs
 scratch/
+backups/
 .system_generated/
 *.log
+
+# OS metadata
+.DS_Store
+Thumbs.db

@@ -1,5 +1,4 @@
 import os
-import shutil
 from pathlib import Path
 from typing import Optional
 from contextlib import asynccontextmanager
@@ -10,13 +9,11 @@ from pydantic import BaseModel
 import uvicorn
 
 from backend.config import (
-    BASE_DIR,
     STATIC_DIR,
     EXPORTS_DIR,
     AMBIENT_PIANO_PATH,
     EMOTION_PRESETS,
     CLIPCHAMP_PITCH_PRESETS,
-    VOICE_OPTIONS,
     FFMPEG_PATH
 )
 from backend.processor import (
@@ -30,14 +27,11 @@ from backend.tts_engine import synthesize_shayari_pipeline
 from backend.voice_registry import (
     get_all_voices,
     refresh_voices_cache,
-    generate_voice_preview,
-    DATA_DIR
+    generate_voice_preview
 )
 from backend.rhythmic_learner import (
     apply_user_cadence_feedback,
-    get_voice_learned_profile,
-    load_all_profiles,
-    save_all_profiles
+    load_all_profiles
 )
 
 @asynccontextmanager

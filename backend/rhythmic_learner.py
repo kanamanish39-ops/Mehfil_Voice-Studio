@@ -1,10 +1,7 @@
 import json
 import re
-import math
-from pathlib import Path
-from typing import Dict, Any, Tuple, List, Optional
+from typing import Dict, Any, List, Optional
 import numpy as np
-from scipy.signal import find_peaks
 from pydub import AudioSegment
 
 from backend.config import BASE_DIR
