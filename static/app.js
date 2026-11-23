@@ -161,7 +161,12 @@ document.addEventListener("DOMContentLoaded", () => {
       e.preventDefault();
       quickFavAndStart();
     } else if (e.key === "Escape") {
-      closeRecitationModal();
+      const modal = document.getElementById("recitationModal");
+      if (modal && !modal.classList.contains("hidden")) {
+        closeRecitationModal();
+      } else {
+        closeMiniPlayerDock();
+      }
     }
   });
 
@@ -1643,6 +1648,17 @@ function closeRecitationModal() {
 function onModalBackdropClick(e) {
   if (e.target.id === "recitationModal") {
     closeRecitationModal();
+  }
+}
+
+function closeMiniPlayerDock() {
+  const miniDock = document.getElementById("miniPlayerDock");
+  if (miniDock) {
+    miniDock.classList.add("hidden");
+  }
+  const audio = document.getElementById("audioPlayer");
+  if (audio && !audio.paused) {
+    audio.pause();
   }
 }
 

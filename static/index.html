@@ -577,7 +577,7 @@
         class="w-full h-1.5 bg-[#D6C7B2] rounded-lg appearance-none cursor-pointer">
     </div>
 
-    <!-- Right: Open Stage & Download Actions -->
+    <!-- Right: Open Stage, Download & Dismiss Actions -->
     <div class="flex items-center gap-2 shrink-0">
       <button type="button" onclick="openRecitationModal()"
         class="px-2.5 py-1 rounded-lg bg-[#F2E8DA] hover:bg-[#FAF6EE] text-[#9A3412] border border-[#9A3412]/40 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-sm font-mono">
@@ -587,6 +587,12 @@
         class="btn-amber-hero px-3 py-1 rounded-lg font-bold text-xs flex items-center gap-1 transition shadow cursor-pointer font-serif-brand">
         <span>⬇ Download MP3</span>
       </a>
+      <!-- Dismiss / Close Mini Player Dock -->
+      <button type="button" onclick="closeMiniPlayerDock()" id="closeMiniDockBtn" title="Close player bar (Esc)"
+        class="w-7 h-7 rounded-lg bg-[#F2E8DA] hover:bg-[#FAF6EE] border border-[#D6C7B2] hover:border-[#9A3412]/50 text-[#7A6858] hover:text-[#9A3412] flex items-center justify-center font-bold text-sm transition cursor-pointer shadow-sm"
+        aria-label="Close bottom player dock">
+        ✕
+      </button>
     </div>
   </div>
 
