@@ -94,34 +94,9 @@
 
       <!-- Quick Actions & Status -->
       <div class="flex items-center gap-2 sm:gap-3">
-        <!-- Quick Menu Chips -->
-        <div class="flex items-center gap-1 sm:gap-1.5 text-xs bg-[#F2E8DA] border border-[#D6C7B2] px-2 sm:px-2.5 py-1 rounded-xl">
-          <span class="text-[#7A6858] text-[10px] mr-0.5 font-mono hidden xs:inline">Quick:</span>
-
-          <!-- One-Click Fav Action Button in Quick Menu -->
-          <button id="quickFavMenuBtn" onclick="quickFavAndStart()" title="Single-click: Load Favorites & Start Recitation Immediately (Alt+F)"
-            class="px-2 py-0.5 rounded bg-[#FAF6EE] hover:bg-[#F2E8DA] text-[#B45309] hover:text-[#9A3412] border border-[#B45309]/50 hover:border-[#B45309] font-bold transition text-[11px] flex items-center gap-1 shadow-sm font-mono cursor-pointer shrink-0 glow-ochre-subtle">
-            <span class="text-xs">★</span>
-            <span>Fav (1-Click)</span>
-          </button>
-
-          <span class="text-[#D6C7B2]">|</span>
-          <button onclick="loadSample('dard')" class="px-1.5 py-0.5 rounded hover:bg-[#FAF6EE] hover:text-[#9A3412] text-[#4A3D33] transition text-[11px] font-medium hidden sm:inline-block">
-            📖 खुली किताब
-          </button>
-          <span class="text-[#D6C7B2] hidden sm:inline">|</span>
-          <button onclick="loadSample('ishq')" class="px-1.5 py-0.5 rounded hover:bg-[#FAF6EE] hover:text-[#9A3412] text-[#4A3D33] transition text-[11px] font-medium">
-            🥀 तन्हाई
-          </button>
-          <span class="text-[#D6C7B2]">|</span>
-          <button onclick="loadSample('hinglish')" class="px-1.5 py-0.5 rounded hover:bg-[#FAF6EE] hover:text-[#9A3412] text-[#4A3D33] transition text-[11px] font-medium hidden md:inline-block">
-            ⚡ मुशायरा
-          </button>
-        </div>
-
-        <!-- One-Click "★ Load My Favorites" Studio Shortcut -->
-        <button id="loadFavoritesBtn" onclick="quickFavAndStart()" title="Single-click: Load Favorites & Start Recitation Immediately (Alt+F)"
-          class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#FAF6EE] hover:bg-[#F2E8DA] text-[#B45309] hover:text-[#9A3412] border border-[#B45309]/60 hover:border-[#B45309] text-xs font-mono font-bold transition shrink-0 cursor-pointer shadow-sm glow-ochre-subtle">
+        <!-- Single 1-Click Favorites Button -->
+        <button id="quickFavMenuBtn" onclick="quickFavAndStart()" title="Single-click: Load Favorites & Start Recitation Immediately (Alt+F)"
+          class="px-2.5 py-1 rounded-xl bg-[#FAF6EE] hover:bg-[#F2E8DA] text-[#B45309] hover:text-[#9A3412] border border-[#B45309]/50 hover:border-[#B45309] font-bold transition text-xs flex items-center gap-1.5 shadow-sm font-mono cursor-pointer shrink-0 glow-ochre-subtle">
           <span class="text-xs">★</span>
           <span>Fav (1-Click)</span>
         </button>
