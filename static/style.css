@@ -253,6 +253,35 @@ body {
   color: #B45309 !important;
 }
 
+/* 3-Step Voice Filter Bar Pills */
+.voice-step-pill {
+  color: #4A3D33;
+  transition: all 0.18s ease;
+  user-select: none;
+}
+
+.voice-step-pill:hover {
+  color: #1F1A17;
+  background-color: rgba(250, 246, 238, 0.75);
+}
+
+.voice-step-pill.is-active {
+  background-color: #FAF6EE !important;
+  color: #9A3412 !important;
+  font-weight: 700 !important;
+  border: 1px solid rgba(154, 52, 18, 0.45);
+  box-shadow: 0 1px 3px rgba(68, 44, 24, 0.12);
+}
+
+/* Step 3: My Picks High-Contrast Active State */
+#voiceMyPicksBtn.is-active {
+  background-color: rgba(180, 83, 9, 0.15) !important;
+  border-color: #B45309 !important;
+  color: #B45309 !important;
+  font-weight: 700 !important;
+  box-shadow: 0 0 10px rgba(180, 83, 9, 0.20) !important;
+}
+
 /* Custom Sliders */
 input[type="range"] {
   accent-color: #9A3412;

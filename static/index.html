@@ -377,42 +377,57 @@
             </button>
           </div>
 
-          <!-- Filter Pills with ★ My Favorites -->
-          <div class="flex items-center gap-1 overflow-x-auto pb-0.5 text-[10px] no-scrollbar">
-            <!-- All Filter -->
-            <button type="button" onclick="setVoiceFilter('all')" id="filter-all"
-              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#9A3412]/10 text-[#7C2D12] border border-[#9A3412] shrink-0 cursor-pointer font-semibold shadow-sm font-mono">
-              All
-            </button>
-            <!-- ★ My Favorites Filter Pill with Live Badge -->
-            <button type="button" onclick="setVoiceFilter('favorites')" id="filter-favorites"
-              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#F2E8DA] text-[#B45309] hover:text-[#1F1A17] border border-[#D6C7B2] shrink-0 cursor-pointer font-mono font-semibold">
-              <span id="voiceFavFilterLabel">★ Favorites (0)</span>
-            </button>
-            <button type="button" onclick="setVoiceFilter('poetic_picks')" id="filter-poetic_picks"
-              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#F2E8DA] text-[#4A3D33] hover:text-[#1F1A17] border border-[#D6C7B2] shrink-0 cursor-pointer font-mono">
-              ⭐ Picks
-            </button>
-            <button type="button" onclick="setVoiceFilter('male')" id="filter-male"
-              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#F2E8DA] text-[#4A3D33] hover:text-[#1F1A17] border border-[#D6C7B2] shrink-0 cursor-pointer font-mono">
-              🎙️ Male
-            </button>
-            <button type="button" onclick="setVoiceFilter('female')" id="filter-female"
-              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#F2E8DA] text-[#4A3D33] hover:text-[#1F1A17] border border-[#D6C7B2] shrink-0 cursor-pointer font-mono">
-              🌹 Female
-            </button>
-            <button type="button" onclick="setVoiceFilter('hindi')" id="filter-hindi"
-              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#F2E8DA] text-[#4A3D33] hover:text-[#1F1A17] border border-[#D6C7B2] shrink-0 cursor-pointer font-mono">
-              📖 Hindi
-            </button>
-            <button type="button" onclick="setVoiceFilter('urdu')" id="filter-urdu"
-              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#F2E8DA] text-[#4A3D33] hover:text-[#1F1A17] border border-[#D6C7B2] shrink-0 cursor-pointer font-mono">
-              🌙 Urdu
-            </button>
-            <button type="button" onclick="setVoiceFilter('sarvam')" id="filter-sarvam"
-              class="voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#F2E8DA] text-[#4A3D33] hover:text-[#1F1A17] border border-[#D6C7B2] shrink-0 cursor-pointer font-mono">
-              👑 Sarvam
-            </button>
+          <!-- 3-Step Filter Strip (1: Gender -> 2: Language -> 3: My Picks) -->
+          <div class="space-y-1.5 pt-0.5">
+            <div class="flex items-center justify-between gap-1.5 flex-wrap">
+              
+              <!-- Step 1: Gender Selector -->
+              <div class="flex items-center bg-[#F2E8DA] p-0.5 rounded-lg border border-[#D6C7B2] shrink-0 text-[10px] font-mono">
+                <span class="text-[#7A6858] text-[9px] px-1 font-semibold uppercase">1. Gender:</span>
+                <button type="button" onclick="setVoiceGenderFilter('all')" id="v-gender-all"
+                  class="voice-step-pill px-2 py-0.5 rounded font-medium transition cursor-pointer is-active" title="All Genders">
+                  All
+                </button>
+                <button type="button" onclick="setVoiceGenderFilter('male')" id="v-gender-male"
+                  class="voice-step-pill px-2 py-0.5 rounded font-medium transition cursor-pointer" title="Male Voices Only">
+                  Male
+                </button>
+                <button type="button" onclick="setVoiceGenderFilter('female')" id="v-gender-female"
+                  class="voice-step-pill px-2 py-0.5 rounded font-medium transition cursor-pointer" title="Female Voices Only">
+                  Female
+                </button>
+              </div>
+
+              <!-- Step 2: Language Selector -->
+              <div class="flex items-center bg-[#F2E8DA] p-0.5 rounded-lg border border-[#D6C7B2] shrink-0 text-[10px] font-mono">
+                <span class="text-[#7A6858] text-[9px] px-1 font-semibold uppercase">2. Lang:</span>
+                <button type="button" onclick="setVoiceLangFilter('all')" id="v-lang-all"
+                  class="voice-step-pill px-2 py-0.5 rounded font-medium transition cursor-pointer is-active" title="All Languages">
+                  All
+                </button>
+                <button type="button" onclick="setVoiceLangFilter('hindi')" id="v-lang-hindi"
+                  class="voice-step-pill px-2 py-0.5 rounded font-medium transition cursor-pointer" title="Hindi Voices">
+                  Hindi
+                </button>
+                <button type="button" onclick="setVoiceLangFilter('urdu')" id="v-lang-urdu"
+                  class="voice-step-pill px-2 py-0.5 rounded font-medium transition cursor-pointer" title="Urdu Voices">
+                  Urdu
+                </button>
+                <button type="button" onclick="setVoiceLangFilter('hinglish')" id="v-lang-hinglish"
+                  class="voice-step-pill px-2 py-0.5 rounded font-medium transition cursor-pointer" title="Hinglish / Indian English Voices">
+                  Hinglish
+                </button>
+              </div>
+
+              <!-- Step 3: My Picks High-Contrast Toggle Pill -->
+              <button type="button" onclick="toggleVoiceMyPicksFilter()" id="voiceMyPicksBtn"
+                class="flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[10px] font-mono font-semibold transition cursor-pointer shrink-0 select-none bg-[#F2E8DA] text-[#7A6858] border-[#D6C7B2] hover:border-[#B45309]/60 hover:text-[#1F1A17]"
+                title="Toggle between all voices and only your starred ★ My Picks">
+                <span id="voiceMyPicksIcon" class="text-[#B45309]">★</span>
+                <span id="voiceMyPicksLabel">My Picks (0)</span>
+              </button>
+
+            </div>
           </div>
         </div>
 

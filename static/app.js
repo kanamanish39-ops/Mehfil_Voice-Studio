@@ -93,6 +93,11 @@ let debounceFormatTimer = null;
 let autoFormatEnabled = false; // Default OFF as specified
 let activePersona = "late_night_mehfil";
 
+// 3-Step Voice Filter State (1: Gender -> 2: Language -> 3: My Picks)
+let voiceGenderFilter = "all";   // 'all', 'male', 'female'
+let voiceLangFilter = "all";     // 'all', 'hindi', 'urdu', 'hinglish'
+let voiceMyPicksOnly = false;    // boolean toggle
+
 // Persistent 3-Pillar Favorites State
 let mehfil_fav_voices = [];
 let mehfil_fav_bgms = [];
@@ -285,10 +290,14 @@ function hideFavToast() {
 }
 
 function updateFavoritesBadges() {
-  // Voice Fav Filter Label
+  // Voice Fav Filter Label & Step 3 My Picks Label
   const voiceFavLabel = document.getElementById("voiceFavFilterLabel");
   if (voiceFavLabel) {
     voiceFavLabel.innerText = `★ Favorites (${mehfil_fav_voices.length})`;
+  }
+  const voiceMyPicksLabel = document.getElementById("voiceMyPicksLabel");
+  if (voiceMyPicksLabel) {
+    voiceMyPicksLabel.innerText = `My Picks (${mehfil_fav_voices.length})`;
   }
 
   // Soundscape Fav Filter Label
@@ -549,129 +558,169 @@ function refreshVoiceRegistry() {
   loadVoices(true);
 }
 
-// Language Rank for Poetic Sorting: Hindi (0) -> Urdu (1) -> Hinglish (2)
-function getVoiceLanguageRank(voice) {
-  const locale = (voice.locale || "").toLowerCase();
-  const label = (voice.language_label || "").toLowerCase();
-  const tag = (voice.accent_tag || "").toLowerCase();
+// Voice Metadata Helpers
+function getVoiceGender(voice) {
+  if (!voice) return "Male";
+  const g = (voice.gender || "").toString().trim().toLowerCase();
+  if (g === "female" || g === "f") return "Female";
+  return "Male";
+}
 
-  // 1. Hindi (hi-IN, or label/tag contains hindi)
-  if (locale.startsWith("hi") || label.includes("hindi") || tag.includes("hindi")) {
-    return 0;
+function getVoiceLanguage(voice) {
+  if (!voice) return "Hindi";
+  if (voice.language) {
+    const l = voice.language.toString().trim();
+    if (l === "Hindi" || l === "Urdu" || l === "Hinglish") return l;
   }
-  // 2. Urdu (ur-IN, ur-PK, or label/tag contains urdu)
-  if (locale.startsWith("ur") || label.includes("urdu") || tag.includes("urdu")) {
-    return 1;
+  const l = (voice.language_label || "").toString().trim().toLowerCase();
+  const loc = (voice.locale || "").toString().trim().toLowerCase();
+
+  if (l.includes("urdu") || loc.startsWith("ur")) {
+    return "Urdu";
   }
-  // 3. Hinglish / English (en-IN or label contains hinglish/english)
+  if (l.includes("hinglish") || loc.startsWith("en")) {
+    return "Hinglish";
+  }
+  return "Hindi";
+}
+
+// Strict Language Rank: Hindi (0) -> Urdu (1) -> Hinglish (2)
+function getVoiceLanguageRank(voice) {
+  const lang = getVoiceLanguage(voice);
+  if (lang === "Hindi") return 0;
+  if (lang === "Urdu") return 1;
   return 2;
 }
 
-// Filtered and Sorted Voices: Favorites first, then Male first, Female second, then Language
+// Strict 3-Tier Hierarchical Sorting & Composable Filtering:
+// 1st Sort: Gender (Male -> Female)
+// 2nd Sort: Language within Gender (Hindi -> Urdu -> Hinglish)
+// 3rd Sort: Inside Group: Favorites (★) -> Poetic Picks (⭐) -> Madhur -> Alpha
 function getFilteredAndSortedVoices() {
   return allVoices.filter(v => {
-    // 1. Filter Category
-    if (activeVoiceFilter === "favorites") {
-      if (!mehfil_fav_voices.includes(v.id)) return false;
-    }
-    if (activeVoiceFilter === "poetic_picks" && !v.is_poetic_pick) return false;
-    if (activeVoiceFilter === "male" && v.gender !== "male") return false;
-    if (activeVoiceFilter === "female" && v.gender !== "female") return false;
-    if (activeVoiceFilter === "sarvam" && v.engine !== "sarvam") return false;
-    if (activeVoiceFilter === "urdu") {
-      const isUrdu = (v.locale && v.locale.startsWith("ur")) ||
-                     (v.accent_tag && v.accent_tag.toLowerCase().includes("urdu"));
-      if (!isUrdu) return false;
-    }
-    if (activeVoiceFilter === "hindi") {
-      const isHindi = (v.locale && v.locale.startsWith("hi")) ||
-                      (v.accent_tag && v.accent_tag.toLowerCase().includes("hindi"));
-      if (!isHindi) return false;
+    const vGender = getVoiceGender(v);
+    const vLang = getVoiceLanguage(v);
+
+    // Step 1: Gender Filter ('all', 'male', 'female')
+    if (voiceGenderFilter !== "all") {
+      if (vGender.toLowerCase() !== voiceGenderFilter.toLowerCase()) return false;
     }
 
-    // 2. Search Query Filter
+    // Step 2: Language Filter ('all', 'hindi', 'urdu', 'hinglish')
+    if (voiceLangFilter !== "all") {
+      if (vLang.toLowerCase() !== voiceLangFilter.toLowerCase()) return false;
+    }
+
+    // Step 3: My Picks High-Contrast Filter
+    if (voiceMyPicksOnly) {
+      if (!mehfil_fav_voices.includes(v.id)) return false;
+    }
+
+    // Legacy activeVoiceFilter compatibility
+    if (activeVoiceFilter === "favorites" && !mehfil_fav_voices.includes(v.id)) return false;
+    if (activeVoiceFilter === "poetic_picks" && !v.is_poetic_pick) return false;
+    if (activeVoiceFilter === "sarvam" && v.engine !== "sarvam") return false;
+
+    // Search Query Filter
     if (activeVoiceSearch) {
       const q = activeVoiceSearch.toLowerCase();
-      const searchable = [v.id, v.name, v.display_name, v.accent_tag, v.persona, v.engine, v.gender]
-        .filter(Boolean).join(" ").toLowerCase();
+      const searchable = [
+        v.id,
+        v.name,
+        v.short_name,
+        v.display_name,
+        v.accent_tag,
+        v.persona,
+        v.engine,
+        vGender,
+        vLang
+      ].filter(Boolean).join(" ").toLowerCase();
       if (!searchable.includes(q)) return false;
     }
 
     return true;
   }).sort((a, b) => {
-    // 0. Favorited voices automatically float to the top
+    // 1st Sort: Gender (Male -> Female)
+    const aGenderVal = (getVoiceGender(a) === "Male") ? 0 : 1;
+    const bGenderVal = (getVoiceGender(b) === "Male") ? 0 : 1;
+    if (aGenderVal !== bGenderVal) {
+      return aGenderVal - bGenderVal;
+    }
+
+    // 2nd Sort: Language within Gender (Hindi 0 -> Urdu 1 -> Hinglish 2)
+    const aLangVal = getVoiceLanguageRank(a);
+    const bLangVal = getVoiceLanguageRank(b);
+    if (aLangVal !== bLangVal) {
+      return aLangVal - bLangVal;
+    }
+
+    // 3rd Sort: Inside each Gender + Language group:
+    // a. Favorites (★) float to top of group
     const aFav = mehfil_fav_voices.includes(a.id);
     const bFav = mehfil_fav_voices.includes(b.id);
     if (aFav && !bFav) return -1;
     if (!aFav && bFav) return 1;
 
-    // 1. Primary Sort: Male voices first (0), Female voices second (1)
-    const aGender = (a.gender === "male") ? 0 : 1;
-    const bGender = (b.gender === "male") ? 0 : 1;
-    if (aGender !== bGender) {
-      return aGender - bGender;
-    }
-
-    // 2. Secondary Sort: Language (Hindi 0 -> Urdu 1 -> Hinglish 2)
-    const aLang = getVoiceLanguageRank(a);
-    const bLang = getVoiceLanguageRank(b);
-    if (aLang !== bLang) {
-      return aLang - bLang;
-    }
-
-    // 3. Poetic picks next
+    // b. Poetic Picks (⭐) next
     if (a.is_poetic_pick && !b.is_poetic_pick) return -1;
     if (!a.is_poetic_pick && b.is_poetic_pick) return 1;
 
-    // 4. Poetic score descending
+    // c. Signature default voice (Madhur) tie-breaker
+    if (a.id === "hi-IN-MadhurNeural") return -1;
+    if (b.id === "hi-IN-MadhurNeural") return 1;
+
+    // d. Poetic score descending
     if ((b.poetic_score || 0) !== (a.poetic_score || 0)) {
       return (b.poetic_score || 0) - (a.poetic_score || 0);
     }
 
-    // 5. Signature default voice tie-breaker
-    if (a.id === "hi-IN-MadhurNeural") return -1;
-    if (b.id === "hi-IN-MadhurNeural") return 1;
-
-    return (a.short_name || a.name || "").localeCompare(b.short_name || b.name || "");
+    // e. Display name alphabetically
+    const nameA = a.short_name || a.display_name || a.name || a.id;
+    const nameB = b.short_name || b.display_name || b.name || b.id;
+    return nameA.localeCompare(nameB);
   });
 }
 
 function getVoiceArchetypeLabel(voice) {
   const timbre = voice.timbre_profile || "";
+  const isFemale = (getVoiceGender(voice) === "Female");
   if (timbre === "baritone_heavy") return "Baritone";
-  if (timbre === "storyteller_warm") return (voice.gender === "female") ? "Warm Mezzo" : "Dastango";
+  if (timbre === "storyteller_warm") return isFemale ? "Warm Mezzo" : "Dastango";
   if (timbre === "romantic_tenor") return "Tenor";
   if (timbre === "classical_orator") return "Orator";
   if (timbre === "lyrical_soprano") return "Lyrical Soprano";
   if (timbre === "expressive_alto") return "Contralto";
   if (timbre === "expressive_soprano") return "Soprano";
-  return (voice.gender === "female") ? "Soprano" : "Baritone";
+  return isFemale ? "Soprano" : "Baritone";
 }
 
-// Render Voice Explorer Grid Cards
+// Render Voice Explorer Grid Cards with Group Section Dividers
 function renderVoiceCards() {
   const container = document.getElementById("voiceCardsList");
   if (!container) return;
 
+  updateVoiceFilterButtonsUI();
+
   const filtered = getFilteredAndSortedVoices();
 
   if (filtered.length === 0) {
-    if (activeVoiceFilter === "favorites") {
+    if (voiceMyPicksOnly) {
       container.innerHTML = `
         <div class="col-span-full text-center py-6 text-[#7A6858] text-xs">
-          <p class="text-sm font-semibold text-[#B45309]">★ No favorite voices pinned yet</p>
-          <p class="mt-1 text-[11px] text-[#7A6858]">Click the ★ star on any voice card to pin your favorite voices here.</p>
-          <button onclick="setVoiceFilter('all')" class="mt-3 text-[#9A3412] hover:underline font-semibold font-mono">
-            Browse All Voices
+          <p class="text-sm font-semibold text-[#B45309]">★ No starred voices match this filter</p>
+          <p class="mt-1 text-[11px] text-[#7A6858]">You haven't pinned any ${voiceGenderFilter !== "all" ? voiceGenderFilter : ""} ${voiceLangFilter !== "all" ? voiceLangFilter : ""} voices to Favorites yet.</p>
+          <button type="button" onclick="resetVoiceFilters()" class="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] text-[#9A3412] hover:bg-[#F2E8DA] font-semibold font-mono text-[11px] shadow-sm transition">
+            <span>↺ Show All Voices</span>
           </button>
         </div>
       `;
     } else {
       container.innerHTML = `
         <div class="col-span-full text-center py-6 text-[#7A6858] text-xs">
-          <p>No Indian voices match your current search.</p>
-          <button onclick="clearVoiceSearch(); setVoiceFilter('all')" class="mt-2 text-[#9A3412] hover:underline font-semibold font-mono">
-            Reset filters
+          <p class="font-semibold text-[#4A3D33]">No Indian voices match your current filters.</p>
+          <p class="mt-1 text-[11px] text-[#7A6858]">Try adjusting your search query, gender, or language selection.</p>
+          <button type="button" onclick="resetVoiceFilters()" class="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] text-[#9A3412] hover:bg-[#F2E8DA] font-semibold font-mono text-[11px] shadow-sm transition">
+            <span>↺ Reset Filters</span>
           </button>
         </div>
       `;
@@ -679,54 +728,55 @@ function renderVoiceCards() {
     return;
   }
 
-  let lastGender = null;
+  let lastGroupKey = null;
   let cardsHtml = "";
 
   filtered.forEach(voice => {
     const isSelected = (voice.id === selectedVoiceId);
     const isPinned = mehfil_fav_voices.includes(voice.id);
     const isAuditioning = (currentAuditionVoiceId === voice.id);
-    const gender = voice.gender || "male";
+    const vGender = getVoiceGender(voice);
+    const vLang = getVoiceLanguage(voice);
+    const groupKey = `${vGender.toUpperCase()} • ${vLang.toUpperCase()}`;
 
-    // Section Header when browsing All or Picks and gender changes (suppressed in favorites view for continuous list)
-    if (activeVoiceFilter !== "favorites" && gender !== lastGender && (activeVoiceFilter === "all" || activeVoiceFilter === "poetic_picks")) {
-      lastGender = gender;
-      const isMale = (gender === "male");
-      const sectionCount = filtered.filter(v => (v.gender || "male") === gender).length;
+    // Inline Section Divider whenever Gender + Language changes
+    if (groupKey !== lastGroupKey) {
+      lastGroupKey = groupKey;
+      const groupCount = filtered.filter(v => getVoiceGender(v) === vGender && getVoiceLanguage(v) === vLang).length;
+      const genderIcon = (vGender === "Female") ? "🌹" : "🎙️";
       cardsHtml += `
-        <div class="col-span-full ${isMale ? "pt-0.5" : "pt-2.5"} pb-1 flex items-center justify-between border-b border-[#D6C7B2] text-[11px] font-mono select-none">
-          <span class="flex items-center gap-1.5 font-bold text-[#9A3412]">
-            <span>${isMale ? "🎙️" : "🌹"}</span>
-            <span class="uppercase tracking-wider">${isMale ? "Male Voices (पुरुष स्वर)" : "Female Voices (स्त्री स्वर)"}</span>
-            <span class="text-[10px] text-[#7A6858] font-normal font-sans">(${sectionCount} voices)</span>
+        <div class="col-span-full pt-2.5 pb-1 flex items-center justify-between gap-2 border-b border-[#D6C7B2] text-[10px] font-mono select-none">
+          <span class="flex items-center gap-1.5 font-bold text-[#9A3412] uppercase tracking-wider">
+            <span>${genderIcon}</span>
+            <span>${groupKey}</span>
+            <span class="text-[9px] px-1.5 py-0.2 rounded bg-[#F2E8DA] text-[#7A6858] border border-[#D6C7B2] font-normal lowercase tracking-normal font-sans">
+              ${groupCount} ${groupCount === 1 ? "voice" : "voices"}
+            </span>
           </span>
-          <span class="text-[10px] text-[#7A6858] hidden sm:inline">Hindi → Urdu → Hinglish</span>
+          <span class="text-[9px] text-[#7A6858] font-mono hidden sm:inline">
+            ${vLang === "Hindi" ? "हिंदी" : (vLang === "Urdu" ? "اردو" : "Hinglish")}
+          </span>
         </div>
       `;
     }
 
-    const isUrdu = (voice.locale && voice.locale.startsWith("ur")) ||
-                   (voice.accent_tag && voice.accent_tag.toLowerCase().includes("urdu")) ||
-                   (voice.language_label && voice.language_label.toLowerCase().includes("urdu"));
-    const isHinglish = (voice.locale && voice.locale.startsWith("en")) ||
-                       (voice.language_label && voice.language_label.toLowerCase().includes("hinglish"));
+    const isUrdu = (vLang === "Urdu");
+    const isHinglish = (vLang === "Hinglish");
     const isSarvam = (voice.engine === "sarvam");
 
-    let langBadge = "HINDI";
+    let langBadge = vLang.toUpperCase();
     let langBadgeClass = "bg-[#9A3412]/10 text-[#7C2D12] border border-[#9A3412]/30 font-semibold";
 
     if (isUrdu) {
-      langBadge = "URDU";
       langBadgeClass = "bg-[#B45309]/10 text-[#B45309] border border-[#B45309]/30 font-semibold";
     } else if (isSarvam) {
       langBadge = "SARVAM";
       langBadgeClass = "bg-amber-900/15 text-amber-800 border border-amber-700/30 font-semibold";
     } else if (isHinglish) {
-      langBadge = "HINGLISH";
       langBadgeClass = "bg-[#F2E8DA] text-[#4A3D33] border border-[#D6C7B2]";
     }
 
-    const genderIcon = (voice.gender === "female") ? "🌹" : "🎙️";
+    const genderIcon = (vGender === "Female") ? "🌹" : "🎙️";
     const archetype = getVoiceArchetypeLabel(voice);
     const semitones = (voice.pitch_semitones !== undefined && voice.pitch_semitones !== null)
       ? (voice.pitch_semitones > 0 ? `+${voice.pitch_semitones}st` : `${voice.pitch_semitones}st`)
@@ -794,6 +844,9 @@ function renderVoiceCards() {
       </div>
     `;
   });
+
+  container.innerHTML = cardsHtml;
+}
 
   container.innerHTML = cardsHtml;
 }
@@ -899,19 +952,93 @@ function resetAuditionButtons() {
   currentAuditionVoiceId = null;
 }
 
-function setVoiceFilter(filterType) {
-  activeVoiceFilter = filterType;
-  document.querySelectorAll(".voice-filter-pill").forEach(pill => {
-    pill.className = "voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#F2E8DA] text-[#4A3D33] hover:text-[#1F1A17] border border-[#D6C7B2] shrink-0 cursor-pointer font-mono";
+// 3-Step Voice Filter Actions
+function setVoiceGenderFilter(gender) {
+  voiceGenderFilter = gender;
+  renderVoiceCards();
+}
+
+function setVoiceLangFilter(lang) {
+  voiceLangFilter = lang;
+  renderVoiceCards();
+}
+
+function toggleVoiceMyPicksFilter() {
+  voiceMyPicksOnly = !voiceMyPicksOnly;
+  renderVoiceCards();
+}
+
+function resetVoiceFilters() {
+  voiceGenderFilter = "all";
+  voiceLangFilter = "all";
+  voiceMyPicksOnly = false;
+  activeVoiceFilter = "all";
+  clearVoiceSearch();
+  renderVoiceCards();
+}
+
+function updateVoiceFilterButtonsUI() {
+  // Step 1: Gender Selector Buttons
+  ["all", "male", "female"].forEach(g => {
+    const btn = document.getElementById(`v-gender-${g}`);
+    if (btn) {
+      if (voiceGenderFilter === g) {
+        btn.classList.add("is-active");
+      } else {
+        btn.classList.remove("is-active");
+      }
+    }
   });
 
-  const activePill = document.getElementById(`filter-${filterType}`);
-  if (activePill) {
-    if (filterType === "favorites") {
-      activePill.className = "voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#FAF6EE] text-[#B45309] border border-[#B45309] shrink-0 cursor-pointer font-semibold shadow-sm font-mono";
-    } else {
-      activePill.className = "voice-filter-pill px-2.5 py-1 rounded-lg font-medium bg-[#9A3412]/10 text-[#7C2D12] border border-[#9A3412] shrink-0 cursor-pointer font-semibold shadow-sm font-mono";
+  // Step 2: Language Selector Buttons
+  ["all", "hindi", "urdu", "hinglish"].forEach(l => {
+    const btn = document.getElementById(`v-lang-${l}`);
+    if (btn) {
+      if (voiceLangFilter === l) {
+        btn.classList.add("is-active");
+      } else {
+        btn.classList.remove("is-active");
+      }
     }
+  });
+
+  // Step 3: My Picks High-Contrast Toggle Button
+  const myPicksBtn = document.getElementById("voiceMyPicksBtn");
+  const myPicksLabel = document.getElementById("voiceMyPicksLabel");
+  if (myPicksLabel) {
+    myPicksLabel.innerText = `My Picks (${mehfil_fav_voices.length})`;
+  }
+  if (myPicksBtn) {
+    if (voiceMyPicksOnly) {
+      myPicksBtn.classList.add("is-active");
+    } else {
+      myPicksBtn.classList.remove("is-active");
+    }
+  }
+}
+
+// Backward Compatibility Filter Function
+function setVoiceFilter(filterType) {
+  if (filterType === "all") {
+    voiceGenderFilter = "all";
+    voiceLangFilter = "all";
+    voiceMyPicksOnly = false;
+    activeVoiceFilter = "all";
+  } else if (filterType === "favorites") {
+    voiceMyPicksOnly = true;
+    activeVoiceFilter = "favorites";
+  } else if (filterType === "poetic_picks") {
+    activeVoiceFilter = "poetic_picks";
+  } else if (filterType === "male") {
+    voiceGenderFilter = "male";
+  } else if (filterType === "female") {
+    voiceGenderFilter = "female";
+  } else if (filterType === "hindi") {
+    voiceLangFilter = "hindi";
+  } else if (filterType === "urdu") {
+    voiceLangFilter = "urdu";
+  } else if (filterType === "hinglish") {
+    voiceLangFilter = "hinglish";
   }
 
   renderVoiceCards();

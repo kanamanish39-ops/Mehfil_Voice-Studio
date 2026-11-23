@@ -1,11 +1,11 @@
 {
-  "last_updated": "2026-11-22T19:40:25.187303+00:00",
+  "last_updated": "2026-11-23T10:50:51.709312+00:00",
   "total_count": 22,
   "voices": [
     {
       "name": "Madhur (मधुर) — Darbari Baritone Male",
       "short_name": "Madhur",
-      "gender": "male",
+      "gender": "Male",
       "locale": "hi-IN",
       "language_label": "Hindi",
       "group": "Native Poetic Voices",
@@ -35,15 +35,16 @@
       "engine": "edge_tts",
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
-      "display_name": "Madhur (मधुर) — Darbari Baritone Male",
-      "accent_tag": "Hindi"
+      "language": "Hindi",
+      "accent_tag": "Hindi",
+      "display_name": "Madhur (मधुर) — Darbari Baritone Male"
     },
     {
       "name": "Salman (सलमान) — Lucknow Tehzeeb Urdu Male",
       "short_name": "Salman",
-      "gender": "male",
+      "gender": "Male",
       "locale": "ur-IN",
-      "language_label": "Indian Urdu",
+      "language_label": "Urdu",
       "group": "Native Poetic Voices",
       "persona": "Authentic Lucknow/Delhi Urdu voice with crisp talaffuz and authentic nuqta pronunciation (ख़, ग़, ज़, क़, फ़)",
       "rate_offset": -10,
@@ -69,15 +70,16 @@
       "engine": "edge_tts",
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
-      "display_name": "Salman (सलमान) — Lucknow Tehzeeb Urdu Male",
-      "accent_tag": "Indian Urdu"
+      "language": "Urdu",
+      "accent_tag": "Urdu",
+      "display_name": "Salman (सलमान) — Lucknow Tehzeeb Urdu Male"
     },
     {
       "name": "Asad (असद) — Classic Mushaira Baritone Male",
       "short_name": "Asad",
-      "gender": "male",
+      "gender": "Male",
       "locale": "ur-PK",
-      "language_label": "Classic Urdu",
+      "language_label": "Urdu",
       "group": "Native Poetic Voices",
       "persona": "Deep, resonant classic ghazal & mushaira cadence with lingering dramatic gravity",
       "rate_offset": -12,
@@ -103,13 +105,14 @@
       "engine": "edge_tts",
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
-      "display_name": "Asad (असद) — Classic Mushaira Baritone Male",
-      "accent_tag": "Classic Urdu"
+      "language": "Urdu",
+      "accent_tag": "Urdu",
+      "display_name": "Asad (असद) — Classic Mushaira Baritone Male"
     },
     {
       "name": "Swara (स्वरा) — Classic Expressive Hindi Female",
       "short_name": "Swara",
-      "gender": "female",
+      "gender": "Female",
       "locale": "hi-IN",
       "language_label": "Hindi",
       "group": "Native Poetic Voices",
@@ -135,15 +138,16 @@
       "engine": "edge_tts",
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
-      "display_name": "Swara (स्वरा) — Classic Expressive Hindi Female",
-      "accent_tag": "Hindi"
+      "language": "Hindi",
+      "accent_tag": "Hindi",
+      "display_name": "Swara (स्वरा) — Classic Expressive Hindi Female"
     },
     {
       "name": "Gul (गुल) — Lucknow Adaa Mezzo Female",
       "short_name": "Gul",
-      "gender": "female",
+      "gender": "Female",
       "locale": "ur-IN",
-      "language_label": "Indian Urdu",
+      "language_label": "Urdu",
       "group": "Native Poetic Voices",
       "persona": "Graceful Indian Urdu poetic mezzo voice for delicate ghazals and soulful romantic nazms",
       "rate_offset": -10,
@@ -168,15 +172,16 @@
       "engine": "edge_tts",
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
-      "display_name": "Gul (गुल) — Lucknow Adaa Mezzo Female",
-      "accent_tag": "Indian Urdu"
+      "language": "Urdu",
+      "accent_tag": "Urdu",
+      "display_name": "Gul (गुल) — Lucknow Adaa Mezzo Female"
     },
     {
       "name": "Uzma (उज़मा) — Midnight Contralto Urdu Female",
       "short_name": "Uzma",
-      "gender": "female",
+      "gender": "Female",
       "locale": "ur-PK",
-      "language_label": "Classic Urdu",
+      "language_label": "Urdu",
       "group": "Native Poetic Voices",
       "persona": "Soulful midnight Urdu ghazal voice with smoky chest resonance and deep emotional heartache",
       "rate_offset": -12,
@@ -201,8 +206,9 @@
       "engine": "edge_tts",
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
-      "display_name": "Uzma (उज़मा) — Midnight Contralto Urdu Female",
-      "accent_tag": "Classic Urdu"
+      "language": "Urdu",
+      "accent_tag": "Urdu",
+      "display_name": "Uzma (उज़मा) — Midnight Contralto Urdu Female"
     },
     {
       "id": "sarvam_abhilash",
@@ -210,9 +216,9 @@
       "name": "Abhilash (अभिलाष) — Darbari Baritone Male",
       "short_name": "Abhilash",
       "engine": "sarvam",
-      "gender": "male",
+      "gender": "Male",
       "locale": "hi-IN",
-      "language_label": "Hindi / Urdu",
+      "language_label": "Hindi",
       "badge": "SARVAM AI • BULBUL V2",
       "persona": "Hyper-realistic deep Indian AI baritone with majestic chest resonance and authoritative gravity",
       "rate_offset": -12,
@@ -230,8 +236,9 @@
         "ai",
         "poetic_pick"
       ],
-      "display_name": "Abhilash (अभिलाष) — Darbari Baritone Male",
-      "accent_tag": "Hindi / Urdu"
+      "language": "Hindi",
+      "accent_tag": "Hindi",
+      "display_name": "Abhilash (अभिलाष) — Darbari Baritone Male"
     },
     {
       "id": "sarvam_karun",
@@ -239,9 +246,9 @@
       "name": "Karun (करुण) — Warm Storyteller Male",
       "short_name": "Karun",
       "engine": "sarvam",
-      "gender": "male",
+      "gender": "Male",
       "locale": "hi-IN",
-      "language_label": "Hindi / Urdu",
+      "language_label": "Hindi",
       "badge": "SARVAM AI • BULBUL V2",
       "persona": "Soulful, intimate late-night conversational Indian male voice with natural emotional cadence",
       "rate_offset": -10,
@@ -259,8 +266,9 @@
         "ai",
         "poetic_pick"
       ],
-      "display_name": "Karun (करुण) — Warm Storyteller Male",
-      "accent_tag": "Hindi / Urdu"
+      "language": "Hindi",
+      "accent_tag": "Hindi",
+      "display_name": "Karun (करुण) — Warm Storyteller Male"
     },
     {
       "id": "sarvam_anushka",
@@ -268,9 +276,9 @@
       "name": "Anushka (अनुष्का) — Soft Poetic Soprano Female",
       "short_name": "Anushka",
       "engine": "sarvam",
-      "gender": "female",
+      "gender": "Female",
       "locale": "hi-IN",
-      "language_label": "Hindi / Urdu",
+      "language_label": "Hindi",
       "badge": "SARVAM AI • BULBUL V2",
       "persona": "Soft, delicate, expressive feminine model for airy poetry, sweet ghazals and romantic nazms",
       "rate_offset": -4,
@@ -288,8 +296,9 @@
         "ai",
         "poetic_pick"
       ],
-      "display_name": "Anushka (अनुष्का) — Soft Poetic Soprano Female",
-      "accent_tag": "Hindi / Urdu"
+      "language": "Hindi",
+      "accent_tag": "Hindi",
+      "display_name": "Anushka (अनुष्का) — Soft Poetic Soprano Female"
     },
     {
       "id": "sarvam_hitesh",
@@ -297,9 +306,9 @@
       "name": "Hitesh (हितेश) — Resonant Baritone Male",
       "short_name": "Hitesh",
       "engine": "sarvam",
-      "gender": "male",
+      "gender": "Male",
       "locale": "hi-IN",
-      "language_label": "Hindi / Urdu",
+      "language_label": "Hindi",
       "badge": "SARVAM AI • BULBUL V2",
       "persona": "Authoritative, booming baritone projection with dramatic pause command for powerful shers",
       "rate_offset": -12,
@@ -317,8 +326,9 @@
         "ai",
         "poetic_pick"
       ],
-      "display_name": "Hitesh (हितेश) — Resonant Baritone Male",
-      "accent_tag": "Hindi / Urdu"
+      "language": "Hindi",
+      "accent_tag": "Hindi",
+      "display_name": "Hitesh (हितेश) — Resonant Baritone Male"
     },
     {
       "id": "sarvam_manisha",
@@ -326,9 +336,9 @@
       "name": "Manisha (मनीषा) — Emotional Contralto Shayara",
       "short_name": "Manisha",
       "engine": "sarvam",
-      "gender": "female",
+      "gender": "Female",
       "locale": "hi-IN",
-      "language_label": "Hindi / Urdu",
+      "language_label": "Hindi",
       "badge": "SARVAM AI • BULBUL V2",
       "persona": "Heartfelt, evocative feminine voice with heavy chest resonance that brings pain and longing to life",
       "rate_offset": -12,
@@ -346,8 +356,9 @@
         "ai",
         "poetic_pick"
       ],
-      "display_name": "Manisha (मनीषा) — Emotional Contralto Shayara",
-      "accent_tag": "Hindi / Urdu"
+      "language": "Hindi",
+      "accent_tag": "Hindi",
+      "display_name": "Manisha (मनीषा) — Emotional Contralto Shayara"
     },
     {
       "id": "sarvam_vidya",
@@ -355,9 +366,9 @@
       "name": "Vidya (विद्या) — Gentle Melodic Soprano Female",
       "short_name": "Vidya",
       "engine": "sarvam",
-      "gender": "female",
+      "gender": "Female",
       "locale": "hi-IN",
-      "language_label": "Hindi / Urdu",
+      "language_label": "Hindi",
       "badge": "SARVAM AI • BULBUL V2",
       "persona": "Sweet, melodic voice with gentle lilt and delicate cadence for soothing romantic verses",
       "rate_offset": -4,
@@ -375,8 +386,9 @@
         "ai",
         "poetic_pick"
       ],
-      "display_name": "Vidya (विद्या) — Gentle Melodic Soprano Female",
-      "accent_tag": "Hindi / Urdu"
+      "language": "Hindi",
+      "accent_tag": "Hindi",
+      "display_name": "Vidya (विद्या) — Gentle Melodic Soprano Female"
     },
     {
       "id": "sarvam_arya",
@@ -384,9 +396,9 @@
       "name": "Arya (आर्या) — Lyrical Nazm Mezzo Female",
       "short_name": "Arya",
       "engine": "sarvam",
-      "gender": "female",
+      "gender": "Female",
       "locale": "hi-IN",
-      "language_label": "Hindi / Urdu",
+      "language_label": "Hindi",
       "badge": "SARVAM AI • BULBUL V2",
       "persona": "Clear, youthful feminine voice for contemporary nazms, free verse, and conversational poetry",
       "rate_offset": -8,
@@ -404,15 +416,16 @@
         "ai",
         "poetic_pick"
       ],
-      "display_name": "Arya (आर्या) — Lyrical Nazm Mezzo Female",
-      "accent_tag": "Hindi / Urdu"
+      "language": "Hindi",
+      "accent_tag": "Hindi",
+      "display_name": "Arya (आर्या) — Lyrical Nazm Mezzo Female"
     },
     {
       "name": "Prabhat (प्रभात) — Contemporary Orator Male",
       "short_name": "Prabhat",
-      "gender": "male",
+      "gender": "Male",
       "locale": "en-IN",
-      "language_label": "Indian Hinglish",
+      "language_label": "Hinglish",
       "group": "Native Poetic Voices",
       "persona": "Clear, dignified modern Indian male voice with confident poetic projection and nuanced diction",
       "rate_offset": -8,
@@ -436,15 +449,16 @@
       "engine": "edge_tts",
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
-      "display_name": "Prabhat (प्रभात) — Contemporary Orator Male",
-      "accent_tag": "Indian Hinglish"
+      "language": "Hinglish",
+      "accent_tag": "Hinglish",
+      "display_name": "Prabhat (प्रभात) — Contemporary Orator Male"
     },
     {
       "name": "Neerja (नीरजा) — Warm Narrative Storyteller Female",
       "short_name": "Neerja",
-      "gender": "female",
+      "gender": "Female",
       "locale": "en-IN",
-      "language_label": "Indian Hinglish",
+      "language_label": "Hinglish",
       "group": "Native Poetic Voices",
       "persona": "Soft, empathetic storytelling female voice with warm intimate presence for reflective verse",
       "rate_offset": -10,
@@ -468,15 +482,16 @@
       "engine": "edge_tts",
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
-      "display_name": "Neerja (नीरजा) — Warm Narrative Storyteller Female",
-      "accent_tag": "Indian Hinglish"
+      "language": "Hinglish",
+      "accent_tag": "Hinglish",
+      "display_name": "Neerja (नीरजा) — Warm Narrative Storyteller Female"
     },
     {
       "name": "Aarav (आरव) — Modern Tenor Male",
       "short_name": "Aarav",
-      "gender": "male",
+      "gender": "Male",
       "locale": "en-IN",
-      "language_label": "Indian Hinglish",
+      "language_label": "Hinglish",
       "group": "Native Poetic Voices",
       "persona": "Warm, modern Indian tenor male voice with natural emotional inflection and buoyant rhythm",
       "rate_offset": -6,
@@ -500,15 +515,16 @@
       "engine": "edge_tts",
       "is_live_edge": false,
       "badge": "CLIPCHAMP • NEURAL",
-      "display_name": "Aarav (आरव) — Modern Tenor Male",
-      "accent_tag": "Indian Hinglish"
+      "language": "Hinglish",
+      "accent_tag": "Hinglish",
+      "display_name": "Aarav (आरव) — Modern Tenor Male"
     },
     {
       "name": "Ananya (अनन्या) — Deep Emotional Contralto Female",
       "short_name": "Ananya",
-      "gender": "female",
+      "gender": "Female",
       "locale": "en-IN",
-      "language_label": "Indian Hinglish",
+      "language_label": "Hinglish",
       "group": "Native Poetic Voices",
       "persona": "Velvety, dark, emotionally wounded feminine voice with deep chest resonance for dard-e-judai",
       "rate_offset": -12,
@@ -532,15 +548,16 @@
       "engine": "edge_tts",
       "is_live_edge": false,
       "badge": "CLIPCHAMP • NEURAL",
-      "display_name": "Ananya (अनन्या) — Deep Emotional Contralto Female",
-      "accent_tag": "Indian Hinglish"
+      "language": "Hinglish",
+      "accent_tag": "Hinglish",
+      "display_name": "Ananya (अनन्या) — Deep Emotional Contralto Female"
     },
     {
       "name": "Neerja Exp (नीरजा) — Dramatic Alto Female",
       "short_name": "Neerja Exp",
-      "gender": "female",
+      "gender": "Female",
       "locale": "en-IN",
-      "language_label": "Indian Hinglish",
+      "language_label": "Hinglish",
       "group": "Native Poetic Voices",
       "persona": "Deeply moving Indian female recitation with dramatic breath inflections and sorrowful cadence",
       "rate_offset": -12,
@@ -564,15 +581,16 @@
       "engine": "edge_tts",
       "is_live_edge": true,
       "badge": "CLIPCHAMP • FREE",
-      "display_name": "Neerja Exp (नीरजा) — Dramatic Alto Female",
-      "accent_tag": "Indian Hinglish"
+      "language": "Hinglish",
+      "accent_tag": "Hinglish",
+      "display_name": "Neerja Exp (नीरजा) — Dramatic Alto Female"
     },
     {
       "name": "Rehaan (रेहान) — Youthful Romantic Tenor Male",
       "short_name": "Rehaan",
-      "gender": "male",
+      "gender": "Male",
       "locale": "en-IN",
-      "language_label": "Indian Hinglish",
+      "language_label": "Hinglish",
       "group": "Native Poetic Voices",
       "persona": "Smooth, passionate romantic shayari tenor with bright acoustic sheen and melodious flow",
       "rate_offset": -4,
@@ -596,13 +614,14 @@
       "engine": "edge_tts",
       "is_live_edge": false,
       "badge": "CLIPCHAMP • NEURAL",
-      "display_name": "Rehaan (रेहान) — Youthful Romantic Tenor Male",
-      "accent_tag": "Indian Hinglish"
+      "language": "Hinglish",
+      "accent_tag": "Hinglish",
+      "display_name": "Rehaan (रेहान) — Youthful Romantic Tenor Male"
     },
     {
       "name": "Kunal (कुणाल) — Late-Night Dastango Baritone Male",
       "short_name": "Kunal",
-      "gender": "male",
+      "gender": "Male",
       "locale": "hi-IN",
       "language_label": "Hindi",
       "group": "Native Poetic Voices",
@@ -628,15 +647,16 @@
       "engine": "edge_tts",
       "is_live_edge": false,
       "badge": "CLIPCHAMP • NEURAL",
-      "display_name": "Kunal (कुणाल) — Late-Night Dastango Baritone Male",
-      "accent_tag": "Hindi"
+      "language": "Hindi",
+      "accent_tag": "Hindi",
+      "display_name": "Kunal (कुणाल) — Late-Night Dastango Baritone Male"
     },
     {
       "name": "Kavya (काव्या) — Airy Lyrical Soprano Female",
       "short_name": "Kavya",
-      "gender": "female",
+      "gender": "Female",
       "locale": "en-IN",
-      "language_label": "Indian Hinglish",
+      "language_label": "Hinglish",
       "group": "Native Poetic Voices",
       "persona": "Delicate, sweet, airy soprano recitation voice with silky breath air for romantic nazms",
       "rate_offset": -4,
@@ -660,8 +680,9 @@
       "engine": "edge_tts",
       "is_live_edge": false,
       "badge": "CLIPCHAMP • NEURAL",
-      "display_name": "Kavya (काव्या) — Airy Lyrical Soprano Female",
-      "accent_tag": "Indian Hinglish"
+      "language": "Hinglish",
+      "accent_tag": "Hinglish",
+      "display_name": "Kavya (काव्या) — Airy Lyrical Soprano Female"
     },
     {
       "id": "sarvam_arvind",
@@ -669,9 +690,9 @@
       "name": "Arvind (अरविंद) — Classical Reciter Male",
       "short_name": "Arvind",
       "engine": "sarvam",
-      "gender": "male",
+      "gender": "Male",
       "locale": "hi-IN",
-      "language_label": "Hindi / Urdu",
+      "language_label": "Hindi",
       "badge": "SARVAM AI • BULBUL V2",
       "persona": "Dignified classical orator voice suited for reflective, philosophical, and sufiana poetry",
       "rate_offset": -8,
@@ -688,8 +709,9 @@
         "male",
         "ai"
       ],
-      "display_name": "Arvind (अरविंद) — Classical Reciter Male",
-      "accent_tag": "Hindi / Urdu"
+      "language": "Hindi",
+      "accent_tag": "Hindi",
+      "display_name": "Arvind (अरविंद) — Classical Reciter Male"
     }
   ]
 }

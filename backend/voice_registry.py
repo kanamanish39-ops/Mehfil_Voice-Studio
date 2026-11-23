@@ -524,15 +524,48 @@ LEGACY_VOICE_ALIASES: Dict[str, str] = {
     "emma": "en-IN-NeerjaNeural",
 }
 
+def normalize_voice_metadata(v: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Normalizes voice metadata for strict, standardized grouping:
+    - gender: Strictly "Male" or "Female"
+    - language: Strictly "Hindi", "Urdu", or "Hinglish"
+    """
+    # 1. Normalize Gender: Strictly "Male" or "Female"
+    raw_gender = str(v.get("gender", "male")).strip().lower()
+    gender = "Female" if raw_gender in ["female", "f", "woman"] else "Male"
+    v["gender"] = gender
+
+    # 2. Normalize Language: Strictly "Hindi", "Urdu", or "Hinglish"
+    v_id = v.get("id", "")
+    locale = v.get("locale", "")
+    engine = v.get("engine", "")
+    lang_label = str(v.get("language_label", "")).lower()
+
+    if engine == "sarvam" or v_id.startswith("sarvam_"):
+        language = "Hindi"
+    elif locale.startswith("ur-") or "urdu" in lang_label:
+        language = "Urdu"
+    elif locale.startswith("en-") or "hinglish" in lang_label or v_id.startswith("en-IN-"):
+        language = "Hinglish"
+    elif v_id in ["hi-IN-AaravNeural", "hi-IN-AnanyaNeural", "hi-IN-RehaanNeural", "hi-IN-KavyaNeural"]:
+        language = "Hinglish"
+    elif locale.startswith("hi-") or "hindi" in lang_label or v_id.startswith("hi-IN-"):
+        language = "Hindi"
+    else:
+        language = "Hindi"
+
+    v["language"] = language
+    v["language_label"] = language
+    v["accent_tag"] = language
+    return v
+
 def get_language_label(locale: str) -> str:
-    if locale == "ur-IN":
-        return "Indian Urdu"
-    if locale == "ur-PK":
-        return "Classic Urdu"
+    if locale == "ur-IN" or locale == "ur-PK":
+        return "Urdu"
     if locale == "hi-IN":
         return "Hindi"
     if locale == "en-IN":
-        return "Indian Hinglish"
+        return "Hinglish"
     return locale
 
 def auto_tag_edge_voice(raw_voice: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -652,7 +685,8 @@ async def fetch_and_merge_voices() -> Dict[str, Any]:
         not x.get("is_clipchamp", False)
     ))
 
-    # Ensure display_name and accent_tag aliases are always populated
+    # Ensure display_name, accent_tag, and normalized gender & language
+    catalog = [normalize_voice_metadata(item) for item in catalog]
     for item in catalog:
         item["display_name"] = item.get("display_name") or item.get("name", item["id"])
         item["accent_tag"] = item.get("accent_tag") or item.get("language_label", item.get("locale", ""))
@@ -701,7 +735,7 @@ def load_voices_from_cache() -> Optional[Dict[str, Any]]:
 
                         v["display_name"] = v.get("display_name") or v.get("name", v.get("id"))
                         v["accent_tag"] = v.get("accent_tag") or v.get("language_label", v.get("locale", ""))
-                        valid_voices.append(v)
+                        valid_voices.append(normalize_voice_metadata(v))
                         
                 data["voices"] = valid_voices
                 data["total_count"] = len(valid_voices)
@@ -786,14 +820,14 @@ def resolve_voice_info(voice_id: str, voices_dict: Optional[Dict[str, Any]] = No
         c["engine"] = "edge_tts"
         c["synthesis_voice_id"] = c.get("synthesis_voice_id", c.get("fallback_voice_id", actual_id))
         c["badge"] = "CLIPCHAMP • FREE" if c.get("is_clipchamp") else "FREE • EDGE-TTS"
-        return c
+        return normalize_voice_metadata(c)
 
     for s in SARVAM_SPEAKERS:
         if s["id"] == actual_id or s.get("speaker") == actual_id:
-            return s.copy()
+            return normalize_voice_metadata(s.copy())
 
     # Default fallback strictly to Madhur (Deep Hindi Mehfil Baritone)
-    return CURATED_POETIC_METADATA["hi-IN-MadhurNeural"].copy()
+    return normalize_voice_metadata(CURATED_POETIC_METADATA["hi-IN-MadhurNeural"].copy())
 
 async def generate_voice_preview(
     voice_id: str,
