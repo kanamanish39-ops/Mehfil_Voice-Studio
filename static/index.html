@@ -94,31 +94,40 @@
 
       <!-- Quick Actions & Status -->
       <div class="flex items-center gap-2 sm:gap-3">
-        <!-- Quick Sample Chips -->
-        <div class="hidden md:flex items-center gap-1.5 text-xs bg-[#F2E8DA] border border-[#D6C7B2] px-2.5 py-1 rounded-xl">
-          <span class="text-[#7A6858] text-[10px] mr-0.5 font-mono">Archive:</span>
-          <button onclick="loadSample('dard')" class="px-1.5 py-0.5 rounded hover:bg-[#FAF6EE] hover:text-[#9A3412] text-[#4A3D33] transition text-[11px] font-medium">
+        <!-- Quick Menu Chips -->
+        <div class="flex items-center gap-1 sm:gap-1.5 text-xs bg-[#F2E8DA] border border-[#D6C7B2] px-2 sm:px-2.5 py-1 rounded-xl">
+          <span class="text-[#7A6858] text-[10px] mr-0.5 font-mono hidden xs:inline">Quick:</span>
+
+          <!-- One-Click Fav Action Button in Quick Menu -->
+          <button id="quickFavMenuBtn" onclick="quickFavAndStart()" title="Single-click: Load Favorites & Start Recitation Immediately (Alt+F)"
+            class="px-2 py-0.5 rounded bg-[#FAF6EE] hover:bg-[#F2E8DA] text-[#B45309] hover:text-[#9A3412] border border-[#B45309]/50 hover:border-[#B45309] font-bold transition text-[11px] flex items-center gap-1 shadow-sm font-mono cursor-pointer shrink-0 glow-ochre-subtle">
+            <span class="text-xs">★</span>
+            <span>Fav (1-Click)</span>
+          </button>
+
+          <span class="text-[#D6C7B2]">|</span>
+          <button onclick="loadSample('dard')" class="px-1.5 py-0.5 rounded hover:bg-[#FAF6EE] hover:text-[#9A3412] text-[#4A3D33] transition text-[11px] font-medium hidden sm:inline-block">
             📖 खुली किताब
           </button>
-          <span class="text-[#D6C7B2]">|</span>
+          <span class="text-[#D6C7B2] hidden sm:inline">|</span>
           <button onclick="loadSample('ishq')" class="px-1.5 py-0.5 rounded hover:bg-[#FAF6EE] hover:text-[#9A3412] text-[#4A3D33] transition text-[11px] font-medium">
             🥀 तन्हाई
           </button>
           <span class="text-[#D6C7B2]">|</span>
-          <button onclick="loadSample('hinglish')" class="px-1.5 py-0.5 rounded hover:bg-[#FAF6EE] hover:text-[#9A3412] text-[#4A3D33] transition text-[11px] font-medium">
+          <button onclick="loadSample('hinglish')" class="px-1.5 py-0.5 rounded hover:bg-[#FAF6EE] hover:text-[#9A3412] text-[#4A3D33] transition text-[11px] font-medium hidden md:inline-block">
             ⚡ मुशायरा
           </button>
         </div>
 
         <!-- One-Click "★ Load My Favorites" Studio Shortcut -->
-        <button id="loadFavoritesBtn" onclick="loadMyFavorites()" title="Instantly load your #1 favorite Voice, Style, and Soundscape"
-          class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#F2E8DA] hover:bg-[#FAF6EE] text-[#B45309] border border-[#B45309]/40 hover:border-[#B45309] text-xs font-mono font-semibold transition shrink-0 cursor-pointer shadow-sm glow-ochre-subtle">
+        <button id="loadFavoritesBtn" onclick="quickFavAndStart()" title="Single-click: Load Favorites & Start Recitation Immediately (Alt+F)"
+          class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#FAF6EE] hover:bg-[#F2E8DA] text-[#B45309] hover:text-[#9A3412] border border-[#B45309]/60 hover:border-[#B45309] text-xs font-mono font-bold transition shrink-0 cursor-pointer shadow-sm glow-ochre-subtle">
           <span class="text-xs">★</span>
-          <span>Load My Favorites</span>
+          <span>Fav (1-Click)</span>
         </button>
 
         <!-- Registry Status Badge (Warm Ochre Seal Indicator) -->
-        <div id="registryStatusBadge" class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#B45309]/10 border border-[#B45309]/30 text-[11px] font-mono text-[#B45309] shadow-sm">
+        <div id="registryStatusBadge" class="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#B45309]/10 border border-[#B45309]/30 text-[11px] font-mono text-[#B45309] shadow-sm">
           <span class="w-2 h-2 rounded-full bg-[#B45309] animate-pulse"></span>
           <span id="voiceCountBadge">Synced • 22 Voices</span>
         </div>
@@ -144,11 +153,16 @@
             </span>
             <h2 class="text-[#1F1A17] font-semibold text-sm font-serif-brand">Paste Shayari (शायरी दर्ज करें)</h2>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-1.5 sm:gap-2">
+            <!-- 1-Click Fav Quick Action -->
+            <button onclick="quickFavAndStart()" title="Single-click: Load Favorites & Start Recitation Immediately (Alt+F)"
+              class="text-[11px] text-[#B45309] hover:text-[#9A3412] px-2 py-0.5 rounded bg-[#FAF6EE] border border-[#B45309]/40 hover:border-[#B45309] font-mono font-bold transition flex items-center gap-1 shadow-xs cursor-pointer">
+              <span>★ 1-Click Fav</span>
+            </button>
             <span id="sherCounter" class="font-mono bg-[#F2E8DA] border border-[#D6C7B2] px-2 py-0.5 rounded text-[#9A3412] font-semibold text-[11px]">
               0 Shers (शेर)
             </span>
-            <span id="misraCounter" class="font-mono bg-[#F2E8DA] border border-[#D6C7B2] px-2 py-0.5 rounded text-[#4A3D33] text-[11px]">
+            <span id="misraCounter" class="font-mono bg-[#F2E8DA] border border-[#D6C7B2] px-2 py-0.5 rounded text-[#4A3D33] text-[11px] hidden sm:inline-block">
               0 Misras (मिसरे)
             </span>
             <span id="syncIndicator" class="hidden text-[11px] text-[#9A3412] font-mono animate-pulse font-semibold">⚡ Syncing...</span>

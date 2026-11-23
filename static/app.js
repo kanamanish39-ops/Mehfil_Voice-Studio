@@ -147,11 +147,14 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  // Global shortcuts (Ctrl+Enter to generate, Esc to close modal)
+  // Global shortcuts (Ctrl+Enter to generate, Alt+F for 1-click Fav, Esc to close modal)
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
       generateSpeech();
+    } else if (e.altKey && (e.key === "f" || e.key === "F")) {
+      e.preventDefault();
+      quickFavAndStart();
     } else if (e.key === "Escape") {
       closeRecitationModal();
     }
@@ -293,6 +296,19 @@ function updateFavoritesBadges() {
   if (soundscapeFavLabel) {
     soundscapeFavLabel.innerText = `Favs (${mehfil_fav_bgms.length})`;
   }
+
+  // Quick Menu Fav Button Label & Status
+  const quickFavBtn = document.getElementById("quickFavMenuBtn");
+  if (quickFavBtn) {
+    const totalFavs = mehfil_fav_voices.length + mehfil_fav_bgms.length + mehfil_fav_styles.length;
+    if (totalFavs > 0) {
+      quickFavBtn.innerHTML = `<span class="text-xs">★</span><span class="font-bold">Fav (${totalFavs})</span>`;
+      quickFavBtn.title = `1-Click: Load your ${totalFavs} saved favorites & start recitation immediately (Alt+F)`;
+    } else {
+      quickFavBtn.innerHTML = `<span class="text-xs">★</span><span>Fav (1-Click)</span>`;
+      quickFavBtn.title = "Single-click: Load studio favorites & start recitation immediately (Alt+F)";
+    }
+  }
 }
 
 function updateLoadFavoritesBtnVisibility() {
@@ -302,13 +318,14 @@ function updateLoadFavoritesBtnVisibility() {
   if (totalFavs > 0) {
     loadBtn.classList.remove("hidden");
     loadBtn.classList.add("inline-flex");
+    loadBtn.innerHTML = `<span class="text-xs">★</span><span>Fav Recite (${totalFavs})</span>`;
   } else {
     loadBtn.classList.add("hidden");
     loadBtn.classList.remove("inline-flex");
   }
 }
 
-function loadMyFavorites() {
+function loadMyFavorites(notify = true) {
   const loaded = [];
 
   if (mehfil_fav_voices.length > 0) {
@@ -329,11 +346,72 @@ function loadMyFavorites() {
     loaded.push(`Music: ${b ? b.title : mehfil_fav_bgms[0]}`);
   }
 
-  if (loaded.length > 0) {
-    showFavToast(`★ Studio setup loaded from Favorites! (${loaded.join(" • ")})`, true);
-  } else {
-    showFavToast("☆ No favorites saved yet! Click ★ on any Voice, Style or Music.", false);
+  if (notify) {
+    if (loaded.length > 0) {
+      showFavToast(`★ Studio setup loaded from Favorites! (${loaded.join(" • ")})`, true);
+    } else {
+      showFavToast("☆ No favorites saved yet! Click ★ on any Voice, Style or Music.", false);
+    }
   }
+}
+
+// =========================================================================
+// Single-Click Quick Menu Favorite Executor
+// =========================================================================
+async function quickFavAndStart() {
+  const loadedNames = [];
+
+  // 1. Voice: Load #1 favorited voice if exists, otherwise fallback to top poetic pick
+  if (mehfil_fav_voices.length > 0) {
+    selectVoice(mehfil_fav_voices[0]);
+    const v = allVoices.find(voice => voice.id === mehfil_fav_voices[0]);
+    loadedNames.push(`Voice: ${v ? (v.short_name || v.name) : mehfil_fav_voices[0]}`);
+  } else if (allVoices.length > 0) {
+    const pick = allVoices.find(v => v.is_poetic_pick) || allVoices[0];
+    if (pick) {
+      selectVoice(pick.id);
+      loadedNames.push(`Voice: ${pick.short_name || pick.name}`);
+    }
+  }
+
+  // 2. Persona Style: Load #1 favorited style if exists, otherwise fallback to "dard"
+  if (mehfil_fav_styles.length > 0) {
+    selectPersona(mehfil_fav_styles[0]);
+    const s = PERSONA_STYLES.find(style => style.id === mehfil_fav_styles[0]);
+    loadedNames.push(`Style: ${s ? s.title : mehfil_fav_styles[0]}`);
+  } else {
+    selectPersona("dard");
+    loadedNames.push("Style: दर्द / तन्हाई");
+  }
+
+  // 3. Soundscape: Load #1 favorited soundscape if exists, otherwise fallback to "rain_night"
+  if (mehfil_fav_bgms.length > 0) {
+    selectSoundscape(mehfil_fav_bgms[0]);
+    const b = SOUNDSCAPES.find(bgm => bgm.id === mehfil_fav_bgms[0]);
+    loadedNames.push(`Music: ${b ? b.title : mehfil_fav_bgms[0]}`);
+  } else {
+    selectSoundscape("rain_night");
+    loadedNames.push("Music: भीगी रात");
+  }
+
+  // 4. Poetry Input: If empty, auto-load standard beloved couplet so single click always works
+  const rawInput = document.getElementById("rawInput");
+  if (!rawInput.value.trim()) {
+    rawInput.value = SAMPLES["dard"] || "दिल-ए-नादाँ तुझे हुआ क्या है\nआख़िर इस दर्द की दवा क्या है\nहम हैं मुश्ताक़ और वो बेज़ार\nया इलाही ये माजरा क्या है";
+    rawInput.dispatchEvent(new Event("input"));
+    updateScriptCounters();
+  }
+
+  // 5. Script Preparation (Waqfa & Nuqtas)
+  if (autoFormatEnabled) {
+    showFavToast(`★ 1-Click: ${loadedNames.join(" • ")} — Formatting & reciting...`, true);
+    await prepareScript(false);
+  } else {
+    showFavToast(`★ 1-Click: ${loadedNames.join(" • ")} — Reciting...`, true);
+  }
+
+  // 6. Recite immediately in single click!
+  await generateSpeech();
 }
 
 // Couplets & Lines Counter
