@@ -849,9 +849,6 @@ function renderVoiceCards() {
   container.innerHTML = cardsHtml;
 }
 
-  container.innerHTML = cardsHtml;
-}
-
 function selectVoice(voiceId) {
   selectedVoiceId = voiceId;
   renderVoiceCards();
