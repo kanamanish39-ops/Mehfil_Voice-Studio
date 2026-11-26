@@ -15,14 +15,11 @@ from pydub import AudioSegment
 
 logger = logging.getLogger(__name__)
 
-from backend.config import (
-    BASE_DIR,
-    setup_ffmpeg,
-    SARVAM_API_URL,
-    SARVAM_DEFAULT_MODEL
-)
+from backend.config import BASE_DIR, setup_ffmpeg
 from backend.processor import devanagari_to_urdu_script, devanagari_to_roman_hinglish
-from backend.poetic_prosody import clamp_neural_safe_zone, apply_dsp_pitch_and_time
+from backend.poetic_prosody import clamp_neural_safe_zone
+from backend.crikk_voices import resolve_crikk_personas
+from backend.emotion_engine import get_emotion_sample_line, compute_emotion_prosody, find_emotion_clone_clip
 
 # Ensure ffmpeg
 setup_ffmpeg()
@@ -38,525 +35,655 @@ PREVIEWS_DIR.mkdir(parents=True, exist_ok=True)
 # Signature line used for instant voice previews
 SIGNATURE_PREVIEW_LINE_HINDI = "मेरी मुस्कान के पीछे भी, एक राज़ है..."
 
-# Strict Indian Locales Allowed (Purging all foreign/US models)
+# Strict Indian Locales Allowed (Purging all foreign/US models; hi-IN, ur-IN, ur-PK, en-IN)
 INDIAN_ALLOWED_LOCALES = {"hi-IN", "ur-IN", "ur-PK", "en-IN"}
 
-# Curated Native Poetic Voice Roster (Strictly Indian Hindi, Urdu, and Hinglish trained voices)
+# Curated Native Poetic Voice Roster (Distinct Live Indian Hindi, Urdu, and Hinglish Actors & Timbres)
 CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
-    # 1. Madhur - Darbari Baritone Male (Default Mehfil Voice)
+    # --- MALE VOICE ROSTER ---
+    # 1. Madhur - Pure uncolored Akashvani Sahityik Hindi Reader (Zero DSP Filters)
     "hi-IN-MadhurNeural": {
-        "name": "Madhur (मधुर) — Darbari Baritone Male",
+        "name": "Madhur (मधुर) — Sahityik Hindi Reader",
         "short_name": "Madhur",
+        "display_name": "Madhur (मधुर) — Sahityik Hindi Reader",
         "gender": "male",
         "locale": "hi-IN",
+        "language": "Hindi",
         "language_label": "Hindi",
+        "languages": ["hindi"],
         "group": "Native Poetic Voices",
-        "persona": "Regal, deep Indian baritone with majestic chest resonance for classic mehfil, nazms & ghazals",
-        "rate_offset": -14,
-        "pitch_offset": -8,
-        "pitch_semitones": -4.0,
+        "persona": "Pure uncolored Akashvani Sahityik Hindi reader — crisp classical Devanagari diction, balanced broadcast pace, zero DSP",
+        "rate_offset": 0,
+        "pitch_offset": 0,
+        "base_rate": 0,
+        "base_pitch": 0,
+        "pitch_semitones": 0.0,
         "timbre_profile": "baritone_heavy",
-        "waqfa_scale": 1.15,
+        "waqfa_scale": 1.00,
+        "compiler": "hi_in_sahityik",
         "poetic_score": 100,
         "is_poetic_pick": True,
-        "is_clipchamp": True,
         "synthesis_voice_id": "hi-IN-MadhurNeural",
         "fallback_voice_id": "hi-IN-MadhurNeural",
-        "tags": ["hindi", "mehfil", "deep", "baritone", "male", "free", "poetic_pick", "signature", "default"]
+        "tags": ["hindi", "sahityik", "akashvani", "male", "free", "poetic_pick", "default"]
     },
-    # 2. Salman - Authentic Indian Urdu Male (Lucknow Tehzeeb)
+    # 2. Jay - Dilli-Awadhi Hindustani Shayar (160Hz Chest EQ + Schwa/Izafat Lehja + 650/1500ms Waqfa)
+    "jay-poetic-ai": {
+        "name": "Jay (जय) — Dilli-Awadhi Shayar",
+        "short_name": "Jay",
+        "display_name": "Jay (जय) — Dilli-Awadhi Shayar",
+        "gender": "male",
+        "locale": "hi-IN",
+        "language": "Hindi",
+        "language_label": "Hindi",
+        "languages": ["hindi"],
+        "group": "Native Poetic Voices",
+        "persona": "Dilli-Awadhi Hindustani Shayar with warm 160Hz chest resonance (-7%, -4Hz), spoken schwa deletion & lingering 650/1500ms waqfa",
+        "engine": "Jay Self-Learning",
+        "timbre": "Dilli-Awadhi Chest Resonance • 12 Emotions",
+        "timbre_profile": "poetic_tenor",
+        "rate_offset": -7,
+        "pitch_offset": -4,
+        "base_rate": -7,
+        "base_pitch": -4,
+        "pitch_semitones": -2.0,
+        "waqfa_scale": 1.00,
+        "compiler": "hi_in_jay",
+        "poetic_score": 100,
+        "is_poetic_pick": True,
+        "preferred_actors": ["hi-IN-ArjunNeural", "hi-IN-KunalNeural", "hi-IN-MadhurNeural"],
+        "synthesis_voice_id": "hi-IN-MadhurNeural",
+        "fallback_voice_id": "hi-IN-MadhurNeural",
+        "badge": "DILLI-AWADHI • 12 EMOTIONS",
+        "tags": ["jay", "dilli", "awadhi", "hindustani", "hindi", "male", "poetic_pick", "signature"]
+    },
+    # 3. Salman - Lucknowi Urdu Adab Voice (Lighter & brisker than Kabir)
     "ur-IN-SalmanNeural": {
-        "name": "Salman (सलमान) — Lucknow Tehzeeb Urdu Male",
+        "name": "Salman (सलमान) — Lucknowi Urdu Adab",
         "short_name": "Salman",
         "gender": "male",
         "locale": "ur-IN",
-        "language_label": "Indian Urdu",
+        "language": "Urdu",
+        "language_label": "Urdu",
+        "languages": ["urdu"],
         "group": "Native Poetic Voices",
-        "persona": "Authentic Lucknow/Delhi Urdu voice with crisp talaffuz and authentic nuqta pronunciation (ख़, ग़, ज़, क़, फ़)",
-        "rate_offset": -10,
-        "pitch_offset": -2,
-        "pitch_semitones": -1.0,
+        "persona": "Authentic Lucknowi Urdu Adab narrator via Perso-Arabic script bridge (-1% rate, +1Hz, crisp classical talaffuz)",
+        "rate_offset": -1,
+        "pitch_offset": 1,
+        "base_rate": -1,
+        "base_pitch": 1,
+        "pitch_semitones": 0.5,
         "timbre_profile": "classical_orator",
-        "waqfa_scale": 1.00,
-        "poetic_score": 99,
+        "waqfa_scale": 0.96,
+        "compiler": "ur_script",
+        "poetic_score": 97,
         "is_poetic_pick": True,
-        "is_clipchamp": True,
         "synthesis_voice_id": "ur-IN-SalmanNeural",
         "fallback_voice_id": "ur-IN-SalmanNeural",
-        "tags": ["urdu", "lucknow", "talaffuz", "male", "free", "poetic_pick", "signature"]
+        "tags": ["urdu", "lucknow", "talaffuz", "male", "free", "poetic_pick"]
     },
-    # 3. Asad - Classic Mushaira Baritone Male
-    "ur-PK-AsadNeural": {
-        "name": "Asad (असद) — Classic Mushaira Baritone Male",
-        "short_name": "Asad",
+    # 4. Aarav - Bright Youthful Contemporary Hinglish Male
+    "en-IN-AaravNeural": {
+        "name": "Aarav (आरव) — Bright Urban Hinglish",
+        "short_name": "Aarav",
+        "display_name": "Aarav (आरव) — Bright Urban Hinglish",
         "gender": "male",
-        "locale": "ur-PK",
-        "language_label": "Classic Urdu",
+        "locale": "en-IN",
+        "language": "Hinglish",
+        "language_label": "Hinglish",
+        "languages": ["hinglish"],
         "group": "Native Poetic Voices",
-        "persona": "Deep, resonant classic ghazal & mushaira cadence with lingering dramatic gravity",
-        "rate_offset": -12,
-        "pitch_offset": -6,
-        "pitch_semitones": -3.0,
-        "timbre_profile": "baritone_heavy",
-        "waqfa_scale": 1.12,
-        "poetic_score": 98,
-        "is_poetic_pick": True,
-        "is_clipchamp": True,
-        "synthesis_voice_id": "ur-PK-AsadNeural",
-        "fallback_voice_id": "ur-PK-AsadNeural",
-        "tags": ["urdu", "classical", "mushaira", "baritone", "male", "free", "poetic_pick"]
+        "persona": "Contemporary youthful Hinglish narrator (+2% rate, +1Hz, crisp presence) with Syllable-Weighted Indian Romanizer",
+        "rate_offset": 2,
+        "pitch_offset": 1,
+        "base_rate": 2,
+        "base_pitch": 1,
+        "pitch_semitones": 0.5,
+        "timbre_profile": "romantic_tenor",
+        "waqfa_scale": 0.95,
+        "compiler": "en_in_roman",
+        "poetic_score": 94,
+        "is_poetic_pick": False,
+        "preferred_actors": ["en-IN-AaravNeural", "en-IN-PrabhatNeural"],
+        "synthesis_voice_id": "en-IN-PrabhatNeural",
+        "fallback_voice_id": "en-IN-PrabhatNeural",
+        "tags": ["aarav", "hinglish", "urban", "youthful", "male", "free"]
     },
-    # 4. Swara - Classic Expressive Hindi Female
+    # 5. Rohan - Clean Natural Modern Hinglish Storyteller (en-IN-PrabhatNeural)
+    "en-IN-PrabhatNeural": {
+        "name": "Rohan (रोहन) — Natural Hinglish Storyteller",
+        "short_name": "Rohan",
+        "display_name": "Rohan (रोहन) — Natural Hinglish Storyteller",
+        "gender": "male",
+        "locale": "en-IN",
+        "language": "Hinglish",
+        "language_label": "Hinglish",
+        "languages": ["hinglish"],
+        "group": "Native Poetic Voices",
+        "persona": "Clean, crisp modern Indian Hinglish storyteller (0% rate, 0Hz, zero EQ distortion) with Indian-phonetic Roman diction",
+        "rate_offset": 0,
+        "pitch_offset": 0,
+        "base_rate": 0,
+        "base_pitch": 0,
+        "pitch_semitones": 0.0,
+        "timbre_profile": "classical_orator",
+        "waqfa_scale": 1.00,
+        "compiler": "en_in_roman",
+        "poetic_score": 95,
+        "is_poetic_pick": False,
+        "synthesis_voice_id": "en-IN-PrabhatNeural",
+        "fallback_voice_id": "en-IN-PrabhatNeural",
+        "tags": ["rohan", "hinglish", "modern", "storyteller", "male", "free"]
+    },
+
+    # --- FEMALE VOICE ROSTER ---
+    # 6. Swara - Pure Sahityik Hindi Kavita (Zero DSP)
     "hi-IN-SwaraNeural": {
-        "name": "Swara (स्वरा) — Classic Expressive Hindi Female",
+        "name": "Swara (स्वरा) — Pure Sahityik Hindi Kavita",
         "short_name": "Swara",
         "gender": "female",
         "locale": "hi-IN",
+        "language": "Hindi",
         "language_label": "Hindi",
+        "languages": ["hindi"],
         "group": "Native Poetic Voices",
-        "persona": "Crystal-clear, emotionally expressive Hindi soprano for classical poetry, geet & literary nazms",
-        "rate_offset": -8,
+        "persona": "Crystal-clear pure Sahityik Hindi Kavita soprano (0% rate, 0Hz, zero DSP coloration)",
+        "rate_offset": 0,
         "pitch_offset": 0,
+        "base_rate": 0,
+        "base_pitch": 0,
         "pitch_semitones": 0.0,
         "timbre_profile": "expressive_soprano",
         "waqfa_scale": 1.00,
+        "compiler": "hi_in_sahityik",
         "poetic_score": 98,
         "is_poetic_pick": True,
-        "is_clipchamp": True,
         "synthesis_voice_id": "hi-IN-SwaraNeural",
         "fallback_voice_id": "hi-IN-SwaraNeural",
-        "tags": ["hindi", "expressive", "female", "free", "poetic_pick"]
+        "tags": ["hindi", "kavita", "expressive", "female", "free", "poetic_pick"]
     },
-    # 5. Gul - Graceful Indian Urdu Female
+    # 7. Meera - Soft Soulful Late-Night Poetess (190Hz velvet chest warmth)
+    "meera-classical": {
+        "name": "Meera (मीरा) — Soulful Late-Night Poetess",
+        "short_name": "Meera",
+        "display_name": "Meera (मीरा) — Soulful Late-Night Poetess",
+        "gender": "female",
+        "locale": "hi-IN",
+        "language": "Hindi",
+        "language_label": "Hindi",
+        "languages": ["hindi"],
+        "group": "Native Poetic Voices",
+        "persona": "Soft, soulful late-night poetess with velvet 190Hz warmth (-6% rate, -3Hz) & contemplative pauses",
+        "rate_offset": -6,
+        "pitch_offset": -3,
+        "base_rate": -6,
+        "base_pitch": -3,
+        "pitch_semitones": -1.5,
+        "timbre_profile": "storyteller_warm",
+        "waqfa_scale": 1.12,
+        "compiler": "hi_in_sahityik",
+        "poetic_score": 97,
+        "is_poetic_pick": True,
+        "preferred_actors": ["hi-IN-KavyaNeural", "hi-IN-AartiNeural", "hi-IN-SwaraNeural"],
+        "synthesis_voice_id": "hi-IN-SwaraNeural",
+        "fallback_voice_id": "hi-IN-SwaraNeural",
+        "tags": ["meera", "hindi", "soulful", "late_night", "female", "poetic_pick"]
+    },
+    # 8. Gul - Classical Fasih Urdu Ghazal (Lucknow Adaa)
     "ur-IN-GulNeural": {
-        "name": "Gul (गुल) — Lucknow Adaa Mezzo Female",
+        "name": "Gul (गुल) — Classical Fasih Urdu",
         "short_name": "Gul",
         "gender": "female",
         "locale": "ur-IN",
-        "language_label": "Indian Urdu",
+        "language": "Urdu",
+        "language_label": "Urdu",
+        "languages": ["urdu"],
         "group": "Native Poetic Voices",
-        "persona": "Graceful Indian Urdu poetic mezzo voice for delicate ghazals and soulful romantic nazms",
-        "rate_offset": -10,
-        "pitch_offset": -3,
-        "pitch_semitones": -1.5,
+        "persona": "Classical Fasih Urdu ghazal voice routed through Perso-Arabic script bridge (0% rate, +1Hz)",
+        "rate_offset": 0,
+        "pitch_offset": 1,
+        "base_rate": 0,
+        "base_pitch": 1,
+        "pitch_semitones": 0.5,
         "timbre_profile": "storyteller_warm",
-        "waqfa_scale": 0.95,
+        "waqfa_scale": 1.02,
+        "compiler": "ur_script",
         "poetic_score": 97,
         "is_poetic_pick": True,
-        "is_clipchamp": True,
         "synthesis_voice_id": "ur-IN-GulNeural",
         "fallback_voice_id": "ur-IN-GulNeural",
         "tags": ["urdu", "graceful", "nazm", "female", "free", "poetic_pick"]
     },
-    # 6. Uzma - Soulful Midnight Urdu Female
+    # 9. Uzma - Contemplative Midnight Urdu Ghazal
     "ur-PK-UzmaNeural": {
-        "name": "Uzma (उज़मा) — Midnight Contralto Urdu Female",
+        "name": "Uzma (उज़मा) — Midnight Contralto Urdu",
         "short_name": "Uzma",
         "gender": "female",
         "locale": "ur-PK",
-        "language_label": "Classic Urdu",
+        "language": "Urdu",
+        "language_label": "Urdu",
+        "languages": ["urdu"],
         "group": "Native Poetic Voices",
-        "persona": "Soulful midnight Urdu ghazal voice with smoky chest resonance and deep emotional heartache",
-        "rate_offset": -12,
-        "pitch_offset": -7,
-        "pitch_semitones": -3.5,
+        "persona": "Soulful midnight Urdu ghazal contralto routed through Perso-Arabic script bridge (-4% rate, -2Hz)",
+        "rate_offset": -4,
+        "pitch_offset": -2,
+        "base_rate": -4,
+        "base_pitch": -2,
+        "pitch_semitones": -1.0,
         "timbre_profile": "expressive_alto",
         "waqfa_scale": 1.10,
+        "compiler": "ur_script",
         "poetic_score": 96,
         "is_poetic_pick": True,
-        "is_clipchamp": True,
         "synthesis_voice_id": "ur-PK-UzmaNeural",
         "fallback_voice_id": "ur-PK-UzmaNeural",
         "tags": ["urdu", "midnight", "soulful", "female", "free", "poetic_pick"]
     },
-    # 7. Prabhat - Modern Expressive Indian Male
-    "en-IN-PrabhatNeural": {
-        "name": "Prabhat (प्रभात) — Contemporary Orator Male",
-        "short_name": "Prabhat",
-        "gender": "male",
+    # 10. Ananya - Expressive Modern Hinglish Female (backed by live en-IN-NeerjaExpressiveNeural)
+    "en-IN-AnanyaNeural": {
+        "name": "Ananya (अनन्या) — Expressive Urban Hinglish",
+        "short_name": "Ananya",
+        "display_name": "Ananya (अनन्या) — Expressive Urban Hinglish",
+        "gender": "female",
         "locale": "en-IN",
-        "language_label": "Indian Hinglish",
+        "language": "Hinglish",
+        "language_label": "Hinglish",
+        "languages": ["hinglish"],
         "group": "Native Poetic Voices",
-        "persona": "Clear, dignified modern Indian male voice with confident poetic projection and nuanced diction",
-        "rate_offset": -8,
-        "pitch_offset": 0,
-        "pitch_semitones": 0.0,
-        "timbre_profile": "classical_orator",
-        "waqfa_scale": 0.95,
+        "persona": "Bright modern Hinglish narrator (+2% rate, +2Hz) on Expressive neural actor + Indian Romanizer",
+        "rate_offset": 2,
+        "pitch_offset": 2,
+        "base_rate": 2,
+        "base_pitch": 2,
+        "pitch_semitones": 1.0,
+        "timbre_profile": "lyrical_soprano",
+        "waqfa_scale": 0.96,
+        "compiler": "en_in_roman",
         "poetic_score": 95,
         "is_poetic_pick": False,
-        "is_clipchamp": True,
-        "synthesis_voice_id": "en-IN-PrabhatNeural",
-        "fallback_voice_id": "en-IN-PrabhatNeural",
-        "tags": ["hinglish", "modern", "expressive", "male", "free"]
+        "preferred_actors": ["en-IN-AnanyaNeural", "en-IN-NeerjaExpressiveNeural"],
+        "synthesis_voice_id": "en-IN-NeerjaExpressiveNeural",
+        "fallback_voice_id": "en-IN-NeerjaExpressiveNeural",
+        "tags": ["ananya", "hinglish", "expressive", "female", "free"]
     },
-    # 8. Neerja - Soft Warm Indian Narrative Female
+    # 11. Neerja - Warm Reflective Indian English / Hinglish Narrator
     "en-IN-NeerjaNeural": {
-        "name": "Neerja (नीरजा) — Warm Narrative Storyteller Female",
+        "name": "Neerja (नीरजा) — Warm Hinglish Narrator",
         "short_name": "Neerja",
         "gender": "female",
         "locale": "en-IN",
-        "language_label": "Indian Hinglish",
+        "language": "Hinglish",
+        "language_label": "Hinglish",
+        "languages": ["hinglish"],
         "group": "Native Poetic Voices",
-        "persona": "Soft, empathetic storytelling female voice with warm intimate presence for reflective verse",
-        "rate_offset": -10,
-        "pitch_offset": -3,
-        "pitch_semitones": -1.5,
+        "persona": "Soft, empathetic storytelling female Hinglish narrator (-2% rate, -1Hz) + Indian Romanizer",
+        "rate_offset": -2,
+        "pitch_offset": -1,
+        "base_rate": -2,
+        "base_pitch": -1,
+        "pitch_semitones": -0.5,
         "timbre_profile": "storyteller_warm",
-        "waqfa_scale": 1.00,
-        "poetic_score": 95,
+        "waqfa_scale": 1.04,
+        "compiler": "en_in_roman",
+        "poetic_score": 94,
         "is_poetic_pick": False,
-        "is_clipchamp": True,
         "synthesis_voice_id": "en-IN-NeerjaNeural",
         "fallback_voice_id": "en-IN-NeerjaNeural",
         "tags": ["hinglish", "soft", "warm", "female", "free"]
     },
-    # 9. Neerja Expressive - Emotionally Nuanced Indian Female
-    "en-IN-NeerjaExpressiveNeural": {
-        "name": "Neerja Exp (नीरजा) — Dramatic Alto Female",
-        "short_name": "Neerja Exp",
-        "gender": "female",
-        "locale": "en-IN",
-        "language_label": "Indian Hinglish",
-        "group": "Native Poetic Voices",
-        "persona": "Deeply moving Indian female recitation with dramatic breath inflections and sorrowful cadence",
-        "rate_offset": -12,
-        "pitch_offset": -5,
-        "pitch_semitones": -2.5,
-        "timbre_profile": "expressive_alto",
-        "waqfa_scale": 1.08,
-        "poetic_score": 94,
-        "is_poetic_pick": False,
-        "is_clipchamp": True,
-        "synthesis_voice_id": "en-IN-NeerjaExpressiveNeural",
-        "fallback_voice_id": "en-IN-NeerjaNeural",
-        "tags": ["hinglish", "expressive", "dramatic", "female", "free"]
-    },
-    # 10. Aarav - Modern Expressive Tenor Male
-    "hi-IN-AaravNeural": {
-        "name": "Aarav (आरव) — Modern Tenor Male",
-        "short_name": "Aarav",
-        "gender": "male",
-        "locale": "en-IN",
-        "language_label": "Indian Hinglish",
-        "group": "Native Poetic Voices",
-        "persona": "Warm, modern Indian tenor male voice with natural emotional inflection and buoyant rhythm",
-        "rate_offset": -6,
-        "pitch_offset": 4,
-        "pitch_semitones": 2.2,
-        "timbre_profile": "romantic_tenor",
-        "waqfa_scale": 0.90,
-        "poetic_score": 95,
-        "is_poetic_pick": False,
-        "is_clipchamp": True,
-        "synthesis_voice_id": "en-IN-PrabhatNeural",
-        "fallback_voice_id": "en-IN-PrabhatNeural",
-        "tags": ["hinglish", "modern", "expressive", "male", "free"]
-    },
-    # 11. Ananya - Soft Warm Emotional Female
-    "hi-IN-AnanyaNeural": {
-        "name": "Ananya (अनन्या) — Deep Emotional Contralto Female",
-        "short_name": "Ananya",
-        "gender": "female",
-        "locale": "en-IN",
-        "language_label": "Indian Hinglish",
-        "group": "Native Poetic Voices",
-        "persona": "Velvety, dark, emotionally wounded feminine voice with deep chest resonance for dard-e-judai",
-        "rate_offset": -12,
-        "pitch_offset": -8,
-        "pitch_semitones": -4.0,
-        "timbre_profile": "expressive_alto",
-        "waqfa_scale": 1.12,
-        "poetic_score": 95,
-        "is_poetic_pick": False,
-        "is_clipchamp": True,
-        "synthesis_voice_id": "en-IN-NeerjaNeural",
-        "fallback_voice_id": "en-IN-NeerjaNeural",
-        "tags": ["hinglish", "soft", "warm", "female", "free"]
-    },
-    # 12. Rehaan - Smooth Youthful Romantic Male
-    "hi-IN-RehaanNeural": {
-        "name": "Rehaan (रेहान) — Youthful Romantic Tenor Male",
-        "short_name": "Rehaan",
-        "gender": "male",
-        "locale": "en-IN",
-        "language_label": "Indian Hinglish",
-        "group": "Native Poetic Voices",
-        "persona": "Smooth, passionate romantic shayari tenor with bright acoustic sheen and melodious flow",
-        "rate_offset": -4,
-        "pitch_offset": 8,
-        "pitch_semitones": 3.8,
-        "timbre_profile": "romantic_tenor",
-        "waqfa_scale": 0.85,
-        "poetic_score": 94,
-        "is_poetic_pick": False,
-        "is_clipchamp": True,
-        "synthesis_voice_id": "en-IN-PrabhatNeural",
-        "fallback_voice_id": "en-IN-PrabhatNeural",
-        "tags": ["hinglish", "romantic", "smooth", "male", "free"]
-    },
-    # 13. Kunal - Calm Late-Night Mehfil Baritone
-    "hi-IN-KunalNeural": {
-        "name": "Kunal (कुणाल) — Late-Night Dastango Baritone Male",
-        "short_name": "Kunal",
+
+    # --- LOCAL MULTILINGUAL INDIAN GPU VOICES (VEENA 24kHz & SVARA RASA) ---
+    "veena-agastya": {
+        "name": "Agastya (अगस्त्य) — Veena Urdu/Hindi",
+        "short_name": "Agastya",
+        "display_name": "Agastya (अगस्त्य) — Veena Urdu/Hindi",
         "gender": "male",
         "locale": "hi-IN",
-        "language_label": "Hindi",
+        "language": "Hindi",
+        "language_label": "Urdu / Hindi / Hinglish",
+        "languages": ["hindi", "urdu", "hinglish"],
         "group": "Native Poetic Voices",
-        "persona": "Intimate close-mic late-night storytelling baritone with gravelly proximity warmth and meditative pacing",
-        "rate_offset": -14,
-        "pitch_offset": -6,
-        "pitch_semitones": -2.8,
+        "persona": "Fluent conversational Urdu & Hindi voiceover narrator — authentic Nuqta sounds, izafat cadence & bilingual flow",
+        "engine": "local_veena",
+        "rate_offset": 0,
+        "pitch_offset": 0,
+        "base_rate": 0,
+        "base_pitch": 0,
+        "pitch_semitones": 0.0,
         "timbre_profile": "storyteller_warm",
-        "waqfa_scale": 1.10,
-        "poetic_score": 94,
-        "is_poetic_pick": False,
-        "is_clipchamp": True,
-        "synthesis_voice_id": "hi-IN-MadhurNeural",
-        "fallback_voice_id": "hi-IN-MadhurNeural",
-        "tags": ["hindi", "storytelling", "intimate", "male", "free"]
+        "waqfa_scale": 1.00,
+        "compiler": "indic_veena",
+        "poetic_score": 99,
+        "is_poetic_pick": True,
+        "synthesis_voice_id": "agastya",
+        "fallback_voice_id": "agastya",
+        "badge": "LOCAL GPU • VEENA 24K",
+        "tags": ["veena", "agastya", "hindi", "urdu", "hinglish", "multilingual", "local", "male", "poetic_pick"]
     },
-    # 14. Kavya - Gentle Lyrical Melodic Female
-    "hi-IN-KavyaNeural": {
-        "name": "Kavya (काव्या) — Airy Lyrical Soprano Female",
+    "veena-kavya": {
+        "name": "Kavya (काव्या) — Urdu/Hindi Poetic (24K)",
         "short_name": "Kavya",
+        "display_name": "Kavya (काव्या) — Urdu/Hindi Poetic (24K)",
+        "gender": "female",
+        "locale": "hi-IN",
+        "language": "Hindi",
+        "language_label": "Urdu / Hindi / Hinglish",
+        "languages": ["hindi", "urdu", "hinglish"],
+        "group": "Native Poetic Voices",
+        "persona": "Fluent conversational Urdu & Hindi poetess — gentle L1 timbre lock, crisp Nuqta sounds & soulful shayari cadence",
+        "engine": "local_veena",
+        "rate_offset": 0,
+        "pitch_offset": 0,
+        "base_rate": 0,
+        "base_pitch": 0,
+        "pitch_semitones": 0.5,
+        "timbre_profile": "expressive_soprano",
+        "waqfa_scale": 1.00,
+        "compiler": "indic_veena",
+        "poetic_score": 98,
+        "is_poetic_pick": True,
+        "synthesis_voice_id": "kavya",
+        "fallback_voice_id": "kavya",
+        "badge": "LOCAL GPU • 24K NEURAL",
+        "tags": ["veena", "kavya", "hindi", "urdu", "hinglish", "multilingual", "local", "female", "poetic_pick"]
+    },
+    "veena-maitri": {
+        "name": "Maitri (मैत्री) — Veena Soft Poetic",
+        "short_name": "Maitri",
+        "display_name": "Maitri (मैत्री) — Veena Soft Poetic",
+        "gender": "female",
+        "locale": "hi-IN",
+        "language": "Hindi",
+        "language_label": "Hindi / Hinglish",
+        "languages": ["hindi", "hinglish"],
+        "group": "Native Poetic Voices",
+        "persona": "Local GPU Veena 24kHz gentle Indian female voice — delicate, intimate late-night Hinglish & Hindi",
+        "engine": "local_veena",
+        "rate_offset": 0,
+        "pitch_offset": 0,
+        "base_rate": 0,
+        "base_pitch": 0,
+        "pitch_semitones": 0.5,
+        "timbre_profile": "lyrical_soprano",
+        "waqfa_scale": 1.04,
+        "compiler": "indic_veena",
+        "poetic_score": 96,
+        "is_poetic_pick": True,
+        "synthesis_voice_id": "maitri",
+        "fallback_voice_id": "maitri",
+        "badge": "LOCAL GPU • VEENA 24K",
+        "tags": ["veena", "maitri", "hindi", "hinglish", "multilingual", "local", "female", "poetic_pick"]
+    },
+    "veena-vinaya": {
+        "name": "Vinaya (विनया) — Veena Warm Mature",
+        "short_name": "Vinaya",
+        "display_name": "Vinaya (विनया) — Veena Warm Mature",
+        "gender": "female",
+        "locale": "hi-IN",
+        "language": "Hindi",
+        "language_label": "Hindi / Hinglish",
+        "languages": ["hindi", "hinglish"],
+        "group": "Native Poetic Voices",
+        "persona": "Local GPU Veena 24kHz grounded contralto narrator — reflective depth for literary Hindi & Hinglish",
+        "engine": "local_veena",
+        "rate_offset": 0,
+        "pitch_offset": 0,
+        "base_rate": 0,
+        "base_pitch": 0,
+        "pitch_semitones": -0.5,
+        "timbre_profile": "expressive_alto",
+        "waqfa_scale": 1.06,
+        "compiler": "indic_veena",
+        "poetic_score": 95,
+        "is_poetic_pick": True,
+        "synthesis_voice_id": "vinaya",
+        "fallback_voice_id": "vinaya",
+        "badge": "LOCAL GPU • VEENA 24K",
+        "tags": ["veena", "vinaya", "hindi", "hinglish", "multilingual", "local", "female", "poetic_pick"]
+    },
+    "svara-hi-male": {
+        "name": "Svara Hindi (Male) — RASA Expressive",
+        "short_name": "Svara Hindi M",
+        "display_name": "Svara Hindi (Male) — RASA Expressive",
+        "gender": "male",
+        "locale": "hi-IN",
+        "language": "Hindi",
+        "language_label": "Hindi / Hinglish",
+        "languages": ["hindi", "hinglish"],
+        "group": "Native Poetic Voices",
+        "persona": "Local GPU Svara-TTS v1 Hindi Male with native RASA <sad>/<whispering>/<happy>/<anger> expression",
+        "engine": "local_svara",
+        "rate_offset": 0,
+        "pitch_offset": 0,
+        "base_rate": 0,
+        "base_pitch": 0,
+        "pitch_semitones": -0.5,
+        "timbre_profile": "baritone_heavy",
+        "waqfa_scale": 1.02,
+        "compiler": "indic_svara",
+        "poetic_score": 98,
+        "is_poetic_pick": True,
+        "synthesis_voice_id": "Hindi (Male)",
+        "fallback_voice_id": "Hindi (Male)",
+        "badge": "LOCAL GPU • SVARA RASA",
+        "tags": ["svara", "hindi", "rasa", "emotion", "multilingual", "local", "male", "poetic_pick"]
+    },
+    "svara-hi-female": {
+        "name": "Svara Hindi (Female) — RASA Expressive",
+        "short_name": "Svara Hindi F",
+        "display_name": "Svara Hindi (Female) — RASA Expressive",
+        "gender": "female",
+        "locale": "hi-IN",
+        "language": "Hindi",
+        "language_label": "Hindi / Hinglish",
+        "languages": ["hindi", "hinglish"],
+        "group": "Native Poetic Voices",
+        "persona": "Local GPU Svara-TTS v1 Hindi Female with native RASA poetic emotion tags",
+        "engine": "local_svara",
+        "rate_offset": 0,
+        "pitch_offset": 0,
+        "base_rate": 0,
+        "base_pitch": 0,
+        "pitch_semitones": 0.0,
+        "timbre_profile": "expressive_soprano",
+        "waqfa_scale": 1.00,
+        "compiler": "indic_svara",
+        "poetic_score": 97,
+        "is_poetic_pick": True,
+        "synthesis_voice_id": "Hindi (Female)",
+        "fallback_voice_id": "Hindi (Female)",
+        "badge": "LOCAL GPU • SVARA RASA",
+        "tags": ["svara", "hindi", "rasa", "emotion", "multilingual", "local", "female", "poetic_pick"]
+    },
+    "svara-en-in-male": {
+        "name": "Svara Hinglish (Male) — Indian Bilingual",
+        "short_name": "Svara Hinglish M",
+        "display_name": "Svara Hinglish (Male) — Indian Bilingual",
+        "gender": "male",
+        "locale": "en-IN",
+        "language": "Hinglish",
+        "language_label": "Hinglish / Hindi",
+        "languages": ["hinglish", "hindi"],
+        "group": "Native Poetic Voices",
+        "persona": "Local GPU Svara-TTS v1 Indian-English/Hindi bilingual male narrator with SPICOR + RASA prosody",
+        "engine": "local_svara",
+        "rate_offset": 0,
+        "pitch_offset": 0,
+        "base_rate": 0,
+        "base_pitch": 0,
+        "pitch_semitones": 0.0,
+        "timbre_profile": "classical_orator",
+        "waqfa_scale": 0.98,
+        "compiler": "indic_svara",
+        "poetic_score": 96,
+        "is_poetic_pick": True,
+        "synthesis_voice_id": "English (Indian) (Male)",
+        "fallback_voice_id": "English (Indian) (Male)",
+        "badge": "LOCAL GPU • SVARA RASA",
+        "tags": ["svara", "hinglish", "indian english", "multilingual", "local", "male", "poetic_pick"]
+    },
+    "svara-en-in-female": {
+        "name": "Svara Hinglish (Female) — Indian Bilingual",
+        "short_name": "Svara Hinglish F",
+        "display_name": "Svara Hinglish (Female) — Indian Bilingual",
         "gender": "female",
         "locale": "en-IN",
-        "language_label": "Indian Hinglish",
+        "language": "Hinglish",
+        "language_label": "Hinglish / Hindi",
+        "languages": ["hinglish", "hindi"],
         "group": "Native Poetic Voices",
-        "persona": "Delicate, sweet, airy soprano recitation voice with silky breath air for romantic nazms",
-        "rate_offset": -4,
-        "pitch_offset": 8,
-        "pitch_semitones": 4.2,
-        "timbre_profile": "lyrical_soprano",
-        "waqfa_scale": 0.85,
-        "poetic_score": 94,
-        "is_poetic_pick": False,
-        "is_clipchamp": True,
-        "synthesis_voice_id": "en-IN-NeerjaNeural",
-        "fallback_voice_id": "en-IN-NeerjaNeural",
-        "tags": ["hinglish", "lyrical", "nazm", "female", "free"]
+        "persona": "Local GPU Svara-TTS v1 Indian-English/Hindi bilingual female narrator with SPICOR + RASA prosody",
+        "engine": "local_svara",
+        "rate_offset": 0,
+        "pitch_offset": 0,
+        "base_rate": 0,
+        "base_pitch": 0,
+        "pitch_semitones": 0.0,
+        "timbre_profile": "storyteller_warm",
+        "waqfa_scale": 0.98,
+        "compiler": "indic_svara",
+        "poetic_score": 95,
+        "is_poetic_pick": True,
+        "synthesis_voice_id": "English (Indian) (Female)",
+        "fallback_voice_id": "English (Indian) (Female)",
+        "badge": "LOCAL GPU • SVARA RASA",
+        "tags": ["svara", "hinglish", "indian english", "multilingual", "local", "female", "poetic_pick"]
     }
 }
 
-# Complete Sarvam AI Bulbul Speaker Catalog (Native Indian Models)
-SARVAM_SPEAKERS: List[Dict[str, Any]] = [
-    {
-        "id": "sarvam_abhilash",
-        "speaker": "abhilash",
-        "name": "Abhilash (अभिलाष) — Darbari Baritone Male",
-        "short_name": "Abhilash",
-        "engine": "sarvam",
-        "gender": "male",
-        "locale": "hi-IN",
-        "language_label": "Hindi / Urdu",
-        "badge": "SARVAM AI • BULBUL V2",
-        "persona": "Hyper-realistic deep Indian AI baritone with majestic chest resonance and authoritative gravity",
-        "rate_offset": -12,
-        "pitch_offset": -8,
-        "pitch_semitones": -4.0,
-        "timbre_profile": "baritone_heavy",
-        "waqfa_scale": 1.15,
-        "poetic_score": 95,
-        "is_poetic_pick": True,
-        "tags": ["sarvam", "mehfil", "deep", "male", "ai", "poetic_pick"]
-    },
-    {
-        "id": "sarvam_karun",
-        "speaker": "karun",
-        "name": "Karun (करुण) — Warm Storyteller Male",
-        "short_name": "Karun",
-        "engine": "sarvam",
-        "gender": "male",
-        "locale": "hi-IN",
-        "language_label": "Hindi / Urdu",
-        "badge": "SARVAM AI • BULBUL V2",
-        "persona": "Soulful, intimate late-night conversational Indian male voice with natural emotional cadence",
-        "rate_offset": -10,
-        "pitch_offset": -5,
-        "pitch_semitones": -2.5,
-        "timbre_profile": "storyteller_warm",
-        "waqfa_scale": 1.05,
-        "poetic_score": 94,
-        "is_poetic_pick": True,
-        "tags": ["sarvam", "warm", "storytelling", "male", "ai", "poetic_pick"]
-    },
-    {
-        "id": "sarvam_hitesh",
-        "speaker": "hitesh",
-        "name": "Hitesh (हितेश) — Resonant Baritone Male",
-        "short_name": "Hitesh",
-        "engine": "sarvam",
-        "gender": "male",
-        "locale": "hi-IN",
-        "language_label": "Hindi / Urdu",
-        "badge": "SARVAM AI • BULBUL V2",
-        "persona": "Authoritative, booming baritone projection with dramatic pause command for powerful shers",
-        "rate_offset": -12,
-        "pitch_offset": -9,
-        "pitch_semitones": -4.5,
-        "timbre_profile": "baritone_heavy",
-        "waqfa_scale": 1.15,
-        "poetic_score": 93,
-        "is_poetic_pick": True,
-        "tags": ["sarvam", "baritone", "dramatic", "male", "ai", "poetic_pick"]
-    },
-    {
-        "id": "sarvam_arvind",
-        "speaker": "arvind",
-        "name": "Arvind (अरविंद) — Classical Reciter Male",
-        "short_name": "Arvind",
-        "engine": "sarvam",
-        "gender": "male",
-        "locale": "hi-IN",
-        "language_label": "Hindi / Urdu",
-        "badge": "SARVAM AI • BULBUL V2",
-        "persona": "Dignified classical orator voice suited for reflective, philosophical, and sufiana poetry",
-        "rate_offset": -8,
-        "pitch_offset": -2,
-        "pitch_semitones": -1.0,
-        "timbre_profile": "classical_orator",
-        "waqfa_scale": 1.00,
-        "poetic_score": 91,
-        "is_poetic_pick": False,
-        "tags": ["sarvam", "classical", "reflective", "male", "ai"]
-    },
-    {
-        "id": "sarvam_anushka",
-        "speaker": "anushka",
-        "name": "Anushka (अनुष्का) — Soft Poetic Soprano Female",
-        "short_name": "Anushka",
-        "engine": "sarvam",
-        "gender": "female",
-        "locale": "hi-IN",
-        "language_label": "Hindi / Urdu",
-        "badge": "SARVAM AI • BULBUL V2",
-        "persona": "Soft, delicate, expressive feminine model for airy poetry, sweet ghazals and romantic nazms",
-        "rate_offset": -4,
-        "pitch_offset": 7,
-        "pitch_semitones": 3.5,
-        "timbre_profile": "lyrical_soprano",
-        "waqfa_scale": 0.88,
-        "poetic_score": 94,
-        "is_poetic_pick": True,
-        "tags": ["sarvam", "delicate", "romantic", "female", "ai", "poetic_pick"]
-    },
-    {
-        "id": "sarvam_manisha",
-        "speaker": "manisha",
-        "name": "Manisha (मनीषा) — Emotional Contralto Shayara",
-        "short_name": "Manisha",
-        "engine": "sarvam",
-        "gender": "female",
-        "locale": "hi-IN",
-        "language_label": "Hindi / Urdu",
-        "badge": "SARVAM AI • BULBUL V2",
-        "persona": "Heartfelt, evocative feminine voice with heavy chest resonance that brings pain and longing to life",
-        "rate_offset": -12,
-        "pitch_offset": -8,
-        "pitch_semitones": -4.0,
-        "timbre_profile": "expressive_alto",
-        "waqfa_scale": 1.12,
-        "poetic_score": 93,
-        "is_poetic_pick": True,
-        "tags": ["sarvam", "emotional", "ghazal", "female", "ai", "poetic_pick"]
-    },
-    {
-        "id": "sarvam_vidya",
-        "speaker": "vidya",
-        "name": "Vidya (विद्या) — Gentle Melodic Soprano Female",
-        "short_name": "Vidya",
-        "engine": "sarvam",
-        "gender": "female",
-        "locale": "hi-IN",
-        "language_label": "Hindi / Urdu",
-        "badge": "SARVAM AI • BULBUL V2",
-        "persona": "Sweet, melodic voice with gentle lilt and delicate cadence for soothing romantic verses",
-        "rate_offset": -4,
-        "pitch_offset": 9,
-        "pitch_semitones": 4.5,
-        "timbre_profile": "lyrical_soprano",
-        "waqfa_scale": 0.85,
-        "poetic_score": 92,
-        "is_poetic_pick": True,
-        "tags": ["sarvam", "melodic", "soothing", "female", "ai", "poetic_pick"]
-    },
-    {
-        "id": "sarvam_arya",
-        "speaker": "arya",
-        "name": "Arya (आर्या) — Lyrical Nazm Mezzo Female",
-        "short_name": "Arya",
-        "engine": "sarvam",
-        "gender": "female",
-        "locale": "hi-IN",
-        "language_label": "Hindi / Urdu",
-        "badge": "SARVAM AI • BULBUL V2",
-        "persona": "Clear, youthful feminine voice for contemporary nazms, free verse, and conversational poetry",
-        "rate_offset": -8,
-        "pitch_offset": -2,
-        "pitch_semitones": -1.0,
-        "timbre_profile": "storyteller_warm",
-        "waqfa_scale": 0.95,
-        "poetic_score": 92,
-        "is_poetic_pick": True,
-        "tags": ["sarvam", "youthful", "contemporary", "female", "ai", "poetic_pick"]
-    }
-]
+# Raw/redundant IDs hidden from duplicate card rendering while staying resolvable via LEGACY_VOICE_ALIASES
+REMOVED_TWIN_IDS = {
+    "dhruv",
+    "kabir-dramatic",
+    "ur-PK-AsadNeural",
+    "en-IN-NeerjaExpressiveNeural",
+    "mr-IN-ManoharNeural",
+    "mr-IN-AarohiNeural",
+}
 
-# Legacy short-key alias mapping (Mapped strictly to Indian voices)
+# Legacy & Persona Short-Key Alias Mapping
 LEGACY_VOICE_ALIASES: Dict[str, str] = {
+    "dhruv": "dhruv-indian-narrator",
+    "dhruv-narrator": "dhruv-indian-narrator",
+    "kabir": "kabir-dramatic-narrator",
+    "kabir-dramatic": "kabir-dramatic-narrator",
+    "asad": "kabir-dramatic-narrator",
+    "ur-PK-AsadNeural": "kabir-dramatic-narrator",
+    "rohan": "en-IN-PrabhatNeural",
+    "prabhat": "en-IN-PrabhatNeural",
+    "aarav": "en-IN-AaravNeural",
+    "hi-IN-AaravNeural": "en-IN-AaravNeural",
+    "meera": "meera-classical",
+    "kavya": "meera-classical",
+    "hi-IN-KavyaNeural": "meera-classical",
+    "hi-IN-AartiNeural": "meera-classical",
+    "ananya": "en-IN-AnanyaNeural",
+    "hi-IN-AnanyaNeural": "en-IN-AnanyaNeural",
+    "en-IN-NeerjaExpressiveNeural": "en-IN-AnanyaNeural",
     "madhur": "hi-IN-MadhurNeural",
-    "aarav": "en-IN-PrabhatNeural",
-    "kunal": "hi-IN-MadhurNeural",
-    "rehaan": "en-IN-PrabhatNeural",
     "salman": "ur-IN-SalmanNeural",
-    "asad": "ur-PK-AsadNeural",
     "swara": "hi-IN-SwaraNeural",
-    "ananya": "en-IN-NeerjaNeural",
-    "kavya": "en-IN-NeerjaNeural",
     "gul": "ur-IN-GulNeural",
     "uzma": "ur-PK-UzmaNeural",
-    "prabhat": "en-IN-PrabhatNeural",
     "neerja": "en-IN-NeerjaNeural",
-    "andrew": "hi-IN-MadhurNeural",   # Safe fallback for legacy callers
+    "arjun": "arjun-clipchamp",
+    "hi-IN-ArjunNeural": "arjun-clipchamp",
+    "en-IN-ArjunNeural": "arjun-clipchamp",
+    "vikram": "kabir-dramatic-narrator",
+    "rehaan": "kabir-dramatic-narrator",
+    "kunal": "jay-poetic-ai",
+    "andrew": "hi-IN-MadhurNeural",
     "brian": "ur-IN-SalmanNeural",
     "ava": "hi-IN-SwaraNeural",
     "emma": "en-IN-NeerjaNeural",
+    "agastya": "veena-agastya",
+    "maitri": "veena-maitri",
+    "vinaya": "veena-vinaya",
 }
+
+def _azure_arjun_metadata() -> Dict[str, Any]:
+    return {
+        "id": "arjun-clipchamp",
+        "voice_id": "arjun-clipchamp",
+        "slug": "arjun",
+        "name": "Arjun (अर्जुन) — Clipchamp Neural",
+        "short_name": "Arjun",
+        "display_name": "Arjun (अर्जुन) — Clipchamp Azure Neural",
+        "gender": "Male",
+        "locale": "hi-IN",
+        "language": "Hindi",
+        "language_label": "Hindi",
+        "languages": ["hindi", "hinglish"],
+        "group": "Native Poetic Voices",
+        "persona": "Microsoft Clipchamp / Azure AI Speech Arjun (hi-IN-ArjunNeural) — warm, conversational, measured Indian male narrator",
+        "rate_offset": 0,
+        "pitch_offset": 0,
+        "base_rate": 0,
+        "base_pitch": 0,
+        "pitch_semitones": 0.0,
+        "timbre_profile": "storyteller_warm",
+        "waqfa_scale": 1.0,
+        "compiler": "hi_in_sahityik",
+        "poetic_score": 99,
+        "is_poetic_pick": True,
+        "engine": "azure_speech",
+        "synthesis_voice_id": "hi-IN-ArjunNeural",
+        "fallback_voice_id": "hi-IN-ArjunNeural",
+        "badge": "CLIPCHAMP • AZURE NEURAL",
+        "tags": ["arjun", "clipchamp", "azure", "hindi", "hinglish", "male", "poetic_pick"],
+    }
+
+
+def _is_azure_configured() -> bool:
+    key = (os.environ.get("AZURE_SPEECH_KEY") or os.environ.get("SPEECH_KEY") or "").strip()
+    region = (os.environ.get("AZURE_SPEECH_REGION") or os.environ.get("SPEECH_REGION") or "").strip()
+    return bool(key and region)
+
 
 def normalize_voice_metadata(v: Dict[str, Any]) -> Dict[str, Any]:
     """
     Normalizes voice metadata for strict, standardized grouping:
     - gender: Strictly "Male" or "Female"
-    - language: Strictly "Hindi", "Urdu", or "Hinglish"
+    - language: Primary bucket ("Hindi", "Urdu", or "Hinglish") while preserving multi-language tags
     """
-    # 1. Normalize Gender: Strictly "Male" or "Female"
     raw_gender = str(v.get("gender", "male")).strip().lower()
     gender = "Female" if raw_gender in ["female", "f", "woman"] else "Male"
     v["gender"] = gender
 
-    # 2. Normalize Language: Strictly "Hindi", "Urdu", or "Hinglish"
-    v_id = v.get("id", "")
-    locale = v.get("locale", "")
-    engine = v.get("engine", "")
+    v_id = str(v.get("id", "")).strip()
+    locale = str(v.get("locale", "")).strip().lower()
+    raw_lang = str(v.get("language", "")).strip()
     lang_label = str(v.get("language_label", "")).lower()
+    v.pop("signature_accent", None)
+    v.pop("accent_tag", None)
 
-    if engine == "sarvam" or v_id.startswith("sarvam_"):
-        language = "Hindi"
+    if v_id == "jay-poetic-ai":
+        v["gender"] = "Male"
+        v["language"] = "Hindi"
+        v["language_label"] = "Hindi"
+        v["languages"] = ["hindi"]
+        v["engine"] = "Jay Self-Learning"
+        return v
+
+    if raw_lang in ("Hindi", "Urdu", "Hinglish"):
+        language = raw_lang
     elif locale.startswith("ur-") or "urdu" in lang_label:
         language = "Urdu"
     elif locale.startswith("en-") or "hinglish" in lang_label or v_id.startswith("en-IN-"):
         language = "Hinglish"
-    elif v_id in ["hi-IN-AaravNeural", "hi-IN-AnanyaNeural", "hi-IN-RehaanNeural", "hi-IN-KavyaNeural"]:
-        language = "Hinglish"
-    elif locale.startswith("hi-") or "hindi" in lang_label or v_id.startswith("hi-IN-"):
-        language = "Hindi"
     else:
         language = "Hindi"
 
     v["language"] = language
-    v["language_label"] = language
-    v["accent_tag"] = language
+    if not v.get("language_label"):
+        v["language_label"] = language
+
+    existing_langs = [
+        str(x).strip().lower()
+        for x in (v.get("languages") or [])
+        if str(x).strip().lower() in {"hindi", "urdu", "hinglish"}
+    ]
+    v["languages"] = list(dict.fromkeys(existing_langs)) if existing_langs else [language.lower()]
     return v
 
 def get_language_label(locale: str) -> str:
@@ -587,8 +714,7 @@ def auto_tag_edge_voice(raw_voice: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         curated["id"] = short_name
         curated["synthesis_voice_id"] = short_name
         curated["engine"] = "edge_tts"
-        curated["badge"] = "CLIPCHAMP • FREE"
-        curated["is_clipchamp"] = True
+        curated["badge"] = "FREE • EDGE-TTS"
         return curated
 
     display_title = short_name.split("-")[-1].replace("Neural", "")
@@ -606,21 +732,20 @@ def auto_tag_edge_voice(raw_voice: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "group": "Discovered Indian Voices",
         "badge": "FREE • EDGE-TTS",
         "persona": f"Native neural {gender} voice for {lang_label} poetry recitations",
-        "rate_offset": -14 if gender == "male" else -10,
-        "pitch_offset": -6 if gender == "male" else 0,
-        "pitch_semitones": -3.0 if gender == "male" else 0.0,
+        "rate_offset": -2 if gender == "male" else 0,
+        "pitch_offset": -1 if gender == "male" else 0,
+        "pitch_semitones": 0.0,
         "timbre_profile": "baritone_heavy" if gender == "male" else "expressive_soprano",
-        "waqfa_scale": 1.10 if gender == "male" else 1.00,
+        "waqfa_scale": 1.08 if gender == "male" else 1.00,
         "poetic_score": 85,
         "is_poetic_pick": False,
-        "is_clipchamp": False,
         "tags": [locale.split("-")[0], gender, "free", "discovered", "indian"]
     }
 
 async def fetch_and_merge_voices() -> Dict[str, Any]:
     """
     Discovers all live Edge-TTS voices for target Indian locales (hi-IN, ur-IN, ur-PK, en-IN),
-    strictly filtering out foreign/US voices, merges with Sarvam AI Bulbul catalog,
+    strictly filtering out foreign/US voices, merges with Crikk-style Indian storytelling personas,
     and returns a clean, fully-indexed Indian-only poetic voice catalog.
     """
     catalog: List[Dict[str, Any]] = []
@@ -640,33 +765,67 @@ async def fetch_and_merge_voices() -> Dict[str, Any]:
             else:
                 print(f"⚠️ [VOICE REGISTRY]: Edge-TTS discovery notice: {e}. Using offline verified Indian registry.")
 
+    live_indian_names = sorted(
+        k for k in live_edge_dict.keys()
+        if any(str(live_edge_dict[k].get("Locale", "")).startswith(loc) for loc in INDIAN_ALLOWED_LOCALES)
+    )
+    if live_indian_names:
+        print(f"🎙️ [LIVE EDGE-TTS ACTORS] {live_indian_names}")
+
     processed_ids = set()
 
-    # 2. Add Native Poetic Voices Lineup
+    # 1. Add Cloned Reference Voices (backend/voices/) including *dhruv* / *druv* -> dhruv-indian-narrator
+    try:
+        from backend.voice_cloner import scan_and_condition_voices
+        cloned_voices = scan_and_condition_voices(force_refresh=True)
+        for cv_id, cv_meta in cloned_voices.items():
+            if cv_id not in processed_ids:
+                catalog.append(cv_meta.copy())
+                processed_ids.add(cv_id)
+    except Exception as e:
+        print(f"⚠️ [VOICE REGISTRY] Cloned voices scan notice: {e}")
+
+    # 2. Add Native Poetic Voices Lineup (auto-prefer distinct live Edge-TTS actors when exposed upstream)
     for v_id, meta in CURATED_POETIC_METADATA.items():
         entry = meta.copy()
         entry["id"] = v_id
-        entry["engine"] = "edge_tts"
-        entry["is_clipchamp"] = meta.get("is_clipchamp", True)
         entry["group"] = meta.get("group", "Native Poetic Voices")
 
-        # Availability check
-        if v_id in live_edge_dict:
+        preferred = [a for a in (meta.get("preferred_actors") or []) if a in live_edge_dict]
+        if meta.get("engine") in ("local_veena", "local_svara"):
+            entry["engine"] = meta["engine"]
+            entry["is_live_edge"] = False
+            entry["synthesis_voice_id"] = meta["synthesis_voice_id"]
+            entry["badge"] = meta.get("badge", "LOCAL GPU")
+        elif preferred:
+            chosen_actor = preferred[0]
+            entry["engine"] = "Jay Self-Learning" if v_id == "jay-poetic-ai" else "edge_tts"
+            entry["is_live_edge"] = True
+            entry["synthesis_voice_id"] = chosen_actor
+            entry["badge"] = meta.get("badge") or f"NEURAL • 12 EMOTIONS"
+        elif v_id == "jay-poetic-ai":
+            entry["engine"] = "Jay Self-Learning"
+            entry["is_live_edge"] = True
+            entry["synthesis_voice_id"] = "hi-IN-MadhurNeural"
+            entry["badge"] = meta.get("badge") or "DILLI-AWADHI • 12 EMOTIONS"
+        elif v_id in live_edge_dict:
+            entry["engine"] = "edge_tts"
             entry["is_live_edge"] = True
             entry["synthesis_voice_id"] = v_id
-            entry["badge"] = "CLIPCHAMP • FREE"
+            entry["badge"] = "FREE • 12 EMOTIONS"
         else:
+            entry["engine"] = "edge_tts"
             entry["is_live_edge"] = False
-            entry["synthesis_voice_id"] = meta.get("synthesis_voice_id", meta.get("fallback_voice_id", "hi-IN-MadhurNeural"))
-            entry["badge"] = "CLIPCHAMP • NEURAL"
+            entry["synthesis_voice_id"] = meta.get("synthesis_voice_id", meta.get("fallback_voice_id", "ur-PK-AsadNeural"))
+            entry["badge"] = "NEURAL • 12 EMOTIONS"
 
         catalog.append(entry)
         processed_ids.add(v_id)
 
-    # 3. Append any newly released Edge-TTS Indian voices
+    # 3. Append any newly released Edge-TTS Indian voices (skipping Marathi & consolidated actor duplicates)
     for v in all_edge_voices:
         v_short = v.get("ShortName", "")
-        if v_short not in processed_ids:
+        if v_short not in processed_ids and v_short not in REMOVED_TWIN_IDS:
             tagged = auto_tag_edge_voice(v)
             if tagged:
                 tagged["is_live_edge"] = True
@@ -674,22 +833,43 @@ async def fetch_and_merge_voices() -> Dict[str, Any]:
                 catalog.append(tagged)
                 processed_ids.add(v_short)
 
-    # 4. Sarvam AI Catalog (Native Indian Models)
-    for s in SARVAM_SPEAKERS:
-        catalog.append(s.copy())
+    # 4. Crikk-Style Expressive Indian Personas (Dhruv clone + Kabir ur-PK-AsadNeural)
+    crikk_roster = resolve_crikk_personas(available_edge_names=set(live_edge_dict.keys()))
+    for cp in crikk_roster:
+        cp_id = cp.get("id")
+        if cp_id not in processed_ids:
+            catalog.append(cp.copy())
+            processed_ids.add(cp_id)
+        else:
+            for existing in catalog:
+                if existing.get("id") == cp_id:
+                    for k in [
+                        "name", "short_name", "display_name", "persona", "timbre",
+                        "timbre_profile", "rate_offset", "pitch_offset", "base_rate", "base_pitch",
+                        "locale", "language", "language_label", "languages",
+                        "engine", "synthesis_voice_id", "fallback_voice_id", "latent_path",
+                        "is_poetic_pick", "poetic_score", "badge"
+                    ]:
+                        if k in cp:
+                            existing[k] = cp[k]
+                    break
 
-    # 5. Sort: Poetic picks at top, then highest poetic score
+    # 5. Optional Clipchamp Azure Arjun (only when local Arjun clone is absent and AZURE_SPEECH_KEY is set)
+    if "arjun-clipchamp" not in processed_ids and _is_azure_configured():
+        arjun_entry = _azure_arjun_metadata()
+        catalog.append(arjun_entry)
+        processed_ids.add("arjun-clipchamp")
+
+    # 6. Sort: Poetic picks at top, then highest poetic score
     catalog.sort(key=lambda x: (
         not x.get("is_poetic_pick", False),
         -x.get("poetic_score", 0),
-        not x.get("is_clipchamp", False)
     ))
 
-    # Ensure display_name, accent_tag, and normalized gender & language
+    # Ensure display_name and normalized gender & language
     catalog = [normalize_voice_metadata(item) for item in catalog]
     for item in catalog:
         item["display_name"] = item.get("display_name") or item.get("name", item["id"])
-        item["accent_tag"] = item.get("accent_tag") or item.get("language_label", item.get("locale", ""))
 
     # 6. Build indexed dictionary
     voices_dict = {v["id"]: v for v in catalog}
@@ -713,30 +893,40 @@ def load_voices_from_cache() -> Optional[Dict[str, Any]]:
         with open(CACHE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
             if "voices" in data:
-                # Strictly purge non-Indian voices
                 valid_voices = []
                 for v in data["voices"]:
                     loc = v.get("locale", "")
                     eng = v.get("engine", "")
-                    if eng == "sarvam" or any(loc.startswith(al) for al in INDIAN_ALLOWED_LOCALES):
-                        v_id = v.get("id")
+                    v_id = v.get("id", "")
+                    if v_id in REMOVED_TWIN_IDS:
+                        continue
+                    if eng == "azure_speech" and not _is_azure_configured():
+                        continue
+                    if eng in ("cloned", "XTTS-v2-Clone", "azure_speech", "local_veena", "local_svara") or any(loc.startswith(al) for al in INDIAN_ALLOWED_LOCALES):
                         if v_id in CURATED_POETIC_METADATA:
                             cur = CURATED_POETIC_METADATA[v_id]
-                            for field in ["pitch_semitones", "timbre_profile", "waqfa_scale", "pitch_offset", "rate_offset", "persona", "name"]:
+                            for field in [
+                                "pitch_semitones", "timbre_profile", "waqfa_scale",
+                                "pitch_offset", "rate_offset", "base_rate", "base_pitch",
+                                "persona", "name", "short_name", "display_name", "badge",
+                                "engine", "language", "language_label", "languages",
+                                "compiler", "synthesis_voice_id", "fallback_voice_id"
+                            ]:
                                 if field in cur:
                                     v[field] = cur[field]
-                        else:
-                            for s in SARVAM_SPEAKERS:
-                                if s.get("id") == v_id or s.get("speaker") == v_id:
-                                    for field in ["pitch_semitones", "timbre_profile", "waqfa_scale", "pitch_offset", "rate_offset", "persona", "name"]:
-                                        if field in s:
-                                            v[field] = s[field]
-                                    break
 
                         v["display_name"] = v.get("display_name") or v.get("name", v.get("id"))
-                        v["accent_tag"] = v.get("accent_tag") or v.get("language_label", v.get("locale", ""))
                         valid_voices.append(normalize_voice_metadata(v))
-                        
+
+                # Ensure Crikk personas are present cleanly
+                try:
+                    from backend.crikk_voices import resolve_crikk_personas
+                    for cp in resolve_crikk_personas():
+                        if not any(item.get("id") == cp.get("id") for item in valid_voices):
+                            valid_voices.append(normalize_voice_metadata(cp.copy()))
+                except Exception:
+                    pass
+
                 data["voices"] = valid_voices
                 data["total_count"] = len(valid_voices)
 
@@ -789,6 +979,76 @@ async def get_all_voices(force_refresh: bool = False) -> Dict[str, Any]:
 
     cached = load_voices_from_cache()
     if not force_refresh and cached and not is_cache_stale(cached) and len(cached.get("voices", [])) > 5:
+        voices_list = [v for v in cached.get("voices", []) if v.get("id") not in REMOVED_TWIN_IDS]
+        jay_entry = CURATED_POETIC_METADATA["jay-poetic-ai"].copy()
+        jay_entry["id"] = "jay-poetic-ai"
+        jay_entry["synthesis_voice_id"] = "jay-poetic-ai"
+        normalize_voice_metadata(jay_entry)
+
+        found = False
+        for idx, v in enumerate(voices_list):
+            if v.get("id") == "jay-poetic-ai":
+                voices_list[idx] = jay_entry
+                found = True
+                break
+        if not found:
+            voices_list.insert(0, jay_entry)
+
+        # Merge Cloned Reference Voices (backend/voices/)
+        try:
+            from backend.voice_cloner import scan_and_condition_voices
+            cloned_voices = scan_and_condition_voices(force_refresh=False)
+            for cv_id, cv_meta in cloned_voices.items():
+                found_cv = False
+                for idx, v in enumerate(voices_list):
+                    if v.get("id") == cv_id:
+                        voices_list[idx] = cv_meta.copy()
+                        found_cv = True
+                        break
+                if not found_cv:
+                    voices_list.insert(0, cv_meta.copy())
+                if "voices_dict" in cached:
+                    cached["voices_dict"][cv_id] = cv_meta.copy()
+        except Exception:
+            pass
+
+        # Merge Crikk-Style Expressive Personas
+        try:
+            from backend.crikk_voices import resolve_crikk_personas
+            for cp in resolve_crikk_personas():
+                found_cp = False
+                for idx, v in enumerate(voices_list):
+                    if v.get("id") == cp.get("id"):
+                        for k in [
+                            "name", "short_name", "display_name", "persona", "timbre",
+                            "timbre_profile", "rate_offset", "pitch_offset", "base_rate", "base_pitch",
+                            "locale", "language", "language_label", "languages",
+                            "engine", "synthesis_voice_id", "fallback_voice_id", "latent_path",
+                            "is_poetic_pick", "poetic_score", "badge"
+                        ]:
+                            if k in cp:
+                                v[k] = cp[k]
+                        normalize_voice_metadata(v)
+                        found_cp = True
+                        break
+                if not found_cp:
+                    voices_list.append(normalize_voice_metadata(cp.copy()))
+                if "voices_dict" in cached:
+                    cached["voices_dict"][cp.get("id")] = cp.copy()
+        except Exception:
+            pass
+
+        # Include Azure Arjun if credentials exist and local Arjun clone wasn't already merged
+        if _is_azure_configured() and not any(v.get("id") == "arjun-clipchamp" for v in voices_list):
+            az_arjun = normalize_voice_metadata(_azure_arjun_metadata())
+            voices_list.insert(0, az_arjun)
+            if "voices_dict" in cached:
+                cached["voices_dict"]["arjun-clipchamp"] = az_arjun
+
+        cached["voices"] = voices_list
+        if "voices_dict" in cached:
+            cached["voices_dict"]["jay-poetic-ai"] = jay_entry
+        cached["total_count"] = len(voices_list)
         _VOICE_REGISTRY_STATE = cached
         return cached
 
@@ -805,8 +1065,11 @@ async def refresh_voices_cache() -> Dict[str, Any]:
 def resolve_voice_info(voice_id: str, voices_dict: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
     Resolves any voice ID or legacy alias into its full Indian voice metadata object.
-    Defaults to Madhur (hi-IN-MadhurNeural).
+    Defaults to Madhur ONLY when voice_id is empty; raises ValueError on unknown explicit IDs.
     """
+    if not voice_id or not str(voice_id).strip():
+        return normalize_voice_metadata(CURATED_POETIC_METADATA["hi-IN-MadhurNeural"].copy())
+
     actual_id = LEGACY_VOICE_ALIASES.get(voice_id, voice_id)
 
     if voices_dict and actual_id in voices_dict:
@@ -817,130 +1080,173 @@ def resolve_voice_info(voice_id: str, voices_dict: Optional[Dict[str, Any]] = No
     if actual_id in CURATED_POETIC_METADATA:
         c = CURATED_POETIC_METADATA[actual_id].copy()
         c["id"] = actual_id
-        c["engine"] = "edge_tts"
+        c["engine"] = c.get("engine", "edge_tts")
         c["synthesis_voice_id"] = c.get("synthesis_voice_id", c.get("fallback_voice_id", actual_id))
-        c["badge"] = "CLIPCHAMP • FREE" if c.get("is_clipchamp") else "FREE • EDGE-TTS"
+        c["badge"] = c.get("badge", "FREE • EDGE-TTS")
         return normalize_voice_metadata(c)
 
-    for s in SARVAM_SPEAKERS:
-        if s["id"] == actual_id or s.get("speaker") == actual_id:
-            return normalize_voice_metadata(s.copy())
+    # Check Crikk Personas
+    from backend.crikk_voices import resolve_crikk_personas
+    for cp in resolve_crikk_personas():
+        if cp["id"] == actual_id:
+            return normalize_voice_metadata(cp.copy())
 
-    # Default fallback strictly to Madhur (Deep Hindi Mehfil Baritone)
-    return normalize_voice_metadata(CURATED_POETIC_METADATA["hi-IN-MadhurNeural"].copy())
+    # Check Cloned Reference Voices (backend/voices/)
+    try:
+        from backend.voice_cloner import load_manifest
+        cloned_m = load_manifest()
+        if actual_id in cloned_m:
+            return normalize_voice_metadata(cloned_m[actual_id].copy())
+    except Exception as exc:
+        print(f"[TTS-ERROR] Failed reading voice_cloner manifest during lookup for '{voice_id}': {exc}")
+
+    if actual_id in ("arjun-clipchamp", "arjun", "hi-IN-ArjunNeural", "en-IN-ArjunNeural"):
+        if _is_azure_configured():
+            entry = _azure_arjun_metadata()
+            if str(voice_id).startswith("en-IN"):
+                entry["synthesis_voice_id"] = "en-IN-ArjunNeural"
+                entry["locale"] = "en-IN"
+                entry["language"] = "Hinglish"
+                entry["compiler"] = "en_in_roman"
+            return normalize_voice_metadata(entry)
+        raise ValueError(
+            "Clipchamp Arjun requires either a local reference clip ('arjun.mp3' uploaded via + Add Your Voice "
+            "or placed in backend/voices/) for XTTS-v2 cloning, or AZURE_SPEECH_KEY + AZURE_SPEECH_REGION."
+        )
+
+    print(f"[TTS-ERROR] Unknown voice_id requested: '{voice_id}' (resolved='{actual_id}')")
+    raise ValueError(f"Unknown voice_id '{voice_id}' — refusing silent fallback to Madhur.")
 
 async def generate_voice_preview(
     voice_id: str,
-    sarvam_api_key: Optional[str] = None
+    emotion: str = "neutral",
+    emotion_intensity: str = "balanced",
+    **kwargs
 ) -> Path:
     """
-    Generates and caches a 3-second signature shayari line audition sample:
-    "मेरी मुस्कान के पीछे भी, एक राज़ है..."
-    at Clipchamp's Low pitch (-4Hz, 0.85x speed).
+    Generates and caches an expressive audition sample for any Indian voice,
+    applying the selected emotion's signature line and prosody within neural safe limits.
     """
     safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', voice_id)
-    preview_file = PREVIEWS_DIR / f"{safe_name}.mp3"
-    hyphen_variant = PREVIEWS_DIR / f"{safe_name.replace('_', '-')}.mp3"
-    underscore_variant = PREVIEWS_DIR / f"{safe_name.replace('-', '_')}.mp3"
+    safe_emotion = re.sub(r'[^a-zA-Z0-9_\-]', '_', (emotion or "neutral").lower())
+    safe_intensity = re.sub(r'[^a-zA-Z0-9_\-]', '_', (emotion_intensity or "balanced").lower())
 
-    for cand in [preview_file, hyphen_variant, underscore_variant]:
-        if cand.exists() and cand.stat().st_size > 1000:
-            return cand
+    preview_file = PREVIEWS_DIR / f"{safe_name}_{safe_emotion}_{safe_intensity}.mp3"
+
+    # Fast path: already generated
+    if preview_file.exists() and preview_file.stat().st_size > 1000:
+        return preview_file
+
+    # Check for legacy neutral preview if requesting neutral balanced
+    if safe_emotion == "neutral" and safe_intensity == "balanced":
+        legacy_preview = PREVIEWS_DIR / f"{safe_name}.mp3"
+        if legacy_preview.exists() and legacy_preview.stat().st_size > 1000:
+            return legacy_preview
+
+    # 0. Check Cloned Reference Voices (backend/voices/)
+    # If emotion-specific clip exists (e.g., backend/voices/dhruv_sad.mp3), use it!
+    try:
+        from backend.emotion_engine import find_emotion_clone_clip
+        from backend.voice_cloner import get_voice_preview_path, load_manifest
+        cloned_m = load_manifest()
+
+        if safe_emotion != "neutral":
+            emo_clip = find_emotion_clone_clip(voice_id, safe_emotion)
+            if emo_clip and emo_clip.exists():
+                return emo_clip
+
+        if voice_id in cloned_m or get_voice_preview_path(voice_id):
+            p = get_voice_preview_path(voice_id)
+            if p and p.exists():
+                return p
+    except Exception as e:
+        logger.debug(f"Clone preview lookup: {e}")
 
     voice_meta = resolve_voice_info(voice_id)
     engine = voice_meta.get("engine", "edge_tts")
     locale = voice_meta.get("locale", "hi-IN")
     actual_voice = voice_meta.get("synthesis_voice_id", voice_meta.get("id", "hi-IN-MadhurNeural"))
 
-    pitch_semitones = float(voice_meta.get("pitch_semitones", 0.0))
-    pitch_offset = voice_meta.get("pitch_offset", 0)
-    rate_offset = voice_meta.get("rate_offset", -10)
-    timbre_profile = voice_meta.get("timbre_profile", "default")
+    # Standard / Cloned preview via Phonetic Trainer + XTTS-v2 (when available) or non-Madhur fallback
+    from backend.voice_cloner import (
+        DHRUV_NON_MADHUR_FALLBACK,
+        _prepare_xtts_terminal_text,
+        get_conditioned_voice_path,
+        is_coqui_xtts_available,
+        synthesize_with_xtts_clone,
+    )
+    from backend.voice_profiles import apply_voice_profile_acoustic_signature, get_voice_acoustic_profile
 
-    target_speed = max(0.65, min(1.25, 1.0 + (rate_offset / 100.0)))
-    safe_rate_pct, safe_pitch_hz, dsp_stretch, dsp_pitch = clamp_neural_safe_zone(target_speed, pitch_semitones)
+    vp_sig = get_voice_acoustic_profile(voice_meta.get("id") or actual_voice)
+    rate_offset = int(vp_sig.get("rate_offset", voice_meta.get("rate_offset", voice_meta.get("base_rate", 0))) or 0)
+    pitch_offset = int(vp_sig.get("pitch_offset", voice_meta.get("pitch_offset", voice_meta.get("base_pitch", 0))) or 0)
 
-    if engine == "sarvam":
-        effective_key = sarvam_api_key or os.environ.get("SARVAM_API_KEY", "")
-        sarvam_success = False
-        raw_seg = None
+    sample_text = get_emotion_sample_line(safe_emotion)
+    prosody = compute_emotion_prosody(
+        emotion_key=safe_emotion,
+        intensity_key=safe_intensity,
+        is_misra_e_sani=False,
+        base_rate=rate_offset,
+        base_pitch=pitch_offset
+    )
+    final_pitch = prosody.final_pitch
+    rate_str = prosody.rate_str
+    pitch_str = prosody.pitch_str
+    vol_str = getattr(prosody, "vol_str", "+0%")
 
-        if effective_key.strip():
-            try:
-                speaker = voice_meta.get("speaker", "abhilash")
-                sarvam_p = max(-0.5, min(0.5, round(pitch_semitones / 12.0, 2)))
-                payload = {
-                    "inputs": [SIGNATURE_PREVIEW_LINE_HINDI],
-                    "target_language_code": "hi-IN",
-                    "speaker": speaker,
-                    "pitch": sarvam_p,
-                    "pace": round(target_speed, 2),
-                    "loudness": 1.0,
-                    "speech_sample_rate": 22050,
-                    "enable_preprocessing": True,
-                    "model": SARVAM_DEFAULT_MODEL
-                }
-                headers = {
-                    "api-subscription-key": effective_key.strip(),
-                    "Content-Type": "application/json"
-                }
-                res = requests.post(SARVAM_API_URL, json=payload, headers=headers, timeout=15)
-                if res.status_code == 200:
-                    data = res.json()
-                    b64_audio = data.get("audios", [None])[0] or data.get("audio_content")
-                    if b64_audio:
-                        raw_seg = AudioSegment.from_file(io.BytesIO(base64.b64decode(b64_audio)))
-                        sarvam_success = True
-                else:
-                    logger.warning(f"Sarvam preview API status {res.status_code}: {res.text}")
-            except Exception as e:
-                logger.warning(f"Sarvam preview API call failed: {e}")
+    from backend.reader_accent import prepare_professional_reading
 
-        # If Sarvam key missing or API call failed, synthesize demo audition with matching Indian voice + distinct DSP timbre & semitones
-        if not sarvam_success or raw_seg is None:
-            gender = voice_meta.get("gender", "male")
-            if gender == "female":
-                fallback_voice = "hi-IN-SwaraNeural" if timbre_profile in ["lyrical_soprano", "expressive_soprano"] else "en-IN-NeerjaNeural"
-            else:
-                fallback_voice = "hi-IN-MadhurNeural" if timbre_profile == "baritone_heavy" else "en-IN-PrabhatNeural"
+    is_cloned_voice = bool(voice_meta.get("is_cloned")) or voice_meta.get("engine") in ("cloned", "XTTS-v2-Clone")
+    using_xtts = False
+    raw_seg = None
 
-            text_to_speak = SIGNATURE_PREVIEW_LINE_HINDI if fallback_voice.startswith("hi-") else devanagari_to_roman_hinglish(SIGNATURE_PREVIEW_LINE_HINDI)
-            rate_str = f"{safe_rate_pct:+d}%"
-            pitch_str = f"{safe_pitch_hz:+d}Hz"
-            audio_bytes = bytearray()
-            try:
-                comm = edge_tts.Communicate(text=text_to_speak, voice=fallback_voice, rate=rate_str, pitch=pitch_str)
-                async for chunk in comm.stream():
-                    if chunk["type"] == "audio":
-                        audio_bytes.extend(chunk["data"])
-            except Exception:
-                pass
+    prepare_meta = dict(voice_meta)
+    if is_cloned_voice:
+        if not is_coqui_xtts_available():
+            raise ValueError("XTTS-v2 not installed in active venv")
+        using_xtts = True
+        prepare_meta["use_xtts"] = True
+        text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)
+        text_to_speak = _prepare_xtts_terminal_text(text_to_speak)
+        slug = prepare_meta.get("slug", "dhruv")
+        raw_seg = synthesize_with_xtts_clone(
+            text=text_to_speak,
+            latent_slug=slug,
+            wav_path=get_conditioned_voice_path(prepare_meta.get("id", slug)),
+            temperature=prosody.xtts_temp,
+            speed=prosody.xtts_speed,
+            language="hi",
+        )
+    elif engine in ("local_veena", "local_svara"):
+        from backend.local_indic_tts import is_local_indic_tts_available, synthesize_with_local_indic_llm
 
-            if not audio_bytes:
-                comm = edge_tts.Communicate(text=text_to_speak, voice=fallback_voice)
-                async for chunk in comm.stream():
-                    if chunk["type"] == "audio":
-                        audio_bytes.extend(chunk["data"])
+        if not is_local_indic_tts_available():
+            raise ValueError("Local Indic GGUF runtime (llama_cpp + snac) is not installed in active venv.")
+        family = "veena" if engine == "local_veena" else "svara"
+        text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)
+        raw_seg = await asyncio.to_thread(
+            synthesize_with_local_indic_llm,
+            family=family,
+            speaker=actual_voice,
+            text=text_to_speak,
+            emotion_key=safe_emotion,
+        )
+    elif engine == "azure_speech":
+        from backend.tts_engine import synthesize_phrase_azure_tts
+        text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)
+        raw_seg = synthesize_phrase_azure_tts(
+            text=text_to_speak,
+            voice=actual_voice,
+            rate_str=rate_str,
+            pitch_str=pitch_str,
+            volume_str=vol_str,
+        )
 
-            raw_seg = AudioSegment.from_file(io.BytesIO(audio_bytes), format="mp3")
-            # Apply distinct physical timbre formant and semitone shift to differentiate from base
-            raw_seg = apply_dsp_pitch_and_time(
-                raw_seg,
-                stretch_ratio=dsp_stretch,
-                pitch_scale=dsp_pitch,
-                timbre_profile=timbre_profile
-            )
-    else:
-        # Edge-TTS
-        if locale.startswith("ur-") or actual_voice.startswith("ur-"):
-            text_to_speak = devanagari_to_urdu_script(SIGNATURE_PREVIEW_LINE_HINDI)
-        elif locale.startswith("en-IN") or actual_voice.startswith("en-IN"):
-            text_to_speak = devanagari_to_roman_hinglish(SIGNATURE_PREVIEW_LINE_HINDI)
-        else:
-            text_to_speak = SIGNATURE_PREVIEW_LINE_HINDI
-
-        rate_str = f"{safe_rate_pct:+d}%"
-        pitch_str = f"{safe_pitch_hz:+d}Hz"
+    if raw_seg is None:
+        if prepare_meta.get("id") == "jay-poetic-ai" and actual_voice == "jay-poetic-ai":
+            actual_voice = "hi-IN-MadhurNeural"
+            prepare_meta["synthesis_voice_id"] = actual_voice
+        text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)
 
         audio_bytes = bytearray()
         try:
@@ -948,13 +1254,14 @@ async def generate_voice_preview(
                 text=text_to_speak,
                 voice=actual_voice,
                 rate=rate_str,
-                pitch=pitch_str
+                pitch=pitch_str,
+                volume=vol_str
             )
             async for chunk in comm.stream():
                 if chunk["type"] == "audio":
                     audio_bytes.extend(chunk["data"])
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[TTS-ERROR] Preview Communicate with prosody failed for {actual_voice}: {e}")
 
         if not audio_bytes:
             comm = edge_tts.Communicate(text=text_to_speak, voice=actual_voice)
@@ -966,24 +1273,28 @@ async def generate_voice_preview(
             raise RuntimeError(f"Edge-TTS preview returned empty audio for {actual_voice}")
 
         raw_seg = AudioSegment.from_file(io.BytesIO(audio_bytes), format="mp3")
-        # Apply distinct musical semitones, rate stretch, and physical vocal tract formant EQ
-        raw_seg = apply_dsp_pitch_and_time(
-            raw_seg,
-            stretch_ratio=dsp_stretch,
-            pitch_scale=dsp_pitch,
-            timbre_profile=timbre_profile
-        )
 
-    processed = raw_seg.set_frame_rate(44100)
-    mastered = processed.fade_in(50).fade_out(150)
+    from backend.emotion_engine import apply_emotion_dsp
+    processed = raw_seg.set_frame_rate(44100).set_channels(1)
+    processed = apply_voice_profile_acoustic_signature(processed, prepare_meta, using_xtts=using_xtts)
+    mastered = apply_emotion_dsp(
+        segment=processed,
+        emotion_key=safe_emotion,
+        intensity_key=safe_intensity,
+        is_cloned=is_cloned_voice,
+        pitch_delta_hz=final_pitch
+    )
+    mastered = mastered.fade_in(50).fade_out(150)
 
     mastered.export(str(preview_file), format="mp3", bitrate="192k")
-    try:
-        if "_" in safe_name:
-            shutil.copyfile(str(preview_file), str(hyphen_variant))
-        elif "-" in safe_name:
-            shutil.copyfile(str(preview_file), str(underscore_variant))
-    except Exception:
-        pass
+
+    # If neutral balanced, also save base name for fallback compatibility
+    if safe_emotion == "neutral" and safe_intensity == "balanced":
+        try:
+            base_p = PREVIEWS_DIR / f"{safe_name}.mp3"
+            shutil.copyfile(str(preview_file), str(base_p))
+        except Exception:
+            pass
 
     return preview_file
+

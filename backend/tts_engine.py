@@ -1,10 +1,12 @@
 import os
 import io
 import re
+import html
 import time
-import base64
+import uuid
 import hashlib
 import asyncio
+import subprocess
 from pathlib import Path
 from typing import Optional, Tuple, Dict, Any, List
 import requests
@@ -15,19 +17,23 @@ from pydub.effects import normalize
 
 from backend.config import (
     setup_ffmpeg,
+    FFMPEG_PATH,
     EXPORTS_DIR,
-    EMOTION_PRESETS,
-    SARVAM_API_URL,
-    SARVAM_DEFAULT_MODEL
+    STATIC_DIR,
+    EMOTION_PRESETS
+)
+
+OUTPUT_STATIC_DIR = STATIC_DIR / "output"
+OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
+from backend.emotion_engine import (
+    compute_emotion_prosody,
+    get_emotion_acoustic_profile,
+    resolve_emotion_key,
+    shape_line_for_recitation_method,
 )
 from backend.audio_mixer import apply_warm_mehfil_acoustics
 from backend.soundscapes import mix_voice_with_soundscape
-from backend.processor import (
-    format_edge_prosody,
-    devanagari_to_urdu_script,
-    devanagari_to_roman_hinglish,
-    compute_line_prosody
-)
+from backend.processor import format_edge_prosody
 from backend.voice_registry import resolve_voice_info
 from backend.poetic_prosody import clamp_neural_safe_zone
 from backend.rhythmic_learner import (
@@ -35,30 +41,154 @@ from backend.rhythmic_learner import (
     analyze_poetic_rhythm
 )
 
+RECITER_STYLE_ACOUSTIC_MAP = {
+    "late_night_mehfil": "classic_mehfil",
+    "classic_mehfil": "classic_mehfil",
+    "dard_tanhai": "dark_melancholy",
+    "dark_melancholy": "dark_melancholy",
+    "mushaira_stage": "mushaira_resonant",
+    "mushaira_resonant": "mushaira_resonant",
+    "sargoshi": "close_mic_intimate",
+    "close_mic_intimate": "close_mic_intimate",
+}
+
+
+def get_azure_speech_credentials() -> Tuple[str, str]:
+    """Reads optional Azure AI Speech credentials for commercial Clipchamp voices (e.g. hi-IN-ArjunNeural)."""
+    key = (os.environ.get("AZURE_SPEECH_KEY") or os.environ.get("SPEECH_KEY") or "").strip()
+    region = (os.environ.get("AZURE_SPEECH_REGION") or os.environ.get("SPEECH_REGION") or "").strip()
+    return key, region
+
+
+def is_azure_speech_available() -> bool:
+    key, region = get_azure_speech_credentials()
+    return bool(key and region)
+
+
+def synthesize_phrase_azure_tts(
+    text: str,
+    voice: str = "hi-IN-ArjunNeural",
+    rate_str: str = "+0%",
+    pitch_str: str = "+0Hz",
+    volume_str: str = "+0%",
+) -> AudioSegment:
+    """
+    Synthesizes a phrase using official Azure AI Speech REST TTS (e.g. Clipchamp Arjun
+    hi-IN-ArjunNeural / en-IN-ArjunNeural) when AZURE_SPEECH_KEY & AZURE_SPEECH_REGION are configured.
+    """
+    key, region = get_azure_speech_credentials()
+    if not key or not region:
+        raise ValueError("Azure Speech credentials (AZURE_SPEECH_KEY + AZURE_SPEECH_REGION) are not configured.")
+
+    xml_lang = "en-IN" if str(voice).startswith("en-IN") else "hi-IN"
+    escaped = html.escape(text or "")
+    ssml = (
+        f"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='{xml_lang}'>"
+        f"<voice name='{voice}'>"
+        f"<prosody rate='{rate_str}' pitch='{pitch_str}' volume='{volume_str}'>{escaped}</prosody>"
+        f"</voice></speak>"
+    )
+    endpoint = f"https://{region}.tts.speech.microsoft.com/cognitiveservices/v1"
+    headers = {
+        "Ocp-Apim-Subscription-Key": key,
+        "Content-Type": "application/ssml+xml",
+        "X-Microsoft-OutputFormat": "audio-48khz-192kbitrate-mono-mp3",
+        "User-Agent": "MehfilVoiceStudio/1.0",
+    }
+    resp = requests.post(endpoint, headers=headers, data=ssml.encode("utf-8"), timeout=25)
+    if resp.status_code != 200 or not resp.content:
+        raise RuntimeError(f"Azure Speech TTS failed ({resp.status_code}) for {voice}: {resp.text[:200]}")
+
+    raw_segment = standardize_pcm_44100_mono(resp.content, input_format="mp3")
+    return strip_dead_air_silence(raw_segment, keep_tail_ms=90, silence_thresh=-48)
+
+
+def standardize_pcm_44100_mono(audio_input: Any, input_format: str = "mp3") -> AudioSegment:
+    """
+    Converts raw encoded audio bytes or AudioSegment directly into canonical
+    44100 Hz 16-bit mono PCM WAV via FFmpeg before trimming or stitching.
+    """
+    ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
+    if isinstance(audio_input, (bytes, bytearray)):
+        in_bytes = bytes(audio_input)
+        fmt = input_format
+    else:
+        buf = io.BytesIO()
+        audio_input.export(buf, format="wav")
+        in_bytes = buf.getvalue()
+        fmt = "wav"
+
+    try:
+        cmd = [
+            ffmpeg_bin, "-y",
+            "-f", fmt, "-i", "pipe:0",
+            "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le",
+            "-f", "wav", "pipe:1"
+        ]
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        out_bytes, err_bytes = proc.communicate(input=in_bytes)
+        if proc.returncode == 0 and len(out_bytes) > 200:
+            return AudioSegment.from_file(io.BytesIO(out_bytes), format="wav")
+        print(f"[TTS-ERROR] standardize_pcm_44100_mono ffmpeg failed rc={proc.returncode}: {err_bytes.decode('utf-8', errors='ignore')[:200]}")
+    except Exception as exc:
+        print(f"[TTS-ERROR] standardize_pcm_44100_mono error: {exc}")
+
+    seg = AudioSegment.from_file(io.BytesIO(in_bytes), format=fmt) if fmt != "wav" else AudioSegment.from_file(io.BytesIO(in_bytes), format="wav")
+    return seg.set_frame_rate(44100).set_channels(1).set_sample_width(2)
+
+
+def loudnorm_speech_to_lufs(segment: AudioSegment, target_lufs: float = -16.0) -> AudioSegment:
+    """
+    Masters assembled speech to canonical -16.0 LUFS (-1.5 dBTP) mono 44100 Hz
+    via FFmpeg EBU R128 loudnorm BEFORE emotion EQ and relative gain staging.
+    """
+    if len(segment) < 150:
+        return segment
+    ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
+    try:
+        buf = io.BytesIO()
+        segment.export(buf, format="wav")
+        cmd = [
+            ffmpeg_bin, "-y",
+            "-f", "wav", "-i", "pipe:0",
+            "-af", f"loudnorm=I={target_lufs:.1f}:TP=-1.5:LRA=11",
+            "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le",
+            "-f", "wav", "pipe:1"
+        ]
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        out_bytes, err_bytes = proc.communicate(input=buf.getvalue())
+        if proc.returncode == 0 and len(out_bytes) > 200:
+            return AudioSegment.from_file(io.BytesIO(out_bytes), format="wav")
+        print(f"[TTS-ERROR] loudnorm ffmpeg failed rc={proc.returncode}: {err_bytes.decode('utf-8', errors='ignore')[:200]}")
+    except Exception as exc:
+        print(f"[TTS-ERROR] loudnorm_speech_to_lufs error: {exc}")
+    return normalize(segment, headroom=0.8)
+
 def cleanup_stale_exports(exports_dir: Path = EXPORTS_DIR, max_age_seconds: int = 3600):
     """
-    Auto-purges temporary rendered audio files older than max_age_seconds (default 60 minutes)
+    Auto-purges temporary rendered audio and video files older than max_age_seconds (default 60 minutes)
     to prevent disk bloat during long sessions.
     """
     try:
         now = time.time()
-        for f in exports_dir.glob("*.mp3"):
-            if f.is_file():
-                try:
-                    if (now - f.stat().st_mtime) > max_age_seconds:
-                        f.unlink(missing_ok=True)
-                except Exception:
-                    pass
+        for pat in ("*.mp3", "*.mp4"):
+            for f in exports_dir.glob(pat):
+                if f.is_file():
+                    try:
+                        if (now - f.stat().st_mtime) > max_age_seconds:
+                            f.unlink(missing_ok=True)
+                    except Exception:
+                        pass
     except Exception as e:
         print(f"⚠️ Auto-purge note: {e}")
 
 # Ensure ffmpeg
 setup_ffmpeg()
 
-def strip_dead_air_silence(segment: AudioSegment, keep_tail_ms: int = 240, silence_thresh: int = -50) -> AudioSegment:
+def strip_dead_air_silence(segment: AudioSegment, keep_tail_ms: int = 90, silence_thresh: int = -48) -> AudioSegment:
     """
-    Strips true dead-air silence (below -50dB) while preserving a 240ms natural
-    room and consonant tail so that word endings (nuqtas, breath, sibilants) are never clipped.
+    Strips only true dead silence (below -48dB) while strictly preserving 90ms of natural
+    room tail at the end of every line so closing Hindi/Urdu consonants (ज़, फ़, स, हैं) are never clipped.
     Applies gentle micro-fades to guarantee zero clicks or pops at boundaries.
     """
     if len(segment) <= 100:
@@ -70,14 +200,190 @@ def strip_dead_air_silence(segment: AudioSegment, keep_tail_ms: int = 240, silen
             end_ms = min(len(segment), ranges[-1][1] + keep_tail_ms)
             if end_ms > start_ms:
                 trimmed = segment[start_ms:end_ms]
-                fade_in_len = min(20, len(trimmed) // 4)
-                fade_out_len = min(40, len(trimmed) // 4)
+                fade_in_len = min(15, len(trimmed) // 4)
+                fade_out_len = min(25, len(trimmed) // 4)
                 if fade_in_len > 0 and fade_out_len > 0:
                     trimmed = trimmed.fade_in(fade_in_len).fade_out(fade_out_len)
                 return trimmed
     except Exception:
         pass
     return segment
+
+def _strip_edge_punct(tok: str) -> str:
+    return re.sub(r'^[\s\u060c\u061b\u06d4.,!?;:"\'\-()]+|[\s\u060c\u061b\u06d4.,!?;:"\'\-()]+$', '', tok or '')
+
+
+def _ind_word_re(*words: str) -> re.Pattern:
+    return re.compile(r"(?<![\u0900-\u097fa-zA-Z])(" + "|".join(words) + r")(?![\u0900-\u097fa-zA-Z])", re.IGNORECASE)
+
+
+# Unvowelled Urdu 'کھل*' stems default to /kʰɪl/ ("खिल") on some Azure Urdu voices
+# (Salman, Asad, Uzma). Since Edge-TTS rejects SSML <phoneme>/<sub> tags and corrupts
+# Arabic pesh (U+064F) into "kyali", we swap ONLY the crisp /kʰʊ/ onset from the same
+# sentence spoken with unambiguous "کھلا" (khulaa) at exact WordBoundary timestamps.
+URDU_KHUL_VOICES = {"ur-IN-SalmanNeural", "ur-PK-AsadNeural", "ur-PK-UzmaNeural", "ur-IN-GulNeural"}
+URDU_KHUL_HOMOGRAPHS: Dict[str, Dict[str, Any]] = {
+    "کھلی": {
+        "donor": "کھلا",
+        "donor_end_frac": 0.62,
+        "target_keep_frac": 0.50,
+        "khul_re": _ind_word_re("खुली", "khuli", "khulee"),
+        "pair_re": _ind_word_re("खुली", "khuli", "khulee", "खिली", "khili", "khilee"),
+    },
+    "کھلے": {
+        "donor": "کھلا",
+        "donor_end_frac": 0.66,
+        "target_keep_frac": 0.55,
+        "khul_re": _ind_word_re("खुले", "khule"),
+        "pair_re": _ind_word_re("खुले", "khule", "खिले", "khile"),
+    },
+    "کھلنا": {
+        "donor": "کھلا",
+        "donor_end_frac": 0.60,
+        "target_keep_frac": 0.46,
+        "khul_re": _ind_word_re("खुलना", "khulna", "khulnaa"),
+        "pair_re": _ind_word_re("खुलना", "khulna", "khulnaa", "खिलना", "khilna", "khilnaa"),
+    },
+    "کھلنے": {
+        "donor": "کھلا",
+        "donor_end_frac": 0.60,
+        "target_keep_frac": 0.46,
+        "khul_re": _ind_word_re("खुलने", "khulne"),
+        "pair_re": _ind_word_re("खुलने", "khulne", "खिलने", "khilne"),
+    },
+    "کھلتی": {
+        "donor": "کھلا",
+        "donor_end_frac": 0.62,
+        "target_keep_frac": 0.52,
+        "khul_re": _ind_word_re("खुलती", "khulti", "khultee"),
+        "pair_re": _ind_word_re("खुलती", "khulti", "khultee", "खिलती", "khilti", "khiltee"),
+    },
+    "کھلتا": {
+        "donor": "کھلا",
+        "donor_end_frac": 0.62,
+        "target_keep_frac": 0.52,
+        "khul_re": _ind_word_re("खुलता", "khulta", "khultaa"),
+        "pair_re": _ind_word_re("खुलता", "khulta", "khultaa", "खिलता", "khilta", "khiltaa"),
+    },
+    "کھلیں": {
+        "donor": "کھلا",
+        "donor_end_frac": 0.62,
+        "target_keep_frac": 0.52,
+        "khul_re": _ind_word_re("खुलें", "khulen", "khulein"),
+        "pair_re": _ind_word_re("खुलें", "khulen", "khulein", "खिलें", "khilen", "khilein"),
+    },
+    "کھل": {
+        "donor": "کھلا",
+        "donor_end_frac": 0.70,
+        "target_keep_frac": 0.58,
+        "khul_re": _ind_word_re("खुल", "khul"),
+        "pair_re": _ind_word_re("खुल", "khul", "खिल", "khil"),
+    },
+}
+
+
+def _plan_urdu_khul_replacements(
+    prepared_text: str,
+    source_text: Optional[str],
+    voice: str
+) -> Tuple[str, List[Dict[str, Any]]]:
+    """
+    Identifies which occurrences of ambiguous Urdu 'کھل*' tokens in prepared_text
+    came from intended /kʰʊl/ ("खुल/khul") words rather than /kʰɪl/ ("खिल/khil"),
+    and returns (donor_text_with_khula, occurrence_plan).
+    """
+    if voice not in URDU_KHUL_VOICES or not prepared_text:
+        return prepared_text, []
+
+    src = source_text or ""
+    has_non_urdu = bool(re.search(r"[\u0900-\u097fA-Za-z]", src))
+
+    per_stem_mask: Dict[str, List[bool]] = {}
+    if has_non_urdu:
+        for urdu_tok, cfg in URDU_KHUL_HOMOGRAPHS.items():
+            hits = [bool(cfg["khul_re"].fullmatch(m.group(0))) for m in cfg["pair_re"].finditer(src)]
+            if any(hits):
+                per_stem_mask[urdu_tok] = hits
+    else:
+        # Pure Urdu input: honor explicit pesh (U+064F) or unmistakable "کھلی کتاب" idiom
+        if re.search(r"کھُل", src) or re.search(r"کھلی\s+کتاب", src):
+            per_stem_mask["کھلی"] = [True] * len(re.findall(r"کھلی", prepared_text))
+
+    if not per_stem_mask:
+        return prepared_text, []
+
+    stem_pattern = re.compile(
+        r"(?<![\u0600-\u06FF])(" + "|".join(sorted(per_stem_mask.keys(), key=len, reverse=True)) + r")(?![\u0600-\u06FF])"
+    )
+    stem_counters: Dict[str, int] = {k: 0 for k in per_stem_mask}
+    plan: List[Dict[str, Any]] = []
+
+    def _replace_donor(match: re.Match) -> str:
+        tok = match.group(1)
+        idx = stem_counters.get(tok, 0)
+        stem_counters[tok] = idx + 1
+        mask = per_stem_mask.get(tok, [])
+        should_fix = mask[idx] if idx < len(mask) else False
+        if not should_fix:
+            return tok
+        cfg = URDU_KHUL_HOMOGRAPHS[tok]
+        plan.append({"urdu_tok": tok, **cfg})
+        return cfg["donor"]
+
+    donor_text = stem_pattern.sub(_replace_donor, prepared_text)
+    return donor_text, plan
+
+
+async def _collect_edge_tts_stream(
+    text: str,
+    voice: str,
+    rate_str: str,
+    pitch_str: str,
+    volume_str: str,
+    want_wb: bool = False,
+    max_retries: int = 4
+) -> Tuple[bytearray, List[Dict[str, Any]]]:
+    """Fetches MP3 audio bytes (and optional WordBoundary events) from Edge-TTS with resilient fallback."""
+    last_err = None
+
+    async def _run_comm(mode: str = "full") -> Tuple[bytearray, List[Dict[str, Any]]]:
+        kwargs: Dict[str, Any] = {"text": text, "voice": voice}
+        if mode == "full":
+            kwargs.update({"rate": rate_str, "pitch": pitch_str, "volume": volume_str})
+        elif mode == "rate_pitch":
+            kwargs.update({"rate": rate_str, "pitch": pitch_str})
+        if want_wb:
+            kwargs["boundary"] = "WordBoundary"
+        comm = edge_tts.Communicate(**kwargs)
+        buf = bytearray()
+        wbs: List[Dict[str, Any]] = []
+        async for chunk in comm.stream():
+            ctype = chunk.get("type")
+            if ctype == "audio":
+                buf.extend(chunk["data"])
+            elif want_wb and ctype == "WordBoundary":
+                wbs.append({
+                    "text": _strip_edge_punct(chunk.get("text", "")),
+                    "offset_ms": chunk.get("offset", 0) / 10000.0,
+                    "duration_ms": chunk.get("duration", 0) / 10000.0,
+                })
+        return buf, wbs
+
+    for attempt in range(max_retries):
+        for mode in ("full", "rate_pitch", "bare"):
+            if mode == "bare" and attempt < 1:
+                continue
+            try:
+                buf, wbs = await _run_comm(mode=mode)
+                if buf:
+                    return buf, wbs
+            except Exception as e:
+                last_err = e
+                print(f"[TTS-ERROR] edge-tts attempt={attempt+1} mode={mode} voice={voice}: {e}")
+        await asyncio.sleep(0.5 * (attempt + 1))
+
+    raise RuntimeError(f"Edge-TTS failed to synthesize line '{text[:30]}...' with voice '{voice}': {last_err}")
+
 
 async def synthesize_phrase_edge_tts(
     text: str,
@@ -89,158 +395,249 @@ async def synthesize_phrase_edge_tts(
     timbre_profile: str = "default",
     max_retries: int = 3,
     rate_str: Optional[str] = None,
-    pitch_str: Optional[str] = None
+    pitch_str: Optional[str] = None,
+    volume_str: Optional[str] = None,
+    source_text: Optional[str] = None
 ) -> AudioSegment:
     """
     Safe-Zone Pure Neural Synthesis:
-    1. Uses explicit prosody rate and pitch (within neural safe zone [-18%, +15%] and [-6Hz, +6Hz])
+    1. Uses explicit prosody rate, pitch, and volume (within neural safe zone [-26%, +24%], [-12Hz, +12Hz], [-30%, +20%])
        to eliminate neural vocoder crackle, phoneme warble, and robotization.
-    2. Executes Edge-TTS with fallback to raw voice if rejected.
-    3. Strips dead air while preserving an 80ms room tail.
-    4. Preserves 100% natural neural vocoder quality without unnatural phase-slicing or DSP distortion.
+    2. For Urdu voices with bare 'کھل*' vs 'کھل/خِل' homographs (Salman, Asad, Uzma), disambiguates
+       intended /kʰʊl/ words via concurrent WordBoundary onset splicing from 'کھلا'.
+    3. Strips dead air while preserving an 85ms room tail.
     """
     if rate_str is None or pitch_str is None:
         safe_rate_pct, safe_pitch_hz, _, _ = clamp_neural_safe_zone(target_speed, target_pitch_semitones)
         rate_str, pitch_str = format_edge_prosody(safe_rate_pct, safe_pitch_hz)
 
-    audio_bytes = bytearray()
-    last_err = None
+    safe_volume_str = volume_str or "+0%"
 
-    for attempt in range(max_retries):
-        try:
-            comm = edge_tts.Communicate(
-                text=text,
-                voice=voice,
-                rate=rate_str,
-                pitch=pitch_str
-            )
-            buf = bytearray()
-            async for chunk in comm.stream():
-                if chunk["type"] == "audio":
-                    buf.extend(chunk["data"])
+    donor_text, khul_plan = _plan_urdu_khul_replacements(text, source_text, voice)
+    if khul_plan and donor_text != text:
+        (t_bytes, t_wbs), (d_bytes, d_wbs) = await asyncio.gather(
+            _collect_edge_tts_stream(text, voice, rate_str, pitch_str, safe_volume_str, want_wb=True, max_retries=max_retries),
+            _collect_edge_tts_stream(donor_text, voice, rate_str, pitch_str, safe_volume_str, want_wb=True, max_retries=max_retries),
+        )
+        target_pcm = standardize_pcm_44100_mono(t_bytes, input_format="mp3")
+        donor_pcm = standardize_pcm_44100_mono(d_bytes, input_format="mp3")
 
-            if buf:
-                audio_bytes = buf
-                break
+        spliced = _splice_khul_onsets_pcm(target_pcm, donor_pcm, t_wbs, d_wbs, khul_plan)
+        if spliced is not None:
+            return strip_dead_air_silence(spliced, keep_tail_ms=90, silence_thresh=-48)
+        return strip_dead_air_silence(target_pcm, keep_tail_ms=90, silence_thresh=-48)
 
-            # Fallback retry without prosody
-            comm_fallback = edge_tts.Communicate(text=text, voice=voice)
-            buf = bytearray()
-            async for chunk in comm_fallback.stream():
-                if chunk["type"] == "audio":
-                    buf.extend(chunk["data"])
-            if buf:
-                audio_bytes = buf
-                break
+    audio_bytes, _ = await _collect_edge_tts_stream(
+        text, voice, rate_str, pitch_str, safe_volume_str, want_wb=False, max_retries=max_retries
+    )
+    raw_segment = standardize_pcm_44100_mono(audio_bytes, input_format="mp3")
+    return strip_dead_air_silence(raw_segment, keep_tail_ms=90, silence_thresh=-48)
 
-        except Exception as e:
-            last_err = e
-            if attempt == max_retries - 1:
-                try:
-                    comm_fallback = edge_tts.Communicate(text=text, voice=voice)
-                    buf = bytearray()
-                    async for chunk in comm_fallback.stream():
-                        if chunk["type"] == "audio":
-                            buf.extend(chunk["data"])
-                    if buf:
-                        audio_bytes = buf
-                        break
-                except Exception:
-                    pass
-            await asyncio.sleep(0.3 * (attempt + 1))
 
-    if not audio_bytes:
-        raise RuntimeError(f"Edge-TTS failed to synthesize line '{text[:30]}...' with voice '{voice}': {last_err}")
-
-    raw_segment = AudioSegment.from_file(io.BytesIO(audio_bytes), format="mp3")
-    trimmed = strip_dead_air_silence(raw_segment, keep_tail_ms=240, silence_thresh=-50)
-    return trimmed
-
-def synthesize_phrase_sarvam(
-    text: str,
-    speaker: str,
-    api_key: str,
-    pace: float = 0.85,
-    pitch: float = 0.0,
-    is_misra_e_sani: bool = False,
-    ritardando_factor: float = 0.92
-) -> AudioSegment:
+def _splice_khul_onsets_pcm(
+    target_pcm: AudioSegment,
+    donor_pcm: AudioSegment,
+    t_wbs: List[Dict[str, Any]],
+    d_wbs: List[Dict[str, Any]],
+    khul_plan: List[Dict[str, Any]]
+) -> Optional[AudioSegment]:
     """
-    Synthesizes a poetic phrase using Sarvam AI Bulbul V2 API.
-    Enforces chunk size under 450 characters.
+    Splices /kʰʊ/ onsets from donor 'کھلا' WordBoundary windows into matching
+    target 'کھل*' windows inside 44100 Hz mono PCM AudioSegments.
     """
-    if not api_key:
-        raise ValueError("Sarvam AI API Key is required when using Sarvam AI voices.")
+    if not t_wbs or not d_wbs or not khul_plan:
+        return None
 
-    chunk_text = text[:440].strip()
-    if not chunk_text:
-        return AudioSegment.silent(duration=100, frame_rate=44100)
+    # Pair each planned target token in order with its WordBoundary entry and donor 'کھلا' entry
+    matches: List[Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]] = []
+    plan_idx = 0
+    for idx, t_wb in enumerate(t_wbs):
+        if plan_idx >= len(khul_plan):
+            break
+        cfg = khul_plan[plan_idx]
+        if t_wb.get("text") != cfg["urdu_tok"]:
+            continue
+        # Find corresponding donor 'کھلا' near index idx
+        d_match = None
+        for offset in (0, -1, 1, -2, 2):
+            j = idx + offset
+            if 0 <= j < len(d_wbs) and d_wbs[j].get("text") == cfg["donor"]:
+                d_match = d_wbs[j]
+                break
+        if d_match is None:
+            return None
+        matches.append((t_wb, d_match, cfg))
+        plan_idx += 1
 
-    headers = {
-        "api-subscription-key": api_key.strip(),
-        "Content-Type": "application/json"
-    }
+    if plan_idx != len(khul_plan) or not matches:
+        return None
 
-    payload = {
-        "inputs": [chunk_text],
-        "target_language_code": "hi-IN",
-        "speaker": speaker,
-        "pitch": pitch,
-        "pace": pace,
-        "loudness": 1.0,
-        "speech_sample_rate": 22050,
-        "enable_preprocessing": True,
-        "model": SARVAM_DEFAULT_MODEL
-    }
+    out = target_pcm[:0]
+    t_cursor = 0
+    pending_tail_xfade = False
 
-    try:
-        response = requests.post(SARVAM_API_URL, json=payload, headers=headers, timeout=25)
-    except Exception as e:
-        raise RuntimeError(f"Sarvam AI Network Error: {str(e)}")
+    def _append_xfade(base: AudioSegment, seg: AudioSegment, max_xf: int) -> AudioSegment:
+        if len(base) == 0:
+            return seg
+        if len(seg) == 0:
+            return base
+        xf = min(max_xf, len(base) - 1, len(seg) - 1)
+        return base.append(seg, crossfade=xf) if xf >= 4 else (base + seg)
 
-    if response.status_code != 200:
-        err_msg = response.text
-        try:
-            err_json = response.json()
-            err_msg = err_json.get("error", err_json.get("message", response.text))
-        except Exception:
-            pass
-        raise RuntimeError(f"Sarvam AI Error ({response.status_code}): {err_msg}")
+    for t_wb, d_wb, cfg in matches:
+        t_off = int(round(t_wb["offset_ms"]))
+        t_dur = max(40, int(round(t_wb["duration_ms"])))
+        d_off = int(round(d_wb["offset_ms"]))
+        d_dur = max(40, int(round(d_wb["duration_ms"])))
 
-    res_data = response.json()
-    audios = res_data.get("audios", [])
-    if not audios and "audio_content" in res_data:
-        audios = [res_data["audio_content"]]
+        pre_cut = max(t_cursor, min(len(target_pcm), t_off))
+        pre_seg = target_pcm[t_cursor:pre_cut]
+        out = _append_xfade(out, pre_seg, 22 if pending_tail_xfade else 0) if pending_tail_xfade else (out + pre_seg)
 
-    if not audios:
-        raise RuntimeError("Sarvam AI returned no audio content.")
+        d_start = max(0, d_off - 8)
+        d_end = min(len(donor_pcm), d_off + int(round(d_dur * cfg["donor_end_frac"])) + 11)
+        donor_seg = donor_pcm[d_start:d_end]
+        out = _append_xfade(out, donor_seg, 12)
 
-    b64_audio = audios[0]
-    audio_data = base64.b64decode(b64_audio)
-    raw_segment = AudioSegment.from_file(io.BytesIO(audio_data))
-    trimmed = strip_dead_air_silence(raw_segment, keep_tail_ms=240, silence_thresh=-50)
-    return trimmed
+        t_cursor = max(0, min(len(target_pcm), t_off + int(round(t_dur * cfg["target_keep_frac"])) - 11))
+        pending_tail_xfade = True
+
+    rest = target_pcm[t_cursor:]
+    out = _append_xfade(out, rest, 22 if pending_tail_xfade else 0)
+    return out
+
+_LOCAL_ENJAMBMENT_LINK_WORDS = {
+    "मैंने", "तुमने", "हमने", "उसने", "जिसने",
+    "जब", "अगर", "गर", "कि", "और", "लेकिन", "मगर",
+    "वरना", "क्योंकि", "चूंकि", "चूँकि", "जैसे", "जबकि",
+    "हालाँकि", "हालांकि", "ताकि", "बिना", "बगैर", "बग़ैर",
+    "करके", "हुए",
+    "maine", "mainne", "tumne", "humne", "usne", "jisne",
+    "jab", "agar", "lekin", "magar", "aur", "kyunki",
+    "نے", "جب", "اگر", "مگر", "لیکن", "کہ", "اور", "کیونکہ",
+}
+
+_LOCAL_FINITE_END_WORDS = {
+    "है", "हैं", "हूँ", "हूं", "था", "थी", "थे", "थीं",
+    "हो", "होगा", "होगी", "होंगे",
+    "गया", "गई", "गयी", "गए",
+    "जाता", "जाती", "जाते", "आता", "आती", "आते",
+    "पाता", "पाती", "पाते", "देता", "देती", "देते",
+    "लेता", "लेती", "लेते", "सकता", "सकती", "सकते",
+    "आया", "आई", "आए", "पाया", "पाई", "पाए", "कहा", "कही", "लगा", "लगी", "बना", "बनी",
+    "रहा", "रही", "रहे", "करो", "सुनो", "देखो", "कहो", "चलो", "दो", "लो", "नहीं",
+    "hai", "hain", "hoon", "tha", "thi", "the", "nahi", "naheen",
+    "ہے", "ہیں", "ہوں", "تھا", "تھی", "تھے", "گیا", "گئی", "گئے",
+    "جاتا", "جاتی", "جاتے", "آتا", "آتی", "آتے", "نہیں",
+}
+
+
+def _coalesce_local_enjambed_couplets(units: list[dict], source_script: Optional[str] = None) -> list[dict]:
+    """
+    Merges contiguous same-stanza couplet lines into a single comma-linked utterance
+    for local Indic GGUF voices when line 1 ends mid-clause on a subordinator or
+    non-finite phrase without terminal punctuation (so prosody rises cleanly into line 2).
+    """
+    src_lines = [re.sub(r"[\u200b\ufeff]", "", l).strip() for l in (source_script or "").splitlines() if l.strip()]
+    orig_phrase_count = sum(1 for u in units if u.get("type") == "phrase" and u.get("text", "").strip())
+    use_src = bool(src_lines) and (len(src_lines) == orig_phrase_count)
+
+    coalesced: list[dict] = []
+    i = 0
+    phrase_cursor = 0
+    n = len(units)
+    while i < n:
+        u_cur = units[i]
+        cur_is_phrase = u_cur.get("type") == "phrase" and bool(u_cur.get("text", "").strip())
+        if (
+            cur_is_phrase
+            and i + 2 < n
+            and units[i + 1].get("type") == "pause"
+            and units[i + 1].get("pause_type") != "stanza"
+            and units[i + 2].get("type") == "phrase"
+            and u_cur.get("stanza_index") == units[i + 2].get("stanza_index")
+        ):
+            raw_a = re.sub(r"[\u200b\ufeff]", "", u_cur.get("text", "")).strip()
+            raw_b = re.sub(r"[\u200b\ufeff]", "", units[i + 2].get("text", "")).strip()
+            src_a = src_lines[phrase_cursor] if use_src else raw_a
+            # Ellipses ("..." / "…") added for odd misras are continuation marks, not full stops.
+            is_ellipsis_a = src_a.endswith(("...", "…"))
+            has_terminal_stop = (not is_ellipsis_a) and src_a.endswith(("।", ".", "!", "?", "۔", "؟", ";"))
+            clean_a = re.sub(r"(?:\.{2,}|…|[,،;:\-–—।\.?!۔؟])+$", "", raw_a).strip()
+            words_a = re.findall(r"[\w\u0900-\u097F\u0600-\u06FF]+", clean_a)
+            last_tok = words_a[-1] if words_a else ""
+            last_low = last_tok.lower()
+            bare_no_punct = bool(src_a) and src_a[-1] not in ("।", ".", "!", "?", "۔", "؟", ";", ",", "،", "…")
+            is_linked = (last_tok in _LOCAL_ENJAMBMENT_LINK_WORDS) or (last_low in _LOCAL_ENJAMBMENT_LINK_WORDS)
+            is_bare_nonfinite = bare_no_punct and (last_tok not in _LOCAL_FINITE_END_WORDS) and (last_low not in _LOCAL_FINITE_END_WORDS)
+            if (
+                raw_a
+                and raw_b
+                and not has_terminal_stop
+                and (is_linked or is_bare_nonfinite)
+                and (len(clean_a) + 2 + len(raw_b)) <= 95
+            ):
+                merged = dict(units[i + 2])
+                merged["text"] = f"{clean_a}, {raw_b}"
+                merged["misra_num"] = u_cur.get("misra_num", merged.get("misra_num"))
+                merged["is_odd_misra"] = False
+                merged["is_misra_e_sani"] = bool(units[i + 2].get("is_misra_e_sani", True))
+                coalesced.append(merged)
+                i += 3
+                phrase_cursor += 2
+                continue
+        coalesced.append(u_cur)
+        if cur_is_phrase:
+            phrase_cursor += 1
+        i += 1
+    return coalesced
+
 
 async def synthesize_single_pass(
     units: list[dict],
     engine: str,
     actual_voice: str,
     locale: str,
-    effective_sarvam_key: str,
     effective_speed: float,
     effective_pitch: int,
     preset: dict,
     profile: dict,
     voice_info: dict,
-    emotion_key: str = "late_night_mehfil"
-) -> Tuple[AudioSegment, List[AudioSegment], List[AudioSegment]]:
+    emotion_key: str = "neutral",
+    emotion_intensity: str = "balanced",
+    source_script: Optional[str] = None,
+    eq_voice_info: Optional[dict] = None,
+    script_mode: Optional[str] = None,
+    requested_voice_key: Optional[str] = None
+) -> Tuple[AudioSegment, List[AudioSegment], List[AudioSegment], List[Dict[str, str]], float]:
     """
-    Renders one full recitation pass according to specified reciter style and prosody profile.
-    Returns (assembled_speech, odd_segments, even_segments).
+    Renders one full recitation pass using the hard-wired voice profile & compiler,
+    emitting a mandatory [RENDER-PROOF] log on every request.
+    Returns (assembled_speech, odd_segments, even_segments, all_applied_phonetics, phonetic_ms).
     """
-    assembled_audio = AudioSegment.silent(duration=200, frame_rate=44100)
+    assembled_audio = AudioSegment.silent(duration=200, frame_rate=44100).set_channels(1)
     odd_segments: List[AudioSegment] = []
     even_segments: List[AudioSegment] = []
+    all_applied_phonetics: List[Dict[str, str]] = []
+    phonetic_total_ms = 0.0
+    last_pause_mult = compute_emotion_prosody(emotion_key, emotion_intensity).pause_mult
+
+    from backend.reader_accent import prepare_professional_reading
+    from backend.voice_profiles import get_voice_acoustic_profile
+
+    synth_profile_info = voice_info
+    if synth_profile_info.get("engine") in ("local_veena", "local_svara") and not (
+        bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"
+    ):
+        units = _coalesce_local_enjambed_couplets(units, source_script=source_script)
+    acoustic_voice_info = eq_voice_info or voice_info
+    voice_prof_sig = get_voice_acoustic_profile(acoustic_voice_info.get("id") or actual_voice)
+    voice_waqfa_scale = float(voice_prof_sig.get("waqfa_scale", 1.0) or 1.0)
+    src_lines = [l.strip() for l in (source_script or "").splitlines() if l.strip()]
+    phrase_units_total = sum(1 for u in units if u.get("type") == "phrase" and u.get("text", "").strip())
+    use_paired_src = bool(src_lines) and (len(src_lines) == phrase_units_total)
+    phrase_idx = 0
+    render_proof_logged = False
 
     for unit in units:
         utype = unit.get("type")
@@ -250,43 +647,143 @@ async def synthesize_single_pass(
             if not text:
                 continue
 
+            hint_line = src_lines[phrase_idx] if use_paired_src else (source_script or "")
+            phrase_idx += 1
             is_misra_e_sani = unit.get("is_misra_e_sani", False)
-            final_rate, final_pitch, rate_str, pitch_str = compute_line_prosody(
-                style_key=emotion_key,
+
+            t_ph0 = time.perf_counter()
+            prepared_text, applied_fixes = prepare_professional_reading(
+                text, synth_profile_info, is_misra_e_sani=is_misra_e_sani
+            )
+            if synth_profile_info.get("engine") not in ("local_veena", "local_svara") and not (
+                bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"
+            ):
+                prepared_text = shape_line_for_recitation_method(
+                    prepared_text,
+                    emotion_key=emotion_key,
+                    is_misra_e_sani=is_misra_e_sani,
+                    intensity_key=emotion_intensity
+                )
+            phonetic_total_ms += (time.perf_counter() - t_ph0) * 1000.0
+            if applied_fixes:
+                all_applied_phonetics.extend(applied_fixes)
+
+            v_rate = int(voice_prof_sig.get("rate_offset", acoustic_voice_info.get("rate_offset", acoustic_voice_info.get("base_rate", 0))) or 0)
+            v_pitch = int(voice_prof_sig.get("pitch_offset", acoustic_voice_info.get("pitch_offset", acoustic_voice_info.get("base_pitch", 0))) or 0)
+            prosody_res = compute_emotion_prosody(
+                emotion_key=emotion_key,
+                intensity_key=emotion_intensity,
                 is_misra_e_sani=is_misra_e_sani,
+                base_rate=v_rate,
+                base_pitch=v_pitch,
                 manual_speed=effective_speed,
                 manual_pitch=effective_pitch
             )
+            rate_str = prosody_res.rate_str
+            pitch_str = prosody_res.pitch_str
+            vol_str = getattr(prosody_res, "vol_str", "+0%")
+            last_pause_mult = prosody_res.pause_mult
 
-            if (engine == "sarvam" or voice_info.get("engine") == "sarvam") and effective_sarvam_key.strip():
-                sarvam_speed = max(0.65, min(1.20, 1.0 + (final_rate / 100.0)))
-                sarvam_p = max(-0.5, min(0.5, round(final_pitch / 12.0, 2)))
-                phrase_audio = synthesize_phrase_sarvam(
-                    text=text,
-                    speaker=voice_info.get("speaker", actual_voice),
-                    api_key=effective_sarvam_key,
-                    pace=sarvam_speed,
-                    pitch=sarvam_p,
-                    is_misra_e_sani=is_misra_e_sani
+            use_xtts_runtime = bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"
+            if use_xtts_runtime:
+                from backend.crikk_voices import find_local_clone_reference
+                from backend.voice_cloner import (
+                    _prepare_xtts_terminal_text,
+                    get_conditioned_voice_path,
+                    synthesize_with_xtts_clone,
                 )
-            else:
-                # Intelligent Script Routing
-                if locale.startswith("ur-") or actual_voice.startswith("ur-"):
-                    text_to_speak = devanagari_to_urdu_script(text)
-                elif locale.startswith("en-IN") or actual_voice.startswith("en-IN"):
-                    text_to_speak = devanagari_to_roman_hinglish(text)
-                else:
-                    text_to_speak = text
+                slug = synth_profile_info.get("slug", "dhruv")
+                ref_clip = get_conditioned_voice_path(slug) or find_local_clone_reference(slug)
+                decode_cfg = synth_profile_info.get("xtts_decode_config") or {}
+                xtts_text = _prepare_xtts_terminal_text(prepared_text)
+                if not render_proof_logged:
+                    print(
+                        f"[RENDER-PROOF] voice_id={requested_voice_key or acoustic_voice_info.get('id')} -> "
+                        f"actual_engine=XTTS-v2 | actual_actor={ref_clip.name if ref_clip else slug} | "
+                        f"text_sent={xtts_text[:60]} | rate=speed:{prosody_res.xtts_speed} | pitch={pitch_str} | vol={vol_str}"
+                    )
+                    render_proof_logged = True
+                phrase_audio = synthesize_with_xtts_clone(
+                    text=xtts_text,
+                    latent_slug=slug,
+                    wav_path=ref_clip,
+                    temperature=prosody_res.xtts_temp,
+                    top_k=int(decode_cfg.get("top_k", 45)),
+                    top_p=float(decode_cfg.get("top_p", 0.82)),
+                    repetition_penalty=float(decode_cfg.get("repetition_penalty", 8.0)),
+                    length_penalty=float(decode_cfg.get("length_penalty", 1.0)),
+                    speed=prosody_res.xtts_speed,
+                    language=str(decode_cfg.get("language", "hi")),
+                )
+                phrase_audio = standardize_pcm_44100_mono(phrase_audio, input_format="wav")
+                phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=90, silence_thresh=-48)
+            elif synth_profile_info.get("engine") in ("local_veena", "local_svara"):
+                from backend.local_indic_tts import (
+                    apply_clean_atempo,
+                    is_local_indic_tts_available,
+                    synthesize_with_local_indic_llm,
+                )
 
-                phrase_audio = await synthesize_phrase_edge_tts(
-                    text=text_to_speak,
+                if not is_local_indic_tts_available():
+                    raise ValueError("Local Indic GGUF runtime (llama_cpp + snac) is not installed in active venv.")
+                local_eng = str(synth_profile_info.get("engine"))
+                family = "veena" if local_eng == "local_veena" else "svara"
+                if not render_proof_logged:
+                    print(
+                        f"[RENDER-PROOF] voice_id={requested_voice_key or acoustic_voice_info.get('id')} -> "
+                        f"actual_engine={local_eng} | actual_actor={actual_voice} | "
+                        f"text_sent={prepared_text[:60]} | speed={effective_speed:.2f}x | emotion={emotion_key}"
+                    )
+                    render_proof_logged = True
+                phrase_audio = await asyncio.to_thread(
+                    synthesize_with_local_indic_llm,
+                    family=family,
+                    speaker=actual_voice,
+                    text=prepared_text,
+                    emotion_key=emotion_key,
+                )
+                phrase_audio = apply_clean_atempo(phrase_audio, effective_speed)
+                phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=90, silence_thresh=-48)
+            elif synth_profile_info.get("engine") == "azure_speech":
+                if not render_proof_logged:
+                    print(
+                        f"[RENDER-PROOF] voice_id={requested_voice_key or acoustic_voice_info.get('id')} -> "
+                        f"actual_engine=azure-tts | actual_actor={actual_voice} | "
+                        f"text_sent={prepared_text[:60]} | rate={rate_str} | pitch={pitch_str} | vol={vol_str}"
+                    )
+                    render_proof_logged = True
+                phrase_audio = synthesize_phrase_azure_tts(
+                    text=prepared_text,
                     voice=actual_voice,
                     rate_str=rate_str,
                     pitch_str=pitch_str,
-                    is_misra_e_sani=is_misra_e_sani
+                    volume_str=vol_str,
+                )
+            else:
+                if actual_voice in ("XTTS-v2-Clone", "jay-poetic-ai"):
+                    raise RuntimeError(f"Unresolved symbolic actor '{actual_voice}' — refusing silent substitution")
+                # Never allow raw Devanagari/Urdu characters into any en-IN-* Indian-English neural voice
+                if actual_voice.startswith("en-IN") and re.search(r"[\u0900-\u097F\u0600-\u06FF]", prepared_text):
+                    from backend.phonetic_trainer import compile_en_in_indian_romanizer
+                    prepared_text = compile_en_in_indian_romanizer(prepared_text)
+                if not render_proof_logged:
+                    print(
+                        f"[RENDER-PROOF] voice_id={requested_voice_key or acoustic_voice_info.get('id')} -> "
+                        f"actual_engine=edge-tts | actual_actor={actual_voice} | "
+                        f"text_sent={prepared_text[:60]} | rate={rate_str} | pitch={pitch_str} | vol={vol_str}"
+                    )
+                    render_proof_logged = True
+                phrase_audio = await synthesize_phrase_edge_tts(
+                    text=prepared_text,
+                    voice=actual_voice,
+                    rate_str=rate_str,
+                    pitch_str=pitch_str,
+                    volume_str=vol_str,
+                    is_misra_e_sani=is_misra_e_sani,
+                    source_text=hint_line or text
                 )
 
-            phrase_audio = phrase_audio.set_frame_rate(44100)
+            phrase_audio = phrase_audio.set_frame_rate(44100).set_channels(1)
 
             if is_misra_e_sani:
                 even_segments.append(phrase_audio)
@@ -301,141 +798,321 @@ async def synthesize_single_pass(
         elif utype == "pause":
             pause_type = unit.get("pause_type", "misra")
             if pause_type == "misra":
-                dur = int(preset.get("misra_pause_ms", 600))
+                dur = int(voice_prof_sig.get("misra_pause_override") or preset.get("misra_pause_ms", 550))
             else:
-                dur = int(preset.get("sher_pause_ms", 1400))
+                dur = int(voice_prof_sig.get("sher_pause_override") or preset.get("sher_pause_ms", 1250))
 
-            pause_seg = AudioSegment.silent(duration=max(150, dur), frame_rate=44100)
+            dur = max(180, min(2900, int(dur * last_pause_mult * voice_waqfa_scale)))
+            pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
             assembled_audio = assembled_audio + pause_seg
 
     # Final vocal decay and room settling tail
     if len(assembled_audio) > 100:
-        assembled_audio = assembled_audio.fade_out(50)
-    assembled_audio = assembled_audio + AudioSegment.silent(duration=600, frame_rate=44100)
-    return assembled_audio, odd_segments, even_segments
+        assembled_audio = assembled_audio.fade_out(30)
+    assembled_audio = assembled_audio + AudioSegment.silent(duration=400, frame_rate=44100).set_channels(1)
+    return assembled_audio, odd_segments, even_segments, all_applied_phonetics, round(phonetic_total_ms, 2)
 
 async def synthesize_shayari_pipeline(
     units: list[dict],
     engine: str = "edge_tts",
     voice_key: str = "hi-IN-MadhurNeural",
-    emotion_key: str = "late_night_mehfil",
-    speed: float = 0.85,
-    pitch: int = -4,
-    sarvam_api_key: Optional[str] = None,
-    soundscape_id: Optional[str] = "rain_night",
-    soundscape_volume: Optional[float] = 20.0,
+    emotion_key: str = "neutral",
+    emotion_intensity: str = "balanced",
+    reciter_style: Optional[str] = None,
+    speed: float = 1.00,
+    pitch: int = 0,
+    soundscape_id: Optional[str] = "khamoshi",
+    soundscape_volume: Optional[float] = 45.0,
+    auto_duck: bool = True,
     add_ambient: bool = True,
     ambient_volume_db: float = -20.0,
     full_script: str = "",
-    auto_format_enabled: bool = False,
-    use_auto_format: Optional[bool] = None
+    bypass_cache: bool = False,
+    is_sample: bool = False,
+    source_script: Optional[str] = None,
+    script_mode: Optional[str] = None
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Pure Neural Shayari Recitation Pipeline:
-    1. Resolves verified Indian neural voice ID.
-    2. Respects user's verbatim recitation when auto_format is OFF.
-    3. Synthesizes in a single clean pass without distorting iterative mutation loops.
-    4. Applies gentle peak normalization (headroom=0.5dB) without destructive EQ or compression.
-    5. Mixes with Soundscape library with dynamic envelope auto-ducking.
-    6. Returns generated MP3 path and transparent playback metadata.
+    1. Resolves distinct Indian actor ID & zero-latency background phonetics.
+    2. Synthesizes every phrase standardized to 44100 Hz mono PCM and trims dead air (85ms tail).
+    3. Stages reciter acoustics & normalizes clean stitched speech to -16.0 LUFS FIRST.
+    4. Applies Per-Emotion EQ + post-normalization relative gain + alimiter before BGM mix.
+    5. Mixes Soundscape with interactive -4.5dB Auto-Ducking and emits telemetry log.
     """
-    preset = EMOTION_PRESETS.get(emotion_key, EMOTION_PRESETS["late_night_mehfil"])
+    from backend.emotion_engine import get_emotion_profile
+    from backend.crikk_voices import find_local_clone_reference
+    from backend.voice_cloner import is_coqui_xtts_available
+
+    preset = get_emotion_profile(emotion_key)
     voice_info = resolve_voice_info(voice_key)
-    actual_voice = voice_info.get("synthesis_voice_id", voice_info.get("id", "hi-IN-MadhurNeural"))
-    locale = voice_info.get("locale", "hi-IN")
+    eq_voice_info = dict(voice_info)
+    synth_voice_info = dict(voice_info)
 
-    effective_sarvam_key = sarvam_api_key or os.environ.get("SARVAM_API_KEY", "")
-    is_sarvam = (engine == "sarvam" or voice_info.get("engine") == "sarvam")
+    raw_vid = str(voice_key or "").strip()
+    canonical_vid = str(voice_info.get("id", raw_vid)).strip()
+    using_xtts = False
+    using_local_indic = False
+    is_cloned_req = False
 
-    if is_sarvam and effective_sarvam_key.strip():
-        badge_mode = "Sarvam AI • Bulbul V2 Neural"
-        actual_voice = voice_info.get("speaker", voice_info.get("id"))
-    elif is_sarvam:
-        badge_mode = "Studio Acoustic Modeling"
-        gender = voice_info.get("gender", "male")
-        timbre = voice_info.get("timbre_profile", "default")
-        if gender == "female":
-            actual_voice = "hi-IN-SwaraNeural" if timbre == "lyrical_soprano" else "en-IN-NeerjaNeural"
-            locale = "hi-IN" if timbre == "lyrical_soprano" else "en-IN"
+    # Hard-wired direct voice router on voice_id (Madhur, Jay, Dhruv, Kabir, Arjun CANNOT collapse)
+    if canonical_vid in ("dhruv-indian-narrator", "dhruv", "dhruv-narrator"):
+        actual_voice = "hi-IN-MadhurNeural"
+        effective_engine_log = "edge_tts(hi-IN-MadhurNeural-Dhruv)"
+        locale = "hi-IN"
+        synth_voice_info.update({
+            "id": "dhruv-indian-narrator",
+            "slug": "dhruv",
+            "use_xtts": False,
+            "is_cloned": False,
+            "engine": "edge_tts",
+            "synthesis_voice_id": "hi-IN-MadhurNeural",
+            "language": "Hindi",
+            "locale": "hi-IN",
+            "compiler": "hi_in_sahityik",
+        })
+        script_routing = "Compiler B • Intimate Close-Mic Hindi (Dhruv • hi-IN-MadhurNeural)"
+    elif canonical_vid in ("arjun-clipchamp", "arjun", "hi-IN-ArjunNeural", "en-IN-ArjunNeural") or "arjun" in raw_vid.lower():
+        ref_clip = find_local_clone_reference("arjun")
+        if ref_clip:
+            if not is_coqui_xtts_available():
+                raise ValueError("XTTS-v2 not installed in active venv for Arjun clone")
+            using_xtts = True
+            is_cloned_req = True
+            actual_voice = "XTTS-v2-Clone"
+            effective_engine_log = "XTTS-v2"
+            locale = "hi-IN"
+            synth_voice_info.update({
+                "id": "arjun-clipchamp",
+                "slug": "arjun",
+                "use_xtts": True,
+                "is_cloned": True,
+                "engine": "XTTS-v2-Clone",
+                "synthesis_voice_id": "XTTS-v2-Clone",
+                "language": "Hindi",
+                "locale": "hi-IN",
+                "compiler": "xtts_v2",
+            })
+            script_routing = "Compiler A • XTTS-v2 Clipchamp Arjun Clone"
+        elif is_azure_speech_available():
+            azure_actor = "en-IN-ArjunNeural" if "en-IN" in raw_vid else "hi-IN-ArjunNeural"
+            actual_voice = azure_actor
+            effective_engine_log = f"azure_tts({azure_actor})"
+            locale = "en-IN" if azure_actor.startswith("en-IN") else "hi-IN"
+            comp = "en_in_roman" if locale == "en-IN" else "hi_in_sahityik"
+            synth_voice_info.update({
+                "id": "arjun-clipchamp",
+                "use_xtts": False,
+                "engine": "azure_speech",
+                "synthesis_voice_id": azure_actor,
+                "language": "Hinglish" if locale == "en-IN" else "Hindi",
+                "locale": locale,
+                "compiler": comp,
+            })
+            script_routing = f"Azure AI Speech • Clipchamp Arjun ({azure_actor})"
         else:
-            actual_voice = "hi-IN-MadhurNeural" if timbre == "baritone_heavy" else "en-IN-PrabhatNeural"
-            locale = "hi-IN" if timbre == "baritone_heavy" else "en-IN"
-    else:
-        badge_mode = "Native Indian Neural"
+            raise ValueError(
+                "Clipchamp Arjun requires either a local reference clip ('arjun.mp3' uploaded via + Add Your Voice "
+                "or placed in backend/voices/) for XTTS-v2 cloning, or AZURE_SPEECH_KEY + AZURE_SPEECH_REGION in .env."
+            )
+    elif canonical_vid in ("hi-IN-MadhurNeural", "madhur"):
+        actual_voice = "hi-IN-MadhurNeural"
+        effective_engine_log = "edge_tts(hi-IN-MadhurNeural)"
+        locale = "hi-IN"
+        synth_voice_info.update({
+            "id": "hi-IN-MadhurNeural",
+            "use_xtts": False,
+            "engine": "edge_tts",
+            "synthesis_voice_id": "hi-IN-MadhurNeural",
+            "language": "Hindi",
+            "locale": "hi-IN",
+            "compiler": "hi_in_sahityik",
+        })
+        script_routing = "Compiler B • Standard Sahityik Hindi (hi-IN-MadhurNeural)"
+    elif canonical_vid in ("jay-poetic-ai", "jay"):
+        preferred_actor = str(voice_info.get("synthesis_voice_id") or "hi-IN-MadhurNeural")
+        if preferred_actor in ("jay-poetic-ai", ""):
+            preferred_actor = "hi-IN-MadhurNeural"
+        actual_voice = preferred_actor
+        effective_engine_log = f"Jay-DilliAwadhi({actual_voice})"
+        locale = "hi-IN"
+        synth_voice_info.update({
+            "id": "jay-poetic-ai",
+            "use_xtts": False,
+            "engine": "edge_tts",
+            "synthesis_voice_id": actual_voice,
+            "language": "Hindi",
+            "locale": "hi-IN",
+            "compiler": "hi_in_jay",
+        })
+        script_routing = f"Compiler B • Dilli-Awadhi Nuqta/Schwa ({actual_voice})"
+    elif canonical_vid in ("kabir-dramatic-narrator", "kabir-dramatic", "kabir"):
+        actual_voice = "ur-PK-AsadNeural"
+        effective_engine_log = "edge_tts(ur-PK-AsadNeural)"
+        locale = "ur-PK"
+        synth_voice_info.update({
+            "id": "kabir-dramatic-narrator",
+            "use_xtts": False,
+            "engine": "edge_tts",
+            "synthesis_voice_id": "ur-PK-AsadNeural",
+            "language": "Urdu",
+            "locale": "ur-PK",
+            "compiler": "ur_script",
+        })
+        script_routing = "Compiler C • Perso-Arabic Urdu (ur-PK-AsadNeural)"
+    elif canonical_vid in ("ur-IN-SalmanNeural", "salman"):
+        actual_voice = "ur-IN-SalmanNeural"
+        effective_engine_log = "edge_tts(ur-IN-SalmanNeural)"
+        locale = "ur-IN"
+        synth_voice_info.update({
+            "id": "ur-IN-SalmanNeural",
+            "use_xtts": False,
+            "engine": "edge_tts",
+            "synthesis_voice_id": "ur-IN-SalmanNeural",
+            "language": "Urdu",
+            "locale": "ur-IN",
+            "compiler": "ur_script",
+        })
+        script_routing = "Compiler C • Perso-Arabic Urdu (ur-IN-SalmanNeural)"
+    elif canonical_vid in ("en-IN-AaravNeural", "aarav", "en-IN-PrabhatNeural", "rohan", "en-IN-AnanyaNeural", "ananya", "en-IN-NeerjaNeural", "neerja"):
+        actual_voice = str(voice_info.get("synthesis_voice_id") or canonical_vid)
+        effective_engine_log = f"edge_tts({actual_voice})"
+        locale = "en-IN"
+        synth_voice_info.update({
+            "id": canonical_vid,
+            "use_xtts": False,
+            "engine": "edge_tts",
+            "synthesis_voice_id": actual_voice,
+            "language": "Hinglish",
+            "locale": "en-IN",
+            "compiler": "en_in_roman",
+        })
+        script_routing = f"Compiler D • Indian-Phonetic Romanizer ({actual_voice})"
+    elif voice_info.get("engine") in ("local_veena", "local_svara"):
+        from backend.local_indic_tts import is_local_indic_tts_available
 
-    # Script routing identification
-    if locale.startswith("ur-") or actual_voice.startswith("ur-"):
-        script_routing = "Urdu Nastaliq Script"
-    elif locale.startswith("en-IN") or actual_voice.startswith("en-IN"):
-        script_routing = "Roman Hinglish Script"
+        if not is_local_indic_tts_available():
+            raise ValueError("Local Indic GGUF runtime (llama_cpp + snac) is not installed in active venv.")
+        local_eng = str(voice_info.get("engine"))
+        actual_voice = str(voice_info.get("synthesis_voice_id") or "")
+        if not actual_voice:
+            raise ValueError(f"Missing speaker identifier for local voice '{canonical_vid}'")
+        using_local_indic = True
+        locale = str(voice_info.get("locale") or "hi-IN")
+        comp = "indic_veena" if local_eng == "local_veena" else "indic_svara"
+        effective_engine_log = f"{local_eng}({actual_voice})"
+        synth_voice_info.update({
+            "id": canonical_vid,
+            "use_xtts": False,
+            "engine": local_eng,
+            "synthesis_voice_id": actual_voice,
+            "locale": locale,
+            "compiler": comp,
+        })
+        label = "Veena 24kHz" if local_eng == "local_veena" else "Svara RASA"
+        script_routing = f"Compiler E • Local GPU {label} ({actual_voice})"
     else:
-        script_routing = "Devanagari Script"
+        is_cloned_req = bool(voice_info.get("is_cloned")) or voice_info.get("engine") in ("cloned", "XTTS-v2-Clone")
+        if is_cloned_req:
+            if not is_coqui_xtts_available():
+                raise ValueError("XTTS-v2 not installed in active venv")
+            using_xtts = True
+            actual_voice = "XTTS-v2-Clone"
+            effective_engine_log = "XTTS-v2"
+            locale = voice_info.get("locale", "hi-IN")
+            synth_voice_info.update({"use_xtts": True, "engine": "XTTS-v2-Clone", "compiler": "xtts_v2"})
+            script_routing = "Compiler A • XTTS-v2 Phonetics"
+        else:
+            actual_voice = str(voice_info.get("synthesis_voice_id") or canonical_vid)
+            locale = voice_info.get("locale", "hi-IN")
+            effective_engine_log = f"edge_tts({actual_voice})"
+            if locale.startswith("ur-") or actual_voice.startswith("ur-"):
+                script_routing = f"Compiler C • Perso-Arabic Urdu ({actual_voice})"
+            elif locale.startswith("en-IN") or actual_voice.startswith("en-IN"):
+                script_routing = f"Compiler D • Indian-Phonetic Romanizer ({actual_voice})"
+            else:
+                script_routing = f"Compiler B • Sahityik Nuqta Devanagari ({actual_voice})"
 
-    # Effective soundscape resolution
+    norm_script_mode = (script_mode or "").strip().lower()
+
     effective_soundscape = soundscape_id
-    effective_volume = soundscape_volume if soundscape_volume is not None else 20.0
+    effective_volume = float(soundscape_volume) if soundscape_volume is not None else 45.0
     if not add_ambient and soundscape_id != "none":
         effective_soundscape = "none"
 
-    # Load learned profile for this specific voice
     current_profile = get_voice_learned_profile(voice_key)
 
-    # Speed & pitch resolution
-    effective_speed = max(0.60, min(1.30, round(speed, 2)))
-    effective_pitch = pitch
+    resolved_emotion = resolve_emotion_key(emotion_key)
+    effective_speed = max(0.80, min(1.25, round(float(speed), 2)))
+    effective_pitch = max(-5, min(5, int(round(pitch))))
+    effective_style = resolved_emotion
+    acoustic_profile = get_emotion_acoustic_profile(resolved_emotion)
+    effective_duck = bool(auto_duck)
 
-    is_auto = bool(use_auto_format or auto_format_enabled) if use_auto_format is not None else bool(auto_format_enabled)
+    from backend.emotion_engine import apply_emotion_dsp
+    from backend.voice_profiles import get_voice_acoustic_profile
+    vp_sig = get_voice_acoustic_profile(eq_voice_info.get("id") or actual_voice)
+    v_rate = int(vp_sig.get("rate_offset", voice_info.get("rate_offset", 0)) or 0)
+    v_pitch = int(vp_sig.get("pitch_offset", voice_info.get("pitch_offset", 0)) or 0)
+    overall_prosody = compute_emotion_prosody(
+        emotion_key=resolved_emotion,
+        intensity_key=emotion_intensity,
+        base_rate=v_rate,
+        base_pitch=v_pitch,
+        manual_speed=effective_speed,
+        manual_pitch=effective_pitch
+    )
 
-    # Deterministic SHA256 Cache Key MUST USE voice_key (NOT actual_voice!)
-    cache_payload = f"{full_script}|{voice_key}|{speed:.2f}|{pitch}|{emotion_key}|{effective_soundscape}|{effective_volume:.1f}|{engine}|fmt:{is_auto}|v7_pure_natural"
-    cache_hash = hashlib.sha256(cache_payload.encode('utf-8')).hexdigest()[:16]
-    output_path = EXPORTS_DIR / f"mehfil_{cache_hash}.mp3"
+    render_uuid = uuid.uuid4().hex[:12]
+    output_path = OUTPUT_STATIC_DIR / f"{render_uuid}.mp3"
 
     playback_meta = {
         "voice_rendered": f"{voice_info.get('name', actual_voice)}",
-        "voice_id": voice_key,
+        "voice_id": canonical_vid,
         "actual_voice": actual_voice,
+        "engine_used": effective_engine_log,
         "requested_voice": voice_key,
+        "reciter_style": effective_style,
         "speed": effective_speed,
         "pitch": effective_pitch,
         "emotion": emotion_key,
+        "emotion_intensity": emotion_intensity,
         "script_routing": script_routing,
-        "auto_format_enabled": is_auto,
-        "use_auto_format": is_auto,
+        "script_mode": script_mode,
         "soundscape_id": effective_soundscape or "none",
         "soundscape_volume": effective_volume,
-        "badge_text": f"Voice: {voice_info.get('name', actual_voice)} ({badge_mode}) | ⏱️ {effective_speed:.2f}x | 🎵 {effective_pitch:+d}Hz"
+        "auto_duck": effective_duck,
+        "badge_text": f"Voice: {voice_info.get('name', actual_voice)} | 🎭 {emotion_key.capitalize()} ({emotion_intensity}) | ⏱️ {effective_speed:.2f}x | 🎵 {effective_pitch:+d}Hz"
     }
 
-    # Return cached audio if already synthesized with exact same parameters
-    if output_path.exists() and output_path.stat().st_size > 1000:
-        duration_sec = round(len(AudioSegment.from_file(output_path)) / 1000.0, 2)
-        playback_meta["rhythm_critique"] = {
-            "score": current_profile.get("learned_score", 94.0),
-            "rhythm_score": current_profile.get("learned_score", 94.0),
-            "tempo_score": 94.0,
-            "waqfa_score": 93.0,
-            "pitch_score": 95.0,
-            "smoothness_score": 96.0,
-            "flaws": ["Rhythmic flow achieved (cached rendition)"],
-            "pass_count": 1
-        }
-        return output_path, duration_sec, output_path.stat().st_size, playback_meta
-
-    # Single Clean Pass - Pure Neural Articulation
-    assembled_speech, odd_segs, even_segs = await synthesize_single_pass(
+    # Always render a fresh unique MP3 per request so the browser never plays stale cached audio
+    assembled_speech, odd_segs, even_segs, applied_phonetics, phonetic_ms = await synthesize_single_pass(
         units=units,
         engine=engine,
         actual_voice=actual_voice,
         locale=locale,
-        effective_sarvam_key=effective_sarvam_key,
         effective_speed=effective_speed,
         effective_pitch=effective_pitch,
         preset=preset,
         profile=current_profile,
-        voice_info=voice_info,
-        emotion_key=emotion_key
+        voice_info=synth_voice_info,
+        emotion_key=emotion_key,
+        emotion_intensity=emotion_intensity,
+        source_script=source_script,
+        eq_voice_info=eq_voice_info,
+        script_mode=norm_script_mode,
+        requested_voice_key=voice_key
     )
+
+    # De-duplicate applied phonetics
+    seen_words = set()
+    unique_phonetics = []
+    for fix in applied_phonetics:
+        w = fix.get("word", "").lower()
+        if w not in seen_words:
+            seen_words.add(w)
+            unique_phonetics.append(fix)
+    playback_meta["applied_phonetics"] = unique_phonetics
 
     critique = analyze_poetic_rhythm(
         audio_segment=assembled_speech,
@@ -444,28 +1121,87 @@ async def synthesize_shayari_pipeline(
         even_segments=even_segs
     )
     critique["pass_count"] = 1
+
+    is_jay_recitation = (voice_key == "jay-poetic-ai" or voice_info.get("id") == "jay-poetic-ai" or actual_voice == "jay-poetic-ai" or engine in ["jay", "Jay Self-Learning"])
+    if is_jay_recitation:
+        from backend.jay_learner import jay_instance, count_syllables_hindi_urdu
+        sylls = count_syllables_hindi_urdu(full_script)
+        speech_dur = sum(len(s) for s in (odd_segs + even_segs)) / 1000.0
+        total_dur = len(assembled_speech) / 1000.0
+        silence_dur = max(0.0, total_dur - speech_dur)
+        jay_instance.record_synthesis(
+            style_key=emotion_key,
+            speech_duration_sec=speech_dur,
+            silence_duration_sec=silence_dur,
+            syllable_count=sylls
+        )
+        jay_p = jay_instance.get_profile()
+        learned_score = float(jay_p.get("style_profiles", {}).get(emotion_key, {}).get("confidence_score", 94.0))
+        critique["score"] = learned_score
+        critique["rhythm_score"] = learned_score
+        critique["flaws"] = [f"Jay Learned Cadence (Lvl {jay_p['level']}) locked"]
+        from backend.jay_scripts import detect_scripts
+        detected_scripts = detect_scripts(full_script)
+        playback_meta["detected_scripts"] = detected_scripts
+        playback_meta["jay"] = {
+            "level": jay_p["level"],
+            "total_recitations": jay_p["total_recitations"],
+            "preferred_register": jay_p["preferred_register"],
+            "detected_scripts": detected_scripts,
+            "confidence_score": learned_score
+        }
+
     playback_meta["rhythm_critique"] = critique
 
-    # Studio Normalization (gentle headroom)
-    assembled_audio = normalize(assembled_speech, headroom=0.8)
+    # 1. Apply clean per-voice 44.1kHz vocal warmth EQ (skipped for pure uncolored actors),
+    #    subtle room staging, and normalize speech to -16.0 LUFS FIRST.
+    from backend.voice_profiles import apply_voice_profile_acoustic_signature
+    assembled_speech = apply_voice_profile_acoustic_signature(
+        assembled_speech,
+        synth_voice_info,
+        using_xtts=using_xtts
+    )
+    if acoustic_profile != "close_mic_intimate" and not is_cloned_req:
+        assembled_speech = apply_warm_mehfil_acoustics(
+            assembled_speech,
+            acoustic_profile=acoustic_profile,
+            pitch_hz=effective_pitch
+        )
+    assembled_audio = loudnorm_speech_to_lufs(assembled_speech, target_lufs=-16.0)
 
-    # Soundscape Audio Mixing with Dynamic Envelope Auto-Ducking
+    # 2. Apply Per-Emotion Acoustic Tone Shaping + Post-Normalization Relative Gain + Alimiter AFTER -16 LUFS norm
+    is_cloned_voice = bool(is_cloned_req or using_local_indic)
+    assembled_audio = apply_emotion_dsp(
+        segment=assembled_audio,
+        emotion_key=emotion_key,
+        intensity_key=emotion_intensity,
+        is_cloned=is_cloned_voice,
+        pitch_delta_hz=overall_prosody.final_pitch
+    )
+
+    # 3. Soundscape Audio Mixing with Interactive Dynamic Envelope Auto-Ducking (-4.5dB)
     final_audio, bgm_mix_meta = mix_voice_with_soundscape(
         voice_audio=assembled_audio,
         soundscape_id=effective_soundscape,
-        bgm_volume_pct=effective_volume
+        bgm_volume_pct=effective_volume,
+        is_sample=is_sample,
+        auto_duck=effective_duck
     )
     playback_meta["bgm_mixing"] = bgm_mix_meta
 
+    print(
+        f"[AUDIO] voice={voice_key} | actor={actual_voice} | engine={effective_engine_log} | emotion={emotion_key} ({emotion_intensity}) | "
+        f"final_rate={overall_prosody.rate_str} | final_pitch={overall_prosody.pitch_str} | "
+        f"vol={overall_prosody.vol_str} | post_gain={overall_prosody.post_gain:+.1f}dB | "
+        f"bgm={effective_soundscape or 'none'}@{effective_volume:.0f}% | sr=44100Hz | phonetic_ms={phonetic_ms:.2f}"
+    )
+
     # Ensure clean intro/outro room silence on final exported track
-    # so decoders/players never crackle or truncate endpoints
-    final_audio = AudioSegment.silent(duration=150, frame_rate=44100) + final_audio + AudioSegment.silent(duration=350, frame_rate=44100)
-    final_audio = normalize(final_audio, headroom=1.0)
+    final_audio = AudioSegment.silent(duration=100, frame_rate=44100) + final_audio + AudioSegment.silent(duration=250, frame_rate=44100)
 
-    # Export MP3
+    # Export MP3 to unique /static/output/<uuid>.mp3 and purge stale renders (> 60 minutes)
     final_audio.export(str(output_path), format="mp3", bitrate="192k")
-
-    # Housekeeping: auto-purge renders older than 60 minutes
+    cleanup_stale_exports(OUTPUT_STATIC_DIR, max_age_seconds=3600)
     cleanup_stale_exports(EXPORTS_DIR, max_age_seconds=3600)
 
     duration_sec = round(len(final_audio) / 1000.0, 2)

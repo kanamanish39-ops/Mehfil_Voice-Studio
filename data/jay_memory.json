@@ -1,0 +1,217 @@
+{
+  "version": "2.2",
+  "name": "Jay (जय)",
+  "level": 20,
+  "total_recitations": 98,
+  "total_reinforcements": 0,
+  "preferred_register": "auto",
+  "style_profiles": {
+    "late_night_mehfil": {
+      "name": "🌙 Mehfil-e-Shab",
+      "line1_rate": -5,
+      "line2_rate": -8,
+      "line1_pitch": 2,
+      "line2_pitch": -2,
+      "line_pause_ms": 850,
+      "sher_pause_ms": 1800,
+      "confidence_score": 94.0
+    },
+    "dard_tanhai": {
+      "name": "🥀 Taranum & Dard",
+      "line1_rate": -8,
+      "line2_rate": -11,
+      "line1_pitch": -2,
+      "line2_pitch": -4,
+      "line_pause_ms": 1100,
+      "sher_pause_ms": 2250,
+      "confidence_score": 92.0
+    },
+    "mushaira_stage": {
+      "name": "🎭 Mushaira Andaaz",
+      "line1_rate": -2,
+      "line2_rate": -6,
+      "line1_pitch": 3,
+      "line2_pitch": -3,
+      "line_pause_ms": 760,
+      "sher_pause_ms": 1700,
+      "confidence_score": 95.0
+    },
+    "sargoshi": {
+      "name": "🤫 Sargoshi",
+      "line1_rate": -7,
+      "line2_rate": -9,
+      "line1_pitch": -1,
+      "line2_pitch": -2,
+      "line_pause_ms": 920,
+      "sher_pause_ms": 1900,
+      "confidence_score": 92.0
+    },
+    "sad": {
+      "name": "🥀 Sad",
+      "line1_rate": -8,
+      "line2_rate": -11,
+      "line1_pitch": -2,
+      "line2_pitch": -4,
+      "line_pause_ms": 1100,
+      "sher_pause_ms": 2200,
+      "confidence_score": 94.60000000000002
+    },
+    "romantic": {
+      "name": "🌹 Romantic",
+      "line1_rate": -5,
+      "line2_rate": -8,
+      "line1_pitch": 2,
+      "line2_pitch": -2,
+      "line_pause_ms": 850,
+      "sher_pause_ms": 1800,
+      "confidence_score": 94.0
+    },
+    "neutral": {
+      "name": "⚪ Neutral",
+      "line1_rate": -1,
+      "line2_rate": -2,
+      "line1_pitch": 1,
+      "line2_pitch": -1,
+      "line_pause_ms": 604,
+      "sher_pause_ms": 1318,
+      "confidence_score": 96.80000000000004
+    },
+    "happy": {
+      "name": "✨ Happy",
+      "line1_rate": 3,
+      "line2_rate": 1,
+      "line1_pitch": 2,
+      "line2_pitch": 1,
+      "line_pause_ms": 500,
+      "sher_pause_ms": 1200,
+      "confidence_score": 95.0
+    },
+    "whispering": {
+      "name": "🤫 Whispering",
+      "line1_rate": -7,
+      "line2_rate": -9,
+      "line1_pitch": -1,
+      "line2_pitch": -2,
+      "line_pause_ms": 962,
+      "sher_pause_ms": 1984,
+      "confidence_score": 93.40000000000002
+    },
+    "excited": {
+      "name": "🔥 Excited",
+      "line1_rate": 8,
+      "line2_rate": 5,
+      "line1_pitch": 3,
+      "line2_pitch": 1,
+      "line_pause_ms": 400,
+      "sher_pause_ms": 950,
+      "confidence_score": 95.0
+    },
+    "calm": {
+      "name": "😌 Calm",
+      "line1_rate": -7,
+      "line2_rate": -9,
+      "line1_pitch": -1,
+      "line2_pitch": -2,
+      "line_pause_ms": 926,
+      "sher_pause_ms": 1912,
+      "confidence_score": 94.2
+    },
+    "serious": {
+      "name": "⚖️ Serious",
+      "line1_rate": -4,
+      "line2_rate": -7,
+      "line1_pitch": 1,
+      "line2_pitch": -2,
+      "line_pause_ms": 750,
+      "sher_pause_ms": 1650,
+      "confidence_score": 94.0
+    },
+    "friendly": {
+      "name": "🤝 Friendly",
+      "line1_rate": 0,
+      "line2_rate": -2,
+      "line1_pitch": 2,
+      "line2_pitch": 1,
+      "line_pause_ms": 550,
+      "sher_pause_ms": 1300,
+      "confidence_score": 94.0
+    },
+    "narration": {
+      "name": "🎙️ Narration",
+      "line1_rate": -2,
+      "line2_rate": -6,
+      "line1_pitch": 3,
+      "line2_pitch": -3,
+      "line_pause_ms": 760,
+      "sher_pause_ms": 1700,
+      "confidence_score": 94.0
+    },
+    "angry": {
+      "name": "🔥 Angry",
+      "line1_rate": 3,
+      "line2_rate": 0,
+      "line1_pitch": 4,
+      "line2_pitch": 1,
+      "line_pause_ms": 382,
+      "sher_pause_ms": 864,
+      "confidence_score": 95.40000000000002
+    },
+    "fearful": {
+      "name": "🌑 Fearful",
+      "line1_rate": 2,
+      "line2_rate": 0,
+      "line1_pitch": 2,
+      "line2_pitch": 0,
+      "line_pause_ms": 650,
+      "sher_pause_ms": 1500,
+      "confidence_score": 93.0
+    }
+  },
+  "talaffuz_dictionary": {
+    "raaz": "राज़",
+    "waqt": "वक़्त",
+    "khwab": "ख़्वाब",
+    "khwaab": "ख़्वाब",
+    "khamoshi": "ख़ामोशी",
+    "khamosh": "ख़ामोश",
+    "khayal": "ख़याल",
+    "koshish": "कोशिश",
+    "mohabbat": "मोहब्बत",
+    "muhabbat": "मोहब्बत",
+    "khuli": "खुली",
+    "ishq": "इश्क़",
+    "sukoon": "सुकून",
+    "darde-dil": "दर्द-ए-दिल",
+    "mehfile-shab": "महफ़िल-ए-शब",
+    "shabe-gham": "शब-ए-ग़म",
+    "gham": "ग़म",
+    "ghazal": "ग़ज़ल",
+    "zindagi": "ज़िंदगी",
+    "nazar": "नज़र",
+    "nazrein": "नज़रें",
+    "intezar": "इंतज़ार",
+    "intezaar": "इंतज़ार",
+    "qismat": "क़िस्मत",
+    "qadam": "क़दम",
+    "qasam": "क़सम",
+    "qayamat": "क़यामत",
+    "haq": "हक़",
+    "haqeeqat": "हक़ीक़त",
+    "faasle": "फ़ासले",
+    "faisla": "फ़ैसला",
+    "tareef": "तारीफ़",
+    "shayar": "शायर",
+    "shayari": "शायरी"
+  },
+  "feedback_history": [
+    {
+      "timestamp": "2026-11-25 00:19:05",
+      "action": "retune",
+      "style": "mushaira_stage",
+      "manual_speed": null,
+      "manual_pitch": null,
+      "score": null
+    }
+  ],
+  "last_updated": "2026-11-26 04:45:26"
+}

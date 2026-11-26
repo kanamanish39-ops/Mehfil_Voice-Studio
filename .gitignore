@@ -9,14 +9,22 @@ __pycache__/
 env/
 venv/
 
-# Audio Exports & Audition Previews (Large generated media)
+# Audio Exports, Conditioned Clones, Latents & Previews (Generated media)
 exports/*.mp3
+exports/*.wav
+static/output/*.mp3
 data/previews/*.mp3
+data/previews/*.wav
+data/conditioned_voices/
+data/voice_latents/
 temp/
 outputs/
 *.mp3
+*.wav
 !assets/
 !assets/**
+!backend/voices/
+!backend/voices/**
 
 # Scratch, backups & logs
 scratch/

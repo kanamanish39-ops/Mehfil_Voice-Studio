@@ -43,5 +43,23 @@
     "speed_bias": 0.0,
     "learned_score": 88.0,
     "sample_count": 0
+  },
+  "ur-IN-SalmanNeural": {
+    "waqfa_scale": 1.17,
+    "m1_pitch_bias": 2.1,
+    "m2_pitch_bias": -2.6,
+    "ritardando_factor": 0.91,
+    "speed_bias": -0.04,
+    "learned_score": 85.0,
+    "sample_count": 0
+  },
+  "veena-agastya": {
+    "waqfa_scale": 1.08,
+    "m1_pitch_bias": 1.8,
+    "m2_pitch_bias": -2.3,
+    "ritardando_factor": 0.93,
+    "speed_bias": -0.02,
+    "learned_score": 85.0,
+    "sample_count": 0
   }
 }

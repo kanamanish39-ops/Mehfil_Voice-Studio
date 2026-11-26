@@ -11,12 +11,10 @@ def _getaddrinfo_ipv4(host, port, family=0, *args, **kwargs):
     return _orig_getaddrinfo(host, port, socket.AF_INET, *args, **kwargs)
 socket.getaddrinfo = _getaddrinfo_ipv4
 
-# Base directories
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 ASSETS_DIR = BASE_DIR / "assets"
 EXPORTS_DIR = BASE_DIR / "exports"
-AMBIENT_PIANO_PATH = ASSETS_DIR / "ambient_piano.mp3"
 
 # Ensure directories exist
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
@@ -58,117 +56,8 @@ def setup_ffmpeg():
 
 FFMPEG_PATH = setup_ffmpeg()
 
-# Poet Reciter Styles (अंदाज़-ए-बयाँ) with authentic human poetic cadences
-EMOTION_PRESETS = {
-    "late_night_mehfil": {
-        "id": "late_night_mehfil",
-        "name": "🌙 महफ़िल-ए-शब (Late-Night Mehfil — Intimate & Soulful)",
-        "badge": "🌙 महफ़िल-ए-शब",
-        "description": "Calm, conversational poetic pace (-10% rate, -1Hz pitch) with gentle +1Hz lift on odd lines and -2Hz settling on even lines (600ms misra pause, 1400ms sher pause).",
-        "base_speed": 0.90,
-        "base_rate": -10,
-        "base_pitch": -1,
-        "odd_rate": -10,
-        "odd_pitch": 0,    # -1Hz base + 1Hz lift
-        "even_rate": -10,
-        "even_pitch": -3,  # -1Hz base - 2Hz settling
-        "misra_pause_ms": 600,
-        "sher_pause_ms": 1400,
-        "acoustic_profile": "classic_mehfil",
-        "default": True,
-    },
-    "dard_tanhai": {
-        "id": "dard_tanhai",
-        "name": "🥀 तरन्नुम व दर्द (Taranum & Dard — Deep Heartbreak & Solitude)",
-        "badge": "🥀 तरन्नुम व दर्द",
-        "description": "Unhurried, deeply reflective pace (-17% rate) with soft lower register (-3Hz setup, -4Hz closing) and extended emotional silences (850ms misra pause, 1850ms sher pause).",
-        "base_speed": 0.83,
-        "base_rate": -17,
-        "base_pitch": -3,
-        "odd_rate": -17,
-        "odd_pitch": -3,
-        "even_rate": -17,
-        "even_pitch": -4,
-        "misra_pause_ms": 850,
-        "sher_pause_ms": 1850,
-        "acoustic_profile": "dark_melancholy",
-        "default": False,
-    },
-    "mushaira_stage": {
-        "id": "mushaira_stage",
-        "name": "🎭 मुशायरा अंदाज़ (Mushaira Andaaz — Expressive Live Stage)",
-        "badge": "🎭 मुशायरा अंदाज़",
-        "description": "Confident projected setup on odd lines (-4% rate, +2Hz pitch), poised 650ms pause, and resonant slower punchline on even lines (-13% rate, -2Hz pitch, 1500ms sher pause).",
-        "base_speed": 0.96,
-        "base_rate": -4,
-        "base_pitch": 2,
-        "odd_rate": -4,
-        "odd_pitch": 2,
-        "even_rate": -13,
-        "even_pitch": -2,
-        "misra_pause_ms": 650,
-        "sher_pause_ms": 1500,
-        "acoustic_profile": "mushaira_resonant",
-        "default": False,
-    },
-    "sargoshi": {
-        "id": "sargoshi",
-        "name": "🤫 सरगोशी (Sargoshi — Soft Midnight Confessional)",
-        "badge": "🤫 सरगोशी",
-        "description": "Gentle, intimate whisper-like pacing (-15% rate, -2Hz pitch) with delicate close-mic presence (700ms misra pause, 1550ms sher pause).",
-        "base_speed": 0.85,
-        "base_rate": -15,
-        "base_pitch": -2,
-        "odd_rate": -15,
-        "odd_pitch": -2,
-        "even_rate": -15,
-        "even_pitch": -3,
-        "misra_pause_ms": 700,
-        "sher_pause_ms": 1550,
-        "acoustic_profile": "close_mic_intimate",
-        "default": False,
-    }
-}
-
-# Microsoft Clipchamp Vocal Depth & Pace Presets
-CLIPCHAMP_PITCH_PRESETS = {
-    "extra_low": {
-        "id": "extra_low",
-        "name": "Extra Low (Deep Shayar)",
-        "pitch_hz": -8,
-        "speed": 0.82,
-        "rate_pct": -18,
-        "badge": "👑 Extra Low (-8Hz / 0.82x)",
-        "description": "Deepest baritone gravitas with measured, deliberate pacing."
-    },
-    "low": {
-        "id": "low",
-        "name": "Low (Clipchamp Warm)",
-        "pitch_hz": -4,
-        "speed": 0.85,
-        "rate_pct": -15,
-        "badge": "🍂 Low / Warm (-4Hz / 0.85x)",
-        "description": "Clipchamp's signature warm narration depth with soulful taht-ul-lafz cadence (Default)."
-    },
-    "default": {
-        "id": "default",
-        "name": "Default (Natural)",
-        "pitch_hz": 0,
-        "speed": 0.90,
-        "rate_pct": -10,
-        "badge": "🌿 Default (+0Hz / 0.90x)",
-        "description": "Natural conversational cadence for modern nazm recitation."
-    },
-    "high": {
-        "id": "high",
-        "name": "High (Soft / Lyrical)",
-        "pitch_hz": 4,
-        "speed": 0.92,
-        "rate_pct": -8,
-        "badge": "✨ High (+4Hz / 0.92x)",
-        "description": "Bright, delicate pitch for lyrical romantic ghazals."
-    }
-}
+# 12-Emotion Profiles & Poet Reciter Styles (अंदाज़-ए-बयाँ)
+from backend.emotion_engine import EMOTION_PROFILES as EMOTION_PRESETS
 
 # Clean Voice Roster in Voice & Engine (आवाज़ चुनें)
 VOICE_OPTIONS = {
@@ -190,38 +79,5 @@ VOICE_OPTIONS = {
         "locale": "hi-IN",
         "badge": "FREE • EDGE-TTS",
         "description": "Clear, melodious Indian female voice for nazms and romantic ghazals"
-    },
-
-    # Premium Sarvam AI Bulbul v2 Voices
-    "sarvam_abhilash": {
-        "id": "abhilash",
-        "name": "Abhilash (अभिलाष) — Deep Mehfil Male",
-        "engine": "sarvam",
-        "gender": "male",
-        "locale": "hi-IN",
-        "badge": "SARVAM AI • BULBUL V2",
-        "description": "Hyper-realistic Indian AI speech model with authentic phonetics and deep resonance"
-    },
-    "sarvam_karun": {
-        "id": "karun",
-        "name": "Karun (करुण) — Warm Storytelling Male",
-        "engine": "sarvam",
-        "gender": "male",
-        "locale": "hi-IN",
-        "badge": "SARVAM AI • BULBUL V2",
-        "description": "Soulful, warm Indian male AI voice with natural emotional cadence"
-    },
-    "sarvam_anushka": {
-        "id": "anushka",
-        "name": "Anushka (अनुष्का) — Soft Poetic Female",
-        "engine": "sarvam",
-        "gender": "female",
-        "locale": "hi-IN",
-        "badge": "SARVAM AI • BULBUL V2",
-        "description": "Soft, expressive female recitation model for delicate poetry and nazms"
     }
 }
-
-# Sarvam AI Bulbul V2 Configuration
-SARVAM_API_URL = "https://api.sarvam.ai/text-to-speech"
-SARVAM_DEFAULT_MODEL = "bulbul:v2"

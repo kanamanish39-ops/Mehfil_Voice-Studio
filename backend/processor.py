@@ -1,11 +1,7 @@
 import re
-import io
 import unicodedata
 from typing import Optional, Dict, Any
-import requests
 from pydub import AudioSegment
-from indic_transliteration import sanscript
-from indic_transliteration.sanscript import transliterate
 
 # Regex for script identification
 LATIN_REGEX = re.compile(r'[a-zA-Z]')
@@ -74,7 +70,8 @@ HINGLISH_POETIC_DICTIONARY = [
     (r'\b(?:kitaabon|kitabon)\b', 'किताबों'),
     (r'\brooh\b', 'रूह'),
     (r'\b(?:dafan|dafann)\b', 'दफ़न'),
-    (r'\b(?:jazbaat|jazbat|jajbaat)\b', 'जज़्बात'),
+    (r'\b(?:jazbaat|jazbat)\b', 'जज़्बात'),
+    (r'\bjajbaat\b', 'जज्बात'),
     (r'\b(?:takraar|takrar)\b', 'तकरार'),
     (r'\b(?:chhootna|chootna|chhutna)\b', 'छूटना'),
     (r'\b(?:dastoor|dastur)\b', 'दस्तूर'),
@@ -88,7 +85,8 @@ HINGLISH_POETIC_DICTIONARY = [
     (r'\bkhud\b', 'ख़ुद'),
     (r'\bkhudi\b', 'ख़ुदी'),
     (r'\bkhuda\b', 'ख़ुदा'),
-    (r'\b(?:raaz|raaj)\b', 'राज़'),
+    (r'\braaz\b', 'राज़'),
+    (r'\braaj\b', 'राज'),
     (r'\bhain\b', 'हैं'),
     (r'\bhai\b', 'है'),
     (r'\b(?:nahin|nahi|nhi)\b', 'नहीं'),
@@ -295,16 +293,6 @@ URDU_VOCABULARY = [
     ('न रहे', 'ना रहे'),
     ('न रही', 'ना रही'),
     ('साथ छूटने', 'साथ छूटना'),
-    ('राज', 'राज़'),
-    ('राजे', 'राज़'),
-    ('जज्बात', 'जज़्बात'),
-    ('जज्‍बात', 'जज़्बात'),
-    ('जिद', 'ज़िद'),
-    ('जिद्दी', 'ज़िद्दी'),
-    ('जरूर', 'ज़रूर'),
-    ('जरूरत', 'ज़रूरत'),
-    ('जरूरी', 'ज़रूरी'),
-    ('जिंदगी', 'ज़िंदगी'),
     ('जिस्म', 'जिस्म'),
     ('ख्वाब', 'ख़्वाब'),
     ('ख्वाबों', 'ख़्वाबों'),
@@ -327,24 +315,16 @@ URDU_VOCABULARY = [
     ('खाक', 'ख़ाक'),
     ('गम', 'ग़म'),
     ('गमों', 'ग़मों'),
-    ('गजल', 'ग़ज़ल'),
-    ('गजलें', 'ग़ज़लें'),
+    ('गजल', 'ग़जल'),
+    ('गजलें', 'ग़जलें'),
     ('गलत', 'ग़लत'),
     ('गुरूर', 'ग़ुरूर'),
     ('गैर', 'ग़ैर'),
     ('गरीब', 'ग़रीब'),
     ('गालिब', 'ग़ालिब'),
-    ('जुल्म', 'ज़ुल्म'),
-    ('जुल्फ', 'ज़ुल्फ़'),
-    ('जुल्फें', 'ज़ुल्फ़ें'),
-    ('जहर', 'ज़हर'),
-    ('जमाना', 'ज़माना'),
-    ('जमाने', 'ज़माने'),
-    ('जख्म', 'ज़ख़्म'),
-    ('जाहिर', 'ज़ाहिर'),
-    ('जमीन', 'ज़मीन'),
-    ('इल्जाम', 'इल्ज़ाम'),
-    ('अंदाज', 'अंदाज़'),
+    ('जुल्फ', 'जुल्फ़'),
+    ('जुल्फें', 'जुल्फ़ें'),
+    ('जख्म', 'जख़्म'),
     ('फुरसत', 'फ़ुर्सत'),
     ('फना', 'फ़ना'),
     ('फासले', 'फ़ासले'),
@@ -366,11 +346,8 @@ URDU_VOCABULARY = [
     ('तरफ', 'तरफ़'),
     ('साफ', 'साफ़'),
     ('माफ', 'माफ़'),
-    ('लफ्ज', 'लफ़्ज़'),
-    ('अल्फाज', 'अल्फ़ाज़'),
-    ('नजर', 'नज़र'),
-    ('नजरें', 'नज़रें'),
-    ('इंतजार', 'इंतज़ार'),
+    ('लफ्ज', 'लफ़्ज'),
+    ('अल्फाज', 'अल्फ़ाज'),
     ('तकदीर', 'तक़दीर'),
     ('किस्मत', 'क़िस्मत'),
     ('करीब', 'क़रीब'),
@@ -383,9 +360,7 @@ URDU_VOCABULARY = [
     ('मौका', 'मौक़ा'),
     ('शौक', 'शौक़'),
     ('इश्क', 'इश्क़'),
-    ('तहजीब', 'तहज़ीब'),
     ('सिर्फ', 'सिर्फ़'),
-    ('मंजिल', 'मंज़िल'),
     ('सुकून', 'सुकून'),
 ]
 
@@ -419,357 +394,43 @@ def apply_urdu_talaffuz_dictionary(text: str) -> str:
         text = pattern.sub(replacement, text)
     return normalize_nuqtas(text)
 
-def transliterate_segment(segment: str) -> str:
-    """
-    Transliterates a single text segment (without punctuation) using Google Input Tools API,
-    assembling all candidate chunks and falling back to indic-transliteration if offline.
-    Never leaves broken halants/viramas like 'कुच्'.
-    """
-    leading_ws = re.match(r'^\s*', segment).group(0)
-    trailing_ws = re.search(r'\s*$', segment).group(0)
-    stripped = segment.strip()
-    if not stripped:
-        return segment
-
-    # If segment is already Devanagari, return as is
-    if not LATIN_REGEX.search(stripped):
-        return segment
-
-    # 1. Apply Hinglish poetic substitutions first
-    poetic_pre = pre_process_hinglish_poetics(stripped)
-    if not LATIN_REGEX.search(poetic_pre):
-        return leading_ws + poetic_pre + trailing_ws
-
-    converted = None
-    # 2. Attempt Google Input Tools API
-    try:
-        url = "https://inputtools.google.com/request"
-        params = {
-            "text": poetic_pre,
-            "itc": "hi-t-i0-und",
-            "num": 3
-        }
-        res = requests.get(url, params=params, timeout=3.5)
-        if res.status_code == 200:
-            data = res.json()
-            if data and len(data) > 1 and data[1]:
-                assembled = []
-                for item in data[1]:
-                    if item and len(item) > 1 and item[1]:
-                        assembled.append(item[1][0])
-                    elif item and len(item) > 0 and isinstance(item[0], str):
-                        assembled.append(item[0])
-                if assembled:
-                    converted = "".join(assembled)
-    except Exception:
-        converted = None
-
-    # 3. Fallback to indic-transliteration with strict virama / halant cleaning
-    if not converted:
-        try:
-            converted = transliterate(poetic_pre, sanscript.ITRANS, sanscript.DEVANAGARI)
-            # Remove broken halants at end of words or before spaces/punctuation
-            converted = re.sub(r'्(?=\s|$|[.,?!।…])', '', converted)
-            # Fix common broken ITRANS artifacts
-            converted = re.sub(r'कुच्[ह्]?', 'कुछ', converted)
-            converted = re.sub(r'हुम्', 'हम', converted)
-            converted = re.sub(r'तुम्', 'तुम', converted)
-        except Exception:
-            converted = poetic_pre
-
-    res_text = converted if converted else poetic_pre
-    return leading_ws + res_text + trailing_ws
-
 def transliterate_to_devanagari(text: str) -> str:
     """
     Stage 1: Casual Hinglish-to-Devanagari Engine.
-    Converts Roman/Hinglish poetry into authentic Devanagari using the poetic lookup
-    dictionary and phonetic transliteration. Preserves all line breaks and punctuation.
+    Converts Roman/Hinglish poetry into authentic Devanagari using the master poetic
+    lexicon and deterministic phonetic transliteration. Preserves all line breaks and punctuation.
+    Guarantees ZERO English characters remain, preventing neural TTS from omitting words.
     """
     if not is_latin_or_hinglish(text):
         return normalize_nuqtas(apply_urdu_talaffuz_dictionary(text))
 
-    lines = text.splitlines()
-    transliterated_lines = []
+    from backend.hinglish_master_vocab import convert_hinglish_to_devanagari
+    converted = convert_hinglish_to_devanagari(text)
+    return normalize_nuqtas(apply_urdu_talaffuz_dictionary(converted))
 
-    for line in lines:
-        if not line.strip():
-            transliterated_lines.append("")
-            continue
-
-        # Split preserving punctuation delimiters
-        parts = re.split(r'([,\.।?!…:;]+)', line)
-        out_parts = []
-        for p in parts:
-            if not p:
-                continue
-            if re.match(r'^[,\.।?!…:;]+$', p):
-                out_parts.append(p)
-            else:
-                out_parts.append(transliterate_segment(p))
-
-        line_result = "".join(out_parts)
-        transliterated_lines.append(normalize_nuqtas(line_result))
-
-    full_trans = "\n".join(transliterated_lines)
-    return apply_urdu_talaffuz_dictionary(full_trans)
-
-# Poet Reciter Styles (अंदाज़-ए-बयाँ) with authentic human poetic cadences
-POET_RECITER_STYLES: dict[str, dict[str, Any]] = {
-    "late_night_mehfil": {
-        "id": "late_night_mehfil",
-        "name": "🌙 Mehfil-e-Shab (महफ़िल-ए-शब)",
-        "badge": "🌙 महफ़िल-ए-शब",
-        "base_speed": 0.90,
-        "base_rate": -10,
-        "base_pitch": -1,
-        "odd_rate": -10,
-        "odd_pitch": 0,    # -1Hz base + 1Hz lift
-        "even_rate": -10,
-        "even_pitch": -3,  # -1Hz base - 2Hz settling
-        "misra_pause_ms": 600,
-        "sher_pause_ms": 1400,
-        "acoustic_profile": "classic_mehfil"
-    },
-    "dard_tanhai": {
-        "id": "dard_tanhai",
-        "name": "🥀 Taranum & Dard (तरन्नुम व दर्द)",
-        "badge": "🥀 तरन्नुम व दर्द",
-        "base_speed": 0.83,
-        "base_rate": -17,
-        "base_pitch": -3,
-        "odd_rate": -17,
-        "odd_pitch": -3,
-        "even_rate": -17,
-        "even_pitch": -4,
-        "misra_pause_ms": 850,
-        "sher_pause_ms": 1850,
-        "acoustic_profile": "dark_melancholy"
-    },
-    "mushaira_stage": {
-        "id": "mushaira_stage",
-        "name": "🎭 Mushaira Andaaz (मुशायरा अंदाज़)",
-        "badge": "🎭 मुशायरा अंदाज़",
-        "base_speed": 0.96,
-        "base_rate": -4,
-        "base_pitch": 2,
-        "odd_rate": -4,
-        "odd_pitch": 2,
-        "even_rate": -13,
-        "even_pitch": -2,
-        "misra_pause_ms": 650,
-        "sher_pause_ms": 1500,
-        "acoustic_profile": "mushaira_resonant"
-    },
-    "sargoshi": {
-        "id": "sargoshi",
-        "name": "🤫 Sargoshi (सरगोशी)",
-        "badge": "🤫 सरगोशी",
-        "base_speed": 0.85,
-        "base_rate": -15,
-        "base_pitch": -2,
-        "odd_rate": -15,
-        "odd_pitch": -2,
-        "even_rate": -15,
-        "even_pitch": -3,
-        "misra_pause_ms": 700,
-        "sher_pause_ms": 1550,
-        "acoustic_profile": "close_mic_intimate"
-    }
-}
+# Crikk-Style 12-Emotion Profiles & Poet Reciter Styles (अंदाज़-ए-बयाँ)
+from backend.emotion_engine import EMOTION_PROFILES as POET_RECITER_STYLES, compute_emotion_prosody
 
 def compute_line_prosody(
     style_key: str,
     is_misra_e_sani: bool,
     manual_speed: Optional[float] = None,
-    manual_pitch: Optional[int] = None
+    manual_pitch: Optional[int] = None,
+    intensity_key: str = "balanced"
 ) -> tuple[int, int, str, str]:
     """
-    Combines reciter style preset with user manual speed/pitch offsets additively,
-    then strictly clamps within the neural safe-zone (rate: [-18%, +15%], pitch: [-6Hz, +6Hz]).
+    Combines reciter style/emotion preset with intensity scaling and manual speed/pitch offsets,
+    strictly clamped within the neural safe-zone (rate: [-18%, +15%], pitch: [-6Hz, +6Hz]).
     Formats edge-tts parameters with explicit leading signs: f"{rate:+d}%" and f"{pitch:+d}Hz".
     """
-    style = POET_RECITER_STYLES.get(style_key, POET_RECITER_STYLES["late_night_mehfil"])
-
-    if is_misra_e_sani:
-        line_rate = style["even_rate"]
-        line_pitch = style["even_pitch"]
-    else:
-        line_rate = style["odd_rate"]
-        line_pitch = style["odd_pitch"]
-
-    style_base_speed = style["base_speed"]
-    if manual_speed is not None:
-        delta_rate = int(round((manual_speed - style_base_speed) * 100))
-    else:
-        delta_rate = 0
-
-    style_base_pitch = style["base_pitch"]
-    if manual_pitch is not None:
-        delta_pitch = int(manual_pitch - style_base_pitch)
-    else:
-        delta_pitch = 0
-
-    combined_rate = line_rate + delta_rate
-    combined_pitch = line_pitch + delta_pitch
-
-    # Safe-Zone Prosody Clamping
-    final_rate = max(-18, min(15, combined_rate))
-    final_pitch = max(-6, min(6, combined_pitch))
-
-    rate_str = f"{final_rate:+d}%"
-    pitch_str = f"{final_pitch:+d}Hz"
-
+    final_rate, final_pitch, rate_str, pitch_str, _, _ = compute_emotion_prosody(
+        emotion_key=style_key,
+        intensity_key=intensity_key,
+        is_misra_e_sani=is_misra_e_sani,
+        manual_speed=manual_speed,
+        manual_pitch=manual_pitch
+    )
     return final_rate, final_pitch, rate_str, pitch_str
-
-def insert_line_midpoint_comma(line: str) -> str:
-    """
-    Stage 2 Helper: Inserts at most one soft breath comma (,) at a natural poetic caesura
-    on long lines (6+ words), keeping bound phrases intact.
-    Never splits:
-      - compound postpositions: के पीछे, में दफ़न, से ही, की ज़िद, के पास, के साथ, के लिए
-      - izafat / ataf connectors: [शब्द]-[ए|ओ]-[शब्द]
-      - short lines under 6 words
-    """
-    cleaned = line.strip()
-    if not cleaned or ',' in cleaned or '?' in cleaned or '…' in cleaned:
-        return cleaned
-
-    words = cleaned.split()
-    # Never place commas on short lines (under 6 words)
-    if len(words) < 6:
-        return cleaned
-
-    # Bound phrases that must NEVER be split by a comma
-    BOUND_PATTERNS = [
-        re.compile(r'\b(?:के|की|का|को|से|में|पर)\s+(?:पीछे|आगे|पास|साथ|बाद|लिए|सामने|अंदर|बाहर|दफ़न|गुम|दूर|पार|ही|भी|तो)\b'),
-        re.compile(r'\b(?:की|के|का)\s+ज़िद\b'),
-        re.compile(r'\b(?:में|से)\s+दफ़न\b'),
-        re.compile(r'\S+-(?:ए|ओ)-\S+'),
-    ]
-
-    def violates_bound_phrase(split_idx: int) -> bool:
-        # Check boundary between words[split_idx] and words[split_idx + 1]
-        start_char = len(" ".join(words[:split_idx])) + (1 if split_idx > 0 else 0)
-        end_char = start_char + len(words[split_idx]) + 1 + len(words[split_idx + 1])
-        sub = cleaned[max(0, start_char - 15):min(len(cleaned), end_char + 15)]
-        for pat in BOUND_PATTERNS:
-            for match in pat.finditer(cleaned):
-                # If split point falls strictly inside the match
-                if match.start() <= start_char + len(words[split_idx]) < match.end():
-                    return True
-        return False
-
-    # Find candidate caesura positions with at least 2 words on either side
-    # Best candidate score based on emphatic particles and natural clauses
-    best_idx = -1
-    best_score = -1
-
-    mid = len(words) // 2
-    for i in range(1, len(words) - 2):
-        if violates_bound_phrase(i):
-            continue
-
-        w = words[i]
-        next_w = words[i + 1] if i + 1 < len(words) else ""
-
-        # Postpositions alone should not be comma-terminated (e.g. "के,", "में,")
-        if w in {'के', 'की', 'को', 'से', 'में', 'पर', 'ने', 'का'}:
-            continue
-
-        score = 0
-        dist_from_mid = abs(i - mid)
-
-        # 1. After emphatic particles: भी, तो, ही, पर, अब, जब, यहाँ, वहाँ
-        if w in {'भी', 'तो', 'ही', 'पर', 'अब', 'जब', 'यहाँ', 'वहाँ'}:
-            score = 100 - (dist_from_mid * 5)
-        # 2. Before strong conjunctions: लेकिन, मगर, बल्कि, वरना
-        elif next_w in {'लेकिन', 'मगर', 'बल्कि', 'वरना', 'फिर'}:
-            score = 90 - (dist_from_mid * 5)
-        # 3. After verbal endings
-        elif re.search(r'(?:ना|ता|ती|ते|कर|रहा|रही|रहे|गया|गई|गए|था|थी|थे)$', w):
-            score = 75 - (dist_from_mid * 5)
-        # 4. Fallback midpoint
-        else:
-            score = 50 - (dist_from_mid * 8)
-
-        if score > best_score:
-            best_score = score
-            best_idx = i
-
-    if best_idx > 0:
-        words[best_idx] = words[best_idx] + ','
-        return " ".join(words)
-
-    return cleaned
-
-def format_shayari_for_poetry(text: str) -> str:
-    """
-    Upgraded Poetic Punctuation Formatter (Taht-ul-Lafz Phrasing):
-    1. Transliterates Hinglish if present using poetic lookup & phonetic rules.
-    2. Enforces Urdu nuqta precision (राज़, जज़्बात, ज़िद, ज़रूर, ज़िंदगी, नज़र, इंतज़ार, ग़ज़ल, ख़ुद, ख़ामोशी, ख़्वाब, ख़याल, ख़ुदा, ग़ुरूर, ग़म, दफ़न, फ़िक्र, अफ़सोस, वफ़ा, हैं, मैं, यहाँ, नहीं).
-    3. Strict line (\n) and couplet preservation.
-    4. Gentle breath comma (,) on 6+ word lines at natural poetic caesura without breaking bound phrases (के पीछे, में दफ़न, से ही, की ज़िद).
-    5. Couplet ending punctuation: soft ellipses (...) on odd lines (suspense), poorna viram (।) or question mark (?) on even lines (resolution).
-    """
-    devanagari_text = transliterate_to_devanagari(text)
-    talaffuz_text = apply_urdu_talaffuz_dictionary(devanagari_text)
-
-    raw_lines = [l.strip() for l in talaffuz_text.splitlines()]
-    non_empty_lines = [l for l in raw_lines if l]
-
-    if not non_empty_lines:
-        return ""
-
-    user_has_stanzas = "\n\n" in text or any(not l for l in raw_lines)
-
-    stanzas = []
-    if user_has_stanzas:
-        current_stanza = []
-        for l in raw_lines:
-            if l:
-                current_stanza.append(l)
-            else:
-                if current_stanza:
-                    stanzas.append(current_stanza)
-                    current_stanza = []
-        if current_stanza:
-            stanzas.append(current_stanza)
-    else:
-        for i in range(0, len(non_empty_lines), 2):
-            stanzas.append(non_empty_lines[i:i+2])
-
-    formatted_stanzas = []
-
-    for stanza in stanzas:
-        formatted_lines = []
-        n_lines = len(stanza)
-        for i, line in enumerate(stanza):
-            clean_line = re.sub(r'[\s.,।?!…]+$', '', line).strip()
-            clean_line = re.sub(r'\s*\.{2,}\s*', ', ', clean_line)
-            clean_line = re.sub(r',\s*,', ',', clean_line)
-
-            # Insert soft mid-line breath comma on long lines (6+ words)
-            clean_line = insert_line_midpoint_comma(clean_line)
-
-            is_question = bool(re.search(r'(?<![\u0900-\u097F])(क्या|क्यों|किसका|किसकी|किसे|कहाँ|कैसे|कब|किधर|किससे)(?![\u0900-\u097F])', clean_line))
-
-            # Odd lines (misra-e-oola: i % 2 == 0) get suspense ellipses (...)
-            if i % 2 == 0 and (i + 1 < n_lines):
-                formatted_lines.append(f"{clean_line}...")
-            else:
-                # Even lines (misra-e-sani) get question mark or full stop
-                if is_question or clean_line.endswith('?'):
-                    formatted_lines.append(f"{clean_line}?")
-                else:
-                    formatted_lines.append(f"{clean_line}।")
-
-        formatted_stanzas.append("\n".join(formatted_lines))
-
-    return "\n\n".join(formatted_stanzas)
-
-# Alias for backwards compatibility
-format_shayar_breathing_script = format_shayari_for_poetry
 
 def apply_dsp_time_stretch(segment: AudioSegment, stretch_ratio: float) -> AudioSegment:
     """Clean transparent pass-through: avoids artificial time-stretch artifacts."""
@@ -859,58 +520,170 @@ URDU_POETIC_DICTIONARY: dict[str, str] = {
     # Pronouns & Connectives
     'मेरी': 'میری', 'तेरी': 'تیری', 'हमारी': 'ہماری', 'अपनी': 'اپنی', 'मेरा': 'میرا', 'तेरा': 'تیرا',
     'हमारा': 'ہمارا', 'अपना': 'اپنا', 'मेरे': 'میرے', 'तेरे': 'تیرے', 'हमारे': 'ہمارے', 'अपने': 'اپنے',
-    'मुझे': 'مُجھے', 'तुझे': 'تُجھے', 'हमें': 'ہمیں', 'उसे': 'اسے', 'उन्हें': 'انہیں', 'मुझको': 'مُجھ کو',
-    'तुझको': 'تُجھ کو', 'हमको': 'ہم کو', 'किसको': 'کس کو', 'किसका': 'کس کا', 'किसकी': 'کس کی', 'किसके': 'کس کے',
+    'मुझे': 'مجھے', 'तुझे': 'تجھے', 'हमें': 'ہمیں', 'उसे': 'اسے', 'उन्हें': 'انہیں', 'मुझको': 'مجھ کو',
+    'तुझको': 'تجھ کو', 'हमको': 'ہم کو', 'किसको': 'کس کو', 'किसका': 'کس کا', 'किसकी': 'کس کی', 'किसके': 'کس کے',
     'के': 'کے', 'की': 'کی', 'का': 'کا', 'को': 'کو', 'से': 'سے', 'में': 'میں', 'पर': 'پر', 'तक': 'تک',
     'ने': 'نے', 'भी': 'بھی', 'ही': 'ہی', 'तो': 'تو', 'ना': 'نہ', 'नहीं': 'نہیں', 'है': 'ہے', 'हैं': 'ہیں',
     'था': 'تھا', 'थी': 'تھی', 'थे': 'تھے', 'हो': 'ہو', 'हूँ': 'ہوں', 'रहे': 'رہے', 'रहा': 'رہا', 'रही': 'رہی',
     'रहें': 'رہیں', 'कर': 'کر', 'किया': 'کیا', 'किये': 'کیے', 'गए': 'گئے', 'गया': 'گیا', 'गई': 'گئی',
     'जाए': 'جائے', 'सके': 'سکے', 'सका': 'سکا', 'सकी': 'سکی', 'हम': 'ہم', 'तुम': 'تم', 'आप': 'آپ',
+    'हुआ': 'ہوا', 'हुए': 'ہوئے', 'हुई': 'ہوئی',
+    'दवा': 'دوا', 'दवाएं': 'دوائیں', 'दवाएँ': 'دوائیں',
+    'आख़िर': 'آخر', 'आखिर': 'آخر', 'आख़िरी': 'آخری', 'आखिरी': 'آخری',
+    'नादाँ': 'ناداں', 'नादान': 'نادان',
+    'मुश्ताक़': 'مشتاق', 'मुश्ताक': 'مشتاق',
+    'बेज़ार': 'بیزار', 'बेजार': 'بیجار',
+    'माजरा': 'ماجرا', 'माज़रा': 'ماجرا',
+    'इलाही': 'الٰہی',
+    'हुस्न': 'حسن',
+    'जुनून': 'جنون',
+    'क़ुर्बत': 'قربت',
+    'फ़ुर्क़त': 'فرقت',
+    'परवाज़': 'پرواز',
+    'साज़': 'ساز',
+    'अंदाज़': 'انداز',
+    'नवाज़िश': 'نوازش',
+    'गुज़ारिश': 'گزارش',
+    'सितम': 'ستم', 'सितमगर': 'ستمگر',
+    'काश': 'کاش',
+    'حال': 'حال',
+    'आलम': 'عالم',
+    'दिल-ए-नादाँ': 'دلِ ناداں', 'दिल-ए-नादान': 'دلِ ناداں',
+    'दर्द-ए-दिल': 'دردِ دل', 'शब-ए-ग़म': 'شبِ غم', 'महफ़िल-ए-शब': 'محفلِ شب',
+    'मेहफ़िल-ए-शब': 'محفلِ شب', 'राज़-ए-दिल': 'رازِ دل', 'हाल-ए-दिल': 'حالِ دل',
+    'ग़म-ए-हयात': 'غمِ حیات', 'हुस्न-ए-बयाँ': 'حسنِ بیاں', 'हुस्न-ए-बयान': 'حسنِ بیاں',
+    'दर्द-ए-जिगर': 'دردِ جگر', 'चश्म-ए-तर': 'چشمِ تر',
+    'ज़िगर': 'جگر', 'जिगर': 'جگر', 'तल्ख़': 'تلخ', 'मुंतज़िर': 'منتظر', 'शफ़क़': 'شفق',
 
-    # Classic Poetic Vocabulary
-    'मुस्कान': 'مُسکان', 'मुस्कुराहट': 'مُسکُراہٹ', 'मुस्कुरा': 'مُسکُرا', 'मुस्कुराना': 'مُسکُرانا',
-    'मुस्कुराते': 'مُسکُراتے', 'मुस्कुराती': 'مُسکُراتی', 'मुस्कुराया': 'مُسکُرایا',
-    'राज़': 'راز', 'किताब': 'کِتاب', 'किताबें': 'کِتابیں', 'किताबों': 'کِتابوں',
-    'खुली': 'کھُلی', 'खुला': 'کھُلا', 'खुले': 'کھُلے', 'खुल': 'کھُل', 'खुलना': 'کھُلنا',
-    'खुलती': 'کھُلتی', 'खुलता': 'کھُلता', 'खुलते': 'کھُلتے', 'खुलने': 'کھُلने', 'खुलीं': 'کھُلیں',
-    'ख़ुली': 'کھُلی', 'ख़ुला': 'کھُلا', 'ख़ुले': 'کھُلے', 'ख़ुल': 'کھُل',
-    'चुप': 'چُپ', 'चुपके': 'چُپکے', 'चुपचाप': 'چُپ چاپ',
-    'सुन': 'سُن', 'सुना': 'سُنا', 'सुनो': 'سُنو', 'सुनने': 'سُننے', 'सुनती': 'سُنتی', 'सुनता': 'سُنتا', 'सुनते': 'سُنتے',
-    'रुक': 'رُک', 'रुकना': 'رُکنا', 'रुकने': 'رُکنے', 'रुका': 'رُکا',
-    'बुला': 'بُلا', 'बुलाना': 'بُلانا', 'बुलाया': 'بُلایا', 'बुलाई': 'بُلائی', 'बुलाए': 'بُلائے',
-    'दुआ': 'دُعا', 'दुआएं': 'دُعائیں', 'दुआएँ': 'دُعائیں', 'दुआओं': 'دُعاؤں',
-    'छुपा': 'چھُپا', 'छुपी': 'چھُپی', 'छुपे': 'چھُپے', 'छुपाना': 'چھُپانا',
-    'गुज़र': 'گُزر', 'गुज़रा': 'گُزرا', 'गुज़रे': 'گُزرے', 'गुज़री': 'گُزری', 'गुज़रना': 'گُزرنا',
-    'गुल': 'گُل', 'गुलों': 'گُلوں', 'बुलबुल': 'بُلبُل',
-    'दुनिया': 'دُنیا', 'दुनियां': 'دُنیا',
+    # Classic Poetic Vocabulary (Harakaat-free so Microsoft Edge Urdu TTS never corrupts pesh/zer)
+    'मुस्कान': 'مسکان', 'मुस्कुराहट': 'مسکراہٹ', 'मुस्कुरा': 'مسکرا', 'मुस्कुराना': 'مسکرانا',
+    'मुस्कुराते': 'مسکراتے', 'मुस्कुराती': 'مسکراتی', 'मुस्कुराया': 'مسکرایا',
+    'राज़': 'راز', 'किताब': 'کتاب', 'किताबें': 'کتابیں', 'किताबों': 'کتابوں',
+    'खुली': 'کھلی', 'खुला': 'کھلا', 'खुले': 'کھلے', 'खुल': 'کھل', 'खुलना': 'کھلنا',
+    # Common Missing Poetic Connectives & Vocabulary
+    'कि': 'کہ', 'ऐसी': 'ایسی', 'ऐसा': 'ایسا', 'ऐसे': 'ایسے', 'पे': 'پہ', 'दम': 'دم',
+    'निकले': 'نکلے', 'निकला': 'نکلا', 'निकली': 'نکلی', 'मिरे': 'مرے', 'मेरे': 'میرے',
+    'लेकिन': 'لیکن', 'फिर': 'پھر', 'बहुत': 'بہت', 'कम': 'کم',
+    'हज़ारों': 'ہزاروں', 'हज़ार': 'ہزار', 'ख़्वाहिशें': 'خواہشیں', 'ख़्वाहिश': 'خواہش',
+    'अरमाँ': 'ارماں', 'अरमान': 'ارمان', 'लिए': 'لیے', 'दिए': 'دیے', 'किए': 'کیے',
+    'खुलती': 'کھلتی', 'खुलता': 'کھلتا', 'खुलते': 'کھلتے', 'खुलने': 'کھلنے', 'खुलीं': 'کھلیں',
+    'ख़ुली': 'کھلی', 'ख़ुला': 'کھلا', 'ख़ुले': 'کھلے', 'ख़ुल': 'کھل',
+    'चुप': 'چپ', 'चुपके': 'چپکے', 'चुपचाप': 'چپ چاپ',
+    'सुन': 'سن', 'सुना': 'سنا', 'सुनो': 'سنو', 'सुनने': 'سننے', 'सुनती': 'سنتی', 'सुनता': 'سنتا', 'सुनते': 'سنتے',
+    'रुक': 'رک', 'रुकना': 'رکنا', 'रुकने': 'رکنے', 'रुका': 'رکا',
+    'बुला': 'بلا', 'बुलाना': 'بلانا', 'बुलाया': 'بلایا', 'बुलाई': 'بلائی', 'बुलाए': 'بلائے',
+    'दुआ': 'دعا', 'दुआएं': 'دعائیں', 'दुआएँ': 'دعائیں', 'दुआओं': 'دعاؤں',
+    'छुपा': 'چھپا', 'छुपी': 'چھپی', 'छुपे': 'چھپے', 'छुपाना': 'چھپانا',
+    'गुज़र': 'گزر', 'गुज़रा': 'گزرا', 'गुज़रे': 'گزرے', 'गुज़री': 'گزری', 'गुज़रना': 'گزرنا',
+    'गुल': 'گل', 'गुलों': 'گلوں', 'बुलबुल': 'بلبل',
+    'दुनिया': 'دنیا', 'दुनियां': 'دنیا',
     'पीछे': 'پیچھے', 'आगे': 'آگے',
     'पढ़': 'پڑھ', 'पढ़ता': 'پڑھتا', 'पढ़ती': 'پڑھتی', 'पढ़ते': 'پڑھتے',
     'पाता': 'پاتا', 'पाती': 'پاتی', 'पाते': 'پاتے',
     'हर': 'ہر', 'सब': 'سب', 'सबको': 'سب کو', 'सबका': 'سب کا',
-    'सिर्फ़': 'صِرف', 'सिर्फ': 'صِرف', 'तन्हाई': 'تنہائی', 'तन्हा': 'تنہا', 'मंज़िल': 'منزل', 'सुकून': 'سکون',
+    'सिर्फ़': 'صرف', 'सिर्फ': 'صرف', 'तन्हाई': 'تنہائی', 'तन्हा': 'تنہا', 'मंज़िल': 'منزل', 'सुकून': 'سکون',
     'रूह': 'روح', 'दफ़न': 'دفن',
     'जज़्बात': 'جذبات', 'कोई': 'کوئی', 'सुनने': 'سننے', 'वाला': 'والا', 'वाली': 'والی',
     'वाले': 'والے', 'यहाँ': 'یہاں', 'वहाँ': 'وہاں', 'कहाँ': 'کہاں', 'जहाँ': 'جہاں', 'धुआँ': 'دھواں',
-    'अब': 'اب', 'जब': 'جب', 'कब': 'کب', 'तब': 'تب', 'ख़ुद': 'خُود', 'तकरार': 'تکرار', 'साथ': 'ساتھ',
+    'अब': 'اب', 'जब': 'جب', 'कब': 'کب', 'तब': 'تب', 'ख़ुद': 'خود', 'तकरार': 'تکرار', 'साथ': 'ساتھ',
     'छूटना': 'چھوٹنا', 'दस्तूर': 'دستور', 'अकेले': 'اکیلے', 'अकेला': 'اکیلا', 'रहना': 'رہنا', 'ग़ुरूर': 'غرور',
-    'दिल': 'دِل', 'ज़िद': 'ضد', 'बस': 'بس', 'इतनी': 'اتنی', 'इतना': 'اتنا', 'इतने': 'اتنے', 'सी': 'سی',
+    'दिल': 'دل', 'ज़िद': 'ضد', 'बस': 'بس', 'इतनी': 'اتنی', 'इतना': 'اتنا', 'इतने': 'اتنے', 'सी': 'سی',
     'सा': 'سا', 'जो': 'جو', 'वो': 'وہ', 'जिगर': 'جگر', 'पास': 'پاس', 'ज़रूर': 'ضرور', 'ज़िंदगी': 'زندگی',
     'नज़र': 'نظر', 'नज़रें': 'نظریں', 'इंतज़ार': 'انتظار', 'ग़ज़ल': 'غزل', 'ख़ामोशी': 'خاموشی', 'ख़ामोश': 'خاموش',
-    'ख़्वाब': 'خواب', 'ख़्वाबों': 'خوابوں', 'ख़याल': 'خیال', 'ख़यालों': 'خیالوں', 'ख़ुदा': 'خُدا', 'ग़म': 'غم',
-    'ग़मों': 'غموں', 'ग़लत': 'غلط', 'फ़िक्र': 'فکر', 'अफ़सोस': 'افسوس', 'वफ़ा': 'وفا', 'बेवफ़ा': 'بیوفا',
-    'बेवफ़ाई': 'بیوفائی', 'इश्क़': 'عشق', 'शौक़': 'شوق', 'क़यामत': 'قیامت', 'क़रीब': 'قریب', 'क़दम': 'قدم',
+    'ख़्वाब': 'خواب', 'ख़्वाबों': 'خوابوں', 'ख़याल': 'خیال', 'ख़यालों': 'خیالوں', 'ख़ुदा': 'خدا', 'ग़म': 'غم',
+    'ग़मों': 'غموں', 'ग़लत': 'غلط', 'फ़िक्र': 'فکر', 'अफ़सोस': 'افسوس', 'वफ़ा': 'وفا', 'बेवफ़ा': 'بے وفا',
+    'बेवफ़ाई': 'بے وفائی', 'इश्क़': 'عشق', 'शौक़': 'شوق', 'क़यामत': 'قیامت', 'क़रीब': 'قریب', 'क़दम': 'قدم',
     'क़सम': 'قسم', 'क़िस्मत': 'قسمت', 'हक़': 'حق', 'वक़्त': 'وقت', 'हक़ीक़त': 'حقیقت', 'मौक़ा': 'موقع',
     'कहने': 'کہنے', 'कहा': 'کہا', 'खो': 'کھو', 'फ़ना': 'فنا', 'शिकायत': 'شکایت', 'मलाल': 'ملال',
     'कोने': 'کونے', 'एक': 'ایک', 'दो': 'دو', 'तीन': 'تین', 'चार': 'چار', 'बयाँ': 'بیاں', 'शायरी': 'شاعری',
     'शायर': 'شاعر', 'महफ़िल': 'محفل', 'ख़ामोशियाँ': 'خاموشیاں', 'आँखों': 'آنکھوں',
     'फ़ासले': 'فاصلے', 'फ़ासला': 'فاصلہ', 'फ़रेब': 'فریب', 'फ़लक': 'فلک', 'फ़ैसला': 'فیصلہ', 'ख़ास': 'خاص',
-    'ख़त': 'خط', 'ख़ता': 'خطا', 'ख़ाक': 'خاک', 'ख़बर': 'خبر', 'ख़ंजर': 'خنجر', 'ख़ुशी': 'خُوشی', 'ख़ूबसूरत': 'خُوبصورت',
-    'ख़ूब': 'خُوب', 'ग़ैर': 'غیر', 'ग़रीब': 'غریب', 'ग़ालिब': 'غالب', 'ज़ुल्फ़': 'زُلف', 'ज़ुल्फ़ें': 'زُلفیں',
-    'ज़ुल्म': 'ظُلم', 'ज़हर': 'زہر', 'ज़माना': 'زمانہ', 'ज़माने': 'زمانے', 'ज़ख़्म': 'زخم', 'इल्ज़ाम': 'الزام',
-    'अंदाज़': 'انداز', 'काफ़िर': 'کافر', 'मुसाफ़िर': 'مُسافِر', 'मुसाफिर': 'مُسافِر', 'सफ़र': 'سفر', 'आफ़त': 'آفت', 'तारीफ़': 'تعریف',
+    'ख़त': 'خط', 'ख़ता': 'خطا', 'ख़ाक': 'خاک', 'ख़बर': 'خبر', 'ख़ंजर': 'خنجر', 'ख़ुशी': 'خوشی', 'ख़ूबसूरत': 'خوبصورت',
+    'ख़ूब': 'خوب', 'ग़ैर': 'غیر', 'ग़रीब': 'غریب', 'ग़ालिब': 'غالب', 'ज़ुल्फ़': 'زلف', 'ज़ुल्फ़ें': 'زلفیں',
+    'ज़ुल्म': 'ظلم', 'ज़हर': 'زہر', 'ज़माना': 'زمانہ', 'ज़माने': 'زمانے', 'ज़ख़्म': 'زخم', 'इल्ज़ाम': 'الزام',
+    'अंदाज़': 'انداز', 'काफ़िर': 'کافر', 'मुसाफ़िर': 'مسافر', 'मुसाफिर': 'مسافر', 'सफ़र': 'سفر', 'आफ़त': 'آفت', 'तारीफ़': 'تعریف',
     'तरफ़': 'طرف', 'साफ़': 'صاف', 'माफ़': 'معاف', 'ज़ाहिर': 'ظاہر', 'ज़मीन': 'زمین', 'आसमान': 'آسمان',
     'एहसास': 'احساس', 'बात': 'بات', 'बातें': 'باتیں', 'रात': 'رات', 'रातें': 'راتیں', 'आँखें': 'آنکھیں',
-    'आँसू': 'آنسو', 'प्यार': 'پیار', 'मोहब्बत': 'محبت', 'दर्द': 'درد', 'याद': 'یاد', 'यादें': 'یادیں'
+    'आँसू': 'آنسو', 'प्यार': 'پیار', 'मोहब्बत': 'محبت', 'दर्द': 'درد', 'याद': 'یاد', 'यादें': 'یادیں',
+
+    # Extended Pure Urdu Vocabulary for Hinglish/Hindi Dual-Script Recitation
+    'गुज़ारिशों': 'گزارشوں', 'गुजारिशों': 'گجارسوں', 'गुजारिश': 'گجارس',
+    'वक्त': 'وقت', 'हाथ': 'ہاتھ', 'आता': 'آتا', 'आती': 'آتی', 'आते': 'آتے',
+    'फिसल': 'پھسل', 'फ़िसल': 'پھسل', 'जाए': 'جائے', 'जाएँ': 'جائیں', 'जाएं': 'جائیں',
+    'राख': 'راکھ', 'रख': 'رکھ', 'रखा': 'رکھا', 'रखी': 'رکھی', 'रखे': 'رکھے',
+    'छोड़': 'چھوڑ', 'छोड़ा': 'چھوڑا', 'छोड़े': 'چھوڑے', 'छोड़ी': 'چھوڑی', 'छोड़कर': 'چھوڑ کر',
+    'जाता': 'جاتا', 'जाती': 'جاتی', 'जाते': 'جاتے', 'आए': 'آئے', 'आएँ': 'آئیں', 'आएं': 'آئیں',
+    'यादों': 'یادوں', 'परछाइयाँ': 'پرچھائیاں', 'परछाइयां': 'پرچھائیاں', 'परछाई': 'پرچھائی',
+    'रह': 'رہ', 'रहते': 'رہتے', 'रहती': 'رہتی', 'रहता': 'رہتا', 'रहें': 'رہیں',
+    'करूँ': 'کروں', 'करूं': 'کروں', 'करें': 'کریں', 'करने': 'کرنے', 'करते': 'کرتے', 'करती': 'کرتی', 'करता': 'کرتا',
+    'बीत': 'بیت', 'बीता': 'بیتا', 'बीती': 'بیتی', 'बीते': 'بیتے', 'पल': 'پل', 'पलों': 'پلوں',
+    'जवानी': 'جوانی', 'जवान': 'جوان', 'खोए': 'کھوئے', 'खोया': 'کھویا', 'खोई': 'کھوئی',
+    'उनका': 'ان کا', 'उनकी': 'ان کی', 'उनके': 'ان کے', 'उनको': 'ان کو', 'उनसे': 'ان سے',
+    'उसका': 'اس کا', 'उसकी': 'اس کی', 'उसके': 'اس کے', 'उसको': 'اس کو', 'उसने': 'اس نے',
+    'इसका': 'اس کا', 'इसकी': 'اس کی', 'इसके': 'اس کے', 'इसको': 'اس کو', 'इसने': 'اس نے',
+    'ज़िक्र': 'ذکر', 'महफ़िलों': 'محفلوں', 'महफिलों': 'محفلوں', 'महफिल': 'محفل',
+    'आज': 'آج', 'कल': 'کل', 'नब्ज़': 'نبض',
+    'समझ': 'سمجھ', 'समझता': 'سمجھتا', 'समझती': 'سمجھتی', 'समझते': 'سمجھتے',
+    'समझा': 'سمجھا', 'समझे': 'سمجھے', 'समझी': 'سمجھی', 'समझना': 'سمجھنا',
+    'वही': 'وہی', 'वहीं': 'وہیں', 'यही': 'یہی', 'यहीं': 'یہیں',
+    'तारीख़': 'تاریخ', 'तारीख': 'تاریخ', 'बनाता': 'بناتا', 'बनाती': 'بناتی', 'बनाते': 'بناتے',
+    'बनता': 'بنتا', 'बनती': 'بنتی', 'बनते': 'بنتے', 'बनाया': 'بنایا', 'बना': 'بنا', 'बने': 'بنے', 'बनी': 'بنی',
+    'सजदा': 'سجدہ', 'सजदे': 'سجدے', 'सजदों': 'سجدوں', 'रब': 'رب', 'या': 'یا',
+    'मोहताज': 'محتاج', 'मोहताज़': 'محتاج', 'मोह्ताज': 'محتاج', 'मोहताजी': 'محتاجی',
+    'ख़िदमत': 'خدمت', 'खिदमत': 'خدمت',
+    'एहसास': 'احساس', 'एह्सास': 'احساس', 'एहसासों': 'احساسوں',
+    'रहम-ओ-करम': 'رحم و کرم', 'रहमो करम': 'رحم و کرم', 'करम': 'کرم',
+    'मेहमान': 'مہمان', 'मेह्मान': 'مہمان', 'सोहबत': 'صحبت', 'सोह्बत': 'صحبت',
+    'शहज़ादा': 'شہزادہ', 'शेह्ज़ादा': 'شہزادہ', 'नब्ज़्': 'نبض', 'वक़्त्': 'وقت',
+    'दोनों': 'دونوں', 'तीनों': 'تینوں', 'पाया': 'پایا', 'पाए': 'پائے', 'पाई': 'پائی', 'पाना': 'پانا',
+    'बदल': 'بدل', 'बदला': 'بدلا', 'बदले': 'بدلے', 'बदली': 'بدلی', 'बदलता': 'بدلتا',
+    'देखा': 'دیکھا', 'देख': 'دیکھ', 'देखता': 'دیکھتا', 'देखती': 'دیکھتی', 'देखे': 'دیکھے',
+    'खुद': 'خود', 'ख़ुद': 'خود', 'मैंने': 'میں نے', 'तुमने': 'تم نے', 'हमने': 'ہم نے', 'जिसने': 'جس نے',
+    'अंदर': 'اندر', 'बाहर': 'باہر', 'और': 'اور', 'ये': 'یہ', 'यह': 'یہ', 'वह': 'وہ',
+    'लफ़्ज़': 'لفظ', 'लफ़्ज़ों': 'لفظوں', 'अल्फ़ाज़': 'الفاظ', 'अल्फाज़': 'الفاظ',
+    'तन्हाइयाँ': 'تنہائیاں', 'ख़ामोशियां': 'خاموشیاں', 'दिलचस्प': 'دلچسپ', 'ज़िंदा': 'زندہ',
+    'वजह': 'وجہ', 'सुबह': 'صبح', 'शाम': 'شام', 'ख़त्म': 'ختم', 'खत्म': 'ختم',
+    'मुस्कुरा': 'مسکرا', 'भरोसा': 'بھروسہ', 'अँधेरा': 'اندھیرا', 'रोशनी': 'روشنی',
+    'रहम': 'رحم', 'रहमत': 'رحمت', 'बेहतर': 'بہتر', 'मेहरबान': 'مہربان',
+    'राहों': 'راہوں', 'साँसों': 'سانسوں', 'बाहों': 'باہوں', 'सहर': 'سحر', 'ज़हर': 'زہر',
+    'क़ब्र': 'قبر', 'कब्र': 'قبر', 'कफ़न': 'کفن', 'कफन': 'کفن', 'शुक्र': 'شکر', 'सब्र': 'صبر', 'सब्रों': 'صبروں', 'उम्र': 'عمر',
+    # Poetic nouns, conjunctive participles & common ambiguous Hindi-Urdu words
+    'लम्हा': 'لمحہ', 'लम्हों': 'لمحوں', 'लम्हे': 'لمحے',
+    'हसीं': 'حَسین', 'हसीन': 'حَسین', 'जबीं': 'جبیں', 'यक़ीं': 'یقین', 'यक़ीन': 'یقین', 'यकीं': 'یقین', 'यकीन': 'یقین',
+    'उम्मीद': 'امید', 'उम्मीदें': 'امیدیں', 'उम्मीदों': 'امیدوں', 'उमीद': 'امید',
+    'सन्नाटा': 'سناٹا', 'सन्नाटे': 'سناٹے', 'सन्नाटों': 'سناٹوں',
+    'नई': 'نئی', 'नए': 'نئے', 'नये': 'نئے', 'कई': 'کئی',
+    'उल्फ़त': 'الفت', 'उल्फत': 'الفت', 'अक्सर': 'اکثر',
+    'चेहरा': 'چہرہ', 'चेहरे': 'چہرے', 'चेहरों': 'چہروں',
+    'नग़्मा': 'نغمہ', 'नग़्मे': 'نغمے', 'जल्वा': 'جلوہ', 'जज़्बा': 'جذبہ', 'हौसला': 'حوصلہ', 'हौसले': 'حوصلے',
+    'रिश्ता': 'رشتہ', 'रिश्ते': 'رشتے', 'वादा': 'وعدہ', 'वादे': 'وعدے', 'इरादा': 'ارادہ', 'इरादे': 'ارادے',
+    'फ़साना': 'فسانہ', 'अफ़साना': 'افسانہ', 'तमाशा': 'تماشہ', 'साया': 'سایہ', 'साये': 'سائے', 'सायें': 'سائے',
+    'दीवाना': 'دیوانہ', 'दीवाने': 'دیوانے', 'मस्ताना': 'مستانہ', 'पैमाना': 'پیمانہ', 'मैख़ाना': 'میخانہ',
+    'वीराना': 'ویرانہ', 'आशियाना': 'آشیانہ', 'बहाना': 'بہانہ', 'निशाना': 'نشانہ', 'शीशा': 'شیشہ', 'सदमा': 'صدمہ',
+    'क़िस्सा': 'قصہ', 'किस्सा': 'قصہ', 'हिस्सा': 'حصہ', 'पर्दा': 'پردہ', 'क़तरा': 'قطرہ', 'ग़ुस्सा': 'غصہ', 'शमा': 'شمع',
+    'धड़कन': 'دھڑکن', 'धड़कनें': 'دھڑکنیں', 'आहट': 'آہٹ', 'आहटें': 'آہٹیں',
+    'पलकें': 'پلکیں', 'पलकों': 'پلکوں', 'झुकी': 'جھکی', 'झुका': 'جھکا', 'लब': 'لب', 'लबों': 'لبوں',
+    'सुकूँ': 'سکون', 'जुनूँ': 'جنون', 'ख़ुशबू': 'خوشبو', 'खुशबू': 'خوشبو', 'आँचल': 'آنچل',
+    'चमकते': 'چمکتے', 'चाँद': 'چاند', 'टूटा': 'ٹوٹا', 'टूटे': 'ٹوٹے', 'तारा': 'تارا', 'तारे': 'تارے',
+    'ढलते': 'ڈھلتے', 'ढलती': 'ڈھلتی', 'छा': 'چھا', 'पिघल': 'پگھل', 'बना': 'بنا', 'डाला': 'ڈالا',
+    'बेरुख़ी': 'بے رخی', 'बेरुखी': 'بے رخی', 'बेवफा': 'بے وفا', 'बेवफ़ाई': 'بے وفائی', 'बेक़रार': 'بے قرار',
+    'बेचैन': 'بے چین', 'बेख़बर': 'بے خبر', 'बेदर्द': 'بے درد', 'बेनाम': 'بے نام', 'बेबस': 'بے بس',
+    'बेख़ुदी': 'بے خودی', 'बेख़ुद': 'بے خود', 'बेहिसाब': 'بے حساب', 'बेशुमार': 'بے شمار',
+    'डूबकर': 'ڈوب کر', 'बैठकर': 'بیٹھ کر', 'मुस्कुराकर': 'مسکرا کر', 'बहाकर': 'بہا کر',
+    'सुनकर': 'سن کر', 'देखकर': 'دیکھ کر', 'सोचकर': 'سوچ کر', 'उठकर': 'اٹھ کر', 'चलकर': 'چل کر',
+    'रुक': 'رک', 'जाती': 'جاتی', 'मिलता': 'ملتا', 'मिलती': 'ملتی',
+    'तुम्हारे': 'تمہارے', 'तुम्हारा': 'تمہارا', 'तुम्हारी': 'تمہاری', 'तुम्हें': 'تمہیں',
+    'महबूब': 'محبوب', 'रक़ीब': 'رقیب', 'वस्ल': 'وصل', 'हिज्र': 'ہجر', 'साक़ी': 'ساقی', 'जुदा': 'جدا',
+    'सहरा': 'صحرا', 'दरिया': 'دریا', 'लहर': 'لہر', 'कश्ती': 'کشتی', 'साहिल': 'ساحل',
+    'जन्नत': 'جنت', 'शिद्दत': 'شدت', 'मुद्दत': 'مدت', 'हिम्मत': 'ہمت', 'इज़्ज़त': 'عزت', 'तसल्ली': 'تسلی', 'खुलूस': 'خلوص'
+}
+
+_NON_CONJUNCTIVE_KAR_WORDS = {
+    'शंकर', 'दिवाकर', 'भास्कर', 'प्रभाकर', 'निशाकर', 'रत्नाकर', 'पद्माकर', 'सुधाकर',
+    'हिमकर', 'कर', 'अक्सर', 'चक्कर', 'लश्कर', 'ठोकर', 'नौकर', 'दफ़्तर', 'मंज़र'
+}
+_NON_PREFIX_BE_WORDS = {
+    'बेहतर', 'बेहतरीन', 'बेचन', 'बेचना', 'बेटी', 'बेटा', 'बेलन', 'बेल'
 }
 
 D2U_BASE: dict[str, str] = {
@@ -922,24 +695,113 @@ D2U_BASE: dict[str, str] = {
     'य': 'ی', 'र': 'ر', 'ल': 'ل', 'व': 'و',
     'श': 'ش', 'ष': 'ش', 'स': 'س', 'ह': 'ہ',
     'क़': 'ق', 'ख़': 'خ', 'ग़': 'غ', 'ज़': 'ز', 'ड़': 'ڑ', 'ढ़': 'ڑھ', 'फ़': 'ف',
-    'ा': 'ا', 'ि': '\u0650', 'ी': 'ی', 'ु': '\u064F', 'ू': 'و', 'ै': 'ی', 'ो': 'و', 'ौ': 'و',
-    'अ': 'ا', 'आ': 'آ', 'इ': 'اِ', 'ई': 'ای', 'उ': 'اُ', 'ऊ': 'او', 'ए': 'اے', 'ऐ': 'اے', 'ओ': 'او', 'औ': 'او',
+    'ा': 'ا', 'ि': '', 'ी': 'ی', 'ु': '', 'ू': 'و', 'ै': 'ی', 'ो': 'و', 'ौ': 'و',
+    'अ': 'ا', 'आ': 'آ', 'इ': 'ا', 'ई': 'ای', 'उ': 'ا', 'ऊ': 'او', 'ए': 'اے', 'ऐ': 'اے', 'ओ': 'او', 'औ': 'او',
     'ं': 'ں', 'ँ': 'ں', '्': '', '।': '۔', '…': '...', '?': '؟', '!': '!'
 }
 
+def _devanagari_token_to_urdu(clean: str) -> str:
+    """Converts a single normalized Devanagari token (including izafat compounds) to Urdu Nastaliq."""
+    if not clean:
+        return clean
+    if clean in URDU_POETIC_DICTIONARY:
+        return URDU_POETIC_DICTIONARY[clean]
+
+    # Dynamic izafat compounds such as 'जुनून-ए-जवानी' -> 'جنونِ جوانی'
+    if '-ए-' in clean:
+        parts = [p for p in clean.split('-ए-') if p]
+        if len(parts) >= 2:
+            urdu_parts = []
+            for idx, part in enumerate(parts):
+                up = _devanagari_token_to_urdu(part)
+                if idx < len(parts) - 1:
+                    if part.endswith(('ा', 'ी', 'ो', 'ू', 'े', 'ै', 'ौ', 'आ', 'ई', 'ऊ')):
+                        urdu_parts.append(f"{up}ئے ")
+                    else:
+                        urdu_parts.append(f"{up}\u0650 ")
+                else:
+                    urdu_parts.append(up)
+            return "".join(urdu_parts)
+
+    # Split Hindi conjunctive participle '-कर' (e.g. डूबकर -> ڈوب کر, मुस्कुराकर -> مسکرا کر)
+    if (
+        clean.endswith('कर')
+        and len(clean) >= 5
+        and clean not in _NON_CONJUNCTIVE_KAR_WORDS
+        and not clean.endswith(('ोकर', 'ौकर'))
+    ):
+        stem = clean[:-2]
+        if len(stem) >= 2 and not stem.endswith('्'):
+            return f"{_devanagari_token_to_urdu(stem)} کر"
+
+    # Separate Urdu negative prefix 'बे-' cleanly so Neural Urdu voices don't merge vowels
+    if clean.startswith('बे') and len(clean) >= 5 and clean not in _NON_PREFIX_BE_WORDS:
+        return f"بے {_devanagari_token_to_urdu(clean[2:])}"
+
+    # Orthographic character & nuqta fallback for unlisted Devanagari words
+    t = clean
+    for k, v in (
+        ('क़', 'ق'), ('क\u093c', 'ق'),
+        ('ख़', 'خ'), ('ख\u093c', 'خ'),
+        ('ग़', 'غ'), ('ग\u093c', 'غ'),
+        ('ज़', 'ز'), ('ज\u093c', 'ز'),
+        ('ड़', 'ڑ'), ('ड\u093c', 'ڑ'),
+        ('ढ़', 'ڑھ'), ('ढ\u093c', 'ڑھ'),
+        ('फ़', 'ف'), ('फ\u093c', 'ف'),
+    ):
+        t = t.replace(k, v)
+
+    # Common conjunct clusters before char-by-char fallback
+    t = t.replace('क्ष', 'کش').replace('त्र', 'تر').replace('ज्ञ', 'گی').replace('श्र', 'شر')
+
+    chars = list(t)
+    n_chars = len(chars)
+    word_urdu = []
+
+    for i, ch in enumerate(chars):
+        prev_ch = chars[i - 1] if i > 0 else ''
+        next_ch = chars[i + 1] if i + 1 < n_chars else ''
+        # Collapse Hindi geminated halant consonants (e.g. म्म -> م, न्न -> ن) since Urdu never doubles glyph letters
+        if prev_ch == '्' and i >= 2 and ch == chars[i - 2]:
+            continue
+        if i == 0 and ch in ('ए', 'ऐ') and n_chars > 1:
+            word_urdu.append('ای')
+        elif ch in ('े', 'ै'):
+            # Final 'े'/'ै' -> bari ye 'ے'; medial -> chhoti ye 'ی'
+            word_urdu.append('ے' if i == n_chars - 1 else 'ی')
+        elif ch in ('ं', 'ँ'):
+            # Word-final nasal -> nun ghunna 'ں'; medial nasal -> noon 'ن'
+            word_urdu.append('ں' if i == n_chars - 1 else 'ن')
+        elif ch in ('इ', 'ई') and i > 0 and prev_ch in 'ाोूऔ':
+            word_urdu.append('ئی' if (ch == 'ई' or i == n_chars - 1) else 'ئ')
+        elif ch == 'ई' and i > 0:
+            word_urdu.append('ئی' if i == n_chars - 1 else 'ئ')
+        elif ch == 'इ' and i == n_chars - 1:
+            word_urdu.append('ئی')
+        elif ch == 'ए' and i == n_chars - 1:
+            word_urdu.append('ئے')
+        elif ch == 'ः':
+            word_urdu.append('ہ')
+        elif ch == 'ा' and next_ch in ('ँ', 'ं') and i + 1 == n_chars - 1:
+            word_urdu.append('ا')
+        else:
+            word_urdu.append(D2U_BASE.get(ch, ch))
+
+    return ''.join(word_urdu)
+
+
 def devanagari_to_urdu_script(text: str) -> str:
     """
-    Converts Devanagari Hindi poetry into authentic Urdu Nastaliq/Perso-Arabic script.
+    Converts Devanagari Hindi or Roman Hinglish poetry into authentic Urdu Nastaliq/Perso-Arabic script.
     Required for Edge-TTS Urdu models (ur-IN-SalmanNeural, ur-PK-AsadNeural, ur-IN-GulNeural, ur-PK-UzmaNeural)
-    which skip or misread Devanagari text.
-    Uses whole-word dictionary lookup for high-frequency poetic vocabulary,
-    and applies Urdu grammatical orthography rules (e.g. bari ye only at word ends)
-    for unlisted words.
+    which skip or misread Devanagari and Roman text.
     """
     if not text:
         return text
 
-    # Canonicalize any precomposed Nuqtas
+    if is_latin_or_hinglish(text):
+        text = transliterate_to_devanagari(text)
+
     text = normalize_nuqtas(text)
 
     tokens = re.split(r'(\s+|[,\.।?!…۔،])', text)
@@ -951,12 +813,12 @@ def devanagari_to_urdu_script(text: str) -> str:
             result.append(token)
             continue
 
-        # 1. Direct whole-word dictionary match
-        if clean in URDU_POETIC_DICTIONARY:
-            result.append(URDU_POETIC_DICTIONARY[clean])
-            continue
+        lead_q = ''
+        trail_q = ''
+        m_q = re.match(r'^([\'\"“”‘’\(\[]+)(.+?)([\'\"“”‘’\)\]]+)$', clean)
+        if m_q:
+            lead_q, clean, trail_q = m_q.group(1), m_q.group(2), m_q.group(3)
 
-        # 2. Punctuation
         if clean in {',', '،'}:
             result.append('،')
             continue
@@ -967,62 +829,57 @@ def devanagari_to_urdu_script(text: str) -> str:
             result.append('۔')
             continue
 
-        # 3. Orthographic character mapping
-        t = clean
-        for k in ['क़', 'ख़', 'ग़', 'ज़', 'ड़', 'ढ़', 'फ़']:
-            t = t.replace(k, D2U_BASE[k])
-
-        chars = list(t)
-        n_chars = len(chars)
-        word_urdu = []
-
-        for i, ch in enumerate(chars):
-            if ch == 'े':
-                # In Urdu: 'े' in the middle of a word is 'ی' (chhoti ye); at the end it is 'ے' (bari ye)
-                if i == n_chars - 1:
-                    word_urdu.append('ے')
-                else:
-                    word_urdu.append('ی')
-            else:
-                word_urdu.append(D2U_BASE.get(ch, ch))
-
-        result.append(''.join(word_urdu))
+        result.append(f"{lead_q}{_devanagari_token_to_urdu(clean)}{trail_q}")
 
     return ''.join(result)
 
-# Comprehensive Devanagari to Roman Hinglish Dictionary
+# Comprehensive Devanagari to Roman Hinglish Dictionary (tuned for en-IN Indian-English G2P)
 D2R_WORD_DICT: dict[str, str] = {
-    'मेरी': 'meri', 'तेरी': 'teri', 'हमारी': 'hamaari', 'अपनी': 'apni',
-    'मेरा': 'mera', 'तेरा': 'tera', 'हमारा': 'hamaara', 'अपना': 'apna',
+    'मेरी': 'meree', 'तेरी': 'teree', 'हमारी': 'hamaari', 'अपनी': 'apni',
+    'मेरा': 'meraa', 'तेरा': 'teraa', 'हमारा': 'hamaara', 'अपना': 'apna',
     'मेरे': 'mere', 'तेरे': 'tere', 'हमारे': 'hamaare', 'अपने': 'apne',
     'मुझे': 'mujhe', 'तुझे': 'tujhe', 'हमें': 'humein', 'उसे': 'use', 'उन्हें': 'unhein',
     'मुझको': 'mujhko', 'तुझको': 'tujhko', 'हमको': 'humko',
-    'के': 'ke', 'की': 'ki', 'का': 'ka', 'को': 'ko', 'से': 'se', 'में': 'mein',
-    'पर': 'par', 'तक': 'tak', 'ने': 'ne', 'भी': 'bhi', 'ही': 'hi', 'तो': 'to',
-    'ना': 'na', 'नहीं': 'nahin', 'है': 'hai', 'हैं': 'hain', 'था': 'tha',
-    'थी': 'thi', 'थे': 'the', 'हो': 'ho', 'हूँ': 'hoon', 'रहे': 'rahe',
-    'रहा': 'raha', 'रही': 'rahi', 'कर': 'kar', 'किया': 'kiya', 'गए': 'gaye',
+    'के': 'kay', 'की': 'kee', 'का': 'kaa', 'को': 'koh', 'से': 'say', 'में': 'may',
+    'पर': 'par', 'तक': 'tak', 'ने': 'nay', 'भी': 'bhee', 'ही': 'hee', 'तो': 'toh',
+    'ना': 'na', 'नहीं': 'naheen', 'है': 'hai', 'हैं': 'hain', 'था': 'thaa',
+    'थी': 'thee', 'थे': 'thay', 'हो': 'ho', 'हूँ': 'hoon', 'मैं': 'mai', 'एक': 'aik',
+    'रहे': 'rahe', 'रहा': 'raha', 'रही': 'rahi', 'कर': 'kar', 'किया': 'kiya', 'गए': 'gaye',
     'गया': 'gaya', 'गई': 'gayi', 'हम': 'hum', 'तुम': 'tum', 'आप': 'aap',
     'वो': 'woh', 'ये': 'yeh', 'जो': 'jo', 'अब': 'ab', 'जब': 'jab', 'तब': 'tab',
-    'कब': 'kab', 'सब': 'sab', 'क्या': 'kya', 'क्यों': 'kyun', 'कहाँ': 'kahan',
-    'यहाँ': 'yahan', 'वहाँ': 'wahan', 'जहाँ': 'jahan', 'धुआँ': 'dhuan',
-    'मुस्कान': 'muskaan', 'राज़': 'raaz', 'किताब': 'kitaab', 'खुली': 'khuli', 'खुला': 'khula', 'खुले': 'khule', 'खुलना': 'khulna', 'सिर्फ़': 'sirf', 'सिर्फ': 'sirf',
-    'रूह': 'rooh', 'दफ़न': 'dafan', 'जज़्बात': 'jazbaat', 'कोई': 'koi',
-    'सुनने': 'sunne', 'वाला': 'waala', 'वाली': 'waali', 'वाले': 'waale',
+    'कब': 'kab', 'सब': 'sab', 'क्या': 'kya', 'क्यों': 'kyun', 'कहाँ': 'kahaan',
+    'यहाँ': 'yahaan', 'वहाँ': 'wahaan', 'जहाँ': 'jahaan', 'धुआँ': 'dhuan',
+    'गुज़ारिशों': 'guzaarisho', 'गुजारिशों': 'gujaarisho',
+    'हाथ': 'haath', 'आता': 'aataa', 'आती': 'aatee', 'आते': 'aatay',
+    'हर': 'har', 'लम्हा': 'lamhaa', 'लम्हों': 'lamhon', 'हसीं': 'haseen', 'हसीन': 'haseen',
+    'लगता': 'lagtaa', 'लगती': 'lagtee', 'लगते': 'lagtay',
+    'डूबकर': 'doob kar', 'मुस्कुराकर': 'muskuraa kar', 'बैठकर': 'baith kar',
+    'सुनकर': 'sun kar', 'देखकर': 'dekh kar', 'सोचकर': 'soch kar', 'बहाकर': 'bahaa kar',
+    'आज': 'aaj', 'कुछ': 'kuchh', 'भरे': 'bharay', 'राहों': 'raahon',
+    'मुस्कान': 'muskaan', 'राज़': 'raaz', 'किताब': 'kitaab', 'खुली': 'khulee', 'खुला': 'khulaa', 'खुले': 'khulay', 'खुलना': 'khulna', 'सिर्फ़': 'sirf', 'सिर्फ': 'sirf',
+    'रूह': 'rooh', 'दफ़न': 'dafan', 'दफ़्न': 'dafan', 'जज़्बात': 'jazbaat', 'कोई': 'koee',
+    'ज़िगर': 'jigar', 'तल्ख़': 'talkh', 'मुंतज़िर': 'muntazir', 'शफ़क़': 'shafaq',
+    'सुनने': 'sunne', 'वाला': 'waala', 'वाली': 'waali', 'वाले': 'waale', 'पीछे': 'peechhay',
     'ख़ुद': 'khud', 'तकरार': 'takraar', 'साथ': 'saath', 'छूटना': 'chhootna',
-    'दस्तूर': 'dastoor', 'अकेले': 'akele', 'अकेला': 'akela', 'रहना': 'rahna',
-    'ग़ुरूर': 'guroor', 'दिल': 'dil', 'ज़िद': 'zid', 'बस': 'bas', 'इतनी': 'itni',
+    'दस्तूर': 'dastoor', 'अकेले': 'akele', 'अकेला': 'akela', 'रहना': 'rehna',
+    'ग़ुरूर': 'guroor', 'दिल': 'dil', 'ज़िद': 'zidd', 'बस': 'bas', 'इतनी': 'itni',
     'इतना': 'itna', 'इतने': 'itne', 'सी': 'si', 'सा': 'sa', 'जिगर': 'jigar',
     'पास': 'paas', 'ज़रूर': 'zaroor', 'ज़िंदगी': 'zindagi', 'नज़र': 'nazar',
-    'नज़रें': 'nazrein', 'इंतज़ार': 'intezaar', 'ग़ज़ल': 'ghazal', 'ख़ामोशी': 'khamoshi',
-    'ख़ामोश': 'khamosh', 'ख़्वाब': 'khwaab', 'ख़याल': 'khayaal', 'ख़ुदा': 'khuda',
+    'नज़रें': 'nazrein', 'इंतज़ार': 'intezaar', 'ग़ज़ल': 'ghazal', 'ख़ामोशी': 'khaamoshi',
+    'ख़ामोश': 'khaamosh', 'ख़्वाब': 'khwaab', 'ख़याल': 'khayaal', 'ख़ुदा': 'khuda',
     'ग़म': 'gham', 'इश्क़': 'ishq', 'शौक़': 'shauq', 'क़सम': 'qasam', 'वक़्त': 'waqt',
     'हक़ीक़त': 'haqeeqat', 'शायरी': 'shayari', 'शायर': 'shayar', 'महफ़िल': 'mehfil',
     'आँखों': 'aankhon', 'आँखें': 'aankhen', 'आँसू': 'aansoo', 'प्यार': 'pyaar',
     'मोहब्बत': 'mohabbat', 'दर्द': 'dard', 'याद': 'yaad', 'यादें': 'yaadein',
     'बात': 'baat', 'बातें': 'baatein', 'रात': 'raat', 'रातें': 'raatein',
     'ज़ुल्फ़ें': 'zulfein', 'ज़ुल्फ़': 'zulf', 'साफ़': 'saaf', 'माफ़': 'maaf',
-    'आसमान': 'aasmaan', 'ज़मीन': 'zameen', 'एहसास': 'ehsaas'
+    'आसमान': 'aasmaan', 'ज़मीन': 'zameen', 'एहसास': 'ehsaas', 'एह्सास': 'ehsaas',
+    'मोहताज': 'mohtaaj', 'मोहताज़': 'mohtaaj', 'मोह्ताज': 'mohtaaj', 'मोहताजी': 'mohtaajee',
+    'नब्ज़': 'nabz', 'नब्ज': 'nabj', 'नब्ज़्': 'nabz',
+    'राख': 'raakh', 'छोड़': 'chhod', 'फिसल': 'fisal', 'फ़िसल': 'fisal',
+    'रहम-ओ-करम': 'reham-o-karam', 'रहमो करम': 'reham-o-karam', 'रहम': 'reham', 'करम': 'karam',
+    'मेहमान': 'mehmaan', 'मेह्मान': 'mehmaan', 'रहमत': 'rehmat', 'रेह्मत': 'rehmat',
+    'सोहबत': 'sohbat', 'सोह्बत': 'sohbat', 'शहज़ादा': 'shehzaada', 'शेह्ज़ादा': 'shehzaada'
 }
 
 D2R_CONSONANTS: dict[str, str] = {
@@ -1069,6 +926,21 @@ def devanagari_to_roman_hinglish(text: str) -> str:
             result.append(D2R_WORD_DICT[clean])
             continue
 
+        if '-ए-' in clean:
+            parts = [devanagari_to_roman_hinglish(p) for p in clean.split('-ए-') if p]
+            result.append('-e-'.join(parts))
+            continue
+
+        if (
+            clean.endswith('कर')
+            and len(clean) >= 5
+            and clean not in _NON_CONJUNCTIVE_KAR_WORDS
+            and not clean.endswith(('ोकर', 'ौकर'))
+        ):
+            stem_rom = devanagari_to_roman_hinglish(clean[:-2])
+            result.append(f"{stem_rom} kar")
+            continue
+
         if clean in {',', '،'}:
             result.append(',')
             continue
@@ -1113,7 +985,15 @@ def devanagari_to_roman_hinglish(text: str) -> str:
                         word.append(c_str + 'an')
                         i += 2
                     elif nxt in D2R_CONSONANTS or nxt in D2R_VOWELS:
-                        word.append(c_str + 'a')
+                        # Hindi medial schwa deletion before C+V syllables (e.g. लगता -> lagtaa, करता -> kartaa)
+                        drop_schwa = (
+                            i > 0
+                            and nxt in D2R_CONSONANTS
+                            and chars[i - 1] != '्'
+                            and i + 2 < n
+                            and chars[i + 2] in D2R_MATRAS
+                        )
+                        word.append(c_str if drop_schwa else (c_str + 'a'))
                         i += 1
                     else:
                         word.append(c_str)

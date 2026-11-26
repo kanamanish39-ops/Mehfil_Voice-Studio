@@ -30,80 +30,247 @@ dil ki zid bas itni si hai ab,
 jo jigar ke paas hai... wo apna zaroor hai.`
 };
 
-const EMOTION_INFO = {
-  late_night_mehfil: {
-    badge: "🌙 महफ़िल-ए-शब",
-    desc: "Intimate late-night recitation — calm conversational pace (-10% rate, -1Hz pitch) and gentle couplet lift.",
-    speed: 0.90,
-    pitch: -1
-  },
-  dard_tanhai: {
-    badge: "🥀 दर्द-ओ-तन्हाई",
-    desc: "Deep heartbreak & solitude — unhurried reflective pace (-17% rate, -3Hz pitch) and extended emotional silences.",
-    speed: 0.83,
-    pitch: -3
-  },
-  mushaira_stage: {
-    badge: "🎭 मुशायरा अंदाज़",
-    desc: "Expressive live stage delivery — confident projected setup (-4% rate, +2Hz pitch) and resonant punchline landing.",
-    speed: 0.96,
-    pitch: 2
-  },
-  sargoshi: {
-    badge: "🤫 सरगोशी",
-    desc: "Soft midnight confessional — gentle whisper-like intimacy (-15% rate, -2Hz pitch) and measured pauses.",
-    speed: 0.85,
-    pitch: -2
-  }
-};
-
-const PERSONA_STYLES = [
-  { id: "late_night_mehfil", icon: "🌙", title: "महफ़िल-ए-शब", desc: "Late-night soulful cadence" },
-  { id: "dard_tanhai", icon: "🥀", title: "दर्द-ओ-तन्हाई", desc: "Heartbreak & mourning" },
-  { id: "mushaira_stage", icon: "🎭", title: "मुशायरा अंदाज़", desc: "Stage projection & punchline" },
-  { id: "sargoshi", icon: "🤫", title: "सरगोशी", desc: "Whispering close-mic" }
-];
+// Global UI & Config Options
 
 const SOUNDSCAPES = [
-  { id: "rain_night", icon: "🌧️", title: "Midnight Rain", subtitle: "मध्यरात्रि वर्षा" },
-  { id: "tanpura_mehfil", icon: "🎻", title: "Tanpura & Sarangi", subtitle: "तानपूरा व सारंगी" },
-  { id: "guitar_vinyl", icon: "🎸", title: "Guitar & Vinyl", subtitle: "विंटेज गिटार" },
-  { id: "bansuri_night", icon: "🪈", title: "Bansuri Flute", subtitle: "बाँसुरी व शांत पवन" },
-  { id: "sad_piano", icon: "🎹", title: "Felt Piano", subtitle: "दर्द भरा फेल्ट पियानो" },
-  { id: "cello_dramatic", icon: "🎼", title: "Deep Cello", subtitle: "सिनेमैटिक ताल" },
+  { id: "khamoshi", icon: "🌫️", title: "khamoshi", subtitle: "khamoshi" },
+  { id: "rain-and-tears", icon: "🌧️", title: "rain-and-tears", subtitle: "rain-and-tears" },
+  { id: "real_shayari", icon: "🎙️", title: "Real Shayari", subtitle: "Real Shayari" },
+  { id: "sad_piano", icon: "🎹", title: "Sad Piano", subtitle: "Sad Piano" },
+  { id: "sad-lofi", icon: "🎧", title: "sad-lofi", subtitle: "sad-lofi" },
+  { id: "when-it-rains", icon: "☔", title: "when-it-rains", subtitle: "when-it-rains" },
+  { id: "acoustic_guitar", icon: "🎸", title: "Acoustic Guitar", subtitle: "विंटेज गिटार" },
+  { id: "mehfil_piano", icon: "🎹", title: "Mehfil Piano", subtitle: "फेल्ट पियानो" },
+  { id: "sitar_tanpura", icon: "🪕", title: "Sad Sitar", subtitle: "दर्द सितार" },
   { id: "none", icon: "🔇", title: "None (Acapella)", subtitle: "No BGM" }
 ];
 
-const CLIPCHAMP_PRESETS = {
-  extra_low: { pitch: -8, speed: 0.82 },
-  low: { pitch: -4, speed: 0.85 },
-  default: { pitch: 0, speed: 0.90 },
-  high: { pitch: 4, speed: 0.92 }
-};
-
 // Global State
 let allVoices = [];
+let voicesList = allVoices; // Global alias
 let selectedVoiceId = "hi-IN-MadhurNeural"; // Default to Madhur
 let activeVoiceFilter = "all";
 let activeVoiceSearch = "";
 let pinnedVoiceIds = []; // Backward compatible alias for mehfil_fav_voices
-let currentAuditionVoiceId = null;
 let currentAudioUrl = "";
-let debounceFormatTimer = null;
-let autoFormatEnabled = false; // Default OFF as specified
-let activePersona = "late_night_mehfil";
+let currentRecitedText = "";
+let currentRecitedScriptMode = "hindi";
+
+// Social Post & Reel Canvas State
+let postTheme = "parchment";           // 'parchment' | 'midnight' | 'mehfil' | 'custom'
+let postCustomOverlay = "dark";        // 'dark' | 'parchment'
+let postCustomBgDataUrl = "";
+let postCustomBgImage = null;
+let poetHandle = "";
+let cachedReelExport = { key: "", data: null };
+
+// Sanitize stale browser localStorage keys on startup
+function sanitizeLocalStorage() {
+  try {
+    const validEmotions = new Set([
+      "neutral", "happy", "sad", "romantic", "angry", "whispering",
+      "excited", "calm", "serious", "friendly", "fearful", "narration"
+    ]);
+    const validIntensities = new Set(["subtle", "balanced", "expressive"]);
+    const validBgms = new Set([
+      "khamoshi", "rain-and-tears", "real_shayari", "sad_piano",
+      "sad-lofi", "when-it-rains", "acoustic_guitar", "mehfil_piano",
+      "sitar_tanpura", "none"
+    ]);
+
+    const voiceMigrationMap = {
+      "dhruv": "dhruv-indian-narrator",
+      "dhruv-narrator": "dhruv-indian-narrator",
+      "kabir": "kabir-dramatic-narrator",
+      "kabir-dramatic": "kabir-dramatic-narrator",
+      "ur-PK-AsadNeural": "kabir-dramatic-narrator",
+      "asad": "kabir-dramatic-narrator",
+      "rohan": "en-IN-PrabhatNeural",
+      "prabhat": "en-IN-PrabhatNeural",
+      "aarav": "en-IN-AaravNeural",
+      "hi-IN-AaravNeural": "en-IN-AaravNeural",
+      "ananya": "en-IN-AnanyaNeural",
+      "hi-IN-AnanyaNeural": "en-IN-AnanyaNeural",
+      "en-IN-NeerjaExpressiveNeural": "en-IN-AnanyaNeural",
+      "meera": "meera-classical",
+      "kavya": "meera-classical",
+      "hi-IN-KavyaNeural": "meera-classical",
+      "kunal": "jay-poetic-ai",
+      "hi-IN-KunalNeural": "jay-poetic-ai",
+      "rehaan": "kabir-dramatic-narrator",
+      "hi-IN-RehaanNeural": "kabir-dramatic-narrator"
+    };
+
+    const bgmMigrationMap = {
+      "guitar_vinyl": "acoustic_guitar",
+      "tanpura_mehfil": "sitar_tanpura",
+      "sad_sitar": "sitar_tanpura"
+    };
+
+    const storedEmo = localStorage.getItem("mehfil_emotion");
+    if (!storedEmo || !validEmotions.has(storedEmo)) {
+      localStorage.setItem("mehfil_emotion", "neutral");
+      currentEmotion = "neutral";
+    }
+
+    const storedInt = localStorage.getItem("mehfil_intensity");
+    if (!storedInt || !validIntensities.has(storedInt)) {
+      localStorage.setItem("mehfil_intensity", "balanced");
+      currentEmotionIntensity = "balanced";
+    }
+
+    localStorage.removeItem("mehfil_reciter_accent");
+
+    const favVoicesRaw = localStorage.getItem("mehfil_fav_voices");
+    if (favVoicesRaw) {
+      const parsed = JSON.parse(favVoicesRaw);
+      if (Array.isArray(parsed)) {
+        const cleaned = [...new Set(parsed.map(id => voiceMigrationMap[id] || id))].slice(0, 1);
+        localStorage.setItem("mehfil_fav_voices", JSON.stringify(cleaned));
+        localStorage.setItem("mehfil_pinned_voices", JSON.stringify(cleaned));
+      }
+    }
+
+    const favEmotionsRaw = localStorage.getItem("mehfil_fav_emotions");
+    if (favEmotionsRaw) {
+      const parsed = JSON.parse(favEmotionsRaw);
+      if (Array.isArray(parsed)) {
+        const cleanedEmos = [...new Set(parsed.filter(id => validEmotions.has(id)))].slice(0, 1);
+        localStorage.setItem("mehfil_fav_emotions", JSON.stringify(cleanedEmos));
+      }
+    }
+
+    const favBgmsRaw = localStorage.getItem("mehfil_fav_bgms");
+    if (favBgmsRaw) {
+      const parsed = JSON.parse(favBgmsRaw);
+      if (Array.isArray(parsed)) {
+        const cleanedBgms = [...new Set(
+          parsed
+            .filter(id => id !== "cello_dramatic" && id !== "deep_cello")
+            .map(id => bgmMigrationMap[id] || id)
+            .filter(id => validBgms.has(id))
+        )].slice(0, 1);
+        localStorage.setItem("mehfil_fav_bgms", JSON.stringify(cleanedBgms));
+      }
+    }
+  } catch (e) {
+    console.warn("localStorage sanitization note:", e);
+  }
+}
+
+// Expressive 12-Emotion State
+let currentEmotion = localStorage.getItem("mehfil_emotion") || "neutral";
+let currentEmotionIntensity = localStorage.getItem("mehfil_intensity") || "balanced";
+
+const CRIKK_12_EMOTIONS = {
+  neutral: { name: "Neutral", shortLabel: "Neutral", badge: "😐 सामान्य", icon: "😐", title: "Neutral (सामान्य) — Balanced natural studio cadence", methodDesc: "Neutral • Balanced natural meter & clean studio delivery" },
+  happy: { name: "Happy", shortLabel: "Happy", badge: "😊 ख़ुशी", icon: "😊", title: "Happy (ख़ुशी) — Warm radiance & bright uplifted meter", methodDesc: "Happy • Uplifted radiant flow (+5%/+2Hz, +0.7dB presence)" },
+  sad: { name: "Sad", shortLabel: "Sad", badge: "🥀 ग़मगीन", icon: "🥀", title: "Sad (दर्द-ओ-ग़म) — Slow heavy Dard cadence & deep waqfa pauses", methodDesc: "Sad • Slow Dard cadence (-9%/-3Hz, -1.8dB) & deep waqfa pauses" },
+  romantic: { name: "Romantic", shortLabel: "Romantic", badge: "❤️ इश्किया", icon: "❤️", title: "Romantic (महफ़िल / इश्किया) — Velvet Mehfil cadence with tender drop on landing", methodDesc: "Romantic • Velvet Mehfil flow (-6%, -1.2dB) & tender landing" },
+  angry: { name: "Angry", shortLabel: "Angry", badge: "🔥 ग़ुस्सा", icon: "🔥", title: "Angry (ग़ुस्सा / जोश) — Fiery brisk tempo & punchy projection", methodDesc: "Angry • Fiery brisk Josh delivery (+11%/+3Hz, +1.5dB)" },
+  whispering: { name: "Whispering", shortLabel: "Whisper", badge: "🤫 सरगोशी", icon: "🤫", title: "Whispering (सरगोशी) — Hushed close-mic intimate whisper", methodDesc: "Whispering • Intimate Sargoshi close-mic delivery (-8%, -4.5dB)" },
+  excited: { name: "Excited", shortLabel: "Excited", badge: "🤩 जोश", icon: "🤩", title: "Excited (उमंग) — Sparkling brisk tempo & enthusiastic rise", methodDesc: "Excited • Sparkling upbeat cadence (+10%/+3Hz, +1.4dB)" },
+  calm: { name: "Calm", shortLabel: "Calm", badge: "😌 सुकून", icon: "😌", title: "Calm (सुकून) — Tranquil soothing breaths & unhurried pauses", methodDesc: "Calm • Tranquil Sukoon flow (-6%, -1.0dB) & soothing pauses" },
+  serious: { name: "Serious", shortLabel: "Serious", badge: "⚖️ संजीदा", icon: "⚖️", title: "Serious (संजीदा) — Grave dignified authority & steady chest weight", methodDesc: "Serious • Grave Sanjida gravitas (-4%/-2Hz, +0.4dB chest weight)" },
+  friendly: { name: "Friendly", shortLabel: "Friendly", badge: "🤝 दोस्ताना", icon: "🤝", title: "Friendly (दोस्ताना) — Warm conversational closeness", methodDesc: "Friendly • Warm conversational clarity (+2%/+1Hz, +0.2dB)" },
+  fearful: { name: "Fearful", shortLabel: "Fearful", badge: "😨 ख़ौफ़", icon: "😨", title: "Fearful (ख़ौफ़ / सिहरन) — Tense apprehensive hushed pauses", methodDesc: "Fearful • Tense apprehensive breath phrasing (+3%/+2Hz, -1.5dB)" },
+  narration: { name: "Narration", shortLabel: "Narrate", badge: "🎙️ दास्तान", icon: "🎙️", title: "Narration (मुशायरा / दास्तानगोई) — Commanding stage arc & poised landing", methodDesc: "Narration • Stage Dastangoi arc (+3Hz lift to -3Hz landing, +0.5dB)" }
+};
+
+function renderEmotionPills() {
+  const container = document.getElementById("emotionPillsGrid");
+  if (!container) return;
+
+  const entries = Object.entries(CRIKK_12_EMOTIONS);
+  container.innerHTML = entries.map(([key, info]) => {
+    const isSelected = (key === currentEmotion);
+    const isFav = mehfil_fav_emotions.includes(key);
+    return `
+      <div id="emo-pill-${key}" class="emotion-pill ${isSelected ? "is-active" : ""} px-1.5 py-0.5 rounded-md border flex items-center justify-between gap-1" title="${escapeHtmlAttr(info.title || info.name)}">
+        <button type="button" onclick="setEmotion('${key}')" aria-pressed="${isSelected}"
+          class="flex-1 min-w-0 flex items-center gap-1 text-left text-[10px] py-0.5 cursor-pointer truncate rounded ${isSelected ? "font-bold text-[#7C2D12]" : "font-medium text-[#4A3D33]"}">
+          <span class="shrink-0">${info.icon}</span>
+          <span class="truncate">${escapeHtmlAttr(info.shortLabel || info.name)}</span>
+        </button>
+        <button type="button" onclick="toggleFavEmotion('${key}', event)" aria-pressed="${isFav}"
+          aria-label="${isFav ? "Remove" : "Set"} ${escapeHtmlAttr(info.name)} as favorite emotion"
+          title="${isFav ? "Unpin favorite emotion" : "Set as favorite emotion (deselects previous)"}"
+          class="fav-star-btn text-[11px] leading-none shrink-0 cursor-pointer ${isFav ? "is-fav" : "not-fav"}">
+          ${isFav ? "★" : "☆"}
+        </button>
+      </div>
+    `;
+  }).join("");
+}
+
+function setEmotion(emotionKey) {
+  if (!emotionKey) return;
+  const resolvedKey = Object.prototype.hasOwnProperty.call(CRIKK_12_EMOTIONS, emotionKey) ? emotionKey : "neutral";
+  currentEmotion = resolvedKey;
+  try {
+    localStorage.setItem("mehfil_emotion", resolvedKey);
+  } catch (e) {}
+
+  updateEmotionEngineUI();
+
+  const sel = document.getElementById("emotionSelect");
+  if (sel) sel.value = resolvedKey;
+}
+
+function setEmotionIntensity(intensityKey) {
+  if (!intensityKey) return;
+  currentEmotionIntensity = intensityKey;
+  try {
+    localStorage.setItem("mehfil_intensity", intensityKey);
+  } catch (e) {}
+
+  updateEmotionEngineUI();
+}
+
+function updateEmotionEngineUI() {
+  renderEmotionPills();
+
+  const info = CRIKK_12_EMOTIONS[currentEmotion] || { name: currentEmotion };
+  const badge = document.getElementById("activeEmotionBadge");
+  if (badge) {
+    badge.innerText = info.name || currentEmotion;
+  }
+
+  const hintEl = document.getElementById("activeEmotionMethodHint");
+  if (hintEl) {
+    const intLabel = currentEmotionIntensity.charAt(0).toUpperCase() + currentEmotionIntensity.slice(1);
+    hintEl.innerText = `${info.methodDesc || info.title || info.name} [${intLabel}]`;
+  }
+
+  document.querySelectorAll(".emotion-intensity-pill").forEach(el => el.classList.remove("is-active"));
+  const activeIntBtn = document.getElementById(`intensity-${currentEmotionIntensity}`);
+  if (activeIntBtn) activeIntBtn.classList.add("is-active");
+
+  const scrollBox = document.getElementById("emotionScrollContainer");
+  const activePill = document.getElementById(`emo-pill-${currentEmotion}`);
+  if (scrollBox && activePill && scrollBox.scrollHeight > scrollBox.clientHeight) {
+    const boxRect = scrollBox.getBoundingClientRect();
+    const pillRect = activePill.getBoundingClientRect();
+    if (pillRect.top < boxRect.top) {
+      scrollBox.scrollTop -= (boxRect.top - pillRect.top + 4);
+    } else if (pillRect.bottom > boxRect.bottom) {
+      scrollBox.scrollTop += (pillRect.bottom - boxRect.bottom + 4);
+    }
+  }
+}
 
 // 3-Step Voice Filter State (1: Gender -> 2: Language -> 3: My Picks)
 let voiceGenderFilter = "all";   // 'all', 'male', 'female'
 let voiceLangFilter = "all";     // 'all', 'hindi', 'urdu', 'hinglish'
 let voiceMyPicksOnly = false;    // boolean toggle
 
-// Persistent 3-Pillar Favorites State
+// Persistent 3-Pillar Single-Select Favorites State (max 1 favorite per category)
 let mehfil_fav_voices = [];
+let mehfil_fav_emotions = [];
 let mehfil_fav_bgms = [];
-let mehfil_fav_styles = [];
 let soundscapeFavFilterActive = false;
 let favToastTimer = null;
+let jayProfileCache = null;
 
 // Web Audio API & Waveform Canvas State
 let audioCtx = null;
@@ -116,51 +283,42 @@ let isSoundscapeTesting = false;
 
 // Initialize
 document.addEventListener("DOMContentLoaded", () => {
+  sanitizeLocalStorage();
+  initPostCanvasStudio();
   initFavoritesManager();
+  initAddVoiceDialog();
+  initFavoritesDialog();
 
+  initHinglishConverter();
   fetchConfig();
   loadVoices(false);
-  updateAutoFormatUI();
+  updateEmotionEngineUI();
   updateScriptCounters();
-  renderPersonaCards();
   renderSoundscapePills();
 
   const rawInput = document.getElementById("rawInput");
 
   // Raw Input keystroke listeners
   rawInput.addEventListener("input", () => {
+    saveRawScriptDraft(rawInput.value);
     updateScriptCounters();
-
-    const text = rawInput.value;
-    const isLatin = /[a-zA-Z]/.test(text);
-    const notice = document.getElementById("hinglishNotice");
-    if (isLatin && text.trim().length > 3) {
-      notice.classList.remove("hidden");
-    } else {
-      notice.classList.add("hidden");
-    }
-
-    // Auto-trigger format after 700ms if autoFormatEnabled is ON
-    clearTimeout(debounceFormatTimer);
-    if (text.trim().length > 5 && autoFormatEnabled) {
-      document.getElementById("syncIndicator").classList.remove("hidden");
-      debounceFormatTimer = setTimeout(() => {
-        prepareScript(true);
-      }, 700);
-    } else {
-      document.getElementById("syncIndicator").classList.add("hidden");
-    }
+    onRawScriptChanged(rawInput.value);
   });
 
-  // Global shortcuts (Ctrl+Enter to generate, Alt+F for 1-click Fav, Esc to close modal)
+  // Global shortcuts (Ctrl+Enter to generate, Alt+F for Favorites popup, Esc to close modal)
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
       generateSpeech();
     } else if (e.altKey && (e.key === "f" || e.key === "F")) {
       e.preventDefault();
-      quickFavAndStart();
+      openFavoritesDialog();
     } else if (e.key === "Escape") {
+      const favDlg = document.getElementById("favoritesDialog");
+      const addDlg = document.getElementById("addVoiceDialog");
+      if ((favDlg && favDlg.open) || (addDlg && addDlg.open)) {
+        return; // Native top-layer modal handles Esc natively
+      }
       const modal = document.getElementById("recitationModal");
       if (modal && !modal.classList.contains("hidden")) {
         closeRecitationModal();
@@ -174,100 +332,166 @@ document.addEventListener("DOMContentLoaded", () => {
   setupCustomAudioPlayer();
   setupWaveformCanvas();
 
-  // Setup Audition Audio Player Listeners
-  const auditionAudio = document.getElementById("voiceAuditionAudio");
-  if (auditionAudio) {
-    auditionAudio.addEventListener("ended", () => {
-      resetAuditionButtons();
-      currentAuditionVoiceId = null;
-    });
-    auditionAudio.addEventListener("pause", () => {
-      if (auditionAudio.currentTime >= auditionAudio.duration - 0.1 || auditionAudio.paused) {
-        resetAuditionButtons();
-        currentAuditionVoiceId = null;
-      }
-    });
-    auditionAudio.addEventListener("error", (e) => {
-      console.warn("Audition audio error:", e);
-      resetAuditionButtons();
-      currentAuditionVoiceId = null;
-    });
-  }
-
   // Sliders, soundscape and default sample
+  const speedSlider = document.getElementById("speedSlider");
+  const pitchSlider = document.getElementById("pitchSlider");
+  if (speedSlider) speedSlider.value = "1.00";
+  if (pitchSlider) pitchSlider.value = "0";
   updateSpeedPitchBadges();
   updateSoundscapeVolumeBadge();
-  loadSample('dard');
+  let savedRawScript = null;
+  try {
+    savedRawScript = localStorage.getItem("mehfil_raw_script");
+  } catch (e) {}
+  if (savedRawScript !== null) {
+    rawInput.value = savedRawScript;
+    updateScriptCounters();
+    onRawScriptChanged(savedRawScript);
+  } else {
+    loadSample('dard');
+  }
 });
 
+function _getFavoriteStore(category) {
+  const stores = {
+    voices: {
+      list: mehfil_fav_voices,
+      key: "mehfil_fav_voices",
+      mirrorKey: "mehfil_pinned_voices",
+      getLabel: (id) => {
+        const v = allVoices.find(x => x.id === id);
+        return v ? (v.short_name || v.name || id) : id;
+      },
+      render: renderVoiceCards
+    },
+    emotions: {
+      list: mehfil_fav_emotions,
+      key: "mehfil_fav_emotions",
+      getLabel: (id) => CRIKK_12_EMOTIONS[id]?.name || id,
+      render: renderEmotionPills
+    },
+    bgms: {
+      list: mehfil_fav_bgms,
+      key: "mehfil_fav_bgms",
+      getLabel: (id) => SOUNDSCAPES.find(s => s.id === id)?.title || id,
+      render: renderSoundscapePills
+    }
+  };
+  return stores[category] || null;
+}
+
+function toggleSingleFavorite(category, itemId, e) {
+  if (e) e.stopPropagation();
+  const store = _getFavoriteStore(category);
+  if (!store || !itemId) return;
+
+  const previousId = store.list[0] || null;
+  const label = store.getLabel(itemId);
+
+  if (previousId === itemId) {
+    store.list.splice(0, store.list.length);
+    saveFavorites(category);
+    showFavToast(`Removed ${label} from Favorites`, false);
+  } else {
+    store.list.splice(0, store.list.length, itemId);
+    saveFavorites(category);
+    if (previousId) {
+      const prevLabel = store.getLabel(previousId);
+      showFavToast(`★ Selected ${label} as Favorite (deselected ${prevLabel})`, true);
+    } else {
+      showFavToast(`★ Added ${label} to Favorites`, true);
+    }
+  }
+
+  store.render();
+  const dlg = document.getElementById("favoritesDialog");
+  if (dlg && dlg.open) renderFavoritesDialog();
+}
+
+function toggleFavEmotion(emotionKey, e) {
+  toggleSingleFavorite("emotions", emotionKey, e);
+}
+
 // =============================================================================
-// Persistent Favorites Manager (localStorage)
+// Persistent Favorites Manager (localStorage — 1 Favorite Per Category)
 // =============================================================================
 function initFavoritesManager() {
   try {
-    // 1. Voices
+    // 1. Voices (single-select)
     const savedVoices = localStorage.getItem("mehfil_fav_voices");
     if (savedVoices) {
-      mehfil_fav_voices = JSON.parse(savedVoices);
+      mehfil_fav_voices = JSON.parse(savedVoices).slice(0, 1);
     } else {
-      // Migrate from old pinned voices if present
       const oldPins = localStorage.getItem("mehfil_pinned_voices");
       if (oldPins) {
-        mehfil_fav_voices = JSON.parse(oldPins);
+        mehfil_fav_voices = JSON.parse(oldPins).slice(0, 1);
         localStorage.setItem("mehfil_fav_voices", JSON.stringify(mehfil_fav_voices));
       }
     }
     pinnedVoiceIds = mehfil_fav_voices;
 
-    // 2. Soundscapes (BGMs)
+    // 2. Emotions (single-select)
+    const savedEmotions = localStorage.getItem("mehfil_fav_emotions");
+    if (savedEmotions) {
+      mehfil_fav_emotions = JSON.parse(savedEmotions).filter(id => Object.prototype.hasOwnProperty.call(CRIKK_12_EMOTIONS, id)).slice(0, 1);
+      localStorage.setItem("mehfil_fav_emotions", JSON.stringify(mehfil_fav_emotions));
+    }
+
+    // 3. Soundscapes (BGMs, single-select)
     const savedBgms = localStorage.getItem("mehfil_fav_bgms");
     if (savedBgms) {
-      mehfil_fav_bgms = JSON.parse(savedBgms);
+      const legacyMap = {
+        "guitar_vinyl": "acoustic_guitar",
+        "tanpura_mehfil": "sitar_tanpura",
+        "sad_sitar": "sitar_tanpura"
+      };
+      const validIds = new Set(SOUNDSCAPES.map(s => s.id));
+      mehfil_fav_bgms = JSON.parse(savedBgms)
+        .filter(id => id !== "cello_dramatic" && id !== "deep_cello")
+        .map(id => legacyMap[id] || id)
+        .filter(id => validIds.has(id))
+        .slice(0, 1);
+      localStorage.setItem("mehfil_fav_bgms", JSON.stringify(mehfil_fav_bgms));
     }
 
-    // 3. Poet Reciter Styles
-    const savedStyles = localStorage.getItem("mehfil_fav_styles");
-    if (savedStyles) {
-      mehfil_fav_styles = JSON.parse(savedStyles);
-    }
-
-    // Pre-select user's #1 favorites on fresh page load if present
+    // Pre-select user's pinned favorites on fresh page load if present
     if (mehfil_fav_voices.length > 0) {
       selectedVoiceId = mehfil_fav_voices[0];
     }
-    if (mehfil_fav_styles.length > 0) {
-      activePersona = mehfil_fav_styles[0];
-      const sel = document.getElementById("emotionSelect");
-      if (sel) sel.value = activePersona;
+    if (mehfil_fav_emotions.length > 0) {
+      currentEmotion = mehfil_fav_emotions[0];
+      localStorage.setItem("mehfil_emotion", currentEmotion);
+      const emoSel = document.getElementById("emotionSelect");
+      if (emoSel) emoSel.value = currentEmotion;
     }
-    if (mehfil_fav_bgms.length > 0) {
-      const sel = document.getElementById("soundscapeSelect");
-      if (sel) sel.value = mehfil_fav_bgms[0];
+    const bgmSel = document.getElementById("soundscapeSelect");
+    if (bgmSel) {
+      bgmSel.value = mehfil_fav_bgms.length > 0 ? mehfil_fav_bgms[0] : "khamoshi";
     }
   } catch (e) {
     console.warn("Could not initialize favorites from localStorage:", e);
   }
 
   updateFavoritesBadges();
-  updateLoadFavoritesBtnVisibility();
 }
 
 function saveFavorites(category) {
+  const store = _getFavoriteStore(category);
+  if (!store) return;
   try {
+    const normalized = store.list.slice(0, 1);
+    store.list.splice(0, store.list.length, ...normalized);
+    localStorage.setItem(store.key, JSON.stringify(store.list));
+    if (store.mirrorKey) {
+      localStorage.setItem(store.mirrorKey, JSON.stringify(store.list));
+    }
     if (category === "voices") {
-      localStorage.setItem("mehfil_fav_voices", JSON.stringify(mehfil_fav_voices));
-      localStorage.setItem("mehfil_pinned_voices", JSON.stringify(mehfil_fav_voices));
       pinnedVoiceIds = mehfil_fav_voices;
-    } else if (category === "bgms") {
-      localStorage.setItem("mehfil_fav_bgms", JSON.stringify(mehfil_fav_bgms));
-    } else if (category === "styles") {
-      localStorage.setItem("mehfil_fav_styles", JSON.stringify(mehfil_fav_styles));
     }
   } catch (e) {
     console.warn("Could not save favorites:", e);
   }
   updateFavoritesBadges();
-  updateLoadFavoritesBtnVisibility();
 }
 
 function showFavToast(message, isAdded = true) {
@@ -294,12 +518,20 @@ function hideFavToast() {
   if (toast) toast.classList.add("hidden");
 }
 
+function escapeHtmlAttr(val) {
+  return String(val || "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function escapeJsArg(val) {
+  return escapeHtmlAttr(String(val || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'"));
+}
+
 function updateFavoritesBadges() {
-  // Voice Fav Filter Label & Step 3 My Picks Label
-  const voiceFavLabel = document.getElementById("voiceFavFilterLabel");
-  if (voiceFavLabel) {
-    voiceFavLabel.innerText = `★ Favorites (${mehfil_fav_voices.length})`;
-  }
+  // Step 3 My Picks Label
   const voiceMyPicksLabel = document.getElementById("voiceMyPicksLabel");
   if (voiceMyPicksLabel) {
     voiceMyPicksLabel.innerText = `My Picks (${mehfil_fav_voices.length})`;
@@ -308,34 +540,27 @@ function updateFavoritesBadges() {
   // Soundscape Fav Filter Label
   const soundscapeFavLabel = document.getElementById("soundscapeFavFilterLabel");
   if (soundscapeFavLabel) {
-    soundscapeFavLabel.innerText = `Favs (${mehfil_fav_bgms.length})`;
+    soundscapeFavLabel.innerText = `Fav (${mehfil_fav_bgms.length})`;
   }
+
+  const totalFavs = mehfil_fav_voices.length + mehfil_fav_emotions.length + mehfil_fav_bgms.length;
 
   // Quick Menu Fav Button Label & Status
   const quickFavBtn = document.getElementById("quickFavMenuBtn");
   if (quickFavBtn) {
-    const totalFavs = mehfil_fav_voices.length + mehfil_fav_bgms.length + mehfil_fav_styles.length;
-    if (totalFavs > 0) {
-      quickFavBtn.innerHTML = `<span class="text-xs">★</span><span class="font-bold">Fav (${totalFavs})</span>`;
-      quickFavBtn.title = `1-Click: Load your ${totalFavs} saved favorites & start recitation immediately (Alt+F)`;
-    } else {
-      quickFavBtn.innerHTML = `<span class="text-xs">★</span><span>Fav (1-Click)</span>`;
-      quickFavBtn.title = "Single-click: Load studio favorites & start recitation immediately (Alt+F)";
-    }
+    quickFavBtn.innerHTML = totalFavs > 0
+      ? `<span class="text-xs">★</span><span class="font-bold">Fav (${totalFavs})</span>`
+      : `<span class="text-xs">★</span><span>Fav</span>`;
+    quickFavBtn.title = `Open Saved Favorites (${totalFavs}/3 categories pinned) — inspect details or remove items (Alt+F)`;
   }
-}
 
-function updateLoadFavoritesBtnVisibility() {
-  const loadBtn = document.getElementById("loadFavoritesBtn");
-  if (!loadBtn) return;
-  const totalFavs = mehfil_fav_voices.length + mehfil_fav_bgms.length + mehfil_fav_styles.length;
-  if (totalFavs > 0) {
-    loadBtn.classList.remove("hidden");
-    loadBtn.classList.add("inline-flex");
-    loadBtn.innerHTML = `<span class="text-xs">★</span><span>Fav Recite (${totalFavs})</span>`;
-  } else {
-    loadBtn.classList.add("hidden");
-    loadBtn.classList.remove("inline-flex");
+  // Inline Paste Shayari Fav Button Label
+  const pasteFavBtn = document.getElementById("pasteFavBtn");
+  if (pasteFavBtn) {
+    pasteFavBtn.innerHTML = totalFavs > 0
+      ? `<span>★ Fav (${totalFavs})</span>`
+      : `<span>★ Fav</span>`;
+    pasteFavBtn.title = `Open Saved Favorites (${totalFavs}/3 categories pinned) — inspect details or remove items (Alt+F)`;
   }
 }
 
@@ -344,88 +569,33 @@ function loadMyFavorites(notify = true) {
 
   if (mehfil_fav_voices.length > 0) {
     selectVoice(mehfil_fav_voices[0]);
-    const v = allVoices.find(voice => voice.id === mehfil_fav_voices[0]);
-    loaded.push(`Voice: ${v ? (v.short_name || v.name) : mehfil_fav_voices[0]}`);
+    loaded.push(`Voice: ${_getFavoriteStore("voices").getLabel(mehfil_fav_voices[0])}`);
   }
 
-  if (mehfil_fav_styles.length > 0) {
-    selectPersona(mehfil_fav_styles[0]);
-    const s = PERSONA_STYLES.find(style => style.id === mehfil_fav_styles[0]);
-    loaded.push(`Style: ${s ? s.title : mehfil_fav_styles[0]}`);
+  if (mehfil_fav_emotions.length > 0) {
+    setEmotion(mehfil_fav_emotions[0]);
+    loaded.push(`Emotion: ${_getFavoriteStore("emotions").getLabel(mehfil_fav_emotions[0])}`);
   }
 
   if (mehfil_fav_bgms.length > 0) {
     selectSoundscape(mehfil_fav_bgms[0]);
-    const b = SOUNDSCAPES.find(bgm => bgm.id === mehfil_fav_bgms[0]);
-    loaded.push(`Music: ${b ? b.title : mehfil_fav_bgms[0]}`);
+    loaded.push(`Music: ${_getFavoriteStore("bgms").getLabel(mehfil_fav_bgms[0])}`);
   }
 
   if (notify) {
     if (loaded.length > 0) {
-      showFavToast(`★ Studio setup loaded from Favorites! (${loaded.join(" • ")})`, true);
+      showFavToast(`★ Favorites applied (${loaded.join(" • ")})`, true);
     } else {
-      showFavToast("☆ No favorites saved yet! Click ★ on any Voice, Style or Music.", false);
+      showFavToast("☆ No favorites saved yet! Click ★ on any Soundscape, Voice, or Emotion.", false);
     }
   }
 }
 
 // =========================================================================
-// Single-Click Quick Menu Favorite Executor
+// Favorites Inspector & Manager Popup (No auto-synthesis)
 // =========================================================================
-async function quickFavAndStart() {
-  const loadedNames = [];
-
-  // 1. Voice: Load #1 favorited voice if exists, otherwise fallback to top poetic pick
-  if (mehfil_fav_voices.length > 0) {
-    selectVoice(mehfil_fav_voices[0]);
-    const v = allVoices.find(voice => voice.id === mehfil_fav_voices[0]);
-    loadedNames.push(`Voice: ${v ? (v.short_name || v.name) : mehfil_fav_voices[0]}`);
-  } else if (allVoices.length > 0) {
-    const pick = allVoices.find(v => v.is_poetic_pick) || allVoices[0];
-    if (pick) {
-      selectVoice(pick.id);
-      loadedNames.push(`Voice: ${pick.short_name || pick.name}`);
-    }
-  }
-
-  // 2. Persona Style: Load #1 favorited style if exists, otherwise fallback to "dard"
-  if (mehfil_fav_styles.length > 0) {
-    selectPersona(mehfil_fav_styles[0]);
-    const s = PERSONA_STYLES.find(style => style.id === mehfil_fav_styles[0]);
-    loadedNames.push(`Style: ${s ? s.title : mehfil_fav_styles[0]}`);
-  } else {
-    selectPersona("dard");
-    loadedNames.push("Style: दर्द / तन्हाई");
-  }
-
-  // 3. Soundscape: Load #1 favorited soundscape if exists, otherwise fallback to "rain_night"
-  if (mehfil_fav_bgms.length > 0) {
-    selectSoundscape(mehfil_fav_bgms[0]);
-    const b = SOUNDSCAPES.find(bgm => bgm.id === mehfil_fav_bgms[0]);
-    loadedNames.push(`Music: ${b ? b.title : mehfil_fav_bgms[0]}`);
-  } else {
-    selectSoundscape("rain_night");
-    loadedNames.push("Music: भीगी रात");
-  }
-
-  // 4. Poetry Input: If empty, auto-load standard beloved couplet so single click always works
-  const rawInput = document.getElementById("rawInput");
-  if (!rawInput.value.trim()) {
-    rawInput.value = SAMPLES["dard"] || "दिल-ए-नादाँ तुझे हुआ क्या है\nआख़िर इस दर्द की दवा क्या है\nहम हैं मुश्ताक़ और वो बेज़ार\nया इलाही ये माजरा क्या है";
-    rawInput.dispatchEvent(new Event("input"));
-    updateScriptCounters();
-  }
-
-  // 5. Script Preparation (Waqfa & Nuqtas)
-  if (autoFormatEnabled) {
-    showFavToast(`★ 1-Click: ${loadedNames.join(" • ")} — Formatting & reciting...`, true);
-    await prepareScript(false);
-  } else {
-    showFavToast(`★ 1-Click: ${loadedNames.join(" • ")} — Reciting verbatim from Paste Shayari...`, true);
-  }
-
-  // 6. Recite immediately in single click!
-  await generateSpeech();
+function quickFavAndStart() {
+  openFavoritesDialog();
 }
 
 // Couplets & Lines Counter
@@ -443,74 +613,13 @@ function updateScriptCounters() {
   if (misraEl) misraEl.innerText = `${lineCount} Misra${lineCount !== 1 ? 's' : ''} (मिसरे)`;
 }
 
-// Auto-Format Pronunciation & Waqfa Toggle Control
-function toggleAutoFormat() {
-  autoFormatEnabled = !autoFormatEnabled;
-  updateAutoFormatUI();
-  if (autoFormatEnabled) {
-    const formatted = document.getElementById("formattedScript").value.trim();
-    if (!formatted) {
-      prepareScript(false);
-    }
-  }
-}
-
-function updateAutoFormatUI() {
-  const track = document.getElementById("autoFormatToggleTrack");
-  const label = document.getElementById("autoFormatToggleLabel");
-  const card = document.getElementById("waqfaScriptCard");
-  const statusBadge = document.getElementById("scriptModeStatusBadge");
-  const reformatBtn = document.getElementById("reformatBtn");
-
-  if (!track || !label) return;
-
-  if (autoFormatEnabled) {
-    track.classList.add("is-on");
-    label.innerText = "ON";
-    label.className = "text-xs font-mono font-bold text-[#9A3412]";
-
-    if (card) {
-      card.classList.remove("script-card-bypassed", "opacity-60");
-      card.classList.add("script-card-active", "opacity-100");
-    }
-    if (statusBadge) {
-      statusBadge.innerText = "Active — Formatted Poetic Script";
-      statusBadge.className = "text-[11px] font-mono px-2.5 py-1 rounded-full bg-[#FAF6EE] border border-[#9A3412] text-[#7C2D12] font-semibold";
-    }
-    if (reformatBtn) reformatBtn.classList.remove("hidden");
-  } else {
-    track.classList.remove("is-on");
-    label.innerText = "OFF";
-    label.className = "text-xs font-mono font-bold text-[#7A6858]";
-
-    if (card) {
-      card.classList.remove("script-card-active", "opacity-100");
-      card.classList.add("script-card-bypassed", "opacity-60");
-    }
-    if (statusBadge) {
-      statusBadge.innerText = "Bypassed — Reciting verbatim from Paste Shayari";
-      statusBadge.className = "text-[11px] font-mono px-2.5 py-1 rounded-full bg-[#F2E8DA] border border-[#D6C7B2] text-[#7A6858]";
-    }
-    if (reformatBtn) reformatBtn.classList.add("hidden");
-  }
-}
-
 // Config & API status
 async function fetchConfig() {
   try {
     const res = await fetch("/api/config");
     if (res.ok) {
       const data = await res.json();
-      const envKeyStatus = document.getElementById("envKeyStatus");
-      if (envKeyStatus) {
-        if (data.has_sarvam_key) {
-          envKeyStatus.innerText = "✓ Configured in .env";
-          envKeyStatus.className = "text-[11px] text-emerald-400";
-        } else {
-          envKeyStatus.innerText = "Not set in .env";
-          envKeyStatus.className = "text-[11px] text-amber-400/80";
-        }
-      }
+      // Config loaded
     }
   } catch (err) {
     console.error("Config fetch error:", err);
@@ -534,12 +643,13 @@ async function loadVoices(forceRefresh = false) {
 
     const data = await res.json();
     allVoices = data.voices || [];
+    voicesList = allVoices;
 
     if (badge) {
       badge.innerText = `Synced • ${allVoices.length} Voices`;
     }
 
-    // Default to favorited voice, otherwise Madhur, otherwise first voice
+    // Default to favorited voice, otherwise Madhur, then sync cleanly with active script
     if (mehfil_fav_voices.length > 0 && allVoices.some(v => v.id === mehfil_fav_voices[0])) {
       selectedVoiceId = mehfil_fav_voices[0];
     } else if (!allVoices.some(v => v.id === selectedVoiceId)) {
@@ -550,6 +660,7 @@ async function loadVoices(forceRefresh = false) {
       }
     }
 
+    syncVoiceEngineToActiveScript({ render: false });
     renderVoiceCards();
   } catch (err) {
     console.error("Error fetching voice catalog:", err);
@@ -601,6 +712,15 @@ function getVoiceLanguageRank(voice) {
 // 1st Sort: Gender (Male -> Female)
 // 2nd Sort: Language within Gender (Hindi -> Urdu -> Hinglish)
 // 3rd Sort: Inside Group: Favorites (★) -> Poetic Picks (⭐) -> Madhur -> Alpha
+function voiceMatchesLanguage(voice, targetLangLower) {
+  if (!voice) return false;
+  if (targetLangLower === "all") return true;
+  if (Array.isArray(voice.languages) && voice.languages.some(l => String(l).toLowerCase() === targetLangLower)) {
+    return true;
+  }
+  return getVoiceLanguage(voice).toLowerCase() === targetLangLower;
+}
+
 function getFilteredAndSortedVoices() {
   return allVoices.filter(v => {
     const vGender = getVoiceGender(v);
@@ -611,9 +731,9 @@ function getFilteredAndSortedVoices() {
       if (vGender.toLowerCase() !== voiceGenderFilter.toLowerCase()) return false;
     }
 
-    // Step 2: Language Filter ('all', 'hindi', 'urdu', 'hinglish')
+    // Step 2: Strict Script / Language Filter ('all', 'hindi', 'urdu', 'hinglish')
     if (voiceLangFilter !== "all") {
-      if (vLang.toLowerCase() !== voiceLangFilter.toLowerCase()) return false;
+      if (!voiceMatchesLanguage(v, voiceLangFilter.toLowerCase())) return false;
     }
 
     // Step 3: My Picks High-Contrast Filter
@@ -624,7 +744,6 @@ function getFilteredAndSortedVoices() {
     // Legacy activeVoiceFilter compatibility
     if (activeVoiceFilter === "favorites" && !mehfil_fav_voices.includes(v.id)) return false;
     if (activeVoiceFilter === "poetic_picks" && !v.is_poetic_pick) return false;
-    if (activeVoiceFilter === "sarvam" && v.engine !== "sarvam") return false;
 
     // Search Query Filter
     if (activeVoiceSearch) {
@@ -634,7 +753,7 @@ function getFilteredAndSortedVoices() {
         v.name,
         v.short_name,
         v.display_name,
-        v.accent_tag,
+        v.language_label,
         v.persona,
         v.engine,
         vGender,
@@ -670,7 +789,9 @@ function getFilteredAndSortedVoices() {
     if (a.is_poetic_pick && !b.is_poetic_pick) return -1;
     if (!a.is_poetic_pick && b.is_poetic_pick) return 1;
 
-    // c. Signature default voice (Madhur) tie-breaker
+    // c. Signature default voices (Jay and Madhur) tie-breaker
+    if (a.id === "jay-poetic-ai") return -1;
+    if (b.id === "jay-poetic-ai") return 1;
     if (a.id === "hi-IN-MadhurNeural") return -1;
     if (b.id === "hi-IN-MadhurNeural") return 1;
 
@@ -733,120 +854,40 @@ function renderVoiceCards() {
     return;
   }
 
-  let lastGroupKey = null;
   let cardsHtml = "";
 
   filtered.forEach(voice => {
     const isSelected = (voice.id === selectedVoiceId);
     const isPinned = mehfil_fav_voices.includes(voice.id);
-    const isAuditioning = (currentAuditionVoiceId === voice.id);
     const vGender = getVoiceGender(voice);
     const vLang = getVoiceLanguage(voice);
-    const groupKey = `${vGender.toUpperCase()} • ${vLang.toUpperCase()}`;
-
-    // Inline Section Divider whenever Gender + Language changes (10px uppercase Space Grotesk muted ash #A39686 with thin #38322C rule)
-    if (groupKey !== lastGroupKey) {
-      lastGroupKey = groupKey;
-      const groupCount = filtered.filter(v => getVoiceGender(v) === vGender && getVoiceLanguage(v) === vLang).length;
-      const genderIcon = (vGender === "Female") ? "🌹" : "🎙️";
-      cardsHtml += `
-        <div class="col-span-full pt-3 pb-1 flex items-center gap-2 select-none">
-          <span class="flex items-center gap-1.5 font-['Space_Grotesk',sans-serif] text-[10px] font-bold uppercase tracking-wider text-[#A39686]">
-            <span>${genderIcon}</span>
-            <span>${groupKey}</span>
-            <span class="text-[9px] px-1.5 py-0.2 rounded bg-[#F2E8DA] text-[#7A6858] border border-[#D6C7B2] font-mono lowercase tracking-normal font-normal">
-              ${groupCount} ${groupCount === 1 ? "voice" : "voices"}
-            </span>
-          </span>
-          <div class="flex-1 h-px bg-[#38322C]/40 border-b border-[#38322C]/20"></div>
-          <span class="text-[9px] text-[#A39686] font-['Space_Grotesk',sans-serif] uppercase tracking-wider hidden sm:inline">
-            ${vLang === "Hindi" ? "हिंदी" : (vLang === "Urdu" ? "اردو" : "Hinglish")}
-          </span>
-        </div>
-      `;
-    }
-
-    const isUrdu = (vLang === "Urdu");
-    const isHinglish = (vLang === "Hinglish");
-    const isSarvam = (voice.engine === "sarvam");
-
-    let langBadge = vLang.toUpperCase();
-    let langBadgeClass = "bg-[#9A3412]/10 text-[#7C2D12] border border-[#9A3412]/30 font-semibold";
-
-    if (isUrdu) {
-      langBadgeClass = "bg-[#B45309]/10 text-[#B45309] border border-[#B45309]/30 font-semibold";
-    } else if (isSarvam) {
-      langBadge = "SARVAM";
-      langBadgeClass = "bg-amber-900/15 text-amber-800 border border-amber-700/30 font-semibold";
-    } else if (isHinglish) {
-      langBadgeClass = "bg-[#F2E8DA] text-[#4A3D33] border border-[#D6C7B2]";
-    }
-
-    const genderIcon = (vGender === "Female") ? "🌹" : "🎙️";
+    const displayName = voice.short_name || voice.name || voice.id;
     const archetype = getVoiceArchetypeLabel(voice);
     const semitones = (voice.pitch_semitones !== undefined && voice.pitch_semitones !== null)
       ? (voice.pitch_semitones > 0 ? `+${voice.pitch_semitones}st` : `${voice.pitch_semitones}st`)
       : "";
+    const metaTitle = [
+      voice.name || displayName,
+      `${vGender} • ${vLang}`,
+      `${archetype}${semitones ? ` (${semitones})` : ""}`,
+      voice.persona || ""
+    ].filter(Boolean).join(" — ");
 
     cardsHtml += `
-      <div class="voice-grid-card p-2.5 rounded-xl transition cursor-pointer select-none ${
+      <div class="voice-grid-card px-2 py-1 rounded-lg transition flex items-center justify-between gap-1 ${
         isSelected ? "is-selected" : ""
-      }" onclick="selectVoice('${voice.id}')">
-        
-        <div class="flex items-start justify-between gap-1.5">
-          <!-- Voice Title & Badges -->
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-xs">${genderIcon}</span>
-              <strong class="text-xs truncate ${isSelected ? "text-[#1F1A17] font-bold" : "text-[#4A3D33]"}">
-                ${voice.short_name || voice.name || voice.id}
-              </strong>
-              <span class="text-[9px] px-1.5 py-0.2 rounded font-mono ${langBadgeClass}">
-                ${langBadge}
-              </span>
-              <span class="text-[9px] px-1.5 py-0.2 rounded font-mono bg-[#9A3412]/10 text-[#7C2D12] border border-[#9A3412]/25">
-                ${archetype}${semitones ? ` • ${semitones}` : ""}
-              </span>
-              ${
-                voice.is_poetic_pick
-                  ? `<span class="text-[9px] bg-[#B45309]/15 text-[#B45309] border border-[#B45309]/40 px-1 rounded font-mono font-bold">⭐ PICK</span>`
-                  : ""
-              }
-            </div>
-
-            <!-- Timbre description -->
-            <p class="text-[10px] text-[#7A6858] mt-1 line-clamp-1 italic">
-              ${voice.persona || "Expressive Indian poetic voice"}
-            </p>
-          </div>
-
-          <!-- Actions: Pin & Sample -->
-          <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
-            <!-- Pin Button (Tactile Star with stopPropagation) -->
-            <button type="button" onclick="event.stopPropagation(); toggleFavVoice('${voice.id}', event)" title="${isPinned ? "Unpin voice from favorites" : "Pin voice to favorites"}"
-              class="fav-star-btn p-1 rounded text-xs transition ${isPinned ? "is-fav" : "not-fav"}">
-              ${isPinned ? "★" : "☆"}
-            </button>
-
-            <!-- Audition Sample Button -->
-            <button type="button" id="audition-btn-${voice.id}" onclick="auditionVoice('${voice.id}')" title="Audition Signature Line (मेरी मुस्कान...)"
-              class="px-2 py-0.5 rounded bg-[#FAF6EE] hover:bg-[#F2E8DA] border ${
-                isAuditioning ? "border-[#9A3412] text-[#9A3412]" : "border-[#D6C7B2] text-[#4A3D33] hover:text-[#9A3412]"
-              } text-[10px] font-mono flex items-center gap-1 transition">
-              ${
-                isAuditioning
-                  ? `<div class="flex items-end gap-0.5 h-3 py-0.5">
-                       <span class="w-0.5 bg-[#9A3412] rounded-full audition-eq-bar"></span>
-                       <span class="w-0.5 bg-[#9A3412] rounded-full audition-eq-bar"></span>
-                       <span class="w-0.5 bg-[#9A3412] rounded-full audition-eq-bar"></span>
-                     </div>
-                     <span class="font-bold">Stop</span>`
-                  : `<span>▶ Sample</span>`
-              }
-            </button>
-          </div>
-        </div>
-
+      }" title="${escapeHtmlAttr(metaTitle)}">
+        <button type="button" onclick="selectVoice('${escapeJsArg(voice.id)}')" aria-pressed="${isSelected}"
+          aria-label="${escapeHtmlAttr(metaTitle)}"
+          class="flex-1 min-w-0 text-left text-xs truncate cursor-pointer py-0.5 rounded ${isSelected ? "text-[#1F1A17] font-bold" : "text-[#4A3D33] font-medium"}">
+          ${escapeHtmlAttr(displayName)}
+        </button>
+        <button type="button" onclick="toggleFavVoice('${escapeJsArg(voice.id)}', event)" aria-pressed="${isPinned}"
+          aria-label="${isPinned ? "Remove" : "Set"} ${escapeHtmlAttr(displayName)} as favorite voice"
+          title="${isPinned ? "Unpin favorite voice" : "Set as favorite voice (deselects previous)"}"
+          class="fav-star-btn text-[11px] leading-none shrink-0 transition cursor-pointer ${isPinned ? "is-fav" : "not-fav"}">
+          ${isPinned ? "★" : "☆"}
+        </button>
       </div>
     `;
   });
@@ -857,102 +898,14 @@ function renderVoiceCards() {
 function selectVoice(voiceId) {
   selectedVoiceId = voiceId;
   renderVoiceCards();
-
-  const voice = allVoices.find(v => v.id === voiceId);
-  const sarvamContainer = document.getElementById("sarvamKeyContainer");
-  if (sarvamContainer) {
-    if (voice && voice.engine === "sarvam") {
-      sarvamContainer.classList.remove("hidden");
-    } else {
-      sarvamContainer.classList.add("hidden");
-    }
-  }
-
-  // Pre-seed recommended pitch & speed if present
-  if (voice && voice.rate_offset !== undefined) {
-    const recommendedSpeed = Math.max(0.65, Math.min(1.25, 1.0 + (voice.rate_offset / 100.0)));
-    const speedSlider = document.getElementById("speedSlider");
-    if (speedSlider) speedSlider.value = recommendedSpeed.toFixed(2);
-  }
-  if (voice && voice.pitch_offset !== undefined) {
-    const pitchSlider = document.getElementById("pitchSlider");
-    if (pitchSlider) pitchSlider.value = voice.pitch_offset;
-  }
-  updateSpeedPitchBadges();
 }
 
 function toggleFavVoice(voiceId, e) {
-  if (e) e.stopPropagation();
-  const index = mehfil_fav_voices.indexOf(voiceId);
-  const voice = allVoices.find(v => v.id === voiceId);
-  const vName = voice ? (voice.short_name || voice.name || voiceId) : voiceId;
-
-  if (index > -1) {
-    mehfil_fav_voices.splice(index, 1);
-    saveFavorites("voices");
-    showFavToast(`Removed ${vName} from Favorites`, false);
-  } else {
-    mehfil_fav_voices.push(voiceId);
-    saveFavorites("voices");
-    showFavToast(`★ Added ${vName} to Favorites`, true);
-  }
-
-  renderVoiceCards();
+  toggleSingleFavorite("voices", voiceId, e);
 }
 
 function togglePinVoice(voiceId) {
   toggleFavVoice(voiceId);
-}
-
-// Audition Player
-async function auditionVoice(voiceId) {
-  const auditionAudio = document.getElementById("voiceAuditionAudio");
-  if (!auditionAudio) return;
-
-  // Toggle stop if already playing this voice
-  if (currentAuditionVoiceId === voiceId && !auditionAudio.paused) {
-    auditionAudio.pause();
-    auditionAudio.currentTime = 0;
-    resetAuditionButtons();
-    currentAuditionVoiceId = null;
-    return;
-  }
-
-  // Set auditioning state
-  resetAuditionButtons();
-  currentAuditionVoiceId = voiceId;
-  renderVoiceCards();
-
-  try {
-    const speed = parseFloat(document.getElementById("speedSlider")?.value || "0.85");
-    const pitch = parseInt(document.getElementById("pitchSlider")?.value || "-4", 10);
-    const apiKey = document.getElementById("sarvamApiKey")?.value || "";
-
-    const previewUrl = `/api/voices/preview?voice_id=${encodeURIComponent(voiceId)}&speed=${speed}&pitch=${pitch}&api_key=${encodeURIComponent(apiKey)}&t=${Date.now()}`;
-
-    const res = await fetch(previewUrl);
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `Audition failed (HTTP ${res.status})`);
-    }
-
-    const blob = await res.blob();
-    const blobUrl = URL.createObjectURL(blob);
-
-    auditionAudio.src = blobUrl;
-    auditionAudio.load();
-    await auditionAudio.play();
-  } catch (err) {
-    console.error("Audition playback failure:", err);
-    resetAuditionButtons();
-    currentAuditionVoiceId = null;
-    renderVoiceCards();
-    showErrorToast(`Audition failed: ${err.message}`);
-  }
-}
-
-function resetAuditionButtons() {
-  currentAuditionVoiceId = null;
 }
 
 // 3-Step Voice Filter Actions
@@ -963,6 +916,9 @@ function setVoiceGenderFilter(gender) {
 
 function setVoiceLangFilter(lang) {
   voiceLangFilter = lang;
+  if (lang && lang !== "all") {
+    ensureSelectedVoiceMatchesLanguage(lang);
+  }
   renderVoiceCards();
 }
 
@@ -993,7 +949,7 @@ function updateVoiceFilterButtonsUI() {
     }
   });
 
-  // Step 2: Language Selector Buttons
+  // Step 2: Language Selector Buttons + Header Script Filter Badge
   ["all", "hindi", "urdu", "hinglish"].forEach(l => {
     const btn = document.getElementById(`v-lang-${l}`);
     if (btn) {
@@ -1004,6 +960,18 @@ function updateVoiceFilterButtonsUI() {
       }
     }
   });
+
+  const autoBadge = document.getElementById("voiceAutoScriptBadge");
+  if (autoBadge) {
+    const badgeLabels = { hindi: "🇮🇳 Hindi Only", urdu: "🌙 Urdu Only", hinglish: "🔤 Hinglish Only" };
+    if (badgeLabels[voiceLangFilter]) {
+      autoBadge.innerText = badgeLabels[voiceLangFilter];
+      autoBadge.classList.remove("hidden");
+    } else {
+      autoBadge.innerText = "";
+      autoBadge.classList.add("hidden");
+    }
+  }
 
   // Step 3: My Picks High-Contrast Toggle Button
   const myPicksBtn = document.getElementById("voiceMyPicksBtn");
@@ -1071,101 +1039,16 @@ function clearVoiceSearch() {
 }
 
 // =============================================================================
-// Poet Reciter Style (2x2 Grid) & Favorites
+// Slider Visual Sync Helpers
 // =============================================================================
-function toggleFavStyle(styleId, e) {
-  if (e) e.stopPropagation();
-  const index = mehfil_fav_styles.indexOf(styleId);
-  const style = PERSONA_STYLES.find(s => s.id === styleId);
-  const sTitle = style ? style.title : styleId;
-
-  if (index > -1) {
-    mehfil_fav_styles.splice(index, 1);
-    saveFavorites("styles");
-    showFavToast(`Removed ${sTitle} from Favorites`, false);
-  } else {
-    mehfil_fav_styles.push(styleId);
-    saveFavorites("styles");
-    showFavToast(`★ Added ${sTitle} to Favorites`, true);
-  }
-
-  renderPersonaCards();
-}
-
-function renderPersonaCards() {
-  const container = document.getElementById("personaCardsContainer");
-  if (!container) return;
-
-  // Auto-sort: favorited styles float first
-  const list = [...PERSONA_STYLES].sort((a, b) => {
-    const aFav = mehfil_fav_styles.includes(a.id);
-    const bFav = mehfil_fav_styles.includes(b.id);
-    if (aFav && !bFav) return -1;
-    if (!aFav && bFav) return 1;
-    return 0;
-  });
-
-  let html = "";
-  list.forEach(style => {
-    const isSelected = (style.id === activePersona);
-    const isFav = mehfil_fav_styles.includes(style.id);
-
-    html += `
-      <div id="persona-${style.id}" onclick="selectPersona('${style.id}')"
-        class="persona-card p-2 rounded-xl ${isSelected ? 'is-active' : ''} flex flex-col justify-between">
-        <div class="flex items-center justify-between gap-1">
-          <div class="flex items-center gap-1.5 min-w-0">
-            <span class="text-sm shrink-0">${style.icon}</span>
-            <span class="text-xs font-bold text-[#1F1A17] font-console-header truncate">${style.title}</span>
-          </div>
-          <div class="flex items-center gap-1 shrink-0">
-            ${isFav ? `<span class="text-[9px] bg-[#B45309]/15 text-[#B45309] border border-[#B45309]/40 px-1 py-0.2 rounded font-mono font-bold">★ Fav</span>` : ''}
-            <button type="button" onclick="event.stopPropagation(); toggleFavStyle('${style.id}', event)" title="${isFav ? 'Unpin style' : 'Pin style to favorites'}"
-              class="fav-star-btn text-xs p-0.5 ${isFav ? 'is-fav' : 'not-fav'}">
-              ${isFav ? '★' : '☆'}
-            </button>
-          </div>
-        </div>
-        <p class="text-[10px] text-[#7A6858] mt-1 truncate italic">${style.desc}</p>
-      </div>
-    `;
-  });
-
-  container.innerHTML = html;
-}
-
-function selectPersona(key) {
-  activePersona = key;
-  const select = document.getElementById("emotionSelect");
-  if (select) select.value = key;
-
-  // Re-render persona cards to preserve favorites layout while updating selection
-  renderPersonaCards();
-
-  // Apply default speed and pitch for persona
-  if (EMOTION_INFO[key]) {
-    const p = EMOTION_INFO[key];
-    const speedSlider = document.getElementById("speedSlider");
-    const pitchSlider = document.getElementById("pitchSlider");
-    if (speedSlider) speedSlider.value = p.speed;
-    if (pitchSlider) pitchSlider.value = p.pitch;
-    updateSpeedPitchBadges();
-  }
-}
-
-function resetToStylePreset() {
-  selectPersona(activePersona);
-}
-
-// Clipchamp Preset Pills
-function applyClipchampPreset(presetKey) {
-  const p = CLIPCHAMP_PRESETS[presetKey];
-  if (!p) return;
-  const pitchSlider = document.getElementById("pitchSlider");
-  const speedSlider = document.getElementById("speedSlider");
-  if (pitchSlider) pitchSlider.value = p.pitch;
-  if (speedSlider) speedSlider.value = p.speed;
-  updateSpeedPitchBadges();
+function syncSliderVisual(slider, valueText) {
+  if (!slider) return;
+  const minVal = slider.min !== "" ? slider.min : "0";
+  const maxVal = slider.max !== "" ? slider.max : "100";
+  slider.style.setProperty("--attr-min", minVal);
+  slider.style.setProperty("--attr-max", maxVal);
+  slider.style.setProperty("--control-value", slider.value);
+  if (valueText) slider.setAttribute("aria-valuetext", valueText);
 }
 
 function updateSpeedPitchBadges() {
@@ -1176,33 +1059,23 @@ function updateSpeedPitchBadges() {
   const speed = parseFloat(speedSlider.value);
   const pitch = parseInt(pitchSlider.value, 10);
 
+  const speedText = `${speed.toFixed(2)}x`;
   const speedBadge = document.getElementById("speedBadge");
-  const pitchBadge = document.getElementById("pitchBadge");
-  if (speedBadge) speedBadge.innerText = `${speed.toFixed(2)}x`;
+  if (speedBadge) speedBadge.innerText = speedText;
+  syncSliderVisual(speedSlider, speedText);
+
   const pitchSign = pitch >= 0 ? `+${pitch}` : `${pitch}`;
-  if (pitchBadge) pitchBadge.innerText = `${pitchSign}Hz`;
+  const pitchText = `${pitchSign}Hz`;
+  const pitchBadge = document.getElementById("pitchBadge");
+  if (pitchBadge) pitchBadge.innerText = pitchText;
+  syncSliderVisual(pitchSlider, pitchText);
 }
 
 // =============================================================================
-// Soundscape Management & Favorites
+// Soundscape Management & Single-Select Favorites
 // =============================================================================
 function toggleFavBgm(bgmId, e) {
-  if (e) e.stopPropagation();
-  const index = mehfil_fav_bgms.indexOf(bgmId);
-  const track = SOUNDSCAPES.find(s => s.id === bgmId);
-  const tTitle = track ? track.title : bgmId;
-
-  if (index > -1) {
-    mehfil_fav_bgms.splice(index, 1);
-    saveFavorites("bgms");
-    showFavToast(`Removed ${tTitle} from Favorites`, false);
-  } else {
-    mehfil_fav_bgms.push(bgmId);
-    saveFavorites("bgms");
-    showFavToast(`★ Added ${tTitle} to Favorites`, true);
-  }
-
-  renderSoundscapePills();
+  toggleSingleFavorite("bgms", bgmId, e);
 }
 
 function toggleSoundscapeFavFilter() {
@@ -1222,7 +1095,7 @@ function renderSoundscapePills() {
   const container = document.getElementById("soundscapeGridList");
   if (!container) return;
 
-  const currentSelected = document.getElementById("soundscapeSelect") ? document.getElementById("soundscapeSelect").value : "rain_night";
+  const currentSelected = document.getElementById("soundscapeSelect") ? document.getElementById("soundscapeSelect").value : "khamoshi";
 
   // Filter if active: show only favorites + 'none'
   let list = [...SOUNDSCAPES];
@@ -1257,17 +1130,20 @@ function renderSoundscapePills() {
     const isFav = mehfil_fav_bgms.includes(s.id);
 
     html += `
-      <button type="button" id="soundscape-pill-${s.id}" onclick="selectSoundscape('${s.id}')"
-        class="soundscape-pill ${isSelected ? 'is-active' : ''} flex items-center justify-between gap-1.5 py-1.5 px-2.5 rounded-lg border text-left transition truncate">
-        <div class="flex items-center gap-1.5 min-w-0 truncate">
+      <div id="soundscape-pill-${s.id}"
+        class="soundscape-pill ${isSelected ? 'is-active' : ''} flex items-center justify-between gap-1 py-1 px-2 rounded-lg border text-left transition">
+        <button type="button" onclick="selectSoundscape('${s.id}')" aria-pressed="${isSelected}"
+          class="flex-1 min-w-0 flex items-center gap-1.5 text-left truncate cursor-pointer py-0.5 rounded ${isSelected ? 'font-semibold text-[#7C2D12]' : ''}">
           <span class="text-sm shrink-0">${s.icon}</span>
           <span class="truncate text-xs">${s.title}</span>
-        </div>
-        <span onclick="event.stopPropagation(); toggleFavBgm('${s.id}', event)" title="${isFav ? 'Unpin favorite' : 'Pin to favorites'}"
-          class="fav-star-btn text-xs px-1 py-0.5 shrink-0 ${isFav ? 'is-fav' : 'not-fav'}">
+        </button>
+        <button type="button" onclick="toggleFavBgm('${s.id}', event)" aria-pressed="${isFav}"
+          aria-label="${isFav ? 'Remove' : 'Set'} ${escapeHtmlAttr(s.title)} as favorite soundscape"
+          title="${isFav ? 'Unpin favorite soundscape' : 'Set as favorite soundscape (deselects previous)'}"
+          class="fav-star-btn text-xs shrink-0 cursor-pointer ${isFav ? 'is-fav' : 'not-fav'}">
           ${isFav ? '★' : '☆'}
-        </span>
-      </button>
+        </button>
+      </div>
     `;
   });
 
@@ -1309,11 +1185,25 @@ function onSoundscapeChange() {
   }
 }
 
+function getSelectedSoundscapeVolume() {
+  const slider = document.getElementById("soundscapeVolumeSlider");
+  if (!slider || slider.value === "") return 45;
+  const parsed = parseInt(slider.value, 10);
+  return Number.isNaN(parsed) ? 45 : Math.max(0, Math.min(100, parsed));
+}
+
 function updateSoundscapeVolumeBadge() {
   const slider = document.getElementById("soundscapeVolumeSlider");
   const badge = document.getElementById("soundscapeVolumeBadge");
+  const volPct = getSelectedSoundscapeVolume();
   if (slider && badge) {
-    badge.innerText = `${slider.value}%`;
+    const pctText = `${volPct}%`;
+    badge.innerText = pctText;
+    syncSliderVisual(slider, pctText);
+  }
+  const previewPlayer = document.getElementById("soundscapePreviewPlayer");
+  if (previewPlayer && isSoundscapeTesting) {
+    previewPlayer.volume = Math.max(0.0, Math.min(1.0, volPct / 100.0));
   }
 }
 
@@ -1330,6 +1220,10 @@ function previewSoundscape() {
     return;
   }
 
+  // Set audition player volume matching user's BGM slider (0.0 to 1.0)
+  const volumePct = getSelectedSoundscapeVolume();
+  player.volume = Math.max(0.0, Math.min(1.0, volumePct / 100.0));
+
   if (!isSoundscapeTesting) {
     player.src = `/api/soundscapes/preview?soundscape_id=${soundscapeId}&t=${Date.now()}`;
     player.load();
@@ -1344,7 +1238,7 @@ function previewSoundscape() {
           if (icon) icon.innerText = "▶";
           if (btn) btn.classList.remove("border-[#9A3412]");
         }
-      }, 5000);
+      }, 7000);
     }).catch(err => {
       console.warn("Soundscape test failed:", err);
       showErrorToast("Soundscape preview error: " + err.message);
@@ -1368,67 +1262,438 @@ function loadSample(key) {
   const input = document.getElementById("rawInput");
   input.value = SAMPLES[key] || "";
   input.dispatchEvent(new Event("input"));
-  if (autoFormatEnabled) {
-    prepareScript(false);
+}
+
+// =============================================================================
+// Hinglish Auto-Detection, 3-Way Script Switcher & Auto-Matched Voice Engine
+// =============================================================================
+let hinglishTargetLang = "hindi";
+let lastTransliteratedSource = "";
+let transliterateDebounceTimer = null;
+let transliterateReqSeq = 0;
+let manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
+let splitEditorSyncBound = false;
+let isSyncingSplitScroll = false;
+
+function isHinglishInputText(text) {
+  const s = (text || "").trim();
+  if (!s) return false;
+  return /[a-zA-Z]{2,}/.test(s);
+}
+
+function detectActiveReciteScript() {
+  const rawText = (document.getElementById("rawInput")?.value || "").trim();
+  if (!rawText) return "all";
+  if (isHinglishInputText(rawText)) {
+    return (hinglishTargetLang === "urdu" || hinglishTargetLang === "hinglish") ? hinglishTargetLang : "hindi";
   }
+  const hasUrdu = /[\u0600-\u06FF]/.test(rawText);
+  const hasDevanagari = /[\u0900-\u097F]/.test(rawText);
+  if (hasUrdu && !hasDevanagari) return "urdu";
+  return "hindi";
+}
+
+function ensureSelectedVoiceMatchesLanguage(targetLang) {
+  if (!Array.isArray(allVoices) || allVoices.length === 0) return;
+  if (!targetLang || targetLang === "all") return;
+
+  const targetLower = targetLang.toLowerCase();
+  const currentVoice = allVoices.find(v => v.id === selectedVoiceId);
+  if (currentVoice && voiceMatchesLanguage(currentVoice, targetLower)) {
+    return;
+  }
+
+  const matchingLang = allVoices.filter(v => voiceMatchesLanguage(v, targetLower));
+  if (matchingLang.length === 0) return;
+
+  // 1. Prefer pinned Favorite if it belongs to this script's language
+  if (mehfil_fav_voices.length > 0) {
+    const favMatch = matchingLang.find(v => v.id === mehfil_fav_voices[0]);
+    if (favMatch) {
+      selectedVoiceId = favMatch.id;
+      return;
+    }
+  }
+
+  // 2. Respect active gender filter if available, else default studio voice per script
+  const genderPool = (voiceGenderFilter !== "all")
+    ? matchingLang.filter(v => getVoiceGender(v).toLowerCase() === voiceGenderFilter.toLowerCase())
+    : matchingLang;
+  const pool = genderPool.length > 0 ? genderPool : matchingLang;
+
+  const preferredOrder = {
+    hindi: ["hi-IN-MadhurNeural", "jay-poetic-ai", "dhruv-indian-narrator", "hi-IN-SwaraNeural", "meera-classical"],
+    urdu: ["kabir-dramatic-narrator", "ur-IN-SalmanNeural", "ur-IN-GulNeural", "ur-PK-UzmaNeural"],
+    hinglish: ["en-IN-AaravNeural", "en-IN-PrabhatNeural", "en-IN-AnanyaNeural", "en-IN-NeerjaNeural"]
+  }[targetLower] || [];
+
+  for (const pid of preferredOrder) {
+    const found = pool.find(v => v.id === pid);
+    if (found) {
+      selectedVoiceId = found.id;
+      return;
+    }
+  }
+  selectedVoiceId = pool[0].id;
+}
+
+function syncVoiceEngineToActiveScript({ render = true } = {}) {
+  const activeScript = detectActiveReciteScript();
+  voiceLangFilter = activeScript;
+
+  if (activeScript !== "all") {
+    ensureSelectedVoiceMatchesLanguage(activeScript);
+  }
+  if (render) {
+    renderVoiceCards();
+  } else {
+    updateVoiceFilterButtonsUI();
+  }
+}
+
+function bindSplitEditorControls() {
+  if (splitEditorSyncBound) return;
+  splitEditorSyncBound = true;
+
+  const rawEl = document.getElementById("rawInput");
+  const hiBox = document.getElementById("convertedHindiText");
+  const urBox = document.getElementById("convertedUrduText");
+  const hgBox = document.getElementById("convertedHinglishText");
+
+  const syncScrollBetween = (src, dest) => {
+    if (!src || !dest || isSyncingSplitScroll) return;
+    isSyncingSplitScroll = true;
+    const srcMax = Math.max(1, src.scrollHeight - src.clientHeight);
+    const destMax = Math.max(0, dest.scrollHeight - dest.clientHeight);
+    const ratio = srcMax > 0 ? (src.scrollTop / srcMax) : 0;
+    dest.scrollTop = Math.round(ratio * destMax);
+    requestAnimationFrame(() => {
+      isSyncingSplitScroll = false;
+    });
+  };
+
+  if (rawEl) {
+    rawEl.addEventListener("scroll", () => {
+      const activeConverted = (hinglishTargetLang === "urdu")
+        ? urBox
+        : (hinglishTargetLang === "hinglish" ? hgBox : hiBox);
+      if (activeConverted && !activeConverted.classList.contains("hidden")) {
+        syncScrollBetween(rawEl, activeConverted);
+      }
+    });
+  }
+  if (hiBox) hiBox.addEventListener("scroll", () => syncScrollBetween(hiBox, rawEl));
+  if (urBox) urBox.addEventListener("scroll", () => syncScrollBetween(urBox, rawEl));
+  if (hgBox) hgBox.addEventListener("scroll", () => syncScrollBetween(hgBox, rawEl));
+
+  window.addEventListener("resize", () => syncSplitEditorTypography());
+}
+
+function initHinglishConverter() {
+  try {
+    const saved = localStorage.getItem("mehfil_hinglish_target");
+    if (saved === "hindi" || saved === "urdu" || saved === "hinglish") {
+      hinglishTargetLang = saved;
+    }
+  } catch (e) {}
+  bindSplitEditorControls();
+  updateHinglishTargetUI();
+}
+
+function toggleHinglishReciteShift() {
+  const order = ["hindi", "urdu", "hinglish"];
+  const curIdx = order.indexOf(hinglishTargetLang);
+  const next = order[(curIdx + 1) % order.length];
+  setHinglishReciteTarget(next);
+}
+
+function setSplitColumnsVisible(isSplit) {
+  const grid = document.getElementById("shayariColumnsGrid");
+  const convertedPane = document.getElementById("hinglishConvertedPane");
+  const sourceHeader = document.getElementById("hinglishSourceHeader");
+  const quickShiftBtn = document.getElementById("hinglishQuickShiftBtn");
+
+  if (grid) grid.classList.toggle("is-split", isSplit);
+  if (convertedPane) convertedPane.classList.toggle("hidden", !isSplit);
+  if (sourceHeader) sourceHeader.classList.toggle("hidden", !isSplit);
+  if (quickShiftBtn) quickShiftBtn.classList.toggle("hidden", !isSplit);
+
+  syncSplitEditorTypography(isSplit);
+}
+
+function syncSplitEditorTypography(forceSplitState = null) {
+  const grid = document.getElementById("shayariColumnsGrid");
+  if (!grid) return;
+
+  const convertedPane = document.getElementById("hinglishConvertedPane");
+  const isSplit = (typeof forceSplitState === "boolean")
+    ? forceSplitState
+    : Boolean(convertedPane && !convertedPane.classList.contains("hidden"));
+
+  const rawText = document.getElementById("rawInput")?.value || "";
+  const activeConvertedText = (hinglishTargetLang === "urdu")
+    ? (document.getElementById("convertedUrduText")?.value || "")
+    : (hinglishTargetLang === "hinglish"
+      ? (document.getElementById("convertedHinglishText")?.value || "")
+      : (document.getElementById("convertedHindiText")?.value || ""));
+
+  const inspectLines = (str) => {
+    const lines = String(str || "").split(/\r?\n/);
+    let maxChars = 0;
+    for (const ln of lines) {
+      const len = ln.trim().length;
+      if (len > maxChars) maxChars = len;
+    }
+    return { maxChars, lineCount: lines.length };
+  };
+
+  const rawMetrics = inspectLines(rawText);
+  const convMetrics = isSplit ? inspectLines(activeConvertedText) : { maxChars: 0, lineCount: 0 };
+  const longestLine = Math.max(rawMetrics.maxChars, convMetrics.maxChars);
+  const totalLines = Math.max(rawMetrics.lineCount, convMetrics.lineCount);
+
+  if (!isSplit) {
+    if (longestLine > 64 || totalLines > 14) {
+      grid.style.setProperty("--editor-font-size", "14.5px");
+      grid.style.setProperty("--editor-urdu-font-size", "15.5px");
+      grid.style.setProperty("--editor-line-height", "26px");
+      grid.style.setProperty("--editor-pad-y", "9px");
+      grid.dataset.editorFontPx = "14.5";
+      grid.dataset.editorLinePx = "26";
+    } else {
+      grid.style.removeProperty("--editor-font-size");
+      grid.style.removeProperty("--editor-urdu-font-size");
+      grid.style.removeProperty("--editor-line-height");
+      grid.style.removeProperty("--editor-pad-y");
+      grid.dataset.editorFontPx = "auto";
+      grid.dataset.editorLinePx = "30";
+    }
+    return;
+  }
+
+  let fontPx = 14;
+  let urduPx = 15.5;
+  let linePx = 24;
+
+  if (longestLine <= 30 && totalLines <= 6) {
+    fontPx = 15;
+    urduPx = 16.5;
+    linePx = 26;
+  } else if (longestLine <= 42 && totalLines <= 10) {
+    fontPx = 14;
+    urduPx = 15.5;
+    linePx = 24;
+  } else if (longestLine <= 56 && totalLines <= 14) {
+    fontPx = 13;
+    urduPx = 14.5;
+    linePx = 22;
+  } else {
+    fontPx = 12.25;
+    urduPx = 13.75;
+    linePx = 21;
+  }
+
+  const gridWidth = grid.clientWidth || 0;
+  if (gridWidth > 0) {
+    const colWidth = gridWidth >= 640 ? (gridWidth - 10) / 2 : gridWidth;
+    if (colWidth < 390) {
+      fontPx = Math.max(12, fontPx - 0.75);
+      urduPx = Math.max(13, urduPx - 0.75);
+      linePx = Math.max(20, linePx - 1);
+    }
+  }
+
+  grid.style.setProperty("--editor-font-size", `${fontPx}px`);
+  grid.style.setProperty("--editor-urdu-font-size", `${urduPx}px`);
+  grid.style.setProperty("--editor-line-height", `${linePx}px`);
+  grid.style.setProperty("--editor-pad-y", "8px");
+  grid.dataset.editorFontPx = String(fontPx);
+  grid.dataset.editorUrduFontPx = String(urduPx);
+  grid.dataset.editorLinePx = String(linePx);
+}
+
+function updateHinglishTargetUI() {
+  const target = (hinglishTargetLang === "urdu" || hinglishTargetLang === "hinglish") ? hinglishTargetLang : "hindi";
+  const rHindi = document.getElementById("reciteScriptHindi");
+  const rUrdu = document.getElementById("reciteScriptUrdu");
+  const rHinglish = document.getElementById("reciteScriptHinglish");
+  if (rHindi) rHindi.checked = (target === "hindi");
+  if (rUrdu) rUrdu.checked = (target === "urdu");
+  if (rHinglish) rHinglish.checked = (target === "hinglish");
+
+  const hiBox = document.getElementById("convertedHindiText");
+  const urBox = document.getElementById("convertedUrduText");
+  const hgBox = document.getElementById("convertedHinglishText");
+  if (hiBox) hiBox.classList.toggle("hidden", target !== "hindi");
+  if (urBox) urBox.classList.toggle("hidden", target !== "urdu");
+  if (hgBox) hgBox.classList.toggle("hidden", target !== "hinglish");
+
+  const badge = document.getElementById("hinglishActiveScriptBadge");
+  if (badge) {
+    badge.innerText = target === "urdu"
+      ? "● Urdu Active"
+      : (target === "hinglish" ? "● Hinglish Active" : "● Hindi Active");
+  }
+
+  const nextLabelMap = { hindi: "Urdu", urdu: "Hinglish", hinglish: "Hindi" };
+  const capMap = { hindi: "Hindi", urdu: "Urdu", hinglish: "Hinglish" };
+  const nextName = nextLabelMap[target] || "Urdu";
+
+  const shiftLabel = document.getElementById("hinglishShiftBtnLabel");
+  if (shiftLabel) {
+    shiftLabel.innerText = `Shift to ${nextName}`;
+  }
+
+  const quickShiftLabel = document.getElementById("hinglishQuickShiftLabel");
+  if (quickShiftLabel) {
+    quickShiftLabel.innerText = `Shift: ${capMap[target]} ➔ ${nextName}`;
+  }
+
+  syncSplitEditorTypography();
+}
+
+function setHinglishReciteTarget(lang) {
+  if (lang !== "hindi" && lang !== "urdu" && lang !== "hinglish") return;
+  hinglishTargetLang = lang;
+  try {
+    localStorage.setItem("mehfil_hinglish_target", lang);
+  } catch (e) {}
+  updateHinglishTargetUI();
+  syncVoiceEngineToActiveScript({ render: true });
+}
+
+function onConvertedScriptEdit(lang) {
+  if (lang === "hindi" || lang === "urdu" || lang === "hinglish") {
+    manualConvertedEdits[lang] = true;
+    setHinglishReciteTarget(lang);
+  }
+}
+
+function onRawScriptChanged(text) {
+  if (!isHinglishInputText(text)) {
+    setSplitColumnsVisible(false);
+    lastTransliteratedSource = "";
+    manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
+    clearTimeout(transliterateDebounceTimer);
+    syncVoiceEngineToActiveScript({ render: true });
+    return;
+  }
+
+  setSplitColumnsVisible(true);
+  if (text !== lastTransliteratedSource) {
+    manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
+  }
+  const hgBox = document.getElementById("convertedHinglishText");
+  if (hgBox && !manualConvertedEdits.hinglish) {
+    hgBox.value = text || "";
+  }
+  syncVoiceEngineToActiveScript({ render: true });
+
+  clearTimeout(transliterateDebounceTimer);
+  transliterateDebounceTimer = setTimeout(() => {
+    transliterateHinglishNow(text);
+  }, 160);
+}
+
+async function transliterateHinglishNow(explicitText = null) {
+  const rawEl = document.getElementById("rawInput");
+  const text = explicitText !== null ? explicitText : (rawEl ? rawEl.value : "");
+  if (!isHinglishInputText(text)) return null;
+
+  const hgBox = document.getElementById("convertedHinglishText");
+  if (hgBox && !manualConvertedEdits.hinglish) hgBox.value = text;
+
+  const seq = ++transliterateReqSeq;
+  try {
+    const res = await fetch("/api/transliterate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ script: text })
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (seq !== transliterateReqSeq) return null;
+
+    lastTransliteratedSource = text;
+    const hiBox = document.getElementById("convertedHindiText");
+    const urBox = document.getElementById("convertedUrduText");
+    if (hiBox && !manualConvertedEdits.hindi) hiBox.value = data.hindi || "";
+    if (urBox && !manualConvertedEdits.urdu) urBox.value = data.urdu || "";
+    syncSplitEditorTypography(true);
+    return data;
+  } catch (e) {
+    console.warn("Hinglish conversion failed:", e);
+    return null;
+  }
+}
+
+async function resolveScriptForRecitation() {
+  const rawText = document.getElementById("rawInput")?.value?.trim() || "";
+  if (!rawText) return { script: "", sourceScript: null, scriptMode: null };
+
+  if (!isHinglishInputText(rawText)) {
+    const detected = detectActiveReciteScript();
+    return { script: rawText, sourceScript: null, scriptMode: detected !== "all" ? detected : null };
+  }
+
+  // Ensure latest Hinglish text has finished converting before reciting
+  clearTimeout(transliterateDebounceTimer);
+  const fullRaw = document.getElementById("rawInput")?.value || "";
+  const hiBox = document.getElementById("convertedHindiText");
+  const urBox = document.getElementById("convertedUrduText");
+  const hgBox = document.getElementById("convertedHinglishText");
+  if (lastTransliteratedSource !== fullRaw || !hiBox?.value.trim() || !urBox?.value.trim()) {
+    await transliterateHinglishNow(fullRaw);
+  }
+
+  const checkedRadio = document.querySelector('input[name="hinglishReciteTarget"]:checked')?.value;
+  const activeTarget = (checkedRadio === "urdu" || checkedRadio === "hindi" || checkedRadio === "hinglish")
+    ? checkedRadio
+    : hinglishTargetLang;
+  hinglishTargetLang = activeTarget;
+
+  let chosen = rawText;
+  if (activeTarget === "urdu") {
+    chosen = urBox?.value?.trim() || rawText;
+  } else if (activeTarget === "hinglish") {
+    chosen = hgBox?.value?.trim() || rawText;
+  } else {
+    chosen = hiBox?.value?.trim() || rawText;
+  }
+
+  return {
+    script: chosen,
+    sourceScript: rawText,
+    scriptMode: activeTarget
+  };
+}
+
+function saveRawScriptDraft(text) {
+  try {
+    localStorage.setItem("mehfil_raw_script", String(text ?? ""));
+  } catch (e) {}
 }
 
 function clearInput() {
   document.getElementById("rawInput").value = "";
-  document.getElementById("formattedScript").value = "";
+  saveRawScriptDraft("");
   updateScriptCounters();
-  document.getElementById("scriptStats").classList.add("hidden");
-  document.getElementById("hinglishNotice").classList.add("hidden");
-  document.getElementById("syncIndicator").classList.add("hidden");
+  const hiBox = document.getElementById("convertedHindiText");
+  const urBox = document.getElementById("convertedUrduText");
+  const hgBox = document.getElementById("convertedHinglishText");
+  if (hiBox) hiBox.value = "";
+  if (urBox) urBox.value = "";
+  if (hgBox) hgBox.value = "";
+  lastTransliteratedSource = "";
+  manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
+  clearTimeout(transliterateDebounceTimer);
+  setSplitColumnsVisible(false);
+  syncVoiceEngineToActiveScript({ render: true });
 }
 
-// Two-Stage Formatter
+// Two-Stage Formatter (Legacy stub - reciting directly from selected script)
 async function prepareScript(isAutoSync = false) {
-  const rawText = document.getElementById("rawInput").value.trim();
-  if (!rawText) {
-    document.getElementById("syncIndicator").classList.add("hidden");
-    return;
-  }
-
-  const spinner = document.getElementById("formatSpinner");
-  const syncIndicator = document.getElementById("syncIndicator");
-
-  if (!isAutoSync && spinner) spinner.classList.remove("hidden");
-  syncIndicator.classList.remove("hidden");
-
-  try {
-    const response = await fetch("/api/format-script", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: rawText })
-    });
-
-    if (!response.ok) {
-      const err = await response.json();
-      throw new Error(err.detail || "Script formatting failed");
-    }
-
-    const data = await response.json();
-    document.getElementById("formattedScript").value = data.formatted_script;
-
-    // Show stats
-    const scriptStats = document.getElementById("scriptStats");
-    const phraseCountBadge = document.getElementById("phraseCountBadge");
-    const estDurationBadge = document.getElementById("estDurationBadge");
-
-    if (phraseCountBadge) phraseCountBadge.innerText = `${data.phrases_count} Phrases • ${data.couplets_count} Couplets`;
-    if (estDurationBadge) estDurationBadge.innerText = `~${data.estimated_duration_sec}s Reel Audio`;
-    if (scriptStats) scriptStats.classList.remove("hidden");
-
-    if (autoFormatEnabled) {
-      updateAutoFormatUI();
-    }
-  } catch (err) {
-    if (!isAutoSync) showErrorToast("Error preparing script: " + err.message);
-  } finally {
-    if (spinner) spinner.classList.add("hidden");
-    syncIndicator.classList.add("hidden");
-  }
+  return;
 }
 
 // Toast Notification
@@ -1558,18 +1823,27 @@ function setupCustomAudioPlayer() {
   const icon = document.getElementById("playPauseIcon");
 
   if (!audio) return;
+  syncSliderVisual(seekBar, "0%");
+  syncSliderVisual(document.getElementById("miniAudioSeekBar"), "0%");
 
   audio.addEventListener("timeupdate", () => {
     if (audio.duration && !isNaN(audio.duration)) {
       const pct = (audio.currentTime / audio.duration) * 100;
-      if (seekBar) seekBar.value = pct;
+      const pctText = `${Math.round(pct)}%`;
+      if (seekBar) {
+        seekBar.value = pct;
+        syncSliderVisual(seekBar, pctText);
+      }
       const formatted = `${formatSeconds(audio.currentTime)} / ${formatSeconds(audio.duration)}`;
       if (timecode) timecode.innerText = formatted;
 
       // Sync mini player
       const miniSeek = document.getElementById("miniAudioSeekBar");
       const miniTime = document.getElementById("miniAudioTimecode");
-      if (miniSeek) miniSeek.value = pct;
+      if (miniSeek) {
+        miniSeek.value = pct;
+        syncSliderVisual(miniSeek, pctText);
+      }
       if (miniTime) miniTime.innerText = formatted;
     }
   });
@@ -1606,15 +1880,17 @@ function togglePlayPause() {
 function onSeekAudio() {
   const audio = document.getElementById("audioPlayer");
   const seekBar = document.getElementById("audioSeekBar");
-  if (!audio || !seekBar || isNaN(audio.duration)) return;
-  audio.currentTime = (seekBar.value / 100) * audio.duration;
+  if (!audio || !seekBar) return;
+  syncSliderVisual(seekBar, `${Math.round(parseFloat(seekBar.value || "0"))}%`);
+  if (!isNaN(audio.duration)) audio.currentTime = (seekBar.value / 100) * audio.duration;
 }
 
 function onSeekMiniAudio() {
   const audio = document.getElementById("audioPlayer");
   const miniSeek = document.getElementById("miniAudioSeekBar");
-  if (!audio || !miniSeek || isNaN(audio.duration)) return;
-  audio.currentTime = (miniSeek.value / 100) * audio.duration;
+  if (!audio || !miniSeek) return;
+  syncSliderVisual(miniSeek, `${Math.round(parseFloat(miniSeek.value || "0"))}%`);
+  if (!isNaN(audio.duration)) audio.currentTime = (miniSeek.value / 100) * audio.duration;
 }
 
 function formatSeconds(sec) {
@@ -1631,6 +1907,8 @@ function openRecitationModal() {
   if (modal) {
     modal.classList.remove("hidden");
     if (miniDock) miniDock.classList.add("hidden");
+    populatePoemWordChips();
+    renderStagePostThumbnail();
   }
 }
 
@@ -1663,28 +1941,22 @@ function closeMiniPlayerDock() {
 }
 
 // Main Speech Synthesis Action
-async function generateSpeech() {
+async function generateSpeech(bypassCache = true) {
   const rawText = document.getElementById("rawInput").value.trim();
-  const formattedScript = document.getElementById("formattedScript").value.trim();
 
-  // Script selection based on auto-format toggle
-  let scriptToRecite = rawText;
-  if (autoFormatEnabled && formattedScript) {
-    scriptToRecite = formattedScript;
-  }
-
-  if (!scriptToRecite) {
+  if (!rawText) {
     showErrorToast("Please enter poetry or shayari text to generate speech.");
     return;
   }
 
   const voice = selectedVoiceId;
-  const emotion = activePersona;
-  const speed = parseFloat(document.getElementById("speedSlider")?.value || "0.85");
-  const pitch = parseInt(document.getElementById("pitchSlider")?.value || "-4", 10);
-  const soundscape = document.getElementById("soundscapeSelect")?.value || "rain_night";
-  const soundscapeVolume = parseInt(document.getElementById("soundscapeVolumeSlider")?.value || "20", 10);
-  const sarvamKey = document.getElementById("sarvamApiKey")?.value || "";
+  const emotion = currentEmotion || "neutral";
+  const emotionIntensity = currentEmotionIntensity || "balanced";
+  const speed = parseFloat(document.getElementById("speedSlider")?.value || "1.00");
+  const pitch = parseInt(document.getElementById("pitchSlider")?.value || "0", 10);
+  const soundscape = document.getElementById("soundscapeSelect")?.value || "khamoshi";
+  const soundscapeVolume = getSelectedSoundscapeVolume();
+  const autoDuck = document.getElementById("autoDuckToggle")?.checked ?? true;
 
   // UI loading states
   const generateBtn = document.getElementById("generateBtn");
@@ -1699,18 +1971,22 @@ async function generateSpeech() {
   statusMsg.innerText = "⏳ Synthesizing voice with neural vocoder & mastering soundscape...";
 
   try {
+    const resolved = await resolveScriptForRecitation();
+    const scriptToRecite = resolved.script || rawText;
+
     const payload = {
       script: scriptToRecite,
       voice: voice,
       emotion: emotion,
+      emotion_intensity: emotionIntensity,
       speed: speed,
       pitch: pitch,
-      soundscape: soundscape,
       soundscape_id: soundscape,
       soundscape_volume: soundscapeVolume,
-      sarvam_api_key: sarvamKey,
-      use_auto_format: autoFormatEnabled,
-      auto_format_enabled: autoFormatEnabled
+      auto_duck: autoDuck,
+      bypass_cache: bypassCache,
+      source_script: resolved.sourceScript,
+      script_mode: resolved.scriptMode
     };
 
     const res = await fetch("/api/synthesize", {
@@ -1726,10 +2002,19 @@ async function generateSpeech() {
 
     const data = await res.json();
     currentAudioUrl = data.audio_url;
+    currentRecitedText = scriptToRecite;
+    currentRecitedScriptMode = resolved.scriptMode || detectActiveReciteScript() || "hindi";
+    cachedReelExport = { key: "", data: null };
+    const reelStatus = document.getElementById("reelExportStatus");
+    if (reelStatus) {
+      reelStatus.textContent = "";
+      reelStatus.classList.add("hidden");
+    }
 
-    // Load audio
+    // Load audio cleanly with cache-buster aware query join
     const audioPlayer = document.getElementById("audioPlayer");
-    audioPlayer.src = `${data.audio_url}?t=${Date.now()}`;
+    const urlJoin = data.audio_url.includes("?") ? "&" : "?";
+    audioPlayer.src = `${data.audio_url}${urlJoin}t=${Date.now()}`;
     audioPlayer.load();
 
     // Populate Modal Metadata & Lyrics
@@ -1745,21 +2030,28 @@ async function generateSpeech() {
     const miniDownloadBtn = document.getElementById("miniDownloadBtn");
     const modalLyricsBox = document.getElementById("modalLyricsBox");
 
-    const meta = data.metadata || {};
-    if (outputDuration) outputDuration.innerText = `${meta.duration_sec || 0.0}s • ${meta.file_size_kb || 0} KB`;
+    const meta = data.metadata || data.playback_meta || {};
+    const durVal = data.duration_sec ?? meta.duration_sec ?? 0;
+    const sizeKb = data.file_size_bytes ? (data.file_size_bytes / 1024).toFixed(1) : (meta.file_size_kb || 0);
+    if (outputDuration) outputDuration.innerText = `${Number(durVal).toFixed(1)}s • ${sizeKb} KB`;
     if (metaVoice) metaVoice.innerText = `Voice: ${meta.voice_rendered || voice}`;
-    if (metaSpeed) metaSpeed.innerText = `⏱️ Speed: ${meta.speed || speed}x`;
-    const pSign = pitch >= 0 ? `+${pitch}` : `${pitch}`;
+    if (metaSpeed) metaSpeed.innerText = `⏱️ Speed: ${Number(meta.speed ?? speed).toFixed(2)}x`;
+    const actualPitch = Number(meta.pitch ?? pitch);
+    const pSign = actualPitch >= 0 ? `+${actualPitch}` : `${actualPitch}`;
     if (metaPitch) metaPitch.innerText = `🎵 Pitch: ${pSign}Hz`;
-    if (metaStyle) metaStyle.innerText = `🎭 Style: ${meta.emotion || emotion}`;
-    if (metaSoundscape) metaSoundscape.innerText = `🎼 BGM: ${meta.soundscape || soundscape}`;
-    if (metaRouting) metaRouting.innerText = meta.script_type || "Direct Verse";
+    const resolvedEmoKey = (meta.emotion || emotion || "neutral").toLowerCase();
+    const emoObj = CRIKK_12_EMOTIONS[resolvedEmoKey] || { icon: "🎭", name: resolvedEmoKey.toUpperCase() };
+    if (metaStyle) metaStyle.innerText = `🎭 ${emoObj.icon} ${emoObj.name} (${meta.emotion_intensity || emotionIntensity})`;
+    const bgmLabel = meta.bgm_mixing?.soundscape_name || SOUNDSCAPES.find(s => s.id === (meta.soundscape_id || soundscape))?.title || soundscape;
+    if (metaSoundscape) metaSoundscape.innerText = `🎼 BGM: ${bgmLabel}`;
+    if (metaRouting) metaRouting.innerText = meta.script_routing || meta.script_type || "Devanagari Script";
 
-    if (downloadBtn) downloadBtn.href = data.audio_url;
-    if (miniDownloadBtn) miniDownloadBtn.href = data.audio_url;
+    if (downloadBtn) downloadBtn.href = data.download_url || data.audio_url;
+    if (miniDownloadBtn) miniDownloadBtn.href = data.download_url || data.audio_url;
 
     if (modalLyricsBox) {
-      modalLyricsBox.innerText = rawText;
+      modalLyricsBox.innerText = scriptToRecite;
+      modalLyricsBox.dir = resolved.scriptMode === "urdu" ? "rtl" : "ltr";
     }
 
     // Populate Rhythmic Cadence Telemetry
@@ -1816,13 +2108,34 @@ async function generateSpeech() {
     if (rhythmSmoothVal) rhythmSmoothVal.innerText = `${Math.round(critique.smoothness_score || 95)}%`;
 
     if (rhythmDiagnosticsDetail) {
-      const passes = critique.pass_count || 1;
-      rhythmDiagnosticsDetail.innerText = `Self-Tuning: ${passes} pass${passes > 1 ? 'es' : ''} run • Couplet rhythm locked`;
+      if (meta.jay || voice === "jay-poetic-ai") {
+        rhythmDiagnosticsDetail.innerText = `Jay North Indian Poetic Baritone • Cadence Locked`;
+      } else {
+        const passes = critique.pass_count || 1;
+        rhythmDiagnosticsDetail.innerText = `Self-Tuning: ${passes} pass${passes > 1 ? 'es' : ''} run • Couplet rhythm locked`;
+      }
     }
 
     if (rhythmQualityIndicator) {
-      rhythmQualityIndicator.innerText = (finalScore >= 88) ? "✨ Taht-ul-Lafz Verified" : "🎛️ Retune Recommended";
-      rhythmQualityIndicator.className = (finalScore >= 88) ? "text-[#B45309] font-bold" : "text-[#9A3412] font-bold";
+      if (meta.jay || voice === "jay-poetic-ai") {
+        rhythmQualityIndicator.innerText = `✨ Taht-ul-Lafz Verified`;
+        rhythmQualityIndicator.className = "text-[#B45309] font-bold";
+      } else {
+        rhythmQualityIndicator.innerText = (finalScore >= 88) ? "✨ Taht-ul-Lafz Verified" : "🎛️ Retune Recommended";
+        rhythmQualityIndicator.className = (finalScore >= 88) ? "text-[#B45309] font-bold" : "text-[#9A3412] font-bold";
+      }
+    }
+
+    const perfectBtn = document.getElementById("reinforcePerfectBtn");
+    const retuneBtnModal = document.getElementById("reinforceRetuneBtn");
+    if (perfectBtn && retuneBtnModal) {
+      if (meta.jay || voice === "jay-poetic-ai") {
+        perfectBtn.innerHTML = `<span>✨ Perfect — Teach Jay</span>`;
+        retuneBtnModal.innerHTML = `<span>🎛️ Retune Jay</span>`;
+      } else {
+        perfectBtn.innerHTML = `<span>✨ Perfect Rhythm</span>`;
+        retuneBtnModal.innerHTML = `<span>🎛️ Retune</span>`;
+      }
     }
 
     // Update mini player voice & score badge
@@ -1854,37 +2167,62 @@ async function generateSpeech() {
 async function submitRhythmFeedback(action) {
   const feedbackNotice = document.getElementById("feedbackNotice");
   const retuneBtn = document.getElementById("reinforceRetuneBtn");
+  const isJay = (selectedVoiceId === "jay-poetic-ai");
 
   if (action === "retune" && retuneBtn) {
-    retuneBtn.innerHTML = `<svg class="animate-spin w-3 h-3 text-amber-400 inline" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg> <span>Retuning...</span>`;
+    retuneBtn.innerHTML = `<svg class="animate-spin w-3 h-3 text-[var(--studio-highlight)] inline" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg> <span>Retuning...</span>`;
     retuneBtn.disabled = true;
   }
 
   try {
-    const res = await fetch("/api/rhythm/feedback", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        voice_id: selectedVoiceId,
-        action: action
-      })
-    });
+    let res;
+    if (isJay) {
+      res = await fetch("/api/jay/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: (action === "perfect" ? "reinforce" : "retune"),
+          style: currentEmotion || "neutral"
+        })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.profile) {
+          jayProfileCache = data.profile;
+        }
+      }
+    } else {
+      res = await fetch("/api/rhythm/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          voice_id: selectedVoiceId,
+          action: action
+        })
+      });
+    }
 
     if (res.ok) {
       if (action === "retune") {
         if (feedbackNotice) {
-          feedbackNotice.innerText = "✓ Retuning cadence weights & regenerating in-place...";
+          feedbackNotice.innerText = isJay
+            ? "✓ Jay's cadence weights adjusted! Regenerating in-place..."
+            : "✓ Retuning cadence weights & regenerating in-place...";
           feedbackNotice.classList.remove("hidden");
         }
         // Re-generate audio in-place
         await generateSpeech();
         if (feedbackNotice) {
-          feedbackNotice.innerText = "✓ Cadence retuned & audio updated in-place!";
+          feedbackNotice.innerText = isJay
+            ? "✓ Jay successfully retuned & audio updated in-place!"
+            : "✓ Cadence retuned & audio updated in-place!";
           setTimeout(() => feedbackNotice.classList.add("hidden"), 5000);
         }
       } else {
         if (feedbackNotice) {
-          feedbackNotice.innerText = "✓ Cadence reinforced! Voice profile calibrated for optimal poetic delivery.";
+          feedbackNotice.innerText = isJay
+            ? `✓ Jay Level ${jayProfileCache?.level || 1} reinforced! Poetic memory updated.`
+            : "✓ Cadence reinforced! Voice profile calibrated for optimal poetic delivery.";
           feedbackNotice.classList.remove("hidden");
           setTimeout(() => feedbackNotice.classList.add("hidden"), 5000);
         }
@@ -1898,8 +2236,1370 @@ async function submitRhythmFeedback(action) {
     }
   } finally {
     if (retuneBtn) {
-      retuneBtn.innerHTML = `<span>🎛️ Retune</span>`;
+      retuneBtn.innerHTML = isJay ? `<span>🎛️ Retune Jay</span>` : `<span>🎛️ Retune</span>`;
       retuneBtn.disabled = false;
     }
+  }
+}
+
+// =========================================================================
+// STAGE PRONUNCIATION / TALAFFUZ FIXER MODULE
+// =========================================================================
+
+function populatePoemWordChips() {
+  const container = document.getElementById("poemWordChipsContainer");
+  const countBadge = document.getElementById("poemWordChipsCount");
+  if (!container) return;
+
+  const rawText = document.getElementById("rawInput")?.value || "";
+  const sourceText = rawText;
+
+  if (!sourceText.trim()) {
+    container.innerHTML = `<span class="text-[10px] text-[#7A6858] italic p-1">No poetry text entered yet.</span>`;
+    if (countBadge) countBadge.innerText = "";
+    return;
+  }
+
+  // Tokenize words, removing punctuation and symbols
+  const words = sourceText
+    .replace(/[।.,!?|~`"':;()[\]{}\\/—–\-_–]/g, " ")
+    .split(/\s+/)
+    .map(w => w.trim())
+    .filter(w => w.length >= 2);
+
+  // Get unique words preserving case/Devanagari
+  const uniqueWords = [];
+  const seen = new Set();
+  words.forEach(w => {
+    const key = w.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      uniqueWords.push(w);
+    }
+  });
+
+  if (countBadge) countBadge.innerText = `${uniqueWords.length} words detected`;
+
+  container.innerHTML = uniqueWords.map(w => {
+    const cleanW = w.replace(/'/g, "\\'");
+    return `<button type="button" onclick="selectPoemWordToFix('${cleanW}')" 
+      class="px-2 py-0.5 rounded-md bg-[#F2E8DA] hover:bg-[#FAF6EE] text-[#1F1A17] hover:text-[#9A3412] border border-[#D6C7B2] hover:border-[#9A3412]/40 text-xs font-mono transition cursor-pointer shadow-xs">
+      ${w}
+    </button>`;
+  }).join(" ");
+}
+
+function selectPoemWordToFix(word) {
+  const wordInput = document.getElementById("stageFixWordInput");
+  const pronInput = document.getElementById("stageFixPronInput");
+  if (!wordInput || !pronInput) return;
+
+  wordInput.value = word;
+
+  const cleanKey = word.toLowerCase().trim();
+  let suggested = word;
+
+  if (jayProfileCache?.talaffuz_words && jayProfileCache.talaffuz_words[cleanKey]) {
+    suggested = jayProfileCache.talaffuz_words[cleanKey];
+  } else if (jayProfileCache?.talaffuz_words && jayProfileCache.talaffuz_words[word]) {
+    suggested = jayProfileCache.talaffuz_words[word];
+  } else {
+    const commonDict = {
+      "khuli": "खुली",
+      "khilli": "खुली",
+      "raaz": "राज़",
+      "waqt": "वक़्त",
+      "khwab": "ख़्वाब",
+      "sukoon": "सुकून",
+      "mohabbat": "मोहब्बत",
+      "ishq": "इश्क़",
+      "muskan": "मुस्कान",
+      "kitaab": "किताब",
+      "dafan": "दफ़न",
+      "jazbaat": "जज़्बात",
+      "rooh": "रूह",
+      "khamoshi": "ख़ामोशी"
+    };
+    if (commonDict[cleanKey]) {
+      suggested = commonDict[cleanKey];
+    }
+  }
+
+  pronInput.value = suggested;
+  pronInput.focus();
+
+  const notice = document.getElementById("stageFixNotice");
+  if (notice) {
+    notice.innerText = `Selected "${word}". Adjust correct pronunciation and click Copy or Save Rule.`;
+    notice.classList.remove("hidden");
+    setTimeout(() => notice.classList.add("hidden"), 4000);
+  }
+}
+
+async function copyStageCorrectedWord() {
+  const pronInput = document.getElementById("stageFixPronInput");
+  const wordInput = document.getElementById("stageFixWordInput");
+  const textToCopy = (pronInput?.value.trim()) || (wordInput?.value.trim());
+
+  if (!textToCopy) {
+    showErrorToast("Please select or enter a word first to copy.");
+    return;
+  }
+
+  try {
+    await navigator.clipboard.writeText(textToCopy);
+    const notice = document.getElementById("stageFixNotice");
+    if (notice) {
+      notice.innerText = `✓ Copied "${textToCopy}" to clipboard! Paste it into your poetry below.`;
+      notice.classList.remove("hidden");
+      setTimeout(() => notice.classList.add("hidden"), 4500);
+    }
+    showFavToast(`Copied "${textToCopy}"! Paste into poetry below.`, true);
+  } catch (err) {
+    const tempInput = document.createElement("input");
+    tempInput.value = textToCopy;
+    document.body.appendChild(tempInput);
+    tempInput.select();
+    document.execCommand("copy");
+    document.body.removeChild(tempInput);
+    showFavToast(`Copied "${textToCopy}"! Paste into poetry below.`, true);
+  }
+}
+
+async function teachStageWordRule() {
+  const wordInput = document.getElementById("stageFixWordInput");
+  const pronInput = document.getElementById("stageFixPronInput");
+  const word = wordInput?.value.trim();
+  const pron = pronInput?.value.trim();
+
+  if (!word || !pron) {
+    showErrorToast("Please enter both the word to fix and the correct pronunciation.");
+    return;
+  }
+
+  try {
+    const res = await fetch("/api/jay/teach-word", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ word: word, pronunciation: pron })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.profile) {
+        jayProfileCache = data.profile;
+      }
+      const notice = document.getElementById("stageFixNotice");
+      if (notice) {
+        notice.innerText = `✓ Taught Voice Engine: "${word}" will now be pronounced as "${pron}"!`;
+        notice.classList.remove("hidden");
+        setTimeout(() => notice.classList.add("hidden"), 5000);
+      }
+      showFavToast(`Saved pronunciation rule: ${word} → ${pron}`, true);
+    } else {
+      throw new Error(`Failed to save: HTTP ${res.status}`);
+    }
+  } catch (err) {
+    showErrorToast("Failed to teach word: " + err.message);
+  }
+}
+
+async function replaceInPoemAndRecite() {
+  const wordInput = document.getElementById("stageFixWordInput");
+  const pronInput = document.getElementById("stageFixPronInput");
+  const wordToReplace = wordInput?.value.trim();
+  const replacementWord = pronInput?.value.trim();
+
+  if (!wordToReplace || !replacementWord) {
+    showErrorToast("Please specify both the mispronounced word and the replacement word.");
+    return;
+  }
+
+  try {
+    await fetch("/api/jay/teach-word", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ word: wordToReplace, pronunciation: replacementWord })
+    });
+  } catch (e) {
+    console.warn("Could not save rule to backend:", e);
+  }
+
+  const rawInput = document.getElementById("rawInput");
+  if (rawInput) {
+    const original = rawInput.value;
+    const regex = new RegExp(wordToReplace, "gi");
+    rawInput.value = original.replace(regex, replacementWord);
+    saveRawScriptDraft(rawInput.value);
+    updateScriptCounters();
+    onRawScriptChanged(rawInput.value);
+  }
+
+  const notice = document.getElementById("stageFixNotice");
+  if (notice) {
+    notice.innerText = `✓ Replaced "${wordToReplace}" with "${replacementWord}" in poetry! Re-reciting...`;
+    notice.classList.remove("hidden");
+  }
+
+  await generateSpeech();
+}
+
+function quickFillStageFix(word, pron) {
+  const wordInput = document.getElementById("stageFixWordInput");
+  const pronInput = document.getElementById("stageFixPronInput");
+  if (wordInput) wordInput.value = word;
+  if (pronInput) pronInput.value = pron;
+
+  copyStageCorrectedWord();
+}
+
+// =====================================================================
+// Quick Sample Recitation (Opening Couplet directly from Paste Shayari)
+// =====================================================================
+
+let quickSampleAudioObj = null;
+
+async function sampleRecitation() {
+  const rawText = document.getElementById("rawInput")?.value?.trim() || "";
+  if (!rawText) {
+    showErrorToast("Please paste your shayari first to preview a sample.");
+    return;
+  }
+
+  closeQuickSample();
+
+  const voice = selectedVoiceId;
+  const emotion = currentEmotion || "neutral";
+  const emotionIntensity = currentEmotionIntensity || "balanced";
+  const speed = parseFloat(document.getElementById("speedSlider")?.value || "1.00");
+  const pitch = parseInt(document.getElementById("pitchSlider")?.value || "0", 10);
+  const soundscape = document.getElementById("soundscapeSelect")?.value || "khamoshi";
+  const soundscapeVolume = getSelectedSoundscapeVolume();
+  const autoDuck = document.getElementById("autoDuckToggle")?.checked ?? true;
+
+  const sampleBtn = document.getElementById("sampleBtn");
+  const sampleSpinner = document.getElementById("sampleSpinner");
+  const sampleIcon = document.getElementById("sampleBtnIcon");
+  const sampleText = document.getElementById("sampleBtnText");
+
+  if (sampleBtn) sampleBtn.disabled = true;
+  if (sampleSpinner) sampleSpinner.classList.remove("hidden");
+  if (sampleIcon) sampleIcon.classList.add("hidden");
+  if (sampleText) sampleText.innerText = "Reciting Sample...";
+
+  try {
+    const resolved = await resolveScriptForRecitation();
+    const payload = {
+      script: resolved.script || rawText,
+      voice: voice,
+      emotion: emotion,
+      emotion_intensity: emotionIntensity,
+      speed: speed,
+      pitch: pitch,
+      soundscape_id: soundscape,
+      soundscape_volume: soundscapeVolume,
+      auto_duck: autoDuck,
+      bypass_cache: true,
+      source_script: resolved.sourceScript,
+      script_mode: resolved.scriptMode
+    };
+
+    const res = await fetch("/api/sample", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `Sample recitation failed (HTTP ${res.status})`);
+    }
+
+    const data = await res.json();
+    const sampleUrl = data.sample_url || data.audio_url;
+
+    // Open Quick Sample Bar
+    const bar = document.getElementById("quickSampleBar");
+    const label = document.getElementById("quickSampleLabel");
+    const timeEl = document.getElementById("quickSampleTime");
+    const playIcon = document.getElementById("quickSampleIcon");
+
+    const voiceName = (allVoices.find(v => v.id === voice)?.name) || voice;
+    const cleanVoiceName = voiceName.split("—")[0].trim();
+    if (label) {
+      const bgmSummary = soundscape === "none" ? "no bgm" : `${soundscape.replace('_', ' ')} ${soundscapeVolume}%`;
+      const scriptTag = resolved.scriptMode === "urdu"
+        ? "🌙 Urdu • "
+        : (resolved.scriptMode === "hinglish" ? "🔤 Hinglish • " : (resolved.scriptMode === "hindi" ? "🇮🇳 Hindi • " : ""));
+      label.innerText = `🎧 Sample: ${scriptTag}${cleanVoiceName} • ${emotion.toUpperCase()} • ${bgmSummary}`;
+    }
+
+    if (bar) bar.classList.remove("hidden");
+
+    let audio = document.getElementById("quickSampleAudio");
+    if (!audio) {
+      audio = new Audio();
+      audio.id = "quickSampleAudio";
+      document.body.appendChild(audio);
+    }
+    quickSampleAudioObj = audio;
+
+    const urlJoin = sampleUrl.includes("?") ? "&" : "?";
+    audio.src = `${sampleUrl}${urlJoin}t=${Date.now()}`;
+    audio.ontimeupdate = () => {
+      if (timeEl && audio.duration) {
+        timeEl.innerText = `${formatSeconds(audio.currentTime)} / ${formatSeconds(audio.duration)}`;
+      }
+    };
+    audio.onended = () => {
+      closeQuickSample();
+    };
+    audio.onpause = () => {
+      if (playIcon) playIcon.innerText = "▶";
+    };
+    audio.onplay = () => {
+      if (playIcon) playIcon.innerText = "⏸";
+    };
+
+    try {
+      await audio.play();
+      if (playIcon) playIcon.innerText = "⏸";
+      showFavToast(`Reciting opening lines with ${cleanVoiceName}!`, true);
+    } catch (playErr) {
+      closeQuickSample();
+      throw playErr;
+    }
+
+  } catch (err) {
+    showErrorToast(err.message || "Failed to generate sample.");
+  } finally {
+    if (sampleBtn) sampleBtn.disabled = false;
+    if (sampleSpinner) sampleSpinner.classList.add("hidden");
+    if (sampleIcon) sampleIcon.classList.remove("hidden");
+    if (sampleText) sampleText.innerText = "Sample (First 2 Lines)";
+  }
+}
+
+function toggleQuickSample() {
+  const audio = quickSampleAudioObj || document.getElementById("quickSampleAudio");
+  const playIcon = document.getElementById("quickSampleIcon");
+  if (!audio || !audio.src) return;
+
+  if (audio.paused) {
+    audio.play();
+    if (playIcon) playIcon.innerText = "⏸";
+  } else {
+    audio.pause();
+    if (playIcon) playIcon.innerText = "▶";
+  }
+}
+
+function closeQuickSample() {
+  const audio = quickSampleAudioObj || document.getElementById("quickSampleAudio");
+  if (audio) {
+    audio.pause();
+    audio.currentTime = 0;
+  }
+  const playIcon = document.getElementById("quickSampleIcon");
+  if (playIcon) playIcon.innerText = "▶";
+  const bar = document.getElementById("quickSampleBar");
+  if (bar) bar.classList.add("hidden");
+}
+
+// =========================================================================
+// + Add Custom Reference Voice Dialog (Native Top-Layer Modal & Upload)
+// =========================================================================
+function openAddVoiceDialog() {
+  const dlg = document.getElementById("addVoiceDialog");
+  const statusEl = document.getElementById("addVoiceStatus");
+  if (statusEl) {
+    statusEl.classList.add("hidden");
+    statusEl.textContent = "";
+  }
+  if (dlg && typeof dlg.showModal === "function") {
+    dlg.showModal();
+  }
+}
+
+function closeAddVoiceDialog() {
+  const dlg = document.getElementById("addVoiceDialog");
+  if (dlg && dlg.open) {
+    dlg.close();
+  }
+}
+
+function attachDialogBehavior(dlg) {
+  if (!dlg) return;
+  if (!("closedBy" in HTMLDialogElement.prototype)) {
+    const outside = (e) => {
+      const r = dlg.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    dlg.addEventListener("pointerdown", (e) => {
+      pressedOutside = outside(e);
+    });
+    dlg.addEventListener("pointerup", (e) => {
+      if (pressedOutside && outside(e)) dlg.close();
+    });
+  }
+  dlg.addEventListener("close", () => {
+    dlg.returnValue = "";
+  });
+}
+
+function initFavoritesDialog() {
+  attachDialogBehavior(document.getElementById("favoritesDialog"));
+}
+
+function openFavoritesDialog() {
+  const dlg = document.getElementById("favoritesDialog");
+  renderFavoritesDialog();
+  if (dlg && typeof dlg.showModal === "function" && !dlg.open) {
+    dlg.showModal();
+  }
+}
+
+function closeFavoritesDialog() {
+  const dlg = document.getElementById("favoritesDialog");
+  if (dlg && dlg.open) {
+    dlg.close();
+  }
+}
+
+function _buildFavoriteSectionsData() {
+  return [
+    {
+      category: "bgms",
+      heading: "🌧️ Background Soundscape",
+      emptyHint: "Star one track in Background Soundscape.",
+      items: mehfil_fav_bgms.map(id => {
+        const b = SOUNDSCAPES.find(x => x.id === id);
+        return {
+          id,
+          title: b ? `${b.icon} ${b.title}` : id,
+          meta: b ? (b.subtitle || "Background Soundscape") : "Saved track",
+          detail: b ? (b.desc || "") : "",
+          isActive: (document.getElementById("soundscapeSelect")?.value || "") === id
+        };
+      })
+    },
+    {
+      category: "voices",
+      heading: "🎙️ Voice & Engine",
+      emptyHint: "Star one voice in Voice & Engine.",
+      items: mehfil_fav_voices.map(id => {
+        const v = allVoices.find(x => x.id === id);
+        if (!v) return { id, title: id, detail: "Saved voice ID", isActive: id === selectedVoiceId };
+        const gender = getVoiceGender(v);
+        const lang = getVoiceLanguage(v);
+        const arch = getVoiceArchetypeLabel(v);
+        const st = (v.pitch_semitones !== undefined && v.pitch_semitones !== null)
+          ? (v.pitch_semitones > 0 ? `+${v.pitch_semitones}st` : `${v.pitch_semitones}st`)
+          : "";
+        return {
+          id,
+          title: v.name || v.short_name || id,
+          meta: `${gender} • ${lang} • ${arch}${st ? ` (${st})` : ""}`,
+          detail: v.persona || "",
+          isActive: id === selectedVoiceId
+        };
+      })
+    },
+    {
+      category: "emotions",
+      heading: "🎭 भाव / Emotion (Reciting Style)",
+      emptyHint: "Star one reciting emotion in भाव / Emotion.",
+      items: mehfil_fav_emotions.map(id => {
+        const em = CRIKK_12_EMOTIONS[id];
+        return {
+          id,
+          title: em ? `${em.icon} ${em.name}` : id,
+          meta: em ? em.badge : "Saved emotion",
+          detail: em ? (em.methodDesc || em.title || "") : "",
+          isActive: id === currentEmotion
+        };
+      })
+    }
+  ];
+}
+
+function renderFavoritesDialog() {
+  const dlg = document.getElementById("favoritesDialog");
+  const body = document.getElementById("favoritesDialogBody");
+  const badge = document.getElementById("favoritesDialogCountBadge");
+  const clearBtn = document.getElementById("favoritesClearAllBtn");
+  const applyAllBtn = document.getElementById("favoritesApplyAllBtn");
+  if (!body) return;
+
+  const total = mehfil_fav_voices.length + mehfil_fav_emotions.length + mehfil_fav_bgms.length;
+  if (badge) badge.textContent = `${total} / 3 Saved`;
+  if (clearBtn) {
+    clearBtn.disabled = total === 0;
+    clearBtn.classList.toggle("opacity-40", total === 0);
+    clearBtn.classList.toggle("cursor-not-allowed", total === 0);
+  }
+  if (applyAllBtn) {
+    applyAllBtn.disabled = total === 0;
+    applyAllBtn.classList.toggle("opacity-40", total === 0);
+    applyAllBtn.classList.toggle("cursor-not-allowed", total === 0);
+  }
+
+  if (total === 0) {
+    body.innerHTML = `
+      <div class="text-center py-6 px-4 rounded-xl bg-[var(--studio-well)] border border-dashed border-[var(--studio-border)] space-y-1.5">
+        <p class="text-sm font-semibold text-[#B45309]">☆ No Favorites Saved Yet</p>
+        <p class="text-[11px] text-[var(--studio-muted)] font-mono">
+          Click ★ on one Soundscape, Voice, or भाव / Emotion to pin it here.
+        </p>
+      </div>
+    `;
+    return;
+  }
+
+  const sections = _buildFavoriteSectionsData();
+  body.innerHTML = sections
+    .filter(sec => sec.items.length > 0)
+    .map(sec => `
+      <section class="space-y-1.5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-[11px] font-bold uppercase tracking-wider text-[var(--studio-muted)] font-mono">
+            ${escapeHtmlAttr(sec.heading)} (${sec.items.length}/1)
+          </h2>
+        </div>
+        <div class="space-y-1.5">
+          ${sec.items.map(item => `
+            <div class="p-2.5 rounded-xl bg-[var(--studio-well)] border ${item.isActive ? "border-[#9A3412] bg-[#9A3412]/[0.06]" : "border-[var(--studio-border)]"} flex items-start justify-between gap-2.5">
+              <div class="min-w-0 flex-1 space-y-0.5">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <strong class="text-xs text-[var(--studio-text)] font-semibold">${escapeHtmlAttr(item.title)}</strong>
+                  ${item.isActive ? `<span class="text-[9px] px-1.5 py-0.2 rounded bg-[#9A3412]/15 text-[#9A3412] border border-[#9A3412]/30 font-mono font-bold">Active</span>` : ""}
+                </div>
+                ${item.meta ? `<p class="text-[10px] font-mono text-[#7C2D12]">${escapeHtmlAttr(item.meta)}</p>` : ""}
+                ${item.detail ? `<p class="text-[11px] text-[var(--studio-muted)] italic">${escapeHtmlAttr(item.detail)}</p>` : ""}
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" onclick="applyFavoriteItem('${escapeJsArg(sec.category)}', '${escapeJsArg(item.id)}')"
+                  class="px-2 py-1 rounded-lg bg-[var(--studio-surface)] hover:bg-[#F2E8DA] border border-[var(--studio-border)] hover:border-[#9A3412] text-[10px] font-mono font-semibold text-[#9A3412] transition cursor-pointer">
+                  Use
+                </button>
+                <button type="button" onclick="removeFavoriteItem('${escapeJsArg(sec.category)}', '${escapeJsArg(item.id)}')"
+                  aria-label="Remove ${escapeHtmlAttr(item.title)} from favorites" title="Remove from favorites"
+                  class="px-2 py-1 rounded-lg bg-[var(--studio-surface)] hover:bg-red-50 border border-[var(--studio-border)] hover:border-red-500/60 text-[10px] font-mono font-semibold text-red-700 transition cursor-pointer">
+                  Remove
+                </button>
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      </section>
+    `).join("");
+
+  if (dlg && dlg.open && !dlg.contains(document.activeElement)) {
+    document.getElementById("favoritesDialogCloseBtn")?.focus();
+  }
+}
+
+function applyFavoriteItem(category, id) {
+  if (category === "voices") selectVoice(id);
+  else if (category === "emotions") setEmotion(id);
+  else if (category === "bgms") selectSoundscape(id);
+  renderFavoritesDialog();
+  showFavToast("Applied selection from Favorites (no recitation started).", true);
+}
+
+function removeFavoriteItem(category, id) {
+  const store = _getFavoriteStore(category);
+  if (store) {
+    const filtered = store.list.filter(x => x !== id);
+    store.list.splice(0, store.list.length, ...filtered);
+    saveFavorites(category);
+    store.render();
+  }
+  renderFavoritesDialog();
+  showFavToast("Removed item from Favorites.", false);
+}
+
+function applyAllFavoritesFromDialog() {
+  loadMyFavorites(true);
+  closeFavoritesDialog();
+}
+
+function clearAllFavorites() {
+  ["voices", "emotions", "bgms"].forEach(category => {
+    const store = _getFavoriteStore(category);
+    if (store) {
+      store.list.splice(0, store.list.length);
+      saveFavorites(category);
+      store.render();
+    }
+  });
+  renderFavoritesDialog();
+  showFavToast("Cleared all saved Favorites.", false);
+}
+
+function initAddVoiceDialog() {
+  const dlg = document.getElementById("addVoiceDialog");
+  const form = document.getElementById("addVoiceForm");
+  if (!dlg || !form) return;
+
+  attachDialogBehavior(dlg);
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const nameInput = document.getElementById("addVoiceName");
+    const fileInput = document.getElementById("addVoiceFile");
+    const statusEl = document.getElementById("addVoiceStatus");
+    const submitBtn = document.getElementById("addVoiceSubmitBtn");
+
+    if (!nameInput?.value.trim() || nameInput.value.trim().length < 2) {
+      nameInput?.setCustomValidity("Please enter a voice name (at least 2 characters).");
+      nameInput?.focus();
+      if (statusEl) {
+        statusEl.textContent = "Please enter a voice name (2-40 characters).";
+        statusEl.classList.remove("hidden");
+      }
+      return;
+    }
+    nameInput.setCustomValidity("");
+
+    if (!fileInput?.files?.length) {
+      fileInput?.setCustomValidity("Please choose a reference audio file.");
+      fileInput?.focus();
+      if (statusEl) {
+        statusEl.textContent = "Please choose an audio sample (.mp3, .wav, .m4a, etc.).";
+        statusEl.classList.remove("hidden");
+      }
+      return;
+    }
+    fileInput.setCustomValidity("");
+
+    const formData = new FormData(form);
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Conditioning...";
+    }
+    if (statusEl) {
+      statusEl.textContent = "Conditioning sample to 24kHz Gentle Master...";
+      statusEl.classList.remove("hidden");
+    }
+
+    try {
+      const res = await fetch("/api/voices/upload", {
+        method: "POST",
+        body: formData
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || `Upload failed (HTTP ${res.status})`);
+      }
+
+      if (Array.isArray(data.voices)) {
+        allVoices = data.voices;
+        voicesList = allVoices;
+      }
+      if (data.voice_id) {
+        selectedVoiceId = data.voice_id;
+      }
+      const badge = document.getElementById("voiceCountBadge");
+      if (badge && allVoices.length) {
+        badge.innerText = `Synced • ${allVoices.length} Voices`;
+      }
+      renderVoiceCards();
+      form.reset();
+      closeAddVoiceDialog();
+      showFavToast(data.message || "Custom studio voice added!", true);
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = err.message || "Upload failed.";
+        statusEl.classList.remove("hidden");
+      }
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Upload & Register";
+      }
+    }
+  });
+}
+
+// =========================================================================
+// Social Post Canvas Studio & High-DPI PNG / 1080x1920 MP4 Reel Exporter
+// =========================================================================
+const POST_THEME_PALETTES = {
+  parchment: {
+    bgTop: "#FAF6EE",
+    bgBottom: "#EFE5D8",
+    ink: "#1F1A17",
+    muted: "#7A6858",
+    accent: "#9A3412",
+    frameOuter: "rgba(154, 52, 18, 0.55)",
+    frameInner: "rgba(180, 83, 9, 0.28)",
+    dark: false,
+  },
+  midnight: {
+    bgTop: "#161922",
+    bgBottom: "#0D0F14",
+    ink: "#F5EFE6",
+    muted: "#94A3B8",
+    accent: "#93C5FD",
+    frameOuter: "rgba(147, 197, 253, 0.35)",
+    frameInner: "rgba(148, 163, 184, 0.22)",
+    dark: true,
+  },
+  mehfil: {
+    bgTop: "#24150E",
+    bgBottom: "#120A07",
+    ink: "#FBF3E4",
+    muted: "#D6B89C",
+    accent: "#F59E0B",
+    frameOuter: "rgba(217, 119, 6, 0.52)",
+    frameInner: "rgba(245, 158, 11, 0.26)",
+    dark: true,
+  },
+};
+
+function initPostCanvasStudio() {
+  try {
+    const savedTheme = localStorage.getItem("mehfil_post_theme");
+    if (savedTheme && ["parchment", "midnight", "mehfil", "custom"].includes(savedTheme)) {
+      postTheme = savedTheme;
+    }
+    const savedOverlay = localStorage.getItem("mehfil_custom_overlay");
+    if (savedOverlay === "dark" || savedOverlay === "parchment") {
+      postCustomOverlay = savedOverlay;
+    }
+    const savedHandle = localStorage.getItem("mehfil_poet_handle");
+    if (typeof savedHandle === "string") {
+      poetHandle = savedHandle;
+    }
+    const savedBg = localStorage.getItem("mehfil_custom_bg_dataurl") || "";
+    if (savedBg && savedBg.startsWith("data:image/")) {
+      postCustomBgDataUrl = savedBg;
+      _loadCustomBgImage(savedBg);
+    } else if (postTheme === "custom") {
+      postTheme = "parchment";
+    }
+  } catch (e) {
+    if (postTheme === "custom" && !postCustomBgDataUrl) postTheme = "parchment";
+  }
+
+  const handleInput = document.getElementById("poetHandleInput");
+  if (handleInput) handleInput.value = poetHandle;
+
+  updatePostCanvasThemeUI();
+}
+
+function _loadCustomBgImage(dataUrl) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      postCustomBgImage = img;
+      renderStagePostThumbnail();
+      resolve(img);
+    };
+    img.onerror = () => {
+      postCustomBgImage = null;
+      resolve(null);
+    };
+    img.src = dataUrl;
+  });
+}
+
+function setPostBackgroundTheme(themeKey) {
+  if (themeKey === "custom" && !postCustomBgDataUrl) {
+    document.getElementById("postBgUploadInput")?.click();
+    return;
+  }
+  postTheme = ["parchment", "midnight", "mehfil", "custom"].includes(themeKey) ? themeKey : "parchment";
+  cachedReelExport = { key: "", data: null };
+  try {
+    localStorage.setItem("mehfil_post_theme", postTheme);
+  } catch (e) {}
+  updatePostCanvasThemeUI();
+}
+
+function toggleCustomOverlayMode() {
+  postCustomOverlay = (postCustomOverlay === "dark") ? "parchment" : "dark";
+  cachedReelExport = { key: "", data: null };
+  try {
+    localStorage.setItem("mehfil_custom_overlay", postCustomOverlay);
+  } catch (e) {}
+  updatePostCanvasThemeUI();
+}
+
+function clearCustomPostBg() {
+  postCustomBgDataUrl = "";
+  postCustomBgImage = null;
+  const fileInput = document.getElementById("postBgUploadInput");
+  if (fileInput) fileInput.value = "";
+  try {
+    localStorage.removeItem("mehfil_custom_bg_dataurl");
+  } catch (e) {}
+  setPostBackgroundTheme("parchment");
+}
+
+function onPoetHandleChanged(val) {
+  poetHandle = String(val || "").slice(0, 48);
+  cachedReelExport = { key: "", data: null };
+  try {
+    localStorage.setItem("mehfil_poet_handle", poetHandle);
+  } catch (e) {}
+  const modal = document.getElementById("recitationModal");
+  if (modal && !modal.classList.contains("hidden")) {
+    renderStagePostThumbnail();
+  }
+}
+
+function onPostBgFileSelected(event) {
+  const file = event?.target?.files?.[0];
+  if (!file) return;
+  const okTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+  if (!okTypes.has(file.type) && !/\.(jpe?g|png|webp)$/i.test(file.name || "")) {
+    showErrorToast("Please choose a JPG, PNG, or WEBP background image.");
+    return;
+  }
+  if (file.size > 15 * 1024 * 1024) {
+    showErrorToast("Background image exceeds 15 MB limit.");
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = async (loadEvt) => {
+    const rawUrl = String(loadEvt.target?.result || "");
+    if (!rawUrl.startsWith("data:image/")) return;
+
+    const img = await _loadCustomBgImage(rawUrl);
+    if (!img) {
+      showErrorToast("Could not decode the selected image.");
+      return;
+    }
+
+    // Resize high-megapixel images down to max 2160px edge so canvas & storage stay crisp and fast
+    const maxEdge = 2160;
+    let targetW = img.naturalWidth || img.width;
+    let targetH = img.naturalHeight || img.height;
+    let finalDataUrl = rawUrl;
+    if (Math.max(targetW, targetH) > maxEdge || file.size > 900 * 1024) {
+      const scale = Math.min(1, maxEdge / Math.max(targetW, targetH));
+      targetW = Math.max(1, Math.round(targetW * scale));
+      targetH = Math.max(1, Math.round(targetH * scale));
+      const c = document.createElement("canvas");
+      c.width = targetW;
+      c.height = targetH;
+      c.getContext("2d").drawImage(img, 0, 0, targetW, targetH);
+      finalDataUrl = c.toDataURL("image/jpeg", 0.90);
+      await _loadCustomBgImage(finalDataUrl);
+    }
+
+    postCustomBgDataUrl = finalDataUrl;
+    postTheme = "custom";
+    cachedReelExport = { key: "", data: null };
+    try {
+      localStorage.setItem("mehfil_post_theme", "custom");
+      localStorage.setItem("mehfil_custom_bg_dataurl", finalDataUrl);
+    } catch (e) {}
+    updatePostCanvasThemeUI();
+  };
+  reader.readAsDataURL(file);
+}
+
+function updatePostCanvasThemeUI() {
+  const wrap = document.getElementById("shayariPostCanvasWrap");
+  if (wrap) {
+    wrap.dataset.postTheme = postTheme;
+    wrap.dataset.customOverlay = postCustomOverlay;
+    if (postTheme === "custom" && postCustomBgDataUrl) {
+      wrap.style.backgroundImage = `url("${postCustomBgDataUrl}")`;
+    } else {
+      wrap.style.backgroundImage = "";
+    }
+  }
+
+  ["parchment", "midnight", "mehfil", "custom"].forEach((key) => {
+    const el = document.getElementById(`bgPreset-${key}`);
+    if (!el) return;
+    const isAct = (key === postTheme);
+    el.classList.toggle("is-active", isAct);
+    if (el.tagName === "BUTTON") {
+      el.setAttribute("aria-pressed", isAct ? "true" : "false");
+    }
+  });
+
+  const customWrap = document.getElementById("customBgControlsWrap");
+  if (customWrap) {
+    customWrap.classList.toggle("hidden", !(postTheme === "custom" && postCustomBgDataUrl));
+  }
+  const overlayBtn = document.getElementById("postCustomOverlayToggle");
+  if (overlayBtn) {
+    overlayBtn.textContent = (postCustomOverlay === "dark") ? "🌓 Veil: Dark Vignette" : "📜 Veil: Parchment";
+  }
+
+  const modal = document.getElementById("recitationModal");
+  if (modal && !modal.classList.contains("hidden")) {
+    renderStagePostThumbnail();
+  }
+}
+
+function getActivePostPalette() {
+  if (postTheme === "custom" && postCustomBgImage) {
+    if (postCustomOverlay === "parchment") {
+      return {
+        ink: "#1F1A17",
+        muted: "#5C4B3E",
+        accent: "#9A3412",
+        frameOuter: "rgba(154, 52, 18, 0.55)",
+        frameInner: "rgba(154, 52, 18, 0.25)",
+        dark: false,
+      };
+    }
+    return {
+      ink: "#FAF6EE",
+      muted: "#E2D5C3",
+      accent: "#F59E0B",
+      frameOuter: "rgba(245, 158, 11, 0.55)",
+      frameInner: "rgba(250, 246, 238, 0.28)",
+      dark: true,
+    };
+  }
+  return POST_THEME_PALETTES[postTheme] || POST_THEME_PALETTES.parchment;
+}
+
+function getExportShayariText() {
+  const modalBox = document.getElementById("modalLyricsBox");
+  const fromStage = (currentRecitedText || modalBox?.innerText || "").trim();
+  if (fromStage) return fromStage;
+
+  const raw = document.getElementById("rawInput")?.value?.trim() || "";
+  if (typeof isHinglishInputText === "function" && isHinglishInputText(raw)) {
+    const target = document.querySelector('input[name="hinglishReciteTarget"]:checked')?.value || hinglishTargetLang;
+    if (target === "urdu") return document.getElementById("convertedUrduText")?.value?.trim() || raw;
+    if (target === "hinglish") return document.getElementById("convertedHinglishText")?.value?.trim() || raw;
+    return document.getElementById("convertedHindiText")?.value?.trim() || raw;
+  }
+  return raw || SAMPLES.dard;
+}
+
+function _drawCornerOrnaments(ctx, x, y, w, h, color, size = 28) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  const corners = [
+    [x, y, 1, 1],
+    [x + w, y, -1, 1],
+    [x, y + h, 1, -1],
+    [x + w, y + h, -1, -1],
+  ];
+  for (const [cx, cy, sx, sy] of corners) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + sy * size);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx + sx * size, cy);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx + sx * 10, cy + sy * 10, 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function _wrapCanvasLines(ctx, rawText, maxW) {
+  const inputLines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  for (const line of inputLines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      out.push({ text: "", blank: true });
+      continue;
+    }
+    if (ctx.measureText(trimmed).width <= maxW) {
+      out.push({ text: trimmed, blank: false });
+      continue;
+    }
+    const words = trimmed.split(/\s+/);
+    let current = "";
+    for (const w of words) {
+      const cand = current ? `${current} ${w}` : w;
+      if (ctx.measureText(cand).width <= maxW) {
+        current = cand;
+      } else {
+        if (current) out.push({ text: current, blank: false });
+        current = w;
+      }
+    }
+    if (current) out.push({ text: current, blank: false });
+  }
+  while (out.length && out[out.length - 1].blank) out.pop();
+  return out;
+}
+
+async function renderSocialCardCanvas(canvas, W = 1080, H = 1350, mode = "post") {
+  if (!canvas) return canvas;
+  canvas.width = W;
+  canvas.height = H;
+  if (document.fonts && document.fonts.ready) {
+    try { await document.fonts.ready; } catch (e) {}
+  }
+
+  const ctx = canvas.getContext("2d");
+  const pal = getActivePostPalette();
+  const isReel = (mode === "reel");
+  const textToDraw = getExportShayariText();
+  const isUrdu = /[\u0600-\u06FF]/.test(textToDraw);
+
+  // 1. Background Fill / Procedural Texture / Custom Image
+  if (postTheme === "custom" && postCustomBgImage) {
+    const img = postCustomBgImage;
+    const iw = img.naturalWidth || img.width;
+    const ih = img.naturalHeight || img.height;
+    const scale = Math.max(W / iw, H / ih);
+    const dw = iw * scale;
+    const dh = ih * scale;
+    ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+
+    if (postCustomOverlay === "parchment") {
+      const grad = ctx.createRadialGradient(W / 2, H * 0.45, W * 0.12, W / 2, H * 0.5, Math.max(W, H) * 0.72);
+      grad.addColorStop(0, "rgba(250, 246, 238, 0.78)");
+      grad.addColorStop(1, "rgba(235, 223, 206, 0.90)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      const grad = ctx.createRadialGradient(W / 2, H * 0.44, W * 0.10, W / 2, H * 0.5, Math.max(W, H) * 0.74);
+      grad.addColorStop(0, "rgba(12, 9, 8, 0.50)");
+      grad.addColorStop(1, "rgba(8, 6, 5, 0.76)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+    }
+  } else {
+    const bgGrad = ctx.createLinearGradient(0, 0, W * 0.3, H);
+    bgGrad.addColorStop(0, pal.bgTop);
+    bgGrad.addColorStop(1, pal.bgBottom);
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    if (postTheme === "parchment") {
+      // Subtle paper edge vignette & deterministic aged grain specks
+      const vig = ctx.createRadialGradient(W / 2, H * 0.45, W * 0.2, W / 2, H * 0.5, H * 0.7);
+      vig.addColorStop(0, "rgba(250, 246, 238, 0)");
+      vig.addColorStop(1, "rgba(154, 52, 18, 0.08)");
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.save();
+      let seed = 1947;
+      for (let i = 0; i < 1100; i++) {
+        seed = (seed * 16807) % 2147483647;
+        const px = (seed % W);
+        seed = (seed * 16807) % 2147483647;
+        const py = (seed % H);
+        ctx.fillStyle = (i % 3 === 0) ? "rgba(122, 104, 88, 0.05)" : "rgba(154, 52, 18, 0.03)";
+        ctx.fillRect(px, py, 2, 2);
+      }
+      ctx.restore();
+    } else if (postTheme === "midnight") {
+      const mist = ctx.createRadialGradient(W * 0.25, H * 0.22, 40, W * 0.35, H * 0.35, H * 0.65);
+      mist.addColorStop(0, "rgba(56, 189, 248, 0.10)");
+      mist.addColorStop(1, "rgba(13, 15, 20, 0)");
+      ctx.fillStyle = mist;
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.save();
+      ctx.strokeStyle = "rgba(147, 197, 253, 0.06)";
+      ctx.lineWidth = 1.5;
+      let seed = 2026;
+      for (let i = 0; i < 65; i++) {
+        seed = (seed * 48271) % 2147483647;
+        const rx = seed % W;
+        seed = (seed * 48271) % 2147483647;
+        const ry = seed % H;
+        ctx.beginPath();
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(rx - 14, ry + 48);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (postTheme === "mehfil") {
+      const candle = ctx.createRadialGradient(W / 2, H * 0.28, 30, W / 2, H * 0.38, H * 0.60);
+      candle.addColorStop(0, "rgba(217, 119, 6, 0.22)");
+      candle.addColorStop(0.55, "rgba(180, 83, 9, 0.07)");
+      candle.addColorStop(1, "rgba(18, 10, 7, 0)");
+      ctx.fillStyle = candle;
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
+  // 2. Decorative Editorial Frame & Safe-Zone Bounding
+  // Reel keeps top 220px & bottom 440px clear (poetry strictly inside y: 220..1480 safe box),
+  // leaving y = 1450..1540 open for FFmpeg synced audio waveform overlay.
+  const frameX = 68;
+  const frameW = W - frameX * 2;
+  const frameY = isReel ? 220 : 68;
+  const frameH = isReel ? 1190 : (H - 136);
+
+  ctx.save();
+  ctx.strokeStyle = pal.frameOuter;
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(frameX, frameY, frameW, frameH);
+  ctx.strokeStyle = pal.frameInner;
+  ctx.lineWidth = 1.25;
+  ctx.strokeRect(frameX + 14, frameY + 14, frameW - 28, frameH - 28);
+  ctx.restore();
+  _drawCornerOrnaments(ctx, frameX, frameY, frameW, frameH, pal.accent, 28);
+
+  // 3. Top Title Flourish ("महफ़िल • MEHFIL")
+  const titleY = isReel ? 305 : 152;
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = pal.accent;
+  ctx.font = '600 26px "Tiro Devanagari Hindi", "Playfair Display", Georgia, serif';
+  ctx.fillText("महफ़िल  •  MEHFIL", W / 2, titleY);
+
+  ctx.strokeStyle = pal.frameOuter;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(W / 2 - 140, titleY + 26);
+  ctx.lineTo(W / 2 + 140, titleY + 26);
+  ctx.stroke();
+  ctx.restore();
+
+  // 4. Auto-Scaled Shayari Typography (34px to 54px)
+  const textAreaTop = isReel ? 360 : 215;
+  const handleReserve = poetHandle.trim() ? 100 : 50;
+  const textAreaBottom = (frameY + frameH) - handleReserve;
+  const maxTextW = frameW - 110;
+  const maxTextH = Math.max(240, textAreaBottom - textAreaTop);
+
+  const fontFamily = isUrdu
+    ? '"Noto Nastaliq Urdu", "Noto Naskh Arabic", "Tiro Devanagari Hindi", Georgia, serif'
+    : '"Tiro Devanagari Hindi", "Noto Serif Devanagari", Georgia, serif';
+
+  let chosenSize = 34;
+  let chosenLineH = 54;
+  let wrappedLines = [];
+
+  for (let fontSize = 54; fontSize >= 34; fontSize -= 2) {
+    ctx.font = `400 ${fontSize}px ${fontFamily}`;
+    const lines = _wrapCanvasLines(ctx, textToDraw, maxTextW);
+    const lineMult = isUrdu ? 1.80 : (lines.length > 10 ? 1.46 : 1.62);
+    const lh = Math.round(fontSize * lineMult);
+    const totalH = lines.reduce((acc, item) => acc + (item.blank ? Math.round(lh * 0.48) : lh), 0);
+    chosenSize = fontSize;
+    chosenLineH = lh;
+    wrappedLines = lines;
+    if (totalH <= maxTextH) break;
+  }
+
+  // Second safety compact pass if still overflowing beyond 12+ lines
+  const finalTotalH = wrappedLines.reduce((acc, item) => acc + (item.blank ? Math.round(chosenLineH * 0.48) : chosenLineH), 0);
+  if (finalTotalH > maxTextH && wrappedLines.length > 0) {
+    const shrink = maxTextH / finalTotalH;
+    chosenLineH = Math.max(38, Math.floor(chosenLineH * shrink));
+  }
+
+  const blockHeight = wrappedLines.reduce((acc, item) => acc + (item.blank ? Math.round(chosenLineH * 0.48) : chosenLineH), 0);
+  let cursorY = textAreaTop + Math.max(0, (maxTextH - blockHeight) / 2) + chosenLineH * 0.5;
+
+  ctx.save();
+  ctx.font = `400 ${chosenSize}px ${fontFamily}`;
+  ctx.fillStyle = pal.ink;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.direction = isUrdu ? "rtl" : "ltr";
+  if (pal.dark || postTheme === "custom") {
+    ctx.shadowColor = pal.dark ? "rgba(0, 0, 0, 0.55)" : "rgba(255, 255, 255, 0.45)";
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 2;
+  }
+
+  for (const item of wrappedLines) {
+    if (item.blank) {
+      cursorY += Math.round(chosenLineH * 0.48);
+      continue;
+    }
+    if (cursorY <= textAreaBottom) {
+      ctx.fillText(item.text, W / 2, cursorY);
+    }
+    cursorY += chosenLineH;
+  }
+  ctx.restore();
+
+  // 5. Poet / Channel Signature Handle at Bottom of Card
+  const sigText = poetHandle.trim();
+  const sigY = (frameY + frameH) - 48;
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  if (sigText) {
+    ctx.strokeStyle = pal.frameInner;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(W / 2 - 90, sigY - 28);
+    ctx.lineTo(W / 2 + 90, sigY - 28);
+    ctx.stroke();
+
+    ctx.fillStyle = pal.accent;
+    ctx.font = '600 24px "JetBrains Mono", "Inter", sans-serif';
+    ctx.fillText(sigText, W / 2, sigY);
+  } else {
+    ctx.fillStyle = pal.muted;
+    ctx.font = '500 18px "JetBrains Mono", "Inter", sans-serif';
+    ctx.fillText("TAHT-UL-LAFZ  •  MEHFIL VOICE STUDIO", W / 2, sigY);
+  }
+  ctx.restore();
+
+  // Optional subtle waveform cradle guide for Reel mode (right below safe card at y=1450..1540)
+  if (isReel) {
+    ctx.save();
+    ctx.strokeStyle = pal.frameInner;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(W / 2 - 380, 1435);
+    ctx.lineTo(W / 2 + 380, 1435);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  return canvas;
+}
+
+async function renderStagePostThumbnail() {
+  const thumbCanvas = document.getElementById("stagePostThumbCanvas");
+  if (!thumbCanvas) return;
+  const offscreen = document.createElement("canvas");
+  await renderSocialCardCanvas(offscreen, 1080, 1350, "post");
+  const tCtx = thumbCanvas.getContext("2d");
+  tCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+  tCtx.drawImage(offscreen, 0, 0, thumbCanvas.width, thumbCanvas.height);
+}
+
+function getActiveAccentHex() {
+  const pal = getActivePostPalette();
+  return pal.accent || "#9A3412";
+}
+
+function _triggerBrowserDownload(url, filename) {
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => a.remove(), 500);
+}
+
+async function downloadInstagramPostPng() {
+  try {
+    const offscreen = document.createElement("canvas");
+    await renderSocialCardCanvas(offscreen, 1080, 1350, "post");
+    const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const filename = `mehfil_ig_post_${ts}.png`;
+    await new Promise((resolve) => {
+      offscreen.toBlob((blob) => {
+        if (blob) {
+          const blobUrl = URL.createObjectURL(blob);
+          _triggerBrowserDownload(blobUrl, filename);
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+        } else {
+          _triggerBrowserDownload(offscreen.toDataURL("image/png"), filename);
+        }
+        resolve();
+      }, "image/png");
+    });
+    showFavToast("🖼️ Downloaded 1080×1350 Instagram Post PNG!", true);
+  } catch (err) {
+    showErrorToast(err.message || "Failed to export Instagram Post PNG.");
+  }
+}
+
+async function _ensureReelExported() {
+  if (!currentAudioUrl) {
+    throw new Error("Please recite your shayari first to export a Reel MP4.");
+  }
+  const includeWaveform = document.getElementById("reelWaveformToggle")?.checked ?? true;
+  const accentColor = getActiveAccentHex();
+  const cacheKey = `${currentAudioUrl}|${getExportShayariText()}|${postTheme}|${postCustomOverlay}|${poetHandle}|${includeWaveform}|${postCustomBgDataUrl.slice(0, 48)}`;
+  if (cachedReelExport.key === cacheKey && cachedReelExport.data) {
+    return cachedReelExport.data;
+  }
+
+  const offscreen = document.createElement("canvas");
+  await renderSocialCardCanvas(offscreen, 1080, 1920, "reel");
+  const frameDataUrl = offscreen.toDataURL("image/png");
+
+  const res = await fetch("/api/export/reel", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      frame_data_url: frameDataUrl,
+      audio_url: currentAudioUrl,
+      accent_color: accentColor,
+      include_waveform: includeWaveform,
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.success) {
+    throw new Error(data.detail || `Reel export failed (HTTP ${res.status})`);
+  }
+  cachedReelExport = { key: cacheKey, data };
+  return data;
+}
+
+async function exportAndDownloadReel() {
+  const reelBtn = document.getElementById("downloadReelBtn");
+  const reelText = document.getElementById("downloadReelText");
+  const statusEl = document.getElementById("reelExportStatus");
+  const origLabel = reelText ? reelText.textContent : "Download Reel (.MP4)";
+
+  if (reelBtn) reelBtn.disabled = true;
+  if (reelText) reelText.textContent = "Rendering 1080p Reel...";
+  if (statusEl) {
+    statusEl.textContent = "⏳ Rendering 1080×1920 Reel (.MP4)...";
+    statusEl.classList.remove("hidden");
+  }
+
+  try {
+    const data = await _ensureReelExported();
+    const dlUrl = data.download_url || data.reel_url;
+    _triggerBrowserDownload(dlUrl, data.filename || "mehfil_reel.mp4");
+    if (statusEl) {
+      statusEl.textContent = `✅ Reel ready (${(data.file_size_bytes / 1024).toFixed(0)} KB in ${data.render_time_sec}s)`;
+    }
+    showFavToast("🎬 1080×1920 Reel (.MP4) downloaded!", true);
+  } catch (err) {
+    showErrorToast(err.message || "Reel export failed.");
+    if (statusEl) statusEl.classList.add("hidden");
+  } finally {
+    if (reelBtn) reelBtn.disabled = false;
+    if (reelText) reelText.textContent = origLabel;
+  }
+}
+
+async function downloadAllSocialAssets() {
+  const allBtn = document.getElementById("downloadAllBtn");
+  const allText = document.getElementById("downloadAllText");
+  const origLabel = allText ? allText.textContent : "Download All";
+
+  if (allBtn) allBtn.disabled = true;
+  if (allText) allText.textContent = "Exporting All...";
+
+  try {
+    await downloadInstagramPostPng();
+    await new Promise(r => setTimeout(r, 350));
+
+    const mp3Href = document.getElementById("downloadBtn")?.getAttribute("href");
+    if (mp3Href && mp3Href !== "#") {
+      _triggerBrowserDownload(mp3Href, "shayari_voiceover.mp3");
+      await new Promise(r => setTimeout(r, 350));
+    }
+
+    await exportAndDownloadReel();
+    showFavToast("📦 All assets (Reel MP4 + IG Post PNG + Master MP3) downloaded!", true);
+  } catch (err) {
+    showErrorToast(err.message || "Batch export interrupted.");
+  } finally {
+    if (allBtn) allBtn.disabled = false;
+    if (allText) allText.textContent = origLabel;
   }
 }

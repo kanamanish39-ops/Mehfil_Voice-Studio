@@ -36,6 +36,18 @@
   --editor-bg: #FCF9F2;           /* Cream Ruled Writing Sheet */
   
   --danger-accent: #B91C1C;
+
+  /* Purana Kagaz Semantic Tokens */
+  --studio-canvas: #EFE5D8;
+  --studio-surface: #FAF6EE;
+  --studio-well: #F2E8DA;
+  --studio-border: #D6C7B2;
+  --studio-accent: #9A3412;
+  --studio-accent-hover: #7C2D12;
+  --studio-accent-contrast: #FAF6EE;
+  --studio-highlight: #B45309;
+  --studio-text: #1F1A17;
+  --studio-muted: #7A6858;
 }
 
 body {
@@ -81,37 +93,106 @@ body {
   border: 1px solid var(--well-border);
 }
 
+/* Paste Shayari 1-Column / 2-Column Split Layout + Responsive Typography */
+.shayari-columns-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0.625rem;
+  container: shayari-grid / inline-size;
+  --editor-font-size: clamp(0.95rem, 0.86rem + 0.22cqi, 1.0625rem);
+  --editor-urdu-font-size: clamp(1.02rem, 0.92rem + 0.25cqi, 1.15rem);
+  --editor-line-height: 30px;
+  --editor-pad-y: 10px;
+}
+
+.shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  --editor-font-size: clamp(0.8rem, 0.68rem + 0.35cqi, 0.9375rem);
+  --editor-urdu-font-size: clamp(0.875rem, 0.74rem + 0.42cqi, 1.03125rem);
+  --editor-line-height: clamp(22px, 18px + 0.8cqi, 26px);
+  --editor-pad-y: 8px;
+}
+
+@media (min-width: 640px) {
+  .shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+
+@supports not selector(:has(*)) {
+  .shayari-columns-grid.is-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    --editor-font-size: clamp(0.8rem, 0.68rem + 0.35cqi, 0.9375rem);
+    --editor-urdu-font-size: clamp(0.875rem, 0.74rem + 0.42cqi, 1.03125rem);
+    --editor-line-height: clamp(22px, 18px + 0.8cqi, 26px);
+    --editor-pad-y: 8px;
+  }
+
+  @media (min-width: 640px) {
+    .shayari-columns-grid.is-split {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: minmax(0, 1fr);
+    }
+  }
+}
+
+.shayari-quick-shift:not(.hidden) {
+  display: inline-flex;
+}
+
+.shayari-pane-header:not(.hidden) {
+  display: flex;
+}
+
+#hinglishConvertedPane:not(.hidden) {
+  display: flex;
+  flex-direction: column;
+}
+
+.shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)) #rawInput,
+.shayari-columns-grid.is-split #rawInput {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
 /* Poetry Editor: Hand-Ruled Poet's Diary Paper */
 .poetry-editor {
   font-family: 'Tiro Devanagari Hindi', 'Noto Serif Devanagari', Georgia, serif;
-  font-size: 17px;
-  line-height: 33px; /* Exact match to 33px ruled lines */
+  font-size: var(--editor-font-size, 16px);
+  line-height: var(--editor-line-height, 30px);
+  padding: var(--editor-pad-y, 10px) 12px;
   letter-spacing: 0.015em;
   background-color: var(--editor-bg) !important;
-  background-image: repeating-linear-gradient(to bottom, transparent 0px, transparent 32px, rgba(154, 52, 18, 0.09) 33px) !important;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent calc(var(--editor-line-height, 30px) - 1px),
+    rgba(154, 52, 18, 0.09) var(--editor-line-height, 30px)
+  ) !important;
+  background-position: 0 var(--editor-pad-y, 10px);
+  background-attachment: local;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
   border-left: 4px solid rgba(154, 52, 18, 0.70) !important;
   color: var(--ink-primary) !important;
+}
+
+.poetry-editor-urdu {
+  font-family: 'Noto Nastaliq Urdu', 'Urdu Typesetting', 'Noto Naskh Arabic', 'Segoe UI', Georgia, serif;
+  font-size: var(--editor-urdu-font-size, 17px);
+  line-height: var(--editor-line-height, 30px);
+  letter-spacing: 0;
 }
 
 .poetry-editor::placeholder {
   color: rgba(122, 104, 88, 0.55);
 }
 
-/* Dynamic State: Pronunciation & Waqfa Script */
-.script-card-bypassed {
-  opacity: 0.75;
-  background: var(--canvas-bg) !important;
-  border-color: var(--card-border) !important;
-  transition: all 0.3s ease;
-}
-
-.script-card-active {
-  opacity: 1;
-  background: var(--card-bg) !important;
-  border-color: rgba(154, 52, 18, 0.75) !important;
-  box-shadow: 0 0 20px rgba(154, 52, 18, 0.12);
-  transition: all 0.3s ease;
-}
+/* Purana Kagaz Active Button Helpers */
 
 /* Sepia Rust Hero CTA Button */
 .btn-vu-hero, .btn-amber-hero, .btn-sepia-hero, .btn-emerald-hero {
@@ -169,7 +250,7 @@ body {
 .voice-grid-card {
   background: #FAF6EE;
   border: 1px solid #D6C7B2;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .voice-grid-card:hover {
@@ -179,34 +260,13 @@ body {
 
 .voice-grid-card.is-selected {
   background: rgba(154, 52, 18, 0.10) !important;
-  border: 2px solid #9A3412 !important;
-  box-shadow: 0 0 14px rgba(154, 52, 18, 0.18) !important;
-}
-
-/* 2x2 Persona Style Cards */
-.persona-card {
-  background: #FAF6EE;
-  border: 1px solid #D6C7B2;
-  transition: all 0.2s ease;
-  cursor: pointer;
-  position: relative;
-}
-
-.persona-card:hover {
-  background: #F5EDE2;
-  border-color: rgba(154, 52, 18, 0.45);
-}
-
-.persona-card.is-active {
-  background: rgba(154, 52, 18, 0.10) !important;
-  border: 2px solid #9A3412 !important;
-  box-shadow: 0 0 12px rgba(154, 52, 18, 0.18) !important;
+  border-color: #9A3412 !important;
+  box-shadow: 0 0 0 1px #9A3412, 0 0 12px rgba(154, 52, 18, 0.18) !important;
 }
 
 /* Soundscape Pill Buttons */
 .soundscape-pill {
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  cursor: pointer;
+  transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, box-shadow 0.2s ease;
   user-select: none;
   background-color: #F2E8DA;
   border: 1px solid #D6C7B2;
@@ -220,11 +280,10 @@ body {
 }
 
 .soundscape-pill.is-active {
-  border: 2px solid #9A3412 !important;
+  border-color: #9A3412 !important;
   background-color: rgba(154, 52, 18, 0.12) !important;
   color: #7C2D12 !important;
-  font-weight: 600;
-  box-shadow: 0 0 10px rgba(154, 52, 18, 0.16);
+  box-shadow: 0 0 0 1px #9A3412, 0 0 10px rgba(154, 52, 18, 0.16);
 }
 
 /* Tactile Favorite Star Buttons */
@@ -232,8 +291,19 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  border-radius: 0.375rem;
   transition: transform 0.15s ease, color 0.15s ease, filter 0.15s ease;
   user-select: none;
+}
+
+.fav-star-btn:focus-visible,
+.voice-grid-card button:focus-visible,
+.soundscape-pill button:focus-visible,
+.emotion-pill button:focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 2px;
 }
 
 .fav-star-btn:hover {
@@ -282,28 +352,66 @@ body {
   box-shadow: 0 0 10px rgba(180, 83, 9, 0.20) !important;
 }
 
-/* Custom Sliders */
+/* Custom Range Sliders (Modern Baseline with Cross-Browser Fallbacks) */
 input[type="range"] {
-  accent-color: #9A3412;
+  --slider-track-size: 0.375rem;
+  --slider-thumb-size: 1rem;
+  --slider-track-radius: 9999px;
+  --slider-thumb-radius: 50%;
+  --slider-track-color: #DED0BE;
+  --slider-fill-color: var(--studio-accent);
+  --slider-thumb-color: var(--studio-accent);
+  --slider-direction: to right;
+  --attr-min: attr(min type(<number>), 0);
+  --attr-max: attr(max type(<number>), 100);
+  --control-value: attr(value type(<number>), 50);
+  --slider-ratio: progress(var(--control-value), var(--attr-min), var(--attr-max));
+  --slider-progress: calc(var(--slider-thumb-size) / 2 + (100% - var(--slider-thumb-size)) * var(--slider-ratio));
+
+  accent-color: var(--studio-accent);
+  appearance: none;
+  inline-size: 100%;
+  block-size: 1.25rem;
+  background: transparent;
   cursor: pointer;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+input[type="range"]:dir(rtl) {
+  --slider-direction: to left;
+}
+
+@supports not (opacity: progress(1, 0, 100)) {
+  input[type="range"] {
+    --slider-ratio: clamp(0, calc((var(--control-value) - var(--attr-min)) / max(0.0001, (var(--attr-max) - var(--attr-min)))), 1);
+  }
 }
 
 input[type="range"]::-webkit-slider-runnable-track {
-  background: #E5D7C5;
-  height: 6px;
-  border-radius: 9999px;
-  border: 1px solid #D6C7B2;
+  background: linear-gradient(
+    var(--slider-direction),
+    var(--slider-fill-color) var(--slider-progress),
+    var(--slider-track-color) var(--slider-progress)
+  );
+  block-size: var(--slider-track-size);
+  border-radius: var(--slider-track-radius);
+  border: 0;
+  box-shadow: inset 0 0 0 1px rgba(122, 104, 88, 0.28);
 }
 
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
-  height: 16px;
-  width: 16px;
-  border-radius: 9999px;
-  background: #9A3412;
-  margin-top: -5px;
-  box-shadow: 0 0 6px rgba(154, 52, 18, 0.40);
-  border: 2px solid #FAF6EE;
+  appearance: none;
+  block-size: var(--slider-thumb-size);
+  inline-size: var(--slider-thumb-size);
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+  margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+  box-shadow: 0 0 6px rgba(154, 52, 18, 0.35);
+  border: 2px solid var(--studio-surface);
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
@@ -312,9 +420,60 @@ input[type="range"]::-webkit-slider-thumb:hover {
   box-shadow: 0 0 10px rgba(180, 83, 9, 0.50);
 }
 
-input[type="range"]:focus::-webkit-slider-thumb {
-  border-color: #FAF6EE;
-  box-shadow: 0 0 10px rgba(154, 52, 18, 0.60);
+input[type="range"]::-moz-range-track {
+  block-size: var(--slider-track-size);
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-track-color);
+  border: 0;
+  box-shadow: inset 0 0 0 1px rgba(122, 104, 88, 0.28);
+}
+
+input[type="range"]::-moz-range-progress {
+  block-size: var(--slider-track-size);
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-fill-color);
+}
+
+input[type="range"]::-moz-range-thumb {
+  block-size: var(--slider-thumb-size);
+  inline-size: var(--slider-thumb-size);
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+  border: 2px solid var(--studio-surface);
+  cursor: pointer;
+}
+
+input[type="range"]:focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+/* Native Switch & Modal Dialog Controls */
+input[type="checkbox"][switch] {
+  accent-color: var(--studio-accent);
+  margin: 0;
+  cursor: pointer;
+}
+
+input[type="checkbox"][switch]:focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 3px;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(31, 26, 23, 0.55);
+  backdrop-filter: blur(2px);
+}
+
+input:user-invalid, select:user-invalid {
+  border-color: var(--danger-accent) !important;
 }
 
 /* Custom Scrollbars (Aged Parchment Palette) */
@@ -361,15 +520,6 @@ input[type="range"]:focus::-webkit-slider-thumb {
   background: #9A3412;
 }
 
-/* Equalizer Bars Animation for Audition */
-@keyframes eq-bounce-1 { 0%, 100% { height: 4px; } 50% { height: 16px; } }
-@keyframes eq-bounce-2 { 0%, 100% { height: 14px; } 50% { height: 6px; } }
-@keyframes eq-bounce-3 { 0%, 100% { height: 6px; } 50% { height: 18px; } }
-
-.audition-eq-bar:nth-child(1) { animation: eq-bounce-1 0.7s infinite ease-in-out; }
-.audition-eq-bar:nth-child(2) { animation: eq-bounce-2 0.7s infinite ease-in-out 0.2s; }
-.audition-eq-bar:nth-child(3) { animation: eq-bounce-3 0.7s infinite ease-in-out 0.4s; }
-
 /* Subtle Glow Highlights */
 .glow-sepia-subtle, .glow-amber-subtle, .glow-vu-subtle {
   box-shadow: 0 0 16px rgba(154, 52, 18, 0.18);
@@ -378,3 +528,232 @@ input[type="range"]:focus::-webkit-slider-thumb {
 .glow-ochre-subtle, .glow-tungsten-subtle {
   box-shadow: 0 0 14px rgba(180, 83, 9, 0.20);
 }
+
+/* Emotion Engine Pills (भाव / Emotion) */
+.emotion-pill {
+  background-color: var(--well-bg);
+  border: 1px solid var(--card-border);
+  color: var(--ink-espresso);
+  transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+  user-select: none;
+}
+
+.emotion-pill:hover {
+  background-color: var(--card-bg);
+  border-color: var(--card-border-hover);
+  color: var(--ink-primary);
+}
+
+.emotion-pill.is-active {
+  background-color: rgba(154, 52, 18, 0.12) !important;
+  border-color: var(--sepia-primary) !important;
+  color: var(--sepia-dark) !important;
+  box-shadow: 0 0 0 1px var(--sepia-primary), 0 0 8px rgba(154, 52, 18, 0.15);
+}
+
+/* Emotion Intensity Switcher Pills */
+.emotion-intensity-pill {
+  color: var(--ink-espresso);
+  transition: all 0.18s ease;
+  user-select: none;
+}
+
+.emotion-intensity-pill:hover {
+  color: var(--ink-primary);
+  background-color: rgba(250, 246, 238, 0.75);
+}
+
+.emotion-intensity-pill.is-active {
+  background-color: var(--card-bg) !important;
+  color: var(--sepia-primary) !important;
+  font-weight: 700 !important;
+  border: 1px solid rgba(154, 52, 18, 0.45);
+  box-shadow: 0 1px 3px rgba(68, 44, 24, 0.12);
+}
+
+/* ==========================================================================
+   Social Post Canvas Themes inside Paste Shayari (Component-Scoped Light/Dark)
+   ========================================================================== */
+.post-bg-swatch {
+  background-color: #F2E8DA;
+  border: 1px solid #D6C7B2;
+  color: #4A3D33;
+  transition: all 0.18s ease;
+  user-select: none;
+}
+
+.post-bg-swatch:hover {
+  background-color: #FAF6EE;
+  border-color: rgba(154, 52, 18, 0.55);
+  color: #1F1A17;
+}
+
+.post-bg-swatch.is-active {
+  background-color: #9A3412 !important;
+  border-color: #7C2D12 !important;
+  color: #FAF6EE !important;
+  font-weight: 700;
+  box-shadow: 0 1px 5px rgba(154, 52, 18, 0.28);
+}
+
+#shayariPostCanvasWrap {
+  --post-surface: #FCF9F2;
+  --post-ink: #1F1A17;
+  --post-muted: #7A6858;
+  --post-accent: #9A3412;
+  --post-border: #D6C7B2;
+  --post-rule: rgba(154, 52, 18, 0.09);
+  --post-pane-bg: rgba(242, 232, 218, 0.85);
+  position: relative;
+  color-scheme: light;
+  background-color: var(--post-surface);
+  color: var(--post-ink);
+  border: 1px solid var(--post-border);
+  transition: background 0.25s ease, border-color 0.25s ease, color 0.2s ease;
+}
+
+#shayariPostCanvasWrap[data-post-theme="midnight"] {
+  --post-surface: #11151E;
+  --post-ink: #F5EFE6;
+  --post-muted: #94A3B8;
+  --post-accent: #93C5FD;
+  --post-border: rgba(148, 163, 184, 0.35);
+  --post-rule: rgba(148, 163, 184, 0.10);
+  --post-pane-bg: rgba(22, 27, 38, 0.88);
+  color-scheme: only dark;
+  background: radial-gradient(circle at 20% 15%, rgba(56, 189, 248, 0.08), transparent 55%),
+              linear-gradient(155deg, #161922 0%, #0D0F14 100%);
+  color: var(--post-ink);
+  caret-color: var(--post-ink);
+  accent-color: var(--post-accent);
+}
+
+#shayariPostCanvasWrap[data-post-theme="mehfil"] {
+  --post-surface: #1A0F0A;
+  --post-ink: #FBF3E4;
+  --post-muted: #D6B89C;
+  --post-accent: #D97706;
+  --post-border: rgba(217, 119, 6, 0.42);
+  --post-rule: rgba(217, 119, 6, 0.11);
+  --post-pane-bg: rgba(36, 21, 14, 0.88);
+  color-scheme: only dark;
+  background: radial-gradient(circle at 50% 25%, rgba(217, 119, 6, 0.18), transparent 62%),
+              linear-gradient(155deg, #24150E 0%, #120A07 100%);
+  color: var(--post-ink);
+  caret-color: var(--post-ink);
+  accent-color: var(--post-accent);
+}
+
+#shayariPostCanvasWrap[data-post-theme="custom"] {
+  background-size: cover;
+  background-position: center;
+}
+
+#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"] {
+  --post-ink: #FAF6EE;
+  --post-muted: #E2D5C3;
+  --post-accent: #F59E0B;
+  --post-border: rgba(245, 158, 11, 0.45);
+  --post-rule: rgba(255, 255, 255, 0.08);
+  --post-pane-bg: rgba(15, 11, 10, 0.72);
+  color-scheme: only dark;
+  color: var(--post-ink);
+  caret-color: var(--post-ink);
+}
+
+#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="parchment"] {
+  --post-ink: #1F1A17;
+  --post-muted: #5C4B3E;
+  --post-accent: #9A3412;
+  --post-border: rgba(154, 52, 18, 0.45);
+  --post-rule: rgba(154, 52, 18, 0.08);
+  --post-pane-bg: rgba(250, 246, 238, 0.88);
+  color-scheme: light;
+  color: var(--post-ink);
+  caret-color: var(--post-ink);
+}
+
+#shayariPostCanvasWrap[data-post-theme="custom"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  transition: background-color 0.2s ease;
+}
+
+#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"]::before {
+  background: radial-gradient(circle at 50% 45%, rgba(12, 9, 8, 0.52) 0%, rgba(10, 7, 6, 0.72) 100%);
+}
+
+#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="parchment"]::before {
+  background: radial-gradient(circle at 50% 45%, rgba(250, 246, 238, 0.78) 0%, rgba(239, 229, 216, 0.88) 100%);
+}
+
+#shayariPostCanvasWrap > * {
+  position: relative;
+  z-index: 1;
+}
+
+#shayariPostCanvasWrap[data-post-theme="midnight"] .poetry-editor,
+#shayariPostCanvasWrap[data-post-theme="mehfil"] .poetry-editor,
+#shayariPostCanvasWrap[data-post-theme="custom"] .poetry-editor {
+  background-color: transparent !important;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent calc(var(--editor-line-height, 30px) - 1px),
+    var(--post-rule) var(--editor-line-height, 30px)
+  ) !important;
+  color: var(--post-ink) !important;
+  border-color: var(--post-border) !important;
+  border-left: 4px solid var(--post-accent) !important;
+}
+
+#shayariPostCanvasWrap[data-post-theme="midnight"] .poetry-editor::placeholder,
+#shayariPostCanvasWrap[data-post-theme="mehfil"] .poetry-editor::placeholder,
+#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"] .poetry-editor::placeholder {
+  color: rgba(245, 239, 230, 0.45);
+}
+
+#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"] .poetry-editor {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+}
+
+#shayariPostCanvasWrap .shayari-pane-header {
+  background-color: var(--post-pane-bg) !important;
+  border-color: var(--post-border) !important;
+  color: var(--post-ink) !important;
+}
+
+#shayariPostCanvasWrap[data-post-theme="midnight"] .shayari-pane-header span:not(.peer-checked\:text-\[\#FAF6EE\]),
+#shayariPostCanvasWrap[data-post-theme="mehfil"] .shayari-pane-header span:not(.peer-checked\:text-\[\#FAF6EE\]),
+#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"] .shayari-pane-header span:not(.peer-checked\:text-\[\#FAF6EE\]) {
+  color: var(--post-ink);
+}
+
+#shayariPostCanvasWrap[data-post-theme="midnight"] .shayari-pane-header fieldset,
+#shayariPostCanvasWrap[data-post-theme="mehfil"] .shayari-pane-header fieldset,
+#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"] .shayari-pane-header fieldset {
+  background-color: rgba(255, 255, 255, 0.08);
+  border-color: var(--post-border);
+}
+
+#shayariPostCanvasWrap .post-signature-bar {
+  background-color: var(--post-pane-bg);
+  border-top: 1px solid var(--post-border);
+  color: var(--post-muted);
+}
+
+#shayariPostCanvasWrap .post-signature-bar input {
+  color: var(--post-ink);
+  border-color: var(--post-border);
+}
+
+#shayariPostCanvasWrap[data-post-theme="midnight"] .post-signature-bar input::placeholder,
+#shayariPostCanvasWrap[data-post-theme="mehfil"] .post-signature-bar input::placeholder,
+#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"] .post-signature-bar input::placeholder {
+  color: rgba(245, 239, 230, 0.48);
+}
+
+

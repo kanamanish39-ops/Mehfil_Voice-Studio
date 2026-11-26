@@ -1,29 +1,27 @@
 import os
+import re
+import time
+from email.parser import BytesParser
+from email.policy import default as email_default_policy
 from pathlib import Path
 from typing import Optional
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, Query
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ConfigDict
 import uvicorn
 
 from backend.config import (
     STATIC_DIR,
     EXPORTS_DIR,
-    AMBIENT_PIANO_PATH,
     EMOTION_PRESETS,
-    CLIPCHAMP_PITCH_PRESETS,
     FFMPEG_PATH
 )
-from backend.processor import (
-    is_latin_or_hinglish,
-    format_shayar_breathing_script,
-    parse_into_recitation_units
-)
-from backend.audio_mixer import generate_ambient_piano_loop
-from backend.soundscapes import ensure_default_soundscapes, get_available_soundscapes, BGM_DIR
+from backend.processor import parse_into_recitation_units
+from backend.soundscapes import ensure_default_soundscapes, get_available_soundscapes, BGM_DIR, resolve_soundscape_id
 from backend.tts_engine import synthesize_shayari_pipeline
+from backend.jay_learner import jay_instance
 from backend.voice_registry import (
     get_all_voices,
     refresh_voices_cache,
@@ -44,24 +42,29 @@ async def lifespan(app: FastAPI):
     try:
         ensure_default_soundscapes()
         soundscapes = get_available_soundscapes()
-        print(f"🎶 Soundscape Library: {len(soundscapes)} tracks ready (with envelope auto-ducking).")
+        print(f"🎶 Soundscape Library: {len(soundscapes)} tracks ready (with -4.5dB envelope auto-ducking).")
     except Exception as e:
         print(f"⚠️ Soundscape initialization notice: {e}")
 
-    # Generate procedural ambient piano if not existing
-    if not AMBIENT_PIANO_PATH.exists():
-        print("🎹 Synthesizing procedural melancholic ambient piano track...")
-        generate_ambient_piano_loop(AMBIENT_PIANO_PATH, duration=40.0)
-        print(f"✅ Ambient track generated at: {AMBIENT_PIANO_PATH}")
-    else:
-        print(f"✅ Ambient track verified at: {AMBIENT_PIANO_PATH}")
-
-    # Initialize Indian-only voice registry
+    # Initialize Indian-only voice registry & audit live Edge-TTS actors
     try:
-        catalog = await get_all_voices(force_refresh=False)
+        catalog = await get_all_voices(force_refresh=True)
         print(f"🎙️ Native Indian Voice Registry: {catalog.get('total_count', len(catalog.get('voices', [])))} voices ready.")
     except Exception as e:
         print(f"⚠️ Voice registry startup note: {e}")
+
+    # Run 15-word multi-engine pronunciation benchmark audit on startup
+    try:
+        from backend.phonetic_trainer import run_pronunciation_audit
+        audit = run_pronunciation_audit()
+        comps = audit.get("compilers", {})
+        print(f"🔤 [Phonetic Audit] Verified {audit.get('benchmark_word_count', 0)} tricky words across 4 compilers:")
+        print(f"   • Compiler A (XTTS-v2):   {comps.get('compiler_a_xtts_v2', {}).get('sample_output', '')}")
+        print(f"   • Compiler B (hi-IN Jay): {comps.get('compiler_b_hi_in', {}).get('jay_dilli_awadhi_output', '')}")
+        print(f"   • Compiler C (ur-IN/PK):  {comps.get('compiler_c_ur_script', {}).get('sample_output', '')}")
+        print(f"   • Compiler D (en-IN):     {comps.get('compiler_d_en_in_roman', {}).get('sample_output', '')}")
+    except Exception as e:
+        print(f"⚠️ Phonetic audit startup note: {e}")
 
     # Initialize learned profiles cache
     try:
@@ -69,6 +72,14 @@ async def lifespan(app: FastAPI):
         print(f"🧠 Learned Cadence Profiles: {len(profiles)} voice profiles loaded.")
     except Exception as e:
         print(f"⚠️ Learned profiles note: {e}")
+
+    # Initialize zero-latency background phonetic cache
+    try:
+        from backend.phonetic_background import init_phonetic_ram_cache
+        p_count = init_phonetic_ram_cache()
+        print(f"📖 Zero-Latency Phonetic RAM Cache: {p_count} words ready (< 2ms lookup).")
+    except Exception as e:
+        print(f"⚠️ Phonetic cache startup note: {e}")
 
     print("✨ Mehfil Voice Studio Ready.")
     print("=" * 60)
@@ -96,28 +107,70 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.mount("/exports", StaticFiles(directory=str(EXPORTS_DIR)), name="exports")
 
 # Schemas
-class FormatScriptRequest(BaseModel):
-    text: str
-
 class SynthesizeRequest(BaseModel):
     script: str
     voice: Optional[str] = "hi-IN-MadhurNeural"
     engine: Optional[str] = "edge_tts"
-    emotion: Optional[str] = "late_night_mehfil"
-    speed: Optional[float] = 0.85
-    pitch: Optional[int] = -4
-    sarvam_api_key: Optional[str] = None
-    soundscape_id: Optional[str] = "rain_night"
-    soundscape_volume: Optional[float] = 20.0
+    emotion: Optional[str] = "neutral"
+    emotion_intensity: Optional[str] = "balanced"
+    reciter_style: Optional[str] = None
+    speed: Optional[float] = 1.00
+    pitch: Optional[int] = 0
+    soundscape_id: Optional[str] = "khamoshi"
+    soundscape_volume: Optional[float] = 45.0
+    auto_duck: Optional[bool] = True
     add_ambient: Optional[bool] = True
     ambient_volume_db: Optional[float] = -20.0
-    auto_format_enabled: Optional[bool] = False
-    use_auto_format: Optional[bool] = False
+    bypass_cache: Optional[bool] = False
+    source_script: Optional[str] = None
+    script_mode: Optional[str] = None
+
+
+class TransliterateRequest(BaseModel):
+    script: str
+
+class JayFeedbackRequest(BaseModel):
+    action: str  # "reinforce" | "retune"
+    style: Optional[str] = "late_night_mehfil"
+    speed: Optional[float] = None
+    pitch: Optional[int] = None
+    score: Optional[float] = None
+
+class JayTeachWordRequest(BaseModel):
+    word: str
+    pronunciation: str
+
+class VoicePreviewRequest(BaseModel):
+    voice_id: Optional[str] = "hi-IN-MadhurNeural"
+    emotion: Optional[str] = "neutral"
+    emotion_intensity: Optional[str] = "balanced"
+
+class VoiceWordPreviewRequest(BaseModel):
+    word: str
+    pronunciation: Optional[str] = ""
+    voice: Optional[str] = "hi-IN-MadhurNeural"
+    voice_id: Optional[str] = None
+    emotion: Optional[str] = "neutral"
+
+class VoiceTeachWordRequest(BaseModel):
+    word: str
+    pronunciation: str
+
+class JayRegisterRequest(BaseModel):
+    register_mode: str = Field(default="auto", alias="register")
+    model_config = ConfigDict(populate_by_name=True)
 
 class RhythmFeedbackRequest(BaseModel):
     voice_id: str
     action: str  # "perfect" or "retune"
     score: Optional[float] = None
+
+
+class ReelExportRequest(BaseModel):
+    frame_data_url: str
+    audio_url: str
+    accent_color: Optional[str] = "#9A3412"
+    include_waveform: Optional[bool] = True
 
 @app.get("/", response_class=HTMLResponse)
 async def serve_index():
@@ -128,18 +181,15 @@ async def serve_index():
 
 @app.get("/api/config")
 async def get_config():
-    """Returns available voice options, emotion presets, Clipchamp presets, and system capabilities."""
-    has_env_sarvam = bool(os.environ.get("SARVAM_API_KEY", "").strip())
+    """Returns available voice options, emotion presets, soundscapes, and system capabilities."""
     catalog = await get_all_voices(force_refresh=False)
     return {
         "ffmpeg_installed": bool(FFMPEG_PATH),
         "ffmpeg_path": FFMPEG_PATH,
-        "ambient_available": AMBIENT_PIANO_PATH.exists(),
-        "has_env_sarvam": has_env_sarvam,
         "emotions": EMOTION_PRESETS,
-        "clipchamp_presets": CLIPCHAMP_PITCH_PRESETS,
         "voices": catalog.get("voices", []),
         "soundscapes": get_available_soundscapes(),
+        "jay": jay_instance.get_profile(),
         "last_updated": catalog.get("last_updated")
     }
 
@@ -153,20 +203,21 @@ async def api_get_soundscapes():
 
 @app.get("/api/soundscapes/preview")
 async def api_preview_soundscape(
-    soundscape_id: str = Query("rain_night", description="Soundscape ID to test")
+    soundscape_id: str = Query("khamoshi", description="Soundscape ID to test")
 ):
     """Returns preview snippet of the chosen soundscape for the Test BGM button."""
+    resolved_id = resolve_soundscape_id(soundscape_id)
     soundscapes = get_available_soundscapes()
     chosen = None
     for s in soundscapes:
-        if s["id"] == soundscape_id:
+        if s["id"] == resolved_id or s["id"] == soundscape_id:
             chosen = s
             break
 
     if not chosen and soundscapes:
         chosen = soundscapes[0]
 
-    bgm_path = BGM_DIR / (chosen["filename"] if chosen else "rain_night.mp3")
+    bgm_path = BGM_DIR / (chosen["filename"] if chosen else "khamoshi.mp3")
     if not bgm_path.exists():
         ensure_default_soundscapes()
 
@@ -190,9 +241,31 @@ async def api_get_voices():
         "voices": catalog.get("voices", [])
     }
 
+@app.get("/api/voices/audit-pronunciation")
+async def api_audit_pronunciation():
+    """Runs the 15-word tricky Hindi/Urdu benchmark across all 4 Phonetic Compilers."""
+    from backend.phonetic_trainer import run_pronunciation_audit
+    from backend.voice_cloner import is_coqui_xtts_available
+    catalog = await get_all_voices(force_refresh=False)
+    audit = run_pronunciation_audit()
+    audit["xtts_v2_available"] = is_coqui_xtts_available()
+    audit["active_voices"] = [
+        {
+            "id": v.get("id"),
+            "name": v.get("short_name") or v.get("name"),
+            "engine": v.get("engine"),
+            "synthesis_voice_id": v.get("synthesis_voice_id"),
+            "language": v.get("language"),
+            "compiler": v.get("compiler"),
+        }
+        for v in catalog.get("voices", [])
+    ]
+    return audit
+
+
 @app.post("/api/voices/refresh")
 async def api_refresh_voices():
-    """Forces an immediate Edge-TTS Indian voice discovery and Sarvam AI catalog refresh."""
+    """Forces an immediate Edge-TTS Indian voice discovery and Crikk-style personas refresh."""
     try:
         catalog = await refresh_voices_cache()
         return {
@@ -205,20 +278,138 @@ async def api_refresh_voices():
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to refresh voice registry: {str(e)}")
 
+
+def _parse_multipart_upload(content_type: str, body_bytes: bytes) -> tuple[dict[str, str], Optional[tuple[str, bytes]]]:
+    """Parses multipart/form-data using Python's stdlib email parser (zero extra dependencies)."""
+    if "multipart/form-data" not in (content_type or "").lower():
+        raise HTTPException(status_code=400, detail="Expected multipart/form-data upload.")
+    header = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1")
+    msg = BytesParser(policy=email_default_policy).parsebytes(header + body_bytes)
+    fields: dict[str, str] = {}
+    uploaded: Optional[tuple[str, bytes]] = None
+    if msg.is_multipart():
+        for part in msg.iter_parts():
+            field_name = part.get_param("name", header="content-disposition")
+            filename = part.get_filename()
+            payload = part.get_payload(decode=True) or b""
+            if filename:
+                uploaded = (filename, payload)
+            elif field_name:
+                fields[field_name] = payload.decode("utf-8", errors="ignore").strip()
+    return fields, uploaded
+
+
+@app.post("/api/voices/upload")
+async def api_upload_custom_voice(request: Request):
+    """
+    Uploads a user reference audio sample (.mp3/.wav/.flac/.ogg/.m4a/.aac <= 25 MB),
+    conditions it to canonical 24kHz mono PCM via voice_cloner (Gentle Master),
+    registers it in manifest + voice registry, and returns the updated catalog.
+    """
+    from backend.voice_cloner import VOICES_DIR, AUDIO_EXTENSIONS, scan_and_condition_voices, load_manifest, save_manifest
+
+    content_len = request.headers.get("content-length")
+    if content_len and content_len.isdigit() and int(content_len) > 26 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Audio sample exceeds 25 MB limit.")
+
+    body_bytes = await request.body()
+    fields, uploaded = _parse_multipart_upload(request.headers.get("content-type", ""), body_bytes)
+    voice_name = fields.get("voice_name", "")
+    gender = fields.get("gender", "Male")
+    language = fields.get("language", "Hindi")
+    orig_filename, raw_bytes = uploaded if uploaded else ("", b"")
+
+    clean_title = (voice_name or "").strip()
+    if len(clean_title) < 2 or len(clean_title) > 40:
+        raise HTTPException(status_code=400, detail="Voice name must be between 2 and 40 characters.")
+
+    slug = re.sub(r'[^a-z0-9_]+', '_', clean_title.lower()).strip('_')
+    reserved = {"dhruv", "dhruv_indian_narrator", "jay", "jay_poetic_ai", "kabir", "kabir_dramatic_narrator", "madhur", "swara", "meera", "salman", "gul", "asad", "uzma", "prabhat", "rohan", "aarav", "ananya", "neerja"}
+    if not slug or slug in reserved:
+        raise HTTPException(status_code=400, detail="Please choose a unique custom voice name (cannot overwrite built-in studio actors).")
+
+    ext = Path(orig_filename or "").suffix.lower()
+    if ext not in AUDIO_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"Unsupported audio format '{ext}'. Upload MP3, WAV, FLAC, OGG, M4A, or AAC.")
+
+    if len(raw_bytes) < 2048:
+        raise HTTPException(status_code=400, detail="Uploaded audio file is too short or empty.")
+    if len(raw_bytes) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Audio sample exceeds 25 MB limit.")
+
+    VOICES_DIR.mkdir(parents=True, exist_ok=True)
+    target_path = VOICES_DIR / f"{slug}{ext}"
+    manifest_id = "arjun-clipchamp" if "arjun" in slug else slug
+    try:
+        with open(target_path, "wb") as f_out:
+            f_out.write(raw_bytes)
+
+        conditioned = scan_and_condition_voices(force_refresh=True)
+        resolved_id = manifest_id if manifest_id in conditioned else (slug if slug in conditioned else None)
+        if not resolved_id:
+            target_path.unlink(missing_ok=True)
+            raise HTTPException(status_code=400, detail="Could not decode or condition uploaded audio sample.")
+
+        clean_gender = "Female" if str(gender).strip().lower().startswith("f") else "Male"
+        lang_low = str(language).strip().lower()
+        if "urdu" in lang_low:
+            clean_lang, locale = "Urdu", "ur-IN"
+        elif "hinglish" in lang_low or "english" in lang_low:
+            clean_lang, locale = "Hinglish", "en-IN"
+        else:
+            clean_lang, locale = "Hindi", "hi-IN"
+
+        manifest = load_manifest()
+        if resolved_id in manifest:
+            is_arjun = (resolved_id == "arjun-clipchamp")
+            manifest[resolved_id]["name"] = f"Arjun (अर्जुन) — Clipchamp Clone" if is_arjun else f"{clean_title} (Custom Clone)"
+            manifest[resolved_id]["short_name"] = "Arjun" if is_arjun else clean_title
+            manifest[resolved_id]["display_name"] = f"Arjun (अर्जुन) — Clipchamp Voice Clone" if is_arjun else f"{clean_title} — Custom Reference"
+            manifest[resolved_id]["gender"] = clean_gender
+            manifest[resolved_id]["language"] = clean_lang
+            manifest[resolved_id]["language_label"] = clean_lang
+            manifest[resolved_id]["languages"] = ["hindi", "hinglish"] if is_arjun else [clean_lang.lower()]
+            manifest[resolved_id]["locale"] = locale
+            manifest[resolved_id]["is_cloned"] = True
+            manifest[resolved_id]["fallback_voice_id"] = "hi-IN-SwaraNeural" if clean_gender == "Female" else "hi-IN-MadhurNeural"
+            save_manifest(manifest)
+
+        catalog = await refresh_voices_cache()
+        created_voice = catalog.get("voices_dict", {}).get(resolved_id) or manifest.get(resolved_id)
+        return {
+            "success": True,
+            "voice_id": resolved_id,
+            "voice": created_voice,
+            "message": f"Uploaded and conditioned '{clean_title}' successfully!",
+            "voices": catalog.get("voices", [])
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        target_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail=f"Voice upload failed: {str(e)}")
+
 @app.get("/api/voices/preview")
 async def api_preview_voice(
     voice_id: str = Query("hi-IN-MadhurNeural", description="Voice ID to preview"),
-    sarvam_api_key: Optional[str] = Query(None, description="Optional Sarvam API key for audition")
+    emotion: Optional[str] = Query("neutral", description="Emotion to audition"),
+    emotion_intensity: Optional[str] = Query("balanced", description="Emotion intensity")
 ):
     """
-    Returns a cached 3-second signature shayari line audio audition:
-    'मेरी मुस्कान के पीछे भी, एक राज़ है...'
+    Returns a cached signature audition sample:
+    For cloned reference voices, serves the conditioned audio.
+    For neural voices, returns an expressive emotion audition.
     """
     try:
-        preview_path = await generate_voice_preview(voice_id, sarvam_api_key=sarvam_api_key)
+        preview_path = await generate_voice_preview(
+            voice_id,
+            emotion=emotion or "neutral",
+            emotion_intensity=emotion_intensity or "balanced"
+        )
+        media_type = "audio/wav" if str(preview_path).endswith(".wav") else "audio/mpeg"
         return FileResponse(
             path=str(preview_path),
-            media_type="audio/mpeg",
+            media_type=media_type,
             filename=f"preview_{preview_path.name}"
         )
     except ValueError as ve:
@@ -226,96 +417,311 @@ async def api_preview_voice(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Audition generation failed: {str(e)}")
 
-@app.post("/api/format-script")
-async def api_format_script(req: FormatScriptRequest):
+@app.post("/api/voices/preview")
+async def api_preview_voice_post(
+    req: Optional[VoicePreviewRequest] = None,
+    voice_id: Optional[str] = Query(None),
+    emotion: Optional[str] = Query(None),
+    emotion_intensity: Optional[str] = Query(None)
+):
     """
-    Two-Stage Formatter:
-    1. Transliterates Hinglish using casual poetic dictionary & phonetic rules.
-    2. Inserts natural Shayar breathing pauses, commas on long lines, and couplet waqfa formatting.
+    POST endpoint for previewing voices with emotion selection.
+    Accepts JSON body {"voice_id": "dhruv", "emotion": "sad", "emotion_intensity": "expressive"}
     """
-    raw_text = req.text.strip()
-    if not raw_text:
-        raise HTTPException(status_code=400, detail="Shayari text cannot be empty.")
+    target_voice = (req.voice_id if req and req.voice_id else None) or voice_id or "hi-IN-MadhurNeural"
+    target_emotion = (req.emotion if req and req.emotion else None) or emotion or "neutral"
+    target_intensity = (req.emotion_intensity if req and req.emotion_intensity else None) or emotion_intensity or "balanced"
+    try:
+        preview_path = await generate_voice_preview(
+            target_voice,
+            emotion=target_emotion,
+            emotion_intensity=target_intensity
+        )
+        media_type = "audio/wav" if str(preview_path).endswith(".wav") else "audio/mpeg"
+        return FileResponse(
+            path=str(preview_path),
+            media_type=media_type,
+            filename=f"preview_{preview_path.name}"
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Audition generation failed: {str(e)}")
 
-    hinglish_detected = is_latin_or_hinglish(raw_text)
-    formatted_script = format_shayar_breathing_script(raw_text)
-    units = parse_into_recitation_units(formatted_script)
+async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -> dict:
+    """Shared synthesis handler for both Sample (First 2 Lines) and Master MP3 generation."""
+    raw_script = (req.script or "").strip()
+    if not raw_script:
+        detail = "Please paste your shayari first to preview a sample." if is_sample else "Script text cannot be empty."
+        raise HTTPException(status_code=400, detail=detail)
 
-    phrases_count = sum(1 for u in units if u["type"] == "phrase")
-    stanzas_count = len([s for s in formatted_script.split("\n\n") if s.strip()])
-    pauses_count = sum(1 for u in units if u["type"] == "pause")
+    couplet_lines = None
+    if is_sample:
+        lines = [l.strip() for l in raw_script.splitlines() if l.strip()]
+        if not lines:
+            raise HTTPException(status_code=400, detail="Please paste your shayari first to preview a sample.")
+        couplet_lines = lines[:2]
+        effective_script = "\n".join(couplet_lines)[:300]
+    else:
+        effective_script = raw_script
 
-    estimated_duration = round(phrases_count * 1.8 + pauses_count * 0.6, 1)
-
-    return {
-        "success": True,
-        "is_hinglish": hinglish_detected,
-        "formatted_script": formatted_script,
-        "phrases_count": phrases_count,
-        "couplets_count": stanzas_count,
-        "pauses_count": pauses_count,
-        "estimated_duration_sec": estimated_duration,
-        "recitation_units": units
-    }
-
-@app.post("/api/synthesize")
-async def api_synthesize(req: SynthesizeRequest):
-    """
-    Sub-Line Phrase Synthesis with Self-Learning Rhythmic Optimization:
-    Parses recitation units, applies anti-sentence punctuation and couplet pitch contour,
-    iteratively auto-tunes cadence, applies broadcast vocal chain, mixes soundscape with auto-ducking,
-    and exports MP3.
-    """
-    script = req.script.strip()
-    if not script:
-        raise HTTPException(status_code=400, detail="Script text cannot be empty.")
-
-    # Script selection based on auto-format toggle
-    is_auto = bool(req.use_auto_format or req.auto_format_enabled)
-    effective_script = script
-    if is_auto:
-        effective_script = format_shayar_breathing_script(script)
-
-    units = parse_into_recitation_units(effective_script, is_auto_format=is_auto)
+    units = parse_into_recitation_units(effective_script, is_auto_format=False)
     if not units or not any(u["type"] == "phrase" for u in units):
         raise HTTPException(status_code=400, detail="No readable poetic lines found in script.")
 
-    print(f"🎙️ [SYNTHESIS]: Voice={req.voice} | Style={req.emotion} | Speed={req.speed} | Pitch={req.pitch} | AutoFormat={is_auto} | Soundscape={req.soundscape_id} ({req.soundscape_volume}%)")
+    mode_label = "SAMPLE" if is_sample else "SYNTHESIS"
+    print(f"🎙️ [{mode_label}]: Voice={req.voice} | Reciting Method={req.emotion} ({req.emotion_intensity}) | Speed={req.speed} | Pitch={req.pitch} | Soundscape={req.soundscape_id} ({req.soundscape_volume}%)")
+
+    effective_source_script = req.source_script
+    if is_sample and effective_source_script:
+        src_lines = [l.strip() for l in effective_source_script.splitlines() if l.strip()]
+        effective_source_script = "\n".join(src_lines[:2])[:300]
 
     try:
         output_path, duration_sec, file_size, playback_meta = await synthesize_shayari_pipeline(
             units=units,
             engine=req.engine or "edge_tts",
             voice_key=req.voice or "hi-IN-MadhurNeural",
-            emotion_key=req.emotion or "late_night_mehfil",
-            speed=req.speed if req.speed is not None else 0.85,
-            pitch=req.pitch if req.pitch is not None else -4,
-            sarvam_api_key=req.sarvam_api_key,
-            soundscape_id=req.soundscape_id or "rain_night",
-            soundscape_volume=req.soundscape_volume if req.soundscape_volume is not None else 20.0,
+            emotion_key=req.emotion or "neutral",
+            emotion_intensity=req.emotion_intensity or "balanced",
+            reciter_style=req.reciter_style,
+            speed=req.speed if req.speed is not None else 1.00,
+            pitch=req.pitch if req.pitch is not None else 0,
+            soundscape_id=req.soundscape_id or "khamoshi",
+            soundscape_volume=req.soundscape_volume if req.soundscape_volume is not None else 45.0,
+            auto_duck=req.auto_duck if req.auto_duck is not None else True,
             add_ambient=req.add_ambient if req.add_ambient is not None else True,
             ambient_volume_db=req.ambient_volume_db if req.ambient_volume_db is not None else -20.0,
             full_script=effective_script,
-            auto_format_enabled=is_auto,
-            use_auto_format=is_auto
+            bypass_cache=bool(req.bypass_cache),
+            is_sample=is_sample,
+            source_script=effective_source_script,
+            script_mode=req.script_mode
         )
 
         filename = output_path.name
-        return {
+        ts_ms = int(time.time() * 1000)
+        cache_busted_url = f"/static/output/{filename}?v={ts_ms}"
+        payload = {
             "success": True,
             "filename": filename,
-            "audio_url": f"/exports/{filename}",
+            "audio_url": cache_busted_url,
             "download_url": f"/api/download/{filename}",
             "duration_sec": duration_sec,
             "file_size_bytes": file_size,
             "units_processed": len(units),
-            "playback_meta": playback_meta
+            "playback_meta": playback_meta,
+            "metadata": playback_meta
         }
+        if is_sample:
+            payload["sample_url"] = cache_busted_url
+            payload["lines"] = couplet_lines
+        return payload
     except ValueError as ve:
+        print(f"[TTS-ERROR] Validation/Voice error in _execute_recitation: {ve}")
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         import traceback
         traceback.print_exc()
+        print(f"[TTS-ERROR] Synthesis failed in _execute_recitation: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/transliterate")
+async def api_transliterate(req: TransliterateRequest):
+    """Converts detected Hinglish input into both Hindi (Devanagari) and Urdu (Nastaliq) scripts."""
+    from backend.universal_phonetics import convert_hinglish_to_hindi_and_urdu
+    res = convert_hinglish_to_hindi_and_urdu(req.script or "")
+    return {"success": True, **res}
+
+
+@app.post("/api/synthesize")
+async def api_synthesize(req: SynthesizeRequest):
+    """Synthesizes full Shayari master MP3 with selected voice, emotion, style, and soundscape."""
+    return await _execute_recitation(req, is_sample=False)
+
+
+@app.post("/api/sample")
+async def api_sample(req: SynthesizeRequest):
+    """Sample Recitation (First 2 Lines / Opening Couplet) reading live from Paste Shayari."""
+    return await _execute_recitation(req, is_sample=True)
+
+# --- Universal Pronunciation & Voice Word Fixer Endpoints ---
+
+@app.get("/api/voice/fixes")
+async def api_get_voice_fixes():
+    """Returns all universal pronunciation corrections."""
+    from backend.universal_phonetics import load_all_pronunciation_fixes
+    fixes = load_all_pronunciation_fixes()
+    return {"success": True, "fixes": fixes, "count": len(fixes)}
+
+@app.post("/api/voice/teach-word")
+async def api_voice_teach_word(req: VoiceTeachWordRequest):
+    """Saves a pronunciation correction rule applied across all voice models."""
+    from backend.universal_phonetics import save_pronunciation_fix
+    res = save_pronunciation_fix(req.word, req.pronunciation)
+    return res
+
+@app.delete("/api/voice/teach-word")
+async def api_voice_delete_word(word: str = Query(...)):
+    """Deletes a pronunciation correction rule."""
+    from backend.universal_phonetics import delete_pronunciation_fix
+    ok = delete_pronunciation_fix(word)
+    return {"success": ok, "word": word}
+
+@app.post("/api/voice/preview-word")
+async def api_voice_preview_word(req: VoiceWordPreviewRequest):
+    """
+    Auditions a word or corrected pronunciation in the currently selected voice and active emotion.
+    """
+    from backend.voice_registry import resolve_voice_info
+    from backend.reader_accent import prepare_professional_reading
+    from backend.tts_engine import synthesize_phrase_edge_tts
+    from backend.emotion_engine import compute_emotion_prosody
+    import hashlib
+
+    v_id = req.voice_id or req.voice or "hi-IN-MadhurNeural"
+    v_info = resolve_voice_info(v_id)
+    actual_voice = v_info.get("synthesis_voice_id", v_id)
+
+    text_to_speak = (req.pronunciation or req.word).strip()
+    if not text_to_speak:
+        raise HTTPException(status_code=400, detail="Word text is required.")
+
+    # Prepare through unified Professional Reader Engine
+    prepared_text, _ = prepare_professional_reading(text_to_speak, v_info)
+
+    _, _, rate_str, pitch_str, _, _ = compute_emotion_prosody(
+        emotion_key=req.emotion or "neutral",
+        intensity_key="balanced",
+        is_misra_e_sani=False,
+        manual_speed=0.95,
+        manual_pitch=-1
+    )
+
+    try:
+        from backend.voice_profiles import apply_voice_profile_acoustic_signature
+        v_eng = str(v_info.get("engine") or "")
+        if v_eng in ("local_veena", "local_svara"):
+            import asyncio
+            from backend.local_indic_tts import synthesize_with_local_indic_llm
+            family = "veena" if v_eng == "local_veena" else "svara"
+            phrase_seg = await asyncio.to_thread(
+                synthesize_with_local_indic_llm,
+                family=family,
+                speaker=actual_voice,
+                text=prepared_text,
+                emotion_key=req.emotion or "neutral",
+            )
+        else:
+            synth_voice = "hi-IN-MadhurNeural" if actual_voice == "jay-poetic-ai" else actual_voice
+            phrase_seg = await synthesize_phrase_edge_tts(
+                text=prepared_text,
+                voice=synth_voice,
+                rate_str=rate_str,
+                pitch_str=pitch_str
+            )
+        phrase_seg = apply_voice_profile_acoustic_signature(phrase_seg, v_info)
+
+        safe_hash = hashlib.sha256(f"{v_id}_{req.emotion}_{prepared_text}".encode("utf-8")).hexdigest()[:12]
+        out_file = EXPORTS_DIR / f"word_preview_{safe_hash}.mp3"
+        phrase_seg.export(str(out_file), format="mp3", bitrate="192k")
+
+        return {
+            "success": True,
+            "word": req.word,
+            "pronunciation": req.pronunciation,
+            "spoken": prepared_text,
+            "voice": v_id,
+            "audio_url": f"/exports/{out_file.name}"
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Word preview failed: {str(e)}")
+
+# --- Jay Self-Learning Endpoints ---
+
+@app.get("/api/jay/profile")
+async def api_get_jay_profile():
+    """Returns Jay's learned memory state, style profiles, and taught talaffuz vocabulary."""
+    prof = jay_instance.get_profile()
+    return {
+        "success": True,
+        "profile": prof,
+        **prof
+    }
+
+@app.post("/api/jay/feedback")
+async def api_jay_feedback(req: JayFeedbackRequest):
+    """
+    Explicit Reinforcement for Jay:
+    - 'reinforce': Locks winning speed/pitch parameters, boosts confidence, increments level.
+    - 'retune': Generates a distinct alternate poetic cadence candidate.
+    """
+    try:
+        result = jay_instance.process_feedback(
+            action=req.action,
+            style_key=req.style or "late_night_mehfil",
+            manual_speed=req.speed,
+            manual_pitch=req.pitch,
+            score=req.score
+        )
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/jay/teach-word")
+async def api_jay_teach_word(req: JayTeachWordRequest):
+    """Adds or updates a custom Hindi/Urdu talaffuz pronunciation rule for Jay."""
+    try:
+        taught = jay_instance.teach_word(req.word, req.pronunciation)
+        return {
+            "success": True,
+            "message": f"Learned pronunciation for '{req.word}' → '{req.pronunciation}'",
+            "taught": taught,
+            "profile": jay_instance.get_profile()
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.delete("/api/jay/teach-word")
+async def api_jay_delete_word(word: str = Query(..., description="Word to delete from Jay's talaffuz memory")):
+    """Deletes a taught word from Jay's custom vocabulary."""
+    try:
+        deleted = jay_instance.remove_taught_word(word)
+        return {
+            "success": deleted,
+            "word": word,
+            "profile": jay_instance.get_profile()
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/jay/set-register")
+async def api_jay_set_register(req: JayRegisterRequest):
+    """Sets Jay's preferred poetic register: 'auto' | 'hindi' | 'urdu'."""
+    try:
+        reg = jay_instance.set_register(req.register_mode)
+        return {
+            "success": True,
+            "register": reg,
+            "profile": jay_instance.get_profile()
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/jay/reset")
+async def api_jay_reset():
+    """Resets Jay's learned memory to factory fresh defaults."""
+    try:
+        prof = jay_instance.reset()
+        return {
+            "success": True,
+            "message": "Jay's self-learning memory has been reset to factory fresh defaults.",
+            "profile": prof
+        }
+    except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/rhythm/feedback")
@@ -335,30 +741,56 @@ async def api_rhythm_feedback(req: RhythmFeedbackRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.post("/api/export/reel")
+async def api_export_reel(req: ReelExportRequest):
+    """Exports a 1080x1920 30fps H.264/AAC MP4 Reel with optional live audio waveform."""
+    import asyncio
+    from backend.reel_exporter import export_reel_mp4
+
+    try:
+        return await asyncio.to_thread(
+            export_reel_mp4,
+            frame_data_url=req.frame_data_url,
+            audio_url=req.audio_url,
+            accent_color=req.accent_color or "#9A3412",
+            include_waveform=True if req.include_waveform is None else bool(req.include_waveform),
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except FileNotFoundError as fnf:
+        raise HTTPException(status_code=404, detail=str(fnf))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Reel export failed: {str(e)}")
+
+
 @app.get("/api/download/{filename}")
-async def download_file(filename: str):
-    """Provides a one-click download with proper attachment headers for Reels."""
+async def download_file(filename: str, name: Optional[str] = Query(None, description="Optional clean download filename")):
+    """Provides a one-click download with proper attachment headers for MP3/MP4/PNG Reels & Audio."""
     safe_filename = Path(filename).name
-    file_path = EXPORTS_DIR / safe_filename
+    output_cand = STATIC_DIR / "output" / safe_filename
+    file_path = output_cand if output_cand.exists() else (EXPORTS_DIR / safe_filename)
     if not file_path.exists():
-        raise HTTPException(status_code=404, detail="Requested audio file not found.")
+        raise HTTPException(status_code=404, detail="Requested media file not found.")
+
+    ext = file_path.suffix.lower()
+    if ext == ".mp4":
+        media_type = "video/mp4"
+        default_name = "mehfil_reel.mp4"
+    elif ext == ".png":
+        media_type = "image/png"
+        default_name = "mehfil_post.png"
+    else:
+        media_type = "audio/mpeg"
+        default_name = "shayari_voiceover.mp3"
+
+    out_name = Path(name).name if name else default_name
+    out_name = re.sub(r"[^a-zA-Z0-9._\-]", "_", out_name) or default_name
 
     return FileResponse(
         path=str(file_path),
-        media_type="audio/mpeg",
-        filename="shayari_voiceover.mp3"
-    )
-
-@app.get("/api/ambient-track")
-async def get_ambient_track():
-    """Serves the ambient piano track for in-browser preview."""
-    if not AMBIENT_PIANO_PATH.exists():
-        generate_ambient_piano_loop(AMBIENT_PIANO_PATH)
-    return FileResponse(
-        path=str(AMBIENT_PIANO_PATH),
-        media_type="audio/mpeg",
-        filename="ambient_piano.mp3"
+        media_type=media_type,
+        filename=out_name
     )
 
 if __name__ == "__main__":
-    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
