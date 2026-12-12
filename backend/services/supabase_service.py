@@ -34,14 +34,22 @@ def _env(name: str, default: str = "") -> str:
     return (os.environ.get(name) or default).strip()
 
 
+def _supabase_base_url() -> str:
+    raw = _env("SUPABASE_URL").rstrip("/")
+    for suffix in ("/rest/v1", "/auth/v1"):
+        if raw.lower().endswith(suffix):
+            raw = raw[: -len(suffix)].rstrip("/")
+    return raw
+
+
 def is_supabase_configured() -> bool:
-    return bool(_env("SUPABASE_URL") and _env("SUPABASE_ANON_KEY") and _env("SUPABASE_SERVICE_ROLE_KEY"))
+    return bool(_supabase_base_url() and _env("SUPABASE_ANON_KEY") and _env("SUPABASE_SERVICE_ROLE_KEY"))
 
 
 def get_supabase_public_config() -> Dict[str, Any]:
     return {
         "configured": is_supabase_configured(),
-        "url": _env("SUPABASE_URL"),
+        "url": _supabase_base_url(),
         "has_anon_key": bool(_env("SUPABASE_ANON_KEY")),
         "has_service_role": bool(_env("SUPABASE_SERVICE_ROLE_KEY")),
     }
@@ -153,7 +161,7 @@ def signup_with_email(email: str, password: str, full_name: str = "") -> Dict[st
             "requires_email_confirmation": False,
         }
 
-    url = f"{_env('SUPABASE_URL').rstrip('/')}/auth/v1/signup"
+    url = f"{_supabase_base_url()}/auth/v1/signup"
     resp = requests.post(
         url,
         headers=_anon_headers(),
@@ -205,7 +213,7 @@ def login_with_email(email: str, password: str) -> Dict[str, Any]:
             "profile": prof,
         }
 
-    url = f"{_env('SUPABASE_URL').rstrip('/')}/auth/v1/token?grant_type=password"
+    url = f"{_supabase_base_url()}/auth/v1/token?grant_type=password"
     resp = requests.post(
         url,
         headers=_anon_headers(),
@@ -231,7 +239,7 @@ def get_google_oauth_url(redirect_to: str) -> str:
     if not is_supabase_configured():
         raise RuntimeError("Supabase URL and keys must be configured in .env.local for Google OAuth.")
     params = urlencode({"provider": "google", "redirect_to": redirect_to})
-    return f"{_env('SUPABASE_URL').rstrip('/')}/auth/v1/authorize?{params}"
+    return f"{_supabase_base_url()}/auth/v1/authorize?{params}"
 
 
 def verify_access_token(authorization_header: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -267,7 +275,7 @@ def verify_access_token(authorization_header: Optional[str]) -> Optional[Dict[st
     if not token:
         return None
 
-    url = f"{_env('SUPABASE_URL').rstrip('/')}/auth/v1/user"
+    url = f"{_supabase_base_url()}/auth/v1/user"
     try:
         resp = requests.get(url, headers=_anon_headers(bearer_token=token), timeout=10)
     except requests.RequestException:
@@ -303,7 +311,7 @@ def ensure_profile(user_id: str, email: str = "", full_name: str = "") -> Dict[s
             _save_local_store(store)
         return store["profiles"][user_id]
 
-    base = _env("SUPABASE_URL").rstrip("/")
+    base = _supabase_base_url()
     sel = requests.get(
         f"{base}/rest/v1/profiles",
         headers=_service_headers(),
@@ -385,7 +393,7 @@ def deduct_credit(user_id: str, amount: int = 1, reason: str = "export") -> Dict
             "message": f"Deducted {amount} credit for {reason}",
         }
 
-    url = f"{_env('SUPABASE_URL').rstrip('/')}/rest/v1/rpc/deduct_credit"
+    url = f"{_supabase_base_url()}/rest/v1/rpc/deduct_credit"
     resp = requests.post(
         url,
         headers=_service_headers(),
@@ -470,7 +478,7 @@ def apply_payment_credit(
             "new_plan": prof["plan"],
         }
 
-    url = f"{_env('SUPABASE_URL').rstrip('/')}/rest/v1/rpc/apply_payment_credit"
+    url = f"{_supabase_base_url()}/rest/v1/rpc/apply_payment_credit"
     resp = requests.post(
         url,
         headers=_service_headers(),
@@ -528,7 +536,7 @@ def upsert_social_account(
         _save_local_store(store)
         return store["social_accounts"][f"{user_id}:{platform}"]
 
-    url = f"{_env('SUPABASE_URL').rstrip('/')}/rest/v1/social_accounts"
+    url = f"{_supabase_base_url()}/rest/v1/social_accounts"
     resp = requests.post(
         url,
         headers=_service_headers({"Prefer": "return=representation,resolution=merge-duplicates"}),
@@ -547,7 +555,7 @@ def get_social_accounts(user_id: str, include_secrets: bool = False) -> List[Dic
         store = _load_local_store()
         items = [v for k, v in store["social_accounts"].items() if k.startswith(f"{user_id}:")]
     else:
-        url = f"{_env('SUPABASE_URL').rstrip('/')}/rest/v1/social_accounts"
+        url = f"{_supabase_base_url()}/rest/v1/social_accounts"
         resp = requests.get(
             url,
             headers=_service_headers(),
@@ -573,7 +581,7 @@ def delete_social_account(user_id: str, platform: str) -> bool:
         _save_local_store(store)
         return existed
 
-    url = f"{_env('SUPABASE_URL').rstrip('/')}/rest/v1/social_accounts"
+    url = f"{_supabase_base_url()}/rest/v1/social_accounts"
     resp = requests.delete(
         url,
         headers=_service_headers(),
@@ -619,7 +627,7 @@ def save_post_record(
         _save_local_store(store)
         return local_rec
 
-    url = f"{_env('SUPABASE_URL').rstrip('/')}/rest/v1/posts"
+    url = f"{_supabase_base_url()}/rest/v1/posts"
     resp = requests.post(
         url,
         headers=_service_headers({"Prefer": "return=representation"}),
@@ -637,7 +645,7 @@ def list_posts(user_id: str, limit: int = 20) -> List[Dict[str, Any]]:
         store = _load_local_store()
         return [p for p in store["posts"] if p.get("user_id") == user_id][:limit]
 
-    url = f"{_env('SUPABASE_URL').rstrip('/')}/rest/v1/posts"
+    url = f"{_supabase_base_url()}/rest/v1/posts"
     resp = requests.get(
         url,
         headers=_service_headers(),

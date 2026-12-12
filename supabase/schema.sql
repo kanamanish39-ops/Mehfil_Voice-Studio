@@ -282,3 +282,11 @@ REVOKE ALL ON FUNCTION public.apply_payment_credit(UUID, TEXT, TEXT, NUMERIC, TE
 
 GRANT EXECUTE ON FUNCTION public.deduct_credit(UUID, INTEGER) TO service_role;
 GRANT EXECUTE ON FUNCTION public.apply_payment_credit(UUID, TEXT, TEXT, NUMERIC, TEXT, INTEGER, TEXT, JSONB) TO service_role;
+
+-- Explicit table grants so PostgREST (service_role + RLS-enforced authenticated) can access tables
+REVOKE ALL ON public.profiles, public.social_accounts, public.posts, public.transactions FROM PUBLIC, anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.profiles, public.social_accounts, public.posts, public.transactions TO service_role;
+GRANT SELECT, UPDATE ON public.profiles TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.social_accounts TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.posts TO authenticated;
+GRANT SELECT ON public.transactions TO authenticated;
