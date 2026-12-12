@@ -10,10 +10,10 @@
     },
     "पत्थर": {
       "hindi": "पत्थर",
-      "hinglish": "pathar",
-      "note": "Cross-learned Hindi fix (पथर -> पत्थर)",
+      "hinglish": "patthar",
+      "note": "Fixed Hindi spelling sync (पथर -> पत्थर)",
       "hits": 1,
-      "updated_at": "2026-12-11T21:03:38+05:30"
+      "updated_at": "2026-12-12T19:50:00+05:30"
     },
     "बे-रहम": {
       "hindi": "बे-रहम",
@@ -35,13 +35,6 @@
       "note": "Reciter-friendly Bay + ra(n) + hem(lock) flow",
       "hits": 1,
       "updated_at": "2026-12-11T21:25:00+05:30"
-    },
-    "बे-र-हम": {
-      "hindi": "बे-र-हम",
-      "hinglish": "be-r-hum",
-      "note": "Cross-synced Hindi word change",
-      "hits": 1,
-      "updated_at": "2026-12-11T21:36:06+05:30"
     },
     "ज़ख़्म": {
       "hindi": "ज़ख़्म",
@@ -65,11 +58,11 @@
       "hits": 1,
       "updated_at": "2026-12-11T21:01:20+05:30"
     },
-    "pathar": {
-      "hinglish": "pathar",
+    "patthar": {
+      "hinglish": "patthar",
       "hindi": "पत्थर",
       "hits": 1,
-      "updated_at": "2026-12-11T21:03:38+05:30"
+      "updated_at": "2026-12-12T19:50:00+05:30"
     },
     "bayrehem": {
       "hinglish": "bayrehem",
@@ -82,12 +75,6 @@
       "hindi": "बेरहम",
       "hits": 1,
       "updated_at": "2026-12-11T21:25:00+05:30"
-    },
-    "be-r-hum": {
-      "hinglish": "be-r-hum",
-      "hindi": "बे-र-हम",
-      "hits": 1,
-      "updated_at": "2026-12-11T21:36:06+05:30"
     },
     "zakhm": {
       "hinglish": "zakhm",

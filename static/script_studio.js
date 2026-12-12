@@ -205,6 +205,9 @@
         if (mode === "hindi" && hiBox) {
           hiBox.value = converted;
           applyElementDirectionAndFont(hiBox, "hindi");
+          if (typeof window.syncCrossLearnSnapshots === "function") {
+            window.syncCrossLearnSnapshots(converted, rawText, "hinglish");
+          }
         }
         if (mode === "urdu" && urBox) {
           urBox.value = converted;
@@ -213,6 +216,9 @@
         if (mode === "hinglish" && hgBox) {
           hgBox.value = converted;
           applyElementDirectionAndFont(hgBox, "hinglish");
+          if (typeof window.syncCrossLearnSnapshots === "function") {
+            window.syncCrossLearnSnapshots(rawText, converted, "hindi");
+          }
         }
         if (typeof setHinglishReciteTarget === "function") {
           setHinglishReciteTarget(mode);

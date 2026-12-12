@@ -199,7 +199,7 @@ def _push_pair_to_runtime_engines(hindi_word: str, hinglish_word: str, teach_rev
         hi_clean = _nfc(hindi_word)
         hg_clean = re.sub(r"\s+", " ", (hinglish_word or "").strip())
         hg_low = hg_clean.lower()
-        if teach_reverse_to_hindi and hi_clean and hg_low and re.fullmatch(r"[a-z]{2,32}", hg_low):
+        if teach_reverse_to_hindi and hi_clean and hg_low and re.fullmatch(r"[a-z][a-z\-]{1,40}", hg_low):
             # Honor hard-'ज' vs explicit-'ज़' lock
             if ("j" in hg_low and "z" not in hg_low and _has_hi_z(hi_clean)) or (
                 not _has_hi_z(hi_clean) and "ज" in hi_clean and "z" in hg_low
@@ -207,7 +207,8 @@ def _push_pair_to_runtime_engines(hindi_word: str, hinglish_word: str, teach_rev
                 pass
             else:
                 he.FULL_HINGLISH_LEXICON[hg_low] = hi_clean
-                he.refresh_user_phonetic_overrides({hg_low: hi_clean})
+                if "-" not in hg_low:
+                    he.refresh_user_phonetic_overrides({hg_low: hi_clean})
         with he._CACHE_LOCK:
             he._LINE_CACHE.clear()
     except Exception:
@@ -256,7 +257,7 @@ def learn_hindi_hinglish_pair(
             "hits": int(prev_rec.get("hits") or 0) + 1,
             "updated_at": now_iso,
         }
-        if teach_hinglish_to_hindi and re.fullmatch(r"[a-z][a-z\-]{1,31}", hg_low):
+        if teach_hinglish_to_hindi and re.fullmatch(r"[a-z][a-z\s\-']{1,40}", hg_low):
             prev_rev = st["hinglish_to_hindi"].get(hg_low) or {}
             st["hinglish_to_hindi"][hg_low] = {
                 "hinglish": hg_clean,
@@ -304,7 +305,7 @@ def apply_cross_learned_hinglish(text: str, *, for_en_in: bool = False) -> str:
     return out
 
 
-def hindi_to_reciter_hinglish_token(dev_token: str, *, for_en_in: bool = False) -> str:
+def hindi_to_reciter_hinglish_token(dev_token: str, *, for_en_in: bool = False, ignore_auto_learned: bool = False) -> str:
     """Converts a single Devanagari word/token into reciter-friendly Hinglish."""
     tok = _nfc(dev_token)
     if not tok or not _HAS_DEV_RE.search(tok):
@@ -325,8 +326,11 @@ def hindi_to_reciter_hinglish_token(dev_token: str, *, for_en_in: bool = False) 
     st = _load_state()
     learned_rec = (st.get("hindi_to_hinglish") or {}).get(tok)
     if isinstance(learned_rec, dict) and learned_rec.get("hinglish"):
-        val = str(learned_rec["hinglish"]).strip()
-        return re.sub(r"([A-Za-z])-e-([A-Za-z])", r"\1 ay \2", val) if for_en_in else val
+        note_str = str(learned_rec.get("note") or "")
+        is_manual_rec = ("Hinglish reciter edit" in note_str) or ("Reciter-friendly" in note_str) or ("Manual" in note_str)
+        if not ignore_auto_learned or is_manual_rec:
+            val = str(learned_rec["hinglish"]).strip()
+            return re.sub(r"([A-Za-z])-e-([A-Za-z])", r"\1 ay \2", val) if for_en_in else val
 
     if tok in RECITER_FRIENDLY_HINGLISH_MAP:
         val = RECITER_FRIENDLY_HINGLISH_MAP[tok]
@@ -383,8 +387,9 @@ def _merge_line_edits_hindi_to_hinglish(
 ) -> Tuple[str, List[Dict[str, str]]]:
     """
     Synchronizes edits made in Hindi (`prev_hi -> cur_hi`) back into the paired Hinglish line
-    (`prev_hg`), preserving untouched Hinglish words while updating changed words with
-    reciter-friendly Hinglish spellings and cross-learning improved pairs.
+    (`prev_hg`), preserving untouched Hinglish words while updating changed words (including
+    nuqta, matra, and gemination edits) with reciter-friendly Hinglish spellings and
+    cross-learning incremental pairs.
     """
     if not prev_hg.strip() or not prev_hi.strip():
         return _reciter_hinglish_line_from_hindi(cur_hi), []
@@ -393,14 +398,35 @@ def _merge_line_edits_hindi_to_hinglish(
     hi_new = [t for t in cur_hi.strip().split() if t]
     hg_old = [t for t in prev_hg.strip().split() if t]
 
-    if not hi_old or len(hi_old) != len(hg_old):
+    if not hi_old or not hi_new:
         return _reciter_hinglish_line_from_hindi(cur_hi), []
 
     sm = difflib.SequenceMatcher(a=hi_old, b=hi_new, autojunk=False)
+    opcodes = sm.get_opcodes()
+    changed_tokens = sum((j2 - j1) for tag, _i1, _i2, j1, j2 in opcodes if tag in ("insert", "replace"))
+    # Avoid batch-poisoning vocabulary when user pastes an entirely different line/poem
+    allow_auto_learn = bool(learn_pairs and changed_tokens <= max(2, len(hi_new) // 2))
+
+    # Even if pre-edit token counts differed (e.g. hyphen/space split), detect & learn word edits
+    if len(hi_old) != len(hg_old):
+        learned_mismatch: List[Dict[str, str]] = []
+        if allow_auto_learn:
+            for tag, _i1, _i2, j1, j2 in opcodes:
+                if tag in ("insert", "replace"):
+                    for nt in hi_new[j1:j2]:
+                        _, new_core, _ = _strip_punct(nt)
+                        if new_core and _HAS_DEV_RE.search(new_core) and len(new_core) >= 2:
+                            conv = hindi_to_reciter_hinglish_token(new_core, ignore_auto_learned=True)
+                            if _HAS_LATIN_RE.search(conv):
+                                item = learn_hindi_hinglish_pair(new_core, conv, note="Cross-synced Hindi word change")
+                                if item:
+                                    learned_mismatch.append(item)
+        return _reciter_hinglish_line_from_hindi(cur_hi), learned_mismatch
+
     merged: List[str] = []
     learned: List[Dict[str, str]] = []
 
-    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+    for tag, i1, i2, j1, j2 in opcodes:
         if tag == "equal":
             merged.extend(hg_old[i1:i2])
         elif tag == "delete":
@@ -411,7 +437,7 @@ def _merge_line_edits_hindi_to_hinglish(
                 trail = trail.replace("।", ".").replace("،", ",").replace("؟", "?")
                 conv = hindi_to_reciter_hinglish_token(core) if _HAS_DEV_RE.search(core) else core
                 merged.append(f"{lead}{conv}{trail}")
-                if learn_pairs and _HAS_DEV_RE.search(core) and _HAS_LATIN_RE.search(conv):
+                if allow_auto_learn and _HAS_DEV_RE.search(core) and len(core) >= 2 and _HAS_LATIN_RE.search(conv):
                     item = learn_hindi_hinglish_pair(core, conv, note="Cross-synced inserted Hindi word")
                     if item:
                         learned.append(item)
@@ -426,37 +452,23 @@ def _merge_line_edits_hindi_to_hinglish(
                     merged.append(f"{lead}{new_core}{trail}")
                     continue
 
-                rec_hg = hindi_to_reciter_hinglish_token(new_core)
-                if idx < len(old_slice) and idx < len(hg_slice):
-                    _, old_core, _ = _strip_punct(old_slice[idx])
-                    _, old_hg_core, _ = _strip_punct(hg_slice[idx])
-                    # Detect phonetic/nuqta refinement of the SAME word vs replacing with a brand new word:
-                    # Wait: if the Hindi word itself has a syllable hyphen edit or different consonant skeleton, update Hinglish!
-                    same_root = bool(
-                        old_hg_core
-                        and _phonetic_skeleton(rec_hg)
-                        and (
-                            _phonetic_skeleton(rec_hg) == _phonetic_skeleton(old_hg_core)
-                            or difflib.SequenceMatcher(None, _phonetic_skeleton(rec_hg), _phonetic_skeleton(old_hg_core)).ratio() >= 0.78
-                        )
-                    )
-                    if same_root and "-" not in new_core and old_hg_core.lower() != rec_hg.lower() and _HAS_LATIN_RE.search(old_hg_core):
-                        # Same word refined on Hindi side (e.g. nuqta added: गजल -> ग़ज़ल):
-                        # keep fluent Hinglish form while cross-learning old_hg_core -> new_core!
-                        chosen_hg = rec_hg if new_core in RECITER_FRIENDLY_HINGLISH_MAP else old_hg_core
-                        merged.append(f"{lead}{chosen_hg}{trail}")
-                        item = learn_hindi_hinglish_pair(
-                            new_core,
-                            chosen_hg,
-                            note=f"Cross-learned Hindi fix ({old_core} -> {new_core})",
-                        )
-                        if item:
-                            learned.append(item)
-                        continue
+                old_core = _strip_punct(old_slice[idx])[1] if idx < len(old_slice) else ""
+                old_hg_core = _strip_punct(hg_slice[idx])[1] if idx < len(hg_slice) else ""
+
+                # Always update the Hinglish side when the Hindi token actually changed (nuqta, matra, spelling)
+                rec_hg = hindi_to_reciter_hinglish_token(new_core, ignore_auto_learned=(old_core != new_core))
+                if old_core != new_core and old_hg_core and rec_hg.lower() == old_hg_core.lower():
+                    # Re-derive phonetically if a stale cached pair returned the pre-edit Hinglish form
+                    rec_hg = hindi_to_reciter_hinglish_token(new_core, ignore_auto_learned=True)
 
                 merged.append(f"{lead}{rec_hg}{trail}")
-                if learn_pairs and _HAS_LATIN_RE.search(rec_hg):
-                    item = learn_hindi_hinglish_pair(new_core, rec_hg, note="Cross-synced Hindi word change")
+                if allow_auto_learn and len(new_core) >= 2 and _HAS_LATIN_RE.search(rec_hg):
+                    note_txt = (
+                        f"Cross-learned Hindi fix ({old_core} -> {new_core})"
+                        if (old_core and old_core != new_core)
+                        else "Cross-synced Hindi word change"
+                    )
+                    item = learn_hindi_hinglish_pair(new_core, rec_hg, note=note_txt)
                     if item:
                         learned.append(item)
 
@@ -472,8 +484,8 @@ def convert_hindi_to_hinglish_and_urdu(
 ) -> Dict[str, Any]:
     """
     Converts/syncs Hindi Devanagari text -> reciter-friendly Hinglish + Urdu Nastaliq.
-    When `previous_hindi` + `hinglish_text` are supplied, aligns line-by-line & word-by-word
-    so unchanged Hinglish words stay intact and changed Hindi words update + cross-learn smoothly.
+    Aligns both lines and words via SequenceMatcher so unchanged lines/words remain intact
+    even when lines are added or edited, while changed Hindi words update & cross-learn.
     """
     from backend.processor import devanagari_to_urdu_script
     from backend.reader_accent import apply_poetic_pauses, canonicalize_poetic_devanagari
@@ -482,40 +494,68 @@ def convert_hindi_to_hinglish_and_urdu(
     prev_hi_lines = (previous_hindi or "").splitlines()
     prev_hg_lines = (hinglish_text or "").splitlines()
 
-    use_diff = bool(
-        previous_hindi.strip()
-        and hinglish_text.strip()
-        and len(raw_hi_lines) == len(prev_hi_lines) == len(prev_hg_lines)
-    )
+    use_line_diff = bool(previous_hindi.strip() and hinglish_text.strip() and len(prev_hi_lines) == len(prev_hg_lines))
 
-    out_hinglish_lines: List[str] = []
-    out_urdu_lines: List[str] = []
+    out_hinglish_lines: List[str] = [""] * len(raw_hi_lines)
+    out_urdu_lines: List[str] = [""] * len(raw_hi_lines)
     all_learned: List[Dict[str, str]] = []
+
+    if use_line_diff:
+        norm_prev = [_nfc(ln) for ln in prev_hi_lines]
+        norm_cur = [_nfc(ln) for ln in raw_hi_lines]
+        line_sm = difflib.SequenceMatcher(a=norm_prev, b=norm_cur, autojunk=False)
+        line_ops = line_sm.get_opcodes()
+        equal_nonempty = sum(1 for tag, i1, i2, _j1, _j2 in line_ops if tag == "equal" and any(norm_prev[k] for k in range(i1, i2)))
+        # If user pasted an entirely new multi-line poem with 0 matching lines and >1 line, don't force-diff unrelated poems
+        is_unrelated_bulk_paste = (len(raw_hi_lines) > 1 and len(prev_hi_lines) > 1 and equal_nonempty == 0)
+
+        if is_unrelated_bulk_paste:
+            use_line_diff = False
+        else:
+            for tag, i1, i2, j1, j2 in line_ops:
+                if tag == "equal":
+                    for off in range(j2 - j1):
+                        cur_idx = j1 + off
+                        prev_idx = i1 + off
+                        stripped = norm_cur[cur_idx]
+                        out_hinglish_lines[cur_idx] = prev_hg_lines[prev_idx] if stripped else ""
+                elif tag == "insert":
+                    for cur_idx in range(j1, j2):
+                        stripped = norm_cur[cur_idx]
+                        out_hinglish_lines[cur_idx] = _reciter_hinglish_line_from_hindi(stripped) if stripped else ""
+                elif tag == "replace":
+                    span_old = i2 - i1
+                    span_new = j2 - j1
+                    for off in range(span_new):
+                        cur_idx = j1 + off
+                        stripped = norm_cur[cur_idx]
+                        if not stripped:
+                            out_hinglish_lines[cur_idx] = ""
+                            continue
+                        if off < span_old and norm_prev[i1 + off] and prev_hg_lines[i1 + off].strip():
+                            hg_ln, line_learned = _merge_line_edits_hindi_to_hinglish(
+                                norm_prev[i1 + off],
+                                stripped,
+                                prev_hg_lines[i1 + off],
+                                learn_pairs=learn,
+                            )
+                            out_hinglish_lines[cur_idx] = hg_ln
+                            all_learned.extend(line_learned)
+                        else:
+                            out_hinglish_lines[cur_idx] = _reciter_hinglish_line_from_hindi(stripped)
 
     for idx, hi_ln in enumerate(raw_hi_lines):
         stripped = _nfc(hi_ln)
         if not stripped:
-            out_hinglish_lines.append("")
-            out_urdu_lines.append("")
+            out_hinglish_lines[idx] = ""
+            out_urdu_lines[idx] = ""
             continue
-
-        if use_diff:
-            hg_ln, line_learned = _merge_line_edits_hindi_to_hinglish(
-                _nfc(prev_hi_lines[idx]),
-                stripped,
-                prev_hg_lines[idx],
-                learn_pairs=learn,
-            )
-            all_learned.extend(line_learned)
-        else:
-            hg_ln = _reciter_hinglish_line_from_hindi(stripped)
-
+        if not use_line_diff:
+            out_hinglish_lines[idx] = _reciter_hinglish_line_from_hindi(stripped)
         canon_hi = canonicalize_poetic_devanagari(stripped)
         ur_ln = devanagari_to_urdu_script(canon_hi).replace(",", "،")
         ur_ln = apply_poetic_pauses(ur_ln, script_type="urdu", insert_pauses=True)
-
-        out_hinglish_lines.append(hg_ln)
-        out_urdu_lines.append(ur_ln)
+        out_urdu_lines[idx] = ur_ln
 
     summary = get_cross_learned_summary()
     return {
@@ -534,7 +574,8 @@ def learn_from_hinglish_edit(
 ) -> Dict[str, Any]:
     """
     When user tweaks hard-to-read Hinglish spellings in the Hinglish side while
-    Hindi verses exist on the opposite side, detects changed tokens and cross-learns
+    Hindi verses exist on the opposite side, detects changed tokens (even across
+    hyphen or space splits like `kash ma kash`) and cross-learns
     `hindi_word -> reciter_friendly_hinglish`.
     """
     hi_lines = (hindi_text or "").splitlines()
@@ -547,27 +588,44 @@ def learn_from_hinglish_edit(
             hi_toks = [t for t in _nfc(hi_ln).split() if t]
             old_toks = [t for t in old_hg.strip().split() if t]
             new_toks = [t for t in new_hg.strip().split() if t]
-            if not hi_toks or len(hi_toks) != len(old_toks) or len(hi_toks) != len(new_toks):
+            if not hi_toks or not old_toks or not new_toks:
                 continue
-            for ht, ot, nt in zip(hi_toks, old_toks, new_toks):
-                _, hi_core, _ = _strip_punct(ht)
-                _, old_core, _ = _strip_punct(ot)
-                _, new_core, _ = _strip_punct(nt)
-                if (
-                    hi_core
-                    and new_core
-                    and new_core != old_core
-                    and _HAS_DEV_RE.search(hi_core)
-                    and _HAS_LATIN_RE.search(new_core)
-                ):
-                    item = learn_hindi_hinglish_pair(
-                        hi_core,
-                        new_core,
-                        note="Cross-learned from Hinglish reciter edit",
-                        teach_hinglish_to_hindi=True,
-                    )
-                    if item:
-                        learned.append(item)
+
+            if len(hi_toks) == len(old_toks) == len(new_toks):
+                for ht, ot, nt in zip(hi_toks, old_toks, new_toks):
+                    _, hi_core, _ = _strip_punct(ht)
+                    _, old_core, _ = _strip_punct(ot)
+                    _, new_core, _ = _strip_punct(nt)
+                    if (
+                        hi_core
+                        and new_core
+                        and new_core != old_core
+                        and _HAS_DEV_RE.search(hi_core)
+                        and _HAS_LATIN_RE.search(new_core)
+                    ):
+                        item = learn_hindi_hinglish_pair(
+                            hi_core,
+                            new_core,
+                            note="Cross-learned from Hinglish reciter edit",
+                            teach_hinglish_to_hindi=True,
+                        )
+                        if item:
+                            learned.append(item)
+            elif len(hi_toks) == len(old_toks):
+                sm = difflib.SequenceMatcher(a=old_toks, b=new_toks, autojunk=False)
+                for tag, i1, i2, j1, j2 in sm.get_opcodes():
+                    if tag == "replace" and (i2 - i1) == 1 and 1 <= (j2 - j1) <= 3:
+                        _, hi_core, _ = _strip_punct(hi_toks[i1])
+                        joined_new = " ".join(_strip_punct(tok)[1] for tok in new_toks[j1:j2]).strip()
+                        if hi_core and joined_new and _HAS_DEV_RE.search(hi_core) and _HAS_LATIN_RE.search(joined_new):
+                            item = learn_hindi_hinglish_pair(
+                                hi_core,
+                                joined_new,
+                                note="Cross-learned from Hinglish reciter edit",
+                                teach_hinglish_to_hindi=True,
+                            )
+                            if item:
+                                learned.append(item)
 
     summary = get_cross_learned_summary()
     return {

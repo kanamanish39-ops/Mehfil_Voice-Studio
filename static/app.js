@@ -1320,14 +1320,30 @@ let isSyncingSplitScroll = false;
 function isHinglishInputText(text) {
   const s = (text || "").trim();
   if (!s) return false;
+  const latChars = (s.match(/[a-zA-Z]/g) || []).length;
+  if (latChars < 2) return false;
+  const devChars = (s.match(/[\u0900-\u097F]/g) || []).length;
+  const urChars = (s.match(/[\u0600-\u06FF]/g) || []).length;
+  if (devChars > 0 && devChars > latChars) return false;
+  if (urChars > 0 && urChars > latChars) return false;
   return /[a-zA-Z]{2,}/.test(s);
 }
 
 function isHindiDevanagariText(text) {
   const s = (text || "").trim();
   if (!s || isHinglishInputText(s)) return false;
-  return /[\u0900-\u097F]/.test(s);
+  const devChars = (s.match(/[\u0900-\u097F]/g) || []).length;
+  const urChars = (s.match(/[\u0600-\u06FF]/g) || []).length;
+  return devChars > 0 && devChars >= urChars;
 }
+
+window.syncCrossLearnSnapshots = function syncCrossLearnSnapshots(hindiVal, hinglishVal, mirrorMode) {
+  if (typeof hindiVal === "string") lastSyncedHindiSnapshot = hindiVal;
+  if (typeof hinglishVal === "string") lastSyncedHinglishSnapshot = hinglishVal;
+  if (mirrorMode === "hindi" || mirrorMode === "hinglish" || mirrorMode === "none") {
+    sourceMirrorMode = mirrorMode;
+  }
+};
 
 function showCrossLearnStatus(message, holdMs = 4500) {
   const badge = document.getElementById("crossLearnBadge");
@@ -1911,7 +1927,7 @@ function onConvertedScriptEdit(lang) {
     clearTimeout(reverseSyncDebounceTimer);
     reverseSyncDebounceTimer = setTimeout(() => {
       syncReverseHindiNow(hiBox.value, "converted_hindi");
-    }, 240);
+    }, 360);
   } else if (lang === "hinglish" && hgBox) {
     if (sourceMirrorMode === "hinglish" && rawEl) {
       isProgrammaticScriptSync = true;
@@ -1991,7 +2007,7 @@ function onRawScriptChanged(text) {
     clearTimeout(reverseSyncDebounceTimer);
     reverseSyncDebounceTimer = setTimeout(() => {
       syncReverseHindiNow(text, "raw_hindi");
-    }, 180);
+    }, 360);
     return;
   }
 
@@ -2077,6 +2093,13 @@ async function resolveScriptForRecitation() {
   if (!isHinglishInputText(rawText)) {
     const detected = detectActiveReciteScript();
     const selVoice = String(selectedVoiceId || "");
+    if (isHindiDevanagariText(rawText)) {
+      const hgBox = document.getElementById("convertedHinglishText");
+      if (lastSyncedHindiSnapshot !== rawText || !hgBox?.value?.trim()) {
+        clearTimeout(reverseSyncDebounceTimer);
+        await syncReverseHindiNow(rawText, "raw_hindi");
+      }
+    }
     let fullScript = rawText;
     let fullSource = null;
     let scriptMode = detected !== "all" ? detected : null;
