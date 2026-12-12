@@ -191,10 +191,15 @@
             if (typeof updateScriptCounters === "function") updateScriptCounters();
             applyElementDirectionAndFont(rawEl, mode);
           }
-          if (typeof sourceMirrorMode !== "undefined") sourceMirrorMode = "none";
-          if (typeof setSplitColumnsVisible === "function") setSplitColumnsVisible(false);
+          if (mode === "urdu") {
+            if (typeof sourceMirrorMode !== "undefined") sourceMirrorMode = "none";
+            if (typeof setSplitColumnsVisible === "function") setSplitColumnsVisible(false);
+          }
         } finally {
           isReplacingRaw = false;
+        }
+        if ((mode === "hindi" || mode === "hinglish") && typeof onRawScriptChanged === "function") {
+          onRawScriptChanged(converted);
         }
       } else {
         // Side-by-Side mode keeps original untouched on left & renders target script on right

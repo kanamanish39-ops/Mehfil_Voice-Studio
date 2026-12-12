@@ -102,12 +102,63 @@ class TestCrossLearningPasteShayari(unittest.TestCase):
         self.assertEqual(fwd.status_code, 200)
         self.assertIn("कशमकश", fwd.json()["hindi"])
 
+    def test_hinglish_word_replacement_updates_hindi_and_urdu_opposite_side(self) -> None:
+        # 1. Word replacement on Hinglish side (raaz -> gham) updates Hindi + Urdu opposite side
+        rep = self.client.post(
+            "/api/cross-learn",
+            json={
+                "hindi_text": "मेरी मुस्कान के पीछे राज़ है",
+                "prev_hinglish": "meri muskaan kay peechhay raaz hai",
+                "new_hinglish": "meri muskaan kay peechhay gham hai",
+            },
+        )
+        self.assertEqual(rep.status_code, 200)
+        d1 = rep.json()
+        self.assertTrue(d1["hindi_changed"])
+        self.assertIn("ग़म", d1["updated_hindi"])
+        self.assertIn("غم", d1["updated_urdu"])
+        self.assertNotIn("राज़", d1["updated_hindi"])
+
+        # 2. Inflection edit on Hinglish side (khulee -> khulaa) updates Hindi (खुली -> खुला)
+        inf = self.client.post(
+            "/api/cross-learn",
+            json={
+                "hindi_text": "हम एक खुली किताब हैं",
+                "prev_hinglish": "hum aik khulee kitaab hain",
+                "new_hinglish": "hum aik khulaa kitaab hain",
+            },
+        )
+        self.assertEqual(inf.status_code, 200)
+        d2 = inf.json()
+        self.assertTrue(d2["hindi_changed"])
+        self.assertIn("खुला", d2["updated_hindi"])
+
+        # 3. Hyphen reciter refinement keeps Hindi word intact while cross-learning
+        cue = self.client.post(
+            "/api/cross-learn",
+            json={
+                "hindi_text": "यह सफ़र मुसलसल है",
+                "prev_hinglish": "yeh safar musalsal hai",
+                "new_hinglish": "yeh safar mu-sal-sal hai",
+            },
+        )
+        self.assertEqual(cue.status_code, 200)
+        d3 = cue.json()
+        self.assertFalse(d3["hindi_changed"])
+        self.assertEqual(d3["learned_pairs"][0]["hindi"], "मुसलसल")
+        self.assertEqual(d3["learned_pairs"][0]["hinglish"], "mu-sal-sal")
+
     def test_js_hindi_dominant_detector_and_snapshot_helper_present(self) -> None:
         js = (REPO_ROOT / "static" / "app.js").read_text(encoding="utf-8")
         studio = (REPO_ROOT / "static" / "script_studio.js").read_text(encoding="utf-8")
+        html = (REPO_ROOT / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn("devChars > latChars", js)
         self.assertIn("window.syncCrossLearnSnapshots", js)
+        self.assertIn("async function syncReverseUrduNow(", js)
+        self.assertIn("data.hindi_changed", js)
         self.assertIn("syncCrossLearnSnapshots", studio)
+        self.assertIn("app.js?v=13.9", html)
+        self.assertIn("script_studio.js?v=1.1", html)
 
 
 if __name__ == "__main__":

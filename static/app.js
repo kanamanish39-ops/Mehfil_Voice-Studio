@@ -1312,6 +1312,9 @@ let crossLearnDebounceTimer = null;
 let crossLearnBadgeTimer = null;
 let transliterateReqSeq = 0;
 let reverseSyncReqSeq = 0;
+let crossLearnReqSeq = 0;
+let urduSyncReqSeq = 0;
+let urduSyncDebounceTimer = null;
 let isProgrammaticScriptSync = false;
 let manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
 let splitEditorSyncBound = false;
@@ -1850,6 +1853,8 @@ async function syncReverseHindiNow(hindiText, sourceMode = "converted_hindi") {
         saveRawScriptDraft(nextHinglish);
         updateScriptCounters();
         lastTransliteratedSource = nextHinglish;
+        if (typeof renderPoetryLineScopeChips === "function") renderPoetryLineScopeChips();
+        if (typeof window.onScriptStudioRawInput === "function") window.onScriptStudioRawInput(rawEl.value);
       }
       if (hgBox && document.activeElement !== hgBox) {
         hgBox.value = nextHinglish;
@@ -1884,9 +1889,11 @@ async function syncReverseHindiNow(hindiText, sourceMode = "converted_hindi") {
 async function syncCrossLearnFromHinglishEdit(newHinglishText) {
   const rawEl = document.getElementById("rawInput");
   const hiBox = document.getElementById("convertedHindiText");
+  const urBox = document.getElementById("convertedUrduText");
   const hindiText = (sourceMirrorMode === "hindi" ? rawEl?.value : hiBox?.value) || "";
   if (!hindiText.trim() || !lastSyncedHinglishSnapshot.trim()) return null;
 
+  const seq = ++crossLearnReqSeq;
   try {
     const res = await fetch("/api/cross-learn", {
       method: "POST",
@@ -1899,13 +1906,110 @@ async function syncCrossLearnFromHinglishEdit(newHinglishText) {
     });
     if (!res.ok) return null;
     const data = await res.json();
+    if (seq !== crossLearnReqSeq) return null;
+
     lastSyncedHinglishSnapshot = String(newHinglishText || "");
+    if (data.hindi_changed && typeof data.updated_hindi === "string" && data.updated_hindi.trim()) {
+      const nextHindi = data.updated_hindi;
+      isProgrammaticScriptSync = true;
+      try {
+        if (sourceMirrorMode === "hindi" && rawEl && document.activeElement !== rawEl) {
+          rawEl.value = nextHindi;
+          saveRawScriptDraft(nextHindi);
+          updateScriptCounters();
+          if (typeof renderPoetryLineScopeChips === "function") renderPoetryLineScopeChips();
+        }
+        if (hiBox && document.activeElement !== hiBox) {
+          hiBox.value = nextHindi;
+        }
+        if (urBox && document.activeElement !== urBox && typeof data.updated_urdu === "string") {
+          urBox.value = data.updated_urdu;
+        }
+        lastSyncedHindiSnapshot = nextHindi;
+      } finally {
+        isProgrammaticScriptSync = false;
+      }
+      if (typeof window.onScriptStudioRawInput === "function" && sourceMirrorMode === "hindi" && rawEl) {
+        window.onScriptStudioRawInput(rawEl.value);
+      }
+    }
+
     const pairs = Array.isArray(data.learned_pairs) ? data.learned_pairs : [];
     if (pairs.length > 0) {
       const latest = pairs[pairs.length - 1];
-      showCrossLearnStatus(`🧠 Cross-learned: ${latest.hindi} ↔ ${latest.hinglish}`, 5500);
+      showCrossLearnStatus(
+        data.hindi_changed
+          ? `🧠 Synced: ${latest.hindi} ↔ ${latest.hinglish}`
+          : `🧠 Cross-learned: ${latest.hindi} ↔ ${latest.hinglish}`,
+        5500
+      );
+    } else if (data.hindi_changed) {
+      showCrossLearnStatus("⇄ Hindi ↔ Hinglish synced", 3200);
     }
     return data;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function syncReverseUrduNow(newUrduText) {
+  const urText = String(newUrduText || "");
+  if (!urText.trim()) return null;
+
+  const rawEl = document.getElementById("rawInput");
+  const hiBox = document.getElementById("convertedHindiText");
+  const hgBox = document.getElementById("convertedHinglishText");
+  const seq = ++urduSyncReqSeq;
+
+  try {
+    const convRes = await fetch("/api/script/convert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: urText, target_mode: "hindi", apply_memory_check: false }),
+    });
+    if (!convRes.ok) return null;
+    const convData = await convRes.json();
+    if (seq !== urduSyncReqSeq) return null;
+
+    const nextHindi = String(convData.converted_text || "").trim();
+    if (!nextHindi) return null;
+
+    const revRes = await fetch("/api/transliterate/reverse", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hindi: nextHindi, learn: false }),
+    });
+    const revData = revRes.ok ? await revRes.json() : {};
+    if (seq !== urduSyncReqSeq) return null;
+
+    const nextHinglish = String(revData.hinglish || "");
+    isProgrammaticScriptSync = true;
+    try {
+      if (hiBox && document.activeElement !== hiBox) hiBox.value = nextHindi;
+      if (hgBox && document.activeElement !== hgBox && nextHinglish) hgBox.value = nextHinglish;
+      if (rawEl && document.activeElement !== rawEl) {
+        if (sourceMirrorMode === "hindi") {
+          rawEl.value = nextHindi;
+          saveRawScriptDraft(nextHindi);
+          updateScriptCounters();
+          if (typeof renderPoetryLineScopeChips === "function") renderPoetryLineScopeChips();
+        } else if (sourceMirrorMode === "hinglish" && nextHinglish) {
+          rawEl.value = nextHinglish;
+          saveRawScriptDraft(nextHinglish);
+          updateScriptCounters();
+          lastTransliteratedSource = nextHinglish;
+          if (typeof renderPoetryLineScopeChips === "function") renderPoetryLineScopeChips();
+        }
+      }
+      lastSyncedHindiSnapshot = nextHindi;
+      if (nextHinglish) lastSyncedHinglishSnapshot = nextHinglish;
+    } finally {
+      isProgrammaticScriptSync = false;
+    }
+
+    syncSplitEditorTypography(true);
+    showCrossLearnStatus("🧠 Urdu ↔ Hindi/Hinglish synced", 3500);
+    return { hindi: nextHindi, hinglish: nextHinglish };
   } catch (e) {
     return null;
   }
@@ -1920,6 +2024,7 @@ function onConvertedScriptEdit(lang) {
 
   const hiBox = document.getElementById("convertedHindiText");
   const hgBox = document.getElementById("convertedHinglishText");
+  const urBox = document.getElementById("convertedUrduText");
   const rawEl = document.getElementById("rawInput");
 
   if (lang === "hindi" && hiBox) {
@@ -1943,6 +2048,11 @@ function onConvertedScriptEdit(lang) {
     clearTimeout(crossLearnDebounceTimer);
     crossLearnDebounceTimer = setTimeout(() => {
       syncCrossLearnFromHinglishEdit(hgBox.value);
+    }, 340);
+  } else if (lang === "urdu" && urBox) {
+    clearTimeout(urduSyncDebounceTimer);
+    urduSyncDebounceTimer = setTimeout(() => {
+      syncReverseUrduNow(urBox.value);
     }, 360);
   }
 }
@@ -2053,6 +2163,9 @@ async function transliterateHinglishNow(explicitText = null) {
     }
     if (urBox && !manualConvertedEdits.urdu) urBox.value = data.urdu || "";
     syncSplitEditorTypography(true);
+    if (sourceMirrorMode === "hinglish") {
+      showCrossLearnStatus("⇄ Hindi synced", 2800);
+    }
     return data;
   } catch (e) {
     console.warn("Hinglish conversion failed:", e);
@@ -2261,6 +2374,7 @@ function clearInput() {
   clearTimeout(transliterateDebounceTimer);
   clearTimeout(reverseSyncDebounceTimer);
   clearTimeout(crossLearnDebounceTimer);
+  clearTimeout(urduSyncDebounceTimer);
   showCrossLearnStatus("");
   renderPoetryLineScopeChips();
   setSplitColumnsVisible(false);

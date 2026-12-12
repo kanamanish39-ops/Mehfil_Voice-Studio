@@ -567,71 +567,208 @@ def convert_hindi_to_hinglish_and_urdu(
     }
 
 
+def _hinglish_variant_key(word: str) -> str:
+    """Collapses hyphens/spaces and repeated vowel spellings without merging different inflections."""
+    s = re.sub(r"[^a-z]", "", (word or "").lower())
+    if not s:
+        return ""
+    s = s.replace("ee", "i").replace("oo", "u").replace("ay", "e").replace("ey", "e")
+    s = re.sub(r"([aeiou])\1+", r"\1", s)
+    return s
+
+
+def _is_reciter_spelling_variant(old_word: str, new_word: str) -> bool:
+    """True when `new_word` is a hyphen/space/vowel-length tweak of `old_word`, not a word change."""
+    o_low = (old_word or "").lower().strip()
+    n_low = (new_word or "").lower().strip()
+    if not o_low or not n_low:
+        return False
+    o_alpha = re.sub(r"[^a-z]", "", o_low)
+    n_alpha = re.sub(r"[^a-z]", "", n_low)
+    if not o_alpha or not n_alpha:
+        return False
+    if o_alpha == n_alpha:
+        return True  # Pure hyphen/space/apostrophe split (e.g. kashmakash -> kash-ma-kash / kash ma kash)
+    o_key = _hinglish_variant_key(o_low)
+    n_key = _hinglish_variant_key(n_low)
+    if o_key != n_key:
+        return False
+    # Different trailing vowel inflections (e.g. khulee -> khulaa, mera -> meri) are real word changes
+    o_end = o_alpha[-1] in "aeiou"
+    n_end = n_alpha[-1] in "aeiou"
+    if o_end and n_end:
+        o_tail = re.sub(r"([aeiou])\1+$", r"\1", o_alpha)
+        n_tail = re.sub(r"([aeiou])\1+$", r"\1", n_alpha)
+        o_v = "i" if o_alpha.endswith(("ee", "ii")) else ("u" if o_alpha.endswith(("oo", "uu")) else ("e" if o_alpha.endswith(("ay", "ey")) else o_tail[-1]))
+        n_v = "i" if n_alpha.endswith(("ee", "ii")) else ("u" if n_alpha.endswith(("oo", "uu")) else ("e" if n_alpha.endswith(("ay", "ey")) else n_tail[-1]))
+        if o_v != n_v:
+            return False
+    return True
+
+
+def _hinglish_span_to_hindi_tokens(hg_tokens: List[str]) -> List[str]:
+    """Converts changed Hinglish tokens back into dotted Devanagari tokens while preserving punctuation."""
+    from backend.hinglish_engine import transliterate_hinglish_line
+    from backend.reader_accent import canonicalize_poetic_devanagari
+
+    out: List[str] = []
+    for tok in hg_tokens:
+        lead, core, trail = _strip_punct(tok)
+        trail = trail.replace(".", "।").replace(",", ",")
+        if not core or not _HAS_LATIN_RE.search(core):
+            out.append(f"{lead}{core}{trail}")
+            continue
+        dev = canonicalize_poetic_devanagari(transliterate_hinglish_line(core))
+        dev = re.sub(r"[।.]+$", "", dev).strip() or core
+        out.append(f"{lead}{dev}{trail}")
+    return out
+
+
 def learn_from_hinglish_edit(
     hindi_text: str,
     prev_hinglish: str,
     new_hinglish: str,
 ) -> Dict[str, Any]:
     """
-    When user tweaks hard-to-read Hinglish spellings in the Hinglish side while
-    Hindi verses exist on the opposite side, detects changed tokens (even across
-    hyphen or space splits like `kash ma kash`) and cross-learns
-    `hindi_word -> reciter_friendly_hinglish`.
+    Bidirectional handler when user edits the Hinglish side in Paste Shayari:
+    - Reciter phonetic refinements (e.g. `kashmakash -> kash-ma-kash` / `kash ma kash`) preserve
+      the existing Hindi word and cross-learn `hindi_word <-> reciter_hinglish`.
+    - Real word replacements, inflection changes, or insertions/deletions (`raaz -> gham`,
+      `khulee -> khulaa`) transliterate back to Hindi and update `updated_hindi` + `updated_urdu`
+      so both sides stay synchronized.
     """
+    from backend.processor import devanagari_to_urdu_script
+    from backend.reader_accent import apply_poetic_pauses, canonicalize_poetic_devanagari
+
     hi_lines = (hindi_text or "").splitlines()
     old_lines = (prev_hinglish or "").splitlines()
     new_lines = (new_hinglish or "").splitlines()
     learned: List[Dict[str, str]] = []
+    updated_hi_lines: List[str] = list(hi_lines)
+    hindi_changed = False
 
     if len(hi_lines) == len(old_lines) == len(new_lines):
-        for hi_ln, old_hg, new_hg in zip(hi_lines, old_lines, new_lines):
+        for l_idx, (hi_ln, old_hg, new_hg) in enumerate(zip(hi_lines, old_lines, new_lines)):
+            if old_hg.strip() == new_hg.strip():
+                continue
             hi_toks = [t for t in _nfc(hi_ln).split() if t]
             old_toks = [t for t in old_hg.strip().split() if t]
             new_toks = [t for t in new_hg.strip().split() if t]
-            if not hi_toks or not old_toks or not new_toks:
+            if not new_toks:
+                updated_hi_lines[l_idx] = ""
+                if hi_ln.strip():
+                    hindi_changed = True
+                continue
+            if not hi_toks or len(hi_toks) != len(old_toks):
+                # Fallback full-line Hinglish -> Hindi sync when prior token counts differed
+                from backend.hinglish_engine import transliterate_hinglish_line
+                dev_line = canonicalize_poetic_devanagari(transliterate_hinglish_line(new_hg))
+                if dev_line.strip() and _nfc(dev_line) != _nfc(hi_ln):
+                    updated_hi_lines[l_idx] = dev_line.strip()
+                    hindi_changed = True
                 continue
 
-            if len(hi_toks) == len(old_toks) == len(new_toks):
-                for ht, ot, nt in zip(hi_toks, old_toks, new_toks):
-                    _, hi_core, _ = _strip_punct(ht)
-                    _, old_core, _ = _strip_punct(ot)
-                    _, new_core, _ = _strip_punct(nt)
-                    if (
-                        hi_core
-                        and new_core
-                        and new_core != old_core
-                        and _HAS_DEV_RE.search(hi_core)
-                        and _HAS_LATIN_RE.search(new_core)
-                    ):
-                        item = learn_hindi_hinglish_pair(
-                            hi_core,
-                            new_core,
-                            note="Cross-learned from Hinglish reciter edit",
-                            teach_hinglish_to_hindi=True,
-                        )
-                        if item:
-                            learned.append(item)
-            elif len(hi_toks) == len(old_toks):
-                sm = difflib.SequenceMatcher(a=old_toks, b=new_toks, autojunk=False)
-                for tag, i1, i2, j1, j2 in sm.get_opcodes():
-                    if tag == "replace" and (i2 - i1) == 1 and 1 <= (j2 - j1) <= 3:
-                        _, hi_core, _ = _strip_punct(hi_toks[i1])
-                        joined_new = " ".join(_strip_punct(tok)[1] for tok in new_toks[j1:j2]).strip()
-                        if hi_core and joined_new and _HAS_DEV_RE.search(hi_core) and _HAS_LATIN_RE.search(joined_new):
+            sm = difflib.SequenceMatcher(a=old_toks, b=new_toks, autojunk=False)
+            merged_hi: List[str] = []
+            line_hi_dirty = False
+            for tag, i1, i2, j1, j2 in sm.get_opcodes():
+                if tag == "equal":
+                    merged_hi.extend(hi_toks[i1:i2])
+                elif tag == "delete":
+                    line_hi_dirty = True
+                    continue
+                elif tag == "insert":
+                    line_hi_dirty = True
+                    ins_hi = _hinglish_span_to_hindi_tokens(new_toks[j1:j2])
+                    merged_hi.extend(ins_hi)
+                elif tag == "replace":
+                    old_span = old_toks[i1:i2]
+                    new_span = new_toks[j1:j2]
+                    hi_span = hi_toks[i1:i2]
+                    old_joined = " ".join(_strip_punct(t)[1] for t in old_span).strip()
+                    new_joined = " ".join(_strip_punct(t)[1] for t in new_span).strip()
+
+                    # Case A: 1-to-1 or 1-to-N space/hyphen reciter spelling split of SAME word
+                    if len(hi_span) == 1 and 1 <= len(new_span) <= 3:
+                        lead_h, hi_core, trail_h = _strip_punct(hi_span[0])
+                        if hi_core and new_joined and _HAS_DEV_RE.search(hi_core) and _HAS_LATIN_RE.search(new_joined) and _is_reciter_spelling_variant(old_joined, new_joined):
+                            merged_hi.append(hi_span[0])
                             item = learn_hindi_hinglish_pair(
                                 hi_core,
-                                joined_new,
+                                new_joined,
                                 note="Cross-learned from Hinglish reciter edit",
                                 teach_hinglish_to_hindi=True,
                             )
                             if item:
                                 learned.append(item)
+                            continue
+
+                    # Case B: Real word replacement or inflection change -> update Hindi side!
+                    line_hi_dirty = True
+                    if len(hi_span) == len(new_span):
+                        for ht, ot, nt in zip(hi_span, old_span, new_span):
+                            _, h_c, _ = _strip_punct(ht)
+                            _, o_c, _ = _strip_punct(ot)
+                            _, n_c, _ = _strip_punct(nt)
+                            if h_c and n_c and _is_reciter_spelling_variant(o_c, n_c) and _HAS_DEV_RE.search(h_c):
+                                merged_hi.append(ht)
+                                item = learn_hindi_hinglish_pair(
+                                    h_c, n_c, note="Cross-learned from Hinglish reciter edit", teach_hinglish_to_hindi=True
+                                )
+                                if item:
+                                    learned.append(item)
+                            else:
+                                rep_tok = _hinglish_span_to_hindi_tokens([nt])[0]
+                                merged_hi.append(rep_tok)
+                                _, rep_core, _ = _strip_punct(rep_tok)
+                                if rep_core and n_c and _HAS_DEV_RE.search(rep_core) and len(n_c) >= 2:
+                                    item = learn_hindi_hinglish_pair(
+                                        rep_core, n_c, note="Cross-synced Hinglish word change", teach_hinglish_to_hindi=True
+                                    )
+                                    if item:
+                                        learned.append(item)
+                    else:
+                        merged_hi.extend(_hinglish_span_to_hindi_tokens(new_span))
+
+            if line_hi_dirty:
+                new_hi_ln = re.sub(r"[ \t]+", " ", " ".join(merged_hi)).strip()
+                if _nfc(new_hi_ln) != _nfc(hi_ln):
+                    updated_hi_lines[l_idx] = new_hi_ln
+                    hindi_changed = True
+    elif new_lines:
+        # Line-level change on Hinglish side (e.g. Enter/newline added or removed)
+        from backend.hinglish_engine import transliterate_hinglish_line
+        line_sm = difflib.SequenceMatcher(a=[ln.strip() for ln in old_lines], b=[ln.strip() for ln in new_lines], autojunk=False)
+        rebuilt_hi: List[str] = []
+        for tag, i1, i2, j1, j2 in line_sm.get_opcodes():
+            if tag == "equal" and len(hi_lines) == len(old_lines):
+                rebuilt_hi.extend(hi_lines[i1:i2])
+            elif tag == "delete":
+                hindi_changed = True
+            else:
+                hindi_changed = True
+                for ln in new_lines[j1:j2]:
+                    rebuilt_hi.append(canonicalize_poetic_devanagari(transliterate_hinglish_line(ln)) if ln.strip() else "")
+        updated_hi_lines = rebuilt_hi
+
+    updated_hindi = "\n".join(updated_hi_lines)
+    updated_urdu_lines: List[str] = []
+    for ln in updated_hi_lines:
+        s = _nfc(ln)
+        if not s:
+            updated_urdu_lines.append("")
+        else:
+            ur_ln = devanagari_to_urdu_script(canonicalize_poetic_devanagari(s)).replace(",", "،")
+            updated_urdu_lines.append(apply_poetic_pauses(ur_ln, script_type="urdu", insert_pauses=True))
 
     summary = get_cross_learned_summary()
     return {
         "success": True,
         "learned_pairs": learned,
         "cross_learned_count": summary["hindi_to_hinglish_count"],
+        "updated_hindi": updated_hindi,
+        "updated_urdu": "\n".join(updated_urdu_lines),
+        "hindi_changed": hindi_changed,
     }
 
 
