@@ -649,7 +649,9 @@ async function fetchConfig() {
     const res = await fetch("/api/config");
     if (res.ok) {
       const data = await res.json();
-      // Config loaded
+      if (typeof window.initSaasStudio === "function") {
+        window.initSaasStudio(data.saas);
+      }
     }
   } catch (err) {
     console.error("Config fetch error:", err);
@@ -2891,6 +2893,9 @@ function openRecitationModal() {
       if ("value" in modalBox) modalBox.value = seedText;
       else modalBox.innerText = seedText;
       modalBox.dir = /[\u0600-\u06FF]/.test(seedText) ? "rtl" : "ltr";
+    }
+    if (typeof window.syncStageScriptToolbarOnOpen === "function") {
+      window.syncStageScriptToolbarOnOpen(modalBox ? (modalBox.value || modalBox.innerText || "") : "");
     }
     populatePoemWordChips();
     loadPronunciationMemory({ silent: true });
@@ -5648,9 +5653,12 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1920, mode = "reel")
   const maxTextW = frameW - 96;
   const maxTextH = Math.max(200, textAreaBottom - textAreaTop);
 
+  const isHindiChars = /[\u0900-\u097F]/.test(textToDraw);
   const fontFamily = isUrdu
     ? '"Noto Nastaliq Urdu", "Noto Naskh Arabic", "Tiro Devanagari Hindi", Georgia, serif'
-    : '"Tiro Devanagari Hindi", "Noto Serif Devanagari", Georgia, serif';
+    : (isHindiChars
+        ? '"Tiro Devanagari Hindi", "Noto Serif Devanagari", Georgia, serif'
+        : '"Cormorant Garamond", "Playfair Display", Georgia, serif');
 
   let chosenSize = 24;
   let chosenLineH = 38;
@@ -5769,6 +5777,29 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1920, mode = "reel")
     ctx.restore();
   }
 
+  // Free plan attribution badge ("Made at mehfilvoicestudio.com"), removed cleanly on Creator Pro
+  if (mode !== "preview" && typeof window.shouldApplyFreeWatermark === "function" && window.shouldApplyFreeWatermark()) {
+    const wmText = "Made at mehfilvoicestudio.com";
+    ctx.save();
+    ctx.font = '600 20px "JetBrains Mono", "Inter", sans-serif';
+    const wmW = Math.ceil(ctx.measureText(wmText).width) + 34;
+    const wmH = 38;
+    const wmX = Math.round((W - wmW) / 2);
+    const wmY = H - wmH - (isNineSixteen ? 28 : 20);
+    ctx.fillStyle = "rgba(24, 18, 14, 0.65)";
+    ctx.strokeStyle = "rgba(214, 199, 178, 0.45)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(wmX, wmY, wmW, wmH, 19);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "rgba(250, 246, 238, 0.92)";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(wmText, W / 2, wmY + wmH / 2);
+    ctx.restore();
+  }
+
   return canvas;
 }
 
@@ -5776,7 +5807,7 @@ async function renderStagePostThumbnail() {
   const thumbCanvas = document.getElementById("stagePostThumbCanvas");
   if (!thumbCanvas) return;
   const offscreen = document.createElement("canvas");
-  await renderSocialCardCanvas(offscreen, 1080, 1920, "reel");
+  await renderSocialCardCanvas(offscreen, 1080, 1920, "preview");
   const tCtx = thumbCanvas.getContext("2d");
   tCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
   tCtx.drawImage(offscreen, 0, 0, thumbCanvas.width, thumbCanvas.height);
@@ -5799,10 +5830,14 @@ function _triggerBrowserDownload(url, filename) {
 
 async function downloadInstagramPostPng() {
   try {
+    const aspect = typeof window.getSelectedCardAspectRatio === "function" ? window.getSelectedCardAspectRatio() : "9:16";
+    const cardW = 1080;
+    const cardH = aspect === "4:5" ? 1350 : 1920;
     const offscreen = document.createElement("canvas");
-    await renderSocialCardCanvas(offscreen, 1080, 1920, "card");
+    await renderSocialCardCanvas(offscreen, cardW, cardH, "card");
     const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const filename = `mehfil_ig_card_9x16_${ts}.png`;
+    const tag = aspect === "4:5" ? "4x5" : "9x16";
+    const filename = `mehfil_ig_card_${tag}_${ts}.png`;
     await new Promise((resolve) => {
       offscreen.toBlob((blob) => {
         if (blob) {
@@ -5815,9 +5850,9 @@ async function downloadInstagramPostPng() {
         resolve();
       }, "image/png");
     });
-    showFavToast("🖼️ Downloaded 1080×1920 (9:16) Instagram Card PNG!", true);
+    showFavToast(`🖼️ Downloaded ${cardW}×${cardH} (${aspect}) Instagram Card PNG!`, true);
   } catch (err) {
-    showErrorToast(err.message || "Failed to export 9:16 Instagram Card PNG.");
+    showErrorToast(err.message || "Failed to export Instagram Card PNG.");
   }
 }
 
@@ -5889,9 +5924,10 @@ async function _ensureReelExported() {
     await renderSocialCardCanvas(offscreen, 1080, 1920, "reel");
     const frameDataUrl = offscreen.toDataURL("image/png");
 
+    const authHdrs = typeof window.getSaasAuthHeaders === "function" ? window.getSaasAuthHeaders() : {};
     const res = await fetch("/api/export/reel", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHdrs },
       body: JSON.stringify({
         frame_data_url: frameDataUrl,
         audio_url: currentAudioUrl,

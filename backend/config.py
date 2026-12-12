@@ -75,8 +75,9 @@ if not IS_READONLY_FS:
     STATIC_DIR.mkdir(parents=True, exist_ok=True)
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
 
-# Load environment variables
+# Load environment variables (.env.local overrides .env when present)
 load_dotenv(BASE_DIR / ".env")
+load_dotenv(BASE_DIR / ".env.local", override=True)
 
 
 # Locate FFmpeg (system -> Windows WinGet -> imageio-ffmpeg static wheel fallback for serverless)

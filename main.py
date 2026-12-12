@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, Query
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
 import uvicorn
@@ -269,6 +269,79 @@ class ReelExportRequest(BaseModel):
     audio_url: str
     accent_color: Optional[str] = "#9A3412"
     include_waveform: Optional[bool] = True
+    aspect_ratio: Optional[str] = "9:16"
+    upload_to_r2: Optional[bool] = False
+    consume_credit: Optional[bool] = False
+    clean_export: Optional[bool] = False
+
+
+class AuthCredentialsRequest(BaseModel):
+    email: str
+    password: str
+    full_name: Optional[str] = ""
+
+
+class DemoPlanRequest(BaseModel):
+    plan: str = "free"
+    credits: Optional[int] = None
+
+
+class StageCardRequest(BaseModel):
+    frame_data_url: str
+    aspect_ratio: Optional[str] = "9:16"
+    output_format: Optional[str] = "JPEG"
+    upload_to_r2: Optional[bool] = True
+    consume_credit: Optional[bool] = False
+    clean_export: Optional[bool] = False
+
+
+class RazorpayOrderRequest(BaseModel):
+    package_id: str
+
+
+class RazorpayVerifyRequest(BaseModel):
+    razorpay_order_id: str
+    razorpay_payment_id: str
+    razorpay_signature: str
+    package_id: str
+
+
+class DodoCheckoutRequest(BaseModel):
+    package_id: str
+    return_url: Optional[str] = ""
+
+
+class InstagramPublishRequest(BaseModel):
+    media_type: str = "REELS"
+    media_url: Optional[str] = ""
+    frame_data_url: Optional[str] = ""
+    audio_url: Optional[str] = ""
+    aspect_ratio: Optional[str] = "9:16"
+    include_waveform: Optional[bool] = True
+    accent_color: Optional[str] = "#9A3412"
+    caption: str = ""
+    hashtags: Optional[str] = ""
+    script_text: Optional[str] = ""
+    title: Optional[str] = ""
+    scheduled_for: Optional[str] = ""
+    clean_export: Optional[bool] = False
+
+
+class ContentCaptionRequest(BaseModel):
+    script: str
+    emotion: Optional[str] = "neutral"
+    voice_name: Optional[str] = ""
+    poet_handle: Optional[str] = ""
+    preset: Optional[str] = "late_night"
+    script_mode: Optional[str] = None
+
+
+class ScriptConvertRequest(BaseModel):
+    text: Optional[str] = None
+    script: Optional[str] = None
+    target_mode: Optional[str] = "keep_original"
+    target_script: Optional[str] = None
+    apply_memory_check: Optional[bool] = True
 
 
 class UrduTutorLookupRequest(BaseModel):
@@ -292,7 +365,12 @@ async def serve_index():
 
 @app.get("/api/config")
 async def get_config():
-    """Returns available voice options, emotion presets, soundscapes, and system capabilities."""
+    """Returns available voice options, emotion presets, soundscapes, and SaaS capability flags."""
+    from backend.services.instagram_service import get_meta_public_config
+    from backend.services.payments_service import get_payments_public_config
+    from backend.services.r2_storage import is_r2_configured
+    from backend.services.supabase_service import get_supabase_public_config
+
     catalog = await get_all_voices(force_refresh=False)
     return {
         "ffmpeg_installed": bool(FFMPEG_PATH),
@@ -301,7 +379,14 @@ async def get_config():
         "voices": catalog.get("voices", []),
         "soundscapes": get_available_soundscapes(),
         "jay": jay_instance.get_profile(),
-        "last_updated": catalog.get("last_updated")
+        "last_updated": catalog.get("last_updated"),
+        "saas": {
+            "supabase": get_supabase_public_config(),
+            "r2_configured": is_r2_configured(),
+            "payments": get_payments_public_config(),
+            "meta": get_meta_public_config(),
+            "auth_mode": "hybrid",
+        },
     }
 
 @app.get("/api/soundscapes")
@@ -1585,26 +1670,605 @@ async def api_rhythm_feedback(req: RhythmFeedbackRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+def _resolve_studio_user(request: Request, require_auth_if_configured: bool = False) -> Dict[str, Any]:
+    """Resolves active Supabase user or Hybrid Local Studio creator."""
+    from backend.services.supabase_service import is_supabase_configured, verify_access_token
+
+    auth_header = request.headers.get("authorization")
+    profile = verify_access_token(auth_header)
+    if profile:
+        return profile
+    if is_supabase_configured() and require_auth_if_configured:
+        raise HTTPException(status_code=401, detail="Please sign in with Email or Google to export or publish.")
+    if is_supabase_configured():
+        raise HTTPException(status_code=401, detail="Invalid or expired Supabase session.")
+    raise HTTPException(status_code=401, detail="Could not resolve studio user.")
+
+
 @app.post("/api/export/reel")
-async def api_export_reel(req: ReelExportRequest):
-    """Exports a 1080x1920 30fps H.264/AAC MP4 Reel with optional live audio waveform."""
-    import asyncio
+async def api_export_reel(req: ReelExportRequest, request: Request):
+    """Exports a 1080x1920 30fps H.264/AAC MP4 Reel with optional R2 upload, credit check, and free-plan watermark."""
+    import base64
     from backend.reel_exporter import export_reel_mp4
+    from backend.services.r2_storage import decode_image_data_url, prepare_branded_card_image, upload_media_bytes
+    from backend.services.supabase_service import deduct_credit, get_wallet, is_supabase_configured, verify_access_token
+
+    has_auth_hdr = bool(request.headers.get("authorization"))
+    enforce_auth = bool(req.consume_credit or req.upload_to_r2)
+    user = None
+    wallet = {"plan": "free", "credits": 5, "is_pro_active": False}
+    if enforce_auth or has_auth_hdr or not is_supabase_configured():
+        user = verify_access_token(request.headers.get("authorization"))
+        if enforce_auth and is_supabase_configured() and not user:
+            raise HTTPException(status_code=401, detail="Please sign in to export or stage Reels.")
+        if user:
+            wallet = get_wallet(user["id"])
+
+    is_pro = bool(wallet.get("is_pro_active"))
+    want_clean = bool(is_pro or req.clean_export)
+    credit_spent = False
+    remaining_credits = int(wallet.get("credits", 0))
+
+    if (req.consume_credit or (req.clean_export and not is_pro)) and user:
+        ded = deduct_credit(user["id"], 1, reason="reel_export")
+        if not ded.get("success"):
+            raise HTTPException(status_code=402, detail=ded.get("message") or "Insufficient credits. Upgrade to Pro or buy a credit pack.")
+        credit_spent = ded.get("plan") != "pro"
+        remaining_credits = int(ded.get("remaining_credits", 0))
+
+    # Stamp subtle "Made at mehfilvoicestudio.com" in Pillow before FFmpeg when on free plan
+    frame_to_render = req.frame_data_url
+    apply_watermark = (not is_pro) and (not credit_spent) and bool(req.upload_to_r2 or has_auth_hdr or req.consume_credit)
+    if apply_watermark:
+        try:
+            raw_img = decode_image_data_url(req.frame_data_url)
+            branded_png, _, _ = prepare_branded_card_image(
+                raw_img,
+                aspect_ratio="9:16",
+                output_format="PNG",
+                apply_watermark=True,
+            )
+            frame_to_render = "data:image/png;base64," + base64.b64encode(branded_png).decode("ascii")
+        except Exception:
+            frame_to_render = req.frame_data_url
 
     try:
-        return await asyncio.to_thread(
+        res = await asyncio.to_thread(
             export_reel_mp4,
-            frame_data_url=req.frame_data_url,
+            frame_data_url=frame_to_render,
             audio_url=req.audio_url,
             accent_color=req.accent_color or "#9A3412",
             include_waveform=True if req.include_waveform is None else bool(req.include_waveform),
         )
+        res["watermarked"] = apply_watermark
+        res["plan"] = wallet.get("plan", "free")
+        res["remaining_credits"] = remaining_credits
+
+        if req.upload_to_r2:
+            rel_name = Path(res["reel_url"].split("?")[0]).name
+            mp4_path = OUTPUT_STATIC_DIR / rel_name
+            if mp4_path.exists():
+                key = f"reels/{(user or {}).get('id', 'studio')}/{rel_name}"
+                staged = await asyncio.to_thread(
+                    upload_media_bytes,
+                    mp4_path.read_bytes(),
+                    key=key,
+                    content_type="video/mp4",
+                    public_base_url=str(request.base_url).rstrip("/"),
+                )
+                res["r2_url"] = staged["url"]
+                res["storage_provider"] = staged["storage_provider"]
+                res["public_https_ready"] = staged["public_https_ready"]
+        return res
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     except FileNotFoundError as fnf:
         raise HTTPException(status_code=404, detail=str(fnf))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Reel export failed: {str(e)}")
+
+
+# ==============================================================================
+# Pillar 1, 2 & 3: SaaS Auth, Wallet, R2 Media, Payments, Meta IG & Kalam Studio
+# ==============================================================================
+
+@app.get("/api/auth/session")
+async def api_auth_session(request: Request):
+    from backend.services.instagram_service import get_meta_public_config
+    from backend.services.payments_service import get_payments_public_config
+    from backend.services.r2_storage import is_r2_configured
+    from backend.services.supabase_service import (
+        get_social_accounts,
+        get_supabase_public_config,
+        get_wallet,
+        is_supabase_configured,
+        verify_access_token,
+    )
+
+    supa_cfg = get_supabase_public_config()
+    auth_header = request.headers.get("authorization")
+    user = verify_access_token(auth_header)
+    if is_supabase_configured() and not auth_header:
+        return {
+            "success": True,
+            "authenticated": False,
+            "wallet": None,
+            "social_accounts": [],
+            "saas": {
+                "supabase": supa_cfg,
+                "r2_configured": is_r2_configured(),
+                "payments": get_payments_public_config(),
+                "meta": get_meta_public_config(),
+            },
+        }
+    if not user:
+        return {
+            "success": True,
+            "authenticated": False,
+            "wallet": None,
+            "social_accounts": [],
+            "saas": {
+                "supabase": supa_cfg,
+                "r2_configured": is_r2_configured(),
+                "payments": get_payments_public_config(),
+                "meta": get_meta_public_config(),
+            },
+        }
+
+    wallet = get_wallet(user["id"])
+    accounts = get_social_accounts(user["id"], include_secrets=False)
+    return {
+        "success": True,
+        "authenticated": True,
+        "wallet": wallet,
+        "social_accounts": accounts,
+        "saas": {
+            "supabase": supa_cfg,
+            "r2_configured": is_r2_configured(),
+            "payments": get_payments_public_config(),
+            "meta": get_meta_public_config(),
+        },
+    }
+
+
+@app.post("/api/auth/signup")
+async def api_auth_signup(req: AuthCredentialsRequest):
+    from backend.services.supabase_service import signup_with_email
+
+    try:
+        return signup_with_email(req.email, req.password, req.full_name or "")
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Signup failed: {str(e)}")
+
+
+@app.post("/api/auth/login")
+async def api_auth_login(req: AuthCredentialsRequest):
+    from backend.services.supabase_service import login_with_email
+
+    try:
+        return login_with_email(req.email, req.password)
+    except ValueError as ve:
+        raise HTTPException(status_code=401, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Login failed: {str(e)}")
+
+
+@app.get("/api/auth/google")
+async def api_auth_google(request: Request, redirect_to: Optional[str] = Query(None)):
+    from backend.services.supabase_service import get_google_oauth_url
+
+    target = redirect_to or str(request.base_url).rstrip("/")
+    try:
+        return {"success": True, "url": get_google_oauth_url(target)}
+    except RuntimeError as re_err:
+        raise HTTPException(status_code=400, detail=str(re_err))
+
+
+@app.get("/api/wallet")
+async def api_get_wallet(request: Request):
+    from backend.services.payments_service import PRICING_CATALOG
+    from backend.services.supabase_service import get_social_accounts, get_wallet, list_posts
+
+    user = _resolve_studio_user(request, require_auth_if_configured=True)
+    return {
+        "success": True,
+        "wallet": get_wallet(user["id"]),
+        "social_accounts": get_social_accounts(user["id"], include_secrets=False),
+        "posts": list_posts(user["id"], limit=15),
+        "pricing": PRICING_CATALOG,
+    }
+
+
+@app.post("/api/wallet/demo-plan")
+async def api_wallet_demo_plan(req: DemoPlanRequest, request: Request):
+    from backend.services.supabase_service import set_local_demo_plan
+
+    user = _resolve_studio_user(request, require_auth_if_configured=False)
+    try:
+        wallet = set_local_demo_plan(user["id"], req.plan, credits=req.credits)
+        return {"success": True, "wallet": wallet}
+    except RuntimeError as re_err:
+        raise HTTPException(status_code=403, detail=str(re_err))
+
+
+@app.post("/api/media/stage-card")
+async def api_stage_card_media(req: StageCardRequest, request: Request):
+    """
+    Normalizes an exported 1080x1920 (9:16) or 1080x1350 (4:5) poetry card, applies
+    free-tier branding ('Made at mehfilvoicestudio.com') unless Pro/paid credit,
+    and uploads to Cloudflare R2 (or local /exports fallback).
+    """
+    import uuid
+    from backend.services.r2_storage import decode_image_data_url, prepare_branded_card_image, upload_media_bytes
+    from backend.services.supabase_service import deduct_credit, get_wallet, is_supabase_configured, verify_access_token
+
+    enforce_auth = bool(req.consume_credit or req.upload_to_r2)
+    user = verify_access_token(request.headers.get("authorization"))
+    if enforce_auth and is_supabase_configured() and not user:
+        raise HTTPException(status_code=401, detail="Please sign in to export or stage media cards.")
+
+    wallet = get_wallet(user["id"]) if user else {"plan": "free", "credits": 5, "is_pro_active": False}
+    is_pro = bool(wallet.get("is_pro_active"))
+    remaining_credits = int(wallet.get("credits", 0))
+    credit_spent = False
+
+    if (req.consume_credit or (req.clean_export and not is_pro)) and user:
+        ded = deduct_credit(user["id"], 1, reason="card_export")
+        if not ded.get("success"):
+            raise HTTPException(status_code=402, detail=ded.get("message") or "Insufficient credits.")
+        credit_spent = ded.get("plan") != "pro"
+        remaining_credits = int(ded.get("remaining_credits", 0))
+
+    apply_watermark = (not is_pro) and (not credit_spent)
+    fmt = "PNG" if (req.output_format or "JPEG").upper() == "PNG" else "JPEG"
+    ext = "png" if fmt == "PNG" else "jpg"
+    mime = "image/png" if fmt == "PNG" else "image/jpeg"
+
+    try:
+        raw_bytes = decode_image_data_url(req.frame_data_url)
+        rendered_bytes, out_w, out_h = await asyncio.to_thread(
+            prepare_branded_card_image,
+            raw_bytes,
+            aspect_ratio=req.aspect_ratio or "9:16",
+            output_format=fmt,
+            apply_watermark=apply_watermark,
+        )
+        uid_seg = (user or {}).get("id", "studio")
+        fname = f"card_{out_w}x{out_h}_{uuid.uuid4().hex[:10]}.{ext}"
+        staged = await asyncio.to_thread(
+            upload_media_bytes,
+            rendered_bytes,
+            key=f"cards/{uid_seg}/{fname}",
+            content_type=mime,
+            public_base_url=str(request.base_url).rstrip("/"),
+        )
+        return {
+            **staged,
+            "filename": fname,
+            "width": out_w,
+            "height": out_h,
+            "aspect_ratio": req.aspect_ratio or "9:16",
+            "watermarked": apply_watermark,
+            "plan": wallet.get("plan", "free"),
+            "remaining_credits": remaining_credits,
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Card staging failed: {str(e)}")
+
+
+@app.post("/api/payments/razorpay/order")
+async def api_razorpay_order(req: RazorpayOrderRequest, request: Request):
+    from backend.services.payments_service import create_razorpay_order
+
+    user = _resolve_studio_user(request, require_auth_if_configured=True)
+    try:
+        return create_razorpay_order(user["id"], req.package_id)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except RuntimeError as re_err:
+        raise HTTPException(status_code=400, detail=str(re_err))
+
+
+@app.post("/api/payments/razorpay/verify")
+async def api_razorpay_verify(req: RazorpayVerifyRequest, request: Request):
+    from backend.services.payments_service import verify_and_credit_razorpay
+
+    user = _resolve_studio_user(request, require_auth_if_configured=True)
+    try:
+        return verify_and_credit_razorpay(
+            user_id=user["id"],
+            razorpay_order_id=req.razorpay_order_id,
+            razorpay_payment_id=req.razorpay_payment_id,
+            razorpay_signature=req.razorpay_signature,
+            package_id=req.package_id,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except RuntimeError as re_err:
+        raise HTTPException(status_code=400, detail=str(re_err))
+
+
+@app.post("/api/payments/dodo/checkout")
+async def api_dodo_checkout(req: DodoCheckoutRequest, request: Request):
+    from backend.services.payments_service import create_dodo_checkout
+
+    user = _resolve_studio_user(request, require_auth_if_configured=True)
+    fallback_return = f"{str(request.base_url).rstrip('/')}/?payment=dodo_complete"
+    try:
+        return create_dodo_checkout(
+            user_id=user["id"],
+            email=user.get("email", ""),
+            full_name=user.get("full_name", ""),
+            package_id=req.package_id,
+            return_url=req.return_url or fallback_return,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except RuntimeError as re_err:
+        raise HTTPException(status_code=400, detail=str(re_err))
+
+
+@app.post("/api/payments/dodo/webhook")
+async def api_dodo_webhook(request: Request):
+    from backend.services.payments_service import handle_dodo_webhook
+
+    raw_body = await request.body()
+    try:
+        return handle_dodo_webhook(raw_body, dict(request.headers))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except RuntimeError as re_err:
+        raise HTTPException(status_code=400, detail=str(re_err))
+
+
+@app.get("/api/auth/meta/connect")
+async def api_meta_connect(
+    request: Request,
+    redirect: bool = Query(False, description="When true, redirects HTTP 302 directly to Meta OAuth"),
+):
+    from backend.services.instagram_service import build_meta_oauth_url
+
+    user = _resolve_studio_user(request, require_auth_if_configured=True)
+    callback_uri = f"{str(request.base_url).rstrip('/')}/api/auth/meta/callback"
+    try:
+        oauth_url = build_meta_oauth_url(user_id=user["id"], redirect_uri=callback_uri)
+        if redirect:
+            return RedirectResponse(url=oauth_url, status_code=302)
+        return {"success": True, "url": oauth_url, "redirect_uri": callback_uri}
+    except RuntimeError as re_err:
+        raise HTTPException(status_code=400, detail=str(re_err))
+
+
+@app.get("/api/auth/meta/callback")
+async def api_meta_callback(
+    request: Request,
+    code: Optional[str] = Query(None),
+    state: Optional[str] = Query(None),
+    error: Optional[str] = Query(None),
+    error_description: Optional[str] = Query(None),
+):
+    from backend.services.instagram_service import complete_meta_oauth, verify_signed_oauth_state
+
+    if error:
+        return HTMLResponse(
+            f"<h2>Meta Connection Cancelled</h2><p>{error_description or error}</p>"
+            "<script>if(window.opener){window.opener.postMessage({type:'mehfil_meta_error',error:'cancelled'},'*');setTimeout(()=>window.close(),1200);}</script>",
+            status_code=400,
+        )
+    user_id = verify_signed_oauth_state(state or "")
+    if not code or not user_id:
+        raise HTTPException(status_code=400, detail="Invalid or expired Meta OAuth state parameter.")
+
+    callback_uri = f"{str(request.base_url).rstrip('/')}/api/auth/meta/callback"
+    try:
+        res = complete_meta_oauth(code=code, redirect_uri=callback_uri, user_id=user_id)
+        ig_handle = res.get("ig_username") or "mehfilvoicestudio"
+        return HTMLResponse(
+            "<!DOCTYPE html><html><body style='font-family:sans-serif;background:#FAF6EE;color:#1F1A17;padding:32px;text-align:center'>"
+            f"<h2>✅ Connected @{ig_handle}</h2><p>You can close this window and return to Mehfil Voice Studio.</p>"
+            f"<script>if(window.opener){{window.opener.postMessage({{type:'mehfil_meta_connected',ig_username:'{ig_handle}'}},'*');setTimeout(()=>window.close(),900);}}else{{window.location.href='/?meta_connected=1';}}</script>"
+            "</body></html>"
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Meta OAuth callback failed: {str(e)}")
+
+
+@app.get("/api/social-accounts")
+async def api_list_social_accounts(request: Request):
+    from backend.services.supabase_service import get_social_accounts
+
+    user = _resolve_studio_user(request, require_auth_if_configured=True)
+    return {"success": True, "accounts": get_social_accounts(user["id"], include_secrets=False)}
+
+
+@app.delete("/api/social-accounts/{platform}")
+async def api_delete_social_account(platform: str, request: Request):
+    from backend.services.supabase_service import delete_social_account
+
+    user = _resolve_studio_user(request, require_auth_if_configured=True)
+    removed = delete_social_account(user["id"], platform)
+    return {"success": True, "removed": removed, "platform": platform}
+
+
+@app.post("/api/instagram/publish")
+async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
+    """
+    Stages media to Cloudflare R2 (1080x1350/1080x1920 .jpg Card or 1080x1920 .mp4 Reel),
+    deducts 1 credit atomically on free plan, and publishes via Meta Graph API v21.0
+    (or saves scheduled post when scheduled_for is set).
+    """
+    import base64
+    import uuid
+    from backend.reel_exporter import export_reel_mp4
+    from backend.services.instagram_service import publish_to_instagram
+    from backend.services.r2_storage import decode_image_data_url, prepare_branded_card_image, upload_media_bytes
+    from backend.services.supabase_service import apply_payment_credit, deduct_credit, get_social_accounts, get_wallet
+
+    user = _resolve_studio_user(request, require_auth_if_configured=True)
+    wallet = get_wallet(user["id"])
+    is_pro = bool(wallet.get("is_pro_active"))
+    clean_type = "REELS" if (req.media_type or "").upper() in ("REEL", "REELS", "VIDEO") else "CARD"
+    is_scheduled = bool((req.scheduled_for or "").strip())
+
+    # Validate Meta connection before deducting credit when publishing immediately
+    if not is_scheduled:
+        accounts = get_social_accounts(user["id"], include_secrets=True)
+        ig_acct = next((a for a in accounts if a.get("platform") == "instagram" and a.get("access_token")), None)
+        if not ig_acct or not ig_acct.get("ig_user_id"):
+            raise HTTPException(
+                status_code=400,
+                detail="Instagram Business account is not connected yet. Open Account & Social Connections and click 'Connect Instagram & Facebook'.",
+            )
+
+    ded = deduct_credit(user["id"], 1, reason="instagram_publish")
+    if not ded.get("success"):
+        raise HTTPException(status_code=402, detail=ded.get("message") or "Insufficient credits to publish.")
+    credit_spent = ded.get("plan") != "pro"
+    remaining_credits = int(ded.get("remaining_credits", 0))
+    apply_watermark = (not is_pro) and (not credit_spent) and (not req.clean_export)
+
+    media_url = (req.media_url or "").strip()
+    try:
+        if not media_url:
+            if not (req.frame_data_url or "").strip():
+                raise ValueError("Provide either media_url or frame_data_url to publish.")
+            if clean_type == "REELS":
+                if not (req.audio_url or "").strip():
+                    raise ValueError("audio_url is required to render and publish an Instagram Reel MP4.")
+                frame_to_render = req.frame_data_url
+                if apply_watermark:
+                    raw_img = decode_image_data_url(req.frame_data_url)
+                    branded_png, _, _ = prepare_branded_card_image(raw_img, aspect_ratio="9:16", output_format="PNG", apply_watermark=True)
+                    frame_to_render = "data:image/png;base64," + base64.b64encode(branded_png).decode("ascii")
+                reel_res = await asyncio.to_thread(
+                    export_reel_mp4,
+                    frame_data_url=frame_to_render,
+                    audio_url=req.audio_url,
+                    accent_color=req.accent_color or "#9A3412",
+                    include_waveform=True if req.include_waveform is None else bool(req.include_waveform),
+                )
+                rel_name = Path(reel_res["reel_url"].split("?")[0]).name
+                mp4_path = OUTPUT_STATIC_DIR / rel_name
+                staged = await asyncio.to_thread(
+                    upload_media_bytes,
+                    mp4_path.read_bytes(),
+                    key=f"reels/{user['id']}/{rel_name}",
+                    content_type="video/mp4",
+                    public_base_url=str(request.base_url).rstrip("/"),
+                )
+                media_url = staged["url"]
+            else:
+                raw_img = decode_image_data_url(req.frame_data_url)
+                jpg_bytes, w, h = await asyncio.to_thread(
+                    prepare_branded_card_image,
+                    raw_img,
+                    aspect_ratio=req.aspect_ratio or "4:5",
+                    output_format="JPEG",
+                    apply_watermark=apply_watermark,
+                )
+                fname = f"card_{w}x{h}_{uuid.uuid4().hex[:10]}.jpg"
+                staged = await asyncio.to_thread(
+                    upload_media_bytes,
+                    jpg_bytes,
+                    key=f"cards/{user['id']}/{fname}",
+                    content_type="image/jpeg",
+                    public_base_url=str(request.base_url).rstrip("/"),
+                )
+                media_url = staged["url"]
+
+        pub_res = await publish_to_instagram(
+            user_id=user["id"],
+            media_type=clean_type,
+            media_url=media_url,
+            caption=req.caption,
+            hashtags=req.hashtags or "",
+            script_text=req.script_text or "",
+            title=req.title or "",
+            scheduled_for=req.scheduled_for or None,
+        )
+        pub_res["remaining_credits"] = remaining_credits
+        pub_res["media_url"] = media_url
+        pub_res["watermarked"] = apply_watermark
+        return pub_res
+    except Exception as exc:
+        # Refund 1 credit safely if publishing failed before posting
+        if credit_spent:
+            try:
+                apply_payment_credit(
+                    user_id=user["id"],
+                    gateway="system",
+                    gateway_payment_id=f"refund_{uuid.uuid4().hex[:12]}",
+                    amount_paid=0,
+                    currency="INR",
+                    credits_added=1,
+                    plan_granted=None,
+                    metadata={"refund_reason": str(exc)[:180]},
+                )
+            except Exception:
+                pass
+        if isinstance(exc, ValueError):
+            raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=500, detail=f"Instagram publish failed: {str(exc)}")
+
+
+@app.get("/api/posts")
+async def api_list_posts(request: Request):
+    from backend.services.supabase_service import list_posts
+
+    user = _resolve_studio_user(request, require_auth_if_configured=True)
+    return {"success": True, "posts": list_posts(user["id"], limit=25)}
+
+
+@app.get("/api/content/starter-scripts")
+async def api_starter_scripts():
+    from backend.services.poetry_studio import list_starter_scripts
+
+    scripts = list_starter_scripts()
+    return {"success": True, "count": len(scripts), "scripts": scripts}
+
+
+@app.post("/api/content/generate-caption")
+async def api_content_generate_caption(req: ContentCaptionRequest):
+    from backend.services.poetry_studio import generate_mehfil_caption_pack
+
+    try:
+        return generate_mehfil_caption_pack(
+            script_text=req.script,
+            emotion=req.emotion or "neutral",
+            voice_name=req.voice_name or "",
+            poet_handle=req.poet_handle or "",
+            preset=req.preset or "late_night",
+            script_mode=req.script_mode,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Caption generation failed: {str(e)}")
+
+
+@app.post("/api/script/convert")
+async def api_script_convert(req: ScriptConvertRequest):
+    """
+    Bidirectional Hindustani Script Studio endpoint (Keep Original / Hindi / Urdu / Hinglish).
+    Guarantees NFC normalization, line/stanza preservation, Pronunciation Memory sync,
+    schema-validated JSON output with retries, and recommended TTS voice pairing.
+    """
+    from backend.services.script_converter import convert_script
+
+    raw_text = req.text if req.text is not None else (req.script or "")
+    target = req.target_script or req.target_mode or "keep_original"
+    try:
+        return convert_script(
+            raw_text,
+            target_mode=target,
+            apply_memory_check=True if req.apply_memory_check is None else bool(req.apply_memory_check),
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Script conversion failed: {str(e)}")
 
 
 @app.get("/api/download/{filename}")

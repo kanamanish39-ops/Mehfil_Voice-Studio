@@ -6,10 +6,10 @@
   <title>Mehfil Voice Studio | Purana Kagaz • Fountain Ink & Aged Parchment Console</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220%22%20%22100%22%20%22100%22><text y=%22.9em%22 font-size=%2290%22>📜</text></svg>">
   
-  <!-- Google Fonts CDN: Space Grotesk, Playfair Display, Tiro Devanagari Hindi, Noto Serif Devanagari, Inter & JetBrains Mono -->
+  <!-- Google Fonts CDN: Space Grotesk, Playfair Display, Cormorant Garamond, Noto Nastaliq Urdu, Tiro Devanagari Hindi, Noto Serif Devanagari, Inter & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;0,900;1,600;1,700&family=Space+Grotesk:wght@500;600;700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600;700&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;0,900;1,600;1,700&family=Space+Grotesk:wght@500;600;700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
   
   <!-- Tailwind CSS CDN with Purana Kagaz Parchment & Fountain Ink Palette Extension -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -95,16 +95,29 @@
       </div>
 
       <!-- Quick Actions & Status -->
-      <div class="flex items-center gap-1.5 sm:gap-3 shrink-0">
+      <div class="flex items-center gap-1.5 sm:gap-2.5 shrink-0 flex-wrap justify-end">
+        <!-- Starter Mehfil Library (5 Curated Scripts) -->
+        <button type="button" id="headerKalamBtn" onclick="openStarterKalamDialog()" title="Load 5 curated Hindi, Urdu &amp; Hinglish Mehfil Kalam scripts"
+          class="px-2 sm:px-2.5 py-1 rounded-xl bg-[#FAF6EE] hover:bg-[#F2E8DA] text-[#7C2D12] border border-[#9A3412]/45 hover:border-[#9A3412] font-bold transition text-[11px] sm:text-xs flex items-center gap-1 shadow-sm font-mono cursor-pointer shrink-0">
+          <span>📚</span>
+          <span>Kalam (5)</span>
+        </button>
+
+        <!-- Live Credit Balance Pill & Account/Upgrade Modal -->
+        <button type="button" id="headerCreditPill" onclick="openAccountBillingDialog()" title="Credits, Creator Pro Upgrade &amp; Connected Instagram Account"
+          class="px-2 sm:px-2.5 py-1 rounded-xl bg-[#9A3412]/10 hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#9A3412]/50 font-bold transition text-[11px] sm:text-xs flex items-center gap-1 shadow-sm font-mono cursor-pointer shrink-0">
+          <span id="headerCreditPillText">⚡ 5 Credits</span>
+        </button>
+
         <!-- Self-Generated Instagram SEO & Hashtags Tool -->
-        <button type="button" id="headerIgSeoBtn" onclick="openInstagramSeoDialog()" title="Self-generate viral Instagram hashtags & SEO caption from your shayari script"
+        <button type="button" id="headerIgSeoBtn" onclick="openInstagramSeoDialog()" title="Self-generate viral Instagram hashtags &amp; SEO caption from your shayari script"
           class="px-2 sm:px-2.5 py-1 rounded-xl bg-[#FAF6EE] hover:bg-[#F2E8DA] text-[#9A3412] border border-[#9A3412]/45 hover:border-[#9A3412] font-bold transition text-[11px] sm:text-xs flex items-center gap-1 sm:gap-1.5 shadow-sm font-mono cursor-pointer shrink-0">
           <span>📈</span>
           <span>IG SEO #</span>
         </button>
 
         <!-- Saved Favorites Popup Button -->
-        <button type="button" id="quickFavMenuBtn" onclick="openFavoritesDialog()" title="View saved favorites & remove items (Alt+F)"
+        <button type="button" id="quickFavMenuBtn" onclick="openFavoritesDialog()" title="View saved favorites &amp; remove items (Alt+F)"
           class="px-2 sm:px-2.5 py-1 rounded-xl bg-[#FAF6EE] hover:bg-[#F2E8DA] text-[#B45309] hover:text-[#9A3412] border border-[#B45309]/50 hover:border-[#B45309] font-bold transition text-[11px] sm:text-xs flex items-center gap-1 sm:gap-1.5 shadow-sm font-mono cursor-pointer shrink-0 glow-ochre-subtle">
           <span class="text-xs">★</span>
           <span>Fav</span>
@@ -231,6 +244,49 @@
             <button type="button" onclick="clearCustomPostBg()" aria-label="Clear uploaded background image"
               class="px-1.5 py-0.5 rounded-md bg-[#F2E8DA] hover:bg-red-50 border border-[#D6C7B2] hover:border-red-400 text-[10px] font-mono text-[#7A6858] hover:text-red-700 cursor-pointer transition">
               ✕
+            </button>
+          </div>
+        </div>
+
+        <!-- Script & Language Converter Toolbar (Auto-Detect • Keep Original / Hindi / Urdu / Hinglish • Replace / Side-by-Side) -->
+        <div id="scriptLanguageToolbar" role="group" aria-label="Script and Language Converter Toolbar"
+          class="flex items-center justify-between gap-1.5 mb-1.5 px-2 py-1 rounded-lg bg-[#F2E8DA] border border-[#D6C7B2] shrink-0 flex-wrap">
+          <div class="flex items-center gap-1 flex-wrap min-w-0">
+            <span id="detectedScriptBadge"
+              class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#FAF6EE] border border-[#D6C7B2] text-[#7C2D12] shrink-0">
+              Detected: Hindi
+            </span>
+            <div class="inline-flex items-center rounded-md bg-[#FAF6EE] border border-[#D6C7B2] p-0.5 gap-0.5 flex-wrap text-[10px] font-mono">
+              <button type="button" id="scriptModeBtn-keep_original" onclick="selectScriptTargetMode('keep_original')" aria-pressed="true"
+                class="px-1.5 py-0.5 rounded font-semibold bg-[#9A3412] text-[#FAF6EE] border border-[#9A3412] cursor-pointer transition">
+                Keep Original
+              </button>
+              <button type="button" id="scriptModeBtn-hindi" onclick="selectScriptTargetMode('hindi')" aria-pressed="false"
+                class="px-1.5 py-0.5 rounded font-semibold bg-[#FAF6EE] text-[#4A3D33] border border-transparent hover:border-[#9A3412]/40 cursor-pointer transition">
+                हिंदी
+              </button>
+              <button type="button" id="scriptModeBtn-urdu" onclick="selectScriptTargetMode('urdu')" aria-pressed="false"
+                class="px-1.5 py-0.5 rounded font-semibold bg-[#FAF6EE] text-[#4A3D33] border border-transparent hover:border-[#9A3412]/40 cursor-pointer transition">
+                اردو
+              </button>
+              <button type="button" id="scriptModeBtn-hinglish" onclick="selectScriptTargetMode('hinglish')" aria-pressed="false"
+                class="px-1.5 py-0.5 rounded font-semibold bg-[#FAF6EE] text-[#4A3D33] border border-transparent hover:border-[#9A3412]/40 cursor-pointer transition">
+                Hinglish
+              </button>
+            </div>
+            <span id="scriptConvertSpinner" class="hidden inline-block w-3 h-3 border-2 border-[#9A3412]/30 border-t-[#9A3412] rounded-full animate-spin" aria-label="Converting script"></span>
+          </div>
+          <div class="flex items-center gap-1 flex-wrap">
+            <span id="scriptVoicePairChip" class="hidden text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-700/10 border border-emerald-700/35 text-emerald-900 font-semibold"></span>
+            <button type="button" id="scriptWorkflowToggleBtn" onclick="toggleScriptWorkflowMode()" aria-pressed="false"
+              title="Switch between replacing in editor or viewing Side-by-Side"
+              class="px-1.5 py-0.5 rounded bg-[#FAF6EE] hover:bg-[#FCF9F2] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#7C2D12] cursor-pointer transition">
+              ⇄ Mode: Replace
+            </button>
+            <button type="button" id="restoreOriginalScriptBtn" onclick="restoreOriginalEditorScript()"
+              title="Restore exact original pasted shayari text"
+              class="hidden px-1.5 py-0.5 rounded bg-[#B45309]/15 hover:bg-[#B45309] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#B45309]/40 text-[10px] font-mono font-bold cursor-pointer transition">
+              ↺ Restore Original
             </button>
           </div>
         </div>
@@ -822,7 +878,7 @@
             <label for="modalLyricsBox" class="text-[10px] text-[#9A3412] uppercase font-mono tracking-wider font-semibold">
               Poetic Verses (मिसरे) • Editable
             </label>
-            <div class="flex items-center gap-1.5">
+            <div class="flex items-center gap-1.5 flex-wrap">
               <span id="stageLyricsEditedBadge" class="hidden text-[9px] font-mono px-1.5 py-0.5 rounded bg-[#B45309]/15 border border-[#B45309]/40 text-[#7C2D12] font-semibold">
                 Edited
               </span>
@@ -834,10 +890,40 @@
               </button>
             </div>
           </div>
-          <textarea id="modalLyricsBox" rows="4"
-            oninput="onStageLyricsEdited(this.value)"
-            placeholder="Edit any word, nuqta, or line here and click Re-recite..."
-            class="w-full max-h-36 min-h-[5.5rem] overflow-y-auto custom-scrollbar poetry-font text-[#1F1A17] text-[17px] leading-[1.85rem] text-center italic bg-[#FAF6EE]/65 focus:bg-[#FCF9F2] border border-[#D6C7B2]/80 focus:border-[#9A3412] rounded-lg px-2.5 py-1.5 outline-none resize-y"></textarea>
+
+          <!-- Stage Script & Directionality Sync Toolbar -->
+          <div id="stageScriptToolbar" class="flex items-center justify-between gap-1.5 flex-wrap px-2 py-1 rounded-lg bg-[#F2E8DA] border border-[#D6C7B2] text-[10px] font-mono">
+            <div class="flex items-center gap-1 flex-wrap">
+              <span id="stageDetectedScriptBadge" class="px-1.5 py-0.5 rounded bg-[#FAF6EE] border border-[#D6C7B2] text-[#7C2D12] font-bold">Detected: Hindi</span>
+              <button type="button" id="stageScriptBtn-keep_original" onclick="selectStageScriptMode('keep_original')" aria-pressed="true"
+                class="px-1.5 py-0.5 rounded bg-[#9A3412] text-[#FAF6EE] font-semibold cursor-pointer transition">Original</button>
+              <button type="button" id="stageScriptBtn-hindi" onclick="selectStageScriptMode('hindi')" aria-pressed="false"
+                class="px-1.5 py-0.5 rounded bg-[#FAF6EE] text-[#4A3D33] font-semibold cursor-pointer transition">हिंदी</button>
+              <button type="button" id="stageScriptBtn-urdu" onclick="selectStageScriptMode('urdu')" aria-pressed="false"
+                class="px-1.5 py-0.5 rounded bg-[#FAF6EE] text-[#4A3D33] font-semibold cursor-pointer transition">اردو</button>
+              <button type="button" id="stageScriptBtn-hinglish" onclick="selectStageScriptMode('hinglish')" aria-pressed="false"
+                class="px-1.5 py-0.5 rounded bg-[#FAF6EE] text-[#4A3D33] font-semibold cursor-pointer transition">Hinglish</button>
+              <span id="stageScriptConvertSpinner" class="hidden inline-block w-3 h-3 border-2 border-[#9A3412]/30 border-t-[#9A3412] rounded-full animate-spin"></span>
+            </div>
+            <div class="flex items-center gap-1">
+              <button type="button" id="stageDualToggleBtn" onclick="toggleStageDualScript()"
+                class="px-1.5 py-0.5 rounded bg-[#FAF6EE] border border-[#D6C7B2] text-[#7C2D12] font-semibold cursor-pointer transition">◫ Dual</button>
+              <button type="button" id="stageRestoreOriginalBtn" onclick="restoreStageOriginalScript()"
+                class="hidden px-1.5 py-0.5 rounded bg-[#B45309]/15 text-[#7C2D12] border border-[#B45309]/40 font-bold cursor-pointer transition">↺ Undo</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-1 gap-2">
+            <div id="stageDualOriginalWrap" class="hidden bg-[#F2E8DA]/70 p-2 rounded-lg border border-[#D6C7B2] space-y-1">
+              <div class="text-[9px] font-mono uppercase text-[#7A6858] font-bold">Original Script (Side-by-Side)</div>
+              <textarea id="stageDualOriginalText" rows="2" readonly
+                class="w-full overflow-y-auto custom-scrollbar poetry-font text-[#4A3D33] text-[14px] leading-relaxed bg-[#FAF6EE] border border-[#D6C7B2]/80 rounded px-2 py-1 outline-none resize-none"></textarea>
+            </div>
+            <textarea id="modalLyricsBox" rows="4"
+              oninput="onStageLyricsEdited(this.value)"
+              placeholder="Edit any word, nuqta, or line here and click Re-recite..."
+              class="w-full max-h-36 min-h-[5.5rem] overflow-y-auto custom-scrollbar poetry-font text-[#1F1A17] text-[17px] leading-[1.85rem] text-center italic bg-[#FAF6EE]/65 focus:bg-[#FCF9F2] border border-[#D6C7B2]/80 focus:border-[#9A3412] rounded-lg px-2.5 py-1.5 outline-none resize-y"></textarea>
+          </div>
         </div>
       </div>
 
@@ -1174,7 +1260,7 @@
 
       <!-- Unified Social & Audio Download Bar -->
       <div id="masterDownloadsSection" class="pt-2 border-t border-[#D6C7B2] space-y-2 shrink-0 rounded-xl transition-all">
-        <!-- Top Row: Download Readiness + Waveform Toggle + Progress Status + Close -->
+        <!-- Top Row: Download Readiness + Aspect Ratio + Watermark + Publish Toggle -->
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <span id="masterDownloadReadyBadge" role="status" aria-live="polite"
             class="hidden text-[11px] font-mono font-bold px-2.5 py-1 rounded-lg bg-emerald-700/10 border border-emerald-700/40 text-emerald-800">
@@ -1182,8 +1268,21 @@
           </span>
           <label for="reelWaveformToggle" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F2E8DA] border border-[#D6C7B2] text-[11px] font-mono text-[#4A3D33] cursor-pointer select-none">
             <input type="checkbox" id="reelWaveformToggle" switch checked class="w-3.5 h-3.5">
-            <span>〰️ Live Waveform in Reel (.MP4)</span>
+            <span>〰️ Waveform in Reel</span>
           </label>
+          <div class="inline-flex items-center rounded-lg border border-[#D6C7B2] bg-[#F2E8DA] p-0.5 text-[10px] font-mono" role="group" aria-label="Instagram Card Aspect Ratio">
+            <button type="button" id="cardRatioBtn-916" onclick="setCardAspectRatio('9:16')"
+              class="px-2 py-0.5 rounded font-bold bg-[#9A3412] text-[#FAF6EE] cursor-pointer transition" title="9:16 Reel / Story (1080×1920)">
+              9:16
+            </button>
+            <button type="button" id="cardRatioBtn-45" onclick="setCardAspectRatio('4:5')"
+              class="px-2 py-0.5 rounded font-bold text-[#4A3D33] hover:text-[#1F1A17] cursor-pointer transition" title="4:5 Instagram Feed Card (1080×1350)">
+              4:5
+            </button>
+          </div>
+          <span id="cardWatermarkStatusBadge" class="text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-[#F2E8DA] border border-[#D6C7B2] text-[#7A6858]">
+            Free • "Made at mehfilvoicestudio.com" stamp
+          </span>
           <span id="reelExportStatus" class="hidden text-[11px] font-mono font-semibold text-[#9A3412]" role="status" aria-live="polite"></span>
           <button type="button" onclick="closeRecitationModal()"
             class="px-3 py-1 rounded-lg bg-[#F2E8DA] hover:bg-[#FAF6EE] text-[#4A3D33] text-xs font-semibold transition cursor-pointer border border-[#D6C7B2] font-mono ml-auto">
@@ -1191,8 +1290,8 @@
           </button>
         </div>
 
-        <!-- Download Buttons Grid (Reel MP4, IG Post PNG, Master MP3, Download All) -->
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <!-- Download + Publish Buttons Grid -->
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
           <button type="button" id="downloadReelBtn" onclick="exportAndDownloadReel()"
             class="btn-amber-hero py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 text-center cursor-pointer shadow-md font-serif-brand">
             <span id="downloadReelIcon">🎬</span>
@@ -1200,16 +1299,16 @@
           </button>
 
           <button type="button" id="downloadPostPngBtn" onclick="downloadInstagramPostPng()"
-            title="Download 1080×1920 (9:16) Instagram Post &amp; Reel Card PNG"
+            title="Download 9:16 (1080×1920) or 4:5 (1080×1350) Instagram Card PNG"
             class="py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 text-center cursor-pointer border border-[#9A3412]/50 bg-[#FAF6EE] hover:bg-[#F2E8DA] text-[#7C2D12] transition shadow-sm font-serif-brand">
             <span>🖼️</span>
-            <span class="truncate">Download Card (9:16 .PNG)</span>
+            <span id="downloadCardLabelText" class="truncate">Download Card (9:16 .PNG)</span>
           </button>
 
           <a id="downloadBtn" href="#" download="shayari_voiceover.mp3"
             class="py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 text-center cursor-pointer border border-[#D6C7B2] bg-[#F2E8DA] hover:bg-[#FAF6EE] hover:border-[#9A3412]/50 text-[#1F1A17] transition shadow-sm font-serif-brand">
             <span>🎵</span>
-            <span class="truncate">Download Master MP3</span>
+            <span class="truncate">Master MP3</span>
           </a>
 
           <button type="button" id="downloadAllBtn" onclick="downloadAllSocialAssets()"
@@ -1217,6 +1316,91 @@
             <span id="downloadAllIcon">📦</span>
             <span id="downloadAllText" class="truncate">Download All</span>
           </button>
+
+          <button type="button" id="toggleIgPublishDrawerBtn" onclick="toggleIgPublishDrawer()"
+            class="col-span-2 sm:col-span-1 py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 text-center cursor-pointer border border-emerald-700/60 bg-emerald-700/10 hover:bg-emerald-700 text-emerald-900 hover:text-[#FAF6EE] transition shadow-sm font-serif-brand">
+            <span>📤</span>
+            <span class="truncate">Publish to IG</span>
+          </button>
+        </div>
+
+        <!-- Direct Publish to Instagram & WhatsApp Drawer -->
+        <div id="igPublishDrawer" class="hidden p-3 rounded-xl bg-[#FCF9F2] border border-[#9A3412]/40 space-y-2.5 shadow-inner">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-xs font-bold text-[#1F1A17] font-serif-brand">📤 Render &amp; Publish to Instagram</span>
+              <span id="igPublishAccountStatus" onclick="openAccountBillingDialog()"
+                class="text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-[#B45309]/10 border border-[#B45309]/35 text-[#9A3412] cursor-pointer">
+                ⚠️ Connect IG in Account Settings
+              </span>
+            </div>
+            <button type="button" onclick="toggleIgPublishDrawer(false)" class="text-xs text-[#7A6858] hover:text-[#1F1A17] px-1.5 cursor-pointer">✕</button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div>
+              <label for="igPublishMediaType" class="block text-[10px] font-mono font-semibold text-[#7A6858] mb-0.5">Format</label>
+              <select id="igPublishMediaType" class="w-full bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2 py-1.5 text-xs font-mono text-[#1F1A17] outline-none">
+                <option value="REELS">🎬 Reel (.MP4 • 1080×1920)</option>
+                <option value="CARD">🖼️ Card (.JPG • 9:16 / 4:5)</option>
+              </select>
+            </div>
+            <div>
+              <label for="igPublishPresetSelect" class="block text-[10px] font-mono font-semibold text-[#7A6858] mb-0.5">Hashtag Preset</label>
+              <select id="igPublishPresetSelect" onchange="generateContentStudioCaption({silent:false})"
+                class="w-full bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2 py-1.5 text-xs font-mono text-[#1F1A17] outline-none">
+                <option value="late_night">🌙 Late-Night Mehfil</option>
+                <option value="classical_ghazal">✒️ Classical Ghazal</option>
+                <option value="viral_reel">🔥 Viral Reels Reach</option>
+              </select>
+            </div>
+            <div class="flex items-end">
+              <button type="button" onclick="generateContentStudioCaption()"
+                class="w-full py-1.5 px-2.5 rounded-lg bg-[#9A3412]/10 hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#9A3412]/40 text-xs font-mono font-bold cursor-pointer transition">
+                ✨ Generate Caption &amp; 12 Tags
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <textarea id="igPublishCaptionInput" rows="3" placeholder="Click '✨ Generate Caption &amp; 12 Tags' or write your Instagram caption..."
+              class="w-full bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2.5 py-1.5 text-xs font-mono text-[#1F1A17] outline-none focus:border-[#9A3412]"></textarea>
+            <input type="text" id="igPublishHashtagsInput" placeholder="#mehfilvoicestudio #tahtullafz #hindishayari #urdushayari ..."
+              class="w-full bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#9A3412] outline-none focus:border-[#9A3412]">
+          </div>
+
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-1.5">
+              <label for="igPublishScheduleInput" class="text-[10px] font-mono text-[#7A6858]">Schedule (optional):</label>
+              <input type="datetime-local" id="igPublishScheduleInput"
+                class="bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2 py-1 text-[11px] font-mono text-[#1F1A17] outline-none">
+            </div>
+            <button type="button" id="igPublishSubmitBtn" onclick="submitPublishToInstagram()"
+              class="btn-amber-hero px-4 py-2 rounded-xl text-xs font-bold font-serif-brand cursor-pointer shadow-md flex items-center gap-1.5">
+              <span>🚀</span>
+              <span>Render &amp; Publish to Instagram</span>
+            </button>
+          </div>
+
+          <div id="igPublishProgressText" class="hidden text-[11px] font-mono font-semibold text-[#9A3412]"></div>
+
+          <div id="igPublishResultCard" class="hidden p-2.5 rounded-lg bg-emerald-700/10 border border-emerald-700/40 flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-xs font-mono font-bold text-emerald-900">🎉 Ready on Instagram!</span>
+            <div class="flex items-center gap-2 flex-wrap">
+              <a id="igPublishViewLink" href="#" target="_blank" rel="noopener noreferrer"
+                class="px-2.5 py-1 rounded-lg bg-[#9A3412] text-[#FAF6EE] text-[11px] font-mono font-bold">
+                🔗 View on Instagram
+              </a>
+              <a id="igPublishWaLink" href="#" target="_blank" rel="noopener noreferrer"
+                class="px-2.5 py-1 rounded-lg bg-emerald-700 text-[#FAF6EE] text-[11px] font-mono font-bold">
+                💬 Share to WhatsApp
+              </a>
+              <button type="button" id="igPublishCopyWaBtn" onclick="copyPublishedWhatsAppStatus()"
+                class="px-2.5 py-1 rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] text-[#1F1A17] text-[11px] font-mono font-semibold cursor-pointer">
+                📋 Copy for WhatsApp Status
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1449,10 +1633,161 @@
     </div>
   </dialog>
 
+  <!-- Starter Mehfil Kalam Library Dialog (5 Curated Launch Scripts) -->
+  <dialog id="starterKalamDialog" closedby="any" aria-labelledby="starterKalamDialogTitle"
+    class="m-auto w-[calc(100vw-1rem)] sm:w-full max-w-2xl rounded-2xl border border-[#D6C7B2] bg-[#FAF6EE] p-0 shadow-2xl max-h-[90dvh] overflow-y-auto custom-scrollbar">
+    <div class="p-4 sm:p-5 space-y-3 text-[#1F1A17]">
+      <div class="flex items-center justify-between gap-2 pb-2 border-b border-[#D6C7B2]">
+        <div>
+          <h1 id="starterKalamDialogTitle" class="text-base font-bold font-serif-brand">📚 Starter Mehfil Kalam Library (5 Launch Scripts)</h1>
+          <p class="text-[11px] font-mono text-[#7A6858]">Nuqta-accurate shayari pre-paired with soundscapes, voices, captions &amp; hashtags.</p>
+        </div>
+        <button type="button" onclick="closeStarterKalamDialog()" class="px-2 py-1 rounded-lg bg-[#F2E8DA] text-xs font-mono cursor-pointer">✕</button>
+      </div>
+      <div id="starterKalamList" class="space-y-2.5"></div>
+    </div>
+  </dialog>
+
+  <!-- Account, Wallet, Connected Instagram & Dual Payments Dialog -->
+  <dialog id="accountBillingDialog" closedby="any" aria-labelledby="accountBillingDialogTitle"
+    class="m-auto w-[calc(100vw-1rem)] sm:w-full max-w-2xl rounded-2xl border border-[#D6C7B2] bg-[#FAF6EE] p-0 shadow-2xl max-h-[90dvh] overflow-y-auto custom-scrollbar">
+    <div class="p-4 sm:p-5 space-y-4 text-[#1F1A17]">
+      <div class="flex items-center justify-between gap-2 pb-2 border-b border-[#D6C7B2]">
+        <div>
+          <h1 id="accountBillingDialogTitle" class="text-base font-bold font-serif-brand">⚡ Studio Wallet, Upgrade &amp; Social Connections</h1>
+          <p class="text-[11px] font-mono text-[#7A6858]" id="accountModalEmailText">Sign in for 5 free starter credits</p>
+        </div>
+        <button type="button" onclick="closeAccountBillingDialog()" class="px-2 py-1 rounded-lg bg-[#F2E8DA] text-xs font-mono cursor-pointer">✕</button>
+      </div>
+
+      <!-- Wallet Status Summary -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        <div class="p-2.5 rounded-xl bg-[#FCF9F2] border border-[#D6C7B2]">
+          <div class="text-[10px] font-mono text-[#7A6858] uppercase">Balance</div>
+          <div class="text-lg font-bold font-mono text-[#9A3412]" id="accountModalCreditsText">5</div>
+        </div>
+        <div class="p-2.5 rounded-xl bg-[#FCF9F2] border border-[#D6C7B2]">
+          <div class="text-[10px] font-mono text-[#7A6858] uppercase">Active Plan</div>
+          <div class="text-xs font-bold font-mono text-[#1F1A17] mt-1" id="accountModalPlanText">Free Starter Plan</div>
+        </div>
+        <div id="localHybridDemoWrap" class="p-2.5 rounded-xl bg-[#F2E8DA] border border-[#D6C7B2] flex flex-col justify-between">
+          <span class="text-[10px] font-mono text-[#7C2D12] font-semibold">Watermark Preview</span>
+          <div class="flex gap-1 mt-1">
+            <button type="button" onclick="toggleLocalDemoPlan('free')" class="px-2 py-0.5 rounded bg-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono cursor-pointer">Free</button>
+            <button type="button" onclick="toggleLocalDemoPlan('pro')" class="px-2 py-0.5 rounded bg-[#9A3412] text-[#FAF6EE] text-[10px] font-mono font-bold cursor-pointer">Pro</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Supabase Email & Google Auth -->
+      <div id="authLoggedOutSection" class="p-3 rounded-xl bg-[#FCF9F2] border border-[#D6C7B2] space-y-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="inline-flex rounded-lg bg-[#F2E8DA] p-0.5 border border-[#D6C7B2] text-[11px] font-mono">
+            <button type="button" id="authTabLogin" onclick="setAuthTabMode('login')" class="px-2.5 py-1 rounded bg-[#9A3412] text-[#FAF6EE] font-bold cursor-pointer">Sign In</button>
+            <button type="button" id="authTabSignup" onclick="setAuthTabMode('signup')" class="px-2.5 py-1 rounded text-[#4A3D33] font-bold cursor-pointer">Sign Up (5 Free Credits)</button>
+          </div>
+          <button type="button" onclick="signInWithGoogle()" class="px-3 py-1.5 rounded-lg bg-[#FAF6EE] hover:bg-[#F2E8DA] border border-[#D6C7B2] text-xs font-mono font-bold cursor-pointer">
+            🌐 Continue with Google
+          </button>
+        </div>
+        <div id="authFullNameWrap" class="hidden">
+          <input type="text" id="authFullNameInput" placeholder="Full Name (e.g., Manish Kana)" class="w-full bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2.5 py-1.5 text-xs font-mono">
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <input type="email" id="authEmailInput" placeholder="you@mehfilvoicestudio.com" class="bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2.5 py-1.5 text-xs font-mono">
+          <input type="password" id="authPasswordInput" placeholder="Password (min 6 chars)" class="bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2.5 py-1.5 text-xs font-mono">
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <span id="authFormNotice" class="hidden text-[11px] font-mono text-[#9A3412]"></span>
+          <button type="button" id="authSubmitBtn" onclick="submitStudioAuth()" class="btn-amber-hero px-4 py-1.5 rounded-lg text-xs font-bold font-serif-brand cursor-pointer ml-auto">
+            Sign In
+          </button>
+        </div>
+      </div>
+
+      <div id="authLoggedInSection" class="hidden flex justify-end">
+        <button type="button" onclick="signOutStudioAuth()" class="px-3 py-1 rounded-lg bg-[#F2E8DA] border border-[#D6C7B2] text-xs font-mono cursor-pointer">Sign Out</button>
+      </div>
+
+      <!-- Connected Instagram & Facebook Accounts Card -->
+      <div class="p-3 rounded-xl bg-[#FCF9F2] border border-[#D6C7B2] space-y-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span class="text-xs font-bold font-serif-brand">🔗 Connected Instagram &amp; Facebook Account</span>
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="connectMetaInstagramAccount()" class="px-2.5 py-1 rounded-lg bg-[#9A3412] text-[#FAF6EE] text-[11px] font-mono font-bold cursor-pointer">
+              <span id="connectIgBtnText">📸 Connect Instagram &amp; Facebook</span>
+            </button>
+            <button type="button" id="disconnectIgBtn" onclick="disconnectMetaAccount('instagram')" class="hidden px-2 py-1 rounded-lg bg-[#F2E8DA] border border-[#D6C7B2] text-[10px] font-mono text-red-700 cursor-pointer">
+              Disconnect
+            </button>
+          </div>
+        </div>
+        <div id="connectedIgCardStatus" class="text-xs font-mono text-[#7A6858]">Not connected yet</div>
+      </div>
+
+      <!-- Dual Payment Upgrade & Credit Top-Up (Razorpay India + Dodo Global) -->
+      <div class="p-3 rounded-xl bg-[#FCF9F2] border border-[#D6C7B2] space-y-2.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span class="text-xs font-bold font-serif-brand">💎 Upgrade to Creator Pro or Top Up Credits</span>
+          <div class="inline-flex rounded-lg bg-[#F2E8DA] p-0.5 border border-[#D6C7B2] text-[10px] font-mono">
+            <button type="button" id="payRegionBtn-india" onclick="setPaymentRegion('india')" class="px-2 py-0.5 rounded bg-[#9A3412] text-[#FAF6EE] font-bold cursor-pointer">🇮🇳 India (Razorpay)</button>
+            <button type="button" id="payRegionBtn-global" onclick="setPaymentRegion('global')" class="px-2 py-0.5 rounded text-[#4A3D33] font-bold cursor-pointer">🌍 Global (Dodo USD)</button>
+          </div>
+        </div>
+
+        <div id="payRegionIndiaPanel" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div class="p-2.5 rounded-xl bg-[#FAF6EE] border border-[#9A3412]/50 space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold font-serif-brand">Creator Pro</span>
+              <span class="text-sm font-bold font-mono text-[#9A3412]">₹399/mo</span>
+            </div>
+            <p class="text-[10px] font-mono text-[#7A6858]">Zero watermark exports + 50 Reel credits/mo (UPI/Card).</p>
+            <button type="button" onclick="startRazorpayCheckout('pro_inr')" class="w-full py-1.5 rounded-lg btn-amber-hero text-xs font-bold cursor-pointer">Upgrade via Razorpay</button>
+          </div>
+          <div class="p-2.5 rounded-xl bg-[#FAF6EE] border border-[#D6C7B2] space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold font-serif-brand">10 Reel Credits</span>
+              <span class="text-sm font-bold font-mono text-[#7C2D12]">₹99</span>
+            </div>
+            <p class="text-[10px] font-mono text-[#7A6858]">10 watermark-free Reel/Card exports &amp; IG publishes.</p>
+            <button type="button" onclick="startRazorpayCheckout('credits_10_inr')" class="w-full py-1.5 rounded-lg bg-[#F2E8DA] hover:bg-[#9A3412] hover:text-[#FAF6EE] border border-[#D6C7B2] text-xs font-bold cursor-pointer transition">Buy 10 Credits</button>
+          </div>
+        </div>
+
+        <div id="payRegionGlobalPanel" class="grid grid-cols-1 sm:grid-cols-2 gap-2 hidden">
+          <div class="p-2.5 rounded-xl bg-[#FAF6EE] border border-[#9A3412]/50 space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold font-serif-brand">Creator Pro Global</span>
+              <span class="text-sm font-bold font-mono text-[#9A3412]">$7/mo</span>
+            </div>
+            <p class="text-[10px] font-mono text-[#7A6858]">Zero watermark exports + 50 monthly Reel credits.</p>
+            <button type="button" onclick="startDodoCheckout('pro_usd')" class="w-full py-1.5 rounded-lg btn-amber-hero text-xs font-bold cursor-pointer">Subscribe via Dodo</button>
+          </div>
+          <div class="p-2.5 rounded-xl bg-[#FAF6EE] border border-[#D6C7B2] space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold font-serif-brand">10 Global Credits</span>
+              <span class="text-sm font-bold font-mono text-[#7C2D12]">$3</span>
+            </div>
+            <p class="text-[10px] font-mono text-[#7A6858]">10 clean HD exports &amp; Instagram publishes.</p>
+            <button type="button" onclick="startDodoCheckout('credits_10_usd')" class="w-full py-1.5 rounded-lg bg-[#F2E8DA] hover:bg-[#9A3412] hover:text-[#FAF6EE] border border-[#D6C7B2] text-xs font-bold cursor-pointer transition">Buy 10 Credits ($3)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Recent Published Posts -->
+      <div class="space-y-1">
+        <div class="text-[11px] font-mono font-bold text-[#7C2D12]">📜 Recent Instagram Activity</div>
+        <div id="recentPublishedPostsList" class="space-y-1 max-h-28 overflow-y-auto custom-scrollbar"></div>
+      </div>
+    </div>
+  </dialog>
+
   <!-- Hidden background players -->
   <audio id="soundscapePreviewPlayer" class="hidden"></audio>
   <audio id="wordPreviewPlayer" class="hidden"></audio>
 
   <script src="/static/app.js?v=13.9"></script>
+  <script src="/static/saas_studio.js?v=1.0"></script>
+  <script src="/static/script_studio.js?v=1.0"></script>
 </body>
 </html>

@@ -3,16 +3,23 @@ __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
+# Environment & SaaS runtime state
 .env
 *.env
+.env.local
+.env.*.local
+!.env.example
 .venv/
 env/
 venv/
 
-# Audio Exports, Conditioned Clones, Latents & Previews (Generated media)
+# Audio & Image Exports, Conditioned Clones, Latents & Previews (Generated media)
 exports/*.mp3
 exports/*.wav
 exports/*.mp4
+exports/*.png
+exports/*.jpg
+data/saas_local_store.json
 static/output/*.mp3
 static/output/*.mp4
 data/previews/*.mp3
