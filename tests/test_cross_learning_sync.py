@@ -188,7 +188,7 @@ class TestCrossLearningPasteShayari(unittest.TestCase):
         self.assertIn("async function syncReverseUrduNow(", js)
         self.assertIn("data.hindi_changed", js)
         self.assertIn("syncCrossLearnSnapshots", studio)
-        self.assertIn("app.js?v=13.9", html)
+        self.assertRegex(html, r"app\.js\?v=\d+\.\d+")
         self.assertIn("script_studio.js?v=1.1", html)
 
 

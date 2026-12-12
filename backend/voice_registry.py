@@ -1352,21 +1352,15 @@ async def generate_voice_preview(
             prepare_meta["synthesis_voice_id"] = actual_voice
 
         async def _synth_edge_dry(phrase_text: str, is_sani: bool = False) -> AudioSegment:
-            if is_kavya_persona(prepare_meta):
-                from backend.reader_accent import prepare_professional_reading
-                spoken_line, _ = prepare_professional_reading(
-                    phrase_text,
-                    prepare_meta,
-                    is_misra_e_sani=is_sani,
-                )
-            else:
-                spoken_line, _ = prepare_text_for_voice(
-                    phrase_text,
-                    prepare_meta,
-                    apply_memory=True,
-                    increment_memory_usage=False,
-                    is_misra_e_sani=is_sani,
-                )
+            from backend.talaffuz_tutor import PoetryTalaffuzTutor
+            tutor_prep = PoetryTalaffuzTutor.prepare(
+                phrase_text,
+                prepare_meta,
+                apply_memory=True,
+                increment_memory_usage=False,
+                is_misra_e_sani=is_sani,
+            )
+            spoken_line = tutor_prep["wire_tts_text"] or tutor_prep["final_text"] or phrase_text
             if actual_voice == "ur-PK-UzmaNeural" and "\u060c" in spoken_line.lower():
                 spoken_line = spoken_line.replace("،", ",")
             audio_bytes = bytearray()

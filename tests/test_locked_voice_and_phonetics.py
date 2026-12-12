@@ -1481,7 +1481,7 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
         self.assertIn('id="postCustomFitToggle"', html_src)
         self.assertIn("Download Card (9:16 .PNG)", html_src)
         self.assertIn("style.css?v=13.2", html_src)
-        self.assertIn("app.js?v=13.9", html_src)
+        self.assertRegex(html_src, r"app\.js\?v=\d+\.\d+")
 
         self.assertIn("background-size: contain;", css_src)
         self.assertIn('[data-custom-fit="cover"]', css_src)

@@ -189,14 +189,25 @@ def prepare_text_for_voice(
     from backend.phonetic_memory import apply_pronunciation_memory
     from backend.reader_accent import prepare_professional_reading
     from backend.services.script_converter import convert_script
+    from backend.talaffuz_tutor import PoetryTalaffuzTutor
 
-    # Strictly preserve Kavya verbatim — bypass new trainer script & formatting rewrites
+    # Universal 5-Stage Talaffuz Tutor (Stage 1-3 normalize/memory/lexicon cleanly for ALL voices including Kavya)
+    tutor_res = PoetryTalaffuzTutor.prepare(
+        text or "",
+        persona,
+        apply_memory=apply_memory,
+        increment_memory_usage=increment_memory_usage,
+        is_misra_e_sani=is_misra_e_sani,
+        retune_phonetics=retune_phonetics,
+    )
+
+    # Strictly preserve Kavya verbatim — untouched compiler/rate/pitch/EQ after Stage 1-3 talaffuz prep
     if is_kavya_persona(persona):
         kavya_meta = dict(persona) if isinstance(persona, dict) else {
             "id": "veena-kavya", "engine": "local_veena", "synthesis_voice_id": "kavya", "compiler": "indic_veena", "locale": "hi-IN"
         }
         k_out, k_fixes = prepare_professional_reading(
-            text or "",
+            tutor_res.get("stage3_text") or (text or ""),
             kavya_meta,
             is_misra_e_sani=is_misra_e_sani,
             retune_phonetics=retune_phonetics,
@@ -205,13 +216,15 @@ def prepare_text_for_voice(
             "target_script": "kavya_locked",
             "kavya_locked": True,
             "persona_id": kavya_meta.get("id") or "veena-kavya",
-            "memory_applied": [],
+            "memory_applied": tutor_res.get("memory_applied") or [],
             "phonetic_fixes": k_fixes,
+            "tutor_corrections": tutor_res.get("corrections") or [],
+            "pause_sculpted_text": tutor_res.get("pause_sculpted_text") or "",
         }
 
-    raw_cleaned = DEFAULT_CLEANER.clean(text or "")
+    raw_cleaned = tutor_res.get("stage3_text") or DEFAULT_CLEANER.clean(text or "")
     if not raw_cleaned:
-        return "", {"target_script": resolve_target_script(persona), "memory_applied": [], "phonetic_fixes": []}
+        return "", {"target_script": resolve_target_script(persona), "memory_applied": [], "phonetic_fixes": [], "tutor_corrections": []}
 
     spec = get_persona_spec(persona)
     if isinstance(persona, dict):
@@ -226,15 +239,11 @@ def prepare_text_for_voice(
         voice_meta = {"id": str(persona or ""), "engine": "edge_tts"}
 
     target_script = resolve_target_script(voice_meta)
-    memory_applied: List[Dict[str, Any]] = []
+    memory_applied: List[Dict[str, Any]] = list(tutor_res.get("memory_applied") or [])
 
     work_text = raw_cleaned
-    if apply_memory:
-        work_text, pre_mem = apply_pronunciation_memory(
-            work_text,
-            increment_usage=increment_memory_usage,
-        )
-        memory_applied.extend(pre_mem)
+    # Note: apply_memory already ran in Stage 2 of PoetryTalaffuzTutor; keep dual-script paired memory ready for post check
+    pre_mem = memory_applied
 
     # Align script cleanly BEFORE professional compiler so mismatched voices never receive wrong script
     has_dev = bool(re.search(r"[\u0900-\u097F]", work_text))
@@ -275,6 +284,7 @@ def prepare_text_for_voice(
         post_text, post_mem = apply_pronunciation_memory(
             prepared_text,
             increment_usage=increment_memory_usage and not bool(pre_mem),
+            target_script=target_script,
         )
         if post_mem:
             prepared_text = post_text
@@ -289,6 +299,9 @@ def prepare_text_for_voice(
         "persona_id": voice_meta.get("id"),
         "memory_applied": memory_applied,
         "phonetic_fixes": phonetic_fixes,
+        "tutor_corrections": tutor_res.get("corrections") or [],
+        "urdu_vocalized_text": tutor_res.get("vocalized_urdu_text") or "",
+        "pause_sculpted_text": tutor_res.get("pause_sculpted_text") or "",
     }
 
 

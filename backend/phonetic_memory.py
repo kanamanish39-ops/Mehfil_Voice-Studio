@@ -97,6 +97,11 @@ def _normalize_record(rec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     except Exception:
         usage_count = 0
 
+    paired_dev = _nfc(rec.get("paired_devanagari") or "")
+    paired_ur = _nfc(rec.get("paired_urdu") or "")
+    paired_ur_voc = _nfc(rec.get("paired_urdu_vocalized") or "")
+    paired_orig_ur = _nfc(rec.get("paired_original_urdu") or "")
+
     return {
         "id": str(rec.get("id") or f"mem_{uuid.uuid4().hex[:10]}"),
         "original": orig,
@@ -105,6 +110,11 @@ def _normalize_record(rec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "voice_locale": voice_locale,
         "usage_count": usage_count,
         "updated_at": updated_at,
+        # Dual-script sync fields (Hindi + Urdu Nastaliq stored together for all agents)
+        "paired_devanagari": paired_dev,
+        "paired_urdu": paired_ur,
+        "paired_urdu_vocalized": paired_ur_voc,
+        "paired_original_urdu": paired_orig_ur,
         # Canonical / backward-compatible aliases
         "original_word": orig,
         "normalized_key": norm_key,
@@ -114,6 +124,66 @@ def _normalize_record(rec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "voice_engine": str(rec.get("voice_engine") or "edge_tts").strip(),
         "voice_id": str(rec.get("voice_id") or "").strip(),
         "created_at": created_at,
+    }
+
+
+def _derive_dual_script_pairs(original_word: str, verified_phonetic: str) -> Dict[str, str]:
+    """
+    Computes both dotted Devanagari and Urdu Nastaliq forms for any Pronunciation Memory rule
+    so saving once immediately teaches Hindi, Urdu, Hinglish, and cloned voice agents.
+    """
+    orig = _nfc(original_word)
+    phon = _nfc(verified_phonetic)
+    phon_script = _detect_script(phon)
+    orig_script = _detect_script(orig)
+
+    paired_dev = ""
+    paired_ur = ""
+    paired_ur_voc = ""
+    paired_orig_ur = ""
+
+    try:
+        from backend.talaffuz_tutor import _apply_vocalized_urdu_nastaliq, _convert_stage3_to_vocalized_urdu, _strip_diacritics_for_wire
+        from backend.services.script_converter import convert_script
+        from backend.urdu_tutor import get_tutor_entry
+
+        if phon_script == "devanagari":
+            paired_dev = phon
+            clean_bare = phon.rstrip("।.!?").strip()
+            entry = get_tutor_entry(clean_bare) or get_tutor_entry(orig)
+            if entry and entry.get("word_ur"):
+                paired_ur = _nfc(entry["word_ur"])
+                paired_ur_voc = _nfc(entry.get("word_ur_vocalized") or paired_ur)
+            else:
+                voc_ur = _convert_stage3_to_vocalized_urdu(clean_bare)
+                paired_ur_voc = voc_ur
+                paired_ur = _strip_diacritics_for_wire(voc_ur)
+        elif phon_script == "urdu":
+            paired_ur_voc = _apply_vocalized_urdu_nastaliq(phon)
+            paired_ur = _strip_diacritics_for_wire(paired_ur_voc)
+            conv_hi = convert_script(paired_ur, target_mode="hindi", apply_memory_check=False)
+            paired_dev = _nfc(conv_hi.get("converted_text") or "")
+        else:
+            conv_hi = convert_script(phon, target_mode="hindi", apply_memory_check=False)
+            paired_dev = _nfc(conv_hi.get("converted_text") or "")
+            voc_ur = _convert_stage3_to_vocalized_urdu(paired_dev or phon)
+            paired_ur_voc = voc_ur
+            paired_ur = _strip_diacritics_for_wire(voc_ur)
+
+        if orig:
+            if orig_script == "urdu":
+                paired_orig_ur = _strip_diacritics_for_wire(orig)
+            else:
+                orig_voc = _convert_stage3_to_vocalized_urdu(orig)
+                paired_orig_ur = _strip_diacritics_for_wire(orig_voc)
+    except Exception:
+        pass
+
+    return {
+        "paired_devanagari": paired_dev,
+        "paired_urdu": paired_ur,
+        "paired_urdu_vocalized": paired_ur_voc,
+        "paired_original_urdu": paired_orig_ur,
     }
 
 
@@ -295,6 +365,7 @@ def save_memory_rule(
     resolved_lang = (language or _detect_language(phon)).strip().lower()
     resolved_locale = (voice_locale or _default_locale_for_text(phon, resolved_lang)).strip()
     resolved_note = (rule_note or "").strip() or f"{resolved_script.capitalize()} Talaffuz"
+    dual_pairs = _derive_dual_script_pairs(orig, phon)
 
     with _MEMORY_LOCK:
         items = list(_load_memory_unlocked())
@@ -312,6 +383,10 @@ def save_memory_rule(
             "voice_locale": resolved_locale,
             "usage_count": prev_usage,
             "updated_at": now_iso,
+            "paired_devanagari": dual_pairs["paired_devanagari"],
+            "paired_urdu": dual_pairs["paired_urdu"],
+            "paired_urdu_vocalized": dual_pairs["paired_urdu_vocalized"],
+            "paired_original_urdu": dual_pairs["paired_original_urdu"],
             "original_word": orig,
             "normalized_key": norm_key,
             "verified_phonetic": phon,
@@ -331,8 +406,9 @@ def save_memory_rule(
     return {
         "success": True,
         "item": record,
+        "dual_script_synced": True,
         "count": len(items),
-        "message": "Saved to Pronunciation Memory",
+        "message": "Saved to Pronunciation Memory (Devanagari & Urdu Nastaliq synced across all agents)",
     }
 
 
@@ -367,6 +443,7 @@ def update_memory_rule(
         norm_key = orig.lower() if orig_script in ("latin", "mixed") else orig
         new_script = _detect_script(new_phon)
         new_lang = _detect_language(new_phon)
+        dual_pairs = _derive_dual_script_pairs(orig, new_phon)
 
         cur.update({
             "original": orig,
@@ -374,6 +451,10 @@ def update_memory_rule(
             "normalized_key": norm_key,
             "phonetic_tts": new_phon,
             "verified_phonetic": new_phon,
+            "paired_devanagari": dual_pairs["paired_devanagari"],
+            "paired_urdu": dual_pairs["paired_urdu"],
+            "paired_urdu_vocalized": dual_pairs["paired_urdu_vocalized"],
+            "paired_original_urdu": dual_pairs["paired_original_urdu"],
             "script": new_script,
             "language": new_lang,
             "rule_note": (rule_note if rule_note is not None else cur.get("rule_note", "")).strip() or f"{new_script.capitalize()} Talaffuz",
@@ -435,15 +516,19 @@ def apply_pronunciation_memory(
     script_text: str,
     *,
     increment_usage: bool = True,
+    target_script: Optional[str] = None,
+    vocalize_urdu: bool = False,
 ) -> Tuple[str, List[Dict[str, Any]]]:
     """
     Replaces matched Pronunciation Memory entries across Devanagari, Urdu, and Latin text
     using Unicode-aware word boundaries (`(?<![\\w\\u0900-\\u097F\\u0600-\\u06FF])`)
-    ordered longest-first, and optionally increments `usage_count`.
+    ordered longest-first, honoring optional `target_script` dual-script pairs
+    (`devanagari` <-> `urdu` Nastaliq) and optionally incrementing `usage_count`.
     """
     if not script_text or not script_text.strip():
         return script_text, []
 
+    ts = (target_script or "").strip().lower()
     with _MEMORY_LOCK:
         items = list(_load_memory_unlocked())
         if not items:
@@ -458,32 +543,59 @@ def apply_pronunciation_memory(
         for rec in sorted_items:
             orig = rec["original"]
             phon = rec["phonetic_tts"]
-            flags = re.IGNORECASE if _detect_script(orig) in ("latin", "mixed") else 0
-            pat = re.compile(
-                rf"(?<!{_UNICODE_WORD_CHAR})" + re.escape(orig) + rf"(?!{_UNICODE_WORD_CHAR})",
-                flags=flags,
-            )
-            m = pat.search(work)
-            if m:
-                matched_str = m.group(0)
-                work, hits = pat.subn(lambda _: phon, work)
-                if hits > 0:
-                    matched_ids.add(rec["id"])
-                    next_usage = int(rec.get("usage_count", 0)) + (1 if increment_usage else 0)
-                    applied.append({
-                        "id": rec["id"],
-                        "word": orig,
-                        "original": orig,
-                        "matched": matched_str,
-                        "pronunciation": phon,
-                        "phonetic_tts": phon,
-                        "rule_note": rec.get("rule_note", ""),
-                        "voice_locale": rec.get("voice_locale", ""),
-                        "usage_count": next_usage,
-                        "category": "pronunciation_memory",
-                        "language": rec.get("language", ""),
-                        "script": rec.get("script", ""),
-                    })
+            if ts == "urdu":
+                if vocalize_urdu:
+                    chosen_phon = rec.get("paired_urdu_vocalized") or rec.get("paired_urdu") or ""
+                else:
+                    chosen_phon = rec.get("paired_urdu") or rec.get("paired_urdu_vocalized") or ""
+                if not chosen_phon:
+                    derived = _derive_dual_script_pairs(orig, phon)
+                    chosen_phon = (
+                        (derived["paired_urdu_vocalized"] or derived["paired_urdu"])
+                        if vocalize_urdu
+                        else (derived["paired_urdu"] or derived["paired_urdu_vocalized"])
+                    ) or phon
+                phon = chosen_phon
+            elif ts == "devanagari" and _detect_script(phon) == "urdu":
+                chosen_phon = rec.get("paired_devanagari") or ""
+                if not chosen_phon:
+                    derived = _derive_dual_script_pairs(orig, phon)
+                    chosen_phon = derived["paired_devanagari"] or phon
+                phon = chosen_phon
+
+            candidates_to_match = [orig]
+            orig_ur = _nfc(rec.get("paired_original_urdu") or "")
+            if orig_ur and orig_ur != orig and ts == "urdu":
+                candidates_to_match.append(orig_ur)
+
+            for cand_orig in candidates_to_match:
+                flags = re.IGNORECASE if _detect_script(cand_orig) in ("latin", "mixed") else 0
+                pat = re.compile(
+                    rf"(?<!{_UNICODE_WORD_CHAR})" + re.escape(cand_orig) + rf"(?!{_UNICODE_WORD_CHAR})",
+                    flags=flags,
+                )
+                m = pat.search(work)
+                if m:
+                    matched_str = m.group(0)
+                    work, hits = pat.subn(lambda _: phon, work)
+                    if hits > 0:
+                        matched_ids.add(rec["id"])
+                        next_usage = int(rec.get("usage_count", 0)) + (1 if increment_usage else 0)
+                        applied.append({
+                            "id": rec["id"],
+                            "word": cand_orig,
+                            "original": orig,
+                            "matched": matched_str,
+                            "pronunciation": phon,
+                            "phonetic_tts": phon,
+                            "rule_note": rec.get("rule_note", ""),
+                            "voice_locale": rec.get("voice_locale", ""),
+                            "usage_count": next_usage,
+                            "category": "pronunciation_memory",
+                            "language": rec.get("language", ""),
+                            "script": rec.get("script", ""),
+                        })
+                        break
 
         if increment_usage and matched_ids:
             now_iso = datetime.now().astimezone().isoformat(timespec="seconds")

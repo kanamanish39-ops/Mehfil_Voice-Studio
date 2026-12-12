@@ -1052,6 +1052,9 @@ function renderVoiceCards() {
 function selectVoice(voiceId) {
   selectedVoiceId = resolveCanonicalVoiceId(voiceId);
   renderVoiceCards();
+  if (typeof tutorXrayOpen !== "undefined" && tutorXrayOpen && typeof refreshTutorXray === "function") {
+    refreshTutorXray();
+  }
 }
 
 async function auditionVoiceCharacterSample(voiceId, btnEl, event) {
@@ -4352,14 +4355,23 @@ async function saveToVoiceMemory(opts = {}) {
     await _bustClientRecitationCaches();
     await loadPronunciationMemory({ silent: true });
 
+    const savedItem = data.item || {};
+    const pDev = savedItem.paired_devanagari || phonetic;
+    const pUr = savedItem.paired_urdu_vocalized || savedItem.paired_urdu || "";
     const savedBadge = document.getElementById("stageFixSavedBadge");
     if (savedBadge) {
-      savedBadge.textContent = "✓ Saved to Pronunciation Memory";
+      savedBadge.textContent = pUr
+        ? `✓ Taught All Agents (${pDev} | ${pUr})`
+        : "✓ Saved to Pronunciation Memory";
       savedBadge.classList.remove("hidden");
     }
 
-    _setStageFixNotice(`✓ Saved "${word}" → "${phonetic}" to Pronunciation Memory. Click Recite to apply in Master MP3.`, 5500);
-    showFavToast(`Saved to Pronunciation Memory: ${word} → ${phonetic}`, true);
+    const dualNote = pUr ? ` (Devanagari: "${pDev}" + Urdu: "${pUr}" taught across all agents)` : "";
+    _setStageFixNotice(`✓ Saved "${word}" → "${phonetic}"${dualNote}.`, 6000);
+    showFavToast(`Saved Dual-Script Memory: ${word} → ${phonetic}${pUr ? ` | ${pUr}` : ""}`, true);
+    if (typeof tutorXrayOpen !== "undefined" && tutorXrayOpen && typeof refreshTutorXray === "function") {
+      refreshTutorXray();
+    }
   } catch (err) {
     showErrorToast(err.message || "Could not save pronunciation memory.");
   } finally {
@@ -4640,6 +4652,10 @@ function renderTrainedMemoryList() {
     const note = item.rule_note || item.script || "Talaffuz";
     const localeTag = item.voice_locale || item.voice_engine || "hi-IN";
     const usageCount = Number(item.usage_count || 0);
+    const dualUr = item.paired_urdu_vocalized || item.paired_urdu || "";
+    const dualBadge = dualUr
+      ? `<span class="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 border border-[#B45309]/35 text-[#7C2D12] poetry-font" title="Synced to Urdu Nastaliq voices automatically">اردو: ${escapeHtml(dualUr)}</span>`
+      : "";
 
     if (editingMemoryId === item.id) {
       return `
@@ -4685,6 +4701,7 @@ function renderTrainedMemoryList() {
             <span class="font-semibold text-[#4A3D33]">${escapeHtml(orig)}</span>
             <span class="text-[#9A3412]">→</span>
             <span class="font-bold text-[#1F1A17] poetry-font">${escapeHtml(phon)}</span>
+            ${dualBadge}
             <span class="text-[9px] px-1.5 py-0.5 rounded bg-[#F2E8DA] border border-[#D6C7B2] text-[#7C2D12]">${escapeHtml(localeTag)} • Used ${usageCount}×</span>
           </div>
           <p class="text-[9px] text-[#7A6858] truncate">${escapeHtml(note)}</p>
@@ -6339,3 +6356,173 @@ async function downloadAllSocialAssets() {
     if (allText) allText.textContent = origLabel;
   }
 }
+
+// =========================================================================
+// Ustad-e-Talaffuz X-Ray Preview & Multi-Agent Calibration Controller
+// =========================================================================
+let tutorXrayOpen = false;
+let tutorXrayTimer = null;
+
+function _getActiveTextForTutorXray(preferStage = false) {
+  const stageEl = document.getElementById("modalLyricsBox");
+  const rawEl = document.getElementById("rawInput");
+  if (preferStage && stageEl && stageEl.value.trim()) {
+    return stageEl.value.trim();
+  }
+  if (rawEl && rawEl.value.trim()) {
+    return rawEl.value.trim();
+  }
+  return (stageEl?.value || "").trim();
+}
+
+function toggleTutorXrayPanel(forceState = null, opts = {}) {
+  const mainPanel = document.getElementById("tutorXrayPanel");
+  const mainBtn = document.getElementById("toggleTutorXrayBtn");
+  const stagePanel = document.getElementById("stageTutorXrayPanel");
+  const stageBtn = document.getElementById("stageToggleTutorXrayBtn");
+
+  const nextOpen = (forceState !== null && forceState !== undefined) ? Boolean(forceState) : !tutorXrayOpen;
+  tutorXrayOpen = nextOpen;
+
+  if (mainPanel) mainPanel.classList.toggle("hidden", !nextOpen);
+  if (mainBtn) mainBtn.setAttribute("aria-expanded", String(nextOpen));
+  if (stagePanel) stagePanel.classList.toggle("hidden", !nextOpen);
+  if (stageBtn) stageBtn.setAttribute("aria-expanded", String(nextOpen));
+
+  if (nextOpen) {
+    refreshTutorXray(Boolean(opts.inStage));
+  }
+}
+
+async function refreshTutorXray(preferStage = false) {
+  const script = _getActiveTextForTutorXray(preferStage);
+  const metaBadge = document.getElementById("tutorXrayMetaBadge");
+  const stageMeta = document.getElementById("stageTutorXrayMeta");
+  const corrBox = document.getElementById("tutorXrayCorrections");
+  const stageCorrBox = document.getElementById("stageTutorXrayCorrections");
+  const outBox = document.getElementById("tutorXrayOutput");
+  const stageOutBox = document.getElementById("stageTutorXrayOutput");
+
+  if (!script) {
+    if (metaBadge) metaBadge.textContent = "Paste shayari to inspect";
+    if (outBox) outBox.textContent = "Paste Hindi, Urdu, or Hinglish lines above to see auto-restored nuqtas, izafat connectors, and Beher pauses.";
+    if (stageOutBox) stageOutBox.textContent = "Paste or edit lyrics to inspect Talaffuz X-Ray output.";
+    return;
+  }
+
+  try {
+    const activeVoice = resolveCanonicalVoiceId(selectedVoiceId || "pandit_madhur");
+    const res = await fetch("/api/tutor/xray", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ script, voice_id: activeVoice })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.detail || `Tutor X-Ray error (HTTP ${res.status})`);
+    }
+
+    const corrList = Array.isArray(data.corrections) ? data.corrections : [];
+    const pSum = data.pause_summary || {};
+    const lockTag = data.kavya_locked ? "🔒 Kavya Voice Locked" : String(data.target_script || "devanagari").toUpperCase();
+    const metaLabel = `${data.engine_voice || activeVoice} • ${lockTag} • ${corrList.length} Fix(es) • ${pSum.misra_count || 0} Misra / ${pSum.sher_count || 0} Sher pauses`;
+
+    if (metaBadge) metaBadge.textContent = metaLabel;
+    if (stageMeta) stageMeta.textContent = `🔬 ${metaLabel}`;
+
+    const corrHtml = corrList.length
+      ? corrList.map(c =>
+          `<mark class="px-1.5 py-0.5 rounded bg-amber-200/80 border border-amber-500/40 text-[#7C2D12] font-bold" title="${escapeHtmlAttr(c.rule_note || "Talaffuz restoration")}">${escapeHtml(c.original)} → ${escapeHtml(c.corrected)}</mark>`
+        ).join("")
+      : `<span class="text-emerald-800 bg-emerald-700/10 border border-emerald-700/30 px-1.5 py-0.5 rounded">✓ Nuqta &amp; Izafat already accurate</span>`;
+
+    if (corrBox) corrBox.innerHTML = corrHtml;
+    if (stageCorrBox) stageCorrBox.innerHTML = corrHtml;
+
+    const previewText = data.pause_sculpted_text || data.final_text || "";
+    const isUrduTarget = String(data.target_script || "").toLowerCase() === "urdu";
+    [outBox, stageOutBox].forEach(el => {
+      if (!el) return;
+      el.textContent = previewText;
+      el.setAttribute("dir", isUrduTarget ? "rtl" : "ltr");
+    });
+  } catch (err) {
+    if (metaBadge) metaBadge.textContent = err.message || "X-Ray unavailable";
+  }
+}
+
+async function runAllVoicesCalibration() {
+  const panel = document.getElementById("tutorCalibrationPanel");
+  const summaryEl = document.getElementById("tutorCalibrationSummary");
+  const bodyEl = document.getElementById("tutorCalibrationBody");
+  const btn = document.getElementById("calibrateAllVoicesBtn");
+  const icon = document.getElementById("calibrateAllIcon");
+
+  if (panel) panel.classList.remove("hidden");
+  if (summaryEl) summaryEl.textContent = "⏳ Testing nuqta + izafat benchmark across all voice agents...";
+  if (btn) btn.disabled = true;
+  if (icon) icon.textContent = "⏳";
+
+  try {
+    const customText = _getActiveTextForTutorXray(true);
+    const res = await fetch("/api/tutor/calibrate-all", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ script: null })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.detail || `Calibration failed (HTTP ${res.status})`);
+    }
+    if (summaryEl) {
+      summaryEl.textContent = `🎯 Multi-Agent Calibration: ${data.passed_count}/${data.total_voices} Passed • Kavya Locked: ${data.kavya_locked ? "Yes" : "No"}`;
+    }
+    const rows = Array.isArray(data.results) ? data.results : [];
+    if (bodyEl) {
+      bodyEl.innerHTML = rows.map(row => {
+        const badgeCls = row.passed
+          ? "bg-emerald-700/15 border-emerald-700/40 text-emerald-900"
+          : "bg-red-100 border-red-400 text-red-900";
+        const lockPill = row.kavya_locked
+          ? `<span class="px-1 py-0.2 rounded bg-amber-100 border border-amber-500/40 text-[#7C2D12]">🔒 LOCKED</span>`
+          : "";
+        return `
+          <div class="px-2 py-1 rounded bg-[#FCF9F2] border border-[#D6C7B2] flex items-center justify-between gap-2">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="px-1 py-0.2 rounded border text-[9px] font-bold ${badgeCls}">${row.passed ? "✓ PASS" : "✕ FAIL"}</span>
+                <strong class="text-[#1F1A17]">${escapeHtml(row.name || row.voice_id)}</strong>
+                <span class="text-[9px] text-[#7A6858]">(${escapeHtml(row.gender)} • ${escapeHtml(row.target_script)} • ${escapeHtml(row.engine_voice)})</span>
+                ${lockPill}
+              </div>
+              <div class="text-[11px] text-[#4A3D33] poetry-font truncate mt-0.5" dir="${row.target_script === "urdu" ? "rtl" : "ltr"}">${escapeHtml(row.preview_snippet || "")}</div>
+            </div>
+            <button type="button" onclick="auditionVoiceCharacterSample('${escapeJsArg(row.voice_id)}', this, event)"
+              aria-label="Audition ${escapeHtmlAttr(row.name || row.voice_id)}"
+              class="px-1.5 py-0.5 rounded bg-[#F2E8DA] hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-bold cursor-pointer shrink-0">🔊</button>
+          </div>
+        `;
+      }).join("");
+    }
+    showFavToast(`🎯 Tested All ${data.total_voices} Voice Agents (${data.passed_count} Passed)`, true);
+  } catch (err) {
+    if (summaryEl) summaryEl.textContent = err.message || "Calibration failed.";
+    showErrorToast(err.message || "Multi-agent calibration failed.");
+  } finally {
+    if (btn) btn.disabled = false;
+    if (icon) icon.textContent = "🎯";
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const rawEl = document.getElementById("rawInput");
+  const modalEl = document.getElementById("modalLyricsBox");
+  [rawEl, modalEl].forEach((el, idx) => {
+    if (!el) return;
+    el.addEventListener("input", () => {
+      if (!tutorXrayOpen) return;
+      clearTimeout(tutorXrayTimer);
+      tutorXrayTimer = setTimeout(() => refreshTutorXray(idx === 1), 320);
+    });
+  });
+});

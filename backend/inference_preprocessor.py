@@ -233,17 +233,50 @@ def preprocess_for_inference(
             "engine": engine,
         }
 
-    # Apply user-saved Pronunciation Memory rules first and shield them with sentinel markers
+    # Apply user-saved Pronunciation Memory rules first and shield them inside \uE000-\uE00F PUA sentinel markers
     mem_text, mem_applied = apply_pronunciation_memory(cleaned, increment_usage=increment_memory_usage)
     shield_map: Dict[str, str] = {}
     work = mem_text
     if mem_applied:
+        _pua_d = ("\uE00A", "\uE00B", "\uE00C", "\uE00D")
         for idx, rec in enumerate(mem_applied):
             phon = rec.get("phonetic_tts") or rec.get("pronunciation") or ""
-            tag = f"\uE004MEM{idx}\uE005"
+            n = idx
+            code = "".join(reversed([_pua_d[(n >> (2 * k)) & 3] for k in range(5)]))
+            tag = f"\uE004{code}\uE005"
             if phon and phon in work:
                 shield_map[tag] = phon
                 work = work.replace(phon, tag)
+
+    # Apply Stage 3 Master 500+ Word Hindustani Lexicon (Nuqta, Izafat, Schwa) cleanly before generic routing
+    tutor_corrections: List[Dict[str, str]] = []
+    try:
+        from backend.talaffuz_tutor import _load_lexicon_index, _shield_izafat_devanagari
+        lex = _load_lexicon_index()
+        dev_pat = lex.get("dev_pattern")
+        dev_map = lex.get("dev_replace_map") or {}
+        if dev_pat and re.search(r"[\u0900-\u097F]", work):
+            seen_c = set()
+            def _lex_dev(m: re.Match) -> str:
+                orig = m.group(0)
+                pair = dev_map.get(orig)
+                if not pair:
+                    return orig
+                repl, ent = pair
+                if repl != orig and (orig, repl) not in seen_c:
+                    seen_c.add((orig, repl))
+                    tutor_corrections.append({
+                        "original": orig,
+                        "corrected": repl,
+                        "category": str(ent.get("category") or "nuqta"),
+                        "rule_note": str(ent.get("rule_note") or "Hindustani Talaffuz"),
+                    })
+                return repl
+            work = dev_pat.sub(_lex_dev, work)
+            work, dyn_notes = _shield_izafat_devanagari(work)
+            tutor_corrections.extend(dyn_notes)
+    except Exception:
+        pass
 
     hinglish_mapped = False
     if enable_hinglish_nuqta_map and _HAS_LATIN_RE.search(work):
@@ -259,6 +292,7 @@ def preprocess_for_inference(
     return final_text, {
         "cleaned_text": cleaned,
         "memory_applied": mem_applied,
+        "tutor_corrections": tutor_corrections,
         "hinglish_mapped": hinglish_mapped,
         "nuqta_inventory": DEFAULT_CLEANER.nuqta_inventory(final_text),
         "voice_id": voice_id,

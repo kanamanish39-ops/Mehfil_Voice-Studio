@@ -68,13 +68,19 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"⚠️ Phonetic audit startup note: {e}")
 
-    # Run Hindustani Unicode & Nuqta (\u093C / \u0958-\u095F) cleaner assertion & tokenizer audit
+    # Run Hindustani Unicode & Nuqta (\u093C / \u0958-\u095F) cleaner assertion, Talaffuz Tutor shield & tokenizer audit
     try:
         from backend.talaffuz_cleaner import audit_local_tokenizers
+        from backend.talaffuz_tutor import PoetryTalaffuzTutor, get_lexicon_summary
         tok_audit = audit_local_tokenizers()
-        print(f"🛡️ [Talaffuz Cleaner] Nuqta assertions OK ({tok_audit['precomposed_range']}) | Local tokenizers checked: {len(tok_audit['tokenizers_audited'])}")
+        tutor_shield = PoetryTalaffuzTutor.run_nuqta_shield_assertions()
+        lex_sum = get_lexicon_summary()
+        print(
+            f"🛡️ [Talaffuz Cleaner & Tutor] Nuqta assertions OK ({len(tutor_shield['verified_words'])} protected) | "
+            f"Lexicon: {lex_sum['count']} entries | Local tokenizers checked: {len(tok_audit['tokenizers_audited'])}"
+        )
     except Exception as e:
-        print(f"⚠️ Talaffuz cleaner audit note: {e}")
+        print(f"⚠️ Talaffuz cleaner/tutor audit note: {e}")
 
     # Initialize learned profiles cache
     try:
@@ -355,6 +361,16 @@ class UrduTutorSelfLearnRequest(BaseModel):
     fetch_online: Optional[bool] = True
     auto_save: Optional[bool] = True
     source: Optional[str] = "studio_manual"
+
+
+class TutorXrayRequest(BaseModel):
+    script: str = ""
+    voice_id: Optional[str] = "pandit_madhur"
+    retune_phonetics: Optional[bool] = False
+
+
+class TutorCalibrateRequest(BaseModel):
+    script: Optional[str] = None
 
 @app.get("/", response_class=HTMLResponse)
 async def serve_index():
@@ -765,11 +781,14 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
     couplet_lines = lines if is_sample else None
     effective_script = raw_script
 
-    # Mandatory Inference Preprocessor:
+    # Mandatory 5-Stage Poetry & Talaffuz Tutor + Inference Preprocessor:
     # 1. Canonical NFC & Nuqta cleanup (HindustaniTextCleaner)
-    # 2. Persistent Pronunciation Memory lookup (longest phrases first, Unicode boundaries)
-    # 3. Hinglish-to-Dotted-Devanagari smart nuqta mapper (user memory rules always override)
+    # 2. Persistent Pronunciation Memory lookup (dual Devanagari + Urdu Nastaliq sync)
+    # 3. Master 500+ Word Hindustani Nuqta/Izafat/Schwa restoration
+    # 4. Hinglish-to-Dotted-Devanagari smart nuqta mapper (user memory rules always override)
     from backend.inference_preprocessor import preprocess_for_inference
+    from backend.talaffuz_tutor import PoetryTalaffuzTutor
+
     effective_script, _pre_meta = preprocess_for_inference(
         effective_script,
         voice_id=req.voice or "hi-IN-MadhurNeural",
@@ -779,6 +798,13 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
         allow_single_word_hinglish=False,
     )
     pre_mem_applied = _pre_meta["memory_applied"]
+    tutor_report = PoetryTalaffuzTutor.prepare(
+        raw_script,
+        req.voice or "hi-IN-MadhurNeural",
+        apply_memory=True,
+        increment_memory_usage=False,
+        retune_phonetics=bool(req.retune_phonetics),
+    )
 
     # Non-blocking background Urdu Self-Learning: enriches unseen Urdu vocabulary
     # asynchronously via Online Urdu Tutor without delaying audio generation.
@@ -851,7 +877,20 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
             "duration_sec": duration_sec,
             "file_size_bytes": file_size,
             "units_processed": len(units),
-            "playback_meta": playback_meta,
+            "playback_meta": {
+                **playback_meta,
+                "talaffuz_tutor": {
+                    "target_script": tutor_report.get("target_script"),
+                    "engine_voice": tutor_report.get("engine_voice"),
+                    "kavya_locked": tutor_report.get("kavya_locked"),
+                    "final_text": tutor_report.get("final_text"),
+                    "vocalized_urdu_text": tutor_report.get("vocalized_urdu_text"),
+                    "pause_sculpted_text": tutor_report.get("pause_sculpted_text"),
+                    "corrections": tutor_report.get("corrections"),
+                    "pause_summary": tutor_report.get("pause_summary"),
+                    "nuqta_inventory": tutor_report.get("nuqta_inventory"),
+                },
+            },
             "metadata": playback_meta
         }
         if is_sample:
@@ -1185,11 +1224,19 @@ def _prepare_dry_audition_render_plan(
         else:
             spoken_text = clean_input
     else:
-        pre_text, _ = preprocess_for_inference(
+        from backend.talaffuz_tutor import PoetryTalaffuzTutor
+        tutor_prep = PoetryTalaffuzTutor.prepare(
             clean_input,
+            v_info,
+            apply_memory=True,
+            increment_memory_usage=True,
+            allow_single_word_hinglish=True,
+        )
+        pre_text, _ = preprocess_for_inference(
+            tutor_prep["stage3_text"] or clean_input,
             voice_id=voice_id or "",
             engine=v_eng,
-            increment_memory_usage=True,
+            increment_memory_usage=False,
             enable_hinglish_nuqta_map=True,
             allow_single_word_hinglish=True,
         )
@@ -1484,6 +1531,63 @@ async def api_tutor_delete_word(word: str = Query(...)):
     """Removes an auto-learned Urdu tutor rule and updates all downstream voice caches."""
     from backend.urdu_tutor import delete_tutor_learned_word
     return delete_tutor_learned_word(word)
+
+
+@app.post("/api/tutor/xray")
+async def api_tutor_xray(req: TutorXrayRequest):
+    """
+    Pre-Recitation 'Talaffuz X-Ray' Preview: returns all 5 sequential stages
+    (NFC shield, Pronunciation Memory, 500+ Word Nuqta/Izafat Lexicon corrections,
+    voice-specific script/vocalization, and Beher breath-pause markers).
+    """
+    from backend.talaffuz_tutor import PoetryTalaffuzTutor
+    res = PoetryTalaffuzTutor.prepare(
+        req.script or "",
+        agent_id=req.voice_id or "pandit_madhur",
+        apply_memory=True,
+        increment_memory_usage=False,
+        retune_phonetics=bool(req.retune_phonetics),
+    )
+    return {"success": True, **res}
+
+
+@app.get("/api/tutor/lexicon")
+async def api_tutor_lexicon(q: Optional[str] = Query(None), category: Optional[str] = Query(None), limit: int = Query(50)):
+    """Inspects built-in 500+ word Hindustani Talaffuz Lexicon summary & searchable entries."""
+    from backend.talaffuz_tutor import _load_lexicon_index, get_lexicon_summary
+    summary = get_lexicon_summary()
+    lex = _load_lexicon_index()
+    items = lex.get("entries") or []
+    if category:
+        cat_l = category.strip().lower()
+        items = [e for e in items if str(e.get("category") or "").lower() == cat_l]
+    if q:
+        ql = q.strip().lower()
+        items = [
+            e for e in items
+            if ql in str(e.get("canonical_hi") or "").lower()
+            or ql in str(e.get("tts_hi") or "").lower()
+            or ql in str(e.get("ur") or "")
+            or ql in str(e.get("ur_vocalized") or "")
+            or ql in str(e.get("roman") or "").lower()
+            or any(ql in str(a).lower() for a in (e.get("aliases_hi") or []) + (e.get("aliases_lat") or []))
+        ]
+    safe_limit = max(1, min(200, int(limit or 50)))
+    return {
+        "success": True,
+        **summary,
+        "matched_count": len(items),
+        "entries": items[:safe_limit],
+    }
+
+
+@app.get("/api/tutor/calibrate-all")
+@app.post("/api/tutor/calibrate-all")
+async def api_tutor_calibrate_all(req: Optional[TutorCalibrateRequest] = None, script: Optional[str] = Query(None)):
+    """Runs the benchmark nuqta + izafat sher across every registered male, female, and cloned agent."""
+    from backend.talaffuz_tutor import PoetryTalaffuzTutor
+    chosen_sher = (req.script if req and req.script else None) or script
+    return PoetryTalaffuzTutor.calibrate_all_voices(benchmark_sher=chosen_sher)
 
 
 @app.post("/api/phonetics/memory")

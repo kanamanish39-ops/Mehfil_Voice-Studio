@@ -348,8 +348,10 @@ async def _collect_edge_tts_stream(
     """Fetches MP3 audio bytes (and optional WordBoundary events) from Edge-TTS with resilient fallback."""
     last_err = None
 
-    async def _run_comm(mode: str = "full") -> Tuple[bytearray, List[Dict[str, Any]]]:
+    async def _run_comm(mode: str = "full", strip_aeraab: bool = False) -> Tuple[bytearray, List[Dict[str, Any]]]:
         send_text = text.replace("،", ",") if voice == "ur-PK-UzmaNeural" and "،" in text else text
+        if strip_aeraab:
+            send_text = re.sub(r"[\u064B-\u065F\u0670]", "", send_text)
         kwargs: Dict[str, Any] = {"text": send_text, "voice": voice}
         if mode == "full":
             kwargs.update({"rate": rate_str, "pitch": pitch_str, "volume": volume_str})
@@ -372,12 +374,13 @@ async def _collect_edge_tts_stream(
                 })
         return buf, wbs
 
+    has_urdu_aeraab = voice.startswith("ur-") and bool(re.search(r"[\u064B-\u065F\u0670]", text or ""))
     for attempt in range(max_retries):
         for mode in ("full", "rate_pitch", "bare"):
             if mode == "bare" and attempt < 1:
                 continue
             try:
-                buf, wbs = await _run_comm(mode=mode)
+                buf, wbs = await _run_comm(mode=mode, strip_aeraab=has_urdu_aeraab and attempt >= 1)
                 if buf:
                     return buf, wbs
             except Exception as e:
