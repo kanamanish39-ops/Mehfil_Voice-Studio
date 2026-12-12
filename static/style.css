@@ -268,6 +268,78 @@ body {
   box-shadow: 0 0 0 1px #9A3412, 0 0 12px rgba(154, 52, 18, 0.18) !important;
 }
 
+.voice-grid-card.is-auditioning {
+  border-color: #B45309 !important;
+  box-shadow: 0 0 0 1px #B45309, 0 0 14px rgba(180, 83, 9, 0.25) !important;
+}
+
+.voice-audition-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.45rem;
+  height: 1.35rem;
+  border-radius: 0.375rem;
+  border: 1px solid rgba(154, 52, 18, 0.28);
+  background: #F2E8DA;
+  color: #7C2D12;
+  font-size: 11px;
+  line-height: 1;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.voice-audition-btn:hover {
+  background: #9A3412;
+  color: #FAF6EE;
+  border-color: #9A3412;
+  transform: scale(1.06);
+}
+
+.voice-audition-btn.is-playing {
+  background: #B45309;
+  color: #FAF6EE;
+  border-color: #9A3412;
+}
+
+.voice-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9px;
+  line-height: 1.25;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-weight: 600;
+  border: 1px solid rgba(154, 52, 18, 0.22);
+  background: rgba(242, 232, 218, 0.85);
+  color: #5C4B3E;
+  white-space: nowrap;
+}
+
+.voice-worker-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 9999px;
+  font-size: 8.5px;
+  line-height: 1.2;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-weight: 700;
+}
+
+.voice-worker-pill.is-online {
+  background: rgba(22, 163, 74, 0.12);
+  color: #166534;
+  border: 1px solid rgba(22, 163, 74, 0.35);
+}
+
+.voice-worker-pill.is-offline {
+  background: rgba(185, 28, 28, 0.10);
+  color: #991B1B;
+  border: 1px solid rgba(185, 28, 28, 0.30);
+}
+
 /* Soundscape Pill Buttons */
 .soundscape-pill {
   transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, box-shadow 0.2s ease;

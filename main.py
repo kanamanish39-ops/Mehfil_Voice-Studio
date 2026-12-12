@@ -377,6 +377,8 @@ async def get_config():
         "ffmpeg_path": FFMPEG_PATH,
         "emotions": EMOTION_PRESETS,
         "voices": catalog.get("voices", []),
+        "canonical_sample_sher": _get_canonical_sample_sher_safe(),
+        "voice_health": _get_voice_health_summary_safe(),
         "soundscapes": get_available_soundscapes(),
         "jay": jay_instance.get_profile(),
         "last_updated": catalog.get("last_updated"),
@@ -426,6 +428,28 @@ async def api_preview_soundscape(
         filename=f"preview_{bgm_path.name}"
     )
 
+def _get_canonical_sample_sher_safe() -> str:
+    try:
+        from backend.poetry_voice_trainer import get_canonical_sample_sher
+        return get_canonical_sample_sher()
+    except Exception:
+        return "क़यामत की ख़ामोशी में एक ग़ज़ल सुनाऊँ,\nइश्क़ की मंज़िल पर फ़रियाद लिख जाऊँ।"
+
+
+def _get_voice_health_summary_safe(force_probe: bool = False) -> dict:
+    try:
+        from backend.poetry_voice_trainer import get_male_personas
+        from backend.voice_cloner import get_dhruv_clone_worker_status
+        clone_stat = get_dhruv_clone_worker_status(force_probe=force_probe)
+        return {
+            "dhruv_cloned": clone_stat,
+            "male_personas_count": len(get_male_personas()),
+            "canonical_sample_sher": _get_canonical_sample_sher_safe(),
+        }
+    except Exception as exc:
+        return {"dhruv_cloned": {"online": False, "status": "Offline", "message": str(exc)}}
+
+
 @app.get("/api/voices")
 async def api_get_voices():
     """Returns the complete searchable catalog of Indian neural voices with poetic metadata."""
@@ -434,7 +458,35 @@ async def api_get_voices():
         "success": True,
         "last_updated": catalog.get("last_updated"),
         "total_count": catalog.get("total_count", len(catalog.get("voices", []))),
-        "voices": catalog.get("voices", [])
+        "voices": catalog.get("voices", []),
+        "canonical_sample_sher": _get_canonical_sample_sher_safe(),
+        "health": _get_voice_health_summary_safe(force_probe=False),
+    }
+
+
+@app.get("/api/voices/health")
+async def api_get_voices_health(force: bool = Query(False)):
+    """Live health-check endpoint for local/remote clone workers (Dhruv XTTS / F5-TTS / RVC)."""
+    from backend.poetry_voice_trainer import get_male_personas
+    from backend.voice_cloner import get_dhruv_clone_worker_status
+
+    clone_stat = get_dhruv_clone_worker_status(force_probe=force)
+    return {
+        "success": True,
+        "dhruv_cloned": clone_stat,
+        "canonical_sample_sher": _get_canonical_sample_sher_safe(),
+        "personas": [
+            {
+                "id": p["id"],
+                "short_name": p["short_name"],
+                "timbre_label": p.get("timbre_label"),
+                "native_script_label": p.get("native_script_label"),
+                "target_script": p.get("target_script"),
+                "engine_voice": p.get("engine_voice"),
+                "status": clone_stat["status"] if p["id"] == "dhruv_cloned" else "Online",
+            }
+            for p in get_male_personas()
+        ],
     }
 
 @app.get("/api/voices/audit-pronunciation")
@@ -567,7 +619,7 @@ async def api_upload_custom_voice(request: Request):
             manifest[resolved_id]["languages"] = ["hindi", "hinglish"] if is_arjun else [clean_lang.lower()]
             manifest[resolved_id]["locale"] = locale
             manifest[resolved_id]["is_cloned"] = True
-            manifest[resolved_id]["fallback_voice_id"] = "hi-IN-SwaraNeural" if clean_gender == "Female" else "hi-IN-MadhurNeural"
+            manifest[resolved_id]["fallback_voice_id"] = "hi-IN-SwaraNeural" if clean_gender == "Female" else None
             save_manifest(manifest)
 
         catalog = await refresh_voices_cache()
@@ -587,20 +639,22 @@ async def api_upload_custom_voice(request: Request):
 
 @app.get("/api/voices/preview")
 async def api_preview_voice(
-    voice_id: str = Query("hi-IN-MadhurNeural", description="Voice ID to preview"),
+    voice_id: str = Query("pandit_madhur", description="Voice ID to preview"),
     emotion: Optional[str] = Query("neutral", description="Emotion to audition"),
-    emotion_intensity: Optional[str] = Query("balanced", description="Emotion intensity")
+    emotion_intensity: Optional[str] = Query("balanced", description="Emotion intensity"),
+    sample_sher: Optional[bool] = Query(False, description="When true, recites canonical comparison sher dry")
 ):
     """
-    Returns a cached signature audition sample:
-    For cloned reference voices, serves the conditioned audio.
-    For neural voices, returns an expressive emotion audition.
+    Returns a cached signature audition sample (or canonical comparison sher when sample_sher=true).
+    Refuses silent fallback to Madhur if a clone worker is Offline.
     """
+    from backend.poetry_voice_trainer import VoiceWorkerOfflineError
     try:
         preview_path = await generate_voice_preview(
             voice_id,
             emotion=emotion or "neutral",
-            emotion_intensity=emotion_intensity or "balanced"
+            emotion_intensity=emotion_intensity or "balanced",
+            sample_sher=bool(sample_sher),
         )
         media_type = "audio/wav" if str(preview_path).endswith(".wav") else "audio/mpeg"
         return FileResponse(
@@ -608,30 +662,59 @@ async def api_preview_voice(
             media_type=media_type,
             filename=f"preview_{preview_path.name}"
         )
+    except VoiceWorkerOfflineError as woff:
+        raise HTTPException(status_code=503, detail=str(woff))
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Audition generation failed: {str(e)}")
+
+
+@app.get("/api/voices/sample-audition")
+async def api_voice_sample_audition(
+    voice_id: str = Query(..., description="Persona or voice ID to audition on canonical dry sher"),
+    force_refresh: bool = Query(False)
+):
+    """Dry-vocal side-by-side sample sher audition for Voice Character Cards."""
+    from backend.poetry_voice_trainer import VoiceWorkerOfflineError
+    from backend.voice_registry import generate_canonical_sher_audition
+    try:
+        preview_path = await generate_canonical_sher_audition(voice_id, force_refresh=force_refresh)
+        media_type = "audio/wav" if str(preview_path).endswith(".wav") else "audio/mpeg"
+        return FileResponse(
+            path=str(preview_path),
+            media_type=media_type,
+            filename=f"sher_audition_{preview_path.name}"
+        )
+    except VoiceWorkerOfflineError as woff:
+        raise HTTPException(status_code=503, detail=str(woff))
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Canonical sample sher audition failed: {str(e)}")
 
 @app.post("/api/voices/preview")
 async def api_preview_voice_post(
     req: Optional[VoicePreviewRequest] = None,
     voice_id: Optional[str] = Query(None),
     emotion: Optional[str] = Query(None),
-    emotion_intensity: Optional[str] = Query(None)
+    emotion_intensity: Optional[str] = Query(None),
+    sample_sher: Optional[bool] = Query(False)
 ):
     """
     POST endpoint for previewing voices with emotion selection.
-    Accepts JSON body {"voice_id": "dhruv", "emotion": "sad", "emotion_intensity": "expressive"}
+    Accepts JSON body {"voice_id": "ustad_salman", "emotion": "sad", "emotion_intensity": "expressive"}
     """
-    target_voice = (req.voice_id if req and req.voice_id else None) or voice_id or "hi-IN-MadhurNeural"
+    from backend.poetry_voice_trainer import VoiceWorkerOfflineError
+    target_voice = (req.voice_id if req and req.voice_id else None) or voice_id or "pandit_madhur"
     target_emotion = (req.emotion if req and req.emotion else None) or emotion or "neutral"
     target_intensity = (req.emotion_intensity if req and req.emotion_intensity else None) or emotion_intensity or "balanced"
     try:
         preview_path = await generate_voice_preview(
             target_voice,
             emotion=target_emotion,
-            emotion_intensity=target_intensity
+            emotion_intensity=target_intensity,
+            sample_sher=bool(sample_sher),
         )
         media_type = "audio/wav" if str(preview_path).endswith(".wav") else "audio/mpeg"
         return FileResponse(
@@ -639,6 +722,8 @@ async def api_preview_voice_post(
             media_type=media_type,
             filename=f"preview_{preview_path.name}"
         )
+    except VoiceWorkerOfflineError as woff:
+        raise HTTPException(status_code=503, detail=str(woff))
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
@@ -680,7 +765,15 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
     except Exception:
         pass
 
-    units = parse_into_recitation_units(effective_script, is_auto_format=False)
+    from backend.poetry_voice_trainer import VoiceWorkerOfflineError, parse_poetic_meter_units
+    from backend.voice_registry import resolve_voice_info
+
+    try:
+        resolved_voice_meta = resolve_voice_info(req.voice or "")
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+    units = parse_poetic_meter_units(effective_script, resolved_voice_meta)
     if not units or not any(u["type"] == "phrase" for u in units):
         raise HTTPException(status_code=400, detail="No readable poetic lines found in script.")
 
@@ -743,6 +836,9 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
             payload["lines"] = couplet_lines
             payload["full_poem"] = True
         return payload
+    except VoiceWorkerOfflineError as woff:
+        print(f"[TTS-WORKER-OFFLINE] {woff}")
+        raise HTTPException(status_code=503, detail=str(woff))
     except ValueError as ve:
         print(f"[TTS-ERROR] Validation/Voice error in _execute_recitation: {ve}")
         raise HTTPException(status_code=400, detail=str(ve))
@@ -1151,7 +1247,9 @@ async def _synthesize_dry_word_audition(
     from backend.voice_cloner import (
         _prepare_xtts_terminal_text,
         get_conditioned_voice_path,
+        get_dhruv_clone_worker_status,
         is_coqui_xtts_available,
+        synthesize_via_remote_clone_worker,
         synthesize_with_xtts_clone,
     )
     from backend.voice_profiles import apply_voice_profile_acoustic_signature, get_voice_acoustic_profile
@@ -1161,13 +1259,13 @@ async def _synthesize_dry_word_audition(
     if not clean_input:
         raise HTTPException(status_code=400, detail="Phonetic text is required.")
 
-    v_info = resolve_voice_info(voice_id or "hi-IN-MadhurNeural")
+    v_info = resolve_voice_info(voice_id or "")
     if v_info.get("engine") in ("local_veena", "local_svara"):
         from backend.local_indic_tts import is_local_indic_tts_available
 
         if not is_local_indic_tts_available():
-            v_info = resolve_local_indic_cloud_fallback(v_info)
-    vp_sig = get_voice_acoustic_profile(v_info.get("id") or v_info.get("synthesis_voice_id") or voice_id or "hi-IN-MadhurNeural")
+            v_info = resolve_local_indic_cloud_fallback(v_info, script_text=clean_input)
+    vp_sig = get_voice_acoustic_profile(v_info.get("id") or v_info.get("synthesis_voice_id") or voice_id or "")
 
     plan = _prepare_dry_audition_render_plan(
         clean_input=clean_input,
@@ -1197,24 +1295,38 @@ async def _synthesize_dry_word_audition(
     )
 
     if use_xtts:
-        if not is_coqui_xtts_available():
-            raise HTTPException(status_code=400, detail="XTTS-v2 clone engine is unavailable for preview.")
+        worker_stat = get_dhruv_clone_worker_status()
+        if not worker_stat["online"]:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Clone worker Offline for word preview ({worker_stat['message']}). Silent fallback to Madhur disabled.",
+            )
         slug = str(v_info.get("slug") or "dhruv")
-        ref_clip = get_conditioned_voice_path(slug) or find_local_clone_reference(slug)
-        decode_cfg = v_info.get("xtts_decode_config") or {}
-        xtts_txt = _prepare_xtts_terminal_text(tts_render_text)
-        phrase_seg = synthesize_with_xtts_clone(
-            text=xtts_txt,
-            latent_slug=slug,
-            wav_path=ref_clip,
-            temperature=prosody.xtts_temp,
-            top_k=int(decode_cfg.get("top_k", 45)),
-            top_p=float(decode_cfg.get("top_p", 0.82)),
-            repetition_penalty=float(decode_cfg.get("repetition_penalty", 8.0)),
-            length_penalty=float(decode_cfg.get("length_penalty", 1.0)),
-            speed=prosody.xtts_speed,
-            language=str(decode_cfg.get("language", "hi")),
-        )
+        if worker_stat["backend"] == "remote_worker":
+            phrase_seg = await asyncio.to_thread(
+                synthesize_via_remote_clone_worker,
+                text=tts_render_text,
+                slug=slug,
+                speed=prosody.xtts_speed,
+                pitch=prosody.final_pitch,
+                language="hi",
+            )
+        else:
+            ref_clip = get_conditioned_voice_path(slug) or find_local_clone_reference(slug)
+            decode_cfg = v_info.get("xtts_decode_config") or {}
+            xtts_txt = _prepare_xtts_terminal_text(tts_render_text)
+            phrase_seg = synthesize_with_xtts_clone(
+                text=xtts_txt,
+                latent_slug=slug,
+                wav_path=ref_clip,
+                temperature=prosody.xtts_temp,
+                top_k=int(decode_cfg.get("top_k", 45)),
+                top_p=float(decode_cfg.get("top_p", 0.82)),
+                repetition_penalty=float(decode_cfg.get("repetition_penalty", 8.0)),
+                length_penalty=float(decode_cfg.get("length_penalty", 1.0)),
+                speed=prosody.xtts_speed,
+                language=str(decode_cfg.get("language", "hi")),
+            )
     elif v_eng in ("local_veena", "local_svara"):
         from backend.local_indic_tts import apply_clean_atempo, synthesize_with_local_indic_llm
         family = "veena" if v_eng == "local_veena" else "svara"

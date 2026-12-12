@@ -48,7 +48,35 @@ const SOUNDSCAPES = [
 // Global State
 let allVoices = [];
 let voicesList = allVoices; // Global alias
-let selectedVoiceId = "hi-IN-MadhurNeural"; // Default to Madhur
+let selectedVoiceId = "pandit_madhur"; // Default canonical persona (zero silent Madhur fallback)
+let voiceSampleAuditionAudio = null;
+let voiceSampleAuditionCtrl = null;
+let voiceSampleAuditionVoiceId = "";
+
+const VOICE_CANONICAL_ALIAS_MAP = {
+  "hi-IN-MadhurNeural": "pandit_madhur",
+  "madhur": "pandit_madhur",
+  "ur-IN-SalmanNeural": "ustad_salman",
+  "salman": "ustad_salman",
+  "ur-PK-AsadNeural": "mirza_asad",
+  "asad": "mirza_asad",
+  "kabir-dramatic-narrator": "mirza_asad",
+  "kabir-dramatic": "mirza_asad",
+  "en-IN-PrabhatNeural": "kabir_mehfil",
+  "en-IN-AaravNeural": "kabir_mehfil",
+  "kabir": "kabir_mehfil",
+  "rohan": "kabir_mehfil",
+  "prabhat": "kabir_mehfil",
+  "aarav": "kabir_mehfil",
+  "dhruv": "dhruv_cloned",
+  "dhruv-narrator": "dhruv_cloned",
+  "dhruv-indian-narrator": "dhruv_cloned"
+};
+
+function resolveCanonicalVoiceId(id) {
+  const clean = String(id || "").trim();
+  return VOICE_CANONICAL_ALIAS_MAP[clean] || clean;
+}
 let activeVoiceFilter = "all";
 let activeVoiceSearch = "";
 let pinnedVoiceIds = []; // Backward compatible alias for mehfil_fav_voices
@@ -100,26 +128,34 @@ function sanitizeLocalStorage() {
     ]);
 
     const voiceMigrationMap = {
-      "dhruv": "dhruv-indian-narrator",
-      "dhruv-narrator": "dhruv-indian-narrator",
-      "kabir": "kabir-dramatic-narrator",
-      "kabir-dramatic": "kabir-dramatic-narrator",
-      "ur-PK-AsadNeural": "kabir-dramatic-narrator",
-      "asad": "kabir-dramatic-narrator",
-      "rohan": "en-IN-PrabhatNeural",
-      "prabhat": "en-IN-PrabhatNeural",
-      "aarav": "en-IN-AaravNeural",
-      "hi-IN-AaravNeural": "en-IN-AaravNeural",
+      "dhruv": "dhruv_cloned",
+      "dhruv-narrator": "dhruv_cloned",
+      "dhruv-indian-narrator": "dhruv_cloned",
+      "kabir": "kabir_mehfil",
+      "rohan": "kabir_mehfil",
+      "prabhat": "kabir_mehfil",
+      "en-IN-PrabhatNeural": "kabir_mehfil",
+      "aarav": "kabir_mehfil",
+      "hi-IN-AaravNeural": "kabir_mehfil",
+      "en-IN-AaravNeural": "kabir_mehfil",
+      "kabir-dramatic": "mirza_asad",
+      "kabir-dramatic-narrator": "mirza_asad",
+      "ur-PK-AsadNeural": "mirza_asad",
+      "asad": "mirza_asad",
+      "salman": "ustad_salman",
+      "ur-IN-SalmanNeural": "ustad_salman",
+      "madhur": "pandit_madhur",
+      "hi-IN-MadhurNeural": "pandit_madhur",
       "ananya": "en-IN-AnanyaNeural",
       "hi-IN-AnanyaNeural": "en-IN-AnanyaNeural",
       "en-IN-NeerjaExpressiveNeural": "en-IN-AnanyaNeural",
       "meera": "meera-classical",
       "kavya": "meera-classical",
       "hi-IN-KavyaNeural": "meera-classical",
-      "kunal": "jay-poetic-ai",
-      "hi-IN-KunalNeural": "jay-poetic-ai",
-      "rehaan": "kabir-dramatic-narrator",
-      "hi-IN-RehaanNeural": "kabir-dramatic-narrator"
+      "kunal": "mirza_asad",
+      "hi-IN-KunalNeural": "mirza_asad",
+      "rehaan": "mirza_asad",
+      "hi-IN-RehaanNeural": "mirza_asad"
     };
 
     const bgmMigrationMap = {
@@ -681,12 +717,19 @@ async function loadVoices(forceRefresh = false) {
       badge.innerText = `Synced • ${allVoices.length} Voices`;
     }
 
-    // Default to favorited voice, otherwise Madhur, then sync cleanly with active script
-    if (mehfil_fav_voices.length > 0 && allVoices.some(v => v.id === mehfil_fav_voices[0])) {
-      selectedVoiceId = mehfil_fav_voices[0];
-    } else if (!allVoices.some(v => v.id === selectedVoiceId)) {
-      if (allVoices.some(v => v.id === "hi-IN-MadhurNeural")) {
-        selectedVoiceId = "hi-IN-MadhurNeural";
+    // Default to favorited voice, otherwise Pandit Madhur / Ustad Salman, then sync cleanly with active script
+    selectedVoiceId = resolveCanonicalVoiceId(selectedVoiceId);
+    if (mehfil_fav_voices.length > 0) {
+      const favCanon = resolveCanonicalVoiceId(mehfil_fav_voices[0]);
+      if (allVoices.some(v => v.id === favCanon)) {
+        selectedVoiceId = favCanon;
+      }
+    }
+    if (!allVoices.some(v => v.id === selectedVoiceId)) {
+      if (allVoices.some(v => v.id === "pandit_madhur")) {
+        selectedVoiceId = "pandit_madhur";
+      } else if (allVoices.some(v => v.id === "ustad_salman")) {
+        selectedVoiceId = "ustad_salman";
       } else if (allVoices.length > 0) {
         selectedVoiceId = allVoices[0].id;
       }
@@ -821,11 +864,17 @@ function getFilteredAndSortedVoices() {
     if (a.is_poetic_pick && !b.is_poetic_pick) return -1;
     if (!a.is_poetic_pick && b.is_poetic_pick) return 1;
 
-    // c. Signature default voices (Jay and Madhur) tie-breaker
-    if (a.id === "jay-poetic-ai") return -1;
-    if (b.id === "jay-poetic-ai") return 1;
-    if (a.id === "hi-IN-MadhurNeural") return -1;
-    if (b.id === "hi-IN-MadhurNeural") return 1;
+    // c. Flagship Distinct Male Personas tie-breaker
+    const flagshipOrder = {
+      ustad_salman: 0,
+      mirza_asad: 1,
+      pandit_madhur: 2,
+      kabir_mehfil: 3,
+      dhruv_cloned: 4
+    };
+    const aRank = Object.prototype.hasOwnProperty.call(flagshipOrder, a.id) ? flagshipOrder[a.id] : 99;
+    const bRank = Object.prototype.hasOwnProperty.call(flagshipOrder, b.id) ? flagshipOrder[b.id] : 99;
+    if (aRank !== bRank) return aRank - bRank;
 
     // d. Poetic score descending
     if ((b.poetic_score || 0) !== (a.poetic_score || 0)) {
@@ -840,19 +889,33 @@ function getFilteredAndSortedVoices() {
 }
 
 function getVoiceArchetypeLabel(voice) {
-  const timbre = voice.timbre_profile || "";
+  if (voice?.timbre_label) return voice.timbre_label;
+  const timbre = voice?.timbre_profile || "";
   const isFemale = (getVoiceGender(voice) === "Female");
-  if (timbre === "baritone_heavy") return "Baritone";
-  if (timbre === "storyteller_warm") return isFemale ? "Warm Mezzo" : "Dastango";
-  if (timbre === "romantic_tenor") return "Tenor";
-  if (timbre === "classical_orator") return "Orator";
+  if (timbre === "baritone_heavy") return "Deep Baritone";
+  if (timbre === "storyteller_warm") return isFemale ? "Warm Mezzo" : "Crisp Sahitya";
+  if (timbre === "romantic_tenor") return "Intimate Hinglish";
+  if (timbre === "classical_orator") return "Velvet Ghazal";
+  if (timbre === "baritone_poetic") return "Custom Clone";
   if (timbre === "lyrical_soprano") return "Lyrical Soprano";
   if (timbre === "expressive_alto") return "Contralto";
   if (timbre === "expressive_soprano") return "Soprano";
   return isFemale ? "Soprano" : "Baritone";
 }
 
-// Render Voice Explorer Grid Cards with Group Section Dividers
+function getVoiceNativeScriptBadge(voice) {
+  if (voice?.native_script_label) return voice.native_script_label;
+  const ts = String(voice?.target_script || "").toLowerCase();
+  if (ts === "urdu") return "Urdu Nastaliq";
+  if (ts === "devanagari") return "Dotted Devanagari";
+  if (ts === "hinglish") return "Indian Hinglish";
+  const lang = getVoiceLanguage(voice);
+  if (lang === "Urdu") return "Urdu Nastaliq";
+  if (lang === "Hinglish") return "Indian Hinglish";
+  return "Dotted Devanagari";
+}
+
+// Render Voice Character Cards Grid (Timbre + Native Script Engine + Dry Sample Audition + Worker Status)
 function renderVoiceCards() {
   const container = document.getElementById("voiceCardsList");
   if (!container) return;
@@ -887,39 +950,61 @@ function renderVoiceCards() {
   }
 
   let cardsHtml = "";
+  const activeCanonicalId = resolveCanonicalVoiceId(selectedVoiceId);
 
   filtered.forEach(voice => {
-    const isSelected = (voice.id === selectedVoiceId);
+    const isSelected = (voice.id === activeCanonicalId || voice.id === selectedVoiceId);
+    const isAuditioning = (voice.id === voiceSampleAuditionVoiceId);
     const isPinned = mehfil_fav_voices.includes(voice.id);
     const vGender = getVoiceGender(voice);
     const vLang = getVoiceLanguage(voice);
     const displayName = voice.short_name || voice.name || voice.id;
-    const archetype = getVoiceArchetypeLabel(voice);
-    const semitones = (voice.pitch_semitones !== undefined && voice.pitch_semitones !== null)
-      ? (voice.pitch_semitones > 0 ? `+${voice.pitch_semitones}st` : `${voice.pitch_semitones}st`)
+    const timbreLabel = getVoiceArchetypeLabel(voice);
+    const scriptEngineLabel = getVoiceNativeScriptBadge(voice);
+    const hasWorkerStatus = Boolean(voice.worker_status || voice.is_cloned || voice.id === "dhruv_cloned");
+    const isWorkerOnline = Boolean(voice.worker_online || String(voice.worker_status || "").toLowerCase() === "online");
+    const workerBadgeHtml = hasWorkerStatus
+      ? `<span class="voice-worker-pill ${isWorkerOnline ? "is-online" : "is-offline"}" data-worker-status="${isWorkerOnline ? "Online" : "Offline"}" title="${escapeHtmlAttr(voice.worker_message || (isWorkerOnline ? "Clone Worker Online" : "Clone Worker Offline — zero silent fallback to Madhur"))}">${isWorkerOnline ? "🟢 Online" : "🔴 Offline"}</span>`
       : "";
+
     const metaTitle = [
       voice.name || displayName,
       `${vGender} • ${vLang}`,
-      `${archetype}${semitones ? ` (${semitones})` : ""}`,
+      `${timbreLabel} • ${scriptEngineLabel}`,
       voice.persona || ""
     ].filter(Boolean).join(" — ");
 
     cardsHtml += `
-      <div class="voice-grid-card px-2 py-1 rounded-lg transition flex items-center justify-between gap-1 ${
+      <div class="voice-grid-card px-2 py-1.5 rounded-lg transition flex flex-col gap-1 ${
         isSelected ? "is-selected" : ""
-      }" title="${escapeHtmlAttr(metaTitle)}">
-        <button type="button" onclick="selectVoice('${escapeJsArg(voice.id)}')" aria-pressed="${isSelected}"
-          aria-label="${escapeHtmlAttr(metaTitle)}"
-          class="flex-1 min-w-0 text-left text-xs truncate cursor-pointer py-0.5 rounded ${isSelected ? "text-[#1F1A17] font-bold" : "text-[#4A3D33] font-medium"}">
-          ${escapeHtmlAttr(displayName)}
-        </button>
-        <button type="button" onclick="toggleFavVoice('${escapeJsArg(voice.id)}', event)" aria-pressed="${isPinned}"
-          aria-label="${isPinned ? "Remove" : "Set"} ${escapeHtmlAttr(displayName)} as favorite voice"
-          title="${isPinned ? "Unpin favorite voice" : "Set as favorite voice (deselects previous)"}"
-          class="fav-star-btn text-[11px] leading-none shrink-0 transition cursor-pointer ${isPinned ? "is-fav" : "not-fav"}">
-          ${isPinned ? "★" : "☆"}
-        </button>
+      } ${isAuditioning ? "is-auditioning" : ""}" data-voice-card-id="${escapeHtmlAttr(voice.id)}" title="${escapeHtmlAttr(metaTitle)}">
+        <div class="flex items-center justify-between gap-1 min-w-0">
+          <button type="button" onclick="selectVoice('${escapeJsArg(voice.id)}')" aria-pressed="${isSelected}"
+            aria-label="${escapeHtmlAttr(metaTitle)}"
+            class="flex-1 min-w-0 text-left text-xs truncate cursor-pointer py-0.5 rounded ${isSelected ? "text-[#1F1A17] font-bold" : "text-[#4A3D33] font-semibold"}">
+            ${escapeHtmlAttr(displayName)}
+          </button>
+          <div class="flex items-center gap-1 shrink-0">
+            ${workerBadgeHtml}
+            <button type="button" onclick="auditionVoiceCharacterSample('${escapeJsArg(voice.id)}', this, event)"
+              data-audition-voice="${escapeHtmlAttr(voice.id)}"
+              aria-label="Audition ${escapeHtmlAttr(displayName)} dry canonical sample sher"
+              title="Hear dry-vocal canonical sample sher in ${escapeHtmlAttr(displayName)}"
+              class="voice-audition-btn ${isAuditioning ? "is-playing" : ""} cursor-pointer">
+              <span class="voice-aud-icon">${isAuditioning ? "⏳" : "🔊"}</span>
+            </button>
+            <button type="button" onclick="toggleFavVoice('${escapeJsArg(voice.id)}', event)" aria-pressed="${isPinned}"
+              aria-label="${isPinned ? "Remove" : "Set"} ${escapeHtmlAttr(displayName)} as favorite voice"
+              title="${isPinned ? "Unpin favorite voice" : "Set as favorite voice"}"
+              class="fav-star-btn text-[11px] leading-none shrink-0 transition cursor-pointer ${isPinned ? "is-fav" : "not-fav"}">
+              ${isPinned ? "★" : "☆"}
+            </button>
+          </div>
+        </div>
+        <div class="flex items-center flex-wrap gap-1 min-w-0">
+          <span class="voice-meta-pill" title="Vocal Timbre">${escapeHtmlAttr(timbreLabel)}</span>
+          <span class="voice-meta-pill" title="Native Script Engine">${escapeHtmlAttr(scriptEngineLabel)}</span>
+        </div>
       </div>
     `;
   });
@@ -928,8 +1013,74 @@ function renderVoiceCards() {
 }
 
 function selectVoice(voiceId) {
-  selectedVoiceId = voiceId;
+  selectedVoiceId = resolveCanonicalVoiceId(voiceId);
   renderVoiceCards();
+}
+
+async function auditionVoiceCharacterSample(voiceId, btnEl, event) {
+  if (event) event.stopPropagation();
+  const targetId = resolveCanonicalVoiceId(voiceId);
+
+  if (voiceSampleAuditionAudio) {
+    try {
+      voiceSampleAuditionAudio.pause();
+      voiceSampleAuditionAudio.currentTime = 0;
+    } catch (_) {}
+    voiceSampleAuditionAudio = null;
+  }
+  if (voiceSampleAuditionCtrl) {
+    try { voiceSampleAuditionCtrl.abort(); } catch (_) {}
+    voiceSampleAuditionCtrl = null;
+  }
+
+  voiceSampleAuditionVoiceId = targetId;
+  renderVoiceCards();
+
+  const ctrl = new AbortController();
+  voiceSampleAuditionCtrl = ctrl;
+
+  try {
+    const res = await fetch(`/api/voices/sample-audition?voice_id=${encodeURIComponent(targetId)}`, {
+      signal: ctrl.signal
+    });
+    if (!res.ok) {
+      let errMsg = `Voice sample audition failed (HTTP ${res.status})`;
+      try {
+        const errJson = await res.json();
+        if (errJson?.detail) errMsg = errJson.detail;
+      } catch (_) {}
+      throw new Error(errMsg);
+    }
+
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
+    const audio = new Audio(objUrl);
+    voiceSampleAuditionAudio = audio;
+
+    const cleanup = () => {
+      if (voiceSampleAuditionAudio === audio) {
+        voiceSampleAuditionAudio = null;
+      }
+      if (voiceSampleAuditionVoiceId === targetId) {
+        voiceSampleAuditionVoiceId = "";
+        renderVoiceCards();
+      }
+      URL.revokeObjectURL(objUrl);
+    };
+
+    audio.addEventListener("ended", cleanup);
+    audio.addEventListener("error", cleanup);
+    await audio.play();
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+    voiceSampleAuditionVoiceId = "";
+    renderVoiceCards();
+    if (typeof showErrorToast === "function") {
+      showErrorToast(err?.message || "Failed to play voice sample audition.");
+    } else {
+      console.error("[VoiceSampleAudition]", err);
+    }
+  }
 }
 
 function toggleFavVoice(voiceId, e) {
@@ -1407,9 +1558,9 @@ function ensureSelectedVoiceMatchesLanguage(targetLang) {
   const pool = genderPool.length > 0 ? genderPool : matchingLang;
 
   const preferredOrder = {
-    hindi: ["hi-IN-MadhurNeural", "jay-poetic-ai", "dhruv-indian-narrator", "hi-IN-SwaraNeural", "meera-classical"],
-    urdu: ["kabir-dramatic-narrator", "ur-IN-SalmanNeural", "ur-IN-GulNeural", "ur-PK-UzmaNeural"],
-    hinglish: ["en-IN-AaravNeural", "en-IN-PrabhatNeural", "en-IN-AnanyaNeural", "en-IN-NeerjaNeural"]
+    hindi: ["pandit_madhur", "dhruv_cloned", "hi-IN-SwaraNeural", "meera-classical"],
+    urdu: ["ustad_salman", "mirza_asad", "ur-IN-GulNeural", "ur-PK-UzmaNeural"],
+    hinglish: ["kabir_mehfil", "en-IN-AnanyaNeural", "en-IN-NeerjaNeural"]
   }[targetLower] || [];
 
   for (const pid of preferredOrder) {
@@ -3567,7 +3718,7 @@ function _getActiveVoiceMeta() {
   const rate = parseFloat(document.getElementById("speedSlider")?.value || "0.90");
   const pitch = parseInt(document.getElementById("pitchSlider")?.value || "-5", 10);
   return {
-    voiceId: selectedVoiceId || "hi-IN-MadhurNeural",
+    voiceId: resolveCanonicalVoiceId(selectedVoiceId || "pandit_madhur"),
     voiceEngine,
     rate: Number.isFinite(rate) ? rate : 0.90,
     pitch: Number.isFinite(pitch) ? pitch : -5,

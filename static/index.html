@@ -545,7 +545,7 @@
             <span class="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-[#7A6858] text-xs">
               🔍
             </span>
-            <input type="text" id="voiceSearchInput" oninput="onVoiceSearch()" placeholder="Search Madhur, Agastya, Kavya, Svara, Urdu, Hinglish..."
+            <input type="text" id="voiceSearchInput" oninput="onVoiceSearch()" placeholder="Search Ustad Salman, Mirza Asad, Madhur, Kabir, Dhruv, Urdu..."
               class="w-full bg-[#F2E8DA] border border-[#D6C7B2] focus:border-[#9A3412] focus:ring-1 focus:ring-[#9A3412]/30 rounded-lg pl-7 pr-7 py-1 text-xs text-[#1F1A17] placeholder-[#7A6858]/70 outline-none transition font-mono">
             <button id="clearVoiceSearch" onclick="clearVoiceSearch()" class="hidden absolute inset-y-0 right-0 pr-2.5 flex items-center text-[#7A6858] hover:text-[#1F1A17] text-xs">
               ✕
@@ -606,8 +606,8 @@
           </div>
         </div>
 
-        <!-- Scrollable Compact Name-Only Voice Grid -->
-        <div id="voiceCardsList" class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 content-start flex-1 min-h-0 max-h-[210px] lg:max-h-none overflow-y-auto pr-1 custom-scrollbar">
+        <!-- Scrollable Voice Character Cards Grid (Timbre + Native Script + Dry Sample Audition) -->
+        <div id="voiceCardsList" class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 content-start flex-1 min-h-0 max-h-[240px] lg:max-h-none overflow-y-auto pr-1 custom-scrollbar">
           <!-- Dynamically rendered by app.js with top-pinned favorites -->
         </div>
       </section>
@@ -850,7 +850,7 @@
       <!-- Voice & Mix Summary Strip -->
       <div id="outputMetaBadge" class="bg-[#F2E8DA] p-2.5 rounded-xl border border-[#D6C7B2] font-mono text-xs space-y-1 shrink-0">
         <div class="flex items-center justify-between text-[#1F1A17] font-bold flex-wrap gap-2">
-          <span id="metaVoiceRendered" class="truncate max-w-full min-w-0">Voice: Madhur (hi-IN-MadhurNeural)</span>
+          <span id="metaVoiceRendered" class="truncate max-w-full min-w-0">Voice: Madhur (pandit_madhur)</span>
           <span id="metaScriptRouting" class="bg-[#FAF6EE] text-[#4A3D33] px-2 py-0.5 rounded border border-[#D6C7B2] text-[10px]">Devanagari</span>
         </div>
         <div class="flex items-center justify-between text-[11px] text-[var(--studio-muted)] flex-wrap gap-2 pt-1 border-t border-[var(--studio-border)]">

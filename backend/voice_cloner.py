@@ -33,9 +33,9 @@ from backend.config import BASE_DIR, DATA_DIR, FFMPEG_PATH, VOICES_DIR
 
 logger = logging.getLogger("mehfil.voice_cloner")
 
-DHRUV_CANONICAL_ID = "dhruv-indian-narrator"
+DHRUV_CANONICAL_ID = "dhruv_cloned"
+DHRUV_LEGACY_ID = "dhruv-indian-narrator"
 ARJUN_CANONICAL_ID = "arjun-clipchamp"
-DHRUV_NON_MADHUR_FALLBACK = "ur-PK-AsadNeural"
 XTTS_LATENT_VERSION = 2
 DHRUV_XTTS_DECODE_DEFAULTS = {
     "temperature": 0.52,
@@ -49,6 +49,114 @@ DHRUV_XTTS_DECODE_DEFAULTS = {
 
 _XTTS_MODEL_SINGLETON = None
 _XTTS_LOAD_FAILED = False
+
+
+def _resolve_clone_worker_url() -> str:
+    for env_key in ("CLONE_WORKER_URL", "COLAB_TTS_URL", "XTTS_WORKER_URL", "RVC_WORKER_URL"):
+        val = (os.environ.get(env_key) or "").strip().rstrip("/")
+        if val:
+            return val
+    return ""
+
+
+_REMOTE_WORKER_PROBE_CACHE: Dict[str, Any] = {"url": "", "ts": 0.0, "online": False, "reason": ""}
+
+
+def get_dhruv_clone_worker_status(force_probe: bool = False) -> Dict[str, Any]:
+    """
+    Checks live health status of Dhruv's local GPU XTTS-v2 or remote Colab clone worker.
+    Never triggers heavy model download or crashes in serverless CPU environments.
+    """
+    ref_clip = None
+    for ext in AUDIO_EXTENSIONS:
+        cand = VOICES_DIR / f"dhruv{ext}"
+        if cand.exists() and cand.stat().st_size > 1000:
+            ref_clip = cand
+            break
+    cond_wav = CONDITIONED_DIR / "dhruv.wav"
+    has_ref = bool(ref_clip or (cond_wav.exists() and cond_wav.stat().st_size > 1000))
+
+    worker_url = _resolve_clone_worker_url()
+    if worker_url:
+        now = time.monotonic()
+        if not force_probe and _REMOTE_WORKER_PROBE_CACHE["url"] == worker_url and (now - _REMOTE_WORKER_PROBE_CACHE["ts"]) < 15.0:
+            remote_ok = bool(_REMOTE_WORKER_PROBE_CACHE["online"])
+            reason = str(_REMOTE_WORKER_PROBE_CACHE["reason"])
+        else:
+            remote_ok = False
+            reason = "Remote clone worker unreachable"
+            try:
+                import requests
+                resp = requests.get(f"{worker_url}/health", timeout=2.0)
+                if resp.status_code < 400:
+                    remote_ok = True
+                    reason = "Remote Colab/GPU clone worker online"
+                else:
+                    reason = f"Remote worker HTTP {resp.status_code}"
+            except Exception as exc:
+                reason = f"Remote clone worker offline: {exc}"
+            _REMOTE_WORKER_PROBE_CACHE.update({"url": worker_url, "ts": now, "online": remote_ok, "reason": reason})
+
+        return {
+            "online": remote_ok,
+            "status": "Online" if remote_ok else "Offline",
+            "backend": "remote_worker" if remote_ok else "offline",
+            "worker_url": worker_url,
+            "reference_clip_found": has_ref,
+            "message": reason,
+        }
+
+    xtts_ready = is_coqui_xtts_available() and has_ref
+    if xtts_ready:
+        return {
+            "online": True,
+            "status": "Online",
+            "backend": "xtts_local",
+            "worker_url": "",
+            "reference_clip_found": has_ref,
+            "message": "Local Coqui XTTS-v2 worker online with dhruv reference clip",
+        }
+
+    if not is_coqui_xtts_available():
+        msg = "Offline (local XTTS-v2/F5-TTS/RVC not installed and CLONE_WORKER_URL not configured)"
+    else:
+        msg = "Offline (dhruv reference audio clip missing in backend/voices/)"
+    return {
+        "online": False,
+        "status": "Offline",
+        "backend": "offline",
+        "worker_url": "",
+        "reference_clip_found": has_ref,
+        "message": msg,
+    }
+
+
+def synthesize_via_remote_clone_worker(
+    *,
+    text: str,
+    slug: str = "dhruv",
+    speed: float = 0.96,
+    pitch: int = 1,
+    language: str = "hi",
+) -> AudioSegment:
+    """Invokes configured remote Colab/GPU clone worker (XTTS / F5-TTS / RVC) for cloned voices."""
+    worker_url = _resolve_clone_worker_url()
+    if not worker_url:
+        raise RuntimeError("No CLONE_WORKER_URL / COLAB_TTS_URL configured for remote clone worker.")
+
+    import requests
+
+    resp = requests.post(
+        f"{worker_url}/synthesize",
+        json={"text": text, "voice_slug": slug, "speed": speed, "pitch": pitch, "language": language},
+        timeout=45,
+    )
+    if resp.status_code >= 400 or not resp.content:
+        raise RuntimeError(f"Clone worker HTTP {resp.status_code}: {resp.text[:200]}")
+
+    ctype = (resp.headers.get("content-type") or "").lower()
+    fmt = "mp3" if "mpeg" in ctype or "mp3" in ctype else "wav"
+    return AudioSegment.from_file(io.BytesIO(resp.content), format=fmt).set_frame_rate(44100).set_channels(1)
 
 
 def is_coqui_xtts_available() -> bool:
@@ -582,9 +690,6 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
 
     for file_path in sorted(found_files, key=lambda p: p.name.lower()):
         voice_id, latent_slug, clean_name = _canonical_clone_identity(file_path)
-        # Skip Dhruv reference clips so Dhruv uses its clean original Edge-TTS neural voice
-        if voice_id == DHRUV_CANONICAL_ID or latent_slug == "dhruv":
-            continue
         if voice_id in active_voices:
             continue
 
@@ -633,7 +738,7 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
             latent_ready_path, latent_status = ensure_xtts_speaker_latent(latent_slug, cond_path, force=(file_hash != prev_hash))
             is_dhruv = (voice_id == DHRUV_CANONICAL_ID)
             is_arjun = (voice_id == ARJUN_CANONICAL_ID)
-            fallback_voice = DHRUV_NON_MADHUR_FALLBACK if is_dhruv else "hi-IN-MadhurNeural"
+            fallback_voice = None if is_dhruv else "hi-IN-SwaraNeural"
 
             if is_dhruv:
                 v_name = "Dhruv (ध्रुव)"
@@ -680,26 +785,34 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
                 "gender": "Female" if any(w in voice_id for w in ["female", "swara", "neerja", "priya", "gul", "uzma", "meera"]) else "Male",
                 "language": "Hindi",
                 "languages": v_langs,
-                "engine": "XTTS-v2-Clone" if (xtts_available and latent_ready_path) else "cloned",
+                "engine": "XTTS-v2-Clone" if (is_dhruv or (xtts_available and latent_ready_path)) else "cloned",
                 "is_cloned": True,
+                "use_xtts": True if is_dhruv else bool(xtts_available and latent_ready_path),
                 "fallback_voice_id": fallback_voice,
                 "fallback_neural_voice": fallback_voice,
                 "xtts_decode_config": dict(DHRUV_XTTS_DECODE_DEFAULTS),
-                "timbre": v_timbre if (xtts_available and latent_ready_path) else f"{v_short} • {cond_mode}",
+                "timbre": v_timbre if (xtts_available and latent_ready_path) else f"{v_short} • XTTS / RVC Worker",
+                "timbre_label": "Custom Clone" if is_dhruv else f"{clean_name} Clone",
+                "native_script_label": "XTTS / RVC Worker" if is_dhruv else "Cloned Reference",
                 "timbre_profile": "baritone_poetic" if (is_dhruv or is_arjun) else "cloned_reference",
                 "is_poetic_pick": True,
                 "poetic_score": 99 if (is_dhruv or is_arjun) else 97,
-                "badge": "XTTS-V2 • CLONED" if (xtts_available and latent_ready_path) else "CLONE • INSTALL XTTS",
+                "badge": "XTTS-V2 • CLONED" if (xtts_available and latent_ready_path) else "CLONE WORKER • OFFLINE",
                 "tags": v_tags
             }
+            if is_dhruv:
+                _dw_stat = get_dhruv_clone_worker_status()
+                entry["worker_status"] = _dw_stat["status"]
+                entry["worker_online"] = _dw_stat["online"]
+                entry["badge"] = "CLONE WORKER • ONLINE" if _dw_stat["online"] else "CLONE WORKER • OFFLINE"
         else:
             # Retain cached metadata & ensure latent/fallback invariants hold (never Madhur for Dhruv!)
             entry = prev_entry.copy()
             is_dhruv = (voice_id == DHRUV_CANONICAL_ID)
             is_arjun = (voice_id == ARJUN_CANONICAL_ID)
-            fallback_voice = DHRUV_NON_MADHUR_FALLBACK if is_dhruv else entry.get("fallback_voice_id", "hi-IN-MadhurNeural")
-            if is_dhruv and fallback_voice == "hi-IN-MadhurNeural":
-                fallback_voice = DHRUV_NON_MADHUR_FALLBACK
+            fallback_voice = None if is_dhruv else entry.get("fallback_voice_id")
+            if is_dhruv:
+                fallback_voice = None
             latent_ready_path, latent_status = ensure_xtts_speaker_latent(latent_slug, cond_wav, force=False)
             entry.update({
                 "id": voice_id,
@@ -716,6 +829,21 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
                 "xtts_decode_config": dict(DHRUV_XTTS_DECODE_DEFAULTS),
                 "is_cloned": True,
             })
+            if is_dhruv:
+                _dw_stat = get_dhruv_clone_worker_status()
+                entry.update({
+                    "name": "Dhruv (ध्रुव) — Custom Neural Cloned Reciter",
+                    "short_name": "Dhruv",
+                    "display_name": "Dhruv (ध्रुव) — Custom Neural Cloned Reciter",
+                    "engine": "XTTS-v2-Clone",
+                    "synthesis_voice_id": "XTTS-v2-Clone",
+                    "use_xtts": True,
+                    "timbre_label": "Custom Clone",
+                    "native_script_label": "XTTS / RVC Worker",
+                    "worker_status": _dw_stat["status"],
+                    "worker_online": _dw_stat["online"],
+                    "badge": "CLONE WORKER • ONLINE" if _dw_stat["online"] else "CLONE WORKER • OFFLINE",
+                })
             if is_arjun:
                 entry.setdefault("languages", ["hindi", "hinglish"])
 
@@ -736,9 +864,8 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
 
 def get_conditioned_voice_path(voice_id: str) -> Optional[Path]:
     """Retrieves the conditioned reference .wav file path for a given cloned voice."""
-    if re.search(r"d\s*h?\s*r\s*u\s*v", str(voice_id or "").lower()):
-        return None
-    cond_path = CONDITIONED_DIR / f"{voice_id}.wav"
+    norm_id = "dhruv" if re.search(r"d\s*h?\s*r\s*u\s*v", str(voice_id or "").lower()) else str(voice_id or "").strip()
+    cond_path = CONDITIONED_DIR / f"{norm_id}.wav"
     if cond_path.exists() and cond_path.stat().st_size > 1000:
         return cond_path
     return None
@@ -749,12 +876,11 @@ def get_voice_preview_path(voice_id: str) -> Optional[Path]:
     Retrieves the audition sample path for POST /api/voices/preview.
     Prefers web-optimized data/previews/<slug>.mp3, falls back to .wav.
     """
-    if re.search(r"d\s*h?\s*r\s*u\s*v", str(voice_id or "").lower()):
-        return None
-    mp3_preview = PREVIEWS_DIR / f"{voice_id}.mp3"
+    norm_id = "dhruv" if re.search(r"d\s*h?\s*r\s*u\s*v", str(voice_id or "").lower()) else str(voice_id or "").strip()
+    mp3_preview = PREVIEWS_DIR / f"{norm_id}.mp3"
     if mp3_preview.exists() and mp3_preview.stat().st_size > 500:
         return mp3_preview
-    cond_wav = CONDITIONED_DIR / f"{voice_id}.wav"
+    cond_wav = CONDITIONED_DIR / f"{norm_id}.wav"
     if cond_wav.exists() and cond_wav.stat().st_size > 1000:
         return cond_wav
     return None

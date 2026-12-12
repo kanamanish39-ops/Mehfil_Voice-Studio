@@ -15,75 +15,152 @@ from backend.config import FFMPEG_PATH
 
 # Distinct calibration per voice (never assign identical settings across two cards)
 DISTINCT_VOICE_ACOUSTIC_PROFILES: Dict[str, Dict[str, Any]] = {
-    # --- MALE VOICE ROSTER ---
-    # 1. Madhur: Pure uncolored Akashvani Sahityik Hindi reader (zero DSP filters)
-    "hi-IN-MadhurNeural": {
-        "synthesis_voice_id": "hi-IN-MadhurNeural",
-        "rate_offset": 0,
-        "pitch_offset": 0,
+    # --- 5 DISTINCT SIGNATURE MALE POETRY PERSONAS ---
+    # 1. Ustad Salman: Classical Lucknowi Ghazal & Taht-ul-Lafz (ur-IN-SalmanNeural)
+    "ustad_salman": {
+        "synthesis_voice_id": "ur-IN-SalmanNeural",
+        "target_script": "urdu",
+        "rate_offset": -14,
+        "pitch_offset": -4,
         "waqfa_scale": 1.00,
-        "eq_filter": "",
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=75,equalizer=f=180:t=q:w=1.1:g=2.5,aecho=0.8:0.88:28:0.12",
+        "compiler": "ur_script",
+    },
+    # 2. Mirza Asad: Deep Baritone Dehlavi Nazm & Marsiya (ur-PK-AsadNeural)
+    "mirza_asad": {
+        "synthesis_voice_id": "ur-PK-AsadNeural",
+        "target_script": "urdu",
+        "rate_offset": -18,
+        "pitch_offset": -7,
+        "waqfa_scale": 1.00,
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=65,equalizer=f=130:t=q:w=1.0:g=3.5,treble=g=-2.5:f=5500,atempo=0.9535",
+        "compiler": "ur_script",
+    },
+    # 3. Madhur: Shuddh Hindi Kavita & Sahitya (hi-IN-MadhurNeural)
+    "pandit_madhur": {
+        "synthesis_voice_id": "hi-IN-MadhurNeural",
+        "target_script": "devanagari",
+        "rate_offset": -10,
+        "pitch_offset": -1,
+        "waqfa_scale": 1.00,
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=85,equalizer=f=3000:t=q:w=1.2:g=1.5",
         "compiler": "hi_in_sahityik",
     },
-    # 2. Jay: Dilli-Awadhi Hindustani Shayar (chest warmth + lingering couplet cadence 650/1500ms)
+    "hi-IN-MadhurNeural": {
+        "synthesis_voice_id": "hi-IN-MadhurNeural",
+        "target_script": "devanagari",
+        "rate_offset": -10,
+        "pitch_offset": -1,
+        "waqfa_scale": 1.00,
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=85,equalizer=f=3000:t=q:w=1.2:g=1.5",
+        "compiler": "hi_in_sahityik",
+    },
+    # 4. Kabir: Youthful Late-Night Hinglish & Acoustic Shayari (en-IN-PrabhatNeural + close-mic proximity EQ)
+    "kabir_mehfil": {
+        "synthesis_voice_id": "en-IN-PrabhatNeural",
+        "target_script": "hinglish",
+        "rate_offset": -8,
+        "pitch_offset": 3,
+        "waqfa_scale": 1.00,
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=120,equalizer=f=190:t=q:w=1.0:g=-2.5,equalizer=f=3200:t=q:w=1.2:g=1.8",
+        "compiler": "en_in_roman",
+    },
+    # 5. Dhruv: Custom Neural / Local Cloned Reciter (XTTS-v2 / F5-TTS / RVC worker; never falls back to Madhur)
+    "dhruv_cloned": {
+        "synthesis_voice_id": "XTTS-v2-Clone",
+        "target_script": "devanagari",
+        "rate_offset": -4,
+        "pitch_offset": 1,
+        "waqfa_scale": 1.00,
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=80,equalizer=f=240:t=q:w=1.1:g=1.8,equalizer=f=2600:t=q:w=1.2:g=1.4",
+        "xtts_eq_filter": "highpass=f=80,equalizer=f=240:t=q:w=1.1:g=1.8,equalizer=f=2600:t=q:w=1.2:g=1.4",
+        "compiler": "xtts_v2",
+    },
+    # Legacy alias profiles (kept distinct & aligned)
     "jay-poetic-ai": {
         "preferred_actors": ["hi-IN-ArjunNeural", "hi-IN-KunalNeural", "hi-IN-MadhurNeural"],
         "rate_offset": -7,
         "pitch_offset": -4,
         "waqfa_scale": 1.00,
-        "misra_pause_override": 650,
-        "sher_pause_override": 1500,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
         "eq_filter": "equalizer=f=160:t=q:w=1.0:g=4.0,treble=g=-2.5:f=4200",
         "compiler": "hi_in_jay",
     },
-    # 3. Dhruv: Original Intimate Close-Mic Poetic Narrator (Edge-TTS hi-IN-MadhurNeural — brighter intimate tenor lift)
     "dhruv-indian-narrator": {
-        "synthesis_voice_id": "hi-IN-MadhurNeural",
+        "synthesis_voice_id": "XTTS-v2-Clone",
+        "target_script": "devanagari",
         "rate_offset": -4,
-        "pitch_offset": 2,
-        "waqfa_scale": 1.04,
-        "misra_pause_override": 560,
-        "sher_pause_override": 1300,
-        "eq_filter": "highpass=f=90,equalizer=f=2200:t=q:w=1.2:g=1.6",
-        "compiler": "hi_in_sahityik",
-    },
-    # 4. Kabir: Classical Ghazal & Mushaira Narrator (ur-PK-AsadNeural + crisp open clarity, zero bass mud)
-    "kabir-dramatic-narrator": {
-        "preferred_actors": ["ur-PK-AsadNeural", "hi-IN-RehaanNeural"],
-        "synthesis_voice_id": "ur-PK-AsadNeural",
-        "rate_offset": -2,
-        "pitch_offset": -1,
+        "pitch_offset": 1,
         "waqfa_scale": 1.00,
-        "misra_pause_override": 580,
-        "sher_pause_override": 1320,
-        "eq_filter": "highpass=f=85,equalizer=f=2400:t=q:w=1.2:g=1.6",
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=80,equalizer=f=240:t=q:w=1.1:g=1.8,equalizer=f=2600:t=q:w=1.2:g=1.4",
+        "xtts_eq_filter": "highpass=f=80,equalizer=f=240:t=q:w=1.1:g=1.8,equalizer=f=2600:t=q:w=1.2:g=1.4",
+        "compiler": "xtts_v2",
+    },
+    "kabir-dramatic-narrator": {
+        "preferred_actors": ["ur-PK-AsadNeural"],
+        "synthesis_voice_id": "ur-PK-AsadNeural",
+        "target_script": "urdu",
+        "rate_offset": -18,
+        "pitch_offset": -7,
+        "waqfa_scale": 1.00,
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=65,equalizer=f=130:t=q:w=1.0:g=3.5,treble=g=-2.5:f=5500,atempo=0.9535",
         "compiler": "ur_script",
     },
-    # 5. Salman: Lucknowi Urdu Adab (lighter & brisker than Kabir)
     "ur-IN-SalmanNeural": {
         "synthesis_voice_id": "ur-IN-SalmanNeural",
-        "rate_offset": -1,
-        "pitch_offset": 1,
-        "waqfa_scale": 0.96,
-        "eq_filter": "",
+        "target_script": "urdu",
+        "rate_offset": -14,
+        "pitch_offset": -4,
+        "waqfa_scale": 1.00,
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=75,equalizer=f=180:t=q:w=1.1:g=2.5,aecho=0.8:0.88:28:0.12",
         "compiler": "ur_script",
     },
-    # 6. Aarav: Contemporary Urban Hinglish (bright youthful shimmer)
     "en-IN-AaravNeural": {
         "preferred_actors": ["en-IN-AaravNeural", "en-IN-PrabhatNeural"],
-        "rate_offset": 2,
-        "pitch_offset": 1,
-        "waqfa_scale": 0.95,
+        "rate_offset": -6,
+        "pitch_offset": 2,
+        "waqfa_scale": 1.00,
         "eq_filter": "equalizer=f=2800:t=q:w=1.2:g=2.4,equalizer=f=170:t=q:w=1.0:g=-1.2",
         "compiler": "en_in_roman",
     },
-    # 7. Rohan: Clean Natural Modern Hinglish Storyteller (zero bass mud or pitch drag)
     "en-IN-PrabhatNeural": {
         "synthesis_voice_id": "en-IN-PrabhatNeural",
-        "rate_offset": 0,
-        "pitch_offset": 0,
+        "target_script": "hinglish",
+        "rate_offset": -8,
+        "pitch_offset": 3,
         "waqfa_scale": 1.00,
-        "eq_filter": "",
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=120,equalizer=f=190:t=q:w=1.0:g=-2.5,equalizer=f=3200:t=q:w=1.2:g=1.8",
         "compiler": "en_in_roman",
     },
 
@@ -147,7 +224,7 @@ DISTINCT_VOICE_ACOUSTIC_PROFILES: Dict[str, Dict[str, Any]] = {
 }
 
 # Canonical ID Aliases
-DISTINCT_VOICE_ACOUSTIC_PROFILES["dhruv"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["dhruv-indian-narrator"])
+DISTINCT_VOICE_ACOUSTIC_PROFILES["dhruv"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["dhruv_cloned"])
 DISTINCT_VOICE_ACOUSTIC_PROFILES["arjun-clipchamp"] = {
     "synthesis_voice_id": "hi-IN-ArjunNeural",
     "rate_offset": 0,
@@ -158,13 +235,17 @@ DISTINCT_VOICE_ACOUSTIC_PROFILES["arjun-clipchamp"] = {
     "compiler": "xtts_v2",
 }
 DISTINCT_VOICE_ACOUSTIC_PROFILES["arjun"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["arjun-clipchamp"])
-DISTINCT_VOICE_ACOUSTIC_PROFILES["kabir"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["kabir-dramatic-narrator"])
-DISTINCT_VOICE_ACOUSTIC_PROFILES["kabir-dramatic"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["kabir-dramatic-narrator"])
-DISTINCT_VOICE_ACOUSTIC_PROFILES["rohan"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["en-IN-PrabhatNeural"])
+DISTINCT_VOICE_ACOUSTIC_PROFILES["kabir"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["kabir_mehfil"])
+DISTINCT_VOICE_ACOUSTIC_PROFILES["kabir-dramatic"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["mirza_asad"])
+DISTINCT_VOICE_ACOUSTIC_PROFILES["asad"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["mirza_asad"])
+DISTINCT_VOICE_ACOUSTIC_PROFILES["salman"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["ustad_salman"])
+DISTINCT_VOICE_ACOUSTIC_PROFILES["madhur"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["pandit_madhur"])
+DISTINCT_VOICE_ACOUSTIC_PROFILES["rohan"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["kabir_mehfil"])
+DISTINCT_VOICE_ACOUSTIC_PROFILES["prabhat"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["kabir_mehfil"])
 DISTINCT_VOICE_ACOUSTIC_PROFILES["aarav"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["en-IN-AaravNeural"])
 DISTINCT_VOICE_ACOUSTIC_PROFILES["meera"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["meera-classical"])
 DISTINCT_VOICE_ACOUSTIC_PROFILES["ananya"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["en-IN-AnanyaNeural"])
-DISTINCT_VOICE_ACOUSTIC_PROFILES["ur-PK-AsadNeural"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["kabir-dramatic-narrator"])
+DISTINCT_VOICE_ACOUSTIC_PROFILES["ur-PK-AsadNeural"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["mirza_asad"])
 
 # Local GPU Multilingual Indian Models (Veena & Svara-TTS v1 — clean 24kHz SNAC, zero artificial EQ)
 for _local_vid, _w_scale in (

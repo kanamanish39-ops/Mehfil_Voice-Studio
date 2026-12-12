@@ -520,9 +520,9 @@ def compute_emotion_prosody(
     slider_rate_pct = int(round((req_speed - 1.00) * 100))
     slider_pitch_hz = int(manual_pitch) if manual_pitch is not None else 0
 
-    # Per-voice baseline register offsets (supports Kabir -7/-3Hz, Jay -5/-3Hz, etc.)
-    v_rate_nudge = max(-8, min(8, int(base_rate)))
-    v_pitch_nudge = max(-4, min(4, int(base_pitch)))
+    # Per-voice baseline register offsets (supports Salman -14/-4Hz, Asad -18/-7Hz, Madhur -10/-1Hz, Kabir -8/+3Hz)
+    v_rate_nudge = max(-14, min(8, int(base_rate)))
+    v_pitch_nudge = max(-7, min(5, int(base_pitch)))
 
     combined_rate = slider_rate_pct + v_rate_nudge + e_rate
     combined_pitch = slider_pitch_hz + v_pitch_nudge + e_pitch
@@ -530,7 +530,7 @@ def compute_emotion_prosody(
 
     # Strict Human Safe Zone Clamping (zero slow-motion or robotic pitch distortion)
     final_rate = max(-14, min(18, combined_rate))
-    final_pitch = max(-5, min(5, combined_pitch))
+    final_pitch = max(-7, min(6, combined_pitch))
     final_vol = max(-25, min(15, combined_vol))
 
     rate_str = f"{final_rate:+d}%"

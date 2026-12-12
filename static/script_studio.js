@@ -71,9 +71,9 @@
     const voicePairEl = document.getElementById("scriptVoicePairChip");
     if (voicePairEl) {
       const labelMap = {
-        hindi: "🎙️ hi-IN-MadhurNeural",
-        urdu: "🎙️ ur-IN-SalmanNeural",
-        hinglish: "🎙️ en-IN-PrabhatNeural",
+        hindi: "🎙️ Madhur (Dotted Devanagari)",
+        urdu: "🎙️ Ustad Salman (Urdu Nastaliq)",
+        hinglish: "🎙️ Kabir (Indian Hinglish)",
       };
       voicePairEl.textContent = labelMap[targetScript] || "";
       voicePairEl.classList.toggle("hidden", !voicePairEl.textContent);
@@ -84,9 +84,10 @@
     if (currentObj && typeof voiceMatchesLanguage === "function" && voiceMatchesLanguage(currentObj, targetScript)) {
       return; // Keep manual/existing voice if it already matches this script locale
     }
-    if (preferredVoiceId && allVoices.some(v => v.id === preferredVoiceId)) {
+    const canonPref = typeof resolveCanonicalVoiceId === "function" ? resolveCanonicalVoiceId(preferredVoiceId) : preferredVoiceId;
+    if (canonPref && allVoices.some(v => v.id === canonPref)) {
       if (typeof selectVoice === "function") {
-        selectVoice(preferredVoiceId, { keepFilter: true });
+        selectVoice(canonPref, { keepFilter: true });
         return;
       }
     }

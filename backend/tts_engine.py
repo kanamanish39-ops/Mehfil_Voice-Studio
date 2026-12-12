@@ -642,7 +642,7 @@ async def synthesize_single_pass(
     phonetic_total_ms = 0.0
     last_pause_mult = compute_emotion_prosody(emotion_key, emotion_intensity).pause_mult
 
-    from backend.reader_accent import prepare_professional_reading
+    from backend.poetry_voice_trainer import prepare_text_for_voice
     from backend.voice_profiles import get_voice_acoustic_profile
 
     synth_profile_info = voice_info
@@ -652,7 +652,7 @@ async def synthesize_single_pass(
         if not is_local_indic_tts_available():
             from backend.voice_registry import resolve_local_indic_cloud_fallback
 
-            synth_profile_info = resolve_local_indic_cloud_fallback(synth_profile_info)
+            synth_profile_info = resolve_local_indic_cloud_fallback(synth_profile_info, script_text=source_script or "")
             actual_voice = str(synth_profile_info.get("synthesis_voice_id") or actual_voice)
             locale = str(synth_profile_info.get("locale") or locale)
 
@@ -685,12 +685,15 @@ async def synthesize_single_pass(
             is_misra_e_sani = unit.get("is_misra_e_sani", False)
 
             t_ph0 = time.perf_counter()
-            prepared_text, applied_fixes = prepare_professional_reading(
+            prepared_text, prep_meta = prepare_text_for_voice(
                 text,
                 synth_profile_info,
+                apply_memory=True,
+                increment_memory_usage=False,
                 is_misra_e_sani=is_misra_e_sani,
                 retune_phonetics=use_retune_phonetics,
             )
+            applied_fixes = prep_meta.get("phonetic_fixes") or []
             if synth_profile_info.get("engine") not in ("local_veena", "local_svara") and not (
                 bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"
             ):
@@ -713,7 +716,7 @@ async def synthesize_single_pass(
                 else (float((profile or {}).get("m1_pitch_bias", 1.5)) - 1.5)
             )
             extra_line_pitch = max(-3, min(3, int(round(raw_bias_delta * 2.0))))
-            line_pitch = max(-5, min(5, effective_pitch + extra_line_pitch))
+            line_pitch = max(-7, min(6, effective_pitch + extra_line_pitch))
             prosody_res = compute_emotion_prosody(
                 emotion_key=emotion_key,
                 intensity_key=emotion_intensity,
@@ -741,32 +744,46 @@ async def synthesize_single_pass(
                 from backend.voice_cloner import (
                     _prepare_xtts_terminal_text,
                     get_conditioned_voice_path,
+                    get_dhruv_clone_worker_status,
+                    synthesize_via_remote_clone_worker,
                     synthesize_with_xtts_clone,
                 )
                 slug = synth_profile_info.get("slug", "dhruv")
-                ref_clip = get_conditioned_voice_path(slug) or find_local_clone_reference(slug)
-                decode_cfg = synth_profile_info.get("xtts_decode_config") or {}
-                xtts_text = _prepare_xtts_terminal_text(prepared_text)
-                print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{xtts_text}"')
-                if not render_proof_logged:
-                    print(
-                        f"[RENDER-PROOF] voice_id={log_voice_id} -> "
-                        f"actual_engine=XTTS-v2 | actual_actor={ref_clip.name if ref_clip else slug} | "
-                        f"text_sent={xtts_text[:60]} | rate=speed:{prosody_res.xtts_speed} | pitch={pitch_str} | vol={vol_str}"
+                worker_stat = get_dhruv_clone_worker_status()
+                if worker_stat["backend"] == "remote_worker" and worker_stat["online"]:
+                    print(f'[RENDER-PROOF] voice_id={log_voice_id} -> actual_engine=RemoteCloneWorker | text_sent={prepared_text[:60]}')
+                    phrase_audio = await asyncio.to_thread(
+                        synthesize_via_remote_clone_worker,
+                        text=prepared_text,
+                        slug=slug,
+                        speed=prosody_res.xtts_speed,
+                        pitch=prosody_res.final_pitch,
+                        language="hi",
                     )
-                    render_proof_logged = True
-                phrase_audio = synthesize_with_xtts_clone(
-                    text=xtts_text,
-                    latent_slug=slug,
-                    wav_path=ref_clip,
-                    temperature=prosody_res.xtts_temp,
-                    top_k=int(decode_cfg.get("top_k", 45)),
-                    top_p=float(decode_cfg.get("top_p", 0.82)),
-                    repetition_penalty=float(decode_cfg.get("repetition_penalty", 8.0)),
-                    length_penalty=float(decode_cfg.get("length_penalty", 1.0)),
-                    speed=prosody_res.xtts_speed,
-                    language=str(decode_cfg.get("language", "hi")),
-                )
+                else:
+                    ref_clip = get_conditioned_voice_path(slug) or find_local_clone_reference(slug)
+                    decode_cfg = synth_profile_info.get("xtts_decode_config") or {}
+                    xtts_text = _prepare_xtts_terminal_text(prepared_text)
+                    print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{xtts_text}"')
+                    if not render_proof_logged:
+                        print(
+                            f"[RENDER-PROOF] voice_id={log_voice_id} -> "
+                            f"actual_engine=XTTS-v2 | actual_actor={ref_clip.name if ref_clip else slug} | "
+                            f"text_sent={xtts_text[:60]} | rate=speed:{prosody_res.xtts_speed} | pitch={pitch_str} | vol={vol_str}"
+                        )
+                        render_proof_logged = True
+                    phrase_audio = synthesize_with_xtts_clone(
+                        text=xtts_text,
+                        latent_slug=slug,
+                        wav_path=ref_clip,
+                        temperature=prosody_res.xtts_temp,
+                        top_k=int(decode_cfg.get("top_k", 45)),
+                        top_p=float(decode_cfg.get("top_p", 0.82)),
+                        repetition_penalty=float(decode_cfg.get("repetition_penalty", 8.0)),
+                        length_penalty=float(decode_cfg.get("length_penalty", 1.0)),
+                        speed=prosody_res.xtts_speed,
+                        language=str(decode_cfg.get("language", "hi")),
+                    )
                 phrase_audio = standardize_pcm_44100_mono(phrase_audio, input_format="wav")
                 phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=90, silence_thresh=-48)
             elif synth_profile_info.get("engine") in ("local_veena", "local_svara"):
@@ -779,14 +796,17 @@ async def synthesize_single_pass(
                 if not is_local_indic_tts_available():
                     from backend.voice_registry import resolve_local_indic_cloud_fallback
 
-                    fb_meta = resolve_local_indic_cloud_fallback(synth_profile_info)
+                    fb_meta = resolve_local_indic_cloud_fallback(synth_profile_info, script_text=raw_bridge_line or text)
                     fb_voice = str(fb_meta["synthesis_voice_id"])
-                    fb_text, _ = prepare_professional_reading(
+                    fb_text, _ = prepare_text_for_voice(
                         raw_bridge_line or text,
                         fb_meta,
+                        apply_memory=True,
+                        increment_memory_usage=False,
                         is_misra_e_sani=is_misra_e_sani,
                         retune_phonetics=use_retune_phonetics,
                     )
+                    fb_text = fb_text[0] if isinstance(fb_text, tuple) else fb_text
                     fb_text = shape_line_for_recitation_method(
                         fb_text,
                         emotion_key=emotion_key,
@@ -877,10 +897,13 @@ async def synthesize_single_pass(
 
         elif utype == "pause":
             pause_type = unit.get("pause_type", "misra")
-            if pause_type == "misra":
-                dur = int(voice_prof_sig.get("misra_pause_override") or preset.get("misra_pause_ms", 550))
+            explicit_dur = unit.get("duration_ms")
+            if pause_type == "caesura":
+                dur = int(explicit_dur or voice_prof_sig.get("caesura_pause_override") or 300)
+            elif pause_type == "misra":
+                dur = int(explicit_dur or voice_prof_sig.get("misra_pause_override") or preset.get("misra_pause_ms", 750))
             else:
-                dur = int(voice_prof_sig.get("sher_pause_override") or preset.get("sher_pause_ms", 1250))
+                dur = int(explicit_dur or voice_prof_sig.get("sher_pause_override") or preset.get("sher_pause_ms", 1400))
 
             dur = max(180, min(2900, int(dur * last_pause_mult * voice_waqfa_scale * prof_waqfa_scale)))
             pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
@@ -929,7 +952,8 @@ async def synthesize_shayari_pipeline(
     """
     from backend.emotion_engine import get_emotion_profile
     from backend.crikk_voices import find_local_clone_reference
-    from backend.voice_cloner import is_coqui_xtts_available
+    from backend.poetry_voice_trainer import VoiceWorkerOfflineError
+    from backend.voice_cloner import get_dhruv_clone_worker_status, is_coqui_xtts_available
 
     preset = get_emotion_profile(emotion_key)
     voice_info = resolve_voice_info(voice_key)
@@ -942,28 +966,38 @@ async def synthesize_shayari_pipeline(
     using_local_indic = False
     is_cloned_req = False
 
-    # Hard-wired direct voice router on voice_id (Madhur, Jay, Dhruv, Kabir, Arjun CANNOT collapse)
-    if canonical_vid in ("dhruv-indian-narrator", "dhruv", "dhruv-narrator"):
-        actual_voice = "hi-IN-MadhurNeural"
-        effective_engine_log = "edge_tts(hi-IN-MadhurNeural-Dhruv)"
+    # Hard-wired direct voice router (Zero silent fallback to hi-IN-MadhurNeural!)
+    if canonical_vid in ("dhruv_cloned", "dhruv-indian-narrator", "dhruv", "dhruv-narrator"):
+        worker_stat = get_dhruv_clone_worker_status()
+        if not worker_stat["online"]:
+            print(f"[TTS-ERROR] Dhruv clone worker Offline ({worker_stat['message']}) — refusing silent fallback to hi-IN-MadhurNeural.")
+            raise VoiceWorkerOfflineError(
+                f"Dhruv Cloned Neural Worker is currently Offline ({worker_stat['message']}). "
+                "Silent fallback to Madhur is disabled — start your XTTS-v2/F5-TTS/RVC worker or set CLONE_WORKER_URL."
+            )
+        using_xtts = True
+        is_cloned_req = True
+        actual_voice = "XTTS-v2-Clone"
+        effective_engine_log = f"CloneWorker({worker_stat['backend']})"
         locale = "hi-IN"
         synth_voice_info.update({
-            "id": "dhruv-indian-narrator",
+            "id": "dhruv_cloned",
             "slug": "dhruv",
-            "use_xtts": False,
-            "is_cloned": False,
-            "engine": "edge_tts",
-            "synthesis_voice_id": "hi-IN-MadhurNeural",
+            "use_xtts": True,
+            "is_cloned": True,
+            "engine": "XTTS-v2-Clone",
+            "synthesis_voice_id": "XTTS-v2-Clone",
+            "target_script": "devanagari",
             "language": "Hindi",
             "locale": "hi-IN",
-            "compiler": "hi_in_sahityik",
+            "compiler": "xtts_v2",
         })
-        script_routing = "Compiler B • Intimate Close-Mic Hindi (Dhruv • hi-IN-MadhurNeural)"
+        script_routing = f"Compiler A • Dhruv Clone Worker ({worker_stat['backend']})"
     elif canonical_vid in ("arjun-clipchamp", "arjun", "hi-IN-ArjunNeural", "en-IN-ArjunNeural") or "arjun" in raw_vid.lower():
         ref_clip = find_local_clone_reference("arjun")
         if ref_clip:
             if not is_coqui_xtts_available():
-                raise ValueError("XTTS-v2 not installed in active venv for Arjun clone")
+                raise VoiceWorkerOfflineError("XTTS-v2 not installed in active venv for Arjun clone (no Madhur fallback).")
             using_xtts = True
             is_cloned_req = True
             actual_voice = "XTTS-v2-Clone"
@@ -1002,67 +1036,77 @@ async def synthesize_shayari_pipeline(
                 "Clipchamp Arjun requires either a local reference clip ('arjun.mp3' uploaded via + Add Your Voice "
                 "or placed in backend/voices/) for XTTS-v2 cloning, or AZURE_SPEECH_KEY + AZURE_SPEECH_REGION in .env."
             )
-    elif canonical_vid in ("hi-IN-MadhurNeural", "madhur"):
+    elif canonical_vid in ("pandit_madhur", "hi-IN-MadhurNeural", "madhur"):
         actual_voice = "hi-IN-MadhurNeural"
         effective_engine_log = "edge_tts(hi-IN-MadhurNeural)"
         locale = "hi-IN"
         synth_voice_info.update({
-            "id": "hi-IN-MadhurNeural",
+            "id": canonical_vid,
             "use_xtts": False,
             "engine": "edge_tts",
             "synthesis_voice_id": "hi-IN-MadhurNeural",
+            "target_script": "devanagari",
             "language": "Hindi",
             "locale": "hi-IN",
             "compiler": "hi_in_sahityik",
         })
-        script_routing = "Compiler B • Standard Sahityik Hindi (hi-IN-MadhurNeural)"
+        script_routing = "Compiler B • Crisp Sahitya Dotted Devanagari (hi-IN-MadhurNeural)"
     elif canonical_vid in ("jay-poetic-ai", "jay"):
-        preferred_actor = str(voice_info.get("synthesis_voice_id") or "hi-IN-MadhurNeural")
-        if preferred_actor in ("jay-poetic-ai", ""):
-            preferred_actor = "hi-IN-MadhurNeural"
+        preferred_actor = str(voice_info.get("synthesis_voice_id") or "")
+        if not preferred_actor or preferred_actor == "jay-poetic-ai":
+            if is_azure_speech_available():
+                preferred_actor = "hi-IN-ArjunNeural"
+            else:
+                print("[TTS-ROUTING-WARN] jay-poetic-ai requested without Azure Arjun key; using intentional hi-IN-MadhurNeural Sahityik backend.")
+                preferred_actor = "hi-IN-MadhurNeural"
         actual_voice = preferred_actor
         effective_engine_log = f"Jay-DilliAwadhi({actual_voice})"
         locale = "hi-IN"
         synth_voice_info.update({
             "id": "jay-poetic-ai",
             "use_xtts": False,
-            "engine": "edge_tts",
+            "engine": "azure_speech" if actual_voice == "hi-IN-ArjunNeural" else "edge_tts",
             "synthesis_voice_id": actual_voice,
+            "target_script": "devanagari",
             "language": "Hindi",
             "locale": "hi-IN",
             "compiler": "hi_in_jay",
         })
         script_routing = f"Compiler B • Dilli-Awadhi Nuqta/Schwa ({actual_voice})"
-    elif canonical_vid in ("kabir-dramatic-narrator", "kabir-dramatic", "kabir"):
+    elif canonical_vid in ("mirza_asad", "kabir-dramatic-narrator", "kabir-dramatic", "ur-PK-AsadNeural", "asad"):
         actual_voice = "ur-PK-AsadNeural"
         effective_engine_log = "edge_tts(ur-PK-AsadNeural)"
         locale = "ur-PK"
         synth_voice_info.update({
-            "id": "kabir-dramatic-narrator",
+            "id": canonical_vid,
             "use_xtts": False,
             "engine": "edge_tts",
             "synthesis_voice_id": "ur-PK-AsadNeural",
+            "target_script": "urdu",
             "language": "Urdu",
             "locale": "ur-PK",
             "compiler": "ur_script",
         })
-        script_routing = "Compiler C • Perso-Arabic Urdu (ur-PK-AsadNeural)"
-    elif canonical_vid in ("ur-IN-SalmanNeural", "salman"):
+        script_routing = "Compiler C • Deep Baritone Urdu Nastaliq (ur-PK-AsadNeural)"
+    elif canonical_vid in ("ustad_salman", "ur-IN-SalmanNeural", "salman"):
         actual_voice = "ur-IN-SalmanNeural"
         effective_engine_log = "edge_tts(ur-IN-SalmanNeural)"
         locale = "ur-IN"
         synth_voice_info.update({
-            "id": "ur-IN-SalmanNeural",
+            "id": canonical_vid,
             "use_xtts": False,
             "engine": "edge_tts",
             "synthesis_voice_id": "ur-IN-SalmanNeural",
+            "target_script": "urdu",
             "language": "Urdu",
             "locale": "ur-IN",
             "compiler": "ur_script",
         })
-        script_routing = "Compiler C • Perso-Arabic Urdu (ur-IN-SalmanNeural)"
-    elif canonical_vid in ("en-IN-AaravNeural", "aarav", "en-IN-PrabhatNeural", "rohan", "en-IN-AnanyaNeural", "ananya", "en-IN-NeerjaNeural", "neerja"):
-        actual_voice = str(voice_info.get("synthesis_voice_id") or canonical_vid)
+        script_routing = "Compiler C • Velvet Ghazal Urdu Nastaliq (ur-IN-SalmanNeural)"
+    elif canonical_vid in ("kabir_mehfil", "kabir", "en-IN-PrabhatNeural", "rohan", "prabhat", "en-IN-AaravNeural", "aarav", "en-IN-AnanyaNeural", "ananya", "en-IN-NeerjaNeural", "neerja"):
+        actual_voice = str(voice_info.get("synthesis_voice_id") or "")
+        if not actual_voice:
+            actual_voice = "en-IN-NeerjaNeural" if canonical_vid in ("en-IN-NeerjaNeural", "neerja", "en-IN-AnanyaNeural", "ananya") else "en-IN-PrabhatNeural"
         effective_engine_log = f"edge_tts({actual_voice})"
         locale = "en-IN"
         synth_voice_info.update({
@@ -1070,18 +1114,19 @@ async def synthesize_shayari_pipeline(
             "use_xtts": False,
             "engine": "edge_tts",
             "synthesis_voice_id": actual_voice,
+            "target_script": "hinglish",
             "language": "Hinglish",
             "locale": "en-IN",
             "compiler": "en_in_roman",
         })
-        script_routing = f"Compiler D • Indian-Phonetic Romanizer ({actual_voice})"
+        script_routing = f"Compiler D • Indian Hinglish Proximity ({actual_voice})"
     elif voice_info.get("engine") in ("local_veena", "local_svara"):
         from backend.local_indic_tts import is_local_indic_tts_available
 
         if not is_local_indic_tts_available():
             from backend.voice_registry import resolve_local_indic_cloud_fallback
 
-            cloud_fb = resolve_local_indic_cloud_fallback(synth_voice_info)
+            cloud_fb = resolve_local_indic_cloud_fallback(synth_voice_info, script_text=full_script)
             actual_voice = str(cloud_fb["synthesis_voice_id"])
             locale = str(cloud_fb["locale"])
             using_local_indic = False
@@ -1120,7 +1165,7 @@ async def synthesize_shayari_pipeline(
         is_cloned_req = bool(voice_info.get("is_cloned")) or voice_info.get("engine") in ("cloned", "XTTS-v2-Clone")
         if is_cloned_req:
             if not is_coqui_xtts_available():
-                raise ValueError("XTTS-v2 not installed in active venv")
+                raise VoiceWorkerOfflineError("XTTS-v2 not installed in active venv (refusing silent Madhur fallback).")
             using_xtts = True
             actual_voice = "XTTS-v2-Clone"
             effective_engine_log = "XTTS-v2"
@@ -1128,7 +1173,9 @@ async def synthesize_shayari_pipeline(
             synth_voice_info.update({"use_xtts": True, "engine": "XTTS-v2-Clone", "compiler": "xtts_v2"})
             script_routing = "Compiler A • XTTS-v2 Phonetics"
         else:
-            actual_voice = str(voice_info.get("synthesis_voice_id") or canonical_vid)
+            actual_voice = str(voice_info.get("synthesis_voice_id") or "").strip()
+            if not actual_voice:
+                raise ValueError(f"Voice '{canonical_vid}' has no active synthesis actor configured — refusing silent Madhur fallback.")
             locale = voice_info.get("locale", "hi-IN")
             effective_engine_log = f"edge_tts({actual_voice})"
             if locale.startswith("ur-") or actual_voice.startswith("ur-"):

@@ -37,37 +37,35 @@ SIGNATURE_PREVIEW_LINE_HINDI = "मेरी मुस्कान के पी
 # Strict Indian Locales Allowed (Purging all foreign/US models; hi-IN, ur-IN, ur-PK, en-IN)
 INDIAN_ALLOWED_LOCALES = {"hi-IN", "ur-IN", "ur-PK", "en-IN"}
 
-# Curated Native Poetic Voice Roster (Distinct Live Indian Hindi, Urdu, and Hinglish Actors & Timbres)
+_VOICE_CATALOG_SCHEMA_VERSION = 2
+
+def _build_male_curated_personas() -> Dict[str, Dict[str, Any]]:
+    from backend.poetry_voice_trainer import get_male_personas
+    from backend.voice_cloner import get_dhruv_clone_worker_status
+
+    clone_stat = get_dhruv_clone_worker_status()
+    out: Dict[str, Dict[str, Any]] = {}
+    for p in get_male_personas():
+        item = dict(p)
+        if item.get("id") == "dhruv_cloned":
+            item["worker_status"] = clone_stat["status"]
+            item["worker_online"] = clone_stat["online"]
+            item["worker_backend"] = clone_stat["backend"]
+            item["worker_message"] = clone_stat["message"]
+            item["badge"] = "CLONE WORKER • ONLINE" if clone_stat["online"] else "CLONE WORKER • OFFLINE"
+        out[item["id"]] = item
+    return out
+
+
+# Curated Native Poetic Voice Roster (5 Distinct Male Personas + Curated Female & Local Models)
 CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
-    # --- MALE VOICE ROSTER ---
-    # 1. Madhur - Pure uncolored Akashvani Sahityik Hindi Reader (Zero DSP Filters)
-    "hi-IN-MadhurNeural": {
-        "name": "Madhur (मधुर) — Sahityik Hindi Reader",
-        "short_name": "Madhur",
-        "display_name": "Madhur (मधुर) — Sahityik Hindi Reader",
-        "gender": "male",
-        "locale": "hi-IN",
-        "language": "Hindi",
-        "language_label": "Hindi",
-        "languages": ["hindi"],
-        "group": "Native Poetic Voices",
-        "persona": "Pure uncolored Akashvani Sahityik Hindi reader — crisp classical Devanagari diction, balanced broadcast pace, zero DSP",
-        "rate_offset": 0,
-        "pitch_offset": 0,
-        "base_rate": 0,
-        "base_pitch": 0,
-        "pitch_semitones": 0.0,
-        "timbre_profile": "baritone_heavy",
-        "waqfa_scale": 1.00,
-        "compiler": "hi_in_sahityik",
-        "poetic_score": 100,
-        "is_poetic_pick": True,
-        "synthesis_voice_id": "hi-IN-MadhurNeural",
-        "fallback_voice_id": "hi-IN-MadhurNeural",
-        "tags": ["hindi", "sahityik", "akashvani", "male", "free", "poetic_pick", "default"]
-    },
-    # 2. Jay - Dilli-Awadhi Hindustani Shayar (160Hz Chest EQ + Schwa/Izafat Lehja + 650/1500ms Waqfa)
+    **_build_male_curated_personas(),
+}
+
+# Legacy direct entries (resolvable explicitly via resolve_voice_info without creating duplicate cards)
+_LEGACY_DIRECT_METADATA: Dict[str, Dict[str, Any]] = {
     "jay-poetic-ai": {
+        "id": "jay-poetic-ai",
         "name": "Jay (जय) — Dilli-Awadhi Shayar",
         "short_name": "Jay",
         "display_name": "Jay (जय) — Dilli-Awadhi Shayar",
@@ -76,10 +74,10 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "language": "Hindi",
         "language_label": "Hindi",
         "languages": ["hindi"],
-        "group": "Native Poetic Voices",
-        "persona": "Dilli-Awadhi Hindustani Shayar with warm 160Hz chest resonance (-7%, -4Hz), spoken schwa deletion & lingering 650/1500ms waqfa",
+        "group": "Legacy Poetic Voices",
+        "persona": "Dilli-Awadhi Hindustani Shayar with warm 160Hz chest resonance (-7%, -4Hz) & spoken schwa deletion",
         "engine": "Jay Self-Learning",
-        "timbre": "Dilli-Awadhi Chest Resonance • 12 Emotions",
+        "timbre": "Dilli-Awadhi Chest Resonance",
         "timbre_profile": "poetic_tenor",
         "rate_offset": -7,
         "pitch_offset": -4,
@@ -88,94 +86,18 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "pitch_semitones": -2.0,
         "waqfa_scale": 1.00,
         "compiler": "hi_in_jay",
-        "poetic_score": 100,
-        "is_poetic_pick": True,
-        "preferred_actors": ["hi-IN-ArjunNeural", "hi-IN-KunalNeural", "hi-IN-MadhurNeural"],
+        "poetic_score": 96,
+        "is_poetic_pick": False,
+        "preferred_actors": ["hi-IN-ArjunNeural", "hi-IN-KunalNeural"],
         "synthesis_voice_id": "hi-IN-MadhurNeural",
-        "fallback_voice_id": "hi-IN-MadhurNeural",
-        "badge": "DILLI-AWADHI • 12 EMOTIONS",
-        "tags": ["jay", "dilli", "awadhi", "hindustani", "hindi", "male", "poetic_pick", "signature"]
+        "fallback_voice_id": None,
+        "badge": "DILLI-AWADHI • LEGACY",
+        "tags": ["jay", "dilli", "awadhi", "hindi", "male"]
     },
-    # 3. Salman - Lucknowi Urdu Adab Voice (Lighter & brisker than Kabir)
-    "ur-IN-SalmanNeural": {
-        "name": "Salman (सलमान) — Lucknowi Urdu Adab",
-        "short_name": "Salman",
-        "gender": "male",
-        "locale": "ur-IN",
-        "language": "Urdu",
-        "language_label": "Urdu",
-        "languages": ["urdu"],
-        "group": "Native Poetic Voices",
-        "persona": "Authentic Lucknowi Urdu Adab narrator via Perso-Arabic script bridge (-1% rate, +1Hz, crisp classical talaffuz)",
-        "rate_offset": -1,
-        "pitch_offset": 1,
-        "base_rate": -1,
-        "base_pitch": 1,
-        "pitch_semitones": 0.5,
-        "timbre_profile": "classical_orator",
-        "waqfa_scale": 0.96,
-        "compiler": "ur_script",
-        "poetic_score": 97,
-        "is_poetic_pick": True,
-        "synthesis_voice_id": "ur-IN-SalmanNeural",
-        "fallback_voice_id": "ur-IN-SalmanNeural",
-        "tags": ["urdu", "lucknow", "talaffuz", "male", "free", "poetic_pick"]
-    },
-    # 4. Aarav - Bright Youthful Contemporary Hinglish Male
-    "en-IN-AaravNeural": {
-        "name": "Aarav (आरव) — Bright Urban Hinglish",
-        "short_name": "Aarav",
-        "display_name": "Aarav (आरव) — Bright Urban Hinglish",
-        "gender": "male",
-        "locale": "en-IN",
-        "language": "Hinglish",
-        "language_label": "Hinglish",
-        "languages": ["hinglish"],
-        "group": "Native Poetic Voices",
-        "persona": "Contemporary youthful Hinglish narrator (+2% rate, +1Hz, crisp presence) with Syllable-Weighted Indian Romanizer",
-        "rate_offset": 2,
-        "pitch_offset": 1,
-        "base_rate": 2,
-        "base_pitch": 1,
-        "pitch_semitones": 0.5,
-        "timbre_profile": "romantic_tenor",
-        "waqfa_scale": 0.95,
-        "compiler": "en_in_roman",
-        "poetic_score": 94,
-        "is_poetic_pick": False,
-        "preferred_actors": ["en-IN-AaravNeural", "en-IN-PrabhatNeural"],
-        "synthesis_voice_id": "en-IN-PrabhatNeural",
-        "fallback_voice_id": "en-IN-PrabhatNeural",
-        "tags": ["aarav", "hinglish", "urban", "youthful", "male", "free"]
-    },
-    # 5. Rohan - Clean Natural Modern Hinglish Storyteller (en-IN-PrabhatNeural)
-    "en-IN-PrabhatNeural": {
-        "name": "Rohan (रोहन) — Natural Hinglish Storyteller",
-        "short_name": "Rohan",
-        "display_name": "Rohan (रोहन) — Natural Hinglish Storyteller",
-        "gender": "male",
-        "locale": "en-IN",
-        "language": "Hinglish",
-        "language_label": "Hinglish",
-        "languages": ["hinglish"],
-        "group": "Native Poetic Voices",
-        "persona": "Clean, crisp modern Indian Hinglish storyteller (0% rate, 0Hz, zero EQ distortion) with Indian-phonetic Roman diction",
-        "rate_offset": 0,
-        "pitch_offset": 0,
-        "base_rate": 0,
-        "base_pitch": 0,
-        "pitch_semitones": 0.0,
-        "timbre_profile": "classical_orator",
-        "waqfa_scale": 1.00,
-        "compiler": "en_in_roman",
-        "poetic_score": 95,
-        "is_poetic_pick": False,
-        "synthesis_voice_id": "en-IN-PrabhatNeural",
-        "fallback_voice_id": "en-IN-PrabhatNeural",
-        "tags": ["rohan", "hinglish", "modern", "storyteller", "male", "free"]
-    },
+}
 
-    # --- FEMALE VOICE ROSTER ---
+# Add Female & Local GPU Poetic Voices into CURATED_POETIC_METADATA cleanly
+CURATED_POETIC_METADATA.update({
     # 6. Swara - Pure Sahityik Hindi Kavita (Zero DSP)
     "hi-IN-SwaraNeural": {
         "name": "Swara (स्वरा) — Pure Sahityik Hindi Kavita",
@@ -355,7 +277,7 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "poetic_score": 99,
         "is_poetic_pick": True,
         "synthesis_voice_id": "agastya",
-        "fallback_voice_id": "hi-IN-MadhurNeural",
+        "fallback_voice_id": "ur-IN-SalmanNeural",
         "badge": "LOCAL GPU • VEENA 24K",
         "tags": ["veena", "agastya", "hindi", "urdu", "hinglish", "multilingual", "local", "male", "poetic_pick"]
     },
@@ -548,15 +470,15 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "badge": "LOCAL GPU • SVARA RASA",
         "tags": ["svara", "hinglish", "indian english", "multilingual", "local", "female", "poetic_pick"]
     }
-}
+})
 
 _LOCAL_INDIC_CLOUD_FALLBACKS: Dict[str, Dict[str, str]] = {
     "veena-agastya": {
-        "synthesis_voice_id": "hi-IN-MadhurNeural",
-        "locale": "hi-IN",
-        "language": "Hindi",
-        "compiler": "hi_in_jay",
-        "badge": "CLOUD NEURAL • AGASTYA STYLE",
+        "synthesis_voice_id": "ur-IN-SalmanNeural",
+        "locale": "ur-IN",
+        "language": "Urdu",
+        "compiler": "ur_script",
+        "badge": "CLOUD NEURAL • AGASTYA URDU/HINDI",
     },
     "veena-kavya": {
         "synthesis_voice_id": "hi-IN-SwaraNeural",
@@ -580,11 +502,11 @@ _LOCAL_INDIC_CLOUD_FALLBACKS: Dict[str, Dict[str, str]] = {
         "badge": "CLOUD NEURAL • VINAYA STYLE",
     },
     "svara-hi-male": {
-        "synthesis_voice_id": "hi-IN-MadhurNeural",
-        "locale": "hi-IN",
-        "language": "Hindi",
-        "compiler": "hi_in_jay",
-        "badge": "CLOUD NEURAL • SVARA HI M",
+        "synthesis_voice_id": "ur-PK-AsadNeural",
+        "locale": "ur-PK",
+        "language": "Urdu",
+        "compiler": "ur_script",
+        "badge": "CLOUD NEURAL • SVARA BARITONE",
     },
     "svara-hi-female": {
         "synthesis_voice_id": "hi-IN-SwaraNeural",
@@ -610,20 +532,34 @@ _LOCAL_INDIC_CLOUD_FALLBACKS: Dict[str, Dict[str, str]] = {
 }
 
 
-def resolve_local_indic_cloud_fallback(voice_info: Dict[str, Any]) -> Dict[str, Any]:
-    """Maps a Local GPU Veena/Svara persona to a live Cloud Edge-TTS neural voice when GPU runtime is absent."""
+def resolve_local_indic_cloud_fallback(voice_info: Dict[str, Any], script_text: str = "") -> Dict[str, Any]:
+    """
+    Maps a Local GPU Veena/Svara persona to a script-matched live Cloud Edge-TTS voice
+    when GPU runtime is absent, logging the exact routing reason rather than collapsing
+    all male actors silently into Madhur.
+    """
     vid = str(voice_info.get("id") or "").strip()
     mapped = _LOCAL_INDIC_CLOUD_FALLBACKS.get(vid)
     if not mapped:
         gender = str(voice_info.get("gender") or "female").lower()
         locale = str(voice_info.get("locale") or "hi-IN")
+        has_urdu = bool(re.search(r"[\u0600-\u06FF]", script_text or ""))
         if locale == "en-IN":
             actor = "en-IN-PrabhatNeural" if gender == "male" else "en-IN-NeerjaExpressiveNeural"
             mapped = {"synthesis_voice_id": actor, "locale": "en-IN", "language": "Hinglish", "compiler": "en_in_roman", "badge": "CLOUD NEURAL"}
+        elif gender == "male" and (locale.startswith("ur") or has_urdu):
+            mapped = {"synthesis_voice_id": "ur-IN-SalmanNeural", "locale": "ur-IN", "language": "Urdu", "compiler": "ur_script", "badge": "CLOUD NEURAL"}
+        elif gender == "male":
+            mapped = {"synthesis_voice_id": "ur-PK-AsadNeural", "locale": "ur-PK", "language": "Urdu", "compiler": "ur_script", "badge": "CLOUD NEURAL"}
         else:
-            actor = "hi-IN-MadhurNeural" if gender == "male" else "hi-IN-SwaraNeural"
-            mapped = {"synthesis_voice_id": actor, "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_jay" if gender == "male" else "hi_in_sahityik", "badge": "CLOUD NEURAL"}
+            mapped = {"synthesis_voice_id": "hi-IN-SwaraNeural", "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_sahityik", "badge": "CLOUD NEURAL"}
 
+    logger.warning(
+        "[TTS-CLOUD-FALLBACK] Local Indic GPU runtime absent for '%s' -> script-matched live actor '%s' (%s)",
+        vid or voice_info.get("synthesis_voice_id"),
+        mapped["synthesis_voice_id"],
+        mapped["locale"],
+    )
     fallback = dict(voice_info)
     fallback["engine"] = "edge_tts"
     fallback["use_xtts"] = False
@@ -637,11 +573,19 @@ def resolve_local_indic_cloud_fallback(voice_info: Dict[str, Any]) -> Dict[str, 
     return fallback
 
 
-# Raw/redundant IDs hidden from duplicate card rendering while staying resolvable via LEGACY_VOICE_ALIASES
+# Raw/redundant male & regional IDs hidden from duplicate card rendering while staying resolvable via LEGACY_VOICE_ALIASES
 REMOVED_TWIN_IDS = {
-    "dhruv",
-    "kabir-dramatic",
+    "hi-IN-MadhurNeural",
+    "ur-IN-SalmanNeural",
     "ur-PK-AsadNeural",
+    "en-IN-PrabhatNeural",
+    "en-IN-AaravNeural",
+    "dhruv",
+    "dhruv-indian-narrator",
+    "dhruv-narrator",
+    "kabir-dramatic",
+    "kabir-dramatic-narrator",
+    "jay-poetic-ai",
     "en-IN-NeerjaExpressiveNeural",
     "mr-IN-ManoharNeural",
     "mr-IN-AarohiNeural",
@@ -649,16 +593,29 @@ REMOVED_TWIN_IDS = {
 
 # Legacy & Persona Short-Key Alias Mapping
 LEGACY_VOICE_ALIASES: Dict[str, str] = {
-    "dhruv": "dhruv-indian-narrator",
-    "dhruv-narrator": "dhruv-indian-narrator",
-    "kabir": "kabir-dramatic-narrator",
-    "kabir-dramatic": "kabir-dramatic-narrator",
-    "asad": "kabir-dramatic-narrator",
-    "ur-PK-AsadNeural": "kabir-dramatic-narrator",
-    "rohan": "en-IN-PrabhatNeural",
-    "prabhat": "en-IN-PrabhatNeural",
-    "aarav": "en-IN-AaravNeural",
-    "hi-IN-AaravNeural": "en-IN-AaravNeural",
+    "hi-IN-MadhurNeural": "pandit_madhur",
+    "madhur": "pandit_madhur",
+    "pandit_madhur": "pandit_madhur",
+    "ur-IN-SalmanNeural": "ustad_salman",
+    "salman": "ustad_salman",
+    "ustad_salman": "ustad_salman",
+    "ur-PK-AsadNeural": "mirza_asad",
+    "asad": "mirza_asad",
+    "mirza_asad": "mirza_asad",
+    "kabir-dramatic-narrator": "mirza_asad",
+    "kabir-dramatic": "mirza_asad",
+    "en-IN-PrabhatNeural": "kabir_mehfil",
+    "kabir": "kabir_mehfil",
+    "kabir_mehfil": "kabir_mehfil",
+    "rohan": "kabir_mehfil",
+    "prabhat": "kabir_mehfil",
+    "aarav": "kabir_mehfil",
+    "en-IN-AaravNeural": "kabir_mehfil",
+    "hi-IN-AaravNeural": "kabir_mehfil",
+    "dhruv": "dhruv_cloned",
+    "dhruv-narrator": "dhruv_cloned",
+    "dhruv-indian-narrator": "dhruv_cloned",
+    "dhruv_cloned": "dhruv_cloned",
     "meera": "meera-classical",
     "kavya": "meera-classical",
     "hi-IN-KavyaNeural": "meera-classical",
@@ -666,8 +623,6 @@ LEGACY_VOICE_ALIASES: Dict[str, str] = {
     "ananya": "en-IN-AnanyaNeural",
     "hi-IN-AnanyaNeural": "en-IN-AnanyaNeural",
     "en-IN-NeerjaExpressiveNeural": "en-IN-AnanyaNeural",
-    "madhur": "hi-IN-MadhurNeural",
-    "salman": "ur-IN-SalmanNeural",
     "swara": "hi-IN-SwaraNeural",
     "gul": "ur-IN-GulNeural",
     "uzma": "ur-PK-UzmaNeural",
@@ -675,13 +630,9 @@ LEGACY_VOICE_ALIASES: Dict[str, str] = {
     "arjun": "arjun-clipchamp",
     "hi-IN-ArjunNeural": "arjun-clipchamp",
     "en-IN-ArjunNeural": "arjun-clipchamp",
-    "vikram": "kabir-dramatic-narrator",
-    "rehaan": "kabir-dramatic-narrator",
+    "vikram": "mirza_asad",
+    "rehaan": "mirza_asad",
     "kunal": "jay-poetic-ai",
-    "andrew": "hi-IN-MadhurNeural",
-    "brian": "ur-IN-SalmanNeural",
-    "ava": "hi-IN-SwaraNeural",
-    "emma": "en-IN-NeerjaNeural",
     "agastya": "veena-agastya",
     "maitri": "veena-maitri",
     "vinaya": "veena-vinaya",
@@ -877,15 +828,16 @@ async def fetch_and_merge_voices() -> Dict[str, Any]:
     except Exception:
         local_indic_ready = False
 
-    # 2. Add Native Poetic Voices Lineup (auto-prefer distinct live Edge-TTS actors when exposed upstream)
+    # 2. Add Curated Poetic Voices Lineup (5 Distinct Male Personas + Female & Local GPU Voices)
     for v_id, meta in CURATED_POETIC_METADATA.items():
         entry = meta.copy()
         entry["id"] = v_id
         entry["group"] = meta.get("group", "Native Poetic Voices")
 
         preferred = [a for a in (meta.get("preferred_actors") or []) if a in live_edge_dict]
-        if meta.get("engine") in ("local_veena", "local_svara"):
-            entry["engine"] = meta["engine"]
+        eng_declared = str(meta.get("engine") or "edge_tts")
+        if eng_declared in ("local_veena", "local_svara"):
+            entry["engine"] = eng_declared
             entry["is_live_edge"] = not local_indic_ready
             entry["local_runtime_available"] = local_indic_ready
             entry["synthesis_voice_id"] = meta["synthesis_voice_id"]
@@ -893,27 +845,39 @@ async def fetch_and_merge_voices() -> Dict[str, Any]:
                 entry["badge"] = meta.get("badge", "LOCAL GPU")
             else:
                 entry["badge"] = _LOCAL_INDIC_CLOUD_FALLBACKS.get(v_id, {}).get("badge", "CLOUD NEURAL • FALLBACK")
+        elif eng_declared == "XTTS-v2-Clone" or meta.get("is_cloned"):
+            from backend.voice_cloner import get_dhruv_clone_worker_status
+            dw_stat = get_dhruv_clone_worker_status()
+            entry["engine"] = "XTTS-v2-Clone"
+            entry["use_xtts"] = True
+            entry["is_cloned"] = True
+            entry["is_live_edge"] = False
+            entry["synthesis_voice_id"] = "XTTS-v2-Clone"
+            entry["fallback_voice_id"] = None
+            entry["worker_status"] = dw_stat["status"]
+            entry["worker_online"] = dw_stat["online"]
+            entry["worker_backend"] = dw_stat["backend"]
+            entry["worker_message"] = dw_stat["message"]
+            entry["badge"] = "CLONE WORKER • ONLINE" if dw_stat["online"] else "CLONE WORKER • OFFLINE"
         elif preferred:
             chosen_actor = preferred[0]
-            entry["engine"] = "Jay Self-Learning" if v_id == "jay-poetic-ai" else "edge_tts"
+            entry["engine"] = "edge_tts"
             entry["is_live_edge"] = True
             entry["synthesis_voice_id"] = chosen_actor
-            entry["badge"] = meta.get("badge") or f"NEURAL • 12 EMOTIONS"
-        elif v_id == "jay-poetic-ai":
-            entry["engine"] = "Jay Self-Learning"
-            entry["is_live_edge"] = True
-            entry["synthesis_voice_id"] = "hi-IN-MadhurNeural"
-            entry["badge"] = meta.get("badge") or "DILLI-AWADHI • 12 EMOTIONS"
-        elif v_id in live_edge_dict:
-            entry["engine"] = "edge_tts"
-            entry["is_live_edge"] = True
-            entry["synthesis_voice_id"] = v_id
-            entry["badge"] = "FREE • 12 EMOTIONS"
+            entry["badge"] = meta.get("badge") or "NEURAL • 12 EMOTIONS"
         else:
+            synth_actor = str(meta.get("synthesis_voice_id") or meta.get("engine_voice") or v_id)
+            if meta.get("preferred_actors"):
+                logger.warning(
+                    "[VOICE-REGISTRY-WARN] Preferred actors %s absent upstream for '%s'; keeping explicit '%s' (not silently colliding to Madhur)",
+                    meta.get("preferred_actors"),
+                    v_id,
+                    synth_actor,
+                )
             entry["engine"] = "edge_tts"
-            entry["is_live_edge"] = False
-            entry["synthesis_voice_id"] = meta.get("synthesis_voice_id", meta.get("fallback_voice_id", "ur-PK-AsadNeural"))
-            entry["badge"] = "NEURAL • 12 EMOTIONS"
+            entry["is_live_edge"] = (synth_actor in live_edge_dict) or not live_edge_dict
+            entry["synthesis_voice_id"] = synth_actor
+            entry["badge"] = meta.get("badge") or "FREE • 12 EMOTIONS"
 
         catalog.append(entry)
         processed_ids.add(v_id)
@@ -929,10 +893,12 @@ async def fetch_and_merge_voices() -> Dict[str, Any]:
                 catalog.append(tagged)
                 processed_ids.add(v_short)
 
-    # 4. Crikk-Style Expressive Indian Personas (Dhruv clone + Kabir ur-PK-AsadNeural)
+    # 4. Sync Clone Worker & Crikk Persona Status (Dhruv XTTS / Mirza Asad)
     crikk_roster = resolve_crikk_personas(available_edge_names=set(live_edge_dict.keys()))
     for cp in crikk_roster:
         cp_id = cp.get("id")
+        if cp_id in REMOVED_TWIN_IDS:
+            continue
         if cp_id not in processed_ids:
             catalog.append(cp.copy())
             processed_ids.add(cp_id)
@@ -941,9 +907,11 @@ async def fetch_and_merge_voices() -> Dict[str, Any]:
                 if existing.get("id") == cp_id:
                     for k in [
                         "name", "short_name", "display_name", "persona", "timbre",
+                        "timbre_label", "native_script_label", "target_script",
                         "timbre_profile", "rate_offset", "pitch_offset", "base_rate", "base_pitch",
                         "locale", "language", "language_label", "languages",
-                        "engine", "synthesis_voice_id", "fallback_voice_id", "latent_path",
+                        "engine", "use_xtts", "is_cloned", "synthesis_voice_id", "fallback_voice_id",
+                        "latent_path", "worker_status", "worker_online", "worker_backend", "worker_message",
                         "is_poetic_pick", "poetic_score", "badge"
                     ]:
                         if k in cp:
@@ -967,14 +935,17 @@ async def fetch_and_merge_voices() -> Dict[str, Any]:
     for item in catalog:
         item["display_name"] = item.get("display_name") or item.get("name", item["id"])
 
-    # 6. Build indexed dictionary
+    # 7. Build indexed dictionary (including legacy IDs for backward compatibility)
     voices_dict = {v["id"]: v for v in catalog}
     for alias, full_id in LEGACY_VOICE_ALIASES.items():
         if full_id in voices_dict:
             voices_dict[alias] = voices_dict[full_id]
+    for leg_id, leg_meta in _LEGACY_DIRECT_METADATA.items():
+        voices_dict.setdefault(leg_id, normalize_voice_metadata(leg_meta.copy()))
 
     now_iso = datetime.now(timezone.utc).isoformat()
     return {
+        "schema_version": _VOICE_CATALOG_SCHEMA_VERSION,
         "last_updated": now_iso,
         "total_count": len(catalog),
         "voices": catalog,
@@ -982,7 +953,7 @@ async def fetch_and_merge_voices() -> Dict[str, Any]:
     }
 
 def load_voices_from_cache() -> Optional[Dict[str, Any]]:
-    """Loads voices from data/voices_cache.json, purging any foreign/US models."""
+    """Loads voices from data/voices_cache.json, purging old schemas and foreign/US models."""
     if not CACHE_FILE.exists():
         return None
     try:
@@ -993,6 +964,8 @@ def load_voices_from_cache() -> Optional[Dict[str, Any]]:
     try:
         with open(CACHE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
+            if int(data.get("schema_version") or 1) < _VOICE_CATALOG_SCHEMA_VERSION:
+                return None
             if "voices" in data:
                 valid_voices = []
                 for v in data["voices"]:
@@ -1008,9 +981,12 @@ def load_voices_from_cache() -> Optional[Dict[str, Any]]:
                             cur = CURATED_POETIC_METADATA[v_id]
                             for field in [
                                 "pitch_semitones", "timbre_profile", "waqfa_scale",
+                                "timbre_label", "native_script_label", "target_script",
+                                "caesura_pause_ms", "misra_pause_ms", "sher_pause_ms",
+                                "eq_filter", "rate", "pitch",
                                 "pitch_offset", "rate_offset", "base_rate", "base_pitch",
                                 "persona", "name", "short_name", "display_name", "badge",
-                                "engine", "language", "language_label", "languages",
+                                "engine", "use_xtts", "is_cloned", "language", "language_label", "languages",
                                 "compiler", "synthesis_voice_id", "fallback_voice_id"
                             ]:
                                 if field in cur:
@@ -1024,14 +1000,23 @@ def load_voices_from_cache() -> Optional[Dict[str, Any]]:
                         v["display_name"] = v.get("display_name") or v.get("name", v.get("id"))
                         valid_voices.append(normalize_voice_metadata(v))
 
-                # Ensure Crikk personas are present cleanly
-                try:
-                    from backend.crikk_voices import resolve_crikk_personas
-                    for cp in resolve_crikk_personas():
-                        if not any(item.get("id") == cp.get("id") for item in valid_voices):
-                            valid_voices.append(normalize_voice_metadata(cp.copy()))
-                except Exception:
-                    pass
+                # Ensure 5 flagship male personas & live clone status stay present cleanly
+                from backend.voice_cloner import get_dhruv_clone_worker_status
+                dw_stat = get_dhruv_clone_worker_status()
+                for p_id in ("ustad_salman", "mirza_asad", "pandit_madhur", "kabir_mehfil", "dhruv_cloned"):
+                    existing_p = next((item for item in valid_voices if item.get("id") == p_id), None)
+                    base_p = CURATED_POETIC_METADATA[p_id].copy()
+                    if p_id == "dhruv_cloned":
+                        base_p["worker_status"] = dw_stat["status"]
+                        base_p["worker_online"] = dw_stat["online"]
+                        base_p["worker_backend"] = dw_stat["backend"]
+                        base_p["worker_message"] = dw_stat["message"]
+                        base_p["badge"] = "CLONE WORKER • ONLINE" if dw_stat["online"] else "CLONE WORKER • OFFLINE"
+                    if existing_p is not None:
+                        existing_p.update(base_p)
+                        normalize_voice_metadata(existing_p)
+                    else:
+                        valid_voices.append(normalize_voice_metadata(base_p))
 
                 data["voices"] = valid_voices
                 data["total_count"] = len(valid_voices)
@@ -1040,6 +1025,8 @@ def load_voices_from_cache() -> Optional[Dict[str, Any]]:
             for alias, full_id in LEGACY_VOICE_ALIASES.items():
                 if full_id in v_dict:
                     v_dict[alias] = v_dict[full_id]
+            for leg_id, leg_meta in _LEGACY_DIRECT_METADATA.items():
+                v_dict.setdefault(leg_id, normalize_voice_metadata(leg_meta.copy()))
             data["voices_dict"] = v_dict
             return data
     except Exception as e:
@@ -1061,6 +1048,7 @@ def save_voices_to_cache(data: Dict[str, Any]):
     """Persists Indian voice catalog to data/voices_cache.json."""
     try:
         serializable = {
+            "schema_version": _VOICE_CATALOG_SCHEMA_VERSION,
             "last_updated": data["last_updated"],
             "total_count": data["total_count"],
             "voices": data["voices"]
@@ -1076,35 +1064,36 @@ _VOICE_REGISTRY_STATE: Optional[Dict[str, Any]] = None
 async def get_all_voices(force_refresh: bool = False) -> Dict[str, Any]:
     """
     Main entry point: returns cached or freshly discovered Indian voice catalog.
-    Refreshes automatically if older than 24 hours.
+    Always keeps clone worker health status fresh on dhruv_cloned.
     """
     global _VOICE_REGISTRY_STATE
 
     if not force_refresh and _VOICE_REGISTRY_STATE and not is_cache_stale(_VOICE_REGISTRY_STATE):
+        try:
+            from backend.voice_cloner import get_dhruv_clone_worker_status
+            dw_stat = get_dhruv_clone_worker_status()
+            for v in _VOICE_REGISTRY_STATE.get("voices", []):
+                if v.get("id") == "dhruv_cloned":
+                    v["worker_status"] = dw_stat["status"]
+                    v["worker_online"] = dw_stat["online"]
+                    v["worker_backend"] = dw_stat["backend"]
+                    v["worker_message"] = dw_stat["message"]
+                    v["badge"] = "CLONE WORKER • ONLINE" if dw_stat["online"] else "CLONE WORKER • OFFLINE"
+        except Exception:
+            pass
         return _VOICE_REGISTRY_STATE
 
     cached = load_voices_from_cache()
     if not force_refresh and cached and not is_cache_stale(cached) and len(cached.get("voices", [])) > 5:
         voices_list = [v for v in cached.get("voices", []) if v.get("id") not in REMOVED_TWIN_IDS]
-        jay_entry = CURATED_POETIC_METADATA["jay-poetic-ai"].copy()
-        jay_entry["id"] = "jay-poetic-ai"
-        jay_entry["synthesis_voice_id"] = "jay-poetic-ai"
-        normalize_voice_metadata(jay_entry)
-
-        found = False
-        for idx, v in enumerate(voices_list):
-            if v.get("id") == "jay-poetic-ai":
-                voices_list[idx] = jay_entry
-                found = True
-                break
-        if not found:
-            voices_list.insert(0, jay_entry)
 
         # Merge Cloned Reference Voices (backend/voices/)
         try:
             from backend.voice_cloner import scan_and_condition_voices
             cloned_voices = scan_and_condition_voices(force_refresh=False)
             for cv_id, cv_meta in cloned_voices.items():
+                if cv_id in REMOVED_TWIN_IDS:
+                    continue
                 found_cv = False
                 for idx, v in enumerate(voices_list):
                     if v.get("id") == cv_id:
@@ -1118,18 +1107,23 @@ async def get_all_voices(force_refresh: bool = False) -> Dict[str, Any]:
         except Exception:
             pass
 
-        # Merge Crikk-Style Expressive Personas
+        # Merge Crikk/Dhruv Personas Status
         try:
             from backend.crikk_voices import resolve_crikk_personas
             for cp in resolve_crikk_personas():
+                cp_id = cp.get("id")
+                if cp_id in REMOVED_TWIN_IDS:
+                    continue
                 found_cp = False
                 for idx, v in enumerate(voices_list):
-                    if v.get("id") == cp.get("id"):
+                    if v.get("id") == cp_id:
                         for k in [
                             "name", "short_name", "display_name", "persona", "timbre",
+                            "timbre_label", "native_script_label", "target_script",
                             "timbre_profile", "rate_offset", "pitch_offset", "base_rate", "base_pitch",
                             "locale", "language", "language_label", "languages",
-                            "engine", "synthesis_voice_id", "fallback_voice_id", "latent_path",
+                            "engine", "use_xtts", "is_cloned", "synthesis_voice_id", "fallback_voice_id",
+                            "latent_path", "worker_status", "worker_online", "worker_backend", "worker_message",
                             "is_poetic_pick", "poetic_score", "badge"
                         ]:
                             if k in cp:
@@ -1140,7 +1134,7 @@ async def get_all_voices(force_refresh: bool = False) -> Dict[str, Any]:
                 if not found_cp:
                     voices_list.append(normalize_voice_metadata(cp.copy()))
                 if "voices_dict" in cached:
-                    cached["voices_dict"][cp.get("id")] = cp.copy()
+                    cached["voices_dict"][cp_id] = cp.copy()
         except Exception:
             pass
 
@@ -1153,7 +1147,8 @@ async def get_all_voices(force_refresh: bool = False) -> Dict[str, Any]:
 
         cached["voices"] = voices_list
         if "voices_dict" in cached:
-            cached["voices_dict"]["jay-poetic-ai"] = jay_entry
+            for leg_id, leg_meta in _LEGACY_DIRECT_METADATA.items():
+                cached["voices_dict"].setdefault(leg_id, normalize_voice_metadata(leg_meta.copy()))
         cached["total_count"] = len(voices_list)
         _VOICE_REGISTRY_STATE = cached
         return cached
@@ -1171,24 +1166,49 @@ async def refresh_voices_cache() -> Dict[str, Any]:
 def resolve_voice_info(voice_id: str, voices_dict: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
     Resolves any voice ID or legacy alias into its full Indian voice metadata object.
-    Defaults to Madhur ONLY when voice_id is empty; raises ValueError on unknown explicit IDs.
+    Defaults to pandit_madhur ONLY when voice_id is empty; raises ValueError on unknown explicit IDs.
     """
     if not voice_id or not str(voice_id).strip():
-        return normalize_voice_metadata(CURATED_POETIC_METADATA["hi-IN-MadhurNeural"].copy())
+        return normalize_voice_metadata(CURATED_POETIC_METADATA["pandit_madhur"].copy())
 
-    actual_id = LEGACY_VOICE_ALIASES.get(voice_id, voice_id)
+    if voice_id in _LEGACY_DIRECT_METADATA:
+        return normalize_voice_metadata(_LEGACY_DIRECT_METADATA[voice_id].copy())
+
+    actual_id = LEGACY_VOICE_ALIASES.get(voice_id, LEGACY_VOICE_ALIASES.get(str(voice_id).strip().lower(), voice_id))
+    if actual_id in _LEGACY_DIRECT_METADATA:
+        return normalize_voice_metadata(_LEGACY_DIRECT_METADATA[actual_id].copy())
 
     if voices_dict and actual_id in voices_dict:
-        return voices_dict[actual_id]
+        out = dict(voices_dict[actual_id])
+        if actual_id == "dhruv_cloned":
+            from backend.voice_cloner import get_dhruv_clone_worker_status
+            dw = get_dhruv_clone_worker_status()
+            out.update({"worker_status": dw["status"], "worker_online": dw["online"], "worker_backend": dw["backend"], "worker_message": dw["message"]})
+        return out
     if _VOICE_REGISTRY_STATE and "voices_dict" in _VOICE_REGISTRY_STATE and actual_id in _VOICE_REGISTRY_STATE["voices_dict"]:
-        return _VOICE_REGISTRY_STATE["voices_dict"][actual_id]
+        out = dict(_VOICE_REGISTRY_STATE["voices_dict"][actual_id])
+        if actual_id == "dhruv_cloned":
+            from backend.voice_cloner import get_dhruv_clone_worker_status
+            dw = get_dhruv_clone_worker_status()
+            out.update({"worker_status": dw["status"], "worker_online": dw["online"], "worker_backend": dw["backend"], "worker_message": dw["message"]})
+        return out
 
     if actual_id in CURATED_POETIC_METADATA:
         c = CURATED_POETIC_METADATA[actual_id].copy()
         c["id"] = actual_id
         c["engine"] = c.get("engine", "edge_tts")
-        c["synthesis_voice_id"] = c.get("synthesis_voice_id", c.get("fallback_voice_id", actual_id))
+        c["synthesis_voice_id"] = c.get("synthesis_voice_id", c.get("engine_voice", actual_id))
         c["badge"] = c.get("badge", "FREE • EDGE-TTS")
+        if actual_id == "dhruv_cloned":
+            from backend.voice_cloner import get_dhruv_clone_worker_status
+            dw = get_dhruv_clone_worker_status()
+            c.update({
+                "worker_status": dw["status"],
+                "worker_online": dw["online"],
+                "worker_backend": dw["backend"],
+                "worker_message": dw["message"],
+                "badge": "CLONE WORKER • ONLINE" if dw["online"] else "CLONE WORKER • OFFLINE",
+            })
         return normalize_voice_metadata(c)
 
     # Check Crikk Personas
@@ -1236,49 +1256,62 @@ async def generate_voice_preview(
     safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', voice_id)
     safe_emotion = re.sub(r'[^a-zA-Z0-9_\-]', '_', (emotion or "neutral").lower())
     safe_intensity = re.sub(r'[^a-zA-Z0-9_\-]', '_', (emotion_intensity or "balanced").lower())
+    use_canonical_sher = bool(kwargs.get("sample_sher"))
+    custom_text_override = str(kwargs.get("custom_text") or "").strip()
 
-    preview_file = PREVIEWS_DIR / f"{safe_name}_{safe_emotion}_{safe_intensity}.mp3"
+    if use_canonical_sher:
+        preview_file = PREVIEWS_DIR / f"sample_sher_{safe_name}_dry.mp3"
+    else:
+        preview_file = PREVIEWS_DIR / f"{safe_name}_{safe_emotion}_{safe_intensity}.mp3"
 
-    # Fast path: already generated
-    if preview_file.exists() and preview_file.stat().st_size > 1000:
+    # Fast path: already generated (unless caller forced regeneration)
+    if not kwargs.get("force_refresh") and not custom_text_override and preview_file.exists() and preview_file.stat().st_size > 1000:
         return preview_file
 
-    # Check for legacy neutral preview if requesting neutral balanced
-    if safe_emotion == "neutral" and safe_intensity == "balanced":
+    # Check for legacy neutral preview if requesting neutral balanced (skip when comparing canonical sher!)
+    if not use_canonical_sher and not custom_text_override and safe_emotion == "neutral" and safe_intensity == "balanced":
         legacy_preview = PREVIEWS_DIR / f"{safe_name}.mp3"
         if legacy_preview.exists() and legacy_preview.stat().st_size > 1000:
             return legacy_preview
 
-    # 0. Check Cloned Reference Voices (backend/voices/)
-    # If emotion-specific clip exists (e.g., backend/voices/dhruv_sad.mp3), use it!
-    try:
-        from backend.emotion_engine import find_emotion_clone_clip
-        from backend.voice_cloner import get_voice_preview_path, load_manifest
-        cloned_m = load_manifest()
+    # 0. Check Cloned Reference Voices (skip when testing canonical side-by-side sher)
+    if not use_canonical_sher and not custom_text_override:
+        try:
+            from backend.emotion_engine import find_emotion_clone_clip
+            from backend.voice_cloner import get_voice_preview_path, load_manifest
+            cloned_m = load_manifest()
 
-        if safe_emotion != "neutral":
-            emo_clip = find_emotion_clone_clip(voice_id, safe_emotion)
-            if emo_clip and emo_clip.exists():
-                return emo_clip
+            if safe_emotion != "neutral":
+                emo_clip = find_emotion_clone_clip(voice_id, safe_emotion)
+                if emo_clip and emo_clip.exists():
+                    return emo_clip
 
-        if voice_id in cloned_m or get_voice_preview_path(voice_id):
-            p = get_voice_preview_path(voice_id)
-            if p and p.exists():
-                return p
-    except Exception as e:
-        logger.debug(f"Clone preview lookup: {e}")
+            if voice_id in cloned_m or get_voice_preview_path(voice_id):
+                p = get_voice_preview_path(voice_id)
+                if p and p.exists():
+                    return p
+        except Exception as e:
+            logger.debug(f"Clone preview lookup: {e}")
 
     voice_meta = resolve_voice_info(voice_id)
     engine = voice_meta.get("engine", "edge_tts")
     locale = voice_meta.get("locale", "hi-IN")
-    actual_voice = voice_meta.get("synthesis_voice_id", voice_meta.get("id", "hi-IN-MadhurNeural"))
+    actual_voice = str(voice_meta.get("synthesis_voice_id") or voice_meta.get("id") or "").strip()
+    if not actual_voice:
+        raise ValueError(f"Voice '{voice_id}' has no valid synthesis_voice_id — refusing silent Madhur fallback.")
 
-    # Standard / Cloned preview via Phonetic Trainer + XTTS-v2 (when available) or non-Madhur fallback
+    from backend.poetry_voice_trainer import (
+        VoiceWorkerOfflineError,
+        get_canonical_sample_sher,
+        parse_poetic_meter_units,
+        prepare_text_for_voice,
+    )
     from backend.voice_cloner import (
-        DHRUV_NON_MADHUR_FALLBACK,
         _prepare_xtts_terminal_text,
         get_conditioned_voice_path,
+        get_dhruv_clone_worker_status,
         is_coqui_xtts_available,
+        synthesize_via_remote_clone_worker,
         synthesize_with_xtts_clone,
     )
     from backend.voice_profiles import apply_voice_profile_acoustic_signature, get_voice_acoustic_profile
@@ -1287,7 +1320,7 @@ async def generate_voice_preview(
     rate_offset = int(vp_sig.get("rate_offset", voice_meta.get("rate_offset", voice_meta.get("base_rate", 0))) or 0)
     pitch_offset = int(vp_sig.get("pitch_offset", voice_meta.get("pitch_offset", voice_meta.get("base_pitch", 0))) or 0)
 
-    sample_text = get_emotion_sample_line(safe_emotion)
+    sample_text = custom_text_override or (get_canonical_sample_sher() if use_canonical_sher else get_emotion_sample_line(safe_emotion))
     prosody = compute_emotion_prosody(
         emotion_key=safe_emotion,
         intensity_key=safe_intensity,
@@ -1300,41 +1333,55 @@ async def generate_voice_preview(
     pitch_str = prosody.pitch_str
     vol_str = getattr(prosody, "vol_str", "+0%")
 
-    from backend.reader_accent import prepare_professional_reading
-
     is_cloned_voice = bool(voice_meta.get("is_cloned")) or voice_meta.get("engine") in ("cloned", "XTTS-v2-Clone")
     using_xtts = False
     raw_seg = None
 
     prepare_meta = dict(voice_meta)
     if is_cloned_voice:
-        if not is_coqui_xtts_available():
-            raise ValueError("XTTS-v2 not installed in active venv")
-        using_xtts = True
-        prepare_meta["use_xtts"] = True
-        text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)
-        text_to_speak = _prepare_xtts_terminal_text(text_to_speak)
-        slug = prepare_meta.get("slug", "dhruv")
-        raw_seg = synthesize_with_xtts_clone(
-            text=text_to_speak,
-            latent_slug=slug,
-            wav_path=get_conditioned_voice_path(prepare_meta.get("id", slug)),
-            temperature=prosody.xtts_temp,
-            speed=prosody.xtts_speed,
-            language="hi",
-        )
+        clone_stat = get_dhruv_clone_worker_status()
+        if not clone_stat["online"]:
+            logger.error("[TTS-ERROR] Clone worker Offline for '%s' — refusing silent fallback to Madhur.", voice_id)
+            raise VoiceWorkerOfflineError(
+                f"Clone worker for '{voice_meta.get('short_name') or voice_id}' is Offline ({clone_stat['message']}). Silent fallback to Madhur is disabled."
+            )
+        text_to_speak, _ = prepare_text_for_voice(sample_text, prepare_meta, apply_memory=True, increment_memory_usage=False)
+        if clone_stat["backend"] == "remote_worker":
+            raw_seg = await asyncio.to_thread(
+                synthesize_via_remote_clone_worker,
+                text=text_to_speak,
+                slug=str(prepare_meta.get("slug") or "dhruv"),
+                speed=prosody.xtts_speed,
+                pitch=final_pitch,
+                language="hi",
+            )
+        else:
+            if not is_coqui_xtts_available():
+                raise VoiceWorkerOfflineError("XTTS-v2 worker offline in active environment")
+            using_xtts = True
+            prepare_meta["use_xtts"] = True
+            text_to_speak = _prepare_xtts_terminal_text(text_to_speak)
+            slug = prepare_meta.get("slug", "dhruv")
+            raw_seg = synthesize_with_xtts_clone(
+                text=text_to_speak,
+                latent_slug=slug,
+                wav_path=get_conditioned_voice_path(prepare_meta.get("id", slug)),
+                temperature=prosody.xtts_temp,
+                speed=prosody.xtts_speed,
+                language="hi",
+            )
     elif engine in ("local_veena", "local_svara"):
         from backend.local_indic_tts import is_local_indic_tts_available, synthesize_with_local_indic_llm
 
         if not is_local_indic_tts_available():
-            cloud_meta = resolve_local_indic_cloud_fallback(prepare_meta)
+            cloud_meta = resolve_local_indic_cloud_fallback(prepare_meta, script_text=sample_text)
             prepare_meta = cloud_meta
             engine = "edge_tts"
             actual_voice = str(cloud_meta["synthesis_voice_id"])
             logger.info("Local Indic GGUF unavailable for preview '%s'; using Cloud Neural '%s'", voice_id, actual_voice)
         else:
             family = "veena" if engine == "local_veena" else "svara"
-            text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)
+            text_to_speak, _ = prepare_text_for_voice(sample_text, prepare_meta, apply_memory=True, increment_memory_usage=False)
             raw_seg = await asyncio.to_thread(
                 synthesize_with_local_indic_llm,
                 family=family,
@@ -1344,7 +1391,7 @@ async def generate_voice_preview(
             )
     elif engine == "azure_speech":
         from backend.tts_engine import synthesize_phrase_azure_tts
-        text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)
+        text_to_speak, _ = prepare_text_for_voice(sample_text, prepare_meta, apply_memory=True, increment_memory_usage=False)
         raw_seg = synthesize_phrase_azure_tts(
             text=text_to_speak,
             voice=actual_voice,
@@ -1357,33 +1404,61 @@ async def generate_voice_preview(
         if prepare_meta.get("id") == "jay-poetic-ai" and actual_voice == "jay-poetic-ai":
             actual_voice = "hi-IN-MadhurNeural"
             prepare_meta["synthesis_voice_id"] = actual_voice
-        text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)
 
-        audio_bytes = bytearray()
-        try:
-            comm = edge_tts.Communicate(
-                text=text_to_speak,
-                voice=actual_voice,
-                rate=rate_str,
-                pitch=pitch_str,
-                volume=vol_str
+        async def _synth_edge_dry(phrase_text: str, is_sani: bool = False) -> AudioSegment:
+            spoken_line, _ = prepare_text_for_voice(
+                phrase_text,
+                prepare_meta,
+                apply_memory=True,
+                increment_memory_usage=False,
+                is_misra_e_sani=is_sani,
             )
-            async for chunk in comm.stream():
-                if chunk["type"] == "audio":
-                    audio_bytes.extend(chunk["data"])
-        except Exception as e:
-            print(f"[TTS-ERROR] Preview Communicate with prosody failed for {actual_voice}: {e}")
+            audio_bytes = bytearray()
+            last_err = None
+            for attempt in range(4):
+                for mode in ("full", "rate_pitch", "rate_only", "bare"):
+                    if mode in ("rate_only", "bare") and attempt < 1:
+                        continue
+                    kwargs_comm = {"text": spoken_line, "voice": actual_voice}
+                    if mode == "full":
+                        kwargs_comm.update({"rate": rate_str, "pitch": pitch_str, "volume": vol_str})
+                    elif mode == "rate_pitch":
+                        kwargs_comm.update({"rate": rate_str, "pitch": pitch_str})
+                    elif mode == "rate_only":
+                        kwargs_comm.update({"rate": rate_str})
+                    try:
+                        comm = edge_tts.Communicate(**kwargs_comm)
+                        tmp_buf = bytearray()
+                        async for chunk in comm.stream():
+                            if chunk["type"] == "audio":
+                                tmp_buf.extend(chunk["data"])
+                        if tmp_buf:
+                            audio_bytes = tmp_buf
+                            break
+                    except Exception as e:
+                        last_err = e
+                        print(f"[TTS-ERROR] Preview Communicate ({mode} attempt={attempt+1}) failed for {actual_voice} ({rate_str}/{pitch_str}): {e}")
+                if audio_bytes:
+                    break
+                await asyncio.sleep(0.45 * (attempt + 1))
 
-        if not audio_bytes:
-            comm = edge_tts.Communicate(text=text_to_speak, voice=actual_voice)
-            async for chunk in comm.stream():
-                if chunk["type"] == "audio":
-                    audio_bytes.extend(chunk["data"])
+            if not audio_bytes:
+                raise RuntimeError(f"Edge-TTS preview returned empty audio for {actual_voice} (no silent Madhur fallback): {last_err}")
+            return AudioSegment.from_file(io.BytesIO(audio_bytes), format="mp3")
 
-        if not audio_bytes:
-            raise RuntimeError(f"Edge-TTS preview returned empty audio for {actual_voice}")
-
-        raw_seg = AudioSegment.from_file(io.BytesIO(audio_bytes), format="mp3")
+        if "\n" in sample_text or "।" in sample_text or "," in sample_text:
+            units = parse_poetic_meter_units(sample_text, prepare_meta)
+            stitched = AudioSegment.silent(duration=150, frame_rate=44100).set_channels(1)
+            for u in units:
+                if u.get("type") == "phrase" and u.get("text"):
+                    seg = await _synth_edge_dry(u["text"], is_sani=bool(u.get("is_misra_e_sani")))
+                    stitched += seg.set_frame_rate(44100).set_channels(1)
+                elif u.get("type") == "pause":
+                    stitched += AudioSegment.silent(duration=int(u.get("duration_ms") or 300), frame_rate=44100).set_channels(1)
+            stitched += AudioSegment.silent(duration=150, frame_rate=44100).set_channels(1)
+            raw_seg = stitched
+        else:
+            raw_seg = await _synth_edge_dry(sample_text, is_sani=False)
 
     from backend.emotion_engine import apply_emotion_dsp
     processed = raw_seg.set_frame_rate(44100).set_channels(1)
@@ -1399,8 +1474,8 @@ async def generate_voice_preview(
 
     mastered.export(str(preview_file), format="mp3", bitrate="192k")
 
-    # If neutral balanced, also save base name for fallback compatibility
-    if safe_emotion == "neutral" and safe_intensity == "balanced":
+    # If neutral balanced (standard mode), also save base name for fallback compatibility
+    if not use_canonical_sher and not custom_text_override and safe_emotion == "neutral" and safe_intensity == "balanced":
         try:
             base_p = PREVIEWS_DIR / f"{safe_name}.mp3"
             shutil.copyfile(str(preview_file), str(base_p))
@@ -1408,4 +1483,15 @@ async def generate_voice_preview(
             pass
 
     return preview_file
+
+
+async def generate_canonical_sher_audition(voice_id: str, force_refresh: bool = False) -> Path:
+    """Generates a dry-vocal canonical sher sample audition for side-by-side voice comparison."""
+    return await generate_voice_preview(
+        voice_id=voice_id,
+        emotion="neutral",
+        emotion_intensity="balanced",
+        sample_sher=True,
+        force_refresh=force_refresh,
+    )
 
