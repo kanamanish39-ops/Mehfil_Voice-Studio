@@ -164,46 +164,110 @@ DISTINCT_VOICE_ACOUSTIC_PROFILES: Dict[str, Dict[str, Any]] = {
         "compiler": "en_in_roman",
     },
 
-    # --- FEMALE VOICE ROSTER ---
-    # 8. Swara: Pure Sahityik Hindi Kavita (zero DSP distortion)
+    # --- 4 DISTINCT POETRY-TRAINED FEMALE PERSONAS (KAVYA LOCKED SEPARATELY BELOW) ---
+    # 1. Begum Gul: Classical Lucknowi Ghazal & Velvet Taht-ul-Lafz (ur-IN-GulNeural)
+    "begum_gul": {
+        "synthesis_voice_id": "ur-IN-GulNeural",
+        "target_script": "urdu",
+        "rate_offset": -14,
+        "pitch_offset": -3,
+        "waqfa_scale": 1.00,
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=80,equalizer=f=210:t=q:w=1.1:g=2.5,treble=g=-2.0:f=8000,aecho=0.8:0.88:30:0.12",
+        "compiler": "ur_script",
+    },
+    # 2. Uzma: Deep Soulful Nazm & Emotional Storytelling (ur-PK-UzmaNeural)
+    "uzma_dehlavi": {
+        "synthesis_voice_id": "ur-PK-UzmaNeural",
+        "target_script": "urdu",
+        "rate_offset": -17,
+        "pitch_offset": -5,
+        "waqfa_scale": 1.00,
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=70,equalizer=f=175:t=q:w=1.0:g=3.0,treble=g=-2.5:f=6500,atempo=0.9651",
+        "compiler": "ur_script",
+    },
+    # 3. Swara: Shuddh Hindi Kavita, Geet & Sahitya (hi-IN-SwaraNeural)
+    "devi_swara": {
+        "synthesis_voice_id": "hi-IN-SwaraNeural",
+        "target_script": "devanagari",
+        "rate_offset": -11,
+        "pitch_offset": -1,
+        "waqfa_scale": 1.00,
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=90,equalizer=f=3200:t=q:w=1.2:g=2.0",
+        "compiler": "hi_in_sahityik",
+    },
+    # 4. Meera: Soft Midnight Hinglish & Acoustic Shayari (en-IN-NeerjaNeural)
+    "meera_raat": {
+        "synthesis_voice_id": "en-IN-NeerjaNeural",
+        "target_script": "hinglish",
+        "rate_offset": -9,
+        "pitch_offset": 2,
+        "waqfa_scale": 1.00,
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=85,equalizer=f=160:t=q:w=1.1:g=2.0,equalizer=f=5000:t=q:w=1.2:g=2.0",
+        "compiler": "en_in_roman",
+    },
+    # Legacy Female IDs synced to the 4 calibrated female personas
     "hi-IN-SwaraNeural": {
         "synthesis_voice_id": "hi-IN-SwaraNeural",
-        "rate_offset": 0,
-        "pitch_offset": 0,
+        "target_script": "devanagari",
+        "rate_offset": -11,
+        "pitch_offset": -1,
         "waqfa_scale": 1.00,
-        "eq_filter": "",
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=90,equalizer=f=3200:t=q:w=1.2:g=2.0",
         "compiler": "hi_in_sahityik",
     },
-    # 9. Meera: Soft soulful late-night poetess (velvet 190Hz warmth when using Swara)
     "meera-classical": {
-        "preferred_actors": ["hi-IN-KavyaNeural", "hi-IN-AartiNeural", "hi-IN-SwaraNeural"],
-        "rate_offset": -6,
-        "pitch_offset": -3,
-        "waqfa_scale": 1.12,
-        "misra_pause_override": 640,
-        "sher_pause_override": 1480,
-        "eq_filter": "equalizer=f=190:t=q:w=1.1:g=3.0,treble=g=-1.8:f=4200",
-        "compiler": "hi_in_sahityik",
+        "preferred_actors": ["en-IN-NeerjaNeural"],
+        "synthesis_voice_id": "en-IN-NeerjaNeural",
+        "target_script": "hinglish",
+        "rate_offset": -9,
+        "pitch_offset": 2,
+        "waqfa_scale": 1.00,
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=85,equalizer=f=160:t=q:w=1.1:g=2.0,equalizer=f=5000:t=q:w=1.2:g=2.0",
+        "compiler": "en_in_roman",
     },
-    # 10. Gul: Classical Fasih Urdu ghazal voice
     "ur-IN-GulNeural": {
         "synthesis_voice_id": "ur-IN-GulNeural",
-        "rate_offset": 0,
-        "pitch_offset": 1,
-        "waqfa_scale": 1.02,
-        "eq_filter": "",
+        "target_script": "urdu",
+        "rate_offset": -14,
+        "pitch_offset": -3,
+        "waqfa_scale": 1.00,
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=80,equalizer=f=210:t=q:w=1.1:g=2.5,treble=g=-2.0:f=8000,aecho=0.8:0.88:30:0.12",
         "compiler": "ur_script",
     },
-    # 11. Uzma: Deep contemplative midnight Urdu ghazal voice
     "ur-PK-UzmaNeural": {
         "synthesis_voice_id": "ur-PK-UzmaNeural",
-        "rate_offset": -4,
-        "pitch_offset": -2,
-        "waqfa_scale": 1.10,
-        "eq_filter": "",
+        "target_script": "urdu",
+        "rate_offset": -17,
+        "pitch_offset": -5,
+        "waqfa_scale": 1.00,
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=70,equalizer=f=175:t=q:w=1.0:g=3.0,treble=g=-2.5:f=6500,atempo=0.9651",
         "compiler": "ur_script",
     },
-    # 12. Ananya: Expressive Modern Hinglish Female (backed by live en-IN-NeerjaExpressiveNeural)
+    # Ananya: Expressive Modern Hinglish Female (backed by live en-IN-NeerjaExpressiveNeural)
     "en-IN-AnanyaNeural": {
         "preferred_actors": ["en-IN-AnanyaNeural", "en-IN-NeerjaExpressiveNeural"],
         "rate_offset": 2,
@@ -212,13 +276,17 @@ DISTINCT_VOICE_ACOUSTIC_PROFILES: Dict[str, Dict[str, Any]] = {
         "eq_filter": "equalizer=f=2900:t=q:w=1.3:g=1.8",
         "compiler": "en_in_roman",
     },
-    # 13. Neerja: Warm Reflective Hinglish Narrator
+    # Neerja: Soft Midnight Hinglish
     "en-IN-NeerjaNeural": {
         "synthesis_voice_id": "en-IN-NeerjaNeural",
-        "rate_offset": -2,
-        "pitch_offset": -1,
-        "waqfa_scale": 1.04,
-        "eq_filter": "",
+        "target_script": "hinglish",
+        "rate_offset": -9,
+        "pitch_offset": 2,
+        "waqfa_scale": 1.00,
+        "caesura_pause_override": 300,
+        "misra_pause_override": 750,
+        "sher_pause_override": 1400,
+        "eq_filter": "highpass=f=85,equalizer=f=160:t=q:w=1.1:g=2.0,equalizer=f=5000:t=q:w=1.2:g=2.0",
         "compiler": "en_in_roman",
     },
 }
@@ -243,7 +311,11 @@ DISTINCT_VOICE_ACOUSTIC_PROFILES["madhur"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFIL
 DISTINCT_VOICE_ACOUSTIC_PROFILES["rohan"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["kabir_mehfil"])
 DISTINCT_VOICE_ACOUSTIC_PROFILES["prabhat"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["kabir_mehfil"])
 DISTINCT_VOICE_ACOUSTIC_PROFILES["aarav"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["en-IN-AaravNeural"])
-DISTINCT_VOICE_ACOUSTIC_PROFILES["meera"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["meera-classical"])
+DISTINCT_VOICE_ACOUSTIC_PROFILES["meera"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["meera_raat"])
+DISTINCT_VOICE_ACOUSTIC_PROFILES["neerja"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["meera_raat"])
+DISTINCT_VOICE_ACOUSTIC_PROFILES["gul"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["begum_gul"])
+DISTINCT_VOICE_ACOUSTIC_PROFILES["uzma"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["uzma_dehlavi"])
+DISTINCT_VOICE_ACOUSTIC_PROFILES["swara"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["devi_swara"])
 DISTINCT_VOICE_ACOUSTIC_PROFILES["ananya"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["en-IN-AnanyaNeural"])
 DISTINCT_VOICE_ACOUSTIC_PROFILES["ur-PK-AsadNeural"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["mirza_asad"])
 
@@ -331,6 +403,11 @@ def apply_voice_profile_acoustic_signature(
     """
     v_id = str((voice_meta or {}).get("id") or "")
     synth_id = str((voice_meta or {}).get("synthesis_voice_id") or "")
+    # CRITICAL GUARDRAIL: Leave Kavya 100% untouched (zero extra EQ/mastering override)
+    if v_id in ("veena-kavya", "kavya") or (
+        (voice_meta or {}).get("engine") == "local_veena" and synth_id == "kavya"
+    ):
+        return segment
     prof = get_voice_acoustic_profile(v_id)
 
     # Skip actor-differentiation EQ when a truly distinct secondary actor is live in Edge-TTS

@@ -62,10 +62,35 @@ def get_male_personas() -> List[Dict[str, Any]]:
     return [dict(item) for item in (doc.get("male_personas") or [])]
 
 
+def get_female_personas() -> List[Dict[str, Any]]:
+    """Returns copies of all registered distinct non-Kavya female poetry personas."""
+    doc = _load_personas_doc()
+    return [dict(item) for item in (doc.get("female_personas") or [])]
+
+
+def get_all_personas() -> List[Dict[str, Any]]:
+    """Returns both male and female curated poetry personas from voice_personas.json."""
+    return get_male_personas() + get_female_personas()
+
+
+def is_kavya_persona(persona: Union[str, Dict[str, Any], None]) -> bool:
+    """
+    CRITICAL GUARDRAIL: Identifies Kavya (veena-kavya) so the shared trainer
+    strictly bypasses her text, prosody, pause, and mastering pipeline without altering her output.
+    """
+    if isinstance(persona, dict):
+        vid = str(persona.get("id") or "").strip().lower()
+        synth = str(persona.get("synthesis_voice_id") or "").strip().lower()
+        eng = str(persona.get("engine") or "").strip().lower()
+        return vid in ("veena-kavya", "kavya") or (eng == "local_veena" and synth == "kavya")
+    clean = str(persona or "").strip().lower()
+    return clean in ("veena-kavya", "kavya")
+
+
 def get_persona_alias_map() -> Dict[str, str]:
     """Maps persona aliases and underlying engine IDs to their canonical persona ID."""
     mapping: Dict[str, str] = {}
-    for item in _load_personas_doc().get("male_personas") or []:
+    for item in get_all_personas():
         cid = str(item.get("id") or "").strip()
         if not cid:
             continue
@@ -81,6 +106,8 @@ def get_persona_alias_map() -> Dict[str, str]:
 
 def get_persona_spec(persona_or_id: Union[str, Dict[str, Any], None]) -> Optional[Dict[str, Any]]:
     """Looks up canonical persona spec from an ID, alias, or metadata dictionary."""
+    if is_kavya_persona(persona_or_id):
+        return None
     if isinstance(persona_or_id, dict):
         candidates = [
             persona_or_id.get("persona_id"),
@@ -91,7 +118,7 @@ def get_persona_spec(persona_or_id: Union[str, Dict[str, Any], None]) -> Optiona
         candidates = [persona_or_id]
 
     alias_map = get_persona_alias_map()
-    by_id = {str(p["id"]): p for p in (_load_personas_doc().get("male_personas") or []) if p.get("id")}
+    by_id = {str(p["id"]): p for p in get_all_personas() if p.get("id")}
     for cand in candidates:
         c = str(cand or "").strip()
         if not c:
@@ -162,6 +189,25 @@ def prepare_text_for_voice(
     from backend.phonetic_memory import apply_pronunciation_memory
     from backend.reader_accent import prepare_professional_reading
     from backend.services.script_converter import convert_script
+
+    # Strictly preserve Kavya verbatim — bypass new trainer script & formatting rewrites
+    if is_kavya_persona(persona):
+        kavya_meta = dict(persona) if isinstance(persona, dict) else {
+            "id": "veena-kavya", "engine": "local_veena", "synthesis_voice_id": "kavya", "compiler": "indic_veena", "locale": "hi-IN"
+        }
+        k_out, k_fixes = prepare_professional_reading(
+            text or "",
+            kavya_meta,
+            is_misra_e_sani=is_misra_e_sani,
+            retune_phonetics=retune_phonetics,
+        )
+        return k_out, {
+            "target_script": "kavya_locked",
+            "kavya_locked": True,
+            "persona_id": kavya_meta.get("id") or "veena-kavya",
+            "memory_applied": [],
+            "phonetic_fixes": k_fixes,
+        }
 
     raw_cleaned = DEFAULT_CLEANER.clean(text or "")
     if not raw_cleaned:
@@ -296,6 +342,10 @@ def parse_poetic_meter_units(
     - Misra (single newline / line break): 750ms pause
     - Sher (double newline '\n\n' or terminal '।'/'۔' stanza boundary): 1400ms pause
     """
+    if is_kavya_persona(persona):
+        from backend.processor import parse_into_recitation_units
+        return parse_into_recitation_units(text, is_auto_format=False)
+
     spec = get_persona_spec(persona) or (persona if isinstance(persona, dict) else {}) or {}
     caesura_ms = int(spec.get("caesura_pause_ms") or DEFAULT_CAESURA_PAUSE_MS)
     misra_ms = int(spec.get("misra_pause_ms") or DEFAULT_MISRA_PAUSE_MS)
@@ -367,8 +417,14 @@ def apply_persona_mastering(
     *,
     using_xtts: bool = False,
 ) -> AudioSegment:
-    """Applies the persona's clean FFmpeg vocal mastering chain (EQ, de-ess, warmth, reverb)."""
+    """Applies the persona's clean FFmpeg vocal mastering chain (leaving Kavya untouched)."""
+    if is_kavya_persona(persona):
+        return segment
     from backend.voice_profiles import apply_ffmpeg_clean_eq
+
+    if is_kavya_persona(persona):
+        from backend.processor import parse_into_recitation_units
+        return parse_into_recitation_units(text, is_auto_format=False)
 
     spec = get_persona_spec(persona) or (persona if isinstance(persona, dict) else {}) or {}
     eq_filter = str(spec.get("eq_filter") or "").strip()

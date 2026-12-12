@@ -70,7 +70,25 @@ const VOICE_CANONICAL_ALIAS_MAP = {
   "aarav": "kabir_mehfil",
   "dhruv": "dhruv_cloned",
   "dhruv-narrator": "dhruv_cloned",
-  "dhruv-indian-narrator": "dhruv_cloned"
+  "dhruv-indian-narrator": "dhruv_cloned",
+  "kavya": "veena-kavya",
+  "ur-IN-GulNeural": "begum_gul",
+  "gul": "begum_gul",
+  "begum-gul": "begum_gul",
+  "begum": "begum_gul",
+  "ur-PK-UzmaNeural": "uzma_dehlavi",
+  "uzma": "uzma_dehlavi",
+  "hi-IN-SwaraNeural": "devi_swara",
+  "swara": "devi_swara",
+  "en-IN-NeerjaNeural": "meera_raat",
+  "neerja": "meera_raat",
+  "meera": "meera_raat",
+  "meera-classical": "meera_raat",
+  "hi-IN-KavyaNeural": "meera_raat",
+  "hi-IN-AartiNeural": "meera_raat",
+  "ananya": "en-IN-AnanyaNeural",
+  "hi-IN-AnanyaNeural": "en-IN-AnanyaNeural",
+  "en-IN-NeerjaExpressiveNeural": "en-IN-AnanyaNeural"
 };
 
 function resolveCanonicalVoiceId(id) {
@@ -149,9 +167,21 @@ function sanitizeLocalStorage() {
       "ananya": "en-IN-AnanyaNeural",
       "hi-IN-AnanyaNeural": "en-IN-AnanyaNeural",
       "en-IN-NeerjaExpressiveNeural": "en-IN-AnanyaNeural",
-      "meera": "meera-classical",
-      "kavya": "meera-classical",
-      "hi-IN-KavyaNeural": "meera-classical",
+      "kavya": "veena-kavya",
+      "gul": "begum_gul",
+      "begum": "begum_gul",
+      "begum-gul": "begum_gul",
+      "ur-IN-GulNeural": "begum_gul",
+      "uzma": "uzma_dehlavi",
+      "ur-PK-UzmaNeural": "uzma_dehlavi",
+      "swara": "devi_swara",
+      "hi-IN-SwaraNeural": "devi_swara",
+      "meera": "meera_raat",
+      "meera-classical": "meera_raat",
+      "neerja": "meera_raat",
+      "en-IN-NeerjaNeural": "meera_raat",
+      "hi-IN-KavyaNeural": "meera_raat",
+      "hi-IN-AartiNeural": "meera_raat",
       "kunal": "mirza_asad",
       "hi-IN-KunalNeural": "mirza_asad",
       "rehaan": "mirza_asad",
@@ -864,13 +894,18 @@ function getFilteredAndSortedVoices() {
     if (a.is_poetic_pick && !b.is_poetic_pick) return -1;
     if (!a.is_poetic_pick && b.is_poetic_pick) return 1;
 
-    // c. Flagship Distinct Male Personas tie-breaker
+    // c. Flagship Distinct Male & Female Personas tie-breaker (Kavya stays locked #1 in Female)
     const flagshipOrder = {
       ustad_salman: 0,
       mirza_asad: 1,
       pandit_madhur: 2,
       kabir_mehfil: 3,
-      dhruv_cloned: 4
+      dhruv_cloned: 4,
+      "veena-kavya": 0,
+      begum_gul: 1,
+      uzma_dehlavi: 2,
+      devi_swara: 3,
+      meera_raat: 4
     };
     const aRank = Object.prototype.hasOwnProperty.call(flagshipOrder, a.id) ? flagshipOrder[a.id] : 99;
     const bRank = Object.prototype.hasOwnProperty.call(flagshipOrder, b.id) ? flagshipOrder[b.id] : 99;
@@ -889,21 +924,23 @@ function getFilteredAndSortedVoices() {
 }
 
 function getVoiceArchetypeLabel(voice) {
+  if (voice?.id === "veena-kavya") return "Signature Studio";
   if (voice?.timbre_label) return voice.timbre_label;
   const timbre = voice?.timbre_profile || "";
   const isFemale = (getVoiceGender(voice) === "Female");
-  if (timbre === "baritone_heavy") return "Deep Baritone";
-  if (timbre === "storyteller_warm") return isFemale ? "Warm Mezzo" : "Crisp Sahitya";
+  if (timbre === "baritone_heavy") return isFemale ? "Deep Alto Nazm" : "Deep Baritone";
+  if (timbre === "storyteller_warm") return isFemale ? "Crisp Sahitya" : "Crisp Sahitya";
   if (timbre === "romantic_tenor") return "Intimate Hinglish";
   if (timbre === "classical_orator") return "Velvet Ghazal";
   if (timbre === "baritone_poetic") return "Custom Clone";
-  if (timbre === "lyrical_soprano") return "Lyrical Soprano";
-  if (timbre === "expressive_alto") return "Contralto";
-  if (timbre === "expressive_soprano") return "Soprano";
-  return isFemale ? "Soprano" : "Baritone";
+  if (timbre === "lyrical_soprano") return isFemale ? "Midnight Hinglish" : "Lyrical Soprano";
+  if (timbre === "expressive_alto") return isFemale ? "Deep Alto Nazm" : "Contralto";
+  if (timbre === "expressive_soprano") return isFemale ? "Crisp Sahitya" : "Soprano";
+  return isFemale ? "Studio Voice" : "Baritone";
 }
 
 function getVoiceNativeScriptBadge(voice) {
+  if (voice?.id === "veena-kavya") return "Dotted Devanagari / Veena";
   if (voice?.native_script_label) return voice.native_script_label;
   const ts = String(voice?.target_script || "").toLowerCase();
   if (ts === "urdu") return "Urdu Nastaliq";
@@ -1558,9 +1595,9 @@ function ensureSelectedVoiceMatchesLanguage(targetLang) {
   const pool = genderPool.length > 0 ? genderPool : matchingLang;
 
   const preferredOrder = {
-    hindi: ["pandit_madhur", "dhruv_cloned", "hi-IN-SwaraNeural", "meera-classical"],
-    urdu: ["ustad_salman", "mirza_asad", "ur-IN-GulNeural", "ur-PK-UzmaNeural"],
-    hinglish: ["kabir_mehfil", "en-IN-AnanyaNeural", "en-IN-NeerjaNeural"]
+    hindi: ["pandit_madhur", "dhruv_cloned", "veena-kavya", "devi_swara"],
+    urdu: ["ustad_salman", "mirza_asad", "begum_gul", "uzma_dehlavi"],
+    hinglish: ["kabir_mehfil", "meera_raat", "en-IN-AnanyaNeural"]
   }[targetLower] || [];
 
   for (const pid of preferredOrder) {

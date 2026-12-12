@@ -349,7 +349,8 @@ async def _collect_edge_tts_stream(
     last_err = None
 
     async def _run_comm(mode: str = "full") -> Tuple[bytearray, List[Dict[str, Any]]]:
-        kwargs: Dict[str, Any] = {"text": text, "voice": voice}
+        send_text = text.replace("،", ",") if voice == "ur-PK-UzmaNeural" and "،" in text else text
+        kwargs: Dict[str, Any] = {"text": send_text, "voice": voice}
         if mode == "full":
             kwargs.update({"rate": rate_str, "pitch": pitch_str, "volume": volume_str})
         elif mode == "rate_pitch":
@@ -642,7 +643,7 @@ async def synthesize_single_pass(
     phonetic_total_ms = 0.0
     last_pause_mult = compute_emotion_prosody(emotion_key, emotion_intensity).pause_mult
 
-    from backend.poetry_voice_trainer import prepare_text_for_voice
+    from backend.poetry_voice_trainer import is_kavya_persona, prepare_text_for_voice
     from backend.voice_profiles import get_voice_acoustic_profile
 
     synth_profile_info = voice_info
@@ -685,15 +686,24 @@ async def synthesize_single_pass(
             is_misra_e_sani = unit.get("is_misra_e_sani", False)
 
             t_ph0 = time.perf_counter()
-            prepared_text, prep_meta = prepare_text_for_voice(
-                text,
-                synth_profile_info,
-                apply_memory=True,
-                increment_memory_usage=False,
-                is_misra_e_sani=is_misra_e_sani,
-                retune_phonetics=use_retune_phonetics,
-            )
-            applied_fixes = prep_meta.get("phonetic_fixes") or []
+            if is_kavya_persona(synth_profile_info) or is_kavya_persona(voice_info):
+                from backend.reader_accent import prepare_professional_reading
+                prepared_text, applied_fixes = prepare_professional_reading(
+                    text,
+                    synth_profile_info,
+                    is_misra_e_sani=is_misra_e_sani,
+                    retune_phonetics=use_retune_phonetics,
+                )
+            else:
+                prepared_text, prep_meta = prepare_text_for_voice(
+                    text,
+                    synth_profile_info,
+                    apply_memory=True,
+                    increment_memory_usage=False,
+                    is_misra_e_sani=is_misra_e_sani,
+                    retune_phonetics=use_retune_phonetics,
+                )
+                applied_fixes = prep_meta.get("phonetic_fixes") or []
             if synth_profile_info.get("engine") not in ("local_veena", "local_svara") and not (
                 bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"
             ):
@@ -1112,10 +1122,8 @@ async def synthesize_shayari_pipeline(
             "compiler": "ur_script",
         })
         script_routing = "Compiler C • Velvet Ghazal Urdu Nastaliq (ur-IN-SalmanNeural)"
-    elif canonical_vid in ("kabir_mehfil", "kabir", "en-IN-PrabhatNeural", "rohan", "prabhat", "en-IN-AaravNeural", "aarav", "en-IN-AnanyaNeural", "ananya", "en-IN-NeerjaNeural", "neerja"):
-        actual_voice = str(voice_info.get("synthesis_voice_id") or "")
-        if not actual_voice:
-            actual_voice = "en-IN-NeerjaNeural" if canonical_vid in ("en-IN-NeerjaNeural", "neerja", "en-IN-AnanyaNeural", "ananya") else "en-IN-PrabhatNeural"
+    elif canonical_vid in ("kabir_mehfil", "kabir", "en-IN-PrabhatNeural", "rohan", "prabhat", "en-IN-AaravNeural", "aarav"):
+        actual_voice = "en-IN-PrabhatNeural"
         effective_engine_log = f"edge_tts({actual_voice})"
         locale = "en-IN"
         synth_voice_info.update({
@@ -1129,6 +1137,70 @@ async def synthesize_shayari_pipeline(
             "compiler": "en_in_roman",
         })
         script_routing = f"Compiler D • Indian Hinglish Proximity ({actual_voice})"
+    elif canonical_vid in ("begum_gul", "ur-IN-GulNeural", "gul", "begum-gul", "begum"):
+        actual_voice = "ur-IN-GulNeural"
+        effective_engine_log = "edge_tts(ur-IN-GulNeural)"
+        locale = "ur-IN"
+        synth_voice_info.update({
+            "id": canonical_vid,
+            "use_xtts": False,
+            "engine": "edge_tts",
+            "synthesis_voice_id": "ur-IN-GulNeural",
+            "target_script": "urdu",
+            "language": "Urdu",
+            "locale": "ur-IN",
+            "compiler": "ur_script",
+        })
+        script_routing = "Compiler C • Velvet Ghazal Urdu Nastaliq (ur-IN-GulNeural)"
+    elif canonical_vid in ("uzma_dehlavi", "ur-PK-UzmaNeural", "uzma"):
+        actual_voice = "ur-PK-UzmaNeural"
+        effective_engine_log = "edge_tts(ur-PK-UzmaNeural)"
+        locale = "ur-PK"
+        synth_voice_info.update({
+            "id": canonical_vid,
+            "use_xtts": False,
+            "engine": "edge_tts",
+            "synthesis_voice_id": "ur-PK-UzmaNeural",
+            "target_script": "urdu",
+            "language": "Urdu",
+            "locale": "ur-PK",
+            "compiler": "ur_script",
+        })
+        script_routing = "Compiler C • Deep Alto Nazm Urdu Nastaliq (ur-PK-UzmaNeural)"
+    elif canonical_vid in ("devi_swara", "hi-IN-SwaraNeural", "swara"):
+        actual_voice = "hi-IN-SwaraNeural"
+        effective_engine_log = "edge_tts(hi-IN-SwaraNeural)"
+        locale = "hi-IN"
+        synth_voice_info.update({
+            "id": canonical_vid,
+            "use_xtts": False,
+            "engine": "edge_tts",
+            "synthesis_voice_id": "hi-IN-SwaraNeural",
+            "target_script": "devanagari",
+            "language": "Hindi",
+            "locale": "hi-IN",
+            "compiler": "hi_in_sahityik",
+        })
+        script_routing = "Compiler B • Crisp Sahitya Dotted Devanagari (hi-IN-SwaraNeural)"
+    elif canonical_vid in ("meera_raat", "en-IN-NeerjaNeural", "neerja", "meera", "meera-classical", "hi-IN-KavyaNeural", "hi-IN-AartiNeural", "en-IN-AnanyaNeural", "ananya", "hi-IN-AnanyaNeural", "en-IN-NeerjaExpressiveNeural"):
+        actual_voice = (
+            "en-IN-NeerjaExpressiveNeural"
+            if canonical_vid in ("en-IN-AnanyaNeural", "ananya", "hi-IN-AnanyaNeural", "en-IN-NeerjaExpressiveNeural")
+            else "en-IN-NeerjaNeural"
+        )
+        effective_engine_log = f"edge_tts({actual_voice})"
+        locale = "en-IN"
+        synth_voice_info.update({
+            "id": canonical_vid,
+            "use_xtts": False,
+            "engine": "edge_tts",
+            "synthesis_voice_id": actual_voice,
+            "target_script": "hinglish",
+            "language": "Hinglish",
+            "locale": "en-IN",
+            "compiler": "en_in_roman",
+        })
+        script_routing = f"Compiler D • Midnight Hinglish Proximity ({actual_voice})"
     elif voice_info.get("engine") in ("local_veena", "local_svara"):
         from backend.local_indic_tts import is_local_indic_tts_available
 

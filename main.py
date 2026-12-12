@@ -438,12 +438,14 @@ def _get_canonical_sample_sher_safe() -> str:
 
 def _get_voice_health_summary_safe(force_probe: bool = False) -> dict:
     try:
-        from backend.poetry_voice_trainer import get_male_personas
+        from backend.poetry_voice_trainer import get_female_personas, get_male_personas
         from backend.voice_cloner import get_dhruv_clone_worker_status
         clone_stat = get_dhruv_clone_worker_status(force_probe=force_probe)
         return {
             "dhruv_cloned": clone_stat,
             "male_personas_count": len(get_male_personas()),
+            "female_personas_count": len(get_female_personas()) + 1,
+            "kavya_locked": True,
             "canonical_sample_sher": _get_canonical_sample_sher_safe(),
         }
     except Exception as exc:
@@ -466,27 +468,48 @@ async def api_get_voices():
 
 @app.get("/api/voices/health")
 async def api_get_voices_health(force: bool = Query(False)):
-    """Live health-check endpoint for local/remote clone workers (Dhruv XTTS / F5-TTS / RVC)."""
-    from backend.poetry_voice_trainer import get_male_personas
+    """Live health-check endpoint for local/remote clone workers and curated male & female poetic personas."""
+    from backend.poetry_voice_trainer import get_female_personas, get_male_personas
     from backend.voice_cloner import get_dhruv_clone_worker_status
+    from backend.voice_registry import CURATED_POETIC_METADATA
 
     clone_stat = get_dhruv_clone_worker_status(force_probe=force)
+    def _serialize_persona(p: dict) -> dict:
+        return {
+            "id": p["id"],
+            "short_name": p["short_name"],
+            "gender": p.get("gender", "male"),
+            "timbre_label": p.get("timbre_label"),
+            "native_script_label": p.get("native_script_label"),
+            "target_script": p.get("target_script"),
+            "engine_voice": p.get("engine_voice"),
+            "locked": (p["id"] == "veena-kavya"),
+            "status": clone_stat["status"] if p["id"] == "dhruv_cloned" else "Online",
+        }
+
+    kavya_meta = dict(CURATED_POETIC_METADATA.get("veena-kavya") or {"id": "veena-kavya", "short_name": "Kavya"})
+    kavya_entry = {
+        "id": "veena-kavya",
+        "short_name": kavya_meta.get("short_name", "Kavya"),
+        "gender": "female",
+        "timbre_label": "Signature Studio",
+        "native_script_label": "Dotted Devanagari / Veena",
+        "target_script": "devanagari",
+        "engine_voice": kavya_meta.get("synthesis_voice_id", "kavya"),
+        "locked": True,
+        "status": "Online",
+    }
+    male_list = [_serialize_persona(p) for p in get_male_personas()]
+    female_list = [kavya_entry] + [_serialize_persona(p) for p in get_female_personas()]
+
     return {
         "success": True,
         "dhruv_cloned": clone_stat,
+        "kavya_locked": True,
         "canonical_sample_sher": _get_canonical_sample_sher_safe(),
-        "personas": [
-            {
-                "id": p["id"],
-                "short_name": p["short_name"],
-                "timbre_label": p.get("timbre_label"),
-                "native_script_label": p.get("native_script_label"),
-                "target_script": p.get("target_script"),
-                "engine_voice": p.get("engine_voice"),
-                "status": clone_stat["status"] if p["id"] == "dhruv_cloned" else "Online",
-            }
-            for p in get_male_personas()
-        ],
+        "personas": male_list,
+        "female_personas": female_list,
+        "all_personas": male_list + female_list,
     }
 
 @app.get("/api/voices/audit-pronunciation")
@@ -619,7 +642,7 @@ async def api_upload_custom_voice(request: Request):
             manifest[resolved_id]["languages"] = ["hindi", "hinglish"] if is_arjun else [clean_lang.lower()]
             manifest[resolved_id]["locale"] = locale
             manifest[resolved_id]["is_cloned"] = True
-            manifest[resolved_id]["fallback_voice_id"] = "hi-IN-SwaraNeural" if clean_gender == "Female" else None
+            manifest[resolved_id]["fallback_voice_id"] = None
             save_manifest(manifest)
 
         catalog = await refresh_voices_cache()

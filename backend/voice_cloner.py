@@ -770,7 +770,7 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
             latent_ready_path, latent_status = ensure_xtts_speaker_latent(latent_slug, cond_path, force=(file_hash != prev_hash))
             is_dhruv = (voice_id == DHRUV_CANONICAL_ID)
             is_arjun = (voice_id == ARJUN_CANONICAL_ID)
-            fallback_voice = None if is_dhruv else "hi-IN-SwaraNeural"
+            fallback_voice = None
 
             if is_dhruv:
                 v_name = "Dhruv (ध्रुव)"
