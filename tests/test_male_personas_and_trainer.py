@@ -200,12 +200,19 @@ class TestMalePersonasAndTrainer(unittest.TestCase):
         self.assertEqual(len(h_data["personas"]), 5)
 
         cat = asyncio.run(voice_registry.fetch_and_merge_voices())
-        visible_ids = {v["id"] for v in cat["voices"]}
+        raw_ids = [v["id"] for v in cat["voices"]]
+        self.assertEqual(len(raw_ids), len(set(raw_ids)), msg=f"Duplicate voice IDs in catalog: {raw_ids}")
+        visible_ids = set(raw_ids)
         for pid in ("ustad_salman", "mirza_asad", "pandit_madhur", "kabir_mehfil", "dhruv_cloned"):
             self.assertIn(pid, visible_ids)
         # Raw twin IDs must not show duplicate cards next to the 5 flagship personas
         for twin_id in ("hi-IN-MadhurNeural", "ur-IN-SalmanNeural", "dhruv-indian-narrator"):
             self.assertNotIn(twin_id, visible_ids)
+
+        v_resp = self.client.get("/api/voices")
+        self.assertEqual(v_resp.status_code, 200)
+        api_ids = [v["id"] for v in v_resp.json().get("voices", [])]
+        self.assertEqual(len(api_ids), len(set(api_ids)), msg=f"Duplicate voice IDs in /api/voices: {api_ids}")
 
         fake_mp3 = _tone_mp3_bytes(350)
         called_voices = []

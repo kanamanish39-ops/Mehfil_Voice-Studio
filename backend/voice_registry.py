@@ -879,8 +879,14 @@ async def fetch_and_merge_voices() -> Dict[str, Any]:
             entry["synthesis_voice_id"] = synth_actor
             entry["badge"] = meta.get("badge") or "FREE • 12 EMOTIONS"
 
-        catalog.append(entry)
-        processed_ids.add(v_id)
+        if v_id in processed_ids:
+            for existing in catalog:
+                if existing.get("id") == v_id:
+                    existing.update(entry)
+                    break
+        else:
+            catalog.append(entry)
+            processed_ids.add(v_id)
 
     # 3. Append any newly released Edge-TTS Indian voices (skipping Marathi & consolidated actor duplicates)
     for v in all_edge_voices:
@@ -924,7 +930,16 @@ async def fetch_and_merge_voices() -> Dict[str, Any]:
         catalog.append(arjun_entry)
         processed_ids.add("arjun-clipchamp")
 
-    # 6. Sort: Poetic picks at top, then highest poetic score
+    # 6. Deduplicate strictly by voice id then sort: Poetic picks at top, then highest poetic score
+    deduped_catalog: List[Dict[str, Any]] = []
+    seen_ids = set()
+    for item in catalog:
+        cid = str(item.get("id") or "").strip()
+        if cid and cid not in seen_ids:
+            seen_ids.add(cid)
+            deduped_catalog.append(item)
+    catalog = deduped_catalog
+
     catalog.sort(key=lambda x: (
         not x.get("is_poetic_pick", False),
         -x.get("poetic_score", 0),
@@ -1144,6 +1159,16 @@ async def get_all_voices(force_refresh: bool = False) -> Dict[str, Any]:
             voices_list.insert(0, az_arjun)
             if "voices_dict" in cached:
                 cached["voices_dict"]["arjun-clipchamp"] = az_arjun
+
+        # Deduplicate strictly by id before returning cached catalog
+        deduped_cached: List[Dict[str, Any]] = []
+        seen_cached = set()
+        for v in voices_list:
+            vid = str(v.get("id") or "").strip()
+            if vid and vid not in seen_cached:
+                seen_cached.add(vid)
+                deduped_cached.append(v)
+        voices_list = deduped_cached
 
         cached["voices"] = voices_list
         if "voices_dict" in cached:
