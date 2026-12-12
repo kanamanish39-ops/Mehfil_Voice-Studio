@@ -19,8 +19,7 @@ from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, NamedTuple, List
 from pydub import AudioSegment
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-VOICES_DIR = BASE_DIR / "backend" / "voices"
+from backend.config import BASE_DIR, VOICES_DIR
 AUDIO_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"}
 
 EMOTION_INTENSITY_SCALES: Dict[str, float] = {

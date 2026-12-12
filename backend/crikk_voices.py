@@ -10,9 +10,8 @@ with 2-tier keyless resolution:
 import re
 from pathlib import Path
 from typing import Dict, Any, List, Optional
-from backend.config import BASE_DIR
+from backend.config import BASE_DIR, VOICES_DIR
 
-VOICES_DIR = BASE_DIR / "backend" / "voices"
 AUDIO_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"}
 
 # Curated Expressive Indian Personas Lineup (Distinct Actors, Timbres & Lehjas)

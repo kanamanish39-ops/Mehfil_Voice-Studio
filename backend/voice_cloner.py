@@ -29,7 +29,7 @@ from typing import Dict, Any, List, Optional, Tuple
 from pydub import AudioSegment
 from pydub.silence import detect_silence, detect_leading_silence
 
-from backend.config import BASE_DIR, DATA_DIR, FFMPEG_PATH
+from backend.config import BASE_DIR, DATA_DIR, FFMPEG_PATH, VOICES_DIR
 
 logger = logging.getLogger("mehfil.voice_cloner")
 
@@ -305,8 +305,7 @@ def synthesize_with_xtts_clone(
         print(f"[TTS-ERROR] XTTS synthesis failed for {latent_slug}: {exc}")
         raise RuntimeError(f"XTTS-v2 synthesis failed for {latent_slug}: {exc}") from exc
 
-# Directories
-VOICES_DIR = BASE_DIR / "backend" / "voices"
+# Directories (VOICES_DIR is routed to /tmp when running on read-only serverless FS)
 MANIFEST_PATH = VOICES_DIR / "manifest.json"
 CONDITIONED_DIR = DATA_DIR / "conditioned_voices"
 LATENTS_DIR = DATA_DIR / "voice_latents"

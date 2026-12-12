@@ -19,6 +19,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 ASSETS_DIR = BASE_DIR / "assets"
 SEED_DATA_DIR = BASE_DIR / "data"
+SEED_VOICES_DIR = BASE_DIR / "backend" / "voices"
 
 
 def _is_dir_writable(path: Path) -> bool:
@@ -34,32 +35,42 @@ def _is_dir_writable(path: Path) -> bool:
         return False
 
 
+def _seed_tree_if_missing(src_dir: Path, dst_dir: Path) -> None:
+    if not src_dir.exists():
+        return
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for src in src_dir.iterdir():
+        dst = dst_dir / src.name
+        if src.is_file():
+            if not dst.exists():
+                try:
+                    shutil.copy2(src, dst)
+                except OSError:
+                    pass
+        elif src.is_dir():
+            _seed_tree_if_missing(src, dst)
+
+
 IS_READONLY_FS = not _is_dir_writable(BASE_DIR)
 if IS_READONLY_FS:
     _RUNTIME_ROOT = Path(tempfile.gettempdir()) / "mehfil_studio_runtime"
     DATA_DIR = _RUNTIME_ROOT / "data"
     EXPORTS_DIR = _RUNTIME_ROOT / "exports"
     OUTPUT_STATIC_DIR = _RUNTIME_ROOT / "static_output"
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    # Seed initial committed JSON/DB knowledge into writable /tmp on cold start
-    if SEED_DATA_DIR.exists():
-        for _src in SEED_DATA_DIR.iterdir():
-            if _src.is_file():
-                _dst = DATA_DIR / _src.name
-                if not _dst.exists():
-                    try:
-                        shutil.copy2(_src, _dst)
-                    except OSError:
-                        pass
+    VOICES_DIR = _RUNTIME_ROOT / "voices"
+    _seed_tree_if_missing(SEED_DATA_DIR, DATA_DIR)
+    _seed_tree_if_missing(SEED_VOICES_DIR, VOICES_DIR)
 else:
     DATA_DIR = SEED_DATA_DIR
     EXPORTS_DIR = BASE_DIR / "exports"
     OUTPUT_STATIC_DIR = STATIC_DIR / "output"
+    VOICES_DIR = SEED_VOICES_DIR
 
 # Ensure writable runtime directories exist
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
+VOICES_DIR.mkdir(parents=True, exist_ok=True)
 if not IS_READONLY_FS:
     STATIC_DIR.mkdir(parents=True, exist_ok=True)
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
