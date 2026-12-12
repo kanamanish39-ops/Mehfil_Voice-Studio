@@ -148,6 +148,37 @@ class TestCrossLearningPasteShayari(unittest.TestCase):
         self.assertEqual(d3["learned_pairs"][0]["hindi"], "मुसलसल")
         self.assertEqual(d3["learned_pairs"][0]["hinglish"], "mu-sal-sal")
 
+    def test_unseen_or_short_hinglish_edits_translate_without_english_leak(self) -> None:
+        # Editing Hinglish side to dharkan, barsaat, aawaaz, tanhaa, patthar must translate to Hindi
+        for hg_word, expected_hi in [
+            ("dharkan", "धड़कन"),
+            ("barsaat", "बरसात"),
+            ("aawaaz", "आवाज़"),
+            ("tanhaa", "तन्हा"),
+            ("patthar", "पत्थर"),
+        ]:
+            resp = self.client.post(
+                "/api/cross-learn",
+                json={
+                    "hindi_text": "मेरी मुस्कान के पीछे राज़ है",
+                    "prev_hinglish": "meree muskaan kay peechhay raaz hai",
+                    "new_hinglish": f"meree muskaan kay peechhay {hg_word} hai",
+                },
+            )
+            self.assertEqual(resp.status_code, 200)
+            payload = resp.json()
+            self.assertTrue(payload["hindi_changed"], msg=f"{hg_word}: {payload}")
+            self.assertIn(expected_hi, payload["updated_hindi"])
+            self.assertNotIn(hg_word, payload["updated_hindi"].lower())
+
+        # Short Hinglish lines without verbs (no hai/mein) must still translate cleanly in /api/transliterate
+        short_resp = self.client.post("/api/transliterate", json={"script": "dharkan barsaat\naawaaz tanhaa"})
+        self.assertEqual(short_resp.status_code, 200)
+        sd = short_resp.json()
+        self.assertIn("धड़कन बरसात", sd["hindi"])
+        self.assertIn("आवाज़ तन्हा", sd["hindi"])
+        self.assertIn("دھڑکن برسات", sd["urdu"])
+
     def test_js_hindi_dominant_detector_and_snapshot_helper_present(self) -> None:
         js = (REPO_ROOT / "static" / "app.js").read_text(encoding="utf-8")
         studio = (REPO_ROOT / "static" / "script_studio.js").read_text(encoding="utf-8")

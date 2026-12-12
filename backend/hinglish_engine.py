@@ -32,7 +32,7 @@ from backend.processor import (
 HINGLISH_CACHE_FILE = DATA_DIR / "hinglish_cache.json"
 JAY_MEMORY_FILE = DATA_DIR / "jay_memory.json"
 PRONUNCIATION_FIXES_FILE = DATA_DIR / "pronunciation_fixes.json"
-_CACHE_VERSION = "v11_poetic_pauses"
+_CACHE_VERSION = "v12_cross_sync_lexicon"
 
 _CACHE_LOCK = threading.RLock()
 _LINE_CACHE: Dict[str, str] = {}
@@ -566,6 +566,32 @@ def _build_full_hinglish_lexicon() -> Dict[str, str]:
             if k not in lex:
                 lex[k] = v
 
+    _POETIC_CROSS_LEXICON = {
+        "dharkan": "धड़कन", "dhadkan": "धड़कन",
+        "barsaat": "बरसात", "barsat": "बरसात",
+        "aawaaz": "आवाज़", "awaaz": "आवाज़",
+        "tanhaa": "तन्हा", "tanha": "तन्हा",
+        "gulshan": "गुलशन", "veerana": "वीराना", "veeraana": "वीराना", "veeraanaa": "वीराना",
+        "anjaam": "अंजाम", "anjam": "अंजाम", "jaaneman": "जानेमन",
+        "patthar": "पत्थर", "sitaara": "सितारा", "sitara": "सितारा",
+        "khushi": "ख़ुशी", "khushee": "ख़ुशी",
+        "kahaani": "कहानी", "kahaanee": "कहानी",
+        "zidd": "ज़िद", "aashiyaana": "आशियाना", "aashiyaanaa": "आशियाना",
+        "musalsal": "मुसलसल", "dilbar": "दिलबर",
+        "duniya": "दुनिया", "duniyaa": "दुनिया",
+        "chahat": "चाहत", "chaahat": "चाहत",
+        "hansi": "हँसी", "hansee": "हँसी",
+        "roshni": "रोशनी", "roshnee": "रोशनी",
+        "umeed": "उम्मीद", "ummeed": "उम्मीद",
+        "raasta": "रास्ता", "raastaa": "रास्ता",
+        "sapna": "सपना", "sapnaa": "सपना",
+        "chaand": "चाँद", "chand": "चाँद",
+        "mehboob": "मेहबूब", "sukun": "सुकून", "sukoon": "सुकून",
+    }
+    for k, v in _POETIC_CROSS_LEXICON.items():
+        if k not in lex:
+            lex[k] = v
+
     # Never invent 'ज़' for an entry whose key contains no 'z'
     sanitized: Dict[str, str] = {}
     for k, v in lex.items():
@@ -980,6 +1006,20 @@ def score_clause_hinglish(clause: str) -> Dict[str, Any]:
         and w not in _ENGLISH_GRAMMAR_ANCHORS
         for w in words
     )
+    has_hinglish_morph = bool(
+        en_score == 0
+        and any(
+            len(w) >= 3
+            and w not in _ENGLISH_GRAMMAR_ANCHORS
+            and w not in TRUE_ENGLISH_LOANWORDS
+            and re.search(r"(?:aa|ii|uu|bh|dh|gh|kh|ph|chh|zh|aan$|ein$|oon$|iyaa$)", w)
+            for w in words
+        )
+    )
+    if has_hinglish_morph:
+        hi_score = max(hi_score, 1)
+        has_non_eng_indic = True
+
     is_hinglish = (
         hi_score >= 1
         and (
@@ -1076,6 +1116,7 @@ def transliterate_hinglish_line(
     *,
     use_cache: bool = True,
     poetic_pauses: bool = True,
+    force_hinglish: Optional[bool] = None,
 ) -> str:
     """
     4-tier context-aware Hinglish transliterator (< 1ms cached).
@@ -1105,7 +1146,7 @@ def transliterate_hinglish_line(
         tgt_norm = "hindi"
 
     _load_disk_cache()
-    cache_key = f"{_CACHE_VERSION}::{int(bool(poetic_pauses))}::{tgt_norm}::{raw}"
+    cache_key = f"{_CACHE_VERSION}::{int(bool(poetic_pauses))}::{int(force_hinglish is True)}::{tgt_norm}::{raw}"
     if use_cache:
         with _CACHE_LOCK:
             cached = _LINE_CACHE.get(cache_key)
@@ -1113,7 +1154,7 @@ def transliterate_hinglish_line(
                 return cached
 
     # Determine overall line Hinglish context so short trailing clauses like 'nahi hoon main' stay grounded
-    line_is_hinglish = score_clause_hinglish(raw)["is_hinglish"]
+    line_is_hinglish = True if force_hinglish is True else (False if force_hinglish is False else score_clause_hinglish(raw)["is_hinglish"])
 
     from backend.reader_accent import apply_poetic_pauses, canonicalize_poetic_devanagari
 

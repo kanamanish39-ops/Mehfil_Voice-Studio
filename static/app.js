@@ -2020,7 +2020,9 @@ function onConvertedScriptEdit(lang) {
   if (lang !== "hindi" && lang !== "urdu" && lang !== "hinglish") return;
 
   manualConvertedEdits[lang] = true;
-  setHinglishReciteTarget(lang);
+  if (hinglishTargetLang !== lang) {
+    setHinglishReciteTarget(lang);
+  }
 
   const hiBox = document.getElementById("convertedHindiText");
   const hgBox = document.getElementById("convertedHinglishText");

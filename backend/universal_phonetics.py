@@ -396,6 +396,12 @@ def convert_hinglish_to_hindi_and_urdu(text: str) -> Dict[str, Any]:
         for g_idx, line_idx in enumerate(grp):
             stanza_pos[line_idx] = (g_idx, g_len)
 
+    poem_has_hinglish = any(
+        score_clause_hinglish(ln)["is_hinglish"]
+        for ln in raw_lines
+        if ln.strip()
+    )
+
     hindi_lines: List[str] = []
     urdu_lines: List[str] = []
 
@@ -415,10 +421,17 @@ def convert_hinglish_to_hindi_and_urdu(text: str) -> Dict[str, Any]:
 
         line_has_latin = is_latin_or_hinglish(stripped_for_conv)
         line_has_indic = bool(re.search(r"[\u0900-\u097F\u0600-\u06FF]", stripped_for_conv))
-        line_is_poetic = line_has_indic or (line_has_latin and score_clause_hinglish(stripped_for_conv)["is_hinglish"])
+        clause_score = score_clause_hinglish(stripped_for_conv)
+        force_line_hg = bool(line_has_latin and not line_has_indic and poem_has_hinglish and clause_score.get("english_score", 0) == 0)
+        line_is_poetic = line_has_indic or (line_has_latin and (clause_score["is_hinglish"] or force_line_hg))
 
         if line_has_latin:
-            hi_clean = transliterate_hinglish_line(stripped_for_conv, target_script="hindi", poetic_pauses=True)
+            hi_clean = transliterate_hinglish_line(
+                stripped_for_conv,
+                target_script="hindi",
+                poetic_pauses=True,
+                force_hinglish=True if force_line_hg else None,
+            )
         else:
             hi_clean = canonicalize_poetic_devanagari(stripped_for_conv)
 
@@ -445,7 +458,12 @@ def convert_hinglish_to_hindi_and_urdu(text: str) -> Dict[str, Any]:
         hi_display = re.sub(r"(?<!\.)\.(?!\.)", "।", hi_clean)
 
         if line_has_latin:
-            ur_display = transliterate_hinglish_line(stripped_for_conv, target_script="urdu", poetic_pauses=True)
+            ur_display = transliterate_hinglish_line(
+                stripped_for_conv,
+                target_script="urdu",
+                poetic_pauses=True,
+                force_hinglish=True if force_line_hg else None,
+            )
         else:
             ur_display = devanagari_to_urdu_script(hi_clean).replace(",", "،")
             if line_is_poetic:

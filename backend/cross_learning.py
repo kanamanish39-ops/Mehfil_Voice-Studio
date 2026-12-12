@@ -608,9 +608,11 @@ def _is_reciter_spelling_variant(old_word: str, new_word: str) -> bool:
 
 def _hinglish_span_to_hindi_tokens(hg_tokens: List[str]) -> List[str]:
     """Converts changed Hinglish tokens back into dotted Devanagari tokens while preserving punctuation."""
-    from backend.hinglish_engine import transliterate_hinglish_line
+    from backend.hinglish_engine import _syllabic_word_to_devanagari, transliterate_hinglish_line
     from backend.reader_accent import canonicalize_poetic_devanagari
 
+    st = _load_state()
+    rev_map = st.get("hinglish_to_hindi") or {}
     out: List[str] = []
     for tok in hg_tokens:
         lead, core, trail = _strip_punct(tok)
@@ -618,9 +620,20 @@ def _hinglish_span_to_hindi_tokens(hg_tokens: List[str]) -> List[str]:
         if not core or not _HAS_LATIN_RE.search(core):
             out.append(f"{lead}{core}{trail}")
             continue
-        dev = canonicalize_poetic_devanagari(transliterate_hinglish_line(core))
-        dev = re.sub(r"[।.]+$", "", dev).strip() or core
-        out.append(f"{lead}{dev}{trail}")
+        low_core = core.lower().strip()
+        learned_rec = rev_map.get(low_core)
+        if isinstance(learned_rec, dict) and learned_rec.get("hindi"):
+            out.append(f"{lead}{_nfc(str(learned_rec['hindi']))}{trail}")
+            continue
+        dev = canonicalize_poetic_devanagari(
+            transliterate_hinglish_line(core, target_script="hindi", poetic_pauses=False, force_hinglish=True)
+        )
+        dev = re.sub(r"[।.]+$", "", dev).strip()
+        if not dev or _HAS_LATIN_RE.search(dev):
+            syl = canonicalize_poetic_devanagari(_syllabic_word_to_devanagari(core))
+            if syl and not _HAS_LATIN_RE.search(syl):
+                dev = syl
+        out.append(f"{lead}{dev or core}{trail}")
     return out
 
 
@@ -662,7 +675,9 @@ def learn_from_hinglish_edit(
             if not hi_toks or len(hi_toks) != len(old_toks):
                 # Fallback full-line Hinglish -> Hindi sync when prior token counts differed
                 from backend.hinglish_engine import transliterate_hinglish_line
-                dev_line = canonicalize_poetic_devanagari(transliterate_hinglish_line(new_hg))
+                dev_line = canonicalize_poetic_devanagari(
+                    transliterate_hinglish_line(new_hg, target_script="hindi", poetic_pauses=False, force_hinglish=True)
+                )
                 if dev_line.strip() and _nfc(dev_line) != _nfc(hi_ln):
                     updated_hi_lines[l_idx] = dev_line.strip()
                     hindi_changed = True
@@ -710,7 +725,11 @@ def learn_from_hinglish_edit(
                             _, h_c, _ = _strip_punct(ht)
                             _, o_c, _ = _strip_punct(ot)
                             _, n_c, _ = _strip_punct(nt)
-                            if h_c and n_c and _is_reciter_spelling_variant(o_c, n_c) and _HAS_DEV_RE.search(h_c):
+                            rep_tok = _hinglish_span_to_hindi_tokens([nt])[0]
+                            _, rep_core, _ = _strip_punct(rep_tok)
+                            has_split_cue = ("-" in n_c) or (" " in n_c) or ("-" in o_c)
+                            same_hindi_word = bool(h_c and rep_core and _nfc(h_c) == _nfc(rep_core))
+                            if h_c and n_c and _HAS_DEV_RE.search(h_c) and (has_split_cue and _is_reciter_spelling_variant(o_c, n_c) or same_hindi_word):
                                 merged_hi.append(ht)
                                 item = learn_hindi_hinglish_pair(
                                     h_c, n_c, note="Cross-learned from Hinglish reciter edit", teach_hinglish_to_hindi=True
@@ -718,9 +737,7 @@ def learn_from_hinglish_edit(
                                 if item:
                                     learned.append(item)
                             else:
-                                rep_tok = _hinglish_span_to_hindi_tokens([nt])[0]
                                 merged_hi.append(rep_tok)
-                                _, rep_core, _ = _strip_punct(rep_tok)
                                 if rep_core and n_c and _HAS_DEV_RE.search(rep_core) and len(n_c) >= 2:
                                     item = learn_hindi_hinglish_pair(
                                         rep_core, n_c, note="Cross-synced Hinglish word change", teach_hinglish_to_hindi=True
@@ -748,7 +765,13 @@ def learn_from_hinglish_edit(
             else:
                 hindi_changed = True
                 for ln in new_lines[j1:j2]:
-                    rebuilt_hi.append(canonicalize_poetic_devanagari(transliterate_hinglish_line(ln)) if ln.strip() else "")
+                    rebuilt_hi.append(
+                        canonicalize_poetic_devanagari(
+                            transliterate_hinglish_line(ln, target_script="hindi", poetic_pauses=False, force_hinglish=True)
+                        )
+                        if ln.strip()
+                        else ""
+                    )
         updated_hi_lines = rebuilt_hi
 
     updated_hindi = "\n".join(updated_hi_lines)
