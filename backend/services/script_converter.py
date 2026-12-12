@@ -67,9 +67,9 @@ _VOICE_PAIRING: Dict[str, Dict[str, str]] = {
         "font_family": "Noto Nastaliq Urdu",
     },
     "hinglish": {
-        "voice_id": "en-IN-PrabhatNeural",
-        "voice_label": "Rohan (रोहन) • en-IN",
-        "locale": "en-IN",
+        "voice_id": "hi-IN-MadhurNeural",
+        "voice_label": "Madhur (मधुर) • hi-IN (Auto-Converted Hindi Audio)",
+        "locale": "hi-IN",
         "direction": "ltr",
         "font_family": "Cormorant Garamond",
     },

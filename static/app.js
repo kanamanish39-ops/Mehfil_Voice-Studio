@@ -62,12 +62,13 @@ const VOICE_CANONICAL_ALIAS_MAP = {
   "asad": "mirza_asad",
   "kabir-dramatic-narrator": "mirza_asad",
   "kabir-dramatic": "mirza_asad",
-  "en-IN-PrabhatNeural": "kabir_mehfil",
-  "en-IN-AaravNeural": "kabir_mehfil",
-  "kabir": "kabir_mehfil",
-  "rohan": "kabir_mehfil",
-  "prabhat": "kabir_mehfil",
-  "aarav": "kabir_mehfil",
+  "en-IN-PrabhatNeural": "ustad_salman",
+  "en-IN-AaravNeural": "ustad_salman",
+  "kabir_mehfil": "ustad_salman",
+  "kabir": "ustad_salman",
+  "rohan": "ustad_salman",
+  "prabhat": "ustad_salman",
+  "aarav": "ustad_salman",
   "dhruv": "dhruv_cloned",
   "dhruv-narrator": "dhruv_cloned",
   "dhruv-indian-narrator": "dhruv_cloned",
@@ -80,15 +81,17 @@ const VOICE_CANONICAL_ALIAS_MAP = {
   "uzma": "uzma_dehlavi",
   "hi-IN-SwaraNeural": "devi_swara",
   "swara": "devi_swara",
-  "en-IN-NeerjaNeural": "meera_raat",
-  "neerja": "meera_raat",
-  "meera": "meera_raat",
-  "meera-classical": "meera_raat",
-  "hi-IN-KavyaNeural": "meera_raat",
-  "hi-IN-AartiNeural": "meera_raat",
-  "ananya": "en-IN-AnanyaNeural",
-  "hi-IN-AnanyaNeural": "en-IN-AnanyaNeural",
-  "en-IN-NeerjaExpressiveNeural": "en-IN-AnanyaNeural"
+  "en-IN-NeerjaNeural": "begum_gul",
+  "meera_raat": "begum_gul",
+  "neerja": "begum_gul",
+  "meera": "begum_gul",
+  "meera-classical": "begum_gul",
+  "hi-IN-KavyaNeural": "begum_gul",
+  "hi-IN-AartiNeural": "begum_gul",
+  "ananya": "begum_gul",
+  "hi-IN-AnanyaNeural": "begum_gul",
+  "en-IN-AnanyaNeural": "begum_gul",
+  "en-IN-NeerjaExpressiveNeural": "begum_gul"
 };
 
 function resolveCanonicalVoiceId(id) {
@@ -149,13 +152,14 @@ function sanitizeLocalStorage() {
       "dhruv": "dhruv_cloned",
       "dhruv-narrator": "dhruv_cloned",
       "dhruv-indian-narrator": "dhruv_cloned",
-      "kabir": "kabir_mehfil",
-      "rohan": "kabir_mehfil",
-      "prabhat": "kabir_mehfil",
-      "en-IN-PrabhatNeural": "kabir_mehfil",
-      "aarav": "kabir_mehfil",
-      "hi-IN-AaravNeural": "kabir_mehfil",
-      "en-IN-AaravNeural": "kabir_mehfil",
+      "kabir": "ustad_salman",
+      "kabir_mehfil": "ustad_salman",
+      "rohan": "ustad_salman",
+      "prabhat": "ustad_salman",
+      "en-IN-PrabhatNeural": "ustad_salman",
+      "aarav": "ustad_salman",
+      "hi-IN-AaravNeural": "ustad_salman",
+      "en-IN-AaravNeural": "ustad_salman",
       "kabir-dramatic": "mirza_asad",
       "kabir-dramatic-narrator": "mirza_asad",
       "ur-PK-AsadNeural": "mirza_asad",
@@ -164,9 +168,10 @@ function sanitizeLocalStorage() {
       "ur-IN-SalmanNeural": "ustad_salman",
       "madhur": "pandit_madhur",
       "hi-IN-MadhurNeural": "pandit_madhur",
-      "ananya": "en-IN-AnanyaNeural",
-      "hi-IN-AnanyaNeural": "en-IN-AnanyaNeural",
-      "en-IN-NeerjaExpressiveNeural": "en-IN-AnanyaNeural",
+      "ananya": "begum_gul",
+      "hi-IN-AnanyaNeural": "begum_gul",
+      "en-IN-AnanyaNeural": "begum_gul",
+      "en-IN-NeerjaExpressiveNeural": "begum_gul",
       "kavya": "veena-kavya",
       "gul": "begum_gul",
       "begum": "begum_gul",
@@ -176,12 +181,13 @@ function sanitizeLocalStorage() {
       "ur-PK-UzmaNeural": "uzma_dehlavi",
       "swara": "devi_swara",
       "hi-IN-SwaraNeural": "devi_swara",
-      "meera": "meera_raat",
-      "meera-classical": "meera_raat",
-      "neerja": "meera_raat",
-      "en-IN-NeerjaNeural": "meera_raat",
-      "hi-IN-KavyaNeural": "meera_raat",
-      "hi-IN-AartiNeural": "meera_raat",
+      "meera": "begum_gul",
+      "meera_raat": "begum_gul",
+      "meera-classical": "begum_gul",
+      "neerja": "begum_gul",
+      "en-IN-NeerjaNeural": "begum_gul",
+      "hi-IN-KavyaNeural": "begum_gul",
+      "hi-IN-AartiNeural": "begum_gul",
       "kunal": "mirza_asad",
       "hi-IN-KunalNeural": "mirza_asad",
       "rehaan": "mirza_asad",
@@ -1561,7 +1567,7 @@ function detectActiveReciteScript() {
   const rawText = (document.getElementById("rawInput")?.value || "").trim();
   if (!rawText) return "all";
   if (isHinglishInputText(rawText)) {
-    return (hinglishTargetLang === "urdu" || hinglishTargetLang === "hinglish") ? hinglishTargetLang : "hindi";
+    return (hinglishTargetLang === "urdu") ? "urdu" : "hindi";
   }
   const hasUrdu = /[\u0600-\u06FF]/.test(rawText);
   const hasDevanagari = /[\u0900-\u097F]/.test(rawText);
@@ -1599,8 +1605,7 @@ function ensureSelectedVoiceMatchesLanguage(targetLang) {
 
   const preferredOrder = {
     hindi: ["pandit_madhur", "dhruv_cloned", "veena-kavya", "devi_swara"],
-    urdu: ["ustad_salman", "mirza_asad", "begum_gul", "uzma_dehlavi"],
-    hinglish: ["kabir_mehfil", "meera_raat", "en-IN-AnanyaNeural"]
+    urdu: ["ustad_salman", "mirza_asad", "begum_gul", "uzma_dehlavi"]
   }[targetLower] || [];
 
   for (const pid of preferredOrder) {
@@ -1652,7 +1657,7 @@ function bindSplitEditorControls() {
     rawEl.addEventListener("scroll", () => {
       const activeConverted = (hinglishTargetLang === "urdu")
         ? urBox
-        : (hinglishTargetLang === "hinglish" ? hgBox : hiBox);
+        : ((visualHinglishMirrorOpen && sourceMirrorMode === "hindi") ? hgBox : hiBox);
       if (activeConverted && !activeConverted.classList.contains("hidden")) {
         syncScrollBetween(rawEl, activeConverted);
       }
@@ -1836,9 +1841,7 @@ function updateReciteScopeUI() {
 function initHinglishConverter() {
   try {
     const saved = localStorage.getItem("mehfil_hinglish_target");
-    if (saved === "hindi" || saved === "urdu" || saved === "hinglish") {
-      hinglishTargetLang = saved;
-    }
+    hinglishTargetLang = (saved === "urdu") ? "urdu" : "hindi";
   } catch (e) {}
   bindSplitEditorControls();
   updateHinglishTargetUI();
@@ -1868,7 +1871,7 @@ function syncSplitEditorTypography(forceSplitState = null) {
   const rawText = document.getElementById("rawInput")?.value || "";
   const activeConvertedText = (hinglishTargetLang === "urdu")
     ? (document.getElementById("convertedUrduText")?.value || "")
-    : (hinglishTargetLang === "hinglish"
+    : ((visualHinglishMirrorOpen && sourceMirrorMode === "hindi")
       ? (document.getElementById("convertedHinglishText")?.value || "")
       : (document.getElementById("convertedHindiText")?.value || ""));
 
@@ -1947,44 +1950,124 @@ function syncSplitEditorTypography(forceSplitState = null) {
   grid.dataset.editorLinePx = String(linePx);
 }
 
+let visualHinglishMirrorOpen = false;
+
+function syncHinglishAutoConvertPills(rawTextOpt = null) {
+  const rawTxt = rawTextOpt !== null ? String(rawTextOpt || "") : (document.getElementById("rawInput")?.value || "");
+  const isHg = Boolean(rawTxt.trim()) && typeof isHinglishInputText === "function" && isHinglishInputText(rawTxt);
+
+  const mainBar = document.getElementById("hinglishAutoConvertBar");
+  if (mainBar) mainBar.classList.toggle("hidden", !isHg);
+
+  const modalBoxTxt = document.getElementById("modalLyricsBox")?.value || "";
+  const isStageHg = isHg || (Boolean(modalBoxTxt.trim()) && typeof isHinglishInputText === "function" && isHinglishInputText(modalBoxTxt));
+  const stageBar = document.getElementById("stageHinglishAutoConvertBar");
+  if (stageBar) stageBar.classList.toggle("hidden", !isStageHg);
+}
+window.syncHinglishAutoConvertPills = syncHinglishAutoConvertPills;
+
+async function inspectAutoConvertedNuqtaScript() {
+  const rawEl = document.getElementById("rawInput");
+  const rawText = rawEl?.value || "";
+  if (!rawText.trim()) return;
+
+  if (typeof transliterateHinglishNow === "function") {
+    await transliterateHinglishNow(rawText);
+  }
+  visualHinglishMirrorOpen = false;
+  if (hinglishTargetLang !== "urdu") hinglishTargetLang = "hindi";
+  setSplitColumnsVisible(true);
+  updateHinglishTargetUI();
+
+  const targetBox = document.getElementById(hinglishTargetLang === "urdu" ? "convertedUrduText" : "convertedHindiText");
+  if (targetBox) {
+    targetBox.focus();
+    targetBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  if (typeof refreshTutorXray === "function") {
+    const xrayPanel = document.getElementById("tutorXrayPanel");
+    if (xrayPanel && xrayPanel.classList.contains("hidden") && typeof toggleTutorXrayPanel === "function") {
+      toggleTutorXrayPanel();
+    } else {
+      await refreshTutorXray();
+    }
+  }
+}
+
+async function inspectStageAutoConvertedNuqtaScript() {
+  const targetMode = (hinglishTargetLang === "urdu") ? "urdu" : "hindi";
+  if (typeof window.selectStageScriptMode === "function") {
+    await window.selectStageScriptMode(targetMode);
+  }
+  const modalBox = document.getElementById("modalLyricsBox");
+  if (modalBox) modalBox.focus();
+  if (typeof refreshTutorXray === "function") {
+    await refreshTutorXray();
+  }
+}
+
+function toggleVisualHinglishMirror() {
+  if (sourceMirrorMode !== "hindi") return;
+  visualHinglishMirrorOpen = !visualHinglishMirrorOpen;
+  updateHinglishTargetUI();
+}
+
+function showVisualHinglishMirror(show = true) {
+  visualHinglishMirrorOpen = Boolean(show);
+  updateHinglishTargetUI();
+}
+
 function updateHinglishTargetUI() {
-  const target = (hinglishTargetLang === "urdu" || hinglishTargetLang === "hinglish") ? hinglishTargetLang : "hindi";
+  const target = (hinglishTargetLang === "urdu") ? "urdu" : "hindi";
+  hinglishTargetLang = target;
+
   const rHindi = document.getElementById("reciteScriptHindi");
   const rUrdu = document.getElementById("reciteScriptUrdu");
-  const rHinglish = document.getElementById("reciteScriptHinglish");
   if (rHindi) rHindi.checked = (target === "hindi");
   if (rUrdu) rUrdu.checked = (target === "urdu");
-  if (rHinglish) rHinglish.checked = (target === "hinglish");
+
+  const showHgVisual = (sourceMirrorMode === "hindi" && target === "hindi" && visualHinglishMirrorOpen);
+  const mirrorBtn = document.getElementById("hinglishVisualMirrorBtn");
+  if (mirrorBtn) {
+    mirrorBtn.classList.toggle("hidden", sourceMirrorMode !== "hindi");
+    mirrorBtn.setAttribute("aria-pressed", showHgVisual ? "true" : "false");
+    mirrorBtn.classList.toggle("bg-[#9A3412]", showHgVisual);
+    mirrorBtn.classList.toggle("text-[#FAF6EE]", showHgVisual);
+  }
 
   const hiBox = document.getElementById("convertedHindiText");
   const urBox = document.getElementById("convertedUrduText");
   const hgBox = document.getElementById("convertedHinglishText");
-  if (hiBox) hiBox.classList.toggle("hidden", target !== "hindi");
+  if (hiBox) hiBox.classList.toggle("hidden", target !== "hindi" || showHgVisual);
   if (urBox) urBox.classList.toggle("hidden", target !== "urdu");
-  if (hgBox) hgBox.classList.toggle("hidden", target !== "hinglish");
+  if (hgBox) hgBox.classList.toggle("hidden", !showHgVisual);
 
   const badge = document.getElementById("hinglishActiveScriptBadge");
   if (badge) {
     if (sourceMirrorMode === "hindi") {
       badge.innerText = target === "urdu"
-        ? "🌙 Urdu Mirror (Hindi Recite)"
-        : "🔤 Hinglish Mirror (Hindi Recite)";
+        ? "🌙 اردو (Urdu Audio Active)"
+        : (showHgVisual ? "🔤 Hinglish Display (हिंदी Audio)" : "🇮🇳 हिंदी (Devanagari Audio)");
     } else {
       badge.innerText = target === "urdu"
-        ? "● Urdu Active"
-        : (target === "hinglish" ? "● Hinglish Active" : "● Hindi Active");
+        ? "● اردو (Urdu Audio)"
+        : "● हिंदी (Devanagari Audio)";
     }
   }
 
+  syncHinglishAutoConvertPills();
   syncSplitEditorTypography();
 }
 
 function setHinglishReciteTarget(lang) {
-  if (lang !== "hindi" && lang !== "urdu" && lang !== "hinglish") return;
-  hinglishTargetLang = lang;
+  const cleanLang = (lang === "urdu") ? "urdu" : "hindi";
+  hinglishTargetLang = cleanLang;
+  if (sourceMirrorMode === "hindi" && cleanLang === "hindi") {
+    visualHinglishMirrorOpen = false;
+  }
   if (sourceMirrorMode !== "hindi") {
     try {
-      localStorage.setItem("mehfil_hinglish_target", lang);
+      localStorage.setItem("mehfil_hinglish_target", cleanLang);
     } catch (e) {}
   }
   updateHinglishTargetUI();
@@ -2211,7 +2294,9 @@ function onConvertedScriptEdit(lang) {
   if (lang !== "hindi" && lang !== "urdu" && lang !== "hinglish") return;
 
   manualConvertedEdits[lang] = true;
-  if (hinglishTargetLang !== lang) {
+  if (lang === "hinglish") {
+    if (sourceMirrorMode === "hindi") visualHinglishMirrorOpen = true;
+  } else if (hinglishTargetLang !== lang) {
     setHinglishReciteTarget(lang);
   }
 
@@ -2262,14 +2347,15 @@ function onRawScriptChanged(text) {
     if (prevMode === "hindi") {
       try {
         const stored = localStorage.getItem("mehfil_hinglish_target");
-        if (stored === "hindi" || stored === "urdu" || stored === "hinglish") {
-          hinglishTargetLang = stored;
-        } else {
-          hinglishTargetLang = "hindi";
-        }
+        hinglishTargetLang = (stored === "urdu") ? "urdu" : "hindi";
       } catch (e) {
         hinglishTargetLang = "hindi";
       }
+      visualHinglishMirrorOpen = false;
+      updateHinglishTargetUI();
+    } else if (hinglishTargetLang !== "urdu") {
+      hinglishTargetLang = "hindi";
+      visualHinglishMirrorOpen = false;
       updateHinglishTargetUI();
     }
 
@@ -2280,6 +2366,7 @@ function onRawScriptChanged(text) {
     if (hgBox && !manualConvertedEdits.hinglish) {
       hgBox.value = text || "";
     }
+    syncHinglishAutoConvertPills(text);
     syncVoiceEngineToActiveScript({ render: true });
 
     clearTimeout(reverseSyncDebounceTimer);
@@ -2295,16 +2382,18 @@ function onRawScriptChanged(text) {
     sourceMirrorMode = "hindi";
     _applySourceHeaderLabels("hindi");
     setSplitColumnsVisible(true);
-    if (prevMode !== "hindi" || hinglishTargetLang === "hindi") {
-      hinglishTargetLang = "hinglish";
-      updateHinglishTargetUI();
+    visualHinglishMirrorOpen = (hinglishTargetLang !== "urdu");
+    if (prevMode !== "hindi") {
+      hinglishTargetLang = "hindi";
     }
+    updateHinglishTargetUI();
     const hiBox = document.getElementById("convertedHindiText");
     if (hiBox && document.activeElement !== hiBox) {
       hiBox.value = text || "";
     }
     manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
     clearTimeout(transliterateDebounceTimer);
+    syncHinglishAutoConvertPills(text);
     syncVoiceEngineToActiveScript({ render: true });
 
     clearTimeout(reverseSyncDebounceTimer);
@@ -2324,6 +2413,7 @@ function onRawScriptChanged(text) {
   manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
   clearTimeout(transliterateDebounceTimer);
   clearTimeout(reverseSyncDebounceTimer);
+  syncHinglishAutoConvertPills(text);
   syncVoiceEngineToActiveScript({ render: true });
 }
 
@@ -2411,14 +2501,9 @@ async function resolveScriptForRecitation() {
     let scriptMode = detected !== "all" ? detected : null;
 
     if (sourceMirrorMode === "hindi") {
-      if (selVoice.startsWith("en-IN")) {
-        const hgVal = document.getElementById("convertedHinglishText")?.value?.trim();
-        if (hgVal) {
-          fullScript = hgVal;
-          fullSource = rawText;
-          scriptMode = "hinglish";
-        }
-      } else if (selVoice.startsWith("ur-")) {
+      const selVoiceObj = (allVoices || []).find(v => v.id === selVoice);
+      const isUrduSelected = selVoice.startsWith("ur-") || (selVoiceObj && String(selVoiceObj.locale || "").startsWith("ur-"));
+      if (isUrduSelected) {
         const urVal = document.getElementById("convertedUrduText")?.value?.trim();
         if (urVal) {
           fullScript = urVal;
@@ -2438,57 +2523,56 @@ async function resolveScriptForRecitation() {
     if (scope.mode === "selection" && scope.text) {
       const selBoxId = scope.boxId || "rawInput";
       if (selBoxId === "convertedHinglishText") {
-        return { script: scope.text, sourceScript: null, scriptMode: "hinglish", scopeMode: "selection" };
+        // Highlighted from visual Hinglish display mirror -> convert cleanly to Hindi/Urdu before TTS
+        const tgtMode = (hinglishTargetLang === "urdu") ? "urdu" : "hindi";
+        const conv = await _transliterateSnippetDirect(scope.text, tgtMode);
+        return { script: conv, sourceScript: scope.text, scriptMode: tgtMode, scopeMode: "selection" };
       }
       if (selBoxId === "convertedUrduText") {
         return { script: scope.text, sourceScript: null, scriptMode: "urdu", scopeMode: "selection" };
       }
       if (selBoxId === "convertedHindiText") {
-        if (selVoice.startsWith("en-IN") || selVoice.startsWith("ur-")) {
-          const conv = await _transliterateSnippetDirect(scope.text, selVoice.startsWith("en-IN") ? "hinglish" : "urdu");
-          return { script: conv, sourceScript: scope.text, scriptMode: selVoice.startsWith("en-IN") ? "hinglish" : "urdu", scopeMode: "selection" };
+        const selVoiceObj = (allVoices || []).find(v => v.id === selVoice);
+        const isUrduSelected = selVoice.startsWith("ur-") || (selVoiceObj && String(selVoiceObj.locale || "").startsWith("ur-"));
+        if (isUrduSelected) {
+          const conv = await _transliterateSnippetDirect(scope.text, "urdu");
+          return { script: conv, sourceScript: scope.text, scriptMode: "urdu", scopeMode: "selection" };
         }
         return { script: scope.text, sourceScript: null, scriptMode: "hindi", scopeMode: "selection" };
       }
-      if (sourceMirrorMode === "hindi" && (selVoice.startsWith("en-IN") || selVoice.startsWith("ur-"))) {
-        const tgtMode = selVoice.startsWith("en-IN") ? "hinglish" : "urdu";
-        const conv = await _transliterateSnippetDirect(scope.text, tgtMode);
-        return { script: conv, sourceScript: scope.text, scriptMode: tgtMode, scopeMode: "selection" };
+      if (sourceMirrorMode === "hindi" && selVoice.startsWith("ur-")) {
+        const conv = await _transliterateSnippetDirect(scope.text, "urdu");
+        return { script: conv, sourceScript: scope.text, scriptMode: "urdu", scopeMode: "selection" };
       }
       return { script: scope.text, sourceScript: null, scriptMode, scopeMode: "selection" };
     }
     return { script: fullScript, sourceScript: fullSource, scriptMode, scopeMode: "all" };
   }
 
-  // Ensure latest Hinglish text has finished converting before reciting
+  // Ensure latest Hinglish text has finished converting before reciting (NEVER send raw Hinglish to TTS)
   clearTimeout(transliterateDebounceTimer);
   const fullRaw = document.getElementById("rawInput")?.value || "";
   const hiBox = document.getElementById("convertedHindiText");
   const urBox = document.getElementById("convertedUrduText");
-  const hgBox = document.getElementById("convertedHinglishText");
   if (lastTransliteratedSource !== fullRaw || !hiBox?.value.trim() || !urBox?.value.trim()) {
     await transliterateHinglishNow(fullRaw);
   }
 
   const checkedRadio = document.querySelector('input[name="hinglishReciteTarget"]:checked')?.value;
-  const activeTarget = (checkedRadio === "urdu" || checkedRadio === "hindi" || checkedRadio === "hinglish")
+  const activeTarget = (checkedRadio === "urdu" || checkedRadio === "hindi")
     ? checkedRadio
-    : hinglishTargetLang;
+    : (hinglishTargetLang === "urdu" ? "urdu" : "hindi");
   hinglishTargetLang = activeTarget;
 
-  let chosen = rawText;
-  if (activeTarget === "urdu") {
-    chosen = urBox?.value?.trim() || rawText;
-  } else if (activeTarget === "hinglish") {
-    chosen = hgBox?.value?.trim() || rawText;
-  } else {
-    chosen = hiBox?.value?.trim() || rawText;
+  let chosen = (activeTarget === "urdu") ? (urBox?.value?.trim() || "") : (hiBox?.value?.trim() || "");
+  if (!chosen || isHinglishInputText(chosen)) {
+    chosen = await _transliterateSnippetDirect(rawText, activeTarget);
   }
 
   if (scope.mode === "line" && scope.lineIndex >= 0) {
     const targetLines = getNonEmptyPoemLines(chosen);
     const rawLines = getNonEmptyPoemLines(rawText);
-    const linePicked = targetLines[scope.lineIndex] || rawLines[scope.lineIndex] || chosen;
+    const linePicked = targetLines[scope.lineIndex] || await _transliterateSnippetDirect(rawLines[scope.lineIndex] || chosen, activeTarget);
     const rawPicked = rawLines[scope.lineIndex] || null;
     return {
       script: linePicked,
@@ -2508,26 +2592,20 @@ async function resolveScriptForRecitation() {
       return { script: scope.text, sourceScript: null, scriptMode: "urdu", scopeMode: "selection" };
     }
     if (selBoxId === "convertedHinglishText") {
-      if (activeTarget === "hinglish") {
-        return { script: scope.text, sourceScript: scope.text, scriptMode: "hinglish", scopeMode: "selection" };
-      }
       const trans = await _transliterateSnippetDirect(scope.text, activeTarget);
       return { script: trans, sourceScript: scope.text, scriptMode: activeTarget, scopeMode: "selection" };
     }
-    // Highlighted directly in left Hinglish box
+    // Highlighted directly in left Hinglish box -> always convert to Hindi/Urdu before synthesis
     const rawLines = getNonEmptyPoemLines(rawText);
     const exactIdx = rawLines.findIndex(ln => ln === scope.text);
     if (exactIdx >= 0) {
       const targetLines = getNonEmptyPoemLines(chosen);
       return {
-        script: targetLines[exactIdx] || scope.text,
+        script: targetLines[exactIdx] || await _transliterateSnippetDirect(scope.text, activeTarget),
         sourceScript: scope.text,
         scriptMode: activeTarget,
         scopeMode: "selection",
       };
-    }
-    if (activeTarget === "hinglish") {
-      return { script: scope.text, sourceScript: scope.text, scriptMode: "hinglish", scopeMode: "selection" };
     }
     const trans = await _transliterateSnippetDirect(scope.text, activeTarget);
     return { script: trans, sourceScript: scope.text, scriptMode: activeTarget, scopeMode: "selection" };
@@ -2944,7 +3022,6 @@ function _getEditorCurrentShayariText() {
     if (typeof isHinglishInputText === "function" && isHinglishInputText(raw)) {
       const target = document.querySelector('input[name="hinglishReciteTarget"]:checked')?.value || hinglishTargetLang;
       if (target === "urdu") return document.getElementById("convertedUrduText")?.value?.trim() || raw;
-      if (target === "hinglish") return document.getElementById("convertedHinglishText")?.value?.trim() || raw;
       return document.getElementById("convertedHindiText")?.value?.trim() || raw;
     }
     return raw;
@@ -3080,12 +3157,12 @@ function _syncStageEditToMainInputs(value, opts = {}) {
     const lIdx = lastRecitedScopeSnapshot.lineIndex;
     if (rawEl && isHinglishInputText(rawEl.value) && !opts.forceRawOverride) {
       const checkedRadio = document.querySelector('input[name="hinglishReciteTarget"]:checked')?.value;
-      const targetMode = (checkedRadio === "urdu" || checkedRadio === "hindi" || checkedRadio === "hinglish")
+      const targetMode = (checkedRadio === "urdu" || checkedRadio === "hindi")
         ? checkedRadio
-        : (currentRecitedScriptMode || hinglishTargetLang || "hindi");
+        : (currentRecitedScriptMode === "urdu" || hinglishTargetLang === "urdu" ? "urdu" : "hindi");
       const box = targetMode === "urdu"
         ? document.getElementById("convertedUrduText")
-        : (targetMode === "hinglish" ? document.getElementById("convertedHinglishText") : document.getElementById("convertedHindiText"));
+        : document.getElementById("convertedHindiText");
       if (box) {
         box.value = _applyEditedLineInPoem(box.value, lIdx, newText);
         manualConvertedEdits[targetMode] = true;
@@ -3117,17 +3194,13 @@ function _syncStageEditToMainInputs(value, opts = {}) {
 
   if (rawEl && isHinglishInputText(rawEl.value) && !opts.forceRawOverride) {
     const checkedRadio = document.querySelector('input[name="hinglishReciteTarget"]:checked')?.value;
-    const targetMode = (checkedRadio === "urdu" || checkedRadio === "hindi" || checkedRadio === "hinglish")
+    const targetMode = (checkedRadio === "urdu" || checkedRadio === "hindi")
       ? checkedRadio
-      : (currentRecitedScriptMode || hinglishTargetLang || "hindi");
+      : (currentRecitedScriptMode === "urdu" || hinglishTargetLang === "urdu" ? "urdu" : "hindi");
     if (targetMode === "urdu") {
       const urBox = document.getElementById("convertedUrduText");
       if (urBox) urBox.value = newText;
       manualConvertedEdits.urdu = true;
-    } else if (targetMode === "hinglish") {
-      const hgBox = document.getElementById("convertedHinglishText");
-      if (hgBox) hgBox.value = newText;
-      manualConvertedEdits.hinglish = true;
     } else {
       const hiBox = document.getElementById("convertedHindiText");
       if (hiBox) hiBox.value = newText;
@@ -5662,7 +5735,7 @@ function getExportShayariText() {
   if (typeof isHinglishInputText === "function" && isHinglishInputText(raw)) {
     const target = document.querySelector('input[name="hinglishReciteTarget"]:checked')?.value || hinglishTargetLang;
     if (target === "urdu") return document.getElementById("convertedUrduText")?.value?.trim() || raw;
-    if (target === "hinglish") return document.getElementById("convertedHinglishText")?.value?.trim() || raw;
+    if (visualHinglishMirrorOpen) return document.getElementById("convertedHinglishText")?.value?.trim() || raw;
     return document.getElementById("convertedHindiText")?.value?.trim() || raw;
   }
   return raw || SAMPLES.dard;

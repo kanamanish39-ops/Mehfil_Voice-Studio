@@ -35,11 +35,12 @@ class TestLocalIndicCloudFallback(unittest.TestCase):
             "veena-vinaya",
             "svara-hi-male",
             "svara-hi-female",
-            "svara-en-in-male",
-            "svara-en-in-female",
         ]
+        for retired_en_in in ("svara-en-in-male", "svara-en-in-female", "en-IN-AnanyaNeural"):
+            self.assertNotIn(retired_en_in, voice_registry.CURATED_POETIC_METADATA)
         for vid in local_ids:
             meta = voice_registry.CURATED_POETIC_METADATA[vid]
+            self.assertFalse(str(meta.get("fallback_voice_id", "")).startswith("en-IN"))
             self.assertTrue(
                 str(meta.get("fallback_voice_id", "")).endswith("Neural"),
                 msg=f"{vid} fallback_voice_id must be a Cloud Neural voice, got {meta.get('fallback_voice_id')!r}",

@@ -136,23 +136,37 @@ def resolve_target_script(persona: Union[str, Dict[str, Any], None]) -> str:
     """
     if isinstance(persona, dict) and persona.get("target_script"):
         ts = str(persona["target_script"]).strip().lower()
-        if ts in ("urdu", "devanagari", "hinglish"):
+        if ts in ("urdu", "devanagari"):
             return ts
 
     spec = get_persona_spec(persona)
     if spec and spec.get("target_script"):
-        return str(spec["target_script"]).strip().lower()
+        ts_spec = str(spec["target_script"]).strip().lower()
+        if ts_spec in ("urdu", "devanagari"):
+            return ts_spec
 
     meta = persona if isinstance(persona, dict) else {"id": str(persona or "")}
+    if not isinstance(persona, dict) and str(persona or "").strip():
+        try:
+            from backend.voice_registry import resolve_voice_info
+            resolved_meta = resolve_voice_info(str(persona).strip())
+            if resolved_meta:
+                meta = resolved_meta
+        except Exception:
+            pass
+
     vid = str(meta.get("synthesis_voice_id") or meta.get("id") or "")
     loc = str(meta.get("locale") or "")
     lang = str(meta.get("language") or "").lower()
     comp = str(meta.get("compiler") or "").lower()
+    ts_m = str(meta.get("target_script") or "").strip().lower()
 
+    if ts_m in ("urdu", "devanagari"):
+        return ts_m
     if loc.startswith("ur") or vid.startswith("ur-") or comp == "ur_script" or lang == "urdu":
         return "urdu"
     if loc.startswith("en-IN") or vid.startswith("en-IN") or comp == "en_in_roman" or lang == "hinglish":
-        return "hinglish"
+        return "urdu" if any(t in vid.lower() for t in ("kabir", "meera", "prabhat", "neerja", "ananya", "aarav")) else "devanagari"
     return "devanagari"
 
 
@@ -189,7 +203,7 @@ def prepare_text_for_voice(
     from backend.phonetic_memory import apply_pronunciation_memory
     from backend.reader_accent import prepare_professional_reading
     from backend.services.script_converter import convert_script
-    from backend.talaffuz_tutor import PoetryTalaffuzTutor
+    from backend.talaffuz_tutor import PoetryTalaffuzTutor, assert_native_recitation_script
 
     # Universal 5-Stage Talaffuz Tutor (Stage 1-3 normalize/memory/lexicon cleanly for ALL voices including Kavya)
     tutor_res = PoetryTalaffuzTutor.prepare(
@@ -201,23 +215,22 @@ def prepare_text_for_voice(
         retune_phonetics=retune_phonetics,
     )
 
-    # Strictly preserve Kavya verbatim — untouched compiler/rate/pitch/EQ after Stage 1-3 talaffuz prep
+    # Strictly preserve Kavya model/pitch/rate/EQ while feeding strictly NFC Dotted Devanagari
     if is_kavya_persona(persona):
         kavya_meta = dict(persona) if isinstance(persona, dict) else {
             "id": "veena-kavya", "engine": "local_veena", "synthesis_voice_id": "kavya", "compiler": "indic_veena", "locale": "hi-IN"
         }
-        k_out, k_fixes = prepare_professional_reading(
-            tutor_res.get("stage3_text") or (text or ""),
-            kavya_meta,
-            is_misra_e_sani=is_misra_e_sani,
-            retune_phonetics=retune_phonetics,
+        k_out, _ = assert_native_recitation_script(
+            tutor_res.get("final_text") or tutor_res.get("stage3_text") or (text or ""),
+            target_script="hindi",
+            agent_id="veena-kavya",
         )
         return k_out, {
             "target_script": "kavya_locked",
             "kavya_locked": True,
             "persona_id": kavya_meta.get("id") or "veena-kavya",
             "memory_applied": tutor_res.get("memory_applied") or [],
-            "phonetic_fixes": k_fixes,
+            "phonetic_fixes": tutor_res.get("corrections") or [],
             "tutor_corrections": tutor_res.get("corrections") or [],
             "pause_sculpted_text": tutor_res.get("pause_sculpted_text") or "",
         }
@@ -236,9 +249,9 @@ def prepare_text_for_voice(
     elif spec:
         voice_meta = dict(spec)
     else:
-        voice_meta = {"id": str(persona or ""), "engine": "edge_tts"}
+        voice_meta = dict(tutor_res.get("voice_meta") or {"id": str(persona or ""), "engine": "edge_tts"})
 
-    target_script = resolve_target_script(voice_meta)
+    target_script = str(tutor_res.get("target_script") or resolve_target_script(voice_meta))
     memory_applied: List[Dict[str, Any]] = list(tutor_res.get("memory_applied") or [])
 
     work_text = raw_cleaned
@@ -258,17 +271,17 @@ def prepare_text_for_voice(
         work_text = DEFAULT_CLEANER.clean(conv.get("converted_text") or work_text)
 
     if target_script == "urdu":
-        voice_meta.setdefault("compiler", "ur_script")
-        voice_meta.setdefault("language", "Urdu")
-        voice_meta.setdefault("locale", "ur-IN")
-    elif target_script == "hinglish":
-        voice_meta.setdefault("compiler", "en_in_roman")
-        voice_meta.setdefault("language", "Hinglish")
-        voice_meta.setdefault("locale", "en-IN")
+        voice_meta["compiler"] = "ur_script"
+        voice_meta["language"] = "Urdu"
+        if not str(voice_meta.get("locale") or "").startswith("ur"):
+            voice_meta["locale"] = "ur-IN"
     else:
+        if str(voice_meta.get("compiler") or "") == "en_in_roman":
+            voice_meta["compiler"] = "hi_in_sahityik"
         voice_meta.setdefault("compiler", "hi_in_sahityik")
-        voice_meta.setdefault("language", "Hindi")
-        voice_meta.setdefault("locale", "hi-IN")
+        voice_meta["language"] = "Hindi"
+        if not str(voice_meta.get("locale") or "").startswith("hi"):
+            voice_meta["locale"] = "hi-IN"
 
     prepared_text, phonetic_fixes = prepare_professional_reading(
         work_text,
@@ -293,7 +306,12 @@ def prepare_text_for_voice(
                 if rec.get("id") not in seen_ids:
                     memory_applied.append(rec)
 
-    final_text = DEFAULT_CLEANER.clean(prepared_text)
+    final_text, gate_info = assert_native_recitation_script(
+        prepared_text,
+        target_script=("urdu" if target_script == "urdu" else "hindi"),
+        agent_id=str(voice_meta.get("id") or ""),
+        source_context=text or "",
+    )
     return final_text, {
         "target_script": target_script,
         "persona_id": voice_meta.get("id"),
@@ -302,6 +320,7 @@ def prepare_text_for_voice(
         "tutor_corrections": tutor_res.get("corrections") or [],
         "urdu_vocalized_text": tutor_res.get("vocalized_urdu_text") or "",
         "pause_sculpted_text": tutor_res.get("pause_sculpted_text") or "",
+        "native_gate": gate_info,
     }
 
 

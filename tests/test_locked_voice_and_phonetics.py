@@ -1266,13 +1266,13 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
         self.assertNotIn("\u064f", ur_plan["tts_render_text"])
         self.assertTrue(ur_plan["tts_render_text"].endswith("۔"))
 
-        # 5. Local Veena Kavya preserves Kavya-trained nuqta tokens vs plain Hindi contrast
+        # 5. Local Veena Kavya receives strictly NFC Dotted Devanagari in dry auditions (zero Roman anchors)
         kv_z = main._prepare_dry_audition_render_plan("मंज़िल", kavya_voice, "veena-kavya", faithful_candidate=True)
         kv_j = main._prepare_dry_audition_render_plan("मंजिल", kavya_voice, "veena-kavya", faithful_candidate=True)
         kv_g = main._prepare_dry_audition_render_plan("ग़ज़ल", kavya_voice, "veena-kavya", faithful_candidate=True)
-        self.assertEqual(kv_z["tts_render_text"], "manzil.")
+        self.assertEqual(kv_z["tts_render_text"], "मंज़िल।")
         self.assertEqual(kv_j["tts_render_text"], "मंजिल।")
-        self.assertEqual(kv_g["tts_render_text"], "ghazal.")
+        self.assertEqual(kv_g["tts_render_text"], "ग़ज़ल।")
 
     def test_sample_full_poem_and_master_download_ready_pipeline(self):
         from pathlib import Path
@@ -1429,7 +1429,7 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
         cand_texts = [c["tts_text"] for c in suggest_phonetic_candidates("बेरहम")["candidates"]]
         self.assertIn("बेरेह्म", cand_texts)
         self.assertIn("بے رحم", cand_texts)
-        self.assertIn("bayrehem", cand_texts)
+        self.assertFalse(any(re.search(r"[A-Za-z]", t) for t in cand_texts), msg=f"Hinglish Roman leaked into TTS candidates: {cand_texts}")
 
         # Cross-learning rejects bare single-consonant partial inputs ('ब' -> 'be')
         self.assertIsNone(cl.learn_hindi_hinglish_pair("ब", "be", persist=False))
@@ -1641,15 +1641,16 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
 
         z_cand_veena = suggest_phonetic_candidates("ज़ख़्म", voice_id="veena-kavya")
         z_texts_veena = [c["tts_text"] for c in z_cand_veena["candidates"]]
-        self.assertIn("zakham", z_texts_veena)
         self.assertIn("ज़ख़्म", z_texts_veena)
         self.assertNotIn("जख्म", z_texts_veena)
         self.assertNotIn("जख़्म", z_texts_veena)
+        self.assertFalse(any(re.search(r"[A-Za-z]", t) for t in z_texts_veena))
 
         zam_cand_veena = suggest_phonetic_candidates("ज़माने", voice_id="veena-kavya")
         zam_texts_veena = [c["tts_text"] for c in zam_cand_veena["candidates"]]
-        self.assertIn("za-maa-nay", zam_texts_veena)
+        self.assertIn("ज़माने", zam_texts_veena)
         self.assertNotIn("जमाने", zam_texts_veena)
+        self.assertFalse(any(re.search(r"[A-Za-z]", t) for t in zam_texts_veena))
 
         for neural_vid in ("hi-IN-MadhurNeural", "hi-IN-SwaraNeural"):
             z_neural = [c["tts_text"] for c in suggest_phonetic_candidates("ज़ख़्म", voice_id=neural_vid)["candidates"]]

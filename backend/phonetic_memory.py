@@ -1005,8 +1005,8 @@ def suggest_phonetic_candidates(
     )
 
     eng_low = f"{voice_engine} {voice_id}".lower()
-    is_urdu_voice = ("ur-" in eng_low) or ("urdu" in eng_low)
-    is_en_in_voice = ("en-in" in eng_low) or ("hinglish" in eng_low)
+    is_urdu_voice = ("ur-" in eng_low) or ("urdu" in eng_low) or any(u in eng_low for u in ("salman", "asad", "gul", "uzma", "kabir_mehfil", "meera_raat"))
+    is_en_in_voice = False  # English-accented/Hinglish TTS voices retired from poetry recitation
     is_local_or_xtts = any(k in eng_low for k in ("local_veena", "local_svara", "veena", "svara", "xtts"))
 
     input_script = _detect_script(raw_word)
@@ -1058,9 +1058,15 @@ def suggest_phonetic_candidates(
         from_curated: bool = False,
     ) -> None:
         cleaned = _nfc(tts_text)
-        # Never allow IPA slash syntax inside playable TTS text
-        if not cleaned or ("/" in cleaned and not re.search(r"[\u0900-\u097F\u0600-\u06FF]", cleaned)):
+        # Never allow IPA slash syntax OR Roman/Hinglish Latin-only candidates inside TTS-playable auditions
+        if not cleaned or not re.search(r"[\u0900-\u097F\u0600-\u06FF]", cleaned):
             return
+        if re.search(r"[A-Za-z]", cleaned):
+            # Enforce <= 5% Latin ratio for any TTS-auditionable candidate
+            lat_c = len(re.findall(r"[A-Za-z]", cleaned))
+            alp_c = sum(1 for c in cleaned if c.isalpha())
+            if alp_c == 0 or (lat_c / alp_c) > 0.05:
+                return
         dedupe_key = cleaned.lower()
         if dedupe_key in seen_lower:
             return
@@ -1254,16 +1260,7 @@ def suggest_phonetic_candidates(
                 22,
             )
 
-    # Tier 5: Hinglish / Roman Phonetic Fallback or Plain Devanagari
-    roman_form = compile_en_in_indian_romanizer(nuqta_dev).rstrip(".")
-    if input_script == "latin" or is_en_in_voice:
-        _add_candidate(
-            roman_form,
-            f"{roman_form} (Roman Vowel-Weighted Cue)",
-            "Elongated Hinglish spelling for en-IN neural pronunciation",
-            "latin",
-            2 if is_en_in_voice else 24,
-        )
+    # Tier 5: Native Hindi Fallback & Poetic Hold (no Hinglish Roman TTS candidates)
     plain_dev = _strip_kqg_nuqtas_keep_zf(nuqta_dev) if allow_z_nuqta else _strip_all_nuqtas(nuqta_dev)
     if plain_dev != nuqta_dev:
         _add_candidate(
@@ -1272,14 +1269,6 @@ def suggest_phonetic_candidates(
             "Un-nuqta Hindi fallback if engine clips uvular stops" if not allow_z_nuqta else "Softens क़/ख़/ग़ while strictly keeping ज़ buzz",
             "devanagari",
             25,
-        )
-    if len(pool) < 4 and roman_form:
-        _add_candidate(
-            roman_form,
-            f"{roman_form} (Roman Phonetic Cue)",
-            "Clean Hinglish respelling for en-IN / Roman testing",
-            "latin",
-            28,
         )
     if len(pool) < 4:
         sahityik = compile_hi_in_neural_script(nuqta_dev, lehja="sahityik")

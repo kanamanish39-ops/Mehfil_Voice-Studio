@@ -270,8 +270,9 @@
                 اردو
               </button>
               <button type="button" id="scriptModeBtn-hinglish" onclick="selectScriptTargetMode('hinglish')" aria-pressed="false"
+                title="Visual display / subtitle card only (audio recitation always runs in हिंदी or اردو)"
                 class="px-1.5 py-0.5 rounded font-semibold bg-[#FAF6EE] text-[#4A3D33] border border-transparent hover:border-[#9A3412]/40 cursor-pointer transition">
-                Hinglish
+                Hinglish (Display)
               </button>
             </div>
             <span id="scriptConvertSpinner" class="hidden inline-block w-3 h-3 border-2 border-[#9A3412]/30 border-t-[#9A3412] rounded-full animate-spin" aria-label="Converting script"></span>
@@ -289,6 +290,18 @@
               ↺ Restore Original
             </button>
           </div>
+        </div>
+
+        <!-- Clickable Hinglish-to-Native Auto-Conversion Notice Pill -->
+        <div id="hinglishAutoConvertBar" class="hidden flex items-center justify-between gap-2 mb-1.5 px-2.5 py-1 rounded-lg bg-amber-900/10 border border-amber-700/40 shrink-0 flex-wrap">
+          <button type="button" id="hinglishAutoConvertPill" onclick="inspectAutoConvertedNuqtaScript()"
+            title="Click to inspect or tweak the auto-converted Hindi / Urdu nuqta script before rendering audio"
+            class="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold text-[#7C2D12] hover:text-[#9A3412] cursor-pointer transition text-left">
+            <span aria-hidden="true">✨</span>
+            <span id="hinglishAutoConvertPillText">Hinglish detected — Auto-converting to हिंदी / اردو for authentic recitation</span>
+            <span class="px-1.5 py-0.5 rounded bg-[#9A3412]/10 border border-[#9A3412]/30 text-[9px] font-bold">Inspect / Edit Nuqtas →</span>
+          </button>
+          <span class="text-[9px] font-mono text-[#7A6858]">TTS strictly Hindi / Urdu only</span>
         </div>
 
         <!-- Live Post Canvas Wrapper (Carries active theme into Paste Shayari, Stage & Exports) -->
@@ -316,29 +329,28 @@
           <div id="hinglishConvertedPane" class="shayari-pane hidden min-h-0 min-w-0">
             <div class="shayari-pane-header min-h-[34px] flex items-center justify-between gap-1.5 flex-wrap px-2.5 py-1 bg-[#F2E8DA] border border-b-0 border-[#D6C7B2] rounded-t-xl shrink-0">
               <div class="flex items-center gap-1.5 min-w-0 flex-wrap max-w-full">
-                <fieldset class="flex items-center flex-wrap max-w-full bg-[#FAF6EE] p-0.5 rounded-lg border border-[#D6C7B2] text-[10px] font-mono">
-                  <legend class="sr-only">Choose Hindi, Urdu, or Hinglish script for reciting</legend>
+                <fieldset id="reciteScriptSelector" class="flex items-center flex-wrap max-w-full bg-[#FAF6EE] p-0.5 rounded-lg border border-[#D6C7B2] text-[10px] font-mono">
+                  <legend class="sr-only">Recitation Script Selector: Choose Hindi (Devanagari Audio) or Urdu (Urdu Nastaliq Audio)</legend>
                   <label id="reciteScriptHindiLabel" for="reciteScriptHindi" class="cursor-pointer select-none">
                     <input type="radio" name="hinglishReciteTarget" id="reciteScriptHindi" value="hindi" class="sr-only peer" checked onchange="setHinglishReciteTarget('hindi')">
-                    <span class="inline-flex items-center gap-1 min-h-[24px] px-1.5 py-0.5 rounded font-semibold text-[#4A3D33] peer-checked:bg-[#9A3412] peer-checked:text-[#FAF6EE] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-[#9A3412] transition">
-                      🇮🇳 Hindi
+                    <span class="inline-flex items-center gap-1 min-h-[24px] px-2 py-0.5 rounded font-semibold text-[#4A3D33] peer-checked:bg-[#9A3412] peer-checked:text-[#FAF6EE] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-[#9A3412] transition">
+                      🇮🇳 हिंदी (Devanagari Audio)
                     </span>
                   </label>
-                  <label for="reciteScriptUrdu" class="cursor-pointer select-none">
+                  <label id="reciteScriptUrduLabel" for="reciteScriptUrdu" class="cursor-pointer select-none">
                     <input type="radio" name="hinglishReciteTarget" id="reciteScriptUrdu" value="urdu" class="sr-only peer" onchange="setHinglishReciteTarget('urdu')">
-                    <span class="inline-flex items-center gap-1 min-h-[24px] px-1.5 py-0.5 rounded font-semibold text-[#4A3D33] peer-checked:bg-[#9A3412] peer-checked:text-[#FAF6EE] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-[#9A3412] transition">
-                      🌙 Urdu
-                    </span>
-                  </label>
-                  <label for="reciteScriptHinglish" class="cursor-pointer select-none">
-                    <input type="radio" name="hinglishReciteTarget" id="reciteScriptHinglish" value="hinglish" class="sr-only peer" onchange="setHinglishReciteTarget('hinglish')">
-                    <span class="inline-flex items-center gap-1 min-h-[24px] px-1.5 py-0.5 rounded font-semibold text-[#4A3D33] peer-checked:bg-[#9A3412] peer-checked:text-[#FAF6EE] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-[#9A3412] transition">
-                      🔤 Hinglish
+                    <span class="inline-flex items-center gap-1 min-h-[24px] px-2 py-0.5 rounded font-semibold text-[#4A3D33] peer-checked:bg-[#9A3412] peer-checked:text-[#FAF6EE] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-[#9A3412] transition">
+                      🌙 اردو (Urdu Nastaliq Audio)
                     </span>
                   </label>
                 </fieldset>
+                <button type="button" id="hinglishVisualMirrorBtn" onclick="toggleVisualHinglishMirror()" aria-pressed="false"
+                  title="Optional Hinglish visual subtitle / card mirror (never sent to TTS audio)"
+                  class="hidden px-1.5 py-0.5 rounded bg-[#FAF6EE] hover:bg-[#F2E8DA] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#4A3D33] cursor-pointer transition">
+                  🔤 Hinglish Display Mirror
+                </button>
                 <span id="hinglishActiveScriptBadge" class="text-[10px] font-mono font-bold text-[#7C2D12] truncate hidden xl:inline">
-                  ● Hindi Active
+                  ● हिंदी (Devanagari Audio)
                 </span>
                 <span id="crossLearnBadge" class="hidden text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-700/10 border border-emerald-700/35 text-emerald-800 font-semibold truncate max-w-[260px]" title="Hindi &amp; Hinglish words stay synced and cross-learned for reciters"></span>
               </div>
@@ -354,9 +366,9 @@
               placeholder="اردو ترجمہ یہاں نظر آئے گا..."
               class="hidden shayari-textarea poetry-editor poetry-editor-urdu flex-1 min-h-0 w-full overflow-y-auto resize-none custom-scrollbar bg-[#FCF9F2] border border-[#D6C7B2] focus:border-[#9A3412] focus:ring-1 focus:ring-[#9A3412]/30 rounded-b-xl text-[#1F1A17] transition outline-none"></textarea>
 
-            <label for="convertedHinglishText" class="sr-only">Hinglish Recitation Shayari</label>
-            <textarea id="convertedHinglishText" lang="en-IN" oninput="onConvertedScriptEdit('hinglish')"
-              placeholder="Hinglish Roman Shayari yahan dikhegi..."
+            <label for="convertedHinglishText" class="sr-only">Hinglish Visual Display Mirror (Display Only — Not Spoken)</label>
+            <textarea id="convertedHinglishText" lang="en-IN" data-display-only="true" oninput="onConvertedScriptEdit('hinglish')"
+              placeholder="Hinglish display mirror (audio always recites in हिंदी / اردو)..."
               class="hidden shayari-textarea poetry-editor flex-1 min-h-0 w-full overflow-y-auto resize-none custom-scrollbar bg-[#FCF9F2] border border-[#D6C7B2] focus:border-[#9A3412] focus:ring-1 focus:ring-[#9A3412]/30 rounded-b-xl text-[#1F1A17] transition outline-none"></textarea>
           </div>
         </div>
@@ -607,10 +619,6 @@
                 <button type="button" onclick="setVoiceLangFilter('urdu')" id="v-lang-urdu"
                   class="voice-step-pill px-1.5 py-0.5 rounded font-medium transition cursor-pointer" title="Urdu Voices">
                   Urdu
-                </button>
-                <button type="button" onclick="setVoiceLangFilter('hinglish')" id="v-lang-hinglish"
-                  class="voice-step-pill px-1.5 py-0.5 rounded font-medium transition cursor-pointer" title="Hinglish / Indian English Voices">
-                  Hinglish
                 </button>
               </div>
 
@@ -918,11 +926,9 @@
               <button type="button" id="stageScriptBtn-keep_original" onclick="selectStageScriptMode('keep_original')" aria-pressed="true"
                 class="px-1.5 py-0.5 rounded bg-[#9A3412] text-[#FAF6EE] font-semibold cursor-pointer transition">Original</button>
               <button type="button" id="stageScriptBtn-hindi" onclick="selectStageScriptMode('hindi')" aria-pressed="false"
-                class="px-1.5 py-0.5 rounded bg-[#FAF6EE] text-[#4A3D33] font-semibold cursor-pointer transition">हिंदी</button>
+                class="px-1.5 py-0.5 rounded bg-[#FAF6EE] text-[#4A3D33] font-semibold cursor-pointer transition">हिंदी (Devanagari Audio)</button>
               <button type="button" id="stageScriptBtn-urdu" onclick="selectStageScriptMode('urdu')" aria-pressed="false"
-                class="px-1.5 py-0.5 rounded bg-[#FAF6EE] text-[#4A3D33] font-semibold cursor-pointer transition">اردو</button>
-              <button type="button" id="stageScriptBtn-hinglish" onclick="selectStageScriptMode('hinglish')" aria-pressed="false"
-                class="px-1.5 py-0.5 rounded bg-[#FAF6EE] text-[#4A3D33] font-semibold cursor-pointer transition">Hinglish</button>
+                class="px-1.5 py-0.5 rounded bg-[#FAF6EE] text-[#4A3D33] font-semibold cursor-pointer transition">اردو (Urdu Nastaliq Audio)</button>
               <span id="stageScriptConvertSpinner" class="hidden inline-block w-3 h-3 border-2 border-[#9A3412]/30 border-t-[#9A3412] rounded-full animate-spin"></span>
             </div>
             <div class="flex items-center gap-1">
@@ -931,6 +937,17 @@
               <button type="button" id="stageRestoreOriginalBtn" onclick="restoreStageOriginalScript()"
                 class="hidden px-1.5 py-0.5 rounded bg-[#B45309]/15 text-[#7C2D12] border border-[#B45309]/40 font-bold cursor-pointer transition">↺ Undo</button>
             </div>
+          </div>
+
+          <!-- Clickable Stage Hinglish Auto-Convert Notice Pill -->
+          <div id="stageHinglishAutoConvertBar" class="hidden flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg bg-amber-900/10 border border-amber-700/40 text-[10px] font-mono">
+            <button type="button" id="stageHinglishAutoConvertPill" onclick="inspectStageAutoConvertedNuqtaScript()"
+              title="Click to inspect or tweak the auto-converted Hindi / Urdu nuqta script before rendering audio"
+              class="inline-flex items-center gap-1.5 font-bold text-[#7C2D12] hover:text-[#9A3412] cursor-pointer transition text-left">
+              <span aria-hidden="true">✨</span>
+              <span>Hinglish detected — Auto-converting to हिंदी / اردو for authentic recitation</span>
+              <span class="px-1.5 py-0.5 rounded bg-[#9A3412]/10 border border-[#9A3412]/30 text-[9px]">Inspect / Tweak Nuqtas →</span>
+            </button>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-1 gap-2">
@@ -1497,7 +1514,6 @@
             class="w-full px-2.5 py-2 rounded-lg bg-[var(--studio-well)] border border-[var(--studio-border)] text-sm text-[var(--studio-text)]">
             <option value="Hindi">Hindi</option>
             <option value="Urdu">Urdu</option>
-            <option value="Hinglish">Hinglish</option>
           </select>
         </div>
       </div>
@@ -1834,8 +1850,8 @@
   <audio id="soundscapePreviewPlayer" class="hidden"></audio>
   <audio id="wordPreviewPlayer" class="hidden"></audio>
 
-  <script src="/static/app.js?v=14.0"></script>
+  <script src="/static/app.js?v=14.1"></script>
   <script src="/static/saas_studio.js?v=1.0"></script>
-  <script src="/static/script_studio.js?v=1.1"></script>
+  <script src="/static/script_studio.js?v=1.2"></script>
 </body>
 </html>

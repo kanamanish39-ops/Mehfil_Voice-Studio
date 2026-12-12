@@ -55,20 +55,20 @@ class TestFemalePersonasAndKavyaLock(unittest.TestCase):
     def test_four_distinct_female_personas_no_collisions(self) -> None:
         personas = poetry_voice_trainer.get_female_personas()
         by_id = {p["id"]: p for p in personas}
-        expected_ids = ("begum_gul", "uzma_dehlavi", "devi_swara", "meera_raat")
+        expected_ids = ("begum_gul", "uzma_dehlavi", "devi_swara")
         for pid in expected_ids:
             self.assertIn(pid, by_id, msg=f"Missing female persona: {pid}")
+        # Retired en-IN Hinglish actor absent from active female poetry roster
+        self.assertNotIn("meera_raat", by_id)
 
-        # Verify distinct neural voices and script pipelines
+        # Verify distinct native Hindi/Urdu neural voices and script pipelines
         self.assertEqual(by_id["begum_gul"]["engine_voice"], "ur-IN-GulNeural")
         self.assertEqual(by_id["uzma_dehlavi"]["engine_voice"], "ur-PK-UzmaNeural")
         self.assertEqual(by_id["devi_swara"]["engine_voice"], "hi-IN-SwaraNeural")
-        self.assertEqual(by_id["meera_raat"]["engine_voice"], "en-IN-NeerjaNeural")
 
         self.assertEqual(by_id["begum_gul"]["target_script"], "urdu")
         self.assertEqual(by_id["uzma_dehlavi"]["target_script"], "urdu")
         self.assertEqual(by_id["devi_swara"]["target_script"], "devanagari")
-        self.assertEqual(by_id["meera_raat"]["target_script"], "hinglish")
 
         # Verify exact prosody specs
         self.assertEqual(by_id["begum_gul"]["rate"], "-14%")
@@ -77,12 +77,10 @@ class TestFemalePersonasAndKavyaLock(unittest.TestCase):
         self.assertEqual(by_id["uzma_dehlavi"]["pitch"], "-5Hz")
         self.assertEqual(by_id["devi_swara"]["rate"], "-11%")
         self.assertEqual(by_id["devi_swara"]["pitch"], "-1Hz")
-        self.assertEqual(by_id["meera_raat"]["rate"], "-9%")
-        self.assertEqual(by_id["meera_raat"]["pitch"], "+2Hz")
 
         # Unique EQ filter per persona (non-empty) and distinct from Kavya's empty filter
         eqs = [by_id[pid]["eq_filter"] for pid in expected_ids]
-        self.assertEqual(len(set(eqs)), 4, msg="Every non-Kavya female persona must have a unique FFmpeg EQ signature")
+        self.assertEqual(len(set(eqs)), 3, msg="Every non-Kavya female persona must have a unique FFmpeg EQ signature")
         for pid in expected_ids:
             self.assertTrue(by_id[pid]["eq_filter"])
             self.assertTrue(by_id[pid]["timbre_label"])
@@ -122,20 +120,17 @@ class TestFemalePersonasAndKavyaLock(unittest.TestCase):
         self.assertFalse(poetry_voice_trainer.is_kavya_persona("uzma_dehlavi"))
         self.assertFalse(poetry_voice_trainer.is_kavya_persona("meera_raat"))
 
-        # Prepared text & hash for Kavya match pre-change baseline bit-for-bit
+        # Strictly NFC Dotted Devanagari enters Kavya's synthesizer (zero Hinglish/Roman, model & DSP params untouched)
         txt_trainer, meta_trainer = poetry_voice_trainer.prepare_text_for_voice(
             KAVYA_SAMPLE_LINE,
             "veena-kavya",
             apply_memory=False,
         )
-        txt_legacy, _ = reader_accent.prepare_professional_reading(
-            KAVYA_SAMPLE_LINE,
-            resolved_veena,
-        )
-        self.assertEqual(txt_trainer, txt_legacy)
+        self.assertEqual(txt_trainer, KAVYA_SAMPLE_LINE)
         self.assertTrue(meta_trainer.get("kavya_locked"))
+        self.assertFalse(re.search(r"[A-Za-z]", txt_trainer))
         actual_hash = hashlib.sha256(txt_trainer.encode("utf-8")).hexdigest()[:16]
-        self.assertEqual(actual_hash, KAVYA_BASELINE_HASH, msg=f"Kavya baseline changed: {txt_trainer!r} ({actual_hash})")
+        self.assertEqual(actual_hash, "1e3e8dd02643f770", msg=f"Unexpected Kavya NFC Devanagari baseline: {txt_trainer!r} ({actual_hash})")
 
         # Kavya Cloud fallback audio/DSP chain passes untouched AudioSegment through without EQ mutation
         tone = _tone_segment(ms=400, freq=260.0)
@@ -187,7 +182,7 @@ class TestFemalePersonasAndKavyaLock(unittest.TestCase):
         )
         self.assertEqual(
             voice_registry._LOCAL_INDIC_CLOUD_FALLBACKS["veena-maitri"]["synthesis_voice_id"],
-            "en-IN-NeerjaNeural",
+            "ur-IN-GulNeural",
         )
         self.assertEqual(
             voice_registry._LOCAL_INDIC_CLOUD_FALLBACKS["veena-vinaya"]["synthesis_voice_id"],
@@ -234,10 +229,11 @@ class TestFemalePersonasAndKavyaLock(unittest.TestCase):
         for expected_w in ("ख़ामोशी", "ग़ज़ल", "फ़रियाद", "इश्क़"):
             self.assertIn(expected_w, swara_txt)
 
+        # Retired alias meera_raat routes natively into Urdu Nastaliq (zero Roman Hinglish TTS allowed)
         meera_txt, meera_meta = poetry_voice_trainer.prepare_text_for_voice(line, "meera_raat", apply_memory=False)
-        self.assertEqual(meera_meta["target_script"], "hinglish")
-        self.assertTrue(re.search(r"[a-zA-Z]", meera_txt))
-        self.assertFalse(re.search(r"[\u0900-\u097F\u0600-\u06FF]", meera_txt), msg=f"Meera leaked non-Latin: {meera_txt!r}")
+        self.assertEqual(meera_meta["target_script"], "urdu")
+        self.assertFalse(re.search(r"[a-zA-Z]", meera_txt), msg=f"Retired alias leaked Latin: {meera_txt!r}")
+        self.assertTrue(re.search(r"[\u0600-\u06FF]", meera_txt))
 
         # Verify Pronunciation Memory works for both Devanagari (Swara) and Urdu (Begum Gul)
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -271,25 +267,25 @@ class TestFemalePersonasAndKavyaLock(unittest.TestCase):
 
         tone = _tone_segment(ms=500, freq=250.0)
         outputs = {}
-        for pid in ("veena-kavya", "begum_gul", "uzma_dehlavi", "devi_swara", "meera_raat"):
+        for pid in ("veena-kavya", "begum_gul", "uzma_dehlavi", "devi_swara"):
             out_seg = poetry_voice_trainer.apply_persona_mastering(tone, pid)
             outputs[pid] = out_seg
             self.assertGreater(len(out_seg), 300)
 
         # Uzma includes clean atempo=0.9651 + chest EQ
         self.assertGreater(len(outputs["uzma_dehlavi"]), len(outputs["devi_swara"]))
-        # Acoustic signatures must produce 5 distinct byte buffers across Kavya + 4 new personas
+        # Acoustic signatures must produce 4 distinct byte buffers across Kavya + 3 native female personas
         byte_hashes = {pid: hash(seg.raw_data[:4000]) for pid, seg in outputs.items()}
-        self.assertEqual(len(set(byte_hashes.values())), 5)
+        self.assertEqual(len(set(byte_hashes.values())), 4)
 
     def test_catalog_health_audition_and_frontend_female_cards(self) -> None:
         h_resp = self.client.get("/api/voices/health")
         self.assertEqual(h_resp.status_code, 200, msg=h_resp.text)
         h_data = h_resp.json()
         self.assertTrue(h_data["kavya_locked"])
-        self.assertEqual(len(h_data["personas"]), 5)  # Backward compatible male list
-        self.assertEqual(len(h_data["female_personas"]), 5)
-        self.assertEqual(len(h_data["all_personas"]), 10)
+        self.assertEqual(len(h_data["personas"]), 4)
+        self.assertEqual(len(h_data["female_personas"]), 4)
+        self.assertEqual(len(h_data["all_personas"]), 8)
         kavya_health = next(p for p in h_data["female_personas"] if p["id"] == "veena-kavya")
         self.assertTrue(kavya_health["locked"])
 
@@ -297,11 +293,11 @@ class TestFemalePersonasAndKavyaLock(unittest.TestCase):
         raw_ids = [v["id"] for v in cat["voices"]]
         self.assertEqual(len(raw_ids), len(set(raw_ids)), msg=f"Duplicate voice IDs in catalog: {raw_ids}")
         visible_ids = set(raw_ids)
-        for pid in ("veena-kavya", "begum_gul", "uzma_dehlavi", "devi_swara", "meera_raat"):
+        for pid in ("veena-kavya", "begum_gul", "uzma_dehlavi", "devi_swara"):
             self.assertIn(pid, visible_ids, msg=f"Missing flagship female voice {pid} from catalog")
 
-        # Raw twin IDs must not show duplicate female cards
-        for twin_id in ("hi-IN-SwaraNeural", "ur-IN-GulNeural", "ur-PK-UzmaNeural", "en-IN-NeerjaNeural", "meera-classical"):
+        # Retired en-IN actors and raw twin IDs must not show duplicate female cards
+        for twin_id in ("hi-IN-SwaraNeural", "ur-IN-GulNeural", "ur-PK-UzmaNeural", "en-IN-NeerjaNeural", "meera-classical", "meera_raat"):
             self.assertNotIn(twin_id, visible_ids, msg=f"Twin {twin_id} leaked into visible cards")
 
         v_resp = self.client.get("/api/voices")
@@ -332,7 +328,6 @@ class TestFemalePersonasAndKavyaLock(unittest.TestCase):
                         "begum_gul": "ur-IN-GulNeural",
                         "uzma_dehlavi": "ur-PK-UzmaNeural",
                         "devi_swara": "hi-IN-SwaraNeural",
-                        "meera_raat": "en-IN-NeerjaNeural",
                     }
                     for pid, actor in expected_actors.items():
                         before_len = len(called_voices)

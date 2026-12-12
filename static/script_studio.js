@@ -68,31 +68,32 @@
     if (!targetScript || targetScript === "keep_original" || targetScript === "empty" || targetScript === "mixed") {
       return;
     }
+    const voiceTarget = (targetScript === "urdu") ? "urdu" : "hindi";
     const voicePairEl = document.getElementById("scriptVoicePairChip");
     if (voicePairEl) {
       const labelMap = {
-        hindi: "🎙️ Madhur (Dotted Devanagari)",
-        urdu: "🎙️ Ustad Salman (Urdu Nastaliq)",
-        hinglish: "🎙️ Kabir (Indian Hinglish)",
+        hindi: "🎙️ Hindi Voice (Dotted Devanagari)",
+        urdu: "🎙️ Urdu Voice (Nastaliq)",
+        hinglish: "🔤 Display Hinglish • 🎙️ Audio: हिंदी (Dotted Devanagari)",
       };
-      voicePairEl.textContent = labelMap[targetScript] || "";
+      voicePairEl.textContent = labelMap[targetScript] || labelMap[voiceTarget] || "";
       voicePairEl.classList.toggle("hidden", !voicePairEl.textContent);
     }
 
     if (typeof allVoices === "undefined" || !Array.isArray(allVoices) || !allVoices.length) return;
     const currentObj = allVoices.find(v => v.id === selectedVoiceId);
-    if (currentObj && typeof voiceMatchesLanguage === "function" && voiceMatchesLanguage(currentObj, targetScript)) {
+    if (currentObj && typeof voiceMatchesLanguage === "function" && voiceMatchesLanguage(currentObj, voiceTarget)) {
       return; // Keep manual/existing voice if it already matches this script locale
     }
     const canonPref = typeof resolveCanonicalVoiceId === "function" ? resolveCanonicalVoiceId(preferredVoiceId) : preferredVoiceId;
-    if (canonPref && allVoices.some(v => v.id === canonPref)) {
+    if (canonPref && allVoices.some(v => v.id === canonPref && typeof voiceMatchesLanguage === "function" && voiceMatchesLanguage(v, voiceTarget))) {
       if (typeof selectVoice === "function") {
         selectVoice(canonPref, { keepFilter: true });
         return;
       }
     }
     if (typeof ensureSelectedVoiceMatchesLanguage === "function") {
-      ensureSelectedVoiceMatchesLanguage(targetScript);
+      ensureSelectedVoiceMatchesLanguage(voiceTarget);
       if (typeof renderVoiceCards === "function") renderVoiceCards();
     }
   }
@@ -131,6 +132,10 @@
 
     // Apply RTL/LTR typography on rawInput dynamically based on its current script
     applyElementDirectionAndFont(rawEl, det.script === "urdu" ? "urdu" : (det.script === "hinglish" ? "hinglish" : "hindi"));
+
+    if (typeof window.syncHinglishAutoConvertPills === "function") {
+      window.syncHinglishAutoConvertPills(rawText);
+    }
   }
 
   async function callConvertApi(text, targetMode) {
@@ -214,24 +219,33 @@
           if (typeof window.syncCrossLearnSnapshots === "function") {
             window.syncCrossLearnSnapshots(converted, rawText, "hinglish");
           }
+          if (typeof setHinglishReciteTarget === "function") {
+            setHinglishReciteTarget("hindi");
+          }
         }
         if (mode === "urdu" && urBox) {
           urBox.value = converted;
           applyElementDirectionAndFont(urBox, "urdu");
+          if (typeof setHinglishReciteTarget === "function") {
+            setHinglishReciteTarget("urdu");
+          }
         }
         if (mode === "hinglish" && hgBox) {
+          // Hinglish is visual card/display only — audio remains strictly Hindi
           hgBox.value = converted;
           applyElementDirectionAndFont(hgBox, "hinglish");
           if (typeof window.syncCrossLearnSnapshots === "function") {
             window.syncCrossLearnSnapshots(rawText, converted, "hindi");
           }
-        }
-        if (typeof setHinglishReciteTarget === "function") {
-          setHinglishReciteTarget(mode);
+          if (typeof showVisualHinglishMirror === "function") {
+            showVisualHinglishMirror(true);
+          } else if (typeof setHinglishReciteTarget === "function") {
+            setHinglishReciteTarget("hindi");
+          }
         }
       }
 
-      _pairVoiceToScript(mode, data.recommended_voice_id);
+      _pairVoiceToScript(mode === "hinglish" ? "hindi" : mode, data.recommended_voice_id);
       updateMainScriptToolbarUI();
       if (typeof renderPoetryLineScopeChips === "function") renderPoetryLineScopeChips();
     } catch (err) {
@@ -302,7 +316,7 @@
     const badge = document.getElementById("stageDetectedScriptBadge");
     if (badge) badge.textContent = det.label;
 
-    ["keep_original", "hindi", "urdu", "hinglish"].forEach(mode => {
+    ["keep_original", "hindi", "urdu"].forEach(mode => {
       const btn = document.getElementById(`stageScriptBtn-${mode}`);
       if (!btn) return;
       const active = stageTargetMode === mode;
@@ -334,10 +348,15 @@
     }
 
     applyElementDirectionAndFont(modalBox, det.script === "urdu" ? "urdu" : (det.script === "hinglish" ? "hinglish" : "hindi"));
+    if (typeof window.syncHinglishAutoConvertPills === "function") {
+      window.syncHinglishAutoConvertPills(document.getElementById("rawInput")?.value || txt);
+    }
   }
 
   async function selectStageScriptMode(mode) {
-    if (!["keep_original", "hindi", "urdu", "hinglish"].includes(mode)) return;
+    if (!["keep_original", "hindi", "urdu"].includes(mode)) {
+      mode = "hindi";
+    }
     stageTargetMode = mode;
 
     const modalBox = document.getElementById("modalLyricsBox");

@@ -44,7 +44,7 @@ class TestScriptConverter(unittest.TestCase):
         samples = [
             ("hindi", "ग़ज़ल, वक़्त और ख़्वाब...\n\nजुनून-ए-जवानी — सुकून।", "ltr", "hi-IN-MadhurNeural"),
             ("urdu", "غزل، وقت اور خواب...\n\nجنونِ جوانی", "rtl", "ur-IN-SalmanNeural"),
-            ("hinglish", "Waqt, ishq aur khwab...\n\nJunoon-e-jawani?", "ltr", "en-IN-PrabhatNeural"),
+            ("hinglish", "Waqt, ishq aur khwab...\n\nJunoon-e-jawani?", "ltr", "hi-IN-MadhurNeural"),
         ]
         for expected_src, text, expected_dir, expected_voice in samples:
             res = script_converter.convert_script(text, target_mode="keep_original")
@@ -117,7 +117,7 @@ class TestScriptConverter(unittest.TestCase):
         self.assertTrue(to_hg["success"])
         self.assertEqual(to_hg["direction"], "ltr")
         self.assertEqual(to_hg["font_family"], "Cormorant Garamond")
-        self.assertEqual(to_hg["recommended_voice_id"], "en-IN-PrabhatNeural")
+        self.assertEqual(to_hg["recommended_voice_id"], "hi-IN-MadhurNeural")
         hg_out = to_hg["converted_text"]
         self.assertEqual(len(hg_out.splitlines()), 3)
         self.assertIn("Ghazal", hg_out)
@@ -247,12 +247,17 @@ class TestScriptConverter(unittest.TestCase):
             "stageScriptBtn-keep_original",
             "stageScriptBtn-hindi",
             "stageScriptBtn-urdu",
-            "stageScriptBtn-hinglish",
+            "reciteScriptHindi",
+            "reciteScriptUrdu",
+            "hinglishAutoConvertPill",
+            "stageHinglishAutoConvertPill",
             "Noto+Nastaliq+Urdu",
             "Cormorant+Garamond",
             "script_studio.js",
         ]:
             self.assertIn(hook, html, msg=f"Missing UI hook in index.html: {hook}")
+        self.assertNotIn("stageScriptBtn-hinglish", html)
+        self.assertNotIn("reciteScriptHinglish", html)
 
         self.assertIn("syncStageScriptToolbarOnOpen", app_js)
         self.assertIn("Noto Nastaliq Urdu", app_js)

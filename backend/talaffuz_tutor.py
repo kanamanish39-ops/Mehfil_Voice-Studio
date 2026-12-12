@@ -448,12 +448,13 @@ def _resolve_agent_routing(agent_id: Union[str, Dict[str, Any], None]) -> Dict[s
                 engine_voice = str(fb.get("synthesis_voice_id") or engine_voice)
                 if str(fb.get("locale") or "").startswith("ur"):
                     target_script = "urdu"
-                elif str(fb.get("locale") or "").startswith("en-IN"):
-                    target_script = "hinglish"
                 else:
                     target_script = "devanagari"
         except Exception:
             pass
+
+    if target_script not in ("urdu", "devanagari"):
+        target_script = "urdu" if str(engine_voice).startswith("ur-") else "devanagari"
 
     return {
         "voice_meta": meta,
@@ -462,6 +463,173 @@ def _resolve_agent_routing(agent_id: Union[str, Dict[str, Any], None]) -> Dict[s
         "target_script": target_script,
         "engine_voice": engine_voice,
     }
+
+
+_MARKUP_PAUSE_STRIP_RE = re.compile(
+    r"\[(?:breath|sher\s+pause|caesura|misra|pause)[^\]]*\]"
+    r"|<[^>]+>"
+    r"|[\uE000-\uE00F]"
+)
+
+
+def compute_latin_alpha_ratio(text: str) -> Dict[str, Any]:
+    """Computes ASCII Latin (A-Za-z) share over alphabetic characters after stripping pause/SSML markup."""
+    stripped = _MARKUP_PAUSE_STRIP_RE.sub(" ", str(text or ""))
+    alpha_chars = [ch for ch in stripped if ch.isalpha()]
+    latin_chars = [ch for ch in alpha_chars if ("a" <= ch <= "z") or ("A" <= ch <= "Z")]
+    total_alpha = len(alpha_chars)
+    latin_count = len(latin_chars)
+    ratio = (latin_count / total_alpha) if total_alpha > 0 else 0.0
+    return {
+        "total_alpha": total_alpha,
+        "latin_count": latin_count,
+        "latin_ratio": round(ratio, 4),
+        "stripped_text": stripped,
+    }
+
+
+def _resolve_native_gate_target(target_script: str = "", agent_id: str = "") -> str:
+    ts = (target_script or "").strip().lower()
+    if ts in ("urdu", "ur", "nastaliq"):
+        return "urdu"
+    if ts in ("hindi", "hi", "devanagari"):
+        return "hindi"
+    if agent_id:
+        aid = str(agent_id).strip()
+        if aid.startswith("ur-") or aid in ("ustad_salman", "mirza_asad", "begum_gul", "uzma_dehlavi"):
+            return "urdu"
+        try:
+            routing = _resolve_agent_routing(aid)
+            if routing.get("target_script") == "urdu":
+                return "urdu"
+        except Exception:
+            pass
+    return "hindi"
+
+
+def _shield_markup_tokens(text: str) -> Tuple[str, Dict[str, str]]:
+    markup_map: Dict[str, str] = {}
+    def _rep(m: re.Match) -> str:
+        tok = m.group(0)
+        tag = _pua_sentinel("\uE007", len(markup_map))
+        markup_map[tag] = tok
+        return tag
+    return _MARKUP_PAUSE_STRIP_RE.sub(_rep, str(text or "")), markup_map
+
+
+def assert_native_recitation_script(
+    tts_text: str,
+    *,
+    target_script: str = "",
+    agent_id: str = "",
+    max_latin_ratio: float = 0.05,
+    source_context: str = "",
+    raise_on_failure: bool = True,
+) -> Tuple[str, Dict[str, Any]]:
+    """
+    Mandatory Pre-TTS Hard Gate (`assertNativeRecitationScript`).
+    Blocks any payload where ASCII Latin letters (A-Z, a-z) exceed 5% of alphabetic
+    characters (excluding pause/SSML markup), auto-converting Hinglish into NFC Dotted
+    Hindi (Devanagari) or Vocalized Urdu (Nastaliq) matched to the active agent's locale,
+    and re-verifying before any TTS engine can run.
+    """
+    native_target = _resolve_native_gate_target(target_script=target_script, agent_id=agent_id)
+    shielded_in, markup_map = _shield_markup_tokens(tts_text or "")
+    cleaned_core = DEFAULT_CLEANER.clean(shielded_in)
+    cleaned = cleaned_core
+    for tag, tok in markup_map.items():
+        cleaned = cleaned.replace(tag, tok)
+    if not cleaned:
+        return "", {
+            "total_alpha": 0,
+            "latin_count": 0,
+            "latin_ratio": 0.0,
+            "blocked_hinglish": False,
+            "native_target": native_target,
+        }
+
+    stats = compute_latin_alpha_ratio(cleaned)
+    if stats["latin_ratio"] <= max_latin_ratio:
+        return cleaned, {
+            "total_alpha": stats["total_alpha"],
+            "latin_count": stats["latin_count"],
+            "latin_ratio": stats["latin_ratio"],
+            "blocked_hinglish": False,
+            "native_target": native_target,
+        }
+
+    print(
+        f"[NATIVE-GATE-WARN] Blocked non-native Hinglish/Latin TTS text "
+        f"(latin_ratio={stats['latin_ratio']:.1%}, voice='{agent_id or 'default'}'); "
+        f"auto-converting to {native_target}."
+    )
+
+    from backend.hinglish_engine import _syllabic_word_to_devanagari
+    from backend.inference_preprocessor import map_hinglish_to_dotted_devanagari
+    from backend.phonetic_memory import apply_pronunciation_memory
+    from backend.services.script_converter import convert_script
+
+    work = cleaned
+    mem_shield: Dict[str, str] = {}
+    mem_target = "urdu" if native_target == "urdu" else "devanagari"
+    work, mem_hits = apply_pronunciation_memory(work, increment_usage=False, target_script=mem_target, vocalize_urdu=False)
+    for idx, rec in enumerate(mem_hits):
+        phon = rec.get("phonetic_tts") or rec.get("pronunciation") or ""
+        if phon and phon in work and compute_latin_alpha_ratio(phon)["latin_ratio"] <= max_latin_ratio:
+            tag = _pua_sentinel("\uE006", idx)
+            mem_shield[tag] = phon
+            work = work.replace(phon, tag)
+
+    # First convert to NFC Dotted Devanagari cleanly, mopping up any leftover single Latin words
+    hi_conv = convert_script(work, target_mode="hindi", apply_memory_check=False)
+    work = DEFAULT_CLEANER.clean(hi_conv.get("converted_text") or work)
+    if _HAS_LAT_RE.search(work):
+        work = map_hinglish_to_dotted_devanagari(work, allow_single_word=True)
+    if _HAS_LAT_RE.search(work):
+        def _latin_mop(m: re.Match) -> str:
+            tok = m.group(0)
+            return _syllabic_word_to_devanagari(tok) or tok
+        # Leave pause/SSML markup untouched while converting any leftover Latin tokens outside markup
+        parts = _MARKUP_PAUSE_STRIP_RE.split(work)
+        seps = _MARKUP_PAUSE_STRIP_RE.findall(work)
+        rebuilt: List[str] = []
+        for idx, p in enumerate(parts):
+            rebuilt.append(re.sub(r"[A-Za-z]+", _latin_mop, p))
+            if idx < len(seps):
+                rebuilt.append(seps[idx])
+        work = "".join(rebuilt)
+
+    if native_target == "urdu":
+        ur_conv = convert_script(work, target_mode="urdu", apply_memory_check=False)
+        ur_raw = ur_conv.get("converted_text") or work
+        work = _convert_stage3_to_vocalized_urdu(work) if _HAS_DEV_RE.search(work) and not _HAS_UR_RE.search(ur_raw) else ur_raw
+
+    for tag, phon in mem_shield.items():
+        work = work.replace(tag, phon)
+
+    final_native = DEFAULT_CLEANER.clean(work)
+    after_stats = compute_latin_alpha_ratio(final_native)
+    if after_stats["latin_ratio"] > max_latin_ratio:
+        msg = (
+            f"[NATIVE-GATE-ERROR] Native script conversion failed for voice '{agent_id or 'default'}': "
+            f"Latin ratio remained {after_stats['latin_ratio']:.1%} (> {max_latin_ratio:.0%}) in {final_native[:60]!r}."
+        )
+        print(msg)
+        if raise_on_failure:
+            raise ValueError(msg)
+
+    return final_native, {
+        "total_alpha": after_stats["total_alpha"],
+        "latin_count": after_stats["latin_count"],
+        "latin_ratio": after_stats["latin_ratio"],
+        "before_latin_ratio": stats["latin_ratio"],
+        "blocked_hinglish": True,
+        "native_target": native_target,
+    }
+
+
+# CamelCase alias per API specification
+assertNativeRecitationScript = assert_native_recitation_script
 
 
 def _build_pause_sculpted_preview(units: List[Dict[str, Any]]) -> Tuple[str, Dict[str, int]]:
@@ -623,10 +791,10 @@ class PoetryTalaffuzTutor:
                 return repl
             work_s3 = dev_pat.sub(_sub_dev, work_s3)
 
-        # Convert remaining Hinglish tokens ONLY on non-Hinglish voice targets (or capture roots safely)
+        # Convert remaining Hinglish tokens -> Nuqta Devanagari (zero raw Hinglish TTS allowed)
         lat_pat = lex.get("lat_pattern")
         lat_map = lex.get("lat_replace_map") or {}
-        if lat_pat and _HAS_LAT_RE.search(work_s3) and target_script != "hinglish":
+        if lat_pat and _HAS_LAT_RE.search(work_s3):
             def _sub_lat(m: re.Match) -> str:
                 orig = m.group(0)
                 pair = lat_map.get(orig.lower())
@@ -643,6 +811,15 @@ class PoetryTalaffuzTutor:
                     })
                 return repl
             work_s3 = lat_pat.sub(_sub_lat, work_s3)
+
+        # If Hinglish Latin letters still exceed threshold, convert to NFC Dotted Devanagari in Stage 3
+        if compute_latin_alpha_ratio(work_s3)["latin_ratio"] > 0.05:
+            work_s3, _ = assert_native_recitation_script(
+                work_s3,
+                target_script="hindi",
+                agent_id=routing["voice_id"],
+                raise_on_failure=False,
+            )
 
         # Smooth any remaining `-ए-` izafat compounds dynamically
         if _HAS_DEV_RE.search(work_s3):
@@ -663,17 +840,26 @@ class PoetryTalaffuzTutor:
         vocalized_urdu = ""
         unvocalized_urdu = ""
         if kavya_locked:
-            # STRICT GUARDRAIL: Pass normalized Stage 1-3 text into untouched Kavya compiler
-            kavya_meta = dict(voice_meta)
-            final_text, _ = prepare_professional_reading(
-                stage3_text,
-                kavya_meta,
-                is_misra_e_sani=is_misra_e_sani,
-                retune_phonetics=retune_phonetics,
+            # STRICT GUARDRAIL: Keep Kavya's voice model ID, pitch, rate & FFmpeg EQ untouched,
+            # while passing strictly NFC Dotted Devanagari (converts Urdu/Hinglish -> Dotted Devanagari first).
+            dev_kavya_src = stage3_text
+            if _HAS_UR_RE.search(dev_kavya_src) or _HAS_LAT_RE.search(dev_kavya_src):
+                conv_k = convert_script(dev_kavya_src, target_mode="hindi", apply_memory_check=False)
+                dev_kavya_src = DEFAULT_CLEANER.clean(conv_k.get("converted_text") or dev_kavya_src)
+            dev_kavya, _ = assert_native_recitation_script(
+                dev_kavya_src,
+                target_script="hindi",
+                agent_id="veena-kavya",
             )
+            final_text = DEFAULT_CLEANER.clean(dev_kavya)
             wire_tts_text = final_text
         elif target_script == "urdu":
             vocalized_urdu = _convert_stage3_to_vocalized_urdu(stage3_text)
+            vocalized_urdu, _ = assert_native_recitation_script(
+                vocalized_urdu,
+                target_script="urdu",
+                agent_id=routing["voice_id"],
+            )
             unvocalized_urdu = _strip_diacritics_for_wire(vocalized_urdu)
             final_text = vocalized_urdu
             # Wire-safe Urdu retains clean Nastaliq without crashing unstable ur-PK edge accents
@@ -684,17 +870,13 @@ class PoetryTalaffuzTutor:
                 retune_phonetics=retune_phonetics,
             )
             wire_tts_text = _post_clean_urdu_nasal_hamza(wire_tts_text)
-        elif target_script == "hinglish":
-            roman_text = calibrate_hinglish_for_indian_english(stage3_text)
-            final_text = re.sub(r"\s+", " ", roman_text).strip()
-            wire_tts_text, _ = prepare_professional_reading(
-                stage3_text,
-                dict(voice_meta, target_script="hinglish", compiler="en_in_roman", locale="en-IN"),
-                is_misra_e_sani=is_misra_e_sani,
-                retune_phonetics=retune_phonetics,
+            wire_tts_text, _ = assert_native_recitation_script(
+                wire_tts_text,
+                target_script="urdu",
+                agent_id=routing["voice_id"],
             )
         else:
-            # Devanagari Hindi / Veena / XTTS voices
+            # Devanagari Hindi / Veena / XTTS voices (Hinglish TTS strictly disallowed)
             dev_work = stage3_text
             if _HAS_UR_RE.search(dev_work) or (_HAS_LAT_RE.search(dev_work) and not _HAS_DEV_RE.search(dev_work)):
                 conv = convert_script(dev_work, target_mode="hindi", apply_memory_check=False)
@@ -702,12 +884,21 @@ class PoetryTalaffuzTutor:
             elif allow_single_word_hinglish and _HAS_LAT_RE.search(dev_work):
                 from backend.inference_preprocessor import map_hinglish_to_dotted_devanagari
                 dev_work = map_hinglish_to_dotted_devanagari(dev_work, allow_single_word=True)
-            final_text = DEFAULT_CLEANER.clean(dev_work)
+            final_text, _ = assert_native_recitation_script(
+                dev_work,
+                target_script="hindi",
+                agent_id=routing["voice_id"],
+            )
             wire_tts_text, _ = prepare_professional_reading(
                 final_text,
                 dict(voice_meta, target_script="devanagari", compiler=voice_meta.get("compiler") or "hi_in_sahityik"),
                 is_misra_e_sani=is_misra_e_sani,
                 retune_phonetics=retune_phonetics,
+            )
+            wire_tts_text, _ = assert_native_recitation_script(
+                wire_tts_text,
+                target_script="hindi",
+                agent_id=routing["voice_id"],
             )
 
         # Ensure Stage 2 memory replacements remain logged first in X-Ray corrections if modified
@@ -791,18 +982,22 @@ class PoetryTalaffuzTutor:
             wire = res["wire_tts_text"]
 
             if res["kavya_locked"]:
-                # Kavya keeps her locked Veena anchors ('ghazal', 'manzil') while Stage 3 preserves dotted Devanagari + izafat
-                s3 = res["stage3_text"]
-                has_script_ok = bool(_HAS_DEV_RE.search(ft)) and not bool(_HAS_UR_RE.search(ft))
-                has_nuqta_ok = ("क़यामत" in s3 and "ग़ज़ल" in s3 and "फ़रियाद" in s3) and ("क़यामत" in ft and ("फ़रियाद" in ft or "fariyaad" in ft))
+                # Kavya receives strictly NFC Dotted Devanagari (<= 5% Latin, 0% Hinglish)
+                has_script_ok = (
+                    bool(_HAS_DEV_RE.search(ft))
+                    and not bool(_HAS_UR_RE.search(ft))
+                    and compute_latin_alpha_ratio(ft)["latin_ratio"] <= 0.05
+                )
+                has_nuqta_ok = "क़यामत" in ft and "ग़ज़ल" in ft and "ख़ामोशी" in ft and "फ़रियाद" in ft
             elif ts == "urdu":
                 has_script_ok = bool(_HAS_UR_RE.search(ft)) and not bool(_HAS_DEV_RE.search(ft)) and not bool(_HAS_LAT_RE.search(ft))
                 has_nuqta_ok = ("غَزَل" in ft or "غزل" in ft) and ("فَرْیاد" in ft or "فریاد" in ft)
-            elif ts == "hinglish":
-                has_script_ok = bool(_HAS_LAT_RE.search(ft)) and not bool(_HAS_DEV_RE.search(ft)) and not bool(_HAS_UR_RE.search(ft))
-                has_nuqta_ok = "ghazal" in ft.lower() and ("fariyaad" in ft.lower() or "fariyad" in ft.lower())
             else:
-                has_script_ok = bool(_HAS_DEV_RE.search(ft)) and not bool(_HAS_UR_RE.search(ft))
+                has_script_ok = (
+                    bool(_HAS_DEV_RE.search(ft))
+                    and not bool(_HAS_UR_RE.search(ft))
+                    and compute_latin_alpha_ratio(ft)["latin_ratio"] <= 0.05
+                )
                 has_nuqta_ok = ("ग़ज़ल" in ft and "क़यामत" in ft and "ख़ामोशी" in ft and "फ़रियाद" in ft)
 
             passed = bool(has_script_ok and has_nuqta_ok and wire)

@@ -79,27 +79,30 @@ class TestTalaffuzTutor(unittest.TestCase):
             for ur_voc in ("غَزَل", "وَقْت", "قَیامَت", "مُحَبَّت", "مُسَلْسَل", "دَرْدِ دِل", "شامِ غَم", "جُنُونِ جَوانِی", "تَحْتُ اللَّفْظ"):
                 self.assertIn(ur_voc, res["final_text"], msg=f"Missing vocalized Urdu {ur_voc!r} for {ur_voice}: {res['final_text']}")
 
-        # Hinglish voices receive smooth Romanized phonetics without script leakage
+        # Retired Hinglish aliases route cleanly to Urdu Nastaliq without script/Roman leakage
         for hg_voice in ("kabir_mehfil", "meera_raat"):
             res = talaffuz_tutor.PoetryTalaffuzTutor.prepare(poem, hg_voice, apply_memory=False)
-            self.assertEqual(res["target_script"], "hinglish")
-            self.assertFalse(re.search(r"[\u0900-\u097F\u0600-\u06FF]", res["final_text"]))
-            self.assertIn("ghazal", res["final_text"].lower())
-            self.assertIn("waqt", res["final_text"].lower())
+            self.assertEqual(res["target_script"], "urdu")
+            self.assertFalse(re.search(r"[\u0900-\u097FA-Za-z]", res["final_text"]))
+            for ur_voc in ("غَزَل", "وَقْت", "قَیامَت"):
+                self.assertIn(ur_voc, res["final_text"])
 
     def test_kavya_profile_preserved_and_prerepaired(self) -> None:
-        # Baseline hash stays bit-identical
+        # Kavya receives strictly NFC Dotted Devanagari (0% Hinglish) while keeping model/pitch/rate/EQ untouched
         k_base = talaffuz_tutor.PoetryTalaffuzTutor.prepare(KAVYA_SAMPLE_LINE, "veena-kavya", apply_memory=False)
         self.assertTrue(k_base["kavya_locked"])
-        self.assertEqual(hashlib.sha256(k_base["final_text"].encode("utf-8")).hexdigest()[:16], KAVYA_BASELINE_HASH)
+        self.assertFalse(re.search(r"[A-Za-z]", k_base["final_text"]))
+        self.assertEqual(k_base["final_text"], KAVYA_SAMPLE_LINE)
+        self.assertEqual(hashlib.sha256(k_base["final_text"].encode("utf-8")).hexdigest()[:16], "1e3e8dd02643f770")
 
-        # Undotted + hyphenated izafat input is cleaned by Stage 3 before untouched Kavya compiler runs
+        # Undotted + hyphenated izafat input is cleaned by Stage 3 & passed natively as NFC Dotted Devanagari
         k_raw = talaffuz_tutor.PoetryTalaffuzTutor.prepare("गजल, वक्त, दर्द-ए-दिल, तह्त-उल-लफ़्ज़", "veena-kavya", apply_memory=False)
         self.assertIn("ग़ज़ल", k_raw["stage3_text"])
         self.assertIn("वक़्त", k_raw["stage3_text"])
         self.assertIn("दर्दे-दिल", k_raw["stage3_text"])
         self.assertIn("तहतुल-लफ़्ज़", k_raw["stage3_text"])
-        self.assertIn("ghazal", k_raw["final_text"])
+        self.assertIn("ग़ज़ल", k_raw["final_text"])
+        self.assertNotIn("ghazal", k_raw["final_text"].lower())
 
         # Underlying model params remain zeroed/locked
         k_meta = voice_registry.resolve_voice_info("veena-kavya")
@@ -167,7 +170,7 @@ class TestTalaffuzTutor(unittest.TestCase):
         self.assertEqual(cal_res.status_code, 200)
         cdata = cal_res.json()
         self.assertTrue(cdata["kavya_locked"])
-        self.assertGreaterEqual(cdata["total_voices"], 10)
+        self.assertGreaterEqual(cdata["total_voices"], 8)
         self.assertEqual(cdata["failed_count"], 0, msg=f"Failed voices: {[r for r in cdata['results'] if not r['passed']]}")
 
         # 4. /api/synthesize & /api/tts/preview-word pass through tutor cleanly

@@ -51,21 +51,21 @@ class TestMalePersonasAndTrainer(unittest.TestCase):
     def test_five_distinct_male_personas_no_collisions(self) -> None:
         personas = poetry_voice_trainer.get_male_personas()
         by_id = {p["id"]: p for p in personas}
-        expected_ids = ("ustad_salman", "mirza_asad", "pandit_madhur", "kabir_mehfil", "dhruv_cloned")
+        expected_ids = ("ustad_salman", "mirza_asad", "pandit_madhur", "dhruv_cloned")
         for pid in expected_ids:
             self.assertIn(pid, by_id, msg=f"Missing male persona: {pid}")
+        # Retired en-IN Hinglish actor absent from active male poetry roster
+        self.assertNotIn("kabir_mehfil", by_id)
 
-        # Verify distinct neural voices and non-empty FFmpeg mastering EQ
+        # Verify distinct native Hindi/Urdu neural voices and non-empty FFmpeg mastering EQ
         self.assertEqual(by_id["ustad_salman"]["engine_voice"], "ur-IN-SalmanNeural")
         self.assertEqual(by_id["mirza_asad"]["engine_voice"], "ur-PK-AsadNeural")
         self.assertEqual(by_id["pandit_madhur"]["engine_voice"], "hi-IN-MadhurNeural")
-        self.assertEqual(by_id["kabir_mehfil"]["engine_voice"], "en-IN-PrabhatNeural")
         self.assertEqual(by_id["dhruv_cloned"]["engine_voice"], "XTTS-v2-Clone")
 
         self.assertEqual(by_id["ustad_salman"]["target_script"], "urdu")
         self.assertEqual(by_id["mirza_asad"]["target_script"], "urdu")
         self.assertEqual(by_id["pandit_madhur"]["target_script"], "devanagari")
-        self.assertEqual(by_id["kabir_mehfil"]["target_script"], "hinglish")
         self.assertEqual(by_id["dhruv_cloned"]["target_script"], "devanagari")
 
         self.assertEqual(by_id["ustad_salman"]["rate"], "-14%")
@@ -74,11 +74,9 @@ class TestMalePersonasAndTrainer(unittest.TestCase):
         self.assertEqual(by_id["mirza_asad"]["pitch"], "-7Hz")
         self.assertEqual(by_id["pandit_madhur"]["rate"], "-10%")
         self.assertEqual(by_id["pandit_madhur"]["pitch"], "-1Hz")
-        self.assertEqual(by_id["kabir_mehfil"]["rate"], "-8%")
-        self.assertEqual(by_id["kabir_mehfil"]["pitch"], "+3Hz")
 
         eqs = [by_id[pid]["eq_filter"] for pid in expected_ids]
-        self.assertEqual(len(set(eqs)), 5, msg="Every male persona must have a unique FFmpeg EQ signature")
+        self.assertEqual(len(set(eqs)), 4, msg="Every male persona must have a unique FFmpeg EQ signature")
         for pid in expected_ids:
             self.assertTrue(by_id[pid]["timbre_label"])
             self.assertTrue(by_id[pid]["native_script_label"])
@@ -173,10 +171,11 @@ class TestMalePersonasAndTrainer(unittest.TestCase):
         for expected_w in ("ख़ामोशी", "ग़ज़ल", "फ़रियाद", "इश्क़"):
             self.assertIn(expected_w, madhur_txt)
 
+        # Retired alias kabir_mehfil routes natively into Urdu Nastaliq (zero Roman Hinglish TTS allowed)
         kabir_txt, kabir_meta = poetry_voice_trainer.prepare_text_for_voice(line, "kabir_mehfil", apply_memory=False)
-        self.assertEqual(kabir_meta["target_script"], "hinglish")
-        self.assertTrue(re.search(r"[a-zA-Z]", kabir_txt))
-        self.assertFalse(re.search(r"[\u0900-\u097F\u0600-\u06FF]", kabir_txt), msg=f"Kabir leaked non-Latin: {kabir_txt!r}")
+        self.assertEqual(kabir_meta["target_script"], "urdu")
+        self.assertFalse(re.search(r"[a-zA-Z]", kabir_txt), msg=f"Retired alias leaked Latin: {kabir_txt!r}")
+        self.assertTrue(re.search(r"[\u0600-\u06FF]", kabir_txt))
 
         # Verify Pronunciation Memory works in pre/post alignment (Devanagari + Urdu)
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -212,7 +211,7 @@ class TestMalePersonasAndTrainer(unittest.TestCase):
     def test_ffmpeg_mastering_differs_across_all_5_male_personas(self) -> None:
         tone = _tone_segment(ms=500, freq=210.0)
         outputs = {}
-        for pid in ("ustad_salman", "mirza_asad", "pandit_madhur", "kabir_mehfil", "dhruv_cloned"):
+        for pid in ("ustad_salman", "mirza_asad", "pandit_madhur", "dhruv_cloned"):
             out_seg = poetry_voice_trainer.apply_persona_mastering(tone, pid)
             outputs[pid] = out_seg
             self.assertGreater(len(out_seg), 300)
@@ -221,24 +220,24 @@ class TestMalePersonasAndTrainer(unittest.TestCase):
         self.assertGreater(len(outputs["mirza_asad"]), len(outputs["pandit_madhur"]))
         # Acoustic signatures must produce distinct sample byte buffers across personas
         byte_hashes = {pid: hash(seg.raw_data[:4000]) for pid, seg in outputs.items()}
-        self.assertEqual(len(set(byte_hashes.values())), 5)
+        self.assertEqual(len(set(byte_hashes.values())), 4)
 
     def test_canonical_sher_audition_and_health_endpoints(self) -> None:
         h_resp = self.client.get("/api/voices/health")
         self.assertEqual(h_resp.status_code, 200, msg=h_resp.text)
         h_data = h_resp.json()
         self.assertIn(h_data["dhruv_cloned"]["status"], ("Online", "Offline"))
-        self.assertEqual(len(h_data["personas"]), 5)
+        self.assertEqual(len(h_data["personas"]), 4)
 
         cat = asyncio.run(voice_registry.fetch_and_merge_voices())
         raw_ids = [v["id"] for v in cat["voices"]]
         self.assertEqual(len(raw_ids), len(set(raw_ids)), msg=f"Duplicate voice IDs in catalog: {raw_ids}")
         visible_ids = set(raw_ids)
-        for pid in ("ustad_salman", "mirza_asad", "pandit_madhur", "kabir_mehfil", "dhruv_cloned"):
+        for pid in ("ustad_salman", "mirza_asad", "pandit_madhur", "dhruv_cloned"):
             self.assertIn(pid, visible_ids)
-        # Raw twin IDs must not show duplicate cards next to the 5 flagship personas
-        for twin_id in ("hi-IN-MadhurNeural", "ur-IN-SalmanNeural", "dhruv-indian-narrator"):
-            self.assertNotIn(twin_id, visible_ids)
+        # Retired en-IN actors and raw twin IDs must not show in visible catalog
+        for retired_or_twin in ("hi-IN-MadhurNeural", "ur-IN-SalmanNeural", "dhruv-indian-narrator", "en-IN-PrabhatNeural", "kabir_mehfil"):
+            self.assertNotIn(retired_or_twin, visible_ids)
 
         v_resp = self.client.get("/api/voices")
         self.assertEqual(v_resp.status_code, 200)
@@ -264,7 +263,6 @@ class TestMalePersonasAndTrainer(unittest.TestCase):
                         "ustad_salman": "ur-IN-SalmanNeural",
                         "mirza_asad": "ur-PK-AsadNeural",
                         "pandit_madhur": "hi-IN-MadhurNeural",
-                        "kabir_mehfil": "en-IN-PrabhatNeural",
                     }
                     for pid, actor in expected_actors.items():
                         before_len = len(called_voices)

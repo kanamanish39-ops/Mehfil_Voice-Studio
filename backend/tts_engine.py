@@ -40,6 +40,10 @@ from backend.rhythmic_learner import (
     get_voice_learned_profile,
     analyze_poetic_rhythm
 )
+from backend.talaffuz_tutor import (
+    assert_native_recitation_script,
+    assertNativeRecitationScript,
+)
 
 RECITER_STYLE_ACOUSTIC_MAP = {
     "late_night_mehfil": "classic_mehfil",
@@ -419,6 +423,16 @@ async def synthesize_phrase_edge_tts(
 
     safe_volume_str = volume_str or "+0%"
 
+    # Hard Native Script Gate directly before any Edge-TTS synthesis (never allow Hinglish/Latin > 5%)
+    from backend.talaffuz_tutor import assert_native_recitation_script
+    _edge_target_lang = "urdu" if str(voice or "").startswith("ur-") else "hindi"
+    text, _ = assert_native_recitation_script(
+        text,
+        target_script=_edge_target_lang,
+        agent_id=voice,
+        source_context=source_text or "",
+    )
+
     donor_text, khul_plan = _plan_urdu_khul_replacements(text, source_text, voice)
     if khul_plan and donor_text != text:
         (t_bytes, t_wbs), (d_bytes, d_wbs) = await asyncio.gather(
@@ -690,13 +704,24 @@ async def synthesize_single_pass(
 
             t_ph0 = time.perf_counter()
             if is_kavya_persona(synth_profile_info) or is_kavya_persona(voice_info):
-                from backend.reader_accent import prepare_professional_reading
-                prepared_text, applied_fixes = prepare_professional_reading(
+                # Guardrail: keep Kavya's model ID, pitch, rate, & FFmpeg mastering chain untouched,
+                # while ensuring the text entering her synthesizer is strictly NFC Dotted Devanagari (no Hinglish TTS).
+                from backend.talaffuz_tutor import PoetryTalaffuzTutor, assert_native_recitation_script
+                kavya_prep = PoetryTalaffuzTutor.prepare(
                     text,
                     synth_profile_info,
+                    apply_memory=True,
+                    increment_memory_usage=False,
                     is_misra_e_sani=is_misra_e_sani,
                     retune_phonetics=use_retune_phonetics,
                 )
+                prepared_text, _ = assert_native_recitation_script(
+                    kavya_prep["final_text"],
+                    target_script="hindi",
+                    agent_id=str(synth_profile_info.get("id") or "veena-kavya"),
+                    source_context=hint_line or text,
+                )
+                applied_fixes = kavya_prep.get("corrections") or []
             else:
                 prepared_text, prep_meta = prepare_text_for_voice(
                     text,
@@ -751,6 +776,16 @@ async def synthesize_single_pass(
                 else (src_lines[min(phrase_idx - 1, len(src_lines) - 1)] if src_lines else text)
             )
             log_voice_id = requested_voice_key or acoustic_voice_info.get("id") or actual_voice
+
+            # Mandatory Pre-TTS Hard Gate: block any >5% Latin/Hinglish payload before ANY TTS engine runs
+            from backend.talaffuz_tutor import assert_native_recitation_script
+            _gate_target = "urdu" if (str(locale).startswith("ur-") or str(actual_voice).startswith("ur-")) else "hindi"
+            prepared_text, _native_gate = assert_native_recitation_script(
+                prepared_text,
+                target_script=_gate_target,
+                agent_id=str(log_voice_id or actual_voice),
+                source_context=raw_bridge_line or text,
+            )
 
             if use_xtts_runtime:
                 from backend.crikk_voices import find_local_clone_reference
@@ -826,6 +861,13 @@ async def synthesize_single_pass(
                         is_misra_e_sani=is_misra_e_sani,
                         intensity_key=emotion_intensity,
                     )
+                    fb_target = "urdu" if fb_voice.startswith("ur-") else "hindi"
+                    fb_text, _ = assert_native_recitation_script(
+                        fb_text,
+                        target_script=fb_target,
+                        agent_id=fb_voice,
+                        source_context=raw_bridge_line or text,
+                    )
                     phrase_audio = await synthesize_phrase_edge_tts(
                         text=fb_text,
                         voice=fb_voice,
@@ -838,6 +880,12 @@ async def synthesize_single_pass(
                 else:
                     local_eng = str(synth_profile_info.get("engine"))
                     family = "veena" if local_eng == "local_veena" else "svara"
+                    prepared_text, _ = assert_native_recitation_script(
+                        prepared_text,
+                        target_script="hindi",
+                        agent_id=str(log_voice_id or actual_voice),
+                        source_context=raw_bridge_line or text,
+                    )
                     print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{prepared_text}"')
                     if not render_proof_logged:
                         print(
@@ -874,10 +922,16 @@ async def synthesize_single_pass(
             else:
                 if actual_voice in ("XTTS-v2-Clone", "jay-poetic-ai"):
                     raise RuntimeError(f"Unresolved symbolic actor '{actual_voice}' — refusing silent substitution")
-                # Never allow raw Devanagari/Urdu characters into any en-IN-* Indian-English neural voice
-                if actual_voice.startswith("en-IN") and re.search(r"[\u0900-\u097F\u0600-\u06FF]", prepared_text):
-                    from backend.phonetic_trainer import compile_en_in_indian_romanizer
-                    prepared_text = compile_en_in_indian_romanizer(prepared_text)
+                if actual_voice.startswith("en-IN"):
+                    # Retire English-accented voices from poetry synthesis cleanly
+                    actual_voice = "ur-IN-GulNeural" if any(t in log_voice_id.lower() for t in ("meera", "neerja", "ananya", "female", "gul")) else "ur-IN-SalmanNeural"
+                _edge_target = "urdu" if actual_voice.startswith("ur-") else "hindi"
+                prepared_text, _ = assert_native_recitation_script(
+                    prepared_text,
+                    target_script=_edge_target,
+                    agent_id=actual_voice,
+                    source_context=raw_bridge_line or text,
+                )
                 print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{prepared_text}"')
                 if not render_proof_logged:
                     print(
@@ -1126,20 +1180,21 @@ async def synthesize_shayari_pipeline(
         })
         script_routing = "Compiler C • Velvet Ghazal Urdu Nastaliq (ur-IN-SalmanNeural)"
     elif canonical_vid in ("kabir_mehfil", "kabir", "en-IN-PrabhatNeural", "rohan", "prabhat", "en-IN-AaravNeural", "aarav"):
-        actual_voice = "en-IN-PrabhatNeural"
-        effective_engine_log = f"edge_tts({actual_voice})"
-        locale = "en-IN"
+        # Retired en-IN voice -> route seamlessly to native Ustad Salman Urdu ghazal actor
+        actual_voice = "ur-IN-SalmanNeural"
+        effective_engine_log = f"edge_tts({actual_voice}|retired_en_in:{canonical_vid})"
+        locale = "ur-IN"
         synth_voice_info.update({
-            "id": canonical_vid,
+            "id": "ustad_salman",
             "use_xtts": False,
             "engine": "edge_tts",
             "synthesis_voice_id": actual_voice,
-            "target_script": "hinglish",
-            "language": "Hinglish",
-            "locale": "en-IN",
-            "compiler": "en_in_roman",
+            "target_script": "urdu",
+            "language": "Urdu",
+            "locale": "ur-IN",
+            "compiler": "ur_script",
         })
-        script_routing = f"Compiler D • Indian Hinglish Proximity ({actual_voice})"
+        script_routing = f"Compiler C • Retired en-IN Migrated to Urdu Nastaliq ({actual_voice})"
     elif canonical_vid in ("begum_gul", "ur-IN-GulNeural", "gul", "begum-gul", "begum"):
         actual_voice = "ur-IN-GulNeural"
         effective_engine_log = "edge_tts(ur-IN-GulNeural)"
@@ -1186,24 +1241,21 @@ async def synthesize_shayari_pipeline(
         })
         script_routing = "Compiler B • Crisp Sahitya Dotted Devanagari (hi-IN-SwaraNeural)"
     elif canonical_vid in ("meera_raat", "en-IN-NeerjaNeural", "neerja", "meera", "meera-classical", "hi-IN-KavyaNeural", "hi-IN-AartiNeural", "en-IN-AnanyaNeural", "ananya", "hi-IN-AnanyaNeural", "en-IN-NeerjaExpressiveNeural"):
-        actual_voice = (
-            "en-IN-NeerjaExpressiveNeural"
-            if canonical_vid in ("en-IN-AnanyaNeural", "ananya", "hi-IN-AnanyaNeural", "en-IN-NeerjaExpressiveNeural")
-            else "en-IN-NeerjaNeural"
-        )
-        effective_engine_log = f"edge_tts({actual_voice})"
-        locale = "en-IN"
+        # Retired en-IN voice -> route seamlessly to native Begum Gul Urdu ghazal actor (Kavya remains untouched)
+        actual_voice = "ur-IN-GulNeural"
+        effective_engine_log = f"edge_tts({actual_voice}|retired_en_in:{canonical_vid})"
+        locale = "ur-IN"
         synth_voice_info.update({
-            "id": canonical_vid,
+            "id": "begum_gul",
             "use_xtts": False,
             "engine": "edge_tts",
             "synthesis_voice_id": actual_voice,
-            "target_script": "hinglish",
-            "language": "Hinglish",
-            "locale": "en-IN",
-            "compiler": "en_in_roman",
+            "target_script": "urdu",
+            "language": "Urdu",
+            "locale": "ur-IN",
+            "compiler": "ur_script",
         })
-        script_routing = f"Compiler D • Midnight Hinglish Proximity ({actual_voice})"
+        script_routing = f"Compiler C • Retired en-IN Migrated to Urdu Nastaliq ({actual_voice})"
     elif voice_info.get("engine") in ("local_veena", "local_svara"):
         from backend.local_indic_tts import is_local_indic_tts_available
 
@@ -1260,12 +1312,12 @@ async def synthesize_shayari_pipeline(
             actual_voice = str(voice_info.get("synthesis_voice_id") or "").strip()
             if not actual_voice:
                 raise ValueError(f"Voice '{canonical_vid}' has no active synthesis actor configured — refusing silent Madhur fallback.")
+            if actual_voice.startswith("en-IN"):
+                raise ValueError(f"English-accented voice '{actual_voice}' is retired from poetry recitation — select a hi-IN or ur-IN/ur-PK voice.")
             locale = voice_info.get("locale", "hi-IN")
             effective_engine_log = f"edge_tts({actual_voice})"
             if locale.startswith("ur-") or actual_voice.startswith("ur-"):
                 script_routing = f"Compiler C • Perso-Arabic Urdu ({actual_voice})"
-            elif locale.startswith("en-IN") or actual_voice.startswith("en-IN"):
-                script_routing = f"Compiler D • Indian-Phonetic Romanizer ({actual_voice})"
             else:
                 script_routing = f"Compiler B • Sahityik Nuqta Devanagari ({actual_voice})"
 

@@ -641,8 +641,6 @@ async def api_upload_custom_voice(request: Request):
         lang_low = str(language).strip().lower()
         if "urdu" in lang_low:
             clean_lang, locale = "Urdu", "ur-IN"
-        elif "hinglish" in lang_low or "english" in lang_low:
-            clean_lang, locale = "Hinglish", "en-IN"
         else:
             clean_lang, locale = "Hindi", "hi-IN"
 
@@ -655,7 +653,7 @@ async def api_upload_custom_voice(request: Request):
             manifest[resolved_id]["gender"] = clean_gender
             manifest[resolved_id]["language"] = clean_lang
             manifest[resolved_id]["language_label"] = clean_lang
-            manifest[resolved_id]["languages"] = ["hindi", "hinglish"] if is_arjun else [clean_lang.lower()]
+            manifest[resolved_id]["languages"] = ["hindi"] if is_arjun else [clean_lang.lower()]
             manifest[resolved_id]["locale"] = locale
             manifest[resolved_id]["is_cloned"] = True
             manifest[resolved_id]["fallback_voice_id"] = None
@@ -1193,6 +1191,8 @@ def _prepare_dry_audition_render_plan(
 
     v_eng = str(v_info.get("engine") or "edge_tts")
     actual_voice = str(v_info.get("synthesis_voice_id") or v_info.get("id") or voice_id or "hi-IN-MadhurNeural")
+    if actual_voice.startswith("en-IN"):
+        actual_voice = "ur-IN-GulNeural" if any(t in actual_voice.lower() for t in ("neerja", "ananya")) else "ur-IN-SalmanNeural"
     use_xtts = bool(v_info.get("use_xtts")) or v_eng in ("XTTS-v2-Clone", "xtts") or actual_voice == "XTTS-v2-Clone"
     is_local_indic = v_eng in ("local_veena", "local_svara")
 
@@ -1200,10 +1200,10 @@ def _prepare_dry_audition_render_plan(
     has_ur = bool(re.search(r"[\u0600-\u06FF]", clean_input))
     has_lat = bool(re.search(r"[A-Za-z]", clean_input))
 
+    from backend.talaffuz_tutor import PoetryTalaffuzTutor, assert_native_recitation_script
+
     if faithful_candidate:
-        if actual_voice.startswith("en-IN"):
-            spoken_text = compile_en_in_indian_romanizer(clean_input) if (has_dev or has_ur) else clean_input
-        elif actual_voice.startswith("ur-"):
+        if actual_voice.startswith("ur-"):
             if has_dev and not has_ur:
                 dev_for_ur = re.sub(r"\u093d+", "", clean_input).strip()
                 spoken_text = compile_urdu_script(dev_for_ur).rstrip("۔.")
@@ -1216,7 +1216,7 @@ def _prepare_dry_audition_render_plan(
             spoken_text = urdu_to_jay_devanagari(clean_input)
         elif has_lat and not has_dev and not has_ur:
             spoken_text = _latin_audition_to_devanagari(clean_input)
-        elif (actual_voice.startswith("hi-IN") or use_xtts or v_eng == "azure_speech") and has_dev and has_lat:
+        elif (actual_voice.startswith("hi-IN") or use_xtts or v_eng == "azure_speech" or is_local_indic) and has_dev and has_lat:
             spoken_text = apply_kavya_trained_phonetics(
                 clean_input,
                 target_compiler="xtts_v2" if use_xtts else "hi_in_sahityik",
@@ -1224,7 +1224,6 @@ def _prepare_dry_audition_render_plan(
         else:
             spoken_text = clean_input
     else:
-        from backend.talaffuz_tutor import PoetryTalaffuzTutor
         tutor_prep = PoetryTalaffuzTutor.prepare(
             clean_input,
             v_info,
@@ -1254,23 +1253,24 @@ def _prepare_dry_audition_render_plan(
     if actual_voice.startswith("ur-"):
         render = normalize_urdu_for_neural(render)
         render = re.sub(r"(?<=[\u0600-\u06FF])\s*-\s*(?=[\u0600-\u06FF])", " ", render)
-    elif is_local_indic:
+    elif is_local_indic or use_xtts:
+        # Keep Kavya/local/XTTS auditions strictly NFC Dotted Devanagari (zero Roman BPE anchors)
         render = re.sub(r"(?<=[\u0900-\u097F\u093c\u094d\u0901-\u0903])\s*-\s*(?=[\u0900-\u097F])", " ", render)
-        render = compile_local_indic_script(render, add_terminal_stop=False)
-    elif use_xtts:
-        render = re.sub(r"(?<=[\u0900-\u097F\u093c\u094d\u0901-\u0903])\s*-\s*(?=[\u0900-\u097F])", " ", render)
-    elif not actual_voice.startswith("en-IN"):
+    else:
         # Microsoft Edge/Azure Hindi voices ignore hyphens inside Devanagari words; space breaks force distinct syllables
         render = re.sub(r"(?<=[\u0900-\u097F\u093c\u094d\u0901-\u0903])\s*-\s*(?=[\u0900-\u097F])", " ", render)
 
+    render, _ = assert_native_recitation_script(
+        render,
+        target_script=("urdu" if actual_voice.startswith("ur-") else "hindi"),
+        agent_id=actual_voice,
+    )
     render = re.sub(r"\s+", " ", render).strip() or spoken_label
     if render and not re.search(r"[।.?!,…۔]$", render):
         if re.search(r"[\u0600-\u06FF]", render) and actual_voice.startswith("ur-"):
             tts_render_text = f"{render}۔"
-        elif re.search(r"[\u0900-\u097F]", render):
-            tts_render_text = f"{render}।"
         else:
-            tts_render_text = f"{render}."
+            tts_render_text = f"{render}।"
     else:
         tts_render_text = render
 

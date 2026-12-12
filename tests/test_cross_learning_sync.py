@@ -189,7 +189,7 @@ class TestCrossLearningPasteShayari(unittest.TestCase):
         self.assertIn("data.hindi_changed", js)
         self.assertIn("syncCrossLearnSnapshots", studio)
         self.assertRegex(html, r"app\.js\?v=\d+\.\d+")
-        self.assertIn("script_studio.js?v=1.1", html)
+        self.assertRegex(html, r"script_studio\.js\?v=\d+\.\d+")
 
 
 if __name__ == "__main__":

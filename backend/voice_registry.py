@@ -34,10 +34,10 @@ PREVIEWS_DIR.mkdir(parents=True, exist_ok=True)
 # Signature line used for instant voice previews
 SIGNATURE_PREVIEW_LINE_HINDI = "मेरी मुस्कान के पीछे भी, एक राज़ है..."
 
-# Strict Indian Locales Allowed (Purging all foreign/US models; hi-IN, ur-IN, ur-PK, en-IN)
-INDIAN_ALLOWED_LOCALES = {"hi-IN", "ur-IN", "ur-PK", "en-IN"}
+# Strict Indian Locales Allowed (Purging all foreign/US and English-accented en-IN models; Hindi & Urdu only)
+INDIAN_ALLOWED_LOCALES = {"hi-IN", "ur-IN", "ur-PK"}
 
-_VOICE_CATALOG_SCHEMA_VERSION = 3
+_VOICE_CATALOG_SCHEMA_VERSION = 4
 
 def _build_curated_personas() -> Dict[str, Dict[str, Any]]:
     from backend.poetry_voice_trainer import get_all_personas
@@ -98,33 +98,7 @@ _LEGACY_DIRECT_METADATA: Dict[str, Dict[str, Any]] = {
         "badge": "DILLI-AWADHI • LEGACY",
         "tags": ["jay", "dilli", "awadhi", "hindi", "male"]
     },
-    "en-IN-AnanyaNeural": {
-        "id": "en-IN-AnanyaNeural",
-        "name": "Ananya (अनन्या) — Expressive Urban Hinglish",
-        "short_name": "Ananya",
-        "display_name": "Ananya (अनन्या) — Expressive Urban Hinglish",
-        "gender": "female",
-        "locale": "en-IN",
-        "language": "Hinglish",
-        "language_label": "Hinglish",
-        "languages": ["hinglish"],
-        "group": "Legacy Poetic Voices",
-        "persona": "Bright modern Hinglish narrator (+2% rate, +2Hz) on Expressive neural actor + Indian Romanizer",
-        "rate_offset": 2,
-        "pitch_offset": 2,
-        "base_rate": 2,
-        "base_pitch": 2,
-        "pitch_semitones": 1.0,
-        "timbre_profile": "lyrical_soprano",
-        "waqfa_scale": 0.96,
-        "compiler": "en_in_roman",
-        "poetic_score": 95,
-        "is_poetic_pick": False,
-        "preferred_actors": ["en-IN-AnanyaNeural", "en-IN-NeerjaExpressiveNeural"],
-        "synthesis_voice_id": "en-IN-NeerjaExpressiveNeural",
-        "fallback_voice_id": "en-IN-NeerjaExpressiveNeural",
-        "tags": ["ananya", "hinglish", "expressive", "female", "free"]
-    },
+    # Retired en-IN-AnanyaNeural alias preserved only for legacy resolution -> maps to native Urdu Gul in LEGACY_VOICE_ALIASES
 }
 
 # Add Local GPU Poetic Voices into CURATED_POETIC_METADATA cleanly (Kavya stays locked; female Edge personas live in voice_personas.json)
@@ -137,8 +111,8 @@ CURATED_POETIC_METADATA.update({
         "gender": "male",
         "locale": "hi-IN",
         "language": "Hindi",
-        "language_label": "Urdu / Hindi / Hinglish",
-        "languages": ["hindi", "urdu", "hinglish"],
+        "language_label": "Urdu / Hindi",
+        "languages": ["hindi", "urdu"],
         "group": "Native Poetic Voices",
         "persona": "Fluent conversational Urdu & Hindi voiceover narrator — authentic Nuqta sounds, izafat cadence & bilingual flow",
         "engine": "local_veena",
@@ -164,8 +138,8 @@ CURATED_POETIC_METADATA.update({
         "gender": "female",
         "locale": "hi-IN",
         "language": "Hindi",
-        "language_label": "Urdu / Hindi / Hinglish",
-        "languages": ["hindi", "urdu", "hinglish"],
+        "language_label": "Urdu / Hindi",
+        "languages": ["hindi", "urdu"],
         "group": "Native Poetic Voices",
         "persona": "Fluent conversational Urdu & Hindi poetess — gentle L1 timbre lock, crisp Nuqta sounds & soulful shayari cadence",
         "engine": "local_veena",
@@ -191,10 +165,10 @@ CURATED_POETIC_METADATA.update({
         "gender": "female",
         "locale": "hi-IN",
         "language": "Hindi",
-        "language_label": "Hindi / Hinglish",
-        "languages": ["hindi", "hinglish"],
+        "language_label": "Hindi / Urdu",
+        "languages": ["hindi"],
         "group": "Native Poetic Voices",
-        "persona": "Local GPU Veena 24kHz gentle Indian female voice — delicate, intimate late-night Hinglish & Hindi",
+        "persona": "Local GPU Veena 24kHz gentle Indian female voice — delicate, intimate late-night Hindi & Urdu diction",
         "engine": "local_veena",
         "rate_offset": 0,
         "pitch_offset": 0,
@@ -207,9 +181,9 @@ CURATED_POETIC_METADATA.update({
         "poetic_score": 96,
         "is_poetic_pick": True,
         "synthesis_voice_id": "maitri",
-        "fallback_voice_id": "en-IN-NeerjaNeural",
+        "fallback_voice_id": "ur-IN-GulNeural",
         "badge": "LOCAL GPU • VEENA 24K",
-        "tags": ["veena", "maitri", "hindi", "hinglish", "multilingual", "local", "female", "poetic_pick"]
+        "tags": ["veena", "maitri", "hindi", "multilingual", "local", "female", "poetic_pick"]
     },
     "veena-vinaya": {
         "name": "Vinaya (विनया) — Veena Warm Mature",
@@ -218,10 +192,10 @@ CURATED_POETIC_METADATA.update({
         "gender": "female",
         "locale": "hi-IN",
         "language": "Hindi",
-        "language_label": "Hindi / Hinglish",
-        "languages": ["hindi", "hinglish"],
+        "language_label": "Hindi / Urdu",
+        "languages": ["hindi"],
         "group": "Native Poetic Voices",
-        "persona": "Local GPU Veena 24kHz grounded contralto narrator — reflective depth for literary Hindi & Hinglish",
+        "persona": "Local GPU Veena 24kHz grounded contralto narrator — reflective depth for literary Hindi & Urdu poetry",
         "engine": "local_veena",
         "rate_offset": 0,
         "pitch_offset": 0,
@@ -245,8 +219,8 @@ CURATED_POETIC_METADATA.update({
         "gender": "male",
         "locale": "hi-IN",
         "language": "Hindi",
-        "language_label": "Hindi / Hinglish",
-        "languages": ["hindi", "hinglish"],
+        "language_label": "Hindi",
+        "languages": ["hindi"],
         "group": "Native Poetic Voices",
         "persona": "Local GPU Svara-TTS v1 Hindi Male with native RASA <sad>/<whispering>/<happy>/<anger> expression",
         "engine": "local_svara",
@@ -272,8 +246,8 @@ CURATED_POETIC_METADATA.update({
         "gender": "female",
         "locale": "hi-IN",
         "language": "Hindi",
-        "language_label": "Hindi / Hinglish",
-        "languages": ["hindi", "hinglish"],
+        "language_label": "Hindi",
+        "languages": ["hindi"],
         "group": "Native Poetic Voices",
         "persona": "Local GPU Svara-TTS v1 Hindi Female with native RASA poetic emotion tags",
         "engine": "local_svara",
@@ -291,60 +265,6 @@ CURATED_POETIC_METADATA.update({
         "fallback_voice_id": "ur-IN-GulNeural",
         "badge": "LOCAL GPU • SVARA RASA",
         "tags": ["svara", "hindi", "rasa", "emotion", "multilingual", "local", "female", "poetic_pick"]
-    },
-    "svara-en-in-male": {
-        "name": "Svara Hinglish (Male) — Indian Bilingual",
-        "short_name": "Svara Hinglish M",
-        "display_name": "Svara Hinglish (Male) — Indian Bilingual",
-        "gender": "male",
-        "locale": "en-IN",
-        "language": "Hinglish",
-        "language_label": "Hinglish / Hindi",
-        "languages": ["hinglish", "hindi"],
-        "group": "Native Poetic Voices",
-        "persona": "Local GPU Svara-TTS v1 Indian-English/Hindi bilingual male narrator with SPICOR + RASA prosody",
-        "engine": "local_svara",
-        "rate_offset": 0,
-        "pitch_offset": 0,
-        "base_rate": 0,
-        "base_pitch": 0,
-        "pitch_semitones": 0.0,
-        "timbre_profile": "classical_orator",
-        "waqfa_scale": 0.98,
-        "compiler": "indic_svara",
-        "poetic_score": 96,
-        "is_poetic_pick": True,
-        "synthesis_voice_id": "English (Indian) (Male)",
-        "fallback_voice_id": "en-IN-PrabhatNeural",
-        "badge": "LOCAL GPU • SVARA RASA",
-        "tags": ["svara", "hinglish", "indian english", "multilingual", "local", "male", "poetic_pick"]
-    },
-    "svara-en-in-female": {
-        "name": "Svara Hinglish (Female) — Indian Bilingual",
-        "short_name": "Svara Hinglish F",
-        "display_name": "Svara Hinglish (Female) — Indian Bilingual",
-        "gender": "female",
-        "locale": "en-IN",
-        "language": "Hinglish",
-        "language_label": "Hinglish / Hindi",
-        "languages": ["hinglish", "hindi"],
-        "group": "Native Poetic Voices",
-        "persona": "Local GPU Svara-TTS v1 Indian-English/Hindi bilingual female narrator with SPICOR + RASA prosody",
-        "engine": "local_svara",
-        "rate_offset": 0,
-        "pitch_offset": 0,
-        "base_rate": 0,
-        "base_pitch": 0,
-        "pitch_semitones": 0.0,
-        "timbre_profile": "storyteller_warm",
-        "waqfa_scale": 0.98,
-        "compiler": "indic_svara",
-        "poetic_score": 95,
-        "is_poetic_pick": True,
-        "synthesis_voice_id": "English (Indian) (Female)",
-        "fallback_voice_id": "en-IN-NeerjaExpressiveNeural",
-        "badge": "LOCAL GPU • SVARA RASA",
-        "tags": ["svara", "hinglish", "indian english", "multilingual", "local", "female", "poetic_pick"]
     }
 })
 
@@ -364,11 +284,11 @@ _LOCAL_INDIC_CLOUD_FALLBACKS: Dict[str, Dict[str, str]] = {
         "badge": "CLOUD NEURAL • KAVYA STYLE",
     },
     "veena-maitri": {
-        "synthesis_voice_id": "en-IN-NeerjaNeural",
-        "locale": "en-IN",
-        "language": "Hinglish",
-        "compiler": "en_in_roman",
-        "badge": "CLOUD NEURAL • MAITRI STYLE",
+        "synthesis_voice_id": "ur-IN-GulNeural",
+        "locale": "ur-IN",
+        "language": "Urdu",
+        "compiler": "ur_script",
+        "badge": "CLOUD NEURAL • MAITRI URDU/HINDI",
     },
     "veena-vinaya": {
         "synthesis_voice_id": "ur-PK-UzmaNeural",
@@ -392,18 +312,18 @@ _LOCAL_INDIC_CLOUD_FALLBACKS: Dict[str, Dict[str, str]] = {
         "badge": "CLOUD NEURAL • SVARA UR F",
     },
     "svara-en-in-male": {
-        "synthesis_voice_id": "en-IN-PrabhatNeural",
-        "locale": "en-IN",
-        "language": "Hinglish",
-        "compiler": "en_in_roman",
-        "badge": "CLOUD NEURAL • SVARA EN-IN M",
+        "synthesis_voice_id": "ur-IN-SalmanNeural",
+        "locale": "ur-IN",
+        "language": "Urdu",
+        "compiler": "ur_script",
+        "badge": "CLOUD NEURAL • SVARA UR M",
     },
     "svara-en-in-female": {
-        "synthesis_voice_id": "en-IN-NeerjaExpressiveNeural",
-        "locale": "en-IN",
-        "language": "Hinglish",
-        "compiler": "en_in_roman",
-        "badge": "CLOUD NEURAL • SVARA EN-IN F",
+        "synthesis_voice_id": "ur-IN-GulNeural",
+        "locale": "ur-IN",
+        "language": "Urdu",
+        "compiler": "ur_script",
+        "badge": "CLOUD NEURAL • SVARA UR F",
     },
 }
 
@@ -421,8 +341,8 @@ def resolve_local_indic_cloud_fallback(voice_info: Dict[str, Any], script_text: 
         locale = str(voice_info.get("locale") or "hi-IN")
         has_urdu = bool(re.search(r"[\u0600-\u06FF]", script_text or ""))
         if locale == "en-IN":
-            actor = "en-IN-PrabhatNeural" if gender == "male" else "en-IN-NeerjaExpressiveNeural"
-            mapped = {"synthesis_voice_id": actor, "locale": "en-IN", "language": "Hinglish", "compiler": "en_in_roman", "badge": "CLOUD NEURAL"}
+            actor = "ur-IN-SalmanNeural" if gender == "male" else "ur-IN-GulNeural"
+            mapped = {"synthesis_voice_id": actor, "locale": "ur-IN", "language": "Urdu", "compiler": "ur_script", "badge": "CLOUD NEURAL"}
         elif gender == "male" and (locale.startswith("ur") or has_urdu):
             mapped = {"synthesis_voice_id": "ur-IN-SalmanNeural", "locale": "ur-IN", "language": "Urdu", "compiler": "ur_script", "badge": "CLOUD NEURAL"}
         elif gender == "male":
@@ -458,6 +378,7 @@ REMOVED_TWIN_IDS = {
     "ur-PK-AsadNeural",
     "en-IN-PrabhatNeural",
     "en-IN-AaravNeural",
+    "kabir_mehfil",
     "dhruv",
     "dhruv-indian-narrator",
     "dhruv-narrator",
@@ -471,14 +392,17 @@ REMOVED_TWIN_IDS = {
     "en-IN-NeerjaNeural",
     "en-IN-AnanyaNeural",
     "hi-IN-AnanyaNeural",
+    "meera_raat",
     "meera-classical",
     "hi-IN-KavyaNeural",
     "hi-IN-AartiNeural",
+    "svara-en-in-male",
+    "svara-en-in-female",
     "mr-IN-ManoharNeural",
     "mr-IN-AarohiNeural",
 }
 
-# Legacy & Persona Short-Key Alias Mapping
+# Legacy & Persona Short-Key Alias Mapping (Retired en-IN actors route cleanly to native Urdu/Hindi voices; Kavya untouched)
 LEGACY_VOICE_ALIASES: Dict[str, str] = {
     "hi-IN-MadhurNeural": "pandit_madhur",
     "madhur": "pandit_madhur",
@@ -491,30 +415,33 @@ LEGACY_VOICE_ALIASES: Dict[str, str] = {
     "mirza_asad": "mirza_asad",
     "kabir-dramatic-narrator": "mirza_asad",
     "kabir-dramatic": "mirza_asad",
-    "en-IN-PrabhatNeural": "kabir_mehfil",
-    "kabir": "kabir_mehfil",
-    "kabir_mehfil": "kabir_mehfil",
-    "rohan": "kabir_mehfil",
-    "prabhat": "kabir_mehfil",
-    "aarav": "kabir_mehfil",
-    "en-IN-AaravNeural": "kabir_mehfil",
-    "hi-IN-AaravNeural": "kabir_mehfil",
+    "en-IN-PrabhatNeural": "ustad_salman",
+    "kabir": "ustad_salman",
+    "kabir_mehfil": "ustad_salman",
+    "rohan": "ustad_salman",
+    "prabhat": "ustad_salman",
+    "aarav": "ustad_salman",
+    "en-IN-AaravNeural": "ustad_salman",
+    "hi-IN-AaravNeural": "ustad_salman",
+    "svara-en-in-male": "svara-hi-male",
     "dhruv": "dhruv_cloned",
     "dhruv-narrator": "dhruv_cloned",
     "dhruv-indian-narrator": "dhruv_cloned",
     "dhruv_cloned": "dhruv_cloned",
-    "meera": "meera_raat",
-    "meera_raat": "meera_raat",
-    "meera-classical": "meera_raat",
-    "en-IN-NeerjaNeural": "meera_raat",
-    "neerja": "meera_raat",
+    "meera": "begum_gul",
+    "meera_raat": "begum_gul",
+    "meera-classical": "begum_gul",
+    "en-IN-NeerjaNeural": "begum_gul",
+    "neerja": "begum_gul",
     "kavya": "veena-kavya",
     "veena-kavya": "veena-kavya",
-    "hi-IN-KavyaNeural": "meera_raat",
-    "hi-IN-AartiNeural": "meera_raat",
-    "ananya": "en-IN-AnanyaNeural",
-    "hi-IN-AnanyaNeural": "en-IN-AnanyaNeural",
-    "en-IN-NeerjaExpressiveNeural": "en-IN-AnanyaNeural",
+    "hi-IN-KavyaNeural": "begum_gul",
+    "hi-IN-AartiNeural": "begum_gul",
+    "ananya": "begum_gul",
+    "hi-IN-AnanyaNeural": "begum_gul",
+    "en-IN-AnanyaNeural": "begum_gul",
+    "en-IN-NeerjaExpressiveNeural": "begum_gul",
+    "svara-en-in-female": "svara-hi-female",
     "swara": "devi_swara",
     "hi-IN-SwaraNeural": "devi_swara",
     "devi_swara": "devi_swara",
@@ -601,23 +528,21 @@ def normalize_voice_metadata(v: Dict[str, Any]) -> Dict[str, Any]:
         v["engine"] = "Jay Self-Learning"
         return v
 
-    if raw_lang in ("Hindi", "Urdu", "Hinglish"):
+    if raw_lang in ("Hindi", "Urdu"):
         language = raw_lang
     elif locale.startswith("ur-") or "urdu" in lang_label:
         language = "Urdu"
-    elif locale.startswith("en-") or "hinglish" in lang_label or v_id.startswith("en-IN-"):
-        language = "Hinglish"
     else:
         language = "Hindi"
 
     v["language"] = language
-    if not v.get("language_label"):
-        v["language_label"] = language
+    if not v.get("language_label") or "hinglish" in str(v.get("language_label")).lower():
+        v["language_label"] = "Hindi / Urdu" if language == "Hindi" else "Urdu"
 
     existing_langs = [
         str(x).strip().lower()
         for x in (v.get("languages") or [])
-        if str(x).strip().lower() in {"hindi", "urdu", "hinglish"}
+        if str(x).strip().lower() in {"hindi", "urdu"}
     ]
     v["languages"] = list(dict.fromkeys(existing_langs)) if existing_langs else [language.lower()]
     return v
@@ -1369,6 +1294,13 @@ async def generate_voice_preview(
                 for mode in ("full", "rate_pitch", "rate_only", "bare"):
                     if mode in ("rate_only", "bare") and attempt < 1:
                         continue
+                    from backend.talaffuz_tutor import assert_native_recitation_script
+                    _pv_target = "urdu" if str(actual_voice or "").startswith("ur-") else "hindi"
+                    spoken_line, _ = assert_native_recitation_script(
+                        spoken_line,
+                        target_script=_pv_target,
+                        agent_id=actual_voice,
+                    )
                     kwargs_comm = {"text": spoken_line, "voice": actual_voice}
                     if mode == "full":
                         kwargs_comm.update({"rate": rate_str, "pitch": pitch_str, "volume": vol_str})
