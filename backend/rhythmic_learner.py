@@ -17,7 +17,9 @@ DEFAULT_VOICE_PROFILE = {
     "ritardando_factor": 0.95,   # Rhyme deceleration factor
     "speed_bias": 0.0,           # Fine speed nudge
     "learned_score": 88.0,
-    "sample_count": 0
+    "sample_count": 0,
+    "retuned_phonetics": False,
+    "retune_count": 0,
 }
 
 def load_all_profiles() -> Dict[str, Dict[str, Any]]:
@@ -102,7 +104,8 @@ def analyze_poetic_rhythm(
     audio_segment: AudioSegment,
     full_text: str,
     odd_segments: Optional[List[AudioSegment]] = None,
-    even_segments: Optional[List[AudioSegment]] = None
+    even_segments: Optional[List[AudioSegment]] = None,
+    adaptive_vad: bool = False,
 ) -> Dict[str, Any]:
     """
     Acoustic Rhythm Critic:
@@ -121,13 +124,21 @@ def analyze_poetic_rhythm(
     total_duration_sec = len(audio_segment) / 1000.0
     if total_duration_sec < 0.5:
         return {
+            "score": 70.0,
             "rhythm_score": 70.0,
             "tempo_score": 70.0,
             "waqfa_score": 70.0,
             "pitch_score": 70.0,
             "smoothness_score": 70.0,
             "flaws": ["Audio too short for full rhythm critique"],
-            "diagnostics": {}
+            "diagnostics": {
+                "tempo_sps": 0.0,
+                "waqfa_ratio_pct": 0.0,
+                "pitch_delta_hz": 0.0,
+                "total_syllables": count_poetic_syllables(full_text),
+                "speech_sec": round(total_duration_sec, 2),
+                "silence_sec": 0.0,
+            }
         }
         
     # 1. Frame-based RMS Energy & Voice Activity Detection (VAD)
@@ -149,8 +160,13 @@ def analyze_poetic_rhythm(
     max_rms = np.max(frame_rms) if len(frame_rms) > 0 and np.max(frame_rms) > 0 else 1.0
     norm_rms = frame_rms / max_rms
     
-    # Silence vs Speech threshold: -42dB relative (or ~0.02 normalized)
-    speech_mask = norm_rms > 0.025
+    # Adaptive threshold lifts cleanly above ambient BGM beds when analyzing final mixed renders
+    if adaptive_vad and len(norm_rms) > 8:
+        noise_floor = float(np.percentile(norm_rms, 15))
+        vad_thresh = min(0.18, max(0.025, noise_floor * 2.1))
+    else:
+        vad_thresh = 0.025
+    speech_mask = norm_rms > vad_thresh
     speech_frames = np.sum(speech_mask)
     silence_frames = len(speech_mask) - speech_frames
     
@@ -334,30 +350,216 @@ def update_learned_profile_success(
     profiles[voice_id] = updated
     save_all_profiles(profiles)
 
+def verify_rhythm_flow(
+    *,
+    audio_path: Optional[Any] = None,
+    audio_segment: Optional[AudioSegment] = None,
+    full_text: str = "",
+    voice_id: str = "",
+    voice_meta: Optional[Dict[str, Any]] = None,
+    dry_snapshot: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Post-Retune Acoustic Rhythm Flow & Phonetic Checker triggered by '✨ Perfect Rhythm':
+    - Verifies actual synthesized audio (and dry vocal flow snapshot when BGM is active)
+    - Checks tempo (syl/s), breathing waqfa pause ratio (%), vocal smoothness, and clipping/dropouts
+    - Confirms post-retune phonetic purity via `verify_retuned_phonetics()`
+    """
+    from pathlib import Path
+    from backend.phonetic_trainer import verify_retuned_phonetics
+
+    seg = audio_segment
+    audio_checked = False
+    peak_level = 0.0
+    total_dur_sec = 0.0
+
+    if seg is None and audio_path is not None:
+        p = Path(audio_path)
+        if p.exists() and p.is_file():
+            try:
+                seg = AudioSegment.from_file(str(p))
+            except Exception:
+                seg = None
+
+    if seg is not None:
+        audio_checked = True
+        total_dur_sec = len(seg) / 1000.0
+        arr = np.array(seg.get_array_of_samples(), dtype=np.float32)
+        if len(arr) > 0:
+            max_abs = float(np.max(np.abs(arr)))
+            norm_div = float(1 << (8 * seg.sample_width - 1)) if seg.sample_width else 32768.0
+            peak_level = round(max_abs / max(1.0, norm_div), 4)
+
+    if dry_snapshot and isinstance(dry_snapshot.get("critique"), dict):
+        critique = dict(dry_snapshot["critique"])
+        critique.setdefault("diagnostics", {})
+    elif seg is not None:
+        critique = analyze_poetic_rhythm(seg, full_text or "", adaptive_vad=True)
+    else:
+        critique = {
+            "score": 78.0,
+            "rhythm_score": 78.0,
+            "tempo_score": 78.0,
+            "waqfa_score": 78.0,
+            "pitch_score": 80.0,
+            "smoothness_score": 80.0,
+            "flaws": ["No rendered audio found to inspect — recite or retune first"],
+            "diagnostics": {"tempo_sps": 0.0, "waqfa_ratio_pct": 0.0, "pitch_delta_hz": 0.0},
+        }
+
+    v_meta = voice_meta or {"id": voice_id or "hi-IN-MadhurNeural"}
+    phonetic_check = (
+        verify_retuned_phonetics(full_text, v_meta)
+        if (full_text or "").strip()
+        else {"phonetic_verified": True, "compiler_key": "", "fixes_count": 0, "fixes": []}
+    )
+
+    diag = critique.get("diagnostics", {}) or {}
+    tempo_sps = float(diag.get("tempo_sps", 2.4) or 0.0)
+    waqfa_pct = float(diag.get("waqfa_ratio_pct", 26.0) or 0.0)
+    pitch_delta = float(diag.get("pitch_delta_hz", 2.4) or 0.0)
+    score = float(critique.get("score") or critique.get("rhythm_score") or 85.0)
+    flaws = list(critique.get("flaws") or [])
+
+    recommendations: List[str] = []
+    short_clip = audio_checked and total_dur_sec < 1.2
+    if audio_checked and peak_level < 0.01:
+        flow_passed = False
+        flaws = ["Audio stream is effectively silent / empty"]
+        recommendations.append("Check voice audio output and re-generate.")
+    elif not phonetic_check.get("phonetic_verified", True):
+        flow_passed = False
+        flaws = ["Phonetic script mismatch detected in recited buffer"]
+        recommendations.append("Click 🎛️ Retune to normalize script phonetics.")
+    elif not short_clip and audio_checked and waqfa_pct < 16.0:
+        flow_passed = False
+        recommendations.append("Add comma pauses or click 🎛️ Retune for deeper breathing waqfa.")
+    elif not short_clip and audio_checked and tempo_sps > 3.35:
+        flow_passed = False
+        recommendations.append("Lower Speed slightly or click 🎛️ Retune to slow delivery pace.")
+    elif not short_clip and score < 80.0:
+        flow_passed = False
+        recommendations.append("Click 🎛️ Retune to refine pause cadence and pitch contrast.")
+    else:
+        flow_passed = (score >= 80.0) if audio_checked else bool(dry_snapshot)
+
+    critique["score"] = round(score, 1)
+    critique["rhythm_score"] = round(score, 1)
+    critique["flow_checked"] = True
+    critique["flow_passed"] = bool(flow_passed)
+    critique["phonetic_verified"] = bool(phonetic_check.get("phonetic_verified", True))
+    critique["flaws"] = flaws or ["Authentic Poetic Flow Verified"]
+
+    verdict_summary = (
+        f"✓ Rhythm Flow Verified ({score:.0f}/100 • {tempo_sps:.2f} syl/s • {waqfa_pct:.0f}% waqfa)"
+        if flow_passed
+        else f"⚠️ Flow Needs Tuning ({score:.0f}/100 • {critique['flaws'][0]})"
+    )
+    return {
+        "flow_passed": bool(flow_passed),
+        "audio_checked": audio_checked,
+        "peak_level": peak_level,
+        "score": round(score, 1),
+        "tempo_sps": tempo_sps,
+        "waqfa_ratio_pct": waqfa_pct,
+        "pitch_delta_hz": pitch_delta,
+        "phonetic_check": phonetic_check,
+        "rhythm_critique": critique,
+        "verdict_summary": verdict_summary,
+        "recommendations": recommendations,
+    }
+
+
 def apply_user_cadence_feedback(
     voice_id: str,
-    action: str
+    action: str,
+    *,
+    audio_path: Optional[Any] = None,
+    audio_segment: Optional[AudioSegment] = None,
+    script_text: str = "",
+    voice_meta: Optional[Dict[str, Any]] = None,
+    dry_snapshot: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Applies user reinforcement:
-    - 'perfect': Strengthens current cadence profile parameters.
-    - 'retune': Deepens poetic dramatic cadence (increases waqfa & pitch landing).
+    - 'retune': Retunes phonetics & deepens poetic dramatic cadence (waqfa, speed & pitch contrast).
+    - 'perfect': Runs real acoustic & phonetic rhythm flow verification first, locking
+      reinforcement cleanly when flow passes and surfacing actionable diagnostics otherwise.
     """
     profiles = load_all_profiles()
     prof = profiles.get(voice_id, get_voice_learned_profile(voice_id)).copy()
-    
+
     if action == "perfect":
-        prof["learned_score"] = min(99.0, prof.get("learned_score", 88.0) + 2.0)
-        prof["sample_count"] = prof.get("sample_count", 0) + 2
-    elif action == "retune":
-        # Deepen poetic characteristics safely bounded
-        prof["waqfa_scale"] = round(min(1.25, prof.get("waqfa_scale", 1.0) * 1.08), 2)
-        prof["m1_pitch_bias"] = round(min(2.5, prof.get("m1_pitch_bias", 1.5) + 0.3), 1)
-        prof["m2_pitch_bias"] = round(max(-3.0, prof.get("m2_pitch_bias", -2.0) - 0.3), 1)
-        prof["ritardando_factor"] = round(max(0.90, prof.get("ritardando_factor", 0.95) - 0.02), 2)
-        prof["speed_bias"] = round(max(-0.05, min(0.05, prof.get("speed_bias", 0.0) - 0.02)), 3)
+        should_verify = bool(audio_path or audio_segment or dry_snapshot or (script_text or "").strip())
+        flow_res = (
+            verify_rhythm_flow(
+                audio_path=audio_path,
+                audio_segment=audio_segment,
+                full_text=script_text,
+                voice_id=voice_id,
+                voice_meta=voice_meta,
+                dry_snapshot=dry_snapshot,
+            )
+            if should_verify
+            else {
+                "flow_passed": True,
+                "audio_checked": False,
+                "score": float(prof.get("learned_score", 88.0)),
+                "rhythm_critique": None,
+                "phonetic_check": {"phonetic_verified": True, "fixes_count": 0},
+                "verdict_summary": "✓ Cadence reinforced.",
+                "recommendations": [],
+            }
+        )
+        if flow_res["flow_passed"]:
+            prof["learned_score"] = round(min(99.0, max(float(prof.get("learned_score", 88.0)), float(flow_res.get("score", 90.0))) + 1.5), 1)
+            prof["sample_count"] = int(prof.get("sample_count", 0)) + 2
+        profiles[voice_id] = prof
+        save_all_profiles(profiles)
+        return {
+            "profile": prof,
+            "reinforced": bool(flow_res["flow_passed"]),
+            "flow_check": flow_res,
+        }
+
+    if action == "retune":
+        # Deepen poetic characteristics & enable deep phonetic retuning cleanly bounded
+        prof["waqfa_scale"] = round(min(1.25, float(prof.get("waqfa_scale", 1.0)) * 1.08), 2)
+        prof["m1_pitch_bias"] = round(min(2.5, float(prof.get("m1_pitch_bias", 1.5)) + 0.3), 1)
+        prof["m2_pitch_bias"] = round(max(-3.0, float(prof.get("m2_pitch_bias", -2.0)) - 0.3), 1)
+        prof["ritardando_factor"] = round(max(0.90, float(prof.get("ritardando_factor", 0.95)) - 0.02), 2)
+        prof["speed_bias"] = round(max(-0.05, min(0.05, float(prof.get("speed_bias", 0.0)) - 0.02)), 3)
         prof["learned_score"] = 85.0
-        
+        prof["retuned_phonetics"] = True
+        prof["retune_count"] = int(prof.get("retune_count", 0)) + 1
+
+        profiles[voice_id] = prof
+        save_all_profiles(profiles)
+
+        phonetic_preview = None
+        urdu_tutor_report = None
+        if (script_text or "").strip():
+            try:
+                from backend.urdu_tutor import self_learn_from_text
+                urdu_tutor_report = self_learn_from_text(
+                    script_text,
+                    fetch_online=False,
+                    auto_save=True,
+                    source="retune",
+                )
+            except Exception:
+                urdu_tutor_report = None
+            from backend.phonetic_trainer import verify_retuned_phonetics
+            phonetic_preview = verify_retuned_phonetics(script_text, voice_meta or {"id": voice_id})
+
+        return {
+            "profile": prof,
+            "reinforced": False,
+            "retuned_phonetics": True,
+            "phonetic_check": phonetic_preview,
+            "urdu_tutor_report": urdu_tutor_report,
+        }
+
     profiles[voice_id] = prof
     save_all_profiles(profiles)
-    return prof
+    return {"profile": prof, "reinforced": False}

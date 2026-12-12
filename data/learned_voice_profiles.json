@@ -61,5 +61,14 @@
     "speed_bias": -0.02,
     "learned_score": 85.0,
     "sample_count": 0
+  },
+  "veena-kavya": {
+    "waqfa_scale": 1.0,
+    "m1_pitch_bias": 1.5,
+    "m2_pitch_bias": -2.0,
+    "ritardando_factor": 0.95,
+    "speed_bias": 0.0,
+    "learned_score": 92.0,
+    "sample_count": 4
   }
 }

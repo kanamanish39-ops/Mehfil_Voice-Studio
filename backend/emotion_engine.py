@@ -431,6 +431,24 @@ def shape_line_for_recitation_method(
     emo = resolve_emotion_key(emotion_key)
     is_urdu_script = bool(re.search(r"[\u0600-\u06FF]", s))
     has_question = ("?" in s or "؟" in s)
+    intensity_low = (intensity_key or "balanced").strip().lower()
+
+    # Deepen emotional internal turns into lingering poetic pauses for wistful/dramatic styles
+    if emo in ("sad", "romantic", "calm", "whispering", "fearful") and intensity_low in ("balanced", "expressive"):
+        is_latin_only_line = bool(re.search(r"[a-zA-Z]", s)) and not bool(re.search(r"[\u0900-\u097F\u0600-\u06FF]", s))
+        pause_sep = "... " if is_latin_only_line else "… "
+        s = re.sub(
+            r"(?:,|،)\s+(?=(?:मगर|लेकिन|पर|वरना|शायद|काश|फिर\s+भी|مگر|لیکن|پر|ورنہ|شاید|کاش|پھر\s+بھی|magar|maggarr|lekin|par|purr|kaash|kash)\b)",
+            pause_sep,
+            s,
+            flags=re.IGNORECASE,
+        )
+        s = re.sub(
+            r"^(आह|हाय|उफ़|काश|मगर|लेकिन|آہ|ہائے|اف|کاش|مگر|لیکن|magar|maggarr|lekin|kaash|aah)(?:,|،)\s+",
+            rf"\1{pause_sep}",
+            s,
+            flags=re.IGNORECASE,
+        )
 
     if emo in ("sad", "romantic", "calm"):
         if not is_misra_e_sani and not has_question:

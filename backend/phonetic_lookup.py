@@ -73,6 +73,15 @@ BUILTIN_POETIC_IPA: Dict[str, Tuple[str, str]] = {
     "غم": ("/ɣəm/", "ग़म"),
     "sukoon": ("/sʊkuːn/", "सुकून"),
     "सुकून": ("/sʊkuːn/", "सुकून"),
+    "बेरहम": ("/beːrɛɦɛm/", "बेरेह्म"),
+    "बे-रहम": ("/beːrɛɦɛm/", "बेरेह्म"),
+    "बेरह्म": ("/beːrɛɦɛm/", "बेरेह्म"),
+    "बेरेह्म": ("/beːrɛɦɛm/", "बेरेह्म"),
+    "berahem": ("/beːrɛɦɛm/", "बेरेह्म"),
+    "beraham": ("/beːrɛɦɛm/", "बेरेह्म"),
+    "bayrehem": ("/beːrɛɦɛm/", "बेरेह्म"),
+    "بے رحم": ("/beːrɛɦɛm/", "बेरेह्म"),
+    "بےرحم": ("/beːrɛɦɛm/", "बेरेह्म"),
     "mohabbat": ("/mʊɦəbbət̪/", "मोहब्बत"),
     "मोहब्बत": ("/mʊɦəbbət̪/", "मोहब्बत"),
     "lafz": ("/ləfz/", "लफ़्ज़्"),
@@ -313,9 +322,14 @@ def offline_rule_phoneticizer(word: str) -> Tuple[str, str]:
     else:
         dev = word.strip()
 
+    dev = unicodedata.normalize("NFC", dev).translate(str.maketrans({
+        "क़": "क़", "ख़": "ख़", "ग़": "ग़", "ज़": "ज़", "ड़": "ड़", "ढ़": "ढ़", "फ़": "फ़", "य़": "य़"
+    }))
+
     # Create rough IPA estimate from Devanagari
     ipa_map = {
-        'क़': 'q', 'ख़': 'x', 'ग़': 'ɣ', 'ज़': 'z', 'फ़': 'f', 'झ़': 'ʒ',
+        'क़': 'q', 'ख़': 'x', 'ग़': 'ɣ', 'ज़': 'z', 'फ़': 'f', 'झ़': 'ʒ', 'ड़': 'ɽ', 'ढ़': 'ɽʱ', 'य़': 'j',
+        'क\u093c': 'q', 'ख\u093c': 'x', 'ग\u093c': 'ɣ', 'ज\u093c': 'z', 'फ\u093c': 'f', 'झ\u093c': 'ʒ',
         'क': 'k', 'ख': 'kʰ', 'ग': 'ɡ', 'घ': 'ɡʱ', 'ङ': 'ŋ',
         'च': 'tʃ', 'छ': 'tʃʰ', 'ज': 'dʒ', 'झ': 'dʒʱ', 'ञ': 'ɲ',
         'ट': 'ʈ', 'ठ': 'ʈʰ', 'ड': 'ɖ', 'ढ': 'ɖʱ', 'ण': 'ɳ',
@@ -330,28 +344,45 @@ def offline_rule_phoneticizer(word: str) -> Tuple[str, str]:
         'ँ': '̃', 'ं': '̃', 'ः': 'h'
     }
 
+    cons_chars = set("कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसहक़ख़ग़ज़ड़ढ़फ़य़\u0958\u0959\u095a\u095b\u095c\u095d\u095e\u095f")
     ipa_chars = []
-    for ch in dev:
-        if ch in ipa_map:
+    n_dev = len(dev)
+    idx_ch = 0
+    while idx_ch < n_dev:
+        ch = dev[idx_ch]
+        pair = dev[idx_ch:idx_ch + 2]
+        if len(pair) == 2 and pair in ipa_map:
+            ipa_chars.append(ipa_map[pair])
+            step = 2
+            is_cons = True
+        elif ch in ipa_map:
             ipa_chars.append(ipa_map[ch])
-        elif ch == '्':
-            pass
+            step = 1
+            is_cons = ch in cons_chars
+        elif ch in ('्', '\u093c'):
+            step = 1
+            is_cons = False
         else:
             ipa_chars.append(ch)
+            step = 1
+            is_cons = False
+
+        if is_cons and idx_ch + step < n_dev:
+            nxt_ch = dev[idx_ch + step]
+            if nxt_ch != '्' and nxt_ch in cons_chars:
+                ipa_chars.append("ə")
+        idx_ch += step
 
     derived_ipa = f"/{''.join(ipa_chars)}/"
     return derived_ipa, dev
 
-def lookup_word_phonetics(word: str) -> Dict[str, Any]:
+def lookup_word_phonetics(word: str, allow_online: bool = False) -> Dict[str, Any]:
     """
     Main lookup orchestrator:
     1. Checks in-memory and disk cache.
-    2. Checks pre-seeded poetic dictionary.
-    3. Queries Wiktionary API (and transliterated variant if Hinglish).
-    4. Queries Free Dictionary API (for English words).
-    5. Falls back to offline phonological rule generator.
-    6. Compiles IPA into TTS-enforceable Devanagari respelling.
-    7. Caches and returns results.
+    2. Checks pre-seeded poetic dictionary & Classical Urdu Tutor lexicon.
+    3. Optionally queries Online Urdu Tutor (Wiktionary section-scoped batch) when allow_online=True.
+    4. Falls back cleanly to offline phonological rule generator without IPA/URL poisoning.
     """
     w = word.strip()
     if not w:
@@ -379,7 +410,25 @@ def lookup_word_phonetics(word: str) -> Dict[str, Any]:
         save_phonetics_cache()
         return res
 
-    # 2. Deterministic offline phoneticizer (external web scraping disabled to prevent IPA/URL poisoning)
+    # 2. Check Urdu Tutor (local curated/auto-learned, plus safe online lookup if explicitly enabled)
+    try:
+        from backend.urdu_tutor import lookup_urdu_tutor_word
+        t_res = lookup_urdu_tutor_word(w, fetch_online=bool(allow_online), auto_learn=bool(allow_online))
+        entry = t_res.get("entry")
+        if t_res.get("found") and entry:
+            return {
+                "word": w,
+                "ipa": entry.get("ipa", ""),
+                "respelling": entry.get("word_hi", w),
+                "urdu": entry.get("word_ur", ""),
+                "tutor_rule": entry.get("tutor_rule", ""),
+                "source": entry.get("source", "urdu_tutor"),
+                "success": True,
+            }
+    except Exception:
+        pass
+
+    # 3. Deterministic offline phoneticizer fallback
     found_ipa, respelling = offline_rule_phoneticizer(w)
     source = "offline_phoneticizer"
 

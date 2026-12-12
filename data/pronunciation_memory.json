@@ -1,0 +1,53 @@
+[
+  {
+    "id": "mem_3c4c4d87cc",
+    "original": "humare",
+    "phonetic_tts": "hamare",
+    "rule_note": "Hinglish Talaffuz",
+    "voice_locale": "hi-IN",
+    "usage_count": 0,
+    "updated_at": "2026-12-01T11:44:18+05:30",
+    "original_word": "humare",
+    "normalized_key": "humare",
+    "verified_phonetic": "hamare",
+    "language": "hi-in",
+    "script": "hinglish",
+    "voice_engine": "local_veena",
+    "voice_id": "veena-kavya",
+    "created_at": "2026-12-01T11:44:18+05:30"
+  },
+  {
+    "id": "mem_fb35aa9753",
+    "original": "Magar",
+    "phonetic_tts": "मगर",
+    "rule_note": "Devanagari Talaffuz",
+    "voice_locale": "hi-IN",
+    "usage_count": 0,
+    "updated_at": "2026-12-01T11:49:24+05:30",
+    "original_word": "Magar",
+    "normalized_key": "magar",
+    "verified_phonetic": "मगर",
+    "language": "hi-in",
+    "script": "devanagari",
+    "voice_engine": "local_veena",
+    "voice_id": "veena-kavya",
+    "created_at": "2026-12-01T11:49:24+05:30"
+  },
+  {
+    "id": "mem_51223259a6",
+    "original": "sunsaann",
+    "phonetic_tts": "सुंसान",
+    "rule_note": "सुंसान (Nuqta Precision Devanagari)",
+    "voice_locale": "hi-IN",
+    "usage_count": 0,
+    "updated_at": "2026-12-01T15:29:11+05:30",
+    "original_word": "sunsaann",
+    "normalized_key": "sunsaann",
+    "verified_phonetic": "सुंसान",
+    "language": "hi-in",
+    "script": "devanagari",
+    "voice_engine": "local_veena",
+    "voice_id": "veena-kavya",
+    "created_at": "2026-12-01T15:28:45+05:30"
+  }
+]

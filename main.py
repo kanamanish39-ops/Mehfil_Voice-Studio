@@ -1,10 +1,11 @@
+import asyncio
 import os
 import re
 import time
 from email.parser import BytesParser
 from email.policy import default as email_default_policy
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Optional
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, Query
 from fastapi.responses import FileResponse, HTMLResponse
@@ -66,6 +67,14 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"⚠️ Phonetic audit startup note: {e}")
 
+    # Run Hindustani Unicode & Nuqta (\u093C / \u0958-\u095F) cleaner assertion & tokenizer audit
+    try:
+        from backend.talaffuz_cleaner import audit_local_tokenizers
+        tok_audit = audit_local_tokenizers()
+        print(f"🛡️ [Talaffuz Cleaner] Nuqta assertions OK ({tok_audit['precomposed_range']}) | Local tokenizers checked: {len(tok_audit['tokenizers_audited'])}")
+    except Exception as e:
+        print(f"⚠️ Talaffuz cleaner audit note: {e}")
+
     # Initialize learned profiles cache
     try:
         profiles = load_all_profiles()
@@ -73,11 +82,20 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"⚠️ Learned profiles note: {e}")
 
-    # Initialize zero-latency background phonetic cache
+    # Initialize zero-latency background phonetic cache + 4-tier Hinglish cache + unified sync
     try:
-        from backend.phonetic_background import init_phonetic_ram_cache
-        p_count = init_phonetic_ram_cache()
-        print(f"📖 Zero-Latency Phonetic RAM Cache: {p_count} words ready (< 2ms lookup).")
+        from backend.universal_phonetics import _persist_unified_rules, sync_all_phonetic_agents, load_all_pronunciation_fixes
+        from backend.hinglish_engine import init_hinglish_engine_cache
+        # Hydrate standalone pronunciation_fixes.json cleanly with merged Jay/user rules on boot
+        merged_fixes = load_all_pronunciation_fixes()
+        _persist_unified_rules(merged_fixes)
+        sync_stats = sync_all_phonetic_agents(flush_disk=False)
+        h_count = init_hinglish_engine_cache()
+        print(
+            f"📖 Unified Phonetic Sync: {sync_stats['rules_synced']} trained rules | "
+            f"{sync_stats['voice_ram_tokens']} voice RAM tokens | "
+            f"{sync_stats['translator_lexicon']} translator entries | {h_count} cached lines ready (< 1ms)."
+        )
     except Exception as e:
         print(f"⚠️ Phonetic cache startup note: {e}")
 
@@ -114,27 +132,65 @@ class SynthesizeRequest(BaseModel):
     emotion: Optional[str] = "neutral"
     emotion_intensity: Optional[str] = "balanced"
     reciter_style: Optional[str] = None
-    speed: Optional[float] = 1.00
-    pitch: Optional[int] = 0
+    speed: Optional[float] = 0.90
+    pitch: Optional[int] = -5
     soundscape_id: Optional[str] = "khamoshi"
     soundscape_volume: Optional[float] = 45.0
     auto_duck: Optional[bool] = True
     add_ambient: Optional[bool] = True
     ambient_volume_db: Optional[float] = -20.0
     bypass_cache: Optional[bool] = False
+    retune_phonetics: Optional[bool] = False
     source_script: Optional[str] = None
     script_mode: Optional[str] = None
+    poet_handle: Optional[str] = None
 
 
 class TransliterateRequest(BaseModel):
     script: str
 
+
+class ReverseTransliterateRequest(BaseModel):
+    hindi: str
+    previous_hindi: Optional[str] = ""
+    hinglish: Optional[str] = ""
+    source_mode: Optional[str] = "hindi"
+    learn: Optional[bool] = True
+
+
+class CrossLearnRequest(BaseModel):
+    hindi_text: Optional[str] = ""
+    prev_hinglish: Optional[str] = ""
+    new_hinglish: Optional[str] = ""
+    hindi_word: Optional[str] = ""
+    hinglish_word: Optional[str] = ""
+    note: Optional[str] = ""
+
+
+class DebugHinglishRequest(BaseModel):
+    script: str
+    target_script: Optional[str] = "all"
+    voice: Optional[str] = None
+
+
+class SeoHashtagsRequest(BaseModel):
+    script: str
+    emotion: Optional[str] = "neutral"
+    voice: Optional[str] = ""
+    poet_handle: Optional[str] = ""
+    script_mode: Optional[str] = None
+    max_hashtags: Optional[int] = None
+    seo_mode: Optional[str] = "reels"
+
 class JayFeedbackRequest(BaseModel):
-    action: str  # "reinforce" | "retune"
+    action: str  # "reinforce" | "retune" | "perfect"
     style: Optional[str] = "late_night_mehfil"
     speed: Optional[float] = None
     pitch: Optional[int] = None
     score: Optional[float] = None
+    audio_url: Optional[str] = None
+    script: Optional[str] = None
+    source_script: Optional[str] = None
 
 class JayTeachWordRequest(BaseModel):
     word: str
@@ -152,6 +208,42 @@ class VoiceWordPreviewRequest(BaseModel):
     voice_id: Optional[str] = None
     emotion: Optional[str] = "neutral"
 
+class TtsWordPreviewRequest(BaseModel):
+    phonetic_text: str
+    voice_id: Optional[str] = "hi-IN-MadhurNeural"
+    rate: Optional[float] = 0.90
+    pitch: Optional[int] = -5
+    style: Optional[str] = "neutral"
+    intensity: Optional[str] = "balanced"
+
+class PhoneticsSuggestRequest(BaseModel):
+    word: str
+    context_line: Optional[str] = ""
+    voice_engine: Optional[str] = ""
+    voice_id: Optional[str] = ""
+
+class PhoneticsMemoryCreateRequest(BaseModel):
+    original_word: Optional[str] = None
+    verified_phonetic: Optional[str] = None
+    original: Optional[str] = None
+    phonetic_tts: Optional[str] = None
+    rule_note: Optional[str] = None
+    voice_locale: Optional[str] = None
+    language: Optional[str] = None
+    script: Optional[str] = None
+    voice_engine: Optional[str] = None
+    voice_id: Optional[str] = None
+
+class PhoneticsMemoryUpdateRequest(BaseModel):
+    phonetic_tts: Optional[str] = None
+    verified_phonetic: Optional[str] = None
+    original: Optional[str] = None
+    original_word: Optional[str] = None
+    rule_note: Optional[str] = None
+    voice_locale: Optional[str] = None
+    voice_engine: Optional[str] = None
+    voice_id: Optional[str] = None
+
 class VoiceTeachWordRequest(BaseModel):
     word: str
     pronunciation: str
@@ -164,6 +256,10 @@ class RhythmFeedbackRequest(BaseModel):
     voice_id: str
     action: str  # "perfect" or "retune"
     score: Optional[float] = None
+    audio_url: Optional[str] = None
+    script: Optional[str] = None
+    source_script: Optional[str] = None
+    style: Optional[str] = None
 
 
 class ReelExportRequest(BaseModel):
@@ -171,6 +267,19 @@ class ReelExportRequest(BaseModel):
     audio_url: str
     accent_color: Optional[str] = "#9A3412"
     include_waveform: Optional[bool] = True
+
+
+class UrduTutorLookupRequest(BaseModel):
+    word: str
+    fetch_online: Optional[bool] = True
+    auto_learn: Optional[bool] = True
+
+
+class UrduTutorSelfLearnRequest(BaseModel):
+    script: str
+    fetch_online: Optional[bool] = True
+    auto_save: Optional[bool] = True
+    source: Optional[str] = "studio_manual"
 
 @app.get("/", response_class=HTMLResponse)
 async def serve_index():
@@ -449,21 +558,40 @@ async def api_preview_voice_post(
         raise HTTPException(status_code=500, detail=f"Audition generation failed: {str(e)}")
 
 async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -> dict:
-    """Shared synthesis handler for both Sample (First 2 Lines) and Master MP3 generation."""
+    """Shared synthesis handler for both Full-Poem Sample Preview and downloadable Master MP3 generation."""
     raw_script = (req.script or "").strip()
     if not raw_script:
         detail = "Please paste your shayari first to preview a sample." if is_sample else "Script text cannot be empty."
         raise HTTPException(status_code=400, detail=detail)
 
-    couplet_lines = None
-    if is_sample:
-        lines = [l.strip() for l in raw_script.splitlines() if l.strip()]
-        if not lines:
-            raise HTTPException(status_code=400, detail="Please paste your shayari first to preview a sample.")
-        couplet_lines = lines[:2]
-        effective_script = "\n".join(couplet_lines)[:300]
-    else:
-        effective_script = raw_script
+    lines = [l.strip() for l in raw_script.splitlines() if l.strip()]
+    if is_sample and not lines:
+        raise HTTPException(status_code=400, detail="Please paste your shayari first to preview a sample.")
+    couplet_lines = lines if is_sample else None
+    effective_script = raw_script
+
+    # Mandatory Inference Preprocessor:
+    # 1. Canonical NFC & Nuqta cleanup (HindustaniTextCleaner)
+    # 2. Persistent Pronunciation Memory lookup (longest phrases first, Unicode boundaries)
+    # 3. Hinglish-to-Dotted-Devanagari smart nuqta mapper (user memory rules always override)
+    from backend.inference_preprocessor import preprocess_for_inference
+    effective_script, _pre_meta = preprocess_for_inference(
+        effective_script,
+        voice_id=req.voice or "hi-IN-MadhurNeural",
+        engine=req.engine or "",
+        increment_memory_usage=True,
+        enable_hinglish_nuqta_map=True,
+        allow_single_word_hinglish=False,
+    )
+    pre_mem_applied = _pre_meta["memory_applied"]
+
+    # Non-blocking background Urdu Self-Learning: enriches unseen Urdu vocabulary
+    # asynchronously via Online Urdu Tutor without delaying audio generation.
+    try:
+        from backend.urdu_tutor import schedule_async_urdu_self_learning
+        schedule_async_urdu_self_learning(f"{req.source_script or ''} {raw_script}", source="auto_recite")
+    except Exception:
+        pass
 
     units = parse_into_recitation_units(effective_script, is_auto_format=False)
     if not units or not any(u["type"] == "phrase" for u in units):
@@ -473,9 +601,6 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
     print(f"🎙️ [{mode_label}]: Voice={req.voice} | Reciting Method={req.emotion} ({req.emotion_intensity}) | Speed={req.speed} | Pitch={req.pitch} | Soundscape={req.soundscape_id} ({req.soundscape_volume}%)")
 
     effective_source_script = req.source_script
-    if is_sample and effective_source_script:
-        src_lines = [l.strip() for l in effective_source_script.splitlines() if l.strip()]
-        effective_source_script = "\n".join(src_lines[:2])[:300]
 
     try:
         output_path, duration_sec, file_size, playback_meta = await synthesize_shayari_pipeline(
@@ -485,8 +610,8 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
             emotion_key=req.emotion or "neutral",
             emotion_intensity=req.emotion_intensity or "balanced",
             reciter_style=req.reciter_style,
-            speed=req.speed if req.speed is not None else 1.00,
-            pitch=req.pitch if req.pitch is not None else 0,
+            speed=req.speed if req.speed is not None else 0.90,
+            pitch=req.pitch if req.pitch is not None else -5,
             soundscape_id=req.soundscape_id or "khamoshi",
             soundscape_volume=req.soundscape_volume if req.soundscape_volume is not None else 45.0,
             auto_duck=req.auto_duck if req.auto_duck is not None else True,
@@ -496,12 +621,25 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
             bypass_cache=bool(req.bypass_cache),
             is_sample=is_sample,
             source_script=effective_source_script,
-            script_mode=req.script_mode
+            script_mode=req.script_mode,
+            pre_applied_memory=pre_mem_applied,
+            retune_phonetics=bool(req.retune_phonetics),
         )
 
         filename = output_path.name
         ts_ms = int(time.time() * 1000)
         cache_busted_url = f"/static/output/{filename}?v={ts_ms}"
+        try:
+            from backend.seo_hashtags import generate_instagram_seo_pack
+            playback_meta["seo_pack"] = generate_instagram_seo_pack(
+                script=effective_source_script or effective_script,
+                emotion=req.emotion or "neutral",
+                voice_name=str(playback_meta.get("voice_rendered") or req.voice or ""),
+                poet_handle=req.poet_handle or "",
+                script_mode=req.script_mode,
+            )
+        except Exception as seo_err:
+            print(f"[SEO-WARN] Failed generating Instagram SEO pack: {seo_err}")
         payload = {
             "success": True,
             "filename": filename,
@@ -516,6 +654,7 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
         if is_sample:
             payload["sample_url"] = cache_busted_url
             payload["lines"] = couplet_lines
+            payload["full_poem"] = True
         return payload
     except ValueError as ve:
         print(f"[TTS-ERROR] Validation/Voice error in _execute_recitation: {ve}")
@@ -532,7 +671,109 @@ async def api_transliterate(req: TransliterateRequest):
     """Converts detected Hinglish input into both Hindi (Devanagari) and Urdu (Nastaliq) scripts."""
     from backend.universal_phonetics import convert_hinglish_to_hindi_and_urdu
     res = convert_hinglish_to_hindi_and_urdu(req.script or "")
+    try:
+        from backend.urdu_tutor import schedule_async_urdu_self_learning
+        schedule_async_urdu_self_learning(req.script or "", source="transliterate")
+    except Exception:
+        pass
     return {"success": True, **res}
+
+
+@app.post("/api/transliterate/reverse")
+async def api_transliterate_reverse(req: ReverseTransliterateRequest):
+    """Syncs Hindi edits into reciter-friendly Hinglish + Urdu and cross-learns word pairs."""
+    from backend.cross_learning import convert_hindi_to_hinglish_and_urdu
+    return convert_hindi_to_hinglish_and_urdu(
+        req.hindi or "",
+        previous_hindi=req.previous_hindi or "",
+        hinglish_text=req.hinglish or "",
+        learn=True if req.learn is None else bool(req.learn),
+    )
+
+
+@app.get("/api/cross-learn")
+async def api_cross_learn_summary():
+    """Returns cross-learned Hindi <-> reciter-friendly Hinglish vocabulary summary."""
+    from backend.cross_learning import get_cross_learned_summary
+    return {"success": True, **get_cross_learned_summary()}
+
+
+@app.post("/api/cross-learn")
+async def api_cross_learn_update(req: CrossLearnRequest):
+    """Cross-learns explicit or diff-detected Hindi <-> reciter-friendly Hinglish pairs."""
+    from backend.cross_learning import (
+        get_cross_learned_summary,
+        learn_from_hinglish_edit,
+        learn_hindi_hinglish_pair,
+    )
+
+    if (req.hindi_word or "").strip() and (req.hinglish_word or "").strip():
+        pair = learn_hindi_hinglish_pair(
+            req.hindi_word or "",
+            req.hinglish_word or "",
+            note=(req.note or "").strip() or "Manual Hindi <-> Hinglish cross-learn",
+        )
+        summary = get_cross_learned_summary()
+        return {
+            "success": True,
+            "learned_pairs": [pair] if pair else [],
+            "cross_learned_count": summary["hindi_to_hinglish_count"],
+        }
+
+    return learn_from_hinglish_edit(
+        hindi_text=req.hindi_text or "",
+        prev_hinglish=req.prev_hinglish or "",
+        new_hinglish=req.new_hinglish or "",
+    )
+
+
+@app.post("/api/debug/transliterate-hinglish")
+async def api_debug_transliterate_hinglish(req: DebugHinglishRequest):
+    """
+    Lightweight verification utility inspecting Tier 1-4 Hinglish translation across
+    Hindi (`hi-IN-*`), XTTS-v2, Urdu (`ur-*`), and Hinglish (`en-IN-*`), plus voice preparation.
+    """
+    import time
+    from backend.hinglish_engine import (
+        init_hinglish_engine_cache,
+        score_clause_hinglish,
+        transliterate_hinglish_line,
+    )
+
+    t0 = time.perf_counter()
+    raw = req.script or ""
+    lines = [ln for ln in raw.splitlines()] if raw else [""]
+    hindi_out = "\n".join(transliterate_hinglish_line(ln, "hindi") if ln.strip() else "" for ln in lines)
+    xtts_out = "\n".join(transliterate_hinglish_line(ln, "xtts") if ln.strip() else "" for ln in lines)
+    urdu_out = "\n".join(transliterate_hinglish_line(ln, "urdu") if ln.strip() else "" for ln in lines)
+    hinglish_out = "\n".join(transliterate_hinglish_line(ln, "hinglish") if ln.strip() else "" for ln in lines)
+    clause_analysis = [
+        {"line": ln, **score_clause_hinglish(ln)}
+        for ln in lines if ln.strip()
+    ]
+    voice_prepared = None
+    if req.voice:
+        from backend.reader_accent import prepare_professional_reading
+        catalog = await get_all_voices()
+        vmeta = catalog.get("voices_dict", {}).get(req.voice) or {"id": req.voice}
+        voice_prepared = "\n".join(
+            prepare_professional_reading(ln, vmeta)[0] if ln.strip() else ""
+            for ln in lines
+        )
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+    return {
+        "success": True,
+        "raw": raw,
+        "hindi": hindi_out,
+        "xtts": xtts_out,
+        "urdu": urdu_out,
+        "hinglish": hinglish_out,
+        "voice_prepared": voice_prepared,
+        "clause_analysis": clause_analysis,
+        "cache_entries": init_hinglish_engine_cache(),
+        "elapsed_ms": elapsed_ms,
+    }
 
 
 @app.post("/api/synthesize")
@@ -543,8 +784,24 @@ async def api_synthesize(req: SynthesizeRequest):
 
 @app.post("/api/sample")
 async def api_sample(req: SynthesizeRequest):
-    """Sample Recitation (First 2 Lines / Opening Couplet) reading live from Paste Shayari."""
+    """Full-Poem Sample Preview so users hear the entire poem before generating Master downloads."""
     return await _execute_recitation(req, is_sample=True)
+
+
+@app.post("/api/seo-hashtags")
+async def api_seo_hashtags(req: SeoHashtagsRequest):
+    """Generates poem-grounded Instagram SEO keywords, caption, and tiered viral hashtags."""
+    from backend.seo_hashtags import generate_instagram_seo_pack
+    pack = generate_instagram_seo_pack(
+        script=req.script or "",
+        emotion=req.emotion or "neutral",
+        voice_name=req.voice or "",
+        poet_handle=req.poet_handle or "",
+        script_mode=req.script_mode,
+        max_hashtags=req.max_hashtags,
+        seo_mode=req.seo_mode or "reels",
+    )
+    return {"success": True, **pack}
 
 # --- Universal Pronunciation & Voice Word Fixer Endpoints ---
 
@@ -557,7 +814,7 @@ async def api_get_voice_fixes():
 
 @app.post("/api/voice/teach-word")
 async def api_voice_teach_word(req: VoiceTeachWordRequest):
-    """Saves a pronunciation correction rule applied across all voice models."""
+    """Saves a pronunciation correction rule applied across all voice models and translators."""
     from backend.universal_phonetics import save_pronunciation_fix
     res = save_pronunciation_fix(req.word, req.pronunciation)
     return res
@@ -569,72 +826,541 @@ async def api_voice_delete_word(word: str = Query(...)):
     ok = delete_pronunciation_fix(word)
     return {"success": ok, "word": word}
 
+@app.get("/api/phonetics/profile")
+async def api_phonetics_profile():
+    """Inspects unified phonetic training profile across Kavya, all voices, and Hinglish translator."""
+    from backend.universal_phonetics import get_phonetic_training_status
+    return get_phonetic_training_status()
+
+@app.post("/api/phonetics/train")
+async def api_phonetics_train(req: VoiceTeachWordRequest):
+    """Unified endpoint: trains Kavya, all voice agents, and Hinglish-to-Hindi/Urdu translator together."""
+    from backend.universal_phonetics import train_phonetic_rule
+    try:
+        res = train_phonetic_rule(req.word, req.pronunciation)
+        return {**res, "profile": jay_instance.get_profile()}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+@app.delete("/api/phonetics/train")
+async def api_phonetics_untrain(word: str = Query(...)):
+    """Removes a custom trained phonetic rule across all voice agents and Hinglish translator."""
+    from backend.universal_phonetics import untrain_phonetic_rule
+    ok = untrain_phonetic_rule(word)
+    return {"success": ok, "word": word, "profile": jay_instance.get_profile()}
+
+_ROMAN_AUDITION_CUE_MAP: Dict[str, str] = {
+    "zoo": "ज़ू",
+    "zebra": "ज़ेबरा",
+    "zero": "ज़ीरो",
+    "jug": "जग",
+    "jam": "जैम",
+    "manzil": "मंज़िल",
+    "khaamoshee": "ख़ामोशी",
+    "khamoshi": "ख़ामोशी",
+    "zindagee": "ज़िंदगी",
+    "zindagi": "ज़िंदगी",
+    "hamaare": "हमारे",
+    "humare": "हमारे",
+    "musalsal": "मुसलसल",
+    "qayamat": "क़यामत",
+    "qayaamat": "क़यामत",
+    "khuda": "ख़ुदा",
+    "khudaa": "ख़ुदा",
+    "ghazal": "ग़ज़ल",
+    "nazm": "नज़्म",
+    "waqt": "वक़्त",
+    "ishq": "इश्क़",
+    "aks": "अक्स",
+    "berahem": "बेरेह्म",
+    "beraham": "बेरेह्म",
+    "bereham": "बेरेह्म",
+    "bayrehem": "बेरेह्म",
+    "bayrehm": "बेरेह्म",
+    "be-reham": "बेरेह्म",
+    "be-rahm": "बेरेह्म",
+}
+
+
+def _latin_audition_to_devanagari(text: str) -> str:
+    """
+    Converts Roman/Hinglish phonetic cues (e.g. 'khaamoshee', 'man-zil', 'zero', 'jug')
+    into unambiguous dotted Devanagari so non-English TTS voices never misspell English phonetics.
+    """
+    from backend.hinglish_engine import _syllabic_word_to_devanagari, transliterate_hinglish_line
+    from backend.reader_accent import NUQTA_CANONICAL_PATTERNS, canonicalize_poetic_devanagari
+
+    def _conv_piece(piece: str) -> str:
+        low = piece.lower().strip()
+        if not low:
+            return ""
+        if low in _ROMAN_AUDITION_CUE_MAP:
+            return _ROMAN_AUDITION_CUE_MAP[low]
+        trans = transliterate_hinglish_line(piece, target_script="hindi", use_cache=False, poetic_pauses=False)
+        if re.search(r"[A-Za-z]", trans):
+            trans = _syllabic_word_to_devanagari(piece)
+        out = canonicalize_poetic_devanagari(trans)
+        if any(marker in low for marker in ("z", "f", "q", "kh", "gh")):
+            for pat, repl in NUQTA_CANONICAL_PATTERNS:
+                out = pat.sub(repl, out)
+            if "z" not in low:
+                out = re.sub(r"\u095b|\u091c\u093c", "ज", out)
+        return out
+
+    tokens = [tok.strip() for tok in str(text or "").strip().split() if tok.strip()]
+    converted_tokens: List[str] = []
+    for tok in tokens:
+        if not re.search(r"[A-Za-z]", tok):
+            converted_tokens.append(tok)
+            continue
+        low_tok = tok.lower()
+        if low_tok in _ROMAN_AUDITION_CUE_MAP:
+            converted_tokens.append(_ROMAN_AUDITION_CUE_MAP[low_tok])
+            continue
+        if "-" in tok:
+            parts = [_conv_piece(p) for p in tok.split("-") if p.strip()]
+            converted_tokens.append(" ".join(p for p in parts if p))
+        else:
+            converted_tokens.append(_conv_piece(tok))
+    return " ".join(t for t in converted_tokens if t).strip()
+
+
+def _prepare_dry_audition_render_plan(
+    clean_input: str,
+    v_info: Dict[str, Any],
+    voice_id: str,
+    faithful_candidate: bool = False,
+) -> Dict[str, Any]:
+    """
+    Separates UI `spoken_label` from engine-specific `tts_render_text` so every
+    active voice receives crisp native-script phonetics without OOV avagraha crashes,
+    ignored Devanagari hyphens, Azure pesh corruption, or skipped local-Veena BPE mapping.
+    """
+    from backend.inference_preprocessor import preprocess_for_inference
+    from backend.jay_scripts import urdu_to_jay_devanagari
+    from backend.phonetic_trainer import (
+        apply_kavya_trained_phonetics,
+        compile_en_in_indian_romanizer,
+        compile_local_indic_script,
+        compile_urdu_script,
+    )
+    from backend.reader_accent import normalize_urdu_for_neural, prepare_professional_reading
+
+    v_eng = str(v_info.get("engine") or "edge_tts")
+    actual_voice = str(v_info.get("synthesis_voice_id") or v_info.get("id") or voice_id or "hi-IN-MadhurNeural")
+    use_xtts = bool(v_info.get("use_xtts")) or v_eng in ("XTTS-v2-Clone", "xtts") or actual_voice == "XTTS-v2-Clone"
+    is_local_indic = v_eng in ("local_veena", "local_svara")
+
+    has_dev = bool(re.search(r"[\u0900-\u097F]", clean_input))
+    has_ur = bool(re.search(r"[\u0600-\u06FF]", clean_input))
+    has_lat = bool(re.search(r"[A-Za-z]", clean_input))
+
+    if faithful_candidate:
+        if actual_voice.startswith("en-IN"):
+            spoken_text = compile_en_in_indian_romanizer(clean_input) if (has_dev or has_ur) else clean_input
+        elif actual_voice.startswith("ur-"):
+            if has_dev and not has_ur:
+                dev_for_ur = re.sub(r"\u093d+", "", clean_input).strip()
+                spoken_text = compile_urdu_script(dev_for_ur).rstrip("۔.")
+            elif has_lat and not has_ur and not has_dev:
+                dev_bridge = _latin_audition_to_devanagari(clean_input)
+                spoken_text = compile_urdu_script(dev_bridge).rstrip("۔.")
+            else:
+                spoken_text = clean_input
+        elif has_ur and not has_dev:
+            spoken_text = urdu_to_jay_devanagari(clean_input)
+        elif has_lat and not has_dev and not has_ur:
+            spoken_text = _latin_audition_to_devanagari(clean_input)
+        elif (actual_voice.startswith("hi-IN") or use_xtts or v_eng == "azure_speech") and has_dev and has_lat:
+            spoken_text = apply_kavya_trained_phonetics(
+                clean_input,
+                target_compiler="xtts_v2" if use_xtts else "hi_in_sahityik",
+            )
+        else:
+            spoken_text = clean_input
+    else:
+        pre_text, _ = preprocess_for_inference(
+            clean_input,
+            voice_id=voice_id or "",
+            engine=v_eng,
+            increment_memory_usage=True,
+            enable_hinglish_nuqta_map=True,
+            allow_single_word_hinglish=True,
+        )
+        spoken_text, _ = prepare_professional_reading(pre_text, v_info)
+
+    spoken_label = spoken_text
+    render = spoken_text
+    speed_scale = 1.0
+    had_avagraha = "\u093d" in render
+    if had_avagraha:
+        # Avagraha (ऽ) triggers OOV/failure in Edge-TTS and local BPE; replace with gentle sustained pacing
+        render = re.sub(r"\u093d+", "", render).strip()
+        speed_scale = 0.88
+
+    if actual_voice.startswith("ur-"):
+        render = normalize_urdu_for_neural(render)
+        render = re.sub(r"(?<=[\u0600-\u06FF])\s*-\s*(?=[\u0600-\u06FF])", " ", render)
+    elif is_local_indic:
+        render = re.sub(r"(?<=[\u0900-\u097F\u093c\u094d\u0901-\u0903])\s*-\s*(?=[\u0900-\u097F])", " ", render)
+        render = compile_local_indic_script(render, add_terminal_stop=False)
+    elif use_xtts:
+        render = re.sub(r"(?<=[\u0900-\u097F\u093c\u094d\u0901-\u0903])\s*-\s*(?=[\u0900-\u097F])", " ", render)
+    elif not actual_voice.startswith("en-IN"):
+        # Microsoft Edge/Azure Hindi voices ignore hyphens inside Devanagari words; space breaks force distinct syllables
+        render = re.sub(r"(?<=[\u0900-\u097F\u093c\u094d\u0901-\u0903])\s*-\s*(?=[\u0900-\u097F])", " ", render)
+
+    render = re.sub(r"\s+", " ", render).strip() or spoken_label
+    if render and not re.search(r"[।.?!,…۔]$", render):
+        if re.search(r"[\u0600-\u06FF]", render) and actual_voice.startswith("ur-"):
+            tts_render_text = f"{render}۔"
+        elif re.search(r"[\u0900-\u097F]", render):
+            tts_render_text = f"{render}।"
+        else:
+            tts_render_text = f"{render}."
+    else:
+        tts_render_text = render
+
+    return {
+        "v_eng": v_eng,
+        "actual_voice": actual_voice,
+        "use_xtts": use_xtts,
+        "spoken_label": spoken_label,
+        "tts_render_text": tts_render_text,
+        "speed_scale": speed_scale,
+        "had_avagraha": had_avagraha,
+    }
+
+
+async def _synthesize_dry_word_audition(
+    *,
+    text_to_speak: str,
+    voice_id: str,
+    speed: float = 0.90,
+    pitch: int = -5,
+    style: str = "neutral",
+    intensity: str = "balanced",
+    faithful_candidate: bool = False,
+) -> Dict[str, Any]:
+    """
+    Shared dry single-word vocal synthesis helper (zero ambient background tracks)
+    honoring active voice profile, rate, pitch, and emotion preset.
+    When `faithful_candidate=True`, preserves candidate orthography cleanly so nuanced
+    nuqta / schwa / script differences are directly audible.
+    """
+    import asyncio
+    import hashlib
+    from pydub import AudioSegment
+    from backend.crikk_voices import find_local_clone_reference
+    from backend.emotion_engine import compute_emotion_prosody
+    from backend.talaffuz_cleaner import DEFAULT_CLEANER
+    from backend.tts_engine import (
+        is_azure_speech_available,
+        standardize_pcm_44100_mono,
+        strip_dead_air_silence,
+        synthesize_phrase_azure_tts,
+        synthesize_phrase_edge_tts,
+    )
+    from backend.voice_cloner import (
+        _prepare_xtts_terminal_text,
+        get_conditioned_voice_path,
+        is_coqui_xtts_available,
+        synthesize_with_xtts_clone,
+    )
+    from backend.voice_profiles import apply_voice_profile_acoustic_signature, get_voice_acoustic_profile
+    from backend.voice_registry import resolve_voice_info
+
+    clean_input = DEFAULT_CLEANER.clean(text_to_speak or "")
+    if not clean_input:
+        raise HTTPException(status_code=400, detail="Phonetic text is required.")
+
+    v_info = resolve_voice_info(voice_id or "hi-IN-MadhurNeural")
+    vp_sig = get_voice_acoustic_profile(v_info.get("id") or v_info.get("synthesis_voice_id") or voice_id or "hi-IN-MadhurNeural")
+
+    plan = _prepare_dry_audition_render_plan(
+        clean_input=clean_input,
+        v_info=v_info,
+        voice_id=voice_id or "hi-IN-MadhurNeural",
+        faithful_candidate=faithful_candidate,
+    )
+    v_eng = plan["v_eng"]
+    actual_voice = plan["actual_voice"]
+    use_xtts = plan["use_xtts"]
+    spoken_label = plan["spoken_label"]
+    tts_render_text = plan["tts_render_text"]
+
+    base_speed = max(0.80, min(1.25, float(speed if speed is not None else 0.90)))
+    aud_speed = max(0.75, min(1.25, base_speed * float(plan["speed_scale"])))
+    safe_pitch = max(-5, min(5, int(round(pitch if pitch is not None else -5))))
+    v_rate = int(vp_sig.get("rate_offset", v_info.get("rate_offset", 0)) or 0)
+    v_pitch = int(vp_sig.get("pitch_offset", v_info.get("pitch_offset", 0)) or 0)
+    prosody = compute_emotion_prosody(
+        emotion_key=style or "neutral",
+        intensity_key=intensity or "balanced",
+        is_misra_e_sani=False,
+        base_rate=v_rate,
+        base_pitch=v_pitch,
+        manual_speed=aud_speed,
+        manual_pitch=safe_pitch,
+    )
+
+    if use_xtts:
+        if not is_coqui_xtts_available():
+            raise HTTPException(status_code=400, detail="XTTS-v2 clone engine is unavailable for preview.")
+        slug = str(v_info.get("slug") or "dhruv")
+        ref_clip = get_conditioned_voice_path(slug) or find_local_clone_reference(slug)
+        decode_cfg = v_info.get("xtts_decode_config") or {}
+        xtts_txt = _prepare_xtts_terminal_text(tts_render_text)
+        phrase_seg = synthesize_with_xtts_clone(
+            text=xtts_txt,
+            latent_slug=slug,
+            wav_path=ref_clip,
+            temperature=prosody.xtts_temp,
+            top_k=int(decode_cfg.get("top_k", 45)),
+            top_p=float(decode_cfg.get("top_p", 0.82)),
+            repetition_penalty=float(decode_cfg.get("repetition_penalty", 8.0)),
+            length_penalty=float(decode_cfg.get("length_penalty", 1.0)),
+            speed=prosody.xtts_speed,
+            language=str(decode_cfg.get("language", "hi")),
+        )
+    elif v_eng in ("local_veena", "local_svara"):
+        from backend.local_indic_tts import apply_clean_atempo, synthesize_with_local_indic_llm
+        family = "veena" if v_eng == "local_veena" else "svara"
+        phrase_seg = await asyncio.to_thread(
+            synthesize_with_local_indic_llm,
+            family=family,
+            speaker=actual_voice,
+            text=tts_render_text,
+            emotion_key=style or "neutral",
+        )
+        phrase_seg = apply_clean_atempo(phrase_seg, aud_speed)
+    elif v_eng == "azure_speech" and is_azure_speech_available():
+        phrase_seg = synthesize_phrase_azure_tts(
+            text=tts_render_text,
+            voice=actual_voice,
+            rate_str=prosody.rate_str,
+            pitch_str=prosody.pitch_str,
+            volume_str=getattr(prosody, "vol_str", "+0%"),
+        )
+    else:
+        synth_voice = "hi-IN-MadhurNeural" if actual_voice == "jay-poetic-ai" else actual_voice
+        phrase_seg = await synthesize_phrase_edge_tts(
+            text=tts_render_text,
+            voice=synth_voice,
+            rate_str=prosody.rate_str,
+            pitch_str=prosody.pitch_str,
+            volume_str=getattr(prosody, "vol_str", "+0%"),
+            source_text=spoken_label,
+        )
+
+    keep_tail = 160 if plan["had_avagraha"] else 120
+    phrase_seg = strip_dead_air_silence(
+        standardize_pcm_44100_mono(phrase_seg),
+        keep_tail_ms=keep_tail,
+        silence_thresh=-54,
+    )
+    phrase_seg = apply_voice_profile_acoustic_signature(phrase_seg, v_info, using_xtts=use_xtts)
+    # 150ms silence lead-in & lead-out micro-padding prevents initial/final phoneme clipping in browser playback
+    pad_lead = AudioSegment.silent(duration=150, frame_rate=phrase_seg.frame_rate).set_channels(phrase_seg.channels).set_sample_width(phrase_seg.sample_width)
+    pad_tail = AudioSegment.silent(duration=150, frame_rate=phrase_seg.frame_rate).set_channels(phrase_seg.channels).set_sample_width(phrase_seg.sample_width)
+    phrase_seg = pad_lead + phrase_seg + pad_tail
+
+    safe_hash = hashlib.sha256(
+        f"{voice_id}_{actual_voice}_{aud_speed:.2f}_{safe_pitch}_{style}_{intensity}_{tts_render_text}".encode("utf-8")
+    ).hexdigest()[:14]
+    ts_ms = int(time.time() * 1000)
+    out_file = EXPORTS_DIR / f"word_preview_{safe_hash}.mp3"
+    phrase_seg.export(str(out_file), format="mp3", bitrate="192k")
+
+    return {
+        "success": True,
+        "spoken": spoken_label,
+        "tts_render_text": tts_render_text,
+        "voice_id": v_info.get("id") or voice_id,
+        "voice_engine": v_eng,
+        "rate": base_speed,
+        "pitch": safe_pitch,
+        "style": style,
+        "dry_vocal": True,
+        "lead_pad_ms": 150,
+        "tail_pad_ms": 150,
+        "audio_url": f"/exports/{out_file.name}?v={ts_ms}",
+    }
+
+
+@app.post("/api/phonetics/suggest")
+async def api_phonetics_suggest(req: PhoneticsSuggestRequest):
+    """Generates 4-5 TTS-playable Hindustani acoustic pronunciation candidates for Hindi/Urdu/Hinglish."""
+    from backend.phonetic_memory import suggest_phonetic_candidates
+    try:
+        from backend.urdu_tutor import get_tutor_entry, lookup_urdu_tutor_word
+        if not get_tutor_entry(req.word or ""):
+            await asyncio.wait_for(
+                asyncio.to_thread(lookup_urdu_tutor_word, req.word or "", fetch_online=True, auto_learn=True),
+                timeout=3.0,
+            )
+    except Exception:
+        pass
+    res = suggest_phonetic_candidates(
+        word=req.word,
+        context_line=req.context_line or "",
+        voice_engine=req.voice_engine or "",
+        voice_id=req.voice_id or "",
+    )
+    return res
+
+
+@app.get("/api/tutor/status")
+async def api_tutor_status():
+    """Returns Online Urdu Tutor vocabulary counts, recent auto-learned words, and synced voices."""
+    from backend.urdu_tutor import get_urdu_tutor_status
+    return get_urdu_tutor_status()
+
+
+@app.post("/api/tutor/lookup")
+async def api_tutor_lookup(req: UrduTutorLookupRequest):
+    """Consults Online Urdu Tutor for a single word and trains all 21 voices if discovered."""
+    from backend.urdu_tutor import lookup_urdu_tutor_word
+    return await asyncio.to_thread(
+        lookup_urdu_tutor_word,
+        req.word,
+        fetch_online=True if req.fetch_online is None else bool(req.fetch_online),
+        auto_learn=True if req.auto_learn is None else bool(req.auto_learn),
+    )
+
+
+@app.post("/api/tutor/self-learn")
+async def api_tutor_self_learn(req: UrduTutorSelfLearnRequest):
+    """Runs an active Online Urdu Tutor batch self-learning cycle on the provided poetry script."""
+    from backend.urdu_tutor import self_learn_from_text
+    return await asyncio.to_thread(
+        self_learn_from_text,
+        req.script or "",
+        fetch_online=True if req.fetch_online is None else bool(req.fetch_online),
+        auto_save=True if req.auto_save is None else bool(req.auto_save),
+        source=req.source or "studio_manual",
+    )
+
+
+@app.delete("/api/tutor/word")
+async def api_tutor_delete_word(word: str = Query(...)):
+    """Removes an auto-learned Urdu tutor rule and updates all downstream voice caches."""
+    from backend.urdu_tutor import delete_tutor_learned_word
+    return delete_tutor_learned_word(word)
+
+
+@app.post("/api/phonetics/memory")
+async def api_phonetics_memory_save(req: PhoneticsMemoryCreateRequest):
+    """Saves a verified word -> phonetic_tts rule persistently (JSON + SQLite) and busts caches."""
+    from backend.phonetic_memory import save_memory_rule
+    orig = (req.original or req.original_word or "").strip()
+    phon = (req.phonetic_tts or req.verified_phonetic or "").strip()
+    try:
+        return save_memory_rule(
+            original_word=orig,
+            verified_phonetic=phon,
+            rule_note=req.rule_note,
+            voice_locale=req.voice_locale,
+            language=req.language,
+            script=req.script,
+            voice_engine=req.voice_engine,
+            voice_id=req.voice_id,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@app.put("/api/phonetics/memory/{rule_id}")
+async def api_phonetics_memory_update(rule_id: str, req: PhoneticsMemoryUpdateRequest):
+    """Updates an existing Pronunciation Memory rule in JSON + SQLite and busts caches."""
+    from backend.phonetic_memory import update_memory_rule
+    new_phon = (req.phonetic_tts or req.verified_phonetic or "").strip()
+    try:
+        res = update_memory_rule(
+            rule_id=rule_id,
+            phonetic_tts=new_phon,
+            original=req.original or req.original_word,
+            rule_note=req.rule_note,
+            voice_locale=req.voice_locale,
+            voice_engine=req.voice_engine,
+            voice_id=req.voice_id,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    if not res.get("updated"):
+        raise HTTPException(status_code=404, detail=f"Memory rule '{rule_id}' not found.")
+    return res
+
+
+@app.get("/api/phonetics/memory")
+async def api_phonetics_memory_list():
+    """Lists all persisted Pronunciation Memory entries."""
+    from backend.phonetic_memory import list_memory_rules
+    items = list_memory_rules()
+    return {"success": True, "items": items, "count": len(items)}
+
+
+@app.delete("/api/phonetics/memory/{rule_id}")
+async def api_phonetics_memory_delete(rule_id: str):
+    """Deletes a persisted Pronunciation Memory entry by id and clears caches."""
+    from backend.phonetic_memory import delete_memory_rule
+    res = delete_memory_rule(rule_id)
+    if not res.get("deleted"):
+        raise HTTPException(status_code=404, detail=f"Memory rule '{rule_id}' not found.")
+    return res
+
+
+@app.post("/api/tts/preview-word")
+async def api_tts_preview_word(req: TtsWordPreviewRequest):
+    """
+    Single-word dry vocal audition endpoint using active voice_id, rate, pitch, and style.
+    Bypasses ambient background tracks so nuqta/schwa distinctions remain crystal clear.
+    """
+    try:
+        result = await _synthesize_dry_word_audition(
+            text_to_speak=req.phonetic_text,
+            voice_id=req.voice_id or "hi-IN-MadhurNeural",
+            speed=req.rate if req.rate is not None else 0.90,
+            pitch=req.pitch if req.pitch is not None else -5,
+            style=req.style or "neutral",
+            intensity=req.intensity or "balanced",
+            faithful_candidate=True,
+        )
+        return {**result, "phonetic_text": req.phonetic_text}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Word audition failed: {str(e)}")
+
+
 @app.post("/api/voice/preview-word")
 async def api_voice_preview_word(req: VoiceWordPreviewRequest):
     """
     Auditions a word or corrected pronunciation in the currently selected voice and active emotion.
     """
-    from backend.voice_registry import resolve_voice_info
-    from backend.reader_accent import prepare_professional_reading
-    from backend.tts_engine import synthesize_phrase_edge_tts
-    from backend.emotion_engine import compute_emotion_prosody
-    import hashlib
-
     v_id = req.voice_id or req.voice or "hi-IN-MadhurNeural"
-    v_info = resolve_voice_info(v_id)
-    actual_voice = v_info.get("synthesis_voice_id", v_id)
-
     text_to_speak = (req.pronunciation or req.word).strip()
     if not text_to_speak:
         raise HTTPException(status_code=400, detail="Word text is required.")
 
-    # Prepare through unified Professional Reader Engine
-    prepared_text, _ = prepare_professional_reading(text_to_speak, v_info)
-
-    _, _, rate_str, pitch_str, _, _ = compute_emotion_prosody(
-        emotion_key=req.emotion or "neutral",
-        intensity_key="balanced",
-        is_misra_e_sani=False,
-        manual_speed=0.95,
-        manual_pitch=-1
-    )
-
     try:
-        from backend.voice_profiles import apply_voice_profile_acoustic_signature
-        v_eng = str(v_info.get("engine") or "")
-        if v_eng in ("local_veena", "local_svara"):
-            import asyncio
-            from backend.local_indic_tts import synthesize_with_local_indic_llm
-            family = "veena" if v_eng == "local_veena" else "svara"
-            phrase_seg = await asyncio.to_thread(
-                synthesize_with_local_indic_llm,
-                family=family,
-                speaker=actual_voice,
-                text=prepared_text,
-                emotion_key=req.emotion or "neutral",
-            )
-        else:
-            synth_voice = "hi-IN-MadhurNeural" if actual_voice == "jay-poetic-ai" else actual_voice
-            phrase_seg = await synthesize_phrase_edge_tts(
-                text=prepared_text,
-                voice=synth_voice,
-                rate_str=rate_str,
-                pitch_str=pitch_str
-            )
-        phrase_seg = apply_voice_profile_acoustic_signature(phrase_seg, v_info)
-
-        safe_hash = hashlib.sha256(f"{v_id}_{req.emotion}_{prepared_text}".encode("utf-8")).hexdigest()[:12]
-        out_file = EXPORTS_DIR / f"word_preview_{safe_hash}.mp3"
-        phrase_seg.export(str(out_file), format="mp3", bitrate="192k")
-
+        result = await _synthesize_dry_word_audition(
+            text_to_speak=text_to_speak,
+            voice_id=v_id,
+            speed=0.95,
+            pitch=-1,
+            style=req.emotion or "neutral",
+            intensity="balanced",
+            faithful_candidate=False,
+        )
         return {
-            "success": True,
+            **result,
             "word": req.word,
             "pronunciation": req.pronunciation,
-            "spoken": prepared_text,
             "voice": v_id,
-            "audio_url": f"/exports/{out_file.name}"
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Word preview failed: {str(e)}")
 
@@ -650,22 +1376,94 @@ async def api_get_jay_profile():
         **prof
     }
 
+def _resolve_safe_feedback_audio(audio_url: Optional[str]):
+    """Safely maps a studio audio URL inside static/output or exports plus its dry flow snapshot."""
+    from urllib.parse import urlparse
+    from backend.tts_engine import get_dry_rhythm_snapshot
+
+    if not audio_url:
+        return None, None
+    raw_path = urlparse(str(audio_url)).path
+    fname = Path(raw_path).name
+    if not fname:
+        return None, None
+
+    snap = get_dry_rhythm_snapshot(fname)
+    for base_dir in (STATIC_DIR / "output", EXPORTS_DIR):
+        base_res = base_dir.resolve()
+        cand = (base_res / fname).resolve()
+        if str(cand).startswith(str(base_res)) and cand.exists() and cand.is_file():
+            return cand, snap
+    return None, snap
+
+
 @app.post("/api/jay/feedback")
 async def api_jay_feedback(req: JayFeedbackRequest):
     """
-    Explicit Reinforcement for Jay:
-    - 'reinforce': Locks winning speed/pitch parameters, boosts confidence, increments level.
-    - 'retune': Generates a distinct alternate poetic cadence candidate.
+    Explicit Reinforcement & Post-Retune Verification for Jay:
+    - 'retune': Retunes Jay's phonetics & generates deeper poetic cadence weights.
+    - 'reinforce' / 'perfect': Verifies acoustic rhythm flow & phonetics after retuning first,
+      locking reinforcement only when flow passes.
     """
+    from backend.rhythmic_learner import apply_user_cadence_feedback, verify_rhythm_flow
+
     try:
+        audio_path, snap = _resolve_safe_feedback_audio(req.audio_url)
+        jay_meta = {"id": "jay-poetic-ai", "engine": "edge_tts", "synthesis_voice_id": "hi-IN-MadhurNeural", "language": "Hindi"}
+        act = (req.action or "").strip().lower()
+        effective_text = (req.script or "").strip() or ((snap or {}).get("full_script") or "")
+
+        if act in ("reinforce", "perfect"):
+            flow_res = verify_rhythm_flow(
+                audio_path=audio_path,
+                full_text=effective_text,
+                voice_id="jay-poetic-ai",
+                voice_meta=jay_meta,
+                dry_snapshot=snap,
+            )
+            if flow_res["flow_passed"]:
+                result = jay_instance.process_feedback(
+                    action="reinforce",
+                    style_key=req.style or "late_night_mehfil",
+                    manual_speed=req.speed,
+                    manual_pitch=req.pitch,
+                    score=flow_res.get("score") or req.score,
+                )
+            else:
+                result = {
+                    "success": True,
+                    "action": "reinforce",
+                    "message": flow_res["verdict_summary"],
+                    "profile": jay_instance.get_profile(),
+                }
+            return {
+                **result,
+                "reinforced": bool(flow_res["flow_passed"]),
+                "flow_passed": bool(flow_res["flow_passed"]),
+                "flow_check": flow_res,
+                "rhythm_critique": flow_res.get("rhythm_critique"),
+                "phonetic_check": flow_res.get("phonetic_check"),
+                "message": flow_res["verdict_summary"],
+            }
+
+        cadence_res = apply_user_cadence_feedback(
+            "jay-poetic-ai",
+            "retune",
+            script_text=effective_text,
+            voice_meta=jay_meta,
+        )
         result = jay_instance.process_feedback(
-            action=req.action,
+            action=act,
             style_key=req.style or "late_night_mehfil",
             manual_speed=req.speed,
             manual_pitch=req.pitch,
-            score=req.score
+            score=req.score,
         )
-        return result
+        return {
+            **result,
+            "retuned_phonetics": True,
+            "phonetic_check": cadence_res.get("phonetic_check"),
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -727,16 +1525,60 @@ async def api_jay_reset():
 @app.post("/api/rhythm/feedback")
 async def api_rhythm_feedback(req: RhythmFeedbackRequest):
     """
-    User reinforcement endpoint:
-    - 'perfect': Reinforces the current cadence profile parameters.
-    - 'retune': Nudges profile parameters towards deeper poetic dramatic cadence.
+    User reinforcement & post-retune verification endpoint:
+    - 'retune': Retunes phonetics deeply + nudges cadence parameters toward poetic flow.
+    - 'perfect': Verifies acoustic rhythm flow & phonetics on the synthesized take before reinforcing.
     """
+    from backend.voice_registry import resolve_voice_info
+
     try:
-        updated = apply_user_cadence_feedback(req.voice_id, req.action)
+        audio_path, snap = _resolve_safe_feedback_audio(req.audio_url)
+        v_meta = resolve_voice_info(req.voice_id)
+        effective_text = (req.script or "").strip() or ((snap or {}).get("full_script") or "")
+        online_tutor_res = None
+        if req.action == "retune" and effective_text:
+            try:
+                from backend.urdu_tutor import self_learn_from_text
+                online_tutor_res = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self_learn_from_text,
+                        effective_text,
+                        fetch_online=True,
+                        auto_save=True,
+                        source="retune_online_tutor",
+                    ),
+                    timeout=4.5,
+                )
+            except Exception:
+                online_tutor_res = None
+        res = apply_user_cadence_feedback(
+            req.voice_id,
+            req.action,
+            audio_path=audio_path,
+            script_text=effective_text,
+            voice_meta=v_meta,
+            dry_snapshot=snap,
+        )
+        flow_check = res.get("flow_check") or {}
+        phon_check = res.get("phonetic_check") or flow_check.get("phonetic_check")
+        msg = (
+            flow_check.get("verdict_summary")
+            if req.action == "perfect" and flow_check.get("verdict_summary")
+            else f"Retuned phonetics & cadence profile for {req.voice_id}."
+            if req.action == "retune"
+            else f"Updated cadence learning profile for {req.voice_id}."
+        )
         return {
             "success": True,
-            "message": f"Successfully updated cadence learning profile for {req.voice_id}.",
-            "profile": updated
+            "message": msg,
+            "profile": res["profile"],
+            "reinforced": res.get("reinforced", False),
+            "retuned_phonetics": res.get("retuned_phonetics", False),
+            "flow_passed": flow_check.get("flow_passed"),
+            "flow_check": flow_check or None,
+            "rhythm_critique": flow_check.get("rhythm_critique"),
+            "phonetic_check": phon_check,
+            "urdu_tutor_report": online_tutor_res or res.get("urdu_tutor_report"),
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

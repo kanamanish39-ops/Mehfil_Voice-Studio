@@ -58,8 +58,16 @@ body {
   background-image: 
     radial-gradient(circle at 50% 20%, #F5EDE2 0%, #E7D9C6 100%),
     repeating-radial-gradient(circle at 17% 23%, rgba(122, 104, 88, 0.02) 0px, rgba(122, 104, 88, 0.02) 1px, transparent 1px, transparent 4px);
-  background-attachment: fixed;
+  background-attachment: scroll;
   min-height: 100vh;
+  min-block-size: 100dvh;
+  overflow-wrap: break-word;
+}
+
+@media (min-width: 1024px) and (min-height: 680px) {
+  body {
+    background-attachment: fixed;
+  }
 }
 
 /* Typography Classes */
@@ -138,10 +146,6 @@ body {
       grid-template-rows: minmax(0, 1fr);
     }
   }
-}
-
-.shayari-quick-shift:not(.hidden) {
-  display: inline-flex;
 }
 
 .shayari-pane-header:not(.hidden) {
@@ -645,29 +649,36 @@ input:user-invalid, select:user-invalid {
 }
 
 #shayariPostCanvasWrap[data-post-theme="custom"] {
-  background-size: cover;
+  background-size: contain;
+  background-repeat: no-repeat;
   background-position: center;
 }
 
+#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-fit="cover"] {
+  background-size: cover;
+}
+
 #shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"] {
+  background-color: #120D0B;
   --post-ink: #FAF6EE;
   --post-muted: #E2D5C3;
   --post-accent: #F59E0B;
   --post-border: rgba(245, 158, 11, 0.45);
   --post-rule: rgba(255, 255, 255, 0.08);
-  --post-pane-bg: rgba(15, 11, 10, 0.72);
+  --post-pane-bg: rgba(15, 11, 10, calc(0.32 + 0.44 * var(--custom-bg-fade, 0.15)));
   color-scheme: only dark;
   color: var(--post-ink);
   caret-color: var(--post-ink);
 }
 
 #shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="parchment"] {
+  background-color: #EFE5D8;
   --post-ink: #1F1A17;
   --post-muted: #5C4B3E;
   --post-accent: #9A3412;
   --post-border: rgba(154, 52, 18, 0.45);
   --post-rule: rgba(154, 52, 18, 0.08);
-  --post-pane-bg: rgba(250, 246, 238, 0.88);
+  --post-pane-bg: rgba(250, 246, 238, calc(0.48 + 0.40 * var(--custom-bg-fade, 0.15)));
   color-scheme: light;
   color: var(--post-ink);
   caret-color: var(--post-ink);
@@ -679,15 +690,23 @@ input:user-invalid, select:user-invalid {
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  transition: background-color 0.2s ease;
+  transition: background 0.18s ease;
 }
 
 #shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"]::before {
-  background: radial-gradient(circle at 50% 45%, rgba(12, 9, 8, 0.52) 0%, rgba(10, 7, 6, 0.72) 100%);
+  background: radial-gradient(
+    circle at 50% 45%,
+    rgba(12, 9, 8, calc(0.56 * var(--custom-bg-fade, 0.15))) 0%,
+    rgba(10, 7, 6, calc(0.80 * var(--custom-bg-fade, 0.15))) 100%
+  );
 }
 
 #shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="parchment"]::before {
-  background: radial-gradient(circle at 50% 45%, rgba(250, 246, 238, 0.78) 0%, rgba(239, 229, 216, 0.88) 100%);
+  background: radial-gradient(
+    circle at 50% 45%,
+    rgba(250, 246, 238, calc(0.80 * var(--custom-bg-fade, 0.15))) 0%,
+    rgba(239, 229, 216, calc(0.92 * var(--custom-bg-fade, 0.15))) 100%
+  );
 }
 
 #shayariPostCanvasWrap > * {
@@ -755,5 +774,270 @@ input:user-invalid, select:user-invalid {
 #shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"] .post-signature-bar input::placeholder {
   color: rgba(245, 239, 230, 0.48);
 }
+
+/* ==========================================================================
+   Responsive Cockpit Proportions & Multi-Viewport Fit (Mobile to Widescreen)
+   ========================================================================== */
+
+/* Natural mobile & tablet flow: generous editor & unobstructed emotion list */
+.shayari-columns-grid {
+  min-block-size: 170px;
+}
+
+.shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)),
+.shayari-columns-grid.is-split {
+  min-block-size: 270px;
+}
+
+@media (min-width: 640px) {
+  .shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)),
+  .shayari-columns-grid.is-split {
+    min-block-size: 195px;
+  }
+}
+
+/* Desktop & laptop single-screen cockpit (>= 1024px wide and >= 680px tall):
+   - Voice & Engine: strict 30% vertical track
+   - Emotion (Reciting Style): strict 30% vertical track
+   - Speed & Pitch: compacted & pushed immediately below Emotion
+   - Recite Generator & quick feedback dock: room reserved right underneath CTA */
+@media (min-width: 1024px) and (min-height: 680px) {
+  body.studio-cockpit-body {
+    block-size: 100vh;
+    block-size: 100dvh;
+    overflow: hidden;
+  }
+
+  body.studio-cockpit-body > main {
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .shayari-columns-grid,
+  .shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)),
+  .shayari-columns-grid.is-split {
+    min-block-size: 0;
+  }
+
+  #rightCockpitColumn {
+    block-size: 100%;
+    min-block-size: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  #rightCockpitColumn > .studio-pane-30 {
+    flex: 0 0 30%;
+    block-size: 30%;
+    min-block-size: 0;
+    max-block-size: 30%;
+  }
+
+  #speedPitchCard {
+    flex: 0 0 auto;
+    padding: 0.55rem 0.75rem;
+  }
+
+  #speedPitchCard input[type="range"] {
+    block-size: 1.05rem;
+  }
+
+  #reciteActionsBlock {
+    flex: 1 1 0%;
+    min-block-size: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    overflow-y: auto;
+    padding-block-end: 0.25rem;
+  }
+}
+
+/* Very short desktop / docked-DevTools viewports (< 680px tall):
+   Unlock page scroll and keep Voice & Emotion crisp without crushing */
+@media (min-width: 1024px) and (max-height: 679px) {
+  body.studio-cockpit-body {
+    block-size: auto;
+    min-block-size: 100dvh;
+    overflow-y: auto;
+  }
+
+  #voiceEngineCard,
+  #emotionEngineContainer {
+    min-block-size: 205px;
+  }
+}
+
+/* Safe-area spacing & touch-friendly minimum hit sizing on coarse pointers */
+@media (pointer: coarse) {
+  :where(#voiceEngineCard button, #emotionEngineContainer button, #soundscapeGridList button, #reciteActionsBlock button, header button) {
+    min-block-size: 32px;
+  }
+
+  #reciteActionsBlock > div:first-child button {
+    min-block-size: 44px;
+  }
+
+  input[type="range"] {
+    --slider-thumb-size: 1.15rem;
+    block-size: 1.5rem;
+  }
+}
+
+/* Guard horizontal text/word overflow inside flex & grid children down to 320px */
+main,
+section,
+dialog {
+  min-inline-size: 0;
+}
+
+dialog {
+  max-inline-size: calc(100vw - 1rem);
+}
+
+/* ==========================================================================
+   Master Recitation Stage: Pronunciation Trainer & Phonetic Memory
+   ========================================================================== */
+.phonetic-option-row {
+  background-color: var(--studio-surface);
+  border: 1px solid var(--studio-border);
+  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.phonetic-option-row:hover {
+  background-color: #FCF9F2;
+  border-color: rgba(154, 52, 18, 0.45);
+}
+
+.phonetic-option-row:has(input[type="radio"]:checked) {
+  background-color: rgba(154, 52, 18, 0.08);
+  border-color: var(--studio-accent);
+  box-shadow: 0 0 0 1px rgba(154, 52, 18, 0.45);
+}
+
+.phonetic-audition-btn {
+  min-inline-size: 32px;
+  min-block-size: 28px;
+}
+
+.phonetic-audition-btn.is-playing {
+  background-color: var(--studio-accent) !important;
+  color: var(--studio-accent-contrast) !important;
+  border-color: var(--studio-accent-hover) !important;
+}
+
+.phonetic-audition-btn.is-loading {
+  opacity: 0.85;
+  cursor: wait;
+}
+
+.phonetic-memory-edit-box {
+  background-color: var(--studio-paper);
+  border: 1px dashed rgba(154, 52, 18, 0.45);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes phoneticPulseRing {
+    0% { box-shadow: 0 0 0 0 rgba(154, 52, 18, 0.45); }
+    70% { box-shadow: 0 0 0 6px rgba(154, 52, 18, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(154, 52, 18, 0); }
+  }
+  .phonetic-audition-btn.is-playing {
+    animation: phoneticPulseRing 1.2s ease-out infinite;
+  }
+}
+
+#saveVoiceMemoryBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  filter: grayscale(0.2);
+}
+
+/* Custom BG Photo Intensity Controls & Scrim Readability */
+#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"] .poetry-editor {
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.72), 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+
+#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="parchment"] .poetry-editor {
+  text-shadow: 0 1px 8px rgba(250, 246, 238, 0.88), 0 0 2px rgba(250, 246, 238, 0.95);
+}
+
+.custom-bg-fade-btn.is-active {
+  background-color: #9A3412;
+  color: #FAF6EE;
+  box-shadow: 0 1px 2px rgba(154, 52, 18, 0.28);
+}
+
+.custom-bg-fade-btn:focus-visible {
+  outline: 2px solid #9A3412;
+  outline-offset: 1px;
+}
+
+#customBgIntensitySlider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  accent-color: #9A3412;
+  height: 16px;
+  vertical-align: middle;
+}
+
+#customBgIntensitySlider::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    #9A3412 0%,
+    #9A3412 var(--slider-progress, 85%),
+    #D6C7B2 var(--slider-progress, 85%),
+    #D6C7B2 100%
+  );
+}
+
+#customBgIntensitySlider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -4.5px;
+  border-radius: 9999px;
+  background: #FAF6EE;
+  border: 2px solid #9A3412;
+  box-shadow: 0 1px 3px rgba(31, 26, 23, 0.25);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+#customBgIntensitySlider:hover::-webkit-slider-thumb {
+  transform: scale(1.08);
+}
+
+#customBgIntensitySlider::-moz-range-track {
+  height: 5px;
+  border-radius: 9999px;
+  background: #D6C7B2;
+}
+
+#customBgIntensitySlider::-moz-range-progress {
+  height: 5px;
+  border-radius: 9999px;
+  background: #9A3412;
+}
+
+#customBgIntensitySlider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #FAF6EE;
+  border: 2px solid #9A3412;
+  box-shadow: 0 1px 3px rgba(31, 26, 23, 0.25);
+}
+
+#customBgIntensitySlider:focus-visible {
+  outline: 2px solid #9A3412;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+
 
 

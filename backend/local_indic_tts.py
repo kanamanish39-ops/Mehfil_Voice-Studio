@@ -298,7 +298,7 @@ def _split_long_clause(text: str, max_chars: int = 125) -> List[str]:
     if len(clean) <= max_chars:
         return [clean] if clean else []
 
-    clauses = [c.strip() for c in re.split(r"(?<=[,;।.!?\-–—])\s+", clean) if c.strip()]
+    clauses = [c.strip() for c in re.split(r"(?<=[,;।.!?\-–—…])\s+", clean) if c.strip()]
     if len(clauses) <= 1:
         words = clean.split(" ")
         mid = len(words) // 2
@@ -358,14 +358,19 @@ def apply_clean_atempo(segment: AudioSegment, speed_factor: float) -> AudioSegme
 
 
 def _normalize_attempt_clause(chunk: str) -> str:
-    """Ensures an utterance clause closes cleanly with terminal punctuation (never ellipses or dangling commas)."""
-    stripped = (chunk or "").strip()
+    """Ensures an utterance clause closes cleanly with terminal punctuation and maps poetic ellipses to breath commas."""
+    stripped = re.sub(r"[\u200b\ufeff\u200e\u200f]", "", chunk or "").strip()
     if not stripped:
         return stripped
+    stripped = re.sub(r"^[,;:\-–—…\s]+", "", stripped).strip()
     stripped = re.sub(r"(?:[,;:\-]+|\.{2,}|…+)$", "", stripped).strip()
-    if stripped and stripped[-1] not in ("।", ".", "!", "?"):
+    # Replace internal poetic ellipses with crisp comma breaths so Veena/Svara pause smoothly without OOV tokens
+    stripped = re.sub(r"(?:\.{2,}|…)\s*", ", ", stripped)
+    if re.search(r"[\u0900-\u097F]\.$", stripped):
+        stripped = f"{stripped[:-1]}।"
+    elif stripped and stripped[-1] not in ("।", ".", "!", "?"):
         stripped = f"{stripped}।" if re.search(r"[\u0900-\u097F]", stripped) else f"{stripped}."
-    return stripped
+    return re.sub(r"\s+", " ", stripped).strip()
 
 
 def _has_snac_loop(snac_tokens: List[int], audio_len_samples: int, chunk_text: str) -> bool:
@@ -463,7 +468,8 @@ def synthesize_with_local_indic_llm(
 
         for idx, chunk in enumerate(chunks):
             t0 = time.time()
-            min_samples_expected = 7200 if len(chunk) >= 12 else 1600
+            n_compact = len(re.sub(r"\s+", "", chunk or ""))
+            min_samples_expected = max(7200, min(14400, n_compact * 1200))
             best_audio_np: Optional[np.ndarray] = None
             best_snac_count = 0
             best_score = -1.0
@@ -549,8 +555,13 @@ def synthesize_with_local_indic_llm(
                 dur_ok = True
                 if valid_len and speaker == "kavya" and anchor_turn:
                     nch = len(re.sub(r"[\s।.,!?\-]", "", attempt_chunk))
-                    d_lo = max(0.85, nch * 0.042)
-                    d_hi = max(2.45, nch * 0.098 + 0.48)
+                    d_lo = max(0.45, nch * 0.042)
+                    if nch <= 7:
+                        d_hi = max(0.95, nch * 0.115 + 0.34)
+                    elif nch < 14:
+                        d_hi = max(1.15, nch * 0.115 + 0.40)
+                    else:
+                        d_hi = max(2.10, nch * 0.098 + 0.48)
                     dur_ok = (d_lo <= dur_sec <= d_hi)
                 in_ideal_f0 = True
                 score = 1.0 if (valid_len and not has_loop) else (0.2 if audio_np is not None else -1.0)
@@ -601,6 +612,7 @@ def synthesize_with_local_indic_llm(
             if len(out_seg) == 0:
                 out_seg = seg
             else:
-                out_seg = out_seg + AudioSegment.silent(duration=180, frame_rate=44100).set_channels(1) + seg
+                inter_ms = 320 if emo_low in ("sad", "romantic", "calm", "whispering", "fearful", "serious") else 180
+                out_seg = out_seg + AudioSegment.silent(duration=inter_ms, frame_rate=44100).set_channels(1) + seg
 
     return out_seg

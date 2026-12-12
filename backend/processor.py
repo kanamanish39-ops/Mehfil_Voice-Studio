@@ -396,16 +396,19 @@ def apply_urdu_talaffuz_dictionary(text: str) -> str:
 
 def transliterate_to_devanagari(text: str) -> str:
     """
-    Stage 1: Casual Hinglish-to-Devanagari Engine.
-    Converts Roman/Hinglish poetry into authentic Devanagari using the master poetic
-    lexicon and deterministic phonetic transliteration. Preserves all line breaks and punctuation.
-    Guarantees ZERO English characters remain, preventing neural TTS from omitting words.
+    Stage 1: 4-Tier Context-Aware Hinglish-to-Devanagari Engine.
+    Converts Roman/Hinglish poetry into nuqta-exact Devanagari line-by-line while keeping
+    true English clauses safe and preserving all line breaks and punctuation.
     """
     if not is_latin_or_hinglish(text):
         return normalize_nuqtas(apply_urdu_talaffuz_dictionary(text))
 
-    from backend.hinglish_master_vocab import convert_hinglish_to_devanagari
-    converted = convert_hinglish_to_devanagari(text)
+    from backend.hinglish_engine import transliterate_hinglish_line
+    converted_lines = [
+        transliterate_hinglish_line(line, target_script="hindi") if line.strip() else ""
+        for line in text.splitlines()
+    ]
+    converted = "\n".join(converted_lines)
     return normalize_nuqtas(apply_urdu_talaffuz_dictionary(converted))
 
 # Crikk-Style 12-Emotion Profiles & Poet Reciter Styles (अंदाज़-ए-बयाँ)
@@ -449,6 +452,7 @@ def parse_into_recitation_units(formatted_text: str, is_auto_format: bool = True
 
     When is_auto_format is False, lines are kept verbatim from user text without altering words.
     """
+    formatted_text = re.sub(r"[\u200b\ufeff\u200e\u200f]", "", formatted_text or "")
     units = []
     stanzas = [s.strip() for s in formatted_text.split("\n\n") if s.strip()]
     if not stanzas:
@@ -593,7 +597,7 @@ URDU_POETIC_DICTIONARY: dict[str, str] = {
     'ख़्वाब': 'خواب', 'ख़्वाबों': 'خوابوں', 'ख़याल': 'خیال', 'ख़यालों': 'خیالوں', 'ख़ुदा': 'خدا', 'ग़म': 'غم',
     'ग़मों': 'غموں', 'ग़लत': 'غلط', 'फ़िक्र': 'فکر', 'अफ़सोस': 'افسوس', 'वफ़ा': 'وفا', 'बेवफ़ा': 'بے وفا',
     'बेवफ़ाई': 'بے وفائی', 'इश्क़': 'عشق', 'शौक़': 'شوق', 'क़यामत': 'قیامت', 'क़रीब': 'قریب', 'क़दम': 'قدم',
-    'क़सम': 'قسم', 'क़िस्मत': 'قسمت', 'हक़': 'حق', 'वक़्त': 'وقت', 'हक़ीक़त': 'حقیقت', 'मौक़ा': 'موقع',
+    'क़सम': 'قسم', 'क़िस्मत': 'قسمت', 'क़ाबिल': 'قابل', 'हक़': 'حق', 'वक़्त': 'وقت', 'हक़ीक़त': 'حقیقت', 'मौक़ा': 'موقع',
     'कहने': 'کہنے', 'कहा': 'کہا', 'खो': 'کھو', 'फ़ना': 'فنا', 'शिकायत': 'شکایت', 'मलाल': 'ملال',
     'कोने': 'کونے', 'एक': 'ایک', 'दो': 'دو', 'तीन': 'تین', 'चार': 'چار', 'बयाँ': 'بیاں', 'शायरी': 'شاعری',
     'शायर': 'شاعر', 'महफ़िल': 'محفل', 'ख़ामोशियाँ': 'خاموشیاں', 'आँखों': 'آنکھوں',
@@ -645,10 +649,14 @@ URDU_POETIC_DICTIONARY: dict[str, str] = {
     'वजह': 'وجہ', 'सुबह': 'صبح', 'शाम': 'شام', 'ख़त्म': 'ختم', 'खत्म': 'ختم',
     'मुस्कुरा': 'مسکرا', 'भरोसा': 'بھروسہ', 'अँधेरा': 'اندھیرا', 'रोशनी': 'روشنی',
     'रहम': 'رحم', 'रहमत': 'رحمت', 'बेहतर': 'بہتر', 'मेहरबान': 'مہربان',
+    'बेरहम': 'بے رحم', 'बे-रहम': 'بے رحم', 'बेरह्म': 'بے رحم', 'बे-रह्म': 'بے رحم',
+    'बेरेह्म': 'بے رحم', 'बेरेहम': 'بے رحم', 'बेरैह्म': 'بے رحم', 'बेरैहेम': 'بے رحم',
     'राहों': 'راہوں', 'साँसों': 'سانسوں', 'बाहों': 'باہوں', 'सहर': 'سحر', 'ज़हर': 'زہر',
     'क़ब्र': 'قبر', 'कब्र': 'قبر', 'कफ़न': 'کفن', 'कफन': 'کفن', 'शुक्र': 'شکر', 'सब्र': 'صبر', 'सब्रों': 'صبروں', 'उम्र': 'عمر',
     # Poetic nouns, conjunctive participles & common ambiguous Hindi-Urdu words
     'लम्हा': 'لمحہ', 'लम्हों': 'لمحوں', 'लम्हे': 'لمحے',
+    'भुलाने': 'بھلانے', 'जलाने': 'جلانے', 'कोशिश': 'کوشش',
+    'मसरूफ़': 'مصروف', 'मसरूफ': 'مصروف', 'आईने': 'آئینے', 'आईना': 'آئینہ',
     'हसीं': 'حَسین', 'हसीन': 'حَسین', 'जबीं': 'جبیں', 'यक़ीं': 'یقین', 'यक़ीन': 'یقین', 'यकीं': 'یقین', 'यकीन': 'یقین',
     'उम्मीद': 'امید', 'उम्मीदें': 'امیدیں', 'उम्मीदों': 'امیدوں', 'उमीद': 'امید',
     'सन्नाटा': 'سناٹا', 'सन्नाटे': 'سناٹے', 'सन्नाटों': 'سناٹوں',
@@ -675,7 +683,17 @@ URDU_POETIC_DICTIONARY: dict[str, str] = {
     'तुम्हारे': 'تمہارے', 'तुम्हारा': 'تمہارا', 'तुम्हारी': 'تمہاری', 'तुम्हें': 'تمہیں',
     'महबूब': 'محبوب', 'रक़ीब': 'رقیب', 'वस्ल': 'وصل', 'हिज्र': 'ہجر', 'साक़ी': 'ساقی', 'जुदा': 'جدا',
     'सहरा': 'صحرا', 'दरिया': 'دریا', 'लहर': 'لہر', 'कश्ती': 'کشتی', 'साहिल': 'ساحل',
-    'जन्नत': 'جنت', 'शिद्दत': 'شدت', 'मुद्दत': 'مدت', 'हिम्मत': 'ہمت', 'इज़्ज़त': 'عزت', 'तसल्ली': 'تسلی', 'खुलूस': 'خلوص'
+    'जन्नत': 'جنت', 'शिद्दत': 'شدت', 'मुद्दत': 'مدت', 'हिम्मत': 'ہمت', 'इज़्ज़त': 'عزت', 'तसल्ली': 'تسلی', 'खुलूस': 'خلوص',
+    'आशिक़': 'عاشق', 'आशिक': 'عاشق', 'अश्क': 'اشک', 'अश्कों': 'اشکوں',
+    'कोह': 'کوہ', 'हिमालय': 'ہمالیہ', 'कोहे हिमालय': 'کوہے ہمالیہ',
+    'डूब': 'ڈوب', 'डूबा': 'ڈوبا', 'डूबी': 'ڈوبی', 'डूबे': 'ڈوبے',
+    'घूँट': 'گھونٹ', 'सूख': 'سوکھ', 'सूखा': 'سوکھا', 'सूखी': 'سوکھی', 'सूखे': 'سوکھے',
+    'भूल': 'بھول', 'भूलना': 'بھولنا', 'मारे': 'مارے', 'गिर': 'گر', 'गिरा': 'گرا',
+    'सर्द': 'سرد', 'आह': 'آہ', 'तरफ़': 'طرف', 'तरफ': 'طرف',
+    'क़यामत': 'قیامت', 'कयामत': 'قیامت', 'टूट': 'ٹوٹ', 'टूटा': 'ٹوٹا', 'टूटी': 'ٹوٹی', 'टूटे': 'ٹوٹے',
+    'होंठ': 'ہونٹ', 'होंठों': 'ہونٹوں', 'हूंत': 'ہونٹ', 'हूंतों': 'ہونٹوں', 'होठ': 'ہونٹ', 'होठों': 'ہونٹوں',
+    'जैसे': 'جیسے', 'जयसे': 'جیسے', 'मंज़िल': 'منزل', 'मगर': 'مگر', 'लगता': '\u0644\u06af\u062a\u0627',
+    'ख़ामोश': 'خاموش', 'खामोश': 'خاموش'
 }
 
 _NON_CONJUNCTIVE_KAR_WORDS = {
@@ -695,9 +713,9 @@ D2U_BASE: dict[str, str] = {
     'य': 'ی', 'र': 'ر', 'ल': 'ل', 'व': 'و',
     'श': 'ش', 'ष': 'ش', 'स': 'س', 'ह': 'ہ',
     'क़': 'ق', 'ख़': 'خ', 'ग़': 'غ', 'ज़': 'ز', 'ड़': 'ڑ', 'ढ़': 'ڑھ', 'फ़': 'ف',
-    'ा': 'ا', 'ि': '', 'ी': 'ی', 'ु': '', 'ू': 'و', 'ै': 'ی', 'ो': 'و', 'ौ': 'و',
-    'अ': 'ا', 'आ': 'آ', 'इ': 'ا', 'ई': 'ای', 'उ': 'ا', 'ऊ': 'او', 'ए': 'اے', 'ऐ': 'اے', 'ओ': 'او', 'औ': 'او',
-    'ं': 'ں', 'ँ': 'ں', '्': '', '।': '۔', '…': '...', '?': '؟', '!': '!'
+    'ा': 'ا', 'ि': '', 'ी': 'ی', 'ु': '', 'ू': 'و', 'ै': 'ی', 'ो': 'و', 'ौ': 'و', 'ॉ': 'ا',
+    'अ': 'ا', 'आ': 'آ', 'इ': 'ا', 'ई': 'ای', 'उ': 'ا', 'ऊ': 'او', 'ए': 'اے', 'ऐ': 'اے', 'ओ': 'او', 'औ': 'او', 'ऑ': 'آ',
+    'ं': 'ں', 'ँ': 'ں', '्': '', '।': '۔', '…': '…', '?': '؟', '!': '!'
 }
 
 def _devanagari_token_to_urdu(clean: str) -> str:
@@ -707,6 +725,9 @@ def _devanagari_token_to_urdu(clean: str) -> str:
     if clean in URDU_POETIC_DICTIONARY:
         return URDU_POETIC_DICTIONARY[clean]
 
+    # Normalize Devanagari '-ई-' izafat slip cleanly before splitting
+    clean = re.sub(r"([\u0900-\u097F])[-–—][इई][-–—]([\u0900-\u097F])", r"\1-ए-\2", clean)
+
     # Dynamic izafat compounds such as 'जुनून-ए-जवानी' -> 'جنونِ جوانی'
     if '-ए-' in clean:
         parts = [p for p in clean.split('-ए-') if p]
@@ -715,13 +736,20 @@ def _devanagari_token_to_urdu(clean: str) -> str:
             for idx, part in enumerate(parts):
                 up = _devanagari_token_to_urdu(part)
                 if idx < len(parts) - 1:
-                    if part.endswith(('ा', 'ी', 'ो', 'ू', 'े', 'ै', 'ौ', 'आ', 'ई', 'ऊ')):
+                    if part.endswith('ा') and up.endswith('ہ'):
+                        urdu_parts.append(f"{up[:-1]}\u06C2 ")
+                    elif part.endswith(('ा', 'ी', 'ो', 'ू', 'े', 'ै', 'ौ', 'आ', 'ई', 'ऊ')):
                         urdu_parts.append(f"{up}ئے ")
                     else:
                         urdu_parts.append(f"{up}\u0650 ")
                 else:
                     urdu_parts.append(up)
             return "".join(urdu_parts)
+
+    if '-' in clean and clean not in URDU_POETIC_DICTIONARY:
+        sub_parts = clean.split('-')
+        if all(sub_parts):
+            return '-'.join(_devanagari_token_to_urdu(p) for p in sub_parts)
 
     # Split Hindi conjunctive participle '-कर' (e.g. डूबकर -> ڈوب کر, मुस्कुराकर -> مسکرا کر)
     if (
@@ -778,6 +806,12 @@ def _devanagari_token_to_urdu(clean: str) -> str:
             word_urdu.append('ئی' if i == n_chars - 1 else 'ئ')
         elif ch == 'इ' and i == n_chars - 1:
             word_urdu.append('ئی')
+        elif ch == 'ि' and i == n_chars - 1:
+            word_urdu.append('ی')
+        elif ch == 'ु' and next_ch in ('ओ', 'उ', 'ऊ', 'ए'):
+            word_urdu.append('و')
+        elif ch in ('ओ', 'ऊ') and i > 0 and prev_ch in 'ािीुूेैोौ':
+            word_urdu.append('ؤ')
         elif ch == 'ए' and i == n_chars - 1:
             word_urdu.append('ئے')
         elif ch == 'ः':
@@ -838,7 +872,9 @@ D2R_WORD_DICT: dict[str, str] = {
     'मेरी': 'meree', 'तेरी': 'teree', 'हमारी': 'hamaari', 'अपनी': 'apni',
     'मेरा': 'meraa', 'तेरा': 'teraa', 'हमारा': 'hamaara', 'अपना': 'apna',
     'मेरे': 'mere', 'तेरे': 'tere', 'हमारे': 'hamaare', 'अपने': 'apne',
-    'मुझे': 'mujhe', 'तुझे': 'tujhe', 'हमें': 'humein', 'उसे': 'use', 'उन्हें': 'unhein',
+    'मुझे': 'mujhe', 'तुझे': 'tujhe', 'हमें': 'humein', 'उसे': 'usay', 'उन्हें': 'unhein',
+    'उसने': 'usnay', 'दिये': 'diyay', 'दिए': 'diyay', 'निकले': 'niklay', 'क़ाबिल': 'kaabil', 'काबिल': 'kaabil',
+    'आशियाने': 'aashiyaanay', 'भुलाने': 'bhulaanay', 'जलाने': 'jalaanay', 'सताने': 'sataanay', 'निभाने': 'nibhaanay', 'रहे': 'rahay',
     'मुझको': 'mujhko', 'तुझको': 'tujhko', 'हमको': 'humko',
     'के': 'kay', 'की': 'kee', 'का': 'kaa', 'को': 'koh', 'से': 'say', 'में': 'may',
     'पर': 'par', 'तक': 'tak', 'ने': 'nay', 'भी': 'bhee', 'ही': 'hee', 'तो': 'toh',
@@ -879,7 +915,17 @@ D2R_WORD_DICT: dict[str, str] = {
     'राख': 'raakh', 'छोड़': 'chhod', 'फिसल': 'fisal', 'फ़िसल': 'fisal',
     'रहम-ओ-करम': 'reham-o-karam', 'रहमो करम': 'reham-o-karam', 'रहम': 'reham', 'करम': 'karam',
     'मेहमान': 'mehmaan', 'मेह्मान': 'mehmaan', 'रहमत': 'rehmat', 'रेह्मत': 'rehmat',
-    'सोहबत': 'sohbat', 'सोह्बत': 'sohbat', 'शहज़ादा': 'shehzaada', 'शेह्ज़ादा': 'shehzaada'
+    'बेरहम': 'bayrehem', 'बे-रहम': 'bayrehem', 'बेरह्म': 'bayrehem', 'बे-रह्म': 'bayrehem',
+    'बेरेह्म': 'bayrehem', 'बेरेहम': 'bayrehem', 'बेरैह्म': 'bayrehem', 'बेरैहेम': 'bayrehem',
+    'सोहबत': 'sohbat', 'सोह्बत': 'sohbat', 'शहज़ादा': 'shehzaada', 'शेह्ज़ादा': 'shehzaada',
+    'क़तरा': 'qatraa', 'अश्क': 'ashk', 'कोह': 'koh', 'हिमालय': 'himaalaya', 'कोहे': 'kohe',
+    'डूब': 'doob', 'घूँट': 'ghoont', 'सूख': 'sookh', 'आशिक़': 'aashiq',
+    'गिर': 'gir', 'जाए': 'jaaye', 'भूल': 'bhool', 'मारे': 'maare', 'करना': 'karnaa',
+    'पी': 'pee', 'ताकि': 'taaki', 'हमेशा': 'hamesha',
+    'सर्द': 'sard', 'आह': 'aah', 'ले': 'lay', 'तरफ़': 'taraf', 'तरफ': 'taraf',
+    'क़यामत': 'qayaamat', 'कयामत': 'kayaamat', 'टूट': 'toot',
+    'होंठ': 'honth', 'होंठों': 'honthon', 'हूंत': 'honth', 'हूंतों': 'honthon', 'होठ': 'honth', 'होठों': 'honthon',
+    'जैसे': 'jaisay', 'जयसे': 'jaisay', 'मंज़िल': 'manzil', 'मगर': 'magar', 'लगता': 'lagtaa'
 }
 
 D2R_CONSONANTS: dict[str, str] = {
@@ -931,6 +977,12 @@ def devanagari_to_roman_hinglish(text: str) -> str:
             result.append('-e-'.join(parts))
             continue
 
+        if '-' in clean:
+            parts = [devanagari_to_roman_hinglish(p) for p in clean.split('-') if p]
+            if parts:
+                result.append('-'.join(parts))
+                continue
+
         if (
             clean.endswith('कर')
             and len(clean) >= 5
@@ -957,12 +1009,16 @@ def devanagari_to_roman_hinglish(text: str) -> str:
             result.append('!')
             continue
 
-        # Transliterate character by character
-        t = clean
-        for k in ['क़', 'ख़', 'ग़', 'ज़', 'ड़', 'ढ़', 'फ़']:
-            t = t.replace(k, D2R_CONSONANTS[k])
-
-        chars = list(t)
+        # Transliterate character by character preserving nuqta graphemes as single consonants
+        _pre_nuqta = {'\u0958': 'क़', '\u0959': 'ख़', '\u095a': 'ग़', '\u095b': 'ज़', '\u095c': 'ड़', '\u095d': 'ढ़', '\u095e': 'फ़'}
+        chars = []
+        for raw_ch in clean:
+            if raw_ch == '\u093c' and chars and (chars[-1] + '\u093c') in D2R_CONSONANTS:
+                chars[-1] = chars[-1] + '\u093c'
+            elif raw_ch in _pre_nuqta:
+                chars.append(_pre_nuqta[raw_ch])
+            else:
+                chars.append(raw_ch)
         n = len(chars)
         word = []
         i = 0
@@ -985,14 +1041,21 @@ def devanagari_to_roman_hinglish(text: str) -> str:
                         word.append(c_str + 'an')
                         i += 2
                     elif nxt in D2R_CONSONANTS or nxt in D2R_VOWELS:
-                        # Hindi medial schwa deletion before C+V syllables (e.g. लगता -> lagtaa, करता -> kartaa)
-                        drop_schwa = (
-                            i > 0
-                            and nxt in D2R_CONSONANTS
-                            and chars[i - 1] != '्'
-                            and i + 2 < n
-                            and chars[i + 2] in D2R_MATRAS
-                        )
+                        # Hindi/Urdu medial schwa deletion:
+                        # Only delete after inherent-a consonants or short vowels (never right after long matras like बे/आ)
+                        prev_ch = chars[i - 1] if i > 0 else ''
+                        prev_allows_coda = (prev_ch in D2R_CONSONANTS) or (prev_ch in {'ि', 'ु', 'ृ'})
+                        drop_schwa = False
+                        if i > 0 and nxt in D2R_CONSONANTS and prev_allows_coda:
+                            if i + 2 < n and chars[i + 2] in D2R_MATRAS:
+                                drop_schwa = True
+                            elif i + 2 < n and chars[i + 2] in D2R_CONSONANTS:
+                                # CVCVC / CVCCVC penultimate closing syllable: नफ़रत->nafrat, मुसलसल->musalsal, शबनम->shabnam
+                                after_nxt = chars[i + 3] if i + 3 < n else ''
+                                if i + 3 == n or after_nxt in ('-', ' ', 'ं', 'ँ'):
+                                    drop_schwa = True
+                                elif n >= 5 and i == n - 3 and chars[i + 1] in D2R_CONSONANTS and chars[i + 2] in D2R_CONSONANTS:
+                                    drop_schwa = True
                         word.append(c_str if drop_schwa else (c_str + 'a'))
                         i += 1
                     else:

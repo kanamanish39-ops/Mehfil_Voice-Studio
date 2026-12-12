@@ -12,7 +12,9 @@ venv/
 # Audio Exports, Conditioned Clones, Latents & Previews (Generated media)
 exports/*.mp3
 exports/*.wav
+exports/*.mp4
 static/output/*.mp3
+static/output/*.mp4
 data/previews/*.mp3
 data/previews/*.wav
 data/conditioned_voices/

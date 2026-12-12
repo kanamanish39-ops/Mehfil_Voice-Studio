@@ -106,8 +106,8 @@ CORE_POETIC_LEXICON: Dict[str, Dict[str, str]] = {
     "सुकून": {"ipa": "/sʊkuːn/", "dev": "सुकून", "ur": "سکون", "en": "sukoon", "xtts": "सुकून"},
     "mohabbat": {"ipa": "/mʊɦəbbət̪/", "dev": "मोहब्बत", "ur": "محبت", "en": "mohabbat", "xtts": "मोहब्बत"},
     "मोहब्बत": {"ipa": "/mʊɦəbbət̪/", "dev": "मोहब्बत", "ur": "محبت", "en": "mohabbat", "xtts": "मोहब्बत"},
-    "ghazal": {"ipa": "/ɣəzəl/", "dev": "ग़ज़ल", "ur": "غزل", "en": "ghazal", "xtts": "गजल"},
-    "ग़ज़ल": {"ipa": "/ɣəzəl/", "dev": "ग़ज़ल", "ur": "غزل", "en": "ghazal", "xtts": "गजल"},
+    "ghazal": {"ipa": "/ɣəzəl/", "dev": "ग़ज़ल", "ur": "غزل", "en": "ghazal", "xtts": "गज़ल"},
+    "ग़ज़ल": {"ipa": "/ɣəzəl/", "dev": "ग़ज़ल", "ur": "غزل", "en": "ghazal", "xtts": "गज़ल"},
     "gham": {"ipa": "/ɣəm/", "dev": "ग़म", "ur": "غم", "en": "gham", "xtts": "गम"},
     "ग़म": {"ipa": "/ɣəm/", "dev": "ग़म", "ur": "غم", "en": "gham", "xtts": "गम"},
     "rooh": {"ipa": "/ruːɦ/", "dev": "रूह", "ur": "روح", "en": "rooh", "xtts": "रूह"},
@@ -175,11 +175,96 @@ CORE_POETIC_LEXICON: Dict[str, Dict[str, str]] = {
     "mehmaan": {"ipa": "/mɛɦmaːn/", "dev": "मेह्मान", "ur": "مہمان", "en": "mehmaan", "xtts": "मेह्मान"},
     "रहमत": {"ipa": "/rɛɦmət̪/", "dev": "रेह्मत", "ur": "رحمت", "en": "rehmat", "xtts": "रेह्मत"},
     "rehmat": {"ipa": "/rɛɦmət̪/", "dev": "रेह्मत", "ur": "رحمت", "en": "rehmat", "xtts": "रेह्मत"},
+    "बेरहम": {"ipa": "/beːrɛɦɛm/", "dev": "बेरेह्म", "ur": "بے رحم", "en": "bayrehem", "xtts": "बेरेह्म"},
+    "बे-रहम": {"ipa": "/beːrɛɦɛm/", "dev": "बेरेह्म", "ur": "بے رحم", "en": "bayrehem", "xtts": "बेरेह्म"},
+    "बेरह्म": {"ipa": "/beːrɛɦɛm/", "dev": "बेरेह्म", "ur": "بے رحم", "en": "bayrehem", "xtts": "बेरेह्म"},
+    "बे-रह्म": {"ipa": "/beːrɛɦɛm/", "dev": "बेरेह्म", "ur": "بے رحم", "en": "bayrehem", "xtts": "बेरेह्म"},
+    "बेरेह्म": {"ipa": "/beːrɛɦɛm/", "dev": "बेरेह्म", "ur": "بے رحم", "en": "bayrehem", "xtts": "बेरेह्म"},
+    "berahem": {"ipa": "/beːrɛɦɛm/", "dev": "बेरेह्म", "ur": "بے رحم", "en": "bayrehem", "xtts": "बेरेह्म"},
+    "beraham": {"ipa": "/beːrɛɦɛm/", "dev": "बेरेह्म", "ur": "بے رحم", "en": "bayrehem", "xtts": "बेरेह्म"},
+    "bereham": {"ipa": "/beːrɛɦɛm/", "dev": "बेरेह्म", "ur": "بے رحم", "en": "bayrehem", "xtts": "बेरेह्म"},
+    "bayrehem": {"ipa": "/beːrɛɦɛm/", "dev": "बेरेह्म", "ur": "بے رحم", "en": "bayrehem", "xtts": "बेरेह्म"},
+    "بے رحم": {"ipa": "/beːrɛɦɛm/", "dev": "बेरेह्म", "ur": "بے رحم", "en": "bayrehem", "xtts": "बेरेह्म"},
+    "بےرحم": {"ipa": "/beːrɛɦɛm/", "dev": "बेरेह्म", "ur": "بے رحم", "en": "bayrehem", "xtts": "बेरेह्म"},
     "सोहबत": {"ipa": "/soɦbət̪/", "dev": "सोह्बत", "ur": "صحبت", "en": "sohbat", "xtts": "सोह्बत"},
     "sohbat": {"ipa": "/soɦbət̪/", "dev": "सोह्बत", "ur": "صحبت", "en": "sohbat", "xtts": "सोह्बत"},
     "शहज़ादा": {"ipa": "/ʃɛɦzaːd̪aː/", "dev": "शेह्ज़ादा", "ur": "شہزادہ", "en": "shehzaada", "xtts": "शेह्ज़ादा"},
     "शहजादा": {"ipa": "/ʃɛɦdʒaːd̪aː/", "dev": "शेह्जादा", "ur": "شہجادہ", "en": "shehjaada", "xtts": "शेह्जादा"},
     "shehzada": {"ipa": "/ʃɛɦzaːd̪aː/", "dev": "शेह्ज़ादा", "ur": "شہزادہ", "en": "shehzaada", "xtts": "शेह्जादा"},
+    "honth": {"ipa": "/ɦoːɳʈʰ/", "dev": "होंठ", "ur": "ہونٹ", "en": "honth", "xtts": "होंठ"},
+    "hont": {"ipa": "/ɦoːɳʈʰ/", "dev": "होंठ", "ur": "ہونٹ", "en": "honth", "xtts": "होंठ"},
+    "hoont": {"ipa": "/ɦoːɳʈʰ/", "dev": "होंठ", "ur": "ہونٹ", "en": "honth", "xtts": "होंठ"},
+    "hoth": {"ipa": "/ɦoːɳʈʰ/", "dev": "होंठ", "ur": "ہونٹ", "en": "honth", "xtts": "होंठ"},
+    "होंठ": {"ipa": "/ɦoːɳʈʰ/", "dev": "होंठ", "ur": "ہونٹ", "en": "honth", "xtts": "होंठ"},
+    "हूंत": {"ipa": "/ɦoːɳʈʰ/", "dev": "होंठ", "ur": "ہونٹ", "en": "honth", "xtts": "होंठ"},
+    "होंत": {"ipa": "/ɦoːɳʈʰ/", "dev": "होंठ", "ur": "ہونٹ", "en": "honth", "xtts": "होंठ"},
+    "होठ": {"ipa": "/ɦoːɳʈʰ/", "dev": "होंठ", "ur": "ہونٹ", "en": "honth", "xtts": "होंठ"},
+    "ہونٹ": {"ipa": "/ɦoːɳʈʰ/", "dev": "होंठ", "ur": "ہونٹ", "en": "honth", "xtts": "होंठ"},
+    "honthon": {"ipa": "/ɦoːɳʈʰõː/", "dev": "होंठों", "ur": "ہونٹوں", "en": "honthon", "xtts": "होंठों"},
+    "hoonton": {"ipa": "/ɦoːɳʈʰõː/", "dev": "होंठों", "ur": "ہونٹوں", "en": "honthon", "xtts": "होंठों"},
+    "होंठों": {"ipa": "/ɦoːɳʈʰõː/", "dev": "होंठों", "ur": "ہونٹوں", "en": "honthon", "xtts": "होंठों"},
+    "हूंतों": {"ipa": "/ɦoːɳʈʰõː/", "dev": "होंठों", "ur": "ہونٹوں", "en": "honthon", "xtts": "होंठों"},
+    "jaise": {"ipa": "/dʒɛːseː/", "dev": "जैसे", "ur": "جیسے", "en": "jaisay", "xtts": "जैसे"},
+    "jayse": {"ipa": "/dʒɛːseː/", "dev": "जैसे", "ur": "جیسے", "en": "jaisay", "xtts": "जैसे"},
+    "जैसे": {"ipa": "/dʒɛːseː/", "dev": "जैसे", "ur": "جیسے", "en": "jaisay", "xtts": "जैसे"},
+    "जयसे": {"ipa": "/dʒɛːseː/", "dev": "जैसे", "ur": "جیسے", "en": "jaisay", "xtts": "जैसे"},
+    "جیسے": {"ipa": "/dʒɛːseː/", "dev": "जैसे", "ur": "جیسے", "en": "jaisay", "xtts": "जैसे"},
+    "manzil": {"ipa": "/mənzɪl/", "dev": "मंज़िल", "ur": "منزل", "en": "manzil", "xtts": "मंज़िल"},
+    "मंज़िल": {"ipa": "/mənzɪl/", "dev": "मंज़िल", "ur": "منزل", "en": "manzil", "xtts": "मंज़िल"},
+    "मंज़िलें": {"ipa": "/mənzɪleː/", "dev": "मंज़िलें", "ur": "منزلیں", "en": "manzilen", "xtts": "मंज़िलें"},
+    "मंज़िलों": {"ipa": "/mənzɪloː/", "dev": "मंज़िलों", "ur": "منزلوں", "en": "manzilon", "xtts": "मंज़िलों"},
+    "منزل": {"ipa": "/mənzɪl/", "dev": "मंज़िल", "ur": "منزل", "en": "manzil", "xtts": "मंज़िल"},
+    "ज़ू": {"ipa": "/zuː/", "dev": "ज़ू", "ur": "زو", "en": "zoo", "xtts": "ज़ू"},
+    "ज़ेबरा": {"ipa": "/zeːbraː/", "dev": "ज़ेबरा", "ur": "زیبرا", "en": "zebra", "xtts": "ज़ेबरा"},
+    "ज़ीरो": {"ipa": "/ziːroː/", "dev": "ज़ीरो", "ur": "زیرو", "en": "zero", "xtts": "ज़ीरो"},
+    "जग": {"ipa": "/dʒəɡ/", "dev": "जग", "ur": "جگ", "en": "jug", "xtts": "जग"},
+    "जैम": {"ipa": "/dʒɛːm/", "dev": "जैम", "ur": "جیم", "en": "jam", "xtts": "जैम"},
+    # Inherited Kavya Poetic Vocabulary Synchronized Across All Voiceover Agents
+    "सजदा": {"ipa": "/sədʒd̪aː/", "dev": "सज्दा", "ur": "سجدہ", "en": "sajdaa", "xtts": "सज्दा"},
+    "sajda": {"ipa": "/sədʒd̪aː/", "dev": "सज्दा", "ur": "سجدہ", "en": "sajdaa", "xtts": "सज्दा"},
+    "मुहताज": {"ipa": "/mʊɦt̪aːdʒ/", "dev": "मोह्ताज", "ur": "محتاج", "en": "mohtaaj", "xtts": "मोह्ताज"},
+    "muhtaj": {"ipa": "/mʊɦt̪aːdʒ/", "dev": "मोह्ताज", "ur": "محتاج", "en": "mohtaaj", "xtts": "मोह्ताज"},
+    "बेहतर": {"ipa": "/bɛɦt̪ər/", "dev": "बेह्तर", "ur": "بہتر", "en": "behtar", "xtts": "बेह्तर"},
+    "behtar": {"ipa": "/bɛɦt̪ər/", "dev": "बेह्तर", "ur": "بہتر", "en": "behtar", "xtts": "बेह्तर"},
+    "तहज़ीब": {"ipa": "/t̪ɛɦziːb/", "dev": "तेह्ज़ीब", "ur": "تہذیب", "en": "tahzeeb", "xtts": "तेह्ज़ीब"},
+    "tahzeeb": {"ipa": "/t̪ɛɦziːb/", "dev": "तेह्ज़ीब", "ur": "تہذیب", "en": "tahzeeb", "xtts": "तेह्ज़ीब"},
+    "मेहरबान": {"ipa": "/mɛɦrbaːn/", "dev": "मेह्रबान", "ur": "مہربان", "en": "meherbaan", "xtts": "मेह्रबान"},
+    "meherbaan": {"ipa": "/mɛɦrbaːn/", "dev": "मेह्रबान", "ur": "مہربان", "en": "meherbaan", "xtts": "मेह्रबान"},
+    "ज़िक्र": {"ipa": "/zɪkr/", "dev": "ज़िक्र", "ur": "ذکر", "en": "zikr", "xtts": "ज़िक्र"},
+    "zikr": {"ipa": "/zɪkr/", "dev": "ज़िक्र", "ur": "ذکر", "en": "zikr", "xtts": "ज़िक्र"},
+    "अल्फ़ाज़": {"ipa": "/əlfaːz/", "dev": "अल्फ़ाज़", "ur": "الفاظ", "en": "alfaaz", "xtts": "अल्फ़ाज़"},
+    "alfaaz": {"ipa": "/əlfaːz/", "dev": "अल्फ़ाज़", "ur": "الفاظ", "en": "alfaaz", "xtts": "अल्फ़ाज़"},
+    "गुज़ारिश": {"ipa": "/ɡʊzaːrɪʃ/", "dev": "गुज़ारिश", "ur": "گزارش", "en": "guzaarish", "xtts": "गुज़ारिश"},
+    "guzaarish": {"ipa": "/ɡʊzaːrɪʃ/", "dev": "गुज़ारिश", "ur": "گزارش", "en": "guzaarish", "xtts": "गुज़ारिश"},
+    "आज़ादी": {"ipa": "/aːzaːd̪iː/", "dev": "आज़ादी", "ur": "آزادی", "en": "aazaadee", "xtts": "आज़ादी"},
+    "aazaadi": {"ipa": "/aːzaːd̪iː/", "dev": "आज़ादी", "ur": "آزادی", "en": "aazaadee", "xtts": "आज़ादी"},
+    "परवाज़": {"ipa": "/pərʋaːz/", "dev": "परवाज़", "ur": "پرواز", "en": "parwaaz", "xtts": "परवाज़"},
+    "parwaaz": {"ipa": "/pərʋaːz/", "dev": "परवाज़", "ur": "پرواز", "en": "parwaaz", "xtts": "परवाज़"},
+    "ज़ुल्फ़ें": {"ipa": "/zʊlfeː/", "dev": "ज़ुल्फ़ें", "ur": "زلفیں", "en": "zulfain", "xtts": "ज़ुल्फ़ें"},
+    "ज़ख़्म": {"ipa": "/zəxm/", "dev": "ज़ख़्म", "ur": "زخم", "en": "zakhm", "xtts": "ज़ख़्म"},
+    "zakhm": {"ipa": "/zəxm/", "dev": "ज़ख़्म", "ur": "زخم", "en": "zakhm", "xtts": "ज़ख़्म"},
+    "क़र्ज़": {"ipa": "/qərz/", "dev": "क़र्ज़", "ur": "قرض", "en": "qarz", "xtts": "क़र्ज़"},
+    "qarz": {"ipa": "/qərz/", "dev": "क़र्ज़", "ur": "قرض", "en": "qarz", "xtts": "क़र्ज़"},
+    "फ़र्ज़": {"ipa": "/fərz/", "dev": "फ़र्ज़", "ur": "فرض", "en": "farz", "xtts": "फ़र्ज़"},
+    "farz": {"ipa": "/fərz/", "dev": "फ़र्ज़", "ur": "فرض", "en": "farz", "xtts": "फ़र्ज़"},
+    "नज़्म": {"ipa": "/nəzm/", "dev": "नज़्म", "ur": "نظم", "en": "nazm", "xtts": "नज़्म"},
+    "nazm": {"ipa": "/nəzm/", "dev": "नज़्म", "ur": "نظم", "en": "nazm", "xtts": "नज़्म"},
+    "बज़्म": {"ipa": "/bəzm/", "dev": "बज़्म", "ur": "بزم", "en": "bazm", "xtts": "बज़्म"},
+    "bazm": {"ipa": "/bəzm/", "dev": "बज़्म", "ur": "بزم", "en": "bazm", "xtts": "बज़्म"},
+    "ज़माना": {"ipa": "/zəmaːnaː/", "dev": "ज़माना", "ur": "زمانہ", "en": "zamaana", "xtts": "ज़माना"},
+    "ज़मीन": {"ipa": "/zəmiːn/", "dev": "ज़मीन", "ur": "زمین", "en": "zameen", "xtts": "ज़मीन"},
+    "आवाज़": {"ipa": "/aːʋaːz/", "dev": "आवाज़", "ur": "آواز", "en": "aawaaz", "xtts": "आवाज़"},
+    "ख़ज़ाना": {"ipa": "/xəzaːnaː/", "dev": "ख़ज़ाना", "ur": "خزانہ", "en": "khazaana", "xtts": "ख़ज़ाना"},
+    "क़तरा": {"ipa": "/qət̪raː/", "dev": "क़तरा", "ur": "قطرہ", "en": "qatraa", "xtts": "क़तरा"},
+    "qatra": {"ipa": "/qət̪raː/", "dev": "क़तरा", "ur": "قطرہ", "en": "qatraa", "xtts": "क़तरा"},
+    "अश्क": {"ipa": "/əʃk/", "dev": "अश्क", "ur": "اشک", "en": "ashk", "xtts": "अश्क"},
+    "ashk": {"ipa": "/əʃk/", "dev": "अश्क", "ur": "اشک", "en": "ashk", "xtts": "अश्क"},
+    "क़यामत": {"ipa": "/qəjaːmət̪/", "dev": "क़यामत", "ur": "قیامت", "en": "qayaamat", "xtts": "क़यामत"},
+    "qayamat": {"ipa": "/qəjaːmət̪/", "dev": "क़यामत", "ur": "قیامت", "en": "qayaamat", "xtts": "क़यामत"},
+    "सर्द": {"ipa": "/sərd̪/", "dev": "सर्द", "ur": "سرد", "en": "sard", "xtts": "सर्द"},
+    "sard": {"ipa": "/sərd̪/", "dev": "सर्द", "ur": "سرد", "en": "sard", "xtts": "सर्द"},
+    "घूँट": {"ipa": "/ɡʱuːɳʈ/", "dev": "घूँट", "ur": "گھونٹ", "en": "ghoont", "xtts": "घूँट"},
+    "ghoont": {"ipa": "/ɡʱuːɳʈ/", "dev": "घूँट", "ur": "گھونٹ", "en": "ghoont", "xtts": "घूँट"},
 }
 
 
@@ -285,6 +370,48 @@ def init_phonetic_ram_cache() -> int:
         except Exception as e:
             logger.warning(f"Error loading phonetics_cache.json: {e}")
 
+    # 3b. Curated & Online Auto-Learned Urdu Tutor Entries (strictly non-overriding)
+    try:
+        from backend.urdu_tutor import is_safe_hard_j_respecting_pair, list_all_urdu_tutor_entries
+
+        for rec in list_all_urdu_tutor_entries():
+            hi_val = unicodedata.normalize("NFC", str(rec.get("word_hi", "")).strip())
+            ur_val = unicodedata.normalize("NFC", str(rec.get("word_ur", "")).strip())
+            en_val = str(rec.get("en_in", "")).strip().lower()
+            xtts_val = unicodedata.normalize("NFC", str(rec.get("xtts", hi_val)).strip())
+            ipa_val = str(rec.get("ipa", "")).strip()
+            src_val = str(rec.get("source", "urdu_tutor"))
+            if not hi_val:
+                continue
+
+            entry_obj = {
+                "ipa": ipa_val,
+                "dev": hi_val,
+                "ur": ur_val,
+                "en": en_val,
+                "xtts": xtts_val,
+                "source": src_val,
+            }
+            tutor_keys = [hi_val, ur_val]
+            if en_val and is_safe_hard_j_respecting_pair(en_val, hi_val):
+                tutor_keys.append(en_val)
+            for lat_a in rec.get("aliases_lat") or []:
+                if lat_a and is_safe_hard_j_respecting_pair(lat_a, hi_val):
+                    tutor_keys.append(lat_a)
+            for dev_a in rec.get("aliases_dev_no_z") or []:
+                if dev_a and is_safe_hard_j_respecting_pair(dev_a, hi_val):
+                    tutor_keys.append(dev_a)
+
+            for tk in tutor_keys:
+                tk_nfc = unicodedata.normalize("NFC", str(tk).strip())
+                if not tk_nfc:
+                    continue
+                tk_key = tk_nfc.lower() if re.search(r"[a-zA-Z]", tk_nfc) and not re.search(r"[\u0900-\u097F\u0600-\u06FF]", tk_nfc) else tk_nfc
+                if tk_key not in _PHONETIC_RAM_CACHE and tk_nfc not in _PHONETIC_RAM_CACHE:
+                    _upsert_ram_cache(tk_nfc, entry_obj)
+    except Exception as e:
+        logger.warning(f"Error merging Urdu tutor entries into RAM cache: {e}")
+
     # 4. Jay Memory: data/jay_memory.json
     if JAY_MEMORY_FILE.exists():
         try:
@@ -358,29 +485,35 @@ def compile_for_voice_accent(word: str, cache_entry: Dict[str, Any], voice_meta:
             return dev_text
 
     if use_xtts:
-        if "xtts" in cache_entry and cache_entry["xtts"]:
-            return cache_entry["xtts"]
-        if "dev" in cache_entry and cache_entry["dev"]:
-            dev_text = re.sub(r'्(?=[\s।,!?।\.\-]|$)', '', cache_entry["dev"])
-            return re.sub(r'्$', '', dev_text)
-        return word
+        out_val = cache_entry.get("xtts") or cache_entry.get("dev") or word
+        if re.search(r"[a-zA-Z\u0600-\u06FF]", out_val):
+            from backend.phonetic_trainer import apply_kavya_trained_phonetics
+            out_val = apply_kavya_trained_phonetics(out_val, target_compiler="xtts_v2")
+        out_val = re.sub(r'्(?=[\s।,!?।\.\-]|$)', '', out_val)
+        return re.sub(r'्$', '', out_val)
 
     if voice_id.startswith("ur-") or "urdu" in lang:
         if "ur" in cache_entry and cache_entry["ur"]:
             return cache_entry["ur"]
+        from backend.phonetic_trainer import compile_urdu_script
         if "dev" in cache_entry and cache_entry["dev"]:
-            return devanagari_to_urdu_script(cache_entry["dev"])
-        return devanagari_to_urdu_script(word)
+            return compile_urdu_script(cache_entry["dev"]).rstrip("۔.")
+        return compile_urdu_script(word).rstrip("۔.")
 
     if voice_id.startswith("en-IN-") or "hinglish" in lang:
         if "en" in cache_entry and cache_entry["en"]:
             return cache_entry["en"]
+        from backend.phonetic_trainer import compile_en_in_indian_romanizer
         if "dev" in cache_entry and cache_entry["dev"]:
-            return devanagari_to_roman_hinglish(cache_entry["dev"])
+            return compile_en_in_indian_romanizer(cache_entry["dev"]).rstrip(".")
         return word
 
     if "dev" in cache_entry and cache_entry["dev"]:
-        return cache_entry["dev"]
+        dev_out = cache_entry["dev"]
+        if re.search(r"[a-zA-Z\u0600-\u06FF]", dev_out):
+            from backend.phonetic_trainer import apply_kavya_trained_phonetics
+            dev_out = apply_kavya_trained_phonetics(dev_out, target_compiler="hi_in_sahityik")
+        return dev_out
 
     return word
 
@@ -458,15 +591,24 @@ def apply_zero_latency_phonetics(
 
 
 # ---------------------------------------------------------------------------
-# Asynchronous Background Web Enrichment (Non-blocking asyncio.create_task)
+# Asynchronous Online Urdu Tutor Self-Learning (Non-blocking asyncio.create_task)
 # ---------------------------------------------------------------------------
 
 async def _enrich_word_task(word: str):
-    """Disabled: deterministic local lexicons handle all Hindi/Urdu/Hinglish conversions without external scraping."""
-    _PENDING_ENRICHMENT_WORDS.discard(word)
-    return
+    """Non-blocking Wiktionary Urdu Tutor lookup with strict Hard-J safety."""
+    try:
+        from backend.urdu_tutor import schedule_async_urdu_self_learning
+        schedule_async_urdu_self_learning(word, source="background_enrichment")
+    finally:
+        _PENDING_ENRICHMENT_WORDS.discard(word)
 
 
 def schedule_background_phonetic_enrichment(unseen_words: List[str]):
-    """No-op: avoids external Wiktionary/offline-rule cache poisoning on unseen words."""
-    return
+    """Schedules safe, non-blocking Online Urdu Tutor learning for unseen words."""
+    if not unseen_words:
+        return 0
+    try:
+        from backend.urdu_tutor import schedule_async_urdu_self_learning
+        return schedule_async_urdu_self_learning(" ".join(str(w) for w in unseen_words), source="background_batch")
+    except Exception:
+        return 0

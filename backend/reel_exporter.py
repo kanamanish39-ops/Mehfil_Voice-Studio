@@ -118,7 +118,9 @@ def export_reel_mp4(
     ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
     audio_path = _resolve_audio_path(audio_url)
     ff_color = _sanitize_ffmpeg_color(accent_color)
-    audio_dur_sec = max(0.5, float(len(AudioSegment.from_file(str(audio_path)))) / 1000.0)
+    audio_ext = audio_path.suffix.lstrip(".").lower() or None
+    with open(audio_path, "rb") as _af:
+        audio_dur_sec = max(0.5, float(len(AudioSegment.from_file(_af, format=audio_ext))) / 1000.0)
 
     render_id = uuid.uuid4().hex[:10]
     tmp_frame_path = EXPORTS_DIR / f"_tmp_reel_frame_{render_id}.png"
@@ -130,14 +132,14 @@ def export_reel_mp4(
     try:
         if include_waveform:
             filter_complex = (
-                "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
+                "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease:out_color_matrix=bt709:out_range=tv,"
                 "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,fade=t=in:st=0:d=0.35[bg];"
-                f"[1:a]aformat=channel_layouts=mono,showwaves=s=760x90:mode=cline:rate=30:colors={ff_color}@0.85:draw=full[waves];"
-                "[bg][waves]overlay=x=(W-w)/2:y=1450:shortest=1,format=yuv420p[v]"
+                f"[1:a]aformat=channel_layouts=mono,showwaves=s=720x84:mode=cline:rate=30:colors={ff_color}@0.85:draw=full[waves];"
+                "[bg][waves]overlay=x=(W-w)/2:y=1465:shortest=1,format=yuv420p[v]"
             )
         else:
             filter_complex = (
-                "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
+                "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease:out_color_matrix=bt709:out_range=tv,"
                 "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,fade=t=in:st=0:d=0.35,format=yuv420p[v]"
             )
 
@@ -153,7 +155,11 @@ def export_reel_mp4(
             "-map", "1:a",
             "-c:v", "libx264",
             "-pix_fmt", "yuv420p",
-            "-crf", "20",
+            "-colorspace", "bt709",
+            "-color_primaries", "bt709",
+            "-color_trc", "bt709",
+            "-color_range", "tv",
+            "-crf", "19",
             "-preset", "veryfast",
             "-r", "30",
             "-c:a", "aac",

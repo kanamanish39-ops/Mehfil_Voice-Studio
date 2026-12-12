@@ -1,0 +1,1451 @@
+[
+  {
+    "id": "nuqta_01",
+    "emotion": "sad",
+    "text": "ख़ामोशी में लिपटी एक गुज़ारिश है... ज़माने से ज़रा दूर, मंज़िल की फ़रियाद है।",
+    "nuqta_words": [
+      "ख़ामोशी",
+      "गुज़ारिश",
+      "ज़माने",
+      "ज़रा",
+      "मंज़िल",
+      "फ़रियाद"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 6,
+      "qa": 0,
+      "kha": 1,
+      "gha": 0,
+      "za": 4,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_02",
+    "emotion": "romantic",
+    "text": "ज़ुल्फ़ों के साये में ग़ज़ल गुनगुनाती है... ख़्वाहिशों का क़ाफ़िला, धीरे-धीरे पास आता है।",
+    "nuqta_words": [
+      "ज़ुल्फ़ों",
+      "ग़ज़ल",
+      "ख़्वाहिशों",
+      "क़ाफ़िला"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 7,
+      "qa": 1,
+      "kha": 1,
+      "gha": 1,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 2,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_03",
+    "emotion": "serious",
+    "text": "वक़्त की रफ़्तार पर इख़्तियार किसका था... तह्त-उल-लफ़्ज़ में दर्ज, हर क़दम का हिसाब है।",
+    "nuqta_words": [
+      "वक़्त",
+      "रफ़्तार",
+      "इख़्तियार",
+      "तह्त-उल-लफ़्ज़",
+      "क़दम"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 6,
+      "qa": 2,
+      "kha": 1,
+      "gha": 0,
+      "za": 1,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 2,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_04",
+    "emotion": "narration",
+    "text": "बज़्म-ए-फ़लक के नीचे क़ायनात ख़ामोश थी... मुसलसल जलते रहे, ख़्वाब के चिराग़ यहाँ।",
+    "nuqta_words": [
+      "बज़्म-ए-फ़लक",
+      "क़ायनात",
+      "ख़ामोश",
+      "ख़्वाब",
+      "चिराग़"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 6,
+      "qa": 1,
+      "kha": 2,
+      "gha": 1,
+      "za": 1,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_05",
+    "emotion": "sad",
+    "text": "ज़ख़्म गहरा था मगर ज़िक्र ना किया... ग़मगुसार बनके वक़्त ने, हर राज़ पर पर्दा डाल दिया।",
+    "nuqta_words": [
+      "ज़ख़्म",
+      "ज़िक्र",
+      "ग़मगुसार",
+      "वक़्त",
+      "राज़"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 6,
+      "qa": 1,
+      "kha": 1,
+      "gha": 1,
+      "za": 3,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 0,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_06",
+    "emotion": "romantic",
+    "text": "नज़रें झुकीं तो हया का क़र्ज़ अदा हुआ... फ़लक से उतरी चाँदनी, ख़ामोश लफ़्ज़ों में बयां हुई।",
+    "nuqta_words": [
+      "नज़रें",
+      "क़र्ज़",
+      "फ़लक",
+      "ख़ामोश",
+      "लफ़्ज़ों"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 7,
+      "qa": 1,
+      "kha": 1,
+      "gha": 0,
+      "za": 3,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 2,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_07",
+    "emotion": "whispering",
+    "text": "धीमे से एक फ़रियाद हवा में घुल गई... ज़िंदगी की दहलीज़ पर, ख़ुशबू-ए-ग़ज़ल ठहर गई।",
+    "nuqta_words": [
+      "फ़रियाद",
+      "ज़िंदगी",
+      "दहलीज़",
+      "ख़ुशबू-ए-ग़ज़ल"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 6,
+      "qa": 0,
+      "kha": 1,
+      "gha": 1,
+      "za": 3,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_08",
+    "emotion": "calm",
+    "text": "मुसलसल बहती रही यादों की नहर... क़फ़स से आज़ाद होकर, रूह को सुकून मिल गया।",
+    "nuqta_words": [
+      "क़फ़स",
+      "आज़ाद"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 3,
+      "qa": 1,
+      "kha": 0,
+      "gha": 0,
+      "za": 1,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_09",
+    "emotion": "angry",
+    "text": "ज़ुल्म और ग़फ़लत का यह फ़ैसला ना क़ुबूल है... ख़ुद्दार क़लम के अल्फ़ाज़, बग़ावत लिखते हैं।",
+    "nuqta_words": [
+      "ज़ुल्म",
+      "ग़फ़लत",
+      "फ़ैसला",
+      "क़ुबूल",
+      "ख़ुद्दार",
+      "क़लम",
+      "अल्फ़ाज़",
+      "बग़ावत"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 10,
+      "qa": 2,
+      "kha": 1,
+      "gha": 2,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 3,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_10",
+    "emotion": "excited",
+    "text": "शफ़क़ के रंगों से आगाज़ हुआ है सफ़र... आज़ाद परवाज़ पर, हर फ़साना मुक़म्मल हुआ है!",
+    "nuqta_words": [
+      "शफ़क़",
+      "आगाज़",
+      "सफ़र",
+      "आज़ाद",
+      "परवाज़",
+      "फ़साना",
+      "मुक़म्मल"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 8,
+      "qa": 2,
+      "kha": 0,
+      "gha": 0,
+      "za": 3,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 3,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_11",
+    "emotion": "friendly",
+    "text": "सुनिए ग़ज़ल की महफ़िल में बैठकर ज़रा... तहज़ीब-ए-दिल से, दोस्ताना गुफ़्तगू आज की जाए।",
+    "nuqta_words": [
+      "ग़ज़ल",
+      "महफ़िल",
+      "ज़रा",
+      "तहज़ीब-ए-दिल",
+      "गुफ़्तगू"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 6,
+      "qa": 0,
+      "kha": 0,
+      "gha": 1,
+      "za": 3,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 2,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_12",
+    "emotion": "fearful",
+    "text": "ज़ंजीर खनकी... और ख़ौफ़ की सर्द आह से, पूरी क़ायनात एक पल को सहम गई।",
+    "nuqta_words": [
+      "ज़ंजीर",
+      "ख़ौफ़",
+      "क़ायनात"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 4,
+      "qa": 1,
+      "kha": 1,
+      "gha": 0,
+      "za": 1,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_13",
+    "emotion": "sad",
+    "text": "काग़ज़ पे बिखरे अश्कों का कोई क़सूर ना था... बेवफ़ाई की सज़ा, मुक़द्दर में लिखी गई थी।",
+    "nuqta_words": [
+      "काग़ज़",
+      "क़सूर",
+      "बेवफ़ाई",
+      "सज़ा",
+      "मुक़द्दर"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 6,
+      "qa": 2,
+      "kha": 0,
+      "gha": 1,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_14",
+    "emotion": "romantic",
+    "text": "तेरी आरज़ू में बेक़रार हर शब गुज़री... ख़ुशबू-ए-ज़ुल्फ़ ने, साँसों को मेहकाया है।",
+    "nuqta_words": [
+      "आरज़ू",
+      "बेक़रार",
+      "गुज़री",
+      "ख़ुशबू-ए-ज़ुल्फ़"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 6,
+      "qa": 1,
+      "kha": 1,
+      "gha": 0,
+      "za": 3,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_15",
+    "emotion": "serious",
+    "text": "फ़र्ज़ और क़र्ज़ का फ़ासला समझना ज़रूरी है... हक़ीक़त के आईने में, कोई ग़लती माफ़ नहीं होती।",
+    "nuqta_words": [
+      "फ़र्ज़",
+      "क़र्ज़",
+      "फ़ासला",
+      "ज़रूरी",
+      "हक़ीक़त",
+      "ग़लती",
+      "माफ़"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 10,
+      "qa": 3,
+      "kha": 0,
+      "gha": 1,
+      "za": 3,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 3,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_16",
+    "emotion": "narration",
+    "text": "कोह-ए-हिमालय के पार सर्द फ़ज़ाएँ थीं... मुसाफ़िर के क़दम, मंज़िल की ख़बर लाए थे।",
+    "nuqta_words": [
+      "फ़ज़ाएँ",
+      "मुसाफ़िर",
+      "क़दम",
+      "मंज़िल",
+      "ख़बर"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 6,
+      "qa": 1,
+      "kha": 1,
+      "gha": 0,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 2,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_17",
+    "emotion": "sad",
+    "text": "क़तरा-ए-अश्क जो पलकों से फिसल गया... ज़मीन-ओ-फ़लक का सन्नाटा, ज़ोर से रो पड़ा।",
+    "nuqta_words": [
+      "क़तरा-ए-अश्क",
+      "ज़मीन-ओ-फ़लक",
+      "ज़ोर",
+      "पड़ा।"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 5,
+      "qa": 1,
+      "kha": 0,
+      "gha": 0,
+      "za": 2,
+      "dda": 1,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_18",
+    "emotion": "romantic",
+    "text": "ग़ुरूर-ए-हुस्न भी तेरी सादगी पे फ़िदा है... मसरूफ़ निगाहों ने, एक राज़ छुपा रखा है।",
+    "nuqta_words": [
+      "ग़ुरूर-ए-हुस्न",
+      "फ़िदा",
+      "मसरूफ़",
+      "राज़"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 4,
+      "qa": 0,
+      "kha": 0,
+      "gha": 1,
+      "za": 1,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 2,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_19",
+    "emotion": "whispering",
+    "text": "इजाज़त हो तो एक नज़्म कहूँ... तुम्हारे कानों तक, सिर्फ़ साँसों की आवाज़ जाए।",
+    "nuqta_words": [
+      "इजाज़त",
+      "नज़्म",
+      "सिर्फ़",
+      "आवाज़"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 4,
+      "qa": 0,
+      "kha": 0,
+      "gha": 0,
+      "za": 3,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_20",
+    "emotion": "calm",
+    "text": "फ़ितरत की गोद में ग़म भी धुंधला पड़ता है... क़नात और सब्र से, ज़िंदगी सँवर जाती है।",
+    "nuqta_words": [
+      "फ़ितरत",
+      "ग़म",
+      "पड़ता",
+      "क़नात",
+      "ज़िंदगी"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 5,
+      "qa": 1,
+      "kha": 0,
+      "gha": 1,
+      "za": 1,
+      "dda": 1,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_21",
+    "emotion": "angry",
+    "text": "फ़रेब की बुनियाद पर क़स्र नहीं टिकते... ग़ैरत-ए-इंसान अब, हर ज़ंजीर तोड़ देगी!",
+    "nuqta_words": [
+      "फ़रेब",
+      "क़स्र",
+      "ग़ैरत-ए-इंसान",
+      "ज़ंजीर",
+      "तोड़"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 5,
+      "qa": 1,
+      "kha": 0,
+      "gha": 1,
+      "za": 1,
+      "dda": 1,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_22",
+    "emotion": "excited",
+    "text": "ताज़ा हवा में ग़ज़ल के अशआर गूँज उठे... कामयाबी के साज़ पर, क़दम झूम उठे!",
+    "nuqta_words": [
+      "ताज़ा",
+      "ग़ज़ल",
+      "साज़",
+      "क़दम"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 5,
+      "qa": 1,
+      "kha": 0,
+      "gha": 1,
+      "za": 3,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 0,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_23",
+    "emotion": "friendly",
+    "text": "अरे जनाब, ज़रा तशरीफ़ तो लाइए... मुस्कान के साथ, एक कप क़हवा पिया जाए।",
+    "nuqta_words": [
+      "ज़रा",
+      "तशरीफ़",
+      "क़हवा"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 3,
+      "qa": 1,
+      "kha": 0,
+      "gha": 0,
+      "za": 1,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_24",
+    "emotion": "fearful",
+    "text": "अँधेरी गली में ख़फ़गी का साया था... बेज़ार क़दमों से, रूह तक काँप उठी।",
+    "nuqta_words": [
+      "ख़फ़गी",
+      "बेज़ार",
+      "क़दमों"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 4,
+      "qa": 1,
+      "kha": 1,
+      "gha": 0,
+      "za": 1,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_25",
+    "emotion": "sad",
+    "text": "ख़ज़ाना लुट गया... और ख़बर भी ना हुई, ग़रीब-ए-शहर की फ़रियाद अनसुनी रह गई।",
+    "nuqta_words": [
+      "ख़ज़ाना",
+      "ख़बर",
+      "ग़रीब-ए-शहर",
+      "फ़रियाद"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 5,
+      "qa": 0,
+      "kha": 2,
+      "gha": 1,
+      "za": 1,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_26",
+    "emotion": "romantic",
+    "text": "तेरे फ़िराक़ में काग़ज़ सियाह करता हूँ... हर सतर पर ज़िक्र-ए-वफ़ा, ग़ज़ल बन जाता है।",
+    "nuqta_words": [
+      "फ़िराक़",
+      "काग़ज़",
+      "ज़िक्र-ए-वफ़ा",
+      "ग़ज़ल"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 8,
+      "qa": 1,
+      "kha": 0,
+      "gha": 2,
+      "za": 3,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 2,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_27",
+    "emotion": "serious",
+    "text": "इल्म और ज़हन का संगम लाज़िमी है... तफ़सीर-ए-वक़्त को, सलीक़े से पढ़ना चाहिए।",
+    "nuqta_words": [
+      "ज़हन",
+      "लाज़िमी",
+      "तफ़सीर-ए-वक़्त",
+      "सलीक़े",
+      "पढ़ना"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 6,
+      "qa": 2,
+      "kha": 0,
+      "gha": 0,
+      "za": 2,
+      "dda": 0,
+      "ddha": 1,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_28",
+    "emotion": "narration",
+    "text": "पुराने क़िले की फ़सील से झाँकता चाँद... गुज़रे ज़माने की, हर दास्तान सुनाता रहा।",
+    "nuqta_words": [
+      "क़िले",
+      "फ़सील",
+      "गुज़रे",
+      "ज़माने"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 4,
+      "qa": 1,
+      "kha": 0,
+      "gha": 0,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_29",
+    "emotion": "sad",
+    "text": "तक़दीर के फ़ैसले पे एतराज़ किसको था... ख़ुदा से बस इतनी गुज़ारिश, कि सब्र अता कर दे।",
+    "nuqta_words": [
+      "तक़दीर",
+      "फ़ैसले",
+      "एतराज़",
+      "ख़ुदा",
+      "गुज़ारिश"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 5,
+      "qa": 1,
+      "kha": 1,
+      "gha": 0,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_30",
+    "emotion": "romantic",
+    "text": "बाज़ू में तेरे आकर बेख़ुदी छा गई... निगाह-ए-करम से, हर ज़ख़्म भर गया।",
+    "nuqta_words": [
+      "बाज़ू",
+      "बेख़ुदी",
+      "ज़ख़्म"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 4,
+      "qa": 0,
+      "kha": 2,
+      "gha": 0,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 0,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_31",
+    "emotion": "whispering",
+    "text": "ख़्वाबों की सरहद पे ज़रा आहिस्ता बोलो... नाज़ुक एहसास कहीं, बिखर ना जाए।",
+    "nuqta_words": [
+      "ख़्वाबों",
+      "ज़रा",
+      "नाज़ुक"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 3,
+      "qa": 0,
+      "kha": 1,
+      "gha": 0,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 0,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_32",
+    "emotion": "calm",
+    "text": "सुबह की अज़ान और फ़ज्र की ख़ुशबू... ज़हन की सारी उलझनें, आहिस्ता ख़त्म कर देती है।",
+    "nuqta_words": [
+      "अज़ान",
+      "फ़ज्र",
+      "ख़ुशबू",
+      "ज़हन",
+      "ख़त्म"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 5,
+      "qa": 0,
+      "kha": 2,
+      "gha": 0,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_33",
+    "emotion": "angry",
+    "text": "ख़ामोश रहकर बहुत ज़हर पिया हमने... अब हर लफ़्ज़, शमशीर की धार बन चुका है!",
+    "nuqta_words": [
+      "ख़ामोश",
+      "ज़हर",
+      "लफ़्ज़"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 4,
+      "qa": 0,
+      "kha": 1,
+      "gha": 0,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_34",
+    "emotion": "excited",
+    "text": "आफ़ताब निकला और फ़िज़ाएँ खिल उठीं... मुंतज़िर निगाहों को, आज मंज़िल मिल ही गई!",
+    "nuqta_words": [
+      "आफ़ताब",
+      "फ़िज़ाएँ",
+      "मुंतज़िर",
+      "मंज़िल"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 5,
+      "qa": 0,
+      "kha": 0,
+      "gha": 0,
+      "za": 3,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 2,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_35",
+    "emotion": "friendly",
+    "text": "मुशायरे की रौनक़ आप सबसे कायम है... दिल खोलकर दाद दीजिए, ज़िंदादिली ज़रूरी है।",
+    "nuqta_words": [
+      "रौनक़",
+      "ज़िंदादिली",
+      "ज़रूरी"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 3,
+      "qa": 1,
+      "kha": 0,
+      "gha": 0,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 0,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_36",
+    "emotion": "fearful",
+    "text": "बर्फ़ीली रात में खिड़की पर दस्तक हुई... ख़ामोश कमरे में, सन्नाटा और गहरा गया।",
+    "nuqta_words": [
+      "बर्फ़ीली",
+      "खिड़की",
+      "ख़ामोश"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 3,
+      "qa": 0,
+      "kha": 1,
+      "gha": 0,
+      "za": 0,
+      "dda": 1,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_37",
+    "emotion": "sad",
+    "text": "मज़लूम की आह फ़लक को हिला देती है... क़यामत की सुबह, हर हिसाब बराबर होगा।",
+    "nuqta_words": [
+      "मज़लूम",
+      "फ़लक",
+      "क़यामत"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 3,
+      "qa": 1,
+      "kha": 0,
+      "gha": 0,
+      "za": 1,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_38",
+    "emotion": "romantic",
+    "text": "शफ़क़ की लाली में तेरा चेहरा नज़र आया... मख़मली शाम ने, ग़ज़ल का मक़ता सजा दिया।",
+    "nuqta_words": [
+      "शफ़क़",
+      "नज़र",
+      "मख़मली",
+      "ग़ज़ल",
+      "मक़ता"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 7,
+      "qa": 2,
+      "kha": 1,
+      "gha": 1,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_39",
+    "emotion": "serious",
+    "text": "क़ानून-ए-क़ुदरत में कोई ज़ोर-ज़बरदस्ती नहीं... जैसा अमल करोगे, वैसा ही अंजाम पाओगे।",
+    "nuqta_words": [
+      "क़ानून-ए-क़ुदरत",
+      "ज़ोर-ज़बरदस्ती"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 4,
+      "qa": 2,
+      "kha": 0,
+      "gha": 0,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 0,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_40",
+    "emotion": "narration",
+    "text": "ग़ालिब के कूचे में आज भी वह ज़ायका है... तह्त-उल-लफ़्ज़ की गूँज, दीवारों में बसी है।",
+    "nuqta_words": [
+      "ग़ालिब",
+      "ज़ायका",
+      "तह्त-उल-लफ़्ज़"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 4,
+      "qa": 0,
+      "kha": 0,
+      "gha": 1,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_41",
+    "emotion": "sad",
+    "text": "बेज़ारी के आलम में ख़ुद से ख़फ़ा रहे... आईने के सामने, अपने ही ज़ख़्म गिनते रहे।",
+    "nuqta_words": [
+      "बेज़ारी",
+      "ख़ुद",
+      "ख़फ़ा",
+      "ज़ख़्म"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 6,
+      "qa": 0,
+      "kha": 3,
+      "gha": 0,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_42",
+    "emotion": "romantic",
+    "text": "फ़ुर्सत के लम्हों में तेरी ख़ैर माँगते हैं... सादगी-ए-अंदाज़ में, पूरा फ़लसफ़ा बसा है।",
+    "nuqta_words": [
+      "फ़ुर्सत",
+      "ख़ैर",
+      "सादगी-ए-अंदाज़",
+      "फ़लसफ़ा"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 5,
+      "qa": 0,
+      "kha": 1,
+      "gha": 0,
+      "za": 1,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 3,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_43",
+    "emotion": "whispering",
+    "text": "ज़रा क़रीब आओ... दिल का एक पुराना राज़, आज बयाँ करना है।",
+    "nuqta_words": [
+      "ज़रा",
+      "क़रीब",
+      "राज़"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 3,
+      "qa": 1,
+      "kha": 0,
+      "gha": 0,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 0,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_44",
+    "emotion": "calm",
+    "text": "दरिया के किनारे फ़िक्रों और ग़म को बहा दिया... ख़ुशगवार फ़ज़ा ने, ज़ख़्मी माथे को चूम लिया।",
+    "nuqta_words": [
+      "फ़िक्रों",
+      "ग़म",
+      "ख़ुशगवार",
+      "फ़ज़ा",
+      "ज़ख़्मी"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 7,
+      "qa": 0,
+      "kha": 2,
+      "gha": 1,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 2,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_45",
+    "emotion": "angry",
+    "text": "ग़द्दारी का दाग़ वक़्त भी ना धो सका... ज़मीर के फ़ैसले से, कोई भाग नहीं सकता!",
+    "nuqta_words": [
+      "ग़द्दारी",
+      "दाग़",
+      "वक़्त",
+      "ज़मीर",
+      "फ़ैसले"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 5,
+      "qa": 1,
+      "kha": 0,
+      "gha": 2,
+      "za": 1,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_46",
+    "emotion": "excited",
+    "text": "क़ायनात ने आज नई ग़ज़ल लिखी है... बुलंद हौसलों और रफ़्तार ने, हर ज़ंजीर पार कर ली!",
+    "nuqta_words": [
+      "क़ायनात",
+      "ग़ज़ल",
+      "रफ़्तार",
+      "ज़ंजीर"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 5,
+      "qa": 1,
+      "kha": 0,
+      "gha": 1,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_47",
+    "emotion": "friendly",
+    "text": "यूँ ही मुसलसल मिलते रहा कीजिए... फ़ासले घटेंगे, तो महफ़िल में रौनक़ बढ़ेगी।",
+    "nuqta_words": [
+      "फ़ासले",
+      "महफ़िल",
+      "रौनक़",
+      "बढ़ेगी।"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 4,
+      "qa": 1,
+      "kha": 0,
+      "gha": 0,
+      "za": 0,
+      "dda": 0,
+      "ddha": 1,
+      "fa": 2,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_48",
+    "emotion": "fearful",
+    "text": "ज़लज़ले की आहट से ज़मीन हिल उठी... हर शख़्स, दुआ-ए-ख़ैर माँगने लगा।",
+    "nuqta_words": [
+      "ज़लज़ले",
+      "ज़मीन",
+      "शख़्स",
+      "दुआ-ए-ख़ैर"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 5,
+      "qa": 0,
+      "kha": 2,
+      "gha": 0,
+      "za": 3,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 0,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_49",
+    "emotion": "sad",
+    "text": "आरज़ू अधूरी रह गई... और मुसाफ़िर, ख़ाली हाथ सफ़र से लौट आया।",
+    "nuqta_words": [
+      "आरज़ू",
+      "मुसाफ़िर",
+      "ख़ाली",
+      "सफ़र"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 4,
+      "qa": 0,
+      "kha": 1,
+      "gha": 0,
+      "za": 1,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 2,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_50",
+    "emotion": "romantic",
+    "text": "ख़ुमार-ए-इश्क़ में होश किसको रहता है... तेरी ज़ुल्फ़ की गिरह में, पूरा ज़माना बंधा है।",
+    "nuqta_words": [
+      "ख़ुमार-ए-इश्क़",
+      "ज़ुल्फ़",
+      "ज़माना"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 5,
+      "qa": 1,
+      "kha": 1,
+      "gha": 0,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_51",
+    "emotion": "serious",
+    "text": "फ़ज़ीलत लफ़्ज़ों की नहीं, किरदार की होती है... ज़िम्मेदारी का बोझ, हर कोई नहीं उठा सकता।",
+    "nuqta_words": [
+      "फ़ज़ीलत",
+      "लफ़्ज़ों",
+      "ज़िम्मेदारी"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 5,
+      "qa": 0,
+      "kha": 0,
+      "gha": 0,
+      "za": 3,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 2,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_52",
+    "emotion": "narration",
+    "text": "तारीख़ के पन्नों पर सोने से दर्ज है... मुजाहिद की क़ुर्बानी, हमेशा ज़िंदा रहेगी।",
+    "nuqta_words": [
+      "तारीख़",
+      "क़ुर्बानी",
+      "ज़िंदा"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 3,
+      "qa": 1,
+      "kha": 1,
+      "gha": 0,
+      "za": 1,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 0,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_53",
+    "emotion": "sad",
+    "text": "ग़फ़लत में गँवा दिए वो ख़ूबसूरत दिन... अब सिर्फ़ तन्हाई, और फ़रियाद बाक़ी है।",
+    "nuqta_words": [
+      "ग़फ़लत",
+      "ख़ूबसूरत",
+      "सिर्फ़",
+      "फ़रियाद",
+      "बाक़ी"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 6,
+      "qa": 1,
+      "kha": 1,
+      "gha": 1,
+      "za": 0,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 3,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_54",
+    "emotion": "romantic",
+    "text": "क़सम से... तेरी हँसी में कोई जादू ज़रूर है, जो हर तल्ख़ लम्हे को, ग़ज़ल बना देता है।",
+    "nuqta_words": [
+      "क़सम",
+      "ज़रूर",
+      "तल्ख़",
+      "ग़ज़ल"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 5,
+      "qa": 1,
+      "kha": 1,
+      "gha": 1,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 0,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_55",
+    "emotion": "whispering",
+    "text": "ख़ामोश पत्तों की सरसराहट में किसी का पैग़ाम है... सुनसान बाग़ में, पुरानी ख़्वाहिशें जाग उठी हैं।",
+    "nuqta_words": [
+      "ख़ामोश",
+      "पैग़ाम",
+      "बाग़",
+      "ख़्वाहिशें"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 4,
+      "qa": 0,
+      "kha": 2,
+      "gha": 2,
+      "za": 0,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 0,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_56",
+    "emotion": "calm",
+    "text": "नीले फ़लक तले ख़ामोश गुफ़्तगू चली... दिल के तमाम फ़ैसले, इत्मीनान से हो गए।",
+    "nuqta_words": [
+      "फ़लक",
+      "ख़ामोश",
+      "गुफ़्तगू",
+      "फ़ैसले"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 4,
+      "qa": 0,
+      "kha": 1,
+      "gha": 0,
+      "za": 0,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 3,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_57",
+    "emotion": "angry",
+    "text": "मज़ाक़ समझ रखा था हमारी शराफ़त को... अब जवाब, पूरे वक़ार और क़ायदे से मिलेगा!",
+    "nuqta_words": [
+      "मज़ाक़",
+      "शराफ़त",
+      "वक़ार",
+      "क़ायदे"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 5,
+      "qa": 3,
+      "kha": 0,
+      "gha": 0,
+      "za": 1,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_58",
+    "emotion": "excited",
+    "text": "फ़तह के परचम फ़लक पे लहरा रहे हैं... मेहनत और ज़िद का, आज मीठा फल मिला है!",
+    "nuqta_words": [
+      "फ़तह",
+      "फ़लक",
+      "ज़िद"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 3,
+      "qa": 0,
+      "kha": 0,
+      "gha": 0,
+      "za": 1,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 2,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_59",
+    "emotion": "friendly",
+    "text": "ग़म को ज़रा किनारे रखिए जनाब... आज तो सिर्फ़ ख़ुशियों और नज़्मों का दौर चलेगा।",
+    "nuqta_words": [
+      "ग़म",
+      "ज़रा",
+      "सिर्फ़",
+      "ख़ुशियों",
+      "नज़्मों"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 5,
+      "qa": 0,
+      "kha": 1,
+      "gha": 1,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 1,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  },
+  {
+    "id": "nuqta_60",
+    "emotion": "narration",
+    "text": "शब-ए-ग़म ढलने को है... सहर की पहली किरण में, नई मंज़िल का नज़ारा साफ दिखाई देता है।",
+    "nuqta_words": [
+      "शब-ए-ग़म",
+      "मंज़िल",
+      "नज़ारा"
+    ],
+    "nuqta_counts": {
+      "combining_nuqta": 3,
+      "qa": 0,
+      "kha": 0,
+      "gha": 1,
+      "za": 2,
+      "dda": 0,
+      "ddha": 0,
+      "fa": 0,
+      "yya": 0
+    },
+    "missing_nuqta_flags": [],
+    "has_breath_markers": true
+  }
+]
