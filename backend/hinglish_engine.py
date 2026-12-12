@@ -20,7 +20,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from backend.config import BASE_DIR
+from backend.config import BASE_DIR, DATA_DIR
 from backend.hinglish_master_vocab import HINGLISH_COMPOUNDS, MASTER_HINGLISH_VOCAB
 from backend.processor import (
     D2R_WORD_DICT,
@@ -29,7 +29,6 @@ from backend.processor import (
     normalize_nuqtas,
 )
 
-DATA_DIR = BASE_DIR / "data"
 HINGLISH_CACHE_FILE = DATA_DIR / "hinglish_cache.json"
 JAY_MEMORY_FILE = DATA_DIR / "jay_memory.json"
 PRONUNCIATION_FIXES_FILE = DATA_DIR / "pronunciation_fixes.json"

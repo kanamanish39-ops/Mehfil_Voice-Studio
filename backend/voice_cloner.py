@@ -29,7 +29,7 @@ from typing import Dict, Any, List, Optional, Tuple
 from pydub import AudioSegment
 from pydub.silence import detect_silence, detect_leading_silence
 
-from backend.config import BASE_DIR, FFMPEG_PATH
+from backend.config import BASE_DIR, DATA_DIR, FFMPEG_PATH
 
 logger = logging.getLogger("mehfil.voice_cloner")
 
@@ -308,7 +308,6 @@ def synthesize_with_xtts_clone(
 # Directories
 VOICES_DIR = BASE_DIR / "backend" / "voices"
 MANIFEST_PATH = VOICES_DIR / "manifest.json"
-DATA_DIR = BASE_DIR / "data"
 CONDITIONED_DIR = DATA_DIR / "conditioned_voices"
 LATENTS_DIR = DATA_DIR / "voice_latents"
 PREVIEWS_DIR = DATA_DIR / "previews"
@@ -318,7 +317,10 @@ AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"}
 
 def ensure_directories():
     """Ensures all required storage directories exist."""
-    VOICES_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        VOICES_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
     CONDITIONED_DIR.mkdir(parents=True, exist_ok=True)
     LATENTS_DIR.mkdir(parents=True, exist_ok=True)
     PREVIEWS_DIR.mkdir(parents=True, exist_ok=True)

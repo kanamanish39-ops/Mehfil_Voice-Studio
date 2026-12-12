@@ -18,7 +18,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+from backend.config import DATA_DIR
+
 CROSS_LEARNING_FILE = DATA_DIR / "cross_learning_memory.json"
 
 _LOCK = threading.RLock()

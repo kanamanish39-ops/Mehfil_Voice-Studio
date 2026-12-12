@@ -24,12 +24,10 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import soundfile as sf
 
-from backend.config import BASE_DIR
+from backend.config import BASE_DIR, DATA_DIR
 from backend.talaffuz_cleaner import COMBINING_NUQTA, DEFAULT_CLEANER
 
-DATA_DIR = BASE_DIR / "data"
 PROMPTS_FILE = DATA_DIR / "nuqta_prompts.json"
-DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 # 60 emotionally varied, nuqta-dense recording prompts with authentic shayari pause cadence
 _RAW_NUQTA_PROMPTS: List[Tuple[str, str]] = [

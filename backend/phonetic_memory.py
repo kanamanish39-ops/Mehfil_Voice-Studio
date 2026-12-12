@@ -26,12 +26,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from backend.config import BASE_DIR, EXPORTS_DIR, STATIC_DIR
+from backend.config import BASE_DIR, DATA_DIR, EXPORTS_DIR, OUTPUT_STATIC_DIR, STATIC_DIR
 
-DATA_DIR = BASE_DIR / "data"
 MEMORY_FILE = DATA_DIR / "pronunciation_memory.json"
 MEMORY_DB_FILE = DATA_DIR / "pronunciation_memory.db"
-OUTPUT_STATIC_DIR = STATIC_DIR / "output"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 _MEMORY_LOCK = threading.RLock()

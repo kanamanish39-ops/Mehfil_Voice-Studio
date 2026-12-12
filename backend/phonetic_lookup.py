@@ -12,10 +12,9 @@ from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, List
 import requests
 
-from backend.config import BASE_DIR
+from backend.config import BASE_DIR, DATA_DIR
 from backend.hinglish_master_vocab import convert_hinglish_to_devanagari
 
-DATA_DIR = BASE_DIR / "data"
 CACHE_FILE = DATA_DIR / "phonetics_cache.json"
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)

@@ -9,14 +9,13 @@ from typing import Dict, Any, List, Optional, Tuple
 import edge_tts
 from pydub import AudioSegment
 
-from backend.config import BASE_DIR, EXPORTS_DIR
+from backend.config import BASE_DIR, DATA_DIR, EXPORTS_DIR
 from backend.hinglish_master_vocab import convert_hinglish_to_devanagari
 from backend.reader_accent import (
     apply_hindi_broadcast_talaffuz,
     prepare_professional_reading,
 )
 
-DATA_DIR = BASE_DIR / "data"
 JAY_MEMORY_FILE = DATA_DIR / "jay_memory.json"
 
 DEFAULT_STYLE_PROFILES = {

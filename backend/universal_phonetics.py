@@ -10,14 +10,13 @@ import unicodedata
 from pathlib import Path
 from typing import Dict, List, Tuple, Any, Optional
 
-from backend.config import BASE_DIR
+from backend.config import BASE_DIR, DATA_DIR
 from backend.processor import (
     devanagari_to_urdu_script,
     transliterate_to_devanagari,
     is_latin_or_hinglish,
 )
 
-DATA_DIR = BASE_DIR / "data"
 JAY_MEMORY_FILE = DATA_DIR / "jay_memory.json"
 PRONUNCIATION_FIXES_FILE = DATA_DIR / "pronunciation_fixes.json"
 

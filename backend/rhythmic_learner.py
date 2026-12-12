@@ -4,9 +4,8 @@ from typing import Dict, Any, List, Optional
 import numpy as np
 from pydub import AudioSegment
 
-from backend.config import BASE_DIR
+from backend.config import BASE_DIR, DATA_DIR
 
-DATA_DIR = BASE_DIR / "data"
 PROFILES_FILE = DATA_DIR / "learned_voice_profiles.json"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 

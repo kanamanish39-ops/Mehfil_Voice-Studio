@@ -15,7 +15,7 @@ from pydub import AudioSegment
 
 logger = logging.getLogger(__name__)
 
-from backend.config import BASE_DIR, setup_ffmpeg
+from backend.config import BASE_DIR, DATA_DIR, setup_ffmpeg
 from backend.processor import devanagari_to_urdu_script, devanagari_to_roman_hinglish
 from backend.poetic_prosody import clamp_neural_safe_zone
 from backend.crikk_voices import resolve_crikk_personas
@@ -25,7 +25,6 @@ from backend.emotion_engine import get_emotion_sample_line, compute_emotion_pros
 setup_ffmpeg()
 
 # Storage Paths
-DATA_DIR = BASE_DIR / "data"
 PREVIEWS_DIR = DATA_DIR / "previews"
 CACHE_FILE = DATA_DIR / "voices_cache.json"
 

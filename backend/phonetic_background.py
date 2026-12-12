@@ -16,7 +16,7 @@ import unicodedata
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, List, Set
 
-from backend.config import BASE_DIR
+from backend.config import BASE_DIR, DATA_DIR
 from backend.hinglish_master_vocab import convert_hinglish_to_devanagari
 from backend.processor import (
     devanagari_to_urdu_script,
@@ -35,7 +35,6 @@ from backend.phonetic_lookup import (
 
 logger = logging.getLogger("mehfil.phonetics")
 
-DATA_DIR = BASE_DIR / "data"
 CACHE_FILE = DATA_DIR / "phonetics_cache.json"
 JAY_MEMORY_FILE = DATA_DIR / "jay_memory.json"
 PRONUNCIATION_FIXES_FILE = DATA_DIR / "pronunciation_fixes.json"

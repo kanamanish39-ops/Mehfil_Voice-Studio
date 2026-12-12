@@ -19,11 +19,11 @@ from backend.config import (
     setup_ffmpeg,
     FFMPEG_PATH,
     EXPORTS_DIR,
+    OUTPUT_STATIC_DIR,
     STATIC_DIR,
     EMOTION_PRESETS
 )
 
-OUTPUT_STATIC_DIR = STATIC_DIR / "output"
 OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
 from backend.emotion_engine import (
     compute_emotion_prosody,

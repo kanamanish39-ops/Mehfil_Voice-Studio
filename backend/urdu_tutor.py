@@ -31,11 +31,10 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 import requests
 
-from backend.config import BASE_DIR
+from backend.config import BASE_DIR, DATA_DIR
 
 logger = logging.getLogger("mehfil.urdu_tutor")
 
-DATA_DIR = BASE_DIR / "data"
 URDU_TUTOR_MEMORY_FILE = DATA_DIR / "urdu_tutor_memory.json"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 

@@ -20,11 +20,10 @@ from urllib.parse import urlparse
 
 from PIL import Image
 
-from backend.config import EXPORTS_DIR, FFMPEG_PATH, STATIC_DIR, setup_ffmpeg
+from backend.config import EXPORTS_DIR, FFMPEG_PATH, OUTPUT_STATIC_DIR, STATIC_DIR, setup_ffmpeg
 
 setup_ffmpeg()
 
-OUTPUT_STATIC_DIR = STATIC_DIR / "output"
 OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
 _HEX_COLOR_RE = re.compile(r"^#([0-9a-fA-F]{6})$")

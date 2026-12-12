@@ -15,6 +15,7 @@ import uvicorn
 
 from backend.config import (
     STATIC_DIR,
+    OUTPUT_STATIC_DIR,
     EXPORTS_DIR,
     EMOTION_PRESETS,
     FFMPEG_PATH
@@ -120,7 +121,8 @@ async def add_no_cache_headers(request: Request, call_next):
         response.headers["Expires"] = "0"
     return response
 
-# Mount static files and exports
+# Mount static files and exports (mount /static/output first so serverless /tmp media resolves cleanly)
+app.mount("/static/output", StaticFiles(directory=str(OUTPUT_STATIC_DIR)), name="static_output")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.mount("/exports", StaticFiles(directory=str(EXPORTS_DIR)), name="exports")
 
@@ -1389,7 +1391,7 @@ def _resolve_safe_feedback_audio(audio_url: Optional[str]):
         return None, None
 
     snap = get_dry_rhythm_snapshot(fname)
-    for base_dir in (STATIC_DIR / "output", EXPORTS_DIR):
+    for base_dir in (OUTPUT_STATIC_DIR, EXPORTS_DIR):
         base_res = base_dir.resolve()
         cand = (base_res / fname).resolve()
         if str(cand).startswith(str(base_res)) and cand.exists() and cand.is_file():
@@ -1609,7 +1611,7 @@ async def api_export_reel(req: ReelExportRequest):
 async def download_file(filename: str, name: Optional[str] = Query(None, description="Optional clean download filename")):
     """Provides a one-click download with proper attachment headers for MP3/MP4/PNG Reels & Audio."""
     safe_filename = Path(filename).name
-    output_cand = STATIC_DIR / "output" / safe_filename
+    output_cand = OUTPUT_STATIC_DIR / safe_filename
     file_path = output_cand if output_cand.exists() else (EXPORTS_DIR / safe_filename)
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="Requested media file not found.")
