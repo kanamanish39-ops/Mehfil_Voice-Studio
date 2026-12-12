@@ -646,6 +646,16 @@ async def synthesize_single_pass(
     from backend.voice_profiles import get_voice_acoustic_profile
 
     synth_profile_info = voice_info
+    if synth_profile_info.get("engine") in ("local_veena", "local_svara"):
+        from backend.local_indic_tts import is_local_indic_tts_available
+
+        if not is_local_indic_tts_available():
+            from backend.voice_registry import resolve_local_indic_cloud_fallback
+
+            synth_profile_info = resolve_local_indic_cloud_fallback(synth_profile_info)
+            actual_voice = str(synth_profile_info.get("synthesis_voice_id") or actual_voice)
+            locale = str(synth_profile_info.get("locale") or locale)
+
     if synth_profile_info.get("engine") in ("local_veena", "local_svara") and not (
         bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"
     ):
@@ -767,26 +777,51 @@ async def synthesize_single_pass(
                 )
 
                 if not is_local_indic_tts_available():
-                    raise ValueError("Local Indic GGUF runtime (llama_cpp + snac) is not installed in active venv.")
-                local_eng = str(synth_profile_info.get("engine"))
-                family = "veena" if local_eng == "local_veena" else "svara"
-                print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{prepared_text}"')
-                if not render_proof_logged:
-                    print(
-                        f"[RENDER-PROOF] voice_id={log_voice_id} -> "
-                        f"actual_engine={local_eng} | actual_actor={actual_voice} | "
-                        f"text_sent={prepared_text[:60]} | speed={effective_speed:.2f}x | emotion={emotion_key}"
+                    from backend.voice_registry import resolve_local_indic_cloud_fallback
+
+                    fb_meta = resolve_local_indic_cloud_fallback(synth_profile_info)
+                    fb_voice = str(fb_meta["synthesis_voice_id"])
+                    fb_text, _ = prepare_professional_reading(
+                        raw_bridge_line or text,
+                        fb_meta,
+                        is_misra_e_sani=is_misra_e_sani,
+                        retune_phonetics=use_retune_phonetics,
                     )
-                    render_proof_logged = True
-                phrase_audio = await asyncio.to_thread(
-                    synthesize_with_local_indic_llm,
-                    family=family,
-                    speaker=actual_voice,
-                    text=prepared_text,
-                    emotion_key=emotion_key,
-                )
-                phrase_audio = apply_clean_atempo(phrase_audio, line_speed)
-                phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=90, silence_thresh=-48)
+                    fb_text = shape_line_for_recitation_method(
+                        fb_text,
+                        emotion_key=emotion_key,
+                        is_misra_e_sani=is_misra_e_sani,
+                        intensity_key=emotion_intensity,
+                    )
+                    phrase_audio = await synthesize_phrase_edge_tts(
+                        text=fb_text,
+                        voice=fb_voice,
+                        rate_str=rate_str,
+                        pitch_str=pitch_str,
+                        volume_str=vol_str,
+                        source_text=raw_bridge_line,
+                    )
+                    phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=85, silence_thresh=-46)
+                else:
+                    local_eng = str(synth_profile_info.get("engine"))
+                    family = "veena" if local_eng == "local_veena" else "svara"
+                    print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{prepared_text}"')
+                    if not render_proof_logged:
+                        print(
+                            f"[RENDER-PROOF] voice_id={log_voice_id} -> "
+                            f"actual_engine={local_eng} | actual_actor={actual_voice} | "
+                            f"text_sent={prepared_text[:60]} | speed={effective_speed:.2f}x | emotion={emotion_key}"
+                        )
+                        render_proof_logged = True
+                    phrase_audio = await asyncio.to_thread(
+                        synthesize_with_local_indic_llm,
+                        family=family,
+                        speaker=actual_voice,
+                        text=prepared_text,
+                        emotion_key=emotion_key,
+                    )
+                    phrase_audio = apply_clean_atempo(phrase_audio, line_speed)
+                    phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=90, silence_thresh=-48)
             elif synth_profile_info.get("engine") == "azure_speech":
                 print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{prepared_text}"')
                 if not render_proof_logged:
@@ -1044,25 +1079,43 @@ async def synthesize_shayari_pipeline(
         from backend.local_indic_tts import is_local_indic_tts_available
 
         if not is_local_indic_tts_available():
-            raise ValueError("Local Indic GGUF runtime (llama_cpp + snac) is not installed in active venv.")
-        local_eng = str(voice_info.get("engine"))
-        actual_voice = str(voice_info.get("synthesis_voice_id") or "")
-        if not actual_voice:
-            raise ValueError(f"Missing speaker identifier for local voice '{canonical_vid}'")
-        using_local_indic = True
-        locale = str(voice_info.get("locale") or "hi-IN")
-        comp = "indic_veena" if local_eng == "local_veena" else "indic_svara"
-        effective_engine_log = f"{local_eng}({actual_voice})"
-        synth_voice_info.update({
-            "id": canonical_vid,
-            "use_xtts": False,
-            "engine": local_eng,
-            "synthesis_voice_id": actual_voice,
-            "locale": locale,
-            "compiler": comp,
-        })
-        label = "Veena 24kHz" if local_eng == "local_veena" else "Svara RASA"
-        script_routing = f"Compiler E • Local GPU {label} ({actual_voice})"
+            from backend.voice_registry import resolve_local_indic_cloud_fallback
+
+            cloud_fb = resolve_local_indic_cloud_fallback(synth_voice_info)
+            actual_voice = str(cloud_fb["synthesis_voice_id"])
+            locale = str(cloud_fb["locale"])
+            using_local_indic = False
+            effective_engine_log = f"edge_tts({actual_voice}|cloud_fallback:{canonical_vid})"
+            synth_voice_info.update({
+                "id": canonical_vid,
+                "use_xtts": False,
+                "engine": "edge_tts",
+                "synthesis_voice_id": actual_voice,
+                "locale": locale,
+                "language": cloud_fb["language"],
+                "compiler": cloud_fb["compiler"],
+            })
+            script_routing = f"Cloud Neural Fallback • {canonical_vid} ({actual_voice})"
+            print(f"[TTS-CLOUD-FALLBACK] Local Indic GGUF unavailable; routing {canonical_vid} -> {actual_voice}")
+        else:
+            local_eng = str(voice_info.get("engine"))
+            actual_voice = str(voice_info.get("synthesis_voice_id") or "")
+            if not actual_voice:
+                raise ValueError(f"Missing speaker identifier for local voice '{canonical_vid}'")
+            using_local_indic = True
+            locale = str(voice_info.get("locale") or "hi-IN")
+            comp = "indic_veena" if local_eng == "local_veena" else "indic_svara"
+            effective_engine_log = f"{local_eng}({actual_voice})"
+            synth_voice_info.update({
+                "id": canonical_vid,
+                "use_xtts": False,
+                "engine": local_eng,
+                "synthesis_voice_id": actual_voice,
+                "locale": locale,
+                "compiler": comp,
+            })
+            label = "Veena 24kHz" if local_eng == "local_veena" else "Svara RASA"
+            script_routing = f"Compiler E • Local GPU {label} ({actual_voice})"
     else:
         is_cloned_req = bool(voice_info.get("is_cloned")) or voice_info.get("engine") in ("cloned", "XTTS-v2-Clone")
         if is_cloned_req:

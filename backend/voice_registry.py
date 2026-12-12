@@ -355,7 +355,7 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "poetic_score": 99,
         "is_poetic_pick": True,
         "synthesis_voice_id": "agastya",
-        "fallback_voice_id": "agastya",
+        "fallback_voice_id": "hi-IN-MadhurNeural",
         "badge": "LOCAL GPU • VEENA 24K",
         "tags": ["veena", "agastya", "hindi", "urdu", "hinglish", "multilingual", "local", "male", "poetic_pick"]
     },
@@ -382,7 +382,7 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "poetic_score": 98,
         "is_poetic_pick": True,
         "synthesis_voice_id": "kavya",
-        "fallback_voice_id": "kavya",
+        "fallback_voice_id": "hi-IN-SwaraNeural",
         "badge": "LOCAL GPU • 24K NEURAL",
         "tags": ["veena", "kavya", "hindi", "urdu", "hinglish", "multilingual", "local", "female", "poetic_pick"]
     },
@@ -409,7 +409,7 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "poetic_score": 96,
         "is_poetic_pick": True,
         "synthesis_voice_id": "maitri",
-        "fallback_voice_id": "maitri",
+        "fallback_voice_id": "hi-IN-SwaraNeural",
         "badge": "LOCAL GPU • VEENA 24K",
         "tags": ["veena", "maitri", "hindi", "hinglish", "multilingual", "local", "female", "poetic_pick"]
     },
@@ -436,7 +436,7 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "poetic_score": 95,
         "is_poetic_pick": True,
         "synthesis_voice_id": "vinaya",
-        "fallback_voice_id": "vinaya",
+        "fallback_voice_id": "hi-IN-SwaraNeural",
         "badge": "LOCAL GPU • VEENA 24K",
         "tags": ["veena", "vinaya", "hindi", "hinglish", "multilingual", "local", "female", "poetic_pick"]
     },
@@ -463,7 +463,7 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "poetic_score": 98,
         "is_poetic_pick": True,
         "synthesis_voice_id": "Hindi (Male)",
-        "fallback_voice_id": "Hindi (Male)",
+        "fallback_voice_id": "hi-IN-MadhurNeural",
         "badge": "LOCAL GPU • SVARA RASA",
         "tags": ["svara", "hindi", "rasa", "emotion", "multilingual", "local", "male", "poetic_pick"]
     },
@@ -490,7 +490,7 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "poetic_score": 97,
         "is_poetic_pick": True,
         "synthesis_voice_id": "Hindi (Female)",
-        "fallback_voice_id": "Hindi (Female)",
+        "fallback_voice_id": "hi-IN-SwaraNeural",
         "badge": "LOCAL GPU • SVARA RASA",
         "tags": ["svara", "hindi", "rasa", "emotion", "multilingual", "local", "female", "poetic_pick"]
     },
@@ -517,7 +517,7 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "poetic_score": 96,
         "is_poetic_pick": True,
         "synthesis_voice_id": "English (Indian) (Male)",
-        "fallback_voice_id": "English (Indian) (Male)",
+        "fallback_voice_id": "en-IN-PrabhatNeural",
         "badge": "LOCAL GPU • SVARA RASA",
         "tags": ["svara", "hinglish", "indian english", "multilingual", "local", "male", "poetic_pick"]
     },
@@ -544,11 +544,98 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "poetic_score": 95,
         "is_poetic_pick": True,
         "synthesis_voice_id": "English (Indian) (Female)",
-        "fallback_voice_id": "English (Indian) (Female)",
+        "fallback_voice_id": "en-IN-NeerjaExpressiveNeural",
         "badge": "LOCAL GPU • SVARA RASA",
         "tags": ["svara", "hinglish", "indian english", "multilingual", "local", "female", "poetic_pick"]
     }
 }
+
+_LOCAL_INDIC_CLOUD_FALLBACKS: Dict[str, Dict[str, str]] = {
+    "veena-agastya": {
+        "synthesis_voice_id": "hi-IN-MadhurNeural",
+        "locale": "hi-IN",
+        "language": "Hindi",
+        "compiler": "hi_in_jay",
+        "badge": "CLOUD NEURAL • AGASTYA STYLE",
+    },
+    "veena-kavya": {
+        "synthesis_voice_id": "hi-IN-SwaraNeural",
+        "locale": "hi-IN",
+        "language": "Hindi",
+        "compiler": "hi_in_sahityik",
+        "badge": "CLOUD NEURAL • KAVYA STYLE",
+    },
+    "veena-maitri": {
+        "synthesis_voice_id": "hi-IN-SwaraNeural",
+        "locale": "hi-IN",
+        "language": "Hindi",
+        "compiler": "hi_in_sahityik",
+        "badge": "CLOUD NEURAL • MAITRI STYLE",
+    },
+    "veena-vinaya": {
+        "synthesis_voice_id": "hi-IN-SwaraNeural",
+        "locale": "hi-IN",
+        "language": "Hindi",
+        "compiler": "hi_in_sahityik",
+        "badge": "CLOUD NEURAL • VINAYA STYLE",
+    },
+    "svara-hi-male": {
+        "synthesis_voice_id": "hi-IN-MadhurNeural",
+        "locale": "hi-IN",
+        "language": "Hindi",
+        "compiler": "hi_in_jay",
+        "badge": "CLOUD NEURAL • SVARA HI M",
+    },
+    "svara-hi-female": {
+        "synthesis_voice_id": "hi-IN-SwaraNeural",
+        "locale": "hi-IN",
+        "language": "Hindi",
+        "compiler": "hi_in_sahityik",
+        "badge": "CLOUD NEURAL • SVARA HI F",
+    },
+    "svara-en-in-male": {
+        "synthesis_voice_id": "en-IN-PrabhatNeural",
+        "locale": "en-IN",
+        "language": "Hinglish",
+        "compiler": "en_in_roman",
+        "badge": "CLOUD NEURAL • SVARA EN-IN M",
+    },
+    "svara-en-in-female": {
+        "synthesis_voice_id": "en-IN-NeerjaExpressiveNeural",
+        "locale": "en-IN",
+        "language": "Hinglish",
+        "compiler": "en_in_roman",
+        "badge": "CLOUD NEURAL • SVARA EN-IN F",
+    },
+}
+
+
+def resolve_local_indic_cloud_fallback(voice_info: Dict[str, Any]) -> Dict[str, Any]:
+    """Maps a Local GPU Veena/Svara persona to a live Cloud Edge-TTS neural voice when GPU runtime is absent."""
+    vid = str(voice_info.get("id") or "").strip()
+    mapped = _LOCAL_INDIC_CLOUD_FALLBACKS.get(vid)
+    if not mapped:
+        gender = str(voice_info.get("gender") or "female").lower()
+        locale = str(voice_info.get("locale") or "hi-IN")
+        if locale == "en-IN":
+            actor = "en-IN-PrabhatNeural" if gender == "male" else "en-IN-NeerjaExpressiveNeural"
+            mapped = {"synthesis_voice_id": actor, "locale": "en-IN", "language": "Hinglish", "compiler": "en_in_roman", "badge": "CLOUD NEURAL"}
+        else:
+            actor = "hi-IN-MadhurNeural" if gender == "male" else "hi-IN-SwaraNeural"
+            mapped = {"synthesis_voice_id": actor, "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_jay" if gender == "male" else "hi_in_sahityik", "badge": "CLOUD NEURAL"}
+
+    fallback = dict(voice_info)
+    fallback["engine"] = "edge_tts"
+    fallback["use_xtts"] = False
+    fallback["synthesis_voice_id"] = mapped["synthesis_voice_id"]
+    fallback["fallback_voice_id"] = mapped["synthesis_voice_id"]
+    fallback["locale"] = mapped["locale"]
+    fallback["language"] = mapped["language"]
+    fallback["compiler"] = mapped["compiler"]
+    fallback["badge"] = mapped["badge"]
+    fallback["is_cloud_fallback"] = True
+    return fallback
+
 
 # Raw/redundant IDs hidden from duplicate card rendering while staying resolvable via LEGACY_VOICE_ALIASES
 REMOVED_TWIN_IDS = {
@@ -784,6 +871,12 @@ async def fetch_and_merge_voices() -> Dict[str, Any]:
     except Exception as e:
         print(f"⚠️ [VOICE REGISTRY] Cloned voices scan notice: {e}")
 
+    try:
+        from backend.local_indic_tts import is_local_indic_tts_available
+        local_indic_ready = is_local_indic_tts_available()
+    except Exception:
+        local_indic_ready = False
+
     # 2. Add Native Poetic Voices Lineup (auto-prefer distinct live Edge-TTS actors when exposed upstream)
     for v_id, meta in CURATED_POETIC_METADATA.items():
         entry = meta.copy()
@@ -793,9 +886,13 @@ async def fetch_and_merge_voices() -> Dict[str, Any]:
         preferred = [a for a in (meta.get("preferred_actors") or []) if a in live_edge_dict]
         if meta.get("engine") in ("local_veena", "local_svara"):
             entry["engine"] = meta["engine"]
-            entry["is_live_edge"] = False
+            entry["is_live_edge"] = not local_indic_ready
+            entry["local_runtime_available"] = local_indic_ready
             entry["synthesis_voice_id"] = meta["synthesis_voice_id"]
-            entry["badge"] = meta.get("badge", "LOCAL GPU")
+            if local_indic_ready:
+                entry["badge"] = meta.get("badge", "LOCAL GPU")
+            else:
+                entry["badge"] = _LOCAL_INDIC_CLOUD_FALLBACKS.get(v_id, {}).get("badge", "CLOUD NEURAL • FALLBACK")
         elif preferred:
             chosen_actor = preferred[0]
             entry["engine"] = "Jay Self-Learning" if v_id == "jay-poetic-ai" else "edge_tts"
@@ -889,6 +986,11 @@ def load_voices_from_cache() -> Optional[Dict[str, Any]]:
     if not CACHE_FILE.exists():
         return None
     try:
+        from backend.local_indic_tts import is_local_indic_tts_available
+        local_indic_ready = is_local_indic_tts_available()
+    except Exception:
+        local_indic_ready = False
+    try:
         with open(CACHE_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
             if "voices" in data:
@@ -914,6 +1016,11 @@ def load_voices_from_cache() -> Optional[Dict[str, Any]]:
                                 if field in cur:
                                     v[field] = cur[field]
 
+                        if eng in ("local_veena", "local_svara"):
+                            v["is_live_edge"] = not local_indic_ready
+                            v["local_runtime_available"] = local_indic_ready
+                            if not local_indic_ready:
+                                v["badge"] = _LOCAL_INDIC_CLOUD_FALLBACKS.get(v_id, {}).get("badge", "CLOUD NEURAL • FALLBACK")
                         v["display_name"] = v.get("display_name") or v.get("name", v.get("id"))
                         valid_voices.append(normalize_voice_metadata(v))
 
@@ -1220,16 +1327,21 @@ async def generate_voice_preview(
         from backend.local_indic_tts import is_local_indic_tts_available, synthesize_with_local_indic_llm
 
         if not is_local_indic_tts_available():
-            raise ValueError("Local Indic GGUF runtime (llama_cpp + snac) is not installed in active venv.")
-        family = "veena" if engine == "local_veena" else "svara"
-        text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)
-        raw_seg = await asyncio.to_thread(
-            synthesize_with_local_indic_llm,
-            family=family,
-            speaker=actual_voice,
-            text=text_to_speak,
-            emotion_key=safe_emotion,
-        )
+            cloud_meta = resolve_local_indic_cloud_fallback(prepare_meta)
+            prepare_meta = cloud_meta
+            engine = "edge_tts"
+            actual_voice = str(cloud_meta["synthesis_voice_id"])
+            logger.info("Local Indic GGUF unavailable for preview '%s'; using Cloud Neural '%s'", voice_id, actual_voice)
+        else:
+            family = "veena" if engine == "local_veena" else "svara"
+            text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)
+            raw_seg = await asyncio.to_thread(
+                synthesize_with_local_indic_llm,
+                family=family,
+                speaker=actual_voice,
+                text=text_to_speak,
+                emotion_key=safe_emotion,
+            )
     elif engine == "azure_speech":
         from backend.tts_engine import synthesize_phrase_azure_tts
         text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)

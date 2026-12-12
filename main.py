@@ -1155,13 +1155,18 @@ async def _synthesize_dry_word_audition(
         synthesize_with_xtts_clone,
     )
     from backend.voice_profiles import apply_voice_profile_acoustic_signature, get_voice_acoustic_profile
-    from backend.voice_registry import resolve_voice_info
+    from backend.voice_registry import resolve_local_indic_cloud_fallback, resolve_voice_info
 
     clean_input = DEFAULT_CLEANER.clean(text_to_speak or "")
     if not clean_input:
         raise HTTPException(status_code=400, detail="Phonetic text is required.")
 
     v_info = resolve_voice_info(voice_id or "hi-IN-MadhurNeural")
+    if v_info.get("engine") in ("local_veena", "local_svara"):
+        from backend.local_indic_tts import is_local_indic_tts_available
+
+        if not is_local_indic_tts_available():
+            v_info = resolve_local_indic_cloud_fallback(v_info)
     vp_sig = get_voice_acoustic_profile(v_info.get("id") or v_info.get("synthesis_voice_id") or voice_id or "hi-IN-MadhurNeural")
 
     plan = _prepare_dry_audition_render_plan(
