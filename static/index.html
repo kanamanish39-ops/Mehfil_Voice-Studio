@@ -279,6 +279,16 @@
           </div>
           <div class="flex items-center gap-1 flex-wrap">
             <span id="scriptVoicePairChip" class="hidden text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-700/10 border border-emerald-700/35 text-emerald-900 font-semibold"></span>
+            <div id="mainImeModeGroup" class="ime-mode-switch inline-flex items-center rounded-md bg-[#FAF6EE] border border-[#D6C7B2] p-0.5 gap-0.5 text-[10px] font-mono"
+              role="group" aria-label="Hindustani Keyboard Mode">
+              <span class="px-1 text-[#7A6858] font-bold hidden sm:inline">⌨️ Keyboard:</span>
+              <button type="button" data-ime-mode="on" onclick="HindustaniKeyboardIME.setMode('on')" aria-pressed="true"
+                onmousedown="event.preventDefault()" title="Auto-open Virtual Keyboard &amp; Live Word Predictions on Hindi/Urdu focus">On</button>
+              <button type="button" data-ime-mode="predictions_only" onclick="HindustaniKeyboardIME.setMode('predictions_only')" aria-pressed="false"
+                onmousedown="event.preventDefault()" title="Collapse virtual keys while keeping live physical-keyboard phonetic predictions">Predictions Only</button>
+              <button type="button" data-ime-mode="off" onclick="HindustaniKeyboardIME.setMode('off')" aria-pressed="false"
+                onmousedown="event.preventDefault()" title="Disable virtual keyboard and prediction bar">Off</button>
+            </div>
             <button type="button" id="scriptWorkflowToggleBtn" onclick="toggleScriptWorkflowMode()" aria-pressed="false"
               title="Switch between replacing in editor or viewing Side-by-Side"
               class="px-1.5 py-0.5 rounded bg-[#FAF6EE] hover:bg-[#FCF9F2] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#7C2D12] cursor-pointer transition">
@@ -390,6 +400,29 @@
           </span>
         </div>
 
+        </div>
+
+        <!-- Auto-Opening Hindi & Urdu Virtual Keyboard + Live Word Prediction Dock (Main Paste Shayari) -->
+        <div id="mainImeDock" class="hidden ime-dock ime-dock-main-compact mt-1.5 shrink-0" role="region" aria-label="Hindustani Virtual Keyboard and Live Word Predictions">
+          <div class="ime-dock-topbar" dir="ltr">
+            <div class="flex items-center gap-1.5">
+              <span class="text-[10px] font-mono font-bold text-[#FDE68A]">⌨️ Hindustani IME</span>
+              <button type="button" data-ime-script-btn="hi" onmousedown="event.preventDefault()"
+                onclick="HindustaniKeyboardIME.setDockScript('main', 'hi')" aria-pressed="true"
+                class="ime-script-pill is-active">🇮🇳 हिंदी</button>
+              <button type="button" data-ime-script-btn="ur" onmousedown="event.preventDefault()"
+                onclick="HindustaniKeyboardIME.setDockScript('main', 'ur')" aria-pressed="false"
+                class="ime-script-pill">🌙 اردو</button>
+            </div>
+            <div class="flex items-center gap-1">
+              <button type="button" onmousedown="event.preventDefault()" onclick="HindustaniKeyboardIME.setMode('predictions_only')"
+                class="ime-dock-action-chip" title="Collapse keys and keep Prediction Bar">Predictions Only</button>
+              <button type="button" onmousedown="event.preventDefault()" onclick="HindustaniKeyboardIME.setMode('off')"
+                class="ime-dock-action-chip" title="Hide Virtual Keyboard">✕ Off</button>
+            </div>
+          </div>
+          <div data-ime-pred-bar class="ime-pred-bar"></div>
+          <div data-ime-keys-wrap class="ime-keys-wrap"></div>
         </div>
 
         <!-- Compact Line & Highlighted-Selection Scope Bar (Recite Full Poem OR Selected Line Only) -->
@@ -952,7 +985,17 @@
                 class="px-1.5 py-0.5 rounded bg-[#FAF6EE] text-[#4A3D33] font-semibold cursor-pointer transition">اردو (Urdu Nastaliq Audio)</button>
               <span id="stageScriptConvertSpinner" class="hidden inline-block w-3 h-3 border-2 border-[#9A3412]/30 border-t-[#9A3412] rounded-full animate-spin"></span>
             </div>
-            <div class="flex items-center gap-1">
+            <div class="flex items-center gap-1 flex-wrap">
+              <div id="stageImeModeGroup" class="ime-mode-switch inline-flex items-center rounded-md bg-[#FAF6EE] border border-[#D6C7B2] p-0.5 gap-0.5 text-[10px] font-mono"
+                role="group" aria-label="Stage Hindustani Keyboard Mode">
+                <span class="px-1 text-[#7A6858] font-bold">⌨️</span>
+                <button type="button" data-ime-mode="on" onclick="HindustaniKeyboardIME.setMode('on')" aria-pressed="true"
+                  onmousedown="event.preventDefault()" title="Show Virtual Keyboard + Word Predictions when editing Hindi/Urdu verses">On</button>
+                <button type="button" data-ime-mode="predictions_only" onclick="HindustaniKeyboardIME.setMode('predictions_only')" aria-pressed="false"
+                  onmousedown="event.preventDefault()" title="Predictions Bar Only (Hide Virtual Keys)">Predictions Only</button>
+                <button type="button" data-ime-mode="off" onclick="HindustaniKeyboardIME.setMode('off')" aria-pressed="false"
+                  onmousedown="event.preventDefault()" title="Turn Off Keyboard &amp; Predictions">Off</button>
+              </div>
               <button type="button" id="stageDualToggleBtn" onclick="toggleStageDualScript()"
                 class="px-1.5 py-0.5 rounded bg-[#FAF6EE] border border-[#D6C7B2] text-[#7C2D12] font-semibold cursor-pointer transition">◫ Dual</button>
               <button type="button" id="stageRestoreOriginalBtn" onclick="restoreStageOriginalScript()"
@@ -981,6 +1024,29 @@
               oninput="onStageLyricsEdited(this.value)"
               placeholder="Edit any word, nuqta, or line here and click Re-recite..."
               class="w-full max-h-36 min-h-[5.5rem] overflow-y-auto custom-scrollbar poetry-font text-[#1F1A17] text-[17px] leading-[1.85rem] text-center italic bg-[#FAF6EE]/65 focus:bg-[#FCF9F2] border border-[#D6C7B2]/80 focus:border-[#9A3412] rounded-lg px-2.5 py-1.5 outline-none resize-y"></textarea>
+          </div>
+
+          <!-- Auto-Opening Hindi & Urdu Virtual Keyboard + Live Poetic Word Predictions (Master Recitation Stage) -->
+          <div id="stageImeDock" class="hidden ime-dock mt-1.5" role="region" aria-label="Stage Hindustani Virtual Keyboard and Word Predictions">
+            <div class="ime-dock-topbar" dir="ltr">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[10px] font-mono font-bold text-[#FDE68A]">⌨️ Hindustani IME</span>
+                <button type="button" data-ime-script-btn="hi" onmousedown="event.preventDefault()"
+                  onclick="HindustaniKeyboardIME.setDockScript('stage', 'hi')" aria-pressed="true"
+                  class="ime-script-pill is-active">🇮🇳 हिंदी</button>
+                <button type="button" data-ime-script-btn="ur" onmousedown="event.preventDefault()"
+                  onclick="HindustaniKeyboardIME.setDockScript('stage', 'ur')" aria-pressed="false"
+                  class="ime-script-pill">🌙 اردو</button>
+              </div>
+              <div class="flex items-center gap-1">
+                <button type="button" onmousedown="event.preventDefault()" onclick="HindustaniKeyboardIME.setMode('predictions_only')"
+                  class="ime-dock-action-chip" title="Keep Prediction Bar Only">Predictions Only</button>
+                <button type="button" onmousedown="event.preventDefault()" onclick="HindustaniKeyboardIME.setMode('off')"
+                  class="ime-dock-action-chip" title="Turn Off IME">✕ Off</button>
+              </div>
+            </div>
+            <div data-ime-pred-bar class="ime-pred-bar"></div>
+            <div data-ime-keys-wrap class="ime-keys-wrap"></div>
           </div>
         </div>
       </div>
@@ -1871,8 +1937,9 @@
   <audio id="soundscapePreviewPlayer" class="hidden"></audio>
   <audio id="wordPreviewPlayer" class="hidden"></audio>
 
-  <script src="/static/app.js?v=14.2"></script>
+  <script src="/static/app.js?v=14.3"></script>
   <script src="/static/saas_studio.js?v=1.0"></script>
-  <script src="/static/script_studio.js?v=1.2"></script>
+  <script src="/static/script_studio.js?v=1.3"></script>
+  <script src="/static/ime_keyboard.js?v=1.0"></script>
 </body>
 </html>

@@ -323,6 +323,11 @@ def _invalidate_runtime_caches(clear_audio_cache: bool = True) -> None:
         sync_all_phonetic_agents(flush_disk=True)
     except Exception:
         pass
+    try:
+        from backend.ime_predictor import invalidate_ime_predictor_cache
+        invalidate_ime_predictor_cache()
+    except Exception:
+        pass
 
     if clear_audio_cache:
         for folder, pattern in ((EXPORTS_DIR, "word_preview_*.mp3"),):

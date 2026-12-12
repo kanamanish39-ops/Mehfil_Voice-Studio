@@ -248,6 +248,10 @@
       _pairVoiceToScript(mode === "hinglish" ? "hindi" : mode, data.recommended_voice_id);
       updateMainScriptToolbarUI();
       if (typeof renderPoetryLineScopeChips === "function") renderPoetryLineScopeChips();
+      if (window.HindustaniKeyboardIME) {
+        window.HindustaniKeyboardIME.clearManualOverride("main");
+        window.HindustaniKeyboardIME.refreshActiveDock();
+      }
     } catch (err) {
       if (typeof showErrorToast === "function") showErrorToast(err.message || "Script conversion failed.");
     } finally {
@@ -395,6 +399,10 @@
         }
       }
       updateStageScriptToolbarUI();
+      if (window.HindustaniKeyboardIME) {
+        window.HindustaniKeyboardIME.clearManualOverride("stage");
+        window.HindustaniKeyboardIME.refreshActiveDock();
+      }
     } catch (err) {
       if (typeof showErrorToast === "function") showErrorToast(err.message || "Stage script conversion failed.");
     } finally {
@@ -434,6 +442,10 @@
           stageTargetMode = "keep_original";
         }
         updateStageScriptToolbarUI();
+      if (window.HindustaniKeyboardIME) {
+        window.HindustaniKeyboardIME.clearManualOverride("stage");
+        window.HindustaniKeyboardIME.refreshActiveDock();
+      }
       });
     }
   });

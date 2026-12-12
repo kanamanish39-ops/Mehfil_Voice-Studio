@@ -3475,6 +3475,8 @@ function openRecitationModal() {
 
 function closeRecitationModal() {
   stopWordPreviewPlayback();
+  const stageDock = document.getElementById("stageImeDock");
+  if (stageDock) stageDock.classList.add("hidden");
   const modal = document.getElementById("recitationModal");
   const miniDock = document.getElementById("miniPlayerDock");
   if (modal) {
@@ -4106,6 +4108,9 @@ function syncTrainerVerificationState() {
 async function _bustClientRecitationCaches() {
   cachedReelExport = { key: "", data: null };
   memoryDirtyNeedsRecite = true;
+  if (window.HindustaniKeyboardIME && typeof window.HindustaniKeyboardIME.invalidateBundle === "function") {
+    window.HindustaniKeyboardIME.invalidateBundle();
+  }
   const rawText = document.getElementById("rawInput")?.value || "";
   if (typeof isHinglishInputText === "function" && isHinglishInputText(rawText)) {
     lastTransliteratedSource = "";

@@ -1110,6 +1110,351 @@ dialog {
   border-radius: 4px;
 }
 
+/* ==========================================================================
+   Hindustani Editor Virtual Keyboard & Live Poetic IME (`HindustaniKeyboardIME`)
+   Glassmorphic Charcoal & Amber Brass Aesthetic matching Purana Kagaz & Akashvani '78
+   ========================================================================== */
+.ime-mode-switch button {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+  color: #4A3D33;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.ime-mode-switch button:hover {
+  border-color: rgba(154, 52, 18, 0.35);
+  color: #7C2D12;
+}
+
+.ime-mode-switch button.is-active {
+  background: #9A3412;
+  color: #FAF6EE;
+  border-color: #9A3412;
+}
+
+.ime-dock {
+  background: linear-gradient(165deg, rgba(28, 22, 19, 0.96) 0%, rgba(18, 14, 12, 0.98) 100%);
+  border: 1px solid rgba(217, 119, 6, 0.42);
+  border-radius: 0.75rem;
+  box-shadow: 0 12px 28px rgba(18, 12, 8, 0.34), inset 0 1px 0 rgba(251, 191, 36, 0.14);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  padding: 6px 8px;
+  color: #FAF6EE;
+  user-select: none;
+}
+
+.ime-dock-main-compact {
+  max-height: 225px;
+  overflow-y: auto;
+}
+
+.ime-dock-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-bottom: 5px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid rgba(217, 119, 6, 0.22);
+}
+
+.ime-script-pill {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  color: #D6C7B2;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(214, 199, 178, 0.2);
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.ime-script-pill.is-active {
+  background: linear-gradient(135deg, #B45309 0%, #9A3412 100%);
+  color: #FEF3C7;
+  border-color: rgba(251, 191, 36, 0.55);
+  box-shadow: 0 0 10px rgba(217, 119, 6, 0.28);
+}
+
+.ime-dock-action-chip {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 600;
+  color: #E7D9C6;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(217, 119, 6, 0.28);
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.ime-dock-action-chip:hover {
+  background: rgba(217, 119, 6, 0.25);
+  color: #FEF3C7;
+}
+
+.ime-pred-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 4px 6px;
+  margin-bottom: 5px;
+  border-radius: 0.55rem;
+  background: rgba(15, 11, 9, 0.72);
+  border: 1px solid rgba(245, 158, 11, 0.30);
+  min-height: 32px;
+}
+
+.ime-pred-list {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.ime-pred-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 0.45rem;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(214, 199, 178, 0.22);
+  color: #FAF6EE;
+  font-size: 13px;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: transform 0.08s ease, background 0.12s ease, border-color 0.12s ease;
+}
+
+.ime-pred-chip:hover {
+  background: rgba(217, 119, 6, 0.28);
+  border-color: rgba(251, 191, 36, 0.65);
+  transform: translateY(-1px);
+}
+
+.ime-pred-chip.is-selected {
+  background: linear-gradient(135deg, rgba(180, 83, 9, 0.85) 0%, rgba(154, 52, 18, 0.92) 100%);
+  border-color: #FBBF24;
+  color: #FFFBEB;
+  box-shadow: 0 2px 10px rgba(245, 158, 11, 0.28);
+}
+
+.ime-pred-chip.is-memory {
+  border-color: rgba(52, 211, 153, 0.65);
+}
+
+.ime-pred-chip.is-izafat {
+  border-style: dashed;
+}
+
+.ime-pred-num {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: #FCD34D;
+  font-weight: 700;
+}
+
+.ime-pred-tier {
+  font-size: 10px;
+  color: #6EE7B7;
+}
+
+.ime-pred-empty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: #D6C7B2;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.ime-pred-badge {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(217, 119, 6, 0.22);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #FDE68A;
+  font-weight: 700;
+}
+
+.ime-shortcut-pill {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  color: #CBB9A1;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(214, 199, 178, 0.16);
+  padding: 2px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.ime-keys-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ime-section-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ime-aerab-toggle {
+  font-family: 'JetBrains Mono', 'Noto Nastaliq Urdu', sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  color: #FDE68A;
+  background: rgba(180, 83, 9, 0.24);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: 5px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.ime-layout-caption {
+  font-size: 11px;
+  color: #CBB9A1;
+}
+
+.ime-key-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.ime-row-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  color: #FBBF24;
+  min-width: 44px;
+  text-align: center;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.25);
+}
+
+.ime-key {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(45, 36, 31, 0.94);
+  border: 1px solid rgba(214, 199, 178, 0.22);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+  color: #FAF6EE;
+  font-size: 14px;
+  line-height: 1.3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.1s ease, border-color 0.1s ease, transform 0.06s ease;
+}
+
+.ime-key:hover {
+  background: rgba(154, 52, 18, 0.65);
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #FFFBEB;
+}
+
+.ime-key:active {
+  transform: translateY(1px);
+  background: #B45309;
+}
+
+.ime-key-nuqta {
+  background: linear-gradient(160deg, rgba(154, 52, 18, 0.55) 0%, rgba(120, 53, 15, 0.72) 100%);
+  border-color: rgba(251, 191, 36, 0.58);
+  color: #FDE68A;
+  font-weight: 700;
+}
+
+.ime-key-vowel {
+  background: rgba(55, 43, 36, 0.95);
+  border-color: rgba(214, 199, 178, 0.28);
+}
+
+.ime-key-matra {
+  background: rgba(68, 44, 24, 0.75);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #FEF3C7;
+  font-size: 13px;
+}
+
+.ime-key-aerab {
+  background: rgba(68, 44, 24, 0.75);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #FEF3C7;
+  font-size: 12px;
+  padding: 2px 7px;
+}
+
+.ime-key-punct {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(214, 199, 178, 0.26);
+  color: #E7D9C6;
+}
+
+.ime-control-row {
+  padding-top: 3px;
+  border-top: 1px solid rgba(217, 119, 6, 0.16);
+}
+
+.ime-key-ctrl {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 10px;
+  background: rgba(60, 46, 39, 0.95);
+}
+
+.ime-key-space {
+  flex: 1;
+  min-width: 110px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(52, 41, 35, 0.95);
+}
+
+.ime-key-izafat {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  background: rgba(180, 83, 9, 0.35);
+  border-color: rgba(251, 191, 36, 0.50);
+  color: #FDE68A;
+}
+
+.ime-font-hi {
+  font-family: 'Tiro Devanagari Hindi', 'Noto Serif Devanagari', Georgia, serif;
+}
+
+.ime-font-ur {
+  font-family: 'Noto Nastaliq Urdu', 'Noto Naskh Arabic', 'Segoe UI', serif;
+  line-height: 1.55;
+}
+
+
 
 
 

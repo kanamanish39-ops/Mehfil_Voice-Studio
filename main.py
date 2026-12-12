@@ -106,6 +106,16 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"⚠️ Phonetic cache startup note: {e}")
 
+    try:
+        from backend.ime_predictor import get_ime_lexicon_bundle
+        ime_bundle = get_ime_lexicon_bundle()
+        print(
+            f"⌨️ [Hindustani IME Predictor] Indexed {len(ime_bundle['hi'])} Hindi + {len(ime_bundle['ur'])} Urdu entries "
+            f"({ime_bundle['memory_count']} Tier-1 Memory rules) in {ime_bundle['build_ms']}ms."
+        )
+    except Exception as e:
+        print(f"⚠️ IME Predictor warm-up note: {e}")
+
     print("✨ Mehfil Voice Studio Ready.")
     print("=" * 60)
     yield
@@ -371,6 +381,13 @@ class TutorXrayRequest(BaseModel):
 
 class TutorCalibrateRequest(BaseModel):
     script: Optional[str] = None
+
+
+class IMEPredictRequest(BaseModel):
+    token: str = ""
+    context_before: Optional[str] = ""
+    script: Optional[str] = "hi"
+    limit: Optional[int] = 5
 
 @app.get("/", response_class=HTMLResponse)
 async def serve_index():
@@ -2509,6 +2526,42 @@ async def api_content_generate_caption(req: ContentCaptionRequest):
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Caption generation failed: {str(e)}")
+
+
+@app.post("/api/ime/predict")
+async def api_ime_predict(req: IMEPredictRequest):
+    """3-Tier sub-30ms poetic word prediction (Memory -> Talaffuz Lexicon -> Phonetic Fallback + Izafat)."""
+    from backend.ime_predictor import predict_words
+    return predict_words(
+        token=req.token or "",
+        context_before=req.context_before or "",
+        script=req.script or "hi",
+        limit=req.limit or 5,
+    )
+
+
+@app.get("/api/ime/predict")
+async def api_ime_predict_get(
+    token: str = Query(""),
+    context_before: str = Query(""),
+    script: str = Query("hi"),
+    limit: int = Query(5),
+):
+    """GET variant of 3-Tier poetic IME predictor."""
+    from backend.ime_predictor import predict_words
+    return predict_words(
+        token=token,
+        context_before=context_before,
+        script=script,
+        limit=limit,
+    )
+
+
+@app.get("/api/ime/lexicon-bundle")
+async def api_ime_lexicon_bundle():
+    """Returns compact Tier-1 + Tier-2 trie bundle for instant 0ms client-side keystroke suggestions."""
+    from backend.ime_predictor import get_ime_lexicon_bundle
+    return get_ime_lexicon_bundle()
 
 
 @app.post("/api/script/convert")
