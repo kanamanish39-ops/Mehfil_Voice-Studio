@@ -668,29 +668,37 @@
           </div>
         </div>
 
-        <p id="activeEmotionMethodHint" class="text-[10px] text-[#7A6858] font-mono truncate shrink-0">
-          Neutral • Balanced natural meter &amp; clean studio delivery
-        </p>
+        <div id="activeEmotionReadoutWrap" class="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] shrink-0">
+          <span class="text-[9px] uppercase font-mono font-bold text-[#9A3412] shrink-0">Live Profile:</span>
+          <p id="activeEmotionMethodHint" class="text-[10px] text-[#4A3D33] font-mono font-semibold truncate">
+            Neutral • Balanced Natural Meter &amp; Clean Studio Delivery
+          </p>
+        </div>
 
-        <!-- Full 30%-Allocated 12-Emotion Grid Viewport -->
+        <!-- Full 30%-Allocated Emotion Grid Viewport -->
         <div id="emotionScrollContainer" class="flex-1 min-h-0 max-h-[230px] lg:max-h-none overflow-y-auto pr-1 custom-scrollbar">
           <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5" id="emotionPillsGrid"></div>
         </div>
 
-        <!-- Hidden compat elements for legacy scripts -->
+        <!-- Hidden compat elements for legacy scripts & canonical emotion IDs -->
         <select id="emotionSelect" class="hidden">
-          <option value="neutral" selected>Neutral</option>
-          <option value="happy">Happy</option>
-          <option value="sad">Sad</option>
-          <option value="romantic">Romantic</option>
-          <option value="angry">Angry</option>
-          <option value="whispering">Whispering</option>
-          <option value="excited">Excited</option>
-          <option value="calm">Calm</option>
-          <option value="serious">Serious</option>
-          <option value="friendly">Friendly</option>
-          <option value="fearful">Fearful</option>
-          <option value="narration">Narration</option>
+          <option value="neutral" selected>Neutral (सामान्य)</option>
+          <option value="dard">Dard (दर्द)</option>
+          <option value="ishq">Ishq (इश्क़)</option>
+          <option value="junoon">Junoon (जुनून)</option>
+          <option value="tanhai">Tanhai (तन्हाई)</option>
+          <option value="ruhani">Ruhani (रूहानी)</option>
+          <option value="serious">Serious (संजीदा)</option>
+          <option value="narration">Narration (दास्तान)</option>
+          <option value="happy">Happy (ख़ुशी)</option>
+          <option value="fearful">Fearful (ख़ौफ़)</option>
+          <option value="sad">Sad (दर्द Alias)</option>
+          <option value="romantic">Romantic (इश्क़ Alias)</option>
+          <option value="angry">Angry (जुनून Alias)</option>
+          <option value="whispering">Whispering (तन्हाई Alias)</option>
+          <option value="excited">Excited (जुनून Alias)</option>
+          <option value="calm">Calm (रूहानी Alias)</option>
+          <option value="friendly">Friendly (Happy Alias)</option>
         </select>
       </section>
 
@@ -884,7 +892,20 @@
         <div class="flex items-center justify-between text-[11px] text-[var(--studio-muted)] flex-wrap gap-2 pt-1 border-t border-[var(--studio-border)]">
           <span id="metaSpeed">⏱️ Speed: 0.90x</span>
           <span id="metaPitch">🎵 Pitch: -5Hz</span>
-          <span id="metaStyle">🎭 Style: Neutral (Balanced)</span>
+          <span id="metaStyle" class="font-semibold text-[#7C2D12]">🎭 सामान्य • Neutral (Balanced)</span>
+          <select id="stageEmotionQuickSelect" onchange="setEmotion(this.value)" title="Switch भाव / Emotion for Re-Recitation"
+            class="bg-[#FAF6EE] border border-[#D6C7B2] rounded px-1.5 py-0.5 text-[10px] font-mono text-[#4A3D33] cursor-pointer">
+            <option value="neutral">😐 Neutral (सामान्य)</option>
+            <option value="dard">🥀 Dard (दर्द)</option>
+            <option value="ishq">❤️ Ishq (इश्क़)</option>
+            <option value="junoon">🔥 Junoon (जुनून)</option>
+            <option value="tanhai">🌙 Tanhai (तन्हाई)</option>
+            <option value="ruhani">🕊️ Ruhani (रूहानी)</option>
+            <option value="serious">⚖️ Serious (संजीदा)</option>
+            <option value="narration">🎙️ Dastan (दास्तान)</option>
+            <option value="happy">😊 Happy (ख़ुशी)</option>
+            <option value="fearful">😨 Khauf (ख़ौफ़)</option>
+          </select>
           <span id="metaSoundscape">🎼 BGM: Midnight Rain</span>
         </div>
       </div>
@@ -1850,7 +1871,7 @@
   <audio id="soundscapePreviewPlayer" class="hidden"></audio>
   <audio id="wordPreviewPlayer" class="hidden"></audio>
 
-  <script src="/static/app.js?v=14.1"></script>
+  <script src="/static/app.js?v=14.2"></script>
   <script src="/static/saas_studio.js?v=1.0"></script>
   <script src="/static/script_studio.js?v=1.2"></script>
 </body>

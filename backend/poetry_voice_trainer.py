@@ -367,21 +367,30 @@ def _split_caesura_clauses(line: str) -> List[str]:
 def parse_poetic_meter_units(
     text: str,
     persona: Union[str, Dict[str, Any], None] = None,
+    emotion_key: str = "neutral",
+    intensity_key: str = "balanced",
 ) -> List[Dict[str, Any]]:
     """
     Parses poetry into phrase + calibrated Beher breath-pause units:
-    - Caesura (mid-line ',' / '—'): 300ms pause
-    - Misra (single newline / line break): 750ms pause
-    - Sher (double newline '\n\n' or terminal '।'/'۔' stanza boundary): 1400ms pause
+    - Caesura (mid-line ',' / '—'): 300ms baseline (sculpted dynamically per emotion)
+    - Misra (single newline / line break): 750ms baseline
+    - Sher (double newline '\n\n' or terminal '।'/'۔' stanza boundary): 1400ms baseline
+    Kavya at neutral emotion retains the original parse_into_recitation_units baseline untouched.
     """
-    if is_kavya_persona(persona):
+    from backend.emotion_engine import get_emotion_pause_timings, resolve_emotion_key
+
+    resolved_em = resolve_emotion_key(emotion_key)
+    if is_kavya_persona(persona) and resolved_em == "neutral":
         from backend.processor import parse_into_recitation_units
         return parse_into_recitation_units(text, is_auto_format=False)
 
     spec = get_persona_spec(persona) or (persona if isinstance(persona, dict) else {}) or {}
-    caesura_ms = int(spec.get("caesura_pause_ms") or DEFAULT_CAESURA_PAUSE_MS)
-    misra_ms = int(spec.get("misra_pause_ms") or DEFAULT_MISRA_PAUSE_MS)
-    sher_ms = int(spec.get("sher_pause_ms") or DEFAULT_SHER_PAUSE_MS)
+    if resolved_em != "neutral":
+        caesura_ms, misra_ms, sher_ms = get_emotion_pause_timings(resolved_em, intensity_key)
+    else:
+        caesura_ms = int(spec.get("caesura_pause_ms") or DEFAULT_CAESURA_PAUSE_MS)
+        misra_ms = int(spec.get("misra_pause_ms") or DEFAULT_MISRA_PAUSE_MS)
+        sher_ms = int(spec.get("sher_pause_ms") or DEFAULT_SHER_PAUSE_MS)
 
     normalized = re.sub(r"[\u200b\ufeff\u200e\u200f]", "", (text or "").replace("\r\n", "\n")).strip()
     if not normalized:

@@ -332,6 +332,11 @@ def _invalidate_runtime_caches(clear_audio_cache: bool = True) -> None:
                         f.unlink(missing_ok=True)
             except Exception:
                 pass
+        try:
+            from backend.tts_engine import invalidate_tts_audio_cache
+            invalidate_tts_audio_cache("phonetic_memory_updated")
+        except Exception:
+            pass
 
 
 def list_memory_rules() -> List[Dict[str, Any]]:

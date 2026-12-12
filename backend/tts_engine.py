@@ -2,6 +2,7 @@ import os
 import io
 import re
 import html
+import json
 import time
 import uuid
 import hashlib
@@ -28,6 +29,8 @@ OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
 from backend.emotion_engine import (
     compute_emotion_prosody,
     get_emotion_acoustic_profile,
+    get_emotion_pause_timings,
+    get_emotion_profile,
     resolve_emotion_key,
     shape_line_for_recitation_method,
 )
@@ -630,6 +633,55 @@ def get_dry_rhythm_snapshot(filename: str) -> Optional[Dict[str, Any]]:
     return _DRY_RHYTHM_SNAPSHOTS.get(filename)
 
 
+_SYNTH_AUDIO_CACHE: Dict[str, Tuple[Path, float, int, Dict[str, Any]]] = {}
+
+
+def compute_tts_cache_key(
+    script_text: str,
+    voice_id: str,
+    emotion_id: str,
+    emotion_intensity: str = "balanced",
+    speed: float = 1.0,
+    pitch: int = 0,
+    soundscape_id: Optional[str] = "none",
+    soundscape_volume: float = 0.0,
+    auto_duck: bool = True,
+    script_mode: Optional[str] = None,
+    is_sample: bool = False,
+    retune_phonetics: bool = False,
+) -> str:
+    """
+    Deterministic cache key encompassing script text, voice, resolved emotion ID,
+    intensity, speed, pitch, soundscape, and mode so emotion switches never reuse stale audio.
+    """
+    resolved_em = resolve_emotion_key(emotion_id)
+    payload = {
+        "script": str(script_text or "").strip(),
+        "voice_id": str(voice_id or "").strip(),
+        "emotion_id": resolved_em,
+        "intensity": str(emotion_intensity or "balanced").strip().lower(),
+        "rate": round(float(speed), 3),
+        "pitch": int(round(pitch)),
+        "soundscape_id": str(soundscape_id or "none").strip().lower(),
+        "soundscape_volume": round(float(soundscape_volume or 0.0), 1),
+        "auto_duck": bool(auto_duck),
+        "script_mode": str(script_mode or "").strip().lower(),
+        "is_sample": bool(is_sample),
+        "retune": bool(retune_phonetics),
+    }
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    return digest[:20]
+
+
+def invalidate_tts_audio_cache(reason: str = "manual") -> int:
+    """Clears server-side synthesized recitation cache entries."""
+    count = len(_SYNTH_AUDIO_CACHE)
+    _SYNTH_AUDIO_CACHE.clear()
+    if count > 0:
+        print(f"[TTS-CACHE] Invalidated {count} cached render(s) (reason={reason})")
+    return count
+
+
 async def synthesize_single_pass(
     units: list[dict],
     engine: str,
@@ -674,7 +726,8 @@ async def synthesize_single_pass(
             actual_voice = str(synth_profile_info.get("synthesis_voice_id") or actual_voice)
             locale = str(synth_profile_info.get("locale") or locale)
 
-    if synth_profile_info.get("engine") in ("local_veena", "local_svara") and not (
+    resolved_synth_emotion = resolve_emotion_key(emotion_key)
+    if resolved_synth_emotion == "neutral" and synth_profile_info.get("engine") in ("local_veena", "local_svara") and not (
         bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"
     ):
         units = _coalesce_local_enjambed_couplets(units, source_script=source_script)
@@ -754,7 +807,10 @@ async def synthesize_single_pass(
                 else (float((profile or {}).get("m1_pitch_bias", 1.5)) - 1.5)
             )
             extra_line_pitch = max(-3, min(3, int(round(raw_bias_delta * 2.0))))
-            line_pitch = max(-7, min(6, effective_pitch + extra_line_pitch))
+            if is_kavya_persona(synth_profile_info) and resolved_synth_emotion == "neutral":
+                line_pitch = max(-7, min(6, effective_pitch + extra_line_pitch))
+            else:
+                line_pitch = max(-10, min(10, effective_pitch + extra_line_pitch))
             prosody_res = compute_emotion_prosody(
                 emotion_key=emotion_key,
                 intensity_key=emotion_intensity,
@@ -762,7 +818,8 @@ async def synthesize_single_pass(
                 base_rate=v_rate,
                 base_pitch=v_pitch,
                 manual_speed=line_speed,
-                manual_pitch=line_pitch
+                manual_pitch=line_pitch,
+                base_vol=0,
             )
             rate_str = prosody_res.rate_str
             pitch_str = prosody_res.pitch_str
@@ -965,14 +1022,24 @@ async def synthesize_single_pass(
         elif utype == "pause":
             pause_type = unit.get("pause_type", "misra")
             explicit_dur = unit.get("duration_ms")
-            if pause_type == "caesura":
-                dur = int(explicit_dur or voice_prof_sig.get("caesura_pause_override") or 300)
-            elif pause_type == "misra":
-                dur = int(explicit_dur or voice_prof_sig.get("misra_pause_override") or preset.get("misra_pause_ms", 750))
+            if resolved_synth_emotion != "neutral":
+                emo_c_ms, emo_m_ms, emo_s_ms = get_emotion_pause_timings(resolved_synth_emotion, emotion_intensity)
+                if pause_type == "caesura":
+                    dur = emo_c_ms
+                elif pause_type == "misra":
+                    dur = emo_m_ms
+                else:
+                    dur = emo_s_ms
+                dur = max(150, min(2900, int(round(dur * voice_waqfa_scale * prof_waqfa_scale))))
             else:
-                dur = int(explicit_dur or voice_prof_sig.get("sher_pause_override") or preset.get("sher_pause_ms", 1400))
+                if pause_type == "caesura":
+                    dur = int(explicit_dur or voice_prof_sig.get("caesura_pause_override") or 300)
+                elif pause_type == "misra":
+                    dur = int(explicit_dur or voice_prof_sig.get("misra_pause_override") or preset.get("misra_pause_ms", 750))
+                else:
+                    dur = int(explicit_dur or voice_prof_sig.get("sher_pause_override") or preset.get("sher_pause_ms", 1400))
 
-            dur = max(180, min(2900, int(dur * last_pause_mult * voice_waqfa_scale * prof_waqfa_scale)))
+                dur = max(180, min(2900, int(dur * last_pause_mult * voice_waqfa_scale * prof_waqfa_scale)))
             pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
             assembled_audio = assembled_audio + pause_seg
 
@@ -1354,6 +1421,48 @@ async def synthesize_shayari_pipeline(
     render_uuid = uuid.uuid4().hex[:12]
     output_path = OUTPUT_STATIC_DIR / f"{render_uuid}.mp3"
 
+    use_retune = bool(retune_phonetics or current_profile.get("retuned_phonetics", False))
+    cache_key = compute_tts_cache_key(
+        script_text=full_script or (source_script or ""),
+        voice_id=canonical_vid,
+        emotion_id=resolved_emotion,
+        emotion_intensity=emotion_intensity,
+        speed=effective_speed,
+        pitch=effective_pitch,
+        soundscape_id=effective_soundscape or "none",
+        soundscape_volume=effective_volume,
+        auto_duck=effective_duck,
+        script_mode=norm_script_mode,
+        is_sample=is_sample,
+        retune_phonetics=use_retune,
+    )
+
+    emotion_prof_meta = get_emotion_profile(resolved_emotion)
+    emotion_engine_log = {
+        "voice_id": canonical_vid,
+        "emotion": resolved_emotion,
+        "emotion_requested": emotion_key,
+        "intensity": emotion_intensity,
+        "final_rate": overall_prosody.rate_str,
+        "final_pitch": overall_prosody.pitch_str,
+        "final_volume": overall_prosody.vol_str,
+        "ffmpeg_profile": overall_prosody.ffmpeg_profile or "bypass(neutral)",
+        "pauses_ms": {
+            "caesura": overall_prosody.caesura_pause_ms,
+            "misra": overall_prosody.misra_pause_ms,
+            "sher": overall_prosody.sher_pause_ms,
+        },
+        "cache_key": cache_key,
+    }
+    print(f"[EMOTION-ENGINE] {json.dumps(emotion_engine_log, ensure_ascii=False)}")
+
+    if not bypass_cache and not retune_phonetics and cache_key in _SYNTH_AUDIO_CACHE:
+        c_path, c_dur, c_size, c_meta = _SYNTH_AUDIO_CACHE[cache_key]
+        if c_path.exists() and c_path.stat().st_size > 200:
+            hit_meta = dict(c_meta)
+            hit_meta["cache_hit"] = True
+            return c_path, c_dur, c_size, hit_meta
+
     playback_meta = {
         "voice_rendered": f"{voice_info.get('name', actual_voice)}",
         "voice_id": canonical_vid,
@@ -1363,19 +1472,22 @@ async def synthesize_shayari_pipeline(
         "reciter_style": effective_style,
         "speed": effective_speed,
         "pitch": effective_pitch,
-        "emotion": emotion_key,
+        "emotion": resolved_emotion,
+        "emotion_requested": emotion_key,
         "emotion_intensity": emotion_intensity,
+        "emotion_readout": str(emotion_prof_meta.get("readout_badge") or ""),
+        "emotion_profile": emotion_engine_log,
+        "cache_key": cache_key,
+        "cache_hit": False,
         "script_routing": script_routing,
         "script_mode": script_mode,
         "soundscape_id": effective_soundscape or "none",
         "soundscape_volume": effective_volume,
         "auto_duck": effective_duck,
-        "badge_text": f"Voice: {voice_info.get('name', actual_voice)} | 🎭 {emotion_key.capitalize()} ({emotion_intensity}) | ⏱️ {effective_speed:.2f}x | 🎵 {effective_pitch:+d}Hz"
+        "badge_text": f"Voice: {voice_info.get('name', actual_voice)} | 🎭 {emotion_prof_meta.get('name', resolved_emotion)} ({emotion_intensity}) | ⏱️ {effective_speed:.2f}x | 🎵 {effective_pitch:+d}Hz"
     }
 
-    use_retune = bool(retune_phonetics or current_profile.get("retuned_phonetics", False))
-
-    # Always render a fresh unique MP3 per request so the browser never plays stale cached audio
+    # Synthesize line-by-line with active emotion prosody & pause shaping
     assembled_speech, odd_segs, even_segs, applied_phonetics, phonetic_ms = await synthesize_single_pass(
         units=units,
         engine=engine,
@@ -1484,17 +1596,28 @@ async def synthesize_shayari_pipeline(
             acoustic_profile=acoustic_profile,
             pitch_hz=effective_pitch
         )
-    assembled_audio = loudnorm_speech_to_lufs(assembled_speech, target_lufs=-16.0)
-
-    # 2. Apply Per-Emotion Acoustic Tone Shaping + Post-Normalization Relative Gain + Alimiter AFTER -16 LUFS norm
     is_cloned_voice = bool(is_cloned_req or using_local_indic)
-    assembled_audio = apply_emotion_dsp(
-        segment=assembled_audio,
-        emotion_key=emotion_key,
-        intensity_key=emotion_intensity,
-        is_cloned=is_cloned_voice,
-        pitch_delta_hz=overall_prosody.final_pitch
-    )
+    if resolved_emotion == "neutral":
+        # Neutral: normalize cleanly and bypass emotion filter chain (preserves Kavya & persona baseline 100%)
+        assembled_audio = loudnorm_speech_to_lufs(assembled_speech, target_lufs=-16.0)
+        assembled_audio = apply_emotion_dsp(
+            segment=assembled_audio,
+            emotion_key="neutral",
+            intensity_key=emotion_intensity,
+            is_cloned=is_cloned_voice,
+            pitch_delta_hz=overall_prosody.final_pitch,
+            apply_loudnorm=False,
+        )
+    else:
+        # Layer 3: Apply emotion-specific FFmpeg filter chain first, followed by loudnorm=I=-16:TP=-1.5:LRA=11 & limiter
+        assembled_audio = apply_emotion_dsp(
+            segment=assembled_speech,
+            emotion_key=resolved_emotion,
+            intensity_key=emotion_intensity,
+            is_cloned=is_cloned_voice,
+            pitch_delta_hz=overall_prosody.final_pitch,
+            apply_loudnorm=True,
+        )
 
     # 3. Soundscape Audio Mixing with Interactive Dynamic Envelope Auto-Ducking (-4.5dB)
     final_audio, bgm_mix_meta = mix_voice_with_soundscape(
@@ -1523,5 +1646,11 @@ async def synthesize_shayari_pipeline(
 
     duration_sec = round(len(final_audio) / 1000.0, 2)
     file_size = output_path.stat().st_size
+
+    if len(_SYNTH_AUDIO_CACHE) >= 64:
+        oldest_key = next(iter(_SYNTH_AUDIO_CACHE), None)
+        if oldest_key:
+            _SYNTH_AUDIO_CACHE.pop(oldest_key, None)
+    _SYNTH_AUDIO_CACHE[cache_key] = (output_path, duration_sec, file_size, dict(playback_meta))
 
     return output_path, duration_sec, file_size, playback_meta

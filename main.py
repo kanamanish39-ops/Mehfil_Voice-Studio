@@ -820,7 +820,12 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
 
-    units = parse_poetic_meter_units(effective_script, resolved_voice_meta)
+    units = parse_poetic_meter_units(
+        effective_script,
+        resolved_voice_meta,
+        emotion_key=req.emotion or "neutral",
+        intensity_key=req.emotion_intensity or "balanced",
+    )
     if not units or not any(u["type"] == "phrase" for u in units):
         raise HTTPException(status_code=400, detail="No readable poetic lines found in script.")
 
@@ -1019,12 +1024,14 @@ async def api_debug_transliterate_hinglish(req: DebugHinglishRequest):
     }
 
 
+@app.post("/api/tts/synthesize")
 @app.post("/api/synthesize")
 async def api_synthesize(req: SynthesizeRequest):
     """Synthesizes full Shayari master MP3 with selected voice, emotion, style, and soundscape."""
     return await _execute_recitation(req, is_sample=False)
 
 
+@app.post("/api/tts/sample")
 @app.post("/api/sample")
 async def api_sample(req: SynthesizeRequest):
     """Full-Poem Sample Preview so users hear the entire poem before generating Master downloads."""
@@ -1450,7 +1457,7 @@ async def _synthesize_dry_word_audition(
     phrase_seg = pad_lead + phrase_seg + pad_tail
 
     safe_hash = hashlib.sha256(
-        f"{voice_id}_{actual_voice}_{aud_speed:.2f}_{safe_pitch}_{style}_{intensity}_{tts_render_text}".encode("utf-8")
+        f"{voice_id}_{actual_voice}_{prosody.rate_str}_{prosody.pitch_str}_{getattr(prosody, 'vol_str', '+0%')}_{style}_{intensity}_{tts_render_text}".encode("utf-8")
     ).hexdigest()[:14]
     ts_ms = int(time.time() * 1000)
     out_file = EXPORTS_DIR / f"word_preview_{safe_hash}.mp3"

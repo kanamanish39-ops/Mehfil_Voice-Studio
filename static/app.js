@@ -138,9 +138,19 @@ let lastSuggestedKey = "";
 function sanitizeLocalStorage() {
   try {
     const validEmotions = new Set([
-      "neutral", "happy", "sad", "romantic", "angry", "whispering",
-      "excited", "calm", "serious", "friendly", "fearful", "narration"
+      "neutral", "dard", "ishq", "junoon", "tanhai", "ruhani",
+      "serious", "narration", "happy", "fearful",
+      "sad", "romantic", "angry", "whispering", "excited", "calm", "friendly"
     ]);
+    const emoAlias = {
+      sad: "dard",
+      romantic: "ishq",
+      angry: "junoon",
+      excited: "junoon",
+      whispering: "tanhai",
+      calm: "ruhani",
+      friendly: "happy"
+    };
     const validIntensities = new Set(["subtle", "balanced", "expressive"]);
     const validBgms = new Set([
       "khamoshi", "rain-and-tears", "real_shayari", "sad_piano",
@@ -201,9 +211,13 @@ function sanitizeLocalStorage() {
     };
 
     const storedEmo = localStorage.getItem("mehfil_emotion");
-    if (!storedEmo || !validEmotions.has(storedEmo)) {
+    const normEmo = storedEmo ? (emoAlias[storedEmo] || storedEmo) : "";
+    if (!normEmo || !validEmotions.has(normEmo)) {
       localStorage.setItem("mehfil_emotion", "neutral");
       currentEmotion = "neutral";
+    } else if (normEmo !== storedEmo) {
+      localStorage.setItem("mehfil_emotion", normEmo);
+      currentEmotion = normEmo;
     }
 
     const storedInt = localStorage.getItem("mehfil_intensity");
@@ -228,7 +242,7 @@ function sanitizeLocalStorage() {
     if (favEmotionsRaw) {
       const parsed = JSON.parse(favEmotionsRaw);
       if (Array.isArray(parsed)) {
-        const cleanedEmos = [...new Set(parsed.filter(id => validEmotions.has(id)))].slice(0, 1);
+        const cleanedEmos = [...new Set(parsed.map(id => emoAlias[id] || id).filter(id => validEmotions.has(id)))].slice(0, 1);
         localStorage.setItem("mehfil_fav_emotions", JSON.stringify(cleanedEmos));
       }
     }
@@ -251,23 +265,109 @@ function sanitizeLocalStorage() {
   }
 }
 
-// Expressive 12-Emotion State
+const EMOTION_ALIAS_MAP = {
+  sad: "dard",
+  romantic: "ishq",
+  angry: "junoon",
+  excited: "junoon",
+  whispering: "tanhai",
+  calm: "ruhani",
+  friendly: "happy"
+};
+
+function resolveEmotionKeyClient(emotionKey) {
+  const k = String(emotionKey || "neutral").trim().toLowerCase();
+  return EMOTION_ALIAS_MAP[k] || (Object.prototype.hasOwnProperty.call(CRIKK_12_EMOTIONS, k) ? k : "neutral");
+}
+
+// Expressive Shayari Emotion State
 let currentEmotion = localStorage.getItem("mehfil_emotion") || "neutral";
+if (EMOTION_ALIAS_MAP[currentEmotion]) {
+  currentEmotion = EMOTION_ALIAS_MAP[currentEmotion];
+}
 let currentEmotionIntensity = localStorage.getItem("mehfil_intensity") || "balanced";
 
 const CRIKK_12_EMOTIONS = {
-  neutral: { name: "Neutral", shortLabel: "Neutral", badge: "😐 सामान्य", icon: "😐", title: "Neutral (सामान्य) — Balanced natural studio cadence", methodDesc: "Neutral • Balanced natural meter & clean studio delivery" },
-  happy: { name: "Happy", shortLabel: "Happy", badge: "😊 ख़ुशी", icon: "😊", title: "Happy (ख़ुशी) — Warm radiance & bright uplifted meter", methodDesc: "Happy • Uplifted radiant flow (+5%/+2Hz, +0.7dB presence)" },
-  sad: { name: "Sad", shortLabel: "Sad", badge: "🥀 ग़मगीन", icon: "🥀", title: "Sad (दर्द-ओ-ग़म) — Slow heavy Dard cadence & deep waqfa pauses", methodDesc: "Sad • Slow Dard cadence (-9%/-3Hz, -1.8dB) & deep waqfa pauses" },
-  romantic: { name: "Romantic", shortLabel: "Romantic", badge: "❤️ इश्किया", icon: "❤️", title: "Romantic (महफ़िल / इश्किया) — Velvet Mehfil cadence with tender drop on landing", methodDesc: "Romantic • Velvet Mehfil flow (-6%, -1.2dB) & tender landing" },
-  angry: { name: "Angry", shortLabel: "Angry", badge: "🔥 ग़ुस्सा", icon: "🔥", title: "Angry (ग़ुस्सा / जोश) — Fiery brisk tempo & punchy projection", methodDesc: "Angry • Fiery brisk Josh delivery (+11%/+3Hz, +1.5dB)" },
-  whispering: { name: "Whispering", shortLabel: "Whisper", badge: "🤫 सरगोशी", icon: "🤫", title: "Whispering (सरगोशी) — Hushed close-mic intimate whisper", methodDesc: "Whispering • Intimate Sargoshi close-mic delivery (-8%, -4.5dB)" },
-  excited: { name: "Excited", shortLabel: "Excited", badge: "🤩 जोश", icon: "🤩", title: "Excited (उमंग) — Sparkling brisk tempo & enthusiastic rise", methodDesc: "Excited • Sparkling upbeat cadence (+10%/+3Hz, +1.4dB)" },
-  calm: { name: "Calm", shortLabel: "Calm", badge: "😌 सुकून", icon: "😌", title: "Calm (सुकून) — Tranquil soothing breaths & unhurried pauses", methodDesc: "Calm • Tranquil Sukoon flow (-6%, -1.0dB) & soothing pauses" },
-  serious: { name: "Serious", shortLabel: "Serious", badge: "⚖️ संजीदा", icon: "⚖️", title: "Serious (संजीदा) — Grave dignified authority & steady chest weight", methodDesc: "Serious • Grave Sanjida gravitas (-4%/-2Hz, +0.4dB chest weight)" },
-  friendly: { name: "Friendly", shortLabel: "Friendly", badge: "🤝 दोस्ताना", icon: "🤝", title: "Friendly (दोस्ताना) — Warm conversational closeness", methodDesc: "Friendly • Warm conversational clarity (+2%/+1Hz, +0.2dB)" },
-  fearful: { name: "Fearful", shortLabel: "Fearful", badge: "😨 ख़ौफ़", icon: "😨", title: "Fearful (ख़ौफ़ / सिहरन) — Tense apprehensive hushed pauses", methodDesc: "Fearful • Tense apprehensive breath phrasing (+3%/+2Hz, -1.5dB)" },
-  narration: { name: "Narration", shortLabel: "Narrate", badge: "🎙️ दास्तान", icon: "🎙️", title: "Narration (मुशायरा / दास्तानगोई) — Commanding stage arc & poised landing", methodDesc: "Narration • Stage Dastangoi arc (+3Hz lift to -3Hz landing, +0.5dB)" }
+  neutral: {
+    name: "सामान्य • Neutral",
+    shortLabel: "सामान्य",
+    badge: "😐 सामान्य",
+    icon: "😐",
+    title: "Neutral (सामान्य) — Balanced natural meter & clean studio delivery",
+    methodDesc: "सामान्य • Balanced Cadence • Baseline Pauses • Clean Studio"
+  },
+  dard: {
+    name: "दर्द • Dard",
+    shortLabel: "दर्द",
+    badge: "🥀 दर्द",
+    icon: "🥀",
+    title: "Dard / Melancholy (दर्द) — Slow cadence (-14%/-5Hz), deep pauses & intimate reverb",
+    methodDesc: "दर्द • Slow Cadence • Deep Pauses (1.85s) • Intimate Reverb"
+  },
+  ishq: {
+    name: "इश्क़ • Ishq",
+    shortLabel: "इश्क़",
+    badge: "❤️ इश्क़",
+    icon: "❤️",
+    title: "Ishq / Romantic (इश्क़) — Velvet Mehfil flow (-10%/-2Hz), gentle pauses & warm sheen",
+    methodDesc: "इश्क़ • Velvet Cadence • Flowing Pauses (1.5s) • Warm Sheen"
+  },
+  junoon: {
+    name: "जुनून • Junoon",
+    shortLabel: "जुनून",
+    badge: "🔥 जुनून",
+    icon: "🔥",
+    title: "Junoon / Intense (जुनून) — Commanding punch (+8%/+4Hz/+8%), crisp stops & stage presence",
+    methodDesc: "जुनून • Stage Punch (+8%/+4Hz) • Crisp Pauses (0.9s) • Bold EQ"
+  },
+  tanhai: {
+    name: "तन्हाई • Tanhai",
+    shortLabel: "तन्हाई",
+    badge: "🌙 तन्हाई",
+    icon: "🌙",
+    title: "Tanhai / Midnight Intimate (तन्हाई) — Close-mic whisper (-16%/-3Hz/-10%) & heavy stillness",
+    methodDesc: "तन्हाई • Midnight Whisper • Heavy Stillness (1.85s) • Close-Mic Warmth"
+  },
+  ruhani: {
+    name: "रूहानी • Ruhani",
+    shortLabel: "रूहानी",
+    badge: "🕊️ रूहानी",
+    icon: "🕊️",
+    title: "Ruhani / Sufi (रूहानी) — Meditative hall resonance (-12%/-4Hz) & spacious breath pauses",
+    methodDesc: "रूहानी • Sufi Cadence • Spacious Pauses (1.7s) • Hall Reverb"
+  },
+  serious: {
+    name: "संजीदा • Serious",
+    shortLabel: "संजीदा",
+    badge: "⚖️ संजीदा",
+    icon: "⚖️",
+    title: "Serious (संजीदा) — Grave dignified authority & steady chest weight",
+    methodDesc: "संजीदा • Grave Gravitas (-8%/-3Hz) • Measured Pauses • Chest Weight"
+  },
+  narration: {
+    name: "दास्तान • Dastan",
+    shortLabel: "दास्तान",
+    badge: "🎙️ दास्तान",
+    icon: "🎙️",
+    title: "Narration / Dastangoi (दास्तान) — Commanding mushaira storytelling arc",
+    methodDesc: "दास्तान • Mushaira Arc (-6%) • Poised Landing • Clear Presence"
+  },
+  happy: {
+    name: "ख़ुशी • Happy",
+    shortLabel: "ख़ुशी",
+    badge: "😊 ख़ुशी",
+    icon: "😊",
+    title: "Happy (ख़ुशी) — Warm radiance & bright uplifted meter",
+    methodDesc: "ख़ुशी • Uplifted Flow (+5%/+2Hz) • Crisp Rhythm • Bright Air"
+  },
+  fearful: {
+    name: "ख़ौफ़ • Khauf",
+    shortLabel: "ख़ौफ़",
+    badge: "😨 ख़ौफ़",
+    icon: "😨",
+    title: "Fearful (ख़ौफ़) — Tense apprehensive hushed breath phrasing",
+    methodDesc: "ख़ौफ़ • Apprehensive Pace • Broken Pauses • Moody Darkening"
+  }
 };
 
 function renderEmotionPills() {
@@ -296,9 +396,43 @@ function renderEmotionPills() {
   }).join("");
 }
 
+function invalidateEmotionPlaybackCache(reasonLabel) {
+  currentAudioUrl = "";
+  cachedReelExport = { key: "", data: null };
+  cachedReelPromise = null;
+  cachedReelPromiseKey = "";
+
+  const audioPlayer = document.getElementById("audioPlayer");
+  if (audioPlayer) {
+    try {
+      audioPlayer.pause();
+      audioPlayer.removeAttribute("src");
+      audioPlayer.load();
+    } catch (e) {}
+  }
+
+  const sampleAud = (typeof quickSampleAudioObj !== "undefined" && quickSampleAudioObj) || document.getElementById("quickSampleAudio");
+  if (sampleAud) {
+    try {
+      sampleAud.pause();
+      sampleAud.removeAttribute("src");
+    } catch (e) {}
+  }
+
+  const headerDlPill = document.getElementById("stageHeaderDownloadPill");
+  if (headerDlPill) headerDlPill.classList.add("hidden");
+  const readyBadge = document.getElementById("masterDownloadReadyBadge");
+  if (readyBadge) readyBadge.classList.add("hidden");
+  const statusEl = document.getElementById("statusMsg");
+  if (statusEl && reasonLabel) {
+    statusEl.innerText = reasonLabel;
+  }
+}
+
 function setEmotion(emotionKey) {
   if (!emotionKey) return;
-  const resolvedKey = Object.prototype.hasOwnProperty.call(CRIKK_12_EMOTIONS, emotionKey) ? emotionKey : "neutral";
+  const resolvedKey = resolveEmotionKeyClient(emotionKey);
+  const changed = (resolvedKey !== currentEmotion);
   currentEmotion = resolvedKey;
   try {
     localStorage.setItem("mehfil_emotion", resolvedKey);
@@ -308,25 +442,42 @@ function setEmotion(emotionKey) {
 
   const sel = document.getElementById("emotionSelect");
   if (sel) sel.value = resolvedKey;
+  const stageSel = document.getElementById("stageEmotionQuickSelect");
+  if (stageSel) stageSel.value = resolvedKey;
+
+  if (changed) {
+    const info = CRIKK_12_EMOTIONS[resolvedKey] || { name: resolvedKey };
+    invalidateEmotionPlaybackCache(`🎭 Emotion switched to ${info.name} — click Recite / Sample First to render fresh delivery.`);
+  }
 }
+window.selectEmotion = setEmotion;
 
 function setEmotionIntensity(intensityKey) {
   if (!intensityKey) return;
+  const changed = (intensityKey !== currentEmotionIntensity);
   currentEmotionIntensity = intensityKey;
   try {
     localStorage.setItem("mehfil_intensity", intensityKey);
   } catch (e) {}
 
   updateEmotionEngineUI();
+
+  if (changed) {
+    const info = CRIKK_12_EMOTIONS[currentEmotion] || { name: currentEmotion };
+    invalidateEmotionPlaybackCache(`🎚️ Intensity set to ${intensityKey} for ${info.name} — click Recite / Sample First to render fresh delivery.`);
+  }
 }
 
 function updateEmotionEngineUI() {
   renderEmotionPills();
 
-  const info = CRIKK_12_EMOTIONS[currentEmotion] || { name: currentEmotion };
+  const resolvedKey = resolveEmotionKeyClient(currentEmotion);
+  if (resolvedKey !== currentEmotion) currentEmotion = resolvedKey;
+
+  const info = CRIKK_12_EMOTIONS[resolvedKey] || { name: resolvedKey };
   const badge = document.getElementById("activeEmotionBadge");
   if (badge) {
-    badge.innerText = info.name || currentEmotion;
+    badge.innerText = info.name || resolvedKey;
   }
 
   const hintEl = document.getElementById("activeEmotionMethodHint");
@@ -334,6 +485,11 @@ function updateEmotionEngineUI() {
     const intLabel = currentEmotionIntensity.charAt(0).toUpperCase() + currentEmotionIntensity.slice(1);
     hintEl.innerText = `${info.methodDesc || info.title || info.name} [${intLabel}]`;
   }
+
+  const sel = document.getElementById("emotionSelect");
+  if (sel) sel.value = resolvedKey;
+  const stageSel = document.getElementById("stageEmotionQuickSelect");
+  if (stageSel) stageSel.value = resolvedKey;
 
   document.querySelectorAll(".emotion-intensity-pill").forEach(el => el.classList.remove("is-active"));
   const activeIntBtn = document.getElementById(`intensity-${currentEmotionIntensity}`);
@@ -525,10 +681,14 @@ function initFavoritesManager() {
     }
     pinnedVoiceIds = mehfil_fav_voices;
 
-    // 2. Emotions (single-select)
+    // 2. Emotions (single-select, migrated cleanly via EMOTION_ALIAS_MAP)
     const savedEmotions = localStorage.getItem("mehfil_fav_emotions");
     if (savedEmotions) {
-      mehfil_fav_emotions = JSON.parse(savedEmotions).filter(id => Object.prototype.hasOwnProperty.call(CRIKK_12_EMOTIONS, id)).slice(0, 1);
+      mehfil_fav_emotions = [...new Set(
+        JSON.parse(savedEmotions)
+          .map(id => resolveEmotionKeyClient(id))
+          .filter(id => Object.prototype.hasOwnProperty.call(CRIKK_12_EMOTIONS, id))
+      )].slice(0, 1);
       localStorage.setItem("mehfil_fav_emotions", JSON.stringify(mehfil_fav_emotions));
     }
 
@@ -3405,7 +3565,7 @@ async function generateSpeech(optionsOrBypass = true) {
       poet_handle: poetHandle || ""
     };
 
-    const res = await fetch("/api/synthesize", {
+    const res = await fetch("/api/tts/synthesize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
@@ -3458,9 +3618,16 @@ async function generateSpeech(optionsOrBypass = true) {
     const actualPitch = Number(meta.pitch ?? pitch);
     const pSign = actualPitch >= 0 ? `+${actualPitch}` : `${actualPitch}`;
     if (metaPitch) metaPitch.innerText = `🎵 Pitch: ${pSign}Hz`;
-    const resolvedEmoKey = (meta.emotion || emotion || "neutral").toLowerCase();
+    const resolvedEmoKey = resolveEmotionKeyClient(meta.emotion || emotion || "neutral");
     const emoObj = CRIKK_12_EMOTIONS[resolvedEmoKey] || { icon: "🎭", name: resolvedEmoKey.toUpperCase() };
-    if (metaStyle) metaStyle.innerText = `🎭 ${emoObj.icon} ${emoObj.name} (${meta.emotion_intensity || emotionIntensity})`;
+    const emoProf = meta.emotion_profile || {};
+    const prosodySuffix = emoProf.final_rate ? ` (${emoProf.final_rate}, ${emoProf.final_pitch})` : ` (${meta.emotion_intensity || emotionIntensity})`;
+    if (metaStyle) {
+      metaStyle.innerText = `🎭 ${emoObj.icon} ${emoObj.name}${prosodySuffix}`;
+      metaStyle.title = meta.emotion_readout || emoObj.methodDesc || "";
+    }
+    const stageSel = document.getElementById("stageEmotionQuickSelect");
+    if (stageSel) stageSel.value = resolvedEmoKey;
     const bgmLabel = meta.bgm_mixing?.soundscape_name || SOUNDSCAPES.find(s => s.id === (meta.soundscape_id || soundscape))?.title || soundscape;
     if (metaSoundscape) metaSoundscape.innerText = `🎼 BGM: ${bgmLabel}`;
     if (metaRouting) metaRouting.innerText = meta.script_routing || meta.script_type || "Devanagari Script";

@@ -189,6 +189,26 @@ _POETIC_THEME_RULES: Sequence[Tuple[Tuple[str, ...], Tuple[str, ...], Tuple[str,
 )
 
 _EMOTION_SEO_PROFILES: Dict[str, Dict[str, Any]] = {
+    "dard": {
+        "tags": ["SadShayari", "DardShayari", "BrokenHeartShayari", "EmotionalShayari"],
+        "keywords": ["dard bhari shayari", "sad hindi shayari", "broken heart voiceover"],
+    },
+    "ishq": {
+        "tags": ["RomanticShayari", "IshqShayari", "LovePoetry", "Mohabbat"],
+        "keywords": ["romantic shayari", "ishq poetry audio", "mohabbat shayari"],
+    },
+    "junoon": {
+        "tags": ["MotivationalPoetry", "JunoonShayari", "Inquilab", "MushairaVibes"],
+        "keywords": ["powerful shayari recitation", "junoon nazm", "intense poetry"],
+    },
+    "tanhai": {
+        "tags": ["LateNightShayari", "Tanhai", "MidnightThoughts", "CloseMicPoetry"],
+        "keywords": ["late night shayari", "tanhai midnight poetry", "khamoshi shayari"],
+    },
+    "ruhani": {
+        "tags": ["SufiPoetry", "RuhaniShayari", "Sukoon", "TahtUlLafz"],
+        "keywords": ["sufi shayari audio", "ruhani kalam", "calming urdu poetry"],
+    },
     "sad": {
         "tags": ["SadShayari", "BrokenHeartShayari", "EmotionalShayari"],
         "keywords": ["sad hindi shayari", "broken heart voiceover"],
@@ -446,7 +466,7 @@ def generate_instagram_seo_pack(
 
     pinned_comment = (
         "इस शायरी का कौन सा लफ़्ज़ आपके दिल के सबसे क़रीब है? नीचे लिखें 👇🤍"
-        if emo_key in ("sad", "serious", "neutral", "calm", "whispering")
+        if emo_key in ("dard", "tanhai", "ruhani", "sad", "serious", "neutral", "calm", "whispering")
         else "ये अल्फ़ाज़ किसके नाम करना चाहेंगे? उन्हें टैग करें ✨👇"
     )
 
