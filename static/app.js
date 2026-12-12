@@ -964,7 +964,7 @@ function renderVoiceCards() {
     const hasWorkerStatus = Boolean(voice.worker_status || voice.is_cloned || voice.id === "dhruv_cloned");
     const isWorkerOnline = Boolean(voice.worker_online || String(voice.worker_status || "").toLowerCase() === "online");
     const workerBadgeHtml = hasWorkerStatus
-      ? `<span class="voice-worker-pill ${isWorkerOnline ? "is-online" : "is-offline"}" data-worker-status="${isWorkerOnline ? "Online" : "Offline"}" title="${escapeHtmlAttr(voice.worker_message || (isWorkerOnline ? "Clone Worker Online" : "Clone Worker Offline — zero silent fallback to Madhur"))}">${isWorkerOnline ? "🟢 Online" : "🔴 Offline"}</span>`
+      ? `<span class="voice-worker-pill ${isWorkerOnline ? "is-online" : "is-offline"}" data-worker-status="${isWorkerOnline ? "Online" : "Offline"}" title="${escapeHtmlAttr(isWorkerOnline ? (voice.worker_message || "Clone Worker Online (XTTS / RVC)") : "GPU Clone Worker Offline — using non-Madhur Close-Mic Cloud Neural mode (ur-IN-SalmanNeural). Set CLONE_WORKER_URL for XTTS.")}">${isWorkerOnline ? "🟢 Online" : "☁️ Cloud"}</span>`
       : "";
 
     const metaTitle = [

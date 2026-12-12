@@ -1249,6 +1249,7 @@ async def _synthesize_dry_word_audition(
         get_conditioned_voice_path,
         get_dhruv_clone_worker_status,
         is_coqui_xtts_available,
+        resolve_dhruv_cloud_fallback_profile,
         synthesize_via_remote_clone_worker,
         synthesize_with_xtts_clone,
     )
@@ -1265,6 +1266,11 @@ async def _synthesize_dry_word_audition(
 
         if not is_local_indic_tts_available():
             v_info = resolve_local_indic_cloud_fallback(v_info, script_text=clean_input)
+    elif bool(v_info.get("use_xtts")) or v_info.get("engine") == "XTTS-v2-Clone" or v_info.get("id") == "dhruv_cloned":
+        worker_stat = get_dhruv_clone_worker_status()
+        if not worker_stat["online"]:
+            print(f"[TTS-CLOUD-FALLBACK] Word audition clone worker Offline ({worker_stat['message']}) — using Close-Mic non-Madhur Cloud Neural actor.")
+            v_info = resolve_dhruv_cloud_fallback_profile(v_info)
     vp_sig = get_voice_acoustic_profile(v_info.get("id") or v_info.get("synthesis_voice_id") or voice_id or "")
 
     plan = _prepare_dry_audition_render_plan(
@@ -1282,8 +1288,12 @@ async def _synthesize_dry_word_audition(
     base_speed = max(0.80, min(1.25, float(speed if speed is not None else 0.90)))
     aud_speed = max(0.75, min(1.25, base_speed * float(plan["speed_scale"])))
     safe_pitch = max(-5, min(5, int(round(pitch if pitch is not None else -5))))
-    v_rate = int(vp_sig.get("rate_offset", v_info.get("rate_offset", 0)) or 0)
-    v_pitch = int(vp_sig.get("pitch_offset", v_info.get("pitch_offset", 0)) or 0)
+    if v_info.get("is_cloud_fallback") and v_info.get("id") == "dhruv_cloned":
+        v_rate = int(v_info.get("rate_offset", -5))
+        v_pitch = int(v_info.get("pitch_offset", 2))
+    else:
+        v_rate = int(vp_sig.get("rate_offset", v_info.get("rate_offset", 0)) or 0)
+        v_pitch = int(vp_sig.get("pitch_offset", v_info.get("pitch_offset", 0)) or 0)
     prosody = compute_emotion_prosody(
         emotion_key=style or "neutral",
         intensity_key=intensity or "balanced",

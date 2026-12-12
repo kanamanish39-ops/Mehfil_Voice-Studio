@@ -131,6 +131,38 @@ def get_dhruv_clone_worker_status(force_probe: bool = False) -> Dict[str, Any]:
     }
 
 
+DHRUV_NON_MADHUR_CLOUD_ACTOR = "ur-IN-SalmanNeural"
+
+
+def resolve_dhruv_cloud_fallback_profile(voice_info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """
+    Non-Madhur Cloud Fallback profile for Dhruv when local/remote GPU clone worker is Offline
+    (e.g. serverless CPU deployments). Uses close-mic bright prosody (-5% rate, +2Hz, zero reverb EQ)
+    over ur-IN-SalmanNeural so audition and recitation succeed cleanly without colliding with Madhur.
+    """
+    base = dict(voice_info or {})
+    base.update({
+        "id": "dhruv_cloned",
+        "slug": "dhruv",
+        "engine": "edge_tts",
+        "use_xtts": False,
+        "is_cloned": False,
+        "synthesis_voice_id": DHRUV_NON_MADHUR_CLOUD_ACTOR,
+        "fallback_voice_id": DHRUV_NON_MADHUR_CLOUD_ACTOR,
+        "target_script": "urdu",
+        "language": "Urdu",
+        "locale": "ur-IN",
+        "compiler": "ur_script",
+        "rate_offset": -5,
+        "pitch_offset": 2,
+        "base_rate": -5,
+        "base_pitch": 2,
+        "is_cloud_fallback": True,
+        "worker_mode": "cloud_fallback",
+    })
+    return base
+
+
 def synthesize_via_remote_clone_worker(
     *,
     text: str,

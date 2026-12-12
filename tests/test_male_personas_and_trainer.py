@@ -18,7 +18,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 from pydub import AudioSegment
@@ -107,19 +107,50 @@ class TestMalePersonasAndTrainer(unittest.TestCase):
             "ur-PK-AsadNeural",
         )
 
-        # When Dhruv GPU/remote clone worker is offline, synthesis returns 503 — NEVER Madhur 200
-        with patch("backend.voice_cloner.is_coqui_xtts_available", return_value=False), patch.dict(
-            os.environ, {"CLONE_WORKER_URL": "", "COLAB_TTS_URL": "", "XTTS_WORKER_URL": "", "RVC_WORKER_URL": ""}
+        # When Dhruv GPU/remote clone worker is offline, synthesis/audition runs cleanly in non-Madhur Cloud mode (NO 503 block & NEVER hi-IN-MadhurNeural!)
+        fake_mp3 = _tone_mp3_bytes(350)
+        mock_edge = AsyncMock(return_value=_tone_segment(400))
+
+        class _FakeDhruvComm:
+            def __init__(self, *args, **kwargs):
+                self.voice = kwargs.get("voice") or (args[1] if len(args) > 1 else "")
+
+            async def stream(self):
+                assert self.voice == "ur-IN-SalmanNeural", f"Unexpected cloud fallback voice: {self.voice}"
+                yield {"type": "audio", "data": fake_mp3}
+
+        with (
+            patch("backend.voice_cloner.is_coqui_xtts_available", return_value=False),
+            patch.dict(os.environ, {"CLONE_WORKER_URL": "", "COLAB_TTS_URL": "", "XTTS_WORKER_URL": "", "RVC_WORKER_URL": ""}),
+            patch("backend.tts_engine.synthesize_phrase_edge_tts", mock_edge),
+            patch("backend.voice_registry.edge_tts.Communicate", _FakeDhruvComm),
         ):
+            r_health = self.client.get("/api/voices/health?force=true")
+            self.assertEqual(r_health.status_code, 200)
+            self.assertEqual(r_health.json()["dhruv_cloned"]["status"], "Offline")
+
             r_syn = self.client.post(
                 "/api/synthesize",
                 json={"script": "ग़ज़ल सुनाओ।", "voice": "dhruv_cloned", "add_ambient": False},
             )
-            self.assertEqual(r_syn.status_code, 503, msg=r_syn.text)
-            self.assertIn("Offline", r_syn.json()["detail"])
+            self.assertEqual(r_syn.status_code, 200, msg=r_syn.text)
+            syn_data = r_syn.json()
+            self.assertTrue(syn_data["success"])
+            self.assertEqual(syn_data["playback_meta"]["actual_voice"], "ur-IN-SalmanNeural")
+            self.assertNotEqual(syn_data["playback_meta"]["actual_voice"], "hi-IN-MadhurNeural")
+            self.assertIn("cloud_fallback:dhruv_cloned", syn_data["playback_meta"]["engine_used"])
+            if syn_data.get("filename"):
+                (backend.config.OUTPUT_STATIC_DIR / syn_data["filename"]).unlink(missing_ok=True)
 
-            r_aud = self.client.get("/api/voices/sample-audition?voice_id=dhruv_cloned")
-            self.assertEqual(r_aud.status_code, 503, msg=r_aud.text)
+            with tempfile.TemporaryDirectory() as tmpdir:
+                orig_prev = voice_registry.PREVIEWS_DIR
+                voice_registry.PREVIEWS_DIR = Path(tmpdir)
+                try:
+                    r_aud = self.client.get("/api/voices/sample-audition?voice_id=dhruv_cloned")
+                    self.assertEqual(r_aud.status_code, 200, msg=r_aud.text)
+                    self.assertIn("audio/mpeg", r_aud.headers.get("content-type", ""))
+                finally:
+                    voice_registry.PREVIEWS_DIR = orig_prev
 
     def test_prepare_text_for_voice_script_and_nuqta_alignment(self) -> None:
         line = "क़यामत की ख़ामोशी में एक ग़ज़ल सुनाऊँ, इश्क़ और वक़्त की फ़रियाद"

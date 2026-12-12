@@ -1336,6 +1336,7 @@ async def generate_voice_preview(
         get_conditioned_voice_path,
         get_dhruv_clone_worker_status,
         is_coqui_xtts_available,
+        resolve_dhruv_cloud_fallback_profile,
         synthesize_via_remote_clone_worker,
         synthesize_with_xtts_clone,
     )
@@ -1366,35 +1367,51 @@ async def generate_voice_preview(
     if is_cloned_voice:
         clone_stat = get_dhruv_clone_worker_status()
         if not clone_stat["online"]:
-            logger.error("[TTS-ERROR] Clone worker Offline for '%s' — refusing silent fallback to Madhur.", voice_id)
-            raise VoiceWorkerOfflineError(
-                f"Clone worker for '{voice_meta.get('short_name') or voice_id}' is Offline ({clone_stat['message']}). Silent fallback to Madhur is disabled."
+            logger.warning(
+                "[TTS-CLOUD-FALLBACK] Dhruv clone worker Offline (%s) — routing cleanly via non-Madhur Close-Mic Cloud Neural mode.",
+                clone_stat["message"],
             )
-        text_to_speak, _ = prepare_text_for_voice(sample_text, prepare_meta, apply_memory=True, increment_memory_usage=False)
-        if clone_stat["backend"] == "remote_worker":
-            raw_seg = await asyncio.to_thread(
-                synthesize_via_remote_clone_worker,
-                text=text_to_speak,
-                slug=str(prepare_meta.get("slug") or "dhruv"),
-                speed=prosody.xtts_speed,
-                pitch=final_pitch,
-                language="hi",
+            prepare_meta = resolve_dhruv_cloud_fallback_profile(prepare_meta)
+            engine = "edge_tts"
+            actual_voice = str(prepare_meta["synthesis_voice_id"])
+            is_cloned_voice = False
+            prosody = compute_emotion_prosody(
+                emotion_key=safe_emotion,
+                intensity_key=safe_intensity,
+                is_misra_e_sani=False,
+                base_rate=int(prepare_meta.get("rate_offset", -5)),
+                base_pitch=int(prepare_meta.get("pitch_offset", 2)),
             )
+            final_pitch = prosody.final_pitch
+            rate_str = prosody.rate_str
+            pitch_str = prosody.pitch_str
+            vol_str = getattr(prosody, "vol_str", "+0%")
         else:
-            if not is_coqui_xtts_available():
-                raise VoiceWorkerOfflineError("XTTS-v2 worker offline in active environment")
-            using_xtts = True
-            prepare_meta["use_xtts"] = True
-            text_to_speak = _prepare_xtts_terminal_text(text_to_speak)
-            slug = prepare_meta.get("slug", "dhruv")
-            raw_seg = synthesize_with_xtts_clone(
-                text=text_to_speak,
-                latent_slug=slug,
-                wav_path=get_conditioned_voice_path(prepare_meta.get("id", slug)),
-                temperature=prosody.xtts_temp,
-                speed=prosody.xtts_speed,
-                language="hi",
-            )
+            text_to_speak, _ = prepare_text_for_voice(sample_text, prepare_meta, apply_memory=True, increment_memory_usage=False)
+            if clone_stat["backend"] == "remote_worker":
+                raw_seg = await asyncio.to_thread(
+                    synthesize_via_remote_clone_worker,
+                    text=text_to_speak,
+                    slug=str(prepare_meta.get("slug") or "dhruv"),
+                    speed=prosody.xtts_speed,
+                    pitch=final_pitch,
+                    language="hi",
+                )
+            else:
+                if not is_coqui_xtts_available():
+                    raise VoiceWorkerOfflineError("XTTS-v2 worker offline in active environment")
+                using_xtts = True
+                prepare_meta["use_xtts"] = True
+                text_to_speak = _prepare_xtts_terminal_text(text_to_speak)
+                slug = prepare_meta.get("slug", "dhruv")
+                raw_seg = synthesize_with_xtts_clone(
+                    text=text_to_speak,
+                    latent_slug=slug,
+                    wav_path=get_conditioned_voice_path(prepare_meta.get("id", slug)),
+                    temperature=prosody.xtts_temp,
+                    speed=prosody.xtts_speed,
+                    language="hi",
+                )
     elif engine in ("local_veena", "local_svara"):
         from backend.local_indic_tts import is_local_indic_tts_available, synthesize_with_local_indic_llm
 
