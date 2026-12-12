@@ -1,0 +1,16 @@
+.git/
+.venv/
+venv/
+env/
+__pycache__/
+*.pyc
+exports/
+static/output/
+data/conditioned_voices/
+data/voice_latents/
+data/previews/
+.system_generated/
+scratch/
+backups/
+*.log
+.env

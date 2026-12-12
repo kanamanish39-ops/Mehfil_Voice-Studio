@@ -25,8 +25,14 @@ import zlib
 from typing import Any, Dict, List, Optional
 
 import numpy as np
-import soundfile as sf
-import torch
+try:
+    import soundfile as sf
+except ImportError:  # pragma: no cover - optional for cloud Edge-TTS runtime
+    sf = None  # type: ignore[assignment]
+try:
+    import torch
+except ImportError:  # pragma: no cover - optional for cloud Edge-TTS runtime
+    torch = None  # type: ignore[assignment]
 from pydub import AudioSegment
 
 from backend.config import setup_ffmpeg
@@ -34,8 +40,8 @@ from backend.config import setup_ffmpeg
 setup_ffmpeg()
 
 # On Windows, ensure PyTorch's bundled CUDA 12.4 DLL directory is searchable before loading llama_cpp
-_TORCH_LIB_DIR = os.path.join(os.path.dirname(torch.__file__), "lib")
-if os.path.isdir(_TORCH_LIB_DIR) and hasattr(os, "add_dll_directory"):
+_TORCH_LIB_DIR = os.path.join(os.path.dirname(torch.__file__), "lib") if torch is not None else ""
+if _TORCH_LIB_DIR and os.path.isdir(_TORCH_LIB_DIR) and hasattr(os, "add_dll_directory"):
     try:
         os.add_dll_directory(_TORCH_LIB_DIR)
     except Exception:
@@ -108,7 +114,7 @@ _ACTIVE_FAMILY: Optional[str] = None
 _ACTIVE_LLM: Any = None
 _TOKENIZERS: Dict[str, Any] = {}
 _SNAC_MODEL: Any = None
-_SNAC_DEVICE: str = "cuda" if torch.cuda.is_available() else "cpu"
+_SNAC_DEVICE: str = "cuda" if (torch is not None and torch.cuda.is_available()) else "cpu"
 
 
 def _get_veena_anchor_turn(speaker: str) -> List[int]:
@@ -146,7 +152,9 @@ def get_locked_veena_speakers() -> tuple[str, ...]:
 
 
 def is_local_indic_tts_available() -> bool:
-    """Checks whether llama_cpp and snac are installed in the active Python environment."""
+    """Checks whether torch, llama_cpp, and snac are installed in the active Python environment."""
+    if torch is None:
+        return False
     try:
         import llama_cpp  # noqa: F401
         import snac  # noqa: F401

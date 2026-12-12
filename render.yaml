@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: mehfil-voice-studio
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/config
+    envVars:
+      - key: PORT
+        value: "8000"

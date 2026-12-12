@@ -50,7 +50,7 @@ def setup_ffmpeg():
         # Also ensure directory of ffmpeg is in PATH so ffprobe can be found if needed
         ffmpeg_dir = str(Path(ffmpeg_bin).parent)
         if ffmpeg_dir not in os.environ.get("PATH", ""):
-            os.environ["PATH"] = f"{ffmpeg_dir};{os.environ.get('PATH', '')}"
+            os.environ["PATH"] = f"{ffmpeg_dir}{os.pathsep}{os.environ.get('PATH', '')}"
         return ffmpeg_bin
     return None
 
