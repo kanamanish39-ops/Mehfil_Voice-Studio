@@ -14,6 +14,7 @@
   "use strict";
 
   const MODE_STORAGE_KEY = "mehfil_ime_mode";
+  const POS_STORAGE_PREFIX = "mehfil_ime_pos_";
   const VALID_MODES = new Set(["on", "predictions_only", "off"]);
 
   const DEV_RE = /[\u0900-\u097F]/;
@@ -202,6 +203,7 @@
       tokenInfo: null,
       navigatedNative: false,
       fetchSeq: 0,
+      floatingPos: null,
     },
     main: {
       dockId: "mainImeDock",
@@ -214,8 +216,207 @@
       tokenInfo: null,
       navigatedNative: false,
       fetchSeq: 0,
+      floatingPos: null,
     },
   };
+
+  function _getViewportSize() {
+    return {
+      w: Math.max(320, Number(window.innerWidth || document.documentElement?.clientWidth || 1024)),
+      h: Math.max(240, Number(window.innerHeight || document.documentElement?.clientHeight || 768)),
+    };
+  }
+
+  function loadSavedPosition(dockKey) {
+    try {
+      const raw = localStorage.getItem(`${POS_STORAGE_PREFIX}${dockKey}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.x === "number" && typeof parsed.y === "number") {
+        return {
+          x: parsed.x,
+          y: parsed.y,
+          width: typeof parsed.width === "number" ? parsed.width : null,
+        };
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function saveFloatingPosition(dockKey, pos) {
+    try {
+      if (!pos) {
+        localStorage.removeItem(`${POS_STORAGE_PREFIX}${dockKey}`);
+      } else {
+        localStorage.setItem(`${POS_STORAGE_PREFIX}${dockKey}`, JSON.stringify(pos));
+      }
+    } catch (e) {}
+  }
+
+  function applyFloatingPosition(dockKey) {
+    const state = dockStates[dockKey];
+    const dockEl = document.getElementById(state?.dockId);
+    if (!state || !dockEl) return;
+
+    const resetBtn = dockEl.querySelector(`[data-ime-reset-pos="${dockKey}"]`);
+    if (!state.floatingPos) {
+      dockEl.classList.remove("is-floating");
+      dockEl.style.position = "";
+      dockEl.style.left = "";
+      dockEl.style.top = "";
+      dockEl.style.width = "";
+      dockEl.style.zIndex = "";
+      if (resetBtn) resetBtn.classList.add("hidden");
+      return;
+    }
+
+    const vp = _getViewportSize();
+    dockEl.classList.add("is-floating");
+    dockEl.style.position = "fixed";
+    dockEl.style.zIndex = "95";
+
+    const targetW = state.floatingPos.width
+      ? Math.min(vp.w - 16, Math.max(280, Math.round(state.floatingPos.width)))
+      : Math.min(vp.w - 16, 560);
+    dockEl.style.width = `${targetW}px`;
+
+    const rect = typeof dockEl.getBoundingClientRect === "function"
+      ? dockEl.getBoundingClientRect()
+      : { width: targetW, height: 220 };
+    const actualW = Math.min(vp.w - 16, rect.width || targetW);
+    const actualH = Math.max(48, rect.height || 220);
+
+    const maxX = Math.max(8, vp.w - actualW - 8);
+    const maxY = Math.max(8, vp.h - Math.min(actualH, vp.h - 16) - 8);
+    const clampedX = Math.max(8, Math.min(maxX, Math.round(state.floatingPos.x)));
+    const clampedY = Math.max(8, Math.min(maxY, Math.round(state.floatingPos.y)));
+
+    state.floatingPos.x = clampedX;
+    state.floatingPos.y = clampedY;
+    state.floatingPos.width = targetW;
+
+    dockEl.style.left = `${clampedX}px`;
+    dockEl.style.top = `${clampedY}px`;
+    if (resetBtn) resetBtn.classList.remove("hidden");
+  }
+
+  function setPosition(dockKey, x, y, width) {
+    const state = dockStates[dockKey];
+    if (!state) return;
+    state.floatingPos = {
+      x: Number(x) || 8,
+      y: Number(y) || 8,
+      width: typeof width === "number" ? width : (state.floatingPos?.width || null),
+    };
+    applyFloatingPosition(dockKey);
+    saveFloatingPosition(dockKey, state.floatingPos);
+    return { ...state.floatingPos };
+  }
+
+  function resetPosition(dockKey) {
+    const state = dockStates[dockKey];
+    if (!state) return;
+    state.floatingPos = null;
+    saveFloatingPosition(dockKey, null);
+    applyFloatingPosition(dockKey);
+    const el = getTargetTextareaForDock(dockKey);
+    if (el && document.activeElement !== el) {
+      el.focus({ preventScroll: true });
+    }
+  }
+
+  function bindDragHandle(dockKey) {
+    const state = dockStates[dockKey];
+    const dockEl = document.getElementById(state?.dockId);
+    if (!dockEl) return;
+    const handle = dockEl.querySelector(`[data-ime-drag-handle="${dockKey}"]`) || dockEl.querySelector(".ime-dock-topbar");
+    if (!handle || handle.dataset.imeDragBound === "true") return;
+    handle.dataset.imeDragBound = "true";
+
+    let dragCtx = null;
+
+    function getPt(ev) {
+      if (ev.touches && ev.touches[0]) {
+        return { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+      }
+      return { x: Number(ev.clientX || 0), y: Number(ev.clientY || 0) };
+    }
+
+    function onStart(ev) {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      const tgt = ev.target;
+      if (tgt && typeof tgt.closest === "function" && tgt.closest("button, a, input, select")) {
+        return;
+      }
+      if (typeof ev.preventDefault === "function") ev.preventDefault();
+
+      const pt = getPt(ev);
+      const rect = typeof dockEl.getBoundingClientRect === "function"
+        ? dockEl.getBoundingClientRect()
+        : { left: 24, top: 24, width: 520, height: 220 };
+      const vp = _getViewportSize();
+      const widthPx = state.floatingPos?.width || Math.min(vp.w - 16, Math.max(300, Math.round(rect.width || 520)));
+      const startLeft = state.floatingPos ? state.floatingPos.x : Math.round(rect.left || 24);
+      const startTop = state.floatingPos ? state.floatingPos.y : Math.round(rect.top || 24);
+
+      state.floatingPos = { x: startLeft, y: startTop, width: widthPx };
+      applyFloatingPosition(dockKey);
+      dockEl.classList.add("is-dragging");
+
+      dragCtx = {
+        startClientX: pt.x,
+        startClientY: pt.y,
+        origX: state.floatingPos.x,
+        origY: state.floatingPos.y,
+      };
+    }
+
+    function onMove(ev) {
+      if (!dragCtx) return;
+      if (typeof ev.preventDefault === "function") ev.preventDefault();
+      const pt = getPt(ev);
+      const nextX = dragCtx.origX + (pt.x - dragCtx.startClientX);
+      const nextY = dragCtx.origY + (pt.y - dragCtx.startClientY);
+      state.floatingPos.x = nextX;
+      state.floatingPos.y = nextY;
+      applyFloatingPosition(dockKey);
+    }
+
+    function onEnd() {
+      if (!dragCtx) return;
+      dragCtx = null;
+      dockEl.classList.remove("is-dragging");
+      saveFloatingPosition(dockKey, state.floatingPos);
+      if (activeTextarea && document.body.contains(activeTextarea)) {
+        activeTextarea.focus({ preventScroll: true });
+      }
+    }
+
+    // Preserve textarea focus on mousedown before pointer/drag
+    handle.addEventListener("mousedown", (ev) => {
+      if (typeof ev.preventDefault === "function") ev.preventDefault();
+      if (!window.PointerEvent) onStart(ev);
+    });
+
+    if (window.PointerEvent) {
+      handle.addEventListener("pointerdown", onStart);
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onEnd);
+      window.addEventListener("pointercancel", onEnd);
+    } else {
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onEnd);
+      handle.addEventListener("touchstart", onStart, { passive: false });
+      window.addEventListener("touchmove", onMove, { passive: false });
+      window.addEventListener("touchend", onEnd);
+    }
+
+    handle.addEventListener("dblclick", (ev) => {
+      const tgt = ev.target;
+      if (tgt && typeof tgt.closest === "function" && tgt.closest("button, a, input, select")) return;
+      resetPosition(dockKey);
+    });
+  }
 
   function buildClientTries() {
     tries = {
@@ -793,6 +994,12 @@
     applyDirectionAndTypography(dockKey);
     renderPredictionStrip(dockKey);
     renderVirtualKeyboard(dockKey);
+    if (state.floatingPos) {
+      applyFloatingPosition(dockKey);
+    } else {
+      const resetBtn = dockEl.querySelector(`[data-ime-reset-pos="${dockKey}"]`);
+      if (resetBtn) resetBtn.classList.add("hidden");
+    }
   }
 
   function updatePredictionsForEditor(dockKey, textarea) {
@@ -1147,6 +1354,21 @@
     syncModeSwitchUI();
     ensureLexiconBundle(false);
 
+    ["stage", "main"].forEach(dockKey => {
+      dockStates[dockKey].floatingPos = loadSavedPosition(dockKey);
+      bindDragHandle(dockKey);
+    });
+
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("resize", () => {
+        ["stage", "main"].forEach(dockKey => {
+          if (dockStates[dockKey].open && dockStates[dockKey].floatingPos) {
+            applyFloatingPosition(dockKey);
+          }
+        });
+      });
+    }
+
     const stageBox = document.getElementById("modalLyricsBox");
     if (stageBox) bindEditor("stage", stageBox);
 
@@ -1171,6 +1393,8 @@
     enter,
     commitCandidate,
     refreshActiveDock,
+    setPosition,
+    resetPosition,
     invalidateBundle: () => {
       sessionApiCache.clear();
       return ensureLexiconBundle(true);

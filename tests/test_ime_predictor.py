@@ -214,22 +214,37 @@ const byId = {
   'stageScriptBtn-hindi': makeEl('button', 'stageScriptBtn-hindi'),
 };
 
-function setupDock(dock) {
+function setupDock(dock, handleKey) {
   dock.classList.add('hidden');
+  dock._rect = { left: 100, top: 200, width: 520, height: 220 };
+  dock.getBoundingClientRect = () => ({
+    left: dock.style.left ? parseFloat(dock.style.left) : dock._rect.left,
+    top: dock.style.top ? parseFloat(dock.style.top) : dock._rect.top,
+    width: dock.style.width ? parseFloat(dock.style.width) : dock._rect.width,
+    height: dock._rect.height,
+  });
   const pred = makeEl('div');
   const keys = makeEl('div');
   const hiB = makeEl('button');
   const urB = makeEl('button');
+  const handle = makeEl('div');
+  handle.setAttribute('data-ime-drag-handle', handleKey);
+  const resetBtn = makeEl('button');
+  resetBtn.setAttribute('data-ime-reset-pos', handleKey);
+  resetBtn.classList.add('hidden');
   dock._qMap = {
     '[data-ime-pred-bar]': pred,
     '[data-ime-keys-wrap]': keys,
     "[data-ime-script-btn='hi']": hiB,
     "[data-ime-script-btn='ur']": urB,
+    [`[data-ime-drag-handle="${handleKey}"]`]: handle,
+    '.ime-dock-topbar': handle,
+    [`[data-ime-reset-pos="${handleKey}"]`]: resetBtn,
   };
-  return { pred, keys, hiB, urB };
+  return { pred, keys, hiB, urB, handle, resetBtn };
 }
-const stageSubs = setupDock(byId.stageImeDock);
-setupDock(byId.mainImeDock);
+const stageSubs = setupDock(byId.stageImeDock, 'stage');
+setupDock(byId.mainImeDock, 'main');
 
 const docListeners = {};
 const modeBtns = ['on', 'predictions_only', 'off'].map(m => {
@@ -269,10 +284,18 @@ const mockBundle = {
 };
 
 const ls = {};
+const winListeners = {};
 const sandbox = {
   window: null,
+  innerWidth: 1200,
+  innerHeight: 800,
   document: doc,
-  localStorage: { getItem: k => ls[k] ?? null, setItem: (k, v) => { ls[k] = String(v); } },
+  localStorage: {
+    getItem: k => ls[k] ?? null,
+    setItem: (k, v) => { ls[k] = String(v); },
+    removeItem: k => { delete ls[k]; },
+  },
+  addEventListener: (ev, fn) => { (winListeners[ev] = winListeners[ev] || []).push(fn); },
   Event: class { constructor(type, opts) { this.type = type; Object.assign(this, opts); } },
   fetch: async (url) => ({ ok: true, json: async () => url.includes('bundle') ? mockBundle : { success: true, suggestions: [] } }),
   setTimeout, clearTimeout,
@@ -366,6 +389,39 @@ vm.runInNewContext(fs.readFileSync('static/ime_keyboard.js', 'utf8'), sandbox);
   modalBox.dispatchEvent(evEsc);
   assert.strictEqual(evEsc.defaultPrevented, true);
   assert.strictEqual(modalBox.value, 'ghazal');
+
+  // Flow 5: Movable Drag, Viewport Clamping, Zero Focus Loss, Persistence & 📌 Dock Reset
+  const mDown = { type: 'mousedown', button: 0, clientX: 150, clientY: 220, target: stageSubs.handle };
+  stageSubs.handle.dispatchEvent(mDown);
+  assert.strictEqual(mDown.defaultPrevented, true, 'Dragging top bar must not steal textarea focus');
+  assert.strictEqual(byId.stageImeDock.classList.contains('is-dragging'), true);
+  assert.strictEqual(byId.stageImeDock.classList.contains('is-floating'), true);
+  assert.strictEqual(stageSubs.resetBtn.classList.contains('hidden'), false, 'Dock reset button must appear when floating');
+
+  // Drag well past bottom-right corner -> verify viewport bounds clamping
+  (winListeners['mousemove'] || []).forEach(fn => fn({ type: 'mousemove', clientX: 4000, clientY: 3000 }));
+  (winListeners['mouseup'] || []).forEach(fn => fn({ type: 'mouseup' }));
+  assert.strictEqual(byId.stageImeDock.classList.contains('is-dragging'), false);
+  assert.strictEqual(doc.activeElement, modalBox, 'Focus must remain in modalLyricsBox after drag');
+  const clampedX = parseInt(byId.stageImeDock.style.left, 10);
+  const clampedY = parseInt(byId.stageImeDock.style.top, 10);
+  assert.ok(clampedX >= 8 && clampedX <= 1200 - 520 - 8, `Expected clamped X, got ${clampedX}`);
+  assert.ok(clampedY >= 8 && clampedY <= 800 - 220 - 8, `Expected clamped Y, got ${clampedY}`);
+  assert.ok(ls.mehfil_ime_pos_stage, 'Position must persist in localStorage');
+
+  // Drag within normal bounds (e.g., move left + up) & reset via resetPosition
+  const mDown2 = { type: 'mousedown', button: 0, clientX: 500, clientY: 400, target: stageSubs.handle };
+  stageSubs.handle.dispatchEvent(mDown2);
+  (winListeners['mousemove'] || []).forEach(fn => fn({ type: 'mousemove', clientX: 300, clientY: 250 }));
+  (winListeners['mouseup'] || []).forEach(fn => fn({ type: 'mouseup' }));
+  assert.strictEqual(IME.getState('stage').floatingPos.x, clampedX - 200);
+  assert.strictEqual(IME.getState('stage').floatingPos.y, clampedY - 150);
+
+  IME.resetPosition('stage');
+  assert.strictEqual(byId.stageImeDock.classList.contains('is-floating'), false);
+  assert.strictEqual(byId.stageImeDock.style.position, '');
+  assert.strictEqual(stageSubs.resetBtn.classList.contains('hidden'), true);
+  assert.strictEqual(ls.mehfil_ime_pos_stage, undefined, 'Resetting dock clears saved position');
   console.log('DOM_IME_FLOWS_OK');
 })();
 """
