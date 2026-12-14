@@ -1,148 +1,186 @@
 @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600;700&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;0,900;1,600;1,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap');
 
 /* ==========================================================================
-   Mehfil Voice Studio Theme Design Tokens
-   - parchment (Purana Kagaz — Warm Vintage Parchment)
-   - midnight (Midnight Studio — Deep Warm Obsidian + Brushed Amber Gold)
-   - akashvani (Akashvani ’78 — Warm Walnut Radio & Tungsten Brass)
+   Mehfil Voice Studio — Signature Cultural-Luxury Theme Tokens
+   - shab-e-mehfil (Default — Nocturne Indigo & Candlelight Brass)
+   - noor-e-sahar (Mughal Emerald Velvet & Champagne Gold)
+   - dastangoi-ivory (Museum Cotton Manuscript — Warm Light Theme)
    ========================================================================== */
 :root,
-html[data-studio-theme="parchment"] {
-  color-scheme: light;
-  --canvas-bg: #F4EDE0;
-  --card-bg: #FBF7EE;
-  --card-border: rgba(92, 69, 44, 0.18);
-  --card-border-hover: rgba(140, 74, 39, 0.45);
-
-  --sepia-primary: #8C4A27;
-  --sepia-dark: #7C2D12;
-  --sepia-light: #A66D3B;
-  --sepia-subtle: rgba(140, 74, 39, 0.10);
-
-  --ochre-accent: #A66D3B;
-  --tungsten-accent: #B45309;
-  --vu-primary: #9A3412;
-  --amber-primary: #9A3412;
-  --amber-dark: #7C2D12;
-
-  --ink-primary: #241B14;
-  --ink-espresso: #4A3D33;
-  --ink-muted: #766250;
-
-  --well-bg: #EFE5D4;
-  --well-border: rgba(92, 69, 44, 0.22);
-  --editor-bg: #FCF9F2;
-  --editor-rule: rgba(140, 74, 39, 0.09);
-
-  --danger-accent: #B91C1C;
-
-  --studio-canvas: #F4EDE0;
-  --studio-surface: #FBF7EE;
-  --studio-well: #EFE5D4;
-  --studio-border: rgba(92, 69, 44, 0.18);
-  --studio-accent: #9A3412;
-  --studio-accent-hover: #7C2D12;
-  --studio-accent-contrast: #FAF6EE;
-  --studio-highlight: #A66D3B;
-  --studio-text: #241B14;
-  --studio-muted: #766250;
-  --studio-glow: 0 0 20px rgba(140, 74, 39, 0.18);
-  --scrollbar-thumb: #C4B299;
-  --scrollbar-track: #EFE5D4;
-  --canvas-gradient: radial-gradient(circle at 50% 18%, #F8F2E6 0%, #ECE1CE 100%);
-  --header-bg: rgba(251, 247, 238, 0.90);
-}
-
-html[data-studio-theme="midnight"] {
+html[data-studio-theme="shab-e-mehfil"] {
   color-scheme: dark;
-  --canvas-bg: #0E0D0C;
-  --card-bg: #171513;
-  --card-border: rgba(212, 163, 89, 0.16);
-  --card-border-hover: rgba(234, 182, 106, 0.42);
+  --canvas-bg: #080A12;
+  --card-bg: rgba(16, 20, 34, 0.72);
+  --glass-bg: rgba(16, 20, 34, 0.76);
+  --glass-border: rgba(255, 255, 255, 0.10);
+  --card-border: rgba(228, 180, 101, 0.18);
+  --card-border-hover: rgba(228, 180, 101, 0.42);
 
-  --sepia-primary: #D4A359;
-  --sepia-dark: #EAB66A;
-  --sepia-light: #F3C987;
-  --sepia-subtle: rgba(212, 163, 89, 0.14);
+  --sepia-primary: #E4B465;
+  --sepia-dark: #F0C882;
+  --sepia-light: #F6DCA8;
+  --sepia-subtle: rgba(228, 180, 101, 0.14);
 
-  --ochre-accent: #EAB66A;
-  --tungsten-accent: #EAB66A;
-  --vu-primary: #D4A359;
-  --amber-primary: #D4A359;
+  --ochre-accent: #E4B465;
+  --tungsten-accent: #F0C882;
+  --vu-primary: #E4B465;
+  --amber-primary: #E4B465;
   --amber-dark: #B68339;
 
-  --ink-primary: #F5EFE6;
-  --ink-espresso: #D9CFC0;
-  --ink-muted: #A89F91;
+  --ink-primary: #F5EFE4;
+  --ink-espresso: #D9D1C5;
+  --ink-muted: #98A0B3;
 
-  --well-bg: #201D19;
-  --well-border: rgba(212, 163, 89, 0.22);
-  --editor-bg: #141210;
-  --editor-rule: rgba(212, 163, 89, 0.10);
+  --well-bg: rgba(24, 30, 50, 0.84);
+  --well-border: rgba(228, 180, 101, 0.22);
+  --editor-bg: rgba(12, 16, 28, 0.64);
+  --editor-rule: rgba(228, 180, 101, 0.085);
 
   --danger-accent: #F87171;
 
-  --studio-canvas: #0E0D0C;
-  --studio-surface: #171513;
-  --studio-well: #201D19;
-  --studio-border: rgba(212, 163, 89, 0.16);
-  --studio-accent: #D4A359;
-  --studio-accent-hover: #EAB66A;
-  --studio-accent-contrast: #14110E;
-  --studio-highlight: #EAB66A;
-  --studio-text: #F5EFE6;
-  --studio-muted: #A89F91;
-  --studio-glow: 0 0 22px rgba(212, 163, 89, 0.18);
-  --scrollbar-thumb: rgba(212, 163, 89, 0.36);
-  --scrollbar-track: #141210;
-  --canvas-gradient: radial-gradient(circle at 28% 18%, rgba(212, 163, 89, 0.08) 0%, transparent 50%), linear-gradient(180deg, #12100E 0%, #0E0D0C 100%);
-  --header-bg: rgba(14, 13, 12, 0.88);
+  --studio-canvas: #080A12;
+  --studio-surface: #101422;
+  --studio-well: #181E32;
+  --studio-border: rgba(228, 180, 101, 0.18);
+  --studio-accent: #E4B465;
+  --studio-accent-hover: #F0C882;
+  --studio-accent-contrast: #0D101B;
+  --studio-highlight: #F0C882;
+  --studio-text: #F5EFE4;
+  --studio-muted: #98A0B3;
+  --studio-glow: 0 0 24px rgba(228, 180, 101, 0.22);
+  --scrollbar-thumb: rgba(228, 180, 101, 0.34);
+  --scrollbar-track: #0C101C;
+  --canvas-gradient: radial-gradient(circle at 50% 12%, rgba(36, 46, 82, 0.36) 0%, transparent 56%), linear-gradient(180deg, #0A0D18 0%, #07080F 100%);
+  --header-bg: rgba(8, 10, 18, 0.72);
+  --deck-bg: rgba(16, 20, 34, 0.82);
+  --drawer-bg: rgba(12, 16, 28, 0.90);
+  --aura-color: #E4B465;
 }
 
-html[data-studio-theme="akashvani"] {
+html[data-studio-theme="noor-e-sahar"] {
   color-scheme: dark;
-  --canvas-bg: #120E0B;
-  --card-bg: #1C1612;
-  --card-border: rgba(234, 182, 106, 0.20);
-  --card-border-hover: rgba(234, 182, 106, 0.48);
+  --canvas-bg: #071815;
+  --card-bg: rgba(12, 34, 29, 0.76);
+  --glass-bg: rgba(12, 34, 29, 0.80);
+  --glass-border: rgba(255, 255, 255, 0.10);
+  --card-border: rgba(223, 192, 134, 0.20);
+  --card-border-hover: rgba(223, 192, 134, 0.44);
 
-  --sepia-primary: #EAB66A;
-  --sepia-dark: #F6CF8C;
-  --sepia-light: #D97706;
-  --sepia-subtle: rgba(234, 182, 106, 0.15);
+  --sepia-primary: #DFC086;
+  --sepia-dark: #ECD5A4;
+  --sepia-light: #F5E5BF;
+  --sepia-subtle: rgba(223, 192, 134, 0.14);
 
-  --ochre-accent: #F59E0B;
-  --tungsten-accent: #EAB66A;
-  --vu-primary: #EAB66A;
-  --amber-primary: #D4A359;
-  --amber-dark: #B45309;
+  --ochre-accent: #DFC086;
+  --tungsten-accent: #ECD5A4;
+  --vu-primary: #DFC086;
+  --amber-primary: #DFC086;
+  --amber-dark: #A68B56;
 
-  --ink-primary: #FBF3E4;
-  --ink-espresso: #DFD0BC;
-  --ink-muted: #B6A48F;
+  --ink-primary: #F4F1EA;
+  --ink-espresso: #D6DFDB;
+  --ink-muted: #9BB2A8;
 
-  --well-bg: #261D17;
-  --well-border: rgba(234, 182, 106, 0.24);
-  --editor-bg: #18130F;
-  --editor-rule: rgba(234, 182, 106, 0.11);
+  --well-bg: rgba(17, 45, 38, 0.86);
+  --well-border: rgba(223, 192, 134, 0.24);
+  --editor-bg: rgba(9, 27, 23, 0.66);
+  --editor-rule: rgba(223, 192, 134, 0.09);
 
   --danger-accent: #FCA5A5;
 
-  --studio-canvas: #120E0B;
-  --studio-surface: #1C1612;
-  --studio-well: #261D17;
-  --studio-border: rgba(234, 182, 106, 0.20);
-  --studio-accent: #D4A359;
-  --studio-accent-hover: #EAB66A;
-  --studio-accent-contrast: #16100C;
-  --studio-highlight: #EAB66A;
-  --studio-text: #FBF3E4;
-  --studio-muted: #B6A48F;
-  --studio-glow: 0 0 24px rgba(234, 182, 106, 0.20);
-  --scrollbar-thumb: rgba(234, 182, 106, 0.38);
-  --scrollbar-track: #16110E;
-  --canvas-gradient: radial-gradient(circle at 30% 15%, rgba(217, 119, 6, 0.12) 0%, transparent 54%), linear-gradient(180deg, #17120E 0%, #100C0A 100%);
-  --header-bg: rgba(18, 14, 11, 0.88);
+  --studio-canvas: #071815;
+  --studio-surface: #0C221D;
+  --studio-well: #112D26;
+  --studio-border: rgba(223, 192, 134, 0.20);
+  --studio-accent: #DFC086;
+  --studio-accent-hover: #ECD5A4;
+  --studio-accent-contrast: #061411;
+  --studio-highlight: #ECD5A4;
+  --studio-text: #F4F1EA;
+  --studio-muted: #9BB2A8;
+  --studio-glow: 0 0 24px rgba(223, 192, 134, 0.20);
+  --scrollbar-thumb: rgba(223, 192, 134, 0.36);
+  --scrollbar-track: #081C18;
+  --canvas-gradient: radial-gradient(circle at 50% 14%, rgba(28, 86, 68, 0.36) 0%, transparent 56%), linear-gradient(180deg, #081C18 0%, #051210 100%);
+  --header-bg: rgba(7, 24, 21, 0.76);
+  --deck-bg: rgba(12, 34, 29, 0.84);
+  --drawer-bg: rgba(9, 26, 22, 0.92);
+  --aura-color: #DFC086;
+}
+
+html[data-studio-theme="dastangoi-ivory"] {
+  color-scheme: light;
+  --canvas-bg: #F6F1E7;
+  --card-bg: #FCF9F2;
+  --glass-bg: rgba(252, 249, 242, 0.88);
+  --glass-border: rgba(130, 96, 54, 0.22);
+  --card-border: rgba(130, 96, 54, 0.22);
+  --card-border-hover: rgba(158, 59, 43, 0.45);
+
+  --sepia-primary: #9E3B2B;
+  --sepia-dark: #7D2A1D;
+  --sepia-light: #B47B3E;
+  --sepia-subtle: rgba(158, 59, 43, 0.10);
+
+  --ochre-accent: #B47B3E;
+  --tungsten-accent: #9E3B2B;
+  --vu-primary: #9E3B2B;
+  --amber-primary: #9E3B2B;
+  --amber-dark: #7D2A1D;
+
+  --ink-primary: #221812;
+  --ink-espresso: #433227;
+  --ink-muted: #6E5D4F;
+
+  --well-bg: #EFE6D6;
+  --well-border: rgba(130, 96, 54, 0.24);
+  --editor-bg: #FCF9F2;
+  --editor-rule: rgba(130, 96, 54, 0.085);
+
+  --danger-accent: #B91C1C;
+
+  --studio-canvas: #F6F1E7;
+  --studio-surface: #FCF9F2;
+  --studio-well: #EFE6D6;
+  --studio-border: rgba(130, 96, 54, 0.22);
+  --studio-accent: #9E3B2B;
+  --studio-accent-hover: #7D2A1D;
+  --studio-accent-contrast: #FCF9F2;
+  --studio-highlight: #B47B3E;
+  --studio-text: #221812;
+  --studio-muted: #6E5D4F;
+  --studio-glow: 0 0 22px rgba(158, 59, 43, 0.16);
+  --scrollbar-thumb: #C7B49A;
+  --scrollbar-track: #EFE6D6;
+  --canvas-gradient: radial-gradient(circle at 50% 14%, #FAF5EC 0%, #ECE3D3 100%);
+  --header-bg: rgba(246, 241, 231, 0.86);
+  --deck-bg: rgba(252, 249, 242, 0.90);
+  --drawer-bg: rgba(252, 249, 242, 0.96);
+  --aura-color: #B47B3E;
+}
+
+/* Subtle Emotion-Reactive Ambient Aura Palette */
+html[data-studio-emotion="neutral"] { --aura-color: #E4B465; }
+html[data-studio-emotion="dard"],
+html[data-studio-emotion="sad"] { --aura-color: #4A7BB8; }
+html[data-studio-emotion="ishq"],
+html[data-studio-emotion="romantic"] { --aura-color: #DC6D7C; }
+html[data-studio-emotion="junoon"],
+html[data-studio-emotion="angry"],
+html[data-studio-emotion="excited"] { --aura-color: #D95032; }
+html[data-studio-emotion="tanhai"],
+html[data-studio-emotion="whispering"] { --aura-color: #6E78B8; }
+html[data-studio-emotion="ruhani"],
+html[data-studio-emotion="calm"] { --aura-color: #3E9B7D; }
+html[data-studio-emotion="serious"],
+html[data-studio-emotion="narration"] { --aura-color: #C4934A; }
+html[data-studio-emotion="happy"],
+html[data-studio-emotion="friendly"] { --aura-color: #E5A93C; }
+html[data-studio-emotion="fearful"] { --aura-color: #64748B; }
+
+#emotionAmbientOrb {
+  background: radial-gradient(circle, var(--aura-color, #E4B465) 0%, transparent 70%);
 }
 
 html {
@@ -162,14 +200,14 @@ body {
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-/* Feather-light Analog Paper & Broadcast Studio Noise Overlay (opacity: 0.03) */
+/* Feather-light Analog Paper & Broadcast Studio Noise Overlay (opacity: 0.025) */
 body::after {
   content: "";
   position: fixed;
   inset: 0;
   z-index: 999;
   pointer-events: none;
-  opacity: 0.03;
+  opacity: 0.025;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
 }
 
@@ -258,30 +296,32 @@ body::after {
   border-radius: 0.75rem;
 }
 
-/* Paste Shayari 1-Column / 2-Column Split Layout + Responsive Typography */
+/* Paste Shayari 1-Column / 2-Column Split Layout + Editorial Manuscript Typography */
 .shayari-columns-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: 0.75rem;
   container: shayari-grid / inline-size;
-  --editor-font-size: clamp(1.0625rem, 0.98rem + 0.35cqi, 1.25rem);
-  --editor-urdu-font-size: clamp(1.25rem, 1.12rem + 0.45cqi, 1.5rem);
-  --editor-line-height: 2.45rem;
-  --editor-urdu-line-height: 2.45;
-  --editor-pad-y: 20px;
-  --editor-pad-x: 24px;
+  --editor-font-size: clamp(1.375rem, 1.24rem + 0.42cqi, 1.5625rem);
+  --editor-urdu-font-size: clamp(1.4375rem, 1.28rem + 0.45cqi, 1.625rem);
+  --editor-line-height: 2.0;
+  --editor-rule-step: 2em;
+  --editor-urdu-line-height: 2.55;
+  --editor-pad-y: 22px;
+  --editor-pad-x: 26px;
 }
 
 .shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)) {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
-  --editor-font-size: clamp(0.95rem, 0.84rem + 0.35cqi, 1.125rem);
-  --editor-urdu-font-size: clamp(1.125rem, 0.98rem + 0.42cqi, 1.375rem);
-  --editor-line-height: clamp(28px, 24px + 0.75cqi, 35px);
-  --editor-urdu-line-height: 2.45;
-  --editor-pad-y: 14px;
-  --editor-pad-x: 18px;
+  --editor-font-size: clamp(1.125rem, 0.98rem + 0.35cqi, 1.3125rem);
+  --editor-urdu-font-size: clamp(1.25rem, 1.08rem + 0.4cqi, 1.4375rem);
+  --editor-line-height: 2.0;
+  --editor-rule-step: 2em;
+  --editor-urdu-line-height: 2.55;
+  --editor-pad-y: 16px;
+  --editor-pad-x: 20px;
 }
 
 @media (min-width: 640px) {
@@ -295,12 +335,13 @@ body::after {
   .shayari-columns-grid.is-split {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
-    --editor-font-size: clamp(0.95rem, 0.84rem + 0.35cqi, 1.125rem);
-    --editor-urdu-font-size: clamp(1.125rem, 0.98rem + 0.42cqi, 1.375rem);
-    --editor-line-height: clamp(28px, 24px + 0.75cqi, 35px);
-    --editor-urdu-line-height: 2.45;
-    --editor-pad-y: 14px;
-    --editor-pad-x: 18px;
+    --editor-font-size: clamp(1.125rem, 0.98rem + 0.35cqi, 1.3125rem);
+    --editor-urdu-font-size: clamp(1.25rem, 1.08rem + 0.4cqi, 1.4375rem);
+    --editor-line-height: 2.0;
+    --editor-rule-step: 2em;
+    --editor-urdu-line-height: 2.55;
+    --editor-pad-y: 16px;
+    --editor-pad-x: 20px;
   }
 
   @media (min-width: 640px) {
@@ -326,34 +367,34 @@ body::after {
   border-top-right-radius: 0;
 }
 
-/* Poetry Editor: Ruled Literary Parchment / Spotlight Studio Sheet */
+/* Poetry Editor: Ruled Literary Manuscript / Illuminated Folio Sheet */
 .poetry-editor {
   font-family: 'Tiro Devanagari Hindi', 'Noto Serif Devanagari', Georgia, serif;
-  font-size: var(--editor-font-size, 1.25rem);
-  line-height: var(--editor-line-height, 2.4375rem);
-  padding: var(--editor-pad-y, 20px) var(--editor-pad-x, 24px);
-  letter-spacing: 0.015em;
+  font-size: var(--editor-font-size, 1.375rem);
+  line-height: var(--editor-line-height, 2.0);
+  padding: var(--editor-pad-y, 22px) var(--editor-pad-x, 26px);
+  letter-spacing: 0.01em;
   background-color: var(--editor-bg) !important;
   background-image: repeating-linear-gradient(
     to bottom,
     transparent 0px,
-    transparent calc(var(--editor-line-height, 2.4375rem) - 1px),
-    var(--editor-rule) var(--editor-line-height, 2.4375rem)
+    transparent calc(var(--editor-rule-step, 2em) - 1px),
+    var(--editor-rule) var(--editor-rule-step, 2em)
   ) !important;
-  background-position: 0 var(--editor-pad-y, 20px);
+  background-position: 0 var(--editor-pad-y, 22px);
   background-attachment: local;
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
-  border-left: 4px solid var(--studio-accent) !important;
+  border-left: 3px solid var(--studio-accent) !important;
   color: var(--ink-primary) !important;
   transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 
 .poetry-editor-urdu {
   font-family: 'Noto Nastaliq Urdu', 'Urdu Typesetting', 'Noto Naskh Arabic', 'Segoe UI', Georgia, serif;
-  font-size: var(--editor-urdu-font-size, 1.35rem);
-  line-height: var(--editor-urdu-line-height, 2.45) !important;
-  padding-block: 22px !important;
+  font-size: var(--editor-urdu-font-size, 1.4375rem);
+  line-height: var(--editor-urdu-line-height, 2.55) !important;
+  padding-block: 24px !important;
   letter-spacing: 0;
   background-image: none !important;
 }
@@ -1015,121 +1056,281 @@ input:user-invalid, select:user-invalid {
 }
 
 /* ==========================================================================
-   Spacious Widescreen Proportions & Sticky Console Fit (Mobile -> 1920px+)
+   Illuminated Folio, Analog Broadcast Deck, Tool Rail & Slide-Over Drawers
    ========================================================================== */
+
+.folio-frame {
+  background: var(--glass-bg);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid var(--glass-border, var(--card-border));
+  border-radius: 1.5rem;
+  box-shadow: 0 24px 64px rgba(4, 6, 12, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease, background-color 0.25s ease;
+}
+
+html[data-studio-theme="dastangoi-ivory"] .folio-frame {
+  box-shadow: 0 20px 52px rgba(68, 45, 24, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.75);
+}
+
+.folio-corner {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+  opacity: 0.42;
+  color: var(--studio-accent);
+  z-index: 3;
+}
+.folio-corner-tl { top: 10px; left: 10px; }
+.folio-corner-tr { top: 10px; right: 10px; transform: scaleX(-1); }
+.folio-corner-bl { bottom: 10px; left: 10px; transform: scaleY(-1); }
+.folio-corner-br { bottom: 10px; right: 10px; transform: scale(-1, -1); }
+
+/* Floating Bottom Analog Broadcast Deck */
+.broadcast-deck {
+  background: var(--deck-bg);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid var(--glass-border, var(--studio-border));
+  box-shadow: 0 18px 48px rgba(4, 6, 12, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  transition: background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+html[data-studio-theme="dastangoi-ivory"] .broadcast-deck {
+  box-shadow: 0 14px 36px rgba(66, 44, 24, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.deck-trigger-pill {
+  background: var(--well-bg);
+  border: 1px solid var(--studio-border);
+  color: var(--studio-text);
+  transition: border-color 0.18s ease, background-color 0.18s ease, transform 0.15s ease;
+}
+
+.deck-trigger-pill:hover,
+.deck-trigger-pill[aria-expanded="true"] {
+  border-color: var(--studio-accent);
+  box-shadow: var(--studio-glow);
+}
+
+/* Anchored Frosted Popovers above Analog Broadcast Deck */
+.deck-popover {
+  position: absolute;
+  bottom: calc(100% + 14px);
+  background: var(--drawer-bg);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  border: 1px solid var(--glass-border, var(--studio-border));
+  border-radius: 1.25rem;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  transform-origin: bottom center;
+  transition: opacity 250ms cubic-bezier(0.22, 1, 0.36, 1), transform 250ms cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 45;
+}
+
+.deck-popover.hidden {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .deck-popover:not(.hidden) {
+    animation: popoverSpringIn 250ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  @keyframes popoverSpringIn {
+    0% { opacity: 0; transform: translateY(10px) scale(0.97); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+}
+
+/* Reactive Audio Equalizer Bars */
+.broadcast-eq-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+}
+
+.broadcast-eq-bars span {
+  display: block;
+  width: 2.5px;
+  height: 4px;
+  border-radius: 9999px;
+  background-color: var(--studio-accent);
+  transition: height 0.2s ease;
+}
+
+.broadcast-eq-bars span:nth-child(2) { height: 9px; }
+.broadcast-eq-bars span:nth-child(3) { height: 6px; }
+.broadcast-eq-bars span:nth-child(4) { height: 11px; }
+
+.broadcast-eq-bars.is-playing span {
+  animation: eqPulse 0.72s ease-in-out infinite alternate;
+}
+.broadcast-eq-bars.is-playing span:nth-child(2) { animation-delay: 0.14s; }
+.broadcast-eq-bars.is-playing span:nth-child(3) { animation-delay: 0.28s; }
+.broadcast-eq-bars.is-playing span:nth-child(4) { animation-delay: 0.42s; }
+
+@keyframes eqPulse {
+  0% { height: 3px; opacity: 0.65; }
+  100% { height: 14px; opacity: 1; }
+}
+
+/* Right-Edge Vertical Tool Rail & Frosted 420px Slide-Over Drawer */
+.studio-edge-rail {
+  background: var(--deck-bg);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid var(--glass-border, var(--studio-border));
+  box-shadow: 0 16px 42px rgba(4, 6, 12, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+.edge-rail-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 0.85rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--studio-muted);
+  border: 1px solid transparent;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.15s ease;
+}
+
+.edge-rail-btn:hover,
+.edge-rail-btn.is-active {
+  background-color: var(--sepia-subtle);
+  border-color: var(--studio-accent);
+  color: var(--studio-accent);
+}
+
+.studio-slide-drawer {
+  width: min(420px, calc(100vw - 1.25rem));
+  background: var(--drawer-bg);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  border-left: 1px solid var(--glass-border, var(--studio-border));
+  box-shadow: -18px 0 60px rgba(0, 0, 0, 0.42);
+  transform: translateX(104%);
+  transition: transform 250ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.studio-slide-drawer.is-open {
+  transform: translateX(0);
+}
 
 /* Generous poetry canvas with script-safe vertical breathing room */
 .shayari-columns-grid {
-  min-block-size: 300px;
+  min-block-size: 270px;
 }
 
 .shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)),
 .shayari-columns-grid.is-split {
-  min-block-size: 320px;
+  min-block-size: 290px;
 }
 
 @media (min-width: 1024px) {
   .shayari-columns-grid,
   .shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)),
   .shayari-columns-grid.is-split {
-    min-block-size: 380px;
+    min-block-size: 320px;
   }
 }
 
-/* Dark Theme Surface & Utility Parity (Midnight Studio & Akashvani ’78)
+/* Dark Theme Surface & Utility Parity (Shab-e-Mehfil & Noor-e-Sahar)
    Excludes social post canvas preview when displaying parchment theme for export */
-html[data-studio-theme="midnight"] .bg-\[\#FAF6EE\]:not(#shayariPostCanvasWrap .bg-\[\#FAF6EE\]),
-html[data-studio-theme="akashvani"] .bg-\[\#FAF6EE\]:not(#shayariPostCanvasWrap .bg-\[\#FAF6EE\]),
-html[data-studio-theme="midnight"] .bg-\[\#FAF6EE\]\/95,
-html[data-studio-theme="akashvani"] .bg-\[\#FAF6EE\]\/95,
-html[data-studio-theme="midnight"] .bg-\[\#FCF9F2\]:not(#shayariPostCanvasWrap .bg-\[\#FCF9F2\]),
-html[data-studio-theme="akashvani"] .bg-\[\#FCF9F2\]:not(#shayariPostCanvasWrap .bg-\[\#FCF9F2\]) {
+html[data-studio-theme="shab-e-mehfil"] .bg-\[\#FAF6EE\]:not(#shayariPostCanvasWrap .bg-\[\#FAF6EE\]),
+html[data-studio-theme="noor-e-sahar"] .bg-\[\#FAF6EE\]:not(#shayariPostCanvasWrap .bg-\[\#FAF6EE\]),
+html[data-studio-theme="shab-e-mehfil"] .bg-\[\#FAF6EE\]\/95,
+html[data-studio-theme="noor-e-sahar"] .bg-\[\#FAF6EE\]\/95,
+html[data-studio-theme="shab-e-mehfil"] .bg-\[\#FCF9F2\]:not(#shayariPostCanvasWrap .bg-\[\#FCF9F2\]),
+html[data-studio-theme="noor-e-sahar"] .bg-\[\#FCF9F2\]:not(#shayariPostCanvasWrap .bg-\[\#FCF9F2\]) {
   background-color: var(--studio-surface) !important;
 }
 
-html[data-studio-theme="midnight"] .bg-\[\#F2E8DA\]:not(#shayariPostCanvasWrap .bg-\[\#F2E8DA\]),
-html[data-studio-theme="akashvani"] .bg-\[\#F2E8DA\]:not(#shayariPostCanvasWrap .bg-\[\#F2E8DA\]),
-html[data-studio-theme="midnight"] .bg-\[\#F2E8DA\]\/90:not(#shayariPostCanvasWrap *),
-html[data-studio-theme="akashvani"] .bg-\[\#F2E8DA\]\/90:not(#shayariPostCanvasWrap *),
-html[data-studio-theme="midnight"] .bg-\[\#F2E8DA\]\/70,
-html[data-studio-theme="akashvani"] .bg-\[\#F2E8DA\]\/70 {
+html[data-studio-theme="shab-e-mehfil"] .bg-\[\#F2E8DA\]:not(#shayariPostCanvasWrap .bg-\[\#F2E8DA\]),
+html[data-studio-theme="noor-e-sahar"] .bg-\[\#F2E8DA\]:not(#shayariPostCanvasWrap .bg-\[\#F2E8DA\]),
+html[data-studio-theme="shab-e-mehfil"] .bg-\[\#F2E8DA\]\/90:not(#shayariPostCanvasWrap *),
+html[data-studio-theme="noor-e-sahar"] .bg-\[\#F2E8DA\]\/90:not(#shayariPostCanvasWrap *),
+html[data-studio-theme="shab-e-mehfil"] .bg-\[\#F2E8DA\]\/70,
+html[data-studio-theme="noor-e-sahar"] .bg-\[\#F2E8DA\]\/70 {
   background-color: var(--studio-well) !important;
 }
 
-html[data-studio-theme="midnight"] .border-\[\#D6C7B2\]:not(#shayariPostCanvasWrap *),
-html[data-studio-theme="akashvani"] .border-\[\#D6C7B2\]:not(#shayariPostCanvasWrap *),
-html[data-studio-theme="midnight"] .border-\[\#D6C7B2\]\/80,
-html[data-studio-theme="akashvani"] .border-\[\#D6C7B2\]\/80 {
+html[data-studio-theme="shab-e-mehfil"] .border-\[\#D6C7B2\]:not(#shayariPostCanvasWrap *),
+html[data-studio-theme="noor-e-sahar"] .border-\[\#D6C7B2\]:not(#shayariPostCanvasWrap *),
+html[data-studio-theme="shab-e-mehfil"] .border-\[\#D6C7B2\]\/80,
+html[data-studio-theme="noor-e-sahar"] .border-\[\#D6C7B2\]\/80 {
   border-color: var(--studio-border) !important;
 }
 
-html[data-studio-theme="midnight"] .text-\[\#1F1A17\]:not(#shayariPostCanvasWrap *),
-html[data-studio-theme="akashvani"] .text-\[\#1F1A17\]:not(#shayariPostCanvasWrap *) {
+html[data-studio-theme="shab-e-mehfil"] .text-\[\#1F1A17\]:not(#shayariPostCanvasWrap *),
+html[data-studio-theme="noor-e-sahar"] .text-\[\#1F1A17\]:not(#shayariPostCanvasWrap *) {
   color: var(--studio-text) !important;
 }
 
-html[data-studio-theme="midnight"] .text-\[\#4A3D33\]:not(#shayariPostCanvasWrap *),
-html[data-studio-theme="akashvani"] .text-\[\#4A3D33\]:not(#shayariPostCanvasWrap *) {
+html[data-studio-theme="shab-e-mehfil"] .text-\[\#4A3D33\]:not(#shayariPostCanvasWrap *),
+html[data-studio-theme="noor-e-sahar"] .text-\[\#4A3D33\]:not(#shayariPostCanvasWrap *) {
   color: var(--ink-espresso) !important;
 }
 
-html[data-studio-theme="midnight"] .text-\[\#7A6858\]:not(#shayariPostCanvasWrap *),
-html[data-studio-theme="akashvani"] .text-\[\#7A6858\]:not(#shayariPostCanvasWrap *) {
+html[data-studio-theme="shab-e-mehfil"] .text-\[\#7A6858\]:not(#shayariPostCanvasWrap *),
+html[data-studio-theme="noor-e-sahar"] .text-\[\#7A6858\]:not(#shayariPostCanvasWrap *) {
   color: var(--studio-muted) !important;
 }
 
-html[data-studio-theme="midnight"] .text-\[\#7C2D12\]:not(#shayariPostCanvasWrap *),
-html[data-studio-theme="akashvani"] .text-\[\#7C2D12\]:not(#shayariPostCanvasWrap *),
-html[data-studio-theme="midnight"] .text-\[\#9A3412\]:not(#shayariPostCanvasWrap *),
-html[data-studio-theme="akashvani"] .text-\[\#9A3412\]:not(#shayariPostCanvasWrap *) {
+html[data-studio-theme="shab-e-mehfil"] .text-\[\#7C2D12\]:not(#shayariPostCanvasWrap *),
+html[data-studio-theme="noor-e-sahar"] .text-\[\#7C2D12\]:not(#shayariPostCanvasWrap *),
+html[data-studio-theme="shab-e-mehfil"] .text-\[\#9A3412\]:not(#shayariPostCanvasWrap *),
+html[data-studio-theme="noor-e-sahar"] .text-\[\#9A3412\]:not(#shayariPostCanvasWrap *) {
   color: var(--studio-accent) !important;
 }
 
-html[data-studio-theme="midnight"] .text-\[\#B45309\]:not(#shayariPostCanvasWrap *),
-html[data-studio-theme="akashvani"] .text-\[\#B45309\]:not(#shayariPostCanvasWrap *) {
+html[data-studio-theme="shab-e-mehfil"] .text-\[\#B45309\]:not(#shayariPostCanvasWrap *),
+html[data-studio-theme="noor-e-sahar"] .text-\[\#B45309\]:not(#shayariPostCanvasWrap *) {
   color: var(--studio-highlight) !important;
 }
 
-html[data-studio-theme="midnight"] .bg-\[\#9A3412\],
-html[data-studio-theme="akashvani"] .bg-\[\#9A3412\] {
+html[data-studio-theme="shab-e-mehfil"] .bg-\[\#9A3412\],
+html[data-studio-theme="noor-e-sahar"] .bg-\[\#9A3412\] {
   background-color: var(--studio-accent) !important;
   color: var(--studio-accent-contrast) !important;
 }
 
-html[data-studio-theme="midnight"] .post-bg-swatch,
-html[data-studio-theme="akashvani"] .post-bg-swatch {
+html[data-studio-theme="shab-e-mehfil"] .post-bg-swatch,
+html[data-studio-theme="noor-e-sahar"] .post-bg-swatch {
   background-color: var(--studio-well);
   border-color: var(--studio-border);
   color: var(--ink-espresso);
 }
 
-html[data-studio-theme="midnight"] .post-bg-swatch.is-active,
-html[data-studio-theme="akashvani"] .post-bg-swatch.is-active {
+html[data-studio-theme="shab-e-mehfil"] .post-bg-swatch.is-active,
+html[data-studio-theme="noor-e-sahar"] .post-bg-swatch.is-active {
   background-color: var(--studio-accent) !important;
   border-color: var(--studio-accent) !important;
   color: var(--studio-accent-contrast) !important;
 }
 
-html[data-studio-theme="midnight"] .voice-step-pill,
-html[data-studio-theme="akashvani"] .voice-step-pill,
-html[data-studio-theme="midnight"] .emotion-intensity-pill,
-html[data-studio-theme="akashvani"] .emotion-intensity-pill,
-html[data-studio-theme="midnight"] .ime-mode-switch button,
-html[data-studio-theme="akashvani"] .ime-mode-switch button {
+html[data-studio-theme="shab-e-mehfil"] .voice-step-pill,
+html[data-studio-theme="noor-e-sahar"] .voice-step-pill,
+html[data-studio-theme="shab-e-mehfil"] .emotion-intensity-pill,
+html[data-studio-theme="noor-e-sahar"] .emotion-intensity-pill,
+html[data-studio-theme="shab-e-mehfil"] .ime-mode-switch button,
+html[data-studio-theme="noor-e-sahar"] .ime-mode-switch button {
   color: var(--ink-espresso);
 }
 
-html[data-studio-theme="midnight"] .voice-step-pill.is-active,
-html[data-studio-theme="akashvani"] .voice-step-pill.is-active,
-html[data-studio-theme="midnight"] .emotion-intensity-pill.is-active,
-html[data-studio-theme="akashvani"] .emotion-intensity-pill.is-active {
+html[data-studio-theme="shab-e-mehfil"] .voice-step-pill.is-active,
+html[data-studio-theme="noor-e-sahar"] .voice-step-pill.is-active,
+html[data-studio-theme="shab-e-mehfil"] .emotion-intensity-pill.is-active,
+html[data-studio-theme="noor-e-sahar"] .emotion-intensity-pill.is-active {
   background-color: var(--studio-surface) !important;
   color: var(--studio-accent) !important;
   border-color: var(--studio-accent) !important;
 }
 
-html[data-studio-theme="midnight"] .ime-mode-switch button.is-active,
-html[data-studio-theme="akashvani"] .ime-mode-switch button.is-active {
+html[data-studio-theme="shab-e-mehfil"] .ime-mode-switch button.is-active,
+html[data-studio-theme="noor-e-sahar"] .ime-mode-switch button.is-active {
   background-color: var(--studio-accent) !important;
   color: var(--studio-accent-contrast) !important;
   border-color: var(--studio-accent) !important;
@@ -1138,18 +1339,18 @@ html[data-studio-theme="akashvani"] .ime-mode-switch button.is-active {
 /* Keep social canvas controls readable inside parchment canvas even when studio theme is dark */
 #shayariPostCanvasWrap[data-post-theme="parchment"] .shayari-pane-header,
 #shayariPostCanvasWrap[data-post-theme="parchment"] .post-signature-bar {
-  color: #241B14;
+  color: #221812;
 }
 
-html[data-studio-theme="midnight"] #shayariPostCanvasWrap[data-post-theme="parchment"],
-html[data-studio-theme="akashvani"] #shayariPostCanvasWrap[data-post-theme="parchment"] {
+html[data-studio-theme="shab-e-mehfil"] #shayariPostCanvasWrap[data-post-theme="parchment"],
+html[data-studio-theme="noor-e-sahar"] #shayariPostCanvasWrap[data-post-theme="parchment"] {
   background-color: #FCF9F2;
   color: #1F1A17;
   border-color: #D6C7B2;
 }
 
-html[data-studio-theme="midnight"] #shayariPostCanvasWrap[data-post-theme="parchment"] .poetry-editor,
-html[data-studio-theme="akashvani"] #shayariPostCanvasWrap[data-post-theme="parchment"] .poetry-editor {
+html[data-studio-theme="shab-e-mehfil"] #shayariPostCanvasWrap[data-post-theme="parchment"] .poetry-editor,
+html[data-studio-theme="noor-e-sahar"] #shayariPostCanvasWrap[data-post-theme="parchment"] .poetry-editor {
   background-color: #FCF9F2 !important;
   color: #1F1A17 !important;
   --editor-rule: rgba(154, 52, 18, 0.09);

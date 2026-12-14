@@ -476,10 +476,17 @@ function updateEmotionEngineUI() {
   const resolvedKey = resolveEmotionKeyClient(currentEmotion);
   if (resolvedKey !== currentEmotion) currentEmotion = resolvedKey;
 
+  document.documentElement.setAttribute("data-studio-emotion", resolvedKey);
+
   const info = CRIKK_12_EMOTIONS[resolvedKey] || { name: resolvedKey };
   const badge = document.getElementById("activeEmotionBadge");
   if (badge) {
     badge.innerText = info.name || resolvedKey;
+  }
+
+  const dockEmo = document.getElementById("dockActiveEmotionName");
+  if (dockEmo) {
+    dockEmo.textContent = info.shortLabel || info.name || resolvedKey;
   }
 
   const hintEl = document.getElementById("activeEmotionMethodHint");
@@ -560,9 +567,14 @@ document.addEventListener("DOMContentLoaded", () => {
     autoResizePoetryEditor(rawInput);
     updateScriptCounters();
     onRawScriptChanged(rawInput.value);
+    if (typeof updateQafiyaAndFolioStrip === "function") updateQafiyaAndFolioStrip();
   });
 
-  // Global shortcuts (Ctrl+Enter to generate, Alt+F for Favorites popup, Esc to close modal)
+  if (typeof initBroadcastDeckAndDrawers === "function") {
+    initBroadcastDeckAndDrawers();
+  }
+
+  // Global shortcuts (Ctrl+Enter to generate, Alt+F for Favorites popup, Esc to close popovers/drawers/modal)
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
@@ -571,6 +583,22 @@ document.addEventListener("DOMContentLoaded", () => {
       e.preventDefault();
       openFavoritesDialog();
     } else if (e.key === "Escape") {
+      if (typeof toggleBroadcastPopover === "function" && activeBroadcastPopoverId) {
+        toggleBroadcastPopover(null);
+        return;
+      }
+      if (typeof toggleHeaderSettingsPopover === "function") {
+        const hPop = document.getElementById("headerSettingsPopover");
+        if (hPop && !hPop.classList.contains("hidden")) {
+          toggleHeaderSettingsPopover(false);
+          return;
+        }
+      }
+      const sDrawer = document.getElementById("studioSlideOverDrawer");
+      if (sDrawer && !sDrawer.classList.contains("hidden") && typeof closeStudioSlideDrawer === "function") {
+        closeStudioSlideDrawer();
+        return;
+      }
       const favDlg = document.getElementById("favoritesDialog");
       const addDlg = document.getElementById("addVoiceDialog");
       if ((favDlg && favDlg.open) || (addDlg && addDlg.open)) {
@@ -609,25 +637,34 @@ document.addEventListener("DOMContentLoaded", () => {
     loadSample('dard');
     autoResizePoetryEditor(rawInput);
   }
+  if (typeof syncBroadcastDeckUI === "function") syncBroadcastDeckUI();
+  if (typeof updateQafiyaAndFolioStrip === "function") updateQafiyaAndFolioStrip();
 });
 
 // =========================================================================
-// Studio Console Theme Switcher (Purana Kagaz • Akashvani ’78 • Midnight)
+// Studio Console Theme Switcher (Shab-e-Mehfil • Noor-e-Sahar • Dastangoi Ivory)
 // =========================================================================
 const STUDIO_THEME_LABELS = {
-  parchment: "पुराना काग़ज़",
-  akashvani: "आकाशवाणी ’78",
-  midnight: "Midnight Studio"
+  "shab-e-mehfil": "شبِ محفل",
+  "noor-e-sahar": "نورِ سحر",
+  "dastangoi-ivory": "दास्तानगोई"
+};
+
+const STUDIO_THEME_ALIAS = {
+  midnight: "shab-e-mehfil",
+  akashvani: "noor-e-sahar",
+  parchment: "dastangoi-ivory"
 };
 
 function setStudioTheme(themeKey) {
-  const safe = ["parchment", "akashvani", "midnight"].includes(themeKey) ? themeKey : "parchment";
+  const mapped = STUDIO_THEME_ALIAS[themeKey] || themeKey;
+  const safe = ["shab-e-mehfil", "noor-e-sahar", "dastangoi-ivory"].includes(mapped) ? mapped : "shab-e-mehfil";
   document.documentElement.setAttribute("data-studio-theme", safe);
   try {
     localStorage.setItem("mehfil_studio_theme", safe);
   } catch (e) {}
 
-  ["parchment", "akashvani", "midnight"].forEach((k) => {
+  ["shab-e-mehfil", "noor-e-sahar", "dastangoi-ivory"].forEach((k) => {
     const btn = document.getElementById(`studioThemeBtn-${k}`);
     if (!btn) return;
     const isAct = k === safe;
@@ -636,16 +673,19 @@ function setStudioTheme(themeKey) {
   });
 
   const tag = document.getElementById("headerActiveThemeTag");
-  if (tag) tag.textContent = STUDIO_THEME_LABELS[safe] || "पुराना काग़ज़";
+  if (tag) tag.textContent = STUDIO_THEME_LABELS[safe] || "شبِ محفل";
 }
 window.setStudioTheme = setStudioTheme;
 
 function initStudioTheme() {
-  let initial = document.documentElement.getAttribute("data-studio-theme") || "parchment";
+  let initial = document.documentElement.getAttribute("data-studio-theme") || "shab-e-mehfil";
   try {
     const saved = localStorage.getItem("mehfil_studio_theme");
-    if (saved && ["parchment", "akashvani", "midnight"].includes(saved)) {
-      initial = saved;
+    if (saved) {
+      const mapped = STUDIO_THEME_ALIAS[saved] || saved;
+      if (["shab-e-mehfil", "noor-e-sahar", "dastangoi-ivory"].includes(mapped)) {
+        initial = mapped;
+      }
     }
   } catch (e) {}
   setStudioTheme(initial);
@@ -1273,11 +1313,13 @@ function renderVoiceCards() {
   });
 
   container.innerHTML = cardsHtml;
+  if (typeof syncBroadcastDeckUI === "function") syncBroadcastDeckUI();
 }
 
 function selectVoice(voiceId) {
   selectedVoiceId = resolveCanonicalVoiceId(voiceId);
   renderVoiceCards();
+  if (typeof syncBroadcastDeckUI === "function") syncBroadcastDeckUI();
   if (typeof tutorXrayOpen !== "undefined" && tutorXrayOpen && typeof refreshTutorXray === "function") {
     refreshTutorXray();
   }
@@ -1518,6 +1560,7 @@ function updateSpeedPitchBadges() {
   const pitchBadge = document.getElementById("pitchBadge");
   if (pitchBadge) pitchBadge.innerText = pitchText;
   syncSliderVisual(pitchSlider, pitchText);
+  if (typeof syncBroadcastDeckUI === "function") syncBroadcastDeckUI();
 }
 
 // =============================================================================
@@ -1632,6 +1675,7 @@ function onSoundscapeChange() {
   } else {
     if (volumeContainer) volumeContainer.classList.remove("opacity-40", "pointer-events-none");
   }
+  if (typeof syncBroadcastDeckUI === "function") syncBroadcastDeckUI();
 }
 
 function getSelectedSoundscapeVolume() {
@@ -1654,6 +1698,7 @@ function updateSoundscapeVolumeBadge() {
   if (previewPlayer && isSoundscapeTesting) {
     previewPlayer.volume = Math.max(0.0, Math.min(1.0, volPct / 100.0));
   }
+  if (typeof syncBroadcastDeckUI === "function") syncBroadcastDeckUI();
 }
 
 function previewSoundscape() {
@@ -2277,6 +2322,9 @@ function updateHinglishTargetUI() {
 
   syncHinglishAutoConvertPills();
   syncSplitEditorTypography();
+  if (typeof syncHeaderAudioScriptButtons === "function") {
+    syncHeaderAudioScriptButtons(target);
+  }
 }
 
 function setHinglishReciteTarget(lang) {
@@ -3050,18 +3098,21 @@ function setupCustomAudioPlayer() {
     if (icon) icon.innerText = "⏸";
     const miniIcon = document.getElementById("miniPlayPauseIcon");
     if (miniIcon) miniIcon.innerText = "⏸";
+    if (typeof syncDeckEqState === "function") syncDeckEqState();
   });
 
   audio.addEventListener("pause", () => {
     if (icon) icon.innerText = "▶";
     const miniIcon = document.getElementById("miniPlayPauseIcon");
     if (miniIcon) miniIcon.innerText = "▶";
+    if (typeof syncDeckEqState === "function") syncDeckEqState();
   });
 
   audio.addEventListener("ended", () => {
     if (icon) icon.innerText = "▶";
     const miniIcon = document.getElementById("miniPlayPauseIcon");
     if (miniIcon) miniIcon.innerText = "▶";
+    if (typeof syncDeckEqState === "function") syncDeckEqState();
   });
 }
 
@@ -5280,12 +5331,15 @@ async function sampleRecitation() {
     };
     audio.onended = () => {
       closeQuickSample();
+      if (typeof syncDeckEqState === "function") syncDeckEqState();
     };
     audio.onpause = () => {
       if (playIcon) playIcon.innerText = "▶";
+      if (typeof syncDeckEqState === "function") syncDeckEqState();
     };
     audio.onplay = () => {
       if (playIcon) playIcon.innerText = "⏸";
+      if (typeof syncDeckEqState === "function") syncDeckEqState();
     };
     audio.src = `${sampleUrl}${urlJoin}t=${Date.now()}`;
     audio.load();
@@ -6778,7 +6832,8 @@ async function refreshTutorXray(preferStage = false) {
 
     const previewText = data.pause_sculpted_text || data.final_text || "";
     const isUrduTarget = String(data.target_script || "").toLowerCase() === "urdu";
-    [outBox, stageOutBox].forEach(el => {
+    const drawerSummary = document.getElementById("drawerTalaffuzSummary");
+    [outBox, stageOutBox, drawerSummary].forEach(el => {
       if (!el) return;
       el.textContent = previewText;
       el.setAttribute("dir", isUrduTarget ? "rtl" : "ltr");
@@ -7474,4 +7529,418 @@ async function maybeCaptureHinglishEditDiff(prevHindi, newHindi, hinglishSource)
   if (captures.length > 0) {
     loadSelfTrainingStatus();
   }
+}
+
+// =============================================================================
+// Analog Broadcast Deck, Header Popover, Slide-Over Rail & Qafiya Studio
+// =============================================================================
+let activeBroadcastPopoverId = null;
+let activeSlideDrawerTab = "kalam";
+const BROADCAST_POPOVER_MAP = {
+  voiceCastPopover: "dockVoicePillBtn",
+  emotionDeckPopover: "dockEmotionPillBtn",
+  ambientDeckPopover: "dockAmbientPillBtn",
+};
+
+const SLIDE_DRAWER_META = {
+  kalam: { title: "📜 Starter Mehfil Library", subtitle: "5 curated nuqta-accurate launch scripts" },
+  talaffuz: { title: "✨ Talaffuz X-Ray & Tutor", subtitle: "Inspect nuqta restorations, izafat & pauses" },
+  qafiya: { title: "🎵 Qafiya & Radif Studio", subtitle: "Detect couplet rhyme & insert words at cursor" },
+  publish: { title: "📤 Publish & Export Studio", subtitle: "Instagram Cards, Reels & WhatsApp Share" },
+};
+
+const QAFYA_WORD_BANKS = [
+  {
+    key: "aaz",
+    label: "-आज़ / از (Aaz)",
+    suffixesHi: ["आज़", "ाज़", "ाज"],
+    suffixesUr: ["از"],
+    words: [
+      { hi: "राज़", ur: "راز", hg: "raaz" },
+      { hi: "आवाज़", ur: "آواز", hg: "awaaz" },
+      { hi: "अंदाज़", ur: "انداز", hg: "andaaz" },
+      { hi: "परवाज़", ur: "پرواز", hg: "parwaaz" },
+      { hi: "साज़", ur: "ساز", hg: "saaz" },
+      { hi: "आग़ाज़", ur: "آغاز", hg: "aaghaaz" },
+    ],
+  },
+  {
+    key: "aam",
+    label: "-आम / ام (Aam)",
+    suffixesHi: ["आम", "ाम"],
+    suffixesUr: ["ام"],
+    words: [
+      { hi: "शाम", ur: "شام", hg: "shaam" },
+      { hi: "पैग़ाम", ur: "پیغام", hg: "paighaam" },
+      { hi: "अंजाम", ur: "انجام", hg: "anjaam" },
+      { hi: "नाम", ur: "نام", hg: "naam" },
+      { hi: "जाम", ur: "جام", hg: "jaam" },
+      { hi: "आराम", ur: "آرام", hg: "aaraam" },
+    ],
+  },
+  {
+    key: "ar",
+    label: "-ज़र / अर / ر (Ar)",
+    suffixesHi: ["ज़र", "फ़र", "बर", "हर", "यर"],
+    suffixesUr: ["ذر", "ظر", "فر", "بر", "ہر"],
+    words: [
+      { hi: "नज़र", ur: "نظر", hg: "nazar" },
+      { hi: "सफ़र", ur: "سفر", hg: "safar" },
+      { hi: "ख़बर", ur: "خبر", hg: "khabar" },
+      { hi: "असर", ur: "اثر", hg: "asar" },
+      { hi: "गुज़र", ur: "گزر", hg: "guzar" },
+      { hi: "शहर", ur: "شہر", hg: "shahar" },
+    ],
+  },
+  {
+    key: "ish",
+    label: "-इश / ش (Ish)",
+    suffixesHi: ["इश", "िश"],
+    suffixesUr: ["ش"],
+    words: [
+      { hi: "गुज़ारिश", ur: "گزارش", hg: "guzaarish" },
+      { hi: "ख़्वाहिश", ur: "خواہش", hg: "khwaahish" },
+      { hi: "साज़िश", ur: "سازش", hg: "saazish" },
+      { hi: "बारिश", ur: "بارش", hg: "baarish" },
+      { hi: "नवाज़िश", ur: "نوازش", hg: "nawaazish" },
+      { hi: "रंजिश", ur: "رنجش", hg: "ranjish" },
+    ],
+  },
+  {
+    key: "aat",
+    label: "-आत / ات (Aat)",
+    suffixesHi: ["आत", "ात"],
+    suffixesUr: ["ات"],
+    words: [
+      { hi: "जज़्बात", ur: "جذبات", hg: "jazbaat" },
+      { hi: "हालात", ur: "حالات", hg: "haalaat" },
+      { hi: "मुलाक़ात", ur: "ملاقات", hg: "mulaaqaat" },
+      { hi: "रात", ur: "رات", hg: "raat" },
+      { hi: "बरसात", ur: "برسات", hg: "barsaat" },
+      { hi: "बात", ur: "بات", hg: "baat" },
+    ],
+  },
+];
+
+function syncHeaderAudioScriptButtons(targetLang) {
+  const clean = (targetLang === "urdu") ? "urdu" : "hindi";
+  ["hindi", "urdu"].forEach((lang) => {
+    const btn = document.getElementById(`headerAudioScriptBtn-${lang}`);
+    if (!btn) return;
+    const isAct = lang === clean;
+    btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+    btn.classList.toggle("bg-[var(--studio-accent)]", isAct);
+    btn.classList.toggle("text-[var(--studio-accent-contrast)]", isAct);
+    btn.classList.toggle("text-[var(--studio-muted)]", !isAct);
+  });
+}
+
+function setHeaderAudioScriptMode(lang) {
+  const clean = (lang === "urdu") ? "urdu" : "hindi";
+  if (typeof setHinglishReciteTarget === "function") {
+    setHinglishReciteTarget(clean);
+  }
+  syncHeaderAudioScriptButtons(clean);
+  if (typeof updateQafiyaAndFolioStrip === "function") updateQafiyaAndFolioStrip();
+}
+window.setHeaderAudioScriptMode = setHeaderAudioScriptMode;
+
+function syncBroadcastDeckUI() {
+  const canonicalId = (typeof resolveCanonicalVoiceId === "function")
+    ? resolveCanonicalVoiceId(selectedVoiceId || "pandit_madhur")
+    : (selectedVoiceId || "pandit_madhur");
+  const voice = (Array.isArray(allVoices) ? allVoices : []).find(
+    v => v.id === canonicalId || v.id === selectedVoiceId
+  );
+  const rawName = voice?.short_name || voice?.name || canonicalId || "Madhur";
+  const shortVoice = String(rawName).split("—")[0].split("(")[0].trim();
+  const monogram = shortVoice.charAt(0).toUpperCase() || "M";
+  const timbre = voice && typeof getVoiceArchetypeLabel === "function"
+    ? getVoiceArchetypeLabel(voice)
+    : "Studio Voice";
+
+  const mEl = document.getElementById("dockVoiceMonogram");
+  const nEl = document.getElementById("dockActiveVoiceName");
+  const tEl = document.getElementById("dockActiveVoiceTimbre");
+  if (mEl) mEl.textContent = monogram;
+  if (nEl) nEl.textContent = shortVoice;
+  if (tEl) tEl.textContent = timbre;
+
+  const resolvedEmo = (typeof resolveEmotionKeyClient === "function")
+    ? resolveEmotionKeyClient(currentEmotion || "neutral")
+    : (currentEmotion || "neutral");
+  const emoInfo = (typeof CRIKK_12_EMOTIONS !== "undefined" && CRIKK_12_EMOTIONS[resolvedEmo]) || { name: resolvedEmo };
+  const emoEl = document.getElementById("dockActiveEmotionName");
+  if (emoEl) emoEl.textContent = emoInfo.shortLabel || emoInfo.name || "सामान्य";
+
+  const sp = parseFloat(document.getElementById("speedSlider")?.value || "0.90").toFixed(2);
+  const ptVal = parseInt(document.getElementById("pitchSlider")?.value || "-5", 10);
+  const rpMini = document.getElementById("dockRatePitchMini");
+  if (rpMini) rpMini.textContent = `${sp}x • ${ptVal >= 0 ? `+${ptVal}` : ptVal}Hz`;
+
+  const scSel = document.getElementById("soundscapeSelect");
+  const scVal = scSel?.value || "khamoshi";
+  const volPct = (typeof getSelectedSoundscapeVolume === "function") ? getSelectedSoundscapeVolume() : 45;
+  const ambEl = document.getElementById("dockAmbientLabel");
+  if (ambEl) ambEl.textContent = scVal === "none" ? "No BGM" : `${scVal} • ${volPct}%`;
+}
+window.syncBroadcastDeckUI = syncBroadcastDeckUI;
+
+function syncDeckEqState() {
+  const players = [
+    document.getElementById("audioPlayer"),
+    (typeof quickSampleAudioObj !== "undefined" && quickSampleAudioObj) || document.getElementById("quickSampleAudio"),
+    document.getElementById("soundscapePreviewPlayer"),
+  ];
+  const playing = players.some(p => p && !p.paused && !p.ended && Boolean(p.currentSrc || p.src));
+  const bars = document.getElementById("dockEqBars");
+  const icon = document.getElementById("dockPlayToggleIcon");
+  if (bars) bars.classList.toggle("is-playing", playing);
+  if (icon) icon.textContent = playing ? "⏸" : "▶";
+}
+window.syncDeckEqState = syncDeckEqState;
+
+function toggleDeckPlayback() {
+  const qAud = (typeof quickSampleAudioObj !== "undefined" && quickSampleAudioObj) || document.getElementById("quickSampleAudio");
+  const mAud = document.getElementById("audioPlayer");
+  if (qAud && qAud.src && !qAud.ended && (!qAud.paused || qAud.currentTime > 0)) {
+    toggleQuickSample();
+  } else if (mAud && mAud.src) {
+    togglePlayPause();
+  } else if (typeof sampleRecitation === "function") {
+    sampleRecitation();
+  }
+  syncDeckEqState();
+}
+window.toggleDeckPlayback = toggleDeckPlayback;
+
+function toggleHeaderSettingsPopover(forceOrEvent) {
+  const pop = document.getElementById("headerSettingsPopover");
+  const btn = document.getElementById("headerSettingsMenuBtn");
+  if (!pop) return;
+  if (forceOrEvent && typeof forceOrEvent === "object" && typeof forceOrEvent.stopPropagation === "function") {
+    forceOrEvent.stopPropagation();
+  }
+  const shouldOpen = (typeof forceOrEvent === "boolean") ? forceOrEvent : pop.classList.contains("hidden");
+  if (shouldOpen) toggleBroadcastPopover(null);
+  pop.classList.toggle("hidden", !shouldOpen);
+  if (btn) btn.setAttribute("aria-expanded", String(shouldOpen));
+}
+window.toggleHeaderSettingsPopover = toggleHeaderSettingsPopover;
+
+function toggleBroadcastPopover(popoverId, event) {
+  if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+  const hPop = document.getElementById("headerSettingsPopover");
+  const hBtn = document.getElementById("headerSettingsMenuBtn");
+  if (hPop) hPop.classList.add("hidden");
+  if (hBtn) hBtn.setAttribute("aria-expanded", "false");
+
+  const nextId = (popoverId && popoverId !== activeBroadcastPopoverId) ? popoverId : null;
+  activeBroadcastPopoverId = nextId;
+
+  Object.entries(BROADCAST_POPOVER_MAP).forEach(([pId, bId]) => {
+    const el = document.getElementById(pId);
+    const btn = document.getElementById(bId);
+    const isAct = pId === nextId;
+    if (el) el.classList.toggle("hidden", !isAct);
+    if (btn) btn.setAttribute("aria-expanded", String(isAct));
+  });
+
+  if (nextId === "voiceCastPopover" && typeof renderVoiceCards === "function") {
+    renderVoiceCards();
+  } else if (nextId === "emotionDeckPopover" && typeof updateEmotionEngineUI === "function") {
+    updateEmotionEngineUI();
+  } else if (nextId === "ambientDeckPopover" && typeof renderSoundscapePills === "function") {
+    renderSoundscapePills();
+  }
+}
+window.toggleBroadcastPopover = toggleBroadcastPopover;
+
+async function openStudioSlideDrawer(tabKey = "kalam") {
+  activeSlideDrawerTab = SLIDE_DRAWER_META[tabKey] ? tabKey : "kalam";
+  toggleBroadcastPopover(null);
+  toggleHeaderSettingsPopover(false);
+
+  const drawer = document.getElementById("studioSlideOverDrawer");
+  const backdrop = document.getElementById("studioSlideOverBackdrop");
+  const meta = SLIDE_DRAWER_META[activeSlideDrawerTab];
+  const titleEl = document.getElementById("slideDrawerTitle");
+  const subEl = document.getElementById("slideDrawerSubtitle");
+  if (titleEl) titleEl.textContent = meta.title;
+  if (subEl) subEl.textContent = meta.subtitle;
+
+  Object.keys(SLIDE_DRAWER_META).forEach((k) => {
+    const isAct = k === activeSlideDrawerTab;
+    const panel = document.getElementById(`slideTabPanel-${k}`);
+    const railBtn = document.getElementById(`edgeRailBtn-${k}`);
+    const tabBtn = document.getElementById(`drawerTabBtn-${k}`);
+    if (panel) panel.classList.toggle("hidden", !isAct);
+    if (railBtn) railBtn.classList.toggle("is-active", isAct);
+    if (tabBtn) {
+      tabBtn.classList.toggle("bg-[var(--studio-accent)]", isAct);
+      tabBtn.classList.toggle("text-[var(--studio-accent-contrast)]", isAct);
+      tabBtn.classList.toggle("border-[var(--studio-accent)]", isAct);
+    }
+  });
+
+  if (backdrop) backdrop.classList.remove("hidden");
+  if (drawer) {
+    drawer.classList.remove("hidden");
+    requestAnimationFrame(() => drawer.classList.add("is-open"));
+  }
+
+  if (activeSlideDrawerTab === "kalam") {
+    await renderDrawerKalamScripts();
+  } else if (activeSlideDrawerTab === "talaffuz") {
+    if (typeof refreshTutorXray === "function") refreshTutorXray(false);
+  } else if (activeSlideDrawerTab === "qafiya") {
+    updateQafiyaAndFolioStrip({ includeBank: true });
+  }
+}
+window.openStudioSlideDrawer = openStudioSlideDrawer;
+
+function closeStudioSlideDrawer() {
+  const drawer = document.getElementById("studioSlideOverDrawer");
+  const backdrop = document.getElementById("studioSlideOverBackdrop");
+  if (drawer) {
+    drawer.classList.remove("is-open");
+    drawer.classList.add("hidden");
+  }
+  if (backdrop) backdrop.classList.add("hidden");
+  document.querySelectorAll("[data-rail-tab]").forEach(btn => btn.classList.remove("is-active"));
+}
+window.closeStudioSlideDrawer = closeStudioSlideDrawer;
+
+async function renderDrawerKalamScripts() {
+  const container = document.getElementById("drawerKalamList");
+  if (!container) return;
+  container.innerHTML = `<div class="p-3 text-[11px] font-mono text-[var(--studio-muted)]">⏳ Loading Starter Kalam scripts...</div>`;
+  try {
+    const res = await fetch("/api/scripts/starter");
+    const data = await res.json().catch(() => ({}));
+    const list = Array.isArray(data.scripts) ? data.scripts : [];
+    if (!list.length) {
+      container.innerHTML = `<div class="p-3 text-[11px] font-mono text-[var(--studio-muted)]">No starter scripts found.</div>`;
+      return;
+    }
+    container.innerHTML = list.map((s) => `
+      <div class="p-3 rounded-xl bg-[var(--studio-well)] border border-[var(--studio-border)] hover:border-[var(--studio-accent)] space-y-1.5 transition">
+        <div class="flex items-center justify-between gap-2">
+          <div class="font-bold text-xs text-[var(--studio-accent)] font-serif-brand truncate">${escapeHtml(s.title || "Mehfil Kalam")}</div>
+          <span class="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-[var(--studio-surface)] border border-[var(--studio-border)] text-[var(--studio-muted)]">${escapeHtml(s.emotion || "dard")}</span>
+        </div>
+        <p class="text-[11px] poetry-font text-[var(--studio-text)] line-clamp-2 opacity-90">${escapeHtml((s.script || "").split("\n")[0] || "")}</p>
+        <div class="flex items-center justify-between gap-2 pt-1">
+          <span class="text-[9px] font-mono text-[var(--studio-muted)]">${escapeHtml(s.recommended_bgm || "khamoshi")}</span>
+          <button type="button" onclick="if(typeof loadStarterKalamIntoStage==='function'){loadStarterKalamIntoStage('${escapeJsArg(s.id)}');} closeStudioSlideDrawer();"
+            class="px-2.5 py-1 rounded-full bg-[var(--studio-accent)] text-[var(--studio-accent-contrast)] text-[10px] font-mono font-bold cursor-pointer">
+            Load on Folio →
+          </button>
+        </div>
+      </div>
+    `).join("");
+  } catch (e) {
+    container.innerHTML = `<div class="p-3 text-[11px] font-mono text-red-400">Could not load starter scripts.</div>`;
+  }
+}
+
+function _detectActiveFolioScriptMode() {
+  const txt = (document.getElementById("rawInput")?.value || "").trim();
+  if (/[\u0600-\u06FF]/.test(txt)) return "ur";
+  if (/[\u0900-\u097F]/.test(txt)) return "hi";
+  return (hinglishTargetLang === "urdu") ? "ur" : (/^[A-Za-z0-9\s.,?!'’"\-…]+$/.test(txt) && txt ? "hg" : "hi");
+}
+
+function insertQafiyaWordAtCursor(word) {
+  const el = document.getElementById("rawInput");
+  if (!el || !word) return;
+  const start = (typeof el.selectionStart === "number") ? el.selectionStart : el.value.length;
+  const end = (typeof el.selectionEnd === "number") ? el.selectionEnd : start;
+  const before = el.value.slice(0, start);
+  const after = el.value.slice(end);
+  const padLeft = (before.length > 0 && !/[\s\n]$/.test(before)) ? " " : "";
+  const padRight = (after.length > 0 && !/^[\s\n,।.?!…]/.test(after)) ? " " : "";
+  const insertStr = `${padLeft}${word}${padRight}`;
+  el.value = before + insertStr + after;
+  const caret = before.length + insertStr.length;
+  el.focus();
+  try { el.setSelectionRange(caret, caret); } catch (e) {}
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}
+window.insertQafiyaWordAtCursor = insertQafiyaWordAtCursor;
+
+function updateQafiyaAndFolioStrip(opts = {}) {
+  const rawEl = document.getElementById("rawInput");
+  const endLabel = document.getElementById("folioQafiyaEndings");
+  const chipsEl = document.getElementById("folioQafiyaChips");
+  const drawerAnalysis = document.getElementById("drawerQafiyaAnalysis");
+  const drawerBank = document.getElementById("drawerQafiyaBank");
+  if (!rawEl || !endLabel || !chipsEl) return;
+
+  const scriptKind = _detectActiveFolioScriptMode();
+  const lines = String(rawEl.value || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const tailTokens = lines.map((line) => {
+    const words = line.replace(/[.,।?!…،؛:—–\-]+$/g, "").trim().split(/\s+/).filter(Boolean);
+    return words.length ? words[words.length - 1] : "";
+  }).filter(Boolean);
+
+  const lastWord = tailTokens.length ? tailTokens[tailTokens.length - 1] : "";
+  let matchedBank = QAFYA_WORD_BANKS.find(bank =>
+    bank.suffixesHi.some(s => lastWord.endsWith(s)) || bank.suffixesUr.some(s => lastWord.endsWith(s))
+  );
+  if (!matchedBank && tailTokens.length >= 2) {
+    const prevWord = tailTokens[tailTokens.length - 2];
+    matchedBank = QAFYA_WORD_BANKS.find(bank =>
+      bank.suffixesHi.some(s => prevWord.endsWith(s)) || bank.suffixesUr.some(s => prevWord.endsWith(s))
+    );
+  }
+  const activeBank = matchedBank || QAFYA_WORD_BANKS[0];
+
+  const radifNote = (tailTokens.length >= 2 && tailTokens[tailTokens.length - 1] === tailTokens[tailTokens.length - 2])
+    ? `Radif: “${tailTokens[tailTokens.length - 1]}”`
+    : (lastWord ? `Line ending: “${lastWord}” • ${activeBank.label}` : `Suggested Qafiya • ${activeBank.label}`);
+
+  endLabel.textContent = radifNote;
+  chipsEl.innerHTML = activeBank.words.map((w) => {
+    const val = scriptKind === "ur" ? w.ur : (scriptKind === "hg" ? w.hg : w.hi);
+    return `<button type="button" onmousedown="event.preventDefault()" onclick="insertQafiyaWordAtCursor('${escapeJsArg(val)}')"
+      title="Insert “${escapeHtmlAttr(val)}” at cursor"
+      class="px-2 py-0.5 rounded-full bg-[#FAF6EE] hover:bg-[#9A3412] hover:text-[#FAF6EE] border border-[#D6C7B2] text-[#7C2D12] font-semibold cursor-pointer transition whitespace-nowrap">${escapeHtml(val)}</button>`;
+  }).join("");
+
+  if (drawerAnalysis) {
+    drawerAnalysis.textContent = `${radifNote} (${lines.length} active line${lines.length === 1 ? "" : "s"}). Click any Qafiya word below to insert cleanly at your cursor.`;
+  }
+  if (drawerBank && (opts.includeBank || !drawerBank.innerHTML)) {
+    drawerBank.innerHTML = QAFYA_WORD_BANKS.map((bank) => `
+      <div class="p-3 rounded-xl bg-[var(--studio-well)] border border-[var(--studio-border)] space-y-1.5">
+        <div class="font-bold text-[11px] text-[var(--studio-accent)]">${escapeHtml(bank.label)}</div>
+        <div class="flex flex-wrap gap-1.5">
+          ${bank.words.map((w) => {
+            const val = scriptKind === "ur" ? w.ur : (scriptKind === "hg" ? w.hg : w.hi);
+            return `<button type="button" onmousedown="event.preventDefault()" onclick="insertQafiyaWordAtCursor('${escapeJsArg(val)}')"
+              class="px-2.5 py-1 rounded-full bg-[var(--studio-surface)] hover:bg-[var(--studio-accent)] hover:text-[var(--studio-accent-contrast)] border border-[var(--studio-border)] text-xs poetry-font cursor-pointer transition">${escapeHtml(val)}</button>`;
+          }).join("")}
+        </div>
+      </div>
+    `).join("");
+  }
+}
+window.updateQafiyaAndFolioStrip = updateQafiyaAndFolioStrip;
+
+function initBroadcastDeckAndDrawers() {
+  document.addEventListener("click", (ev) => {
+    const deck = document.getElementById("analogBroadcastDeck");
+    if (activeBroadcastPopoverId && deck && !deck.contains(ev.target)) {
+      toggleBroadcastPopover(null);
+    }
+    const hPop = document.getElementById("headerSettingsPopover");
+    const hBtn = document.getElementById("headerSettingsMenuBtn");
+    if (hPop && !hPop.classList.contains("hidden") && !hPop.contains(ev.target) && (!hBtn || !hBtn.contains(ev.target))) {
+      toggleHeaderSettingsPopover(false);
+    }
+  });
+  syncBroadcastDeckUI();
+  syncDeckEqState();
+  updateQafiyaAndFolioStrip({ includeBank: true });
 }
