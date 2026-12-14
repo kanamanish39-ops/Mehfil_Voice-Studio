@@ -80,20 +80,6 @@ DISTINCT_VOICE_ACOUSTIC_PROFILES: Dict[str, Dict[str, Any]] = {
         "eq_filter": "highpass=f=75,equalizer=f=180:t=q:w=1.1:g=2.5,aecho=0.8:0.88:28:0.12",
         "compiler": "ur_script",
     },
-    # 5. Dhruv: Custom Neural / Local Cloned Reciter (XTTS-v2 / F5-TTS / RVC worker; never falls back to Madhur)
-    "dhruv_cloned": {
-        "synthesis_voice_id": "XTTS-v2-Clone",
-        "target_script": "devanagari",
-        "rate_offset": -4,
-        "pitch_offset": 1,
-        "waqfa_scale": 1.00,
-        "caesura_pause_override": 300,
-        "misra_pause_override": 750,
-        "sher_pause_override": 1400,
-        "eq_filter": "highpass=f=80,equalizer=f=240:t=q:w=1.1:g=1.8,equalizer=f=2600:t=q:w=1.2:g=1.4",
-        "xtts_eq_filter": "highpass=f=80,equalizer=f=240:t=q:w=1.1:g=1.8,equalizer=f=2600:t=q:w=1.2:g=1.4",
-        "compiler": "xtts_v2",
-    },
     # Legacy alias profiles (kept distinct & aligned)
     "jay-poetic-ai": {
         "preferred_actors": ["hi-IN-ArjunNeural", "hi-IN-KunalNeural", "hi-IN-MadhurNeural"],
@@ -104,19 +90,6 @@ DISTINCT_VOICE_ACOUSTIC_PROFILES: Dict[str, Dict[str, Any]] = {
         "sher_pause_override": 1400,
         "eq_filter": "equalizer=f=160:t=q:w=1.0:g=4.0,treble=g=-2.5:f=4200",
         "compiler": "hi_in_jay",
-    },
-    "dhruv-indian-narrator": {
-        "synthesis_voice_id": "XTTS-v2-Clone",
-        "target_script": "devanagari",
-        "rate_offset": -4,
-        "pitch_offset": 1,
-        "waqfa_scale": 1.00,
-        "caesura_pause_override": 300,
-        "misra_pause_override": 750,
-        "sher_pause_override": 1400,
-        "eq_filter": "highpass=f=80,equalizer=f=240:t=q:w=1.1:g=1.8,equalizer=f=2600:t=q:w=1.2:g=1.4",
-        "xtts_eq_filter": "highpass=f=80,equalizer=f=240:t=q:w=1.1:g=1.8,equalizer=f=2600:t=q:w=1.2:g=1.4",
-        "compiler": "xtts_v2",
     },
     "kabir-dramatic-narrator": {
         "preferred_actors": ["ur-PK-AsadNeural"],
@@ -293,7 +266,6 @@ DISTINCT_VOICE_ACOUSTIC_PROFILES: Dict[str, Dict[str, Any]] = {
 }
 
 # Canonical ID Aliases
-DISTINCT_VOICE_ACOUSTIC_PROFILES["dhruv"] = dict(DISTINCT_VOICE_ACOUSTIC_PROFILES["dhruv_cloned"])
 DISTINCT_VOICE_ACOUSTIC_PROFILES["arjun-clipchamp"] = {
     "synthesis_voice_id": "hi-IN-ArjunNeural",
     "rate_offset": 0,

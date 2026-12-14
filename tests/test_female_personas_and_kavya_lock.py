@@ -283,9 +283,9 @@ class TestFemalePersonasAndKavyaLock(unittest.TestCase):
         self.assertEqual(h_resp.status_code, 200, msg=h_resp.text)
         h_data = h_resp.json()
         self.assertTrue(h_data["kavya_locked"])
-        self.assertEqual(len(h_data["personas"]), 4)
+        self.assertEqual(len(h_data["personas"]), 3)
         self.assertEqual(len(h_data["female_personas"]), 4)
-        self.assertEqual(len(h_data["all_personas"]), 8)
+        self.assertEqual(len(h_data["all_personas"]), 7)
         kavya_health = next(p for p in h_data["female_personas"] if p["id"] == "veena-kavya")
         self.assertTrue(kavya_health["locked"])
 

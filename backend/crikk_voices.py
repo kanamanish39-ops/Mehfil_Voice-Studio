@@ -16,42 +16,7 @@ AUDIO_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"}
 
 # Curated Expressive Indian Personas Lineup (Distinct Actors, Timbres & Lehjas)
 CRIKK_INDIAN_PERSONAS: List[Dict[str, Any]] = [
-    # 1. Dhruv - Custom Neural / Local Cloned Reciter (XTTS / F5-TTS / RVC worker; NEVER falls back to Madhur!)
-    {
-        "slug": "dhruv",
-        "id": "dhruv_cloned",
-        "aliases": ["dhruv", "dhruv-narrator", "dhruv-indian-narrator"],
-        "name": "Dhruv (ध्रुव) — Custom Neural Cloned Reciter",
-        "short_name": "Dhruv",
-        "display_name": "Dhruv (ध्रुव) — Custom Neural Cloned Reciter",
-        "gender": "male",
-        "locale": "hi-IN",
-        "language": "Hindi",
-        "language_label": "Hindi / Urdu",
-        "languages": ["hindi", "urdu"],
-        "group": "Signature Male Personas",
-        "persona": "Custom Neural / Local Cloned Reciter wired directly to XTTS-v2 / F5-TTS / RVC worker (dhruv.mp3 reference) — zero silent Madhur fallback",
-        "timbre": "Custom Clone • XTTS / RVC Worker",
-        "timbre_label": "Custom Clone",
-        "timbre_profile": "baritone_poetic",
-        "native_script_label": "XTTS / RVC Worker",
-        "target_script": "devanagari",
-        "rate_offset": -4,
-        "pitch_offset": 1,
-        "base_rate": -4,
-        "base_pitch": 1,
-        "engine": "XTTS-v2-Clone",
-        "use_xtts": True,
-        "is_cloned": True,
-        "preferred_neural_voices": [],
-        "fallback_neural_voice": None,
-        "fallback_voice_id": None,
-        "compiler": "xtts_v2",
-        "is_poetic_pick": True,
-        "poetic_score": 99,
-        "tags": ["dhruv", "male", "cloned", "xtts", "rvc", "hindi", "urdu", "poetic_pick"]
-    },
-    # 2. Kabir - Deep Classical Ghazal & Mushaira Narrator (ur-PK-AsadNeural + Perso-Arabic Urdu Script Compiler)
+    # 1. Kabir - Deep Classical Ghazal & Mushaira Narrator (ur-PK-AsadNeural + Perso-Arabic Urdu Script Compiler)
     {
         "slug": "kabir",
         "id": "kabir-dramatic-narrator",
@@ -84,7 +49,7 @@ CRIKK_INDIAN_PERSONAS: List[Dict[str, Any]] = [
 
 def find_local_clone_reference(slug: str) -> Optional[Path]:
     """
-    Priority 1 Resolution for user-added custom clones (e.g. backend/voices/dhruv.mp3 or arjun.mp3).
+    Priority 1 Resolution for user-added custom clones (e.g. backend/voices/arjun.mp3).
     """
     s = slug.lower().replace(" ", "_")
 
@@ -104,21 +69,20 @@ def find_local_clone_reference(slug: str) -> Optional[Path]:
 def resolve_crikk_personas(available_edge_names: Optional[set] = None) -> List[Dict[str, Any]]:
     """
     Resolves Crikk-style personas cleanly without silent fallback to hi-IN-MadhurNeural:
-    - dhruv_cloned: Wired directly to local/remote clone worker (Online vs Offline health badge)
     - kabir-dramatic-narrator / mirza_asad: ur-PK-AsadNeural paired with Urdu Nastaliq script
     """
-    from backend.voice_cloner import get_dhruv_clone_worker_status
+    from backend.voice_cloner import get_clone_worker_status
 
     resolved: List[Dict[str, Any]] = []
     edge_names = available_edge_names or set()
-    clone_status = get_dhruv_clone_worker_status()
+    clone_status = get_clone_worker_status()
 
     for item in CRIKK_INDIAN_PERSONAS:
         entry = item.copy()
         slug = entry.get("slug", "")
 
-        if slug == "dhruv" or entry.get("engine") == "XTTS-v2-Clone":
-            clone_clip = find_local_clone_reference("dhruv")
+        if entry.get("engine") == "XTTS-v2-Clone":
+            clone_clip = find_local_clone_reference(slug)
             entry["engine"] = "XTTS-v2-Clone"
             entry["is_cloned"] = True
             entry["use_xtts"] = True

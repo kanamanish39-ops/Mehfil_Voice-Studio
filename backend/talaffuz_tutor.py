@@ -429,12 +429,12 @@ def _resolve_agent_routing(agent_id: Union[str, Dict[str, Any], None]) -> Dict[s
     engine_voice = str(meta.get("synthesis_voice_id") or meta.get("engine_voice") or vid)
 
     # Check Clone / Cloud Offline states cleanly
-    if vid == "dhruv_cloned" or bool(meta.get("use_xtts")):
+    if bool(meta.get("use_xtts")):
         try:
-            from backend.voice_cloner import get_dhruv_clone_worker_status, resolve_dhruv_cloud_fallback_profile
-            st = get_dhruv_clone_worker_status()
+            from backend.voice_cloner import get_clone_worker_status, resolve_clone_cloud_fallback_profile
+            st = get_clone_worker_status(slug=str(meta.get("slug") or vid))
             if not st.get("online"):
-                fb = resolve_dhruv_cloud_fallback_profile(meta)
+                fb = resolve_clone_cloud_fallback_profile(meta)
                 target_script = str(fb.get("target_script") or "urdu")
                 engine_voice = str(fb.get("synthesis_voice_id") or "ur-IN-SalmanNeural")
         except Exception:

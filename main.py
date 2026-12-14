@@ -472,17 +472,17 @@ def _get_canonical_sample_sher_safe() -> str:
 def _get_voice_health_summary_safe(force_probe: bool = False) -> dict:
     try:
         from backend.poetry_voice_trainer import get_female_personas, get_male_personas
-        from backend.voice_cloner import get_dhruv_clone_worker_status
-        clone_stat = get_dhruv_clone_worker_status(force_probe=force_probe)
+        from backend.voice_cloner import get_clone_worker_status
+        clone_stat = get_clone_worker_status(force_probe=force_probe)
         return {
-            "dhruv_cloned": clone_stat,
+            "clone_worker": clone_stat,
             "male_personas_count": len(get_male_personas()),
             "female_personas_count": len(get_female_personas()) + 1,
             "kavya_locked": True,
             "canonical_sample_sher": _get_canonical_sample_sher_safe(),
         }
     except Exception as exc:
-        return {"dhruv_cloned": {"online": False, "status": "Offline", "message": str(exc)}}
+        return {"clone_worker": {"online": False, "status": "Offline", "message": str(exc)}}
 
 
 @app.get("/api/voices")
@@ -503,10 +503,10 @@ async def api_get_voices():
 async def api_get_voices_health(force: bool = Query(False)):
     """Live health-check endpoint for local/remote clone workers and curated male & female poetic personas."""
     from backend.poetry_voice_trainer import get_female_personas, get_male_personas
-    from backend.voice_cloner import get_dhruv_clone_worker_status
+    from backend.voice_cloner import get_clone_worker_status
     from backend.voice_registry import CURATED_POETIC_METADATA
 
-    clone_stat = get_dhruv_clone_worker_status(force_probe=force)
+    clone_stat = get_clone_worker_status(force_probe=force)
     def _serialize_persona(p: dict) -> dict:
         return {
             "id": p["id"],
@@ -517,7 +517,7 @@ async def api_get_voices_health(force: bool = Query(False)):
             "target_script": p.get("target_script"),
             "engine_voice": p.get("engine_voice"),
             "locked": (p["id"] == "veena-kavya"),
-            "status": clone_stat["status"] if p["id"] == "dhruv_cloned" else "Online",
+            "status": clone_stat["status"] if p.get("is_cloned") else "Online",
         }
 
     kavya_meta = dict(CURATED_POETIC_METADATA.get("veena-kavya") or {"id": "veena-kavya", "short_name": "Kavya"})
@@ -537,7 +537,7 @@ async def api_get_voices_health(force: bool = Query(False)):
 
     return {
         "success": True,
-        "dhruv_cloned": clone_stat,
+        "clone_worker": clone_stat,
         "kavya_locked": True,
         "canonical_sample_sher": _get_canonical_sample_sher_safe(),
         "personas": male_list,
@@ -628,7 +628,7 @@ async def api_upload_custom_voice(request: Request):
         raise HTTPException(status_code=400, detail="Voice name must be between 2 and 40 characters.")
 
     slug = re.sub(r'[^a-z0-9_]+', '_', clean_title.lower()).strip('_')
-    reserved = {"dhruv", "dhruv_indian_narrator", "jay", "jay_poetic_ai", "kabir", "kabir_dramatic_narrator", "madhur", "swara", "meera", "salman", "gul", "asad", "uzma", "prabhat", "rohan", "aarav", "ananya", "neerja"}
+    reserved = {"jay", "jay_poetic_ai", "kabir", "kabir_dramatic_narrator", "madhur", "swara", "meera", "salman", "gul", "asad", "uzma", "prabhat", "rohan", "aarav", "ananya", "neerja"}
     if not slug or slug in reserved:
         raise HTTPException(status_code=400, detail="Please choose a unique custom voice name (cannot overwrite built-in studio actors).")
 
@@ -1341,9 +1341,9 @@ async def _synthesize_dry_word_audition(
     from backend.voice_cloner import (
         _prepare_xtts_terminal_text,
         get_conditioned_voice_path,
-        get_dhruv_clone_worker_status,
+        get_clone_worker_status,
         is_coqui_xtts_available,
-        resolve_dhruv_cloud_fallback_profile,
+        resolve_clone_cloud_fallback_profile,
         synthesize_via_remote_clone_worker,
         synthesize_with_xtts_clone,
     )
@@ -1360,11 +1360,11 @@ async def _synthesize_dry_word_audition(
 
         if not is_local_indic_tts_available():
             v_info = resolve_local_indic_cloud_fallback(v_info, script_text=clean_input)
-    elif bool(v_info.get("use_xtts")) or v_info.get("engine") == "XTTS-v2-Clone" or v_info.get("id") == "dhruv_cloned":
-        worker_stat = get_dhruv_clone_worker_status()
+    elif bool(v_info.get("use_xtts")) or v_info.get("engine") == "XTTS-v2-Clone":
+        worker_stat = get_clone_worker_status(slug=str(v_info.get("slug") or v_info.get("id") or ""))
         if not worker_stat["online"]:
             print(f"[TTS-CLOUD-FALLBACK] Word audition clone worker Offline ({worker_stat['message']}) — using Close-Mic non-Madhur Cloud Neural actor.")
-            v_info = resolve_dhruv_cloud_fallback_profile(v_info)
+            v_info = resolve_clone_cloud_fallback_profile(v_info)
     vp_sig = get_voice_acoustic_profile(v_info.get("id") or v_info.get("synthesis_voice_id") or voice_id or "")
 
     plan = _prepare_dry_audition_render_plan(
@@ -1382,7 +1382,7 @@ async def _synthesize_dry_word_audition(
     base_speed = max(0.80, min(1.25, float(speed if speed is not None else 0.90)))
     aud_speed = max(0.75, min(1.25, base_speed * float(plan["speed_scale"])))
     safe_pitch = max(-5, min(5, int(round(pitch if pitch is not None else -5))))
-    if v_info.get("is_cloud_fallback") and v_info.get("id") == "dhruv_cloned":
+    if v_info.get("is_cloud_fallback"):
         v_rate = int(v_info.get("rate_offset", -5))
         v_pitch = int(v_info.get("pitch_offset", 2))
     else:
@@ -1399,13 +1399,13 @@ async def _synthesize_dry_word_audition(
     )
 
     if use_xtts:
-        worker_stat = get_dhruv_clone_worker_status()
+        slug = str(v_info.get("slug") or v_info.get("id") or "custom")
+        worker_stat = get_clone_worker_status(slug=slug)
         if not worker_stat["online"]:
             raise HTTPException(
                 status_code=503,
                 detail=f"Clone worker Offline for word preview ({worker_stat['message']}). Silent fallback to Madhur disabled.",
             )
-        slug = str(v_info.get("slug") or "dhruv")
         if worker_stat["backend"] == "remote_worker":
             phrase_seg = await asyncio.to_thread(
                 synthesize_via_remote_clone_worker,

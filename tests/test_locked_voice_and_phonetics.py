@@ -86,7 +86,7 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
             {"id": "veena-agastya", "engine": "local_veena", "synthesis_voice_id": "agastya", "compiler": "indic_veena", "locale": "hi-IN"},
             {"id": "jay-poetic-ai", "engine": "edge_tts", "synthesis_voice_id": "hi-IN-MadhurNeural", "compiler": "hi_in_jay", "locale": "hi-IN"},
             {"id": "hi-IN-SwaraNeural", "engine": "edge_tts", "synthesis_voice_id": "hi-IN-SwaraNeural", "locale": "hi-IN"},
-            {"id": "dhruv-indian-narrator", "engine": "XTTS-v2-Clone", "use_xtts": True, "compiler": "xtts_v2", "locale": "hi-IN"},
+            {"id": "custom-xtts-clone", "engine": "XTTS-v2-Clone", "use_xtts": True, "compiler": "xtts_v2", "locale": "hi-IN"},
             {"id": "ur-IN-SalmanNeural", "engine": "edge_tts", "synthesis_voice_id": "ur-IN-SalmanNeural", "compiler": "ur_script", "locale": "ur-IN"},
             {"id": "en-IN-AaravNeural", "engine": "edge_tts", "synthesis_voice_id": "en-IN-AaravNeural", "compiler": "en_in_roman", "locale": "en-IN"},
         ]
@@ -1021,7 +1021,7 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
         voices = {
             "madhur": {"id": "hi-IN-MadhurNeural", "engine": "edge_tts", "language": "Hindi"},
             "swara": {"id": "hi-IN-SwaraNeural", "engine": "edge_tts", "language": "Hindi"},
-            "dhruv": {"id": "dhruv-indian-narrator", "engine": "edge_tts", "synthesis_voice_id": "hi-IN-MadhurNeural", "language": "Hindi"},
+            "clone_edge": {"id": "custom-narrator", "engine": "edge_tts", "synthesis_voice_id": "hi-IN-MadhurNeural", "language": "Hindi"},
             "meera": {"id": "meera-classical", "engine": "edge_tts", "synthesis_voice_id": "hi-IN-SwaraNeural", "language": "Hindi"},
             "jay": {"id": "jay-poetic-ai", "engine": "edge_tts", "synthesis_voice_id": "hi-IN-MadhurNeural", "language": "Hindi"},
             "xtts": {"id": "XTTS-v2-Clone", "engine": "xtts", "use_xtts": True, "language": "Hindi"},
@@ -1030,7 +1030,7 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
             "aarav": {"id": "en-IN-AaravNeural", "engine": "edge_tts", "language": "Hinglish"},
         }
 
-        for k in ("madhur", "swara", "dhruv", "meera", "jay", "xtts"):
+        for k in ("madhur", "swara", "clone_edge", "meera", "jay", "xtts"):
             spoken, _ = prepare_professional_reading(kavya_rich_line, voices[k])
             self.assertFalse(re.search(r"[a-zA-Z]", spoken), f"{k} leaked Roman: {spoken}")
             for req in ("वोह ही", "सज्दा", "मोह्ताजों", "बेह्तर", "तेह्ज़ीब", "मेह्रबान", "गुज़ारिशों", "ज़ुल्फ़ें", "आज़ादी", "परवाज़", "ख़ज़ाना", "नज़ारे"):

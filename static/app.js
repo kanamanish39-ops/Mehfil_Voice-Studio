@@ -69,9 +69,10 @@ const VOICE_CANONICAL_ALIAS_MAP = {
   "rohan": "ustad_salman",
   "prabhat": "ustad_salman",
   "aarav": "ustad_salman",
-  "dhruv": "dhruv_cloned",
-  "dhruv-narrator": "dhruv_cloned",
-  "dhruv-indian-narrator": "dhruv_cloned",
+  "dhruv": "ustad_salman",
+  "dhruv_cloned": "ustad_salman",
+  "dhruv-narrator": "ustad_salman",
+  "dhruv-indian-narrator": "ustad_salman",
   "kavya": "veena-kavya",
   "ur-IN-GulNeural": "begum_gul",
   "gul": "begum_gul",
@@ -159,9 +160,10 @@ function sanitizeLocalStorage() {
     ]);
 
     const voiceMigrationMap = {
-      "dhruv": "dhruv_cloned",
-      "dhruv-narrator": "dhruv_cloned",
-      "dhruv-indian-narrator": "dhruv_cloned",
+      "dhruv": "ustad_salman",
+      "dhruv_cloned": "ustad_salman",
+      "dhruv-narrator": "ustad_salman",
+      "dhruv-indian-narrator": "ustad_salman",
       "kabir": "ustad_salman",
       "kabir_mehfil": "ustad_salman",
       "rohan": "ustad_salman",
@@ -1066,7 +1068,6 @@ function getFilteredAndSortedVoices() {
       mirza_asad: 1,
       pandit_madhur: 2,
       kabir_mehfil: 3,
-      dhruv_cloned: 4,
       "veena-kavya": 0,
       begum_gul: 1,
       uzma_dehlavi: 2,
@@ -1164,7 +1165,7 @@ function renderVoiceCards() {
     const displayName = voice.short_name || voice.name || voice.id;
     const timbreLabel = getVoiceArchetypeLabel(voice);
     const scriptEngineLabel = getVoiceNativeScriptBadge(voice);
-    const hasWorkerStatus = Boolean(voice.worker_status || voice.is_cloned || voice.id === "dhruv_cloned");
+    const hasWorkerStatus = Boolean(voice.worker_status || voice.is_cloned);
     const isWorkerOnline = Boolean(voice.worker_online || String(voice.worker_status || "").toLowerCase() === "online");
     const workerBadgeHtml = hasWorkerStatus
       ? `<span class="voice-worker-pill ${isWorkerOnline ? "is-online" : "is-offline"}" data-worker-status="${isWorkerOnline ? "Online" : "Offline"}" title="${escapeHtmlAttr(isWorkerOnline ? (voice.worker_message || "Clone Worker Online (XTTS / RVC)") : "GPU Clone Worker Offline — using non-Madhur Close-Mic Cloud Neural mode (ur-IN-SalmanNeural). Set CLONE_WORKER_URL for XTTS.")}">${isWorkerOnline ? "🟢 Online" : "☁️ Cloud"}</span>`
@@ -1764,7 +1765,7 @@ function ensureSelectedVoiceMatchesLanguage(targetLang) {
   const pool = genderPool.length > 0 ? genderPool : matchingLang;
 
   const preferredOrder = {
-    hindi: ["pandit_madhur", "dhruv_cloned", "veena-kavya", "devi_swara"],
+    hindi: ["pandit_madhur", "veena-kavya", "devi_swara"],
     urdu: ["ustad_salman", "mirza_asad", "begum_gul", "uzma_dehlavi"]
   }[targetLower] || [];
 

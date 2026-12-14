@@ -849,12 +849,12 @@ async def synthesize_single_pass(
                 from backend.voice_cloner import (
                     _prepare_xtts_terminal_text,
                     get_conditioned_voice_path,
-                    get_dhruv_clone_worker_status,
+                    get_clone_worker_status,
                     synthesize_via_remote_clone_worker,
                     synthesize_with_xtts_clone,
                 )
-                slug = synth_profile_info.get("slug", "dhruv")
-                worker_stat = get_dhruv_clone_worker_status()
+                slug = synth_profile_info.get("slug") or synth_profile_info.get("id") or "custom"
+                worker_stat = get_clone_worker_status(slug=slug)
                 if worker_stat["backend"] == "remote_worker" and worker_stat["online"]:
                     print(f'[RENDER-PROOF] voice_id={log_voice_id} -> actual_engine=RemoteCloneWorker | text_sent={prepared_text[:60]}')
                     phrase_audio = await asyncio.to_thread(
@@ -1087,7 +1087,7 @@ async def synthesize_shayari_pipeline(
     from backend.emotion_engine import get_emotion_profile
     from backend.crikk_voices import find_local_clone_reference
     from backend.poetry_voice_trainer import VoiceWorkerOfflineError
-    from backend.voice_cloner import get_dhruv_clone_worker_status, is_coqui_xtts_available, resolve_dhruv_cloud_fallback_profile
+    from backend.voice_cloner import is_coqui_xtts_available
 
     preset = get_emotion_profile(emotion_key)
     voice_info = resolve_voice_info(voice_key)
@@ -1101,42 +1101,7 @@ async def synthesize_shayari_pipeline(
     is_cloned_req = False
 
     # Hard-wired direct voice router (Zero silent fallback to hi-IN-MadhurNeural!)
-    if canonical_vid in ("dhruv_cloned", "dhruv-indian-narrator", "dhruv", "dhruv-narrator"):
-        worker_stat = get_dhruv_clone_worker_status()
-        if worker_stat["online"]:
-            using_xtts = True
-            is_cloned_req = True
-            actual_voice = "XTTS-v2-Clone"
-            effective_engine_log = f"CloneWorker({worker_stat['backend']})"
-            locale = "hi-IN"
-            synth_voice_info.update({
-                "id": "dhruv_cloned",
-                "slug": "dhruv",
-                "use_xtts": True,
-                "is_cloned": True,
-                "engine": "XTTS-v2-Clone",
-                "synthesis_voice_id": "XTTS-v2-Clone",
-                "target_script": "devanagari",
-                "language": "Hindi",
-                "locale": "hi-IN",
-                "compiler": "xtts_v2",
-            })
-            script_routing = f"Compiler A • Dhruv Clone Worker ({worker_stat['backend']})"
-        else:
-            print(f"[TTS-CLOUD-FALLBACK] Dhruv GPU worker Offline ({worker_stat['message']}) — routing cleanly to non-Madhur Close-Mic Cloud Neural mode (ur-IN-SalmanNeural -5%/+2Hz).")
-            cloud_dhruv = resolve_dhruv_cloud_fallback_profile(synth_voice_info)
-            using_xtts = False
-            is_cloned_req = False
-            actual_voice = str(cloud_dhruv["synthesis_voice_id"])
-            locale = str(cloud_dhruv["locale"])
-            effective_engine_log = f"edge_tts({actual_voice}|cloud_fallback:dhruv_cloned)"
-            synth_voice_info.update(cloud_dhruv)
-            eq_voice_info["rate_offset"] = cloud_dhruv["rate_offset"]
-            eq_voice_info["pitch_offset"] = cloud_dhruv["pitch_offset"]
-            voice_info["rate_offset"] = cloud_dhruv["rate_offset"]
-            voice_info["pitch_offset"] = cloud_dhruv["pitch_offset"]
-            script_routing = f"Cloud Close-Mic Dhruv • Non-Madhur Fallback ({actual_voice})"
-    elif canonical_vid in ("arjun-clipchamp", "arjun", "hi-IN-ArjunNeural", "en-IN-ArjunNeural") or "arjun" in raw_vid.lower():
+    if canonical_vid in ("arjun-clipchamp", "arjun", "hi-IN-ArjunNeural", "en-IN-ArjunNeural") or "arjun" in raw_vid.lower():
         ref_clip = find_local_clone_reference("arjun")
         if ref_clip:
             if not is_coqui_xtts_available():

@@ -41,18 +41,10 @@ _VOICE_CATALOG_SCHEMA_VERSION = 4
 
 def _build_curated_personas() -> Dict[str, Dict[str, Any]]:
     from backend.poetry_voice_trainer import get_all_personas
-    from backend.voice_cloner import get_dhruv_clone_worker_status
 
-    clone_stat = get_dhruv_clone_worker_status()
     out: Dict[str, Dict[str, Any]] = {}
     for p in get_all_personas():
         item = dict(p)
-        if item.get("id") == "dhruv_cloned":
-            item["worker_status"] = clone_stat["status"]
-            item["worker_online"] = clone_stat["online"]
-            item["worker_backend"] = clone_stat["backend"]
-            item["worker_message"] = clone_stat["message"]
-            item["badge"] = "CLONE WORKER • ONLINE" if clone_stat["online"] else "CLONE WORKER • OFFLINE"
         out[item["id"]] = item
     return out
 
@@ -380,6 +372,7 @@ REMOVED_TWIN_IDS = {
     "en-IN-AaravNeural",
     "kabir_mehfil",
     "dhruv",
+    "dhruv_cloned",
     "dhruv-indian-narrator",
     "dhruv-narrator",
     "kabir-dramatic",
@@ -424,10 +417,10 @@ LEGACY_VOICE_ALIASES: Dict[str, str] = {
     "en-IN-AaravNeural": "ustad_salman",
     "hi-IN-AaravNeural": "ustad_salman",
     "svara-en-in-male": "svara-hi-male",
-    "dhruv": "dhruv_cloned",
-    "dhruv-narrator": "dhruv_cloned",
-    "dhruv-indian-narrator": "dhruv_cloned",
-    "dhruv_cloned": "dhruv_cloned",
+    "dhruv": "ustad_salman",
+    "dhruv-narrator": "ustad_salman",
+    "dhruv-indian-narrator": "ustad_salman",
+    "dhruv_cloned": "ustad_salman",
     "meera": "begum_gul",
     "meera_raat": "begum_gul",
     "meera-classical": "begum_gul",
@@ -670,8 +663,8 @@ async def fetch_and_merge_voices() -> Dict[str, Any]:
             else:
                 entry["badge"] = _LOCAL_INDIC_CLOUD_FALLBACKS.get(v_id, {}).get("badge", "CLOUD NEURAL • FALLBACK")
         elif eng_declared == "XTTS-v2-Clone" or meta.get("is_cloned"):
-            from backend.voice_cloner import get_dhruv_clone_worker_status
-            dw_stat = get_dhruv_clone_worker_status()
+            from backend.voice_cloner import get_clone_worker_status
+            dw_stat = get_clone_worker_status(slug=str(meta.get("slug") or v_id))
             entry["engine"] = "XTTS-v2-Clone"
             entry["use_xtts"] = True
             entry["is_cloned"] = True
@@ -839,22 +832,14 @@ def load_voices_from_cache() -> Optional[Dict[str, Any]]:
                         v["display_name"] = v.get("display_name") or v.get("name", v.get("id"))
                         valid_voices.append(normalize_voice_metadata(v))
 
-                # Ensure all 5 flagship male personas + locked Kavya + 4 distinct female personas & live clone status stay present cleanly
-                from backend.voice_cloner import get_dhruv_clone_worker_status
-                dw_stat = get_dhruv_clone_worker_status()
+                # Ensure flagship distinct male & female personas stay present cleanly
                 for p_id in (
-                    "ustad_salman", "mirza_asad", "pandit_madhur", "kabir_mehfil", "dhruv_cloned",
+                    "ustad_salman", "mirza_asad", "pandit_madhur", "kabir_mehfil",
                     "veena-kavya", "begum_gul", "uzma_dehlavi", "devi_swara", "meera_raat",
                 ):
                     existing_p = next((item for item in valid_voices if item.get("id") == p_id), None)
                     base_p = CURATED_POETIC_METADATA[p_id].copy()
                     base_p.setdefault("id", p_id)
-                    if p_id == "dhruv_cloned":
-                        base_p["worker_status"] = dw_stat["status"]
-                        base_p["worker_online"] = dw_stat["online"]
-                        base_p["worker_backend"] = dw_stat["backend"]
-                        base_p["worker_message"] = dw_stat["message"]
-                        base_p["badge"] = "CLONE WORKER • ONLINE" if dw_stat["online"] else "CLONE WORKER • OFFLINE"
                     if existing_p is not None:
                         existing_p.update(base_p)
                         normalize_voice_metadata(existing_p)
@@ -907,23 +892,10 @@ _VOICE_REGISTRY_STATE: Optional[Dict[str, Any]] = None
 async def get_all_voices(force_refresh: bool = False) -> Dict[str, Any]:
     """
     Main entry point: returns cached or freshly discovered Indian voice catalog.
-    Always keeps clone worker health status fresh on dhruv_cloned.
     """
     global _VOICE_REGISTRY_STATE
 
     if not force_refresh and _VOICE_REGISTRY_STATE and not is_cache_stale(_VOICE_REGISTRY_STATE):
-        try:
-            from backend.voice_cloner import get_dhruv_clone_worker_status
-            dw_stat = get_dhruv_clone_worker_status()
-            for v in _VOICE_REGISTRY_STATE.get("voices", []):
-                if v.get("id") == "dhruv_cloned":
-                    v["worker_status"] = dw_stat["status"]
-                    v["worker_online"] = dw_stat["online"]
-                    v["worker_backend"] = dw_stat["backend"]
-                    v["worker_message"] = dw_stat["message"]
-                    v["badge"] = "CLONE WORKER • ONLINE" if dw_stat["online"] else "CLONE WORKER • OFFLINE"
-        except Exception:
-            pass
         return _VOICE_REGISTRY_STATE
 
     cached = load_voices_from_cache()
@@ -1032,19 +1004,9 @@ def resolve_voice_info(voice_id: str, voices_dict: Optional[Dict[str, Any]] = No
         return normalize_voice_metadata(_LEGACY_DIRECT_METADATA[actual_id].copy())
 
     if voices_dict and actual_id in voices_dict:
-        out = dict(voices_dict[actual_id])
-        if actual_id == "dhruv_cloned":
-            from backend.voice_cloner import get_dhruv_clone_worker_status
-            dw = get_dhruv_clone_worker_status()
-            out.update({"worker_status": dw["status"], "worker_online": dw["online"], "worker_backend": dw["backend"], "worker_message": dw["message"]})
-        return out
+        return dict(voices_dict[actual_id])
     if _VOICE_REGISTRY_STATE and "voices_dict" in _VOICE_REGISTRY_STATE and actual_id in _VOICE_REGISTRY_STATE["voices_dict"]:
-        out = dict(_VOICE_REGISTRY_STATE["voices_dict"][actual_id])
-        if actual_id == "dhruv_cloned":
-            from backend.voice_cloner import get_dhruv_clone_worker_status
-            dw = get_dhruv_clone_worker_status()
-            out.update({"worker_status": dw["status"], "worker_online": dw["online"], "worker_backend": dw["backend"], "worker_message": dw["message"]})
-        return out
+        return dict(_VOICE_REGISTRY_STATE["voices_dict"][actual_id])
 
     if actual_id in CURATED_POETIC_METADATA:
         c = CURATED_POETIC_METADATA[actual_id].copy()
@@ -1052,16 +1014,6 @@ def resolve_voice_info(voice_id: str, voices_dict: Optional[Dict[str, Any]] = No
         c["engine"] = c.get("engine", "edge_tts")
         c["synthesis_voice_id"] = c.get("synthesis_voice_id", c.get("engine_voice", actual_id))
         c["badge"] = c.get("badge", "FREE • EDGE-TTS")
-        if actual_id == "dhruv_cloned":
-            from backend.voice_cloner import get_dhruv_clone_worker_status
-            dw = get_dhruv_clone_worker_status()
-            c.update({
-                "worker_status": dw["status"],
-                "worker_online": dw["online"],
-                "worker_backend": dw["backend"],
-                "worker_message": dw["message"],
-                "badge": "CLONE WORKER • ONLINE" if dw["online"] else "CLONE WORKER • OFFLINE",
-            })
         return normalize_voice_metadata(c)
 
     # Check Crikk Personas
@@ -1163,9 +1115,9 @@ async def generate_voice_preview(
     from backend.voice_cloner import (
         _prepare_xtts_terminal_text,
         get_conditioned_voice_path,
-        get_dhruv_clone_worker_status,
+        get_clone_worker_status,
         is_coqui_xtts_available,
-        resolve_dhruv_cloud_fallback_profile,
+        resolve_clone_cloud_fallback_profile,
         synthesize_via_remote_clone_worker,
         synthesize_with_xtts_clone,
     )
@@ -1194,13 +1146,14 @@ async def generate_voice_preview(
 
     prepare_meta = dict(voice_meta)
     if is_cloned_voice:
-        clone_stat = get_dhruv_clone_worker_status()
+        clone_slug = str(prepare_meta.get("slug") or prepare_meta.get("id") or "")
+        clone_stat = get_clone_worker_status(slug=clone_slug)
         if not clone_stat["online"]:
             logger.warning(
-                "[TTS-CLOUD-FALLBACK] Dhruv clone worker Offline (%s) — routing cleanly via non-Madhur Close-Mic Cloud Neural mode.",
+                "[TTS-CLOUD-FALLBACK] Clone worker Offline (%s) — routing cleanly via non-Madhur Close-Mic Cloud Neural mode.",
                 clone_stat["message"],
             )
-            prepare_meta = resolve_dhruv_cloud_fallback_profile(prepare_meta)
+            prepare_meta = resolve_clone_cloud_fallback_profile(prepare_meta)
             engine = "edge_tts"
             actual_voice = str(prepare_meta["synthesis_voice_id"])
             is_cloned_voice = False
@@ -1221,7 +1174,7 @@ async def generate_voice_preview(
                 raw_seg = await asyncio.to_thread(
                     synthesize_via_remote_clone_worker,
                     text=text_to_speak,
-                    slug=str(prepare_meta.get("slug") or "dhruv"),
+                    slug=clone_slug,
                     speed=prosody.xtts_speed,
                     pitch=final_pitch,
                     language="hi",
@@ -1232,7 +1185,7 @@ async def generate_voice_preview(
                 using_xtts = True
                 prepare_meta["use_xtts"] = True
                 text_to_speak = _prepare_xtts_terminal_text(text_to_speak)
-                slug = prepare_meta.get("slug", "dhruv")
+                slug = prepare_meta.get("slug", clone_slug)
                 raw_seg = synthesize_with_xtts_clone(
                     text=text_to_speak,
                     latent_slug=slug,

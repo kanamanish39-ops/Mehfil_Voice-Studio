@@ -1,10 +1,10 @@
 """
 Verification suite for:
 1. Elimination of all silent fallbacks to hi-IN-MadhurNeural
-2. Five distinct, poetry-trained male personas (Ustad Salman, Mirza Asad, Madhur, Kabir, Dhruv Cloned)
+2. Distinct, poetry-trained male personas (Ustad Salman, Mirza Asad, Madhur) + complete removal of Dhruv
 3. Shared Shayarana Prosody & Talaffuz Training Layer (poetry_voice_trainer.py)
 4. Beher breath-pause injection (300ms caesura, 750ms misra, 1400ms sher)
-5. Per-voice FFmpeg vocal mastering chain + dry canonical sher audition + Dhruv Online/Offline health check
+5. Per-voice FFmpeg vocal mastering chain + dry canonical sher audition + health check
 """
 
 from __future__ import annotations
@@ -48,25 +48,24 @@ class TestMalePersonasAndTrainer(unittest.TestCase):
     def setUp(self) -> None:
         self.client = TestClient(main.app)
 
-    def test_five_distinct_male_personas_no_collisions(self) -> None:
+    def test_distinct_male_personas_no_collisions_and_dhruv_removed(self) -> None:
         personas = poetry_voice_trainer.get_male_personas()
         by_id = {p["id"]: p for p in personas}
-        expected_ids = ("ustad_salman", "mirza_asad", "pandit_madhur", "dhruv_cloned")
+        expected_ids = ("ustad_salman", "mirza_asad", "pandit_madhur")
         for pid in expected_ids:
             self.assertIn(pid, by_id, msg=f"Missing male persona: {pid}")
-        # Retired en-IN Hinglish actor absent from active male poetry roster
-        self.assertNotIn("kabir_mehfil", by_id)
+        # Removed Dhruv & retired en-IN Hinglish actor absent from active male poetry roster
+        for removed in ("kabir_mehfil", "dhruv_cloned", "dhruv", "dhruv-indian-narrator", "dhruv-narrator"):
+            self.assertNotIn(removed, by_id)
 
         # Verify distinct native Hindi/Urdu neural voices and non-empty FFmpeg mastering EQ
         self.assertEqual(by_id["ustad_salman"]["engine_voice"], "ur-IN-SalmanNeural")
         self.assertEqual(by_id["mirza_asad"]["engine_voice"], "ur-PK-AsadNeural")
         self.assertEqual(by_id["pandit_madhur"]["engine_voice"], "hi-IN-MadhurNeural")
-        self.assertEqual(by_id["dhruv_cloned"]["engine_voice"], "XTTS-v2-Clone")
 
         self.assertEqual(by_id["ustad_salman"]["target_script"], "urdu")
         self.assertEqual(by_id["mirza_asad"]["target_script"], "urdu")
         self.assertEqual(by_id["pandit_madhur"]["target_script"], "devanagari")
-        self.assertEqual(by_id["dhruv_cloned"]["target_script"], "devanagari")
 
         self.assertEqual(by_id["ustad_salman"]["rate"], "-14%")
         self.assertEqual(by_id["ustad_salman"]["pitch"], "-4Hz")
@@ -76,7 +75,7 @@ class TestMalePersonasAndTrainer(unittest.TestCase):
         self.assertEqual(by_id["pandit_madhur"]["pitch"], "-1Hz")
 
         eqs = [by_id[pid]["eq_filter"] for pid in expected_ids]
-        self.assertEqual(len(set(eqs)), 4, msg="Every male persona must have a unique FFmpeg EQ signature")
+        self.assertEqual(len(set(eqs)), 3, msg="Every male persona must have a unique FFmpeg EQ signature")
         for pid in expected_ids:
             self.assertTrue(by_id[pid]["timbre_label"])
             self.assertTrue(by_id[pid]["native_script_label"])
@@ -86,14 +85,8 @@ class TestMalePersonasAndTrainer(unittest.TestCase):
         with self.assertRaises(ValueError):
             voice_registry.resolve_voice_info("nonexistent_male_actor_xyz")
 
-        # Dhruv reference clip is visible and Dhruv never maps to Madhur
-        ref = crikk_voices.find_local_clone_reference("dhruv")
-        self.assertIsNotNone(ref, msg="backend/voices/dhruv.mp3 must be resolved cleanly")
-        dhruv_info = voice_registry.resolve_voice_info("dhruv_cloned")
-        dhruv_legacy = voice_registry.resolve_voice_info("dhruv-indian-narrator")
-        self.assertEqual(dhruv_info["synthesis_voice_id"], "XTTS-v2-Clone")
-        self.assertEqual(dhruv_legacy["synthesis_voice_id"], "XTTS-v2-Clone")
-        self.assertIsNone(dhruv_info.get("fallback_voice_id"))
+        # Dhruv clip and persona artifacts are completely removed
+        self.assertIsNone(crikk_voices.find_local_clone_reference("dhruv"))
 
         # Local Indic fallbacks no longer collapse Agastya / Svara male into Madhur
         self.assertEqual(
@@ -105,50 +98,18 @@ class TestMalePersonasAndTrainer(unittest.TestCase):
             "ur-PK-AsadNeural",
         )
 
-        # When Dhruv GPU/remote clone worker is offline, synthesis/audition runs cleanly in non-Madhur Cloud mode (NO 503 block & NEVER hi-IN-MadhurNeural!)
-        fake_mp3 = _tone_mp3_bytes(350)
-        mock_edge = AsyncMock(return_value=_tone_segment(400))
+        # Legacy dhruv aliases safely redirect to ustad_salman (never hidden Madhur)
+        for old_id in ("dhruv_cloned", "dhruv-indian-narrator", "dhruv"):
+            resolved_old = voice_registry.resolve_voice_info(old_id)
+            self.assertEqual(resolved_old["id"], "ustad_salman")
+            self.assertEqual(resolved_old["synthesis_voice_id"], "ur-IN-SalmanNeural")
 
-        class _FakeDhruvComm:
-            def __init__(self, *args, **kwargs):
-                self.voice = kwargs.get("voice") or (args[1] if len(args) > 1 else "")
-
-            async def stream(self):
-                assert self.voice == "ur-IN-SalmanNeural", f"Unexpected cloud fallback voice: {self.voice}"
-                yield {"type": "audio", "data": fake_mp3}
-
-        with (
-            patch("backend.voice_cloner.is_coqui_xtts_available", return_value=False),
-            patch.dict(os.environ, {"CLONE_WORKER_URL": "", "COLAB_TTS_URL": "", "XTTS_WORKER_URL": "", "RVC_WORKER_URL": ""}),
-            patch("backend.tts_engine.synthesize_phrase_edge_tts", mock_edge),
-            patch("backend.voice_registry.edge_tts.Communicate", _FakeDhruvComm),
-        ):
-            r_health = self.client.get("/api/voices/health?force=true")
-            self.assertEqual(r_health.status_code, 200)
-            self.assertEqual(r_health.json()["dhruv_cloned"]["status"], "Offline")
-
-            r_syn = self.client.post(
-                "/api/synthesize",
-                json={"script": "ग़ज़ल सुनाओ।", "voice": "dhruv_cloned", "add_ambient": False},
-            )
-            self.assertEqual(r_syn.status_code, 200, msg=r_syn.text)
-            syn_data = r_syn.json()
-            self.assertTrue(syn_data["success"])
-            self.assertEqual(syn_data["playback_meta"]["actual_voice"], "ur-IN-SalmanNeural")
-            self.assertNotEqual(syn_data["playback_meta"]["actual_voice"], "hi-IN-MadhurNeural")
-            self.assertIn("cloud_fallback:dhruv_cloned", syn_data["playback_meta"]["engine_used"])
-            if syn_data.get("filename"):
-                (backend.config.OUTPUT_STATIC_DIR / syn_data["filename"]).unlink(missing_ok=True)
-
-            with tempfile.TemporaryDirectory() as tmpdir:
-                orig_prev = voice_registry.PREVIEWS_DIR
-                voice_registry.PREVIEWS_DIR = Path(tmpdir)
-                try:
-                    r_aud = self.client.get("/api/voices/sample-audition?voice_id=dhruv_cloned")
-                    self.assertEqual(r_aud.status_code, 200, msg=r_aud.text)
-                    self.assertIn("audio/mpeg", r_aud.headers.get("content-type", ""))
-                finally:
-                    voice_registry.PREVIEWS_DIR = orig_prev
+        # Verify health endpoint omits removed dhruv_cloned key and clone_worker reports clean status
+        r_health = self.client.get("/api/voices/health?force=true")
+        self.assertEqual(r_health.status_code, 200)
+        h_json = r_health.json()
+        self.assertNotIn("dhruv_cloned", h_json)
+        self.assertIn("clone_worker", h_json)
 
     def test_prepare_text_for_voice_script_and_nuqta_alignment(self) -> None:
         line = "क़यामत की ख़ामोशी में एक ग़ज़ल सुनाऊँ, इश्क़ और वक़्त की फ़रियाद"
@@ -208,10 +169,10 @@ class TestMalePersonasAndTrainer(unittest.TestCase):
         self.assertIn(("misra", 750), pause_map)
         self.assertIn(("sher", 1400), pause_map)
 
-    def test_ffmpeg_mastering_differs_across_all_5_male_personas(self) -> None:
+    def test_ffmpeg_mastering_differs_across_all_male_personas(self) -> None:
         tone = _tone_segment(ms=500, freq=210.0)
         outputs = {}
-        for pid in ("ustad_salman", "mirza_asad", "pandit_madhur", "dhruv_cloned"):
+        for pid in ("ustad_salman", "mirza_asad", "pandit_madhur"):
             out_seg = poetry_voice_trainer.apply_persona_mastering(tone, pid)
             outputs[pid] = out_seg
             self.assertGreater(len(out_seg), 300)
@@ -220,23 +181,23 @@ class TestMalePersonasAndTrainer(unittest.TestCase):
         self.assertGreater(len(outputs["mirza_asad"]), len(outputs["pandit_madhur"]))
         # Acoustic signatures must produce distinct sample byte buffers across personas
         byte_hashes = {pid: hash(seg.raw_data[:4000]) for pid, seg in outputs.items()}
-        self.assertEqual(len(set(byte_hashes.values())), 4)
+        self.assertEqual(len(set(byte_hashes.values())), 3)
 
     def test_canonical_sher_audition_and_health_endpoints(self) -> None:
         h_resp = self.client.get("/api/voices/health")
         self.assertEqual(h_resp.status_code, 200, msg=h_resp.text)
         h_data = h_resp.json()
-        self.assertIn(h_data["dhruv_cloned"]["status"], ("Online", "Offline"))
-        self.assertEqual(len(h_data["personas"]), 4)
+        self.assertNotIn("dhruv_cloned", h_data)
+        self.assertEqual(len(h_data["personas"]), 3)
 
         cat = asyncio.run(voice_registry.fetch_and_merge_voices())
         raw_ids = [v["id"] for v in cat["voices"]]
         self.assertEqual(len(raw_ids), len(set(raw_ids)), msg=f"Duplicate voice IDs in catalog: {raw_ids}")
         visible_ids = set(raw_ids)
-        for pid in ("ustad_salman", "mirza_asad", "pandit_madhur", "dhruv_cloned"):
+        for pid in ("ustad_salman", "mirza_asad", "pandit_madhur"):
             self.assertIn(pid, visible_ids)
-        # Retired en-IN actors and raw twin IDs must not show in visible catalog
-        for retired_or_twin in ("hi-IN-MadhurNeural", "ur-IN-SalmanNeural", "dhruv-indian-narrator", "en-IN-PrabhatNeural", "kabir_mehfil"):
+        # Removed Dhruv, retired en-IN actors and raw twin IDs must not show in visible catalog
+        for retired_or_twin in ("dhruv", "dhruv_cloned", "dhruv-narrator", "dhruv-indian-narrator", "hi-IN-MadhurNeural", "ur-IN-SalmanNeural", "en-IN-PrabhatNeural", "kabir_mehfil"):
             self.assertNotIn(retired_or_twin, visible_ids)
 
         v_resp = self.client.get("/api/voices")
