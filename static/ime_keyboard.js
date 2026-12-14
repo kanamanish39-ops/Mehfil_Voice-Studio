@@ -777,12 +777,13 @@
       if (!keepHinglish && (state.script === "ur" || (!curText.trim() && state.script === "hi"))) {
         activeTextarea.setAttribute("dir", isUr ? "rtl" : "ltr");
         activeTextarea.setAttribute("lang", isUr ? "ur" : "hi");
+        activeTextarea.classList.toggle("poetry-editor-urdu", isUr);
         if (isUr) {
           activeTextarea.style.fontFamily = '"Noto Nastaliq Urdu", "Noto Naskh Arabic", "Tiro Devanagari Hindi", Georgia, serif';
-          if (activeTextarea.id === "modalLyricsBox") activeTextarea.style.lineHeight = "2.25rem";
+          activeTextarea.style.lineHeight = "2.45";
         } else {
           activeTextarea.style.fontFamily = '"Tiro Devanagari Hindi", "Noto Serif Devanagari", Georgia, serif';
-          if (activeTextarea.id === "modalLyricsBox") activeTextarea.style.lineHeight = "";
+          activeTextarea.style.lineHeight = "";
         }
       }
     }

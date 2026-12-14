@@ -46,18 +46,21 @@
     if (scriptKey === "urdu") {
       el.setAttribute("dir", "rtl");
       el.setAttribute("lang", "ur");
+      el.classList.add("poetry-editor-urdu");
       el.style.textAlign = "right";
       el.style.fontFamily = '"Noto Nastaliq Urdu", "Noto Naskh Arabic", "Tiro Devanagari Hindi", Georgia, serif';
-      el.style.lineHeight = "2.1";
+      el.style.lineHeight = "2.45";
     } else if (scriptKey === "hinglish") {
       el.setAttribute("dir", "ltr");
       el.setAttribute("lang", "en-IN");
+      el.classList.remove("poetry-editor-urdu");
       el.style.textAlign = "left";
       el.style.fontFamily = '"Cormorant Garamond", "Playfair Display", Georgia, serif';
       el.style.lineHeight = "";
     } else {
       el.setAttribute("dir", "ltr");
       el.setAttribute("lang", "hi");
+      el.classList.remove("poetry-editor-urdu");
       el.style.textAlign = "left";
       el.style.fontFamily = '"Tiro Devanagari Hindi", "Noto Serif Devanagari", Georgia, serif';
       el.style.lineHeight = "";

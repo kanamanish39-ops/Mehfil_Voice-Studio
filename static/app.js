@@ -542,6 +542,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   initHinglishConverter();
   fetchConfig();
+  initStudioTheme();
   loadVoices(false);
   loadPronunciationMemory({ silent: true });
   loadUrduTutorStatus({ silent: true });
@@ -551,10 +552,12 @@ document.addEventListener("DOMContentLoaded", () => {
   renderSoundscapePills();
 
   const rawInput = document.getElementById("rawInput");
+  autoResizePoetryEditor(rawInput);
 
   // Raw Input keystroke listeners
   rawInput.addEventListener("input", () => {
     saveRawScriptDraft(rawInput.value);
+    autoResizePoetryEditor(rawInput);
     updateScriptCounters();
     onRawScriptChanged(rawInput.value);
   });
@@ -599,12 +602,67 @@ document.addEventListener("DOMContentLoaded", () => {
   } catch (e) {}
   if (savedRawScript !== null) {
     rawInput.value = savedRawScript;
+    autoResizePoetryEditor(rawInput);
     updateScriptCounters();
     onRawScriptChanged(savedRawScript);
   } else {
     loadSample('dard');
+    autoResizePoetryEditor(rawInput);
   }
 });
+
+// =========================================================================
+// Studio Console Theme Switcher (Purana Kagaz • Akashvani ’78 • Midnight)
+// =========================================================================
+const STUDIO_THEME_LABELS = {
+  parchment: "पुराना काग़ज़",
+  akashvani: "आकाशवाणी ’78",
+  midnight: "Midnight Studio"
+};
+
+function setStudioTheme(themeKey) {
+  const safe = ["parchment", "akashvani", "midnight"].includes(themeKey) ? themeKey : "parchment";
+  document.documentElement.setAttribute("data-studio-theme", safe);
+  try {
+    localStorage.setItem("mehfil_studio_theme", safe);
+  } catch (e) {}
+
+  ["parchment", "akashvani", "midnight"].forEach((k) => {
+    const btn = document.getElementById(`studioThemeBtn-${k}`);
+    if (!btn) return;
+    const isAct = k === safe;
+    btn.classList.toggle("is-active", isAct);
+    btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+  });
+
+  const tag = document.getElementById("headerActiveThemeTag");
+  if (tag) tag.textContent = STUDIO_THEME_LABELS[safe] || "पुराना काग़ज़";
+}
+window.setStudioTheme = setStudioTheme;
+
+function initStudioTheme() {
+  let initial = document.documentElement.getAttribute("data-studio-theme") || "parchment";
+  try {
+    const saved = localStorage.getItem("mehfil_studio_theme");
+    if (saved && ["parchment", "akashvani", "midnight"].includes(saved)) {
+      initial = saved;
+    }
+  } catch (e) {}
+  setStudioTheme(initial);
+}
+
+function autoResizePoetryEditor(el) {
+  if (!el) return;
+  try {
+    const isDesktop = window.matchMedia && window.matchMedia("(min-width: 1024px)").matches;
+    const minH = isDesktop ? 340 : 280;
+    const maxH = isDesktop ? 560 : 440;
+    el.style.height = "auto";
+    const targetH = Math.max(minH, Math.min(maxH, el.scrollHeight + 4));
+    el.style.height = `${targetH}px`;
+  } catch (e) {}
+}
+window.autoResizePoetryEditor = autoResizePoetryEditor;
 
 function _getFavoriteStore(category) {
   const stores = {

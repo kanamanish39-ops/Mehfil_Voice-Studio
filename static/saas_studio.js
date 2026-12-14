@@ -152,6 +152,7 @@
 
   function renderConnectedSocialCards() {
     const igBox = document.getElementById("connectedIgCardStatus");
+    const igQuick = document.getElementById("quickDrawerIgStatus");
     const igDisconnectBtn = document.getElementById("disconnectIgBtn");
     const igConnectBtnText = document.getElementById("connectIgBtnText");
     const igAcct = (connectedSocialAccounts || []).find(a => a.platform === "instagram" && a.connected);
@@ -167,12 +168,14 @@
       if (igBox) {
         igBox.innerHTML = `<span class="text-emerald-800 font-bold">✅ @${_esc(igAcct.ig_username || "mehfilvoicestudio")}</span> <span class="text-[10px] text-[#7A6858]">(${expiryHint})</span>`;
       }
+      if (igQuick) igQuick.textContent = `@${igAcct.ig_username || "mehfilvoicestudio"} (Connected)`;
       if (igDisconnectBtn) igDisconnectBtn.classList.remove("hidden");
       if (igConnectBtnText) igConnectBtnText.textContent = "🔄 Reconnect IG/FB";
     } else {
       if (igBox) {
         igBox.innerHTML = `<span class="text-[#7A6858]">Not connected yet — link your Instagram Business + Facebook Page</span>`;
       }
+      if (igQuick) igQuick.textContent = "Connect IG Account";
       if (igDisconnectBtn) igDisconnectBtn.classList.add("hidden");
       if (igConnectBtnText) igConnectBtnText.textContent = "📸 Connect Instagram & Facebook";
     }
