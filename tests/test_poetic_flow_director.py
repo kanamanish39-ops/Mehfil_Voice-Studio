@@ -325,6 +325,34 @@ class TestPoeticFlowDirector(unittest.TestCase):
         ):
             self.assertIn(js_sym, js_src)
 
+    def test_07_no_unnecessary_midline_pauses_or_postposition_commas(self) -> None:
+        """
+        Guards against artificial millisecond stutters inside continuous lines:
+        - `_apply_emphasis_micro_breath_pcm` never splices synthetic silence gaps mid-sentence
+        - `build_flow_recitation_units` keeps each poetic line as one unified continuous phrase
+        - `apply_poetic_pauses` never inserts a comma before postposition 'पर' / 'پر'
+        """
+        from backend.reader_accent import apply_poetic_pauses
+
+        hi_p = apply_poetic_pauses("वक़्त की नब्ज़ पर फ़रियाद लिखी है", script_type="hindi", insert_pauses=True)
+        ur_p = apply_poetic_pauses("وقت کی نبض پر فریاد لکھی ہے", script_type="urdu", insert_pauses=True)
+        self.assertNotIn(", पर", hi_p)
+        self.assertNotIn("، پر", ur_p)
+
+        long_line = "ख़ामोशी के इस लंबे सफ़र में हम तन्हा चलते रहे बिना किसी हमसफ़र के"
+        plan = planPoeticFlow(long_line, emotion_key="neutral", is_kavya=False)
+        units = build_flow_recitation_units(plan)
+        phrase_units = [u for u in units if u.get("type") == "phrase"]
+        caesura_pauses = [u for u in units if u.get("type") == "pause" and u.get("pause_type") == "caesura"]
+        self.assertEqual(len(phrase_units), 1)
+        self.assertEqual(len(caesura_pauses), 0)
+
+        pcm_in = _make_speech_pcm(duration_ms=900, f0=195.0)
+        wbs = [{"text": "आशियाना", "offset_ms": 420.0, "duration_ms": 220.0}]
+        pcm_out = tts_engine._apply_emphasis_micro_breath_pcm(pcm_in, wbs, ["आशियाना"])
+        # Zero artificial +118ms silence inserted mid-sentence
+        self.assertLessEqual(len(pcm_out), len(pcm_in) + 5)
+
 
 if __name__ == "__main__":
     unittest.main()

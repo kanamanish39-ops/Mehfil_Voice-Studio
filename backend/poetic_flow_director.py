@@ -1019,44 +1019,32 @@ def build_flow_recitation_units(flow_plan: Dict[str, Any]) -> List[Dict[str, Any
     n_lines = len(lines)
 
     for idx, line_meta in enumerate(lines):
-        chunks = list(line_meta.get("waqfa_chunks") or [line_meta.get("text") or ""])
-        chunks = [c for c in chunks if (c or "").strip()]
-        if not chunks:
+        full_line = (line_meta.get("text") or "").strip()
+        if not full_line:
             continue
-        waqfa_ms = int(line_meta.get("waqfa_pause_ms") or 210)
         is_sani = bool(line_meta.get("is_misra_e_sani"))
-        n_chunks = len(chunks)
 
-        for c_idx, chunk in enumerate(chunks):
-            is_last_chunk = (c_idx == n_chunks - 1)
-            units.append({
-                "type": "phrase",
-                "text": chunk.strip(),
-                "misra_num": idx + 1,
-                "line_index": line_meta.get("line_index", idx),
-                "clause_index": c_idx,
-                "clause_count": n_chunks,
-                "stanza_index": line_meta.get("stanza_index", 0),
-                "total_stanzas": line_meta.get("total_stanzas", 1),
-                "is_odd_misra": not is_sani,
-                "is_misra_e_sani": is_sani,
-                "is_caesura_fragment": n_chunks > 1,
-                "flow_role": line_meta.get("role", "misra_e_ula"),
-                "flow_rate_offset_pct": int(line_meta.get("rate_offset_pct", 0) or 0),
-                "flow_pitch_offset_hz": int(line_meta.get("pitch_offset_hz", 0) or 0),
-                "emphasis_words": list(line_meta.get("emphasis_words") or []),
-                "micro_breaths_before": list(line_meta.get("micro_breaths_before") or []) if is_last_chunk or n_chunks == 1 else [],
-                "enjambment_to_next": bool(line_meta.get("enjambment_to_next")),
-            })
-            if c_idx < n_chunks - 1:
-                units.append({
-                    "type": "pause",
-                    "pause_type": "caesura",
-                    "duration_ms": waqfa_ms,
-                    "preserve_flow_duration": True,
-                    "phrase_hint": chunk,
-                    "description": f"वक़्फ़ा • Flow Breath ({waqfa_ms}ms)",
-                })
+        # Synthesize each poetic misra as ONE unified neural phrase so the reciter's
+        # pitch arc and breath stay naturally continuous without artificial mid-line pauses.
+        units.append({
+            "type": "phrase",
+            "text": full_line,
+            "misra_num": idx + 1,
+            "line_index": line_meta.get("line_index", idx),
+            "clause_index": 0,
+            "clause_count": 1,
+            "stanza_index": line_meta.get("stanza_index", 0),
+            "total_stanzas": line_meta.get("total_stanzas", 1),
+            "is_odd_misra": not is_sani,
+            "is_misra_e_sani": is_sani,
+            "is_caesura_fragment": False,
+            "flow_role": line_meta.get("role", "misra_e_ula"),
+            "flow_rate_offset_pct": int(line_meta.get("rate_offset_pct", 0) or 0),
+            "flow_pitch_offset_hz": int(line_meta.get("pitch_offset_hz", 0) or 0),
+            "emphasis_words": list(line_meta.get("emphasis_words") or []),
+            "micro_breaths_before": list(line_meta.get("micro_breaths_before") or []),
+            "enjambment_to_next": bool(line_meta.get("enjambment_to_next")),
+        })
 
         if idx < n_lines - 1:
             p_ms = int(line_meta.get("pause_after_ms") or 750)

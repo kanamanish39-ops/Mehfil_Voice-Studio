@@ -197,23 +197,23 @@ def cleanup_stale_exports(exports_dir: Path = EXPORTS_DIR, max_age_seconds: int 
 # Ensure ffmpeg
 setup_ffmpeg()
 
-def strip_dead_air_silence(segment: AudioSegment, keep_tail_ms: int = 90, silence_thresh: int = -48) -> AudioSegment:
+def strip_dead_air_silence(segment: AudioSegment, keep_tail_ms: int = 42, silence_thresh: int = -46) -> AudioSegment:
     """
-    Strips only true dead silence (below -48dB) while strictly preserving 90ms of natural
-    room tail at the end of every line so closing Hindi/Urdu consonants (ज़, फ़, स, हैं) are never clipped.
-    Applies gentle micro-fades to guarantee zero clicks or pops at boundaries.
+    Trims dead air silence tightly at phrase boundaries so multi-line poetic stitches
+    never accumulate stacked millisecond lags, while preserving a 42ms natural room tail
+    so closing Hindi/Urdu consonants (ज़, फ़, स, हैं) never clip.
     """
-    if len(segment) <= 100:
+    if len(segment) <= 80:
         return segment
     try:
-        ranges = detect_nonsilent(segment, min_silence_len=60, silence_thresh=silence_thresh)
+        ranges = detect_nonsilent(segment, min_silence_len=40, silence_thresh=silence_thresh)
         if ranges:
-            start_ms = max(0, ranges[0][0] - 25)
+            start_ms = max(0, ranges[0][0] - 8)
             end_ms = min(len(segment), ranges[-1][1] + keep_tail_ms)
             if end_ms > start_ms:
                 trimmed = segment[start_ms:end_ms]
-                fade_in_len = min(15, len(trimmed) // 4)
-                fade_out_len = min(25, len(trimmed) // 4)
+                fade_in_len = min(8, len(trimmed) // 4)
+                fade_out_len = min(14, len(trimmed) // 4)
                 if fade_in_len > 0 and fade_out_len > 0:
                     trimmed = trimmed.fade_in(fade_in_len).fade_out(fade_out_len)
                 return trimmed
@@ -465,17 +465,16 @@ def _apply_emphasis_micro_breath_pcm(
             best_rms = rms
             best_split_ms = ms_cand
 
-    pre = pcm[:best_split_ms].fade_out(8)
-    post = pcm[best_split_ms:].fade_in(8)
-    gap = AudioSegment.silent(duration=breath_ms, frame_rate=sr).set_channels(pcm.channels)
-
-    # Gentle +1.1 dB highlight across the emphasized word after micro-breath
+    # Zero artificial silent gap mid-sentence: apply subtle focal presence lift smoothly
+    # without chopping PCM or inserting unnatural millisecond pauses between connected words.
+    pre = pcm[:best_split_ms]
+    post = pcm[best_split_ms:]
     hl_end = min(len(post), target_dur_ms + 30)
     if hl_end > 40:
-        post_head = post[:hl_end].apply_gain(1.1)
+        post_head = post[:hl_end].apply_gain(0.9)
         post = post_head.append(post[hl_end:], crossfade=12) if len(post) > hl_end + 20 else post_head
 
-    return pre + gap + post
+    return pre.append(post, crossfade=10) if len(pre) > 25 and len(post) > 25 else (pre + post)
 
 
 async def synthesize_phrase_edge_tts(
@@ -531,10 +530,10 @@ async def synthesize_phrase_edge_tts(
 
         spliced = _splice_khul_onsets_pcm(target_pcm, donor_pcm, t_wbs, d_wbs, khul_plan)
         if spliced is not None:
-            return strip_dead_air_silence(spliced, keep_tail_ms=90, silence_thresh=-48)
+            return strip_dead_air_silence(spliced, keep_tail_ms=42, silence_thresh=-46)
         if want_emp_wb:
             target_pcm = _apply_emphasis_micro_breath_pcm(target_pcm, t_wbs, emphasis_words or [])
-        return strip_dead_air_silence(target_pcm, keep_tail_ms=90, silence_thresh=-48)
+        return strip_dead_air_silence(target_pcm, keep_tail_ms=42, silence_thresh=-46)
 
     audio_bytes, wbs = await _collect_edge_tts_stream(
         text, voice, rate_str, pitch_str, safe_volume_str, want_wb=want_emp_wb, max_retries=max_retries
@@ -542,7 +541,7 @@ async def synthesize_phrase_edge_tts(
     raw_segment = standardize_pcm_44100_mono(audio_bytes, input_format="mp3")
     if want_emp_wb and wbs:
         raw_segment = _apply_emphasis_micro_breath_pcm(raw_segment, wbs, emphasis_words or [])
-    return strip_dead_air_silence(raw_segment, keep_tail_ms=90, silence_thresh=-48)
+    return strip_dead_air_silence(raw_segment, keep_tail_ms=42, silence_thresh=-46)
 
 
 def _splice_khul_onsets_pcm(
@@ -761,7 +760,7 @@ def compute_tts_cache_key(
         "retune": bool(retune_phonetics),
         "flow_director": bool(flow_director_enabled),
         "spelling_sig": str(spelling_override_signature or ""),
-        "emotion_ver": "human_v2",
+        "emotion_ver": "human_v3_smooth",
     }
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     return digest[:20]
@@ -1051,7 +1050,7 @@ async def synthesize_single_pass(
                         volume_str=vol_str,
                         source_text=raw_bridge_line,
                     )
-                    phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=85, silence_thresh=-46)
+                    phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=42, silence_thresh=-46)
                 else:
                     local_eng = str(synth_profile_info.get("engine"))
                     family = "veena" if local_eng == "local_veena" else "svara"
@@ -1077,7 +1076,7 @@ async def synthesize_single_pass(
                         emotion_key=emotion_key,
                     )
                     phrase_audio = apply_clean_atempo(phrase_audio, line_speed)
-                    phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=90, silence_thresh=-48)
+                    phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=42, silence_thresh=-46)
             elif synth_profile_info.get("engine") == "azure_speech":
                 print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{prepared_text}"')
                 if not render_proof_logged:
@@ -1153,7 +1152,10 @@ async def synthesize_single_pass(
             explicit_dur = unit.get("duration_ms")
             preserve_flow = bool(unit.get("preserve_flow_duration") and explicit_dur is not None)
             if preserve_flow:
-                dur = max(120, min(2900, int(explicit_dur)))
+                dur = max(100, min(2900, int(explicit_dur)))
+                # Subtract natural 45ms phrase edge tail/lead so enjambment/caesura don't stack extra silence
+                if pause_type in ("caesura", "enjambment"):
+                    dur = max(90, dur - 45)
                 if pause_type not in ("caesura", "enjambment"):
                     dur = max(140, min(2900, int(round(dur * voice_waqfa_scale * prof_waqfa_scale))))
                 if resolved_synth_emotion != "neutral" and pause_type not in ("caesura", "enjambment") and dur >= 400:

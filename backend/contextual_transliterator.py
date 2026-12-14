@@ -768,6 +768,9 @@ def _disambiguate_token_by_context(
             return {"hindi": "शौक़", "urdu": "شوق", "confidence": 0.97, "rule": "shauq_passion", "alt_hindi": "शोक", "alt_urdu": "شوک", "show_alt": False}
         return {"hindi": "शोक", "urdu": "شوک", "confidence": 0.93, "rule": "shok_grief", "alt_hindi": "शौक़", "alt_urdu": "شوق", "show_alt": True}
 
+    if tok_raw_low in ("hain", "haiin"):
+        return {"hindi": "हैं", "urdu": "ہیں", "confidence": 0.96, "rule": "hain_plural_exact", "alt_hindi": "है", "alt_urdu": "ہے", "show_alt": False}
+
     if tok_norm == "hai":
         if any(c in left_norm for c in ("hum", "sab", "log", "aankhein", "yaadein", "baatein", "raatein", "khade", "hain")):
             if prev1 in ("sab", "log", "khade", "baithay", "aankhein", "baatein", "yaadein", "raatein", "hum"):
@@ -777,6 +780,9 @@ def _disambiguate_token_by_context(
     conf_db = _load_confusable_data()
     candidates = (conf_db.get("_by_form") or {}).get(tok_norm) or (conf_db.get("_by_form") or {}).get(tok_raw_low) or []
     for pair in candidates:
+        # Avoid letting Pair #7 (hai/hain/he) hijack explicit Hindi emphatic "he" ("ही")
+        if pair.get("id") == 7 and tok_raw_low not in ("hai", "haiin", "hain"):
+            continue
         opts = pair.get("_normalized_opts") or []
         if len(opts) < 2:
             continue

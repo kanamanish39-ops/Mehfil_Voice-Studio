@@ -860,7 +860,7 @@ def shape_line_for_recitation_method(
         is_latin_only_line = bool(re.search(r"[a-zA-Z]", s)) and not bool(re.search(r"[\u0900-\u097F\u0600-\u06FF]", s))
         pause_sep = "... " if is_latin_only_line else "… "
         s = re.sub(
-            r"(?:,|،)\s+(?=(?:मगर|लेकिन|पर|वरना|शायद|काश|फिर\s+भी|مگر|لیکن|پر|ورنہ|شاید|کاش|پھر\s+بھی|magar|maggarr|lekin|par|purr|kaash|kash)\b)",
+            r"(?:,|،)\s+(?=(?:मगर|लेकिन|वरना|शायद|काश|फिर\s+भी|مگر|لیکن|ورنہ|شاید|کاش|پھر\s+بھی|magar|maggarr|lekin|kaash|kash)\b)",
             pause_sep,
             s,
             flags=re.IGNORECASE,
@@ -894,7 +894,7 @@ def shape_line_for_recitation_method(
         if emo == "junoon" and intensity_low in ("balanced", "expressive"):
             if not re.search(r"[,،…—–]", core) and len(re.findall(r"[\w\u0900-\u097F\u0600-\u06FF]+", core)) >= 6:
                 core = re.sub(
-                    r"^((?:[\w\u0900-\u097F\u0600-\u06FF']+\s+){2,})(अब|मगर|लेकिन|वरना|اب|مگر|لیکن|ورنہ)(\s+)",
+                    r"^((?:[\w\u0900-\u097F\u0600-\u06FF']+\s+){2,})(मगर|लेकिन|वरना|مگر|لیکن|ورنہ)(\s+)",
                     r"\1, \2\3",
                     core,
                     count=1,

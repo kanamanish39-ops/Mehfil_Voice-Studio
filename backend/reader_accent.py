@@ -583,22 +583,31 @@ _TWO_WORD_OPENERS = {
     ("phir", "bhi"), ("phir", "bhee"), ("ae", "dil"), ("ai", "dil"), ("ae", "dost"),
 }
 # Contrasting turns where a clause pause belongs BEFORE the turn token
+# Note: 'पर' / 'پر' / 'par' is excluded here because it is far more often the locative
+# postposition "on/at" ('नब्ज़ पर', 'दिल पर'), handled only post-verb below.
 _PAUSE_BEFORE_TURNS = {
-    "मगर", "लेकिन", "पर", "वरना", "क्योंकि", "जबकि", "हालाँकि", "हालांकि",
-    "مگر", "لیکن", "پر", "ورنہ", "کیونکہ", "جبکہ", "حالانکہ",
-    "magar", "maggarr", "lekin", "par", "purr", "warna", "kyunki",
+    "मगर", "लेकिन", "परन्तु", "वरना", "क्योंकि", "जबकि", "हालाँकि", "हालांकि",
+    "مگر", "لیکن", "ورنہ", "کیونکہ", "جبکہ", "حالانکہ",
+    "magar", "maggarr", "lekin", "warna", "kyunki",
 }
+_CLAUSE_VERB_BEFORE_PAR = {
+    "है", "हैं", "था", "थी", "थे", "हूँ", "हो", "गया", "गई", "गए", "रहा", "रही", "रहे", "हुआ", "हुई", "हुए",
+    "ہے", "ہیں", "تھا", "تھی", "تھے", "ہوں", "ہو", "گیا", "ہوا",
+    "hai", "hain", "tha", "thaa", "thi", "thee", "the", "thay", "hoon", "ho", "gaya", "raha", "hua",
+}
+_PAR_TURN_WORDS = {"पर", "پر", "par", "purr"}
 _CONDITIONAL_OPENERS = {"अगर", "गर", "जब", "जो", "اگر", "جب", "جو", "agar", "jab", "jubb", "jo", "joh"}
 _CONDITIONAL_THEN = {"तो", "तब", "تو", "تب", "to", "toh", "tab", "tubb"}
 
 # Linguistic clause-pivot words for gentle internal breath commas after mid-line clauses
+# (Never break right after particles like 'भी', 'जब', 'तो', or postposition 'पर')
 _PIVOT_AFTER = {
     # Hindi (conjunction 'और' belongs before the clause turn, never as 'और,')
-    "भी", "पर", "लेकिन", "मगर", "जब", "तो", "है", "हैं", "था", "थी", "थे", "हूँ", "हो",
+    "लेकिन", "मगर", "है", "हैं", "था", "थी", "थे", "हूँ", "हो",
     # Urdu
-    "بھی", "پر", "لیکن", "مگر", "جب", "تو", "ہے", "ہیں", "تھا", "تھی", "تھے", "ہوں", "ہو",
+    "لیکن", "مگر", "ہے", "ہیں", "تھا", "تھی", "تھے", "ہوں", "ہو",
     # Hinglish
-    "bhi", "bhee", "par", "purr", "lekin", "magar", "maggarr", "jab", "jubb", "to", "toh", "hai", "hain", "tha", "thaa", "thi", "thee", "the", "thay", "hoon",
+    "lekin", "magar", "maggarr", "hai", "hain", "tha", "thaa", "thi", "thee", "the", "thay", "hoon",
 }
 _PAUSE_BEFORE_CLAUSE_CONJ = {"और", "اور", "aur"}
 # Case markers & pre-modifiers we must never place a pause immediately AFTER (e.g., never 'के, पीछे', 'हर, लम्हा', or 'और, हमने')
@@ -769,7 +778,7 @@ def apply_poetic_pauses(
         for idx in range(2, len(words) - 1):
             nxt = _clean(words[idx + 1])
             cur = _clean(words[idx])
-            if nxt in _PAUSE_BEFORE_TURNS and cur not in _BOUND_AFTER:
+            if (nxt in _PAUSE_BEFORE_TURNS or (nxt in _PAR_TURN_WORDS and cur in _CLAUSE_VERB_BEFORE_PAR)) and cur not in _BOUND_AFTER:
                 split_idx = idx
                 break
 
@@ -788,26 +797,14 @@ def apply_poetic_pauses(
                     split_idx = idx
                     break
 
-        # Priority C: After finite verb / clause anchor when >= 3 words remain
-        if split_idx is None:
-            for idx in range(2, len(words) - 2):
+        # Priority C: After finite verb clause boundary only on >= 8-word lines when >= 3 words follow
+        if split_idx is None and len(words) >= 8:
+            for idx in range(2, len(words) - 3):
                 cur = _clean(words[idx])
                 nxt = _clean(words[idx + 1])
                 if cur in _PIVOT_AFTER and nxt not in _BOUND_BEFORE:
                     split_idx = idx
                     break
-
-        # Priority D: Safe midpoint breath break on >= 9-word unbroken lines
-        if split_idx is None and len(words) >= 9:
-            cand = len(words) // 2
-            for shift in (0, -1, 1, -2, 2, -3, 3):
-                pos = cand + shift
-                if 2 <= pos < len(words) - 1:
-                    cur = _clean(words[pos])
-                    nxt = _clean(words[pos + 1])
-                    if cur not in _BOUND_AFTER and nxt not in _BOUND_BEFORE:
-                        split_idx = pos
-                        break
 
         if split_idx is not None and not re.search(r"[,،…]$", words[split_idx]):
             words[split_idx] = words[split_idx] + comma
