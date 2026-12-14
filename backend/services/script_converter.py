@@ -557,6 +557,46 @@ def convert_script(
     raw_lines = raw.splitlines()
     converted_lines: List[str] = []
     warnings: List[str] = []
+    ctx_alternates: List[Dict[str, Any]] = []
+    ctx_audits: List[Dict[str, Any]] = []
+    ctx_confidence: float = 0.96
+
+    if source_script == "hinglish" and normalized_target in ("hindi", "urdu"):
+        try:
+            from backend.contextual_transliterator import transliterate_couplet_contextual
+            ctx = transliterate_couplet_contextual(raw, poetic_pauses=False)
+            ctx_text = ctx["hindi"] if normalized_target == "hindi" else ctx["urdu"]
+            ctx_alternates = ctx.get("alternates") or []
+            ctx_audits = ctx.get("audits") or []
+            ctx_confidence = float(ctx.get("confidence", 0.96))
+            if ctx_text and len(ctx_text.splitlines()) == len(raw_lines):
+                converted_text = _nfc(ctx_text)
+                mem_text, mem_applied = (
+                    apply_pronunciation_memory(converted_text, increment_usage=False)
+                    if (apply_memory_check and converted_text.strip())
+                    else (converted_text, [])
+                )
+                return {
+                    "success": True,
+                    "converted_text": converted_text,
+                    "source_script": source_script,
+                    "source_label": profile["display_label"],
+                    "target_script": normalized_target,
+                    "short_circuited": False,
+                    "direction": voice_meta["direction"],
+                    "font_family": voice_meta["font_family"],
+                    "recommended_voice_id": voice_meta["voice_id"],
+                    "recommended_voice_label": voice_meta["voice_label"],
+                    "recommended_locale": voice_meta["locale"],
+                    "memory_rules_applied": mem_applied,
+                    "memory_tts_preview": mem_text,
+                    "alternates": ctx_alternates,
+                    "audits": ctx_audits,
+                    "confidence": ctx_confidence,
+                    "warnings": warnings,
+                }
+        except Exception:
+            pass
 
     converter_fn = {
         "hindi": _convert_line_to_hindi,

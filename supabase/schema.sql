@@ -290,3 +290,57 @@ GRANT SELECT, UPDATE ON public.profiles TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.social_accounts TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.posts TO authenticated;
 GRANT SELECT ON public.transactions TO authenticated;
+
+-- 5. Real-Time Contextual Transliteration Training Memory (Shared Self-Training Cache)
+CREATE TABLE IF NOT EXISTS public.transliteration_training_memory (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    hinglish_source TEXT NOT NULL,
+    normalized_hinglish TEXT NOT NULL,
+    left_context JSONB NOT NULL DEFAULT '[]'::jsonb,
+    right_context JSONB NOT NULL DEFAULT '[]'::jsonb,
+    rejected_output TEXT NOT NULL DEFAULT '',
+    accepted_hindi TEXT NOT NULL,
+    accepted_urdu TEXT NOT NULL DEFAULT '',
+    frequency INTEGER NOT NULL DEFAULT 1,
+    source TEXT NOT NULL DEFAULT 'user_verified',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.daily_training_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    run_date DATE NOT NULL,
+    learned_count INTEGER NOT NULL DEFAULT 0,
+    pending_count INTEGER NOT NULL DEFAULT 0,
+    benchmark_accuracy NUMERIC(6, 4) NOT NULL DEFAULT 1.0,
+    status TEXT NOT NULL DEFAULT 'promoted',
+    summary TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_training_memory_norm ON public.transliteration_training_memory(normalized_hinglish, frequency DESC);
+CREATE INDEX IF NOT EXISTS idx_daily_training_logs_date ON public.daily_training_logs(run_date DESC, created_at DESC);
+
+DROP TRIGGER IF EXISTS trg_training_memory_updated_at ON public.transliteration_training_memory;
+CREATE TRIGGER trg_training_memory_updated_at
+    BEFORE UPDATE ON public.transliteration_training_memory
+    FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
+
+ALTER TABLE public.transliteration_training_memory ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.daily_training_logs ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Authenticated users read training memory" ON public.transliteration_training_memory;
+CREATE POLICY "Authenticated users read training memory"
+    ON public.transliteration_training_memory FOR SELECT
+    TO authenticated
+    USING (true);
+
+DROP POLICY IF EXISTS "Authenticated users read training logs" ON public.daily_training_logs;
+CREATE POLICY "Authenticated users read training logs"
+    ON public.daily_training_logs FOR SELECT
+    TO authenticated
+    USING (true);
+
+REVOKE ALL ON public.transliteration_training_memory, public.daily_training_logs FROM PUBLIC, anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.transliteration_training_memory, public.daily_training_logs TO service_role;
+GRANT SELECT ON public.transliteration_training_memory, public.daily_training_logs TO authenticated;

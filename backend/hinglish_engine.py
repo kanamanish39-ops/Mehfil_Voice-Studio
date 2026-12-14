@@ -298,9 +298,21 @@ _EXTRA_HINGLISH_WORDS: Dict[str, str] = {
     "wada": "वादा", "waada": "वादा", "bayaan": "बयाँ", "bayan": "बयाँ",
     "khaak": "ख़ाक", "aag": "आग", "paani": "पानी", "pani": "पानी",
     "phool": "फूल", "kaante": "काँटे", "khushboo": "ख़ुशबू", "khushbu": "ख़ुशबू",
-    "saaye": "साए", "saayon": "सायों", "andhera": "अँधेरा", "ujala": "उजाला", "ujaala": "उजाला",
+    "saaye": "साए", "saayon": "सायों", "andhera": "अँधेरा", "andhere": "अँधेरे", "ujala": "उजाला", "ujaala": "उजाला",
     "roshni": "रोशनी", "roshani": "रोशनी", "chirag": "चिराग़", "chiraag": "चिराग़",
-    "diya": "दिया", "diye": "दिये", "jal": "जल", "jalta": "जलता", "jalti": "जलती",
+    "diya": "दिया", "diyaa": "दीया", "deeya": "दीया", "diye": "दिये", "jal": "जल", "jalaya": "जलाया", "jalaaya": "जलाया", "jalta": "जलता", "jalti": "जलती",
+    "jitna": "जितना", "jitnaa": "जितना", "jitni": "जितनी", "jitne": "जितने",
+    "utna": "उतना", "utnaa": "उतना", "utni": "उतनी", "utne": "उतने",
+    "kitna": "कितना", "kitnaa": "कितना", "kitni": "कितनी", "kitne": "कितने",
+    "itna": "इतना", "itnaa": "इतना", "itni": "इतनी", "itne": "इतने",
+    "jeetna": "जीतना", "jeeta": "जीता", "jeeti": "जीती", "jeete": "जीते", "baazi": "बाज़ी", "jang": "जंग",
+    "deen": "दीन", "imaan": "ईमान", "iman": "ईमान", "badh": "बढ़",
+    "suna": "सुना", "soona": "सूना", "sooni": "सूनी", "soone": "सूने", "chaha": "चाहा", "chahaa": "चाहा",
+    "kam": "कम", "kaam": "काम", "kaal": "काल", "patta": "पत्ता", "pata": "पता", "pataa": "पता",
+    "shok": "शोक", "shauq": "शौक़", "shauk": "शौक़", "bura": "बुरा", "boora": "बूरा", "meel": "मील",
+    "maloom": "मालूम", "qissa": "क़िस्सा", "kissa": "क़िस्सा", "khat": "ख़त", "galat": "ग़लत", "ghalat": "ग़लत",
+    "khali": "ख़ाली", "khaali": "ख़ाली", "baaki": "बाक़ी", "baaqi": "बाक़ी", "khatam": "ख़त्म", "khatm": "ख़त्म",
+    "haal": "हाल", "hal": "हल", "jayegi": "जाएगी", "jaayegi": "जाएगी", "jayega": "जाएगा", "jaayega": "जाएगा",
     "bujh": "बुझ", "bujhta": "बुझता", "bujhti": "बुझती",
     "toot": "टूट", "toota": "टूटा", "tooti": "टूटी", "toote": "टूटे",
     "bikhar": "बिखर", "bikhra": "बिखरा", "bikhre": "बिखरे", "bikhri": "बिखरी",
@@ -1110,6 +1122,9 @@ def _clause_to_en_in(clause: str, dev_fallback: Optional[str] = None) -> str:
     return work
 
 
+_CTX_GUARD = threading.local()
+
+
 def transliterate_hinglish_line(
     line: str,
     target_script: str = "hindi",
@@ -1117,6 +1132,7 @@ def transliterate_hinglish_line(
     use_cache: bool = True,
     poetic_pauses: bool = True,
     force_hinglish: Optional[bool] = None,
+    use_contextual: bool = True,
 ) -> str:
     """
     4-tier context-aware Hinglish transliterator (< 1ms cached).
@@ -1129,6 +1145,7 @@ def transliterate_hinglish_line(
     while preserving genuine English lines untouched.
     Never mutates caller state; intended for silent spoken buffers and API preview.
     """
+    global _PENDING_FLUSH
     raw = unicodedata.normalize("NFC", re.sub(r"[\u200b\ufeff]", "", line or "")).strip()
     if not raw:
         return raw
@@ -1146,12 +1163,38 @@ def transliterate_hinglish_line(
         tgt_norm = "hindi"
 
     _load_disk_cache()
-    cache_key = f"{_CACHE_VERSION}::{int(bool(poetic_pauses))}::{int(force_hinglish is True)}::{tgt_norm}::{raw}"
+    cache_key = f"{_CACHE_VERSION}::{int(bool(poetic_pauses))}::{int(force_hinglish is True)}::{int(bool(use_contextual))}::{tgt_norm}::{raw}"
     if use_cache:
         with _CACHE_LOCK:
             cached = _LINE_CACHE.get(cache_key)
             if cached is not None:
                 return cached
+
+    if use_contextual and not getattr(_CTX_GUARD, "active", False) and re.search(r"[a-zA-Z]", raw) and tgt_norm in ("hindi", "urdu", "xtts"):
+        _CTX_GUARD.active = True
+        try:
+            from backend.contextual_transliterator import transliterate_couplet_contextual
+            ctx_res = transliterate_couplet_contextual(
+                raw,
+                poetic_pauses=poetic_pauses,
+                force_hinglish=force_hinglish,
+            )
+            if tgt_norm == "urdu":
+                result = ctx_res["urdu"]
+            elif tgt_norm == "xtts":
+                result = re.sub(r"\u094d(?=[\s।,!?\.—\-…]|$)", "", ctx_res["hindi"])
+            else:
+                result = ctx_res["hindi"]
+            result = re.sub(r"[ \t]+", " ", result).strip()
+            if use_cache:
+                with _CACHE_LOCK:
+                    _LINE_CACHE[cache_key] = result
+                    _PENDING_FLUSH += 1
+                    if _PENDING_FLUSH >= 16:
+                        _save_disk_cache_if_needed()
+            return result
+        finally:
+            _CTX_GUARD.active = False
 
     # Determine overall line Hinglish context so short trailing clauses like 'nahi hoon main' stay grounded
     line_is_hinglish = True if force_hinglish is True else (False if force_hinglish is False else score_clause_hinglish(raw)["is_hinglish"])
@@ -1206,7 +1249,6 @@ def transliterate_hinglish_line(
 
     result = re.sub(r"[ \t]+", " ", result).strip()
     if use_cache:
-        global _PENDING_FLUSH
         with _CACHE_LOCK:
             _LINE_CACHE[cache_key] = result
             _PENDING_FLUSH += 1

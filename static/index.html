@@ -400,6 +400,12 @@
             <textarea id="convertedHinglishText" lang="en-IN" data-display-only="true" oninput="onConvertedScriptEdit('hinglish')"
               placeholder="Hinglish display mirror (audio always recites in हिंदी / اردو)..."
               class="hidden shayari-textarea poetry-editor flex-1 min-h-0 w-full overflow-y-auto resize-none custom-scrollbar bg-[#FCF9F2] border border-[#D6C7B2] focus:border-[#9A3412] focus:ring-1 focus:ring-[#9A3412]/30 rounded-b-xl text-[#1F1A17] transition outline-none"></textarea>
+
+            <!-- Context Disambiguation Alternate Flip Pills (e.g., दीया ↔ दिया, कि ↔ की) -->
+            <div id="hinglishAlternatesBar" class="hidden px-2 py-1 bg-[#F2E8DA]/90 border border-t-0 border-[#D6C7B2] rounded-b-xl flex items-center gap-1.5 flex-wrap text-[10px] font-mono shrink-0" aria-live="polite">
+              <span class="font-bold text-[#7C2D12] shrink-0">🎯 Disambiguate (1-Click Flip):</span>
+              <div id="hinglishAlternatesPills" class="flex items-center gap-1 flex-wrap"></div>
+            </div>
           </div>
         </div>
 
@@ -1424,6 +1430,42 @@
             </div>
             <div id="urduTutorReportPanel" class="hidden pt-1.5 border-t border-[#D6C7B2]/80 space-y-1.5 text-[10px] font-mono text-[#4A3D33]">
               <div id="urduTutorReportBody" class="space-y-1 max-h-36 overflow-y-auto custom-scrollbar"></div>
+            </div>
+
+            <!-- Contextual Hinglish Self-Training Status & Daily Web-Trainer Dashboard Card -->
+            <div id="selfTrainingCard" class="pt-1.5 border-t border-[#D6C7B2]/80 space-y-1.5 text-[10px] font-mono text-[#4A3D33]">
+              <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="font-bold text-[#7C2D12]">🧬 Self-Training Status</span>
+                  <span class="px-1.5 py-0.5 rounded bg-[#FCF9F2] border border-[#D6C7B2] text-[#1F1A17]">
+                    Taught: <strong id="stUserTaughtCount">0</strong>
+                  </span>
+                  <span class="px-1.5 py-0.5 rounded bg-[#FCF9F2] border border-[#D6C7B2] text-[#1F1A17]">
+                    Web N-Grams: <strong id="stWebNgramsCount">0</strong>
+                  </span>
+                  <span class="px-1.5 py-0.5 rounded bg-[#FCF9F2] border border-[#D6C7B2] text-[#7A6858]" title="Last daily web-training timestamp & accuracy">
+                    Last Run: <strong id="stLastTrainAt">Seeded</strong>
+                  </span>
+                </div>
+                <div class="flex items-center gap-1 flex-wrap">
+                  <button type="button" id="togglePendingReviewBtn" onclick="togglePendingWordsDrawer()"
+                    aria-expanded="false" aria-controls="pendingWordsDrawer"
+                    class="px-2 py-0.5 rounded bg-[#F2E8DA] hover:bg-[#E7D8C3] border border-[#B45309]/40 text-[#7C2D12] font-bold cursor-pointer transition">
+                    📥 Review Pending Words (<span id="stPendingCount">0</span>)
+                  </button>
+                  <button type="button" id="runDailyTrainingNowBtn" onclick="runDailyTrainingNow()"
+                    class="px-2 py-0.5 rounded bg-[#9A3412] hover:bg-[#7C2D12] text-[#FAF6EE] font-bold cursor-pointer transition shadow-xs">
+                    <span id="runDailyTrainingIcon">⚡</span>
+                    <span>Run Training Now</span>
+                  </button>
+                </div>
+              </div>
+              <div id="selfTrainingSummaryLine" class="hidden text-[9px] text-emerald-800 font-semibold"></div>
+              <div id="pendingWordsDrawer" class="hidden pt-1 space-y-1 max-h-36 overflow-y-auto custom-scrollbar border-t border-[#D6C7B2]/60">
+                <div id="pendingWordsList" class="space-y-1">
+                  <p class="text-[9px] text-[#7A6858] italic">No pending web discoveries waiting for review.</p>
+                </div>
+              </div>
             </div>
           </div>
 

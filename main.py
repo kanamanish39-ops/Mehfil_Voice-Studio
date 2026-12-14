@@ -1717,6 +1717,82 @@ async def api_tutor_calibrate_all(req: Optional[TutorCalibrateRequest] = None, s
     return PoetryTalaffuzTutor.calibrate_all_voices(benchmark_sher=chosen_sher)
 
 
+class TrainingCorrectionCaptureRequest(BaseModel):
+    hinglish_source: str
+    normalized_hinglish: Optional[str] = None
+    left_context: Optional[List[str]] = None
+    right_context: Optional[List[str]] = None
+    rejected_output: Optional[str] = ""
+    accepted_hindi: str
+    accepted_urdu: Optional[str] = ""
+    source: Optional[str] = "user_verified"
+
+
+class DailyTrainRunRequest(BaseModel):
+    offline: Optional[bool] = False
+    dry_run: Optional[bool] = False
+
+
+class PendingWordResolveRequest(BaseModel):
+    pending_id: str
+    action: Optional[str] = "approve"
+
+
+@app.post("/api/training/capture-correction")
+async def api_training_capture_correction(req: TrainingCorrectionCaptureRequest):
+    """
+    Captures manual word edits or alternate-suggestion flips from Hinglish conversion
+    immediately into local context n-grams + Supabase `transliteration_training_memory`.
+    User-verified overrides outrank defaults on every future conversion.
+    """
+    from backend.contextual_transliterator import capture_training_correction
+    try:
+        res = capture_training_correction(
+            hinglish_source=req.hinglish_source,
+            accepted_hindi=req.accepted_hindi,
+            accepted_urdu=req.accepted_urdu or "",
+            rejected_output=req.rejected_output or "",
+            left_context=req.left_context or [],
+            right_context=req.right_context or [],
+            source=req.source or "user_verified",
+        )
+        return res
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@app.get("/api/training/status")
+async def api_training_status():
+    """Returns Self-Training Status metrics, user-taught fixes, daily web logs, and pending review queue."""
+    from backend.contextual_transliterator import get_training_status
+    return get_training_status()
+
+
+@app.post("/api/training/run-daily")
+async def api_training_run_daily(req: Optional[DailyTrainRunRequest] = None):
+    """Runs the quarantined & regression-gated Daily Web-Learning Trainer on demand."""
+    from scripts.daily_web_trainer import run_daily_training
+    from backend.contextual_transliterator import get_training_status
+
+    offline = bool(req.offline) if req else False
+    dry_run = bool(req.dry_run) if req else False
+    report = await asyncio.to_thread(run_daily_training, offline=offline, dry_run=dry_run)
+    status = get_training_status()
+    return {**report, "training_status": status}
+
+
+@app.post("/api/training/pending/resolve")
+async def api_training_pending_resolve(req: PendingWordResolveRequest):
+    """Promotes or dismisses a single-occurrence web discovery queued in Pending Review."""
+    from scripts.daily_web_trainer import resolve_pending_word
+    from backend.contextual_transliterator import get_training_status
+
+    res = resolve_pending_word(req.pending_id, action=req.action or "approve")
+    if not res.get("success"):
+        raise HTTPException(status_code=404, detail=res.get("error") or "Pending item not found")
+    return {**res, "training_status": get_training_status()}
+
+
 @app.post("/api/phonetics/memory")
 async def api_phonetics_memory_save(req: PhoneticsMemoryCreateRequest):
     """Saves a verified word -> phonetic_tts rule persistently (JSON + SQLite) and busts caches."""

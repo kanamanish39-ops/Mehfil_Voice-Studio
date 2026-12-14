@@ -545,6 +545,7 @@ document.addEventListener("DOMContentLoaded", () => {
   loadVoices(false);
   loadPronunciationMemory({ silent: true });
   loadUrduTutorStatus({ silent: true });
+  if (typeof loadSelfTrainingStatus === "function") loadSelfTrainingStatus();
   updateEmotionEngineUI();
   updateScriptCounters();
   renderSoundscapePills();
@@ -2469,7 +2470,13 @@ function onConvertedScriptEdit(lang) {
   if (lang === "hindi" && hiBox) {
     clearTimeout(transliterateDebounceTimer);
     clearTimeout(reverseSyncDebounceTimer);
+    const prevHiForTraining = lastSyncedHindiSnapshot;
+    const rawHgForTraining = rawEl?.value || lastTransliteratedSource || "";
+    const wasHinglishMode = (sourceMirrorMode === "hinglish");
     reverseSyncDebounceTimer = setTimeout(() => {
+      if (wasHinglishMode && prevHiForTraining && typeof maybeCaptureHinglishEditDiff === "function") {
+        maybeCaptureHinglishEditDiff(prevHiForTraining, hiBox.value, rawHgForTraining);
+      }
       syncReverseHindiNow(hiBox.value, "converted_hindi");
     }, 360);
   } else if (lang === "hinglish" && hgBox) {
@@ -2557,6 +2564,7 @@ function onRawScriptChanged(text) {
     }
     manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
     clearTimeout(transliterateDebounceTimer);
+    if (typeof renderHinglishAlternates === "function") renderHinglishAlternates([]);
     syncHinglishAutoConvertPills(text);
     syncVoiceEngineToActiveScript({ render: true });
 
@@ -2570,6 +2578,7 @@ function onRawScriptChanged(text) {
   sourceMirrorMode = "none";
   lastSyncedHindiSnapshot = "";
   lastSyncedHinglishSnapshot = "";
+  if (typeof renderHinglishAlternates === "function") renderHinglishAlternates([]);
   _applySourceHeaderLabels("hinglish");
   showCrossLearnStatus("");
   setSplitColumnsVisible(false);
@@ -2609,6 +2618,9 @@ async function transliterateHinglishNow(explicitText = null) {
       lastSyncedHindiSnapshot = data.hindi || "";
     }
     if (urBox && !manualConvertedEdits.urdu) urBox.value = data.urdu || "";
+    if (typeof renderHinglishAlternates === "function") {
+      renderHinglishAlternates(Array.isArray(data.alternates) ? data.alternates : []);
+    }
     syncSplitEditorTypography(true);
     if (sourceMirrorMode === "hinglish") {
       showCrossLearnStatus("⇄ Hindi synced", 2800);
@@ -7140,4 +7152,268 @@ function renderPoeticFlowMap() {
     const box = document.getElementById(id);
     if (box) box.innerHTML = html;
   });
+}
+
+// =========================================================================
+// Contextual Hinglish Self-Training Status, Pending Review & Flip Pills
+// =========================================================================
+let lastSelfTrainingStatus = null;
+let lastHinglishAlternates = [];
+
+function _formatTrainingTimestamp(isoStr) {
+  if (!isoStr) return "Seeded";
+  try {
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return String(isoStr).slice(0, 16);
+    return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  } catch (e) {
+    return String(isoStr).slice(0, 16);
+  }
+}
+
+function renderSelfTrainingStatus(payload) {
+  if (!payload) return;
+  lastSelfTrainingStatus = payload;
+  const stats = payload.stats || {};
+  const pend = Array.isArray(payload.pending_review) ? payload.pending_review : [];
+
+  const elTaught = document.getElementById("stUserTaughtCount");
+  const elWeb = document.getElementById("stWebNgramsCount");
+  const elLast = document.getElementById("stLastTrainAt");
+  const elPendCount = document.getElementById("stPendingCount");
+  const elSummary = document.getElementById("selfTrainingSummaryLine");
+  const elList = document.getElementById("pendingWordsList");
+
+  if (elTaught) elTaught.textContent = String(Number(stats.user_taught_count || 0));
+  if (elWeb) elWeb.textContent = String(Number(stats.web_ngrams_count || 0));
+  if (elLast) {
+    const accPct = stats.last_benchmark_accuracy != null ? ` (${(Number(stats.last_benchmark_accuracy) * 100).toFixed(0)}%)` : "";
+    elLast.textContent = `${_formatTrainingTimestamp(stats.last_web_training_at)}${accPct}`;
+  }
+  if (elPendCount) elPendCount.textContent = String(pend.length);
+
+  if (elSummary) {
+    if (stats.last_web_training_summary) {
+      elSummary.textContent = stats.last_web_training_summary;
+      elSummary.classList.remove("hidden");
+    } else {
+      elSummary.classList.add("hidden");
+    }
+  }
+
+  if (elList) {
+    if (!pend.length) {
+      elList.innerHTML = `<p class="text-[9px] text-[#7A6858] italic">No pending web discoveries waiting for review.</p>`;
+    } else {
+      elList.innerHTML = pend.map(item => `
+        <div class="px-2 py-1 rounded bg-[#FCF9F2] border border-[#D6C7B2] flex items-center justify-between gap-2 flex-wrap">
+          <div class="min-w-0">
+            <span class="font-bold text-[#1F1A17]">${escapeHtml(item.phrase_hinglish || item.target_hinglish || "")}</span>
+            <span class="text-[#9A3412] ml-1 poetry-font">${escapeHtml(item.hindi || "")}</span>
+            <span class="text-[#7A6858] ml-1 poetry-font">${escapeHtml(item.urdu || "")}</span>
+            <span class="text-[9px] text-[#7A6858] ml-1">(×${Number(item.count || 1)})</span>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" onclick="resolvePendingTrainingWord('${escapeHtmlAttr(item.id)}', 'approve')"
+              class="px-1.5 py-0.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[9px] font-bold cursor-pointer">✓ Approve</button>
+            <button type="button" onclick="resolvePendingTrainingWord('${escapeHtmlAttr(item.id)}', 'dismiss')"
+              class="px-1.5 py-0.5 rounded bg-[#F2E8DA] hover:bg-red-700 hover:text-white text-[#7C2D12] border border-[#D6C7B2] text-[9px] font-bold cursor-pointer">✕</button>
+          </div>
+        </div>
+      `).join("");
+    }
+  }
+}
+
+async function loadSelfTrainingStatus() {
+  try {
+    const res = await fetch("/api/training/status");
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      renderSelfTrainingStatus(data);
+    }
+  } catch (e) {
+    // Non-fatal
+  }
+}
+
+function togglePendingWordsDrawer(forceState = null) {
+  const drawer = document.getElementById("pendingWordsDrawer");
+  const btn = document.getElementById("togglePendingReviewBtn");
+  if (!drawer || !btn) return;
+  const willOpen = forceState !== null ? Boolean(forceState) : drawer.classList.contains("hidden");
+  drawer.classList.toggle("hidden", !willOpen);
+  btn.setAttribute("aria-expanded", String(willOpen));
+  if (willOpen) loadSelfTrainingStatus();
+}
+
+async function runDailyTrainingNow() {
+  const btn = document.getElementById("runDailyTrainingNowBtn");
+  const icon = document.getElementById("runDailyTrainingIcon");
+  if (btn) btn.disabled = true;
+  if (icon) icon.textContent = "⏳";
+  try {
+    const res = await fetch("/api/training/run-daily", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ offline: false, dry_run: false }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (data.training_status) {
+      renderSelfTrainingStatus(data.training_status);
+    } else {
+      await loadSelfTrainingStatus();
+    }
+    const msg = data.summary || "Daily contextual training completed.";
+    if (res.ok && data.success) {
+      showFavToast(`🧬 ${msg}`, true);
+    } else {
+      showErrorToast(msg);
+    }
+  } catch (e) {
+    showErrorToast("Failed to run daily contextual training.");
+  } finally {
+    if (btn) btn.disabled = false;
+    if (icon) icon.textContent = "⚡";
+  }
+}
+
+async function resolvePendingTrainingWord(pendingId, action = "approve") {
+  try {
+    const res = await fetch("/api/training/pending/resolve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pending_id: pendingId, action }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (data.training_status) {
+      renderSelfTrainingStatus(data.training_status);
+    } else {
+      await loadSelfTrainingStatus();
+    }
+    showFavToast(action === "approve" ? "✓ Promoted context rule to live model" : "Dismissed pending item", true);
+  } catch (e) {
+    showErrorToast("Could not update pending item.");
+  }
+}
+
+function renderHinglishAlternates(alternates) {
+  const bar = document.getElementById("hinglishAlternatesBar");
+  const pillsWrap = document.getElementById("hinglishAlternatesPills");
+  lastHinglishAlternates = Array.isArray(alternates) ? alternates : [];
+  if (!bar || !pillsWrap) return;
+
+  if (!lastHinglishAlternates.length || sourceMirrorMode !== "hinglish") {
+    bar.classList.add("hidden");
+    pillsWrap.innerHTML = "";
+    return;
+  }
+
+  bar.classList.remove("hidden");
+  pillsWrap.innerHTML = lastHinglishAlternates.map((alt, idx) => `
+    <button type="button" onclick="flipHinglishAlternate(${idx})"
+      title="Click to flip '${escapeHtmlAttr(alt.current_hindi)}' to '${escapeHtmlAttr(alt.alternate_hindi)}' and teach the model"
+      class="px-2 py-0.5 rounded-full bg-[#FCF9F2] hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#B45309]/45 font-bold cursor-pointer transition">
+      ${escapeHtml(alt.current_hindi)} ⇄ ${escapeHtml(alt.alternate_hindi)}
+    </button>
+  `).join("");
+}
+
+async function flipHinglishAlternate(altIndex) {
+  const alt = lastHinglishAlternates[altIndex];
+  const hiBox = document.getElementById("convertedHindiText");
+  const urBox = document.getElementById("convertedUrduText");
+  if (!alt || !hiBox) return;
+
+  const updatedHi = _replaceTokenWholeInText(hiBox.value, alt.current_hindi, alt.alternate_hindi);
+  isProgrammaticScriptSync = true;
+  try {
+    hiBox.value = updatedHi;
+    lastSyncedHindiSnapshot = updatedHi;
+    if (urBox && alt.current_urdu && alt.alternate_urdu && alt.current_urdu !== alt.alternate_urdu) {
+      urBox.value = _replaceTokenWholeInText(urBox.value, alt.current_urdu, alt.alternate_urdu);
+    }
+  } finally {
+    isProgrammaticScriptSync = false;
+  }
+
+  // Flip pill state in place
+  lastHinglishAlternates[altIndex] = {
+    ...alt,
+    current_hindi: alt.alternate_hindi,
+    current_urdu: alt.alternate_urdu,
+    alternate_hindi: alt.current_hindi,
+    alternate_urdu: alt.current_urdu,
+  };
+  renderHinglishAlternates(lastHinglishAlternates);
+
+  try {
+    await fetch("/api/training/capture-correction", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        hinglish_source: alt.hinglish_source || alt.normalized_hinglish || "",
+        normalized_hinglish: alt.normalized_hinglish || "",
+        left_context: alt.left_context || [],
+        right_context: alt.right_context || [],
+        rejected_output: alt.current_hindi,
+        accepted_hindi: alt.alternate_hindi,
+        accepted_urdu: alt.alternate_urdu || "",
+        source: "user_verified",
+      }),
+    });
+    await loadSelfTrainingStatus();
+  } catch (e) {
+    // Non-fatal
+  }
+
+  invalidateEmotionPlaybackCache(`Flipped '${alt.current_hindi} → ${alt.alternate_hindi}' & trained model.`);
+  showFavToast(`🧠 Trained: '${alt.current_hindi} → ${alt.alternate_hindi}'`, true);
+}
+
+async function maybeCaptureHinglishEditDiff(prevHindi, newHindi, hinglishSource) {
+  const oldLines = String(prevHindi || "").split(/\r?\n/);
+  const newLines = String(newHindi || "").split(/\r?\n/);
+  const srcLines = String(hinglishSource || "").split(/\r?\n/);
+  const captures = [];
+
+  for (let i = 0; i < Math.min(oldLines.length, newLines.length, srcLines.length); i++) {
+    const oToks = (oldLines[i].trim() ? oldLines[i].trim().split(/\s+/) : []);
+    const nToks = (newLines[i].trim() ? newLines[i].trim().split(/\s+/) : []);
+    const sToks = (srcLines[i].trim() ? srcLines[i].trim().split(/\s+/) : []);
+    if (oToks.length !== nToks.length || oToks.length !== sToks.length) continue;
+    for (let j = 0; j < oToks.length; j++) {
+      const stripPunct = s => s.replace(/^[,\.।?!…،؛:—–\-]+|[,\.।?!…،؛:—–\-]+$/g, "");
+      const ow = stripPunct(oToks[j]);
+      const nw = stripPunct(nToks[j]);
+      const sw = stripPunct(sToks[j]);
+      if (ow && nw && sw && ow !== nw && /[A-Za-z]/.test(sw)) {
+        const leftCtx = sToks.slice(Math.max(0, j - 3), j).map(stripPunct).filter(Boolean);
+        const rightCtx = sToks.slice(j + 1, j + 4).map(stripPunct).filter(Boolean);
+        captures.push({
+          hinglish_source: sw,
+          left_context: leftCtx,
+          right_context: rightCtx,
+          rejected_output: ow,
+          accepted_hindi: nw,
+          source: "user_verified",
+        });
+      }
+    }
+  }
+
+  for (const cap of captures.slice(0, 4)) {
+    try {
+      await fetch("/api/training/capture-correction", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cap),
+      });
+    } catch (e) {
+      // Non-fatal
+    }
+  }
+  if (captures.length > 0) {
+    loadSelfTrainingStatus();
+  }
 }

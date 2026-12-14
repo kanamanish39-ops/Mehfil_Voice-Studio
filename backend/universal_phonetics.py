@@ -404,6 +404,55 @@ def convert_hinglish_to_hindi_and_urdu(text: str) -> Dict[str, Any]:
 
     hindi_lines: List[str] = []
     urdu_lines: List[str] = []
+    ctx_alternates: List[Dict[str, Any]] = []
+    ctx_audits: List[Dict[str, Any]] = []
+    hinglish_normalized_text = text
+
+    if hinglish_detected:
+        try:
+            from backend.contextual_transliterator import transliterate_couplet_contextual
+            ctx_full = transliterate_couplet_contextual(text, poetic_pauses=True)
+            ctx_alternates = ctx_full.get("alternates") or []
+            ctx_audits = ctx_full.get("audits") or []
+            hinglish_normalized_text = ctx_full.get("hinglish_normalized") or text
+            ctx_hi_lines = (ctx_full.get("hindi") or "").splitlines()
+            ctx_ur_lines = (ctx_full.get("urdu") or "").splitlines()
+            if len(ctx_hi_lines) == len(raw_lines) and len(ctx_ur_lines) == len(raw_lines):
+                for line_idx, raw_line in enumerate(raw_lines):
+                    stripped = raw_line.strip()
+                    if not stripped:
+                        hindi_lines.append("")
+                        urdu_lines.append("")
+                        continue
+                    hi_display = re.sub(r"(?<!\.)\.(?!\.)", "।", ctx_hi_lines[line_idx])
+                    ur_display = ctx_ur_lines[line_idx]
+                    line_has_latin = is_latin_or_hinglish(stripped)
+                    clause_score = score_clause_hinglish(stripped)
+                    force_line_hg = bool(line_has_latin and not re.search(r"[\u0900-\u097F\u0600-\u06FF]", stripped) and poem_has_hinglish and clause_score.get("english_score", 0) == 0)
+                    line_is_poetic = bool(re.search(r"[\u0900-\u097F\u0600-\u06FF]", stripped)) or (line_has_latin and (clause_score["is_hinglish"] or force_line_hg))
+                    g_idx, g_len = stanza_pos.get(line_idx, (0, 1))
+                    word_cnt = len(re.findall(r"[^\s,،।\.!?؟…]+", hi_display))
+                    if line_is_poetic and word_cnt >= 4:
+                        is_odd_setup = multi_line_poem and (g_idx % 2 == 0) and (g_idx < g_len - 1)
+                        if not re.search(r"[।\.\?!؟…\u06D4]$", hi_display):
+                            hi_core = re.sub(r"[,،;:\-–—]+$", "", hi_display).strip()
+                            hi_display = f"{hi_core}…" if is_odd_setup else f"{hi_core}।"
+                        if not re.search(r"[।\.\?!؟…\u06D4]$", ur_display):
+                            ur_core = re.sub(r"[,،;:\-–—]+$", "", ur_display).strip()
+                            ur_display = f"{ur_core}…" if is_odd_setup else f"{ur_core}۔"
+                    hindi_lines.append(unicodedata.normalize("NFC", hi_display))
+                    urdu_lines.append(unicodedata.normalize("NFC", ur_display))
+                return {
+                    "is_hinglish": hinglish_detected,
+                    "hindi": "\n".join(hindi_lines),
+                    "urdu": "\n".join(urdu_lines),
+                    "hinglish_normalized": hinglish_normalized_text,
+                    "alternates": ctx_alternates,
+                    "audits": ctx_audits,
+                }
+        except Exception:
+            hindi_lines = []
+            urdu_lines = []
 
     for line_idx, raw_line in enumerate(raw_lines):
         stripped = raw_line.strip()

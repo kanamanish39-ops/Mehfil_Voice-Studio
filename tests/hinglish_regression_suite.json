@@ -1,0 +1,423 @@
+{
+  "version": "1.0.0",
+  "description": "Golden Regression Benchmark Suite (55+ tricky Hinglish disambiguation & nuqta cases)",
+  "cases": [
+    {
+      "id": "mandatory_01_jitnaa_chaha",
+      "category": "mandatory_benchmark",
+      "hinglish": "tumhe jitnaa chaha utnaa kisi ko nahi",
+      "expected_hindi": "तुम्हें जितना चाहा उतना किसी को नहीं",
+      "expected_urdu": "تمہیں جتنا چاہا اتنا کسی کو نہیں",
+      "forbidden_hindi": ["जीतना", "उतनाा"],
+      "forbidden_urdu": ["جیتنا"]
+    },
+    {
+      "id": "mandatory_02_dil_jeetna",
+      "category": "mandatory_benchmark",
+      "hinglish": "mujhe tumhara dil jeetna hai",
+      "expected_hindi": "मुझे तुम्हारा दिल जीतना है",
+      "expected_urdu": "مجھے تمہارا دل جیتنا ہے",
+      "forbidden_hindi": ["जितना"],
+      "forbidden_urdu": ["جتنا"]
+    },
+    {
+      "id": "mandatory_03_din_deen_imaan",
+      "category": "mandatory_benchmark",
+      "hinglish": "har din mera deen aur imaan badh raha hai",
+      "expected_hindi": "हर दिन मेरा दीन और ईमान बढ़ रहा है",
+      "expected_urdu": "ہر دن میرا دین اور ایمان بڑھ رہا ہے",
+      "forbidden_hindi": ["दीन दिन", "इमाँ", "इमान"],
+      "forbidden_urdu": ["اماں"]
+    },
+    {
+      "id": "mandatory_04_suna_soona",
+      "category": "mandatory_benchmark",
+      "hinglish": "maine suna hai wo shehar aaj bhi soona hai",
+      "expected_hindi": "मैंने सुना है वो शहर आज भी सूना है",
+      "expected_urdu": "میں نے سنا ہے وہ شہر آج بھی سونا ہے",
+      "forbidden_hindi": ["सूना है वो", "शहर आज भी सुना"],
+      "forbidden_urdu": []
+    },
+    {
+      "id": "mandatory_05_diya_jalaya_de_diya",
+      "category": "mandatory_benchmark",
+      "hinglish": "andhere mein ek diya jalaya aur haath mein de diya",
+      "expected_hindi": "अँधेरे में एक दीया जलाया और हाथ में दे दिया",
+      "expected_urdu": "اندھیرے میں ایک دیا جلایا اور ہاتھ میں دے دیا",
+      "forbidden_hindi": ["दे दीया", "एक दिया जलाया"],
+      "forbidden_urdu": []
+    },
+    {
+      "id": "mandatory_06_kaha_ki_khamoshi_ki",
+      "category": "mandatory_benchmark",
+      "hinglish": "maine kaha ki uski khamoshi ki wajah kya hai",
+      "expected_hindi": "मैंने कहा कि उसकी ख़ामोशी की वजह क्या है",
+      "expected_urdu": "میں نے کہا کہ اس کی خاموشی کی وجہ کیا ہے",
+      "forbidden_hindi": ["कहा की", "खामोशी कि", "ख़ामोशी कि"],
+      "forbidden_urdu": ["کہا کی", "خاموشی کہ"]
+    },
+    {
+      "id": "jitna_waqt_guzara",
+      "category": "quantity_vs_victory",
+      "hinglish": "jitna waqt guzara tha utna kam laga",
+      "must_contain_hindi": ["जितना", "वक़्त", "उतना", "कम"],
+      "must_contain_urdu": ["جتنا", "وقت", "اتنا", "کم"],
+      "forbidden_hindi": ["जीतना"]
+    },
+    {
+      "id": "jitna_pyaar_kiya",
+      "category": "quantity_vs_victory",
+      "hinglish": "jitnaa pyaar kiya utnaa dard mila",
+      "must_contain_hindi": ["जितना", "प्यार", "उतना", "दर्द"],
+      "must_contain_urdu": ["جتنا", "پیار", "اتنا", "درد"],
+      "forbidden_hindi": ["जीतना"]
+    },
+    {
+      "id": "jang_jeetna",
+      "category": "quantity_vs_victory",
+      "hinglish": "mujhe yeh jang jeetna zaroor hai",
+      "must_contain_hindi": ["जंग", "जीतना", "ज़रूर"],
+      "must_contain_urdu": ["جنگ", "جیتنا", "ضرور"],
+      "forbidden_hindi": ["जितना"]
+    },
+    {
+      "id": "baazi_jeetna",
+      "category": "quantity_vs_victory",
+      "hinglish": "aakhiri baazi jeetna aasan nahi tha",
+      "must_contain_hindi": ["बाज़ी", "जीतना"],
+      "must_contain_urdu": ["بازی", "جیتنا"],
+      "forbidden_hindi": ["जितना"]
+    },
+    {
+      "id": "utnaa_stretch",
+      "category": "elongation",
+      "hinglish": "kitnaa sukoon aur utnaa intezaar",
+      "must_contain_hindi": ["कितना", "सुकून", "उतना", "इंतज़ार"],
+      "must_contain_urdu": ["کتنا", "سکون", "اتنا", "انتظار"]
+    },
+    {
+      "id": "bahuttt_pyaaaar",
+      "category": "elongation",
+      "hinglish": "tumse bahuttt pyaaaar karta hoon yaaaara",
+      "must_contain_hindi": ["बहुत", "प्यार"],
+      "forbidden_hindi": ["बहुतत"]
+    },
+    {
+      "id": "din_raat_bita",
+      "category": "din_vs_deen",
+      "hinglish": "har din aur raat teri yaad mein guzarti hai",
+      "must_contain_hindi": ["हर", "दिन", "रात", "याद"],
+      "must_contain_urdu": ["ہر", "دن", "رات", "یاد"],
+      "forbidden_hindi": ["दीन"]
+    },
+    {
+      "id": "deen_duniya",
+      "category": "din_vs_deen",
+      "hinglish": "mera deen aur duniya sab kuch tum ho",
+      "must_contain_hindi": ["दीन", "दुनिया"],
+      "must_contain_urdu": ["دین", "دنیا"],
+      "forbidden_hindi": ["दिन और दुनिया"]
+    },
+    {
+      "id": "mein_vs_main_01",
+      "category": "mein_vs_main",
+      "hinglish": "main is shahar mein akela hoon",
+      "must_contain_hindi": ["मैं", "शहर में", "अकेला", "हूँ"],
+      "must_contain_urdu": ["میں", "شہر میں", "اکیلا"],
+      "forbidden_hindi": ["में इस"]
+    },
+    {
+      "id": "mein_vs_main_02",
+      "category": "mein_vs_main",
+      "hinglish": "dil mein chhupa dard main kaise kahoon",
+      "must_contain_hindi": ["दिल में", "दर्द", "मैं", "कहूँ"],
+      "must_contain_urdu": ["دل میں", "درد", "میں", "کہوں"]
+    },
+    {
+      "id": "ki_conjunction_socha",
+      "category": "ki_vs_kee",
+      "hinglish": "maine socha ki raat ki tanhai dhal jayegi",
+      "must_contain_hindi": ["सोचा कि", "रात की", "तन्हाई"],
+      "must_contain_urdu": ["سوچا کہ", "رات کی", "تنہائی"],
+      "forbidden_hindi": ["सोचा की"]
+    },
+    {
+      "id": "ki_conjunction_bola",
+      "category": "ki_vs_kee",
+      "hinglish": "usne bola ki zindagi ki raah mushkil hai",
+      "must_contain_hindi": ["बोला कि", "ज़िंदगी की", "राह"],
+      "must_contain_urdu": ["بولا کہ", "زندگی کی", "راہ"],
+      "forbidden_hindi": ["बोला की"]
+    },
+    {
+      "id": "ki_conjunction_maloom",
+      "category": "ki_vs_kee",
+      "hinglish": "mujhe maloom tha ki tumhari aankhon ki nami sach hai",
+      "must_contain_hindi": ["मालूम था कि", "आँखों की"],
+      "must_contain_urdu": ["معلوم تھا کہ", "آنکھوں کی"],
+      "forbidden_hindi": ["था की"]
+    },
+    {
+      "id": "suna_qissa",
+      "category": "suna_vs_soona",
+      "hinglish": "jab maine yeh qissa suna toh dil ro pada",
+      "must_contain_hindi": ["क़िस्सा", "सुना", "दिल"],
+      "must_contain_urdu": ["قصہ", "سنا", "دل"],
+      "forbidden_hindi": ["सूना"]
+    },
+    {
+      "id": "soona_aangan",
+      "category": "suna_vs_soona",
+      "hinglish": "tumhare bina mera ghar aur aangan soona hai",
+      "must_contain_hindi": ["घर", "आँगन", "सूना"],
+      "must_contain_urdu": ["گھر", "آنگن", "سونا"],
+      "forbidden_hindi": ["सुना है"]
+    },
+    {
+      "id": "kam_waqt_kaam",
+      "category": "kam_vs_kaam",
+      "hinglish": "mere paas waqt kam hai par kaam bahut bada hai",
+      "must_contain_hindi": ["वक़्त", "कम", "काम"],
+      "must_contain_urdu": ["وقت", "کم", "کام"]
+    },
+    {
+      "id": "kal_kaal",
+      "category": "kal_vs_kaal",
+      "hinglish": "kal ki baat mat karo wo bura kaal beet gaya",
+      "must_contain_hindi": ["कल की", "बुरा", "काल"],
+      "must_contain_urdu": ["کل کی", "برا", "کال"]
+    },
+    {
+      "id": "pata_patta",
+      "category": "pata_vs_patta",
+      "hinglish": "mujhe uska pata nahi aur ped ka har patta gir gaya",
+      "must_contain_hindi": ["पता नहीं", "पत्ता गिर"],
+      "must_contain_urdu": ["پتہ نہیں", "پتا گر"]
+    },
+    {
+      "id": "aur_vs_or",
+      "category": "aur_vs_or",
+      "hinglish": "woh uski or dekh kar muskuraya aur chala gaya",
+      "must_contain_hindi": ["उसकी ओर", "और चला"],
+      "must_contain_urdu": ["اس کی اور", "اور چلا"]
+    },
+    {
+      "id": "diya_lamp_roshni",
+      "category": "diya_vs_deeya",
+      "hinglish": "mitti ka ek diya roshni deta raha",
+      "must_contain_hindi": ["एक दीया", "रोशनी"],
+      "must_contain_urdu": ["ایک دیا", "روشنی"]
+    },
+    {
+      "id": "diya_verb_sahara",
+      "category": "diya_vs_deeya",
+      "hinglish": "usne mushkil waqt mein mujhe sahara de diya",
+      "must_contain_hindi": ["वक़्त में", "दे दिया"],
+      "must_contain_urdu": ["وقت میں", "دے دیا"],
+      "forbidden_hindi": ["दे दीया"]
+    },
+    {
+      "id": "shok_vs_shauq_01",
+      "category": "shok_vs_shauq",
+      "hinglish": "mujhe shayari sunne ka bahut shauq hai",
+      "must_contain_hindi": ["शायरी", "शौक़"],
+      "must_contain_urdu": ["شاعری", "شوق"],
+      "forbidden_hindi": ["शोक"]
+    },
+    {
+      "id": "shok_vs_shauq_02",
+      "category": "shok_vs_shauq",
+      "hinglish": "poore shahar mein uske jaane ka shok tha",
+      "must_contain_hindi": ["शहर में", "शोक"],
+      "must_contain_urdu": ["شہر میں", "شوک"]
+    },
+    {
+      "id": "bura_vs_boora",
+      "category": "bura_vs_boora",
+      "hinglish": "bura waqt hamesha nahi rehta",
+      "must_contain_hindi": ["बुरा", "वक़्त"],
+      "must_contain_urdu": ["برا", "وقت"],
+      "forbidden_hindi": ["बूरा"]
+    },
+    {
+      "id": "milna_vs_meel",
+      "category": "milna_vs_meel",
+      "hinglish": "hazaaron meel door reh kar bhi dil se milna baaki hai",
+      "must_contain_hindi": ["मील", "दूर", "मिलना"],
+      "must_contain_urdu": ["میل", "دور", "ملنا"]
+    },
+    {
+      "id": "hai_vs_hain",
+      "category": "hai_vs_hain",
+      "hinglish": "hum sab yahan khamosh khade hain aur wo tanha hai",
+      "must_contain_hindi": ["हम सब", "ख़ामोश", "हैं", "तन्हा है"],
+      "must_contain_urdu": ["ہم سب", "خاموش", "ہیں", "تنہا ہے"]
+    },
+    {
+      "id": "kaha_vs_kahan",
+      "category": "kaha_vs_kahan",
+      "hinglish": "usne mujhse kaha tum kahan ja rahe ho",
+      "must_contain_hindi": ["कहा", "कहाँ"],
+      "must_contain_urdu": ["کہا", "کہاں"]
+    },
+    {
+      "id": "nuqta_ghazal_zindagi",
+      "category": "nuqta_integrity",
+      "hinglish": "khamoshi mein bhi ek ghazal chhupi hai",
+      "must_contain_hindi": ["ख़ामोशी", "ग़ज़ल"],
+      "must_contain_urdu": ["خاموشی", "غزل"],
+      "forbidden_hindi": ["गजल", "खामोशी"]
+    },
+    {
+      "id": "nuqta_waqt_fariyaad",
+      "category": "nuqta_integrity",
+      "hinglish": "waqt ki nabz par fariyaad likhi hai",
+      "must_contain_hindi": ["वक़्त", "नब्ज़", "फ़रियाद"],
+      "must_contain_urdu": ["وقت", "نبض", "فریاد"],
+      "forbidden_hindi": ["फरियाद", "वक्त"]
+    },
+    {
+      "id": "nuqta_qayamat_khat",
+      "category": "nuqta_integrity",
+      "hinglish": "qayamat ki raat bhi tera khat padha",
+      "must_contain_hindi": ["क़यामत", "ख़त"],
+      "must_contain_urdu": ["قیامت", "خط"],
+      "forbidden_hindi": ["कयामत"]
+    },
+    {
+      "id": "nuqta_guzaarish_manzil",
+      "category": "nuqta_integrity",
+      "hinglish": "meri ek hi guzaarish hai ki manzil aasan ho",
+      "must_contain_hindi": ["गुज़ारिश", "कि", "मंज़िल"],
+      "must_contain_urdu": ["گزارش", "کہ", "منزل"],
+      "forbidden_hindi": ["गुजारिश", "मंजिल"]
+    },
+    {
+      "id": "nuqta_zulf_khushboo",
+      "category": "nuqta_integrity",
+      "hinglish": "teri zulf ki khushboo hawaon mein basi hai",
+      "must_contain_hindi": ["ज़ुल्फ़", "ख़ुशबू"],
+      "must_contain_urdu": ["زلف", "خوشبو"]
+    },
+    {
+      "id": "nuqta_zakhm_qabil",
+      "category": "nuqta_integrity",
+      "hinglish": "zakhm toh diye tumne aur hum kaabil nikle",
+      "must_contain_hindi": ["ज़ख़्म", "क़ाबिल"],
+      "must_contain_urdu": ["زخم", "قابل"]
+    },
+    {
+      "id": "nuqta_afsos_faisla",
+      "category": "nuqta_integrity",
+      "hinglish": "afsos is baat ka nahi ki faisla galat tha",
+      "must_contain_hindi": ["अफ़सोस", "बात का", "कि", "फ़ैसला", "ग़लत"],
+      "must_contain_urdu": ["افسوس", "بات کا", "کہ", "فیصلہ", "غلط"]
+    },
+    {
+      "id": "izafat_dard_e_dil",
+      "category": "izafat_compounds",
+      "hinglish": "dard-e-dil ki dawa kaun laaye",
+      "must_contain_hindi": ["दर्द-ए-दिल", "दवा"],
+      "must_contain_urdu": ["دردِ دل", "دوا"]
+    },
+    {
+      "id": "izafat_junoon_e_jawani",
+      "category": "izafat_compounds",
+      "hinglish": "junoon-e-jawani mein humne sab haar diya",
+      "must_contain_hindi": ["जुनून-ए-जवानी", "हार दिया"],
+      "must_contain_urdu": ["جنونِ جوانی"]
+    },
+    {
+      "id": "man_vs_maan",
+      "category": "vowel_pairs",
+      "hinglish": "mere man mein aaj bhi tera maan zinda hai",
+      "must_contain_hindi": ["मन में", "मान", "ज़िंदा"],
+      "must_contain_urdu": ["من میں", "مان", "زندہ"]
+    },
+    {
+      "id": "dam_vs_daam",
+      "category": "vowel_pairs",
+      "hinglish": "aakhiri dam tak dosti ka daam mat lagana",
+      "must_contain_hindi": ["दम", "दाम"],
+      "must_contain_urdu": ["دم", "دام"]
+    },
+    {
+      "id": "rakh_vs_raakh",
+      "category": "vowel_pairs",
+      "hinglish": "khwabon ki raakh sambhal kar rakh lena",
+      "must_contain_hindi": ["ख़्वाबों", "राख", "रख"],
+      "must_contain_urdu": ["خوابوں", "راکھ", "رکھ"]
+    },
+    {
+      "id": "raj_vs_raaz",
+      "category": "nuqta_minimal_pairs",
+      "hinglish": "dil mein ek gehra raaz chhupa hai",
+      "must_contain_hindi": ["राज़"],
+      "must_contain_urdu": ["راز"],
+      "forbidden_hindi": ["राज "]
+    },
+    {
+      "id": "hal_vs_haal",
+      "category": "vowel_pairs",
+      "hinglish": "dil ka haal sun kar bhi mushkil ka hal na mila",
+      "must_contain_hindi": ["हाल", "हल"],
+      "must_contain_urdu": ["حال", "حل"]
+    },
+    {
+      "id": "saz_vs_saaz",
+      "category": "vowel_pairs",
+      "hinglish": "ishq ka saaz aur wafa ki aawaz",
+      "must_contain_hindi": ["इश्क़", "साज़", "वफ़ा", "आवाज़"],
+      "must_contain_urdu": ["عشق", "ساز", "وفا", "آواز"]
+    },
+    {
+      "id": "khula_vs_khila",
+      "category": "vowel_pairs",
+      "hinglish": "ek khuli kitaab aur khila hua phool",
+      "must_contain_hindi": ["खुली किताब", "खिला", "फूल"],
+      "must_contain_urdu": ["کھلی کتاب", "پھول"]
+    },
+    {
+      "id": "khali_jaam",
+      "category": "nuqta_integrity",
+      "hinglish": "mehfil mein khali jaam aur bhigi aankhein",
+      "must_contain_hindi": ["महफ़िल", "ख़ाली", "जाम", "आँखें"],
+      "must_contain_urdu": ["محفل", "خالی", "جام", "آنکھیں"]
+    },
+    {
+      "id": "musalsal_yaadein",
+      "category": "nuqta_integrity",
+      "hinglish": "musalsal teri yaadein dil par dastak deti hain",
+      "must_contain_hindi": ["मुसलसल", "यादें", "दिल", "हैं"],
+      "must_contain_urdu": ["مسلسل", "یادیں", "دل", "ہیں"]
+    },
+    {
+      "id": "ashk_vs_ishq",
+      "category": "context_disambig",
+      "hinglish": "aankhon se bahte ashk aur dil mein basa ishq",
+      "must_contain_hindi": ["अश्क", "इश्क़"],
+      "must_contain_urdu": ["اشک", "عشق"]
+    },
+    {
+      "id": "sab_kuch_khatam",
+      "category": "nuqta_integrity",
+      "hinglish": "sab kuch khatam ho gaya par umeed baaki hai",
+      "must_contain_hindi": ["ख़त्म", "उम्मीद", "बाक़ी"],
+      "must_contain_urdu": ["ختم", "امید", "باقی"]
+    },
+    {
+      "id": "shayar_ki_aawaz",
+      "category": "nuqta_integrity",
+      "hinglish": "shayar ki aawaz zamaane bhar mein goonji",
+      "must_contain_hindi": ["शायर", "आवाज़", "ज़माने"],
+      "must_contain_urdu": ["شاعر", "آواز", "زمانے"]
+    },
+    {
+      "id": "baat_raat_saath",
+      "category": "meaningful_double_preservation",
+      "hinglish": "saari raat bas ek hi baat saath rahi",
+      "must_contain_hindi": ["रात", "बात", "साथ"],
+      "must_contain_urdu": ["رات", "بات", "ساتھ"]
+    }
+  ]
+}

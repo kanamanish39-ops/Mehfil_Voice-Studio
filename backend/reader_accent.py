@@ -604,8 +604,11 @@ _PAUSE_BEFORE_CLAUSE_CONJ = {"और", "اور", "aur"}
 # Case markers & pre-modifiers we must never place a pause immediately AFTER (e.g., never 'के, पीछे', 'हर, लम्हा', or 'और, हमने')
 _BOUND_AFTER = {
     "और", "के", "की", "का", "में", "से", "को", "पर", "ने", "तक", "बस", "एक", "इतनी", "इतना", "इतने", "हर", "कुछ", "कोई", "सब", "बहुत", "न", "ना", "सर्द", "क़तरा", "कतरा", "कोहे", "कोह",
+    "उसकी", "मेरी", "तेरी", "हमारी", "तुम्हारी", "उनकी", "इनकी", "उसका", "मेरा", "तेरा", "हमारा", "तुम्हारा", "उनका", "उनके", "मेरे", "तेरे",
     "اور", "کے", "کی", "کا", "میں", "سے", "کو", "پر", "نے", "تک", "بس", "ایک", "اتنی", "اتنا", "اتنے", "ہر", "کچھ", "کوئی", "سب", "بہت", "نہ", "سرد", "قطرہ", "کوہ", "کوہے",
+    "اس کی", "میری", "تیری", "ہماری", "تمہاری", "ان کی", "اس کا", "میرا", "تیرا",
     "aur", "ke", "kay", "ki", "kee", "ka", "kaa", "mein", "may", "se", "say", "ko", "koh", "ne", "nay", "tak", "buss", "ek", "aik", "itni", "itnee", "itna", "itnaa", "itne", "itnay", "har", "hurr", "kuch", "kuchh", "sard",
+    "uski", "meri", "teri", "hamari", "tumhari", "unki", "inki",
 }
 # Enclitics, postpositions & auxiliaries we must never place a pause immediately BEFORE (e.g., never 'इतनी, सी' or 'डूब, जाए')
 _BOUND_BEFORE = {
