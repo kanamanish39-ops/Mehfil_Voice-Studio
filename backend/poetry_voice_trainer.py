@@ -415,7 +415,10 @@ def parse_poetic_meter_units(
                     "text": clause,
                     "misra_num": misra_counter,
                     "line_index": l_idx,
+                    "clause_index": c_idx,
+                    "clause_count": len(clauses),
                     "stanza_index": s_idx,
+                    "total_stanzas": total_stanzas,
                     "is_odd_misra": not is_misra_e_sani,
                     "is_misra_e_sani": is_misra_e_sani,
                     "is_last_line_in_stanza": is_last_in_stanza,
@@ -426,6 +429,7 @@ def parse_poetic_meter_units(
                         "type": "pause",
                         "pause_type": "caesura",
                         "duration_ms": caesura_ms,
+                        "phrase_hint": clause,
                         "description": f"सकता / अल्प-विराम (Caesura {caesura_ms}ms)",
                     })
 
@@ -438,6 +442,7 @@ def parse_poetic_meter_units(
                     "type": "pause",
                     "pause_type": p_type,
                     "duration_ms": p_ms,
+                    "phrase_hint": line,
                     "description": f"मिसरा ठहराव ({p_ms}ms)",
                 })
 
@@ -446,6 +451,7 @@ def parse_poetic_meter_units(
                 "type": "pause",
                 "pause_type": "sher",
                 "duration_ms": sher_ms,
+                "phrase_hint": stanza_block,
                 "description": f"शेर वक़्फ़ा (Sher {sher_ms}ms)",
             })
 

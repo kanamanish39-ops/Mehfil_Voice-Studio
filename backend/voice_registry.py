@@ -19,7 +19,14 @@ from backend.config import BASE_DIR, DATA_DIR, setup_ffmpeg
 from backend.processor import devanagari_to_urdu_script, devanagari_to_roman_hinglish
 from backend.poetic_prosody import clamp_neural_safe_zone
 from backend.crikk_voices import resolve_crikk_personas
-from backend.emotion_engine import get_emotion_sample_line, compute_emotion_prosody, find_emotion_clone_clip
+from backend.emotion_engine import (
+    get_emotion_sample_line,
+    compute_emotion_prosody,
+    find_emotion_clone_clip,
+    apply_human_phrase_expression,
+    create_emotional_pause_segment,
+    shape_line_for_recitation_method,
+)
 
 # Ensure ffmpeg
 setup_ffmpeg()
@@ -1066,8 +1073,10 @@ async def generate_voice_preview(
 
     if use_canonical_sher:
         preview_file = PREVIEWS_DIR / f"sample_sher_{safe_name}_dry.mp3"
-    else:
+    elif safe_emotion == "neutral" and safe_intensity == "balanced":
         preview_file = PREVIEWS_DIR / f"{safe_name}_{safe_emotion}_{safe_intensity}.mp3"
+    else:
+        preview_file = PREVIEWS_DIR / f"{safe_name}_{safe_emotion}_{safe_intensity}_human2.mp3"
 
     # Fast path: already generated (unless caller forced regeneration)
     if not kwargs.get("force_refresh") and not custom_text_override and preview_file.exists() and preview_file.stat().st_size > 1000:
@@ -1142,6 +1151,7 @@ async def generate_voice_preview(
 
     is_cloned_voice = bool(voice_meta.get("is_cloned")) or voice_meta.get("engine") in ("cloned", "XTTS-v2-Clone")
     using_xtts = False
+    human_expressed_per_phrase = False
     raw_seg = None
 
     prepare_meta = dict(voice_meta)
@@ -1229,8 +1239,31 @@ async def generate_voice_preview(
             actual_voice = "hi-IN-MadhurNeural"
             prepare_meta["synthesis_voice_id"] = actual_voice
 
-        async def _synth_edge_dry(phrase_text: str, is_sani: bool = False) -> AudioSegment:
+        async def _synth_edge_dry(
+            phrase_text: str,
+            is_sani: bool = False,
+            clause_idx: int = 0,
+            clause_cnt: int = 1,
+            stanza_idx: int = 0,
+            total_stanzas: int = 1,
+        ) -> AudioSegment:
             from backend.talaffuz_tutor import PoetryTalaffuzTutor
+            line_prosody = compute_emotion_prosody(
+                emotion_key=safe_emotion,
+                intensity_key=safe_intensity,
+                is_misra_e_sani=is_sani,
+                base_rate=rate_offset,
+                base_pitch=pitch_offset,
+                text_hint=phrase_text,
+                clause_index=clause_idx,
+                clause_count=clause_cnt,
+                stanza_index=stanza_idx,
+                total_stanzas=total_stanzas,
+            )
+            l_rate = line_prosody.rate_str
+            l_pitch = line_prosody.pitch_str
+            l_vol = getattr(line_prosody, "vol_str", "+0%")
+            l_affect = getattr(line_prosody, "affect", None)
             tutor_prep = PoetryTalaffuzTutor.prepare(
                 phrase_text,
                 prepare_meta,
@@ -1239,6 +1272,13 @@ async def generate_voice_preview(
                 is_misra_e_sani=is_sani,
             )
             spoken_line = tutor_prep["wire_tts_text"] or tutor_prep["final_text"] or phrase_text
+            if safe_emotion != "neutral":
+                spoken_line = shape_line_for_recitation_method(
+                    spoken_line,
+                    emotion_key=safe_emotion,
+                    is_misra_e_sani=is_sani,
+                    intensity_key=safe_intensity,
+                )
             if actual_voice == "ur-PK-UzmaNeural" and "\u060c" in spoken_line.lower():
                 spoken_line = spoken_line.replace("،", ",")
             audio_bytes = bytearray()
@@ -1256,11 +1296,11 @@ async def generate_voice_preview(
                     )
                     kwargs_comm = {"text": spoken_line, "voice": actual_voice}
                     if mode == "full":
-                        kwargs_comm.update({"rate": rate_str, "pitch": pitch_str, "volume": vol_str})
+                        kwargs_comm.update({"rate": l_rate, "pitch": l_pitch, "volume": l_vol})
                     elif mode == "rate_pitch":
-                        kwargs_comm.update({"rate": rate_str, "pitch": pitch_str})
+                        kwargs_comm.update({"rate": l_rate, "pitch": l_pitch})
                     elif mode == "rate_only":
-                        kwargs_comm.update({"rate": rate_str})
+                        kwargs_comm.update({"rate": l_rate})
                     try:
                         comm = edge_tts.Communicate(**kwargs_comm)
                         tmp_buf = bytearray()
@@ -1272,7 +1312,7 @@ async def generate_voice_preview(
                             break
                     except Exception as e:
                         last_err = e
-                        print(f"[TTS-ERROR] Preview Communicate ({mode} attempt={attempt+1}) failed for {actual_voice} ({rate_str}/{pitch_str}): {e}")
+                        print(f"[TTS-ERROR] Preview Communicate ({mode} attempt={attempt+1}) failed for {actual_voice} ({l_rate}/{l_pitch}): {e}")
                         await asyncio.sleep(0.2)
                 if audio_bytes:
                     break
@@ -1280,24 +1320,67 @@ async def generate_voice_preview(
 
             if not audio_bytes:
                 raise RuntimeError(f"Edge-TTS preview returned empty audio for {actual_voice} (no silent Madhur fallback): {last_err}")
-            return AudioSegment.from_file(io.BytesIO(audio_bytes), format="mp3")
+            seg = AudioSegment.from_file(io.BytesIO(audio_bytes), format="mp3").set_frame_rate(44100).set_channels(1)
+            if safe_emotion != "neutral":
+                seg = apply_human_phrase_expression(
+                    seg,
+                    emotion_key=safe_emotion,
+                    intensity_key=safe_intensity,
+                    is_misra_e_sani=is_sani,
+                    affect=l_affect,
+                    seed_text=phrase_text,
+                )
+            return seg
 
         if "\n" in sample_text or "।" in sample_text or "," in sample_text:
-            units = parse_poetic_meter_units(sample_text, prepare_meta)
+            units = parse_poetic_meter_units(
+                sample_text,
+                prepare_meta,
+                emotion_key=safe_emotion,
+                intensity_key=safe_intensity,
+            )
             stitched = AudioSegment.silent(duration=150, frame_rate=44100).set_channels(1)
+            last_hint = sample_text
             for u in units:
                 if u.get("type") == "phrase" and u.get("text"):
-                    seg = await _synth_edge_dry(u["text"], is_sani=bool(u.get("is_misra_e_sani")))
+                    last_hint = u["text"]
+                    seg = await _synth_edge_dry(
+                        u["text"],
+                        is_sani=bool(u.get("is_misra_e_sani")),
+                        clause_idx=int(u.get("clause_index", 0) or 0),
+                        clause_cnt=int(u.get("clause_count", 1) or 1),
+                        stanza_idx=int(u.get("stanza_index", 0) or 0),
+                        total_stanzas=int(u.get("total_stanzas", 1) or 1),
+                    )
                     stitched += seg.set_frame_rate(44100).set_channels(1)
                 elif u.get("type") == "pause":
-                    stitched += AudioSegment.silent(duration=int(u.get("duration_ms") or 300), frame_rate=44100).set_channels(1)
+                    p_dur = int(u.get("duration_ms") or 300)
+                    if safe_emotion != "neutral":
+                        stitched += create_emotional_pause_segment(
+                            duration_ms=p_dur,
+                            emotion_key=safe_emotion,
+                            intensity_key=safe_intensity,
+                            pause_type=str(u.get("pause_type") or "misra"),
+                            phrase_hint=str(u.get("phrase_hint") or last_hint or ""),
+                        )
+                    else:
+                        stitched += AudioSegment.silent(duration=p_dur, frame_rate=44100).set_channels(1)
             stitched += AudioSegment.silent(duration=150, frame_rate=44100).set_channels(1)
             raw_seg = stitched
         else:
             raw_seg = await _synth_edge_dry(sample_text, is_sani=False)
+        human_expressed_per_phrase = True
 
     from backend.emotion_engine import apply_emotion_dsp
     processed = raw_seg.set_frame_rate(44100).set_channels(1)
+    if safe_emotion != "neutral" and not human_expressed_per_phrase:
+        processed = apply_human_phrase_expression(
+            processed,
+            emotion_key=safe_emotion,
+            intensity_key=safe_intensity,
+            is_misra_e_sani=True,
+            seed_text=sample_text,
+        )
     processed = apply_voice_profile_acoustic_signature(processed, prepare_meta, using_xtts=using_xtts)
     mastered = apply_emotion_dsp(
         segment=processed,

@@ -26,9 +26,15 @@ import io
 import math
 import re
 import subprocess
+import zlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+import numpy as np
 from pydub import AudioSegment
+try:
+    from scipy import signal as _scipy_signal
+except Exception:  # pragma: no cover - safe fallback if scipy unavailable
+    _scipy_signal = None
 
 from backend.config import BASE_DIR, VOICES_DIR
 
@@ -78,8 +84,8 @@ EMOTION_PROFILES: Dict[str, Dict[str, Any]] = {
         "hindi_name": "दर्द",
         "display_name": "🥀 दर्द • Melancholy",
         "emoji": "🥀",
-        "method_hint": "दर्द • Slow Cadence (-14% / -5Hz) • Deep Pauses • Intimate Reverb",
-        "readout_badge": "दर्द • Slow Cadence • Deep Pauses • Intimate Reverb",
+        "method_hint": "दर्द • Slow Cadence (-14% / -5Hz) • Human Sighs • Tail Fade & Intimate Reverb",
+        "readout_badge": "दर्द • Slow Cadence • Human Sighs • Soft Tail Fade & Reverb",
         "rate": -14,
         "l1_rate": 0,
         "l2_rate": -4,
@@ -108,8 +114,8 @@ EMOTION_PROFILES: Dict[str, Dict[str, Any]] = {
         "hindi_name": "इश्क़",
         "display_name": "❤️ इश्क़ • Romantic",
         "emoji": "❤️",
-        "method_hint": "इश्क़ • Velvet Flow (-10% / -2Hz) • Gentle Pauses • Warm Sheen",
-        "readout_badge": "इश्क़ • Velvet Flow • Gentle Pauses • Warm Sheen",
+        "method_hint": "इश्क़ • Velvet Flow (-10% / -2Hz) • Soft Breaths • Mid Bloom & Warm Sheen",
+        "readout_badge": "इश्क़ • Velvet Flow • Soft Breaths • Tender Bloom & Warmth",
         "rate": -10,
         "l1_rate": 0,
         "l2_rate": -2,
@@ -138,8 +144,8 @@ EMOTION_PROFILES: Dict[str, Dict[str, Any]] = {
         "hindi_name": "जुनून",
         "display_name": "🔥 जुनून • Intense / Inquilab",
         "emoji": "🔥",
-        "method_hint": "जुनून • Urgent Cadence (+8% / +4Hz) • Crisp Pauses • Punchy Stage Presence",
-        "readout_badge": "जुनून • Urgent Cadence • Crisp Pauses • Punchy Stage Presence",
+        "method_hint": "जुनून • Urgent Cadence (+8% / +4Hz) • Catch-Breaths • Punchy Chest Drive",
+        "readout_badge": "जुनून • Urgent Cadence • Catch-Breaths • Punchy Chest Drive",
         "rate": 8,
         "l1_rate": 0,
         "l2_rate": 2,
@@ -168,8 +174,8 @@ EMOTION_PROFILES: Dict[str, Dict[str, Any]] = {
         "hindi_name": "तन्हाई",
         "display_name": "🌙 तन्हाई • Midnight Intimate",
         "emoji": "🌙",
-        "method_hint": "तन्हाई • Midnight Slow (-16% / -3Hz) • Deep Pauses • Close-Mic Warmth",
-        "readout_badge": "तन्हाई • Midnight Slow • Deep Pauses • Close-Mic Warmth",
+        "method_hint": "तन्हाई • Midnight Slow (-16% / -3Hz) • Breathy Whisper & Sighs • Close-Mic Warmth",
+        "readout_badge": "तन्हाई • Midnight Whisper • Breathy Sighs & Trailing Decay",
         "rate": -16,
         "l1_rate": 0,
         "l2_rate": -4,
@@ -198,8 +204,8 @@ EMOTION_PROFILES: Dict[str, Dict[str, Any]] = {
         "hindi_name": "रूहानी",
         "display_name": "🕌 रूहानी • Sufi",
         "emoji": "🕌",
-        "method_hint": "रूहानी • Sufi Meditative (-12% / -4Hz) • Spacious Pauses • Resonant Hall Echo",
-        "readout_badge": "रूहानी • Meditative Cadence • Spacious Pauses • Resonant Hall Echo",
+        "method_hint": "रूहानी • Sufi Meditative (-12% / -4Hz) • Deep Breaths • Resonant Hall Echo",
+        "readout_badge": "रूहानी • Meditative Cadence • Deep Breaths • Resonant Hall Echo",
         "rate": -12,
         "l1_rate": 0,
         "l2_rate": -2,
@@ -309,7 +315,7 @@ EMOTION_PROFILES: Dict[str, Dict[str, Any]] = {
         "xtts_temp": 0.56,
         "eq": "narration_stage",
         "ffmpeg_filter": "equalizer=f=160:t=q:w=1.1:g=2.0,equalizer=f=2400:t=q:w=1.3:g=2.0,acompressor=threshold=-18dB:ratio=2.4",
-        "acoustic": "close_mic_intimate",
+        "acoustic": "mushaira_resonant",
         "sample_line": "दास्तान-ए-इश्क़ की शुरुआत कुछ इस तरह हुई थी...",
     },
     "fearful": {
@@ -318,8 +324,8 @@ EMOTION_PROFILES: Dict[str, Dict[str, Any]] = {
         "hindi_name": "ख़ौफ़",
         "display_name": "😨 ख़ौफ़ • Apprehensive",
         "emoji": "😨",
-        "method_hint": "ख़ौफ़ • Hushed Tension (+3% / +2Hz) • Tight Pauses • Close Shadow EQ",
-        "readout_badge": "ख़ौफ़ • Hushed Tension • Tight Pauses • Shadow Close-Mic",
+        "method_hint": "ख़ौफ़ • Hushed Tension (+3% / +2Hz) • Caught Breaths • Organic Vocal Quaver",
+        "readout_badge": "ख़ौफ़ • Hushed Tension • Caught Breaths • Vocal Quaver",
         "rate": 3,
         "l1_rate": 1,
         "l2_rate": -2,
@@ -444,11 +450,16 @@ def get_emotion_ffmpeg_profile(emotion_key: Optional[str]) -> str:
 def get_emotion_pause_timings(
     emotion_key: Optional[str],
     intensity_key: str = "balanced",
+    *,
+    stanza_progress: Optional[float] = None,
+    affect: Optional[Dict[str, Any]] = None,
 ) -> Tuple[int, int, int]:
     """
     Returns calibrated `(caesura_ms, misra_ms, sher_ms)` dynamic pause durations (Layer 2).
     At `balanced` (1.0), exact emotion preset timings apply directly; at `subtle`/`expressive`,
     interpolates smoothly relative to `neutral` baseline `(300, 750, 1400)`.
+    Optional human `stanza_progress` / `affect` gently elongates sorrowful contemplation or tightens
+    fiery momentum across a multi-couplet poem while keeping exact defaults untouched when omitted.
     """
     key = resolve_emotion_key(emotion_key)
     prof = get_emotion_profile(key)
@@ -464,7 +475,298 @@ def get_emotion_pause_timings(
     caesura = max(140, min(650, int(round(base_c + (tgt_c - base_c) * scale))))
     misra = max(320, min(1600, int(round(base_m + (tgt_m - base_m) * scale))))
     sher = max(700, min(2600, int(round(base_s + (tgt_s - base_s) * scale))))
+
+    if stanza_progress is not None or affect:
+        prog = max(0.0, min(1.0, float(stanza_progress or 0.0)))
+        aff = affect or {}
+        pause_bias = float(aff.get("pause_scale", 1.0) or 1.0)
+        if key in ("dard", "tanhai", "ruhani"):
+            pause_bias *= 1.0 + (0.10 * prog * scale)
+        elif key == "junoon":
+            pause_bias *= 1.0 - (0.08 * prog * scale)
+        caesura = max(140, min(700, int(round(caesura * pause_bias))))
+        misra = max(320, min(1800, int(round(misra * pause_bias))))
+        sher = max(700, min(2900, int(round(sher * pause_bias))))
+
     return caesura, misra, sher
+
+
+# Semantic poetic affect cues (Devanagari, Urdu Nastaliq & Hinglish) for human phrase contour
+_PAIN_CUES_RE = re.compile(
+    r"(?<![\w\u0900-\u097F\u0600-\u06FF])(?:"
+    r"दर्द|ज़ख़्म|जख्म|आँसू|आंसू|अश्क़|ग़म|गम|तड़प|टूटा|टूटे|टूटी|रोता|रोते|रोती|रोना|बिछड़|महरूम|बेबस|फ़रियाद|फरियाद|आह|हाय|उफ़|क़हर|"
+    r"درد|زخم|آنسو|اشک|غم|تڑپ|ٹوٹا|ٹوٹے|روتا|روتے|بچھڑ|محروم|بے بس|فریاد|آہ|ہائے|اف"
+    r")(?![\w\u0900-\u097F\u0600-\u06FF])",
+    re.IGNORECASE,
+)
+_TENDERNESS_CUES_RE = re.compile(
+    r"(?<![\w\u0900-\u097F\u0600-\u06FF])(?:"
+    r"दिल|जान|रूह|इश्क़|इश्क|मोहब्बत|ख़्वाब|ख्वाब|साँस|सांस|धड़कन|पलक|होंठ|आँखें|आंखें|आँखों|आंखों|तेरी|तेरा|तेरे|याद|क़रीब|करीब|वफ़ा|"
+    r"دل|جان|روح|عشق|محبت|خواب|سانس|دھڑکن|پلک|ہونٹ|آنکھیں|آنکھوں|تیری|تیرا|تیرے|یاد|قریب|وفا"
+    r")(?![\w\u0900-\u097F\u0600-\u06FF])",
+    re.IGNORECASE,
+)
+_SOLITUDE_CUES_RE = re.compile(
+    r"(?<![\w\u0900-\u097F\u0600-\u06FF])(?:"
+    r"तन्हाई|तन्हा|ख़ामोशी|खामोशी|ख़ामोश|खामोश|सन्नाटा|सन्नाटे|रात|अँधेरा|अंधेरा|साया|सूना|अकेले|अकेला|वीरान|"
+    r"تنہائی|تنہا|خاموشی|خاموش|سناٹا|سناٹے|رات|اندھیرا|سایا|اکیلے|اکیلا|ویران"
+    r")(?![\w\u0900-\u097F\u0600-\u06FF])",
+    re.IGNORECASE,
+)
+_FIRE_CUES_RE = re.compile(
+    r"(?<![\w\u0900-\u097F\u0600-\u06FF])(?:"
+    r"जुनून|आग|तूफ़ान|तूफान|बग़ावत|इंक़लाब|ललकार|जंजीर|ज़ंजीर|क़यामत|कयामत|सरफ़रोशी|सहरा|उठो|लड़ो|आज़ाद|सहेंगे|जल|"
+    r"جنون|آگ|طوفان|بغاوت|انقلاب|لولکار|زنجیر|قیامت|سرفروشی|اٹھو|آزاد|سہیں"
+    r")(?![\w\u0900-\u097F\u0600-\u06FF])",
+    re.IGNORECASE,
+)
+_SUFI_CUES_RE = re.compile(
+    r"(?<![\w\u0900-\u097F\u0600-\u06FF])(?:"
+    r"ख़ुदा|खुदा|मौला|रब|रूहानी|दुआ|सजदा|सफ़र|सफर|फ़लक|फलक|क़ायनात|सुकून|इबादत|"
+    r"خدا|مولا|رب|روحانی|دعا|سجدہ|سفر|فلک|کائنات|سکون|عبادت"
+    r")(?![\w\u0900-\u097F\u0600-\u06FF])",
+    re.IGNORECASE,
+)
+_PIVOT_CUES_RE = re.compile(
+    r"(?<![\w\u0900-\u097F\u0600-\u06FF])(?:"
+    r"मगर|लेकिन|पर|वरना|शायद|काश|फिर\s+भी|अफ़सोस|अफसोस|बावजूद|हालांकि|हालाँकि|"
+    r"مگر|لیکن|پر|ورنہ|شاید|کاش|پھر\s+بھی|افسوس|باوجود|"
+    r"magar|lekin|varana|warna|shaayad|shayad|kaash|kash|afsos"
+    r")(?![\w\u0900-\u097F\u0600-\u06FF])",
+    re.IGNORECASE,
+)
+_QUESTION_CUE_RE = re.compile(
+    r"(?:\?|؟|(?<![\w\u0900-\u097F\u0600-\u06FF])(?:क्यों|क्यूँ|कहाँ|कहां|कैसे|कब|किधर|किसका|किसकी|किसके|किसने|क्या|कौन|کیوں|کہاں|کیسے|کب|کدھر|کس|کیا|کون)(?![\w\u0900-\u097F\u0600-\u06FF]))",
+    re.IGNORECASE,
+)
+
+
+def analyze_phrase_human_affect(
+    text: str,
+    emotion_key: Optional[str],
+    *,
+    is_misra_e_sani: bool = False,
+    clause_index: int = 0,
+    clause_count: int = 1,
+    stanza_index: int = 0,
+    total_stanzas: int = 1,
+    intensity_key: str = "balanced",
+) -> Dict[str, Any]:
+    """
+    Analyzes poetic semantics, rhetorical questions, contrast pivots, and couplet/stanza position
+    so non-neutral voices shape intra-couplet human intention instead of reciting flatly.
+    """
+    emo = resolve_emotion_key(emotion_key)
+    if emo == "neutral" or not (text or "").strip():
+        return {
+            "emotion": "neutral",
+            "rate_nudge": 0,
+            "pitch_nudge": 0,
+            "vol_nudge": 0,
+            "tail_decay_db": 0.0,
+            "onset_fade_ms": 0,
+            "onset_punch": False,
+            "mid_swell_db": 0.0,
+            "breathiness": 0.0,
+            "tremor": 0.0,
+            "pause_scale": 1.0,
+            "breath_style": "none",
+            "detected_cues": [],
+            "stanza_progress": 0.0,
+        }
+
+    s = (text or "").strip()
+    scale = EMOTION_INTENSITY_SCALES.get((intensity_key or "balanced").strip().lower(), 1.0)
+    stanza_prog = (float(stanza_index) / float(max(1, total_stanzas - 1))) if total_stanzas > 1 else 0.0
+    is_first_clause = (clause_index == 0)
+    is_final_clause = (clause_index >= max(0, clause_count - 1))
+
+    cues: List[str] = []
+    if _PAIN_CUES_RE.search(s):
+        cues.append("pain")
+    if _TENDERNESS_CUES_RE.search(s):
+        cues.append("tenderness")
+    if _SOLITUDE_CUES_RE.search(s):
+        cues.append("solitude")
+    if _FIRE_CUES_RE.search(s):
+        cues.append("fire")
+    if _SUFI_CUES_RE.search(s):
+        cues.append("sufi")
+    if _PIVOT_CUES_RE.search(s):
+        cues.append("pivot")
+    is_question = bool(_QUESTION_CUE_RE.search(s))
+    if is_question:
+        cues.append("question")
+    has_exclamation = "!" in s
+    if has_exclamation:
+        cues.append("exclamation")
+    word_count = len(re.findall(r"[\w\u0900-\u097F\u0600-\u06FF]+", s))
+
+    rate_nudge = 0
+    pitch_nudge = 0
+    vol_nudge = 0
+    tail_decay_db = 0.0
+    onset_fade_ms = 18
+    onset_punch = False
+    mid_swell_db = 0.0
+    breathiness = 0.0
+    tremor = 0.0
+    pause_scale = 1.0
+    breath_style = "warm_inhale"
+
+    if emo == "dard":
+        onset_fade_ms = 42
+        tail_decay_db = -2.4 if (is_misra_e_sani or is_final_clause) else -1.2
+        breathiness = 0.020
+        breath_style = "heavy_sigh"
+        if "pain" in cues or "solitude" in cues:
+            rate_nudge -= 2
+            pitch_nudge -= 1
+            tail_decay_db -= 0.8
+            breathiness += 0.005
+            pause_scale *= 1.08
+        if "pivot" in cues:
+            vol_nudge -= 2
+            rate_nudge -= 1
+        if is_question:
+            pitch_nudge += 2
+            tail_decay_db = -0.8
+        if clause_count > 1 and is_first_clause and not is_misra_e_sani:
+            pitch_nudge += 1  # Subtle emotional lift before breaking on comma
+        if total_stanzas > 1 and stanza_prog >= 0.5:
+            rate_nudge -= 1
+            vol_nudge -= 1
+    elif emo == "tanhai":
+        onset_fade_ms = 48
+        tail_decay_db = -3.0 if (is_misra_e_sani or is_final_clause) else -1.6
+        breathiness = 0.028
+        breath_style = "midnight_sigh"
+        if "solitude" in cues or "pain" in cues:
+            rate_nudge -= 2
+            vol_nudge -= 2
+            breathiness += 0.006
+            pause_scale *= 1.10
+        if "pivot" in cues:
+            vol_nudge -= 2
+        if is_question:
+            pitch_nudge += 1
+            tail_decay_db = -1.2
+        if total_stanzas > 1 and stanza_prog >= 0.5:
+            vol_nudge -= 1
+            rate_nudge -= 1
+    elif emo == "ishq":
+        onset_fade_ms = 32
+        mid_swell_db = 0.8
+        tail_decay_db = -1.6 if is_misra_e_sani else -0.7
+        breathiness = 0.016
+        breath_style = "warm_inhale"
+        if "tenderness" in cues:
+            pitch_nudge -= 1 if is_misra_e_sani else 0
+            breathiness += 0.004
+            mid_swell_db = 1.0
+        if is_question:
+            pitch_nudge += 2
+            tail_decay_db = -0.4
+        elif clause_count > 1 and is_first_clause:
+            pitch_nudge += 1
+    elif emo == "junoon":
+        onset_fade_ms = 8
+        onset_punch = True
+        mid_swell_db = 1.1
+        tail_decay_db = 0.0
+        breath_style = "catch_breath"
+        if "fire" in cues or has_exclamation:
+            rate_nudge += 2
+            pitch_nudge += 2
+            vol_nudge += 2
+            pause_scale *= 0.92
+        if "pivot" in cues and is_misra_e_sani:
+            vol_nudge += 2
+            pitch_nudge += 1
+        if is_question:
+            pitch_nudge += 2  # Defiant challenge lift
+        if total_stanzas > 1:
+            if stanza_index == 0 and total_stanzas >= 3:
+                vol_nudge -= 1  # Build arc room
+            elif stanza_prog >= 0.65:
+                rate_nudge += 2
+                pitch_nudge += 1
+                vol_nudge += 2
+    elif emo == "ruhani":
+        onset_fade_ms = 38
+        mid_swell_db = 0.5
+        tail_decay_db = -2.0 if is_misra_e_sani else -1.0
+        breathiness = 0.012
+        breath_style = "sufi_exhale"
+        if "sufi" in cues:
+            rate_nudge -= 2
+            pitch_nudge -= 1
+            pause_scale *= 1.08
+        if is_question:
+            pitch_nudge += 2
+    elif emo == "happy":
+        onset_fade_ms = 12
+        onset_punch = True
+        mid_swell_db = 0.7
+        tail_decay_db = 0.0
+        breath_style = "bright_inhale"
+        if "tenderness" in cues or has_exclamation:
+            pitch_nudge += 1
+            vol_nudge += 1
+        if is_question:
+            pitch_nudge += 2
+    elif emo == "serious":
+        onset_fade_ms = 18
+        tail_decay_db = -0.7 if is_misra_e_sani else 0.0
+        breath_style = "measured_inhale"
+        if word_count >= 6:
+            rate_nudge -= 1
+        if is_question:
+            pitch_nudge += 1
+    elif emo == "narration":
+        onset_fade_ms = 16
+        mid_swell_db = 0.6
+        tail_decay_db = -1.0 if is_misra_e_sani else 0.0
+        breath_style = "measured_inhale"
+        if "pivot" in cues:
+            pitch_nudge += 1
+        if is_question:
+            pitch_nudge += 2
+        if total_stanzas > 1 and stanza_prog >= 0.7:
+            vol_nudge += 1
+    elif emo == "fearful":
+        onset_fade_ms = 14
+        tail_decay_db = -2.0
+        breathiness = 0.022
+        tremor = 0.062
+        breath_style = "anxious_gasp"
+        if "solitude" in cues or "pain" in cues or is_question:
+            pitch_nudge += 1
+            tremor += 0.015
+            rate_nudge += 1 if not is_misra_e_sani else -2
+    else:
+        breath_style = "warm_inhale"
+
+    # Expressive intensity gently unlocks fragile tail flutter on heartbreaking dard lines
+    if emo == "dard" and is_misra_e_sani and scale >= 1.1 and ("pain" in cues or "solitude" in cues):
+        tremor = max(tremor, 0.036)
+
+    return {
+        "emotion": emo,
+        "rate_nudge": int(round(rate_nudge * min(1.25, max(0.5, scale)))),
+        "pitch_nudge": int(round(pitch_nudge * min(1.25, max(0.5, scale)))),
+        "vol_nudge": int(round(vol_nudge * min(1.25, max(0.5, scale)))),
+        "tail_decay_db": round(tail_decay_db * min(1.25, scale), 2),
+        "onset_fade_ms": onset_fade_ms,
+        "onset_punch": onset_punch,
+        "mid_swell_db": round(mid_swell_db * min(1.25, scale), 2),
+        "breathiness": round(min(0.042, breathiness * min(1.25, scale)), 4),
+        "tremor": round(min(0.085, tremor * min(1.25, scale)), 4),
+        "pause_scale": round(pause_scale, 3),
+        "breath_style": breath_style,
+        "detected_cues": cues,
+        "stanza_progress": round(stanza_prog, 3),
+    }
 
 
 def get_emotion_sample_line(emotion: Optional[str]) -> str:
@@ -497,6 +799,8 @@ class EmotionProsodyResult(tuple):
         caesura_pause_ms: int = 300,
         misra_pause_ms: int = 750,
         sher_pause_ms: int = 1400,
+        affect: Optional[Dict[str, Any]] = None,
+        breath_style: str = "none",
     ):
         instance = super().__new__(
             cls,
@@ -519,6 +823,8 @@ class EmotionProsodyResult(tuple):
         instance.caesura_pause_ms = caesura_pause_ms
         instance.misra_pause_ms = misra_pause_ms
         instance.sher_pause_ms = sher_pause_ms
+        instance.affect = dict(affect or {})
+        instance.breath_style = breath_style
         return instance
 
 
@@ -560,11 +866,19 @@ def shape_line_for_recitation_method(
             flags=re.IGNORECASE,
         )
         s = re.sub(
-            r"^(आह|हाय|उफ़|काश|मगर|लेकिन|آہ|ہائے|اف|کاش|مگر|لیکن|magar|maggarr|lekin|kaash|aah)(?:,|،)\s+",
+            r"^(आह|हाय|उफ़|काश|मगर|लेकिन|ऐ\s+दिल|सुनो|या\s+ख़ुदा|آہ|ہائے|اف|کاش|مگر|لیکن|اے\s+دل|سنو|magar|maggarr|lekin|kaash|aah)(?:,|،)\s+",
             rf"\1{pause_sep}",
             s,
             flags=re.IGNORECASE,
         )
+        # In unpunctuated longer lines (>=6 words), add subtle natural breath hinge before interior pivots
+        if not re.search(r"[,،…—–]", s) and len(re.findall(r"[\w\u0900-\u097F\u0600-\u06FF]+", s)) >= 6:
+            s = re.sub(
+                r"^((?:[\w\u0900-\u097F\u0600-\u06FF']+\s+){2,})(मगर|लेकिन|परन्तु|फिर\s+भी|शायद|वरना|مگر|لیکن|پھر\s+بھی|شاید|ورنہ)(\s+(?:[\w\u0900-\u097F\u0600-\u06FF']+))",
+                rf"\1{pause_sep.strip()} \2\3",
+                s,
+                count=1,
+            )
 
     if emo in ("dard", "tanhai", "ishq", "ruhani"):
         if not is_misra_e_sani and not has_question:
@@ -577,6 +891,14 @@ def shape_line_for_recitation_method(
 
     if emo in ("junoon", "happy"):
         core = re.sub(r"(?:\.{2,}|…+)$", "", s).strip()
+        if emo == "junoon" and intensity_low in ("balanced", "expressive"):
+            if not re.search(r"[,،…—–]", core) and len(re.findall(r"[\w\u0900-\u097F\u0600-\u06FF]+", core)) >= 6:
+                core = re.sub(
+                    r"^((?:[\w\u0900-\u097F\u0600-\u06FF']+\s+){2,})(अब|मगर|लेकिन|वरना|اب|مگر|لیکن|ورنہ)(\s+)",
+                    r"\1, \2\3",
+                    core,
+                    count=1,
+                )
         if emo == "junoon" and not has_question and (intensity_low in ("balanced", "expressive")) and is_misra_e_sani and not core.endswith(("!", "।", "۔")):
             return f"{core}!"
         if not has_question and not core.endswith(("!", "।", "۔", ".")):
@@ -609,11 +931,17 @@ def compute_emotion_prosody(
     manual_speed: Optional[float] = None,
     manual_pitch: Optional[int] = None,
     base_vol: int = 0,
+    text_hint: Optional[str] = None,
+    clause_index: int = 0,
+    clause_count: int = 1,
+    stanza_index: int = 0,
+    total_stanzas: int = 1,
 ) -> EmotionProsodyResult:
     """
     Layer 1 Relative Prosody Composition:
-    Combines `persona.base_prosody + manual_slider_offset + emotion.delta`
-    and clamps strictly within Edge-TTS safe neural bounds:
+    Combines `persona.base_prosody + manual_slider_offset + emotion.delta` (plus optional
+    poetic phrase affect contour when `text_hint` is supplied) and clamps strictly within
+    Edge-TTS safe neural bounds:
       - `final_rate`:   [-35%, +20%]
       - `final_pitch`:  [-14Hz, +10Hz]
       - `final_volume`: [-15%, +15%]
@@ -627,12 +955,25 @@ def compute_emotion_prosody(
     line_pitch_delta = prof.get("l2_pitch", 0) if is_misra_e_sani else prof.get("l1_pitch", 0)
     line_vol_delta = prof.get("l2_vol", 0) if is_misra_e_sani else prof.get("l1_vol", 0)
 
+    affect: Dict[str, Any] = {}
+    if emo != "neutral" and (text_hint is not None or clause_count > 1 or total_stanzas > 1):
+        affect = analyze_phrase_human_affect(
+            text_hint or "",
+            emo,
+            is_misra_e_sani=is_misra_e_sani,
+            clause_index=clause_index,
+            clause_count=clause_count,
+            stanza_index=stanza_index,
+            total_stanzas=total_stanzas,
+            intensity_key=intensity_key,
+        )
+
     if emo == "neutral":
         e_rate, e_pitch, e_vol = 0, 0, 0
     else:
-        e_rate = int(round((prof.get("rate", 0) + line_rate_delta) * intensity_scale))
-        e_pitch = int(round((prof.get("pitch", 0) + line_pitch_delta) * intensity_scale))
-        e_vol = int(round((prof.get("vol", 0) + line_vol_delta) * intensity_scale))
+        e_rate = int(round((prof.get("rate", 0) + line_rate_delta) * intensity_scale)) + int(affect.get("rate_nudge", 0))
+        e_pitch = int(round((prof.get("pitch", 0) + line_pitch_delta) * intensity_scale)) + int(affect.get("pitch_nudge", 0))
+        e_vol = int(round((prof.get("vol", 0) + line_vol_delta) * intensity_scale)) + int(affect.get("vol_nudge", 0))
 
     # User slider offset relative to 1.00x / 0Hz
     req_speed = float(manual_speed) if manual_speed is not None else 1.00
@@ -657,7 +998,13 @@ def compute_emotion_prosody(
     pitch_str = f"{final_pitch:+d}Hz"
     vol_str = f"{final_vol:+d}%"
 
-    caesura_ms, misra_ms, sher_ms = get_emotion_pause_timings(emo, intensity_key)
+    stanza_prog = affect.get("stanza_progress") if affect else None
+    caesura_ms, misra_ms, sher_ms = get_emotion_pause_timings(
+        emo,
+        intensity_key,
+        stanza_progress=stanza_prog,
+        affect=affect or None,
+    )
     pause_mult = round(misra_ms / 750.0, 2) if emo != "neutral" else 1.00
     post_gain = 0.0 if emo == "neutral" else round(float(prof.get("post_gain", 0.0)) * intensity_scale, 2)
 
@@ -684,7 +1031,302 @@ def compute_emotion_prosody(
         caesura_pause_ms=caesura_ms,
         misra_pause_ms=misra_ms,
         sher_pause_ms=sher_ms,
+        affect=affect,
+        breath_style=str(affect.get("breath_style") or ("none" if emo == "neutral" else "warm_inhale")),
     )
+
+
+def _bandpass_vocal_tract(arr: np.ndarray, low_hz: float, high_hz: float, sr: int = 44100) -> np.ndarray:
+    """Stable zero-NaN 2nd-order SOS bandpass filter modeling human vocal tract formants."""
+    if len(arr) < 24:
+        return arr
+    nyq = 0.5 * sr
+    lo = max(25.0, float(low_hz)) / nyq
+    hi = min(nyq * 0.94, float(high_hz)) / nyq
+    if lo >= hi:
+        return arr
+    if _scipy_signal is not None:
+        sos = _scipy_signal.butter(2, [lo, hi], btype="band", output="sos")
+        return _scipy_signal.sosfilt(sos, arr)
+    # Minimal moving-average fallback if scipy absent
+    k = max(3, int(sr / max(200.0, high_hz)))
+    return np.convolve(arr, np.ones(k) / k, mode="same")
+
+
+def synthesize_human_breath(
+    breath_style: str = "warm_inhale",
+    duration_ms: int = 220,
+    intensity_key: str = "balanced",
+    seed_text: str = "",
+    sample_rate: int = 44100,
+) -> AudioSegment:
+    """
+    Synthesizes an organic, warm close-mic human breath / poetic sigh (`heavy_sigh`,
+    `midnight_sigh`, `catch_breath`, `anxious_gasp`, `sufi_exhale`, `warm_inhale`, etc.)
+    shaped by pharyngeal/oral vocal-tract formants (never raw harsh white noise).
+    Kept at authentic soft studio breath levels (~-38dBFS RMS) so pauses read naturally
+    while rhythmic VAD still treats inter-line gaps accurately as waqfa pauses.
+    """
+    dur = max(0, int(duration_ms))
+    if not breath_style or breath_style == "none" or dur < 75:
+        return AudioSegment.silent(duration=dur, frame_rate=sample_rate).set_channels(1)
+
+    n = int(round(sample_rate * (dur / 1000.0)))
+    if n < 32:
+        return AudioSegment.silent(duration=dur, frame_rate=sample_rate).set_channels(1)
+
+    scale = EMOTION_INTENSITY_SCALES.get((intensity_key or "balanced").strip().lower(), 1.0)
+    seed = zlib.crc32(f"{breath_style}|{dur}|{seed_text}".encode("utf-8")) & 0xFFFFFFFF
+    rng = np.random.default_rng(seed)
+    raw = rng.standard_normal(n).astype(np.float64)
+
+    chest = _bandpass_vocal_tract(raw, 165.0, 470.0, sample_rate)
+    throat = _bandpass_vocal_tract(raw, 650.0, 1700.0, sample_rate)
+    air = _bandpass_vocal_tract(raw, 1900.0, 3200.0, sample_rate)
+
+    u = np.linspace(0.0, 1.0, n, endpoint=False)
+    style = breath_style.strip().lower()
+
+    if style == "heavy_sigh":
+        shaped = 0.62 * chest + 0.32 * throat + 0.07 * air
+        env = np.sin(np.pi * (u ** 0.55)) * np.exp(-1.75 * u)
+        target_rms = 0.0058 * min(1.25, max(0.65, scale))
+    elif style == "midnight_sigh":
+        shaped = 0.58 * chest + 0.34 * throat + 0.11 * air
+        env = np.sin(np.pi * (u ** 0.62)) * np.exp(-1.45 * u)
+        target_rms = 0.0054 * min(1.25, max(0.65, scale))
+    elif style == "sufi_exhale":
+        shaped = 0.66 * chest + 0.28 * throat + 0.06 * air
+        env = np.sin(np.pi * u) ** 1.35
+        target_rms = 0.0052 * min(1.25, max(0.65, scale))
+    elif style == "catch_breath":
+        shaped = 0.36 * chest + 0.48 * throat + 0.16 * air
+        env = (u ** 1.25) * (np.sin(np.pi * u) ** 0.70)
+        target_rms = 0.0068 * min(1.25, max(0.65, scale))
+    elif style == "anxious_gasp":
+        shaped = 0.32 * chest + 0.50 * throat + 0.18 * air
+        t_sec = u * (dur / 1000.0)
+        flutter = 1.0 + 0.24 * np.sin(2.0 * np.pi * 11.2 * t_sec)
+        env = (np.sin(np.pi * (u ** 0.75)) ** 0.90) * flutter
+        target_rms = 0.0062 * min(1.25, max(0.65, scale))
+    else:  # warm_inhale, bright_inhale, measured_inhale
+        shaped = 0.48 * chest + 0.40 * throat + 0.12 * air
+        env = (np.sin(np.pi * u) ** 1.25) * (0.65 + 0.35 * u)
+        target_rms = 0.0045 * min(1.25, max(0.65, scale))
+
+    # Enforce smooth 18ms edge taper so insertion into silent gaps never clicks
+    edge_n = min(n // 4, int(sample_rate * 0.018))
+    if edge_n > 2:
+        taper = 0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, edge_n)))
+        env[:edge_n] *= taper
+        env[-edge_n:] *= taper[::-1]
+
+    sig = shaped * env
+    cur_rms = float(np.sqrt(np.mean(sig * sig))) if n > 0 else 0.0
+    if cur_rms > 1e-9:
+        sig = sig * (target_rms / cur_rms)
+
+    pcm = np.clip(sig * 32767.0, -32767.0, 32767.0).astype(np.int16)
+    return AudioSegment(pcm.tobytes(), frame_rate=sample_rate, sample_width=2, channels=1)
+
+
+def create_emotional_pause_segment(
+    duration_ms: int,
+    emotion_key: Optional[str],
+    intensity_key: str = "balanced",
+    pause_type: str = "misra",
+    phrase_hint: str = "",
+) -> AudioSegment:
+    """
+    Creates an exact `duration_ms` mono 44.1kHz pause segment containing organic,
+    emotion-matched human breath/sigh placement (`sher` sighs, pre-line `misra` intakes),
+    while keeping `neutral` and brief mid-line comma pauses (`caesura`) cleanly silent.
+    """
+    dur = max(0, int(duration_ms))
+    emo = resolve_emotion_key(emotion_key)
+    base_silence = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
+    if emo == "neutral" or dur < 400 or pause_type == "caesura":
+        return base_silence
+
+    style_map = {
+        "dard": "heavy_sigh",
+        "tanhai": "midnight_sigh",
+        "ishq": "warm_inhale",
+        "junoon": "catch_breath",
+        "ruhani": "sufi_exhale",
+        "fearful": "anxious_gasp",
+        "happy": "bright_inhale",
+        "serious": "measured_inhale",
+        "narration": "measured_inhale",
+    }
+    b_style = style_map.get(emo, "none")
+    if b_style == "none":
+        return base_silence
+
+    out = base_silence
+    if pause_type == "sher" and dur >= 850:
+        # Poetic couplet resolution sigh ~110ms after finished line
+        if emo in ("dard", "tanhai", "ruhani"):
+            sigh_dur = min(330, max(190, dur // 4))
+            sigh_seg = synthesize_human_breath(
+                b_style, duration_ms=sigh_dur, intensity_key=intensity_key, seed_text=f"sher:{phrase_hint}"
+            )
+            out = out.overlay(sigh_seg, position=min(115, max(20, dur - sigh_dur - 40)))
+            # Soft intake right before starting the next couplet on deep pauses
+            if dur >= 1450:
+                intake = synthesize_human_breath(
+                    "warm_inhale", duration_ms=175, intensity_key=intensity_key, seed_text=f"in:{phrase_hint}"
+                ) - 3.0
+                out = out.overlay(intake, position=max(0, dur - 210))
+        else:
+            intake_dur = min(210, max(130, dur // 5))
+            intake = synthesize_human_breath(
+                b_style, duration_ms=intake_dur, intensity_key=intensity_key, seed_text=f"sher_in:{phrase_hint}"
+            )
+            out = out.overlay(intake, position=max(0, dur - intake_dur - 30))
+    elif pause_type == "misra" and dur >= 420:
+        intake_dur = min(200, max(125, int(dur * 0.24)))
+        intake_style = "warm_inhale" if b_style in ("heavy_sigh", "midnight_sigh", "sufi_exhale") else b_style
+        intake = synthesize_human_breath(
+            intake_style, duration_ms=intake_dur, intensity_key=intensity_key, seed_text=f"misra:{phrase_hint}"
+        ) - 2.5
+        out = out.overlay(intake, position=max(0, dur - intake_dur - 28))
+
+    # Guarantee exact duration to the millisecond
+    if len(out) > dur:
+        out = out[:dur]
+    elif len(out) < dur:
+        out = out + AudioSegment.silent(duration=dur - len(out), frame_rate=44100).set_channels(1)
+    return out
+
+
+def apply_human_phrase_expression(
+    segment: AudioSegment,
+    emotion_key: Optional[str],
+    intensity_key: str = "balanced",
+    is_misra_e_sani: bool = False,
+    affect: Optional[Dict[str, Any]] = None,
+    seed_text: str = "",
+) -> AudioSegment:
+    """
+    Time-domain human vocal micro-expression layer applied per phrase (bypassed strictly on `neutral`):
+    1. Emotional onset character (cushioned human grief/intimacy start vs chest drive on `junoon`).
+    2. Phrase-body expressive bloom and dying-breath tail decay (*lehja*) without hurting closing consonants.
+    3. Voiced-gated glottal aspiration texture (`tanhai`/`dard`/`ishq`/`fearful`) locked to vocal energy
+       (zero noise in silent gaps).
+    4. Subtle organic amplitude tremor on tense `fearful` & heartbroken `expressive` `dard` endings.
+    """
+    emo = resolve_emotion_key(emotion_key)
+    if emo == "neutral" or len(segment) < 180:
+        return segment
+
+    seg = segment.set_frame_rate(44100).set_channels(1)
+    sr = 44100
+    raw_i16 = np.array(seg.get_array_of_samples(), dtype=np.float64)
+    n = len(raw_i16)
+    if n < int(0.18 * sr):
+        return segment
+
+    x = raw_i16 / 32768.0
+    # 25ms RMS speech activity envelope
+    win = max(64, int(0.025 * sr))
+    env = np.sqrt(np.maximum(0.0, np.convolve(x * x, np.ones(win) / win, mode="same")))
+    peak_env = float(np.max(env))
+    if peak_env < 1e-4:
+        return segment
+
+    active_mask = env > (0.08 * peak_env)
+    active_idx = np.flatnonzero(active_mask)
+    if len(active_idx) < int(0.14 * sr):
+        return segment
+    idx0, idx1 = int(active_idx[0]), int(active_idx[-1]) + 1
+    active_len = idx1 - idx0
+
+    aff = dict(affect or {})
+    if not aff:
+        aff = analyze_phrase_human_affect(
+            seed_text or "",
+            emo,
+            is_misra_e_sani=is_misra_e_sani,
+            intensity_key=intensity_key,
+        )
+
+    gain = np.ones(n, dtype=np.float64)
+
+    # 1. Onset articulation (cushioned grief/velvet start OR assertive chest attack)
+    onset_fade_ms = int(aff.get("onset_fade_ms", 0) or 0)
+    if onset_fade_ms >= 22:
+        fade_n = min(active_len // 3, int(sr * (onset_fade_ms / 1000.0)))
+        if fade_n > 16:
+            curve = 0.56 + 0.44 * (0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 1.0, fade_n))))
+            gain[idx0:idx0 + fade_n] *= curve
+    elif aff.get("onset_punch"):
+        punch_n = min(active_len // 2, int(sr * 0.24))
+        if punch_n > 32:
+            pu = np.linspace(0.0, 1.0, punch_n)
+            gain[idx0:idx0 + punch_n] *= (1.0 + 0.095 * np.sin(np.pi * pu))
+
+    # 2. Mid-phrase expressive vocal swell
+    mid_swell_db = float(aff.get("mid_swell_db", 0.0) or 0.0)
+    if mid_swell_db > 0.05 and active_len > int(0.45 * sr):
+        s_a = idx0 + int(active_len * 0.18)
+        s_b = idx0 + int(active_len * 0.72)
+        if s_b - s_a > 32:
+            swell_lin = (10.0 ** (min(1.6, mid_swell_db) / 20.0)) - 1.0
+            su = np.linspace(0.0, 1.0, s_b - s_a)
+            gain[s_a:s_b] *= (1.0 + swell_lin * np.sin(np.pi * su))
+
+    # 3. Expressive dying-breath tail decay (*lehja* resolution fade; min floor preserves final consonant)
+    tail_decay_db = float(aff.get("tail_decay_db", 0.0) or 0.0)
+    if tail_decay_db < -0.25 and active_len > int(0.50 * sr):
+        tail_n = int(active_len * 0.30)
+        t_start = max(idx0, idx1 - tail_n)
+        span = idx1 - t_start
+        if span > 32:
+            end_lin = max(0.64, 10.0 ** (max(-3.9, tail_decay_db) / 20.0))
+            tu = np.linspace(0.0, 1.0, span)
+            fade_curve = 1.0 - (1.0 - end_lin) * (0.5 * (1.0 - np.cos(np.pi * tu)))
+            gain[t_start:idx1] *= fade_curve
+            if idx1 < n:
+                gain[idx1:] *= end_lin
+
+    # 4. Organic voiced micro-tremor (nervous apprehension or subtle emotional catch on endings)
+    tremor = float(aff.get("tremor", 0.0) or 0.0)
+    if tremor > 0.005:
+        voiced_gate = np.clip((env / peak_env - 0.16) / 0.32, 0.0, 1.0)
+        t_sec = np.arange(n, dtype=np.float64) / sr
+        irr_lfo = 0.55 * np.sin(2.0 * np.pi * 5.15 * t_sec) + 0.45 * np.sin(2.0 * np.pi * 8.35 * t_sec + 0.7)
+        if emo == "dard":
+            # Only near the heartbreaking closing 45% of the phrase
+            tail_window = np.zeros(n, dtype=np.float64)
+            t_on = idx0 + int(active_len * 0.52)
+            if idx1 > t_on:
+                tail_window[t_on:idx1] = np.linspace(0.0, 1.0, idx1 - t_on)
+            gain *= (1.0 - tremor * 0.5 * (1.0 - irr_lfo) * voiced_gate * tail_window)
+        else:
+            gain *= (1.0 - tremor * 0.5 * (1.0 - irr_lfo) * voiced_gate)
+
+    y = x * gain
+
+    # 5. Voiced-gated aspiration breathiness (*sargoshi* closeness — strictly silent during pauses)
+    breathiness = float(aff.get("breathiness", 0.0) or 0.0)
+    if breathiness > 0.002:
+        seed = zlib.crc32(f"asp:{emo}:{seed_text}:{n}".encode("utf-8")) & 0xFFFFFFFF
+        rng = np.random.default_rng(seed)
+        raw_air = rng.standard_normal(n).astype(np.float64)
+        vocal_air = _bandpass_vocal_tract(raw_air, 720.0, 2450.0, sr)
+        air_rms = float(np.sqrt(np.mean(vocal_air * vocal_air)))
+        if air_rms > 1e-9:
+            vocal_air /= air_rms
+            v_gate = np.clip((env / peak_env - 0.12) / 0.30, 0.0, 1.0)
+            y = y + (vocal_air * env * v_gate * (breathiness * 1.45))
+
+    max_abs = float(np.max(np.abs(y)))
+    if max_abs > 0.96:
+        y = y * (0.96 / max_abs)
+
+    pcm_out = np.clip(y * 32767.0, -32767.0, 32767.0).astype(np.int16)
+    return AudioSegment(pcm_out.tobytes(), frame_rate=sr, sample_width=2, channels=seg.channels)
 
 
 def find_emotion_clone_clip(slug: str, emotion: str) -> Optional[Path]:

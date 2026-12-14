@@ -128,6 +128,10 @@ _URDU_TO_HINDI_EXACT: Dict[str, str] = {
     "درد": "दर्द",
     "رہ": "रह",
     "روح": "रूह",
+    "شعر": "शे'र",
+    "شعروں": "शे'रों",
+    "شیر": "शेर",
+    "شیروں": "शेरों",
 }
 
 # Poetic Devanagari -> Clean reader-friendly Roman Hinglish (distinct from TTS-only phonetic hacks)
@@ -451,6 +455,8 @@ def _convert_line_to_urdu(line: str, source_profile: Dict[str, Any], warnings: L
 
     if _DEVANAGARI_RE.search(work):
         work = canonicalize_poetic_devanagari(work)
+        work = re.sub(r"(?<![\u0900-\u097F])शे['\u2019\u02BC]रों(?![\u0900-\u097F])", "شعروں", work)
+        work = re.sub(r"(?<![\u0900-\u097F])शे['\u2019\u02BC]र(?![\u0900-\u097F])", "شعر", work)
 
         def _repl_hi(m: re.Match) -> str:
             tok = _nfc(m.group(0))

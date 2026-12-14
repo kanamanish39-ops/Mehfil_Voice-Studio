@@ -111,6 +111,9 @@ _URDU_EXTRA_VOCALIZED: Dict[str, str] = {
     "کاش": "کاش",
     "سناؤں": "سُناؤں",
     "جاؤں": "جاؤں",
+    "شعر": "شِعْر",
+    "شعروں": "شِعْروں",
+    "شیر": "شیر",
 }
 
 _LEXICON_LOCK = threading.RLock()
@@ -846,6 +849,7 @@ class PoetryTalaffuzTutor:
             if _HAS_UR_RE.search(dev_kavya_src) or _HAS_LAT_RE.search(dev_kavya_src):
                 conv_k = convert_script(dev_kavya_src, target_mode="hindi", apply_memory_check=False)
                 dev_kavya_src = DEFAULT_CLEANER.clean(conv_k.get("converted_text") or dev_kavya_src)
+            dev_kavya_src = re.sub(r"(?<![\u0900-\u097F])शे['\u2019\u02BC]र(ों)?(?![\u0900-\u097F])", lambda m: f"शेर{m.group(1) or ''}", dev_kavya_src)
             dev_kavya, _ = assert_native_recitation_script(
                 dev_kavya_src,
                 target_script="hindi",
@@ -895,6 +899,7 @@ class PoetryTalaffuzTutor:
                 is_misra_e_sani=is_misra_e_sani,
                 retune_phonetics=retune_phonetics,
             )
+            wire_tts_text = re.sub(r"(?<![\u0900-\u097F])शे['\u2019\u02BC]र(ों)?(?![\u0900-\u097F])", lambda m: f"शेर{m.group(1) or ''}", wire_tts_text)
             wire_tts_text, _ = assert_native_recitation_script(
                 wire_tts_text,
                 target_script="hindi",

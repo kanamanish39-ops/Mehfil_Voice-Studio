@@ -8,6 +8,7 @@ import uuid
 import hashlib
 import asyncio
 import subprocess
+import unicodedata
 from pathlib import Path
 from typing import Optional, Tuple, Dict, Any, List
 import requests
@@ -27,7 +28,9 @@ from backend.config import (
 
 OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
 from backend.emotion_engine import (
+    apply_human_phrase_expression,
     compute_emotion_prosody,
+    create_emotional_pause_segment,
     get_emotion_acoustic_profile,
     get_emotion_pause_timings,
     get_emotion_profile,
@@ -398,6 +401,83 @@ async def _collect_edge_tts_stream(
     raise RuntimeError(f"Edge-TTS failed to synthesize line '{text[:30]}...' with voice '{voice}': {last_err}")
 
 
+def _strip_urdu_hindi_diacritics_for_wb(token: str) -> str:
+    s = re.sub(r"[\u064B-\u065F\u0670'\u2019\u02BC]", "", token or "")
+    s = unicodedata.normalize("NFC", s)
+    return re.sub(r"[^\w\u0900-\u097F\u0600-\u06FF]", "", s).strip().lower()
+
+
+def _apply_emphasis_micro_breath_pcm(
+    pcm: AudioSegment,
+    wbs: List[Dict[str, Any]],
+    emphasis_words: Optional[List[str]],
+    breath_ms: int = 118,
+) -> AudioSegment:
+    """
+    Inserts a delicate 115-120ms anticipation micro-breath cleanly at a low-energy word
+    boundary right before the primary emphasis word (`emphasis_words[0]`) and adds a
+    gentle +1.1dB organic focal lift, without ever slicing mid-vowel.
+    """
+    if not wbs or not emphasis_words or len(pcm) < 350:
+        return pcm
+
+    import numpy as np
+
+    norm_targets = {_strip_urdu_hindi_diacritics_for_wb(w) for w in emphasis_words if _strip_urdu_hindi_diacritics_for_wb(w)}
+    if not norm_targets:
+        return pcm
+
+    match_wb = None
+    for wb in wbs:
+        wtok = _strip_urdu_hindi_diacritics_for_wb(wb.get("text", ""))
+        off = float(wb.get("offset_ms", 0.0) or 0.0)
+        if wtok and wtok in norm_targets and off >= 95.0:
+            match_wb = wb
+            break
+
+    if match_wb is None:
+        return pcm
+
+    sr = pcm.frame_rate
+    raw = np.array(pcm.get_array_of_samples(), dtype=np.float64)
+    total_ms = len(pcm)
+    target_off_ms = int(round(float(match_wb["offset_ms"])))
+    target_dur_ms = max(120, int(round(float(match_wb.get("duration_ms") or 220))))
+    if target_off_ms >= total_ms - 80:
+        return pcm
+
+    # Search quietest 12ms energy valley inside [target_off_ms - 45, target_off_ms + 4]
+    w_a = max(25, target_off_ms - 45)
+    w_b = min(total_ms - 25, target_off_ms + 4)
+    if w_b <= w_a + 12:
+        return pcm
+
+    win_n = max(64, int(sr * 0.012))
+    best_split_ms = w_a
+    best_rms = 1e18
+    for ms_cand in range(w_a, w_b, 4):
+        s_idx = int(ms_cand * sr / 1000.0)
+        seg_slice = raw[max(0, s_idx - win_n // 2):min(len(raw), s_idx + win_n // 2)]
+        if len(seg_slice) == 0:
+            continue
+        rms = float(np.sqrt(np.mean(seg_slice * seg_slice)))
+        if rms < best_rms:
+            best_rms = rms
+            best_split_ms = ms_cand
+
+    pre = pcm[:best_split_ms].fade_out(8)
+    post = pcm[best_split_ms:].fade_in(8)
+    gap = AudioSegment.silent(duration=breath_ms, frame_rate=sr).set_channels(pcm.channels)
+
+    # Gentle +1.1 dB highlight across the emphasized word after micro-breath
+    hl_end = min(len(post), target_dur_ms + 30)
+    if hl_end > 40:
+        post_head = post[:hl_end].apply_gain(1.1)
+        post = post_head.append(post[hl_end:], crossfade=12) if len(post) > hl_end + 20 else post_head
+
+    return pre + gap + post
+
+
 async def synthesize_phrase_edge_tts(
     text: str,
     voice: str,
@@ -410,7 +490,9 @@ async def synthesize_phrase_edge_tts(
     rate_str: Optional[str] = None,
     pitch_str: Optional[str] = None,
     volume_str: Optional[str] = None,
-    source_text: Optional[str] = None
+    source_text: Optional[str] = None,
+    emphasis_words: Optional[List[str]] = None,
+    enable_micro_breath: bool = False,
 ) -> AudioSegment:
     """
     Safe-Zone Pure Neural Synthesis:
@@ -418,7 +500,8 @@ async def synthesize_phrase_edge_tts(
        to eliminate neural vocoder crackle, phoneme warble, and robotization.
     2. For Urdu voices with bare 'کھل*' vs 'کھل/خِل' homographs (Salman, Asad, Uzma), disambiguates
        intended /kʰʊl/ words via concurrent WordBoundary onset splicing from 'کھلا'.
-    3. Strips dead air while preserving an 85ms room tail.
+    3. Optionally inserts a 115-120ms anticipation micro-breath before punchline emphasis words.
+    4. Strips dead air while preserving an 85ms room tail.
     """
     if rate_str is None or pitch_str is None:
         safe_rate_pct, safe_pitch_hz, _, _ = clamp_neural_safe_zone(target_speed, target_pitch_semitones)
@@ -436,6 +519,7 @@ async def synthesize_phrase_edge_tts(
         source_context=source_text or "",
     )
 
+    want_emp_wb = bool(enable_micro_breath and emphasis_words)
     donor_text, khul_plan = _plan_urdu_khul_replacements(text, source_text, voice)
     if khul_plan and donor_text != text:
         (t_bytes, t_wbs), (d_bytes, d_wbs) = await asyncio.gather(
@@ -448,12 +532,16 @@ async def synthesize_phrase_edge_tts(
         spliced = _splice_khul_onsets_pcm(target_pcm, donor_pcm, t_wbs, d_wbs, khul_plan)
         if spliced is not None:
             return strip_dead_air_silence(spliced, keep_tail_ms=90, silence_thresh=-48)
+        if want_emp_wb:
+            target_pcm = _apply_emphasis_micro_breath_pcm(target_pcm, t_wbs, emphasis_words or [])
         return strip_dead_air_silence(target_pcm, keep_tail_ms=90, silence_thresh=-48)
 
-    audio_bytes, _ = await _collect_edge_tts_stream(
-        text, voice, rate_str, pitch_str, safe_volume_str, want_wb=False, max_retries=max_retries
+    audio_bytes, wbs = await _collect_edge_tts_stream(
+        text, voice, rate_str, pitch_str, safe_volume_str, want_wb=want_emp_wb, max_retries=max_retries
     )
     raw_segment = standardize_pcm_44100_mono(audio_bytes, input_format="mp3")
+    if want_emp_wb and wbs:
+        raw_segment = _apply_emphasis_micro_breath_pcm(raw_segment, wbs, emphasis_words or [])
     return strip_dead_air_silence(raw_segment, keep_tail_ms=90, silence_thresh=-48)
 
 
@@ -649,10 +737,13 @@ def compute_tts_cache_key(
     script_mode: Optional[str] = None,
     is_sample: bool = False,
     retune_phonetics: bool = False,
+    flow_director_enabled: bool = True,
+    spelling_override_signature: str = "",
 ) -> str:
     """
     Deterministic cache key encompassing script text, voice, resolved emotion ID,
-    intensity, speed, pitch, soundscape, and mode so emotion switches never reuse stale audio.
+    intensity, speed, pitch, soundscape, flow director toggle, and spelling overrides
+    so toggles or spelling actions never reuse stale audio.
     """
     resolved_em = resolve_emotion_key(emotion_id)
     payload = {
@@ -668,6 +759,9 @@ def compute_tts_cache_key(
         "script_mode": str(script_mode or "").strip().lower(),
         "is_sample": bool(is_sample),
         "retune": bool(retune_phonetics),
+        "flow_director": bool(flow_director_enabled),
+        "spelling_sig": str(spelling_override_signature or ""),
+        "emotion_ver": "human_v2",
     }
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     return digest[:20]
@@ -699,6 +793,7 @@ async def synthesize_single_pass(
     script_mode: Optional[str] = None,
     requested_voice_key: Optional[str] = None,
     retune_phonetics: bool = False,
+    flow_director_enabled: bool = True,
 ) -> Tuple[AudioSegment, List[AudioSegment], List[AudioSegment], List[Dict[str, str]], float]:
     """
     Renders one full recitation pass using the hard-wired voice profile & compiler,
@@ -742,6 +837,9 @@ async def synthesize_single_pass(
     use_paired_src = bool(src_lines) and (len(src_lines) == phrase_units_total)
     phrase_idx = 0
     render_proof_logged = False
+    last_affect: Optional[Dict[str, Any]] = None
+    last_stanza_progress: Optional[float] = None
+    last_phrase_hint: str = ""
 
     for unit in units:
         utype = unit.get("type")
@@ -811,27 +909,47 @@ async def synthesize_single_pass(
                 line_pitch = max(-7, min(6, effective_pitch + extra_line_pitch))
             else:
                 line_pitch = max(-10, min(10, effective_pitch + extra_line_pitch))
-            prosody_res = compute_emotion_prosody(
-                emotion_key=emotion_key,
-                intensity_key=emotion_intensity,
-                is_misra_e_sani=is_misra_e_sani,
-                base_rate=v_rate,
-                base_pitch=v_pitch,
-                manual_speed=line_speed,
-                manual_pitch=line_pitch,
-                base_vol=0,
-            )
-            rate_str = prosody_res.rate_str
-            pitch_str = prosody_res.pitch_str
-            vol_str = getattr(prosody_res, "vol_str", "+0%")
-            last_pause_mult = prosody_res.pause_mult
+            flow_rate_off = int(unit.get("flow_rate_offset_pct", 0) or 0) if flow_director_enabled else 0
+            flow_pitch_off = int(unit.get("flow_pitch_offset_hz", 0) or 0) if flow_director_enabled else 0
+            if is_kavya_persona(synth_profile_info) and resolved_synth_emotion == "neutral":
+                flow_rate_off, flow_pitch_off = 0, 0
 
-            use_xtts_runtime = bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"
             raw_bridge_line = (
                 hint_line
                 if use_paired_src
                 else (src_lines[min(phrase_idx - 1, len(src_lines) - 1)] if src_lines else text)
             )
+            prosody_res = compute_emotion_prosody(
+                emotion_key=emotion_key,
+                intensity_key=emotion_intensity,
+                is_misra_e_sani=is_misra_e_sani,
+                base_rate=v_rate + flow_rate_off,
+                base_pitch=v_pitch + flow_pitch_off,
+                manual_speed=line_speed,
+                manual_pitch=line_pitch,
+                base_vol=0,
+                text_hint=raw_bridge_line or text,
+                clause_index=int(unit.get("clause_index", 0) or 0),
+                clause_count=int(unit.get("clause_count", 1) or 1),
+                stanza_index=int(unit.get("stanza_index", 0) or 0),
+                total_stanzas=int(unit.get("total_stanzas", 1) or 1),
+            )
+            micro_breath_words = list(unit.get("micro_breaths_before") or [])
+            allow_micro_breath = bool(
+                flow_director_enabled
+                and micro_breath_words
+                and not (is_kavya_persona(synth_profile_info) and resolved_synth_emotion == "neutral")
+            )
+            rate_str = prosody_res.rate_str
+            pitch_str = prosody_res.pitch_str
+            vol_str = getattr(prosody_res, "vol_str", "+0%")
+            last_pause_mult = prosody_res.pause_mult
+            last_affect = getattr(prosody_res, "affect", None) or None
+            if last_affect is not None:
+                last_stanza_progress = last_affect.get("stanza_progress")
+            last_phrase_hint = raw_bridge_line or text
+
+            use_xtts_runtime = bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"
             log_voice_id = requested_voice_key or acoustic_voice_info.get("id") or actual_voice
 
             # Mandatory Pre-TTS Hard Gate: block any >5% Latin/Hinglish payload before ANY TTS engine runs
@@ -1004,10 +1122,21 @@ async def synthesize_single_pass(
                     pitch_str=pitch_str,
                     volume_str=vol_str,
                     is_misra_e_sani=is_misra_e_sani,
-                    source_text=hint_line or text
+                    source_text=hint_line or text,
+                    emphasis_words=micro_breath_words,
+                    enable_micro_breath=allow_micro_breath,
                 )
 
             phrase_audio = phrase_audio.set_frame_rate(44100).set_channels(1)
+            if resolved_synth_emotion != "neutral":
+                phrase_audio = apply_human_phrase_expression(
+                    phrase_audio,
+                    emotion_key=resolved_synth_emotion,
+                    intensity_key=emotion_intensity,
+                    is_misra_e_sani=is_misra_e_sani,
+                    affect=last_affect,
+                    seed_text=last_phrase_hint or text,
+                )
 
             if is_misra_e_sani:
                 even_segments.append(phrase_audio)
@@ -1022,8 +1151,28 @@ async def synthesize_single_pass(
         elif utype == "pause":
             pause_type = unit.get("pause_type", "misra")
             explicit_dur = unit.get("duration_ms")
-            if resolved_synth_emotion != "neutral":
-                emo_c_ms, emo_m_ms, emo_s_ms = get_emotion_pause_timings(resolved_synth_emotion, emotion_intensity)
+            preserve_flow = bool(unit.get("preserve_flow_duration") and explicit_dur is not None)
+            if preserve_flow:
+                dur = max(120, min(2900, int(explicit_dur)))
+                if pause_type not in ("caesura", "enjambment"):
+                    dur = max(140, min(2900, int(round(dur * voice_waqfa_scale * prof_waqfa_scale))))
+                if resolved_synth_emotion != "neutral" and pause_type not in ("caesura", "enjambment") and dur >= 400:
+                    pause_seg = create_emotional_pause_segment(
+                        duration_ms=dur,
+                        emotion_key=resolved_synth_emotion,
+                        intensity_key=emotion_intensity,
+                        pause_type=pause_type,
+                        phrase_hint=str(unit.get("phrase_hint") or last_phrase_hint or ""),
+                    )
+                else:
+                    pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
+            elif resolved_synth_emotion != "neutral":
+                emo_c_ms, emo_m_ms, emo_s_ms = get_emotion_pause_timings(
+                    resolved_synth_emotion,
+                    emotion_intensity,
+                    stanza_progress=last_stanza_progress,
+                    affect=last_affect,
+                )
                 if pause_type == "caesura":
                     dur = emo_c_ms
                 elif pause_type == "misra":
@@ -1031,6 +1180,13 @@ async def synthesize_single_pass(
                 else:
                     dur = emo_s_ms
                 dur = max(150, min(2900, int(round(dur * voice_waqfa_scale * prof_waqfa_scale))))
+                pause_seg = create_emotional_pause_segment(
+                    duration_ms=dur,
+                    emotion_key=resolved_synth_emotion,
+                    intensity_key=emotion_intensity,
+                    pause_type=pause_type,
+                    phrase_hint=str(unit.get("phrase_hint") or last_phrase_hint or ""),
+                )
             else:
                 if pause_type == "caesura":
                     dur = int(explicit_dur or voice_prof_sig.get("caesura_pause_override") or 300)
@@ -1040,7 +1196,7 @@ async def synthesize_single_pass(
                     dur = int(explicit_dur or voice_prof_sig.get("sher_pause_override") or preset.get("sher_pause_ms", 1400))
 
                 dur = max(180, min(2900, int(dur * last_pause_mult * voice_waqfa_scale * prof_waqfa_scale)))
-            pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
+                pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
             assembled_audio = assembled_audio + pause_seg
 
     # Final vocal decay and room settling tail
@@ -1075,6 +1231,10 @@ async def synthesize_shayari_pipeline(
     script_mode: Optional[str] = None,
     pre_applied_memory: Optional[List[Dict[str, Any]]] = None,
     retune_phonetics: bool = False,
+    flow_director_enabled: bool = True,
+    flow_plan: Optional[Dict[str, Any]] = None,
+    spelling_healer: Optional[Dict[str, Any]] = None,
+    spelling_override_signature: str = "",
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Pure Neural Shayari Recitation Pipeline:
@@ -1400,6 +1560,8 @@ async def synthesize_shayari_pipeline(
         script_mode=norm_script_mode,
         is_sample=is_sample,
         retune_phonetics=use_retune,
+        flow_director_enabled=flow_director_enabled,
+        spelling_override_signature=spelling_override_signature,
     )
 
     emotion_prof_meta = get_emotion_profile(resolved_emotion)
@@ -1449,6 +1611,10 @@ async def synthesize_shayari_pipeline(
         "soundscape_id": effective_soundscape or "none",
         "soundscape_volume": effective_volume,
         "auto_duck": effective_duck,
+        "flow_director_enabled": bool(flow_director_enabled),
+        "poem_structure": (flow_plan or {}).get("poem_structure"),
+        "flow_plan": flow_plan,
+        "spelling_healer": spelling_healer,
         "badge_text": f"Voice: {voice_info.get('name', actual_voice)} | 🎭 {emotion_prof_meta.get('name', resolved_emotion)} ({emotion_intensity}) | ⏱️ {effective_speed:.2f}x | 🎵 {effective_pitch:+d}Hz"
     }
 
@@ -1470,6 +1636,7 @@ async def synthesize_shayari_pipeline(
         script_mode=norm_script_mode,
         requested_voice_key=voice_key,
         retune_phonetics=use_retune,
+        flow_director_enabled=flow_director_enabled,
     )
 
     # De-duplicate applied phonetics (merging upstream Pronunciation Memory middleware records)

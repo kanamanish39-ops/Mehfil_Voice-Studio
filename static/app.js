@@ -303,40 +303,40 @@ const CRIKK_12_EMOTIONS = {
     shortLabel: "दर्द",
     badge: "🥀 दर्द",
     icon: "🥀",
-    title: "Dard / Melancholy (दर्द) — Slow cadence (-14%/-5Hz), deep pauses & intimate reverb",
-    methodDesc: "दर्द • Slow Cadence • Deep Pauses (1.85s) • Intimate Reverb"
+    title: "Dard / Melancholy (दर्द) — Slow cadence (-14%/-5Hz), human sighs, trailing tail fade & intimate reverb",
+    methodDesc: "दर्द • Slow Cadence • Human Sighs • Soft Tail Fade & Reverb"
   },
   ishq: {
     name: "इश्क़ • Ishq",
     shortLabel: "इश्क़",
     badge: "❤️ इश्क़",
     icon: "❤️",
-    title: "Ishq / Romantic (इश्क़) — Velvet Mehfil flow (-10%/-2Hz), gentle pauses & warm sheen",
-    methodDesc: "इश्क़ • Velvet Cadence • Flowing Pauses (1.5s) • Warm Sheen"
+    title: "Ishq / Romantic (इश्क़) — Velvet Mehfil flow (-10%/-2Hz), soft breaths, warm bloom & sheen",
+    methodDesc: "इश्क़ • Velvet Cadence • Soft Breaths • Tender Bloom & Warmth"
   },
   junoon: {
     name: "जुनून • Junoon",
     shortLabel: "जुनून",
     badge: "🔥 जुनून",
     icon: "🔥",
-    title: "Junoon / Intense (जुनून) — Commanding punch (+8%/+4Hz/+8%), crisp stops & stage presence",
-    methodDesc: "जुनून • Stage Punch (+8%/+4Hz) • Crisp Pauses (0.9s) • Bold EQ"
+    title: "Junoon / Intense (जुनून) — Commanding punch (+8%/+4Hz/+8%), catch-breaths & chest stage drive",
+    methodDesc: "जुनून • Stage Punch (+8%/+4Hz) • Catch-Breaths • Chest Drive"
   },
   tanhai: {
     name: "तन्हाई • Tanhai",
     shortLabel: "तन्हाई",
     badge: "🌙 तन्हाई",
     icon: "🌙",
-    title: "Tanhai / Midnight Intimate (तन्हाई) — Close-mic whisper (-16%/-3Hz/-10%) & heavy stillness",
-    methodDesc: "तन्हाई • Midnight Whisper • Heavy Stillness (1.85s) • Close-Mic Warmth"
+    title: "Tanhai / Midnight Intimate (तन्हाई) — Close-mic breathy whisper (-16%/-3Hz/-10%), sighs & trailing fade",
+    methodDesc: "तन्हाई • Midnight Whisper • Breathy Sighs & Trailing Decay"
   },
   ruhani: {
     name: "रूहानी • Ruhani",
     shortLabel: "रूहानी",
     badge: "🕊️ रूहानी",
     icon: "🕊️",
-    title: "Ruhani / Sufi (रूहानी) — Meditative hall resonance (-12%/-4Hz) & spacious breath pauses",
-    methodDesc: "रूहानी • Sufi Cadence • Spacious Pauses (1.7s) • Hall Reverb"
+    title: "Ruhani / Sufi (रूहानी) — Meditative hall resonance (-12%/-4Hz) & deep unhurried breaths",
+    methodDesc: "रूहानी • Sufi Cadence • Deep Breaths • Hall Reverb"
   },
   serious: {
     name: "संजीदा • Serious",
@@ -367,8 +367,8 @@ const CRIKK_12_EMOTIONS = {
     shortLabel: "ख़ौफ़",
     badge: "😨 ख़ौफ़",
     icon: "😨",
-    title: "Fearful (ख़ौफ़) — Tense apprehensive hushed breath phrasing",
-    methodDesc: "ख़ौफ़ • Apprehensive Pace • Broken Pauses • Moody Darkening"
+    title: "Fearful (ख़ौफ़) — Tense apprehensive caught breaths & organic vocal quaver",
+    methodDesc: "ख़ौफ़ • Apprehensive Pace • Caught Breaths • Vocal Quaver"
   }
 };
 
@@ -2498,6 +2498,9 @@ function onConvertedScriptEdit(lang) {
 
 function onRawScriptChanged(text) {
   if (isProgrammaticScriptSync) return;
+  if (typeof schedulePoeticFlowAnalysis === "function") {
+    schedulePoeticFlowAnalysis(false);
+  }
 
   if (isHinglishInputText(text)) {
     const prevMode = sourceMirrorMode;
@@ -2811,6 +2814,9 @@ function clearInput() {
   renderPoetryLineScopeChips();
   setSplitColumnsVisible(false);
   syncVoiceEngineToActiveScript({ render: true });
+  if (typeof resetSpellingAndFlowState === "function") {
+    resetSpellingAndFlowState();
+  }
 }
 
 // Two-Stage Formatter (Legacy stub - reciting directly from selected script)
@@ -3403,6 +3409,9 @@ function onStageLyricsEdited(value) {
   stageLyricsSyncTimer = setTimeout(() => {
     populatePoemWordChips();
     renderStagePostThumbnail();
+    if (typeof schedulePoeticFlowAnalysis === "function") {
+      schedulePoeticFlowAnalysis(true);
+    }
   }, 120);
 }
 
@@ -3565,7 +3574,10 @@ async function generateSpeech(optionsOrBypass = true) {
       retune_phonetics: retunePhonetics,
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
-      poet_handle: poetHandle || ""
+      poet_handle: poetHandle || "",
+      flow_director_enabled: (typeof flowDirectorEnabled !== "undefined" ? flowDirectorEnabled : true),
+      accepted_spelling_fixes: (typeof acceptedSpellingFixes !== "undefined" ? acceptedSpellingFixes : {}),
+      rejected_spelling_words: (typeof rejectedSpellingWords !== "undefined" ? Array.from(rejectedSpellingWords) : [])
     };
 
     const res = await fetch("/api/tts/synthesize", {
@@ -3688,6 +3700,9 @@ async function generateSpeech(optionsOrBypass = true) {
     renderActiveRulesInspector();
     updateTrainedMemoryBadge();
     loadPronunciationMemory({ silent: true });
+    if (typeof syncPoeticFlowFromMeta === "function") {
+      syncPoeticFlowFromMeta(meta);
+    }
     setTimeout(() => loadUrduTutorStatus({ silent: true }), 1400);
 
     // Populate Rhythmic Cadence Telemetry
@@ -5131,7 +5146,10 @@ async function sampleRecitation() {
       auto_duck: autoDuck,
       bypass_cache: true,
       source_script: resolved.sourceScript,
-      script_mode: resolved.scriptMode
+      script_mode: resolved.scriptMode,
+      flow_director_enabled: (typeof flowDirectorEnabled !== "undefined" ? flowDirectorEnabled : true),
+      accepted_spelling_fixes: (typeof acceptedSpellingFixes !== "undefined" ? acceptedSpellingFixes : {}),
+      rejected_spelling_words: (typeof rejectedSpellingWords !== "undefined" ? Array.from(rejectedSpellingWords) : [])
     };
 
     const res = await fetch("/api/sample", {
@@ -5146,6 +5164,9 @@ async function sampleRecitation() {
     }
 
     const data = await res.json();
+    if (typeof syncPoeticFlowFromMeta === "function") {
+      syncPoeticFlowFromMeta(data.metadata || data.playback_meta || {});
+    }
     const sampleUrl = data.sample_url || data.audio_url;
 
     // Open Quick Sample Bar
@@ -6771,4 +6792,352 @@ document.addEventListener("DOMContentLoaded", () => {
       tutorXrayTimer = setTimeout(() => refreshTutorXray(idx === 1), 320);
     });
   });
+  syncFlowDirectorToggleUI();
+  if (rawEl && rawEl.value.trim()) {
+    schedulePoeticFlowAnalysis(false);
+  }
 });
+
+// =========================================================================
+// Poetic Flow Director & Auto-Healed Spelling Interactive Controller
+// =========================================================================
+let flowDirectorEnabled = (() => {
+  try { return localStorage.getItem("mehfil_flow_director") !== "false"; } catch (e) { return true; }
+})();
+let acceptedSpellingFixes = {};
+let rejectedSpellingWords = new Set();
+let lastSpellingHealerData = null;
+let lastFlowPlanData = null;
+let spellingHealerDrawerOpen = false;
+let poeticFlowMapOpen = false;
+let poeticFlowAnalyzeTimer = null;
+let poeticFlowReqSeq = 0;
+
+function resetSpellingAndFlowState() {
+  acceptedSpellingFixes = {};
+  rejectedSpellingWords.clear();
+  lastSpellingHealerData = null;
+  lastFlowPlanData = null;
+  renderSpellingHealerStrip();
+  renderPoeticFlowMap();
+}
+
+function syncFlowDirectorToggleUI() {
+  const mainBtn = document.getElementById("flowDirectorToggleBtn");
+  const stageBtn = document.getElementById("stageFlowDirectorToggleBtn");
+  const metaBadge = document.getElementById("poeticFlowMetaBadge");
+  const on = Boolean(flowDirectorEnabled);
+  if (mainBtn) {
+    mainBtn.textContent = on ? "🎼 Flow Pacing: Auto-Director ON" : "🎼 Flow Pacing: OFF";
+    mainBtn.setAttribute("aria-pressed", String(on));
+    mainBtn.className = on
+      ? "px-2 py-0.5 rounded bg-[#9A3412]/10 hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#9A3412]/40 text-[10px] font-mono font-bold cursor-pointer transition"
+      : "px-2 py-0.5 rounded bg-[#F2E8DA] text-[#7A6858] border border-[#D6C7B2] text-[10px] font-mono font-semibold cursor-pointer transition";
+  }
+  if (stageBtn) {
+    stageBtn.textContent = on ? "🎼 Auto-Director ON" : "🎼 Flow: OFF";
+    stageBtn.setAttribute("aria-pressed", String(on));
+  }
+  if (metaBadge) {
+    const structLabel = lastFlowPlanData?.poem_structure ? ` • ${String(lastFlowPlanData.poem_structure).replace("_", " ").toUpperCase()}` : "";
+    metaBadge.textContent = `${on ? "Auto-Director ON" : "Manual Meter"}${structLabel}`;
+  }
+}
+
+function toggleFlowDirector() {
+  flowDirectorEnabled = !flowDirectorEnabled;
+  try { localStorage.setItem("mehfil_flow_director", String(flowDirectorEnabled)); } catch (e) {}
+  syncFlowDirectorToggleUI();
+  invalidateEmotionPlaybackCache(
+    flowDirectorEnabled
+      ? "Poetic Flow Auto-Director enabled — click Recite / Sample to hear holistic pacing."
+      : "Poetic Flow Auto-Director turned OFF — click Recite / Sample to apply."
+  );
+  schedulePoeticFlowAnalysis(false);
+}
+
+function togglePoeticFlowMap(forceState = null, opts = {}) {
+  const next = (forceState !== null && forceState !== undefined) ? Boolean(forceState) : !poeticFlowMapOpen;
+  poeticFlowMapOpen = next;
+  ["poeticFlowMapPanel", "stagePoeticFlowMapPanel"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle("hidden", !next);
+  });
+  ["toggleFlowMapBtn", "stageToggleFlowMapBtn"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.setAttribute("aria-expanded", String(next));
+  });
+  if (next) {
+    runPoeticFlowAnalysis({ preferStage: Boolean(opts.inStage) });
+  }
+}
+
+function toggleSpellingHealerDrawer(forceState = null, opts = {}) {
+  const next = (forceState !== null && forceState !== undefined) ? Boolean(forceState) : !spellingHealerDrawerOpen;
+  spellingHealerDrawerOpen = next;
+  ["spellingHealerDrawer", "stageSpellingHealerDrawer"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle("hidden", !next);
+  });
+  ["spellingHealerToggleBtn", "stageSpellingHealerToggleBtn"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.setAttribute("aria-expanded", String(next));
+  });
+}
+
+function syncPoeticFlowFromMeta(meta) {
+  if (!meta) return;
+  if (meta.spelling_healer) {
+    lastSpellingHealerData = meta.spelling_healer;
+    renderSpellingHealerStrip();
+  }
+  if (meta.flow_plan) {
+    lastFlowPlanData = meta.flow_plan;
+    syncFlowDirectorToggleUI();
+    renderPoeticFlowMap();
+  }
+}
+
+function schedulePoeticFlowAnalysis(preferStage = false) {
+  clearTimeout(poeticFlowAnalyzeTimer);
+  poeticFlowAnalyzeTimer = setTimeout(() => {
+    runPoeticFlowAnalysis({ preferStage });
+  }, 340);
+}
+
+async function runPoeticFlowAnalysis(opts = {}) {
+  const preferStage = Boolean(opts.preferStage);
+  const rawEl = document.getElementById("rawInput");
+  const modalEl = document.getElementById("modalLyricsBox");
+  const rawScript = (preferStage && modalEl && modalEl.value.trim())
+    ? modalEl.value.trim()
+    : ((rawEl?.value || "").trim() || (modalEl?.value || "").trim());
+  if (!rawScript) {
+    lastSpellingHealerData = null;
+    lastFlowPlanData = null;
+    renderSpellingHealerStrip();
+    renderPoeticFlowMap();
+    return;
+  }
+
+  const seq = ++poeticFlowReqSeq;
+  try {
+    const res = await fetch("/api/poetry/analyze-flow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        script: rawScript,
+        voice: selectedVoiceId || "pandit_madhur",
+        emotion: currentEmotion || "neutral",
+        emotion_intensity: currentEmotionIntensity || "balanced",
+        flow_director_enabled: flowDirectorEnabled,
+        accepted_spelling_fixes: acceptedSpellingFixes,
+        rejected_spelling_words: Array.from(rejectedSpellingWords),
+      })
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (seq !== poeticFlowReqSeq || !data.success) return;
+    lastSpellingHealerData = data.healing || null;
+    lastFlowPlanData = data.flow_plan || null;
+    syncFlowDirectorToggleUI();
+    renderSpellingHealerStrip();
+    renderPoeticFlowMap();
+  } catch (e) {
+    console.debug("Poetic flow analysis note:", e);
+  }
+}
+
+function renderSpellingHealerStrip() {
+  const healer = lastSpellingHealerData;
+  const rawItems = Array.isArray(healer?.suggestions) && healer.suggestions.length
+    ? healer.suggestions
+    : (Array.isArray(healer?.corrections) ? healer.corrections : []);
+  const items = rawItems.filter(it => it && it.original && it.corrected && it.original !== it.corrected);
+
+  const count = items.length;
+  const labelText = `${count} word${count === 1 ? "" : "s"} auto-healed for pronunciation`;
+
+  ["spellingHealerBar", "stageSpellingHealerBar"].forEach(id => {
+    const bar = document.getElementById(id);
+    if (bar) bar.classList.toggle("hidden", count === 0);
+  });
+  ["spellingHealerPillLabel", "stageSpellingHealerPillLabel"].forEach(id => {
+    const lbl = document.getElementById(id);
+    if (lbl) lbl.textContent = labelText;
+  });
+
+  const rowsHtml = items.map((item, idx) => {
+    const confBadge = item.applied_to_tts
+      ? `<span class="px-1 py-0.2 rounded bg-emerald-700/15 border border-emerald-700/35 text-emerald-900 text-[9px] font-bold">Auto-healed</span>`
+      : `<span class="px-1 py-0.2 rounded bg-amber-700/15 border border-amber-700/35 text-amber-900 text-[9px] font-bold">Suggestion</span>`;
+    return `
+      <div class="flex items-center justify-between gap-2 px-2 py-1 rounded-md bg-[#FAF6EE] border border-[#D6C7B2] flex-wrap">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${confBadge}
+            <span class="line-through text-[#7A6858] poetry-font">${escapeHtml(item.original)}</span>
+            <span class="text-[#9A3412] font-bold">→</span>
+            <strong class="text-[#1F1A17] text-xs poetry-font">${escapeHtml(item.corrected)}</strong>
+          </div>
+          ${item.reason ? `<p class="text-[9px] text-[#7A6858] leading-snug mt-0.5">${escapeHtml(item.reason)}</p>` : ""}
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
+          <button type="button" onclick="auditionHealedWord('${escapeJsArg(item.corrected)}', this)"
+            title="Audition dry vocal preview in active voice"
+            class="phonetic-audition-btn px-1.5 py-0.5 rounded bg-[#F2E8DA] hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#9A3412]/40 font-bold cursor-pointer transition">
+            <span class="audition-icon">🔊</span> Audition
+          </button>
+          <button type="button" onclick="applySpellingFixToEditor('${escapeJsArg(item.original)}', '${escapeJsArg(item.corrected)}')"
+            title="Update your written poem with this corrected spelling"
+            class="px-1.5 py-0.5 rounded bg-[#9A3412] hover:bg-[#7C2D12] text-[#FAF6EE] font-bold cursor-pointer transition">
+            Apply to Editor
+          </button>
+          <button type="button" onclick="keepOriginalSpellingWord('${escapeJsArg(item.original)}')"
+            title="Respect original poetic spelling and bypass auto-heal for this word"
+            class="px-1.5 py-0.5 rounded bg-[#F2E8DA] hover:bg-[#D6C7B2] text-[#4A3D33] border border-[#D6C7B2] font-semibold cursor-pointer transition">
+            Keep Original
+          </button>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  ["spellingHealerDrawer", "stageSpellingHealerDrawer"].forEach(id => {
+    const drawer = document.getElementById(id);
+    if (drawer) drawer.innerHTML = rowsHtml;
+  });
+}
+
+async function auditionHealedWord(correctedWord, btnEl) {
+  const cleanWord = String(correctedWord || "").trim();
+  if (!cleanWord) return;
+  if (typeof auditionPhoneticText === "function") {
+    await auditionPhoneticText(cleanWord, btnEl, { markCurrentWord: false });
+  }
+}
+
+function _replaceTokenWholeInText(text, orig, corr) {
+  if (!text || !orig || orig === corr) return text;
+  const escaped = orig.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(?<![\\w\\u0900-\\u097F\\u0600-\\u06FF])${escaped}(?![\\w\\u0900-\\u097F\\u0600-\\u06FF])`, "g");
+  return text.replace(re, corr);
+}
+
+function applySpellingFixToEditor(orig, corr) {
+  if (!orig || !corr) return;
+  acceptedSpellingFixes[orig] = corr;
+  rejectedSpellingWords.delete(orig);
+
+  const rawEl = document.getElementById("rawInput");
+  const modalEl = document.getElementById("modalLyricsBox");
+  const hiEl = document.getElementById("convertedHindiText");
+  const urEl = document.getElementById("convertedUrduText");
+
+  let rawChanged = false;
+  let hiChanged = false;
+  [rawEl, modalEl, hiEl, urEl].forEach(el => {
+    if (!el || !el.value) return;
+    const updated = _replaceTokenWholeInText(el.value, orig, corr);
+    if (updated !== el.value) {
+      el.value = updated;
+      if (el === rawEl) rawChanged = true;
+      if (el === hiEl) hiChanged = true;
+    }
+  });
+
+  if (rawChanged && rawEl) {
+    saveRawScriptDraft(rawEl.value);
+    updateScriptCounters();
+    onRawScriptChanged(rawEl.value);
+  } else if (hiChanged && hiEl && typeof syncReverseHindiNow === "function") {
+    manualConvertedEdits.hindi = true;
+    syncReverseHindiNow(hiEl.value, "converted_hindi");
+  }
+  if (modalEl && modalEl.value) {
+    stageLyricsDirty = true;
+    currentRecitedText = modalEl.value.trim();
+    populatePoemWordChips();
+    renderStagePostThumbnail();
+  }
+  invalidateEmotionPlaybackCache(`Applied spelling fix '${orig} → ${corr}' — click Recite / Re-recite to render.`);
+  showFavToast(`Applied '${orig} → ${corr}' to editor`, true);
+  runPoeticFlowAnalysis({ preferStage: Boolean(modalEl && !document.getElementById("recitationModal")?.classList.contains("hidden")) });
+}
+
+function applyAllSpellingFixesToEditor() {
+  const healer = lastSpellingHealerData;
+  const items = Array.isArray(healer?.suggestions) && healer.suggestions.length
+    ? healer.suggestions
+    : (Array.isArray(healer?.corrections) ? healer.corrections : []);
+  const pending = items.filter(it => it && it.original && it.corrected && it.original !== it.corrected);
+  if (!pending.length) return;
+  pending.forEach(it => {
+    acceptedSpellingFixes[it.original] = it.corrected;
+    rejectedSpellingWords.delete(it.original);
+    const rawEl = document.getElementById("rawInput");
+    const modalEl = document.getElementById("modalLyricsBox");
+    const hiEl = document.getElementById("convertedHindiText");
+    const urEl = document.getElementById("convertedUrduText");
+    [rawEl, modalEl, hiEl, urEl].forEach(el => {
+      if (el && el.value) {
+        el.value = _replaceTokenWholeInText(el.value, it.original, it.corrected);
+      }
+    });
+  });
+  const rawEl = document.getElementById("rawInput");
+  if (rawEl) {
+    saveRawScriptDraft(rawEl.value);
+    updateScriptCounters();
+    onRawScriptChanged(rawEl.value);
+  }
+  invalidateEmotionPlaybackCache("Applied all spelling fixes — click Recite to update audio.");
+  showFavToast(`Applied ${pending.length} spelling fix(es) to editor`, true);
+  runPoeticFlowAnalysis({ preferStage: false });
+}
+
+function keepOriginalSpellingWord(orig) {
+  if (!orig) return;
+  rejectedSpellingWords.add(orig);
+  delete acceptedSpellingFixes[orig];
+  invalidateEmotionPlaybackCache(`Kept original '${orig}' — click Recite / Re-recite to speak original word.`);
+  showFavToast(`Kept original spelling '${orig}'`, false);
+  runPoeticFlowAnalysis({ preferStage: Boolean(!document.getElementById("recitationModal")?.classList.contains("hidden")) });
+}
+
+function renderPoeticFlowMap() {
+  const plan = lastFlowPlanData;
+  const lines = Array.isArray(plan?.lines) ? plan.lines : [];
+  const html = lines.length
+    ? lines.map(ln => {
+        const badgeCls = ln.enjambment_to_next
+          ? "bg-sky-700/10 border-sky-700/35 text-sky-900"
+          : (ln.is_misra_e_sani
+              ? "bg-[#9A3412]/15 border-[#9A3412]/40 text-[#7C2D12]"
+              : "bg-amber-700/10 border-amber-700/35 text-amber-900");
+        const pauseLabel = `${ln.pause_after_ms || 750}ms`;
+        const emphTags = Array.isArray(ln.emphasis_words) && ln.emphasis_words.length
+          ? `<span class="text-[9px] text-[#B45309]">★ ${escapeHtml(ln.emphasis_words.join(", "))}</span>`
+          : "";
+        const chunkBadge = (Array.isArray(ln.waqfa_chunks) && ln.waqfa_chunks.length > 1)
+          ? `<span class="px-1 py-0.2 rounded bg-[#FAF6EE] border border-[#D6C7B2] text-[9px] text-[#4A3D33]">• breath</span>`
+          : "";
+        return `
+          <div class="px-2 py-1 rounded bg-[#FAF6EE] border border-[#D6C7B2]/80 flex items-center justify-between gap-2 flex-wrap">
+            <span class="poetry-font text-[#1F1A17] truncate flex-1 min-w-[140px]" dir="${/[\u0600-\u06FF]/.test(ln.text || "") ? "rtl" : "ltr"}">${escapeHtml(ln.text || "")}</span>
+            <div class="flex items-center gap-1 shrink-0 font-mono text-[9px]">
+              ${emphTags}
+              ${chunkBadge}
+              <span class="px-1.5 py-0.2 rounded border font-bold ${badgeCls}">${escapeHtml(ln.badge || "• setup")}</span>
+              <span class="px-1 py-0.2 rounded bg-[#F2E8DA] border border-[#D6C7B2] text-[#7A6858]">${pauseLabel}</span>
+            </div>
+          </div>
+        `;
+      }).join("")
+    : `<p class="text-[10px] text-[#7A6858] font-mono italic">Paste shayari to inspect holistic flow pacing &amp; pause arcs.</p>`;
+
+  ["poeticFlowMapBody", "stagePoeticFlowMapBody"].forEach(id => {
+    const box = document.getElementById(id);
+    if (box) box.innerHTML = html;
+  });
+}

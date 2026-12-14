@@ -1,11 +1,12 @@
 import asyncio
+import json
 import os
 import re
 import time
 from email.parser import BytesParser
 from email.policy import default as email_default_policy
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, Query
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -162,6 +163,21 @@ class SynthesizeRequest(BaseModel):
     source_script: Optional[str] = None
     script_mode: Optional[str] = None
     poet_handle: Optional[str] = None
+    flow_director_enabled: Optional[bool] = True
+    accepted_spelling_fixes: Optional[Dict[str, str]] = None
+    rejected_spelling_words: Optional[List[str]] = None
+    apply_medium_spelling_ids: Optional[List[str]] = None
+
+
+class AnalyzePoeticFlowRequest(BaseModel):
+    script: str
+    voice: Optional[str] = "pandit_madhur"
+    emotion: Optional[str] = "neutral"
+    emotion_intensity: Optional[str] = "balanced"
+    flow_director_enabled: Optional[bool] = True
+    accepted_spelling_fixes: Optional[Dict[str, str]] = None
+    rejected_spelling_words: Optional[List[str]] = None
+    apply_medium_spelling_ids: Optional[List[str]] = None
 
 
 class TransliterateRequest(BaseModel):
@@ -796,14 +812,29 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
     couplet_lines = lines if is_sample else None
     effective_script = raw_script
 
+    # Stage A — Context-Aware Poetic Spelling & Word Healer (User Memory & Poetic License protected)
+    from backend.poetic_flow_director import (
+        build_flow_recitation_units,
+        heal_poetic_spelling,
+        plan_poetic_flow,
+    )
+    from backend.inference_preprocessor import preprocess_for_inference
+    from backend.talaffuz_tutor import PoetryTalaffuzTutor
+
+    healer_res = heal_poetic_spelling(
+        effective_script,
+        rejected_words=req.rejected_spelling_words,
+        accepted_fixes=req.accepted_spelling_fixes,
+        apply_medium_ids=req.apply_medium_spelling_ids,
+        honor_memory=True,
+    )
+    effective_script = healer_res["healed_script"]
+
     # Mandatory 5-Stage Poetry & Talaffuz Tutor + Inference Preprocessor:
     # 1. Canonical NFC & Nuqta cleanup (HindustaniTextCleaner)
     # 2. Persistent Pronunciation Memory lookup (dual Devanagari + Urdu Nastaliq sync)
     # 3. Master 500+ Word Hindustani Nuqta/Izafat/Schwa restoration
     # 4. Hinglish-to-Dotted-Devanagari smart nuqta mapper (user memory rules always override)
-    from backend.inference_preprocessor import preprocess_for_inference
-    from backend.talaffuz_tutor import PoetryTalaffuzTutor
-
     effective_script, _pre_meta = preprocess_for_inference(
         effective_script,
         voice_id=req.voice or "hi-IN-MadhurNeural",
@@ -812,9 +843,27 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
         enable_hinglish_nuqta_map=True,
         allow_single_word_hinglish=False,
     )
+    if _pre_meta.get("hinglish_mapped"):
+        post_heal = heal_poetic_spelling(
+            effective_script,
+            rejected_words=req.rejected_spelling_words,
+            accepted_fixes=req.accepted_spelling_fixes,
+            apply_medium_ids=req.apply_medium_spelling_ids,
+            honor_memory=True,
+        )
+        if post_heal["healed_script"] != effective_script:
+            effective_script = post_heal["healed_script"]
+            existing_keys = {(c["line_index"], c["original"], c["corrected"]) for c in healer_res["suggestions"]}
+            for item in post_heal["suggestions"]:
+                k = (item["line_index"], item["original"], item["corrected"])
+                if k not in existing_keys:
+                    healer_res["suggestions"].append(item)
+                    if item.get("applied_to_tts"):
+                        healer_res["corrections"].append(item)
+
     pre_mem_applied = _pre_meta["memory_applied"]
     tutor_report = PoetryTalaffuzTutor.prepare(
-        raw_script,
+        healer_res["healed_script"],
         req.voice or "hi-IN-MadhurNeural",
         apply_memory=True,
         increment_memory_usage=False,
@@ -829,7 +878,7 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
     except Exception:
         pass
 
-    from backend.poetry_voice_trainer import VoiceWorkerOfflineError, parse_poetic_meter_units
+    from backend.poetry_voice_trainer import VoiceWorkerOfflineError, is_kavya_persona, parse_poetic_meter_units
     from backend.voice_registry import resolve_voice_info
 
     try:
@@ -837,17 +886,35 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
 
-    units = parse_poetic_meter_units(
-        effective_script,
-        resolved_voice_meta,
+    flow_enabled = True if req.flow_director_enabled is None else bool(req.flow_director_enabled)
+    is_kavya = is_kavya_persona(resolved_voice_meta)
+    flow_plan = plan_poetic_flow(
+        healer_res["healed_script"] or effective_script,
         emotion_key=req.emotion or "neutral",
-        intensity_key=req.emotion_intensity or "balanced",
+        emotion_intensity=req.emotion_intensity or "balanced",
+        is_kavya=is_kavya,
     )
+    if flow_enabled:
+        units = build_flow_recitation_units(flow_plan)
+    else:
+        units = parse_poetic_meter_units(
+            effective_script,
+            resolved_voice_meta,
+            emotion_key=req.emotion or "neutral",
+            intensity_key=req.emotion_intensity or "balanced",
+        )
     if not units or not any(u["type"] == "phrase" for u in units):
         raise HTTPException(status_code=400, detail="No readable poetic lines found in script.")
 
+    spelling_sig = json.dumps({
+        "acc": sorted((req.accepted_spelling_fixes or {}).items()),
+        "rej": sorted(str(x) for x in (req.rejected_spelling_words or [])),
+        "med": sorted(str(x) for x in (req.apply_medium_spelling_ids or [])),
+        "healed": healer_res["healed_script"],
+    }, ensure_ascii=False, sort_keys=True)
+
     mode_label = "SAMPLE" if is_sample else "SYNTHESIS"
-    print(f"🎙️ [{mode_label}]: Voice={req.voice} | Reciting Method={req.emotion} ({req.emotion_intensity}) | Speed={req.speed} | Pitch={req.pitch} | Soundscape={req.soundscape_id} ({req.soundscape_volume}%)")
+    print(f"🎙️ [{mode_label}]: Voice={req.voice} | Reciting Method={req.emotion} ({req.emotion_intensity}) | FlowDirector={flow_enabled} ({flow_plan.get('poem_structure')}) | Speed={req.speed} | Pitch={req.pitch} | Soundscape={req.soundscape_id} ({req.soundscape_volume}%)")
 
     effective_source_script = req.source_script
 
@@ -873,6 +940,10 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
             script_mode=req.script_mode,
             pre_applied_memory=pre_mem_applied,
             retune_phonetics=bool(req.retune_phonetics),
+            flow_director_enabled=flow_enabled,
+            flow_plan=flow_plan,
+            spelling_healer=healer_res,
+            spelling_override_signature=spelling_sig,
         )
 
         filename = output_path.name
@@ -929,6 +1000,38 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
         traceback.print_exc()
         print(f"[TTS-ERROR] Synthesis failed in _execute_recitation: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/poetry/analyze-flow")
+async def api_analyze_poetic_flow(req: AnalyzePoeticFlowRequest):
+    """
+    Runs Stage A (Contextual Spelling Healer) and Stage B (Holistic Poetic Flow Director)
+    immediately for the Auto-Healed Spelling interactive strip & Poetic Flow Map preview.
+    """
+    from backend.poetic_flow_director import heal_poetic_spelling, plan_poetic_flow
+    from backend.poetry_voice_trainer import is_kavya_persona
+
+    healer = heal_poetic_spelling(
+        req.script or "",
+        rejected_words=req.rejected_spelling_words,
+        accepted_fixes=req.accepted_spelling_fixes,
+        apply_medium_ids=req.apply_medium_spelling_ids,
+        honor_memory=True,
+    )
+    is_kavya = is_kavya_persona(req.voice or "")
+    flow_plan = plan_poetic_flow(
+        healer["healed_script"] or (req.script or ""),
+        emotion_key=req.emotion or "neutral",
+        emotion_intensity=req.emotion_intensity or "balanced",
+        is_kavya=is_kavya,
+    )
+    return {
+        "success": True,
+        "healing": healer,
+        "flow_plan": flow_plan,
+        "kavya_locked": is_kavya,
+        "flow_director_enabled": True if req.flow_director_enabled is None else bool(req.flow_director_enabled),
+    }
 
 
 @app.post("/api/transliterate")

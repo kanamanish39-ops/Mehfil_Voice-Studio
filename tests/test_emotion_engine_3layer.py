@@ -20,12 +20,17 @@ import main
 from backend import tts_engine
 from backend.emotion_engine import (
     EMOTION_EQ_FILTERS,
+    analyze_phrase_human_affect,
     apply_emotion_dsp,
+    apply_human_phrase_expression,
     compute_emotion_prosody,
+    create_emotional_pause_segment,
     get_emotion_ffmpeg_profile,
     get_emotion_pause_timings,
     get_emotion_profile,
     resolve_emotion_key,
+    shape_line_for_recitation_method,
+    synthesize_human_breath,
 )
 from backend.poetry_voice_trainer import parse_poetic_meter_units
 from backend.processor import parse_into_recitation_units
@@ -288,6 +293,80 @@ class TestThreeLayerEmotionEngine(unittest.TestCase):
             })
             self.assertEqual(res_dard_cached.status_code, 200)
             self.assertTrue(res_dard_cached.json()["playback_meta"].get("cache_hit"))
+
+    def test_07_real_human_affect_breath_and_phrase_expression(self) -> None:
+        """
+        Verifies the human-emotion layer in emotion_engine.py:
+        1. Semantic poetic affect & stanza crescendo/deepening shapes prosody dynamically.
+        2. Rhetorical questions lift pitch vs declarative grief lines.
+        3. Organic formant-shaped human breaths fill `misra`/`sher` pauses on non-neutral emotions
+           with exact duration matching and stay cleanly quiet under rhythm VAD thresholds, while
+           `neutral` and short `caesura` pauses remain 100% pure silence.
+        4. Per-phrase micro-expression (`apply_human_phrase_expression`) is byte-identical no-op on `neutral`,
+           creates softer dying-breath tail decay on `dard`/`tanhai` than sustained `junoon`, and preserves clarity.
+        """
+        import numpy as np
+
+        # 1. Semantic cues & question lift
+        aff_pain = analyze_phrase_human_affect("ज़ख़्म और आँसू में डूबी यह रात है।", "dard", is_misra_e_sani=True)
+        self.assertIn("pain", aff_pain["detected_cues"])
+        self.assertEqual(aff_pain["breath_style"], "heavy_sigh")
+        self.assertLess(aff_pain["tail_decay_db"], -2.0)
+        self.assertGreater(aff_pain["breathiness"], 0.015)
+
+        q_pros = compute_emotion_prosody("dard", "balanced", is_misra_e_sani=True, text_hint="तुमने क्यों ज़ख़्म दिए मुझे?")
+        d_pros = compute_emotion_prosody("dard", "balanced", is_misra_e_sani=True, text_hint="तुमने ज़ख़्म दिए मुझे।")
+        self.assertGreater(q_pros.final_pitch, d_pros.final_pitch)
+
+        # Stanza arc crescendo in junoon (opening stanza vs closing maqta climax)
+        j_open = compute_emotion_prosody("junoon", "balanced", stanza_index=0, total_stanzas=3, text_hint="हम भी चलते रहे।")
+        j_climax = compute_emotion_prosody("junoon", "balanced", stanza_index=2, total_stanzas=3, text_hint="अब क़यामत की आग जलेगी!")
+        self.assertGreater(j_climax.vol_pct, j_open.vol_pct)
+        self.assertGreater(j_climax.final_pitch, j_open.final_pitch)
+
+        # 2. Internal breath punctuation shaping on unpunctuated long emotional lines (without dropping nuqta)
+        long_dard = "तेरी यादें सताती हैं मगर हम ख़ामोश रहते हैं"
+        shaped_long = shape_line_for_recitation_method(long_dard, "dard", is_misra_e_sani=False)
+        self.assertIn("… मगर", shaped_long)
+        self.assertIn("ख़ामोश", shaped_long)
+
+        # 3. Organic breath synthesis & pause preservation
+        neu_pause = create_emotional_pause_segment(1400, "neutral", "balanced", pause_type="sher")
+        caesura_dard = create_emotional_pause_segment(400, "dard", "balanced", pause_type="caesura")
+        self.assertEqual(neu_pause.max, 0)
+        self.assertEqual(caesura_dard.max, 0)
+
+        dard_sher_pause = create_emotional_pause_segment(1850, "dard", "balanced", pause_type="sher", phrase_hint="test_sher")
+        junoon_misra_pause = create_emotional_pause_segment(450, "junoon", "balanced", pause_type="misra", phrase_hint="test_misra")
+        self.assertEqual(len(dard_sher_pause), 1850)
+        self.assertEqual(len(junoon_misra_pause), 450)
+        self.assertGreater(dard_sher_pause.max, 50)
+        self.assertGreater(junoon_misra_pause.max, 50)
+        # Studio-calibrated breath stays soft enough not to corrupt speech VAD ratio (peak << 0.025 * 32767? Check RMS << speech)
+        self.assertLess(dard_sher_pause.dBFS, -32.0)
+
+        breath_sigh = synthesize_human_breath("heavy_sigh", duration_ms=280, seed_text="det")
+        breath_sigh2 = synthesize_human_breath("heavy_sigh", duration_ms=280, seed_text="det")
+        self.assertEqual(breath_sigh.raw_data, breath_sigh2.raw_data)
+
+        # 4. Per-phrase micro-expression envelope (`neutral` bypassed cleanly vs `dard` tail fade vs `junoon` drive)
+        phrase = _make_harmonic_pcm_segment(duration_ms=1400, f0=210.0)
+        pad = AudioSegment.silent(duration=120, frame_rate=44100).set_channels(1)
+        padded_phrase = pad + phrase + pad
+
+        neu_expr = apply_human_phrase_expression(padded_phrase, "neutral", "balanced", is_misra_e_sani=True)
+        self.assertEqual(neu_expr.raw_data, padded_phrase.raw_data)
+
+        dard_expr = apply_human_phrase_expression(padded_phrase, "dard", "balanced", is_misra_e_sani=True, seed_text="ग़म")
+        junoon_expr = apply_human_phrase_expression(padded_phrase, "junoon", "balanced", is_misra_e_sani=True, seed_text="आग")
+
+        d_arr = np.array(dard_expr.get_array_of_samples(), dtype=np.float64)
+        j_arr = np.array(junoon_expr.get_array_of_samples(), dtype=np.float64)
+        # Closing vocal tail [1100ms:1420ms] inside active region must decay softer in dard than steady driven junoon
+        tail_a, tail_b = int(44100 * 1.15), int(44100 * 1.45)
+        dard_tail_rms = float(np.sqrt(np.mean(d_arr[tail_a:tail_b] ** 2)))
+        junoon_tail_rms = float(np.sqrt(np.mean(j_arr[tail_a:tail_b] ** 2)))
+        self.assertLess(dard_tail_rms, junoon_tail_rms * 0.90)
 
 
 if __name__ == "__main__":
