@@ -860,21 +860,15 @@ def shape_line_for_recitation_method(
         is_latin_only_line = bool(re.search(r"[a-zA-Z]", s)) and not bool(re.search(r"[\u0900-\u097F\u0600-\u06FF]", s))
         pause_sep = "... " if is_latin_only_line else "… "
         s = re.sub(
-            r"(?:,|،)\s+(?=(?:मगर|लेकिन|वरना|शायद|काश|फिर\s+भी|مگر|لیکن|ورنہ|شاید|کاش|پھر\s+بھی|magar|maggarr|lekin|kaash|kash)\b)",
-            pause_sep,
-            s,
-            flags=re.IGNORECASE,
-        )
-        s = re.sub(
             r"^(आह|हाय|उफ़|काश|मगर|लेकिन|ऐ\s+दिल|सुनो|या\s+ख़ुदा|آہ|ہائے|اف|کاش|مگر|لیکن|اے\s+دل|سنو|magar|maggarr|lekin|kaash|aah)(?:,|،)\s+",
             rf"\1{pause_sep}",
             s,
             flags=re.IGNORECASE,
         )
-        # In unpunctuated longer lines (>=6 words), add subtle natural breath hinge before interior pivots
+        # In unpunctuated longer lines (>=6 words), add subtle breath hinge ONLY before strong contrastive pivots
         if not re.search(r"[,،…—–]", s) and len(re.findall(r"[\w\u0900-\u097F\u0600-\u06FF]+", s)) >= 6:
             s = re.sub(
-                r"^((?:[\w\u0900-\u097F\u0600-\u06FF']+\s+){2,})(मगर|लेकिन|परन्तु|फिर\s+भी|शायद|वरना|مگر|لیکن|پھر\s+بھی|شاید|ورنہ)(\s+(?:[\w\u0900-\u097F\u0600-\u06FF']+))",
+                r"^((?:[\w\u0900-\u097F\u0600-\u06FF']+\s+){2,})(मगर|लेकिन|परन्तु|مگر|لیکن)(\s+(?:[\w\u0900-\u097F\u0600-\u06FF']+))",
                 rf"\1{pause_sep.strip()} \2\3",
                 s,
                 count=1,

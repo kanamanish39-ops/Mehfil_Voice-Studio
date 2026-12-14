@@ -330,14 +330,29 @@ class TestPoeticFlowDirector(unittest.TestCase):
         Guards against artificial millisecond stutters inside continuous lines:
         - `_apply_emphasis_micro_breath_pcm` never splices synthetic silence gaps mid-sentence
         - `build_flow_recitation_units` keeps each poetic line as one unified continuous phrase
-        - `apply_poetic_pauses` never inserts a comma before postposition 'पर' / 'پر'
+        - `apply_poetic_pauses` / `prepare_professional_reading` never inserts commas before postposition
+          'पर' / 'پر' or weak mid-line connectors ('और', 'फिर भी') during speech synthesis
         """
-        from backend.reader_accent import apply_poetic_pauses
+        from backend.emotion_engine import shape_line_for_recitation_method
+        from backend.reader_accent import apply_poetic_pauses, prepare_professional_reading
 
         hi_p = apply_poetic_pauses("वक़्त की नब्ज़ पर फ़रियाद लिखी है", script_type="hindi", insert_pauses=True)
         ur_p = apply_poetic_pauses("وقت کی نبض پر فریاد لکھی ہے", script_type="urdu", insert_pauses=True)
         self.assertNotIn(", पर", hi_p)
         self.assertNotIn("، پر", ur_p)
+
+        spoken_smooth, _ = prepare_professional_reading(
+            "ज़ख़्म तो दिए तुमने और हमने कोशिश भी की उसे भुलाने में",
+            {"id": "pandit_madhur", "engine": "edge_tts", "language": "Hindi"},
+        )
+        self.assertNotIn("तुमने, और", spoken_smooth)
+
+        shaped_smooth = shape_line_for_recitation_method(
+            "राह कठिन है फिर भी हम चलते रहे",
+            emotion_key="dard",
+            is_misra_e_sani=False,
+        )
+        self.assertNotIn("… फिर भी", shaped_smooth)
 
         long_line = "ख़ामोशी के इस लंबे सफ़र में हम तन्हा चलते रहे बिना किसी हमसफ़र के"
         plan = planPoeticFlow(long_line, emotion_key="neutral", is_kavya=False)

@@ -725,11 +725,14 @@ def apply_poetic_pauses(
     line: str,
     script_type: str = "hindi",
     insert_pauses: bool = True,
+    speech_mode: bool = False,
 ) -> str:
     """
     Inserts authentic Urdu/Hindi mushaira breath pauses (waqfa commas & sigh ellipses)
     at poetic turns, exclamations, conditional hinges, and clause seams without breaking
     bound postpositions or izafat/compound phrases.
+    When `speech_mode=True` (TTS synthesis), skips weak non-contrastive mid-line commas
+    (e.g. before 'और' or after auxiliary 'है/था') so reciters never stutter mid-thought.
     """
     s = re.sub(r"\s+", " ", (line or "").strip())
     if not s or not insert_pauses:
@@ -753,6 +756,12 @@ def apply_poetic_pauses(
     w0 = _clean(words[0])
     w1 = _clean(words[1])
 
+    turn_openers = (
+        {"मगर", "लेकिन", "ख़ैर", "सुनो", "देखो", "مگر", "لیکن", "خیر", "سنو", "دیکھو", "magar", "maggarr", "lekin", "khair", "suno", "dekho"}
+        if speech_mode
+        else _POETIC_TURN_OPENERS
+    )
+
     # 1. Opening sigh/turn pause (e.g. "मगर, लगता है...", "काश… एक पल...")
     if w0 in _SIGH_OPENERS and len(words) >= 5 and _clean(words[1]) not in _BOUND_BEFORE:
         if not re.search(r"[,،…\.]$", words[0]):
@@ -764,7 +773,7 @@ def apply_poetic_pauses(
             words[1] = words[1] + comma
         return " ".join(words)
 
-    if w0 in _POETIC_TURN_OPENERS and len(words) >= 5 and _clean(words[1]) not in _BOUND_BEFORE:
+    if w0 in turn_openers and len(words) >= 5 and _clean(words[1]) not in _BOUND_BEFORE:
         if not re.search(r"[,،…\.]$", words[0]):
             words[0] = words[0] + comma
         return " ".join(words)
@@ -789,22 +798,22 @@ def apply_poetic_pauses(
                     split_idx = idx
                     break
 
-        # Priority B2: Clause-joining 'और / اور / aur' on >= 8-word lines puts breath BEFORE conjunction
-        # (never 'तुमने और, हमने' which causes an unnatural mid-conjunction snag)
-        if split_idx is None and len(words) >= 8:
-            for idx in range(3, len(words) - 4):
-                if _clean(words[idx + 1]) in _PAUSE_BEFORE_CLAUSE_CONJ and _clean(words[idx]) not in _BOUND_AFTER:
-                    split_idx = idx
-                    break
+        if not speech_mode:
+            # Priority B2: Written-punctuation clause-joining 'और / اور / aur' on >= 8-word lines
+            if split_idx is None and len(words) >= 8:
+                for idx in range(3, len(words) - 4):
+                    if _clean(words[idx + 1]) in _PAUSE_BEFORE_CLAUSE_CONJ and _clean(words[idx]) not in _BOUND_AFTER:
+                        split_idx = idx
+                        break
 
-        # Priority C: After finite verb clause boundary only on >= 8-word lines when >= 3 words follow
-        if split_idx is None and len(words) >= 8:
-            for idx in range(2, len(words) - 3):
-                cur = _clean(words[idx])
-                nxt = _clean(words[idx + 1])
-                if cur in _PIVOT_AFTER and nxt not in _BOUND_BEFORE:
-                    split_idx = idx
-                    break
+            # Priority C: Written-punctuation finite verb clause boundary only on >= 8-word lines
+            if split_idx is None and len(words) >= 8:
+                for idx in range(2, len(words) - 3):
+                    cur = _clean(words[idx])
+                    nxt = _clean(words[idx + 1])
+                    if cur in _PIVOT_AFTER and nxt not in _BOUND_BEFORE:
+                        split_idx = idx
+                        break
 
         if split_idx is not None and not re.search(r"[,،…]$", words[split_idx]):
             words[split_idx] = words[split_idx] + comma
@@ -818,6 +827,7 @@ def apply_breath_phrasing_and_closure(
     script_type: str = "hindi",
     is_misra_e_sani: bool = False,
     insert_breath_comma: bool = True,
+    speech_mode: bool = False,
 ) -> str:
     """
     Applies authentic poetic pause phrasing on unbroken poetic lines (>= 5 words)
@@ -829,7 +839,7 @@ def apply_breath_phrasing_and_closure(
         return s
 
     if insert_breath_comma:
-        s = apply_poetic_pauses(s, script_type=script_type, insert_pauses=True)
+        s = apply_poetic_pauses(s, script_type=script_type, insert_pauses=True, speech_mode=speech_mode)
 
     # Ensure terminal cadence closure (including Urdu '۔') so closing consonants never clip or double
     if not re.search(r"[।\u06D4\.\?!؟…]$", s):
@@ -988,5 +998,6 @@ def prepare_professional_reading(
         script_type=script_type,
         is_misra_e_sani=is_misra_e_sani,
         insert_breath_comma=True,
+        speech_mode=True,
     )
     return unicodedata.normalize("NFC", spoken), applied_phonetics

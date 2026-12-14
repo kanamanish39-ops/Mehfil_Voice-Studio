@@ -760,7 +760,7 @@ def compute_tts_cache_key(
         "retune": bool(retune_phonetics),
         "flow_director": bool(flow_director_enabled),
         "spelling_sig": str(spelling_override_signature or ""),
-        "emotion_ver": "human_v3_smooth",
+        "emotion_ver": "human_v4_fluid",
     }
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     return digest[:20]
@@ -799,9 +799,10 @@ async def synthesize_single_pass(
     emitting a mandatory [RENDER-PROOF] log on every request.
     Returns (assembled_speech, odd_segments, even_segments, all_applied_phonetics, phonetic_ms).
     """
-    assembled_audio = AudioSegment.silent(duration=200, frame_rate=44100).set_channels(1)
+    assembled_audio = AudioSegment.silent(duration=60, frame_rate=44100).set_channels(1)
     odd_segments: List[AudioSegment] = []
     even_segments: List[AudioSegment] = []
+    has_spoken_audio = False
     all_applied_phonetics: List[Dict[str, str]] = []
     phonetic_total_ms = 0.0
     last_pause_mult = compute_emotion_prosody(emotion_key, emotion_intensity).pause_mult
@@ -1142,10 +1143,11 @@ async def synthesize_single_pass(
             else:
                 odd_segments.append(phrase_audio)
 
-            if len(assembled_audio) > 250:
+            if has_spoken_audio and len(assembled_audio) > 80:
                 assembled_audio = assembled_audio.append(phrase_audio, crossfade=15)
             else:
                 assembled_audio = assembled_audio + phrase_audio
+            has_spoken_audio = True
 
         elif utype == "pause":
             pause_type = unit.get("pause_type", "misra")
@@ -1176,12 +1178,13 @@ async def synthesize_single_pass(
                     affect=last_affect,
                 )
                 if pause_type == "caesura":
-                    dur = emo_c_ms
+                    dur = max(90, int(emo_c_ms) - 45)
                 elif pause_type == "misra":
                     dur = emo_m_ms
                 else:
                     dur = emo_s_ms
-                dur = max(150, min(2900, int(round(dur * voice_waqfa_scale * prof_waqfa_scale))))
+                if pause_type != "caesura":
+                    dur = max(150, min(2900, int(round(dur * voice_waqfa_scale * prof_waqfa_scale))))
                 pause_seg = create_emotional_pause_segment(
                     duration_ms=dur,
                     emotion_key=resolved_synth_emotion,
@@ -1191,13 +1194,13 @@ async def synthesize_single_pass(
                 )
             else:
                 if pause_type == "caesura":
-                    dur = int(explicit_dur or voice_prof_sig.get("caesura_pause_override") or 300)
+                    dur = max(90, int(explicit_dur or voice_prof_sig.get("caesura_pause_override") or 300) - 45)
                 elif pause_type == "misra":
                     dur = int(explicit_dur or voice_prof_sig.get("misra_pause_override") or preset.get("misra_pause_ms", 750))
+                    dur = max(180, min(2900, int(dur * last_pause_mult * voice_waqfa_scale * prof_waqfa_scale)))
                 else:
                     dur = int(explicit_dur or voice_prof_sig.get("sher_pause_override") or preset.get("sher_pause_ms", 1400))
-
-                dur = max(180, min(2900, int(dur * last_pause_mult * voice_waqfa_scale * prof_waqfa_scale)))
+                    dur = max(180, min(2900, int(dur * last_pause_mult * voice_waqfa_scale * prof_waqfa_scale)))
                 pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
             assembled_audio = assembled_audio + pause_seg
 

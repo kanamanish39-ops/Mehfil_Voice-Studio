@@ -1320,7 +1320,9 @@ async def generate_voice_preview(
 
             if not audio_bytes:
                 raise RuntimeError(f"Edge-TTS preview returned empty audio for {actual_voice} (no silent Madhur fallback): {last_err}")
+            from backend.tts_engine import strip_dead_air_silence
             seg = AudioSegment.from_file(io.BytesIO(audio_bytes), format="mp3").set_frame_rate(44100).set_channels(1)
+            seg = strip_dead_air_silence(seg, keep_tail_ms=42, silence_thresh=-46)
             if safe_emotion != "neutral":
                 seg = apply_human_phrase_expression(
                     seg,
@@ -1333,13 +1335,17 @@ async def generate_voice_preview(
             return seg
 
         if "\n" in sample_text or "।" in sample_text or "," in sample_text:
-            units = parse_poetic_meter_units(
-                sample_text,
-                prepare_meta,
-                emotion_key=safe_emotion,
-                intensity_key=safe_intensity,
+            from backend.poetic_flow_director import build_flow_recitation_units, plan_poetic_flow
+            units = build_flow_recitation_units(
+                plan_poetic_flow(
+                    sample_text,
+                    emotion_key=safe_emotion,
+                    emotion_intensity=safe_intensity,
+                    is_kavya=is_kavya_persona(prepare_meta),
+                )
             )
-            stitched = AudioSegment.silent(duration=150, frame_rate=44100).set_channels(1)
+            stitched = AudioSegment.silent(duration=60, frame_rate=44100).set_channels(1)
+            has_spoken = False
             last_hint = sample_text
             for u in units:
                 if u.get("type") == "phrase" and u.get("text"):
@@ -1352,15 +1358,20 @@ async def generate_voice_preview(
                         stanza_idx=int(u.get("stanza_index", 0) or 0),
                         total_stanzas=int(u.get("total_stanzas", 1) or 1),
                     )
-                    stitched += seg.set_frame_rate(44100).set_channels(1)
+                    seg = seg.set_frame_rate(44100).set_channels(1)
+                    stitched = stitched.append(seg, crossfade=15) if (has_spoken and len(stitched) > 80 and len(seg) > 40) else (stitched + seg)
+                    has_spoken = True
                 elif u.get("type") == "pause":
+                    p_type = str(u.get("pause_type") or "misra")
                     p_dur = int(u.get("duration_ms") or 300)
-                    if safe_emotion != "neutral":
+                    if p_type in ("caesura", "enjambment"):
+                        p_dur = max(90, p_dur - 45)
+                    if safe_emotion != "neutral" and p_type not in ("caesura", "enjambment") and p_dur >= 400:
                         stitched += create_emotional_pause_segment(
                             duration_ms=p_dur,
                             emotion_key=safe_emotion,
                             intensity_key=safe_intensity,
-                            pause_type=str(u.get("pause_type") or "misra"),
+                            pause_type=p_type,
                             phrase_hint=str(u.get("phrase_hint") or last_hint or ""),
                         )
                     else:

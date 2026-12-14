@@ -888,8 +888,9 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
 
     flow_enabled = True if req.flow_director_enabled is None else bool(req.flow_director_enabled)
     is_kavya = is_kavya_persona(resolved_voice_meta)
+    flow_input_script = effective_script if _pre_meta.get("hinglish_mapped") else (healer_res["healed_script"] or effective_script)
     flow_plan = plan_poetic_flow(
-        healer_res["healed_script"] or effective_script,
+        flow_input_script,
         emotion_key=req.emotion or "neutral",
         emotion_intensity=req.emotion_intensity or "balanced",
         is_kavya=is_kavya,
