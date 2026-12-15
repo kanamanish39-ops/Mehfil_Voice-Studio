@@ -343,6 +343,92 @@ class TestFreeInstagramStudio(unittest.TestCase):
             self.assertEqual(info_16["quota"]["render_remaining"], 0)
             self.assertIn("15", info_16["message"])
 
+    def test_meta_unified_login_config_id_flow_and_graph_facebook_publish(self):
+        with patch.dict(
+            os.environ,
+            {
+                "INSTAGRAM_APP_ID": "",
+                "INSTAGRAM_APP_SECRET": "",
+                "INSTAGRAM_REDIRECT_URI": "",
+                "META_APP_ID": "2568283110247556",
+                "META_APP_SECRET": "deadbeef1234567890abcdef12345678",
+                "META_UNIFIED_CONFIG_ID": "1508098118078123",
+                "META_REDIRECT_URI": "https://mehfilvoicestudio.com/api/auth/instagram/callback",
+                "META_GRAPH_VERSION": "v27.0",
+                "SESSION_SECRET": "session_secret_test_0123456789abcdef",
+                "R2_ACCOUNT_ID": "acct123",
+                "R2_ACCESS_KEY_ID": "key123",
+                "R2_SECRET_ACCESS_KEY": "sec456",
+                "R2_BUCKET_NAME": "mehfil-media",
+                "R2_PUBLIC_URL": "https://media.mehfilvoicestudio.com",
+                "SUPABASE_URL": "",
+                "SUPABASE_SERVICE_ROLE_KEY": "",
+            },
+            clear=False,
+        ):
+            login_resp = self.client.get("/api/auth/instagram/login", follow_redirects=False)
+            self.assertEqual(login_resp.status_code, 302)
+            loc = login_resp.headers["location"]
+            self.assertTrue(loc.startswith("https://www.facebook.com/v27.0/dialog/oauth?"))
+            self.assertIn("client_id=2568283110247556", loc)
+            self.assertIn("config_id=1508098118078123", loc)
+            state = loc.split("state=")[1].split("&")[0]
+
+            seen_urls = []
+
+            def _fake_fb_get(url, params=None, headers=None, **kwargs):
+                seen_urls.append(url)
+                if url == "https://graph.facebook.com/v27.0/oauth/access_token":
+                    return _MockResp(200, {"access_token": "EAA_BISU_UNIFIED_TOKEN"})
+                if url == "https://graph.facebook.com/v27.0/me/assigned_instagram_accounts":
+                    return _MockResp(200, {
+                        "data": [{
+                            "id": "17841400999",
+                            "username": "mehfil_unified",
+                            "name": "Mehfil Unified",
+                            "profile_picture_url": "https://cdn.example.com/u.jpg",
+                        }]
+                    })
+                if (params or {}).get("fields") == "status_code,status":
+                    self.assertTrue(url.startswith("https://graph.facebook.com/v27.0/"))
+                    return _MockResp(200, {"status_code": "FINISHED"})
+                if (params or {}).get("fields") == "id,permalink":
+                    return _MockResp(200, {"id": "ig_media_uni_1", "permalink": "https://www.instagram.com/p/UNIFIED1/"})
+                return _MockResp(200, {})
+
+            def _fake_fb_post(url, data=None, headers=None, **kwargs):
+                seen_urls.append(url)
+                if url == "https://graph.facebook.com/v27.0/17841400999/media":
+                    return _MockResp(200, {"id": "creation_uni_1"})
+                if url == "https://graph.facebook.com/v27.0/17841400999/media_publish":
+                    return _MockResp(200, {"id": "ig_media_uni_1"})
+                return _MockResp(200, {})
+
+            with patch("backend.services.instagram_service.requests.get", side_effect=_fake_fb_get), \
+                 patch("backend.services.instagram_service.requests.post", side_effect=_fake_fb_post), \
+                 patch("backend.services.r2_storage.requests.put", return_value=_MockResp(200, {})):
+                cb = self.client.get(f"/api/auth/instagram/callback?code=uni_code_1&state={state}", follow_redirects=False)
+                self.assertEqual(cb.status_code, 302)
+                self.assertTrue(cb.headers["location"].endswith("/?ig_login=1"))
+
+                me = self.client.get("/api/auth/me").json()
+                self.assertTrue(me["authenticated"])
+                self.assertEqual(me["user"]["ig_username"], "mehfil_unified")
+                self.assertNotIn("EAA_BISU_UNIFIED_TOKEN", json.dumps(me))
+
+                pub = self.client.post(
+                    "/api/instagram/publish",
+                    json={
+                        "media_type": "CARD",
+                        "aspect_ratio": "4:5",
+                        "frame_data_url": _make_sample_png_data_url(1080, 1350),
+                        "caption": "Unified Login Test",
+                    },
+                )
+                self.assertEqual(pub.status_code, 200)
+                self.assertEqual(pub.json()["permalink"], "https://www.instagram.com/p/UNIFIED1/")
+                self.assertIn("https://graph.facebook.com/v27.0/17841400999/media", seen_urls)
+
     def test_meta_compliance_pages_deauthorize_and_data_deletion(self):
         with patch.dict(
             os.environ,
