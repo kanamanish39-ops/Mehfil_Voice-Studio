@@ -8,8 +8,8 @@ const PRECACHE_URLS = [
   "/icons/icon-512.png",
   "/icons/apple-touch-icon.png",
   "/static/style.css?v=14.0",
-  "/static/app.js?v=16.0",
-  "/static/saas_studio.js?v=2.4",
+  "/static/app.js?v=16.1",
+  "/static/saas_studio.js?v=2.5",
   "/static/script_studio.js?v=1.5",
   "/static/ime_keyboard.js?v=1.4"
 ];

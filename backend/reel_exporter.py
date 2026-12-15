@@ -126,13 +126,14 @@ def _resolve_audio_path(audio_url: str) -> Path:
 
 def _cleanup_old_reels(max_age_seconds: int = 3600) -> None:
     now = time.time()
-    for p in OUTPUT_STATIC_DIR.glob("reel_*.mp4"):
-        if p.is_file():
-            try:
-                if (now - p.stat().st_mtime) > max_age_seconds:
-                    p.unlink(missing_ok=True)
-            except Exception:
-                pass
+    for pattern in ("reel_*.mp4", "cover_*.jpg"):
+        for p in OUTPUT_STATIC_DIR.glob(pattern):
+            if p.is_file():
+                try:
+                    if (now - p.stat().st_mtime) > max_age_seconds:
+                        p.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
 
 def export_reel_mp4(
@@ -165,12 +166,12 @@ def export_reel_mp4(
     try:
         if include_waveform:
             filter_complex = (
-                "[0:v]fade=t=in:st=0:d=0.35[bg];"
+                "[0:v]copy[bg];"
                 f"[1:a]aformat=channel_layouts=mono,showwaves=s=720x84:mode=cline:rate=24:colors={ff_color}@0.85:draw=full[waves];"
                 "[bg][waves]overlay=x=(W-w)/2:y=1465:shortest=1,format=yuv420p[v]"
             )
         else:
-            filter_complex = "[0:v]fade=t=in:st=0:d=0.35,format=yuv420p[v]"
+            filter_complex = "[0:v]format=yuv420p[v]"
 
         cmd = [
             ffmpeg_bin,
@@ -193,6 +194,8 @@ def export_reel_mp4(
             *([] if include_waveform else ["-tune", "stillimage"]),
             "-threads", "0",
             "-r", "24",
+            "-g", "24",
+            "-force_key_frames", "expr:eq(n,0)",
             "-c:a", "aac",
             "-b:a", "192k",
             "-ar", "44100",
@@ -212,21 +215,34 @@ def export_reel_mp4(
 
         _cleanup_old_reels(max_age_seconds=3600)
 
+        cover_internal_name = f"cover_{render_id}.jpg"
+        cover_path = OUTPUT_STATIC_DIR / cover_internal_name
+        with Image.open(tmp_frame_path) as cover_src:
+            cover_rgb = cover_src.convert("RGB")
+            if cover_rgb.size != (1080, 1920):
+                cover_rgb = cover_rgb.resize((1080, 1920), Image.Resampling.LANCZOS)
+            cover_rgb.save(str(cover_path), format="JPEG", quality=92, optimize=True)
+
         ts_label = time.strftime("%Y%m%d_%H%M%S")
         ts_ms = int(time.time() * 1000)
         friendly_name = f"mehfil_reel_{ts_label}.mp4"
+        friendly_cover_name = f"mehfil_cover_{ts_label}.jpg"
         size_bytes = out_path.stat().st_size
 
         print(
             f"[REEL-EXPORT] rendered={out_internal_name} ({size_bytes / 1024:.1f} KB) "
-            f"waveform={include_waveform} color={ff_color} time={elapsed:.2f}s"
+            f"cover={cover_internal_name} waveform={include_waveform} color={ff_color} time={elapsed:.2f}s"
         )
 
+        cover_local_url = f"/static/output/{cover_internal_name}?v={ts_ms}"
         return {
             "success": True,
             "reel_url": f"/static/output/{out_internal_name}?v={ts_ms}",
             "download_url": f"/api/download/{out_internal_name}?name={friendly_name}",
             "filename": friendly_name,
+            "cover_url": cover_local_url,
+            "cover_local_url": cover_local_url,
+            "cover_filename": friendly_cover_name,
             "file_size_bytes": size_bytes,
             "render_time_sec": round(elapsed, 2),
         }

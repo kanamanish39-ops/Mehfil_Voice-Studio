@@ -579,6 +579,7 @@ async def publish_to_instagram(
     profile_id: str,
     media_type: str,
     media_url: str,
+    cover_url: str = "",
     caption: str,
     hashtags: str = "",
     script_text: str = "",
@@ -643,6 +644,15 @@ async def publish_to_instagram(
             "video_url": media_url,
             "share_to_feed": "true",
         })
+        clean_cover_url = (cover_url or "").strip()
+        if clean_cover_url:
+            if not clean_cover_url.lower().startswith("https://"):
+                raise ValueError("Instagram cover_url must be a public HTTPS JPEG URL.")
+            create_params["cover_url"] = clean_cover_url
+            print(f"[IG-PUBLISH] REELS container cover_url={clean_cover_url}")
+        else:
+            create_params["thumb_offset"] = "2000"
+            print("[IG-PUBLISH] REELS container fallback thumb_offset=2000")
     else:
         create_params.update({
             "image_url": media_url,

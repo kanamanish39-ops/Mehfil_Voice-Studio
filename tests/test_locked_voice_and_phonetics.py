@@ -1540,6 +1540,11 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
             self.assertTrue(out_mp4.exists())
             self.assertGreater(out_mp4.stat().st_size, 1000)
 
+            cover_local = res.get("cover_local_url", "").split("?", 1)[0]
+            out_cover = (STATIC_DIR / "output" / Path(cover_local).name) if cover_local else None
+            self.assertIsNotNone(out_cover)
+            self.assertTrue(out_cover.exists())
+
             ffprobe_bin = shutil.which("ffprobe") or str(Path(FFMPEG_PATH).with_name("ffprobe.exe"))
             probe = subprocess.run(
                 [
@@ -1568,6 +1573,8 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
                 tmp_wav.unlink()
             if out_mp4 and out_mp4.exists():
                 out_mp4.unlink()
+            if 'out_cover' in locals() and out_cover and out_cover.exists():
+                out_cover.unlink()
 
     def test_zakhm_may_kaabil_use_couplet_and_onset_safety(self):
         from backend.inference_preprocessor import preprocess_for_inference

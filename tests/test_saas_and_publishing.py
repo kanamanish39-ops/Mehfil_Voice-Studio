@@ -970,6 +970,8 @@ class TestFreeInstagramStudio(unittest.TestCase):
             test_audio_path.unlink(missing_ok=True)
             if rendered_reel_name:
                 (cfg.OUTPUT_STATIC_DIR / rendered_reel_name).unlink(missing_ok=True)
+                cover_from_reel = rendered_reel_name.replace("reel_", "cover_").replace(".mp4", ".jpg")
+                (cfg.OUTPUT_STATIC_DIR / cover_from_reel).unlink(missing_ok=True)
             if created_card_path:
                 created_card_path.unlink(missing_ok=True)
 
@@ -1237,6 +1239,248 @@ class TestFreeInstagramStudio(unittest.TestCase):
         finally:
             self.client.cookies.clear()
             yt._delete_connection_store(channel_id="UC_MEHFIL_TEST_123")
+
+    def test_reel_frame_zero_not_black_and_cover_url_publish(self):
+        import base64
+        import io
+        import subprocess
+        from datetime import datetime, timedelta, timezone
+        from PIL import Image, ImageStat
+        from pydub import AudioSegment
+        from backend import config as cfg
+        from backend.reel_exporter import export_reel_mp4
+        from backend.services import instagram_service, supabase_service
+
+        # Build a bright Parchment/Custom BG test frame (non-black) at 540x960 -> scaled cleanly to 1080x1920
+        bright_img = Image.new("RGB", (540, 960), (246, 238, 222))
+        buf = io.BytesIO()
+        bright_img.save(buf, format="JPEG", quality=92)
+        bright_frame_b64 = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+        test_audio_name = "test_frame0_audio.mp3"
+        test_audio_path = cfg.OUTPUT_STATIC_DIR / test_audio_name
+        cfg.OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
+        AudioSegment.silent(duration=900, frame_rate=44100).export(str(test_audio_path), format="mp3", bitrate="64k")
+
+        profile_id = "00000000-0000-4000-8000-000000000001"
+        created_files = [test_audio_path]
+
+        class _MockResp:
+            def __init__(self, status_code: int, payload=None, content: bytes = b""):
+                self.status_code = status_code
+                self._payload = payload or {}
+                self.content = content or json.dumps(self._payload).encode("utf-8")
+                self.text = json.dumps(self._payload)
+                self.headers = {"Content-Length": str(len(self.content))}
+
+            def json(self):
+                return self._payload
+
+        r2_uploads = []
+
+        def _capture_r2_put(url, data=None, headers=None, **kwargs):
+            r2_uploads.append({
+                "url": url,
+                "data": data or b"",
+                "content_type": (headers or {}).get("Content-Type") or (headers or {}).get("content-type", ""),
+            })
+            return _MockResp(200, {}, b"")
+
+        ffmpeg_bin = cfg.FFMPEG_PATH or "ffmpeg"
+
+        try:
+            # 1. Both include_waveform=True and False must produce a non-black Frame 0 at t=0.00s + 1080x1920 JPEG cover
+            for wave_flag in (False, True):
+                direct_res = export_reel_mp4(
+                    frame_data_url=bright_frame_b64,
+                    audio_url=f"/static/output/{test_audio_name}",
+                    accent_color="#9A3412",
+                    include_waveform=wave_flag,
+                )
+                mp4_rel = direct_res["reel_url"].split("?")[0].rsplit("/", 1)[-1]
+                cover_rel = direct_res["cover_local_url"].split("?")[0].rsplit("/", 1)[-1]
+                mp4_file = cfg.OUTPUT_STATIC_DIR / mp4_rel
+                cover_file = cfg.OUTPUT_STATIC_DIR / cover_rel
+                created_files.extend([mp4_file, cover_file])
+
+                self.assertTrue(mp4_file.is_file())
+                self.assertTrue(cover_file.is_file())
+
+                with Image.open(cover_file) as cov_img:
+                    self.assertEqual(cov_img.format, "JPEG")
+                    self.assertEqual(cov_img.size, (1080, 1920))
+
+                # Extract exact Frame 0 (t=0.00s) using FFmpeg and verify zero black fade-in
+                frame0_proc = subprocess.run(
+                    [
+                        ffmpeg_bin,
+                        "-v", "error",
+                        "-ss", "0",
+                        "-i", str(mp4_file),
+                        "-vframes", "1",
+                        "-f", "image2pipe",
+                        "-vcodec", "png",
+                        "-",
+                    ],
+                    capture_output=True,
+                    check=True,
+                )
+                with Image.open(io.BytesIO(frame0_proc.stdout)) as f0_img:
+                    self.assertEqual(f0_img.size, (1080, 1920))
+                    # Sample upper/center hero region (above waveform overlay y=1465)
+                    hero_crop = f0_img.convert("L").crop((100, 200, 980, 1400))
+                    mean_luma = ImageStat.Stat(hero_crop).mean[0]
+                    self.assertGreater(
+                        mean_luma,
+                        200.0,
+                        f"Expected bright non-black Frame 0 (waveform={wave_flag}), got mean luma {mean_luma:.1f}",
+                    )
+
+            # 2. Verify /api/export/reel uploads 1080x1920 JPEG cover to Cloudflare R2 and returns cover_url / coverUrl
+            with patch.dict(
+                os.environ,
+                {
+                    "VERCEL": "1",
+                    "R2_ACCOUNT_ID": "acct123",
+                    "R2_ACCESS_KEY_ID": "key123",
+                    "R2_SECRET_ACCESS_KEY": "sec456",
+                    "R2_BUCKET_NAME": "mehfil-media",
+                    "R2_PUBLIC_URL": "https://media.mehfilvoicestudio.com",
+                    "META_APP_ID": "2568283110247556",
+                    "META_APP_SECRET": "meta_secret_abc",
+                    "META_UNIFIED_CONFIG_ID": "1508098118078123",
+                    "SESSION_SECRET": "session_secret_test_0123456789abcdef",
+                    "SUPABASE_URL": "",
+                    "SUPABASE_SERVICE_ROLE_KEY": "",
+                },
+                clear=False,
+            ):
+                tok = instagram_service.create_session_token(
+                    profile_id=profile_id,
+                    ig_user_id="local_mehfil_creator",
+                    ig_username="mehfil_creator",
+                )
+                self.client.cookies.set(instagram_service.SESSION_COOKIE_NAME, tok)
+                supabase_service.update_creator_token(
+                    profile_id,
+                    access_token="IG_OK_TOK",
+                    token_expires_at=(datetime.now(timezone.utc) + timedelta(days=45)).isoformat(),
+                )
+
+                with patch("backend.services.r2_storage.requests.put", side_effect=_capture_r2_put):
+                    exp_res = self.client.post(
+                        "/api/export/reel",
+                        json={
+                            "frame_data_url": bright_frame_b64,
+                            "audio_url": f"/static/output/{test_audio_name}",
+                            "accent_color": "#9A3412",
+                            "include_waveform": True,
+                            "upload_to_r2": True,
+                            "show_brand_badge": False,
+                        },
+                    )
+                self.assertEqual(exp_res.status_code, 200, exp_res.text)
+                exp_json = exp_res.json()
+                exp_mp4_name = exp_json["r2_url"].rsplit("/", 1)[-1]
+                exp_cover_url = exp_json.get("coverUrl") or ""
+                exp_cover_name = exp_cover_url.rsplit("/", 1)[-1]
+                created_files.extend([
+                    cfg.OUTPUT_STATIC_DIR / exp_mp4_name,
+                    cfg.OUTPUT_STATIC_DIR / exp_cover_name,
+                ])
+                self.assertTrue(exp_cover_url.startswith(f"https://media.mehfilvoicestudio.com/covers/{profile_id}/cover_"))
+                self.assertTrue(exp_cover_url.endswith(".jpg"))
+                self.assertEqual(exp_json.get("cover_url"), exp_cover_url)
+
+                cover_puts = [u for u in r2_uploads if f"/covers/{profile_id}/" in u["url"]]
+                self.assertTrue(cover_puts, "Expected companion JPEG cover upload to Cloudflare R2")
+                self.assertEqual(cover_puts[-1]["content_type"], "image/jpeg")
+                with Image.open(io.BytesIO(cover_puts[-1]["data"])) as uploaded_cov:
+                    self.assertEqual(uploaded_cov.format, "JPEG")
+                    self.assertEqual(uploaded_cov.size, (1080, 1920))
+
+                # 3. /api/instagram/publish forwards cover_url when present and thumb_offset=2000 fallback when omitted
+                captured_media_posts = []
+
+                def _pub_get(url, params=None, **kwargs):
+                    if (params or {}).get("fields") == "status_code,status":
+                        return _MockResp(200, {"status_code": "FINISHED"})
+                    if (params or {}).get("fields") == "id,permalink":
+                        return _MockResp(200, {"id": "ig_reel_cov_1", "permalink": "https://www.instagram.com/reel/COV1/"})
+                    return _MockResp(200, {})
+
+                def _pub_post(url, data=None, **kwargs):
+                    if url.endswith("/media"):
+                        captured_media_posts.append(dict(data or {}))
+                        return _MockResp(200, {"id": f"cre_cov_{len(captured_media_posts)}"})
+                    if url.endswith("/media_publish"):
+                        return _MockResp(200, {"id": "ig_reel_cov_1"})
+                    return _MockResp(200, {})
+
+                with (
+                    patch("backend.services.instagram_service.requests.get", side_effect=_pub_get),
+                    patch("backend.services.instagram_service.requests.post", side_effect=_pub_post),
+                ):
+                    pub_with_cover = self.client.post(
+                        "/api/instagram/publish",
+                        json={
+                            "media_type": "REELS",
+                            "media_url": exp_json["r2_url"],
+                            "cover_url": exp_cover_url,
+                            "caption": "Bright cover Reel test",
+                        },
+                    )
+                    self.assertEqual(pub_with_cover.status_code, 200, pub_with_cover.text)
+                    self.assertEqual(
+                        pub_with_cover.headers.get("cache-control"),
+                        "no-store, no-cache, must-revalidate, private",
+                    )
+                    self.assertEqual(captured_media_posts[-1].get("media_type"), "REELS")
+                    self.assertEqual(captured_media_posts[-1].get("share_to_feed"), "true")
+                    self.assertEqual(captured_media_posts[-1].get("cover_url"), exp_cover_url)
+                    self.assertNotIn("thumb_offset", captured_media_posts[-1])
+
+                    pub_no_cover = self.client.post(
+                        "/api/instagram/publish",
+                        json={
+                            "media_type": "REELS",
+                            "media_url": exp_json["r2_url"],
+                            "caption": "Fallback thumb_offset Reel test",
+                        },
+                    )
+                    self.assertEqual(pub_no_cover.status_code, 200, pub_no_cover.text)
+                    self.assertEqual(captured_media_posts[-1].get("share_to_feed"), "true")
+                    self.assertEqual(captured_media_posts[-1].get("thumb_offset"), "2000")
+                    self.assertNotIn("cover_url", captured_media_posts[-1])
+
+                # SSRF guard: reject non-R2 external cover_url
+                bad_cov = self.client.post(
+                    "/api/instagram/publish",
+                    json={
+                        "media_type": "REELS",
+                        "media_url": exp_json["r2_url"],
+                        "cover_url": "https://evil.example.com/spoof.jpg",
+                        "caption": "Blocked SSRF cover test",
+                    },
+                )
+                self.assertEqual(bad_cov.status_code, 400)
+
+            # 4. Client canvas pre-render & JPEG toBlob invariants
+            app_js = (REPO_ROOT / "static" / "app.js").read_text(encoding="utf-8")
+            saas_js = (REPO_ROOT / "static" / "saas_studio.js").read_text(encoding="utf-8")
+            self.assertIn("postCustomBgImage.decode()", app_js)
+            self.assertIn("requestAnimationFrame", app_js)
+            self.assertIn('_canvasToJpegDataUrl', app_js)
+            self.assertIn('canvas.toBlob', app_js)
+            self.assertIn('"image/jpeg"', app_js)
+            self.assertIn("igPayload.cover_url = stagedCoverUrl", saas_js)
+        finally:
+            self.client.cookies.clear()
+            for p in created_files:
+                try:
+                    p.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
 
 if __name__ == "__main__":

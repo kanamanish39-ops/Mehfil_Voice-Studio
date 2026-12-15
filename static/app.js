@@ -5887,7 +5887,10 @@ function initPostCanvasStudio() {
 function _loadCustomBgImage(dataUrl) {
   return new Promise((resolve) => {
     const img = new Image();
-    img.onload = () => {
+    img.onload = async () => {
+      if (typeof img.decode === "function") {
+        try { await img.decode(); } catch (e) {}
+      }
       postCustomBgImage = img;
       renderStagePostThumbnail();
       resolve(img);
@@ -6195,6 +6198,16 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1920, mode = "reel")
     try { await document.fonts.ready; } catch (e) {}
   }
 
+  // Ensure uploaded Card BG image is fully loaded & decoded before painting Frame 0
+  if (postTheme === "custom") {
+    if (!postCustomBgImage && postCustomBgDataUrl) {
+      await _loadCustomBgImage(postCustomBgDataUrl).catch(() => null);
+    }
+    if (postCustomBgImage && typeof postCustomBgImage.decode === "function") {
+      try { await postCustomBgImage.decode(); } catch (e) {}
+    }
+  }
+
   const ctx = canvas.getContext("2d");
   const pal = getActivePostPalette();
   const isNineSixteen = (H > W * 1.4);
@@ -6202,11 +6215,20 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1920, mode = "reel")
   const textToDraw = getExportShayariText();
   const isUrdu = /[\u0600-\u06FF]/.test(textToDraw);
 
-  // Default 9:16 Instagram safe bounds (above caption bar & waveform at y=1465..1550)
+  // Guarantee an opaque Frame 0 canvas fill so no transparent/black pixels ever reach JPEG/MP4
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = (postTheme === "custom" && postCustomOverlay !== "parchment")
+    ? "#1C1613"
+    : (pal.bgTop || "#FAF6EE");
+  ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+
+  // Default 9:16 Instagram safe bounds (inside 3:4 profile-grid y=240..1680 and above waveform at y=1465..1550)
   let frameX = 76;
   let frameW = W - frameX * 2;
-  let frameY = isNineSixteen ? 215 : 68;
-  let frameH = isNineSixteen ? 1210 : (H - 136);
+  let frameY = isNineSixteen ? 245 : 68;
+  let frameH = isNineSixteen ? 1180 : (H - 136);
   let needCompactBackdrop = false;
 
   // 1. Background Fill / Procedural Texture / Custom Uploaded Paper
@@ -6255,10 +6277,10 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1920, mode = "reel")
         : "rgba(12, 9, 8, 0.54)";
       ctx.fillRect(0, 0, W, H);
 
-      // Fit 100% of the uploaded paper sheet cleanly inside the un-cropped 9:16 Instagram safe viewport
-      const safeTop = isNineSixteen ? 195 : 40;
+      // Fit 100% of the uploaded paper sheet cleanly inside the 3:4 grid & 9:16 Instagram safe viewport
+      const safeTop = isNineSixteen ? 240 : 40;
       const availW = W - 56;
-      const availH = isNineSixteen ? 1235 : (H - 80);
+      const availH = isNineSixteen ? 1190 : (H - 80);
       const containScale = Math.min(availW / iw, availH / ih);
       const paperW = Math.max(1, Math.round(iw * containScale));
       const paperH = Math.max(1, Math.round(ih * containScale));
@@ -6290,11 +6312,11 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1920, mode = "reel")
         frameY = paperY + insetY;
         frameH = paperH - insetY * 2;
       } else {
-        // Very wide panoramic photos keep poetry comfortably readable across safe vertical zone
+        // Very wide panoramic photos keep poetry comfortably readable across 3:4 safe vertical zone
         frameX = 76;
         frameW = W - 152;
-        frameY = Math.max(215, paperY - 90);
-        frameH = Math.min(820, (isNineSixteen ? 1420 : H - 60) - frameY);
+        frameY = Math.max(245, paperY - 90);
+        frameH = Math.min(820, (isNineSixteen ? 1425 : H - 60) - frameY);
         needCompactBackdrop = true;
       }
     } else {
@@ -6522,6 +6544,10 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1920, mode = "reel")
     ctx.restore();
   }
 
+  if (mode !== "preview" && typeof requestAnimationFrame === "function") {
+    await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  }
+
   return canvas;
 }
 
@@ -6621,6 +6647,40 @@ async function prewarmMasterDownloads(expectedAudioUrl) {
   }
 }
 
+function _canvasToJpegDataUrl(canvas, quality = 0.92) {
+  return new Promise((resolve, reject) => {
+    if (canvas && typeof canvas.toBlob === "function") {
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            try {
+              resolve(canvas.toDataURL("image/jpeg", quality));
+            } catch (err) {
+              reject(err);
+            }
+            return;
+          }
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(typeof reader.result === "string" ? reader.result : "");
+          reader.onerror = () => {
+            try {
+              resolve(canvas.toDataURL("image/jpeg", quality));
+            } catch (err) {
+              reject(err);
+            }
+          };
+          reader.readAsDataURL(blob);
+        },
+        "image/jpeg",
+        quality
+      );
+    } else {
+      resolve(canvas.toDataURL("image/jpeg", quality));
+    }
+  });
+}
+window._canvasToJpegDataUrl = _canvasToJpegDataUrl;
+
 async function _ensureReelExported() {
   if (!currentAudioUrl) {
     throw new Error("Please recite your shayari first to export a Reel MP4.");
@@ -6639,7 +6699,7 @@ async function _ensureReelExported() {
   const runPromise = (async () => {
     const offscreen = document.createElement("canvas");
     await renderSocialCardCanvas(offscreen, 1080, 1920, "reel");
-    const frameDataUrl = offscreen.toDataURL("image/jpeg", 0.92);
+    const frameDataUrl = await _canvasToJpegDataUrl(offscreen, 0.92);
 
     const res = await fetch("/api/export/reel", {
       method: "POST",

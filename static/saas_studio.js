@@ -732,19 +732,23 @@
 
     try {
       let stagedVideoUrl = "";
+      let stagedCoverUrl = "";
       let cardFrameDataUrl = "";
 
       if (needsVideoReel && typeof window._ensureReelExported === "function") {
         const reelRes = await window._ensureReelExported();
         stagedVideoUrl = (reelRes && (reelRes.r2_url || reelRes.reel_url)) || "";
+        stagedCoverUrl = (reelRes && (reelRes.coverUrl || reelRes.cover_r2_url || reelRes.cover_url)) || "";
       }
 
-      if (pubIg && !stagedVideoUrl) {
+      if (pubIg && (!stagedVideoUrl || (mediaType === "REELS" && (!stagedCoverUrl || !/^https:\/\//i.test(stagedCoverUrl))))) {
         const W = 1080;
         const H = mediaType === "REELS" ? 1920 : (aspect === "4:5" ? 1350 : 1920);
         const offscreen = document.createElement("canvas");
         await renderSocialCardCanvas(offscreen, W, H, mediaType === "REELS" ? "reel" : "card");
-        cardFrameDataUrl = offscreen.toDataURL("image/jpeg", 0.92);
+        cardFrameDataUrl = typeof window._canvasToJpegDataUrl === "function"
+          ? await window._canvasToJpegDataUrl(offscreen, 0.92)
+          : offscreen.toDataURL("image/jpeg", 0.92);
       }
 
       if (statusBox) {
@@ -769,6 +773,12 @@
         };
         if (mediaType === "REELS" && stagedVideoUrl) {
           igPayload.media_url = stagedVideoUrl;
+          if (stagedCoverUrl && /^https:\/\//i.test(stagedCoverUrl)) {
+            igPayload.cover_url = stagedCoverUrl;
+            igPayload.coverUrl = stagedCoverUrl;
+          } else if (cardFrameDataUrl) {
+            igPayload.frame_data_url = cardFrameDataUrl;
+          }
         } else if (cardFrameDataUrl) {
           igPayload.frame_data_url = cardFrameDataUrl;
           if (mediaType === "REELS") igPayload.audio_url = currentAudioUrl;

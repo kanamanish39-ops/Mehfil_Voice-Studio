@@ -394,6 +394,8 @@ class StageCardRequest(BaseModel):
 class InstagramPublishRequest(BaseModel):
     media_type: str = "REELS"
     media_url: Optional[str] = ""
+    cover_url: Optional[str] = ""
+    coverUrl: Optional[str] = ""
     frame_data_url: Optional[str] = ""
     audio_url: Optional[str] = ""
     aspect_ratio: Optional[str] = "9:16"
@@ -2469,6 +2471,7 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
         should_stage_reel = bool(req.upload_to_r2) or (
             is_r2_configured() and (_is_production_auth_enforced() or IS_READONLY_FS)
         )
+        cover_local = res.get("cover_local_url") or ""
         if should_stage_reel:
             rel_name = Path(res["reel_url"].split("?")[0]).name
             mp4_path = OUTPUT_STATIC_DIR / rel_name
@@ -2490,6 +2493,26 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
                 res["public_https_ready"] = staged["public_https_ready"]
                 if staged.get("public_https_ready") and staged.get("url"):
                     res["reel_url"] = staged["url"]
+            if cover_local:
+                cover_rel = Path(cover_local.split("?")[0]).name
+                cover_path = OUTPUT_STATIC_DIR / cover_rel
+                if cover_path.exists():
+                    cover_key = (
+                        f"covers/{creator['profile_id']}/{cover_rel}"
+                        if req.upload_to_r2
+                        else f"covers/{cover_rel}"
+                    )
+                    staged_cover = await asyncio.to_thread(
+                        upload_media_bytes,
+                        cover_path.read_bytes(),
+                        key=cover_key,
+                        content_type="image/jpeg",
+                        public_base_url=str(request.base_url).rstrip("/"),
+                    )
+                    res["cover_r2_url"] = staged_cover["url"]
+                    if staged_cover.get("public_https_ready") and staged_cover.get("url"):
+                        res["cover_url"] = staged_cover["url"]
+        res["coverUrl"] = res.get("cover_url") or ""
         return res
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
@@ -2924,6 +2947,12 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
             status_code=400,
             detail="media_url must point to a Cloudflare R2 HTTPS asset staged by Mehfil Voice Studio.",
         )
+    cover_url = (req.coverUrl or req.cover_url or "").strip()
+    if cover_url and not is_allowed_staged_media_url(cover_url):
+        raise HTTPException(
+            status_code=400,
+            detail="cover_url must point to a Cloudflare R2 HTTPS asset staged by Mehfil Voice Studio.",
+        )
 
     if media_url:
         # Already rendered & quota-checked via /api/export/reel or /api/media/stage-card
@@ -2969,6 +2998,19 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
                     public_base_url=str(request.base_url).rstrip("/"),
                 )
                 media_url = staged["url"]
+                cover_local = reel_res.get("cover_local_url") or ""
+                if not cover_url and cover_local:
+                    cover_rel = Path(cover_local.split("?")[0]).name
+                    cover_path = OUTPUT_STATIC_DIR / cover_rel
+                    if cover_path.exists():
+                        staged_cover = await asyncio.to_thread(
+                            upload_media_bytes,
+                            cover_path.read_bytes(),
+                            key=f"covers/{creator['profile_id']}/{cover_rel}",
+                            content_type="image/jpeg",
+                            public_base_url=str(request.base_url).rstrip("/"),
+                        )
+                        cover_url = staged_cover["url"]
             else:
                 raw_img = decode_image_data_url(req.frame_data_url)
                 jpg_bytes, w, h = await asyncio.to_thread(
@@ -2988,10 +3030,30 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
                 )
                 media_url = staged["url"]
 
+        if clean_type == "REELS" and not cover_url and (req.frame_data_url or "").strip():
+            raw_cover = decode_image_data_url(req.frame_data_url)
+            cover_bytes, _, _ = await asyncio.to_thread(
+                prepare_branded_card_image,
+                raw_cover,
+                aspect_ratio="9:16",
+                output_format="JPEG",
+                apply_watermark=apply_badge,
+            )
+            cover_fname = f"cover_{uuid.uuid4().hex[:10]}.jpg"
+            staged_cover = await asyncio.to_thread(
+                upload_media_bytes,
+                cover_bytes,
+                key=f"covers/{creator['profile_id']}/{cover_fname}",
+                content_type="image/jpeg",
+                public_base_url=str(request.base_url).rstrip("/"),
+            )
+            cover_url = staged_cover["url"]
+
         pub_res = await publish_to_instagram(
             profile_id=creator["profile_id"],
             media_type=clean_type,
             media_url=media_url,
+            cover_url=cover_url if clean_type == "REELS" else "",
             caption=req.caption,
             hashtags=req.hashtags or "",
             script_text=req.script_text or "",
@@ -2999,6 +3061,9 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
             scheduled_for=req.scheduled_for or None,
         )
         pub_res["media_url"] = media_url
+        if clean_type == "REELS":
+            pub_res["cover_url"] = cover_url
+            pub_res["coverUrl"] = cover_url
         pub_res["brand_badge_applied"] = apply_badge
         pub_res["watermarked"] = apply_badge
         pub_res["free_tier"] = True
