@@ -133,15 +133,16 @@
         </div>
       </div>
 
-      <!-- Right: Credit Balance Pill + User Avatar / Settings Popover -->
+      <!-- Right: Free Instagram Creator Auth Pill + Settings Popover -->
       <div class="relative flex items-center gap-2 shrink-0">
-        <button type="button" id="headerCreditPill" onclick="openAccountBillingDialog()" title="Credits, Creator Pro Upgrade &amp; Connected Instagram Account"
-          class="px-2.5 py-1 rounded-full bg-[var(--sepia-subtle)] hover:bg-[var(--studio-accent)] text-[var(--studio-accent)] hover:text-[var(--studio-accent-contrast)] border border-[var(--studio-border)] font-bold transition text-[11px] flex items-center gap-1 shadow-sm font-mono cursor-pointer shrink-0">
-          <span id="headerCreditPillText">⚡ 5 Credits</span>
+        <button type="button" id="headerAuthPill" onclick="openCreatorAccountDialog()" title="Sign in with Instagram (100% Free Creator Access)"
+          class="px-2.5 py-1.5 rounded-full bg-[var(--sepia-subtle)] hover:bg-[var(--studio-accent)] text-[var(--studio-accent)] hover:text-[var(--studio-accent-contrast)] border border-[var(--studio-border)] font-bold transition text-[11px] flex items-center gap-1.5 shadow-sm font-mono cursor-pointer shrink-0">
+          <img id="headerAuthAvatar" src="" alt="" class="hidden w-4 h-4 rounded-full object-cover border border-current/40 shrink-0">
+          <span id="headerAuthPillText">📸 Continue with Instagram</span>
         </button>
 
         <button type="button" id="headerSettingsMenuBtn" onclick="toggleHeaderSettingsPopover(event)" aria-expanded="false" aria-controls="headerSettingsPopover"
-          title="Studio Account, Favorites, Kalam &amp; Voice Sync Settings"
+          title="Studio Account, Favorites, Kalam &amp; Voice Sync Settings" aria-label="Open Studio Settings"
           class="w-8 h-8 rounded-full bg-[var(--studio-well)] hover:border-[var(--studio-accent)] border border-[var(--studio-border)] text-[var(--studio-text)] flex items-center justify-center text-xs font-bold cursor-pointer transition shrink-0">
           <span>👤</span>
         </button>
@@ -149,16 +150,16 @@
         <!-- Compact Header Settings & Utility Popover -->
         <div id="headerSettingsPopover" class="hidden absolute right-0 top-[calc(100%+10px)] w-64 p-3 rounded-2xl glass-popover bg-[var(--drawer-bg)] backdrop-blur-2xl border border-[var(--glass-border,var(--studio-border))] shadow-2xl z-50 space-y-2 text-xs font-mono">
           <div class="flex items-center justify-between pb-1.5 border-b border-[var(--studio-border)]">
-            <span class="font-bold text-[var(--studio-text)] font-serif-brand text-xs">Studio &amp; Account</span>
+            <span class="font-bold text-[var(--studio-text)] font-serif-brand text-xs">Studio &amp; Creator</span>
             <div id="registryStatusBadge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--sepia-subtle)] border border-[var(--studio-border)] text-[9px] text-[var(--studio-accent)]">
               <span class="w-1.5 h-1.5 rounded-full bg-[var(--studio-accent)] animate-pulse"></span>
               <span id="voiceCountBadge">Synced • 12 Voices</span>
             </div>
           </div>
 
-          <button type="button" onclick="toggleHeaderSettingsPopover(false); openAccountBillingDialog()"
+          <button type="button" onclick="toggleHeaderSettingsPopover(false); openCreatorAccountDialog()"
             class="w-full px-2.5 py-2 rounded-xl bg-[var(--studio-well)] hover:border-[var(--studio-accent)] border border-[var(--studio-border)] text-left flex items-center justify-between cursor-pointer transition">
-            <span class="text-[var(--studio-text)] font-semibold">💳 Account, Billing &amp; IG</span>
+            <span class="text-[var(--studio-text)] font-semibold">📸 Creator Account &amp; IG</span>
             <span class="text-[10px] text-[var(--studio-muted)]">→</span>
           </button>
 
@@ -179,6 +180,14 @@
             <span class="text-[var(--studio-text)] font-semibold">📈 IG SEO &amp; Hashtags</span>
             <span class="text-[10px] text-[var(--studio-muted)]">→</span>
           </button>
+
+          <div class="pt-1.5 border-t border-[var(--studio-border)] flex items-center justify-between text-[10px] text-[var(--studio-muted)]">
+            <span class="text-emerald-600 dark:text-emerald-400 font-semibold">Free Forever</span>
+            <div class="flex items-center gap-2">
+              <a href="/privacy" target="_blank" rel="noopener" class="hover:text-[var(--studio-accent)] underline">Privacy</a>
+              <a href="/terms" target="_blank" rel="noopener" class="hover:text-[var(--studio-accent)] underline">Terms</a>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1036,7 +1045,7 @@
         <div class="p-3 rounded-xl bg-[var(--studio-well)] border border-[var(--studio-border)] space-y-2">
           <div class="flex items-center justify-between gap-2">
             <span class="font-bold text-[var(--studio-accent)]">Instagram &amp; Social Status</span>
-            <button type="button" onclick="closeStudioSlideDrawer(); openAccountBillingDialog()" class="px-2 py-0.5 rounded-full bg-[var(--studio-surface)] border border-[var(--studio-border)] text-[10px] cursor-pointer">Manage</button>
+            <button type="button" onclick="closeStudioSlideDrawer(); openCreatorAccountDialog()" class="px-2 py-0.5 rounded-full bg-[var(--studio-surface)] border border-[var(--studio-border)] text-[10px] cursor-pointer">Manage</button>
           </div>
           <div id="quickDrawerIgStatus" class="text-[11px] text-[var(--studio-muted)] truncate">Connect IG Account</div>
         </div>
@@ -1714,9 +1723,11 @@
               4:5
             </button>
           </div>
-          <span id="cardWatermarkStatusBadge" class="text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-[#F2E8DA] border border-[#D6C7B2] text-[#7A6858]">
-            Free • "Made at mehfilvoicestudio.com" stamp
-          </span>
+          <label for="brandCreditBadgeToggle" title='Optional attribution pill — enabled by default, turn OFF anytime for clean exports'
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F2E8DA] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#4A3D33] cursor-pointer select-none">
+            <input type="checkbox" id="brandCreditBadgeToggle" switch checked onchange="onBrandBadgeToggleChange()" class="w-3.5 h-3.5">
+            <span>✒️ "Made at mehfilvoicestudio.com" badge</span>
+          </label>
           <span id="reelExportStatus" class="hidden text-[11px] font-mono font-semibold text-[#9A3412]" role="status" aria-live="polite"></span>
           <button type="button" onclick="closeRecitationModal()"
             class="px-3 py-1 rounded-lg bg-[#F2E8DA] hover:bg-[#FAF6EE] text-[#4A3D33] text-xs font-semibold transition cursor-pointer border border-[#D6C7B2] font-mono ml-auto">
@@ -1763,10 +1774,10 @@
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="text-xs font-bold text-[#1F1A17] font-serif-brand">📤 Render &amp; Publish to Instagram</span>
-              <span id="igPublishAccountStatus" onclick="openAccountBillingDialog()"
+              <button type="button" id="igPublishAccountStatus" onclick="openCreatorAccountDialog()"
                 class="text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-[#B45309]/10 border border-[#B45309]/35 text-[#9A3412] cursor-pointer">
-                ⚠️ Connect IG in Account Settings
-              </span>
+                📸 Continue with Instagram to Publish
+              </button>
             </div>
             <button type="button" onclick="toggleIgPublishDrawer(false)" class="text-xs text-[#7A6858] hover:text-[#1F1A17] px-1.5 cursor-pointer">✕</button>
           </div>
@@ -2081,136 +2092,91 @@
     </div>
   </dialog>
 
-  <!-- Account, Wallet, Connected Instagram & Dual Payments Dialog -->
-  <dialog id="accountBillingDialog" closedby="any" aria-labelledby="accountBillingDialogTitle"
-    class="m-auto w-[calc(100vw-1rem)] sm:w-full max-w-2xl rounded-2xl border border-[#D6C7B2] bg-[#FAF6EE] p-0 shadow-2xl max-h-[90dvh] overflow-y-auto custom-scrollbar">
-    <div class="p-4 sm:p-5 space-y-4 text-[#1F1A17]">
-      <div class="flex items-center justify-between gap-2 pb-2 border-b border-[#D6C7B2]">
+  <!-- Free Creator Access & Sign in with Instagram Dialog (Adapts to Active Theme) -->
+  <dialog id="creatorAccountDialog" closedby="any" aria-labelledby="creatorAccountDialogTitle"
+    class="m-auto w-[calc(100vw-1rem)] sm:w-full max-w-xl rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-surface)] text-[var(--studio-text)] p-0 shadow-2xl max-h-[90dvh] overflow-y-auto custom-scrollbar">
+    <div class="p-4 sm:p-6 space-y-4">
+      <div class="flex items-center justify-between gap-2 pb-3 border-b border-[var(--studio-border)]">
         <div>
-          <h1 id="accountBillingDialogTitle" class="text-base font-bold font-serif-brand">⚡ Studio Wallet, Upgrade &amp; Social Connections</h1>
-          <p class="text-[11px] font-mono text-[#7A6858]" id="accountModalEmailText">Sign in for 5 free starter credits</p>
+          <div class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[var(--sepia-subtle)] border border-[var(--studio-border)] text-[10px] font-mono font-bold text-[var(--studio-accent)] mb-1">
+            ✨ Free Forever • Creator Access
+          </div>
+          <h1 id="creatorAccountDialogTitle" class="text-base sm:text-lg font-bold font-serif-brand text-[var(--studio-text)]">Mehfil Creator Studio &amp; Instagram Sign-In</h1>
+          <p class="text-[11px] font-mono text-[var(--studio-muted)]" id="creatorModalEmailText">100% free audio recitations, HD cards, Reels &amp; Instagram publishing</p>
         </div>
-        <button type="button" onclick="closeAccountBillingDialog()" class="px-2 py-1 rounded-lg bg-[#F2E8DA] text-xs font-mono cursor-pointer">✕</button>
+        <button type="button" onclick="closeCreatorAccountDialog()" aria-label="Close creator dialog"
+          class="px-2.5 py-1 rounded-lg bg-[var(--studio-well)] border border-[var(--studio-border)] text-[var(--studio-text)] text-xs font-mono cursor-pointer hover:border-[var(--studio-accent)]">✕</button>
       </div>
 
-      <!-- Wallet Status Summary -->
-      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-        <div class="p-2.5 rounded-xl bg-[#FCF9F2] border border-[#D6C7B2]">
-          <div class="text-[10px] font-mono text-[#7A6858] uppercase">Balance</div>
-          <div class="text-lg font-bold font-mono text-[#9A3412]" id="accountModalCreditsText">5</div>
+      <!-- Logged-Out: Continue with Instagram Hero CTA -->
+      <div id="authLoggedOutSection" class="p-4 rounded-xl bg-[var(--studio-well)] border border-[var(--studio-border)] space-y-3">
+        <div class="space-y-1">
+          <h2 class="text-sm font-bold font-serif-brand text-[var(--studio-text)]">Sign in once to unlock the full studio</h2>
+          <p class="text-[11px] font-mono text-[var(--studio-muted)]">No subscriptions, no coins, no paywalls. Uses Meta’s official Instagram Login so you can generate full voiceovers and publish straight to your handle.</p>
         </div>
-        <div class="p-2.5 rounded-xl bg-[#FCF9F2] border border-[#D6C7B2]">
-          <div class="text-[10px] font-mono text-[#7A6858] uppercase">Active Plan</div>
-          <div class="text-xs font-bold font-mono text-[#1F1A17] mt-1" id="accountModalPlanText">Free Starter Plan</div>
-        </div>
-        <div id="localHybridDemoWrap" class="p-2.5 rounded-xl bg-[#F2E8DA] border border-[#D6C7B2] flex flex-col justify-between">
-          <span class="text-[10px] font-mono text-[#7C2D12] font-semibold">Watermark Preview</span>
-          <div class="flex gap-1 mt-1">
-            <button type="button" onclick="toggleLocalDemoPlan('free')" class="px-2 py-0.5 rounded bg-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono cursor-pointer">Free</button>
-            <button type="button" onclick="toggleLocalDemoPlan('pro')" class="px-2 py-0.5 rounded bg-[#9A3412] text-[#FAF6EE] text-[10px] font-mono font-bold cursor-pointer">Pro</button>
-          </div>
-        </div>
+
+        <div id="authFormNotice" class="hidden p-2.5 rounded-lg bg-red-500/10 border border-red-400/40 text-xs font-mono text-[var(--danger-accent,var(--studio-accent))]"></div>
+
+        <button type="button" id="continueWithInstagramBtn" onclick="startInstagramLogin()"
+          class="w-full py-3 px-4 rounded-xl bg-[var(--studio-accent)] hover:opacity-95 text-[var(--studio-accent-contrast)] font-bold text-sm font-serif-brand cursor-pointer shadow-lg flex items-center justify-center gap-2 transition">
+          <span>📸</span>
+          <span>Continue with Instagram</span>
+        </button>
+
+        <p class="text-[11px] leading-relaxed font-mono text-[var(--studio-muted)] bg-[var(--studio-surface)]/70 border border-[var(--studio-border)] rounded-lg px-3 py-2">
+          Requires a free Instagram Creator or Business account (Meta policy). In the Instagram app: <strong>Settings → Account type and tools → Switch to professional account</strong> (takes 10 seconds).
+        </p>
       </div>
 
-      <!-- Supabase Email & Google Auth -->
-      <div id="authLoggedOutSection" class="p-3 rounded-xl bg-[#FCF9F2] border border-[#D6C7B2] space-y-2">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div class="inline-flex rounded-lg bg-[#F2E8DA] p-0.5 border border-[#D6C7B2] text-[11px] font-mono">
-            <button type="button" id="authTabLogin" onclick="setAuthTabMode('login')" class="px-2.5 py-1 rounded bg-[#9A3412] text-[#FAF6EE] font-bold cursor-pointer">Sign In</button>
-            <button type="button" id="authTabSignup" onclick="setAuthTabMode('signup')" class="px-2.5 py-1 rounded text-[#4A3D33] font-bold cursor-pointer">Sign Up (5 Free Credits)</button>
+      <!-- Logged-In: Creator Profile Pill + 24h Fair-Use Quotas -->
+      <div id="authLoggedInSection" class="hidden space-y-3">
+        <div class="p-3.5 rounded-xl bg-[var(--studio-well)] border border-[var(--studio-border)] flex items-center justify-between gap-3 flex-wrap">
+          <div class="flex items-center gap-3 min-w-0">
+            <img id="creatorProfileAvatar" src="" alt="Creator avatar"
+              class="hidden w-11 h-11 rounded-full object-cover border-2 border-[var(--studio-accent)] shrink-0">
+            <div id="creatorProfileFallbackBadge"
+              class="w-11 h-11 rounded-full bg-[var(--sepia-subtle)] border border-[var(--studio-border)] flex items-center justify-center text-base font-bold text-[var(--studio-accent)] shrink-0">
+              📸
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span id="creatorProfileHandle" class="text-sm font-bold font-mono text-[var(--studio-text)] truncate">@creator</span>
+                <span id="creatorAccountTypeBadge" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[var(--sepia-subtle)] border border-[var(--studio-border)] text-[var(--studio-accent)] font-semibold">Free Forever</span>
+              </div>
+              <div id="creatorProfileName" class="text-xs text-[var(--studio-muted)] truncate">Mehfil Creator</div>
+            </div>
           </div>
-          <button type="button" onclick="signInWithGoogle()" class="px-3 py-1.5 rounded-lg bg-[#FAF6EE] hover:bg-[#F2E8DA] border border-[#D6C7B2] text-xs font-mono font-bold cursor-pointer">
-            🌐 Continue with Google
+          <button type="button" onclick="signOutStudioAuth()"
+            class="px-3 py-1.5 rounded-lg bg-[var(--studio-surface)] hover:border-[var(--studio-accent)] border border-[var(--studio-border)] text-xs font-mono font-semibold text-[var(--studio-text)] cursor-pointer transition">
+            Sign Out
           </button>
         </div>
-        <div id="authFullNameWrap" class="hidden">
-          <input type="text" id="authFullNameInput" placeholder="Full Name (e.g., Manish Kana)" class="w-full bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2.5 py-1.5 text-xs font-mono">
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <input type="email" id="authEmailInput" placeholder="you@mehfilvoicestudio.com" class="bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2.5 py-1.5 text-xs font-mono">
-          <input type="password" id="authPasswordInput" placeholder="Password (min 6 chars)" class="bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2.5 py-1.5 text-xs font-mono">
-        </div>
-        <div class="flex items-center justify-between gap-2">
-          <span id="authFormNotice" class="hidden text-[11px] font-mono text-[#9A3412]"></span>
-          <button type="button" id="authSubmitBtn" onclick="submitStudioAuth()" class="btn-amber-hero px-4 py-1.5 rounded-lg text-xs font-bold font-serif-brand cursor-pointer ml-auto">
-            Sign In
-          </button>
-        </div>
-      </div>
 
-      <div id="authLoggedInSection" class="hidden flex justify-end">
-        <button type="button" onclick="signOutStudioAuth()" class="px-3 py-1 rounded-lg bg-[#F2E8DA] border border-[#D6C7B2] text-xs font-mono cursor-pointer">Sign Out</button>
-      </div>
-
-      <!-- Connected Instagram & Facebook Accounts Card -->
-      <div class="p-3 rounded-xl bg-[#FCF9F2] border border-[#D6C7B2] space-y-2">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <span class="text-xs font-bold font-serif-brand">🔗 Connected Instagram &amp; Facebook Account</span>
-          <div class="flex items-center gap-1.5">
-            <button type="button" onclick="connectMetaInstagramAccount()" class="px-2.5 py-1 rounded-lg bg-[#9A3412] text-[#FAF6EE] text-[11px] font-mono font-bold cursor-pointer">
-              <span id="connectIgBtnText">📸 Connect Instagram &amp; Facebook</span>
-            </button>
-            <button type="button" id="disconnectIgBtn" onclick="disconnectMetaAccount('instagram')" class="hidden px-2 py-1 rounded-lg bg-[#F2E8DA] border border-[#D6C7B2] text-[10px] font-mono text-red-700 cursor-pointer">
-              Disconnect
-            </button>
+        <!-- Generous 24h Fair-Use Protection -->
+        <div class="grid grid-cols-2 gap-2.5">
+          <div class="p-3 rounded-xl bg-[var(--studio-well)] border border-[var(--studio-border)]">
+            <div class="text-[10px] font-mono text-[var(--studio-muted)] uppercase">🎙️ Audio Today (24h)</div>
+            <div class="text-sm font-bold font-mono text-[var(--studio-accent)] mt-1" id="quotaTtsText">0 / 50 used</div>
           </div>
-        </div>
-        <div id="connectedIgCardStatus" class="text-xs font-mono text-[#7A6858]">Not connected yet</div>
-      </div>
-
-      <!-- Dual Payment Upgrade & Credit Top-Up (Razorpay India + Dodo Global) -->
-      <div class="p-3 rounded-xl bg-[#FCF9F2] border border-[#D6C7B2] space-y-2.5">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <span class="text-xs font-bold font-serif-brand">💎 Upgrade to Creator Pro or Top Up Credits</span>
-          <div class="inline-flex rounded-lg bg-[#F2E8DA] p-0.5 border border-[#D6C7B2] text-[10px] font-mono">
-            <button type="button" id="payRegionBtn-india" onclick="setPaymentRegion('india')" class="px-2 py-0.5 rounded bg-[#9A3412] text-[#FAF6EE] font-bold cursor-pointer">🇮🇳 India (Razorpay)</button>
-            <button type="button" id="payRegionBtn-global" onclick="setPaymentRegion('global')" class="px-2 py-0.5 rounded text-[#4A3D33] font-bold cursor-pointer">🌍 Global (Dodo USD)</button>
-          </div>
-        </div>
-
-        <div id="payRegionIndiaPanel" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <div class="p-2.5 rounded-xl bg-[#FAF6EE] border border-[#9A3412]/50 space-y-1.5">
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-bold font-serif-brand">Creator Pro</span>
-              <span class="text-sm font-bold font-mono text-[#9A3412]">₹399/mo</span>
-            </div>
-            <p class="text-[10px] font-mono text-[#7A6858]">Zero watermark exports + 50 Reel credits/mo (UPI/Card).</p>
-            <button type="button" onclick="startRazorpayCheckout('pro_inr')" class="w-full py-1.5 rounded-lg btn-amber-hero text-xs font-bold cursor-pointer">Upgrade via Razorpay</button>
-          </div>
-          <div class="p-2.5 rounded-xl bg-[#FAF6EE] border border-[#D6C7B2] space-y-1.5">
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-bold font-serif-brand">10 Reel Credits</span>
-              <span class="text-sm font-bold font-mono text-[#7C2D12]">₹99</span>
-            </div>
-            <p class="text-[10px] font-mono text-[#7A6858]">10 watermark-free Reel/Card exports &amp; IG publishes.</p>
-            <button type="button" onclick="startRazorpayCheckout('credits_10_inr')" class="w-full py-1.5 rounded-lg bg-[#F2E8DA] hover:bg-[#9A3412] hover:text-[#FAF6EE] border border-[#D6C7B2] text-xs font-bold cursor-pointer transition">Buy 10 Credits</button>
-          </div>
-        </div>
-
-        <div id="payRegionGlobalPanel" class="grid grid-cols-1 sm:grid-cols-2 gap-2 hidden">
-          <div class="p-2.5 rounded-xl bg-[#FAF6EE] border border-[#9A3412]/50 space-y-1.5">
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-bold font-serif-brand">Creator Pro Global</span>
-              <span class="text-sm font-bold font-mono text-[#9A3412]">$7/mo</span>
-            </div>
-            <p class="text-[10px] font-mono text-[#7A6858]">Zero watermark exports + 50 monthly Reel credits.</p>
-            <button type="button" onclick="startDodoCheckout('pro_usd')" class="w-full py-1.5 rounded-lg btn-amber-hero text-xs font-bold cursor-pointer">Subscribe via Dodo</button>
-          </div>
-          <div class="p-2.5 rounded-xl bg-[#FAF6EE] border border-[#D6C7B2] space-y-1.5">
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-bold font-serif-brand">10 Global Credits</span>
-              <span class="text-sm font-bold font-mono text-[#7C2D12]">$3</span>
-            </div>
-            <p class="text-[10px] font-mono text-[#7A6858]">10 clean HD exports &amp; Instagram publishes.</p>
-            <button type="button" onclick="startDodoCheckout('credits_10_usd')" class="w-full py-1.5 rounded-lg bg-[#F2E8DA] hover:bg-[#9A3412] hover:text-[#FAF6EE] border border-[#D6C7B2] text-xs font-bold cursor-pointer transition">Buy 10 Credits ($3)</button>
+          <div class="p-3 rounded-xl bg-[var(--studio-well)] border border-[var(--studio-border)]">
+            <div class="text-[10px] font-mono text-[var(--studio-muted)] uppercase">🎬 Reels &amp; Cards (24h)</div>
+            <div class="text-sm font-bold font-mono text-[var(--studio-accent)] mt-1" id="quotaRenderText">0 / 15 used</div>
           </div>
         </div>
       </div>
 
       <!-- Recent Published Posts -->
-      <div class="space-y-1">
-        <div class="text-[11px] font-mono font-bold text-[#7C2D12]">📜 Recent Instagram Activity</div>
-        <div id="recentPublishedPostsList" class="space-y-1 max-h-28 overflow-y-auto custom-scrollbar"></div>
+      <div class="space-y-1.5">
+        <div class="text-[11px] font-mono font-bold text-[var(--studio-accent)]">📜 Recent Instagram Activity</div>
+        <div id="recentPublishedPostsList" class="space-y-1 max-h-32 overflow-y-auto custom-scrollbar"></div>
+      </div>
+
+      <div class="pt-2 border-t border-[var(--studio-border)] flex items-center justify-between gap-2 text-[10px] font-mono text-[var(--studio-muted)]">
+        <span>100% Free Creator Tool • Powered by Instagram Login</span>
+        <div class="flex items-center gap-3">
+          <a href="/privacy" target="_blank" rel="noopener" class="hover:text-[var(--studio-accent)] underline">Privacy Policy</a>
+          <a href="/terms" target="_blank" rel="noopener" class="hover:text-[var(--studio-accent)] underline">Terms of Use</a>
+        </div>
       </div>
     </div>
   </dialog>
@@ -2220,8 +2186,8 @@
   <audio id="soundscapePreviewPlayer" class="hidden"></audio>
   <audio id="wordPreviewPlayer" class="hidden"></audio>
 
-  <script src="/static/app.js?v=14.4"></script>
-  <script src="/static/saas_studio.js?v=1.0"></script>
+  <script src="/static/app.js?v=14.5"></script>
+  <script src="/static/saas_studio.js?v=2.0"></script>
   <script src="/static/script_studio.js?v=1.3"></script>
   <script src="/static/ime_keyboard.js?v=1.1"></script>
 </body>

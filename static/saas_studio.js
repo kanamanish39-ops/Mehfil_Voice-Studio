@@ -1,201 +1,196 @@
 // ============================================================================
-// Mehfil Voice Studio - SaaS Auth, Wallet, Kalam Library & IG Publishing UI
+// Mehfil Voice Studio - 100% Free Creator Access + Sign in with Instagram
 // ============================================================================
 (function () {
   "use strict";
 
-  const TOKEN_KEY = "mehfil_supabase_access_token";
   let saasConfig = null;
-  let currentWallet = null;
-  let connectedSocialAccounts = [];
+  let currentCreator = null;
+  let currentQuota = null;
   let starterScriptsCache = null;
-  let activePayRegion = "india"; // "india" | "global"
   let selectedCardAspectRatio = "9:16"; // "9:16" (1080x1920) | "4:5" (1080x1350)
-  let authTabMode = "login"; // "login" | "signup"
 
-  function getAuthToken() {
-    try {
-      return localStorage.getItem(TOKEN_KEY) || "";
-    } catch (e) {
-      return "";
-    }
-  }
+  // Clean up any leftover legacy token from prior builds
+  try {
+    localStorage.removeItem("mehfil_supabase_access_token");
+  } catch (e) {}
 
-  function setAuthToken(tok) {
-    try {
-      if (tok) localStorage.setItem(TOKEN_KEY, tok);
-      else localStorage.removeItem(TOKEN_KEY);
-    } catch (e) {}
+  function _esc(s) {
+    return String(s || "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
   }
 
   function getAuthHeaders() {
-    const tok = getAuthToken();
-    return tok ? { Authorization: `Bearer ${tok}` } : {};
+    // Session authentication now uses HttpOnly SameSite=Lax cookie (`mehfil_session`) automatically.
+    return {};
   }
 
-  function isProPlanActive() {
-    return Boolean(currentWallet && (currentWallet.is_pro_active || currentWallet.plan === "pro"));
+  function isCreatorSignedIn() {
+    return Boolean(currentCreator && currentCreator.ig_user_id);
+  }
+
+  function shouldIncludeBrandBadge() {
+    const toggle = document.getElementById("brandCreditBadgeToggle");
+    return toggle ? Boolean(toggle.checked) : true;
   }
 
   function shouldApplyFreeWatermark() {
-    return !isProPlanActive();
+    return shouldIncludeBrandBadge();
+  }
+
+  function onBrandBadgeToggleChange() {
+    if (typeof cachedReelExport !== "undefined") {
+      cachedReelExport = { key: "", data: null };
+    }
+    if (typeof renderStagePostThumbnail === "function") {
+      renderStagePostThumbnail().catch(() => {});
+    }
   }
 
   function getSelectedCardAspectRatio() {
     return selectedCardAspectRatio === "4:5" ? "4:5" : "9:16";
   }
 
-  function parseOAuthCallbackFromUrl() {
-    const hash = window.location.hash || "";
-    if (hash.includes("access_token=")) {
-      const params = new URLSearchParams(hash.replace(/^#/, ""));
-      const token = params.get("access_token");
-      if (token) {
-        setAuthToken(token);
-        try {
-          history.replaceState(null, "", window.location.pathname + window.location.search);
-        } catch (e) {}
-      }
-    }
+  function _parseInstagramAuthRedirectParams() {
     const qs = new URLSearchParams(window.location.search || "");
-    if (qs.get("meta_connected") === "1") {
+    const igLoginOk = qs.get("ig_login") === "1";
+    const igErr = qs.get("ig_auth_error");
+    if (igLoginOk || igErr) {
       try {
-        qs.delete("meta_connected");
+        qs.delete("ig_login");
+        qs.delete("ig_auth_error");
         const clean = window.location.pathname + (qs.toString() ? `?${qs.toString()}` : "");
         history.replaceState(null, "", clean);
       } catch (e) {}
+    }
+    if (igLoginOk) {
       setTimeout(() => {
         if (typeof showFavToast === "function") {
-          showFavToast("✅ Instagram & Facebook Business account connected!", true);
+          const handle = currentCreator?.ig_username ? `@${currentCreator.ig_username}` : "Instagram";
+          showFavToast(`🎉 Signed in with ${handle} • Free Forever Creator Access active!`, true);
         }
-      }, 400);
+      }, 450);
+    }
+    if (igErr) {
+      setTimeout(() => {
+        openCreatorAccountDialog(igErr);
+      }, 300);
     }
   }
 
   async function initSaasStudio(serverSaasCfg) {
     if (serverSaasCfg) saasConfig = serverSaasCfg;
-    parseOAuthCallbackFromUrl();
     await refreshSaasSession();
+    _parseInstagramAuthRedirectParams();
   }
 
   async function refreshSaasSession() {
     try {
-      const res = await fetch("/api/auth/session", { headers: getAuthHeaders() });
+      const res = await fetch("/api/auth/me", { credentials: "same-origin" });
       if (!res.ok) return;
       const data = await res.json();
       if (data.saas) saasConfig = data.saas;
-      currentWallet = data.authenticated ? data.wallet : null;
-      connectedSocialAccounts = data.social_accounts || [];
-      renderNavbarWalletAndAccount();
+      currentCreator = data.authenticated ? (data.user || null) : null;
+      currentQuota = data.daily_usage || null;
+      renderNavbarCreatorState();
       renderPublishAccountStatus();
-      renderWatermarkStatusLabel();
     } catch (err) {
-      console.warn("[SAAS] Session refresh note:", err);
+      console.warn("[STUDIO-AUTH] Session refresh note:", err);
     }
   }
 
-  function renderWatermarkStatusLabel() {
-    const badge = document.getElementById("cardWatermarkStatusBadge");
-    if (!badge) return;
-    if (isProPlanActive()) {
-      badge.textContent = "✨ Creator Pro (No Watermark)";
-      badge.className = "text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-700/10 border border-emerald-700/35 text-emerald-800";
-    } else {
-      badge.textContent = 'Free • "Made at mehfilvoicestudio.com" stamp';
-      badge.className = "text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-[#F2E8DA] border border-[#D6C7B2] text-[#7A6858]";
-    }
-  }
-
-  function renderNavbarWalletAndAccount() {
-    const creditPillText = document.getElementById("headerCreditPillText");
-    const creditPill = document.getElementById("headerCreditPill");
-    const modalCredits = document.getElementById("accountModalCreditsText");
-    const modalPlan = document.getElementById("accountModalPlanText");
-    const modalEmail = document.getElementById("accountModalEmailText");
-    const authLoggedOutBox = document.getElementById("authLoggedOutSection");
-    const authLoggedInBox = document.getElementById("authLoggedInSection");
-    const demoToggleWrap = document.getElementById("localHybridDemoWrap");
-
-    const supaConfigured = Boolean(saasConfig?.supabase?.configured);
-    if (demoToggleWrap) {
-      demoToggleWrap.classList.toggle("hidden", supaConfigured);
-    }
-
-    if (currentWallet) {
-      const credits = Number(currentWallet.credits ?? 0);
-      const isPro = isProPlanActive();
-      if (creditPillText) {
-        creditPillText.textContent = isPro ? `✨ Pro • ${credits} Cr` : `⚡ ${credits} Credits`;
-      }
-      if (creditPill) {
-        creditPill.title = isPro
-          ? "Creator Pro active (watermark-free exports). Click to manage billing or Instagram."
-          : `${credits} starter/top-up credits remaining. Click to Sign In, Upgrade, or Connect Instagram.`;
-      }
-      if (modalCredits) modalCredits.textContent = `${credits}`;
-      if (modalPlan) modalPlan.textContent = isPro ? "Creator Pro (Clean Exports)" : "Free Starter Plan";
-      if (modalEmail) modalEmail.textContent = currentWallet.email || "Creator";
-      const hasUserSession = Boolean(getAuthToken());
-      if (authLoggedOutBox) authLoggedOutBox.classList.toggle("hidden", supaConfigured ? hasUserSession : false);
-      if (authLoggedInBox) authLoggedInBox.classList.toggle("hidden", !hasUserSession);
-    } else {
-      if (creditPillText) creditPillText.textContent = "Sign In • 5 Free";
-      if (modalCredits) modalCredits.textContent = "5 (on signup)";
-      if (modalPlan) modalPlan.textContent = "Not Signed In";
-      if (modalEmail) modalEmail.textContent = "Sign in for 5 free starter credits";
-      if (authLoggedOutBox) authLoggedOutBox.classList.remove("hidden");
-      if (authLoggedInBox) authLoggedInBox.classList.add("hidden");
-    }
-
-    renderConnectedSocialCards();
-  }
-
-  function renderConnectedSocialCards() {
-    const igBox = document.getElementById("connectedIgCardStatus");
+  function renderNavbarCreatorState() {
+    const authPillText = document.getElementById("headerAuthPillText");
+    const authPill = document.getElementById("headerAuthPill");
+    const authAvatar = document.getElementById("headerAuthAvatar");
+    const modalSubtext = document.getElementById("creatorModalEmailText");
+    const loggedOutBox = document.getElementById("authLoggedOutSection");
+    const loggedInBox = document.getElementById("authLoggedInSection");
+    const modalAvatar = document.getElementById("creatorProfileAvatar");
+    const modalFallbackBadge = document.getElementById("creatorProfileFallbackBadge");
+    const modalHandle = document.getElementById("creatorProfileHandle");
+    const modalName = document.getElementById("creatorProfileName");
+    const modalAcctType = document.getElementById("creatorAccountTypeBadge");
+    const ttsText = document.getElementById("quotaTtsText");
+    const renderText = document.getElementById("quotaRenderText");
     const igQuick = document.getElementById("quickDrawerIgStatus");
-    const igDisconnectBtn = document.getElementById("disconnectIgBtn");
-    const igConnectBtnText = document.getElementById("connectIgBtnText");
-    const igAcct = (connectedSocialAccounts || []).find(a => a.platform === "instagram" && a.connected);
 
-    if (igAcct) {
-      let expiryHint = "60-day Long-Lived Token";
-      if (igAcct.token_expires_at) {
-        try {
-          const days = Math.max(0, Math.round((new Date(igAcct.token_expires_at) - Date.now()) / 86400000));
-          expiryHint = `Expires in ~${days} days`;
-        } catch (e) {}
+    const signedIn = isCreatorSignedIn();
+    const ttsUsed = Number(currentQuota?.tts_used ?? 0);
+    const ttsLim = Number(currentQuota?.tts_limit ?? 50);
+    const renUsed = Number(currentQuota?.render_used ?? 0);
+    const renLim = Number(currentQuota?.render_limit ?? 15);
+
+    if (ttsText) ttsText.textContent = `${ttsUsed} / ${ttsLim} used`;
+    if (renderText) renderText.textContent = `${renUsed} / ${renLim} used`;
+
+    if (signedIn) {
+      const handle = `@${(currentCreator.ig_username || "creator").replace(/^@/, "")}`;
+      const isLocalOnly = String(currentCreator.ig_user_id || "").startsWith("local_") && !currentCreator.ig_connected;
+
+      if (authPillText) {
+        authPillText.textContent = isLocalOnly ? "✨ Free Studio" : `${handle} • Free Forever`;
       }
-      if (igBox) {
-        igBox.innerHTML = `<span class="text-emerald-800 font-bold">✅ @${_esc(igAcct.ig_username || "mehfilvoicestudio")}</span> <span class="text-[10px] text-[#7A6858]">(${expiryHint})</span>`;
+      if (authPill) {
+        authPill.title = `${handle} — Free Forever Creator Access (Audio: ${ttsUsed}/${ttsLim}, Exports: ${renUsed}/${renLim} today)`;
       }
-      if (igQuick) igQuick.textContent = `@${igAcct.ig_username || "mehfilvoicestudio"} (Connected)`;
-      if (igDisconnectBtn) igDisconnectBtn.classList.remove("hidden");
-      if (igConnectBtnText) igConnectBtnText.textContent = "🔄 Reconnect IG/FB";
+      if (authAvatar) {
+        if (currentCreator.avatar_url) {
+          authAvatar.src = currentCreator.avatar_url;
+          authAvatar.alt = handle;
+          authAvatar.classList.remove("hidden");
+        } else {
+          authAvatar.classList.add("hidden");
+        }
+      }
+      if (modalSubtext) {
+        modalSubtext.textContent = isLocalOnly
+          ? "Local Creator Studio • 100% Free Forever"
+          : `Signed in as ${handle} • Free Forever Creator Access`;
+      }
+      if (modalHandle) modalHandle.textContent = handle;
+      if (modalName) modalName.textContent = currentCreator.full_name || "Mehfil Creator";
+      if (modalAcctType) {
+        const acctType = (currentCreator.account_type || "").replace("MEDIA_", "").trim();
+        modalAcctType.textContent = acctType ? `Free Forever • ${acctType}` : "Free Forever • Creator Access";
+      }
+      if (modalAvatar && modalFallbackBadge) {
+        if (currentCreator.avatar_url) {
+          modalAvatar.src = currentCreator.avatar_url;
+          modalAvatar.classList.remove("hidden");
+          modalFallbackBadge.classList.add("hidden");
+        } else {
+          modalAvatar.classList.add("hidden");
+          modalFallbackBadge.classList.remove("hidden");
+        }
+      }
+      if (igQuick) igQuick.textContent = isLocalOnly ? "Free Local Studio" : `${handle} (Free Forever)`;
+      if (loggedOutBox) loggedOutBox.classList.toggle("hidden", !isLocalOnly);
+      if (loggedInBox) loggedInBox.classList.toggle("hidden", false);
     } else {
-      if (igBox) {
-        igBox.innerHTML = `<span class="text-[#7A6858]">Not connected yet — link your Instagram Business + Facebook Page</span>`;
-      }
-      if (igQuick) igQuick.textContent = "Connect IG Account";
-      if (igDisconnectBtn) igDisconnectBtn.classList.add("hidden");
-      if (igConnectBtnText) igConnectBtnText.textContent = "📸 Connect Instagram & Facebook";
+      if (authPillText) authPillText.textContent = "📸 Continue with Instagram";
+      if (authPill) authPill.title = "Sign in with Instagram (100% Free Forever)";
+      if (authAvatar) authAvatar.classList.add("hidden");
+      if (modalSubtext) modalSubtext.textContent = "100% free audio recitations, HD cards, Reels & Instagram publishing";
+      if (igQuick) igQuick.textContent = "Sign in with Instagram";
+      if (loggedOutBox) loggedOutBox.classList.remove("hidden");
+      if (loggedInBox) loggedInBox.classList.add("hidden");
     }
   }
 
   function renderPublishAccountStatus() {
     const pill = document.getElementById("igPublishAccountStatus");
     if (!pill) return;
-    const igAcct = (connectedSocialAccounts || []).find(a => a.platform === "instagram" && a.connected);
-    if (igAcct) {
-      pill.textContent = `📸 Connected: @${igAcct.ig_username || "mehfilvoicestudio"}`;
-      pill.className = "text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-700/10 border border-emerald-700/35 text-emerald-800";
+    if (isCreatorSignedIn() && currentCreator.ig_connected) {
+      const handle = (currentCreator.ig_username || "mehfilvoicestudio").replace(/^@/, "");
+      pill.textContent = `✅ Publishing as @${handle} (Free Forever)`;
+      pill.className = "text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-700/10 border border-emerald-700/35 text-emerald-800 cursor-pointer";
+    } else if (isCreatorSignedIn()) {
+      pill.textContent = "📸 Link Creator Instagram to publish live";
+      pill.className = "text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-[#B45309]/10 border border-[#B45309]/35 text-[#9A3412] cursor-pointer";
     } else {
-      pill.textContent = "⚠️ Connect IG in Account Settings to publish live";
+      pill.textContent = "📸 Continue with Instagram to Publish";
       pill.className = "text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-[#B45309]/10 border border-[#B45309]/35 text-[#9A3412] cursor-pointer";
     }
-  }
-
-  function _esc(s) {
-    return String(s || "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
   }
 
   // --------------------------------------------------------------------------
@@ -283,7 +278,6 @@
       rawInput.dispatchEvent(new Event("input", { bubbles: true }));
     }
 
-    // Apply matching visual theme, soundscape, voice, emotion & card format
     if (typeof setPostBackgroundTheme === "function" && item.theme) {
       setPostBackgroundTheme(item.theme);
     }
@@ -302,7 +296,6 @@
       setCardAspectRatio(item.aspect_ratio);
     }
 
-    // Pre-fill Instagram publish drawer & SEO caption preview
     const igCap = document.getElementById("igPublishCaptionInput");
     const igTags = document.getElementById("igPublishHashtagsInput");
     const igMediaSel = document.getElementById("igPublishMediaType");
@@ -319,272 +312,77 @@
   }
 
   // --------------------------------------------------------------------------
-  // Account, Wallet, Meta OAuth & Dual Payments Dialog
+  // Sign in with Instagram Modal, Logout & Recent Posts
   // --------------------------------------------------------------------------
-  async function openAccountBillingDialog() {
-    const dlg = document.getElementById("accountBillingDialog");
+  async function openCreatorAccountDialog(optionalNotice) {
+    const dlg = document.getElementById("creatorAccountDialog");
+    const notice = document.getElementById("authFormNotice");
+    if (notice) {
+      if (optionalNotice) {
+        notice.textContent = `⚠️ ${optionalNotice}`;
+        notice.classList.remove("hidden");
+      } else {
+        notice.classList.add("hidden");
+        notice.textContent = "";
+      }
+    }
     if (dlg && typeof dlg.showModal === "function" && !dlg.open) dlg.showModal();
     await refreshSaasSession();
     await loadRecentPostsInDialog();
   }
 
-  function closeAccountBillingDialog() {
-    const dlg = document.getElementById("accountBillingDialog");
+  function closeCreatorAccountDialog() {
+    const dlg = document.getElementById("creatorAccountDialog");
     if (dlg && dlg.open) dlg.close();
   }
 
-  function setAuthTabMode(mode) {
-    authTabMode = mode === "signup" ? "signup" : "login";
-    const nameWrap = document.getElementById("authFullNameWrap");
-    const submitBtn = document.getElementById("authSubmitBtn");
-    const tabLogin = document.getElementById("authTabLogin");
-    const tabSignup = document.getElementById("authTabSignup");
-    if (nameWrap) nameWrap.classList.toggle("hidden", authTabMode !== "signup");
-    if (submitBtn) submitBtn.textContent = authTabMode === "signup" ? "Create Account (Get 5 Free Credits)" : "Sign In";
-    if (tabLogin) {
-      tabLogin.classList.toggle("bg-[#9A3412]", authTabMode === "login");
-      tabLogin.classList.toggle("text-[#FAF6EE]", authTabMode === "login");
-    }
-    if (tabSignup) {
-      tabSignup.classList.toggle("bg-[#9A3412]", authTabMode === "signup");
-      tabSignup.classList.toggle("text-[#FAF6EE]", authTabMode === "signup");
-    }
+  function startInstagramLogin() {
+    window.location.href = "/api/auth/instagram/login";
   }
 
-  async function submitStudioAuth() {
-    const email = (document.getElementById("authEmailInput")?.value || "").trim();
-    const password = document.getElementById("authPasswordInput")?.value || "";
-    const fullName = (document.getElementById("authFullNameInput")?.value || "").trim();
-    const notice = document.getElementById("authFormNotice");
-    if (notice) notice.classList.add("hidden");
-
-    const endpoint = authTabMode === "signup" ? "/api/auth/signup" : "/api/auth/login";
+  async function signOutStudioAuth() {
     try {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password, full_name: fullName }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
-        throw new Error(data.detail || "Authentication failed.");
-      }
-      if (data.access_token) setAuthToken(data.access_token);
-      if (data.requires_email_confirmation) {
-        if (notice) {
-          notice.textContent = "✅ Verification email sent! Confirm your inbox and then Sign In.";
-          notice.classList.remove("hidden");
-        }
-        return;
-      }
-      await refreshSaasSession();
-      if (typeof showFavToast === "function") {
-        showFavToast(authTabMode === "signup" ? "🎉 Welcome! 5 free starter credits added." : "✅ Signed in cleanly!", true);
-      }
-    } catch (err) {
-      if (notice) {
-        notice.textContent = `⚠️ ${err.message || "Authentication failed."}`;
-        notice.classList.remove("hidden");
-      }
-    }
+      await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+    } catch (e) {}
+    currentCreator = null;
+    await refreshSaasSession();
+    if (typeof showFavToast === "function") showFavToast("Signed out of Instagram creator session.", false);
   }
 
-  async function signInWithGoogle() {
-    try {
-      const res = await fetch(`/api/auth/google?redirect_to=${encodeURIComponent(window.location.href)}`);
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.url) {
-        throw new Error(data.detail || "Configure SUPABASE_URL & SUPABASE_ANON_KEY in .env.local for Google login.");
+  function handleMehfilAuthOrQuotaError(status, detail) {
+    if (status === 401) {
+      openCreatorAccountDialog(detail || "Please continue with Instagram to access free audio generation and exports.");
+      return true;
+    }
+    if (status === 429) {
+      if (typeof showErrorToast === "function") {
+        showErrorToast(detail || "Daily fair-use limit reached. Your free quota resets within 24 hours.");
       }
-      window.location.href = data.url;
-    } catch (err) {
-      if (typeof showErrorToast === "function") showErrorToast(err.message);
+      openCreatorAccountDialog(detail || "Daily fair-use quota reached.");
+      return true;
     }
-  }
-
-  function signOutStudioAuth() {
-    setAuthToken("");
-    refreshSaasSession();
-    if (typeof showFavToast === "function") showFavToast("Signed out cleanly.", false);
-  }
-
-  async function toggleLocalDemoPlan(plan) {
-    try {
-      const res = await fetch("/api/wallet/demo-plan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
-        body: JSON.stringify({ plan }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.detail || "Could not switch demo plan.");
-      currentWallet = data.wallet;
-      renderNavbarWalletAndAccount();
-      renderWatermarkStatusLabel();
-      if (typeof showFavToast === "function") {
-        showFavToast(plan === "pro" ? "✨ Pro preview active (watermark removed)" : "Free plan preview active", true);
-      }
-    } catch (err) {
-      if (typeof showErrorToast === "function") showErrorToast(err.message);
-    }
-  }
-
-  function setPaymentRegion(region) {
-    activePayRegion = region === "global" ? "global" : "india";
-    const indPanel = document.getElementById("payRegionIndiaPanel");
-    const glbPanel = document.getElementById("payRegionGlobalPanel");
-    const btnInd = document.getElementById("payRegionBtn-india");
-    const btnGlb = document.getElementById("payRegionBtn-global");
-    if (indPanel) indPanel.classList.toggle("hidden", activePayRegion !== "india");
-    if (glbPanel) glbPanel.classList.toggle("hidden", activePayRegion !== "global");
-    if (btnInd) {
-      btnInd.classList.toggle("bg-[#9A3412]", activePayRegion === "india");
-      btnInd.classList.toggle("text-[#FAF6EE]", activePayRegion === "india");
-    }
-    if (btnGlb) {
-      btnGlb.classList.toggle("bg-[#9A3412]", activePayRegion === "global");
-      btnGlb.classList.toggle("text-[#FAF6EE]", activePayRegion === "global");
-    }
-  }
-
-  function _loadRazorpayScript() {
-    if (window.Razorpay) return Promise.resolve();
-    return new Promise((resolve, reject) => {
-      const s = document.createElement("script");
-      s.src = "https://checkout.razorpay.com/v1/checkout.js";
-      s.onload = () => resolve();
-      s.onerror = () => reject(new Error("Could not load Razorpay Checkout SDK."));
-      document.head.appendChild(s);
-    });
-  }
-
-  async function startRazorpayCheckout(packageId) {
-    try {
-      const res = await fetch("/api/payments/razorpay/order", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
-        body: JSON.stringify({ package_id: packageId }),
-      });
-      const order = await res.json().catch(() => ({}));
-      if (!res.ok || !order.order_id) {
-        throw new Error(order.detail || "Could not start Razorpay order.");
-      }
-      await _loadRazorpayScript();
-      const rzp = new window.Razorpay({
-        key: order.key_id,
-        amount: order.amount,
-        currency: order.currency,
-        name: "Mehfil Voice Studio",
-        description: order.package?.title || "Studio Upgrade",
-        order_id: order.order_id,
-        prefill: { email: currentWallet?.email || "", name: currentWallet?.full_name || "" },
-        theme: { color: "#9A3412" },
-        handler: async function (response) {
-          const vRes = await fetch("/api/payments/razorpay/verify", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", ...getAuthHeaders() },
-            body: JSON.stringify({
-              razorpay_order_id: response.razorpay_order_id,
-              razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_signature: response.razorpay_signature,
-              package_id: packageId,
-            }),
-          });
-          const vData = await vRes.json().catch(() => ({}));
-          if (!vRes.ok || !vData.success) {
-            if (typeof showErrorToast === "function") showErrorToast(vData.detail || "Payment verification failed.");
-            return;
-          }
-          await refreshSaasSession();
-          if (typeof showFavToast === "function") {
-            showFavToast(`✅ Payment verified! Wallet updated (${vData.new_credits} credits).`, true);
-          }
-        },
-      });
-      rzp.open();
-    } catch (err) {
-      if (typeof showErrorToast === "function") showErrorToast(err.message);
-    }
-  }
-
-  async function startDodoCheckout(packageId) {
-    try {
-      const res = await fetch("/api/payments/dodo/checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
-        body: JSON.stringify({ package_id: packageId, return_url: window.location.href }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.checkout_url) {
-        throw new Error(data.detail || "Could not start Dodo checkout.");
-      }
-      window.open(data.checkout_url, "_blank", "noopener,noreferrer");
-    } catch (err) {
-      if (typeof showErrorToast === "function") showErrorToast(err.message);
-    }
-  }
-
-  // --------------------------------------------------------------------------
-  // Meta OAuth Connect / Disconnect & Recent Posts
-  // --------------------------------------------------------------------------
-  async function connectMetaInstagramAccount() {
-    try {
-      const res = await fetch("/api/auth/meta/connect", { headers: getAuthHeaders() });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.url) {
-        throw new Error(data.detail || "Set META_APP_ID & META_APP_SECRET in .env.local to connect Instagram.");
-      }
-      const popup = window.open(data.url, "mehfil_meta_oauth", "width=640,height=720");
-      if (!popup) {
-        window.location.href = data.url;
-        return;
-      }
-      const onMsg = (ev) => {
-        if (ev.data && ev.data.type === "mehfil_meta_connected") {
-          window.removeEventListener("message", onMsg);
-          refreshSaasSession();
-          if (typeof showFavToast === "function") {
-            showFavToast(`✅ Connected @${ev.data.ig_username}!`, true);
-          }
-        }
-      };
-      window.addEventListener("message", onMsg);
-    } catch (err) {
-      if (typeof showErrorToast === "function") showErrorToast(err.message);
-    }
-  }
-
-  async function disconnectMetaAccount(platform = "instagram") {
-    try {
-      await fetch(`/api/social-accounts/${platform}`, {
-        method: "DELETE",
-        headers: getAuthHeaders(),
-      });
-      await refreshSaasSession();
-      if (typeof showFavToast === "function") showFavToast("Disconnected Instagram/Facebook account.", false);
-    } catch (err) {
-      if (typeof showErrorToast === "function") showErrorToast(err.message);
-    }
+    return false;
   }
 
   async function loadRecentPostsInDialog() {
     const box = document.getElementById("recentPublishedPostsList");
     if (!box) return;
     try {
-      const res = await fetch("/api/posts", { headers: getAuthHeaders() });
+      const res = await fetch("/api/posts", { credentials: "same-origin" });
       if (!res.ok) {
-        box.innerHTML = `<span class="text-[10px] font-mono text-[#7A6858]">Sign in to view published Reel &amp; Card history.</span>`;
+        box.innerHTML = `<span class="text-[10px] font-mono text-[var(--studio-muted)]">Sign in with Instagram to view your published Reels &amp; Cards.</span>`;
         return;
       }
       const data = await res.json();
       const posts = data.posts || [];
       if (!posts.length) {
-        box.innerHTML = `<span class="text-[10px] font-mono text-[#7A6858]">No Instagram posts published from this studio yet.</span>`;
+        box.innerHTML = `<span class="text-[10px] font-mono text-[var(--studio-muted)]">No Instagram posts published from this studio yet.</span>`;
         return;
       }
       box.innerHTML = posts.slice(0, 5).map(p => `
-        <div class="flex items-center justify-between gap-2 text-[10px] font-mono bg-[#FCF9F2] p-1.5 rounded border border-[#D6C7B2]">
-          <span class="truncate">${_esc(p.media_type)} • ${_esc(p.title || (p.script_text || "").slice(0, 36))}</span>
-          <span class="shrink-0 font-bold ${p.status === "published" ? "text-emerald-800" : "text-[#9A3412]"}">${_esc(p.status)}</span>
+        <div class="flex items-center justify-between gap-2 text-[10px] font-mono bg-[var(--studio-well)] p-2 rounded-lg border border-[var(--studio-border)]">
+          <span class="truncate text-[var(--studio-text)]">${_esc(p.media_type)} • ${_esc(p.title || (p.script_text || "").slice(0, 36))}</span>
+          <span class="shrink-0 font-bold text-[var(--studio-accent)]">${_esc(p.status)}</span>
         </div>
       `).join("");
     } catch (e) {}
@@ -657,6 +455,7 @@
     const scheduledFor = (document.getElementById("igPublishScheduleInput")?.value || "").trim();
     const scriptText = (typeof getExportShayariText === "function" ? getExportShayariText() : "").trim();
     const aspect = getSelectedCardAspectRatio();
+    const showBadge = shouldIncludeBrandBadge();
 
     if (mediaType === "REELS" && !(typeof currentAudioUrl !== "undefined" && currentAudioUrl)) {
       if (typeof showErrorToast === "function") showErrorToast("Recite the shayari first so voice + BGM audio exists for the Reel.");
@@ -679,12 +478,13 @@
       if (statusBox) {
         statusBox.textContent = scheduledFor
           ? "🗓️ Saving scheduled post & staging media..."
-          : "📤 2/3 Pushing Meta container & polling FINISHED status...";
+          : "📤 2/3 Pushing Instagram container & polling FINISHED status...";
       }
 
       const res = await fetch("/api/instagram/publish", {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           media_type: mediaType,
           frame_data_url: frameDataUrl,
@@ -697,10 +497,12 @@
           script_text: scriptText,
           title: (scriptText.split("\n")[0] || "Mehfil Kalam").slice(0, 60),
           scheduled_for: scheduledFor,
+          show_brand_badge: showBadge,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
+        handleMehfilAuthOrQuotaError(res.status, data.detail);
         throw new Error(data.detail || `Publish failed (HTTP ${res.status})`);
       }
 
@@ -749,24 +551,20 @@
   window.initSaasStudio = initSaasStudio;
   window.refreshSaasSession = refreshSaasSession;
   window.getSaasAuthHeaders = getAuthHeaders;
+  window.isCreatorSignedIn = isCreatorSignedIn;
+  window.shouldIncludeBrandBadge = shouldIncludeBrandBadge;
   window.shouldApplyFreeWatermark = shouldApplyFreeWatermark;
+  window.onBrandBadgeToggleChange = onBrandBadgeToggleChange;
   window.getSelectedCardAspectRatio = getSelectedCardAspectRatio;
   window.setCardAspectRatio = setCardAspectRatio;
   window.openStarterKalamDialog = openStarterKalamDialog;
   window.closeStarterKalamDialog = closeStarterKalamDialog;
   window.loadStarterKalamIntoStage = loadStarterKalamIntoStage;
-  window.openAccountBillingDialog = openAccountBillingDialog;
-  window.closeAccountBillingDialog = closeAccountBillingDialog;
-  window.setAuthTabMode = setAuthTabMode;
-  window.submitStudioAuth = submitStudioAuth;
-  window.signInWithGoogle = signInWithGoogle;
+  window.openCreatorAccountDialog = openCreatorAccountDialog;
+  window.closeCreatorAccountDialog = closeCreatorAccountDialog;
+  window.startInstagramLogin = startInstagramLogin;
   window.signOutStudioAuth = signOutStudioAuth;
-  window.toggleLocalDemoPlan = toggleLocalDemoPlan;
-  window.setPaymentRegion = setPaymentRegion;
-  window.startRazorpayCheckout = startRazorpayCheckout;
-  window.startDodoCheckout = startDodoCheckout;
-  window.connectMetaInstagramAccount = connectMetaInstagramAccount;
-  window.disconnectMetaAccount = disconnectMetaAccount;
+  window.handleMehfilAuthOrQuotaError = handleMehfilAuthOrQuotaError;
   window.toggleIgPublishDrawer = toggleIgPublishDrawer;
   window.generateContentStudioCaption = generateContentStudioCaption;
   window.submitPublishToInstagram = submitPublishToInstagram;

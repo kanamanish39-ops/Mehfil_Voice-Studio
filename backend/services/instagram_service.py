@@ -1,226 +1,403 @@
 """
-Mehfil Voice Studio - Meta OAuth & Direct Instagram/Facebook Publishing Service
-=============================================================================
-Implements:
-1. Meta OAuth connect + callback (/api/auth/meta/connect, /api/auth/meta/callback)
-   exchanging short-lived tokens for 60-day long-lived tokens and resolving
-   connected Instagram Business Account ID + Facebook Page ID.
-2. Two-step Meta Graph API v21.0 publishing (/media container -> exponential backoff
-   status_code polling until FINISHED -> /media_publish) for both Cards & Reels.
+Mehfil Voice Studio - Sign in with Instagram (Instagram Login) & Publishing Service
+===================================================================================
+Implements Meta's official "Instagram API with Instagram Login" flow:
+1. OAuth Login + CSRF state protection (/api/auth/instagram/login & /callback):
+   - https://www.instagram.com/oauth/authorize (scopes: instagram_business_basic, instagram_business_content_publish)
+   - POST https://api.instagram.com/oauth/access_token (short-lived token exchange)
+   - GET https://graph.instagram.com/access_token?grant_type=ig_exchange_token (60-day long-lived token)
+   - GET https://graph.instagram.com/v21.0/me (user_id, username, name, account_type, profile_picture_url)
+   - Auto refresh when token_expires_at is within 10 days via https://graph.instagram.com/refresh_access_token
+   - Issues HMAC-SHA256 signed HttpOnly cookie (`mehfil_session`) containing ONLY
+     {profile_id, ig_user_id, ig_username, exp} — NEVER stores `access_token` in cookies or JSON!
+2. Unified Direct Publishing (https://graph.instagram.com/v21.0/{ig_user_id}/media & /media_publish)
+   directly using the signed-in creator's server-side `access_token`.
+3. Meta Compliance Webhooks: HMAC-verified `signed_request` parsing for Deauthorize & Data Deletion.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
 import os
+import secrets
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 from urllib.parse import quote, urlencode
 
 import requests
 
 from backend.services.supabase_service import (
-    get_social_accounts,
+    get_creator_profile,
+    sanitize_public_profile,
     save_post_record,
-    upsert_social_account,
+    update_creator_token,
+    upsert_instagram_creator,
 )
 
-GRAPH_API_BASE = "https://graph.facebook.com/v21.0"
-META_OAUTH_DIALOG = "https://www.facebook.com/v21.0/dialog/oauth"
-META_SCOPES = "instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement"
-_FALLBACK_STATE_KEY = os.urandom(24).hex()
+IG_OAUTH_AUTHORIZE_URL = "https://www.instagram.com/oauth/authorize"
+IG_SHORT_TOKEN_URL = "https://api.instagram.com/oauth/access_token"
+IG_GRAPH_BASE = "https://graph.instagram.com"
+IG_GRAPH_V21_BASE = "https://graph.instagram.com/v21.0"
+IG_SCOPES = "instagram_business_basic,instagram_business_content_publish"
+
+SESSION_COOKIE_NAME = "mehfil_session"
+OAUTH_STATE_COOKIE_NAME = "mehfil_ig_oauth_state"
+SESSION_TTL_SECONDS = 30 * 86400
+REFRESH_THRESHOLD_SECONDS = 10 * 86400
+
+PERSONAL_ACCOUNT_HINT = (
+    "Requires a free Instagram Creator or Business account (Meta policy). "
+    "In the Instagram app: Settings → Account type and tools → Switch to professional account (takes 10 seconds)."
+)
+
+_DEV_FALLBACK_SESSION_SECRET = secrets.token_hex(32)
 
 
 def _env(name: str, default: str = "") -> str:
     return (os.environ.get(name) or default).strip()
 
 
-def is_meta_configured() -> bool:
-    return bool(_env("META_APP_ID") and _env("META_APP_SECRET"))
+def _ig_app_id() -> str:
+    return _env("INSTAGRAM_APP_ID") or _env("META_APP_ID")
 
 
-def get_meta_public_config() -> Dict[str, Any]:
+def _ig_app_secret() -> str:
+    return _env("INSTAGRAM_APP_SECRET") or _env("META_APP_SECRET")
+
+
+def _ig_redirect_uri(default_redirect_uri: str = "") -> str:
+    return _env("INSTAGRAM_REDIRECT_URI") or _env("META_REDIRECT_URI") or default_redirect_uri
+
+
+def _ig_graph_version() -> str:
+    ver = _env("META_GRAPH_VERSION") or "v21.0"
+    return ver if ver.startswith("v") else f"v{ver}"
+
+
+def _ig_graph_versioned_base() -> str:
+    # Preserve patched IG_GRAPH_V21_BASE in tests when overriding explicitly, otherwise respect META_GRAPH_VERSION
+    if IG_GRAPH_V21_BASE != "https://graph.instagram.com/v21.0":
+        return IG_GRAPH_V21_BASE.rstrip("/")
+    return f"{IG_GRAPH_BASE}/{_ig_graph_version()}"
+
+
+def is_instagram_oauth_configured() -> bool:
+    return bool(_ig_app_id() and _ig_app_secret())
+
+
+def get_instagram_public_config() -> Dict[str, Any]:
     return {
-        "configured": is_meta_configured(),
-        "has_app_id": bool(_env("META_APP_ID")),
-        "redirect_uri": _env("META_REDIRECT_URI"),
-        "scopes": META_SCOPES.split(","),
+        "configured": is_instagram_oauth_configured(),
+        "has_app_id": bool(_ig_app_id()),
+        "redirect_uri": _ig_redirect_uri(),
+        "graph_version": _ig_graph_version(),
+        "has_unified_config": bool(_env("META_UNIFIED_CONFIG_ID")),
+        "scopes": IG_SCOPES.split(","),
+        "free_forever": True,
+        "personal_account_hint": PERSONAL_ACCOUNT_HINT,
     }
 
 
-def _state_secret() -> str:
-    return _env("META_APP_SECRET") or _env("SUPABASE_SERVICE_ROLE_KEY") or _FALLBACK_STATE_KEY
+def _session_secret() -> str:
+    return (
+        _env("SESSION_SECRET")
+        or _ig_app_secret()
+        or _env("SUPABASE_SERVICE_ROLE_KEY")
+        or _DEV_FALLBACK_SESSION_SECRET
+    )
 
 
-def create_signed_oauth_state(user_id: str) -> str:
-    ts = str(int(time.time()))
-    payload = f"{user_id}|{ts}"
-    sig = hmac.new(_state_secret().encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
-    return f"{payload}|{sig}"
+def _b64u_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
 
-def verify_signed_oauth_state(state: str, max_age_sec: int = 900) -> Optional[str]:
-    parts = (state or "").split("|")
-    if len(parts) != 3:
+def _b64u_decode(data: str) -> bytes:
+    clean = (data or "").strip()
+    pad = "=" * (-len(clean) % 4)
+    return base64.urlsafe_b64decode(clean + pad)
+
+
+# ---------------------------------------------------------------------------
+# Signed HttpOnly Session Cookies (Zero `access_token` Exposure)
+# ---------------------------------------------------------------------------
+
+def create_session_token(
+    *,
+    profile_id: str,
+    ig_user_id: str,
+    ig_username: str,
+    ttl_seconds: int = SESSION_TTL_SECONDS,
+) -> str:
+    now = int(time.time())
+    payload = {
+        "profile_id": str(profile_id),
+        "ig_user_id": str(ig_user_id),
+        "ig_username": str(ig_username).lstrip("@"),
+        "iat": now,
+        "exp": now + int(ttl_seconds),
+    }
+    body_b64 = _b64u_encode(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+    sig = hmac.new(_session_secret().encode("utf-8"), body_b64.encode("ascii"), hashlib.sha256).digest()
+    return f"{body_b64}.{_b64u_encode(sig)}"
+
+
+def verify_session_token(token: str) -> Optional[Dict[str, Any]]:
+    raw = (token or "").strip()
+    if not raw or "." not in raw:
         return None
-    user_id, ts_str, sig = parts
+    parts = raw.split(".", 1)
+    if len(parts) != 2:
+        return None
+    body_b64, sig_b64 = parts
+    expected_sig = hmac.new(_session_secret().encode("utf-8"), body_b64.encode("ascii"), hashlib.sha256).digest()
     try:
-        ts_val = int(ts_str)
-    except ValueError:
+        actual_sig = _b64u_decode(sig_b64)
+    except Exception:
         return None
-    if abs(int(time.time()) - ts_val) > max_age_sec:
+    if not hmac.compare_digest(expected_sig, actual_sig):
         return None
-    expected = hmac.new(
-        _state_secret().encode("utf-8"),
-        f"{user_id}|{ts_str}".encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()[:24]
-    if not hmac.compare_digest(expected, sig):
+    try:
+        payload = json.loads(_b64u_decode(body_b64).decode("utf-8"))
+    except Exception:
         return None
-    return user_id
+    if not isinstance(payload, dict) or not payload.get("profile_id") or not payload.get("ig_user_id"):
+        return None
+    if int(payload.get("exp") or 0) <= int(time.time()):
+        return None
+    # Defensive guarantee: cookies never contain an access token
+    payload.pop("access_token", None)
+    return payload
 
 
-def build_meta_oauth_url(*, user_id: str, redirect_uri: str) -> str:
-    app_id = _env("META_APP_ID")
-    if not app_id or not _env("META_APP_SECRET"):
-        raise RuntimeError("META_APP_ID and META_APP_SECRET must be set in .env.local to connect Instagram & Facebook.")
-    resolved_redirect = _env("META_REDIRECT_URI") or redirect_uri
-    state = create_signed_oauth_state(user_id)
+# ---------------------------------------------------------------------------
+# Instagram API with Instagram Login OAuth Flow
+# ---------------------------------------------------------------------------
+
+def generate_oauth_state() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def build_instagram_login_url(*, state: str, fallback_redirect_uri: str) -> str:
+    app_id = _ig_app_id()
+    app_secret = _ig_app_secret()
+    if not app_id or not app_secret:
+        raise RuntimeError(
+            "INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET must be set in .env.local for Sign in with Instagram."
+        )
+    redirect_uri = _ig_redirect_uri(fallback_redirect_uri)
     params = urlencode({
         "client_id": app_id,
-        "redirect_uri": resolved_redirect,
-        "scope": META_SCOPES,
+        "redirect_uri": redirect_uri,
         "response_type": "code",
+        "scope": IG_SCOPES,
         "state": state,
     })
-    return f"{META_OAUTH_DIALOG}?{params}"
+    return f"{IG_OAUTH_AUTHORIZE_URL}?{params}"
 
 
-def complete_meta_oauth(*, code: str, redirect_uri: str, user_id: str) -> Dict[str, Any]:
-    app_id = _env("META_APP_ID")
-    app_secret = _env("META_APP_SECRET")
+def maybe_refresh_instagram_token(profile: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Refreshes long-lived Instagram User Access Token if `token_expires_at` is
+    within 10 days of expiration via GET https://graph.instagram.com/refresh_access_token.
+    """
+    token = (profile.get("access_token") or "").strip()
+    expires_raw = profile.get("token_expires_at")
+    profile_id = str(profile.get("id") or profile.get("profile_id") or "")
+    if not token or not expires_raw or not profile_id:
+        return profile
+    try:
+        exp_dt = datetime.fromisoformat(str(expires_raw).replace("Z", "+00:00"))
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return profile
+
+    remaining_sec = (exp_dt - datetime.now(timezone.utc)).total_seconds()
+    if remaining_sec > REFRESH_THRESHOLD_SECONDS or remaining_sec <= 0:
+        return profile
+
+    try:
+        resp = requests.get(
+            f"{IG_GRAPH_BASE}/refresh_access_token",
+            params={
+                "grant_type": "ig_refresh_token",
+                "access_token": token,
+            },
+            timeout=15,
+        )
+        data = resp.json() if resp.content else {}
+        new_tok = (data.get("access_token") or "").strip()
+        if resp.status_code == 200 and new_tok:
+            new_exp_sec = int(data.get("expires_in") or (60 * 86400))
+            new_exp_iso = (datetime.now(timezone.utc) + timedelta(seconds=new_exp_sec)).isoformat()
+            updated = update_creator_token(profile_id, access_token=new_tok, token_expires_at=new_exp_iso)
+            if updated:
+                return updated
+            profile["access_token"] = new_tok
+            profile["token_expires_at"] = new_exp_iso
+    except Exception:
+        pass
+    return profile
+
+
+def complete_instagram_login(*, code: str, fallback_redirect_uri: str) -> Dict[str, Any]:
+    """
+    Exchanges Instagram authorization code -> short-lived token -> 60-day long-lived token,
+    fetches Instagram profile metadata from v21.0/me, refreshes if needed, upserts Supabase `profiles`,
+    and issues a sanitized public user payload + `mehfil_session` cookie token.
+    """
+    app_id = _ig_app_id()
+    app_secret = _ig_app_secret()
     if not app_id or not app_secret:
-        raise RuntimeError("META_APP_ID and META_APP_SECRET are not configured.")
-    resolved_redirect = _env("META_REDIRECT_URI") or redirect_uri
+        raise RuntimeError("INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET are not configured.")
+    redirect_uri = _ig_redirect_uri(fallback_redirect_uri)
 
-    # 1. Exchange authorization code for short-lived token
-    token_resp = requests.get(
-        f"{GRAPH_API_BASE}/oauth/access_token",
-        params={
+    # 1. Exchange code -> short-lived token
+    short_resp = requests.post(
+        IG_SHORT_TOKEN_URL,
+        data={
             "client_id": app_id,
             "client_secret": app_secret,
-            "redirect_uri": resolved_redirect,
+            "grant_type": "authorization_code",
+            "redirect_uri": redirect_uri,
             "code": code,
         },
         timeout=15,
     )
-    token_data = token_resp.json() if token_resp.content else {}
-    short_token = token_data.get("access_token")
-    if token_resp.status_code >= 400 or not short_token:
-        err = (token_data.get("error") or {}).get("message") or "Failed exchanging Meta authorization code."
-        raise RuntimeError(err)
+    short_data = short_resp.json() if short_resp.content else {}
+    # Instagram Login may return either top-level keys or {"data": [{access_token, user_id}]}
+    token_entry = (short_data.get("data") or [short_data])[0] if isinstance(short_data.get("data"), list) else short_data
+    short_token = (token_entry.get("access_token") or "").strip()
+    token_user_id = str(token_entry.get("user_id") or "").strip()
+    if short_resp.status_code >= 400 or not short_token:
+        err = (
+            short_data.get("error_message")
+            or (short_data.get("error") or {}).get("message")
+            or "Failed exchanging Instagram authorization code."
+        )
+        raise RuntimeError(f"{err} {PERSONAL_ACCOUNT_HINT}")
 
     # 2. Exchange short-lived token -> 60-day long-lived token
     ll_resp = requests.get(
-        f"{GRAPH_API_BASE}/oauth/access_token",
+        f"{IG_GRAPH_BASE}/access_token",
         params={
-            "grant_type": "fb_exchange_token",
-            "client_id": app_id,
+            "grant_type": "ig_exchange_token",
             "client_secret": app_secret,
-            "fb_exchange_token": short_token,
+            "access_token": short_token,
         },
         timeout=15,
     )
     ll_data = ll_resp.json() if ll_resp.content else {}
-    long_token = ll_data.get("access_token") or short_token
+    long_token = (ll_data.get("access_token") or short_token).strip()
     expires_in = int(ll_data.get("expires_in") or (60 * 86400))
     expires_at = (datetime.now(timezone.utc) + timedelta(seconds=expires_in)).isoformat()
 
-    # 3. Resolve linked Facebook Pages + Instagram Business Accounts
-    pages_resp = requests.get(
-        f"{GRAPH_API_BASE}/me/accounts",
+    # 3. Fetch profile metadata via Graph /me (uses META_GRAPH_VERSION if set)
+    me_resp = requests.get(
+        f"{_ig_graph_versioned_base()}/me",
         params={
-            "fields": "id,name,access_token,instagram_business_account{id,username}",
+            "fields": "user_id,username,name,account_type,profile_picture_url",
             "access_token": long_token,
         },
         timeout=15,
     )
-    pages_data = pages_resp.json() if pages_resp.content else {}
-    pages = pages_data.get("data") or []
+    me_data = me_resp.json() if me_resp.content else {}
+    if me_resp.status_code >= 400:
+        err_msg = (me_data.get("error") or {}).get("message") or "Could not fetch Instagram Creator/Business profile."
+        raise RuntimeError(f"{err_msg} {PERSONAL_ACCOUNT_HINT}")
 
-    ig_user_id = ""
-    ig_username = ""
-    fb_page_id = ""
-    page_token = long_token
-    for page in pages:
-        ig_biz = page.get("instagram_business_account") or {}
-        if ig_biz.get("id"):
-            ig_user_id = str(ig_biz["id"])
-            ig_username = str(ig_biz.get("username") or "").lstrip("@")
-            fb_page_id = str(page.get("id") or "")
-            page_token = str(page.get("access_token") or long_token)
-            break
-    if not fb_page_id and pages:
-        fb_page_id = str(pages[0].get("id") or "")
-        page_token = str(pages[0].get("access_token") or long_token)
+    ig_user_id = str(me_data.get("user_id") or me_data.get("id") or token_user_id).strip()
+    ig_username = str(me_data.get("username") or "").lstrip("@").strip()
+    full_name = str(me_data.get("name") or ig_username).strip()
+    account_type = str(me_data.get("account_type") or "").strip()
+    avatar_url = str(me_data.get("profile_picture_url") or "").strip()
 
     if not ig_user_id:
-        raise RuntimeError(
-            "No linked Instagram Business/Creator account found on your Facebook Pages. "
-            "Link an Instagram Professional account to a Facebook Page and retry."
-        )
+        raise RuntimeError("Instagram profile response did not contain a valid user_id.")
+    if account_type.upper() == "PERSONAL":
+        raise RuntimeError(PERSONAL_ACCOUNT_HINT)
 
-    saved = upsert_social_account(
-        user_id=user_id,
-        platform="instagram",
+    # 4. Persist creator row + server-side access_token in Supabase `profiles`
+    saved = upsert_instagram_creator(
         ig_user_id=ig_user_id,
-        ig_username=ig_username or "mehfilvoicestudio",
-        fb_page_id=fb_page_id,
+        ig_username=ig_username or ig_user_id,
+        full_name=full_name,
+        avatar_url=avatar_url,
+        account_type=account_type,
         access_token=long_token,
         token_expires_at=expires_at,
     )
-    if fb_page_id:
-        upsert_social_account(
-            user_id=user_id,
-            platform="facebook",
-            ig_user_id=ig_user_id,
-            ig_username=ig_username or "mehfilvoicestudio",
-            fb_page_id=fb_page_id,
-            access_token=page_token,
-            token_expires_at=expires_at,
-        )
+    saved = maybe_refresh_instagram_token(saved)
 
+    profile_id = str(saved.get("id") or saved.get("profile_id") or "")
+    session_jwt = create_session_token(
+        profile_id=profile_id,
+        ig_user_id=ig_user_id,
+        ig_username=ig_username or ig_user_id,
+    )
     return {
         "success": True,
-        "ig_user_id": ig_user_id,
-        "ig_username": ig_username,
-        "fb_page_id": fb_page_id,
-        "token_expires_at": expires_at,
-        "account": {k: v for k, v in saved.items() if k != "access_token"},
+        "session_token": session_jwt,
+        "user": sanitize_public_profile(saved),
     }
+
+
+def parse_meta_signed_request(signed_request: str) -> Dict[str, Any]:
+    """
+    Verifies and decodes Meta `signed_request` (`encoded_sig.payload`) using
+    HMAC-SHA256 with `INSTAGRAM_APP_SECRET` per Meta Compliance webhook spec.
+    """
+    app_secret = _ig_app_secret()
+    if not app_secret:
+        raise RuntimeError("INSTAGRAM_APP_SECRET is required to verify Meta signed_request.")
+    raw = (signed_request or "").strip()
+    if "." not in raw:
+        raise ValueError("Invalid signed_request format.")
+    encoded_sig, encoded_payload = raw.split(".", 1)
+    try:
+        sig = _b64u_decode(encoded_sig)
+        payload = json.loads(_b64u_decode(encoded_payload).decode("utf-8"))
+    except Exception as exc:
+        raise ValueError(f"Malformed signed_request payload: {exc}") from exc
+
+    if str(payload.get("algorithm") or "").upper() != "HMAC-SHA256":
+        raise ValueError("Unexpected signed_request algorithm (expected HMAC-SHA256).")
+
+    expected_sig = hmac.new(
+        app_secret.encode("utf-8"),
+        encoded_payload.encode("ascii"),
+        hashlib.sha256,
+    ).digest()
+    if not hmac.compare_digest(sig, expected_sig):
+        raise ValueError("Invalid signed_request HMAC signature.")
+    return payload
 
 
 def build_whatsapp_share_bundle(caption: str, permalink: Optional[str] = None, media_url: Optional[str] = None) -> Dict[str, str]:
     link = (permalink or media_url or "https://mehfilvoicestudio.com").strip()
-    status_text = f"{caption.strip()}\n\n🎧 Listen / Watch: {link}\n🎙️ Created at mehfilvoicestudio.com".strip()
+    status_text = f"{caption.strip()}\n\n🎧 Listen / Watch: {link}\n🎙️ Created free at mehfilvoicestudio.com".strip()
     return {
         "whatsapp_status_text": status_text,
         "whatsapp_share_url": f"https://wa.me/?text={quote(status_text)}",
     }
 
 
-def _poll_container_until_finished(creation_id: str, access_token: str, max_attempts: int = 8) -> str:
-    delays = [2, 3, 5, 8, 10, 12, 15, 15]
+async def _poll_container_until_finished(creation_id: str, access_token: str, max_attempts: int = 8) -> str:
+    """Async non-blocking container status poller against graph.instagram.com."""
+    delays = [2, 3, 4, 5, 6, 8, 10, 10]
     last_status = "IN_PROGRESS"
     for idx in range(max_attempts):
-        resp = requests.get(
-            f"{GRAPH_API_BASE}/{creation_id}",
-            params={"fields": "status_code,status", "access_token": access_token},
-            timeout=15,
+        resp = await asyncio.to_thread(
+            requests.get,
+            f"{_ig_graph_versioned_base()}/{creation_id}",
+            params={"fields": "status_code,status"},
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=12,
         )
         data = resp.json() if resp.content else {}
         if resp.status_code >= 400:
@@ -231,13 +408,13 @@ def _poll_container_until_finished(creation_id: str, access_token: str, max_atte
             return "FINISHED"
         if last_status in ("ERROR", "EXPIRED"):
             raise RuntimeError(f"Instagram container processing failed with status={last_status}: {data.get('status', '')}")
-        time.sleep(delays[min(idx, len(delays) - 1)])
+        await asyncio.sleep(delays[min(idx, len(delays) - 1)])
     raise TimeoutError(f"Instagram media container '{creation_id}' remained {last_status} after polling.")
 
 
 async def publish_to_instagram(
     *,
-    user_id: str,
+    profile_id: str,
     media_type: str,
     media_url: str,
     caption: str,
@@ -247,9 +424,9 @@ async def publish_to_instagram(
     scheduled_for: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Publishes a staged public HTTPS image (.jpg) or Reel (.mp4) to the user's
-    connected Instagram Business Account using the Meta v21.0 two-step container API,
-    or saves a scheduled/draft post when scheduled_for is set or Meta isn't linked yet.
+    Publishes a staged public HTTPS image (.jpg) or Reel (.mp4) directly to the
+    logged-in creator's Instagram account using `graph.instagram.com/v21.0`
+    and their server-side `access_token` (auto-refreshing if <10 days remain).
     """
     full_caption = caption.strip()
     if hashtags.strip() and hashtags.strip() not in full_caption:
@@ -258,10 +435,10 @@ async def publish_to_instagram(
     clean_type = "REELS" if str(media_type).upper() in ("REEL", "REELS", "VIDEO") else "CARD"
     share_bundle = build_whatsapp_share_bundle(full_caption, media_url=media_url)
 
-    # Scheduled mode: store post with scheduled_for timestamp without publishing immediately
+    # Scheduled mode: store post with scheduled_for timestamp without calling Graph publish immediately
     if (scheduled_for or "").strip():
         post = save_post_record(
-            user_id=user_id,
+            user_id=profile_id,
             title=title or "Scheduled Mehfil Post",
             script_text=script_text,
             caption=caption,
@@ -279,77 +456,79 @@ async def publish_to_instagram(
             **share_bundle,
         }
 
-    accounts = get_social_accounts(user_id, include_secrets=True)
-    ig_acct = next((a for a in accounts if a.get("platform") == "instagram" and a.get("access_token")), None)
-    if not ig_acct or not ig_acct.get("ig_user_id"):
+    creator = get_creator_profile(profile_id, include_secrets=True)
+    if not creator or not creator.get("access_token") or not creator.get("ig_user_id"):
         raise RuntimeError(
-            "Instagram Business account not connected. Connect @mehfilvoicestudio or your creator account via 'Connect Instagram & Facebook' first."
+            "Please sign in with your Instagram Creator or Business account ('Continue with Instagram') to publish."
         )
+
+    creator = await asyncio.to_thread(maybe_refresh_instagram_token, creator)
+    ig_user_id = str(creator["ig_user_id"])
+    ig_username = str(creator.get("ig_username") or "mehfilvoicestudio").lstrip("@")
+    access_token = str(creator["access_token"])
 
     if not media_url.lower().startswith("https://"):
         raise ValueError(
             "Instagram Graph API requires a public HTTPS media URL (configure Cloudflare R2 credentials in .env.local)."
         )
 
-    ig_user_id = ig_acct["ig_user_id"]
-    access_token = ig_acct["access_token"]
+    create_params: Dict[str, Any] = {
+        "caption": full_caption,
+    }
+    if clean_type == "REELS":
+        create_params.update({
+            "media_type": "REELS",
+            "video_url": media_url,
+            "share_to_feed": "true",
+        })
+    else:
+        create_params.update({
+            "image_url": media_url,
+        })
 
-    def _sync_publish() -> Dict[str, Any]:
-        create_params: Dict[str, Any] = {
-            "caption": full_caption,
-            "access_token": access_token,
-        }
-        if clean_type == "REELS":
-            create_params.update({
-                "media_type": "REELS",
-                "video_url": media_url,
-                "share_to_feed": "true",
-            })
-        else:
-            create_params.update({
-                "image_url": media_url,
-            })
+    create_resp = await asyncio.to_thread(
+        requests.post,
+        f"{_ig_graph_versioned_base()}/{ig_user_id}/media",
+        data=create_params,
+        headers={"Authorization": f"Bearer {access_token}"},
+        timeout=20,
+    )
+    create_data = create_resp.json() if create_resp.content else {}
+    creation_id = create_data.get("id")
+    if create_resp.status_code >= 400 or not creation_id:
+        err_msg = (create_data.get("error") or {}).get("message") or "Instagram /media container creation failed."
+        raise RuntimeError(err_msg)
 
-        create_resp = requests.post(f"{GRAPH_API_BASE}/{ig_user_id}/media", data=create_params, timeout=25)
-        create_data = create_resp.json() if create_resp.content else {}
-        creation_id = create_data.get("id")
-        if create_resp.status_code >= 400 or not creation_id:
-            err_msg = (create_data.get("error") or {}).get("message") or "Meta /media container creation failed."
-            raise RuntimeError(err_msg)
+    await _poll_container_until_finished(str(creation_id), access_token)
 
-        _poll_container_until_finished(creation_id, access_token)
+    pub_resp = await asyncio.to_thread(
+        requests.post,
+        f"{_ig_graph_versioned_base()}/{ig_user_id}/media_publish",
+        data={"creation_id": str(creation_id)},
+        headers={"Authorization": f"Bearer {access_token}"},
+        timeout=20,
+    )
+    pub_data = pub_resp.json() if pub_resp.content else {}
+    ig_media_id = pub_data.get("id")
+    if pub_resp.status_code >= 400 or not ig_media_id:
+        err_msg = (pub_data.get("error") or {}).get("message") or "Instagram /media_publish failed."
+        raise RuntimeError(err_msg)
 
-        pub_resp = requests.post(
-            f"{GRAPH_API_BASE}/{ig_user_id}/media_publish",
-            data={"creation_id": creation_id, "access_token": access_token},
-            timeout=25,
-        )
-        pub_data = pub_resp.json() if pub_resp.content else {}
-        ig_media_id = pub_data.get("id")
-        if pub_resp.status_code >= 400 or not ig_media_id:
-            err_msg = (pub_data.get("error") or {}).get("message") or "Meta /media_publish failed."
-            raise RuntimeError(err_msg)
+    permalink = f"https://www.instagram.com/{ig_username}/"
+    perm_resp = await asyncio.to_thread(
+        requests.get,
+        f"{_ig_graph_versioned_base()}/{ig_media_id}",
+        params={"fields": "id,permalink"},
+        headers={"Authorization": f"Bearer {access_token}"},
+        timeout=12,
+    )
+    if perm_resp.status_code == 200 and perm_resp.content:
+        perm_data = perm_resp.json()
+        if perm_data.get("permalink"):
+            permalink = perm_data["permalink"]
 
-        permalink = f"https://www.instagram.com/{ig_acct.get('ig_username') or 'mehfilvoicestudio'}/"
-        perm_resp = requests.get(
-            f"{GRAPH_API_BASE}/{ig_media_id}",
-            params={"fields": "id,permalink", "access_token": access_token},
-            timeout=15,
-        )
-        if perm_resp.status_code == 200 and perm_resp.content:
-            perm_data = perm_resp.json()
-            if perm_data.get("permalink"):
-                permalink = perm_data["permalink"]
-
-        return {
-            "creation_id": creation_id,
-            "ig_media_id": str(ig_media_id),
-            "permalink": permalink,
-        }
-
-    pub_result = await asyncio.to_thread(_sync_publish)
     post = save_post_record(
-        user_id=user_id,
+        user_id=profile_id,
         title=title or "Published Mehfil Post",
         script_text=script_text,
         caption=caption,
@@ -357,17 +536,17 @@ async def publish_to_instagram(
         media_type=clean_type,
         media_url=media_url,
         status="published",
-        ig_media_id=pub_result["ig_media_id"],
-        permalink=pub_result["permalink"],
+        ig_media_id=str(ig_media_id),
+        permalink=permalink,
     )
-    final_share = build_whatsapp_share_bundle(full_caption, permalink=pub_result["permalink"], media_url=media_url)
+    final_share = build_whatsapp_share_bundle(full_caption, permalink=permalink, media_url=media_url)
     return {
         "success": True,
         "mode": "published",
         "status": "published",
-        "ig_username": ig_acct.get("ig_username", ""),
-        "ig_media_id": pub_result["ig_media_id"],
-        "permalink": pub_result["permalink"],
+        "ig_username": ig_username,
+        "ig_media_id": str(ig_media_id),
+        "permalink": permalink,
         "post": post,
         **final_share,
     }

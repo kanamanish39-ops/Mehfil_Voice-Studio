@@ -1,12 +1,12 @@
 """
-Mehfil Voice Studio - Cloudflare R2 Public Media Staging & Watermark Engine
-==========================================================================
-Uploads rendered 1080x1350 (.jpg) poetry cards and 1080x1920 (.mp4) Reels to
+Mehfil Voice Studio - Cloudflare R2 Public Media Staging & Creator Badge Engine
+===============================================================================
+Uploads rendered 1080x1350 / 1080x1920 poetry cards and 1080x1920 Reels to
 Cloudflare R2 via lightweight pure-Python AWS Signature v4 + HTTPS PUT (zero
 heavyweight boto3/botocore bloat so Vercel Python stays compact).
 
-Also stamps subtle "Made at mehfilvoicestudio.com" branding onto free-tier
-exports and automatically omits branding for Creator Pro / paid credit exports.
+Also stamps optional, creator-toggleable "Made at mehfilvoicestudio.com"
+attribution onto exported cards and Reels (enabled by default, freely toggleable).
 """
 
 from __future__ import annotations
@@ -45,6 +45,20 @@ def is_r2_configured() -> bool:
         and _env("R2_BUCKET_NAME")
         and _env("R2_PUBLIC_URL")
     )
+
+
+def is_allowed_staged_media_url(media_url: str) -> bool:
+    """
+    Prevents arbitrary third-party URL spoofing / SSRF via Meta fetch:
+    only permits media URLs belonging to our configured R2_PUBLIC_URL bucket.
+    """
+    clean = (media_url or "").strip()
+    pub = _env("R2_PUBLIC_URL").rstrip("/")
+    if not clean or not clean.lower().startswith("https://"):
+        return False
+    if pub and clean.startswith(pub + "/"):
+        return True
+    return False
 
 
 def decode_image_data_url(data_url: str) -> bytes:

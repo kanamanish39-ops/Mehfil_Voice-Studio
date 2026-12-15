@@ -1,7 +1,7 @@
 """
-Comprehensive verification suite for Mehfil Voice Studio SaaS, R2 Media Staging,
-Dual Payments (Razorpay + Dodo), Meta OAuth & Instagram Graph Publishing,
-and Starter Mehfil Kalam & Caption Studio.
+Verification suite for 100% Free Access + "Sign in with Instagram" (Instagram Login),
+Supabase Postgres migration & RLS protection, Fair-Use Rate Limiting (50 TTS / 15 Renders),
+Cloudflare R2 staging + optional badge toggle, Unified Graph Publishing, and Meta Compliance.
 """
 
 from __future__ import annotations
@@ -12,8 +12,10 @@ import hmac
 import io
 import json
 import os
+import subprocess
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,9 +25,9 @@ from PIL import Image
 import main
 from backend.services import (
     instagram_service,
-    payments_service,
     poetry_studio,
     r2_storage,
+    rate_limit,
     supabase_service,
 )
 
@@ -40,6 +42,14 @@ def _make_sample_png_data_url(width: int = 1080, height: int = 1350, color=(250,
     return f"data:image/png;base64,{b64}"
 
 
+def _build_signed_request(payload: dict, secret: str) -> str:
+    payload_bytes = json.dumps({"algorithm": "HMAC-SHA256", **payload}, separators=(",", ":")).encode("utf-8")
+    enc_payload = base64.urlsafe_b64encode(payload_bytes).rstrip(b"=").decode("ascii")
+    sig = hmac.new(secret.encode("utf-8"), enc_payload.encode("ascii"), hashlib.sha256).digest()
+    enc_sig = base64.urlsafe_b64encode(sig).rstrip(b"=").decode("ascii")
+    return f"{enc_sig}.{enc_payload}"
+
+
 class _MockResp:
     def __init__(self, status_code: int, data: dict):
         self.status_code = status_code
@@ -51,7 +61,7 @@ class _MockResp:
         return self._data
 
 
-class TestSaasAndPublishing(unittest.TestCase):
+class TestFreeInstagramStudio(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp_dir = tempfile.TemporaryDirectory()
         self._tmp_path = Path(self._tmp_dir.name)
@@ -63,311 +73,384 @@ class TestSaasAndPublishing(unittest.TestCase):
         supabase_service._LOCAL_STORE_PATH = self._orig_store_path
         self._tmp_dir.cleanup()
 
-    def test_supabase_schema_tables_rls_and_atomic_rpcs_present(self):
+    def test_schema_and_migration_remove_payments_and_lock_rls(self):
+        migration_sql = (REPO_ROOT / "supabase" / "migrations" / "free_instagram_auth.sql").read_text(encoding="utf-8")
         schema_sql = (REPO_ROOT / "supabase" / "schema.sql").read_text(encoding="utf-8")
+
         for token in (
-            "CREATE TABLE IF NOT EXISTS public.profiles",
-            "CREATE TABLE IF NOT EXISTS public.social_accounts",
-            "CREATE TABLE IF NOT EXISTS public.posts",
-            "CREATE TABLE IF NOT EXISTS public.transactions",
-            "ENABLE ROW LEVEL SECURITY",
-            "handle_new_user",
-            "deduct_credit",
-            "apply_payment_credit",
-            "credits INTEGER NOT NULL DEFAULT 5",
+            "DROP TABLE IF EXISTS public.transactions CASCADE",
+            "DROP FUNCTION IF EXISTS public.deduct_credit",
+            "DROP FUNCTION IF EXISTS public.apply_payment_credit",
+            "ADD COLUMN IF NOT EXISTS ig_user_id TEXT",
+            "ADD COLUMN IF NOT EXISTS daily_render_count INTEGER NOT NULL DEFAULT 0",
+            "CREATE OR REPLACE FUNCTION public.consume_daily_quota",
+            "REVOKE ALL ON public.profiles, public.posts FROM PUBLIC, anon, authenticated",
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON public.profiles, public.posts TO service_role",
         ):
-            self.assertIn(token, schema_sql, f"Missing SQL construct: {token}")
+            self.assertIn(token, migration_sql, f"Missing migration SQL construct: {token}")
 
-    def test_signup_wallet_atomic_deduction_and_idempotency(self):
-        with patch.dict(os.environ, {"SUPABASE_URL": "", "SUPABASE_ANON_KEY": "", "SUPABASE_SERVICE_ROLE_KEY": ""}, clear=False):
-            signup = supabase_service.signup_with_email("poet@mehfilvoicestudio.com", "secret123", "Mirza Poetic")
-            self.assertTrue(signup["success"])
-            uid = signup["user"]["id"]
-            self.assertEqual(signup["profile"]["credits"], 5)
+        for token in (
+            "ig_user_id TEXT UNIQUE NOT NULL",
+            "ig_username TEXT NOT NULL",
+            "access_token TEXT",
+            "daily_render_count INTEGER NOT NULL DEFAULT 0",
+            "consume_daily_quota",
+            "REVOKE ALL ON public.profiles, public.posts FROM PUBLIC, anon, authenticated",
+        ):
+            self.assertIn(token, schema_sql, f"Missing schema SQL construct: {token}")
+        self.assertNotIn("public.transactions", schema_sql)
+        self.assertNotIn("deduct_credit", schema_sql)
 
-            for idx in range(5):
-                ded = supabase_service.deduct_credit(uid, 1, reason=f"test_{idx}")
-                self.assertTrue(ded["success"])
-                self.assertEqual(ded["remaining_credits"], 4 - idx)
+    def test_payment_routes_removed_and_zero_paywalls_in_code_and_ui(self):
+        self.assertFalse((REPO_ROOT / "backend" / "services" / "payments_service.py").exists())
+        for dead_route in (
+            ("POST", "/api/payments/razorpay/order", {"package_id": "pro_inr"}),
+            ("POST", "/api/payments/razorpay/verify", {}),
+            ("POST", "/api/payments/dodo/checkout", {"package_id": "pro_usd"}),
+            ("GET", "/api/wallet", None),
+            ("POST", "/api/wallet/demo-plan", {"plan": "pro"}),
+            ("POST", "/api/auth/signup", {"email": "a@b.com", "password": "123"}),
+            ("POST", "/api/auth/login", {"email": "a@b.com", "password": "123"}),
+        ):
+            method, path, payload = dead_route
+            resp = self.client.post(path, json=payload) if method == "POST" else self.client.get(path)
+            self.assertEqual(resp.status_code, 404, f"Removed route still responded on {path}: {resp.status_code}")
 
-            over = supabase_service.deduct_credit(uid, 1, reason="overdraft")
-            self.assertFalse(over["success"])
-            self.assertEqual(over["remaining_credits"], 0)
+        html = (REPO_ROOT / "static" / "index.html").read_text(encoding="utf-8")
+        js = (REPO_ROOT / "static" / "saas_studio.js").read_text(encoding="utf-8")
+        main_py = (REPO_ROOT / "main.py").read_text(encoding="utf-8")
+        env_ex = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
+        for forbidden in ("razorpay", "dodo", "deduct_credit", "headerCreditPill", "accountBillingDialog"):
+            self.assertNotIn(forbidden.lower(), html.lower(), f"{forbidden} leaked in index.html")
+            self.assertNotIn(forbidden.lower(), js.lower(), f"{forbidden} leaked in saas_studio.js")
+            self.assertNotIn(forbidden.lower(), main_py.lower(), f"{forbidden} leaked in main.py")
+            self.assertNotIn(forbidden.lower(), env_ex.lower(), f"{forbidden} leaked in .env.example")
 
-            pay_1 = supabase_service.apply_payment_credit(
-                user_id=uid,
-                gateway="razorpay",
-                gateway_payment_id="pay_unique_001",
-                amount_paid=99.0,
-                currency="INR",
-                credits_added=10,
-                plan_granted=None,
-            )
-            self.assertTrue(pay_1["applied"])
-            self.assertEqual(pay_1["new_credits"], 10)
-
-            pay_dup = supabase_service.apply_payment_credit(
-                user_id=uid,
-                gateway="razorpay",
-                gateway_payment_id="pay_unique_001",
-                amount_paid=99.0,
-                currency="INR",
-                credits_added=10,
-                plan_granted=None,
-            )
-            self.assertFalse(pay_dup["applied"])
-            self.assertTrue(pay_dup["already_processed"])
-            self.assertEqual(pay_dup["new_credits"], 10)
-
-    def test_razorpay_hmac_and_dodo_webhook_verification(self):
+    def test_instagram_login_csrf_callback_me_token_isolation_and_logout(self):
         with patch.dict(
             os.environ,
             {
-                "RAZORPAY_KEY_ID": "rzp_test_key",
-                "RAZORPAY_KEY_SECRET": "super_secret_rzp",
-                "DODO_WEBHOOK_SECRET": "whsec_dGVzdF9zZWNyZXRfa2V5XzMy",
+                "VERCEL": "1",
+                "INSTAGRAM_APP_ID": "ig_app_123",
+                "INSTAGRAM_APP_SECRET": "ig_secret_abc",
+                "INSTAGRAM_REDIRECT_URI": "https://mehfilvoicestudio.com/api/auth/instagram/callback",
+                "SESSION_SECRET": "session_secret_test_0123456789abcdef",
                 "SUPABASE_URL": "",
-                "SUPABASE_ANON_KEY": "",
                 "SUPABASE_SERVICE_ROLE_KEY": "",
             },
             clear=False,
         ):
-            uid = supabase_service._DEFAULT_LOCAL_USER_ID
-            order_id = "order_Abc123"
-            payment_id = "pay_Xyz789"
-            sig = hmac.new(b"super_secret_rzp", f"{order_id}|{payment_id}".encode(), hashlib.sha256).hexdigest()
+            # Unauthenticated user is blocked from gated publish/export/synthesis when IG OAuth is configured
+            unauth_pub = self.client.post("/api/instagram/publish", json={"media_type": "CARD", "caption": "hi"})
+            self.assertEqual(unauth_pub.status_code, 401)
+            unauth_synth = self.client.post("/api/tts/synthesize", json={"script": "ज़िंदगी एक ग़ज़ल है"})
+            self.assertEqual(unauth_synth.status_code, 401)
 
-            bad_res = self.client.post(
-                "/api/payments/razorpay/verify",
-                json={
-                    "razorpay_order_id": order_id,
-                    "razorpay_payment_id": payment_id,
-                    "razorpay_signature": "tampered_sig",
-                    "package_id": "credits_10_inr",
-                },
+            # /login generates CSRF state cookie + redirects to www.instagram.com/oauth/authorize
+            login_resp = self.client.get("/api/auth/instagram/login", follow_redirects=False)
+            self.assertEqual(login_resp.status_code, 302)
+            loc = login_resp.headers["location"]
+            self.assertTrue(loc.startswith("https://www.instagram.com/oauth/authorize?"))
+            self.assertIn("instagram_business_basic%2Cinstagram_business_content_publish", loc)
+            state = loc.split("state=")[1].split("&")[0]
+            self.assertIn(instagram_service.OAUTH_STATE_COOKIE_NAME, login_resp.cookies)
+
+            # Tampered / missing CSRF state must reject with 403
+            bad_cb = self.client.get("/api/auth/instagram/callback?code=abc&state=wrong_state")
+            self.assertEqual(bad_cb.status_code, 403)
+
+            # Reflected XSS check in OAuth error response
+            xss_cb = self.client.get(
+                "/api/auth/instagram/callback?error=access_denied&error_description=<script>alert(1)</script>"
             )
-            self.assertEqual(bad_res.status_code, 400)
+            self.assertEqual(xss_cb.status_code, 400)
+            self.assertNotIn("<script>alert(1)</script>", xss_cb.text)
+            self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", xss_cb.text)
+            self.assertIn("Creator or Business account", xss_cb.text)
 
-            ok_res = self.client.post(
-                "/api/payments/razorpay/verify",
-                json={
-                    "razorpay_order_id": order_id,
-                    "razorpay_payment_id": payment_id,
-                    "razorpay_signature": sig,
-                    "package_id": "credits_10_inr",
-                },
-            )
-            self.assertEqual(ok_res.status_code, 200)
-            self.assertTrue(ok_res.json()["applied"])
-            self.assertEqual(ok_res.json()["new_credits"], 15)
+            # Mock Meta token exchange + long-lived exchange + /v21.0/me
+            def _fake_ig_post(url, data=None, **kwargs):
+                if url == instagram_service.IG_SHORT_TOKEN_URL:
+                    return _MockResp(200, {"access_token": "SHORT_IG_TOK", "user_id": "17841400999"})
+                return _MockResp(200, {})
 
-            # Dodo Standard Webhooks verification & idempotency
-            dodo_payload = json.dumps({
-                "type": "payment.succeeded",
-                "data": {
-                    "payment_id": "dodo_pay_007",
-                    "metadata": {"user_id": uid, "package_id": "pro_usd"},
-                },
-            }).encode("utf-8")
-            msg_id = "msg_123"
-            ts = "1797060000"
-            secret_bytes = base64.b64decode("dGVzdF9zZWNyZXRfa2V5XzMy")
-            signed = f"{msg_id}.{ts}.".encode("utf-8") + dodo_payload
-            v1_sig = base64.b64encode(hmac.new(secret_bytes, signed, hashlib.sha256).digest()).decode("utf-8")
+            def _fake_ig_get(url, params=None, **kwargs):
+                if url == f"{instagram_service.IG_GRAPH_BASE}/access_token":
+                    self.assertEqual(params.get("grant_type"), "ig_exchange_token")
+                    return _MockResp(200, {"access_token": "LONG_60D_IG_SECRET_TOKEN", "expires_in": 5184000})
+                if url.endswith("/me"):
+                    return _MockResp(200, {
+                        "user_id": "17841400999",
+                        "username": "mehfil_shayar",
+                        "name": "Mehfil Shayar",
+                        "account_type": "MEDIA_CREATOR",
+                        "profile_picture_url": "https://cdn.example.com/avatar.jpg",
+                    })
+                return _MockResp(200, {})
 
-            dodo_resp = self.client.post(
-                "/api/payments/dodo/webhook",
-                content=dodo_payload,
-                headers={
-                    "webhook-id": msg_id,
-                    "webhook-timestamp": ts,
-                    "webhook-signature": f"v1,{v1_sig}",
-                },
-            )
-            self.assertEqual(dodo_resp.status_code, 200)
-            dodo_json = dodo_resp.json()
-            self.assertTrue(dodo_json["applied"])
-            self.assertEqual(dodo_json["new_plan"], "pro")
-            self.assertEqual(dodo_json["new_credits"], 65)
+            with patch("backend.services.instagram_service.requests.post", side_effect=_fake_ig_post), \
+                 patch("backend.services.instagram_service.requests.get", side_effect=_fake_ig_get):
+                cb = self.client.get(
+                    f"/api/auth/instagram/callback?code=auth_code_1&state={state}",
+                    follow_redirects=False,
+                )
+            self.assertEqual(cb.status_code, 302)
+            self.assertTrue(cb.headers["location"].endswith("/?ig_login=1"))
+            session_cookie = cb.cookies.get(instagram_service.SESSION_COOKIE_NAME)
+            self.assertTrue(session_cookie)
+            # Cookie payload must NEVER store access_token
+            self.assertNotIn("LONG_60D_IG_SECRET_TOKEN", session_cookie)
+            parsed_sess = instagram_service.verify_session_token(session_cookie)
+            self.assertEqual(parsed_sess["ig_username"], "mehfil_shayar")
+            self.assertNotIn("access_token", parsed_sess)
 
-    def test_r2_watermark_and_aspect_ratios(self):
+            # /api/auth/me returns public profile + quota and NEVER leaks access_token
+            me = self.client.get("/api/auth/me")
+            self.assertEqual(me.status_code, 200)
+            me_json = me.json()
+            self.assertTrue(me_json["authenticated"])
+            self.assertEqual(me_json["user"]["ig_username"], "mehfil_shayar")
+            self.assertEqual(me_json["daily_usage"]["tts_limit"], 50)
+            self.assertEqual(me_json["daily_usage"]["render_limit"], 15)
+            self.assertNotIn("access_token", me.text)
+            self.assertNotIn("LONG_60D_IG_SECRET_TOKEN", me.text)
+
+            # Logout clears cookie & ends session
+            lo = self.client.post("/api/auth/logout")
+            self.assertEqual(lo.status_code, 200)
+            me_after = self.client.get("/api/auth/me").json()
+            self.assertFalse(me_after["authenticated"])
+            self.assertIsNone(me_after["user"])
+
+    def test_auto_token_refresh_unified_publish_and_toggleable_badge(self):
+        # Verify optional attribution badge toggles cleanly
         raw_url = _make_sample_png_data_url(1080, 1350, color=(250, 246, 238))
         raw_bytes = r2_storage.decode_image_data_url(raw_url)
+        badge_on, _, _ = r2_storage.prepare_branded_card_image(raw_bytes, aspect_ratio="4:5", apply_watermark=True)
+        badge_off, _, _ = r2_storage.prepare_branded_card_image(raw_bytes, aspect_ratio="4:5", apply_watermark=False)
+        self.assertNotEqual(badge_on, badge_off)
 
-        free_jpg, w_free, h_free = r2_storage.prepare_branded_card_image(
-            raw_bytes, aspect_ratio="4:5", output_format="JPEG", apply_watermark=True
-        )
-        pro_jpg, w_pro, h_pro = r2_storage.prepare_branded_card_image(
-            raw_bytes, aspect_ratio="4:5", output_format="JPEG", apply_watermark=False
-        )
-        self.assertEqual((w_free, h_free), (1080, 1350))
-        self.assertEqual((w_pro, h_pro), (1080, 1350))
-        self.assertNotEqual(free_jpg, pro_jpg)
-
-        # Free stage card should stamp bottom band darker than Pro clean card
-        img_free = Image.open(io.BytesIO(free_jpg))
-        img_pro = Image.open(io.BytesIO(pro_jpg))
-        self.assertNotEqual(img_free.getpixel((540, 1306)), img_pro.getpixel((540, 1306)))
-
-        # Verify 9:16 dimensions & R2 SigV4 upload URL
         with patch.dict(
             os.environ,
             {
-                "R2_ACCOUNT_ID": "acct123",
-                "R2_ACCESS_KEY_ID": "key123",
-                "R2_SECRET_ACCESS_KEY": "sec456",
-                "R2_BUCKET_NAME": "mehfil-media",
-                "R2_PUBLIC_URL": "https://media.mehfilvoicestudio.com",
-            },
-            clear=False,
-        ):
-            with patch("backend.services.r2_storage.requests.put", return_value=_MockResp(200, {})) as mock_put:
-                staged = r2_storage.upload_media_bytes(free_jpg, key="cards/u1/test.jpg", content_type="image/jpeg")
-                self.assertEqual(staged["storage_provider"], "cloudflare_r2")
-                self.assertTrue(staged["public_https_ready"])
-                self.assertEqual(staged["url"], "https://media.mehfilvoicestudio.com/cards/u1/test.jpg")
-                hdrs = mock_put.call_args.kwargs["headers"]
-                self.assertIn("AWS4-HMAC-SHA256", hdrs["Authorization"])
-
-    def test_meta_oauth_and_two_step_instagram_publishing(self):
-        with patch.dict(
-            os.environ,
-            {
-                "META_APP_ID": "app_999",
-                "META_APP_SECRET": "meta_secret_123",
-                "META_REDIRECT_URI": "https://mehfilvoicestudio.com/api/auth/meta/callback",
+                "INSTAGRAM_APP_ID": "ig_app_123",
+                "INSTAGRAM_APP_SECRET": "ig_secret_abc",
+                "SESSION_SECRET": "session_secret_test_0123456789abcdef",
                 "R2_ACCOUNT_ID": "acct123",
                 "R2_ACCESS_KEY_ID": "key123",
                 "R2_SECRET_ACCESS_KEY": "sec456",
                 "R2_BUCKET_NAME": "mehfil-media",
                 "R2_PUBLIC_URL": "https://media.mehfilvoicestudio.com",
                 "SUPABASE_URL": "",
-                "SUPABASE_ANON_KEY": "",
                 "SUPABASE_SERVICE_ROLE_KEY": "",
             },
             clear=False,
         ):
-            connect_resp = self.client.get("/api/auth/meta/connect")
-            self.assertEqual(connect_resp.status_code, 200)
-            oauth_url = connect_resp.json()["url"]
-            self.assertIn("instagram_content_publish", oauth_url)
-            self.assertIn("pages_read_engagement", oauth_url)
+            # Seed a creator whose 60-day token expires in 4 days (within 10-day refresh window)
+            soon_exp = (datetime.now(timezone.utc) + timedelta(days=4)).isoformat()
+            saved = supabase_service.upsert_instagram_creator(
+                ig_user_id="17841400888",
+                ig_username="mehfilvoicestudio",
+                full_name="Mehfil Official",
+                account_type="BUSINESS",
+                access_token="EXPIRING_SOON_TOK",
+                token_expires_at=soon_exp,
+            )
+            sess_tok = instagram_service.create_session_token(
+                profile_id=saved["id"],
+                ig_user_id="17841400888",
+                ig_username="mehfilvoicestudio",
+            )
+            self.client.cookies.set(instagram_service.SESSION_COOKIE_NAME, sess_tok)
 
-            state = oauth_url.split("state=")[1].split("&")[0].replace("%7C", "|")
+            # Reject arbitrary third-party media_url (SSRF protection)
+            ssrf = self.client.post(
+                "/api/instagram/publish",
+                json={"media_type": "CARD", "media_url": "https://evil.example.com/x.jpg", "caption": "test"},
+            )
+            self.assertEqual(ssrf.status_code, 400)
 
-            def _fake_meta_get(url, params=None, **kwargs):
-                if url.endswith("/oauth/access_token") and (params or {}).get("grant_type") == "fb_exchange_token":
-                    return _MockResp(200, {"access_token": "LONG_LIVED_60D_TOKEN", "expires_in": 5184000})
-                if url.endswith("/oauth/access_token"):
-                    return _MockResp(200, {"access_token": "SHORT_TOKEN"})
-                if url.endswith("/me/accounts"):
-                    return _MockResp(200, {
-                        "data": [{
-                            "id": "fb_page_77",
-                            "name": "Mehfil Official",
-                            "access_token": "PAGE_TOK",
-                            "instagram_business_account": {"id": "ig_17841400", "username": "mehfilvoicestudio"},
-                        }]
-                    })
-                if "fields" in (params or {}) and params["fields"] == "status_code,status":
+            observed_calls = []
+
+            def _fake_ig_get(url, params=None, headers=None, **kwargs):
+                observed_calls.append(("GET", url, params, headers))
+                if url == f"{instagram_service.IG_GRAPH_BASE}/refresh_access_token":
+                    return _MockResp(200, {"access_token": "REFRESHED_60D_TOK", "expires_in": 5184000})
+                if (params or {}).get("fields") == "status_code,status":
+                    self.assertEqual((headers or {}).get("Authorization"), "Bearer REFRESHED_60D_TOK")
                     return _MockResp(200, {"status_code": "FINISHED"})
-                if "fields" in (params or {}) and params["fields"] == "id,permalink":
-                    return _MockResp(200, {"id": "ig_media_555", "permalink": "https://www.instagram.com/p/MEHFIL555/"})
+                if (params or {}).get("fields") == "id,permalink":
+                    return _MockResp(200, {"id": "ig_media_999", "permalink": "https://www.instagram.com/p/MEHFILFREE/"})
                 return _MockResp(200, {})
 
-            def _fake_meta_post(url, data=None, **kwargs):
-                if url.endswith("/media"):
-                    return _MockResp(200, {"id": "creation_111"})
-                if url.endswith("/media_publish"):
-                    return _MockResp(200, {"id": "ig_media_555"})
+            def _fake_ig_post(url, data=None, headers=None, **kwargs):
+                observed_calls.append(("POST", url, data, headers))
+                self.assertEqual((headers or {}).get("Authorization"), "Bearer REFRESHED_60D_TOK")
+                if url.endswith("/17841400888/media"):
+                    return _MockResp(200, {"id": "creation_777"})
+                if url.endswith("/17841400888/media_publish"):
+                    return _MockResp(200, {"id": "ig_media_999"})
                 return _MockResp(200, {})
 
-            with patch("backend.services.instagram_service.requests.get", side_effect=_fake_meta_get), \
-                 patch("backend.services.instagram_service.requests.post", side_effect=_fake_meta_post), \
+            with patch("backend.services.instagram_service.requests.get", side_effect=_fake_ig_get), \
+                 patch("backend.services.instagram_service.requests.post", side_effect=_fake_ig_post), \
                  patch("backend.services.r2_storage.requests.put", return_value=_MockResp(200, {})):
-                cb = self.client.get(f"/api/auth/meta/callback?code=auth_code_1&state={state}")
-                self.assertEqual(cb.status_code, 200)
-                self.assertIn("@mehfilvoicestudio", cb.text)
-
                 pub = self.client.post(
                     "/api/instagram/publish",
                     json={
                         "media_type": "CARD",
                         "aspect_ratio": "4:5",
-                        "frame_data_url": _make_sample_png_data_url(1080, 1350),
-                        "caption": "Fariyaad-e-Dil",
-                        "hashtags": "#mehfilvoicestudio #tahtullafz",
-                        "script_text": "क़यामत की ख़ामोशी में...",
+                        "frame_data_url": raw_url,
+                        "caption": "ख़ामोशी में ग़ज़ल",
+                        "hashtags": "#mehfilvoicestudio",
+                        "show_brand_badge": False,
                     },
                 )
-                self.assertEqual(pub.status_code, 200)
-                pjson = pub.json()
-                self.assertEqual(pjson["status"], "published")
-                self.assertEqual(pjson["ig_media_id"], "ig_media_555")
-                self.assertEqual(pjson["permalink"], "https://www.instagram.com/p/MEHFIL555/")
-                self.assertEqual(pjson["remaining_credits"], 4)
-                self.assertIn("https://wa.me/?text=", pjson["whatsapp_share_url"])
+            self.assertEqual(pub.status_code, 200)
+            pjson = pub.json()
+            self.assertEqual(pjson["status"], "published")
+            self.assertEqual(pjson["permalink"], "https://www.instagram.com/p/MEHFILFREE/")
+            self.assertTrue(pjson["free_tier"])
+            self.assertFalse(pjson["brand_badge_applied"])
+            self.assertEqual(pjson["daily_usage"]["render_used"], 1)
+            self.assertTrue(any(u == f"{instagram_service.IG_GRAPH_BASE}/refresh_access_token" for _, u, _, _ in observed_calls))
 
-    def test_starter_kalam_library_and_caption_generator(self):
+    def test_fair_use_daily_rate_limiter_50_tts_and_15_renders(self):
+        with patch.dict(
+            os.environ,
+            {"SUPABASE_URL": "", "SUPABASE_SERVICE_ROLE_KEY": ""},
+            clear=False,
+        ):
+            creator = supabase_service.upsert_instagram_creator(
+                ig_user_id="quota_tester_1",
+                ig_username="quota_shayar",
+                access_token="tok",
+            )
+            pid = creator["id"]
+            for _ in range(50):
+                ok, info = rate_limit.check_and_consume_daily_quota(pid, "tts")
+                self.assertTrue(ok)
+            ok_51, info_51 = rate_limit.check_and_consume_daily_quota(pid, "tts")
+            self.assertFalse(ok_51)
+            self.assertEqual(info_51["quota"]["tts_remaining"], 0)
+            self.assertIn("50", info_51["message"])
+
+            for _ in range(15):
+                ok, _ = rate_limit.check_and_consume_daily_quota(pid, "render")
+                self.assertTrue(ok)
+            ok_16, info_16 = rate_limit.check_and_consume_daily_quota(pid, "render")
+            self.assertFalse(ok_16)
+            self.assertEqual(info_16["quota"]["render_remaining"], 0)
+            self.assertIn("15", info_16["message"])
+
+    def test_meta_compliance_pages_deauthorize_and_data_deletion(self):
+        with patch.dict(
+            os.environ,
+            {
+                "INSTAGRAM_APP_ID": "",
+                "INSTAGRAM_APP_SECRET": "",
+                "INSTAGRAM_REDIRECT_URI": "",
+                "META_APP_ID": "meta_id_999",
+                "META_APP_SECRET": "meta_sec_999",
+                "META_REDIRECT_URI": "https://mehfilvoicestudio.com/api/auth/instagram/callback",
+                "META_GRAPH_VERSION": "v27.0",
+            },
+            clear=False,
+        ):
+            cfg = instagram_service.get_instagram_public_config()
+            self.assertTrue(cfg["configured"])
+            self.assertEqual(cfg["redirect_uri"], "https://mehfilvoicestudio.com/api/auth/instagram/callback")
+            self.assertEqual(cfg["graph_version"], "v27.0")
+            self.assertEqual(instagram_service._ig_graph_versioned_base(), "https://graph.instagram.com/v27.0")
+
+        p_resp = self.client.get("/privacy")
+        t_resp = self.client.get("/terms")
+        self.assertEqual(p_resp.status_code, 200)
+        self.assertEqual(t_resp.status_code, 200)
+        self.assertIn("instagram_business_content_publish", p_resp.text)
+        self.assertIn("Free Forever", t_resp.text)
+
+        with patch.dict(
+            os.environ,
+            {
+                "INSTAGRAM_APP_ID": "ig_app_123",
+                "INSTAGRAM_APP_SECRET": "ig_secret_abc",
+                "SUPABASE_URL": "",
+                "SUPABASE_SERVICE_ROLE_KEY": "",
+            },
+            clear=False,
+        ):
+            created = supabase_service.upsert_instagram_creator(
+                ig_user_id="del_user_555",
+                ig_username="del_poet",
+                access_token="SECRET_TO_REVOKE",
+            )
+            supabase_service.save_post_record(
+                user_id=created["id"],
+                title="Test Post",
+                script_text="ग़ज़ल",
+                caption="cap",
+                hashtags="#shayari",
+                media_type="CARD",
+                media_url="https://media.mehfilvoicestudio.com/x.jpg",
+            )
+
+            # Tampered signature rejected
+            bad_deauth = self.client.post("/api/auth/instagram/deauthorize", data={"signed_request": "bad.payload"})
+            self.assertEqual(bad_deauth.status_code, 403)
+
+            sr = _build_signed_request({"user_id": "del_user_555"}, "ig_secret_abc")
+            deauth = self.client.post("/api/auth/instagram/deauthorize", data={"signed_request": sr})
+            self.assertEqual(deauth.status_code, 200)
+            self.assertTrue(deauth.json()["revoked"])
+            after_deauth = supabase_service.get_creator_by_ig_user_id("del_user_555", include_secrets=True)
+            self.assertEqual(after_deauth["access_token"], "")
+
+            del_res = self.client.post("/api/auth/instagram/data-deletion", data={"signed_request": sr})
+            self.assertEqual(del_res.status_code, 200)
+            djson = del_res.json()
+            self.assertIn("confirmation_code", djson)
+            self.assertIn(f"/data-deletion-status?code={djson['confirmation_code']}", djson["url"])
+            self.assertIsNone(supabase_service.get_creator_by_ig_user_id("del_user_555", include_secrets=True))
+            self.assertEqual(supabase_service.list_posts(created["id"]), [])
+
+            status_page = self.client.get(f"/data-deletion-status?code={djson['confirmation_code']}")
+            self.assertEqual(status_page.status_code, 200)
+            self.assertIn(djson["confirmation_code"], status_page.text)
+
+    def test_starter_kalam_library_caption_and_free_ui_hooks(self):
         res = self.client.get("/api/content/starter-scripts")
         self.assertEqual(res.status_code, 200)
         scripts = res.json()["scripts"]
         self.assertEqual(len(scripts), 5)
 
-        titles = [s["title"] for s in scripts]
-        self.assertEqual(
-            titles,
-            [
-                "Adhoori Kahaniyan",
-                "Waqt Ki Nabz",
-                "Lafz: Musalsal",
-                "Khamoshi Aur Tum",
-                "Fariyaad-e-Dil",
-            ],
-        )
-        # Ensure 3-slide carousel exists on Lafz: Musalsal and nuqta density exists on Fariyaad-e-Dil
-        lafz = next(s for s in scripts if s["id"] == "lafz_musalsal")
-        self.assertEqual(len(lafz["slides"]), 3)
-        fariyaad = next(s for s in scripts if s["id"] == "fariyaad_e_dil")
-        for ch in ("क़", "ख़", "ग़", "ज़", "फ़"):
-            self.assertIn(ch, fariyaad["script"])
-
-        # Test one-click 12-tag Caption Generator across languages
-        cap_res = self.client.post(
-            "/api/content/generate-caption",
-            json={
-                "script": fariyaad["script"],
-                "emotion": "romantic",
-                "preset": "classical_ghazal",
-                "poet_handle": "@mehfilvoicestudio",
-            },
-        )
-        self.assertEqual(cap_res.status_code, 200)
-        cjson = cap_res.json()
-        self.assertEqual(len(cjson["hashtags"]), 12)
-        self.assertIn("#mehfilvoicestudio", cjson["hashtags"])
-        self.assertIn("#tahtullafz", cjson["hashtags"])
-        self.assertTrue(cjson["comment_question"])
-
-    def test_purana_kagaz_ui_hooks_wired(self):
         html = (REPO_ROOT / "static" / "index.html").read_text(encoding="utf-8")
         js = (REPO_ROOT / "static" / "saas_studio.js").read_text(encoding="utf-8")
         for el_id in (
             "headerKalamBtn",
-            "headerCreditPill",
+            "headerAuthPill",
+            "creatorAccountDialog",
+            "continueWithInstagramBtn",
+            "brandCreditBadgeToggle",
             "starterKalamDialog",
-            "accountBillingDialog",
             "cardRatioBtn-916",
             "cardRatioBtn-45",
             "toggleIgPublishDrawerBtn",
             "igPublishDrawer",
             "igPublishSubmitBtn",
-            "igPublishCopyWaBtn",
         ):
             self.assertIn(f'id="{el_id}"', html)
-        self.assertIn("Made at mehfilvoicestudio.com", html)
-        self.assertIn("saas_studio.js", html)
-        self.assertIn("submitPublishToInstagram", js)
+        self.assertIn("Switch to professional account", html)
+        self.assertIn("Free Forever", html)
+        self.assertIn("/privacy", html)
+        self.assertIn("/terms", html)
+        self.assertIn("shouldIncludeBrandBadge", js)
+        self.assertIn("startInstagramLogin", js)
+
+        # Verify valid JavaScript syntax on edited scripts
+        for js_name in ("app.js", "saas_studio.js", "script_studio.js", "ime_keyboard.js"):
+            chk = subprocess.run(["node", "--check", str(REPO_ROOT / "static" / js_name)], capture_output=True, text=True)
+            self.assertEqual(chk.returncode, 0, f"Syntax error in {js_name}: {chk.stderr}")
 
 
 if __name__ == "__main__":

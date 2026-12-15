@@ -3703,12 +3703,16 @@ async function generateSpeech(optionsOrBypass = true) {
 
     const res = await fetch("/api/tts/synthesize", {
       method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
     });
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
+      if (typeof window.handleMehfilAuthOrQuotaError === "function") {
+        window.handleMehfilAuthOrQuotaError(res.status, errData.detail);
+      }
       throw new Error(errData.detail || `Generation failed (HTTP ${res.status})`);
     }
 
@@ -3722,8 +3726,8 @@ async function generateSpeech(optionsOrBypass = true) {
     cachedReelPromiseKey = "";
     const reelStatus = document.getElementById("reelExportStatus");
     if (reelStatus) {
-      reelStatus.textContent = "⏳ Preparing 1080p Reel (.MP4) for download...";
-      reelStatus.classList.remove("hidden");
+      reelStatus.textContent = "";
+      reelStatus.classList.add("hidden");
     }
 
     // Load audio cleanly with cache-buster aware query join
@@ -3842,8 +3846,11 @@ async function generateSpeech(optionsOrBypass = true) {
     // Playback
     audioPlayer.play().catch(e => console.log("Auto-play prevented by browser policy:", e));
 
-    // Pre-encode 1080p Reel MP4 in the background so all download buttons respond immediately
+    // Pre-render lightweight card thumbnail; Reel MP4 renders on demand to preserve fair-use daily quota
     prewarmMasterDownloads(currentAudioUrl);
+    if (typeof window.refreshSaasSession === "function") {
+      window.refreshSaasSession();
+    }
 
   } catch (err) {
     showErrorToast(err.message);
@@ -6512,8 +6519,8 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1920, mode = "reel")
     ctx.restore();
   }
 
-  // Free plan attribution badge ("Made at mehfilvoicestudio.com"), removed cleanly on Creator Pro
-  if (mode !== "preview" && typeof window.shouldApplyFreeWatermark === "function" && window.shouldApplyFreeWatermark()) {
+  // Optional creator attribution badge ("Made at mehfilvoicestudio.com"), ON by default and freely toggleable
+  if (mode !== "preview" && typeof window.shouldIncludeBrandBadge === "function" && window.shouldIncludeBrandBadge()) {
     const wmText = "Made at mehfilvoicestudio.com";
     ctx.save();
     ctx.font = '600 20px "JetBrains Mono", "Inter", sans-serif';
@@ -6608,13 +6615,12 @@ async function prewarmMasterDownloads(expectedAudioUrl) {
       await document.fonts.ready.catch(() => {});
     }
     await renderStagePostThumbnail().catch(() => {});
-    const reelData = await _ensureReelExported();
-    if (currentAudioUrl !== expectedAudioUrl || !reelData) return;
+    if (currentAudioUrl !== expectedAudioUrl) return;
 
     const readyBadge = document.getElementById("masterDownloadReadyBadge");
     if (readyBadge) {
       readyBadge.classList.remove("hidden");
-      readyBadge.textContent = "✅ All Downloads Ready (.MP3 • .PNG • .MP4)";
+      readyBadge.textContent = "✅ Master MP3 & Card Ready (Click Reel .MP4 to render)";
     }
     const headerPill = document.getElementById("stageHeaderDownloadPill");
     if (headerPill) {
@@ -6623,19 +6629,14 @@ async function prewarmMasterDownloads(expectedAudioUrl) {
     }
     const statusEl = document.getElementById("reelExportStatus");
     if (statusEl) {
-      statusEl.classList.remove("hidden");
-      statusEl.textContent = `✅ Ready: Master MP3 + Post PNG + 1080p Reel MP4 (${(reelData.file_size_bytes / 1024).toFixed(0)} KB)`;
+      statusEl.classList.add("hidden");
+      statusEl.textContent = "";
     }
   } catch (err) {
     const readyBadge = document.getElementById("masterDownloadReadyBadge");
     if (readyBadge) {
       readyBadge.classList.remove("hidden");
       readyBadge.textContent = "✅ Master MP3 & Post PNG Ready for Download";
-    }
-    const statusEl = document.getElementById("reelExportStatus");
-    if (statusEl) {
-      statusEl.classList.add("hidden");
-      statusEl.textContent = "";
     }
   }
 }
@@ -6645,8 +6646,9 @@ async function _ensureReelExported() {
     throw new Error("Please recite your shayari first to export a Reel MP4.");
   }
   const includeWaveform = document.getElementById("reelWaveformToggle")?.checked ?? true;
+  const showBadge = typeof window.shouldIncludeBrandBadge === "function" ? window.shouldIncludeBrandBadge() : true;
   const accentColor = getActiveAccentHex();
-  const cacheKey = `${currentAudioUrl}|${getExportShayariText()}|${postTheme}|${postCustomOverlay}|${postCustomBgFit}|${postCustomBgIntensity}|${poetHandle}|${includeWaveform}|${postCustomBgDataUrl.slice(0, 48)}`;
+  const cacheKey = `${currentAudioUrl}|${getExportShayariText()}|${postTheme}|${postCustomOverlay}|${postCustomBgFit}|${postCustomBgIntensity}|${poetHandle}|${includeWaveform}|${showBadge}|${postCustomBgDataUrl.slice(0, 48)}`;
   if (cachedReelExport.key === cacheKey && cachedReelExport.data) {
     return cachedReelExport.data;
   }
@@ -6659,22 +6661,29 @@ async function _ensureReelExported() {
     await renderSocialCardCanvas(offscreen, 1080, 1920, "reel");
     const frameDataUrl = offscreen.toDataURL("image/png");
 
-    const authHdrs = typeof window.getSaasAuthHeaders === "function" ? window.getSaasAuthHeaders() : {};
     const res = await fetch("/api/export/reel", {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...authHdrs },
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         frame_data_url: frameDataUrl,
         audio_url: currentAudioUrl,
         accent_color: accentColor,
         include_waveform: includeWaveform,
+        show_brand_badge: showBadge,
       }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) {
+      if (typeof window.handleMehfilAuthOrQuotaError === "function") {
+        window.handleMehfilAuthOrQuotaError(res.status, data.detail);
+      }
       throw new Error(data.detail || `Reel export failed (HTTP ${res.status})`);
     }
     cachedReelExport = { key: cacheKey, data };
+    if (typeof window.refreshSaasSession === "function") {
+      window.refreshSaasSession();
+    }
     return data;
   })();
 
