@@ -586,7 +586,7 @@ class TestFreeInstagramStudio(unittest.TestCase):
                 "no-store, no-cache, must-revalidate, private",
             )
 
-        js_res = self.client.get("/static/saas_studio.js?v=2.2", headers={"Accept-Encoding": "gzip"})
+        js_res = self.client.get("/static/saas_studio.js?v=2.3", headers={"Accept-Encoding": "gzip"})
         self.assertEqual(js_res.status_code, 200)
         self.assertEqual(
             js_res.headers.get("cache-control"),

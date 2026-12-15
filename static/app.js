@@ -111,11 +111,11 @@ let currentRecitedScriptMode = "hindi";
 let stageLyricsDirty = false;
 let stageLyricsSyncTimer = null;
 
-// Social Post & Reel Canvas State
-let postTheme = "parchment";           // 'parchment' | 'midnight' | 'mehfil' | 'custom'
-let postCustomOverlay = "dark";        // 'dark' | 'parchment'
-let postCustomBgFit = "contain";       // 'contain' (Full Paper No-Cut) | 'cover' (Fill 9:16)
-let postCustomBgIntensity = 85;        // 0 (Heavy Fade) .. 100 (Original Vivid Color)
+// Social Post & Reel Canvas State (Default canvas or custom uploaded Card BG)
+let postTheme = "parchment";           // 'parchment' | 'custom'
+let postCustomOverlay = "dark";        // 'dark' | 'parchment' (auto-detected from uploaded photo brightness)
+let postCustomBgFit = "contain";       // 'contain' preserves full margins when aspect differs from 9:16
+let postCustomBgIntensity = 85;        // Subtle 15% contrast veil for poetry legibility
 let postCustomBgDataUrl = "";
 let postCustomBgImage = null;
 let poetHandle = "";
@@ -654,53 +654,13 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 // =========================================================================
-// Studio Console Theme Switcher (Shab-e-Mehfil • Noor-e-Sahar • Dastangoi Ivory)
+// Locked Default Studio Theme (Shab-e-Mehfil)
 // =========================================================================
-const STUDIO_THEME_LABELS = {
-  "shab-e-mehfil": "شبِ محفل",
-  "noor-e-sahar": "نورِ سحر",
-  "dastangoi-ivory": "दास्तानगोई"
-};
-
-const STUDIO_THEME_ALIAS = {
-  midnight: "shab-e-mehfil",
-  akashvani: "noor-e-sahar",
-  parchment: "dastangoi-ivory"
-};
-
-function setStudioTheme(themeKey) {
-  const mapped = STUDIO_THEME_ALIAS[themeKey] || themeKey;
-  const safe = ["shab-e-mehfil", "noor-e-sahar", "dastangoi-ivory"].includes(mapped) ? mapped : "shab-e-mehfil";
-  document.documentElement.setAttribute("data-studio-theme", safe);
-  try {
-    localStorage.setItem("mehfil_studio_theme", safe);
-  } catch (e) {}
-
-  ["shab-e-mehfil", "noor-e-sahar", "dastangoi-ivory"].forEach((k) => {
-    const btn = document.getElementById(`studioThemeBtn-${k}`);
-    if (!btn) return;
-    const isAct = k === safe;
-    btn.classList.toggle("is-active", isAct);
-    btn.setAttribute("aria-pressed", isAct ? "true" : "false");
-  });
-
-  const tag = document.getElementById("headerActiveThemeTag");
-  if (tag) tag.textContent = STUDIO_THEME_LABELS[safe] || "شبِ محفل";
-}
-window.setStudioTheme = setStudioTheme;
-
 function initStudioTheme() {
-  let initial = document.documentElement.getAttribute("data-studio-theme") || "shab-e-mehfil";
+  document.documentElement.setAttribute("data-studio-theme", "shab-e-mehfil");
   try {
-    const saved = localStorage.getItem("mehfil_studio_theme");
-    if (saved) {
-      const mapped = STUDIO_THEME_ALIAS[saved] || saved;
-      if (["shab-e-mehfil", "noor-e-sahar", "dastangoi-ivory"].includes(mapped)) {
-        initial = mapped;
-      }
-    }
+    localStorage.removeItem("mehfil_studio_theme");
   } catch (e) {}
-  setStudioTheme(initial);
 }
 
 function autoResizePoetryEditor(el) {
@@ -5757,48 +5717,13 @@ const POST_THEME_PALETTES = {
     frameInner: "rgba(180, 83, 9, 0.28)",
     dark: false,
   },
-  midnight: {
-    bgTop: "#161922",
-    bgBottom: "#0D0F14",
-    ink: "#F5EFE6",
-    muted: "#94A3B8",
-    accent: "#93C5FD",
-    frameOuter: "rgba(147, 197, 253, 0.35)",
-    frameInner: "rgba(148, 163, 184, 0.22)",
-    dark: true,
-  },
-  mehfil: {
-    bgTop: "#24150E",
-    bgBottom: "#120A07",
-    ink: "#FBF3E4",
-    muted: "#D6B89C",
-    accent: "#F59E0B",
-    frameOuter: "rgba(217, 119, 6, 0.52)",
-    frameInner: "rgba(245, 158, 11, 0.26)",
-    dark: true,
-  },
 };
 
 function initPostCanvasStudio() {
   try {
-    const savedTheme = localStorage.getItem("mehfil_post_theme");
-    if (savedTheme && ["parchment", "midnight", "mehfil", "custom"].includes(savedTheme)) {
-      postTheme = savedTheme;
-    }
     const savedOverlay = localStorage.getItem("mehfil_custom_overlay");
     if (savedOverlay === "dark" || savedOverlay === "parchment") {
       postCustomOverlay = savedOverlay;
-    }
-    const savedFit = localStorage.getItem("mehfil_custom_bg_fit");
-    if (savedFit === "contain" || savedFit === "cover") {
-      postCustomBgFit = savedFit;
-    }
-    const savedIntensity = localStorage.getItem("mehfil_custom_bg_intensity");
-    if (savedIntensity !== null && savedIntensity !== "") {
-      const parsed = Number(savedIntensity);
-      if (Number.isFinite(parsed)) {
-        postCustomBgIntensity = Math.max(0, Math.min(100, Math.round(parsed)));
-      }
     }
     const savedHandle = localStorage.getItem("mehfil_poet_handle");
     if (typeof savedHandle === "string") {
@@ -5807,12 +5732,14 @@ function initPostCanvasStudio() {
     const savedBg = localStorage.getItem("mehfil_custom_bg_dataurl") || "";
     if (savedBg && savedBg.startsWith("data:image/")) {
       postCustomBgDataUrl = savedBg;
+      postTheme = "custom";
       _loadCustomBgImage(savedBg);
-    } else if (postTheme === "custom") {
+    } else {
       postTheme = "parchment";
     }
+    localStorage.setItem("mehfil_post_theme", postTheme);
   } catch (e) {
-    if (postTheme === "custom" && !postCustomBgDataUrl) postTheme = "parchment";
+    if (postTheme !== "custom" || !postCustomBgDataUrl) postTheme = "parchment";
   }
 
   const handleInput = document.getElementById("poetHandleInput");
@@ -5837,37 +5764,6 @@ function _loadCustomBgImage(dataUrl) {
   });
 }
 
-function setPostBackgroundTheme(themeKey) {
-  if (themeKey === "custom" && !postCustomBgDataUrl) {
-    document.getElementById("postBgUploadInput")?.click();
-    return;
-  }
-  postTheme = ["parchment", "midnight", "mehfil", "custom"].includes(themeKey) ? themeKey : "parchment";
-  cachedReelExport = { key: "", data: null };
-  try {
-    localStorage.setItem("mehfil_post_theme", postTheme);
-  } catch (e) {}
-  updatePostCanvasThemeUI();
-}
-
-function toggleCustomOverlayMode() {
-  postCustomOverlay = (postCustomOverlay === "dark") ? "parchment" : "dark";
-  cachedReelExport = { key: "", data: null };
-  try {
-    localStorage.setItem("mehfil_custom_overlay", postCustomOverlay);
-  } catch (e) {}
-  updatePostCanvasThemeUI();
-}
-
-function toggleCustomBgFit() {
-  postCustomBgFit = (postCustomBgFit === "contain") ? "cover" : "contain";
-  cachedReelExport = { key: "", data: null };
-  try {
-    localStorage.setItem("mehfil_custom_bg_fit", postCustomBgFit);
-  } catch (e) {}
-  updatePostCanvasThemeUI();
-}
-
 function _detectImageBrightness(img) {
   try {
     const c = document.createElement("canvas");
@@ -5887,27 +5783,18 @@ function _detectImageBrightness(img) {
   }
 }
 
-function setCustomBgIntensity(val) {
-  const num = Number(val);
-  postCustomBgIntensity = Number.isFinite(num)
-    ? Math.max(0, Math.min(100, Math.round(num)))
-    : 85;
-  cachedReelExport = { key: "", data: null };
-  try {
-    localStorage.setItem("mehfil_custom_bg_intensity", String(postCustomBgIntensity));
-  } catch (e) {}
-  updatePostCanvasThemeUI();
-}
-
 function clearCustomPostBg() {
   postCustomBgDataUrl = "";
   postCustomBgImage = null;
+  postTheme = "parchment";
+  cachedReelExport = { key: "", data: null };
   const fileInput = document.getElementById("postBgUploadInput");
   if (fileInput) fileInput.value = "";
   try {
     localStorage.removeItem("mehfil_custom_bg_dataurl");
+    localStorage.setItem("mehfil_post_theme", "parchment");
   } catch (e) {}
-  setPostBackgroundTheme("parchment");
+  updatePostCanvasThemeUI();
 }
 
 function onPoetHandleChanged(val) {
@@ -5967,7 +5854,7 @@ function onPostBgFileSelected(event) {
     const lumaStats = _detectImageBrightness(finalImg);
     postCustomOverlay = lumaStats.meanLuma >= 145 ? "parchment" : "dark";
     postCustomBgFit = "contain";
-    postCustomBgIntensity = 100;
+    postCustomBgIntensity = 85;
 
     postCustomBgDataUrl = finalDataUrl;
     postTheme = "custom";
@@ -5975,8 +5862,6 @@ function onPostBgFileSelected(event) {
     try {
       localStorage.setItem("mehfil_post_theme", "custom");
       localStorage.setItem("mehfil_custom_overlay", postCustomOverlay);
-      localStorage.setItem("mehfil_custom_bg_fit", postCustomBgFit);
-      localStorage.setItem("mehfil_custom_bg_intensity", "100");
       localStorage.setItem("mehfil_custom_bg_dataurl", finalDataUrl);
     } catch (e) {}
     updatePostCanvasThemeUI();
@@ -5999,50 +5884,15 @@ function updatePostCanvasThemeUI() {
     }
   }
 
-  ["parchment", "midnight", "mehfil", "custom"].forEach((key) => {
-    const el = document.getElementById(`bgPreset-${key}`);
-    if (!el) return;
-    const isAct = (key === postTheme);
-    el.classList.toggle("is-active", isAct);
-    if (el.tagName === "BUTTON") {
-      el.setAttribute("aria-pressed", isAct ? "true" : "false");
-    }
-  });
+  const uploadPill = document.getElementById("bgPreset-custom");
+  if (uploadPill) {
+    uploadPill.classList.toggle("is-active", postTheme === "custom" && Boolean(postCustomBgDataUrl));
+  }
 
   const customWrap = document.getElementById("customBgControlsWrap");
   if (customWrap) {
     customWrap.classList.toggle("hidden", !(postTheme === "custom" && postCustomBgDataUrl));
   }
-  const overlayBtn = document.getElementById("postCustomOverlayToggle");
-  if (overlayBtn) {
-    overlayBtn.textContent = (postCustomOverlay === "dark") ? "🌓 Veil: Dark Vignette" : "📜 Veil: Parchment";
-  }
-  const fitBtn = document.getElementById("postCustomFitToggle");
-  if (fitBtn) {
-    fitBtn.textContent = (postCustomBgFit === "cover") ? "📐 Fit: Fill 9:16" : "📐 Fit: Full Paper";
-  }
-
-  const intensitySlider = document.getElementById("customBgIntensitySlider");
-  if (intensitySlider) {
-    intensitySlider.value = String(postCustomBgIntensity);
-    intensitySlider.setAttribute("aria-valuetext", `${postCustomBgIntensity}% original color intensity`);
-    intensitySlider.style.setProperty("--control-value", String(postCustomBgIntensity));
-    intensitySlider.style.setProperty("--attr-min", "0");
-    intensitySlider.style.setProperty("--attr-max", "100");
-    intensitySlider.style.setProperty("--slider-progress", `${postCustomBgIntensity}%`);
-  }
-  const intensityLabel = document.getElementById("customBgIntensityLabel");
-  if (intensityLabel) {
-    intensityLabel.textContent = postCustomBgIntensity === 100 ? "Original" : `${postCustomBgIntensity}%`;
-  }
-  [20, 60, 100].forEach((presetVal) => {
-    const presetBtn = document.getElementById(`bgFadeBtn-${presetVal}`);
-    if (presetBtn) {
-      const isMatch = postCustomBgIntensity === presetVal;
-      presetBtn.classList.toggle("is-active", isMatch);
-      presetBtn.setAttribute("aria-pressed", isMatch ? "true" : "false");
-    }
-  });
 
   const modal = document.getElementById("recitationModal");
   if (modal && !modal.classList.contains("hidden")) {
@@ -6325,55 +6175,24 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1920, mode = "reel")
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
 
-    if (postTheme === "parchment") {
-      // Subtle paper edge vignette & deterministic aged grain specks
-      const vig = ctx.createRadialGradient(W / 2, H * 0.45, W * 0.2, W / 2, H * 0.5, H * 0.7);
-      vig.addColorStop(0, "rgba(250, 246, 238, 0)");
-      vig.addColorStop(1, "rgba(154, 52, 18, 0.08)");
-      ctx.fillStyle = vig;
-      ctx.fillRect(0, 0, W, H);
+    // Subtle paper edge vignette & deterministic aged grain specks on default canvas
+    const vig = ctx.createRadialGradient(W / 2, H * 0.45, W * 0.2, W / 2, H * 0.5, H * 0.7);
+    vig.addColorStop(0, "rgba(250, 246, 238, 0)");
+    vig.addColorStop(1, "rgba(154, 52, 18, 0.08)");
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, W, H);
 
-      ctx.save();
-      let seed = 1947;
-      for (let i = 0; i < 1100; i++) {
-        seed = (seed * 16807) % 2147483647;
-        const px = (seed % W);
-        seed = (seed * 16807) % 2147483647;
-        const py = (seed % H);
-        ctx.fillStyle = (i % 3 === 0) ? "rgba(122, 104, 88, 0.05)" : "rgba(154, 52, 18, 0.03)";
-        ctx.fillRect(px, py, 2, 2);
-      }
-      ctx.restore();
-    } else if (postTheme === "midnight") {
-      const mist = ctx.createRadialGradient(W * 0.25, H * 0.22, 40, W * 0.35, H * 0.35, H * 0.65);
-      mist.addColorStop(0, "rgba(56, 189, 248, 0.10)");
-      mist.addColorStop(1, "rgba(13, 15, 20, 0)");
-      ctx.fillStyle = mist;
-      ctx.fillRect(0, 0, W, H);
-
-      ctx.save();
-      ctx.strokeStyle = "rgba(147, 197, 253, 0.06)";
-      ctx.lineWidth = 1.5;
-      let seed = 2026;
-      for (let i = 0; i < 65; i++) {
-        seed = (seed * 48271) % 2147483647;
-        const rx = seed % W;
-        seed = (seed * 48271) % 2147483647;
-        const ry = seed % H;
-        ctx.beginPath();
-        ctx.moveTo(rx, ry);
-        ctx.lineTo(rx - 14, ry + 48);
-        ctx.stroke();
-      }
-      ctx.restore();
-    } else if (postTheme === "mehfil") {
-      const candle = ctx.createRadialGradient(W / 2, H * 0.28, 30, W / 2, H * 0.38, H * 0.60);
-      candle.addColorStop(0, "rgba(217, 119, 6, 0.22)");
-      candle.addColorStop(0.55, "rgba(180, 83, 9, 0.07)");
-      candle.addColorStop(1, "rgba(18, 10, 7, 0)");
-      ctx.fillStyle = candle;
-      ctx.fillRect(0, 0, W, H);
+    ctx.save();
+    let seed = 1947;
+    for (let i = 0; i < 1100; i++) {
+      seed = (seed * 16807) % 2147483647;
+      const px = (seed % W);
+      seed = (seed * 16807) % 2147483647;
+      const py = (seed % H);
+      ctx.fillStyle = (i % 3 === 0) ? "rgba(122, 104, 88, 0.05)" : "rgba(154, 52, 18, 0.03)";
+      ctx.fillRect(px, py, 2, 2);
     }
+    ctx.restore();
   }
 
   // 2. Decorative Editorial Frame & Safe-Zone Bounding (fits 9:16 screen & paper bounds cleanly)

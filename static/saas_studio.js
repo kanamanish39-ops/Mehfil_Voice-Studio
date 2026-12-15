@@ -278,9 +278,6 @@
       rawInput.dispatchEvent(new Event("input", { bubbles: true }));
     }
 
-    if (typeof setPostBackgroundTheme === "function" && item.theme) {
-      setPostBackgroundTheme(item.theme);
-    }
     if (typeof selectSoundscape === "function" && item.soundscape_id) {
       selectSoundscape(item.soundscape_id);
     }

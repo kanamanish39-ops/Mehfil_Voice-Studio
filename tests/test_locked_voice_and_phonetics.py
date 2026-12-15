@@ -1478,17 +1478,34 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
 
         self.assertIn('width="270" height="480"', html_src)
         self.assertIn("aspect-[9/16]", html_src)
-        self.assertIn('id="postCustomFitToggle"', html_src)
+        self.assertIn('id="bgPreset-custom"', html_src)
+        self.assertIn('id="postBgUploadInput"', html_src)
+        self.assertIn('id="clearCustomBgBtn"', html_src)
         self.assertIn("Download Card (9:16 .PNG)", html_src)
-        self.assertIn("style.css?v=13.2", html_src)
+        self.assertIn("style.css?v=13.3", html_src)
         self.assertRegex(html_src, r"app\.js\?v=\d+\.\d+")
 
+        # Removed theme switcher buttons and removed preset/veil/fit/fade Card BG controls stay absent
+        for removed in (
+            "Shab-e-Mehfil",
+            "Noor-e-Sahar",
+            "Dastangoi Ivory",
+            'id="studioThemeSwitcher"',
+            'id="bgPreset-parchment"',
+            'id="bgPreset-midnight"',
+            'id="bgPreset-mehfil"',
+            'id="postCustomOverlayToggle"',
+            'id="postCustomFitToggle"',
+            'id="customBgIntensitySlider"',
+            "bgFadeBtn-20",
+        ):
+            self.assertNotIn(removed, html_src)
+
         self.assertIn("background-size: contain;", css_src)
-        self.assertIn('[data-custom-fit="cover"]', css_src)
 
         for sym in (
             'let postCustomBgFit = "contain";',
-            "function toggleCustomBgFit()",
+            "function clearCustomPostBg()",
             "function _detectImageBrightness(",
             'async function renderSocialCardCanvas(canvas, W = 1080, H = 1920, mode = "reel")',
             "useFullPaperFit",
