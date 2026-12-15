@@ -131,22 +131,54 @@ app = FastAPI(
 
 app.add_middleware(GZipMiddleware, minimum_size=512)
 
-# Smart caching for static UI assets vs dynamic media + security hardening headers
+_PUBLIC_CDN_READ_PATHS = frozenset({
+    "/api/health",
+    "/healthz",
+    "/api/voices",
+    "/api/soundscapes",
+    "/api/content/starter-scripts",
+    "/api/ime/lexicon-bundle",
+    "/privacy",
+    "/privacy-policy",
+    "/terms",
+    "/terms-of-service",
+})
+
+# Fail-closed caching rules: never cache auth/session/mutation/dynamic routes at the CDN;
+# edge-cache only strictly public read-only catalogs and immutable versioned static bundles.
 @app.middleware("http")
 async def add_no_cache_headers(request: Request, call_next):
     response = await call_next(request)
     path = request.url.path
-    if path.startswith("/static/output/") or path.startswith("/exports/"):
-        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    is_cacheable_method = request.method in ("GET", "HEAD")
+    has_set_cookie = "set-cookie" in response.headers
+
+    if (
+        not is_cacheable_method
+        or response.status_code >= 300
+        or has_set_cookie
+        or path == "/"
+        or path == "/static/index.html"
+        or path.startswith("/static/output/")
+        or path.startswith("/exports/")
+        or path.startswith("/api/auth/")
+        or path.startswith("/api/instagram/")
+    ):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
     elif path.startswith("/static/"):
         if "v" in request.query_params:
-            response.headers["Cache-Control"] = "public, max-age=604800"
+            response.headers["Cache-Control"] = "public, max-age=31536000, s-maxage=31536000, immutable"
         else:
-            response.headers["Cache-Control"] = "public, max-age=300, must-revalidate"
-    elif path == "/":
-        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+            response.headers["Cache-Control"] = "public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400"
+    elif path in _PUBLIC_CDN_READ_PATHS and response.status_code == 200:
+        response.headers["Cache-Control"] = "public, s-maxage=3600, stale-while-revalidate=86400"
+    else:
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")

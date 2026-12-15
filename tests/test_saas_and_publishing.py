@@ -149,6 +149,10 @@ class TestFreeInstagramStudio(unittest.TestCase):
             # /login generates CSRF state cookie + redirects to www.instagram.com/oauth/authorize
             login_resp = self.client.get("/api/auth/instagram/login", follow_redirects=False)
             self.assertEqual(login_resp.status_code, 302)
+            self.assertEqual(
+                login_resp.headers.get("cache-control"),
+                "no-store, no-cache, must-revalidate, private",
+            )
             loc = login_resp.headers["location"]
             self.assertTrue(loc.startswith("https://www.instagram.com/oauth/authorize?"))
             self.assertIn("instagram_business_basic%2Cinstagram_business_content_publish", loc)
@@ -539,20 +543,44 @@ class TestFreeInstagramStudio(unittest.TestCase):
             self.assertEqual(chk.returncode, 0, f"Syntax error in {js_name}: {chk.stderr}")
 
     def test_railway_container_config_health_caching_and_auth_enforcement(self):
-        # Lightweight health endpoints
+        # Lightweight health endpoints + public CDN cache headers
         for h_path in ("/api/health", "/healthz"):
             h_res = self.client.get(h_path)
             self.assertEqual(h_res.status_code, 200)
             self.assertEqual(h_res.json().get("status"), "ok")
+            self.assertEqual(
+                h_res.headers.get("cache-control"),
+                "public, s-maxage=3600, stale-while-revalidate=86400",
+            )
 
-        # Smart caching headers on HTML vs versioned static assets
-        root_res = self.client.get("/")
-        self.assertEqual(root_res.status_code, 200)
-        self.assertEqual(root_res.headers.get("cache-control"), "no-cache, must-revalidate")
+        for pub_path in ("/api/voices", "/api/soundscapes", "/api/content/starter-scripts"):
+            pub_res = self.client.get(pub_path)
+            self.assertEqual(pub_res.status_code, 200)
+            self.assertEqual(
+                pub_res.headers.get("cache-control"),
+                "public, s-maxage=3600, stale-while-revalidate=86400",
+            )
+
+        # Fail-closed no-store, private on HTML view & auth/session routes
+        for priv_path in ("/", "/api/auth/me", "/api/posts"):
+            priv_res = self.client.get(priv_path)
+            self.assertEqual(priv_res.status_code, 200)
+            self.assertEqual(
+                priv_res.headers.get("cache-control"),
+                "no-store, no-cache, must-revalidate, private",
+            )
 
         js_res = self.client.get("/static/saas_studio.js?v=2.0", headers={"Accept-Encoding": "gzip"})
         self.assertEqual(js_res.status_code, 200)
-        self.assertEqual(js_res.headers.get("cache-control"), "public, max-age=604800")
+        self.assertEqual(
+            js_res.headers.get("cache-control"),
+            "public, max-age=31536000, s-maxage=31536000, immutable",
+        )
+
+        # Vercel config pinned to Mumbai (bom1) while preserving maxDuration
+        vercel_cfg = json.loads((REPO_ROOT / "vercel.json").read_text(encoding="utf-8"))
+        self.assertEqual(vercel_cfg.get("regions"), ["bom1"])
+        self.assertEqual(vercel_cfg.get("functions", {}).get("main.py", {}).get("maxDuration"), 60)
 
         # Hosted Railway container enforces Instagram auth just like Vercel
         with patch.dict(
