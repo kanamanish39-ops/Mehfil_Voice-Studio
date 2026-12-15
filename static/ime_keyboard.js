@@ -15,7 +15,11 @@
 
   const MODE_STORAGE_KEY = "mehfil_ime_mode";
   const POS_STORAGE_PREFIX = "mehfil_ime_pos_";
+  const SIZE_STORAGE_PREFIX = "mehfil_ime_size_";
   const VALID_MODES = new Set(["on", "predictions_only", "off"]);
+  const MIN_DOCK_SCALE = 0.78;
+  const MAX_DOCK_SCALE = 1.55;
+  const MIN_DOCK_WIDTH = 300;
 
   const DEV_RE = /[\u0900-\u097F]/;
   const UR_RE = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
@@ -55,7 +59,7 @@
       .replace(/>/g, "&gt;");
   }
 
-  // Keyboard Layouts (Complete Devanagari + Urdu Nastaliq + Aerab)
+  // Keyboard Layouts (Complete Devanagari + Urdu Nastaliq + Aerab, Categorized by Type)
   const HINDI_LAYOUT = {
     nuqta: [
       { ch: "क़", note: "Nuqta Qaf (/q/)" },
@@ -66,59 +70,66 @@
       { ch: "ढ़", note: "Aspirated Rha" },
       { ch: "फ़", note: "Nuqta F (/f/)" },
       { ch: "य़", note: "Nuqta Y" },
-      { ch: "।", note: "पूर्ण विराम", kind: "punct" },
-      { ch: ",", note: "अल्प विराम", kind: "punct" },
-      { ch: "—", note: "Caesura Dash", kind: "punct" },
-      { ch: "…", note: "Pause Ellipsis", kind: "punct" },
-      { ch: "?", note: "Question", kind: "punct" },
-      { ch: "!", note: "Exclamation", kind: "punct" },
+    ],
+    punct: [
+      { ch: "।", note: "पूर्ण विराम (Purna Viram)" },
+      { ch: ",", note: "अल्प विराम (Comma)" },
+      { ch: "—", note: "Caesura Dash" },
+      { ch: "…", note: "Pause Ellipsis" },
+      { ch: "?", note: "Question Mark" },
+      { ch: "!", note: "Exclamation" },
     ],
     vowels: ["अ", "आ", "इ", "ई", "उ", "ऊ", "ऋ", "ए", "ऐ", "ओ", "औ", "अं", "अः", "ऑ"],
     matras: [
-      { ch: "ा", label: "ा" },
-      { ch: "ि", label: "ि" },
-      { ch: "ी", label: "ी" },
-      { ch: "ु", label: "ु" },
-      { ch: "ू", label: "ू" },
-      { ch: "ृ", label: "ृ" },
-      { ch: "े", label: "े" },
-      { ch: "ै", label: "ै" },
-      { ch: "ो", label: "ो" },
-      { ch: "ौ", label: "ौ" },
-      { ch: "ं", label: "ं" },
-      { ch: "ँ", label: "ँ" },
-      { ch: "ः", label: "ः" },
-      { ch: "्", label: "्" },
-      { ch: "़", label: "़" },
-      { ch: "ॉ", label: "ॉ" },
+      { ch: "ा", label: "ा", note: "आ मात्रा", kind: "matra" },
+      { ch: "ि", label: "ि", note: "इ मात्रा", kind: "matra" },
+      { ch: "ी", label: "ी", note: "ई मात्रा", kind: "matra" },
+      { ch: "ु", label: "ु", note: "उ मात्रा", kind: "matra" },
+      { ch: "ू", label: "ू", note: "ऊ मात्रा", kind: "matra" },
+      { ch: "ृ", label: "ृ", note: "ऋ मात्रा", kind: "matra" },
+      { ch: "े", label: "े", note: "ए मात्रा", kind: "matra" },
+      { ch: "ै", label: "ै", note: "ऐ मात्रा", kind: "matra" },
+      { ch: "ो", label: "ो", note: "ओ मात्रा", kind: "matra" },
+      { ch: "ौ", label: "ौ", note: "औ मात्रा", kind: "matra" },
+      { ch: "ॉ", label: "ॉ", note: "ऑ मात्रा", kind: "matra" },
+      { ch: "ं", label: "ं", note: "अनुस्वार (Bindu)", kind: "sign" },
+      { ch: "ँ", label: "ँ", note: "चन्द्रबिन्दु (Nasal)", kind: "sign" },
+      { ch: "ः", label: "ः", note: "विसर्ग", kind: "sign" },
+      { ch: "्", label: "्", note: "हलन्त (Half-letter)", kind: "sign" },
+      { ch: "़", label: "़", note: "नक़्ता चिह्न (Nuqta)", kind: "sign" },
     ],
-    consonants: [
-      ["क", "ख", "ग", "घ", "ङ", "च", "छ", "ज", "झ", "ञ"],
-      ["ट", "ठ", "ड", "ढ", "ण", "त", "थ", "द", "ध", "न"],
-      ["प", "फ", "ब", "भ", "म", "य", "र", "ल", "व", "श", "ष", "स", "ह", "क्ष", "त्र", "ज्ञ", "श्र"],
+    consonantGroups: [
+      { tag: "क–ञ", title: "स्पर्श व्यंजन (कंठ्य व तालव्य)", chars: ["क", "ख", "ग", "घ", "ङ", "च", "छ", "ज", "झ", "ञ"] },
+      { tag: "ट–न", title: "स्पर्श व्यंजन (मूर्धन्य व दन्त्य)", chars: ["ट", "ठ", "ड", "ढ", "ण", "त", "थ", "द", "ध", "न"] },
+      { tag: "प–व", title: "ओष्ठ्य व अंतःस्थ", chars: ["प", "फ", "ब", "भ", "म", "य", "र", "ल", "व"] },
+      { tag: "ऊष्म+संयुक्त", title: "ऊष्म व्यंजन एवं संयुक्ताक्षर", chars: ["श", "ष", "स", "ह", "क्ष", "त्र", "ज्ञ", "श्र"] },
     ],
+    conjuncts: new Set(["क्ष", "त्र", "ज्ञ", "श्र"]),
   };
+
+  const URDU_VOWEL_SET = new Set(["ا", "و", "ی", "ے", "ء", "ہ", "ھ", "آ", "أ", "ؤ", "ئ", "ۂ"]);
+  const URDU_SPECIAL_SET = new Set(["پ", "ٹ", "ث", "چ", "ح", "خ", "ڈ", "ذ", "ڑ", "ز", "ژ", "ش", "ص", "ض", "ط", "ظ", "ع", "غ", "ف", "ق", "گ", "ں"]);
 
   const URDU_LAYOUT = {
     rows: [
-      ["ا", "ب", "پ", "ت", "ٹ", "ث", "ج", "چ", "ح", "خ", "د", "ڈ", "ذ"],
-      ["ر", "ڑ", "ز", "ژ", "س", "ش", "ص", "ض", "ط", "ظ", "ع", "غ", "ف"],
-      ["ق", "ک", "گ", "ل", "م", "ن", "ں", "و", "ہ", "ھ", "ء", "ی", "ے"],
+      { tag: "الف–ذال", chars: ["ا", "ب", "پ", "ت", "ٹ", "ث", "ج", "چ", "ح", "خ", "د", "ڈ", "ذ"] },
+      { tag: "رے–فے", chars: ["ر", "ڑ", "ز", "ژ", "س", "ش", "ص", "ض", "ط", "ظ", "ع", "غ", "ف"] },
+      { tag: "قاف–ے", chars: ["ق", "ک", "گ", "ل", "م", "ن", "ں", "و", "ہ", "ھ", "ء", "ی", "ے"] },
     ],
     aerab: [
-      { ch: "َ", label: "َ زبر", note: "Zabar" },
-      { ch: "ِ", label: "ِ زیر", note: "Zer / Izafat" },
-      { ch: "ُ", label: "ُ پیش", note: "Pesh" },
-      { ch: "ّ", label: "ّ تشدید", note: "Tashdeed" },
-      { ch: "ْ", label: "ْ جزم", note: "Jazm" },
-      { ch: "ً", label: "ً دو زبر", note: "Do Zabar" },
-      { ch: "ٰ", label: "ٰ کھڑی زبر", note: "Khadi Zabar" },
-      { ch: "ٔ", label: "ٔ ہمزہ", note: "Hamza" },
-      { ch: "آ", label: "آ", note: "Alif Madda" },
-      { ch: "أ", label: "أ", note: "Alif Hamza" },
-      { ch: "ؤ", label: "ؤ", note: "Wao Hamza" },
-      { ch: "ئ", label: "ئ", note: "Ye Hamza" },
-      { ch: "ۂ", label: "ۂ", note: "He Hamza" },
+      { ch: "َ", label: "َ زبر", note: "Zabar", kind: "aerab" },
+      { ch: "ِ", label: "ِ زیر", note: "Zer / Izafat", kind: "aerab" },
+      { ch: "ُ", label: "ُ پیش", note: "Pesh", kind: "aerab" },
+      { ch: "ّ", label: "ّ تشدید", note: "Tashdeed", kind: "aerab" },
+      { ch: "ْ", label: "ْ جزم", note: "Jazm", kind: "aerab" },
+      { ch: "ً", label: "ً دو زبر", note: "Do Zabar", kind: "aerab" },
+      { ch: "ٰ", label: "ٰ کھڑی زبر", note: "Khadi Zabar", kind: "aerab" },
+      { ch: "ٔ", label: "ٔ ہمزہ", note: "Hamza", kind: "aerab" },
+      { ch: "آ", label: "آ", note: "Alif Madda (Vowel)", kind: "vowel" },
+      { ch: "أ", label: "أ", note: "Alif Hamza (Vowel)", kind: "vowel" },
+      { ch: "ؤ", label: "ؤ", note: "Wao Hamza (Vowel)", kind: "vowel" },
+      { ch: "ئ", label: "ئ", note: "Ye Hamza (Vowel)", kind: "vowel" },
+      { ch: "ۂ", label: "ۂ", note: "He Hamza (Vowel)", kind: "vowel" },
       { ch: "،", label: "،", note: "Sakta", kind: "punct" },
       { ch: "۔", label: "۔", note: "Khatma", kind: "punct" },
       { ch: "؟", label: "؟", note: "Sawal", kind: "punct" },
@@ -205,6 +216,7 @@
       navigatedNative: false,
       fetchSeq: 0,
       floatingPos: null,
+      customSize: null,
     },
     main: {
       dockId: "mainImeDock",
@@ -219,8 +231,146 @@
       navigatedNative: false,
       fetchSeq: 0,
       floatingPos: null,
+      customSize: null,
     },
   };
+
+  function _setCssVar(el, prop, val) {
+    if (!el || !el.style) return;
+    if (typeof el.style.setProperty === "function") {
+      if (val === null || val === undefined || val === "") el.style.removeProperty(prop);
+      else el.style.setProperty(prop, String(val));
+    } else {
+      el.style[prop] = val == null ? "" : String(val);
+    }
+  }
+
+  function _clampScale(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return 1.0;
+    return Math.round(Math.max(MIN_DOCK_SCALE, Math.min(MAX_DOCK_SCALE, n)) * 1000) / 1000;
+  }
+
+  function loadSavedSize(dockKey) {
+    try {
+      const raw = localStorage.getItem(`${SIZE_STORAGE_PREFIX}${dockKey}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && (typeof parsed.width === "number" || typeof parsed.scale === "number")) {
+        return {
+          width: typeof parsed.width === "number" ? Math.round(parsed.width) : null,
+          scale: _clampScale(parsed.scale ?? 1.0),
+        };
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function saveDockSize(dockKey, sizeObj) {
+    try {
+      if (!sizeObj) {
+        localStorage.removeItem(`${SIZE_STORAGE_PREFIX}${dockKey}`);
+      } else {
+        localStorage.setItem(`${SIZE_STORAGE_PREFIX}${dockKey}`, JSON.stringify(sizeObj));
+      }
+    } catch (e) {}
+  }
+
+  function applyDockSize(dockKey) {
+    const state = dockStates[dockKey];
+    const dockEl = document.getElementById(state?.dockId);
+    if (!state || !dockEl) return;
+
+    const vp = _getViewportSize();
+    const cs = state.customSize;
+    const scale = _clampScale(cs?.scale ?? 1.0);
+    const keyH = Math.round(30 * scale);
+    const keyFont = (14.5 * scale).toFixed(1);
+    const matraFont = (13.5 * scale).toFixed(1);
+    const ctrlFont = Math.max(9.5, 11 * Math.min(1.25, scale)).toFixed(1);
+    const rowGap = Math.max(2, Math.round(3.5 * scale));
+
+    _setCssVar(dockEl, "--ime-scale", scale.toFixed(3));
+    _setCssVar(dockEl, "--ime-key-h", `${keyH}px`);
+    _setCssVar(dockEl, "--ime-key-font", `${keyFont}px`);
+    _setCssVar(dockEl, "--ime-matra-font", `${matraFont}px`);
+    _setCssVar(dockEl, "--ime-ctrl-font", `${ctrlFont}px`);
+    _setCssVar(dockEl, "--ime-row-gap", `${rowGap}px`);
+
+    const isCustom = Boolean(cs && (cs.width !== null || Math.abs(scale - 1.0) > 0.015));
+    dockEl.classList.toggle("is-resized", isCustom);
+
+    const sizeBadge = dockEl.querySelector(`[data-ime-size-label="${dockKey}"]`);
+    if (sizeBadge) sizeBadge.textContent = `${Math.round(scale * 100)}%`;
+    const resetSizeBtn = dockEl.querySelector(`[data-ime-reset-size="${dockKey}"]`);
+    if (resetSizeBtn) resetSizeBtn.classList.toggle("hidden", !isCustom);
+
+    if (!state.floatingPos) {
+      if (cs && typeof cs.width === "number" && cs.width > 0) {
+        const clampedW = Math.max(MIN_DOCK_WIDTH, Math.min(vp.w - 16, Math.round(cs.width)));
+        dockEl.style.width = `${clampedW}px`;
+        dockEl.style.maxWidth = "calc(100vw - 16px)";
+        dockEl.style.alignSelf = "center";
+        dockEl.style.marginInline = "auto";
+      } else {
+        dockEl.style.width = "";
+        dockEl.style.maxWidth = "";
+        dockEl.style.alignSelf = "";
+        dockEl.style.marginInline = "";
+      }
+    }
+  }
+
+  function setSize(dockKey, widthPx, scale) {
+    const state = dockStates[dockKey];
+    if (!state) return null;
+    const vp = _getViewportSize();
+    const nextW = (typeof widthPx === "number" && Number.isFinite(widthPx) && widthPx > 0)
+      ? Math.max(MIN_DOCK_WIDTH, Math.min(vp.w - 16, Math.round(widthPx)))
+      : (state.customSize?.width ?? null);
+    const nextScale = _clampScale(typeof scale === "number" ? scale : (state.customSize?.scale ?? 1.0));
+    state.customSize = { width: nextW, scale: nextScale };
+    if (state.floatingPos && nextW) {
+      state.floatingPos.width = nextW;
+    }
+    applyDockSize(dockKey);
+    if (state.floatingPos) {
+      applyFloatingPosition(dockKey);
+      saveFloatingPosition(dockKey, state.floatingPos);
+    }
+    saveDockSize(dockKey, state.customSize);
+    return { ...state.customSize };
+  }
+
+  function stepSize(dockKey, deltaScale) {
+    const state = dockStates[dockKey];
+    if (!state) return null;
+    const curScale = state.customSize?.scale ?? 1.0;
+    const nextScale = _clampScale(curScale + Number(deltaScale || 0));
+    const res = setSize(dockKey, state.customSize?.width ?? null, nextScale);
+    if (activeTextarea && document.body.contains(activeTextarea)) {
+      activeTextarea.focus({ preventScroll: true });
+    }
+    return res;
+  }
+
+  function resetSize(dockKey) {
+    const state = dockStates[dockKey];
+    if (!state) return;
+    state.customSize = null;
+    saveDockSize(dockKey, null);
+    if (state.floatingPos) {
+      const vp = _getViewportSize();
+      state.floatingPos.width = Math.min(vp.w - 16, 620);
+      saveFloatingPosition(dockKey, state.floatingPos);
+      applyFloatingPosition(dockKey);
+    }
+    applyDockSize(dockKey);
+    const el = getTargetTextareaForDock(dockKey);
+    if (el && document.activeElement !== el) {
+      el.focus({ preventScroll: true });
+    }
+  }
 
   function _getPreferredMainAudioScript() {
     const rUrdu = document.getElementById("reciteScriptUrdu");
@@ -300,9 +450,12 @@
     dockEl.style.zIndex = "95";
 
     const targetW = state.floatingPos.width
-      ? Math.min(vp.w - 16, Math.max(280, Math.round(state.floatingPos.width)))
-      : Math.min(vp.w - 16, 560);
+      ? Math.min(vp.w - 16, Math.max(MIN_DOCK_WIDTH, Math.round(state.floatingPos.width)))
+      : (state.customSize?.width ? Math.min(vp.w - 16, Math.max(MIN_DOCK_WIDTH, Math.round(state.customSize.width))) : Math.min(vp.w - 16, 620));
     dockEl.style.width = `${targetW}px`;
+    dockEl.style.maxWidth = "calc(100vw - 16px)";
+    dockEl.style.alignSelf = "";
+    dockEl.style.marginInline = "";
 
     const rect = typeof dockEl.getBoundingClientRect === "function"
       ? dockEl.getBoundingClientRect()
@@ -440,6 +593,107 @@
       if (tgt && typeof tgt.closest === "function" && tgt.closest("button, a, input, select")) return;
       resetPosition(dockKey);
     });
+  }
+
+  function bindResizeHandles(dockKey) {
+    const state = dockStates[dockKey];
+    const dockEl = document.getElementById(state?.dockId);
+    if (!dockEl) return;
+
+    const handles = [
+      { el: dockEl.querySelector(`[data-ime-resize-handle="${dockKey}"]`), axis: "both" },
+      { el: dockEl.querySelector(`[data-ime-resize-edge="right"]`), axis: "x" },
+      { el: dockEl.querySelector(`[data-ime-resize-edge="bottom"]`), axis: "y" },
+    ].filter(h => Boolean(h.el));
+
+    if (!handles.length) return;
+
+    let resizeCtx = null;
+    function getPt(ev) {
+      if (ev.touches && ev.touches[0]) {
+        return { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+      }
+      return { x: Number(ev.clientX || 0), y: Number(ev.clientY || 0) };
+    }
+
+    function onStart(axis, ev) {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      if (typeof ev.preventDefault === "function") ev.preventDefault();
+      if (typeof ev.stopPropagation === "function") ev.stopPropagation();
+
+      const pt = getPt(ev);
+      const rect = typeof dockEl.getBoundingClientRect === "function"
+        ? dockEl.getBoundingClientRect()
+        : { width: 560, height: 260 };
+
+      resizeCtx = {
+        axis,
+        startX: pt.x,
+        startY: pt.y,
+        origWidth: Math.max(MIN_DOCK_WIDTH, Math.round(rect.width || state.customSize?.width || 560)),
+        origScale: _clampScale(state.customSize?.scale ?? 1.0),
+        isFloating: Boolean(state.floatingPos),
+      };
+      dockEl.classList.add("is-resizing");
+    }
+
+    function onMove(ev) {
+      if (!resizeCtx) return;
+      if (typeof ev.preventDefault === "function") ev.preventDefault();
+      const pt = getPt(ev);
+      const dx = pt.x - resizeCtx.startX;
+      const dy = pt.y - resizeCtx.startY;
+      // Centered docked container grows on both sides (+2*dx) when dragging right edge outward; floating grows +dx
+      const multX = resizeCtx.isFloating ? 1 : 2;
+      const nextW = (resizeCtx.axis === "y")
+        ? (state.customSize?.width ?? null)
+        : Math.round(resizeCtx.origWidth + dx * multX);
+      const nextScale = (resizeCtx.axis === "x")
+        ? resizeCtx.origScale
+        : _clampScale(resizeCtx.origScale + dy / 220);
+      setSize(dockKey, nextW, nextScale);
+    }
+
+    function onEnd() {
+      if (!resizeCtx) return;
+      resizeCtx = null;
+      dockEl.classList.remove("is-resizing");
+      if (activeTextarea && document.body.contains(activeTextarea)) {
+        activeTextarea.focus({ preventScroll: true });
+      }
+    }
+
+    handles.forEach(({ el, axis }) => {
+      if (el.dataset.imeResizeBound === "true") return;
+      el.dataset.imeResizeBound = "true";
+      el.addEventListener("mousedown", (ev) => {
+        if (typeof ev.preventDefault === "function") ev.preventDefault();
+        if (!window.PointerEvent) onStart(axis, ev);
+      });
+      if (window.PointerEvent) {
+        el.addEventListener("pointerdown", (ev) => onStart(axis, ev));
+      } else {
+        el.addEventListener("touchstart", (ev) => onStart(axis, ev), { passive: false });
+      }
+      el.addEventListener("dblclick", (ev) => {
+        if (typeof ev.preventDefault === "function") ev.preventDefault();
+        resetSize(dockKey);
+      });
+    });
+
+    if (dockEl.dataset.imeResizeWinBound !== "true") {
+      dockEl.dataset.imeResizeWinBound = "true";
+      if (window.PointerEvent) {
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onEnd);
+        window.addEventListener("pointercancel", onEnd);
+      } else {
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onEnd);
+        window.addEventListener("touchmove", onMove, { passive: false });
+        window.addEventListener("touchend", onEnd);
+      }
+    }
   }
 
   function buildClientTries() {
@@ -903,33 +1157,53 @@
     keysWrap.classList.remove("hidden");
 
     if (state.script === "ur") {
-      const aerabBtns = URDU_LAYOUT.aerab.map(k => `
-        <button type="button" class="ime-key ime-font-ur ${k.kind === "punct" ? "ime-key-punct" : "ime-key-aerab"}"
+      const aerabBtns = URDU_LAYOUT.aerab.map(k => {
+        const cls = k.kind === "punct"
+          ? "ime-key-punct"
+          : (k.kind === "vowel" ? "ime-key-vowel" : "ime-key-aerab");
+        return `
+        <button type="button" class="ime-key ime-font-ur ${cls}" data-ime-type="${escapeAttr(k.kind || "aerab")}"
           onmousedown="event.preventDefault()"
           onclick="HindustaniKeyboardIME.insertChar('${dockKey}', '${escapeAttr(k.ch)}')"
           title="${escapeAttr(k.note)}">${escapeAttr(k.label)}</button>
-      `).join("");
+      `;
+      }).join("");
 
       const rowsHtml = URDU_LAYOUT.rows.map(row => `
-        <div class="ime-key-row ime-key-row-ur" dir="rtl">
-          ${row.map(ch => `
-            <button type="button" class="ime-key ime-font-ur"
+        <div class="ime-key-row ime-key-row-ur ime-key-row-fill" dir="rtl">
+          <span class="ime-row-tag ime-tag-core">${escapeAttr(row.tag)}</span>
+          ${row.chars.map(ch => {
+            const urType = URDU_VOWEL_SET.has(ch) ? "vowel" : (URDU_SPECIAL_SET.has(ch) ? "special" : "core");
+            const typeCls = urType === "vowel" ? "ime-key-vowel" : (urType === "special" ? "ime-key-ur-special" : "ime-key-core");
+            const hint = urType === "vowel" ? "مصوّت / ہمزہ (Vowel)" : (urType === "special" ? "مخصوص اُردو / نُقطہ حرف" : "حرفِ صحیح (Consonant)");
+            return `
+            <button type="button" class="ime-key ime-font-ur ${typeCls}" data-ime-type="${urType}"
               onmousedown="event.preventDefault()"
-              onclick="HindustaniKeyboardIME.insertChar('${dockKey}', '${escapeAttr(ch)}')">${escapeAttr(ch)}</button>
-          `).join("")}
+              onclick="HindustaniKeyboardIME.insertChar('${dockKey}', '${escapeAttr(ch)}')"
+              title="${hint}">${escapeAttr(ch)}</button>`;
+          }).join("")}
         </div>
       `).join("");
 
       keysWrap.innerHTML = `
         <div class="ime-section-bar" dir="rtl">
-          <button type="button" class="ime-aerab-toggle ${aerabExpanded ? "is-open" : ""}"
-            onmousedown="event.preventDefault()"
-            onclick="HindustaniKeyboardIME.toggleAerab('${dockKey}')">
-            ${aerabExpanded ? "▾ اعراب و علامات (Aerab / Punct)" : "▸ اعراب و علامات (Aerab)"}
-          </button>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" class="ime-aerab-toggle ${aerabExpanded ? "is-open" : ""}"
+              onmousedown="event.preventDefault()"
+              onclick="HindustaniKeyboardIME.toggleAerab('${dockKey}')">
+              ${aerabExpanded ? "▾ اعراب و علامات (Aerab / Punct)" : "▸ اعراب و علامات (Aerab)"}
+            </button>
+            <div class="ime-type-legend" aria-label="Urdu character categories">
+              <span class="ime-leg-item"><i class="ime-dot ime-dot-core"></i>حروف</span>
+              <span class="ime-leg-item"><i class="ime-dot ime-dot-nuqta"></i>نُقطہ/مخصوص</span>
+              <span class="ime-leg-item"><i class="ime-dot ime-dot-vowel"></i>مصوّت</span>
+              <span class="ime-leg-item"><i class="ime-dot ime-dot-matra"></i>اعراب</span>
+              <span class="ime-leg-item"><i class="ime-dot ime-dot-punct"></i>اوقاف</span>
+            </div>
+          </div>
           <span class="ime-layout-caption ime-font-ur">اُردو نستعلیق کی بورڈ</span>
         </div>
-        ${aerabExpanded ? `<div class="ime-key-row ime-aerab-row" dir="rtl">${aerabBtns}</div>` : ""}
+        ${aerabExpanded ? `<div class="ime-key-row ime-aerab-row ime-key-row-fill" dir="rtl"><span class="ime-row-tag ime-tag-matra">اعراب</span>${aerabBtns}</div>` : ""}
         ${rowsHtml}
         <div class="ime-key-row ime-control-row" dir="rtl">
           <button type="button" class="ime-key ime-key-ctrl" onmousedown="event.preventDefault()"
@@ -945,48 +1219,76 @@
       return;
     }
 
-    // Hindi Devanagari Full Panel
+    // Hindi Devanagari Full Panel (All Types Color-Distinguished & Full-Width Fit)
     const nuqtaRow = HINDI_LAYOUT.nuqta.map(k => `
-      <button type="button" class="ime-key ime-font-hi ${k.kind === "punct" ? "ime-key-punct" : "ime-key-nuqta"}"
+      <button type="button" class="ime-key ime-font-hi ime-key-nuqta" data-ime-type="nuqta"
+        onmousedown="event.preventDefault()"
+        onclick="HindustaniKeyboardIME.insertChar('${dockKey}', '${escapeAttr(k.ch)}')"
+        title="${escapeAttr(k.note)}">${escapeAttr(k.ch)}</button>
+    `).join("");
+
+    const punctRow = HINDI_LAYOUT.punct.map(k => `
+      <button type="button" class="ime-key ime-font-hi ime-key-punct" data-ime-type="punct"
         onmousedown="event.preventDefault()"
         onclick="HindustaniKeyboardIME.insertChar('${dockKey}', '${escapeAttr(k.ch)}')"
         title="${escapeAttr(k.note)}">${escapeAttr(k.ch)}</button>
     `).join("");
 
     const vowelRow = HINDI_LAYOUT.vowels.map(ch => `
-      <button type="button" class="ime-key ime-key-vowel ime-font-hi"
+      <button type="button" class="ime-key ime-key-vowel ime-font-hi" data-ime-type="vowel"
         onmousedown="event.preventDefault()"
-        onclick="HindustaniKeyboardIME.insertChar('${dockKey}', '${escapeAttr(ch)}')">${escapeAttr(ch)}</button>
+        onclick="HindustaniKeyboardIME.insertChar('${dockKey}', '${escapeAttr(ch)}')"
+        title="स्वर (Vowel)">${escapeAttr(ch)}</button>
     `).join("");
 
-    const matraRow = HINDI_LAYOUT.matras.map(m => `
-      <button type="button" class="ime-key ime-key-matra ime-font-hi"
+    const matraRow = HINDI_LAYOUT.matras.map(m => {
+      const cls = m.kind === "sign" ? "ime-key-sign" : "ime-key-matra";
+      return `
+      <button type="button" class="ime-key ${cls} ime-font-hi" data-ime-type="${escapeAttr(m.kind || "matra")}"
         onmousedown="event.preventDefault()"
         onclick="HindustaniKeyboardIME.insertChar('${dockKey}', '${escapeAttr(m.ch)}')"
-        title="मात्रा / चिह्न (${escapeAttr(m.ch)})">◌${escapeAttr(m.label)}</button>
-    `).join("");
+        title="${escapeAttr(m.note || "मात्रा")}">◌${escapeAttr(m.label)}</button>
+    `;
+    }).join("");
 
-    const consonantRows = HINDI_LAYOUT.consonants.map(row => `
-      <div class="ime-key-row" dir="ltr">
-        ${row.map(ch => `
-          <button type="button" class="ime-key ime-font-hi"
+    const consonantRows = HINDI_LAYOUT.consonantGroups.map(grp => `
+      <div class="ime-key-row ime-key-row-fill" dir="ltr">
+        <span class="ime-row-tag ${grp.tag.includes("संयुक्त") ? "ime-tag-conjunct" : "ime-tag-core"}" title="${escapeAttr(grp.title)}">${escapeAttr(grp.tag)}</span>
+        ${grp.chars.map(ch => {
+          const isConj = HINDI_LAYOUT.conjuncts.has(ch);
+          return `
+          <button type="button" class="ime-key ime-font-hi ${isConj ? "ime-key-conjunct" : "ime-key-core"}" data-ime-type="${isConj ? "conjunct" : "consonant"}"
             onmousedown="event.preventDefault()"
-            onclick="HindustaniKeyboardIME.insertChar('${dockKey}', '${escapeAttr(ch)}')">${escapeAttr(ch)}</button>
-        `).join("")}
+            onclick="HindustaniKeyboardIME.insertChar('${dockKey}', '${escapeAttr(ch)}')"
+            title="${isConj ? "संयुक्ताक्षर (Conjunct)" : "व्यंजन (Consonant)"}">${escapeAttr(ch)}</button>`;
+        }).join("")}
       </div>
     `).join("");
 
     keysWrap.innerHTML = `
-      <div class="ime-key-row ime-nuqta-row" dir="ltr">
-        <span class="ime-row-tag" title="Nuqta Urdu-origin Poetry Sounds">नक़्ता ✨</span>
-        ${nuqtaRow}
+      <div class="ime-section-bar" dir="ltr">
+        <div class="ime-type-legend" aria-label="Hindi character categories">
+          <span class="ime-leg-item"><i class="ime-dot ime-dot-nuqta"></i>नक़्ता</span>
+          <span class="ime-leg-item"><i class="ime-dot ime-dot-vowel"></i>स्वर</span>
+          <span class="ime-leg-item"><i class="ime-dot ime-dot-matra"></i>मात्रा</span>
+          <span class="ime-leg-item"><i class="ime-dot ime-dot-sign"></i>चिह्न/हलन्त</span>
+          <span class="ime-leg-item"><i class="ime-dot ime-dot-core"></i>व्यंजन</span>
+          <span class="ime-leg-item"><i class="ime-dot ime-dot-conjunct"></i>संयुक्त</span>
+          <span class="ime-leg-item"><i class="ime-dot ime-dot-punct"></i>विराम</span>
+        </div>
       </div>
-      <div class="ime-key-row" dir="ltr">
-        <span class="ime-row-tag">स्वर</span>
+      <div class="ime-key-row ime-nuqta-row ime-key-row-fill" dir="ltr">
+        <span class="ime-row-tag ime-tag-nuqta" title="Nuqta Urdu-origin Poetry Sounds">नक़्ता ✨</span>
+        ${nuqtaRow}
+        <span class="ime-row-tag ime-tag-punct" title="Caesura &amp; Poetry Punctuation">विराम</span>
+        ${punctRow}
+      </div>
+      <div class="ime-key-row ime-vowel-row ime-key-row-fill" dir="ltr">
+        <span class="ime-row-tag ime-tag-vowel" title="स्वर (Vowels)">स्वर</span>
         ${vowelRow}
       </div>
-      <div class="ime-key-row ime-matra-row" dir="ltr">
-        <span class="ime-row-tag">मात्रा</span>
+      <div class="ime-key-row ime-matra-row ime-key-row-fill" dir="ltr">
+        <span class="ime-row-tag ime-tag-matra" title="मात्राएँ एवं चिह्न">मात्रा</span>
         ${matraRow}
       </div>
       ${consonantRows}
@@ -1017,6 +1319,7 @@
     if (!shouldShow) return;
 
     applyDirectionAndTypography(dockKey);
+    applyDockSize(dockKey);
     renderPredictionStrip(dockKey);
     renderVirtualKeyboard(dockKey);
     if (state.floatingPos) {
@@ -1399,6 +1702,7 @@
 
     ["stage", "main"].forEach(dockKey => {
       dockStates[dockKey].floatingPos = loadSavedPosition(dockKey);
+      dockStates[dockKey].customSize = loadSavedSize(dockKey);
       const dockEl = document.getElementById(dockStates[dockKey].dockId);
       if (dockEl && !dockEl.dataset.imeFocusGuardBound) {
         dockEl.dataset.imeFocusGuardBound = "true";
@@ -1410,13 +1714,18 @@
         });
       }
       bindDragHandle(dockKey);
+      bindResizeHandles(dockKey);
+      applyDockSize(dockKey);
     });
 
     if (typeof window.addEventListener === "function") {
       window.addEventListener("resize", () => {
         ["stage", "main"].forEach(dockKey => {
-          if (dockStates[dockKey].open && dockStates[dockKey].floatingPos) {
-            applyFloatingPosition(dockKey);
+          if (dockStates[dockKey].open) {
+            applyDockSize(dockKey);
+            if (dockStates[dockKey].floatingPos) {
+              applyFloatingPosition(dockKey);
+            }
           }
         });
       });
@@ -1448,6 +1757,9 @@
     refreshActiveDock,
     setPosition,
     resetPosition,
+    setSize,
+    stepSize,
+    resetSize,
     invalidateBundle: () => {
       sessionApiCache.clear();
       return ensureLexiconBundle(true);

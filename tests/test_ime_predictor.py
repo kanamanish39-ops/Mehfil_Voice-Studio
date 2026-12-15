@@ -158,6 +158,13 @@ class TestHindustaniKeyboardIME(unittest.TestCase):
         self.assertNotIn("background-attachment: fixed", css)
         self.assertRegex(css, r"\.ime-dock-main-compact\s*\{[^}]*max-height:\s*none;")
         self.assertIn("overscroll-contain", html)
+        # Resizable, full-width fill, and character-type differentiation invariants
+        self.assertIn(".ime-key-row-fill", css)
+        self.assertIn(".ime-key-conjunct", css)
+        self.assertIn(".ime-key-sign", css)
+        self.assertIn(".ime-key-ur-special", css)
+        self.assertIn("data-ime-resize-handle", html)
+        self.assertIn("HindustaniKeyboardIME.stepSize", html)
 
     def test_06_dom_flows_focus_caret_hindi_urdu_modes_and_shortcuts(self) -> None:
         """Executes static/ime_keyboard.js in a Node DOM VM verifying all 4 interactive IME flows."""
@@ -248,6 +255,13 @@ function setupDock(dock, handleKey) {
   const resetBtn = makeEl('button');
   resetBtn.setAttribute('data-ime-reset-pos', handleKey);
   resetBtn.classList.add('hidden');
+  const resizeHandle = makeEl('div');
+  resizeHandle.setAttribute('data-ime-resize-handle', handleKey);
+  const resetSizeBtn = makeEl('button');
+  resetSizeBtn.setAttribute('data-ime-reset-size', handleKey);
+  resetSizeBtn.classList.add('hidden');
+  const sizeLabel = makeEl('span');
+  sizeLabel.setAttribute('data-ime-size-label', handleKey);
   dock._qMap = {
     '[data-ime-pred-bar]': pred,
     '[data-ime-keys-wrap]': keys,
@@ -256,8 +270,11 @@ function setupDock(dock, handleKey) {
     [`[data-ime-drag-handle="${handleKey}"]`]: handle,
     '.ime-dock-topbar': handle,
     [`[data-ime-reset-pos="${handleKey}"]`]: resetBtn,
+    [`[data-ime-resize-handle="${handleKey}"]`]: resizeHandle,
+    [`[data-ime-reset-size="${handleKey}"]`]: resetSizeBtn,
+    [`[data-ime-size-label="${handleKey}"]`]: sizeLabel,
   };
-  return { pred, keys, hiB, urB, handle, resetBtn };
+  return { pred, keys, hiB, urB, handle, resetBtn, resizeHandle, resetSizeBtn, sizeLabel };
 }
 const stageSubs = setupDock(byId.stageImeDock, 'stage');
 byId['scriptModeBtn-keep_original'].setAttribute('aria-pressed', 'true');
@@ -477,6 +494,7 @@ vm.runInNewContext(fs.readFileSync('static/ime_keyboard.js', 'utf8'), sandbox);
     t.focus = () => { doc2.activeElement = t; t.dispatchEvent({ type: 'focus' }); };
     t.blur = () => { if (doc2.activeElement === t) doc2.activeElement = doc2.body; t.dispatchEvent({ type: 'blur' }); };
   });
+  const winListeners2 = {};
   const sandbox2 = {
     ...sandbox,
     window: null,
@@ -485,6 +503,7 @@ vm.runInNewContext(fs.readFileSync('static/ime_keyboard.js', 'utf8'), sandbox);
       setItem: (k, v) => { freshLs[k] = String(v); },
       removeItem: k => { delete freshLs[k]; },
     },
+    addEventListener: (ev, fn) => { (winListeners2[ev] = winListeners2[ev] || []).push(fn); },
     document: doc2,
   };
   sandbox2.window = sandbox2;
@@ -530,6 +549,47 @@ vm.runInNewContext(fs.readFileSync('static/ime_keyboard.js', 'utf8'), sandbox);
       }
     }
   }
+
+  // Flow 7: Resizable keyboard (drag corner + stepSize + resetSize) + full-fit & type-class badges
+  IME2.setDockScript('main', 'hi');
+  const hiHtml = mainSubs2.keys.innerHTML;
+  assert.ok(hiHtml.includes('ime-key-row-fill'), 'Hindi keys must stretch evenly across free space');
+  assert.ok(hiHtml.includes('ime-key-nuqta') && hiHtml.includes('ime-key-vowel') && hiHtml.includes('ime-key-matra') && hiHtml.includes('ime-key-sign') && hiHtml.includes('ime-key-core') && hiHtml.includes('ime-key-conjunct') && hiHtml.includes('ime-key-punct'), 'Hindi layout must distinguish all 7 character types');
+
+  IME2.setDockScript('main', 'ur');
+  const urHtml = mainSubs2.keys.innerHTML;
+  assert.ok(urHtml.includes('ime-key-row-fill'), 'Urdu keys must stretch evenly across free space');
+  assert.ok(urHtml.includes('ime-key-core') && urHtml.includes('ime-key-ur-special') && urHtml.includes('ime-key-vowel') && urHtml.includes('ime-key-aerab') && urHtml.includes('ime-key-punct'), 'Urdu layout must distinguish all 5 character types');
+
+  // Step size up & drag corner handle without losing editor focus
+  byId2.rawInput.focus();
+  const sz1 = IME2.stepSize('main', 0.2);
+  assert.strictEqual(sz1.scale, 1.2);
+  assert.strictEqual(byId2.mainImeDock.style['--ime-key-h'], '36px');
+  assert.strictEqual(mainSubs2.sizeLabel.textContent, '120%');
+  assert.strictEqual(mainSubs2.resetSizeBtn.classList.contains('hidden'), false);
+  assert.strictEqual(doc2.activeElement, byId2.rawInput, 'stepSize must keep focus inside active textarea');
+
+  // Corner resize drag adjusts both width and scale cleanly via mousemove/mouseup
+  const rDown = { type: 'mousedown', button: 0, clientX: 500, clientY: 300, target: mainSubs2.resizeHandle };
+  mainSubs2.resizeHandle.dispatchEvent(rDown);
+  assert.strictEqual(rDown.defaultPrevented, true, 'Resize handle must not steal textarea focus');
+  assert.strictEqual(byId2.mainImeDock.classList.contains('is-resizing'), true);
+  (winListeners2['mousemove'] || []).forEach(fn => fn({ type: 'mousemove', clientX: 560, clientY: 344 }));
+  (winListeners2['mouseup'] || []).forEach(fn => fn({ type: 'mouseup' }));
+  assert.strictEqual(byId2.mainImeDock.classList.contains('is-resizing'), false);
+  assert.strictEqual(byId2.mainImeDock.style.width, '640px');
+  assert.strictEqual(doc2.activeElement, byId2.rawInput, 'Drag-resize end must keep focus in active textarea');
+  IME2.setSize('main', 740, 1.3);
+  assert.strictEqual(byId2.mainImeDock.style.width, '740px');
+  assert.strictEqual(byId2.mainImeDock.style['--ime-key-h'], '39px');
+  assert.ok(freshLs.mehfil_ime_size_main, 'Custom size must persist in localStorage');
+
+  IME2.resetSize('main');
+  assert.strictEqual(byId2.mainImeDock.style.width, '');
+  assert.strictEqual(mainSubs2.sizeLabel.textContent, '100%');
+  assert.strictEqual(mainSubs2.resetSizeBtn.classList.contains('hidden'), true);
+  assert.strictEqual(freshLs.mehfil_ime_size_main, undefined, 'Resetting size clears saved storage');
 
   console.log('DOM_IME_FLOWS_OK');
 })();

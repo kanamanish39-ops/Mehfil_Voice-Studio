@@ -46,7 +46,7 @@
       }
     }
   </script>
-  <link rel="stylesheet" href="/static/style.css?v=13.5">
+  <link rel="stylesheet" href="/static/style.css?v=13.6">
 </head>
 <body class="min-h-dvh studio-cockpit-body flex flex-col overflow-x-clip antialiased">
 
@@ -461,6 +461,16 @@
                 class="ime-script-pill">🌙 اردو</button>
             </div>
             <div class="flex items-center gap-1">
+              <div class="inline-flex items-center gap-0.5 mr-0.5" role="group" aria-label="Resize Keyboard">
+                <button type="button" onmousedown="event.preventDefault()" onclick="HindustaniKeyboardIME.stepSize('main', -0.1)"
+                  class="ime-size-step-btn" title="Make Keyboard Smaller">A−</button>
+                <span data-ime-size-label="main" class="text-[9px] font-mono text-[#D6C7B2] px-0.5">100%</span>
+                <button type="button" onmousedown="event.preventDefault()" onclick="HindustaniKeyboardIME.stepSize('main', 0.1)"
+                  class="ime-size-step-btn" title="Make Keyboard Larger">A+</button>
+                <button type="button" data-ime-reset-size="main" onmousedown="event.preventDefault()"
+                  onclick="HindustaniKeyboardIME.resetSize('main')"
+                  class="hidden ime-dock-action-chip" title="Reset keyboard size (or double-click resize handle)">↺ Size</button>
+              </div>
               <button type="button" data-ime-reset-pos="main" onmousedown="event.preventDefault()"
                 onclick="HindustaniKeyboardIME.resetPosition('main')"
                 class="hidden ime-dock-action-chip" title="Snap keyboard back to docked position">📌 Dock</button>
@@ -472,6 +482,13 @@
           </div>
           <div data-ime-pred-bar class="ime-pred-bar"></div>
           <div data-ime-keys-wrap class="ime-keys-wrap"></div>
+          <div data-ime-resize-edge="right" class="ime-resize-edge-r" aria-hidden="true" title="Drag to resize width"></div>
+          <div data-ime-resize-edge="bottom" class="ime-resize-edge-b" aria-hidden="true" title="Drag to resize key height"></div>
+          <div data-ime-resize-handle="main" class="ime-resize-handle" role="separator" aria-label="Drag to resize keyboard (double-click to reset size)" title="Drag corner to resize keyboard (double-click to reset)">
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+              <path d="M9 1L1 9M9 5L5 9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+            </svg>
+          </div>
         </div>
 
         <!-- Compact Line Focus & Pre-Recitation Inspection Strip -->
@@ -1211,6 +1228,16 @@
                   class="ime-script-pill">🌙 اردو</button>
               </div>
               <div class="flex items-center gap-1">
+                <div class="inline-flex items-center gap-0.5 mr-0.5" role="group" aria-label="Resize Stage Keyboard">
+                  <button type="button" onmousedown="event.preventDefault()" onclick="HindustaniKeyboardIME.stepSize('stage', -0.1)"
+                    class="ime-size-step-btn" title="Make Keyboard Smaller">A−</button>
+                  <span data-ime-size-label="stage" class="text-[9px] font-mono text-[#D6C7B2] px-0.5">100%</span>
+                  <button type="button" onmousedown="event.preventDefault()" onclick="HindustaniKeyboardIME.stepSize('stage', 0.1)"
+                    class="ime-size-step-btn" title="Make Keyboard Larger">A+</button>
+                  <button type="button" data-ime-reset-size="stage" onmousedown="event.preventDefault()"
+                    onclick="HindustaniKeyboardIME.resetSize('stage')"
+                    class="hidden ime-dock-action-chip" title="Reset keyboard size (or double-click resize handle)">↺ Size</button>
+                </div>
                 <button type="button" data-ime-reset-pos="stage" onmousedown="event.preventDefault()"
                   onclick="HindustaniKeyboardIME.resetPosition('stage')"
                   class="hidden ime-dock-action-chip" title="Snap keyboard back to docked position">📌 Dock</button>
@@ -1222,6 +1249,13 @@
             </div>
             <div data-ime-pred-bar class="ime-pred-bar"></div>
             <div data-ime-keys-wrap class="ime-keys-wrap"></div>
+            <div data-ime-resize-edge="right" class="ime-resize-edge-r" aria-hidden="true" title="Drag to resize width"></div>
+            <div data-ime-resize-edge="bottom" class="ime-resize-edge-b" aria-hidden="true" title="Drag to resize key height"></div>
+            <div data-ime-resize-handle="stage" class="ime-resize-handle" role="separator" aria-label="Drag to resize keyboard (double-click to reset size)" title="Drag corner to resize keyboard (double-click to reset)">
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                <path d="M9 1L1 9M9 5L5 9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+              </svg>
+            </div>
           </div>
         </div>
       </div>
@@ -1848,6 +1882,6 @@
   <script src="/static/app.js?v=15.2" defer></script>
   <script src="/static/saas_studio.js?v=2.3" defer></script>
   <script src="/static/script_studio.js?v=1.4" defer></script>
-  <script src="/static/ime_keyboard.js?v=1.2" defer></script>
+  <script src="/static/ime_keyboard.js?v=1.3" defer></script>
 </body>
 </html>

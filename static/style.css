@@ -1189,15 +1189,29 @@ dialog {
 }
 
 .ime-dock {
+  position: relative;
+  width: 100%;
+  box-sizing: border-box;
+  --ime-scale: 1;
+  --ime-key-h: 30px;
+  --ime-key-font: 14.5px;
+  --ime-matra-font: 13.5px;
+  --ime-ctrl-font: 11px;
+  --ime-row-gap: 4px;
   background: linear-gradient(165deg, rgba(28, 22, 19, 0.96) 0%, rgba(18, 14, 12, 0.98) 100%);
   border: 1px solid rgba(217, 119, 6, 0.42);
   border-radius: 0.75rem;
   box-shadow: 0 12px 28px rgba(18, 12, 8, 0.34), inset 0 1px 0 rgba(251, 191, 36, 0.14);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  padding: 6px 8px;
+  padding: 6px 10px 10px;
   color: #FAF6EE;
   user-select: none;
+}
+
+.ime-dock.is-resizing {
+  transition: none !important;
+  box-shadow: 0 18px 44px rgba(12, 8, 5, 0.62), 0 0 0 1.5px rgba(251, 191, 36, 0.78);
 }
 
 .ime-dock-main-compact {
@@ -1403,7 +1417,8 @@ dialog {
 .ime-keys-wrap {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  width: 100%;
+  gap: var(--ime-row-gap, 4px);
 }
 
 .ime-section-bar {
@@ -1411,7 +1426,41 @@ dialog {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
 }
+
+.ime-type-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  color: #E2D5C3;
+  padding: 2px 4px;
+}
+
+.ime-leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.ime-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  shrink: 0;
+}
+.ime-dot-nuqta { background: #FBBF24; box-shadow: 0 0 5px rgba(251, 191, 36, 0.65); }
+.ime-dot-vowel { background: #FB7185; }
+.ime-dot-matra { background: #34D399; }
+.ime-dot-sign { background: #2DD4BF; }
+.ime-dot-core { background: #E7D9C6; }
+.ime-dot-conjunct { background: #A78BFA; }
+.ime-dot-punct { background: #38BDF8; }
 
 .ime-aerab-toggle {
   font-family: 'JetBrains Mono', 'Noto Nastaliq Urdu', sans-serif;
@@ -1432,9 +1481,15 @@ dialog {
 
 .ime-key-row {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   flex-wrap: wrap;
-  gap: 3px;
+  width: 100%;
+  gap: var(--ime-row-gap, 4px);
+}
+
+.ime-key-row-fill .ime-key {
+  flex: 1 1 24px;
+  min-width: 24px;
 }
 
 .ime-row-tag {
@@ -1442,25 +1497,37 @@ dialog {
   font-size: 9px;
   font-weight: 700;
   color: #FBBF24;
-  min-width: 44px;
+  min-width: 52px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   text-align: center;
-  padding: 2px 4px;
-  border-radius: 4px;
+  padding: 2px 5px;
+  border-radius: 5px;
   background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.25);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
+.ime-tag-nuqta { color: #FDE68A; background: rgba(217, 119, 6, 0.22); border-color: rgba(251, 191, 36, 0.45); }
+.ime-tag-vowel { color: #FECDD3; background: rgba(225, 29, 72, 0.18); border-color: rgba(251, 113, 133, 0.38); }
+.ime-tag-matra { color: #A7F3D0; background: rgba(16, 185, 129, 0.16); border-color: rgba(52, 211, 153, 0.38); }
+.ime-tag-core { color: #E7D9C6; background: rgba(168, 162, 158, 0.12); border-color: rgba(214, 199, 178, 0.26); }
+.ime-tag-conjunct { color: #DDD6FE; background: rgba(139, 92, 246, 0.20); border-color: rgba(167, 139, 250, 0.42); }
+.ime-tag-punct { color: #BAE6FD; background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.35); }
+
 .ime-key {
-  min-width: 28px;
-  min-height: 28px;
-  padding: 2px 6px;
+  min-width: 24px;
+  min-height: var(--ime-key-h, 30px);
+  padding: 2px 5px;
   border-radius: 6px;
   background: rgba(45, 36, 31, 0.94);
   border: 1px solid rgba(214, 199, 178, 0.22);
   box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
   color: #FAF6EE;
-  font-size: 14px;
-  line-height: 1.3;
+  font-size: var(--ime-key-font, 14.5px);
+  line-height: 1.25;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1469,8 +1536,8 @@ dialog {
 }
 
 .ime-key:hover {
-  background: rgba(154, 52, 18, 0.65);
-  border-color: rgba(251, 191, 36, 0.65);
+  background: rgba(154, 52, 18, 0.72);
+  border-color: rgba(251, 191, 36, 0.72);
   color: #FFFBEB;
 }
 
@@ -1479,68 +1546,162 @@ dialog {
   background: #B45309;
 }
 
-.ime-key-nuqta {
-  background: linear-gradient(160deg, rgba(154, 52, 18, 0.55) 0%, rgba(120, 53, 15, 0.72) 100%);
-  border-color: rgba(251, 191, 36, 0.58);
+/* Type 1: Nuqta / Special Urdu-Persian Letters (Warm Amber Gold) */
+.ime-key-nuqta,
+.ime-key-ur-special {
+  background: linear-gradient(160deg, rgba(161, 69, 16, 0.56) 0%, rgba(113, 47, 13, 0.76) 100%);
+  border-color: rgba(251, 191, 36, 0.62);
   color: #FDE68A;
   font-weight: 700;
 }
 
+/* Type 2: Vowels / Glides & Hamza (Warm Rose / Coral) */
 .ime-key-vowel {
-  background: rgba(55, 43, 36, 0.95);
-  border-color: rgba(214, 199, 178, 0.28);
+  background: linear-gradient(160deg, rgba(159, 18, 57, 0.42) 0%, rgba(105, 19, 43, 0.64) 100%);
+  border-color: rgba(251, 113, 133, 0.46);
+  color: #FFE4E6;
+  font-weight: 600;
 }
 
+/* Type 3: Vowel Matras & Aerab Diacritics (Emerald Teal) */
 .ime-key-matra {
-  background: rgba(68, 44, 24, 0.75);
-  border-color: rgba(245, 158, 11, 0.35);
-  color: #FEF3C7;
-  font-size: 13px;
+  background: linear-gradient(160deg, rgba(6, 95, 70, 0.52) 0%, rgba(6, 78, 59, 0.72) 100%);
+  border-color: rgba(52, 211, 153, 0.44);
+  color: #D1FAE5;
+  font-size: var(--ime-matra-font, 13.5px);
+}
+
+/* Type 4: Anusvara / Chandrabindu / Visarga / Halant / Nuqta Signs (Bright Teal-Cyan) */
+.ime-key-sign {
+  background: linear-gradient(160deg, rgba(17, 94, 89, 0.58) 0%, rgba(19, 78, 74, 0.78) 100%);
+  border-color: rgba(45, 212, 191, 0.54);
+  color: #CCFBF1;
+  font-size: var(--ime-matra-font, 13.5px);
+  font-weight: 700;
+}
+
+/* Type 5: Core Consonants (Crisp Charcoal-Ivory) */
+.ime-key-core {
+  background: rgba(44, 38, 35, 0.96);
+  border-color: rgba(214, 199, 178, 0.24);
+  color: #FAF6EE;
+}
+
+/* Type 6: Compound Conjuncts / संयुक्ताक्षर (Indigo-Violet) */
+.ime-key-conjunct {
+  background: linear-gradient(160deg, rgba(91, 33, 182, 0.44) 0%, rgba(67, 25, 133, 0.68) 100%);
+  border-color: rgba(167, 139, 250, 0.48);
+  color: #EDE9FE;
+  font-weight: 700;
 }
 
 .ime-key-aerab {
-  background: rgba(68, 44, 24, 0.75);
-  border-color: rgba(245, 158, 11, 0.35);
-  color: #FEF3C7;
-  font-size: 12px;
+  background: linear-gradient(160deg, rgba(6, 95, 70, 0.52) 0%, rgba(6, 78, 59, 0.72) 100%);
+  border-color: rgba(52, 211, 153, 0.44);
+  color: #D1FAE5;
+  font-size: calc(var(--ime-matra-font, 13.5px) - 1px);
   padding: 2px 7px;
 }
 
+/* Type 7: Punctuation & Caesura Marks (Cool Sky Slate) */
 .ime-key-punct {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(214, 199, 178, 0.26);
-  color: #E7D9C6;
+  background: linear-gradient(160deg, rgba(30, 64, 112, 0.48) 0%, rgba(23, 47, 84, 0.68) 100%);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #E0F2FE;
+  font-weight: 600;
 }
 
 .ime-control-row {
-  padding-top: 3px;
+  padding-top: 4px;
   border-top: 1px solid rgba(217, 119, 6, 0.16);
 }
 
 .ime-key-ctrl {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 11px;
+  font-size: var(--ime-ctrl-font, 11px);
   font-weight: 600;
-  padding: 3px 10px;
+  padding: 3px 12px;
   background: rgba(60, 46, 39, 0.95);
 }
 
 .ime-key-space {
-  flex: 1;
+  flex: 1 1 140px;
   min-width: 110px;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 11px;
+  font-size: var(--ime-ctrl-font, 11px);
   font-weight: 600;
   background: rgba(52, 41, 35, 0.95);
 }
 
 .ime-key-izafat {
-  font-size: 11px;
+  font-size: var(--ime-ctrl-font, 11px);
   font-weight: 700;
-  padding: 3px 9px;
+  padding: 3px 10px;
   background: rgba(180, 83, 9, 0.35);
   border-color: rgba(251, 191, 36, 0.50);
   color: #FDE68A;
+}
+
+/* Interactive Resize Edges & Corner Grip */
+.ime-resize-edge-r {
+  position: absolute;
+  top: 28px;
+  bottom: 14px;
+  right: 0;
+  width: 7px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.ime-resize-edge-b {
+  position: absolute;
+  left: 12px;
+  right: 16px;
+  bottom: 0;
+  height: 7px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.ime-resize-handle {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #FBBF24;
+  opacity: 0.78;
+  cursor: nwse-resize;
+  touch-action: none;
+  border-radius: 4px;
+  transition: opacity 0.14s ease, background 0.14s ease;
+}
+
+.ime-resize-handle:hover {
+  opacity: 1;
+  background: rgba(251, 191, 36, 0.16);
+}
+
+.ime-size-step-btn {
+  min-width: 20px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #FDE68A;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  cursor: pointer;
+}
+
+.ime-size-step-btn:hover {
+  background: rgba(217, 119, 6, 0.32);
+  border-color: rgba(251, 191, 36, 0.65);
 }
 
 .ime-font-hi {
