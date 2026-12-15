@@ -586,17 +586,17 @@ class TestFreeInstagramStudio(unittest.TestCase):
                 "no-store, no-cache, must-revalidate, private",
             )
 
-        js_res = self.client.get("/static/saas_studio.js?v=2.1", headers={"Accept-Encoding": "gzip"})
+        js_res = self.client.get("/static/saas_studio.js?v=2.2", headers={"Accept-Encoding": "gzip"})
         self.assertEqual(js_res.status_code, 200)
         self.assertEqual(
             js_res.headers.get("cache-control"),
             "public, max-age=31536000, s-maxage=31536000, immutable",
         )
 
-        # Vercel config pinned to Mumbai (bom1) while preserving maxDuration
+        # Vercel config pinned to Mumbai (bom1) with extended 300s duration for Reel rendering & IG polling
         vercel_cfg = json.loads((REPO_ROOT / "vercel.json").read_text(encoding="utf-8"))
         self.assertEqual(vercel_cfg.get("regions"), ["bom1"])
-        self.assertEqual(vercel_cfg.get("functions", {}).get("main.py", {}).get("maxDuration"), 60)
+        self.assertEqual(vercel_cfg.get("functions", {}).get("main.py", {}).get("maxDuration"), 300)
 
         # Hosted Railway container enforces Instagram auth just like Vercel
         with patch.dict(
@@ -754,6 +754,42 @@ class TestFreeInstagramStudio(unittest.TestCase):
                     self.assertEqual(s_json["r2_audio_url"], "https://media.mehfilvoicestudio.com/audio/staged_tts_test.mp3")
                     self.assertTrue(any(u.endswith("/mehfil-media/audio/staged_tts_test.mp3") for u in put_urls))
                 synth_out.unlink(missing_ok=True)
+
+                # 5. Pre-staged Reel media_url publish skips re-encode and avoids double render quota charge
+                store_before = supabase_service._load_local_store()
+                prof_before = store_before["profiles"]["00000000-0000-4000-8000-000000000001"]
+                renders_before = int(prof_before.get("daily_render_count") or 0)
+                supabase_service.update_creator_token(
+                    "00000000-0000-4000-8000-000000000001",
+                    access_token="IG_OK_TOK",
+                    token_expires_at=(datetime.now(timezone.utc) + timedelta(days=45)).isoformat(),
+                )
+                def _pub_get(url, params=None, **kwargs):
+                    if (params or {}).get("fields") == "status_code,status":
+                        return _MockResp(200, {"status_code": "FINISHED"})
+                    if (params or {}).get("fields") == "id,permalink":
+                        return _MockResp(200, {"id": "ig_reel_1", "permalink": "https://www.instagram.com/reel/PRE1/"})
+                    return _MockResp(200, {})
+                def _pub_post(url, data=None, **kwargs):
+                    if url.endswith("/media"):
+                        return _MockResp(200, {"id": "cre_pre_1"})
+                    if url.endswith("/media_publish"):
+                        return _MockResp(200, {"id": "ig_reel_1"})
+                    return _MockResp(200, {})
+                with (
+                    patch("backend.services.instagram_service.requests.get", side_effect=_pub_get),
+                    patch("backend.services.instagram_service.requests.post", side_effect=_pub_post),
+                ):
+                    pre_pub = self.client.post(
+                        "/api/instagram/publish",
+                        json={
+                            "media_type": "REELS",
+                            "media_url": "https://media.mehfilvoicestudio.com/reels/reel_prestaged.mp4",
+                            "caption": "Pre-staged Reel test",
+                        },
+                    )
+                self.assertEqual(pre_pub.status_code, 200, pre_pub.text)
+                self.assertEqual(pre_pub.json()["daily_usage"]["render_used"], renders_before)
             finally:
                 self.client.cookies.clear()
                 local_mp3.unlink(missing_ok=True)

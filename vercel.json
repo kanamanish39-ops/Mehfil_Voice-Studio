@@ -3,7 +3,7 @@
   "regions": ["bom1"],
   "functions": {
     "main.py": {
-      "maxDuration": 60
+      "maxDuration": 300
     }
   }
 }

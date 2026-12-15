@@ -2333,9 +2333,14 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
         request,
         require_auth_if_oauth_configured=_is_production_auth_enforced(),
     )
-    allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "render")
-    if not allowed:
-        raise HTTPException(status_code=429, detail=quota_info["message"])
+    if media_url:
+        # Already rendered & quota-checked via /api/export/reel or /api/media/stage-card
+        quota_now = await asyncio.to_thread(get_daily_usage, creator["profile_id"])
+        quota_info = {"allowed": True, "quota": quota_now, "message": "OK"}
+    else:
+        allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "render")
+        if not allowed:
+            raise HTTPException(status_code=429, detail=quota_info["message"])
 
     apply_badge = _resolve_badge_flag(req.show_brand_badge, req.clean_export)
     frame_to_render = req.frame_data_url
@@ -2728,9 +2733,14 @@ async def api_stage_card_media(req: StageCardRequest, request: Request):
         request,
         require_auth_if_oauth_configured=_is_production_auth_enforced(),
     )
-    allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "render")
-    if not allowed:
-        raise HTTPException(status_code=429, detail=quota_info["message"])
+    if media_url:
+        # Already rendered & quota-checked via /api/export/reel or /api/media/stage-card
+        quota_now = await asyncio.to_thread(get_daily_usage, creator["profile_id"])
+        quota_info = {"allowed": True, "quota": quota_now, "message": "OK"}
+    else:
+        allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "render")
+        if not allowed:
+            raise HTTPException(status_code=429, detail=quota_info["message"])
 
     apply_badge = _resolve_badge_flag(req.show_brand_badge, req.clean_export)
     fmt = "PNG" if (req.output_format or "JPEG").upper() == "PNG" else "JPEG"
@@ -2788,7 +2798,7 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
         prepare_branded_card_image,
         upload_media_bytes,
     )
-    from backend.services.rate_limit import check_and_consume_daily_quota
+    from backend.services.rate_limit import check_and_consume_daily_quota, get_daily_usage
     from backend.services.supabase_service import get_creator_profile
 
     creator = await asyncio.to_thread(_resolve_creator_session, request, require_auth_if_oauth_configured=True)
@@ -2813,9 +2823,14 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
             detail="media_url must point to a Cloudflare R2 HTTPS asset staged by Mehfil Voice Studio.",
         )
 
-    allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "render")
-    if not allowed:
-        raise HTTPException(status_code=429, detail=quota_info["message"])
+    if media_url:
+        # Already rendered & quota-checked via /api/export/reel or /api/media/stage-card
+        quota_now = await asyncio.to_thread(get_daily_usage, creator["profile_id"])
+        quota_info = {"allowed": True, "quota": quota_now, "message": "OK"}
+    else:
+        allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "render")
+        if not allowed:
+            raise HTTPException(status_code=429, detail=quota_info["message"])
 
     try:
         if not media_url:

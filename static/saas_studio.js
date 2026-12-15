@@ -469,36 +469,56 @@
     }
 
     try {
-      const W = 1080;
-      const H = mediaType === "REELS" ? 1920 : (aspect === "4:5" ? 1350 : 1920);
-      const offscreen = document.createElement("canvas");
-      await renderSocialCardCanvas(offscreen, W, H, mediaType === "REELS" ? "reel" : "card");
-      const frameDataUrl = offscreen.toDataURL("image/jpeg", 0.92);
+      const payload = {
+        media_type: mediaType,
+        aspect_ratio: aspect,
+        include_waveform: document.getElementById("reelWaveformToggle")?.checked ?? true,
+        accent_color: typeof getActiveAccentHex === "function" ? getActiveAccentHex() : "#9A3412",
+        caption,
+        hashtags,
+        script_text: scriptText,
+        title: (scriptText.split("\n")[0] || "Mehfil Kalam").slice(0, 60),
+        scheduled_for: scheduledFor,
+        show_brand_badge: showBadge,
+      };
+
+      let stagedReelUrl = "";
+      if (mediaType === "REELS" && typeof window._ensureReelExported === "function") {
+        if (statusBox) {
+          statusBox.textContent = "⏳ 1/3 Rendering HD Reel & staging to Cloudflare R2...";
+          statusBox.classList.remove("hidden");
+        }
+        const reelRes = await window._ensureReelExported();
+        const candidateUrl = (reelRes && (reelRes.r2_url || reelRes.reel_url)) || "";
+        if (reelRes && reelRes.public_https_ready && candidateUrl.startsWith("https://")) {
+          stagedReelUrl = candidateUrl;
+        }
+      }
+
+      if (stagedReelUrl) {
+        payload.media_url = stagedReelUrl;
+      } else {
+        const W = 1080;
+        const H = mediaType === "REELS" ? 1920 : (aspect === "4:5" ? 1350 : 1920);
+        const offscreen = document.createElement("canvas");
+        await renderSocialCardCanvas(offscreen, W, H, mediaType === "REELS" ? "reel" : "card");
+        payload.frame_data_url = offscreen.toDataURL("image/jpeg", 0.92);
+        if (mediaType === "REELS") {
+          payload.audio_url = currentAudioUrl;
+        }
+      }
 
       if (statusBox) {
         statusBox.textContent = scheduledFor
           ? "🗓️ Saving scheduled post & staging media..."
-          : "📤 2/3 Pushing Instagram container & polling FINISHED status...";
+          : "📤 2/3 Pushing to Instagram & polling processing status...";
       }
 
       const res = await fetch("/api/instagram/publish", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          media_type: mediaType,
-          frame_data_url: frameDataUrl,
-          audio_url: mediaType === "REELS" ? currentAudioUrl : "",
-          aspect_ratio: aspect,
-          include_waveform: document.getElementById("reelWaveformToggle")?.checked ?? true,
-          accent_color: typeof getActiveAccentHex === "function" ? getActiveAccentHex() : "#9A3412",
-          caption,
-          hashtags,
-          script_text: scriptText,
-          title: (scriptText.split("\n")[0] || "Mehfil Kalam").slice(0, 60),
-          scheduled_for: scheduledFor,
-          show_brand_badge: showBadge,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {

@@ -6686,6 +6686,7 @@ async function _ensureReelExported() {
         accent_color: accentColor,
         include_waveform: includeWaveform,
         show_brand_badge: showBadge,
+        upload_to_r2: true,
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -6713,6 +6714,7 @@ async function _ensureReelExported() {
     }
   }
 }
+window._ensureReelExported = _ensureReelExported;
 
 async function exportAndDownloadReel() {
   const reelBtn = document.getElementById("downloadReelBtn");

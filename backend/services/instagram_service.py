@@ -548,9 +548,9 @@ def build_whatsapp_share_bundle(caption: str, permalink: Optional[str] = None, m
     }
 
 
-async def _poll_container_until_finished(creation_id: str, access_token: str, max_attempts: int = 8) -> str:
+async def _poll_container_until_finished(creation_id: str, access_token: str, max_attempts: int = 16) -> str:
     """Async non-blocking container status poller against Instagram/Meta Graph API."""
-    delays = [2, 3, 4, 5, 6, 8, 10, 10]
+    delays = [2, 2, 3, 3, 4, 5, 6, 8, 10]
     last_status = "IN_PROGRESS"
     graph_base = _publish_graph_versioned_base(access_token)
     for idx in range(max_attempts):
