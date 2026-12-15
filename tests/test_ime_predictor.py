@@ -165,6 +165,8 @@ class TestHindustaniKeyboardIME(unittest.TestCase):
         self.assertIn(".ime-key-ur-special", css)
         self.assertIn("data-ime-resize-handle", html)
         self.assertIn("HindustaniKeyboardIME.stepSize", html)
+        self.assertIn('id="illuminatedFolioShell" class="w-full flex flex-col', html)
+        self.assertNotIn("max-w-[920px]", html)
 
     def test_06_dom_flows_focus_caret_hindi_urdu_modes_and_shortcuts(self) -> None:
         """Executes static/ime_keyboard.js in a Node DOM VM verifying all 4 interactive IME flows."""
