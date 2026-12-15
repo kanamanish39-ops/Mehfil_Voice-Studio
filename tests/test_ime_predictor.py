@@ -153,6 +153,11 @@ class TestHindustaniKeyboardIME(unittest.TestCase):
         self.assertIn('onmousedown="event.preventDefault()"', js)
         self.assertIn('.normalize("NFC")', js)
         self.assertIn(".ime-dock", css)
+        # Scroll chaining & non-clipped docked IME CSS invariants
+        self.assertRegex(css, r"\.poetry-editor\s*\{[^}]*overscroll-behavior:\s*auto;")
+        self.assertNotIn("background-attachment: fixed", css)
+        self.assertRegex(css, r"\.ime-dock-main-compact\s*\{[^}]*max-height:\s*none;")
+        self.assertIn("overscroll-contain", html)
 
     def test_06_dom_flows_focus_caret_hindi_urdu_modes_and_shortcuts(self) -> None:
         """Executes static/ime_keyboard.js in a Node DOM VM verifying all 4 interactive IME flows."""
@@ -208,11 +213,22 @@ const byId = {
   rawInput: makeEl('textarea', 'rawInput'),
   convertedHindiText: makeEl('textarea', 'convertedHindiText'),
   convertedUrduText: makeEl('textarea', 'convertedUrduText'),
+  hinglishConvertedPane: makeEl('div', 'hinglishConvertedPane'),
+  reciteScriptUrdu: makeEl('input', 'reciteScriptUrdu'),
+  'scriptModeBtn-keep_original': makeEl('button', 'scriptModeBtn-keep_original'),
+  'scriptModeBtn-hinglish': makeEl('button', 'scriptModeBtn-hinglish'),
   stageImeDock: makeEl('div', 'stageImeDock'),
   mainImeDock: makeEl('div', 'mainImeDock'),
   'stageScriptBtn-urdu': makeEl('button', 'stageScriptBtn-urdu'),
   'stageScriptBtn-hindi': makeEl('button', 'stageScriptBtn-hindi'),
 };
+const mainDockListeners = {};
+const _origMainAdd = byId.mainImeDock.addEventListener;
+byId.mainImeDock.addEventListener = (ev, fn) => {
+  (mainDockListeners[ev] = mainDockListeners[ev] || []).push(fn);
+  _origMainAdd(ev, fn);
+};
+const mainSubs = setupDock(byId.mainImeDock, 'main');
 
 function setupDock(dock, handleKey) {
   dock.classList.add('hidden');
@@ -244,7 +260,8 @@ function setupDock(dock, handleKey) {
   return { pred, keys, hiB, urB, handle, resetBtn };
 }
 const stageSubs = setupDock(byId.stageImeDock, 'stage');
-setupDock(byId.mainImeDock, 'main');
+byId['scriptModeBtn-keep_original'].setAttribute('aria-pressed', 'true');
+byId.hinglishConvertedPane.classList.add('hidden');
 
 const docListeners = {};
 const modeBtns = ['on', 'predictions_only', 'off'].map(m => {
@@ -422,6 +439,98 @@ vm.runInNewContext(fs.readFileSync('static/ime_keyboard.js', 'utf8'), sandbox);
   assert.strictEqual(byId.stageImeDock.style.position, '');
   assert.strictEqual(stageSubs.resetBtn.classList.contains('hidden'), true);
   assert.strictEqual(ls.mehfil_ime_pos_stage, undefined, 'Resetting dock clears saved position');
+
+  // Flow 6: Clicking Keyboard: On before focus + Hinglish Keep Original split opens #mainImeDock + all keys insert cleanly
+  const byId2 = {
+    modalLyricsBox: makeEl('textarea', 'modalLyricsBox'),
+    rawInput: makeEl('textarea', 'rawInput'),
+    convertedHindiText: makeEl('textarea', 'convertedHindiText'),
+    convertedUrduText: makeEl('textarea', 'convertedUrduText'),
+    hinglishConvertedPane: makeEl('div', 'hinglishConvertedPane'),
+    reciteScriptUrdu: makeEl('input', 'reciteScriptUrdu'),
+    'scriptModeBtn-keep_original': makeEl('button', 'scriptModeBtn-keep_original'),
+    'scriptModeBtn-hinglish': makeEl('button', 'scriptModeBtn-hinglish'),
+    stageImeDock: makeEl('div', 'stageImeDock'),
+    mainImeDock: makeEl('div', 'mainImeDock'),
+  };
+  const mainSubs2 = setupDock(byId2.mainImeDock, 'main');
+  setupDock(byId2.stageImeDock, 'stage');
+  byId2.rawInput.value = 'Tum agar raadha ho';
+  byId2.rawInput.setSelectionRange(18, 18);
+  byId2.hinglishConvertedPane.classList.remove('hidden');
+  byId2['scriptModeBtn-keep_original'].setAttribute('aria-pressed', 'true');
+
+  const freshLs = {};
+  const freshDocListeners = {};
+  const doc2 = {
+    body: makeEl('body', 'body'),
+    activeElement: null,
+    getElementById: (id) => byId2[id] || null,
+    querySelectorAll: (sel) => sel === '[data-ime-mode]' ? modeBtns : [],
+    addEventListener: (ev, fn) => { (freshDocListeners[ev] = freshDocListeners[ev] || []).push(fn); },
+  };
+  doc2.body.contains = () => true;
+  doc2.activeElement = doc2.body;
+  // Rebind textarea focus helper inside Flow 6 to update doc2.activeElement
+  ['rawInput', 'convertedHindiText', 'convertedUrduText', 'modalLyricsBox'].forEach(k => {
+    const t = byId2[k];
+    t.focus = () => { doc2.activeElement = t; t.dispatchEvent({ type: 'focus' }); };
+    t.blur = () => { if (doc2.activeElement === t) doc2.activeElement = doc2.body; t.dispatchEvent({ type: 'blur' }); };
+  });
+  const sandbox2 = {
+    ...sandbox,
+    window: null,
+    localStorage: {
+      getItem: k => freshLs[k] ?? null,
+      setItem: (k, v) => { freshLs[k] = String(v); },
+      removeItem: k => { delete freshLs[k]; },
+    },
+    document: doc2,
+  };
+  sandbox2.window = sandbox2;
+  vm.runInNewContext(fs.readFileSync('static/ime_keyboard.js', 'utf8'), sandbox2);
+  (freshDocListeners['DOMContentLoaded'] || []).forEach(fn => fn());
+  await new Promise(r => setTimeout(r, 20));
+  const IME2 = sandbox2.HindustaniKeyboardIME;
+
+  // Clicking "Keyboard: On" before focusing any textarea must open #mainImeDock and focus #rawInput
+  IME2.setMode('on');
+  assert.strictEqual(byId2.mainImeDock.classList.contains('hidden'), false, 'setMode(on) must open mainImeDock even without prior focus');
+  assert.strictEqual(doc2.activeElement, byId2.rawInput, 'setMode(on) must focus primary editor');
+  assert.ok(mainSubs2.keys.innerHTML.includes('ख़') && mainSubs2.keys.innerHTML.includes('Space'), 'Full virtual keyboard keys must render');
+
+  // Clicking a gap inside #mainImeDock must call preventDefault() so textarea keeps focus
+  const gapDown = { type: 'mousedown', target: byId2.mainImeDock };
+  byId2.mainImeDock.dispatchEvent(gapDown);
+  assert.strictEqual(gapDown.defaultPrevented, true, 'Gap mousedown on dock must prevent focus loss');
+
+  // Physical Space in Keep Original Hinglish split keeps Roman text intact while virtual keys insert Hindi
+  const passiveSpace = { type: 'keydown', key: ' ', ctrlKey: false, metaKey: false, shiftKey: false };
+  byId2.rawInput.dispatchEvent(passiveSpace);
+  assert.notStrictEqual(passiveSpace.defaultPrevented, true, 'Keep Original Roman split typing should not hijack physical Space');
+  IME2.insertChar('main', 'ख़');
+  assert.ok(byId2.rawInput.value.endsWith('ख़'), 'Virtual key must insert directly into #rawInput');
+
+  // Also test ALL 85 Hindi & 63 Urdu virtual keys parse and execute cleanly
+  function decodeHtml(s) {
+    return s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+  }
+  for (const sc of ['hi', 'ur']) {
+    IME2.setDockScript('main', sc);
+    const html = mainSubs2.keys.innerHTML;
+    const onclicks = [...html.matchAll(/onclick="([^"]+)"/g)].map(m => decodeHtml(m[1]));
+    assert.ok(onclicks.length >= 60);
+    for (const code of onclicks) {
+      if (code.includes('toggleAerab') || code.includes('enter')) continue;
+      byId2.rawInput.value = '';
+      byId2.rawInput.setSelectionRange(0, 0);
+      vm.runInNewContext(code, sandbox2);
+      if (code.includes('insertChar')) {
+        assert.ok(byId2.rawInput.value.length > 0, `Virtual key failed: ${code}`);
+      }
+    }
+  }
+
   console.log('DOM_IME_FLOWS_OK');
 })();
 """

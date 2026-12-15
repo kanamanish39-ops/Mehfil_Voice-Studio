@@ -81,6 +81,8 @@ html[data-studio-emotion="fearful"] { --aura-color: #64748B; }
 
 html {
   overflow-x: clip;
+  scroll-padding-top: 4.5rem;
+  scroll-padding-bottom: 8rem;
 }
 
 body {
@@ -107,10 +109,9 @@ body::after {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
 }
 
-@media (min-width: 1024px) and (min-height: 680px) {
-  body {
-    background-attachment: fixed;
-  }
+/* Smooth compositor scroll on desktop viewports (avoid fixed-bg full-page repaints) */
+body {
+  background-attachment: scroll;
 }
 
 /* Sticky Studio Navbar */
@@ -187,7 +188,7 @@ body::after {
 
 .shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)) {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto auto;
   --editor-font-size: clamp(1.125rem, 0.98rem + 0.35cqi, 1.3125rem);
   --editor-urdu-font-size: clamp(1.25rem, 1.08rem + 0.4cqi, 1.4375rem);
   --editor-line-height: 2.0;
@@ -207,7 +208,7 @@ body::after {
 @supports not selector(:has(*)) {
   .shayari-columns-grid.is-split {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto auto;
     --editor-font-size: clamp(1.125rem, 0.98rem + 0.35cqi, 1.3125rem);
     --editor-urdu-font-size: clamp(1.25rem, 1.08rem + 0.4cqi, 1.4375rem);
     --editor-line-height: 2.0;
@@ -257,7 +258,7 @@ body::after {
   background-position: 0 var(--editor-pad-y, 22px);
   background-attachment: local;
   scrollbar-gutter: stable;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
   border-left: 3px solid var(--studio-accent) !important;
   color: var(--ink-primary) !important;
   transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
@@ -949,6 +950,7 @@ input:user-invalid, select:user-invalid {
   box-shadow: 0 20px 52px rgba(66, 44, 24, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.78);
   transform-origin: bottom center;
   transition: opacity 250ms cubic-bezier(0.22, 1, 0.36, 1), transform 250ms cubic-bezier(0.22, 1, 0.36, 1);
+  overscroll-behavior: contain;
   z-index: 45;
 }
 
@@ -1199,8 +1201,8 @@ dialog {
 }
 
 .ime-dock-main-compact {
-  max-height: 225px;
-  overflow-y: auto;
+  max-height: none;
+  overflow-y: visible;
 }
 
 .ime-dock.is-floating {
@@ -1210,11 +1212,13 @@ dialog {
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 20px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   box-shadow: 0 22px 50px rgba(12, 8, 5, 0.56), 0 0 0 1px rgba(251, 191, 36, 0.42);
 }
 
 .ime-dock.is-floating.ime-dock-main-compact {
   max-height: calc(100vh - 20px);
+  overflow-y: auto;
 }
 
 .ime-dock.is-dragging {

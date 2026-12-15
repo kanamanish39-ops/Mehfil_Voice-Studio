@@ -1482,7 +1482,7 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
         self.assertIn('id="postBgUploadInput"', html_src)
         self.assertIn('id="clearCustomBgBtn"', html_src)
         self.assertIn("Download Card (9:16 .PNG)", html_src)
-        self.assertIn("style.css?v=13.4", html_src)
+        self.assertIn("style.css?v=13.5", html_src)
         self.assertIn('data-studio-theme="dastangoi-ivory"', html_src)
         self.assertRegex(html_src, r"app\.js\?v=\d+\.\d+")
 

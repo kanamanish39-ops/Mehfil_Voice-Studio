@@ -253,7 +253,7 @@
       if (typeof renderPoetryLineScopeChips === "function") renderPoetryLineScopeChips();
       if (window.HindustaniKeyboardIME) {
         window.HindustaniKeyboardIME.clearManualOverride("main");
-        window.HindustaniKeyboardIME.refreshActiveDock();
+        window.HindustaniKeyboardIME.refreshActiveDock({ reopen: mode !== "hinglish" });
       }
     } catch (err) {
       if (typeof showErrorToast === "function") showErrorToast(err.message || "Script conversion failed.");
@@ -445,10 +445,9 @@
           stageTargetMode = "keep_original";
         }
         updateStageScriptToolbarUI();
-      if (window.HindustaniKeyboardIME) {
-        window.HindustaniKeyboardIME.clearManualOverride("stage");
-        window.HindustaniKeyboardIME.refreshActiveDock();
-      }
+        if (window.HindustaniKeyboardIME) {
+          window.HindustaniKeyboardIME.refreshActiveDock();
+        }
       });
     }
   });

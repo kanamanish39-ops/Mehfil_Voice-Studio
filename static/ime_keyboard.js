@@ -197,6 +197,7 @@
       open: false,
       script: "hi",
       manualScriptOverride: null,
+      passiveHinglishSource: false,
       predictions: [],
       selectedIndex: 0,
       dismissedKey: "",
@@ -210,6 +211,7 @@
       open: false,
       script: "hi",
       manualScriptOverride: null,
+      passiveHinglishSource: false,
       predictions: [],
       selectedIndex: 0,
       dismissedKey: "",
@@ -219,6 +221,28 @@
       floatingPos: null,
     },
   };
+
+  function _getPreferredMainAudioScript() {
+    const rUrdu = document.getElementById("reciteScriptUrdu");
+    if (rUrdu && rUrdu.checked) return "ur";
+    const mainUrBtn = document.getElementById("scriptModeBtn-urdu");
+    if (mainUrBtn && mainUrBtn.getAttribute("aria-pressed") === "true") return "ur";
+    if (typeof getSelectedVoiceObj === "function") {
+      const vo = getSelectedVoiceObj();
+      if (vo && typeof voiceMatchesLanguage === "function" && voiceMatchesLanguage(vo, "urdu")) {
+        return "ur";
+      }
+    }
+    return "hi";
+  }
+
+  function _getDefaultDockForPage() {
+    const modal = document.getElementById("recitationModal");
+    if (modal && modal.classList && !modal.classList.contains("hidden")) {
+      return "stage";
+    }
+    return "main";
+  }
 
   function _getViewportSize() {
     return {
@@ -482,6 +506,7 @@
 
   function resolveEditorScript(textarea, dockKey) {
     const state = dockStates[dockKey];
+    if (state) state.passiveHinglishSource = false;
     if (state && state.manualScriptOverride) {
       return state.manualScriptOverride;
     }
@@ -518,18 +543,17 @@
     if (UR_RE.test(val) && !DEV_RE.test(val)) return "ur";
     if (DEV_RE.test(val)) return "hi";
 
-    // If split columns are open cleanly for Roman Hinglish on left, let column 2 own Hindi/Urdu IME unless overridden
+    // When split columns show Roman Hinglish on the left (#rawInput) with Keep Original,
+    // still open the Virtual Keyboard + Prediction Bar in the active audio script (Hindi/Urdu),
+    // while marking passiveHinglishSource so physical Space/Enter doesn't overwrite Roman typing.
     const convPane = document.getElementById("hinglishConvertedPane");
-    const isSplitHinglish = convPane && !convPane.classList.contains("hidden") && LAT_RE.test(val);
-    if (isSplitHinglish) return "hinglish_skip";
-
-    if (typeof getSelectedVoiceObj === "function") {
-      const vo = getSelectedVoiceObj();
-      if (vo && typeof voiceMatchesLanguage === "function" && voiceMatchesLanguage(vo, "urdu")) {
-        return "ur";
-      }
+    const isSplitHinglish = Boolean(convPane && !convPane.classList.contains("hidden") && LAT_RE.test(val));
+    if (isSplitHinglish) {
+      if (state) state.passiveHinglishSource = true;
+      return _getPreferredMainAudioScript();
     }
-    return "hi";
+
+    return _getPreferredMainAudioScript();
   }
 
   function extractTokenContext(textarea, scriptKey) {
@@ -1112,7 +1136,7 @@
     const el = getTargetTextareaForDock(dockKey);
     if (!el) return;
     const state = dockStates[dockKey];
-    if (state.tokenInfo?.isLatin && state.predictions.length > 0 && !isDismissed(state)) {
+    if (!state.passiveHinglishSource && state.tokenInfo?.isLatin && state.predictions.length > 0 && !isDismissed(state)) {
       commitCandidate(dockKey, state.selectedIndex, { appendSpace: true });
       return;
     }
@@ -1123,7 +1147,7 @@
     const el = getTargetTextareaForDock(dockKey);
     if (!el) return;
     const state = dockStates[dockKey];
-    if (state.tokenInfo?.isLatin && state.predictions.length > 0 && !isDismissed(state)) {
+    if (!state.passiveHinglishSource && state.tokenInfo?.isLatin && state.predictions.length > 0 && !isDismissed(state)) {
       commitCandidate(dockKey, state.selectedIndex, { appendSpace: false });
       return;
     }
@@ -1194,18 +1218,25 @@
     } catch (e) {}
     syncModeSwitchUI();
 
-    if (activeDock) {
-      const el = getTargetTextareaForDock(activeDock);
+    const targetDock = activeDock || _getDefaultDockForPage();
+    if (targetDock && dockStates[targetDock]) {
+      const state = dockStates[targetDock];
+      const el = getTargetTextareaForDock(targetDock);
       if (imeMode === "off") {
-        dockStates[activeDock].open = false;
-        renderDockVisibility(activeDock);
+        state.open = false;
+        renderDockVisibility(targetDock);
       } else if (el) {
-        dockStates[activeDock].open = true;
-        updatePredictionsForEditor(activeDock, el);
+        activeDock = targetDock;
+        activeTextarea = el;
+        // If user explicitly turned Keyboard On / Predictions Only while Hinglish Display skipped IME, switch into native script cleanly
+        if (resolveEditorScript(el, targetDock) === "hinglish_skip") {
+          state.manualScriptOverride = _getPreferredMainAudioScript();
+        }
+        state.open = true;
+        updatePredictionsForEditor(targetDock, el);
+        el.focus({ preventScroll: true });
       }
-    }
-    // Keep target textarea focused after mode toggle click
-    if (activeTextarea && document.body.contains(activeTextarea)) {
+    } else if (activeTextarea && document.body.contains(activeTextarea)) {
       activeTextarea.focus({ preventScroll: true });
     }
   }
@@ -1234,6 +1265,9 @@
   function toggleAerab(dockKey) {
     aerabExpanded = !aerabExpanded;
     renderVirtualKeyboard(dockKey);
+    if (activeTextarea && document.body.contains(activeTextarea)) {
+      activeTextarea.focus({ preventScroll: true });
+    }
   }
 
   function onTextareaFocus(dockKey, textarea) {
@@ -1286,7 +1320,7 @@
     if (!list.length || dismissed) return;
 
     // 1..5 picks candidate immediately when active token has suggestions
-    if (/^[1-5]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey && (activeTokenInfo.token || state.predictions.length)) {
+    if (/^[1-5]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey && !state.passiveHinglishSource && (activeTokenInfo.token || state.predictions.length)) {
       const idx = Number(e.key) - 1;
       if (idx < list.length && (activeTokenInfo.isLatin || activeTokenInfo.token.length >= 1)) {
         e.preventDefault();
@@ -1296,7 +1330,7 @@
     }
 
     // Left / Right Arrow navigation across predictions during phonetic typing
-    if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && activeTokenInfo.isLatin && list.length > 1) {
+    if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && !state.passiveHinglishSource && activeTokenInfo.isLatin && list.length > 1) {
       e.preventDefault();
       const delta = (e.key === "ArrowRight") ? (state.script === "ur" ? -1 : 1) : (state.script === "ur" ? 1 : -1);
       state.selectedIndex = (state.selectedIndex + delta + list.length) % list.length;
@@ -1304,9 +1338,9 @@
       return;
     }
 
-    // Space / Enter auto-commit for Google Input Tools style phonetic typing
+    // Space / Enter auto-commit for Google Input Tools style phonetic typing (bypassed in passive Roman Hinglish split)
     if ((e.key === " " || e.key === "Enter") && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-      if (activeTokenInfo.isLatin) {
+      if (activeTokenInfo.isLatin && !state.passiveHinglishSource) {
         e.preventDefault();
         e.stopPropagation();
         commitCandidate(dockKey, state.selectedIndex, { appendSpace: e.key === " " });
@@ -1345,9 +1379,17 @@
     });
   }
 
-  function refreshActiveDock() {
-    if (activeDock && activeTextarea && document.activeElement === activeTextarea) {
-      updatePredictionsForEditor(activeDock, activeTextarea);
+  function refreshActiveDock(opts) {
+    const dk = activeDock || _getDefaultDockForPage();
+    const el = activeTextarea || getTargetTextareaForDock(dk);
+    if (!dk || !el) return;
+    if (document.activeElement === el || dockStates[dk]?.open || (opts && opts.reopen && imeMode !== "off")) {
+      activeDock = dk;
+      activeTextarea = el;
+      if (opts && opts.reopen && imeMode !== "off") {
+        dockStates[dk].open = true;
+      }
+      updatePredictionsForEditor(dk, el);
     }
   }
 
@@ -1357,6 +1399,16 @@
 
     ["stage", "main"].forEach(dockKey => {
       dockStates[dockKey].floatingPos = loadSavedPosition(dockKey);
+      const dockEl = document.getElementById(dockStates[dockKey].dockId);
+      if (dockEl && !dockEl.dataset.imeFocusGuardBound) {
+        dockEl.dataset.imeFocusGuardBound = "true";
+        dockEl.addEventListener("mousedown", (ev) => {
+          const tgt = ev.target;
+          if (!tgt || typeof tgt.closest !== "function" || !tgt.closest("input, select, textarea")) {
+            if (typeof ev.preventDefault === "function") ev.preventDefault();
+          }
+        });
+      }
       bindDragHandle(dockKey);
     });
 

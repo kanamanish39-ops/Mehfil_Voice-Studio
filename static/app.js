@@ -666,12 +666,33 @@ function initStudioTheme() {
 function autoResizePoetryEditor(el) {
   if (!el) return;
   try {
+    const convPane = document.getElementById("hinglishConvertedPane");
+    const isSplit = Boolean(convPane && !convPane.classList.contains("hidden"));
     const isDesktop = window.matchMedia && window.matchMedia("(min-width: 1024px)").matches;
-    const minH = isDesktop ? 340 : 280;
-    const maxH = isDesktop ? 560 : 440;
-    el.style.height = "auto";
-    const targetH = Math.max(minH, Math.min(maxH, el.scrollHeight + 4));
-    el.style.height = `${targetH}px`;
+    const isTabletPlus = window.matchMedia && window.matchMedia("(min-width: 640px)").matches;
+    const minH = isDesktop ? 320 : (isSplit && !isTabletPlus ? 190 : 250);
+    const maxH = isDesktop ? 520 : (isSplit && !isTabletPlus ? 290 : 410);
+
+    const targets = [el];
+    if (isSplit) {
+      const siblingId = (hinglishTargetLang === "urdu")
+        ? "convertedUrduText"
+        : ((visualHinglishMirrorOpen && sourceMirrorMode === "hindi") ? "convertedHinglishText" : "convertedHindiText");
+      const sib = document.getElementById(siblingId);
+      if (sib && sib !== el && !sib.classList.contains("hidden")) {
+        targets.push(sib);
+      }
+    }
+
+    let maxScroll = minH;
+    for (const box of targets) {
+      box.style.height = "auto";
+      maxScroll = Math.max(maxScroll, (box.scrollHeight || 0) + 4);
+    }
+    const targetH = Math.max(minH, Math.min(maxH, maxScroll));
+    for (const box of targets) {
+      box.style.height = `${targetH}px`;
+    }
   } catch (e) {}
 }
 window.autoResizePoetryEditor = autoResizePoetryEditor;
@@ -2194,6 +2215,9 @@ function syncSplitEditorTypography(forceSplitState = null) {
   grid.dataset.editorFontPx = String(fontPx);
   grid.dataset.editorUrduFontPx = String(urduPx);
   grid.dataset.editorLinePx = String(linePx);
+
+  const rawEl = document.getElementById("rawInput");
+  if (rawEl) autoResizePoetryEditor(rawEl);
 }
 
 let visualHinglishMirrorOpen = false;
@@ -2321,6 +2345,10 @@ function setHinglishReciteTarget(lang) {
   }
   updateHinglishTargetUI();
   syncVoiceEngineToActiveScript({ render: true });
+  if (window.HindustaniKeyboardIME && typeof window.HindustaniKeyboardIME.refreshActiveDock === "function") {
+    window.HindustaniKeyboardIME.clearManualOverride("main");
+    window.HindustaniKeyboardIME.refreshActiveDock();
+  }
 }
 
 function _applySourceHeaderLabels(mode) {
@@ -2912,6 +2940,11 @@ function clearInput() {
   showCrossLearnStatus("");
   renderPoetryLineScopeChips();
   setSplitColumnsVisible(false);
+  autoResizePoetryEditor(document.getElementById("rawInput"));
+  if (typeof window.onScriptStudioRawInput === "function") window.onScriptStudioRawInput("");
+  if (window.HindustaniKeyboardIME && typeof window.HindustaniKeyboardIME.refreshActiveDock === "function") {
+    window.HindustaniKeyboardIME.refreshActiveDock();
+  }
   syncVoiceEngineToActiveScript({ render: true });
   if (typeof resetSpellingAndFlowState === "function") {
     resetSpellingAndFlowState();

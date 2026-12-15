@@ -349,6 +349,12 @@ def _build_ime_index() -> Dict[str, Any]:
             for al in rec["aliases_lat"]:
                 lat_index_ur.setdefault(al, []).append(rec)
 
+        # Pre-warm Tier 3 phonetic helpers during index build so first /api/ime/predict call stays <30ms
+        try:
+            _safe_hi_phonetic_fallback("ghazal")
+        except Exception:
+            pass
+
         _INDEX_STATE = {
             "hi_list": hi_list,
             "ur_list": ur_list,
