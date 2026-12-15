@@ -128,7 +128,9 @@
       const isLocalOnly = String(currentCreator.ig_user_id || "").startsWith("local_") && !currentCreator.ig_connected;
 
       if (authPillText) {
-        authPillText.textContent = isLocalOnly ? "✨ Free Studio" : `${handle} • Free Forever`;
+        const longText = isLocalOnly ? "✨ Free Studio" : `${handle} • Free Forever`;
+        const shortText = isLocalOnly ? "✨ Free" : handle;
+        authPillText.innerHTML = `<span class="sm:hidden">${_esc(shortText)}</span><span class="hidden sm:inline">${_esc(longText)}</span>`;
       }
       if (authPill) {
         authPill.title = `${handle} — Free Forever Creator Access (Audio: ${ttsUsed}/${ttsLim}, Exports: ${renUsed}/${renLim} today)`;
@@ -167,7 +169,7 @@
       if (loggedOutBox) loggedOutBox.classList.toggle("hidden", !isLocalOnly);
       if (loggedInBox) loggedInBox.classList.toggle("hidden", false);
     } else {
-      if (authPillText) authPillText.textContent = "📸 Continue with Instagram";
+      if (authPillText) authPillText.innerHTML = '<span class="sm:hidden">📸 Sign in</span><span class="hidden sm:inline">📸 Continue with Instagram</span>';
       if (authPill) authPill.title = "Sign in with Instagram (100% Free Forever)";
       if (authAvatar) authAvatar.classList.add("hidden");
       if (modalSubtext) modalSubtext.textContent = "100% free audio recitations, HD cards, Reels & Instagram publishing";

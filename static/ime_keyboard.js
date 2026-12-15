@@ -173,7 +173,15 @@
   let imeMode = "on";
   try {
     const savedMode = localStorage.getItem(MODE_STORAGE_KEY);
-    if (savedMode && VALID_MODES.has(savedMode)) imeMode = savedMode;
+    if (savedMode && VALID_MODES.has(savedMode)) {
+      imeMode = savedMode;
+    } else if (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(max-width: 767px) and (pointer: coarse)").matches
+    ) {
+      imeMode = "predictions_only";
+    }
   } catch (e) {}
 
   let bundleLoaded = false;

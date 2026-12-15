@@ -1482,7 +1482,7 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
         self.assertIn('id="postBgUploadInput"', html_src)
         self.assertIn('id="clearCustomBgBtn"', html_src)
         self.assertIn("Download Card (9:16 .PNG)", html_src)
-        self.assertIn("style.css?v=13.6", html_src)
+        self.assertIn("style.css?v=14.0", html_src)
         self.assertIn('data-studio-theme="dastangoi-ivory"', html_src)
         self.assertRegex(html_src, r"app\.js\?v=\d+\.\d+")
 
@@ -1795,6 +1795,187 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
         self.assertNotIn('id="stageTalaffuzFixer"', html_txt)
         self.assertIn("/api/tutor/self-learn", app_txt)
         self.assertIn("/api/tutor/status", app_txt)
+
+    def test_mobile_declutter_pwa_ios_and_script_fixes(self):
+        import io
+        import json
+        import re
+        import subprocess
+        from pathlib import Path
+        from PIL import Image
+        from fastapi.testclient import TestClient
+        import main
+
+        root = Path(ROOT_DIR)
+        html = (root / "static" / "index.html").read_text(encoding="utf-8")
+        css = (root / "static" / "style.css").read_text(encoding="utf-8")
+        app_js = (root / "static" / "app.js").read_text(encoding="utf-8")
+        saas_js = (root / "static" / "saas_studio.js").read_text(encoding="utf-8")
+        sw_js = (root / "static" / "sw.js").read_text(encoding="utf-8")
+
+        # 1. PWA Manifest, Icons, Service Worker & Asset Version Parity
+        client = TestClient(main.app)
+        mf_res = client.get("/manifest.webmanifest")
+        self.assertEqual(mf_res.status_code, 200)
+        mf = mf_res.json()
+        self.assertEqual(mf["name"], "Mehfil Voice Studio")
+        self.assertEqual(mf["short_name"], "Mehfil Studio")
+        self.assertEqual(mf["display"], "standalone")
+        self.assertEqual(mf["start_url"], "/")
+        self.assertEqual(mf["background_color"], "#F6F1E7")
+        self.assertEqual(mf["theme_color"], "#9E3B2B")
+
+        for route, expected_size, require_rgb in (
+            ("/icons/icon-192.png", (192, 192), False),
+            ("/icons/icon-512.png", (512, 512), False),
+            ("/icons/icon-maskable-512.png", (512, 512), False),
+            ("/apple-touch-icon.png", (180, 180), True),
+            ("/icons/apple-touch-icon.png", (180, 180), True),
+        ):
+            r = client.get(route)
+            self.assertEqual(r.status_code, 200, route)
+            img = Image.open(io.BytesIO(r.content))
+            self.assertEqual(img.size, expected_size, route)
+            if require_rgb:
+                self.assertEqual(img.mode, "RGB", route)
+
+        sw_res = client.get("/sw.js")
+        self.assertEqual(sw_res.status_code, 200)
+        self.assertEqual(sw_res.headers.get("cache-control"), "no-store, no-cache, must-revalidate, private")
+        self.assertEqual(sw_res.headers.get("service-worker-allowed"), "/")
+        for v_asset in re.findall(r"/static/(?:style\.css|app\.js|saas_studio\.js|script_studio\.js|ime_keyboard\.js)\?v=[0-9.]+", html):
+            self.assertIn(v_asset, sw_js)
+
+        # 2. Mobile Declutter, Responsive Header, Dock, Rail & iOS Audio / Share hooks
+        self.assertIn('id="folioToolsDrawer" class="hidden', html)
+        self.assertIn('id="folioToolsToggleBtn"', html)
+        self.assertNotIn('id="hinglishActiveScriptBadge"', html)
+        self.assertIn('id="mobileEditorTabs"', html)
+        self.assertIn('id="mobileStudioNavBar"', html)
+        self.assertIn('grid-cols-4', html)
+        self.assertIn("edge-rail-label", html)
+        self.assertIn("pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]", html)
+        self.assertIn('placeholder="Poet name or @handle"', html)
+        self.assertIn("text-base sm:text-xs", html)
+        self.assertIn("playsinline webkit-playsinline", html)
+        self.assertIn("shareSocialAsset('reel')", html)
+        self.assertIn('id="iosInstallModal"', html)
+        self.assertIn("background-color: var(--canvas-bg);", css)
+        self.assertIn(".hinglish-mirror-pill.is-active", css)
+        self.assertIn("touch-action: manipulation;", css)
+        self.assertIn("unlockIosAudioSynchronously", app_js)
+        self.assertIn("navigator.share", app_js)
+        self.assertIn("📸 Sign in", saas_js)
+
+        # 3. Node VM verification: Deduplicated Disambiguate chips + >=16px font clamp + non-white-on-white mirror pill
+        node_script = r"""
+const assert = require('assert');
+const _grpMatch = (src) => {
+  const m = src.match(/function _groupHinglishAlternates[\s\S]*?\nwindow\.renderHinglishAlternates = renderHinglishAlternates;/);
+  assert(m, 'Missing _groupHinglishAlternates/renderHinglishAlternates');
+  return m[0];
+};
+const fs = require('fs');
+const vm = require('vm');
+const appSrc = fs.readFileSync('static/app.js', 'utf8');
+
+function mkEl(id) {
+  const cls = new Set();
+  return {
+    id,
+    value: '',
+    innerHTML: '',
+    innerText: '',
+    textContent: '',
+    checked: false,
+    clientWidth: 360,
+    style: {
+      _p: {},
+      setProperty(k, v) { this._p[k] = v; },
+      removeProperty(k) { delete this._p[k]; },
+    },
+    dataset: {},
+    attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    classList: {
+      add(...xs) { xs.forEach(x => cls.add(x)); },
+      remove(...xs) { xs.forEach(x => cls.delete(x)); },
+      toggle(x, f) { if (f === undefined) { if (cls.has(x)) { cls.delete(x); return false; } cls.add(x); return true; } if (f) { cls.add(x); return true; } cls.delete(x); return false; },
+      contains(x) { return cls.has(x); },
+    },
+  };
+}
+const els = {
+  hinglishAlternatesBar: mkEl('hinglishAlternatesBar'),
+  hinglishAlternatesPills: mkEl('hinglishAlternatesPills'),
+  shayariColumnsGrid: mkEl('shayariColumnsGrid'),
+  hinglishConvertedPane: mkEl('hinglishConvertedPane'),
+  rawInput: mkEl('rawInput'),
+  convertedHindiText: mkEl('convertedHindiText'),
+  convertedUrduText: mkEl('convertedUrduText'),
+  convertedHinglishText: mkEl('convertedHinglishText'),
+  hinglishVisualMirrorBtn: mkEl('hinglishVisualMirrorBtn'),
+  reciteScriptHindi: mkEl('reciteScriptHindi'),
+  reciteScriptUrdu: mkEl('reciteScriptUrdu'),
+  mobileTabAudioLangPill: mkEl('mobileTabAudioLangPill'),
+};
+const ctx = {
+  document: { getElementById: (id) => els[id] || null },
+  window: {},
+  sourceMirrorMode: 'hinglish',
+  hinglishTargetLang: 'hindi',
+  visualHinglishMirrorOpen: false,
+  lastHinglishAlternates: [],
+  escapeHtml: (s) => String(s),
+  escapeHtmlAttr: (s) => String(s),
+  autoResizePoetryEditor: () => {},
+  syncHinglishAutoConvertPills: () => {},
+  syncHeaderAudioScriptButtons: () => {},
+};
+vm.createContext(ctx);
+vm.runInContext(_grpMatch(appSrc), ctx);
+
+ctx.renderHinglishAlternates([
+  { line_index: 0, current_hindi: 'मैं', alternate_hindi: 'में' },
+  { line_index: 1, current_hindi: 'मैं', alternate_hindi: 'में' },
+  { line_index: 2, current_hindi: 'मैं', alternate_hindi: 'में' },
+  { line_index: 3, current_hindi: 'मैं', alternate_hindi: 'में' },
+  { line_index: 4, current_hindi: 'कि', alternate_hindi: 'की' },
+]);
+assert.strictEqual(ctx.lastHinglishAlternates.length, 2, 'Repeated alternate pairs must group into 1 chip');
+assert(els.hinglishAlternatesPills.innerHTML.includes('मैं ⇄ में (4)'), 'Grouped chip must show count (4)');
+
+const typoMatch = appSrc.match(/function syncSplitEditorTypography[\s\S]*?\n\}/);
+assert(typoMatch, 'Missing syncSplitEditorTypography');
+vm.runInContext(typoMatch[0], ctx);
+els.rawInput.value = 'This is a very long poetic couplet line spanning way beyond sixty four characters in split view';
+ctx.syncSplitEditorTypography(true);
+const splitPx = parseFloat(els.shayariColumnsGrid.style._p['--editor-font-size']);
+assert(splitPx >= 16, 'Split editor font must never drop below 16px, got ' + splitPx);
+
+const uiMatch = appSrc.match(/function updateHinglishTargetUI[\s\S]*?\n\}/);
+assert(uiMatch, 'Missing updateHinglishTargetUI');
+vm.runInContext(uiMatch[0], ctx);
+ctx.sourceMirrorMode = 'hindi';
+ctx.hinglishTargetLang = 'hindi';
+ctx.visualHinglishMirrorOpen = true;
+ctx.updateHinglishTargetUI();
+assert(els.hinglishVisualMirrorBtn.classList.contains('is-active'), 'Active Hinglish mirror button uses .is-active');
+assert(!els.hinglishVisualMirrorBtn.classList.contains('bg-[#9A3412]'), 'No conflicting white-on-white Tailwind bg class');
+assert(!els.convertedHinglishText.classList.contains('hidden'), 'Hinglish mirror textarea shown when selected');
+assert(els.convertedUrduText.classList.contains('hidden'), 'Urdu textarea hidden when Hinglish mirror active');
+
+ctx.hinglishTargetLang = 'urdu';
+ctx.updateHinglishTargetUI();
+assert(!els.convertedUrduText.classList.contains('hidden'), 'Urdu textarea shown when Urdu active');
+assert(els.convertedHinglishText.classList.contains('hidden'), 'Hinglish textarea hidden when Urdu active');
+assert.strictEqual(els.mobileTabAudioLangPill.textContent, 'اردو');
+console.log('NODE_VM_PWA_MOBILE_CHECKS_OK');
+"""
+        node_chk = subprocess.run(["node", "-e", node_script], cwd=ROOT_DIR, capture_output=True, text=True)
+        self.assertEqual(node_chk.returncode, 0, node_chk.stderr + "\n" + node_chk.stdout)
+        self.assertIn("NODE_VM_PWA_MOBILE_CHECKS_OK", node_chk.stdout)
+
 
 
 if __name__ == "__main__":

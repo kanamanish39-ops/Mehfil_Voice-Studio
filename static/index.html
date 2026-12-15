@@ -3,7 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#F6F1E7">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Mehfil Studio">
   <title>Mehfil Voice Studio — Hindi &amp; Urdu Poetry Recitation Studio</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220%22%20%22100%22%20%22100%22><text y=%22.9em%22 font-size=%2290%22>📜</text></svg>">
   <script>
     (function(){try{
@@ -46,7 +54,7 @@
       }
     }
   </script>
-  <link rel="stylesheet" href="/static/style.css?v=13.6">
+  <link rel="stylesheet" href="/static/style.css?v=14.0">
 </head>
 <body class="min-h-dvh studio-cockpit-body flex flex-col overflow-x-clip antialiased">
 
@@ -79,23 +87,23 @@
     </div>
   </div>
 
-  <!-- Minimal Floating Studio Header (h-14, Transparent-to-Glass) -->
-  <header class="sticky top-0 h-14 shrink-0 px-3 sm:px-5 lg:px-6 border-b studio-navbar backdrop-blur-xl z-40 transition-colors">
-    <div class="w-full mx-auto h-full flex items-center justify-between gap-2 sm:gap-4">
+  <!-- Minimal Floating Studio Header (h-14 + Safe Area, Transparent-to-Glass) -->
+  <header class="studio-safe-header sticky top-0 min-h-14 shrink-0 px-3 sm:px-5 lg:px-6 border-b studio-navbar backdrop-blur-xl z-40 transition-colors">
+    <div class="w-full mx-auto min-h-14 flex items-center justify-between gap-2 sm:gap-4">
 
       <!-- Left: Minimalist Wordmark + Brass Live Indicator -->
-      <div class="flex items-center gap-2.5 min-w-0 shrink-0">
+      <div class="flex items-center gap-2 min-w-0 flex-1 sm:flex-initial">
         <span class="w-2.5 h-2.5 rounded-full bg-[var(--studio-accent)] shadow-[0_0_10px_var(--studio-accent)] shrink-0" aria-hidden="true"></span>
         <h1 class="text-sm sm:text-base font-bold tracking-tight text-[var(--studio-text)] font-serif-brand truncate">
           Mehfil Voice Studio
         </h1>
       </div>
 
-      <!-- Center: Compact Script Audio Mode Pill -->
-      <div class="flex items-center gap-2 min-w-0 overflow-x-auto scrollbar-none py-1">
+      <!-- Center: Compact Script Audio Mode Pill (Desktop / Tablet Header Switch) -->
+      <div class="hidden sm:flex items-center gap-2 min-w-0 py-1">
         <!-- Compact Header Audio Script Pill (Hindi vs Urdu Audio) -->
         <div id="headerAudioScriptPill" role="group" aria-label="Recitation Audio Script"
-          class="hidden sm:inline-flex items-center rounded-full p-0.5 gap-0.5 bg-[var(--studio-well)] border border-[var(--studio-border)] text-[10px] font-mono shrink-0">
+          class="inline-flex items-center rounded-full p-0.5 gap-0.5 bg-[var(--studio-well)] border border-[var(--studio-border)] text-[10px] font-mono shrink-0">
           <button type="button" id="headerAudioScriptBtn-hindi" onclick="setHeaderAudioScriptMode('hindi')" aria-pressed="true"
             class="px-2 py-1 rounded-full font-semibold bg-[var(--studio-accent)] text-[var(--studio-accent-contrast)] transition cursor-pointer whitespace-nowrap">
             हिंदी Audio
@@ -107,17 +115,23 @@
         </div>
       </div>
 
-      <!-- Right: Free Instagram Creator Auth Pill + Settings Popover -->
-      <div class="relative flex items-center gap-2 shrink-0">
+      <!-- Right: Install App + Free Instagram Creator Auth Pill + Settings Popover -->
+      <div class="relative flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button type="button" id="pwaInstallBtn" onclick="triggerPwaInstall()" title="Install Mehfil Studio App on your device"
+          class="hidden sm:inline-flex px-2.5 py-1.5 rounded-full bg-[var(--studio-well)] hover:border-[var(--studio-accent)] border border-[var(--studio-border)] text-[var(--studio-text)] font-bold text-[11px] items-center gap-1 font-mono cursor-pointer transition shrink-0 whitespace-nowrap">
+          <span>📲</span>
+          <span>Install App</span>
+        </button>
+
         <button type="button" id="headerAuthPill" onclick="openCreatorAccountDialog()" title="Sign in with Instagram (100% Free Creator Access)"
-          class="px-2.5 py-1.5 rounded-full bg-[var(--sepia-subtle)] hover:bg-[var(--studio-accent)] text-[var(--studio-accent)] hover:text-[var(--studio-accent-contrast)] border border-[var(--studio-border)] font-bold transition text-[11px] flex items-center gap-1.5 shadow-sm font-mono cursor-pointer shrink-0">
+          class="px-2.5 py-1.5 rounded-full bg-[var(--sepia-subtle)] hover:bg-[var(--studio-accent)] text-[var(--studio-accent)] hover:text-[var(--studio-accent-contrast)] border border-[var(--studio-border)] font-bold transition text-[11px] flex items-center gap-1 sm:gap-1.5 shadow-sm font-mono cursor-pointer shrink-0 whitespace-nowrap">
           <img id="headerAuthAvatar" src="" alt="" class="hidden w-4 h-4 rounded-full object-cover border border-current/40 shrink-0">
-          <span id="headerAuthPillText">📸 Continue with Instagram</span>
+          <span id="headerAuthPillText"><span class="sm:hidden">📸 Sign in</span><span class="hidden sm:inline">📸 Continue with Instagram</span></span>
         </button>
 
         <button type="button" id="headerSettingsMenuBtn" onclick="toggleHeaderSettingsPopover(event)" aria-expanded="false" aria-controls="headerSettingsPopover"
           title="Studio Account, Favorites, Kalam &amp; Voice Sync Settings" aria-label="Open Studio Settings"
-          class="w-8 h-8 rounded-full bg-[var(--studio-well)] hover:border-[var(--studio-accent)] border border-[var(--studio-border)] text-[var(--studio-text)] flex items-center justify-center text-xs font-bold cursor-pointer transition shrink-0">
+          class="w-9 h-9 rounded-full bg-[var(--studio-well)] hover:border-[var(--studio-accent)] border border-[var(--studio-border)] text-[var(--studio-text)] flex items-center justify-center text-xs font-bold cursor-pointer transition shrink-0">
           <span>👤</span>
         </button>
 
@@ -155,6 +169,12 @@
             <span class="text-[10px] text-[var(--studio-muted)]">→</span>
           </button>
 
+          <button type="button" id="headerInstallMenuItem" onclick="toggleHeaderSettingsPopover(false); triggerPwaInstall()"
+            class="hidden w-full px-2.5 py-2 rounded-xl bg-[var(--sepia-subtle)] hover:border-[var(--studio-accent)] border border-[var(--studio-border)] text-left flex items-center justify-between cursor-pointer transition">
+            <span class="text-[var(--studio-accent)] font-bold">📲 Install Mehfil App</span>
+            <span class="text-[10px] text-[var(--studio-muted)]">PWA</span>
+          </button>
+
           <div class="pt-1.5 border-t border-[var(--studio-border)] flex items-center justify-between text-[10px] text-[var(--studio-muted)]">
             <span class="text-emerald-600 dark:text-emerald-400 font-semibold">Free Forever</span>
             <div class="flex items-center gap-2">
@@ -169,15 +189,15 @@
   </header>
 
   <!-- Main Zen Studio Canvas: Full-Width Illuminated Poetry Folio -->
-  <main class="flex-1 w-full mx-auto pl-3 sm:pl-5 lg:pl-6 pr-3 sm:pr-5 md:pr-20 lg:pr-24 pt-4 sm:pt-5 pb-44 sm:pb-40 relative z-10 flex flex-col">
+  <main class="flex-1 w-full mx-auto pl-3 sm:pl-5 lg:pl-6 pr-3 sm:pr-5 md:pr-24 lg:pr-28 pt-2.5 sm:pt-4 pb-2 md:pb-36 relative z-10 flex flex-col">
 
     <!-- ========================================================================= -->
     <!-- CENTERPIECE: Illuminated Poetry Folio (Full Available Workspace Width)    -->
     <!-- ========================================================================= -->
-    <div id="illuminatedFolioShell" class="w-full flex flex-col gap-3 min-w-0">
+    <div id="illuminatedFolioShell" class="w-full flex flex-col flex-1 gap-2 sm:gap-3 min-w-0">
 
       <!-- Whisper-Quiet Manuscript Frame with Ornamental SVG Corners -->
-      <section class="folio-frame p-3 sm:p-4 lg:p-5 relative flex flex-col gap-2.5">
+      <section class="folio-frame flex-1 p-2.5 sm:p-4 lg:p-5 relative flex flex-col gap-2 min-w-0">
         <!-- Ornamental 1px Architectural Brass Corner Hairlines -->
         <svg class="folio-corner folio-corner-tl" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M1 23V6C1 3.24 3.24 1 6 1H23" stroke="currentColor" stroke-width="1"/>
@@ -196,142 +216,193 @@
           <path d="M5 5L8 8M5 8L8 5" stroke="currentColor" stroke-width="0.75" opacity="0.65"/>
         </svg>
 
-        <!-- Whisper-Quiet Folio Top Bar: Title + Meter Counters + Quick Slide-Over Rail Triggers (Mobile) -->
-        <div class="flex items-center justify-between gap-2 shrink-0 flex-wrap px-1">
-          <div class="flex items-center gap-2 min-w-0">
+        <!-- Row 1: Calm Folio Header (Title + Upload BG + Shers + Clear + Collapsible Tools) -->
+        <div class="flex items-center justify-between gap-2 shrink-0 flex-wrap px-0.5">
+          <div class="flex items-center gap-1.5 min-w-0">
             <span class="w-6 h-6 rounded-lg bg-[#9A3412]/10 text-[#7C2D12] flex items-center justify-center text-xs font-bold border border-[#9A3412]/30 font-mono shrink-0">
               ✒️
             </span>
-            <h2 class="text-[#1F1A17] console-micro-label text-[11px] uppercase tracking-[0.14em] truncate">
-              Illuminated Poetry Folio (शायरी मंच)
+            <h2 class="text-[#1F1A17] console-micro-label text-[10px] sm:text-[11px] uppercase tracking-[0.12em] truncate">
+              Illuminated Poetry Folio<span class="hidden sm:inline"> (शायरी मंच)</span>
             </h2>
           </div>
-          <div class="flex items-center gap-1.5 overflow-x-auto scrollbar-none max-w-full">
-            <button type="button" id="pasteIgSeoBtn" onclick="openInstagramSeoDialog()" title="Generate viral Instagram hashtags &amp; full SEO caption from your pasted script"
-              class="min-h-[26px] text-[10px] text-[#9A3412] hover:text-[#FAF6EE] px-2 py-0.5 rounded-full bg-[#FAF6EE] hover:bg-[#9A3412] border border-[#9A3412]/35 font-mono font-bold transition flex items-center gap-1 cursor-pointer shrink-0">
-              <span>#️⃣</span>
-              <span class="hidden sm:inline">IG Hashtags</span>
-            </button>
-            <button type="button" id="pasteFavBtn" onclick="openFavoritesDialog()" title="Open Saved Favorites popup (Alt+F)"
-              class="min-h-[26px] text-[10px] text-[#B45309] hover:text-[#9A3412] px-2 py-0.5 rounded-full bg-[#FAF6EE] border border-[#B45309]/35 font-mono font-bold transition flex items-center gap-1 cursor-pointer shrink-0">
-              <span>★</span>
-              <span class="hidden sm:inline">Fav</span>
-            </button>
-            <span id="sherCounter" class="font-mono bg-[#F2E8DA] border border-[#D6C7B2] px-2.5 py-0.5 rounded-full text-[#9A3412] font-semibold text-[10px] shrink-0">
-              0 Shers (शेर)
+
+          <div class="flex items-center gap-1.5 flex-wrap max-w-full">
+            <!-- Card BG: Upload BG Only (Kept cleanly on Row 1) -->
+            <div class="inline-flex items-center gap-1" role="group" aria-label="Post &amp; Reel Custom Background">
+              <span class="text-[10px] font-mono text-[#7A6858] font-semibold uppercase tracking-[0.08em] hidden sm:inline shrink-0">Card BG:</span>
+              <label for="postBgUploadInput" id="bgPreset-custom"
+                class="post-bg-swatch inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-mono cursor-pointer shrink-0 focus-within:outline focus-within:outline-2 focus-within:outline-[#9A3412]">
+                <span>🖼️ Upload BG</span>
+                <input type="file" id="postBgUploadInput" accept="image/jpeg,image/png,image/webp" class="sr-only" onchange="onPostBgFileSelected(event)">
+              </label>
+              <div id="customBgControlsWrap" class="hidden inline-flex items-center gap-1">
+                <button type="button" id="clearCustomBgBtn" onclick="clearCustomPostBg()" aria-label="Remove uploaded background image"
+                  class="px-2 py-1 rounded-full bg-[#F2E8DA] hover:bg-red-50 border border-[#D6C7B2] hover:border-red-400 text-[10px] font-mono font-semibold text-[#7A6858] hover:text-red-700 cursor-pointer transition">
+                  ✕ Remove BG
+                </button>
+              </div>
+            </div>
+
+            <span id="sherCounter" class="font-mono bg-[#F2E8DA] border border-[#D6C7B2] px-2 py-0.5 rounded-full text-[#9A3412] font-semibold text-[10px] shrink-0">
+              0 Shers
             </span>
-            <span id="misraCounter" class="font-mono bg-[#F2E8DA] border border-[#D6C7B2] px-2.5 py-0.5 rounded-full text-[#4A3D33] text-[10px] hidden sm:inline-block shrink-0">
-              0 Misras (मिसरे)
+            <span id="misraCounter" class="font-mono bg-[#F2E8DA] border border-[#D6C7B2] px-2 py-0.5 rounded-full text-[#4A3D33] text-[10px] hidden md:inline-block shrink-0">
+              0 Misras
             </span>
             <span id="syncIndicator" class="hidden text-[10px] text-[#9A3412] font-mono animate-pulse font-semibold shrink-0">⚡ Syncing...</span>
-            <button type="button" onclick="clearInput()" title="Clear Shayari" class="min-h-[26px] text-[11px] text-[#7A6858] hover:text-red-500 px-2 py-0.5 rounded-full hover:bg-[#F2E8DA] transition cursor-pointer shrink-0">
+            <button type="button" onclick="clearInput()" title="Clear Shayari"
+              class="min-h-[28px] text-[11px] text-[#7A6858] hover:text-red-600 px-2 py-0.5 rounded-full hover:bg-[#F2E8DA] transition cursor-pointer shrink-0">
               Clear
             </button>
-          </div>
-        </div>
-
-        <!-- Card Background Upload Control -->
-        <div class="flex items-center justify-between gap-2 shrink-0 flex-wrap px-1" role="group" aria-label="Post &amp; Reel Custom Background">
-          <div class="flex items-center gap-1.5 overflow-x-auto scrollbar-none max-w-full py-0.5">
-            <span class="text-[10px] font-mono text-[#7A6858] font-semibold uppercase tracking-[0.12em] mr-0.5 shrink-0">Card BG:</span>
-            <label for="postBgUploadInput" id="bgPreset-custom"
-              class="post-bg-swatch inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-mono cursor-pointer shrink-0 focus-within:outline focus-within:outline-2 focus-within:outline-[#9A3412]">
-              <span>🖼️ Upload BG</span>
-              <input type="file" id="postBgUploadInput" accept="image/jpeg,image/png,image/webp" class="sr-only" onchange="onPostBgFileSelected(event)">
-            </label>
-          </div>
-
-          <!-- Clear Custom Background (Visible when Custom Photo active) -->
-          <div id="customBgControlsWrap" class="hidden flex items-center gap-1.5">
-            <button type="button" id="clearCustomBgBtn" onclick="clearCustomPostBg()" aria-label="Remove uploaded background image"
-              class="px-2.5 py-1 rounded-full bg-[#F2E8DA] hover:bg-red-50 border border-[#D6C7B2] hover:border-red-400 text-[10px] font-mono font-semibold text-[#7A6858] hover:text-red-700 cursor-pointer transition">
-              ✕ Remove BG
+            <button type="button" id="folioToolsToggleBtn" onclick="toggleFolioToolsDrawer()" aria-expanded="false" aria-controls="folioToolsDrawer"
+              title="Open Script, Keyboard, Qafiya, Line Focus &amp; Tutor Tools"
+              class="min-h-[28px] px-2.5 py-0.5 rounded-full bg-[#F2E8DA] hover:bg-[#FAF6EE] border border-[#D6C7B2] hover:border-[#9A3412] text-[10px] font-mono font-bold text-[#7C2D12] inline-flex items-center gap-1 cursor-pointer transition shrink-0">
+              <span>🛠️ Tools</span>
+              <span id="folioToolsChevron" aria-hidden="true">▾</span>
             </button>
           </div>
         </div>
 
-        <!-- Whisper-Quiet Paper Edge Utility Bar (Detected Script • Script Targets • Flow Pacing • Keyboard Mode) -->
-        <div id="scriptLanguageToolbar" role="group" aria-label="Script and Language Converter Toolbar"
-          class="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#F2E8DA] border border-[#D6C7B2] shrink-0 flex-wrap">
-          <div class="flex items-center gap-1 flex-wrap min-w-0">
-            <span id="detectedScriptBadge"
-              class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-[#FAF6EE] border border-[#D6C7B2] text-[#7C2D12] shrink-0">
-              Detected: Hindi
-            </span>
-            <div class="inline-flex items-center rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] p-0.5 gap-0.5 flex-wrap text-[10px] font-mono">
-              <button type="button" id="scriptModeBtn-keep_original" onclick="selectScriptTargetMode('keep_original')" aria-pressed="true"
-                class="px-1.5 py-0.5 rounded font-semibold bg-[#9A3412] text-[#FAF6EE] border border-[#9A3412] cursor-pointer transition">
-                Keep Original
+        <!-- Collapsible Power-User Tools Panel (Closed by Default — Prevents Toolbar Stack & Mobile Clipping) -->
+        <div id="folioToolsDrawer" class="hidden space-y-2 pt-1 min-w-0 overflow-hidden">
+          <!-- Script & Language Converter + Keyboard + Mode + Quick Dialog Shortcuts -->
+          <div id="scriptLanguageToolbar" role="group" aria-label="Script and Language Converter Toolbar"
+            class="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#F2E8DA] border border-[#D6C7B2] shrink-0 flex-wrap w-full min-w-0">
+            <div class="flex items-center gap-1 flex-wrap min-w-0 max-w-full">
+              <span id="detectedScriptBadge"
+                class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-[#FAF6EE] border border-[#D6C7B2] text-[#7C2D12] shrink-0">
+                Detected: Hindi
+              </span>
+              <div class="inline-flex items-center rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] p-0.5 gap-0.5 flex-wrap text-[10px] font-mono max-w-full">
+                <button type="button" id="scriptModeBtn-keep_original" onclick="selectScriptTargetMode('keep_original')" aria-pressed="true"
+                  class="px-1.5 py-0.5 rounded font-semibold bg-[#9A3412] text-[#FAF6EE] border border-[#9A3412] cursor-pointer transition">
+                  Keep Original
+                </button>
+                <button type="button" id="scriptModeBtn-hindi" onclick="selectScriptTargetMode('hindi')" aria-pressed="false"
+                  class="px-1.5 py-0.5 rounded font-semibold bg-[#FAF6EE] text-[#4A3D33] border border-transparent hover:border-[#9A3412]/40 cursor-pointer transition">
+                  हिंदी
+                </button>
+                <button type="button" id="scriptModeBtn-urdu" onclick="selectScriptTargetMode('urdu')" aria-pressed="false"
+                  class="px-1.5 py-0.5 rounded font-semibold bg-[#FAF6EE] text-[#4A3D33] border border-transparent hover:border-[#9A3412]/40 cursor-pointer transition">
+                  اردو
+                </button>
+                <button type="button" id="scriptModeBtn-hinglish" onclick="selectScriptTargetMode('hinglish')" aria-pressed="false"
+                  title="Visual display / subtitle card only (audio recitation always runs in हिंदी or اردو)"
+                  class="px-1.5 py-0.5 rounded font-semibold bg-[#FAF6EE] text-[#4A3D33] border border-transparent hover:border-[#9A3412]/40 cursor-pointer transition">
+                  Hinglish (Display)
+                </button>
+              </div>
+              <span id="scriptConvertSpinner" class="hidden inline-block w-3 h-3 border-2 border-[#9A3412]/30 border-t-[#9A3412] rounded-full animate-spin" aria-label="Converting script"></span>
+            </div>
+
+            <div class="flex items-center gap-1 flex-wrap max-w-full">
+              <span id="scriptVoicePairChip" class="hidden text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-700/10 border border-emerald-700/35 text-emerald-900 font-semibold"></span>
+              <button type="button" id="flowDirectorToggleBtn" onclick="toggleFlowDirector()" aria-pressed="true"
+                title="Holistic Poetic Flow Director (automatic enjambment pacing, mid-line waqfa &amp; punchline emphasis)"
+                class="px-2 py-0.5 rounded-lg bg-[#9A3412]/10 hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#9A3412]/35 text-[10px] font-mono font-bold cursor-pointer transition">
+                🎼 Flow Pacing: Auto-Director ON
               </button>
-              <button type="button" id="scriptModeBtn-hindi" onclick="selectScriptTargetMode('hindi')" aria-pressed="false"
-                class="px-1.5 py-0.5 rounded font-semibold bg-[#FAF6EE] text-[#4A3D33] border border-transparent hover:border-[#9A3412]/40 cursor-pointer transition">
-                हिंदी
+              <div id="mainImeModeGroup" class="ime-mode-switch inline-flex items-center rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] p-0.5 gap-0.5 text-[10px] font-mono flex-wrap max-w-full"
+                role="group" aria-label="Hindustani Keyboard Mode">
+                <span class="px-1 text-[#7A6858] font-bold">⌨️</span>
+                <button type="button" data-ime-mode="on" onclick="HindustaniKeyboardIME.setMode('on')" aria-pressed="true"
+                  onmousedown="event.preventDefault()" title="Auto-open Virtual Keyboard &amp; Live Word Predictions on Hindi/Urdu focus">On</button>
+                <button type="button" data-ime-mode="predictions_only" onclick="HindustaniKeyboardIME.setMode('predictions_only')" aria-pressed="false"
+                  onmousedown="event.preventDefault()" title="Collapse virtual keys while keeping live physical-keyboard phonetic predictions">Predictions Only</button>
+                <button type="button" data-ime-mode="off" onclick="HindustaniKeyboardIME.setMode('off')" aria-pressed="false"
+                  onmousedown="event.preventDefault()" title="Disable virtual keyboard and prediction bar">Off</button>
+              </div>
+              <button type="button" id="scriptWorkflowToggleBtn" onclick="toggleScriptWorkflowMode()" aria-pressed="false"
+                title="Switch between replacing in editor or viewing Side-by-Side"
+                class="px-1.5 py-0.5 rounded-lg bg-[#FAF6EE] hover:bg-[#FCF9F2] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#7C2D12] cursor-pointer transition">
+                ⇄ Mode: Replace
               </button>
-              <button type="button" id="scriptModeBtn-urdu" onclick="selectScriptTargetMode('urdu')" aria-pressed="false"
-                class="px-1.5 py-0.5 rounded font-semibold bg-[#FAF6EE] text-[#4A3D33] border border-transparent hover:border-[#9A3412]/40 cursor-pointer transition">
-                اردو
+              <button type="button" id="restoreOriginalScriptBtn" onclick="restoreOriginalEditorScript()"
+                title="Restore exact original pasted shayari text"
+                class="hidden px-1.5 py-0.5 rounded-lg bg-[#B45309]/15 hover:bg-[#B45309] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#B45309]/40 text-[10px] font-mono font-bold cursor-pointer transition">
+                ↺ Restore Original
               </button>
-              <button type="button" id="scriptModeBtn-hinglish" onclick="selectScriptTargetMode('hinglish')" aria-pressed="false"
-                title="Visual display / subtitle card only (audio recitation always runs in हिंदी or اردو)"
-                class="px-1.5 py-0.5 rounded font-semibold bg-[#FAF6EE] text-[#4A3D33] border border-transparent hover:border-[#9A3412]/40 cursor-pointer transition">
-                Hinglish (Display)
+              <button type="button" id="pasteIgSeoBtn" onclick="openInstagramSeoDialog()" title="Generate viral Instagram hashtags &amp; full SEO caption from your pasted script"
+                class="text-[10px] text-[#9A3412] hover:text-[#FAF6EE] px-2 py-0.5 rounded-lg bg-[#FAF6EE] hover:bg-[#9A3412] border border-[#9A3412]/35 font-mono font-bold transition inline-flex items-center gap-1 cursor-pointer">
+                <span>#️⃣ IG Hashtags</span>
+              </button>
+              <button type="button" id="pasteFavBtn" onclick="openFavoritesDialog()" title="Open Saved Favorites popup (Alt+F)"
+                class="text-[10px] text-[#B45309] hover:text-[#9A3412] px-2 py-0.5 rounded-lg bg-[#FAF6EE] border border-[#B45309]/35 font-mono font-bold transition inline-flex items-center gap-1 cursor-pointer">
+                <span>★ Fav</span>
               </button>
             </div>
-            <span id="scriptConvertSpinner" class="hidden inline-block w-3 h-3 border-2 border-[#9A3412]/30 border-t-[#9A3412] rounded-full animate-spin" aria-label="Converting script"></span>
           </div>
-          <div class="flex items-center gap-1 flex-wrap">
-            <span id="scriptVoicePairChip" class="hidden text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-700/10 border border-emerald-700/35 text-emerald-900 font-semibold"></span>
-            <button type="button" id="flowDirectorToggleBtn" onclick="toggleFlowDirector()" aria-pressed="true"
-              title="Holistic Poetic Flow Director (automatic enjambment pacing, mid-line waqfa &amp; punchline emphasis)"
-              class="px-2 py-0.5 rounded-lg bg-[#9A3412]/10 hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#9A3412]/35 text-[10px] font-mono font-bold cursor-pointer transition">
-              🎼 Flow Pacing: Auto-Director ON
-            </button>
-            <div id="mainImeModeGroup" class="ime-mode-switch inline-flex items-center rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] p-0.5 gap-0.5 text-[10px] font-mono"
-              role="group" aria-label="Hindustani Keyboard Mode">
-              <span class="px-1 text-[#7A6858] font-bold hidden sm:inline">⌨️ Keyboard:</span>
-              <button type="button" data-ime-mode="on" onclick="HindustaniKeyboardIME.setMode('on')" aria-pressed="true"
-                onmousedown="event.preventDefault()" title="Auto-open Virtual Keyboard &amp; Live Word Predictions on Hindi/Urdu focus">On</button>
-              <button type="button" data-ime-mode="predictions_only" onclick="HindustaniKeyboardIME.setMode('predictions_only')" aria-pressed="false"
-                onmousedown="event.preventDefault()" title="Collapse virtual keys while keeping live physical-keyboard phonetic predictions">Predictions Only</button>
-              <button type="button" data-ime-mode="off" onclick="HindustaniKeyboardIME.setMode('off')" aria-pressed="false"
-                onmousedown="event.preventDefault()" title="Disable virtual keyboard and prediction bar">Off</button>
+
+          <!-- Qafiya / Radif Suggestions Strip (Wraps cleanly with zero right clipping) -->
+          <div id="folioQafiyaStrip" class="flex items-center justify-between gap-2 flex-wrap w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-[#FAF6EE] border border-[#D6C7B2]/75 text-[10px] font-mono shrink-0">
+            <div class="flex items-center gap-1.5 min-w-0 flex-wrap flex-1">
+              <span class="font-bold text-[#7C2D12] shrink-0">🎵 Qafiya:</span>
+              <span id="folioQafiyaEndings" class="text-[#7A6858] break-words">Type 2 lines to detect rhyme</span>
             </div>
-            <button type="button" id="scriptWorkflowToggleBtn" onclick="toggleScriptWorkflowMode()" aria-pressed="false"
-              title="Switch between replacing in editor or viewing Side-by-Side"
-              class="px-1.5 py-0.5 rounded-lg bg-[#FAF6EE] hover:bg-[#FCF9F2] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#7C2D12] cursor-pointer transition">
-              ⇄ Mode: Replace
-            </button>
-            <button type="button" id="restoreOriginalScriptBtn" onclick="restoreOriginalEditorScript()"
-              title="Restore exact original pasted shayari text"
-              class="hidden px-1.5 py-0.5 rounded-lg bg-[#B45309]/15 hover:bg-[#B45309] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#B45309]/40 text-[10px] font-mono font-bold cursor-pointer transition">
-              ↺ Restore Original
-            </button>
+            <div class="flex items-center gap-1.5 flex-wrap max-w-full min-w-0">
+              <div id="folioQafiyaChips" class="flex items-center gap-1 flex-wrap max-w-full"></div>
+              <button type="button" onmousedown="event.preventDefault()" onclick="openStudioSlideDrawer('qafiya')"
+                class="px-2 py-0.5 rounded bg-[#F2E8DA] hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-bold cursor-pointer transition shrink-0">
+                Studio →
+              </button>
+            </div>
+          </div>
+
+          <!-- Compact Line Focus & Pre-Recitation Inspection Strip (Full wrap inside card border) -->
+          <div id="poetryLineScopeBar" role="group" aria-label="Choose full poem or specific line to recite"
+            class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 w-full min-w-0 shrink-0 px-2.5 py-1.5 rounded-xl bg-[#FAF6EE] border border-[#D6C7B2]/80">
+            <div class="flex items-center gap-1 flex-wrap min-w-0 flex-1">
+              <span class="text-[10px] font-mono font-bold text-[#7C2D12] shrink-0">🎯 Line Focus:</span>
+              <div id="poetryLineScopeChips" class="flex items-center gap-1 flex-wrap min-w-0 max-w-full">
+                <button type="button" id="lineScopeAllBtn" onclick="selectReciteLineScope('all')" aria-pressed="true"
+                  class="px-2 py-0.5 rounded bg-[#9A3412] text-[#FAF6EE] text-[10px] font-mono font-semibold cursor-pointer transition">
+                  All Lines
+                </button>
+              </div>
+              <span id="reciteScopeActiveLabel" class="hidden text-[10px] font-mono text-emerald-800 bg-emerald-700/10 border border-emerald-700/35 px-1.5 py-0.5 rounded truncate max-w-full sm:max-w-[230px]"></span>
+            </div>
+            <div class="flex items-center gap-1 flex-wrap w-full sm:w-auto min-w-0">
+              <button type="button" id="toggleFlowMapBtn" onclick="togglePoeticFlowMap()" aria-expanded="false" aria-controls="poeticFlowMapPanel"
+                title="Preview soft pause and arc badges (↳ flow, • breath, ✦ punchline) beside every line"
+                class="px-2 py-0.5 rounded bg-[#FCF9F2] hover:bg-[#F2E8DA] text-[#7C2D12] border border-[#D6C7B2] text-[10px] font-mono font-semibold cursor-pointer transition">
+                🗺️ Flow Map
+              </button>
+              <button type="button" id="toggleTutorXrayBtn" onclick="toggleTutorXrayPanel()"
+                aria-expanded="false" aria-controls="tutorXrayPanel"
+                title="Preview exact nuqta-restored, izafat-linked &amp; pause-sculpted script generated by PoetryTalaffuzTutor"
+                class="px-2 py-0.5 rounded bg-[#FCF9F2] hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#B45309]/45 text-[10px] font-mono font-bold cursor-pointer transition text-left">
+                🔬 Show Tutor Phonetic Script
+              </button>
+              <button type="button" id="useCursorLineBtn" onclick="lockCursorLineToRecite()"
+                title="Lock whichever line your cursor is currently on in Paste Shayari"
+                class="px-2 py-0.5 rounded bg-[#F2E8DA] hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono font-semibold cursor-pointer transition">
+                ⌖ Cursor Line
+              </button>
+              <button type="button" id="quickHearScopeBtn" onclick="sampleRecitation()"
+                title="Audition only the currently selected line / selection right now"
+                class="hidden px-2 py-0.5 rounded bg-[#B45309]/15 hover:bg-[#B45309] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#B45309]/40 text-[10px] font-mono font-bold cursor-pointer transition">
+                ▶ Hear Only Selected
+              </button>
+              <button type="button" id="clearScopeBtn" onclick="selectReciteLineScope('all')"
+                title="Return to reciting the entire poem"
+                class="hidden px-1.5 py-0.5 rounded bg-[#F2E8DA] hover:bg-red-50 text-[#7A6858] hover:text-red-700 border border-[#D6C7B2] text-[10px] font-mono cursor-pointer transition">
+                ✕ Full Poem
+              </button>
+            </div>
           </div>
         </div>
 
-        <!-- Whisper-Quiet Live Qafiya & Word Predictions Strip (Care-Preserving Chips) -->
-        <div id="folioQafiyaStrip" class="flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg bg-[#FAF6EE] border border-[#D6C7B2]/75 text-[10px] font-mono shrink-0 overflow-x-auto scrollbar-none">
-          <div class="flex items-center gap-1.5 min-w-0 shrink-0">
-            <span class="font-bold text-[#7C2D12]">🎵 Qafiya:</span>
-            <span id="folioQafiyaEndings" class="text-[#7A6858]">Type 2 lines to detect rhyme</span>
-          </div>
-          <div id="folioQafiyaChips" class="flex items-center gap-1 overflow-x-auto scrollbar-none"></div>
-          <button type="button" onmousedown="event.preventDefault()" onclick="openStudioSlideDrawer('qafiya')"
-            class="px-2 py-0.5 rounded bg-[#F2E8DA] hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#D6C7B2] text-[9px] font-bold cursor-pointer transition shrink-0">
-            Studio →
-          </button>
-        </div>
-
-        <!-- Clickable Hinglish-to-Native Auto-Conversion Notice Pill -->
+        <!-- Row 2: Quick Script Context + Mobile Segmented Editor Switcher (Write Poem | Audio Script) -->
         <div id="hinglishAutoConvertBar" class="hidden flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg bg-amber-900/10 border border-amber-700/40 shrink-0 flex-wrap">
           <button type="button" id="hinglishAutoConvertPill" onclick="inspectAutoConvertedNuqtaScript()"
             title="Click to inspect or tweak the auto-converted Hindi / Urdu nuqta script before rendering audio"
-            class="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold text-[#7C2D12] hover:text-[#9A3412] cursor-pointer transition text-left">
+            class="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold text-[#7C2D12] hover:text-[#9A3412] cursor-pointer transition text-left flex-wrap">
             <span aria-hidden="true">✨</span>
-            <span id="hinglishAutoConvertPillText">Hinglish detected — Auto-converting to हिंदी / اردو for authentic recitation</span>
+            <span id="hinglishAutoConvertPillText">Hinglish detected — Auto-converting to हिंदी / اردو for recitation</span>
             <span class="px-1.5 py-0.5 rounded bg-[#9A3412]/10 border border-[#9A3412]/30 text-[9px] font-bold">Inspect / Edit Nuqtas →</span>
           </button>
-          <span class="text-[9px] font-mono text-[#7A6858]">TTS strictly Hindi / Urdu only</span>
+          <span class="hidden sm:inline text-[9px] font-mono text-[#7A6858]">TTS strictly Hindi / Urdu only</span>
         </div>
 
         <!-- Clickable Auto-Healed Spelling Interactive Strip & Inline Diff -->
@@ -354,12 +425,25 @@
           <div id="spellingHealerDrawer" class="hidden border-t border-amber-700/30 bg-[#FCF9F2] px-2.5 py-1.5 space-y-1 max-h-36 overflow-y-auto custom-scrollbar text-[10px] font-mono"></div>
         </div>
 
+        <!-- Mobile Segmented Switcher (< 768px): Tall Full-Height Write Poem vs Audio Script (Synced) -->
+        <div id="mobileEditorTabs" class="hidden md:hidden grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F2E8DA] border border-[#D6C7B2] shrink-0" role="tablist" aria-label="Switch Write Poem or Audio Script view">
+          <button type="button" id="mobileTabWriteBtn" role="tab" aria-selected="true" onclick="setMobileEditorTab('write')"
+            class="min-h-[40px] px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold bg-[#9A3412] text-[#FAF6EE] shadow-xs cursor-pointer transition flex items-center justify-center gap-1">
+            <span>✍️ Write Poem</span>
+          </button>
+          <button type="button" id="mobileTabAudioBtn" role="tab" aria-selected="false" onclick="setMobileEditorTab('audio')"
+            class="min-h-[40px] px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold text-[#4A3D33] cursor-pointer transition flex items-center justify-center gap-1">
+            <span>🎙️ Audio Script</span>
+            <span id="mobileTabAudioLangPill" class="px-1.5 py-0.5 rounded bg-[#FAF6EE] border border-[#D6C7B2] text-[#7C2D12] text-[9px]">हिंदी</span>
+          </button>
+        </div>
+
         <!-- Live Post Canvas Wrapper (Carries active theme into Paste Shayari, Stage & Exports) -->
         <div id="shayariPostCanvasWrap" data-post-theme="parchment" data-custom-overlay="dark"
-          class="flex-1 min-h-[270px] lg:min-h-[320px] flex flex-col rounded-2xl overflow-hidden shadow-inner">
+          class="flex-1 min-h-[250px] sm:min-h-[280px] lg:min-h-[320px] flex flex-col rounded-2xl overflow-hidden shadow-inner">
 
-          <!-- 1-Col Normal / 2-Col Split Container when Hinglish Detected -->
-          <div id="shayariColumnsGrid" class="shayari-columns-grid flex-1 min-h-[240px] lg:min-h-[295px]">
+          <!-- 1-Col Normal / Mobile Tabbed / 2-Col Tablet Landscape & Desktop Split -->
+          <div id="shayariColumnsGrid" data-mobile-tab="write" class="shayari-columns-grid flex-1 min-h-[230px] sm:min-h-[260px] lg:min-h-[295px]">
             <!-- Column 1: Source Hinglish / Direct Hindi / Direct Urdu -->
             <div id="hinglishSourcePane" class="shayari-pane flex flex-col min-h-0 min-w-0">
               <div id="hinglishSourceHeader" class="shayari-pane-header hidden min-h-[34px] items-center justify-between gap-2 px-2.5 py-1 bg-[#F2E8DA] border border-b-0 border-[#D6C7B2] rounded-t-xl shrink-0">
@@ -370,9 +454,9 @@
                 <span id="hinglishSourceSub" class="text-[10px] font-mono text-[#7A6858] hidden sm:inline">Roman Script • Live Sync</span>
               </div>
               <label for="rawInput" class="sr-only">Paste Shayari in Hindi, Urdu, or Hinglish</label>
-              <textarea id="rawInput"
+              <textarea id="rawInput" dir="auto"
                 placeholder="अपनी शायरी यहाँ पेस्ट करें (Hindi, Urdu, or Hinglish)...&#10;&#10;जैसे:&#10;मेरी मुस्कान के पीछे भी एक राज़ है,&#10;कहने को हम एक खुली किताब हैं...&#10;लेकिन रूह में दफ़न, आज भी कुछ जज़्बात हैं।"
-                class="shayari-textarea poetry-editor flex-1 min-h-0 w-full overflow-y-auto resize-none custom-scrollbar bg-[#FCF9F2] border border-[#D6C7B2] focus:border-[#9A3412] focus:ring-1 focus:ring-[#9A3412]/30 rounded-xl text-[#1F1A17] transition outline-none"></textarea>
+                class="shayari-textarea poetry-editor flex-1 min-h-[220px] sm:min-h-[240px] w-full overflow-y-auto resize-none custom-scrollbar bg-[#FCF9F2] border border-[#D6C7B2] focus:border-[#9A3412] focus:ring-1 focus:ring-[#9A3412]/30 rounded-xl text-[#1F1A17] transition outline-none"></textarea>
             </div>
 
             <!-- Column 2: Selected Script Output (Shows Hindi/Urdu/Hinglish mirror + live cross-learning) -->
@@ -396,12 +480,10 @@
                   </fieldset>
                   <button type="button" id="hinglishVisualMirrorBtn" onclick="toggleVisualHinglishMirror()" aria-pressed="false"
                     title="Optional Hinglish visual subtitle / card mirror (never sent to TTS audio)"
-                    class="hidden px-1.5 py-0.5 rounded bg-[#FAF6EE] hover:bg-[#F2E8DA] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#4A3D33] cursor-pointer transition">
-                    🔤 Hinglish Display Mirror
+                    class="hidden hinglish-mirror-pill px-2 py-0.5 rounded border text-[10px] font-mono font-semibold cursor-pointer transition inline-flex items-center gap-1">
+                    <span aria-hidden="true">🔤</span>
+                    <span>Hinglish (Roman)</span>
                   </button>
-                  <span id="hinglishActiveScriptBadge" class="text-[10px] font-mono font-bold text-[#7C2D12] truncate hidden xl:inline">
-                    ● हिंदी (Devanagari Audio)
-                  </span>
                   <span id="crossLearnBadge" class="hidden text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-700/10 border border-emerald-700/35 text-emerald-800 font-semibold truncate max-w-[260px]" title="Hindi &amp; Hinglish words stay synced and cross-learned for reciters"></span>
                 </div>
               </div>
@@ -409,22 +491,22 @@
               <label for="convertedHindiText" class="sr-only">Converted Hindi Shayari</label>
               <textarea id="convertedHindiText" lang="hi" oninput="onConvertedScriptEdit('hindi')"
                 placeholder="हिन्दी रूपान्तरण यहाँ दिखेगा..."
-                class="shayari-textarea poetry-editor flex-1 min-h-0 w-full overflow-y-auto resize-none custom-scrollbar bg-[#FCF9F2] border border-[#D6C7B2] focus:border-[#9A3412] focus:ring-1 focus:ring-[#9A3412]/30 rounded-b-xl text-[#1F1A17] transition outline-none"></textarea>
+                class="shayari-textarea poetry-editor flex-1 min-h-[220px] sm:min-h-[240px] w-full overflow-y-auto resize-none custom-scrollbar bg-[#FCF9F2] border border-[#D6C7B2] focus:border-[#9A3412] focus:ring-1 focus:ring-[#9A3412]/30 rounded-b-xl text-[#1F1A17] transition outline-none"></textarea>
 
               <label for="convertedUrduText" class="sr-only">Converted Urdu Shayari</label>
               <textarea id="convertedUrduText" dir="rtl" lang="ur" oninput="onConvertedScriptEdit('urdu')"
                 placeholder="اردو ترجمہ یہاں نظر آئے گا..."
-                class="hidden shayari-textarea poetry-editor poetry-editor-urdu flex-1 min-h-0 w-full overflow-y-auto resize-none custom-scrollbar bg-[#FCF9F2] border border-[#D6C7B2] focus:border-[#9A3412] focus:ring-1 focus:ring-[#9A3412]/30 rounded-b-xl text-[#1F1A17] transition outline-none"></textarea>
+                class="hidden shayari-textarea poetry-editor poetry-editor-urdu flex-1 min-h-[220px] sm:min-h-[240px] w-full overflow-y-auto resize-none custom-scrollbar bg-[#FCF9F2] border border-[#D6C7B2] focus:border-[#9A3412] focus:ring-1 focus:ring-[#9A3412]/30 rounded-b-xl text-[#1F1A17] transition outline-none"></textarea>
 
               <label for="convertedHinglishText" class="sr-only">Hinglish Visual Display Mirror (Display Only — Not Spoken)</label>
-              <textarea id="convertedHinglishText" lang="en-IN" data-display-only="true" oninput="onConvertedScriptEdit('hinglish')"
+              <textarea id="convertedHinglishText" dir="ltr" lang="en-IN" data-display-only="true" oninput="onConvertedScriptEdit('hinglish')"
                 placeholder="Hinglish display mirror (audio always recites in हिंदी / اردو)..."
-                class="hidden shayari-textarea poetry-editor flex-1 min-h-0 w-full overflow-y-auto resize-none custom-scrollbar bg-[#FCF9F2] border border-[#D6C7B2] focus:border-[#9A3412] focus:ring-1 focus:ring-[#9A3412]/30 rounded-b-xl text-[#1F1A17] transition outline-none"></textarea>
+                class="hidden shayari-textarea poetry-editor flex-1 min-h-[220px] sm:min-h-[240px] w-full overflow-y-auto resize-none custom-scrollbar bg-[#FCF9F2] border border-[#D6C7B2] focus:border-[#9A3412] focus:ring-1 focus:ring-[#9A3412]/30 rounded-b-xl text-[#1F1A17] transition outline-none"></textarea>
 
               <!-- Context Disambiguation Alternate Flip Pills (e.g., दीया ↔ दिया, कि ↔ की) -->
               <div id="hinglishAlternatesBar" class="hidden px-2 py-1 bg-[#F2E8DA]/90 border border-t-0 border-[#D6C7B2] rounded-b-xl flex items-center gap-1.5 flex-wrap text-[10px] font-mono shrink-0" aria-live="polite">
-                <span class="font-bold text-[#7C2D12] shrink-0">🎯 Disambiguate (1-Click Flip):</span>
-                <div id="hinglishAlternatesPills" class="flex items-center gap-1 flex-wrap"></div>
+                <span class="font-bold text-[#7C2D12] shrink-0">🎯 Disambiguate:</span>
+                <div id="hinglishAlternatesPills" class="flex items-center gap-1 flex-nowrap sm:flex-wrap overflow-x-auto scrollbar-none max-w-full pb-0.5 sm:pb-0"></div>
               </div>
             </div>
           </div>
@@ -437,9 +519,9 @@
                 <span>Poet Name:</span>
               </label>
               <input type="text" id="poetHandleInput" maxlength="80" autocomplete="name"
-                placeholder="Enter full poet name or @handle"
+                placeholder="Poet name or @handle"
                 oninput="onPoetHandleChanged(this.value)"
-                class="flex-1 min-w-0 max-w-[440px] bg-transparent border-b px-1.5 py-0.5 text-xs font-mono outline-none focus:border-[#9A3412] transition">
+                class="flex-1 min-w-0 max-w-[440px] bg-transparent border-b px-1.5 py-0.5 text-base sm:text-xs font-mono outline-none focus:border-[#9A3412] transition">
             </div>
             <span class="text-[10px] font-mono tracking-wider opacity-75 shrink-0 hidden sm:inline">
               महफ़िल • MEHFIL
@@ -491,56 +573,13 @@
           </div>
         </div>
 
-        <!-- Compact Line Focus & Pre-Recitation Inspection Strip -->
-        <div id="poetryLineScopeBar" role="group" aria-label="Choose full poem or specific line to recite"
-          class="flex items-center justify-between gap-1.5 flex-wrap shrink-0 px-2.5 py-1.5 rounded-xl bg-[#FAF6EE] border border-[#D6C7B2]/80">
-          <div class="flex items-center gap-1 flex-wrap min-w-0 flex-1">
-            <span class="text-[10px] font-mono font-bold text-[#7C2D12] shrink-0">🎯 Line Focus:</span>
-            <div id="poetryLineScopeChips" class="flex items-center gap-1 flex-wrap min-w-0">
-              <button type="button" id="lineScopeAllBtn" onclick="selectReciteLineScope('all')" aria-pressed="true"
-                class="px-2 py-0.5 rounded bg-[#9A3412] text-[#FAF6EE] text-[10px] font-mono font-semibold cursor-pointer transition">
-                All Lines
-              </button>
-            </div>
-            <span id="reciteScopeActiveLabel" class="hidden text-[10px] font-mono text-emerald-800 bg-emerald-700/10 border border-emerald-700/35 px-1.5 py-0.5 rounded truncate max-w-[230px]"></span>
-          </div>
-          <div class="flex items-center gap-1 shrink-0 flex-wrap">
-            <button type="button" id="toggleFlowMapBtn" onclick="togglePoeticFlowMap()" aria-expanded="false" aria-controls="poeticFlowMapPanel"
-              title="Preview soft pause and arc badges (↳ flow, • breath, ✦ punchline) beside every line"
-              class="px-2 py-0.5 rounded bg-[#FCF9F2] hover:bg-[#F2E8DA] text-[#7C2D12] border border-[#D6C7B2] text-[10px] font-mono font-semibold cursor-pointer transition">
-              🗺️ Flow Map
-            </button>
-            <button type="button" id="toggleTutorXrayBtn" onclick="toggleTutorXrayPanel()"
-              aria-expanded="false" aria-controls="tutorXrayPanel"
-              title="Preview exact nuqta-restored, izafat-linked &amp; pause-sculpted script generated by PoetryTalaffuzTutor"
-              class="px-2 py-0.5 rounded bg-[#FCF9F2] hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#B45309]/45 text-[10px] font-mono font-bold cursor-pointer transition">
-              🔬 Show Tutor Phonetic Script
-            </button>
-            <button type="button" id="useCursorLineBtn" onclick="lockCursorLineToRecite()"
-              title="Lock whichever line your cursor is currently on in Paste Shayari"
-              class="px-2 py-0.5 rounded bg-[#F2E8DA] hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono font-semibold cursor-pointer transition">
-              ⌖ Cursor Line
-            </button>
-            <button type="button" id="quickHearScopeBtn" onclick="sampleRecitation()"
-              title="Audition only the currently selected line / selection right now"
-              class="hidden px-2 py-0.5 rounded bg-[#B45309]/15 hover:bg-[#B45309] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#B45309]/40 text-[10px] font-mono font-bold cursor-pointer transition">
-              ▶ Hear Only Selected
-            </button>
-            <button type="button" id="clearScopeBtn" onclick="selectReciteLineScope('all')"
-              title="Return to reciting the entire poem"
-              class="hidden px-1.5 py-0.5 rounded bg-[#F2E8DA] hover:bg-red-50 text-[#7A6858] hover:text-red-700 border border-[#D6C7B2] text-[10px] font-mono cursor-pointer transition">
-              ✕ Full Poem
-            </button>
-          </div>
-        </div>
-
-        <!-- Mobile Slide-Over Studio Drawer Shortcut Pills (< md screens) -->
-        <div class="flex md:hidden items-center gap-1.5 overflow-x-auto scrollbar-none pt-0.5">
-          <button type="button" onclick="openStudioSlideDrawer('kalam')" class="px-2.5 py-1 rounded-full bg-[#F2E8DA] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#7C2D12] shrink-0">📜 Scripts (5)</button>
-          <button type="button" onclick="openStudioSlideDrawer('talaffuz')" class="px-2.5 py-1 rounded-full bg-[#F2E8DA] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#7C2D12] shrink-0">✨ Talaffuz</button>
-          <button type="button" onclick="openStudioSlideDrawer('qafiya')" class="px-2.5 py-1 rounded-full bg-[#F2E8DA] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#7C2D12] shrink-0">🎵 Qafiya</button>
-          <button type="button" onclick="openStudioSlideDrawer('publish')" class="px-2.5 py-1 rounded-full bg-[#F2E8DA] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#7C2D12] shrink-0">📤 Publish</button>
-        </div>
+        <!-- Mobile 4-Tab Even Grid Tool Strip (< md screens — Zero horizontal clipping) -->
+        <nav id="mobileStudioNavBar" aria-label="Studio Tool Tabs" class="grid md:hidden grid-cols-4 gap-1.5 w-full shrink-0 pt-0.5">
+          <button type="button" onclick="openStudioSlideDrawer('kalam')" class="min-h-[44px] px-1 py-1 rounded-xl bg-[#F2E8DA] hover:bg-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#7C2D12] flex items-center justify-center gap-1 cursor-pointer transition min-w-0"><span>📜</span><span class="truncate">Scripts</span></button>
+          <button type="button" onclick="openStudioSlideDrawer('talaffuz')" class="min-h-[44px] px-1 py-1 rounded-xl bg-[#F2E8DA] hover:bg-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#7C2D12] flex items-center justify-center gap-1 cursor-pointer transition min-w-0"><span>✨</span><span class="truncate">Talaffuz</span></button>
+          <button type="button" onclick="openStudioSlideDrawer('qafiya')" class="min-h-[44px] px-1 py-1 rounded-xl bg-[#F2E8DA] hover:bg-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#7C2D12] flex items-center justify-center gap-1 cursor-pointer transition min-w-0"><span>🎵</span><span class="truncate">Qafiya</span></button>
+          <button type="button" onclick="openStudioSlideDrawer('publish')" class="min-h-[44px] px-1 py-1 rounded-xl bg-[#F2E8DA] hover:bg-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#7C2D12] flex items-center justify-center gap-1 cursor-pointer transition min-w-0"><span>📤</span><span class="truncate">Publish</span></button>
+        </nav>
 
         <!-- Pre-Recitation Ustad-e-Talaffuz X-Ray Drawer -->
         <div id="tutorXrayPanel" class="hidden p-2.5 rounded-xl bg-[#FCF9F2] border border-[#B45309]/45 space-y-1.5 shrink-0 shadow-xs">
@@ -577,8 +616,8 @@
   <!-- ========================================================================= -->
   <!-- FLOATING BOTTOM "ANALOG BROADCAST DECK" + FROSTED POPOVERS                -->
   <!-- ========================================================================= -->
-  <div id="broadcastDeckWrapper" class="sticky md:fixed bottom-2 sm:bottom-5 inset-x-0 z-30 pl-2 sm:pl-5 lg:pl-6 pr-2 sm:pr-5 md:pr-20 lg:pr-24 pointer-events-none">
-    <div id="analogBroadcastDeck" class="broadcast-deck pointer-events-auto relative w-full mx-auto rounded-2xl lg:rounded-full px-3 py-2 sm:px-4 sm:py-2.5">
+  <div id="broadcastDeckWrapper" class="sticky md:fixed bottom-0 md:bottom-5 inset-x-0 z-30 pl-2 sm:pl-5 lg:pl-6 pr-2 sm:pr-5 md:pr-24 lg:pr-28 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] md:pb-0 pt-1 pointer-events-none">
+    <div id="analogBroadcastDeck" class="broadcast-deck pointer-events-auto relative w-full mx-auto rounded-2xl lg:rounded-full px-2.5 py-2 sm:px-4 sm:py-2.5">
 
       <!-- Popover 1: Voice Cast Showcase (Male & Female Rosters + Inline Dry Audition) -->
       <div id="voiceCastPopover" class="deck-popover hidden left-0 right-0 sm:right-auto sm:w-[560px] p-3.5 sm:p-4 max-h-[68dvh] overflow-y-auto custom-scrollbar" role="dialog" aria-label="Voice Cast Showcase">
@@ -819,20 +858,20 @@
       <!-- Status / Progress Ticker -->
       <div id="statusMessage" class="hidden text-center text-[10px] text-[#7A6858] pb-1.5 font-mono"></div>
 
-      <!-- Main Tactile Analog Broadcast Deck Pill Row -->
-      <div id="reciteActionsBlock" class="flex items-center justify-between gap-2 flex-wrap lg:flex-nowrap">
+      <!-- Main Tactile Analog Broadcast Deck (2 Crisp Rows on Mobile, 1 Row on Desktop) -->
+      <div id="reciteActionsBlock" class="flex flex-col lg:flex-row lg:items-center justify-between gap-1.5 sm:gap-2">
 
-        <!-- Left Cluster: Voice Cast Pill + भाव Emotion Dial + Reactive Eq/Ambient Pill -->
-        <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap sm:flex-nowrap min-w-0 flex-1">
+        <!-- Row 1 (Mobile) / Left Cluster (Desktop): Voice + Emotion + Inline Play + Mix -->
+        <div class="flex items-center justify-between sm:justify-start gap-1 sm:gap-2 flex-nowrap w-full lg:w-auto lg:flex-1 min-w-0">
 
           <!-- 1. Voice Cast Selector Pill -->
           <button type="button" id="dockVoicePillBtn" onclick="toggleBroadcastPopover('voiceCastPopover', event)" aria-expanded="false" aria-controls="voiceCastPopover"
             title="Select Voice Actor &amp; Audition Dry Sample"
-            class="deck-trigger-pill px-2.5 py-1.5 rounded-full flex items-center gap-2 min-w-0 max-w-[195px] cursor-pointer">
-            <span id="dockVoiceMonogram" class="w-6 h-6 rounded-full bg-[var(--studio-accent)] text-[var(--studio-accent-contrast)] text-[10px] font-bold font-mono flex items-center justify-center shrink-0">🎙️</span>
-            <div class="text-left min-w-0">
+            class="deck-trigger-pill px-2 sm:px-2.5 py-1.5 rounded-full flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial max-w-[140px] sm:max-w-[195px] cursor-pointer">
+            <span id="dockVoiceMonogram" class="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-[var(--studio-accent)] text-[var(--studio-accent-contrast)] text-[10px] font-bold font-mono flex items-center justify-center shrink-0">🎙️</span>
+            <div class="text-left min-w-0 flex-1">
               <div id="dockActiveVoiceName" class="text-[11px] font-bold truncate leading-tight">Select Voice</div>
-              <div id="dockActiveVoiceTimbre" class="text-[9px] text-[var(--studio-muted)] font-mono truncate leading-tight">Default: Madhur</div>
+              <div id="dockActiveVoiceTimbre" class="hidden sm:block text-[9px] text-[var(--studio-muted)] font-mono truncate leading-tight">Default: Madhur</div>
             </div>
             <span class="text-[9px] text-[var(--studio-muted)] shrink-0">▾</span>
           </button>
@@ -840,61 +879,64 @@
           <!-- 2. भाव / Emotion Dial Pill -->
           <button type="button" id="dockEmotionPillBtn" onclick="toggleBroadcastPopover('emotionDeckPopover', event)" aria-expanded="false" aria-controls="emotionDeckPopover"
             title="Choose भाव / Reciting Style, Speed &amp; Pitch"
-            class="deck-trigger-pill px-2.5 py-1.5 rounded-full flex items-center gap-1.5 cursor-pointer shrink-0">
+            class="deck-trigger-pill px-2 sm:px-2.5 py-1.5 rounded-full flex items-center gap-1.5 cursor-pointer min-w-0 flex-1 sm:flex-initial max-w-[130px] sm:max-w-none">
             <span id="dockEmotionDot" class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: var(--aura-color, #E4B465);"></span>
-            <div class="text-left">
-              <div id="dockActiveEmotionName" class="text-[11px] font-bold leading-tight">Select Emotion</div>
-              <div id="dockRatePitchMini" class="text-[9px] text-[var(--studio-muted)] font-mono leading-tight">0.90x • -5Hz</div>
+            <div class="text-left min-w-0 flex-1">
+              <div id="dockActiveEmotionName" class="text-[11px] font-bold truncate leading-tight">Select Emotion</div>
+              <div id="dockRatePitchMini" class="hidden sm:block text-[9px] text-[var(--studio-muted)] font-mono leading-tight">0.90x • -5Hz</div>
             </div>
             <span class="text-[9px] text-[var(--studio-muted)] shrink-0">▾</span>
           </button>
 
-          <!-- 3. Live Reactive Waveform + Play Toggle + Ambient Mix Trigger -->
+          <!-- 3. Inline Play Preview + Ambient BGM Mix -->
           <div class="flex items-center gap-1 shrink-0">
-            <button type="button" id="dockPlayToggleBtn" onclick="toggleDeckPlayback()" title="Play / Pause Active Audition or Recitation"
-              class="deck-trigger-pill px-2 py-1.5 rounded-full flex items-center gap-1.5 cursor-pointer">
+            <button type="button" id="dockPlayToggleBtn" onclick="toggleDeckPlayback()" aria-label="Play or pause recitation preview" title="Play / Pause Active Audition or Recitation"
+              class="deck-trigger-pill px-2 py-1.5 rounded-full flex items-center gap-1 cursor-pointer shrink-0">
               <span id="dockPlayToggleIcon" class="text-[10px] font-bold text-[var(--studio-accent)]">▶</span>
               <span id="dockEqBars" class="broadcast-eq-bars" aria-hidden="true">
                 <span></span><span></span><span></span><span></span>
               </span>
+              <span class="sr-only sm:not-sr-only text-[10px] font-mono font-semibold text-[var(--studio-muted)]">Play</span>
             </button>
 
             <button type="button" id="dockAmbientPillBtn" onclick="toggleBroadcastPopover('ambientDeckPopover', event)" aria-expanded="false" aria-controls="ambientDeckPopover"
-              title="Background Rain / Sitar / Guitar Soundscape &amp; Mix"
-              class="deck-trigger-pill px-2.5 py-1.5 rounded-full flex items-center gap-1 text-[10px] font-mono cursor-pointer max-w-[155px]">
-              <span>🌧️</span>
-              <span id="dockAmbientLabel" class="truncate hidden sm:inline">Select Mix</span>
-              <span class="text-[9px] text-[var(--studio-muted)]">▾</span>
+              aria-label="Select background ambient mix" title="Background Rain / Sitar / Guitar Soundscape &amp; Mix"
+              class="deck-trigger-pill px-2 sm:px-2.5 py-1.5 rounded-full flex items-center gap-1 text-[10px] font-mono cursor-pointer max-w-[96px] sm:max-w-[155px] shrink-0">
+              <span aria-hidden="true">🌧️</span>
+              <span id="dockAmbientLabel" class="truncate">Select Mix</span>
+              <span class="text-[9px] text-[var(--studio-muted)] shrink-0">▾</span>
             </button>
           </div>
         </div>
 
-        <!-- Right Cluster: Sample + Primary Recite CTA + Quick Export Menu -->
-        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0 w-full lg:w-auto justify-end">
+        <!-- Row 2 (Mobile) / Right Cluster (Desktop): Sample + Primary Recite CTA + Publish/Export -->
+        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0 w-full lg:w-auto flex-nowrap justify-between lg:justify-end">
           <button id="sampleBtn" type="button" onclick="sampleRecitation()"
             title="Step 1: Listen to the entire poem first before generating downloadable Master files"
-            class="flex-1 lg:flex-none py-2 px-3 rounded-full font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer border border-[#D6C7B2] bg-[#FAF6EE] text-[#1F1A17] hover:border-[#9A3412] transition shadow-sm font-serif-brand whitespace-nowrap">
+            class="shrink-0 py-2 px-2.5 sm:px-3 rounded-full font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer border border-[#D6C7B2] bg-[#FAF6EE] text-[#1F1A17] hover:border-[#9A3412] transition shadow-sm font-serif-brand whitespace-nowrap">
             <svg id="sampleSpinner" class="hidden animate-spin w-3.5 h-3.5 text-[#9A3412]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
               <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
               <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
             </svg>
             <span id="sampleBtnIcon">🎧</span>
-            <span id="sampleBtnText" class="truncate">Sample Full Poem</span>
+            <span id="sampleBtnText" class="hidden sm:inline truncate">Sample Full Poem</span>
+            <span id="sampleBtnShortText" class="sm:hidden">Sample</span>
           </button>
 
           <button id="generateBtn" type="button" onclick="generateSpeech()"
             title="Step 2: Recite &amp; master your full poem and prepare MP3, IG Post PNG, and Reel MP4 for download"
-            class="flex-1 lg:flex-none btn-amber-hero py-2 px-4 rounded-full font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-lg transition font-serif-brand whitespace-nowrap">
-            <svg id="generateSpinner" class="hidden animate-spin w-4 h-4 text-[#FAF6EE]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+            class="flex-1 lg:flex-none min-w-0 btn-amber-hero py-2 px-3 sm:px-4 rounded-full font-bold text-[11px] sm:text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-lg transition font-serif-brand whitespace-nowrap">
+            <svg id="generateSpinner" class="hidden animate-spin w-4 h-4 text-[#FAF6EE] shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
               <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
               <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
             </svg>
-            <span id="generateBtnText">🎙️ Recite &amp; Generate Master</span>
+            <span id="generateBtnText" class="truncate">🎙️ Recite &amp; Generate Master</span>
           </button>
 
-          <button type="button" id="dockExportQuickBtn" onclick="openStudioSlideDrawer('publish')" title="Export Poetry Card, Reel or Publish to Instagram"
-            class="w-9 h-9 rounded-full deck-trigger-pill flex items-center justify-center text-sm cursor-pointer shrink-0">
-            📤
+          <button type="button" id="dockExportQuickBtn" onclick="openStudioSlideDrawer('publish')" aria-label="Publish or Export Card and Reel" title="Export Poetry Card, Reel or Publish to Instagram"
+            class="px-2.5 sm:px-3 py-2 rounded-full deck-trigger-pill flex items-center justify-center gap-1 text-[11px] font-mono font-bold cursor-pointer shrink-0 whitespace-nowrap">
+            <span aria-hidden="true">📤</span>
+            <span>Export</span>
           </button>
         </div>
 
@@ -903,17 +945,29 @@
   </div>
 
   <!-- ========================================================================= -->
-  <!-- SLIM RIGHT-EDGE VERTICAL TOOL RAIL (w-14, Desktop) & 420px SLIDE DRAWER   -->
+  <!-- LABELED RIGHT-EDGE TOOL RAIL (w-16, Desktop) & 420px SLIDE-OVER DRAWER     -->
   <!-- ========================================================================= -->
-  <aside id="studioEdgeRail" class="hidden md:flex fixed right-3 top-1/2 -translate-y-1/2 z-30 w-14 flex-col items-center gap-2 py-2.5 rounded-2xl studio-edge-rail" aria-label="Studio Power Tools Rail">
+  <aside id="studioEdgeRail" class="hidden md:flex fixed right-3 top-1/2 -translate-y-1/2 z-30 w-16 flex-col items-center gap-1.5 px-1.5 py-2.5 rounded-2xl studio-edge-rail" aria-label="Studio Power Tools Rail">
     <button type="button" id="edgeRailBtn-kalam" data-rail-tab="kalam" onclick="openStudioSlideDrawer('kalam')"
-      title="Starter Mehfil Library (5 Curated Scripts)" class="edge-rail-btn cursor-pointer text-base">📜</button>
+      title="Starter Mehfil Library (5 Curated Scripts)" class="edge-rail-btn cursor-pointer">
+      <span class="text-base leading-none" aria-hidden="true">📜</span>
+      <span class="edge-rail-label">Scripts</span>
+    </button>
     <button type="button" id="edgeRailBtn-talaffuz" data-rail-tab="talaffuz" onclick="openStudioSlideDrawer('talaffuz')"
-      title="Talaffuz X-Ray &amp; Pronunciation Tutor" class="edge-rail-btn cursor-pointer text-base">✨</button>
+      title="Talaffuz X-Ray &amp; Pronunciation Tutor" class="edge-rail-btn cursor-pointer">
+      <span class="text-base leading-none" aria-hidden="true">✨</span>
+      <span class="edge-rail-label">Talaffuz</span>
+    </button>
     <button type="button" id="edgeRailBtn-qafiya" data-rail-tab="qafiya" onclick="openStudioSlideDrawer('qafiya')"
-      title="Qafiya &amp; Radif Studio" class="edge-rail-btn cursor-pointer text-base">🎵</button>
+      title="Qafiya &amp; Radif Studio" class="edge-rail-btn cursor-pointer">
+      <span class="text-base leading-none" aria-hidden="true">🎵</span>
+      <span class="edge-rail-label">Qafiya</span>
+    </button>
     <button type="button" id="edgeRailBtn-publish" data-rail-tab="publish" onclick="openStudioSlideDrawer('publish')"
-      title="Publish to Instagram / WhatsApp" class="edge-rail-btn cursor-pointer text-base">📤</button>
+      title="Publish to Instagram / WhatsApp" class="edge-rail-btn cursor-pointer">
+      <span class="text-base leading-none" aria-hidden="true">📤</span>
+      <span class="edge-rail-label">Publish</span>
+    </button>
   </aside>
 
   <!-- Slide-Over Backdrop + Frosted 420px Sheet -->
@@ -931,12 +985,12 @@
       </button>
     </div>
 
-    <!-- Compact 4-Tab Pill Strip -->
-    <div class="px-4 py-2 border-b border-[var(--studio-border)] flex items-center gap-1 overflow-x-auto scrollbar-none text-[10px] font-mono shrink-0">
-      <button type="button" id="drawerTabBtn-kalam" onclick="openStudioSlideDrawer('kalam')" class="px-2.5 py-1 rounded-full border border-[var(--studio-border)] cursor-pointer whitespace-nowrap">📜 Scripts</button>
-      <button type="button" id="drawerTabBtn-talaffuz" onclick="openStudioSlideDrawer('talaffuz')" class="px-2.5 py-1 rounded-full border border-[var(--studio-border)] cursor-pointer whitespace-nowrap">✨ Talaffuz</button>
-      <button type="button" id="drawerTabBtn-qafiya" onclick="openStudioSlideDrawer('qafiya')" class="px-2.5 py-1 rounded-full border border-[var(--studio-border)] cursor-pointer whitespace-nowrap">🎵 Qafiya</button>
-      <button type="button" id="drawerTabBtn-publish" onclick="openStudioSlideDrawer('publish')" class="px-2.5 py-1 rounded-full border border-[var(--studio-border)] cursor-pointer whitespace-nowrap">📤 Publish</button>
+    <!-- Compact 4-Tab Equal-Grid Strip (Zero horizontal clipping on narrow phones) -->
+    <div class="px-3 sm:px-4 py-2 border-b border-[var(--studio-border)] grid grid-cols-4 gap-1.5 text-[10px] font-mono shrink-0">
+      <button type="button" id="drawerTabBtn-kalam" onclick="openStudioSlideDrawer('kalam')" class="min-h-[36px] px-1 py-1 rounded-xl border border-[var(--studio-border)] cursor-pointer flex items-center justify-center gap-1 min-w-0"><span aria-hidden="true">📜</span><span class="truncate">Scripts</span></button>
+      <button type="button" id="drawerTabBtn-talaffuz" onclick="openStudioSlideDrawer('talaffuz')" class="min-h-[36px] px-1 py-1 rounded-xl border border-[var(--studio-border)] cursor-pointer flex items-center justify-center gap-1 min-w-0"><span aria-hidden="true">✨</span><span class="truncate">Talaffuz</span></button>
+      <button type="button" id="drawerTabBtn-qafiya" onclick="openStudioSlideDrawer('qafiya')" class="min-h-[36px] px-1 py-1 rounded-xl border border-[var(--studio-border)] cursor-pointer flex items-center justify-center gap-1 min-w-0"><span aria-hidden="true">🎵</span><span class="truncate">Qafiya</span></button>
+      <button type="button" id="drawerTabBtn-publish" onclick="openStudioSlideDrawer('publish')" class="min-h-[36px] px-1 py-1 rounded-xl border border-[var(--studio-border)] cursor-pointer flex items-center justify-center gap-1 min-w-0"><span aria-hidden="true">📤</span><span class="truncate">Publish</span></button>
     </div>
 
     <!-- Drawer Content Panels -->
@@ -1198,7 +1252,7 @@
               <textarea id="stageDualOriginalText" rows="2" readonly
                 class="w-full overflow-y-auto custom-scrollbar poetry-font text-[#4A3D33] text-[14px] leading-relaxed bg-[#FAF6EE] border border-[#D6C7B2]/80 rounded px-2 py-1 outline-none resize-none"></textarea>
             </div>
-            <textarea id="modalLyricsBox" rows="4"
+            <textarea id="modalLyricsBox" rows="4" dir="auto"
               oninput="onStageLyricsEdited(this.value)"
               placeholder="Edit any word, nuqta, or line here and click Re-recite..."
               class="w-full max-h-36 min-h-[5.5rem] overflow-y-auto custom-scrollbar poetry-font text-[#1F1A17] text-[17px] leading-[1.85rem] text-center italic bg-[#FAF6EE]/65 focus:bg-[#FCF9F2] border border-[#D6C7B2]/80 focus:border-[#9A3412] rounded-lg px-2.5 py-1.5 outline-none resize-y"></textarea>
@@ -1286,7 +1340,7 @@
           </span>
         </div>
 
-        <audio id="audioPlayer" class="hidden"></audio>
+        <audio id="audioPlayer" playsinline webkit-playsinline preload="metadata" class="hidden"></audio>
       </div>
 
       <!-- Compact Rhythmic Cadence Telemetry Section -->
@@ -1460,6 +1514,25 @@
             <span>📤</span>
             <span class="truncate">Publish to IG</span>
           </button>
+        </div>
+
+        <!-- Quick Native Share Row (iOS / Android Share Sheet + Desktop Link/Download Fallback) -->
+        <div class="flex items-center justify-between gap-2 flex-wrap pt-1 text-[10px] font-mono">
+          <span class="text-[#7A6858] font-semibold">📲 Share directly on Phone / WhatsApp / Reels:</span>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" id="shareReelBtn" onclick="shareSocialAsset('reel')"
+              class="px-2.5 py-1 rounded-lg bg-[#F2E8DA] hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#D6C7B2] font-bold cursor-pointer transition">
+              📲 Share Reel
+            </button>
+            <button type="button" id="sharePostPngBtn" onclick="shareSocialAsset('card')"
+              class="px-2.5 py-1 rounded-lg bg-[#F2E8DA] hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#D6C7B2] font-bold cursor-pointer transition">
+              🖼️ Share Card
+            </button>
+            <button type="button" id="shareMasterMp3Btn" onclick="shareSocialAsset('audio')"
+              class="px-2.5 py-1 rounded-lg bg-[#F2E8DA] hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#D6C7B2] font-bold cursor-pointer transition">
+              🎵 Share Audio
+            </button>
+          </div>
         </div>
 
         <!-- Direct Publish to Instagram & WhatsApp Drawer -->
@@ -1874,14 +1947,36 @@
     </div>
   </dialog>
 
-  <!-- Hidden background players -->
-  <audio id="quickSampleAudio" class="hidden"></audio>
-  <audio id="soundscapePreviewPlayer" class="hidden"></audio>
-  <audio id="wordPreviewPlayer" class="hidden"></audio>
+  <!-- iOS Safari Add-to-Home-Screen Helper Dialog -->
+  <dialog id="iosInstallModal" closedby="any" aria-labelledby="iosInstallModalTitle"
+    class="m-auto w-[calc(100vw-1.5rem)] max-w-sm rounded-2xl border border-[#D6C7B2] bg-[#FAF6EE] text-[#1F1A17] p-0 shadow-2xl">
+    <div class="p-4 sm:p-5 space-y-3 text-xs font-mono">
+      <div class="flex items-center justify-between gap-2 pb-2 border-b border-[#D6C7B2]">
+        <h2 id="iosInstallModalTitle" class="text-sm font-bold font-serif-brand text-[#9A3412]">📲 Install Mehfil Voice Studio</h2>
+        <button type="button" onclick="closeIosInstallModal()" aria-label="Close Install Guide"
+          class="px-2 py-1 rounded-lg bg-[#F2E8DA] text-[#7A6858] hover:text-[#1F1A17] cursor-pointer">✕</button>
+      </div>
+      <p class="leading-relaxed text-[#4A3D33]">Install Mehfil Studio on your iPhone or iPad Home Screen for full-screen studio writing &amp; recitation:</p>
+      <ol class="space-y-2 text-[#1F1A17] list-decimal list-inside">
+        <li>Tap the <strong>Share</strong> icon (square with upward arrow) in Safari’s bar.</li>
+        <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+        <li>Tap <strong>Add</strong> in the top-right corner.</li>
+      </ol>
+      <button type="button" onclick="closeIosInstallModal()"
+        class="w-full py-2.5 rounded-xl btn-amber-hero font-bold text-xs font-serif-brand cursor-pointer">
+        Got It
+      </button>
+    </div>
+  </dialog>
 
-  <script src="/static/app.js?v=15.2" defer></script>
+  <!-- Hidden background players (playsinline for iOS Safari) -->
+  <audio id="quickSampleAudio" playsinline webkit-playsinline preload="metadata" class="hidden"></audio>
+  <audio id="soundscapePreviewPlayer" playsinline webkit-playsinline preload="metadata" class="hidden"></audio>
+  <audio id="wordPreviewPlayer" playsinline webkit-playsinline preload="metadata" class="hidden"></audio>
+
+  <script src="/static/app.js?v=16.0" defer></script>
   <script src="/static/saas_studio.js?v=2.3" defer></script>
-  <script src="/static/script_studio.js?v=1.4" defer></script>
-  <script src="/static/ime_keyboard.js?v=1.3" defer></script>
+  <script src="/static/script_studio.js?v=1.5" defer></script>
+  <script src="/static/ime_keyboard.js?v=1.4" defer></script>
 </body>
 </html>

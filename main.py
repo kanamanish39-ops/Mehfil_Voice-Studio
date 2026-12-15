@@ -177,6 +177,7 @@ class CacheAndSecurityHeadersMiddleware:
                     or has_set_cookie
                     or path == "/"
                     or path == "/static/index.html"
+                    or path == "/sw.js"
                     or path.startswith("/static/output/")
                     or path.startswith("/exports/")
                     or path.startswith("/api/auth/")
@@ -185,6 +186,8 @@ class CacheAndSecurityHeadersMiddleware:
                     headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
                     headers["Pragma"] = "no-cache"
                     headers["Expires"] = "0"
+                elif path == "/manifest.webmanifest" or path == "/apple-touch-icon.png" or path.startswith("/icons/"):
+                    headers["Cache-Control"] = "public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800"
                 elif path.startswith("/static/"):
                     qs_parts = query_bytes.split(b"&") if query_bytes else []
                     has_v = any(p == b"v" or p.startswith(b"v=") for p in qs_parts)
@@ -463,6 +466,45 @@ async def serve_index():
     if not index_file.exists():
         return HTMLResponse("<h1>Mehfil Voice Studio: static/index.html not found</h1>", status_code=404)
     return FileResponse(str(index_file))
+
+
+@app.api_route("/manifest.webmanifest", methods=["GET", "HEAD"])
+async def serve_webmanifest():
+    mf = STATIC_DIR / "manifest.webmanifest"
+    if not mf.is_file():
+        raise HTTPException(status_code=404, detail="manifest.webmanifest not found")
+    return FileResponse(str(mf), media_type="application/manifest+json")
+
+
+@app.api_route("/sw.js", methods=["GET", "HEAD"])
+async def serve_service_worker():
+    sw = STATIC_DIR / "sw.js"
+    if not sw.is_file():
+        raise HTTPException(status_code=404, detail="sw.js not found")
+    return FileResponse(
+        str(sw),
+        media_type="application/javascript",
+        headers={"Service-Worker-Allowed": "/"},
+    )
+
+
+@app.api_route("/apple-touch-icon.png", methods=["GET", "HEAD"])
+async def serve_root_apple_touch_icon():
+    icon_file = STATIC_DIR / "icons" / "apple-touch-icon.png"
+    if not icon_file.is_file():
+        raise HTTPException(status_code=404, detail="apple-touch-icon.png not found")
+    return FileResponse(str(icon_file), media_type="image/png")
+
+
+@app.api_route("/icons/{icon_name}", methods=["GET", "HEAD"])
+async def serve_pwa_icon(icon_name: str):
+    safe_name = Path(icon_name).name
+    if safe_name not in ("icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"):
+        raise HTTPException(status_code=404, detail="Icon not found")
+    icon_file = STATIC_DIR / "icons" / safe_name
+    if not icon_file.is_file():
+        raise HTTPException(status_code=404, detail="Icon file missing")
+    return FileResponse(str(icon_file), media_type="image/png")
 
 @app.get("/api/config")
 async def get_config():

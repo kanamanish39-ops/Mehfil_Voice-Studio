@@ -80,9 +80,12 @@ html[data-studio-emotion="fearful"] { --aura-color: #64748B; }
 }
 
 html {
+  background-color: var(--canvas-bg);
   overflow-x: clip;
   scroll-padding-top: 4.5rem;
   scroll-padding-bottom: 8rem;
+  -webkit-text-size-adjust: 100%;
+  touch-action: manipulation;
 }
 
 body {
@@ -93,6 +96,8 @@ body {
   background-attachment: scroll;
   min-height: 100vh;
   min-block-size: 100dvh;
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
   overflow-x: clip;
   overflow-wrap: break-word;
   transition: background-color 0.2s ease, color 0.2s ease;
@@ -114,10 +119,14 @@ body {
   background-attachment: scroll;
 }
 
-/* Sticky Studio Navbar */
+/* Sticky Studio Navbar + Notch Safe Area */
 .studio-navbar {
   background-color: var(--header-bg);
   border-color: var(--studio-border);
+}
+
+.studio-safe-header {
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 /* Hide scrollbars cleanly on horizontal swipeable strips */
@@ -170,60 +179,86 @@ body {
   border-radius: 0.75rem;
 }
 
-/* Paste Shayari 1-Column / 2-Column Split Layout + Editorial Manuscript Typography */
+/* Paste Shayari 1-Column / Mobile Tabbed Single-Tall-Pane / 2-Column Split Layout + >=16px Typography */
 .shayari-columns-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: 0.75rem;
   container: shayari-grid / inline-size;
-  --editor-font-size: clamp(1.375rem, 1.24rem + 0.42cqi, 1.5625rem);
-  --editor-urdu-font-size: clamp(1.4375rem, 1.28rem + 0.45cqi, 1.625rem);
-  --editor-line-height: 2.0;
-  --editor-rule-step: 2em;
-  --editor-urdu-line-height: 2.55;
-  --editor-pad-y: 22px;
-  --editor-pad-x: 26px;
-}
-
-.shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)) {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  --editor-font-size: clamp(1.125rem, 0.98rem + 0.35cqi, 1.3125rem);
-  --editor-urdu-font-size: clamp(1.25rem, 1.08rem + 0.4cqi, 1.4375rem);
+  --editor-font-size: clamp(1rem, 0.98rem + 0.35cqi, 1.25rem);
+  --editor-urdu-font-size: clamp(1.125rem, 1.05rem + 0.42cqi, 1.4375rem);
   --editor-line-height: 2.0;
   --editor-rule-step: 2em;
   --editor-urdu-line-height: 2.55;
   --editor-pad-y: 16px;
-  --editor-pad-x: 20px;
+  --editor-pad-x: 18px;
 }
 
-@media (min-width: 640px) {
-  .shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)) {
+.shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)),
+.shayari-columns-grid.is-split {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  --editor-font-size: clamp(1rem, 0.96rem + 0.3cqi, 1.1875rem);
+  --editor-urdu-font-size: clamp(1.125rem, 1.02rem + 0.38cqi, 1.375rem);
+  --editor-line-height: 2.0;
+  --editor-rule-step: 2em;
+  --editor-urdu-line-height: 2.55;
+  --editor-pad-y: 14px;
+  --editor-pad-x: 16px;
+}
+
+@media (min-width: 768px) {
+  .shayari-columns-grid {
+    --editor-pad-y: 20px;
+    --editor-pad-x: 24px;
+  }
+
+  .shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)),
+  .shayari-columns-grid.is-split {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: minmax(0, 1fr);
-  }
-}
-
-@supports not selector(:has(*)) {
-  .shayari-columns-grid.is-split {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto;
-    --editor-font-size: clamp(1.125rem, 0.98rem + 0.35cqi, 1.3125rem);
-    --editor-urdu-font-size: clamp(1.25rem, 1.08rem + 0.4cqi, 1.4375rem);
-    --editor-line-height: 2.0;
-    --editor-rule-step: 2em;
-    --editor-urdu-line-height: 2.55;
     --editor-pad-y: 16px;
     --editor-pad-x: 20px;
   }
+}
 
-  @media (min-width: 640px) {
-    .shayari-columns-grid.is-split {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      grid-template-rows: minmax(0, 1fr);
-    }
+/* Mobile (< 768px): Show segmented Write Poem | Audio Script switcher cleanly without stacking tiny boxes */
+@media (max-width: 767px) {
+  #illuminatedFolioShell:has(#shayariColumnsGrid.is-split) #mobileEditorTabs,
+  #mobileEditorTabs.is-visible {
+    display: grid;
   }
+
+  #shayariColumnsGrid.is-split[data-mobile-tab="write"] #hinglishSourcePane {
+    display: flex;
+  }
+  #shayariColumnsGrid.is-split[data-mobile-tab="write"] #hinglishConvertedPane {
+    display: none !important;
+  }
+
+  #shayariColumnsGrid.is-split[data-mobile-tab="audio"] #hinglishSourcePane {
+    display: none !important;
+  }
+  #shayariColumnsGrid.is-split[data-mobile-tab="audio"] #hinglishConvertedPane {
+    display: flex;
+  }
+}
+
+.hinglish-mirror-pill {
+  background-color: #FAF6EE;
+  border-color: #D6C7B2;
+  color: #4A3D33;
+}
+.hinglish-mirror-pill:hover {
+  background-color: #F2E8DA;
+  border-color: #9A3412;
+  color: #7C2D12;
+}
+.hinglish-mirror-pill.is-active {
+  background-color: #9A3412 !important;
+  border-color: #9A3412 !important;
+  color: #FAF6EE !important;
 }
 
 .shayari-pane-header:not(.hidden) {
@@ -1011,15 +1046,26 @@ input:user-invalid, select:user-invalid {
 }
 
 .edge-rail-btn {
-  width: 38px;
-  height: 38px;
+  width: 52px;
+  min-height: 48px;
+  padding: 4px 2px;
   border-radius: 0.85rem;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 2px;
   color: var(--studio-muted);
   border: 1px solid transparent;
   transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.15s ease;
+}
+
+.edge-rail-label {
+  font-size: 9px;
+  line-height: 1.05;
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .edge-rail-btn:hover,
@@ -1044,14 +1090,14 @@ input:user-invalid, select:user-invalid {
   transform: translateX(0);
 }
 
-/* Generous poetry canvas with script-safe vertical breathing room */
+/* Generous poetry canvas with script-safe vertical breathing room (6-8 lines visible on phones) */
 .shayari-columns-grid {
-  min-block-size: 270px;
+  min-block-size: 240px;
 }
 
 .shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)),
 .shayari-columns-grid.is-split {
-  min-block-size: 290px;
+  min-block-size: 245px;
 }
 
 @media (min-width: 1024px) {
@@ -1068,14 +1114,28 @@ input:user-invalid, select:user-invalid {
   color: #221812;
 }
 
-/* Safe-area spacing & 44px touch-friendly minimum hit targets on mobile / coarse pointers */
+/* Safe-area spacing, zero accidental zoom & 44px touch-friendly targets on mobile / coarse pointers */
+button,
+[role="tab"],
+.deck-trigger-pill,
+.ime-key {
+  touch-action: manipulation;
+}
+
 @media (max-width: 1023px), (pointer: coarse) {
-  :where(#reciteActionsBlock button, #poetryLineScopeBar button, #scriptLanguageToolbar button, header button) {
-    min-block-size: 38px;
+  :where(#reciteActionsBlock button, #mobileStudioNavBar button, #mobileEditorTabs button, #folioToolsDrawer button, header button) {
+    min-block-size: 40px;
   }
 
-  #reciteActionsBlock > div:first-child button {
+  #reciteActionsBlock button,
+  #mobileStudioNavBar button,
+  #mobileEditorTabs button {
     min-block-size: 44px;
+  }
+
+  #folioToolsDrawer button {
+    max-inline-size: 100%;
+    white-space: normal;
   }
 
   input[type="range"] {

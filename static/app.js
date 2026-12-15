@@ -651,7 +651,34 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   if (typeof syncBroadcastDeckUI === "function") syncBroadcastDeckUI();
   if (typeof updateQafiyaAndFolioStrip === "function") updateQafiyaAndFolioStrip();
+  if (typeof initPwaSupport === "function") initPwaSupport();
 });
+
+let isIosAudioUnlocked = false;
+function unlockIosAudioSynchronously() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx && !audioCtx) {
+      audioCtx = new Ctx();
+    }
+    if (audioCtx && audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
+      audioCtx.resume().catch(() => {});
+    }
+    if (!isIosAudioUnlocked && audioCtx) {
+      const silentBuf = audioCtx.createBuffer(1, 1, 22050);
+      const silentSrc = audioCtx.createBufferSource();
+      silentSrc.buffer = silentBuf;
+      silentSrc.connect(audioCtx.destination);
+      silentSrc.start(0);
+      isIosAudioUnlocked = true;
+    }
+  } catch (_) {}
+  ["audioPlayer", "quickSampleAudio", "soundscapePreviewPlayer", "wordPreviewPlayer"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.playsInline = true;
+  });
+}
+window.unlockIosAudioSynchronously = unlockIosAudioSynchronously;
 
 // =========================================================================
 // Locked Default Studio Theme (Dastangoi Ivory)
@@ -669,9 +696,9 @@ function autoResizePoetryEditor(el) {
     const convPane = document.getElementById("hinglishConvertedPane");
     const isSplit = Boolean(convPane && !convPane.classList.contains("hidden"));
     const isDesktop = window.matchMedia && window.matchMedia("(min-width: 1024px)").matches;
-    const isTabletPlus = window.matchMedia && window.matchMedia("(min-width: 640px)").matches;
-    const minH = isDesktop ? 320 : (isSplit && !isTabletPlus ? 190 : 250);
-    const maxH = isDesktop ? 520 : (isSplit && !isTabletPlus ? 290 : 410);
+    const isTabletPlus = window.matchMedia && window.matchMedia("(min-width: 768px)").matches;
+    const minH = isDesktop ? 320 : (isTabletPlus ? 255 : 235);
+    const maxH = isDesktop ? 560 : (isTabletPlus ? 440 : 380);
 
     const targets = [el];
     if (isSplit) {
@@ -1326,6 +1353,7 @@ function selectVoice(voiceId) {
 
 async function auditionVoiceCharacterSample(voiceId, btnEl, event) {
   if (event) event.stopPropagation();
+  unlockIosAudioSynchronously();
   const targetId = resolveCanonicalVoiceId(voiceId);
 
   if (voiceSampleAuditionAudio) {
@@ -1362,6 +1390,7 @@ async function auditionVoiceCharacterSample(voiceId, btnEl, event) {
     const blob = await res.blob();
     const objUrl = URL.createObjectURL(blob);
     const audio = new Audio(objUrl);
+    audio.playsInline = true;
     voiceSampleAuditionAudio = audio;
 
     const cleanup = () => {
@@ -1704,11 +1733,13 @@ function updateSoundscapeVolumeBadge(fromUser = false) {
 }
 
 function previewSoundscape() {
+  unlockIosAudioSynchronously();
   const select = document.getElementById("soundscapeSelect");
   const player = document.getElementById("soundscapePreviewPlayer");
   const icon = document.getElementById("bgmTestIcon");
   const btn = document.getElementById("testBgmBtn");
   if (!select || !player) return;
+  player.playsInline = true;
 
   const soundscapeId = select.value;
   if (soundscapeId === "none") {
@@ -2070,6 +2101,7 @@ function updateReciteScopeUI() {
   const hearBtn = document.getElementById("quickHearScopeBtn");
   const clearBtn = document.getElementById("clearScopeBtn");
   const sampleTextEl = document.getElementById("sampleBtnText");
+  const sampleShortEl = document.getElementById("sampleBtnShortText");
   const genTextEl = document.getElementById("generateBtnText");
   const sampleBtn = document.getElementById("sampleBtn");
   const genBtn = document.getElementById("generateBtn");
@@ -2098,6 +2130,11 @@ function updateReciteScopeUI() {
       ? `Sample Line ${reciteLineScope.lineIndex + 1}`
       : (reciteLineScope.mode === "selection" ? "Sample Selected" : "Sample Full Poem");
   }
+  if (sampleShortEl && (!sampleBtn || !sampleBtn.disabled)) {
+    sampleShortEl.innerText = reciteLineScope.mode === "line"
+      ? `Sample L${reciteLineScope.lineIndex + 1}`
+      : (reciteLineScope.mode === "selection" ? "Sample Sel" : "Sample");
+  }
   if (genTextEl && (!genBtn || !genBtn.disabled)) {
     genTextEl.innerText = reciteLineScope.mode === "line"
       ? `🎙️ Recite Line ${reciteLineScope.lineIndex + 1}`
@@ -2118,10 +2155,23 @@ function setSplitColumnsVisible(isSplit) {
   const grid = document.getElementById("shayariColumnsGrid");
   const convertedPane = document.getElementById("hinglishConvertedPane");
   const sourceHeader = document.getElementById("hinglishSourceHeader");
+  const mobileTabs = document.getElementById("mobileEditorTabs");
 
-  if (grid) grid.classList.toggle("is-split", isSplit);
+  if (grid) {
+    grid.classList.toggle("is-split", isSplit);
+    if (!isSplit) {
+      grid.dataset.mobileTab = "write";
+    }
+  }
   if (convertedPane) convertedPane.classList.toggle("hidden", !isSplit);
   if (sourceHeader) sourceHeader.classList.toggle("hidden", !isSplit);
+  if (mobileTabs) {
+    mobileTabs.classList.toggle("hidden", !isSplit);
+    mobileTabs.classList.toggle("is-visible", isSplit);
+  }
+  if (!isSplit && typeof setMobileEditorTab === "function") {
+    setMobileEditorTab("write", { skipResize: true });
+  }
 
   syncSplitEditorTypography(isSplit);
 }
@@ -2159,59 +2209,57 @@ function syncSplitEditorTypography(forceSplitState = null) {
 
   if (!isSplit) {
     if (longestLine > 64 || totalLines > 14) {
-      grid.style.setProperty("--editor-font-size", "14.5px");
-      grid.style.setProperty("--editor-urdu-font-size", "15.5px");
-      grid.style.setProperty("--editor-line-height", "26px");
-      grid.style.setProperty("--editor-pad-y", "9px");
-      grid.dataset.editorFontPx = "14.5";
-      grid.dataset.editorLinePx = "26";
+      grid.style.setProperty("--editor-font-size", "16px");
+      grid.style.setProperty("--editor-urdu-font-size", "18px");
+      grid.style.setProperty("--editor-line-height", "28px");
+      grid.style.setProperty("--editor-pad-y", "12px");
+      grid.dataset.editorFontPx = "16";
+      grid.dataset.editorLinePx = "28";
     } else {
-      grid.style.removeProperty("--editor-font-size");
-      grid.style.removeProperty("--editor-urdu-font-size");
-      grid.style.removeProperty("--editor-line-height");
-      grid.style.removeProperty("--editor-pad-y");
-      grid.dataset.editorFontPx = "auto";
-      grid.dataset.editorLinePx = "30";
+      grid.style.setProperty("--editor-font-size", "17px");
+      grid.style.setProperty("--editor-urdu-font-size", "19px");
+      grid.style.setProperty("--editor-line-height", "32px");
+      grid.style.setProperty("--editor-pad-y", "16px");
+      grid.dataset.editorFontPx = "17";
+      grid.dataset.editorLinePx = "32";
     }
+    const rawEl = document.getElementById("rawInput");
+    if (rawEl) autoResizePoetryEditor(rawEl);
     return;
   }
 
-  let fontPx = 14;
-  let urduPx = 15.5;
-  let linePx = 24;
+  let fontPx = 16;
+  let urduPx = 18;
+  let linePx = 28;
 
-  if (longestLine <= 30 && totalLines <= 6) {
-    fontPx = 15;
-    urduPx = 16.5;
-    linePx = 26;
-  } else if (longestLine <= 42 && totalLines <= 10) {
-    fontPx = 14;
-    urduPx = 15.5;
-    linePx = 24;
-  } else if (longestLine <= 56 && totalLines <= 14) {
-    fontPx = 13;
-    urduPx = 14.5;
-    linePx = 22;
+  if (longestLine <= 34 && totalLines <= 8) {
+    fontPx = 17.5;
+    urduPx = 19.5;
+    linePx = 31;
+  } else if (longestLine <= 48 && totalLines <= 12) {
+    fontPx = 16.5;
+    urduPx = 18.5;
+    linePx = 29;
   } else {
-    fontPx = 12.25;
-    urduPx = 13.75;
-    linePx = 21;
+    fontPx = 16;
+    urduPx = 18;
+    linePx = 28;
   }
 
   const gridWidth = grid.clientWidth || 0;
-  if (gridWidth > 0) {
-    const colWidth = gridWidth >= 640 ? (gridWidth - 10) / 2 : gridWidth;
-    if (colWidth < 390) {
-      fontPx = Math.max(12, fontPx - 0.75);
-      urduPx = Math.max(13, urduPx - 0.75);
-      linePx = Math.max(20, linePx - 1);
+  if (gridWidth >= 768) {
+    const colWidth = (gridWidth - 12) / 2;
+    if (colWidth < 400) {
+      fontPx = Math.max(16, fontPx - 0.5);
+      urduPx = Math.max(18, urduPx - 0.5);
+      linePx = Math.max(28, linePx - 1);
     }
   }
 
   grid.style.setProperty("--editor-font-size", `${fontPx}px`);
   grid.style.setProperty("--editor-urdu-font-size", `${urduPx}px`);
   grid.style.setProperty("--editor-line-height", `${linePx}px`);
-  grid.style.setProperty("--editor-pad-y", "8px");
+  grid.style.setProperty("--editor-pad-y", "12px");
   grid.dataset.editorFontPx = String(fontPx);
   grid.dataset.editorUrduFontPx = String(urduPx);
   grid.dataset.editorLinePx = String(linePx);
@@ -2262,7 +2310,55 @@ async function inspectAutoConvertedNuqtaScript() {
       await refreshTutorXray();
     }
   }
+  if (typeof setMobileEditorTab === "function") {
+    setMobileEditorTab("audio");
+  }
 }
+
+function toggleFolioToolsDrawer(forceState = null) {
+  const drawer = document.getElementById("folioToolsDrawer");
+  const btn = document.getElementById("folioToolsToggleBtn");
+  const chev = document.getElementById("folioToolsChevron");
+  if (!drawer) return;
+  const open = (typeof forceState === "boolean") ? forceState : drawer.classList.contains("hidden");
+  drawer.classList.toggle("hidden", !open);
+  if (btn) btn.setAttribute("aria-expanded", String(open));
+  if (chev) chev.textContent = open ? "▴" : "▾";
+}
+window.toggleFolioToolsDrawer = toggleFolioToolsDrawer;
+
+function setMobileEditorTab(tabKey, opts = {}) {
+  const clean = (tabKey === "audio") ? "audio" : "write";
+  const grid = document.getElementById("shayariColumnsGrid");
+  if (grid) grid.dataset.mobileTab = clean;
+
+  const wBtn = document.getElementById("mobileTabWriteBtn");
+  const aBtn = document.getElementById("mobileTabAudioBtn");
+  [
+    { el: wBtn, active: clean === "write" },
+    { el: aBtn, active: clean === "audio" },
+  ].forEach(({ el, active }) => {
+    if (!el) return;
+    el.setAttribute("aria-selected", active ? "true" : "false");
+    el.classList.toggle("bg-[#9A3412]", active);
+    el.classList.toggle("text-[#FAF6EE]", active);
+    el.classList.toggle("shadow-xs", active);
+    el.classList.toggle("text-[#4A3D33]", !active);
+  });
+
+  if (!opts.skipResize) {
+    const targetBoxId = clean === "write"
+      ? "rawInput"
+      : (hinglishTargetLang === "urdu"
+        ? "convertedUrduText"
+        : ((visualHinglishMirrorOpen && sourceMirrorMode === "hindi") ? "convertedHinglishText" : "convertedHindiText"));
+    const box = document.getElementById(targetBoxId);
+    if (box && typeof autoResizePoetryEditor === "function") {
+      autoResizePoetryEditor(box);
+    }
+  }
+}
+window.setMobileEditorTab = setMobileEditorTab;
 
 async function inspectStageAutoConvertedNuqtaScript() {
   const targetMode = (hinglishTargetLang === "urdu") ? "urdu" : "hindi";
@@ -2296,13 +2392,12 @@ function updateHinglishTargetUI() {
   if (rHindi) rHindi.checked = (target === "hindi");
   if (rUrdu) rUrdu.checked = (target === "urdu");
 
-  const showHgVisual = (sourceMirrorMode === "hindi" && target === "hindi" && visualHinglishMirrorOpen);
+  const showHgVisual = (sourceMirrorMode === "hindi" && target !== "urdu" && visualHinglishMirrorOpen);
   const mirrorBtn = document.getElementById("hinglishVisualMirrorBtn");
   if (mirrorBtn) {
     mirrorBtn.classList.toggle("hidden", sourceMirrorMode !== "hindi");
     mirrorBtn.setAttribute("aria-pressed", showHgVisual ? "true" : "false");
-    mirrorBtn.classList.toggle("bg-[#9A3412]", showHgVisual);
-    mirrorBtn.classList.toggle("text-[#FAF6EE]", showHgVisual);
+    mirrorBtn.classList.toggle("is-active", showHgVisual);
   }
 
   const hiBox = document.getElementById("convertedHindiText");
@@ -2312,17 +2407,11 @@ function updateHinglishTargetUI() {
   if (urBox) urBox.classList.toggle("hidden", target !== "urdu");
   if (hgBox) hgBox.classList.toggle("hidden", !showHgVisual);
 
-  const badge = document.getElementById("hinglishActiveScriptBadge");
-  if (badge) {
-    if (sourceMirrorMode === "hindi") {
-      badge.innerText = target === "urdu"
-        ? "🌙 اردو (Urdu Audio Active)"
-        : (showHgVisual ? "🔤 Hinglish Display (हिंदी Audio)" : "🇮🇳 हिंदी (Devanagari Audio)");
-    } else {
-      badge.innerText = target === "urdu"
-        ? "● اردو (Urdu Audio)"
-        : "● हिंदी (Devanagari Audio)";
-    }
+  const mobileTabPill = document.getElementById("mobileTabAudioLangPill");
+  if (mobileTabPill) {
+    mobileTabPill.textContent = (target === "urdu")
+      ? "اردو"
+      : (showHgVisual ? "Hinglish" : "हिंदी");
   }
 
   syncHinglishAutoConvertPills();
@@ -2335,7 +2424,9 @@ function updateHinglishTargetUI() {
 function setHinglishReciteTarget(lang) {
   const cleanLang = (lang === "urdu") ? "urdu" : "hindi";
   hinglishTargetLang = cleanLang;
-  if (sourceMirrorMode === "hindi" && cleanLang === "hindi") {
+  if (cleanLang === "urdu") {
+    visualHinglishMirrorOpen = false;
+  } else if (sourceMirrorMode === "hindi") {
     visualHinglishMirrorOpen = false;
   }
   if (sourceMirrorMode !== "hindi") {
@@ -2345,6 +2436,15 @@ function setHinglishReciteTarget(lang) {
   }
   updateHinglishTargetUI();
   syncVoiceEngineToActiveScript({ render: true });
+  const urBox = document.getElementById("convertedUrduText");
+  const rawEl = document.getElementById("rawInput");
+  if (cleanLang === "urdu" && urBox && !urBox.value.trim() && rawEl && rawEl.value.trim()) {
+    if (isHinglishInputText(rawEl.value)) {
+      transliterateHinglishNow(rawEl.value);
+    } else if (isHindiDevanagariText(rawEl.value)) {
+      syncReverseHindiNow(rawEl.value, "raw_hindi");
+    }
+  }
   if (window.HindustaniKeyboardIME && typeof window.HindustaniKeyboardIME.refreshActiveDock === "function") {
     window.HindustaniKeyboardIME.clearManualOverride("main");
     window.HindustaniKeyboardIME.refreshActiveDock();
@@ -2668,10 +2768,10 @@ function onRawScriptChanged(text) {
     sourceMirrorMode = "hindi";
     _applySourceHeaderLabels("hindi");
     setSplitColumnsVisible(true);
-    visualHinglishMirrorOpen = (hinglishTargetLang !== "urdu");
     if (prevMode !== "hindi") {
       hinglishTargetLang = "hindi";
     }
+    visualHinglishMirrorOpen = (hinglishTargetLang !== "urdu");
     updateHinglishTargetUI();
     const hiBox = document.getElementById("convertedHindiText");
     if (hiBox && document.activeElement !== hiBox) {
@@ -3653,6 +3753,7 @@ function closeMiniPlayerDock() {
 
 // Main Speech Synthesis Action
 async function generateSpeech(optionsOrBypass = true) {
+  unlockIosAudioSynchronously();
   const rawText = document.getElementById("rawInput").value.trim();
 
   if (!rawText) {
@@ -5243,6 +5344,7 @@ async function quickFillStageFix(word, pron) {
 let quickSampleAudioObj = null;
 
 async function sampleRecitation() {
+  unlockIosAudioSynchronously();
   const rawText = document.getElementById("rawInput")?.value?.trim() || "";
   if (!rawText) {
     showErrorToast("Please paste your shayari first to preview a sample.");
@@ -5339,6 +5441,7 @@ async function sampleRecitation() {
       audio.id = "quickSampleAudio";
       document.body.appendChild(audio);
     }
+    audio.playsInline = true;
     quickSampleAudioObj = audio;
 
     const urlJoin = sampleUrl.includes("?") ? "&" : "?";
@@ -6608,6 +6711,83 @@ async function exportAndDownloadReel() {
   }
 }
 
+async function shareSocialAsset(kind = "reel") {
+  try {
+    const text = (typeof getExportShayariText === "function" ? getExportShayariText() : "") || "Mehfil Voice Studio";
+    const shareTitle = "Mehfil Voice Studio";
+    let fileToShare = null;
+    let fallbackUrl = null;
+    let fallbackFilename = "mehfil_asset";
+
+    if (kind === "card") {
+      const aspect = typeof window.getSelectedCardAspectRatio === "function" ? window.getSelectedCardAspectRatio() : "9:16";
+      const cardW = 1080;
+      const cardH = aspect === "4:5" ? 1350 : 1920;
+      const offscreen = document.createElement("canvas");
+      await renderSocialCardCanvas(offscreen, cardW, cardH, "card");
+      const blob = await new Promise((resolve) => offscreen.toBlob(resolve, "image/png"));
+      if (blob) {
+        fallbackFilename = `mehfil_card_${aspect.replace(":", "x")}.png`;
+        fileToShare = new File([blob], fallbackFilename, { type: "image/png" });
+      }
+    } else if (kind === "audio") {
+      const mp3Href = document.getElementById("downloadBtn")?.getAttribute("href");
+      if (!mp3Href || mp3Href === "#") {
+        throw new Error("Please recite first to generate Master MP3.");
+      }
+      fallbackUrl = mp3Href;
+      fallbackFilename = "shayari_voiceover.mp3";
+      try {
+        const resp = await fetch(mp3Href);
+        if (resp.ok) {
+          const blob = await resp.blob();
+          fileToShare = new File([blob], fallbackFilename, { type: blob.type || "audio/mpeg" });
+        }
+      } catch (_) {}
+    } else {
+      const data = await _ensureReelExported();
+      const reelUrl = data.download_url || data.reel_url;
+      fallbackUrl = reelUrl;
+      fallbackFilename = data.filename || "mehfil_reel.mp4";
+      try {
+        const resp = await fetch(reelUrl);
+        if (resp.ok) {
+          const blob = await resp.blob();
+          fileToShare = new File([blob], fallbackFilename, { type: "video/mp4" });
+        }
+      } catch (_) {}
+    }
+
+    if (navigator.share) {
+      if (fileToShare && navigator.canShare && navigator.canShare({ files: [fileToShare] })) {
+        await navigator.share({ title: shareTitle, text: text.slice(0, 140), files: [fileToShare] });
+        showFavToast("📲 Shared via native share sheet!", true);
+        return;
+      }
+      if (fallbackUrl) {
+        const absUrl = new URL(fallbackUrl, window.location.origin).href;
+        await navigator.share({ title: shareTitle, text: text.slice(0, 140), url: absUrl });
+        showFavToast("📲 Link shared!", true);
+        return;
+      }
+    }
+
+    if (fileToShare) {
+      const blobUrl = URL.createObjectURL(fileToShare);
+      _triggerBrowserDownload(blobUrl, fallbackFilename);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      showFavToast(`⬇ Saved ${fallbackFilename} (Web Share unavailable on this browser)`, true);
+    } else if (fallbackUrl) {
+      _triggerBrowserDownload(fallbackUrl, fallbackFilename);
+      showFavToast(`⬇ Downloaded ${fallbackFilename}`, true);
+    }
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+    showErrorToast(err?.message || "Could not share asset.");
+  }
+}
+window.shareSocialAsset = shareSocialAsset;
+
 async function downloadAllSocialAssets() {
   const allBtn = document.getElementById("downloadAllBtn");
   const allText = document.getElementById("downloadAllText");
@@ -7298,27 +7478,62 @@ async function resolvePendingTrainingWord(pendingId, action = "approve") {
   }
 }
 
+function _groupHinglishAlternates(alternates) {
+  const rawList = Array.isArray(alternates) ? alternates : [];
+  const groups = [];
+  const byPair = new Map();
+  rawList.forEach((alt) => {
+    if (!alt || !alt.current_hindi || !alt.alternate_hindi) return;
+    const key = `${alt.current_hindi}::${alt.alternate_hindi}`;
+    const lineNum = Number.isFinite(Number(alt.line_index)) ? Number(alt.line_index) + 1 : null;
+    const existing = byPair.get(key);
+    if (existing) {
+      existing.count += 1;
+      if (lineNum !== null && !existing.lines.includes(lineNum)) {
+        existing.lines.push(lineNum);
+      }
+      existing.items.push(alt);
+    } else {
+      const entry = {
+        ...alt,
+        count: 1,
+        lines: lineNum !== null ? [lineNum] : [],
+        items: [alt],
+      };
+      byPair.set(key, entry);
+      groups.push(entry);
+    }
+  });
+  return groups;
+}
+
 function renderHinglishAlternates(alternates) {
   const bar = document.getElementById("hinglishAlternatesBar");
   const pillsWrap = document.getElementById("hinglishAlternatesPills");
-  lastHinglishAlternates = Array.isArray(alternates) ? alternates : [];
+  const grouped = _groupHinglishAlternates(alternates);
+  lastHinglishAlternates = grouped;
   if (!bar || !pillsWrap) return;
 
-  if (!lastHinglishAlternates.length || sourceMirrorMode !== "hinglish") {
+  if (!grouped.length || sourceMirrorMode !== "hinglish") {
     bar.classList.add("hidden");
     pillsWrap.innerHTML = "";
     return;
   }
 
   bar.classList.remove("hidden");
-  pillsWrap.innerHTML = lastHinglishAlternates.map((alt, idx) => `
+  pillsWrap.innerHTML = grouped.map((alt, idx) => {
+    const lineNote = alt.lines && alt.lines.length ? ` (Lines ${alt.lines.join(", ")})` : "";
+    const countBadge = alt.count > 1 ? ` (${alt.count})` : "";
+    return `
     <button type="button" onclick="flipHinglishAlternate(${idx})"
-      title="Click to flip '${escapeHtmlAttr(alt.current_hindi)}' to '${escapeHtmlAttr(alt.alternate_hindi)}' and teach the model"
-      class="px-2 py-0.5 rounded-full bg-[#FCF9F2] hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#B45309]/45 font-bold cursor-pointer transition">
-      ${escapeHtml(alt.current_hindi)} ⇄ ${escapeHtml(alt.alternate_hindi)}
+      title="Click to flip '${escapeHtmlAttr(alt.current_hindi)}' to '${escapeHtmlAttr(alt.alternate_hindi)}'${escapeHtmlAttr(lineNote)} and teach the model"
+      class="px-2.5 py-1 rounded-full bg-[#FCF9F2] hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#B45309]/45 font-bold cursor-pointer transition whitespace-nowrap shrink-0">
+      ${escapeHtml(alt.current_hindi)} ⇄ ${escapeHtml(alt.alternate_hindi)}${escapeHtml(countBadge)}
     </button>
-  `).join("");
+  `;
+  }).join("");
 }
+window.renderHinglishAlternates = renderHinglishAlternates;
 
 async function flipHinglishAlternate(altIndex) {
   const alt = lastHinglishAlternates[altIndex];
@@ -7338,13 +7553,23 @@ async function flipHinglishAlternate(altIndex) {
     isProgrammaticScriptSync = false;
   }
 
-  // Flip pill state in place
+  // Flip grouped pill state in place
+  const flippedItems = Array.isArray(alt.items)
+    ? alt.items.map((item) => ({
+        ...item,
+        current_hindi: alt.alternate_hindi,
+        current_urdu: alt.alternate_urdu,
+        alternate_hindi: alt.current_hindi,
+        alternate_urdu: alt.current_urdu,
+      }))
+    : undefined;
   lastHinglishAlternates[altIndex] = {
     ...alt,
     current_hindi: alt.alternate_hindi,
     current_urdu: alt.alternate_urdu,
     alternate_hindi: alt.current_hindi,
     alternate_urdu: alt.current_urdu,
+    ...(flippedItems ? { items: flippedItems } : {}),
   };
   renderHinglishAlternates(lastHinglishAlternates);
 
@@ -7371,6 +7596,7 @@ async function flipHinglishAlternate(altIndex) {
   invalidateEmotionPlaybackCache(`Flipped '${alt.current_hindi} → ${alt.alternate_hindi}' & trained model.`);
   showFavToast(`🧠 Trained: '${alt.current_hindi} → ${alt.alternate_hindi}'`, true);
 }
+window.flipHinglishAlternate = flipHinglishAlternate;
 
 async function maybeCaptureHinglishEditDiff(prevHindi, newHindi, hinglishSource) {
   const oldLines = String(prevHindi || "").split(/\r?\n/);
@@ -7846,3 +8072,74 @@ function initBroadcastDeckAndDrawers() {
   syncDeckEqState();
   updateQafiyaAndFolioStrip({ includeBank: true });
 }
+
+let deferredPwaPrompt = null;
+function _isStandalonePwa() {
+  return Boolean(
+    window.navigator.standalone ||
+    (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches)
+  );
+}
+
+function _isIosSafari() {
+  const ua = navigator.userAgent || "";
+  return /iPad|iPhone|iPod/i.test(ua) && !window.MSStream;
+}
+
+function _syncInstallButtonsVisibility() {
+  const show = !_isStandalonePwa() && (Boolean(deferredPwaPrompt) || _isIosSafari());
+  const topBtn = document.getElementById("pwaInstallBtn");
+  const menuBtn = document.getElementById("headerInstallMenuItem");
+  if (topBtn) {
+    topBtn.classList.toggle("hidden", !show);
+    if (show) topBtn.classList.add("sm:inline-flex");
+  }
+  if (menuBtn) {
+    menuBtn.classList.toggle("hidden", !show);
+  }
+}
+
+async function triggerPwaInstall() {
+  if (deferredPwaPrompt) {
+    try {
+      await deferredPwaPrompt.prompt();
+      await deferredPwaPrompt.userChoice;
+    } catch (_) {}
+    deferredPwaPrompt = null;
+    _syncInstallButtonsVisibility();
+    return;
+  }
+  if (_isIosSafari()) {
+    const dlg = document.getElementById("iosInstallModal");
+    if (dlg && typeof dlg.showModal === "function" && !dlg.open) {
+      dlg.showModal();
+    }
+    return;
+  }
+  showFavToast("Use your browser menu → Install App / Add to Home Screen", true);
+}
+window.triggerPwaInstall = triggerPwaInstall;
+
+function closeIosInstallModal() {
+  const dlg = document.getElementById("iosInstallModal");
+  if (dlg && dlg.open) dlg.close();
+}
+window.closeIosInstallModal = closeIosInstallModal;
+
+function initPwaSupport() {
+  window.addEventListener("beforeinstallprompt", (ev) => {
+    ev.preventDefault();
+    deferredPwaPrompt = ev;
+    _syncInstallButtonsVisibility();
+  });
+  window.addEventListener("appinstalled", () => {
+    deferredPwaPrompt = null;
+    _syncInstallButtonsVisibility();
+    showFavToast("📲 Mehfil Studio installed!", true);
+  });
+  _syncInstallButtonsVisibility();
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+  }
+}
+window.initPwaSupport = initPwaSupport;

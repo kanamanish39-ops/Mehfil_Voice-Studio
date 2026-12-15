@@ -222,15 +222,27 @@
           if (typeof window.syncCrossLearnSnapshots === "function") {
             window.syncCrossLearnSnapshots(converted, rawText, "hinglish");
           }
+          if (typeof showVisualHinglishMirror === "function") {
+            showVisualHinglishMirror(false);
+          }
           if (typeof setHinglishReciteTarget === "function") {
             setHinglishReciteTarget("hindi");
+          }
+          if (typeof window.setMobileEditorTab === "function") {
+            window.setMobileEditorTab("audio");
           }
         }
         if (mode === "urdu" && urBox) {
           urBox.value = converted;
           applyElementDirectionAndFont(urBox, "urdu");
+          if (typeof showVisualHinglishMirror === "function") {
+            showVisualHinglishMirror(false);
+          }
           if (typeof setHinglishReciteTarget === "function") {
             setHinglishReciteTarget("urdu");
+          }
+          if (typeof window.setMobileEditorTab === "function") {
+            window.setMobileEditorTab("audio");
           }
         }
         if (mode === "hinglish" && hgBox) {
@@ -244,6 +256,9 @@
             showVisualHinglishMirror(true);
           } else if (typeof setHinglishReciteTarget === "function") {
             setHinglishReciteTarget("hindi");
+          }
+          if (typeof window.setMobileEditorTab === "function") {
+            window.setMobileEditorTab("audio");
           }
         }
       }
