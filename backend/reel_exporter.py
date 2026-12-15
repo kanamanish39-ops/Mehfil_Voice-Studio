@@ -68,15 +68,26 @@ def _decode_frame_data_url(frame_data_url: str, target_png: Path) -> None:
         raise ValueError(f"Could not decode image frame as PNG/JPEG/WEBP: {exc}") from exc
 
 
+_SAFE_AUDIO_NAME_RE = re.compile(r"^[a-zA-Z0-9._-]{3,128}\.(mp3|wav|m4a|aac|ogg)$", re.IGNORECASE)
+
+
 def _resolve_audio_path(audio_url: str) -> Path:
-    """Safely maps /static/output/... or /exports/... URL to local audio file on disk."""
+    """
+    Safely maps /static/output/..., /exports/..., or R2 HTTPS audio URLs to a
+    validated local file path, hydrating from Cloudflare R2 when Vercel routes
+    the export/publish call to a different stateless instance.
+    """
+    import os
+    import requests
+    from backend.services.r2_storage import is_allowed_staged_media_url, is_r2_configured
+
     raw = (audio_url or "").strip()
     if not raw:
         raise ValueError("audio_url is required to render a Reel MP4.")
 
-    parsed_path = urlparse(raw).path
-    safe_name = Path(parsed_path).name
-    if not safe_name or safe_name in (".", ".."):
+    parsed = urlparse(raw)
+    safe_name = Path(parsed.path).name
+    if not safe_name or safe_name in (".", "..") or not _SAFE_AUDIO_NAME_RE.fullmatch(safe_name):
         raise ValueError("Invalid audio_url filename.")
 
     candidates = [
@@ -86,6 +97,29 @@ def _resolve_audio_path(audio_url: str) -> Path:
     for cand in candidates:
         if cand.is_file() and cand.stat().st_size > 128:
             return cand
+
+    r2_candidates = []
+    if is_allowed_staged_media_url(raw):
+        r2_candidates.append(raw.split("?", 1)[0])
+    if is_r2_configured():
+        r2_pub = (os.environ.get("R2_PUBLIC_URL") or "").strip().rstrip("/")
+        if r2_pub:
+            default_r2 = f"{r2_pub}/audio/{safe_name}"
+            if is_allowed_staged_media_url(default_r2) and default_r2 not in r2_candidates:
+                r2_candidates.append(default_r2)
+
+    for r2_url in r2_candidates:
+        try:
+            resp = requests.get(r2_url, timeout=20)
+            if resp.status_code == 200 and 128 < len(resp.content) <= 25 * 1024 * 1024:
+                OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
+                target = OUTPUT_STATIC_DIR / safe_name
+                tmp_target = OUTPUT_STATIC_DIR / f".tmp_{uuid.uuid4().hex[:8]}_{safe_name}"
+                tmp_target.write_bytes(resp.content)
+                tmp_target.replace(target)
+                return target
+        except Exception as exc:
+            print(f"[REEL-EXPORT-WARN] Could not hydrate audio from R2 ({r2_url}): {exc}")
 
     raise FileNotFoundError(f"Master audio file '{safe_name}' not found on server. Please recite again.")
 

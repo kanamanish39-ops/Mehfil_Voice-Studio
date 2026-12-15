@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, Query
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
 import uvicorn
@@ -1029,6 +1029,26 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
         filename = output_path.name
         ts_ms = int(time.time() * 1000)
         cache_busted_url = f"/static/output/{filename}?v={ts_ms}"
+        playback_url = cache_busted_url
+        r2_audio_url = None
+        storage_provider = "local_static"
+        try:
+            from backend.config import IS_READONLY_FS
+            from backend.services.r2_storage import is_r2_configured, upload_media_bytes
+            if is_r2_configured() and (_is_production_auth_enforced() or IS_READONLY_FS):
+                staged_audio = await asyncio.to_thread(
+                    upload_media_bytes,
+                    output_path.read_bytes(),
+                    key=f"audio/{filename}",
+                    content_type="audio/mpeg",
+                )
+                if staged_audio.get("public_https_ready") and staged_audio.get("url"):
+                    r2_audio_url = staged_audio["url"]
+                    playback_url = f"{r2_audio_url}?v={ts_ms}"
+                    storage_provider = staged_audio.get("storage_provider") or "cloudflare_r2"
+        except Exception as r2_err:
+            print(f"[R2-AUDIO-WARN] Continuing with local audio URL: {r2_err}")
+
         try:
             from backend.seo_hashtags import generate_instagram_seo_pack
             playback_meta["seo_pack"] = generate_instagram_seo_pack(
@@ -1043,7 +1063,10 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
         payload = {
             "success": True,
             "filename": filename,
-            "audio_url": cache_busted_url,
+            "audio_url": playback_url,
+            "local_audio_url": cache_busted_url,
+            "r2_audio_url": r2_audio_url,
+            "storage_provider": storage_provider,
             "download_url": f"/api/download/{filename}",
             "duration_sec": duration_sec,
             "file_size_bytes": file_size,
@@ -1065,7 +1088,7 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
             "metadata": playback_meta
         }
         if is_sample:
-            payload["sample_url"] = cache_busted_url
+            payload["sample_url"] = playback_url
             payload["lines"] = couplet_lines
             payload["full_poem"] = True
         return payload
@@ -2343,11 +2366,20 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
         res["free_tier"] = True
         res["daily_usage"] = quota_info["quota"]
 
-        if req.upload_to_r2:
+        from backend.config import IS_READONLY_FS
+        from backend.services.r2_storage import is_r2_configured
+        should_stage_reel = bool(req.upload_to_r2) or (
+            is_r2_configured() and (_is_production_auth_enforced() or IS_READONLY_FS)
+        )
+        if should_stage_reel:
             rel_name = Path(res["reel_url"].split("?")[0]).name
             mp4_path = OUTPUT_STATIC_DIR / rel_name
             if mp4_path.exists():
-                key = f"reels/{creator['profile_id']}/{rel_name}"
+                key = (
+                    f"reels/{creator['profile_id']}/{rel_name}"
+                    if req.upload_to_r2
+                    else f"reels/{rel_name}"
+                )
                 staged = await asyncio.to_thread(
                     upload_media_bytes,
                     mp4_path.read_bytes(),
@@ -2358,6 +2390,8 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
                 res["r2_url"] = staged["url"]
                 res["storage_provider"] = staged["storage_provider"]
                 res["public_https_ready"] = staged["public_https_ready"]
+                if staged.get("public_https_ready") and staged.get("url"):
+                    res["reel_url"] = staged["url"]
         return res
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
@@ -2855,6 +2889,8 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
         return pub_res
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
+    except FileNotFoundError as fnf:
+        raise HTTPException(status_code=404, detail=str(fnf))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Instagram publish failed: {str(exc)}")
 
@@ -2961,32 +2997,60 @@ async def api_script_convert(req: ScriptConvertRequest):
 
 @app.get("/api/download/{filename}")
 async def download_file(filename: str, name: Optional[str] = Query(None, description="Optional clean download filename")):
-    """Provides a one-click download with proper attachment headers for MP3/MP4/PNG Reels & Audio."""
+    """Provides a one-click download with proper attachment headers (and R2 serverless fallback) for MP3/MP4/PNG."""
     safe_filename = Path(filename).name
     output_cand = OUTPUT_STATIC_DIR / safe_filename
-    file_path = output_cand if output_cand.exists() else (EXPORTS_DIR / safe_filename)
-    if not file_path.exists():
-        raise HTTPException(status_code=404, detail="Requested media file not found.")
+    file_path = output_cand if output_cand.is_file() else (EXPORTS_DIR / safe_filename)
 
-    ext = file_path.suffix.lower()
+    ext = Path(safe_filename).suffix.lower()
     if ext == ".mp4":
         media_type = "video/mp4"
         default_name = "mehfil_reel.mp4"
-    elif ext == ".png":
-        media_type = "image/png"
-        default_name = "mehfil_post.png"
+        r2_prefix = "reels"
+    elif ext in (".png", ".jpg", ".jpeg"):
+        media_type = "image/jpeg" if ext in (".jpg", ".jpeg") else "image/png"
+        default_name = f"mehfil_post{ext}"
+        r2_prefix = "cards"
     else:
         media_type = "audio/mpeg"
         default_name = "shayari_voiceover.mp3"
+        r2_prefix = "audio"
 
     out_name = Path(name).name if name else default_name
     out_name = re.sub(r"[^a-zA-Z0-9._\-]", "_", out_name) or default_name
 
-    return FileResponse(
-        path=str(file_path),
-        media_type=media_type,
-        filename=out_name
-    )
+    if file_path.is_file():
+        if file_path.stat().st_size <= 3_800_000:
+            return FileResponse(path=str(file_path), media_type=media_type, filename=out_name)
+
+    # Stateless serverless fallback: serve or redirect cleanly from Cloudflare R2 when missing in local /tmp or >3.8 MB
+    from backend.services.r2_storage import is_allowed_staged_media_url, is_r2_configured
+    if is_r2_configured():
+        import requests as _req
+        r2_base = (os.environ.get("R2_PUBLIC_URL") or "").strip().rstrip("/")
+        r2_url = f"{r2_base}/{r2_prefix}/{safe_filename}"
+        if is_allowed_staged_media_url(r2_url):
+            try:
+                head_r = await asyncio.to_thread(_req.head, r2_url, timeout=8)
+                if head_r.status_code == 200:
+                    c_len = int(head_r.headers.get("Content-Length") or "0")
+                    if c_len > 3_800_000:
+                        return RedirectResponse(url=r2_url, status_code=302)
+                    get_r = await asyncio.to_thread(_req.get, r2_url, timeout=20)
+                    if get_r.status_code == 200 and get_r.content:
+                        if len(get_r.content) > 3_800_000:
+                            return RedirectResponse(url=r2_url, status_code=302)
+                        return Response(
+                            content=get_r.content,
+                            media_type=media_type,
+                            headers={"Content-Disposition": f'attachment; filename="{out_name}"'},
+                        )
+            except Exception:
+                pass
+
+    if file_path.is_file():
+        return FileResponse(path=str(file_path), media_type=media_type, filename=out_name)
+    raise HTTPException(status_code=404, detail="Requested media file not found.")
 
 if __name__ == "__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), reload=False)

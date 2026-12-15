@@ -473,7 +473,7 @@
       const H = mediaType === "REELS" ? 1920 : (aspect === "4:5" ? 1350 : 1920);
       const offscreen = document.createElement("canvas");
       await renderSocialCardCanvas(offscreen, W, H, mediaType === "REELS" ? "reel" : "card");
-      const frameDataUrl = offscreen.toDataURL("image/png");
+      const frameDataUrl = offscreen.toDataURL("image/jpeg", 0.92);
 
       if (statusBox) {
         statusBox.textContent = scheduledFor

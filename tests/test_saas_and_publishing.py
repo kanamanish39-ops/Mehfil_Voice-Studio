@@ -586,7 +586,7 @@ class TestFreeInstagramStudio(unittest.TestCase):
                 "no-store, no-cache, must-revalidate, private",
             )
 
-        js_res = self.client.get("/static/saas_studio.js?v=2.0", headers={"Accept-Encoding": "gzip"})
+        js_res = self.client.get("/static/saas_studio.js?v=2.1", headers={"Accept-Encoding": "gzip"})
         self.assertEqual(js_res.status_code, 200)
         self.assertEqual(
             js_res.headers.get("cache-control"),
@@ -654,6 +654,110 @@ class TestFreeInstagramStudio(unittest.TestCase):
         )
         bgm_head = self.client.head("/api/soundscapes/preview?soundscape_id=sad-lofi")
         self.assertEqual(bgm_head.status_code, 200)
+
+    def test_cross_instance_r2_audio_staging_hydration_and_download(self):
+        from backend import config as cfg
+        from backend import reel_exporter
+        from backend.services import instagram_service
+
+        fake_mp3 = b"ID3\x04\x00\x00" + (b"\x55" * 2048)
+        test_name = "9fa61f8a6750_test.mp3"
+        local_mp3 = cfg.OUTPUT_STATIC_DIR / test_name
+        local_mp3.unlink(missing_ok=True)
+        (cfg.EXPORTS_DIR / test_name).unlink(missing_ok=True)
+
+        class _BytesResp:
+            def __init__(self, status_code: int, content: bytes = b""):
+                self.status_code = status_code
+                self.content = content
+                self.headers = {"Content-Length": str(len(content))}
+
+        with patch.dict(
+            os.environ,
+            {
+                "VERCEL": "1",
+                "R2_ACCOUNT_ID": "acct123",
+                "R2_ACCESS_KEY_ID": "key123",
+                "R2_SECRET_ACCESS_KEY": "sec456",
+                "R2_BUCKET_NAME": "mehfil-media",
+                "R2_PUBLIC_URL": "https://media.mehfilvoicestudio.com",
+                "META_APP_ID": "2568283110247556",
+                "META_APP_SECRET": "meta_secret_abc",
+                "META_UNIFIED_CONFIG_ID": "1508098118078123",
+                "SESSION_SECRET": "session_secret_test_0123456789abcdef",
+                "SUPABASE_URL": "",
+                "SUPABASE_SERVICE_ROLE_KEY": "",
+            },
+            clear=False,
+        ):
+            called_urls = []
+
+            def _fake_r2_get(url, **kwargs):
+                called_urls.append(url)
+                if url == f"https://media.mehfilvoicestudio.com/audio/{test_name}":
+                    return _BytesResp(200, fake_mp3)
+                return _BytesResp(404, b"")
+
+            def _fake_r2_head(url, **kwargs):
+                if url == f"https://media.mehfilvoicestudio.com/audio/{test_name}":
+                    return _BytesResp(200, fake_mp3)
+                return _BytesResp(404, b"")
+
+            try:
+                # 1. Cross-instance Reel export hydrates missing MP3 cleanly from Cloudflare R2
+                with patch("requests.get", side_effect=_fake_r2_get):
+                    hydrated = reel_exporter._resolve_audio_path(f"/static/output/{test_name}?v=12345")
+                    self.assertTrue(hydrated.is_file())
+                    self.assertEqual(hydrated.read_bytes(), fake_mp3)
+                local_mp3.unlink(missing_ok=True)
+
+                # 2. Untrusted external origin is never fetched via SSRF
+                called_urls.clear()
+                with patch("requests.get", side_effect=_fake_r2_get):
+                    with self.assertRaises(FileNotFoundError):
+                        reel_exporter._resolve_audio_path("https://evil.example.com/audio/missing_evil.mp3")
+                    self.assertFalse(any("evil.example.com" in u for u in called_urls))
+
+                # 3. Cross-instance /api/download/<file> falls back cleanly to Cloudflare R2
+                with patch("requests.get", side_effect=_fake_r2_get), patch("requests.head", side_effect=_fake_r2_head):
+                    dl_res = self.client.get(f"/api/download/{test_name}?name=mehfil_master.mp3")
+                    self.assertEqual(dl_res.status_code, 200)
+                    self.assertEqual(dl_res.content, fake_mp3)
+                    self.assertIn("mehfil_master.mp3", dl_res.headers.get("content-disposition", ""))
+
+                # 4. Hosted synthesis stages MP3 to Cloudflare R2 and sets R2 playback URL
+                synth_out = cfg.OUTPUT_STATIC_DIR / "staged_tts_test.mp3"
+                synth_out.write_bytes(fake_mp3)
+                tok = instagram_service.create_session_token(
+                    profile_id="00000000-0000-4000-8000-000000000001",
+                    ig_user_id="local_mehfil_creator",
+                    ig_username="mehfil_creator",
+                )
+                self.client.cookies.set(instagram_service.SESSION_COOKIE_NAME, tok)
+                put_urls = []
+
+                def _fake_r2_put(url, **kwargs):
+                    put_urls.append(url)
+                    return _BytesResp(200, b"")
+
+                async def _fake_synth(**kwargs):
+                    return synth_out, 3.2, len(fake_mp3), {"voice_rendered": "Madhur", "speed": 0.9, "pitch": -5}
+
+                with (
+                    patch("main.synthesize_shayari_pipeline", side_effect=_fake_synth),
+                    patch("backend.services.r2_storage.requests.put", side_effect=_fake_r2_put),
+                ):
+                    s_res = self.client.post("/api/tts/synthesize", json={"script": "ज़िंदगी एक ग़ज़ल है"})
+                    self.assertEqual(s_res.status_code, 200, s_res.text)
+                    s_json = s_res.json()
+                    self.assertTrue(s_json["audio_url"].startswith("https://media.mehfilvoicestudio.com/audio/staged_tts_test.mp3"))
+                    self.assertEqual(s_json["r2_audio_url"], "https://media.mehfilvoicestudio.com/audio/staged_tts_test.mp3")
+                    self.assertTrue(any(u.endswith("/mehfil-media/audio/staged_tts_test.mp3") for u in put_urls))
+                synth_out.unlink(missing_ok=True)
+            finally:
+                self.client.cookies.clear()
+                local_mp3.unlink(missing_ok=True)
+                (cfg.OUTPUT_STATIC_DIR / "staged_tts_test.mp3").unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

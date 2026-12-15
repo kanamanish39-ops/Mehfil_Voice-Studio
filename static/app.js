@@ -6674,7 +6674,7 @@ async function _ensureReelExported() {
   const runPromise = (async () => {
     const offscreen = document.createElement("canvas");
     await renderSocialCardCanvas(offscreen, 1080, 1920, "reel");
-    const frameDataUrl = offscreen.toDataURL("image/png");
+    const frameDataUrl = offscreen.toDataURL("image/jpeg", 0.92);
 
     const res = await fetch("/api/export/reel", {
       method: "POST",
