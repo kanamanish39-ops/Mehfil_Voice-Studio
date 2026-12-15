@@ -973,6 +973,271 @@ class TestFreeInstagramStudio(unittest.TestCase):
             if created_card_path:
                 created_card_path.unlink(missing_ok=True)
 
+    def test_youtube_oauth_resumable_upload_ssrf_refresh_and_dual_ui(self):
+        from urllib.parse import parse_qs, urlparse
+        from backend.services import youtube_service as yt
+
+        class _MockResp:
+            def __init__(self, status_code=200, payload=None, content=b"", headers=None):
+                self.status_code = status_code
+                self._payload = payload
+                self.headers = headers or {}
+                if content:
+                    self.content = content
+                elif payload is not None:
+                    self.content = json.dumps(payload).encode("utf-8")
+                else:
+                    self.content = b""
+                self.text = self.content.decode("utf-8", errors="ignore")
+
+            def json(self):
+                return self._payload if self._payload is not None else json.loads(self.content.decode("utf-8"))
+
+        fake_mp4 = b"\x00\x00\x00\x20ftypisom" + (b"\xAB" * 2048)
+        yt_env = {
+            "GOOGLE_CLIENT_ID": "735520631119-testclient.apps.googleusercontent.com",
+            "GOOGLE_CLIENT_SECRET": "GOCSPX-test-secret-never-leaked",
+            "YOUTUBE_REDIRECT_URI": "https://mehfilvoicestudio.com/api/auth/youtube/callback",
+            "R2_PUBLIC_URL": "https://media.mehfilvoicestudio.com",
+            "SESSION_SECRET": "test-session-secret-0123456789abcdef0123456789",
+            "SUPABASE_URL": "",
+            "SUPABASE_SERVICE_ROLE_KEY": "",
+        }
+        try:
+            self.client.cookies.clear()
+            with patch.dict(os.environ, yt_env, clear=False):
+                # 1. Login generates CSRF state + blocks open-redirect ?next=
+                login_res = self.client.get(
+                    "/api/auth/youtube/login?next=https://evil.example/steal",
+                    follow_redirects=False,
+                )
+                self.assertEqual(login_res.status_code, 302)
+                self.assertEqual(
+                    login_res.headers.get("cache-control"),
+                    "no-store, no-cache, must-revalidate, private",
+                )
+                loc = login_res.headers.get("location") or ""
+                self.assertTrue(loc.startswith("https://accounts.google.com/o/oauth2/v2/auth?"))
+                q = parse_qs(urlparse(loc).query)
+                self.assertEqual(q.get("client_id"), ["735520631119-testclient.apps.googleusercontent.com"])
+                self.assertEqual(q.get("redirect_uri"), ["https://mehfilvoicestudio.com/api/auth/youtube/callback"])
+                self.assertEqual(q.get("access_type"), ["offline"])
+                self.assertEqual(q.get("prompt"), ["consent"])
+                self.assertIn("https://www.googleapis.com/auth/youtube.upload", (q.get("scope") or [""])[0])
+                self.assertIn("https://www.googleapis.com/auth/youtube.readonly", (q.get("scope") or [""])[0])
+                oauth_state = (q.get("state") or [""])[0]
+                self.assertTrue(oauth_state)
+
+                # 2. Invalid CSRF state is rejected (403); ?error=access_denied redirects safely to /?yt_error=access_denied
+                bad_cb = self.client.get(f"/api/auth/youtube/callback?code=c1&state=wrong", follow_redirects=False)
+                self.assertEqual(bad_cb.status_code, 403)
+                denied_cb = self.client.get(f"/api/auth/youtube/callback?error=access_denied&state={oauth_state}", follow_redirects=False)
+                self.assertEqual(denied_cb.status_code, 302)
+                self.assertEqual(denied_cb.headers.get("location"), "/?yt_error=access_denied")
+
+                # Re-initiate OAuth state for valid login
+                login_res2 = self.client.get("/api/auth/youtube/login?next=/", follow_redirects=False)
+                state2 = parse_qs(urlparse(login_res2.headers["location"]).query)["state"][0]
+
+                token_responses = [
+                    {
+                        "access_token": "ya29.initial_secret_token",
+                        "refresh_token": "1//persistent_refresh_secret",
+                        "expires_in": 3600,
+                    },
+                    {
+                        "access_token": "ya29.second_token_no_refresh",
+                        # refresh_token omitted on repeat auth — must preserve original!
+                        "expires_in": 3600,
+                    },
+                ]
+
+                def _mock_post(url, **kwargs):
+                    if url == yt.GOOGLE_OAUTH_TOKEN_URL:
+                        gt = (kwargs.get("data") or {}).get("grant_type")
+                        if gt == "authorization_code":
+                            return _MockResp(200, token_responses.pop(0))
+                    if url == yt.GOOGLE_OAUTH_REVOKE_URL:
+                        return _MockResp(200, {})
+                    return _MockResp(404, {"error": "unexpected post"})
+
+                def _mock_get(url, **kwargs):
+                    if url == yt.YT_CHANNELS_URL:
+                        return _MockResp(
+                            200,
+                            {
+                                "items": [
+                                    {
+                                        "id": "UC_MEHFIL_TEST_123",
+                                        "snippet": {
+                                            "title": "Mehfil Poetry Channel",
+                                            "thumbnails": {"default": {"url": "https://yt3.ggpht.com/mehfil.jpg"}},
+                                        },
+                                    }
+                                ]
+                            },
+                        )
+                    return _MockResp(404, {})
+
+                with patch("backend.services.youtube_service.requests.post", side_effect=_mock_post), patch(
+                    "backend.services.youtube_service.requests.get", side_effect=_mock_get
+                ):
+                    cb_ok = self.client.get(
+                        f"/api/auth/youtube/callback?code=auth_code_1&state={state2}",
+                        follow_redirects=False,
+                    )
+                    self.assertEqual(cb_ok.status_code, 302)
+                    self.assertEqual(cb_ok.headers.get("location"), "/?yt_connected=1")
+                    self.assertEqual(cb_ok.headers.get("cache-control"), "no-store, no-cache, must-revalidate, private")
+
+                    # Status exposes sanitized channel info ONLY — zero raw tokens!
+                    st_res = self.client.get("/api/auth/youtube/status")
+                    self.assertEqual(st_res.status_code, 200)
+                    self.assertEqual(st_res.headers.get("cache-control"), "no-store, no-cache, must-revalidate, private")
+                    st_json = st_res.json()
+                    self.assertTrue(st_json["connected"])
+                    self.assertEqual(st_json["channelId"], "UC_MEHFIL_TEST_123")
+                    self.assertEqual(st_json["channelTitle"], "Mehfil Poetry Channel")
+                    self.assertNotIn("access_token", json.dumps(st_json))
+                    self.assertNotIn("refresh_token", json.dumps(st_json))
+                    self.assertNotIn("ya29.", json.dumps(st_json))
+
+                    # Repeat login without new refresh_token preserves existing refresh_token
+                    login_res3 = self.client.get("/api/auth/youtube/login", follow_redirects=False)
+                    state3 = parse_qs(urlparse(login_res3.headers["location"]).query)["state"][0]
+                    cb_repeat = self.client.get(
+                        f"/api/auth/youtube/callback?code=auth_code_2&state={state3}",
+                        follow_redirects=False,
+                    )
+                    self.assertEqual(cb_repeat.status_code, 302)
+                    unsealed = yt.unseal_youtube_connection(self.client.cookies.get(yt.YT_TOKEN_COOKIE_NAME))
+                    self.assertIsNotNone(unsealed)
+                    self.assertEqual(unsealed["refresh_token"], "1//persistent_refresh_secret")
+
+                # 3. SSRF Rejection: non-R2 external videoUrl must fail with 400
+                ssrf_res = self.client.post(
+                    "/api/youtube/publish",
+                    json={"videoUrl": "https://evil.example/internal.mp4", "title": "Test #Shorts"},
+                )
+                self.assertEqual(ssrf_res.status_code, 400)
+
+                # 4. Near-expiry auto-refresh (<5 min) + 2-Step Resumable Upload (with transient 503 PUT retry)
+                orig_ck = next(c for c in self.client.cookies.jar if c.name == yt.YT_TOKEN_COOKIE_NAME)
+                near_exp_conn = yt.unseal_youtube_connection(orig_ck.value)
+                near_exp_conn["expires_at"] = "2020-01-01T00:00:00+00:00"
+                self.client.cookies.clear()
+                self.client.cookies.set(yt.YT_TOKEN_COOKIE_NAME, yt.seal_youtube_connection(near_exp_conn), domain=orig_ck.domain)
+
+                put_attempts = {"count": 0}
+                captured_init = {}
+
+                def _mock_upload_post(url, **kwargs):
+                    if url == yt.GOOGLE_OAUTH_TOKEN_URL:
+                        return _MockResp(200, {"access_token": "ya29.refreshed_live_token", "expires_in": 3600})
+                    if url.startswith(yt.YT_RESUMABLE_UPLOAD_URL):
+                        captured_init["headers"] = dict(kwargs.get("headers") or {})
+                        captured_init["json"] = dict(kwargs.get("json") or {})
+                        return _MockResp(
+                            200,
+                            {},
+                            headers={"Location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=up123"},
+                        )
+                    return _MockResp(404, {})
+
+                def _mock_upload_get(url, **kwargs):
+                    if url == "https://media.mehfilvoicestudio.com/reels/mehfil_test_short.mp4":
+                        return _MockResp(200, content=fake_mp4)
+                    return _MockResp(404, {})
+
+                def _mock_upload_put(url, **kwargs):
+                    put_attempts["count"] += 1
+                    if put_attempts["count"] == 1:
+                        return _MockResp(503, {"error": {"message": "Backend transient error"}})
+                    return _MockResp(200, {"id": "ytShort999"})
+
+                with patch("backend.services.youtube_service.requests.post", side_effect=_mock_upload_post), patch(
+                    "backend.services.youtube_service.requests.get", side_effect=_mock_upload_get
+                ), patch("backend.services.youtube_service.requests.put", side_effect=_mock_upload_put), patch(
+                    "backend.services.youtube_service.time.sleep", return_value=None
+                ):
+                    pub_res = self.client.post(
+                        "/api/youtube/publish",
+                        json={
+                            "videoUrl": "https://media.mehfilvoicestudio.com/reels/mehfil_test_short.mp4",
+                            "title": "ख़ामोशी में बसी एक ग़ज़ल बहुत लम्बी पंक्ति है " + ("अ" * 110),
+                            "description": "मेरी शायरी का नया सफ़र",
+                            "tags": ["shayari", "#urdupoetry", "shorts"],
+                            "privacyStatus": "unlisted",
+                        },
+                    )
+                    self.assertEqual(pub_res.status_code, 200, pub_res.text)
+                    self.assertEqual(pub_res.headers.get("cache-control"), "no-store, no-cache, must-revalidate, private")
+                    pub_json = pub_res.json()
+                    self.assertTrue(pub_json["ok"])
+                    self.assertEqual(pub_json["videoId"], "ytShort999")
+                    self.assertEqual(pub_json["shortsUrl"], "https://youtube.com/shorts/ytShort999")
+                    self.assertEqual(put_attempts["count"], 2)
+                    self.assertEqual(captured_init["headers"]["Authorization"], "Bearer ya29.refreshed_live_token")
+                    self.assertEqual(captured_init["headers"]["X-Upload-Content-Length"], str(len(fake_mp4)))
+                    self.assertLessEqual(len(captured_init["json"]["snippet"]["title"]), 100)
+                    self.assertIn("#Shorts", captured_init["json"]["snippet"]["description"])
+                    self.assertEqual(captured_init["json"]["snippet"]["categoryId"], "22")
+                    self.assertEqual(captured_init["json"]["status"]["privacyStatus"], "unlisted")
+                    self.assertFalse(captured_init["json"]["status"]["selfDeclaredMadeForKids"])
+
+                # 5. Invalid refresh grant surfaces REAUTH_REQUIRED (401)
+                cur_ck = next(c for c in self.client.cookies.jar if c.name == yt.YT_TOKEN_COOKIE_NAME)
+                expired_conn = yt.unseal_youtube_connection(cur_ck.value)
+                expired_conn["expires_at"] = "2020-01-01T00:00:00+00:00"
+                self.client.cookies.clear()
+                self.client.cookies.set(yt.YT_TOKEN_COOKIE_NAME, yt.seal_youtube_connection(expired_conn), domain=cur_ck.domain)
+                with patch(
+                    "backend.services.youtube_service.requests.post",
+                    return_value=_MockResp(400, {"error": "invalid_grant", "error_description": "Token expired"}),
+                ):
+                    reauth_res = self.client.post(
+                        "/api/youtube/publish",
+                        json={"videoUrl": "https://media.mehfilvoicestudio.com/reels/mehfil_test_short.mp4", "title": "T"},
+                    )
+                    self.assertEqual(reauth_res.status_code, 401)
+                    self.assertEqual(reauth_res.json().get("code"), "REAUTH_REQUIRED")
+
+                # 6. Disconnect clears status & revokes token
+                with patch("backend.services.youtube_service.requests.post", return_value=_MockResp(200, {})):
+                    disc_res = self.client.post("/api/auth/youtube/disconnect")
+                    self.assertEqual(disc_res.status_code, 200)
+                    self.assertFalse(disc_res.json()["connected"])
+                    self.assertFalse(self.client.get("/api/auth/youtube/status").json()["connected"])
+
+            # 7. UI, Service Worker & Secret Hygiene Invariants
+            html = (REPO_ROOT / "static" / "index.html").read_text(encoding="utf-8")
+            sw = (REPO_ROOT / "static" / "sw.js").read_text(encoding="utf-8")
+            saas_js = (REPO_ROOT / "static" / "saas_studio.js").read_text(encoding="utf-8")
+
+            for ui_id in (
+                "publishDestIgCheckbox",
+                "publishDestYtCheckbox",
+                "ytPublishTitleInput",
+                "ytPublishPrivacySelect",
+                "ytTitleCharCount",
+                "publishSubmitBtnText",
+                "ytPublishResultRow",
+                "ytPublishViewLink",
+            ):
+                self.assertIn(ui_id, html)
+            self.assertIn("/api/auth/youtube/", sw)
+            self.assertIn("/api/youtube/", sw)
+            self.assertIn("Promise.allSettled", saas_js)
+            for static_file in (REPO_ROOT / "static").glob("*.js"):
+                txt = static_file.read_text(encoding="utf-8")
+                self.assertNotIn("GOCSPX-", txt)
+                self.assertNotIn("GOOGLE_CLIENT_SECRET", txt)
+            self.assertNotIn("GOCSPX-", html)
+            self.assertNotIn("GOOGLE_CLIENT_SECRET", html)
+        finally:
+            self.client.cookies.clear()
+            yt._delete_connection_store(channel_id="UC_MEHFIL_TEST_123")
+
 
 if __name__ == "__main__":
     unittest.main()

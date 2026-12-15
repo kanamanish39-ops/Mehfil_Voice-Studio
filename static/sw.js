@@ -9,7 +9,7 @@ const PRECACHE_URLS = [
   "/icons/apple-touch-icon.png",
   "/static/style.css?v=14.0",
   "/static/app.js?v=16.0",
-  "/static/saas_studio.js?v=2.3",
+  "/static/saas_studio.js?v=2.4",
   "/static/script_studio.js?v=1.5",
   "/static/ime_keyboard.js?v=1.4"
 ];
@@ -36,6 +36,10 @@ function _isShellCacheEligible(requestUrl, sameOrigin) {
   if (
     p === "/" ||
     p === "/static/index.html" ||
+    p.startsWith("/api/auth/youtube/") ||
+    p.startsWith("/api/youtube/") ||
+    p.startsWith("/api/auth/") ||
+    p.startsWith("/api/instagram/") ||
     p.startsWith("/api/") ||
     p.startsWith("/exports/") ||
     p.startsWith("/static/output/")

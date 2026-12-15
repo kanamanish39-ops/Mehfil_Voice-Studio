@@ -1031,14 +1031,25 @@
         <div id="drawerQafiyaBank" class="space-y-2.5"></div>
       </div>
 
-      <!-- Tab 4: Publish to Instagram / WhatsApp -->
+      <!-- Tab 4: Publish to Instagram / YouTube Shorts / WhatsApp -->
       <div id="slideTabPanel-publish" class="hidden space-y-3 text-xs font-mono">
         <div class="p-3 rounded-xl bg-[var(--studio-well)] border border-[var(--studio-border)] space-y-2">
           <div class="flex items-center justify-between gap-2">
-            <span class="font-bold text-[var(--studio-accent)]">Instagram &amp; Social Status</span>
+            <span class="font-bold text-[var(--studio-accent)]">📸 Instagram Reels</span>
             <button type="button" onclick="closeStudioSlideDrawer(); openCreatorAccountDialog()" class="px-2 py-0.5 rounded-full bg-[var(--studio-surface)] border border-[var(--studio-border)] text-[10px] cursor-pointer">Manage</button>
           </div>
           <div id="quickDrawerIgStatus" class="text-[11px] text-[var(--studio-muted)] truncate">Connect IG Account</div>
+        </div>
+
+        <div class="p-3 rounded-xl bg-[var(--studio-well)] border border-[var(--studio-border)] space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-bold text-[#991B1B]">▶ YouTube Shorts</span>
+            <button type="button" id="quickDrawerYtActionBtn" onclick="connectOrDisconnectYouTube()" class="px-2.5 py-0.5 rounded-full bg-[var(--studio-surface)] border border-[var(--studio-border)] text-[10px] font-bold cursor-pointer">Connect</button>
+          </div>
+          <div class="flex items-center gap-2 min-w-0">
+            <img id="quickDrawerYtAvatar" src="" alt="" class="hidden w-6 h-6 rounded-full object-cover border border-[var(--studio-border)] shrink-0">
+            <div id="quickDrawerYtStatus" class="text-[11px] text-[var(--studio-muted)] truncate">Connect YouTube Channel</div>
+          </div>
         </div>
 
         <div class="grid grid-cols-2 gap-2">
@@ -1047,8 +1058,8 @@
             <div class="text-[10px] text-[var(--studio-muted)] mt-0.5">Viral hashtags &amp; hooks</div>
           </button>
           <button type="button" onclick="closeStudioSlideDrawer(); if(typeof currentAudioUrl!=='undefined' && currentAudioUrl){openRecitationModal(); if(typeof toggleIgPublishDrawer==='function') toggleIgPublishDrawer(true);}else{generateSpeech();}" class="p-2.5 rounded-xl bg-[var(--studio-accent)] text-[var(--studio-accent-contrast)] text-left cursor-pointer font-bold transition">
-            <div>📤 Stage &amp; Publish</div>
-            <div class="text-[10px] opacity-85 mt-0.5 font-normal">Export Card / Reel / IG</div>
+            <div>📤 Dual Publish</div>
+            <div class="text-[10px] opacity-85 mt-0.5 font-normal">IG Reel + YT Short</div>
           </button>
         </div>
       </div>
@@ -1535,23 +1546,81 @@
           </div>
         </div>
 
-        <!-- Direct Publish to Instagram & WhatsApp Drawer -->
-        <div id="igPublishDrawer" class="hidden p-3 rounded-xl bg-[#FCF9F2] border border-[#9A3412]/40 space-y-2.5 shadow-inner">
+        <!-- 1-Click Dual Social Publisher (Instagram Reels + YouTube Shorts) -->
+        <div id="igPublishDrawer" class="hidden p-3 rounded-xl bg-[#FCF9F2] border border-[#9A3412]/40 space-y-2.5 shadow-inner min-w-0">
           <div class="flex items-center justify-between gap-2 flex-wrap">
-            <div class="flex items-center gap-2 flex-wrap">
-              <span class="text-xs font-bold text-[#1F1A17] font-serif-brand">📤 Render &amp; Publish to Instagram</span>
-              <button type="button" id="igPublishAccountStatus" onclick="openCreatorAccountDialog()"
-                class="text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-[#B45309]/10 border border-[#B45309]/35 text-[#9A3412] cursor-pointer">
-                📸 Continue with Instagram to Publish
+            <span class="text-xs font-bold text-[#1F1A17] font-serif-brand">📤 1-Click Publish (Instagram Reels + YouTube Shorts)</span>
+            <button type="button" onclick="toggleIgPublishDrawer(false)" aria-label="Close Publish Panel"
+              class="text-xs text-[#7A6858] hover:text-[#1F1A17] px-2 py-1 rounded-lg bg-[#F2E8DA] cursor-pointer">✕</button>
+          </div>
+
+          <!-- Dual Destination Toggle Cards -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 min-w-0">
+            <!-- Instagram Destination Card -->
+            <div class="p-2.5 rounded-xl bg-[#FAF6EE] border border-[#D6C7B2] flex items-center justify-between gap-2 min-w-0">
+              <label for="publishDestIgCheckbox" class="flex items-center gap-2 min-w-0 flex-1 cursor-pointer select-none">
+                <input type="checkbox" id="publishDestIgCheckbox" checked onchange="onPublishDestinationToggle()" class="w-4 h-4 accent-[#9A3412] shrink-0">
+                <div class="min-w-0">
+                  <div class="text-xs font-bold text-[#1F1A17] font-mono truncate">📸 Instagram Reels</div>
+                  <div id="igPublishAccountStatus" onclick="event.preventDefault(); openCreatorAccountDialog()" class="text-[10px] font-mono text-[#9A3412] truncate underline cursor-pointer">
+                    Connect Instagram
+                  </div>
+                </div>
+              </label>
+              <button type="button" id="igPublishConnectBtn" onclick="startInstagramLogin()"
+                class="px-2 py-1 rounded-lg bg-[#9A3412]/10 hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#9A3412]/35 text-[10px] font-mono font-bold cursor-pointer shrink-0 transition">
+                Connect
               </button>
             </div>
-            <button type="button" onclick="toggleIgPublishDrawer(false)" class="text-xs text-[#7A6858] hover:text-[#1F1A17] px-1.5 cursor-pointer">✕</button>
+
+            <!-- YouTube Destination Card -->
+            <div class="p-2.5 rounded-xl bg-[#FAF6EE] border border-[#D6C7B2] flex items-center justify-between gap-2 min-w-0">
+              <label for="publishDestYtCheckbox" class="flex items-center gap-2 min-w-0 flex-1 cursor-pointer select-none">
+                <input type="checkbox" id="publishDestYtCheckbox" onchange="onPublishDestinationToggle()" class="w-4 h-4 accent-[#9A3412] shrink-0">
+                <img id="ytPublishAvatar" src="" alt="" class="hidden w-6 h-6 rounded-full object-cover border border-[#D6C7B2] shrink-0">
+                <div class="min-w-0">
+                  <div class="text-xs font-bold text-[#1F1A17] font-mono truncate">▶ YouTube Shorts</div>
+                  <div id="ytPublishAccountStatus" class="text-[10px] font-mono text-[#7A6858] truncate">
+                    Not connected
+                  </div>
+                </div>
+              </label>
+              <button type="button" id="ytPublishConnectBtn" onclick="connectOrDisconnectYouTube()"
+                class="px-2 py-1 rounded-lg bg-red-700/10 hover:bg-red-700 text-red-900 hover:text-white border border-red-700/35 text-[10px] font-mono font-bold cursor-pointer shrink-0 transition">
+                Connect YouTube
+              </button>
+            </div>
+          </div>
+
+          <!-- YouTube Shorts Specific Options (Visible when YouTube Shorts is checked) -->
+          <div id="ytPublishFieldsWrap" class="hidden p-2.5 rounded-xl bg-[#F2E8DA]/80 border border-[#D6C7B2] space-y-2 min-w-0">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div class="sm:col-span-2 min-w-0">
+                <div class="flex items-center justify-between gap-2 mb-0.5">
+                  <label for="ytPublishTitleInput" class="text-[10px] font-mono font-bold text-[#7C2D12]">YouTube Title (max 100 chars)</label>
+                  <span id="ytTitleCharCount" class="text-[10px] font-mono text-[#7A6858]">0 / 100</span>
+                </div>
+                <input type="text" id="ytPublishTitleInput" maxlength="100" oninput="onYtTitleInputChanged()"
+                  placeholder="First couplet line #Shorts"
+                  class="w-full min-w-0 bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2.5 py-1.5 text-base sm:text-xs font-mono text-[#1F1A17] outline-none focus:border-[#9A3412]">
+              </div>
+              <div class="min-w-0">
+                <label for="ytPublishPrivacySelect" class="block text-[10px] font-mono font-bold text-[#7C2D12] mb-0.5">Visibility</label>
+                <select id="ytPublishPrivacySelect"
+                  class="w-full min-w-0 min-h-[44px] sm:min-h-0 bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2 py-1.5 text-base sm:text-xs font-mono text-[#1F1A17] outline-none">
+                  <option value="public">🌐 Public</option>
+                  <option value="unlisted">🔗 Unlisted</option>
+                  <option value="private">🔒 Private</option>
+                </select>
+              </div>
+            </div>
+            <p class="text-[10px] font-mono text-[#7A6858]">Reuses your poetic caption &amp; hashtags below automatically as the YouTube description (#Shorts).</p>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <div>
-              <label for="igPublishMediaType" class="block text-[10px] font-mono font-semibold text-[#7A6858] mb-0.5">Format</label>
-              <select id="igPublishMediaType" class="w-full bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2 py-1.5 text-xs font-mono text-[#1F1A17] outline-none">
+              <label for="igPublishMediaType" class="block text-[10px] font-mono font-semibold text-[#7A6858] mb-0.5">IG Media Format</label>
+              <select id="igPublishMediaType" class="w-full min-h-[44px] sm:min-h-0 bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2 py-1.5 text-base sm:text-xs font-mono text-[#1F1A17] outline-none">
                 <option value="REELS">🎬 Reel (.MP4 • 1080×1920)</option>
                 <option value="CARD">🖼️ Card (.JPG • 9:16 / 4:5)</option>
               </select>
@@ -1559,7 +1628,7 @@
             <div>
               <label for="igPublishPresetSelect" class="block text-[10px] font-mono font-semibold text-[#7A6858] mb-0.5">Hashtag Preset</label>
               <select id="igPublishPresetSelect" onchange="generateContentStudioCaption({silent:false})"
-                class="w-full bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2 py-1.5 text-xs font-mono text-[#1F1A17] outline-none">
+                class="w-full min-h-[44px] sm:min-h-0 bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2 py-1.5 text-base sm:text-xs font-mono text-[#1F1A17] outline-none">
                 <option value="late_night">🌙 Late-Night Mehfil</option>
                 <option value="classical_ghazal">✒️ Classical Ghazal</option>
                 <option value="viral_reel">🔥 Viral Reels Reach</option>
@@ -1567,49 +1636,67 @@
             </div>
             <div class="flex items-end">
               <button type="button" onclick="generateContentStudioCaption()"
-                class="w-full py-1.5 px-2.5 rounded-lg bg-[#9A3412]/10 hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#9A3412]/40 text-xs font-mono font-bold cursor-pointer transition">
+                class="w-full min-h-[44px] sm:min-h-0 py-1.5 px-2.5 rounded-lg bg-[#9A3412]/10 hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#9A3412]/40 text-xs font-mono font-bold cursor-pointer transition">
                 ✨ Generate Caption &amp; 12 Tags
               </button>
             </div>
           </div>
 
           <div class="space-y-1.5">
-            <textarea id="igPublishCaptionInput" rows="3" placeholder="Click '✨ Generate Caption &amp; 12 Tags' or write your Instagram caption..."
-              class="w-full bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2.5 py-1.5 text-xs font-mono text-[#1F1A17] outline-none focus:border-[#9A3412]"></textarea>
+            <textarea id="igPublishCaptionInput" rows="3" placeholder="Click '✨ Generate Caption &amp; 12 Tags' or write your caption..."
+              class="w-full bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2.5 py-1.5 text-base sm:text-xs font-mono text-[#1F1A17] outline-none focus:border-[#9A3412]"></textarea>
             <input type="text" id="igPublishHashtagsInput" placeholder="#mehfilvoicestudio #tahtullafz #hindishayari #urdushayari ..."
-              class="w-full bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#9A3412] outline-none focus:border-[#9A3412]">
+              class="w-full bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2.5 py-1.5 text-base sm:text-[11px] font-mono text-[#9A3412] outline-none focus:border-[#9A3412]">
           </div>
 
           <div class="flex items-center justify-between gap-2 flex-wrap">
-            <div class="flex items-center gap-1.5">
-              <label for="igPublishScheduleInput" class="text-[10px] font-mono text-[#7A6858]">Schedule (optional):</label>
+            <div class="flex items-center gap-1.5 min-w-0 max-w-full">
+              <label for="igPublishScheduleInput" class="text-[10px] font-mono text-[#7A6858] shrink-0">IG Schedule:</label>
               <input type="datetime-local" id="igPublishScheduleInput"
-                class="bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2 py-1 text-[11px] font-mono text-[#1F1A17] outline-none">
+                class="bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2 py-1 text-base sm:text-[11px] font-mono text-[#1F1A17] outline-none max-w-full">
             </div>
-            <button type="button" id="igPublishSubmitBtn" onclick="submitPublishToInstagram()"
-              class="btn-amber-hero px-4 py-2 rounded-xl text-xs font-bold font-serif-brand cursor-pointer shadow-md flex items-center gap-1.5">
+            <button type="button" id="igPublishSubmitBtn" onclick="submitDualPublish()"
+              class="w-full sm:w-auto min-h-[44px] sm:min-h-0 btn-amber-hero px-4 py-2 rounded-xl text-xs font-bold font-serif-brand cursor-pointer shadow-md flex items-center justify-center gap-1.5">
               <span>🚀</span>
-              <span>Render &amp; Publish to Instagram</span>
+              <span id="publishSubmitBtnText">Publish to Instagram</span>
             </button>
           </div>
 
           <div id="igPublishProgressText" class="hidden text-[11px] font-mono font-semibold text-[#9A3412]"></div>
 
-          <div id="igPublishResultCard" class="hidden p-2.5 rounded-lg bg-emerald-700/10 border border-emerald-700/40 flex items-center justify-between gap-2 flex-wrap">
-            <span class="text-xs font-mono font-bold text-emerald-900">🎉 Ready on Instagram!</span>
-            <div class="flex items-center gap-2 flex-wrap">
-              <a id="igPublishViewLink" href="#" target="_blank" rel="noopener noreferrer"
-                class="px-2.5 py-1 rounded-lg bg-[#9A3412] text-[#FAF6EE] text-[11px] font-mono font-bold">
-                🔗 View on Instagram
-              </a>
-              <a id="igPublishWaLink" href="#" target="_blank" rel="noopener noreferrer"
-                class="px-2.5 py-1 rounded-lg bg-emerald-700 text-[#FAF6EE] text-[11px] font-mono font-bold">
-                💬 Share to WhatsApp
-              </a>
-              <button type="button" id="igPublishCopyWaBtn" onclick="copyPublishedWhatsAppStatus()"
-                class="px-2.5 py-1 rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] text-[#1F1A17] text-[11px] font-mono font-semibold cursor-pointer">
-                📋 Copy for WhatsApp Status
-              </button>
+          <div id="igPublishResultCard" class="hidden p-2.5 rounded-lg bg-[#F2E8DA] border border-[#D6C7B2] space-y-2">
+            <!-- Independent Instagram Result Row -->
+            <div id="igPublishResultRow" class="hidden flex items-center justify-between gap-2 flex-wrap p-2 rounded-lg bg-[#FAF6EE] border border-emerald-700/30">
+              <span id="igResultBadge" class="text-xs font-mono font-bold text-emerald-900">🎉 Ready on Instagram!</span>
+              <div class="flex items-center gap-2 flex-wrap">
+                <a id="igPublishViewLink" href="#" target="_blank" rel="noopener noreferrer"
+                  class="px-2.5 py-1 rounded-lg bg-[#9A3412] text-[#FAF6EE] text-[11px] font-mono font-bold">
+                  🔗 View on Instagram
+                </a>
+                <a id="igPublishWaLink" href="#" target="_blank" rel="noopener noreferrer"
+                  class="px-2.5 py-1 rounded-lg bg-emerald-700 text-[#FAF6EE] text-[11px] font-mono font-bold">
+                  💬 Share to WhatsApp
+                </a>
+                <button type="button" id="igPublishCopyWaBtn" onclick="copyPublishedWhatsAppStatus()"
+                  class="px-2.5 py-1 rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] text-[#1F1A17] text-[11px] font-mono font-semibold cursor-pointer">
+                  📋 Copy Status
+                </button>
+              </div>
+            </div>
+
+            <!-- Independent YouTube Result Row -->
+            <div id="ytPublishResultRow" class="hidden flex items-center justify-between gap-2 flex-wrap p-2 rounded-lg bg-[#FAF6EE] border border-red-700/30">
+              <span id="ytResultBadge" class="text-xs font-mono font-bold text-emerald-900">🎉 Uploaded as YouTube Short!</span>
+              <div class="flex items-center gap-2 flex-wrap">
+                <a id="ytPublishViewLink" href="#" target="_blank" rel="noopener noreferrer"
+                  class="px-2.5 py-1 rounded-lg bg-red-700 text-white text-[11px] font-mono font-bold">
+                  ▶ Watch YouTube Short
+                </a>
+                <button type="button" id="ytReauthQuickBtn" onclick="startYouTubeLogin()"
+                  class="hidden px-2.5 py-1 rounded-lg bg-[#9A3412] text-[#FAF6EE] text-[11px] font-mono font-bold cursor-pointer">
+                  🔄 Reconnect YouTube
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1931,6 +2018,26 @@
         </div>
       </div>
 
+      <!-- YouTube Shorts Channel Connected Account Card -->
+      <div id="creatorYtSection" class="p-3.5 rounded-xl bg-[var(--studio-well)] border border-[var(--studio-border)] flex items-center justify-between gap-3 flex-wrap">
+        <div class="flex items-center gap-3 min-w-0">
+          <img id="creatorYtAvatar" src="" alt="YouTube channel avatar"
+            class="hidden w-10 h-10 rounded-full object-cover border-2 border-red-600 shrink-0">
+          <div id="creatorYtFallbackBadge"
+            class="w-10 h-10 rounded-full bg-red-600/10 border border-red-600/30 flex items-center justify-center text-sm font-bold text-red-700 shrink-0">
+            ▶
+          </div>
+          <div class="min-w-0">
+            <div class="text-xs font-bold font-mono text-[var(--studio-text)] truncate" id="creatorYtTitle">YouTube Shorts Channel</div>
+            <div class="text-[10px] font-mono text-[var(--studio-muted)] truncate" id="creatorYtSubtitle">Connect once to publish 9:16 YouTube Shorts alongside Reels</div>
+          </div>
+        </div>
+        <button type="button" id="creatorYtActionBtn" onclick="connectOrDisconnectYouTube()"
+          class="px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-mono font-bold cursor-pointer transition shrink-0">
+          Connect YouTube
+        </button>
+      </div>
+
       <!-- Recent Published Posts -->
       <div class="space-y-1.5">
         <div class="text-[11px] font-mono font-bold text-[var(--studio-accent)]">📜 Recent Instagram Activity</div>
@@ -1975,7 +2082,7 @@
   <audio id="wordPreviewPlayer" playsinline webkit-playsinline preload="metadata" class="hidden"></audio>
 
   <script src="/static/app.js?v=16.0" defer></script>
-  <script src="/static/saas_studio.js?v=2.3" defer></script>
+  <script src="/static/saas_studio.js?v=2.4" defer></script>
   <script src="/static/script_studio.js?v=1.5" defer></script>
   <script src="/static/ime_keyboard.js?v=1.4" defer></script>
 </body>

@@ -99,7 +99,7 @@ def get_daily_usage(user_id: str) -> Dict[str, Any]:
         )
 
     now = datetime.now(timezone.utc)
-    if (not is_supabase_configured()) or (user_id == _DEFAULT_LOCAL_USER_ID):
+    if (not is_supabase_configured()) or (user_id == _DEFAULT_LOCAL_USER_ID) or str(user_id).startswith("yt_"):
         with _QUOTA_LOCK:
             store = _load_local_store()
             prof = store["profiles"].get(user_id)
@@ -168,7 +168,7 @@ def check_and_consume_daily_quota(user_id: str, kind: str) -> Tuple[bool, Dict[s
         quota = _format_quota_payload(tts_used=0, render_used=0, reset_at_iso=now.isoformat())
         return True, {"allowed": True, "quota": quota, "message": "OK"}
 
-    if (not is_supabase_configured()) or (user_id == _DEFAULT_LOCAL_USER_ID):
+    if (not is_supabase_configured()) or (user_id == _DEFAULT_LOCAL_USER_ID) or str(user_id).startswith("yt_"):
         with _QUOTA_LOCK:
             store = _load_local_store()
             prof = store["profiles"].get(user_id)

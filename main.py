@@ -182,6 +182,7 @@ class CacheAndSecurityHeadersMiddleware:
                     or path.startswith("/exports/")
                     or path.startswith("/api/auth/")
                     or path.startswith("/api/instagram/")
+                    or path.startswith("/api/youtube/")
                 ):
                     headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
                     headers["Pragma"] = "no-cache"
@@ -405,6 +406,17 @@ class InstagramPublishRequest(BaseModel):
     scheduled_for: Optional[str] = ""
     show_brand_badge: Optional[bool] = True
     clean_export: Optional[bool] = False
+
+
+class YouTubePublishRequest(BaseModel):
+    videoUrl: Optional[str] = ""
+    video_url: Optional[str] = ""
+    title: Optional[str] = ""
+    description: Optional[str] = ""
+    tags: Optional[List[str]] = None
+    privacyStatus: Optional[str] = "public"
+    privacy_status: Optional[str] = ""
+    script_text: Optional[str] = ""
 
 
 class ContentCaptionRequest(BaseModel):
@@ -2358,12 +2370,33 @@ def _resolve_creator_session(
         sanitize_public_profile,
     )
 
+    from backend.services.youtube_service import (
+        YT_TOKEN_COOKIE_NAME,
+        resolve_youtube_connection,
+    )
+
     session_raw = request.cookies.get(SESSION_COOKIE_NAME) or ""
     session_data = verify_session_token(session_raw) if session_raw else None
     if session_data:
         profile = get_creator_profile(session_data["profile_id"], include_secrets=False)
         if profile:
             return profile
+
+    yt_raw = request.cookies.get(YT_TOKEN_COOKIE_NAME) or ""
+    yt_conn = resolve_youtube_connection(cookie_value=yt_raw) if yt_raw else None
+    if yt_conn and yt_conn.get("channelId") and (yt_conn.get("access_token") or yt_conn.get("refresh_token")):
+        ch_id = str(yt_conn["channelId"])
+        return {
+            "profile_id": f"yt_{ch_id}",
+            "ig_user_id": "",
+            "ig_username": "",
+            "full_name": str(yt_conn.get("channelTitle") or "YouTube Creator"),
+            "avatar_url": str(yt_conn.get("thumbnailUrl") or ""),
+            "account_type": "YOUTUBE",
+            "free_tier": True,
+            "ig_connected": False,
+            "yt_connected": True,
+        }
 
     if is_instagram_oauth_configured() and require_auth_if_oauth_configured:
         raise HTTPException(
@@ -2475,6 +2508,12 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
     from backend.services.r2_storage import is_r2_configured
     from backend.services.rate_limit import DAILY_RENDER_LIMIT, DAILY_TTS_LIMIT, get_daily_usage
     from backend.services.supabase_service import get_supabase_public_config
+    from backend.services.youtube_service import (
+        YT_TOKEN_COOKIE_NAME,
+        get_youtube_public_config,
+        resolve_youtube_connection,
+        sanitize_youtube_status,
+    )
 
     creator = await asyncio.to_thread(
         _resolve_creator_session,
@@ -2482,6 +2521,12 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
         require_auth_if_oauth_configured=False,
         allow_local_fallback=False,
     )
+    yt_conn = await asyncio.to_thread(
+        resolve_youtube_connection,
+        cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
+        profile_id=(creator or {}).get("profile_id"),
+    )
+    yt_status = sanitize_youtube_status(yt_conn)
     daily_usage = (
         await asyncio.to_thread(get_daily_usage, creator["profile_id"])
         if creator
@@ -2500,11 +2545,13 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
         "authenticated": bool(creator),
         "user": creator,
         "daily_usage": daily_usage,
+        "youtube": yt_status,
         "saas": {
             "free_forever": True,
             "supabase": get_supabase_public_config(),
             "r2_configured": is_r2_configured(),
             "instagram": get_instagram_public_config(),
+            "youtube": get_youtube_public_config(),
             "fair_use_limits": {
                 "tts_daily_limit": DAILY_TTS_LIMIT,
                 "render_daily_limit": DAILY_RENDER_LIMIT,
@@ -2963,6 +3010,257 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
         raise HTTPException(status_code=404, detail=str(fnf))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Instagram publish failed: {str(exc)}")
+
+
+# ==============================================================================
+# YouTube Shorts OAuth + Resumable Upload Routes (Google OAuth 2.0 + YT Data v3)
+# ==============================================================================
+
+@app.api_route("/api/auth/youtube/login", methods=["GET", "HEAD"])
+async def api_youtube_login(request: Request, next: Optional[str] = Query("/")):
+    """
+    Generates cryptographically random CSRF `state` + signed HttpOnly cookie
+    and redirects to Google OAuth consent with youtube.upload + youtube.readonly.
+    """
+    from backend.services.instagram_service import generate_oauth_state
+    from backend.services.youtube_service import (
+        YT_STATE_COOKIE_NAME,
+        build_youtube_login_url,
+        create_youtube_state_token,
+        validate_safe_next_path,
+    )
+
+    state = generate_oauth_state()
+    safe_next = validate_safe_next_path(next)
+    fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/youtube/callback"
+    try:
+        oauth_url = build_youtube_login_url(state=state, fallback_redirect_uri=fallback_cb)
+    except RuntimeError as re_err:
+        raise HTTPException(status_code=400, detail=str(re_err))
+
+    resp = RedirectResponse(url=oauth_url, status_code=302)
+    resp.set_cookie(
+        key=YT_STATE_COOKIE_NAME,
+        value=create_youtube_state_token(state, safe_next),
+        max_age=600,
+        httponly=True,
+        samesite="lax",
+        secure=_is_https_request(request),
+        path="/",
+    )
+    return resp
+
+
+@app.get("/api/auth/youtube/callback")
+async def api_youtube_callback(
+    request: Request,
+    code: Optional[str] = Query(None),
+    state: Optional[str] = Query(None),
+    error: Optional[str] = Query(None),
+):
+    """
+    Validates CSRF `state`, handles `?error=access_denied`, exchanges code at
+    oauth2.googleapis.com/token, fetches channel snippet, preserves existing
+    refresh_token if omitted, stores encrypted HttpOnly cookie & DB record, and
+    redirects back with `?yt_connected=1`.
+    """
+    import hmac as _hmac
+    from urllib.parse import quote as _quote
+    from backend.services.youtube_service import (
+        YT_COOKIE_TTL_SECONDS,
+        YT_STATE_COOKIE_NAME,
+        YT_TOKEN_COOKIE_NAME,
+        complete_youtube_login,
+        resolve_youtube_connection,
+        verify_youtube_state_token,
+    )
+
+    state_payload = verify_youtube_state_token(request.cookies.get(YT_STATE_COOKIE_NAME))
+    next_path = (state_payload or {}).get("next") or "/"
+    sep = "&" if "?" in next_path else "?"
+
+    if error:
+        resp = RedirectResponse(url=f"{next_path}{sep}yt_error={_quote(str(error)[:120])}", status_code=302)
+        resp.delete_cookie(YT_STATE_COOKIE_NAME, path="/")
+        return resp
+
+    expected_state = (state_payload or {}).get("state") or ""
+    if not state or not expected_state or not _hmac.compare_digest(expected_state, state):
+        raise HTTPException(status_code=403, detail="Invalid or expired YouTube OAuth CSRF state parameter.")
+
+    if not code:
+        raise HTTPException(status_code=400, detail="Missing Google authorization code.")
+
+    creator = await asyncio.to_thread(
+        _resolve_creator_session,
+        request,
+        require_auth_if_oauth_configured=False,
+        allow_local_fallback=False,
+    )
+    existing_conn = await asyncio.to_thread(
+        resolve_youtube_connection,
+        cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
+        profile_id=(creator or {}).get("profile_id"),
+    )
+    fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/youtube/callback"
+    try:
+        res = await asyncio.to_thread(
+            complete_youtube_login,
+            code=code,
+            fallback_redirect_uri=fallback_cb,
+            existing_connection=existing_conn,
+            profile_id=(creator or {}).get("profile_id"),
+        )
+        resp = RedirectResponse(url=f"{next_path}{sep}yt_connected=1", status_code=302)
+        resp.delete_cookie(YT_STATE_COOKIE_NAME, path="/")
+        resp.set_cookie(
+            key=YT_TOKEN_COOKIE_NAME,
+            value=res["sealed_cookie"],
+            max_age=YT_COOKIE_TTL_SECONDS,
+            httponly=True,
+            samesite="lax",
+            secure=_is_https_request(request),
+            path="/",
+        )
+        return resp
+    except Exception as exc:
+        resp = RedirectResponse(url=f"{next_path}{sep}yt_error={_quote(str(exc)[:180])}", status_code=302)
+        resp.delete_cookie(YT_STATE_COOKIE_NAME, path="/")
+        return resp
+
+
+@app.api_route("/api/auth/youtube/status", methods=["GET", "HEAD"])
+async def api_youtube_status(request: Request):
+    """Returns `{ connected, channelTitle?, channelId?, thumbnailUrl? }` without exposing raw tokens."""
+    from backend.services.youtube_service import (
+        YT_TOKEN_COOKIE_NAME,
+        resolve_youtube_connection,
+        sanitize_youtube_status,
+    )
+
+    creator = await asyncio.to_thread(
+        _resolve_creator_session,
+        request,
+        require_auth_if_oauth_configured=False,
+        allow_local_fallback=False,
+    )
+    conn = await asyncio.to_thread(
+        resolve_youtube_connection,
+        cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
+        profile_id=(creator or {}).get("profile_id"),
+    )
+    status_payload = sanitize_youtube_status(conn)
+    return {"success": True, **status_payload}
+
+
+@app.post("/api/auth/youtube/disconnect")
+async def api_youtube_disconnect(request: Request):
+    """Revokes YouTube token best-effort and clears encrypted cookie + server storage."""
+    from fastapi.responses import JSONResponse
+    from backend.services.youtube_service import (
+        YT_STATE_COOKIE_NAME,
+        YT_TOKEN_COOKIE_NAME,
+        disconnect_youtube_connection,
+        resolve_youtube_connection,
+    )
+
+    creator = await asyncio.to_thread(
+        _resolve_creator_session,
+        request,
+        require_auth_if_oauth_configured=False,
+        allow_local_fallback=False,
+    )
+    conn = await asyncio.to_thread(
+        resolve_youtube_connection,
+        cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
+        profile_id=(creator or {}).get("profile_id"),
+    )
+    await asyncio.to_thread(
+        disconnect_youtube_connection,
+        conn,
+        profile_id=(creator or {}).get("profile_id"),
+    )
+    resp = JSONResponse({"success": True, "connected": False})
+    resp.delete_cookie(YT_TOKEN_COOKIE_NAME, path="/")
+    resp.delete_cookie(YT_STATE_COOKIE_NAME, path="/")
+    return resp
+
+
+@app.post("/api/youtube/publish")
+async def api_youtube_publish(req: YouTubePublishRequest, request: Request):
+    """
+    Uploads an already-staged Cloudflare R2 9:16 MP4 directly to YouTube Shorts
+    using YouTube Data API v3 2-Step Resumable Upload (zero raw MP4 browser payloads).
+    """
+    from fastapi.responses import JSONResponse
+    from backend.services.youtube_service import (
+        YT_COOKIE_TTL_SECONDS,
+        YT_TOKEN_COOKIE_NAME,
+        YouTubeAuthError,
+        publish_youtube_short,
+        resolve_youtube_connection,
+        seal_youtube_connection,
+    )
+
+    creator = await asyncio.to_thread(
+        _resolve_creator_session,
+        request,
+        require_auth_if_oauth_configured=False,
+        allow_local_fallback=False,
+    )
+    conn = await asyncio.to_thread(
+        resolve_youtube_connection,
+        cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
+        profile_id=(creator or {}).get("profile_id"),
+    )
+    if not conn:
+        raise HTTPException(
+            status_code=401,
+            detail="Please connect your YouTube channel before publishing a Short (REAUTH_REQUIRED).",
+            headers={"X-Mehfil-YouTube-Auth": "REAUTH_REQUIRED"},
+        )
+
+    video_url = (req.videoUrl or req.video_url or "").strip()
+    privacy = (req.privacyStatus or req.privacy_status or "public").strip().lower()
+    if privacy not in ("public", "unlisted", "private"):
+        privacy = "public"
+
+    try:
+        pub_res = await asyncio.to_thread(
+            publish_youtube_short,
+            connection=conn,
+            video_url=video_url,
+            title=req.title or "",
+            description=req.description or "",
+            tags=req.tags,
+            privacy_status=privacy,
+            profile_id=(creator or {}).get("profile_id"),
+            script_text=req.script_text or "",
+        )
+        updated_conn = pub_res.pop("updated_connection", None)
+        token_refreshed = bool(pub_res.pop("token_refreshed", False))
+        resp = JSONResponse(pub_res)
+        if token_refreshed and updated_conn:
+            resp.set_cookie(
+                key=YT_TOKEN_COOKIE_NAME,
+                value=seal_youtube_connection(updated_conn),
+                max_age=YT_COOKIE_TTL_SECONDS,
+                httponly=True,
+                samesite="lax",
+                secure=_is_https_request(request),
+                path="/",
+            )
+        return resp
+    except YouTubeAuthError as auth_err:
+        return JSONResponse(
+            status_code=401,
+            content={"ok": False, "success": False, "code": auth_err.code, "detail": auth_err.message},
+            headers={"X-Mehfil-YouTube-Auth": auth_err.code},
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"YouTube Shorts publish failed: {str(exc)}")
 
 
 @app.get("/api/posts")

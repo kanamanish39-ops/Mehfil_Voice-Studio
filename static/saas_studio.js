@@ -7,6 +7,8 @@
   let saasConfig = null;
   let currentCreator = null;
   let currentQuota = null;
+  let youtubeStatus = { connected: false, configured: false };
+  let ytUserToggledManually = false;
   let starterScriptsCache = null;
   let selectedCardAspectRatio = "9:16"; // "9:16" (1080x1920) | "4:5" (1080x1350)
 
@@ -54,10 +56,14 @@
     const qs = new URLSearchParams(window.location.search || "");
     const igLoginOk = qs.get("ig_login") === "1";
     const igErr = qs.get("ig_auth_error");
-    if (igLoginOk || igErr) {
+    const ytConnected = qs.get("yt_connected") === "1";
+    const ytErr = qs.get("yt_error");
+    if (igLoginOk || igErr || ytConnected || ytErr) {
       try {
         qs.delete("ig_login");
         qs.delete("ig_auth_error");
+        qs.delete("yt_connected");
+        qs.delete("yt_error");
         const clean = window.location.pathname + (qs.toString() ? `?${qs.toString()}` : "");
         history.replaceState(null, "", clean);
       } catch (e) {}
@@ -70,10 +76,32 @@
         }
       }, 450);
     }
+    if (ytConnected) {
+      ytUserToggledManually = false;
+      setTimeout(() => {
+        if (typeof showFavToast === "function") {
+          const chTitle = youtubeStatus?.channelTitle ? ` (${youtubeStatus.channelTitle})` : "";
+          showFavToast(`▶ YouTube channel connected${chTitle}! Ready for 1-click Shorts publishing.`, true);
+        }
+        const ytChk = document.getElementById("publishDestYtCheckbox");
+        if (ytChk) {
+          ytChk.checked = true;
+          onPublishDestinationToggle();
+        }
+      }, 500);
+    }
     if (igErr) {
       setTimeout(() => {
         openCreatorAccountDialog(igErr);
       }, 300);
+    }
+    if (ytErr) {
+      setTimeout(() => {
+        const msg = ytErr === "access_denied"
+          ? "YouTube sign-in was cancelled."
+          : `YouTube sign-in notice: ${ytErr}`;
+        if (typeof showErrorToast === "function") showErrorToast(msg);
+      }, 350);
     }
   }
 
@@ -81,6 +109,19 @@
     if (serverSaasCfg) saasConfig = serverSaasCfg;
     await refreshSaasSession();
     _parseInstagramAuthRedirectParams();
+  }
+
+  async function refreshYouTubeStatus() {
+    try {
+      const res = await fetch("/api/auth/youtube/status", { credentials: "same-origin" });
+      if (!res.ok) return youtubeStatus;
+      const data = await res.json();
+      youtubeStatus = data || { connected: false };
+      renderYouTubeStatusUI();
+      return youtubeStatus;
+    } catch (err) {
+      return youtubeStatus;
+    }
   }
 
   async function refreshSaasSession() {
@@ -91,8 +132,12 @@
       if (data.saas) saasConfig = data.saas;
       currentCreator = data.authenticated ? (data.user || null) : null;
       currentQuota = data.daily_usage || null;
+      if (data.youtube && typeof data.youtube === "object") {
+        youtubeStatus = data.youtube;
+      }
       renderNavbarCreatorState();
       renderPublishAccountStatus();
+      renderYouTubeStatusUI();
     } catch (err) {
       console.warn("[STUDIO-AUTH] Session refresh note:", err);
     }
@@ -181,17 +226,134 @@
 
   function renderPublishAccountStatus() {
     const pill = document.getElementById("igPublishAccountStatus");
-    if (!pill) return;
-    if (isCreatorSignedIn() && currentCreator.ig_connected) {
-      const handle = (currentCreator.ig_username || "mehfilvoicestudio").replace(/^@/, "");
-      pill.textContent = `✅ Publishing as @${handle} (Free Forever)`;
-      pill.className = "text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-700/10 border border-emerald-700/35 text-emerald-800 cursor-pointer";
-    } else if (isCreatorSignedIn()) {
-      pill.textContent = "📸 Link Creator Instagram to publish live";
-      pill.className = "text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-[#B45309]/10 border border-[#B45309]/35 text-[#9A3412] cursor-pointer";
+    const igBtn = document.getElementById("igPublishConnectBtn");
+    if (pill) {
+      if (isCreatorSignedIn() && currentCreator.ig_connected) {
+        const handle = (currentCreator.ig_username || "mehfilvoicestudio").replace(/^@/, "");
+        pill.textContent = `✅ @${handle}`;
+        pill.className = "text-[10px] font-mono font-bold text-emerald-800 truncate cursor-pointer";
+      } else if (isCreatorSignedIn()) {
+        pill.textContent = "Link Creator IG";
+        pill.className = "text-[10px] font-mono font-semibold text-[#9A3412] truncate underline cursor-pointer";
+      } else {
+        pill.textContent = "Connect Instagram";
+        pill.className = "text-[10px] font-mono font-semibold text-[#9A3412] truncate underline cursor-pointer";
+      }
+    }
+    if (igBtn) {
+      const connected = Boolean(isCreatorSignedIn() && currentCreator.ig_connected);
+      igBtn.classList.toggle("hidden", connected);
+    }
+  }
+
+  function isYouTubeConnected() {
+    return Boolean(youtubeStatus && youtubeStatus.connected && youtubeStatus.channelId);
+  }
+
+  function renderYouTubeStatusUI() {
+    const connected = isYouTubeConnected();
+    const title = (youtubeStatus && youtubeStatus.channelTitle) || "YouTube Channel";
+    const thumb = (youtubeStatus && youtubeStatus.thumbnailUrl) || "";
+
+    const drawerStatus = document.getElementById("ytPublishAccountStatus");
+    const drawerBtn = document.getElementById("ytPublishConnectBtn");
+    const drawerAvatar = document.getElementById("ytPublishAvatar");
+    const quickStatus = document.getElementById("quickDrawerYtStatus");
+    const quickBtn = document.getElementById("quickDrawerYtActionBtn");
+    const quickAvatar = document.getElementById("quickDrawerYtAvatar");
+    const acctTitle = document.getElementById("creatorYtTitle");
+    const acctSub = document.getElementById("creatorYtSubtitle");
+    const acctBtn = document.getElementById("creatorYtActionBtn");
+    const acctAvatar = document.getElementById("creatorYtAvatar");
+    const acctFallback = document.getElementById("creatorYtFallbackBadge");
+    const ytChk = document.getElementById("publishDestYtCheckbox");
+
+    if (drawerStatus) {
+      drawerStatus.textContent = connected ? `✅ ${title}` : "Not connected";
+      drawerStatus.className = connected
+        ? "text-[10px] font-mono font-bold text-emerald-800 truncate"
+        : "text-[10px] font-mono text-[#7A6858] truncate";
+    }
+    if (drawerBtn) {
+      drawerBtn.textContent = connected ? "Disconnect" : "Connect YouTube";
+      drawerBtn.className = connected
+        ? "px-2 py-1 rounded-lg bg-[#F2E8DA] hover:bg-red-50 text-[#7A6858] hover:text-red-700 border border-[#D6C7B2] text-[10px] font-mono font-semibold cursor-pointer shrink-0 transition"
+        : "px-2 py-1 rounded-lg bg-red-700/10 hover:bg-red-700 text-red-900 hover:text-white border border-red-700/35 text-[10px] font-mono font-bold cursor-pointer shrink-0 transition";
+    }
+    if (drawerAvatar) {
+      if (connected && thumb) {
+        drawerAvatar.src = thumb;
+        drawerAvatar.alt = title;
+        drawerAvatar.classList.remove("hidden");
+      } else {
+        drawerAvatar.classList.add("hidden");
+      }
+    }
+
+    if (quickStatus) quickStatus.textContent = connected ? `✅ ${title}` : "Connect YouTube Channel";
+    if (quickBtn) quickBtn.textContent = connected ? "Disconnect" : "Connect";
+    if (quickAvatar) {
+      if (connected && thumb) {
+        quickAvatar.src = thumb;
+        quickAvatar.alt = title;
+        quickAvatar.classList.remove("hidden");
+      } else {
+        quickAvatar.classList.add("hidden");
+      }
+    }
+
+    if (acctTitle) acctTitle.textContent = connected ? title : "YouTube Shorts Channel";
+    if (acctSub) acctSub.textContent = connected ? `Connected (${youtubeStatus.channelId})` : "Connect once to publish 9:16 YouTube Shorts alongside Reels";
+    if (acctBtn) {
+      acctBtn.textContent = connected ? "Disconnect" : "Connect YouTube";
+      acctBtn.className = connected
+        ? "px-3 py-1.5 rounded-lg bg-[var(--studio-surface)] border border-[var(--studio-border)] text-xs font-mono font-semibold text-red-700 hover:border-red-500 cursor-pointer transition shrink-0"
+        : "px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-mono font-bold cursor-pointer transition shrink-0";
+    }
+    if (acctAvatar && acctFallback) {
+      if (connected && thumb) {
+        acctAvatar.src = thumb;
+        acctAvatar.classList.remove("hidden");
+        acctFallback.classList.add("hidden");
+      } else {
+        acctAvatar.classList.add("hidden");
+        acctFallback.classList.remove("hidden");
+      }
+    }
+
+    if (ytChk && connected && !ytUserToggledManually) {
+      ytChk.checked = true;
+    }
+    onPublishDestinationToggle({ skipUserFlag: true });
+  }
+
+  function startYouTubeLogin() {
+    window.location.href = "/api/auth/youtube/login?next=/";
+  }
+
+  async function disconnectYouTube() {
+    try {
+      const res = await fetch("/api/auth/youtube/disconnect", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      if (res.ok) {
+        youtubeStatus = { connected: false, configured: youtubeStatus?.configured ?? true };
+        const ytChk = document.getElementById("publishDestYtCheckbox");
+        if (ytChk) ytChk.checked = false;
+        renderYouTubeStatusUI();
+        if (typeof showFavToast === "function") {
+          showFavToast("Disconnected YouTube channel.", false);
+        }
+      }
+    } catch (e) {}
+  }
+
+  function connectOrDisconnectYouTube() {
+    if (isYouTubeConnected()) {
+      disconnectYouTube();
     } else {
-      pill.textContent = "📸 Continue with Instagram to Publish";
-      pill.className = "text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-[#B45309]/10 border border-[#B45309]/35 text-[#9A3412] cursor-pointer";
+      startYouTubeLogin();
     }
   }
 
@@ -388,8 +550,72 @@
   }
 
   // --------------------------------------------------------------------------
-  // Publish to Instagram Drawer + Caption Generator + WhatsApp Share
+  // 1-Click Dual Publish Drawer (Instagram Reels + YouTube Shorts)
   // --------------------------------------------------------------------------
+  function autoPopulateYouTubeTitle(opts = {}) {
+    const titleEl = document.getElementById("ytPublishTitleInput");
+    if (!titleEl) return "";
+    if (!opts.force && titleEl.dataset.userEdited === "true" && titleEl.value.trim()) {
+      onYtTitleInputChanged({ preserveUserFlag: true });
+      return titleEl.value.trim();
+    }
+    const rawTxt = (
+      (typeof getExportShayariText === "function" ? getExportShayariText() : "") ||
+      document.getElementById("rawInput")?.value ||
+      ""
+    ).trim();
+    const firstLine = (rawTxt.split(/\r?\n/).map(l => l.trim()).find(Boolean) || "Mehfil Voice Studio").replace(/\s+/g, " ");
+    const suffix = " #Shorts";
+    const maxLead = 100 - suffix.length;
+    const lead = firstLine.length > maxLead ? firstLine.slice(0, maxLead).trim() : firstLine;
+    const computed = lead.toLowerCase().includes("#shorts") ? lead.slice(0, 100) : `${lead}${suffix}`;
+    titleEl.value = computed;
+    onYtTitleInputChanged({ preserveUserFlag: true });
+    return computed;
+  }
+
+  function onYtTitleInputChanged(opts = {}) {
+    const titleEl = document.getElementById("ytPublishTitleInput");
+    const countEl = document.getElementById("ytTitleCharCount");
+    if (!titleEl) return;
+    if (!opts.preserveUserFlag) {
+      titleEl.dataset.userEdited = titleEl.value.trim() ? "true" : "false";
+    }
+    if (titleEl.value.length > 100) {
+      titleEl.value = titleEl.value.slice(0, 100);
+    }
+    if (countEl) {
+      const len = titleEl.value.length;
+      countEl.textContent = `${len} / 100`;
+      countEl.classList.toggle("text-red-700", len >= 95);
+    }
+  }
+
+  function onPublishDestinationToggle(opts = {}) {
+    const igChk = document.getElementById("publishDestIgCheckbox");
+    const ytChk = document.getElementById("publishDestYtCheckbox");
+    const ytFields = document.getElementById("ytPublishFieldsWrap");
+    const btn = document.getElementById("igPublishSubmitBtn");
+    const btnText = document.getElementById("publishSubmitBtnText");
+    if (!opts.skipUserFlag && ytChk) {
+      ytUserToggledManually = true;
+    }
+
+    const useIg = Boolean(igChk && igChk.checked);
+    const useYt = Boolean(ytChk && ytChk.checked);
+
+    if (ytFields) ytFields.classList.toggle("hidden", !useYt);
+    if (useYt) autoPopulateYouTubeTitle({ force: false });
+
+    if (btnText) {
+      if (useIg && useYt) btnText.textContent = "Publish to Instagram & YouTube";
+      else if (useYt) btnText.textContent = "Publish to YouTube Short";
+      else if (useIg) btnText.textContent = "Publish to Instagram";
+      else btnText.textContent = "Select Instagram or YouTube";
+    }
+    if (btn) btn.disabled = !useIg && !useYt;
+  }
+
   function toggleIgPublishDrawer(forceOpen) {
     const drawer = document.getElementById("igPublishDrawer");
     if (!drawer) return;
@@ -400,7 +626,10 @@
       if (capEl && !capEl.value.trim()) {
         generateContentStudioCaption({ silent: true });
       }
+      autoPopulateYouTubeTitle({ force: false });
       renderPublishAccountStatus();
+      renderYouTubeStatusUI();
+      refreshYouTubeStatus();
     }
   }
 
@@ -442,110 +671,251 @@
     }
   }
 
-  async function submitPublishToInstagram() {
+  function _extractTagsFromHashtagString(hashtagsStr) {
+    const tokens = String(hashtagsStr || "")
+      .split(/[\s,]+/)
+      .map(s => s.replace(/^#+/, "").trim())
+      .filter(Boolean);
+    return tokens.length ? tokens.slice(0, 15) : ["shayari", "urdupoetry", "hindipoetry", "shorts", "mehfilvoicestudio"];
+  }
+
+  async function submitDualPublish() {
     const btn = document.getElementById("igPublishSubmitBtn");
     const statusBox = document.getElementById("igPublishProgressText");
     const resultCard = document.getElementById("igPublishResultCard");
+    const igRow = document.getElementById("igPublishResultRow");
+    const ytRow = document.getElementById("ytPublishResultRow");
+    const igBadge = document.getElementById("igResultBadge");
+    const ytBadge = document.getElementById("ytResultBadge");
+    const ytLink = document.getElementById("ytPublishViewLink");
+    const ytReauthBtn = document.getElementById("ytReauthQuickBtn");
+
     if (resultCard) resultCard.classList.add("hidden");
+    if (igRow) igRow.classList.add("hidden");
+    if (ytRow) ytRow.classList.add("hidden");
+
+    const pubIg = Boolean(document.getElementById("publishDestIgCheckbox")?.checked);
+    const pubYt = Boolean(document.getElementById("publishDestYtCheckbox")?.checked);
+    if (!pubIg && !pubYt) {
+      if (typeof showErrorToast === "function") showErrorToast("Select Instagram Reels and/or YouTube Shorts to publish.");
+      return;
+    }
 
     const mediaType = document.getElementById("igPublishMediaType")?.value || "REELS";
     const caption = (document.getElementById("igPublishCaptionInput")?.value || "").trim();
     const hashtags = (document.getElementById("igPublishHashtagsInput")?.value || "").trim();
     const scheduledFor = (document.getElementById("igPublishScheduleInput")?.value || "").trim();
+    const ytTitle = (document.getElementById("ytPublishTitleInput")?.value || autoPopulateYouTubeTitle({ force: false })).trim();
+    const ytPrivacy = (document.getElementById("ytPublishPrivacySelect")?.value || "public").trim();
     const scriptText = (typeof getExportShayariText === "function" ? getExportShayariText() : "").trim();
     const aspect = getSelectedCardAspectRatio();
     const showBadge = shouldIncludeBrandBadge();
 
-    if (mediaType === "REELS" && !(typeof currentAudioUrl !== "undefined" && currentAudioUrl)) {
-      if (typeof showErrorToast === "function") showErrorToast("Recite the shayari first so voice + BGM audio exists for the Reel.");
+    const needsVideoReel = pubYt || mediaType === "REELS";
+    if (needsVideoReel && !(typeof currentAudioUrl !== "undefined" && currentAudioUrl)) {
+      if (typeof showErrorToast === "function") showErrorToast("Recite the shayari first so voice + BGM audio exists for the Reel / Short.");
+      return;
+    }
+
+    if (pubYt && !isYouTubeConnected()) {
+      if (typeof showErrorToast === "function") {
+        showErrorToast("Please click 'Connect YouTube' first (or uncheck YouTube Shorts).");
+      }
       return;
     }
 
     if (btn) btn.disabled = true;
     if (statusBox) {
-      statusBox.textContent = "⏳ 1/3 Rendering canvas & staging to Cloudflare R2...";
+      statusBox.textContent = "⏳ 1/2 Rendering 9:16 video & staging once to Cloudflare R2...";
       statusBox.classList.remove("hidden");
     }
 
     try {
-      const payload = {
-        media_type: mediaType,
-        aspect_ratio: aspect,
-        include_waveform: document.getElementById("reelWaveformToggle")?.checked ?? true,
-        accent_color: typeof getActiveAccentHex === "function" ? getActiveAccentHex() : "#9A3412",
-        caption,
-        hashtags,
-        script_text: scriptText,
-        title: (scriptText.split("\n")[0] || "Mehfil Kalam").slice(0, 60),
-        scheduled_for: scheduledFor,
-        show_brand_badge: showBadge,
-      };
+      let stagedVideoUrl = "";
+      let cardFrameDataUrl = "";
 
-      let stagedReelUrl = "";
-      if (mediaType === "REELS" && typeof window._ensureReelExported === "function") {
-        if (statusBox) {
-          statusBox.textContent = "⏳ 1/3 Rendering HD Reel & staging to Cloudflare R2...";
-          statusBox.classList.remove("hidden");
-        }
+      if (needsVideoReel && typeof window._ensureReelExported === "function") {
         const reelRes = await window._ensureReelExported();
-        const candidateUrl = (reelRes && (reelRes.r2_url || reelRes.reel_url)) || "";
-        if (reelRes && reelRes.public_https_ready && candidateUrl.startsWith("https://")) {
-          stagedReelUrl = candidateUrl;
-        }
+        stagedVideoUrl = (reelRes && (reelRes.r2_url || reelRes.reel_url)) || "";
       }
 
-      if (stagedReelUrl) {
-        payload.media_url = stagedReelUrl;
-      } else {
+      if (pubIg && !stagedVideoUrl) {
         const W = 1080;
         const H = mediaType === "REELS" ? 1920 : (aspect === "4:5" ? 1350 : 1920);
         const offscreen = document.createElement("canvas");
         await renderSocialCardCanvas(offscreen, W, H, mediaType === "REELS" ? "reel" : "card");
-        payload.frame_data_url = offscreen.toDataURL("image/jpeg", 0.92);
-        if (mediaType === "REELS") {
-          payload.audio_url = currentAudioUrl;
+        cardFrameDataUrl = offscreen.toDataURL("image/jpeg", 0.92);
+      }
+
+      if (statusBox) {
+        const targets = [pubIg ? "Instagram Reels" : "", pubYt ? "YouTube Shorts" : ""].filter(Boolean).join(" & ");
+        statusBox.textContent = `📤 2/2 Publishing concurrently to ${targets}...`;
+      }
+
+      const publishJobs = [];
+
+      if (pubIg) {
+        const igPayload = {
+          media_type: mediaType,
+          aspect_ratio: aspect,
+          include_waveform: document.getElementById("reelWaveformToggle")?.checked ?? true,
+          accent_color: typeof getActiveAccentHex === "function" ? getActiveAccentHex() : "#9A3412",
+          caption,
+          hashtags,
+          script_text: scriptText,
+          title: (scriptText.split("\n")[0] || "Mehfil Kalam").slice(0, 60),
+          scheduled_for: scheduledFor,
+          show_brand_badge: showBadge,
+        };
+        if (mediaType === "REELS" && stagedVideoUrl) {
+          igPayload.media_url = stagedVideoUrl;
+        } else if (cardFrameDataUrl) {
+          igPayload.frame_data_url = cardFrameDataUrl;
+          if (mediaType === "REELS") igPayload.audio_url = currentAudioUrl;
+        }
+
+        publishJobs.push({
+          platform: "instagram",
+          promise: fetch("/api/instagram/publish", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(igPayload),
+          }).then(async (res) => {
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.success) {
+              const err = new Error(data.detail || `Instagram failed (HTTP ${res.status})`);
+              err.status = res.status;
+              throw err;
+            }
+            return data;
+          }),
+        });
+      }
+
+      if (pubYt) {
+        const ytDescription = [caption, hashtags, "#Shorts"].filter(Boolean).join("\n\n");
+        const ytPayload = {
+          videoUrl: stagedVideoUrl,
+          title: ytTitle,
+          description: ytDescription,
+          tags: _extractTagsFromHashtagString(hashtags),
+          privacyStatus: ytPrivacy,
+          script_text: scriptText,
+        };
+        publishJobs.push({
+          platform: "youtube",
+          promise: fetch("/api/youtube/publish", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(ytPayload),
+          }).then(async (res) => {
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || (!data.ok && !data.success)) {
+              const err = new Error(data.detail || `YouTube failed (HTTP ${res.status})`);
+              err.status = res.status;
+              err.code = data.code || "";
+              throw err;
+            }
+            return data;
+          }),
+        });
+      }
+
+      const settled = await Promise.allSettled(publishJobs.map(j => j.promise));
+      let successCount = 0;
+      let failCount = 0;
+
+      settled.forEach((resItem, idx) => {
+        const plat = publishJobs[idx].platform;
+        if (plat === "instagram") {
+          if (igRow) igRow.classList.remove("hidden");
+          if (resItem.status === "fulfilled") {
+            successCount += 1;
+            const data = resItem.value;
+            if (igBadge) {
+              igBadge.textContent = data.mode === "scheduled" ? `🗓️ Scheduled on Instagram (${scheduledFor})` : "🎉 Published live on Instagram!";
+              igBadge.className = "text-xs font-mono font-bold text-emerald-900";
+            }
+            const viewLink = document.getElementById("igPublishViewLink");
+            const waLink = document.getElementById("igPublishWaLink");
+            const waCopyBtn = document.getElementById("igPublishCopyWaBtn");
+            if (viewLink) {
+              viewLink.classList.remove("hidden");
+              viewLink.href = data.permalink || "https://www.instagram.com/mehfilvoicestudio/";
+              viewLink.textContent = data.mode === "scheduled" ? "📁 View Staged Media" : "🔗 View on Instagram";
+              if (data.mode === "scheduled" && data.media_url) viewLink.href = data.media_url;
+            }
+            if (waLink) {
+              waLink.classList.remove("hidden");
+              waLink.href = data.whatsapp_share_url || "https://wa.me/";
+            }
+            if (waCopyBtn) {
+              waCopyBtn.classList.remove("hidden");
+              waCopyBtn.dataset.waText = data.whatsapp_status_text || caption;
+            }
+          } else {
+            failCount += 1;
+            const msg = resItem.reason?.message || "Instagram publish failed.";
+            if (igBadge) {
+              igBadge.textContent = `⚠️ Instagram: ${msg}`;
+              igBadge.className = "text-xs font-mono font-bold text-red-700";
+            }
+            document.getElementById("igPublishViewLink")?.classList.add("hidden");
+            document.getElementById("igPublishWaLink")?.classList.add("hidden");
+            document.getElementById("igPublishCopyWaBtn")?.classList.add("hidden");
+            if (resItem.reason?.status === 401) {
+              handleMehfilAuthOrQuotaError(401, msg);
+            }
+          }
+        } else if (plat === "youtube") {
+          if (ytRow) ytRow.classList.remove("hidden");
+          if (resItem.status === "fulfilled") {
+            successCount += 1;
+            const data = resItem.value;
+            if (ytBadge) {
+              ytBadge.textContent = `🎉 YouTube Short uploaded (${data.privacyStatus || ytPrivacy})!`;
+              ytBadge.className = "text-xs font-mono font-bold text-emerald-900";
+            }
+            if (ytLink) {
+              ytLink.classList.remove("hidden");
+              ytLink.href = data.shortsUrl || `https://youtube.com/shorts/${data.videoId || ""}`;
+            }
+            if (ytReauthBtn) ytReauthBtn.classList.add("hidden");
+          } else {
+            failCount += 1;
+            const msg = resItem.reason?.message || "YouTube publish failed.";
+            const isReauth = resItem.reason?.code === "REAUTH_REQUIRED" || resItem.reason?.status === 401;
+            if (ytBadge) {
+              ytBadge.textContent = `⚠️ YouTube: ${msg}`;
+              ytBadge.className = "text-xs font-mono font-bold text-red-700";
+            }
+            if (ytLink) ytLink.classList.add("hidden");
+            if (ytReauthBtn) ytReauthBtn.classList.toggle("hidden", !isReauth);
+          }
+        }
+      });
+
+      if (resultCard) resultCard.classList.remove("hidden");
+      if (statusBox) {
+        if (successCount > 0 && failCount === 0) {
+          statusBox.textContent = `✅ Published cleanly to ${successCount === 2 ? "Instagram & YouTube" : "selected platform"}!`;
+        } else if (successCount > 0) {
+          statusBox.textContent = "⚠️ Completed with partial success — check status badges below.";
+        } else {
+          statusBox.textContent = "⚠️ Publish failed — check details below.";
         }
       }
 
-      if (statusBox) {
-        statusBox.textContent = scheduledFor
-          ? "🗓️ Saving scheduled post & staging media..."
-          : "📤 2/3 Pushing to Instagram & polling processing status...";
-      }
-
-      const res = await fetch("/api/instagram/publish", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
-        handleMehfilAuthOrQuotaError(res.status, data.detail);
-        throw new Error(data.detail || `Publish failed (HTTP ${res.status})`);
-      }
-
-      if (statusBox) {
-        statusBox.textContent = data.mode === "scheduled"
-          ? `✅ Scheduled for ${scheduledFor}`
-          : `✅ Published live to Instagram!`;
-      }
-
-      const viewLink = document.getElementById("igPublishViewLink");
-      const waLink = document.getElementById("igPublishWaLink");
-      const waCopyBtn = document.getElementById("igPublishCopyWaBtn");
-      if (viewLink) {
-        viewLink.href = data.permalink || "https://www.instagram.com/mehfilvoicestudio/";
-        viewLink.textContent = data.mode === "scheduled" ? "📁 View Staged Media" : "🔗 View on Instagram";
-        if (data.mode === "scheduled" && data.media_url) viewLink.href = data.media_url;
-      }
-      if (waLink) waLink.href = data.whatsapp_share_url || "https://wa.me/";
-      if (waCopyBtn) waCopyBtn.dataset.waText = data.whatsapp_status_text || caption;
-      if (resultCard) resultCard.classList.remove("hidden");
-
       await refreshSaasSession();
-      if (typeof showFavToast === "function") {
-        showFavToast(data.mode === "scheduled" ? "🗓️ Post scheduled & media staged!" : "🚀 Published to Instagram!", true);
+      if (successCount > 0 && typeof showFavToast === "function") {
+        showFavToast(
+          successCount === 2 ? "🚀 Published live to Instagram & YouTube Shorts!" : "🚀 Publish completed!",
+          true
+        );
+      } else if (failCount > 0 && successCount === 0 && typeof showErrorToast === "function") {
+        showErrorToast("Publish did not succeed. Review status details below.");
       }
     } catch (err) {
       if (statusBox) {
@@ -553,7 +923,7 @@
       }
       if (typeof showErrorToast === "function") showErrorToast(err.message || "Publish failed.");
     } finally {
-      if (btn) btn.disabled = false;
+      if (btn) onPublishDestinationToggle({ skipUserFlag: true });
     }
   }
 
@@ -586,6 +956,16 @@
   window.handleMehfilAuthOrQuotaError = handleMehfilAuthOrQuotaError;
   window.toggleIgPublishDrawer = toggleIgPublishDrawer;
   window.generateContentStudioCaption = generateContentStudioCaption;
-  window.submitPublishToInstagram = submitPublishToInstagram;
+  window.submitPublishToInstagram = submitDualPublish;
+  window.submitDualPublish = submitDualPublish;
+  window.refreshYouTubeStatus = refreshYouTubeStatus;
+  window.isYouTubeConnected = isYouTubeConnected;
+  window.startYouTubeLogin = startYouTubeLogin;
+  window.disconnectYouTube = disconnectYouTube;
+  window.connectOrDisconnectYouTube = connectOrDisconnectYouTube;
+  window.onPublishDestinationToggle = onPublishDestinationToggle;
+  window.onYtTitleInputChanged = onYtTitleInputChanged;
+  window.autoPopulateYouTubeTitle = autoPopulateYouTubeTitle;
+  window.copyPublishedWhatsAppStatus = copyPublishedWhatsAppStatus;
   window.copyPublishedWhatsAppStatus = copyPublishedWhatsAppStatus;
 })();
