@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import re
+import subprocess
 import time
 from email.parser import BytesParser
 from email.policy import default as email_default_policy
@@ -136,6 +137,7 @@ _PUBLIC_CDN_READ_PATHS = frozenset({
     "/healthz",
     "/api/voices",
     "/api/soundscapes",
+    "/api/soundscapes/preview",
     "/api/content/starter-scripts",
     "/api/ime/lexicon-bundle",
     "/privacy",
@@ -479,31 +481,77 @@ async def api_get_soundscapes():
         "soundscapes": get_available_soundscapes()
     }
 
-@app.get("/api/soundscapes/preview")
+def _get_or_build_bgm_preview_clip(bgm_path: Path) -> Path:
+    """
+    Returns a lightweight (<= ~250 KB, 15s) preview snippet for large BGM tracks
+    so /api/soundscapes/preview never approaches Vercel's 4.5 MB payload limit.
+    """
+    try:
+        st = bgm_path.stat()
+    except OSError:
+        return bgm_path
+    if st.st_size <= 950_000 or not FFMPEG_PATH:
+        return bgm_path
+
+    preview_dir = EXPORTS_DIR / "_bgm_previews"
+    preview_dir.mkdir(parents=True, exist_ok=True)
+    safe_stem = re.sub(r"[^a-zA-Z0-9._-]+", "_", bgm_path.stem).strip("._-") or "bgm"
+    clip_path = preview_dir / f"{safe_stem}_{int(st.st_mtime)}_{st.st_size}.mp3"
+    if clip_path.is_file() and clip_path.stat().st_size > 4096:
+        return clip_path
+
+    tmp_clip = preview_dir / f".tmp_{safe_stem}_{int(time.time() * 1000)}.mp3"
+    cmd = [
+        FFMPEG_PATH,
+        "-y",
+        "-i", str(bgm_path),
+        "-t", "15",
+        "-af", "afade=t=in:st=0:d=0.4,afade=t=out:st=13.5:d=1.5",
+        "-vn",
+        "-codec:a", "libmp3lame",
+        "-b:a", "128k",
+        "-ar", "44100",
+        "-ac", "2",
+        str(tmp_clip),
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        if proc.returncode == 0 and tmp_clip.is_file() and tmp_clip.stat().st_size > 4096:
+            tmp_clip.replace(clip_path)
+            return clip_path
+    except Exception:
+        pass
+    tmp_clip.unlink(missing_ok=True)
+    return bgm_path
+
+
+@app.api_route("/api/soundscapes/preview", methods=["GET", "HEAD"])
 async def api_preview_soundscape(
     soundscape_id: str = Query("khamoshi", description="Soundscape ID to test")
 ):
-    """Returns preview snippet of the chosen soundscape for the Test BGM button."""
+    """Returns lightweight preview snippet of the chosen soundscape for the Test BGM button."""
     resolved_id = resolve_soundscape_id(soundscape_id)
     soundscapes = get_available_soundscapes()
     chosen = None
     for s in soundscapes:
-        if s["id"] == resolved_id or s["id"] == soundscape_id:
+        if (s["id"] == resolved_id or s["id"] == soundscape_id) and s.get("filename"):
             chosen = s
             break
 
-    if not chosen and soundscapes:
-        chosen = soundscapes[0]
+    if not chosen:
+        chosen = next((s for s in soundscapes if s.get("filename")), None)
 
-    bgm_path = BGM_DIR / (chosen["filename"] if chosen else "khamoshi.mp3")
-    if not bgm_path.exists():
+    bgm_filename = chosen.get("filename") if chosen else "khamoshi.mp3"
+    bgm_path = BGM_DIR / bgm_filename
+    if not bgm_path.is_file():
         ensure_default_soundscapes()
 
-    if not bgm_path.exists():
+    if not bgm_path.is_file():
         raise HTTPException(status_code=404, detail="Soundscape file not found.")
 
+    preview_path = await asyncio.to_thread(_get_or_build_bgm_preview_clip, bgm_path)
     return FileResponse(
-        path=str(bgm_path),
+        path=str(preview_path),
         media_type="audio/mpeg",
         filename=f"preview_{bgm_path.name}"
     )

@@ -624,6 +624,27 @@ class TestFreeInstagramStudio(unittest.TestCase):
         self.assertIsNotNone(cached)
         self.assertGreater(len(cached.get("voices", [])), 5)
 
+        # Every bundled BGM asset fits cleanly under Vercel's 4.5 MB function payload limit
+        bgm_dir = REPO_ROOT / "assets" / "bgm"
+        for mp3_file in bgm_dir.glob("*.mp3"):
+            self.assertLess(
+                mp3_file.stat().st_size,
+                4_500_000,
+                f"{mp3_file.name} exceeds 4.5 MB Vercel payload threshold ({mp3_file.stat().st_size} bytes)",
+            )
+
+        # Preview endpoint serves bounded snippet (<1 MB) with public CDN caching and supports HEAD
+        bgm_prev = self.client.get("/api/soundscapes/preview?soundscape_id=sad-lofi")
+        self.assertEqual(bgm_prev.status_code, 200)
+        self.assertEqual(bgm_prev.headers.get("content-type"), "audio/mpeg")
+        self.assertLess(len(bgm_prev.content), 1_000_000)
+        self.assertEqual(
+            bgm_prev.headers.get("cache-control"),
+            "public, s-maxage=3600, stale-while-revalidate=86400",
+        )
+        bgm_head = self.client.head("/api/soundscapes/preview?soundscape_id=sad-lofi")
+        self.assertEqual(bgm_head.status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()
