@@ -148,43 +148,66 @@ _PUBLIC_CDN_READ_PATHS = frozenset({
 
 # Fail-closed caching rules: never cache auth/session/mutation/dynamic routes at the CDN;
 # edge-cache only strictly public read-only catalogs and immutable versioned static bundles.
-@app.middleware("http")
-async def add_no_cache_headers(request: Request, call_next):
-    response = await call_next(request)
-    path = request.url.path
-    is_cacheable_method = request.method in ("GET", "HEAD")
-    has_set_cookie = "set-cookie" in response.headers
+# Uses a pure ASGI middleware (instead of BaseHTTPMiddleware) to prevent task-group/disconnect crashes on streaming/FileResponse.
+class CacheAndSecurityHeadersMiddleware:
+    def __init__(self, app):
+        self.app = app
 
-    if (
-        not is_cacheable_method
-        or response.status_code >= 300
-        or has_set_cookie
-        or path == "/"
-        or path == "/static/index.html"
-        or path.startswith("/static/output/")
-        or path.startswith("/exports/")
-        or path.startswith("/api/auth/")
-        or path.startswith("/api/instagram/")
-    ):
-        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
-        response.headers["Pragma"] = "no-cache"
-        response.headers["Expires"] = "0"
-    elif path.startswith("/static/"):
-        if "v" in request.query_params:
-            response.headers["Cache-Control"] = "public, max-age=31536000, s-maxage=31536000, immutable"
-        else:
-            response.headers["Cache-Control"] = "public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400"
-    elif path in _PUBLIC_CDN_READ_PATHS and response.status_code == 200:
-        response.headers["Cache-Control"] = "public, s-maxage=3600, stale-while-revalidate=86400"
-    else:
-        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
-        response.headers["Pragma"] = "no-cache"
-        response.headers["Expires"] = "0"
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
 
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
-    return response
+        from starlette.datastructures import MutableHeaders
+
+        method = (scope.get("method") or "GET").upper()
+        path = scope.get("path") or ""
+        query_bytes = scope.get("query_string") or b""
+
+        async def send_wrapper(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                status_code = int(message.get("status", 200))
+                is_cacheable_method = method in ("GET", "HEAD")
+                has_set_cookie = "set-cookie" in headers
+
+                if (
+                    not is_cacheable_method
+                    or status_code >= 300
+                    or has_set_cookie
+                    or path == "/"
+                    or path == "/static/index.html"
+                    or path.startswith("/static/output/")
+                    or path.startswith("/exports/")
+                    or path.startswith("/api/auth/")
+                    or path.startswith("/api/instagram/")
+                ):
+                    headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+                    headers["Pragma"] = "no-cache"
+                    headers["Expires"] = "0"
+                elif path.startswith("/static/"):
+                    qs_parts = query_bytes.split(b"&") if query_bytes else []
+                    has_v = any(p == b"v" or p.startswith(b"v=") for p in qs_parts)
+                    if has_v:
+                        headers["Cache-Control"] = "public, max-age=31536000, s-maxage=31536000, immutable"
+                    else:
+                        headers["Cache-Control"] = "public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400"
+                elif path in _PUBLIC_CDN_READ_PATHS and status_code == 200:
+                    headers["Cache-Control"] = "public, s-maxage=3600, stale-while-revalidate=86400"
+                else:
+                    headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+                    headers["Pragma"] = "no-cache"
+                    headers["Expires"] = "0"
+
+                headers.setdefault("X-Content-Type-Options", "nosniff")
+                headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+                headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+
+app.add_middleware(CacheAndSecurityHeadersMiddleware)
 
 # Mount static files and exports (mount /static/output first so serverless /tmp media resolves cleanly)
 app.mount("/static/output", StaticFiles(directory=str(OUTPUT_STATIC_DIR)), name="static_output")
@@ -2333,14 +2356,9 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
         request,
         require_auth_if_oauth_configured=_is_production_auth_enforced(),
     )
-    if media_url:
-        # Already rendered & quota-checked via /api/export/reel or /api/media/stage-card
-        quota_now = await asyncio.to_thread(get_daily_usage, creator["profile_id"])
-        quota_info = {"allowed": True, "quota": quota_now, "message": "OK"}
-    else:
-        allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "render")
-        if not allowed:
-            raise HTTPException(status_code=429, detail=quota_info["message"])
+    allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "render")
+    if not allowed:
+        raise HTTPException(status_code=429, detail=quota_info["message"])
 
     apply_badge = _resolve_badge_flag(req.show_brand_badge, req.clean_export)
     frame_to_render = req.frame_data_url
@@ -2733,14 +2751,9 @@ async def api_stage_card_media(req: StageCardRequest, request: Request):
         request,
         require_auth_if_oauth_configured=_is_production_auth_enforced(),
     )
-    if media_url:
-        # Already rendered & quota-checked via /api/export/reel or /api/media/stage-card
-        quota_now = await asyncio.to_thread(get_daily_usage, creator["profile_id"])
-        quota_info = {"allowed": True, "quota": quota_now, "message": "OK"}
-    else:
-        allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "render")
-        if not allowed:
-            raise HTTPException(status_code=429, detail=quota_info["message"])
+    allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "render")
+    if not allowed:
+        raise HTTPException(status_code=429, detail=quota_info["message"])
 
     apply_badge = _resolve_badge_flag(req.show_brand_badge, req.clean_export)
     fmt = "PNG" if (req.output_format or "JPEG").upper() == "PNG" else "JPEG"
@@ -2936,9 +2949,9 @@ async def api_starter_scripts():
 
 @app.post("/api/content/generate-caption")
 async def api_content_generate_caption(req: ContentCaptionRequest):
-    from backend.services.poetry_studio import generate_mehfil_caption_pack
-
     try:
+        from backend.services.poetry_studio import generate_mehfil_caption_pack
+
         return generate_mehfil_caption_pack(
             script_text=req.script,
             emotion=req.emotion or "neutral",
@@ -3011,7 +3024,11 @@ async def api_script_convert(req: ScriptConvertRequest):
 
 
 @app.get("/api/download/{filename}")
-async def download_file(filename: str, name: Optional[str] = Query(None, description="Optional clean download filename")):
+async def download_file(
+    filename: str,
+    request: Request,
+    name: Optional[str] = Query(None, description="Optional clean download filename"),
+):
     """Provides a one-click download with proper attachment headers (and R2 serverless fallback) for MP3/MP4/PNG."""
     safe_filename = Path(filename).name
     output_cand = OUTPUT_STATIC_DIR / safe_filename
@@ -3043,8 +3060,20 @@ async def download_file(filename: str, name: Optional[str] = Query(None, descrip
     if is_r2_configured():
         import requests as _req
         r2_base = (os.environ.get("R2_PUBLIC_URL") or "").strip().rstrip("/")
-        r2_url = f"{r2_base}/{r2_prefix}/{safe_filename}"
-        if is_allowed_staged_media_url(r2_url):
+        creator = await asyncio.to_thread(
+            _resolve_creator_session,
+            request,
+            require_auth_if_oauth_configured=False,
+            allow_local_fallback=False,
+        )
+        r2_candidates = []
+        if creator and creator.get("profile_id"):
+            r2_candidates.append(f"{r2_base}/{r2_prefix}/{creator['profile_id']}/{safe_filename}")
+        r2_candidates.append(f"{r2_base}/{r2_prefix}/{safe_filename}")
+
+        for r2_url in r2_candidates:
+            if not is_allowed_staged_media_url(r2_url):
+                continue
             try:
                 head_r = await asyncio.to_thread(_req.head, r2_url, timeout=8)
                 if head_r.status_code == 200:
@@ -3064,6 +3093,11 @@ async def download_file(filename: str, name: Optional[str] = Query(None, descrip
                 pass
 
     if file_path.is_file():
+        if os.environ.get("VERCEL") and file_path.stat().st_size > 3_800_000:
+            raise HTTPException(
+                status_code=502,
+                detail="Exported media exceeds Vercel's 4MB direct transfer limit and Cloudflare R2 staging URL was unavailable.",
+            )
         return FileResponse(path=str(file_path), media_type=media_type, filename=out_name)
     raise HTTPException(status_code=404, detail="Requested media file not found.")
 

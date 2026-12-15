@@ -795,6 +795,184 @@ class TestFreeInstagramStudio(unittest.TestCase):
                 local_mp3.unlink(missing_ok=True)
                 (cfg.OUTPUT_STATIC_DIR / "staged_tts_test.mp3").unlink(missing_ok=True)
 
+    def test_export_reel_stage_card_caption_and_large_download(self):
+        import base64
+        import io
+        from PIL import Image
+        from pydub import AudioSegment
+        from backend import config as cfg
+        from backend.services import instagram_service, supabase_service
+
+        buf = io.BytesIO()
+        Image.new("RGB", (270, 480), (24, 18, 14)).save(buf, format="PNG")
+        frame_b64 = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+        test_audio_name = "test_reel_e2e_audio.mp3"
+        test_audio_path = cfg.OUTPUT_STATIC_DIR / test_audio_name
+        cfg.OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
+        AudioSegment.silent(duration=800, frame_rate=44100).export(str(test_audio_path), format="mp3", bitrate="64k")
+
+        class _MockR2Resp:
+            def __init__(self, status_code: int, content: bytes = b"", headers: dict | None = None):
+                self.status_code = status_code
+                self.content = content
+                self.headers = headers or {"Content-Length": str(len(content))}
+                self.text = ""
+
+        rendered_reel_name = None
+        put_keys = []
+
+        def _fake_r2_put(url, **kwargs):
+            put_keys.append(url)
+            return _MockR2Resp(200, b"")
+
+        created_card_path = None
+        profile_id = "00000000-0000-4000-8000-000000000001"
+        try:
+            with patch.dict(
+                os.environ,
+                {
+                    "VERCEL": "1",
+                    "R2_ACCOUNT_ID": "acct123",
+                    "R2_ACCESS_KEY_ID": "key123",
+                    "R2_SECRET_ACCESS_KEY": "sec456",
+                    "R2_BUCKET_NAME": "mehfil-media",
+                    "R2_PUBLIC_URL": "https://media.mehfilvoicestudio.com",
+                    "META_APP_ID": "2568283110247556",
+                    "META_APP_SECRET": "meta_secret_abc",
+                    "META_UNIFIED_CONFIG_ID": "1508098118078123",
+                    "SESSION_SECRET": "session_secret_test_0123456789abcdef",
+                    "SUPABASE_URL": "",
+                    "SUPABASE_SERVICE_ROLE_KEY": "",
+                },
+                clear=False,
+            ):
+                # 1. Unauthenticated export/stage-card must return 401 cleanly (never 500 NameError)
+                self.client.cookies.clear()
+                unauth_reel = self.client.post(
+                    "/api/export/reel",
+                    json={"frame_data_url": frame_b64, "audio_url": f"/static/output/{test_audio_name}"},
+                )
+                self.assertEqual(unauth_reel.status_code, 401)
+                unauth_card = self.client.post(
+                    "/api/media/stage-card",
+                    json={"frame_data_url": frame_b64},
+                )
+                self.assertEqual(unauth_card.status_code, 401)
+
+                # 2. Signed-in POST /api/export/reel renders real MP4, stages to R2, increments quota
+                tok = instagram_service.create_session_token(
+                    profile_id=profile_id,
+                    ig_user_id="local_mehfil_creator",
+                    ig_username="mehfil_creator",
+                )
+                self.client.cookies.set(instagram_service.SESSION_COOKIE_NAME, tok)
+                renders_before = int(
+                    supabase_service._load_local_store()["profiles"][profile_id].get("daily_render_count") or 0
+                )
+
+                with patch("backend.services.r2_storage.requests.put", side_effect=_fake_r2_put):
+                    reel_res = self.client.post(
+                        "/api/export/reel",
+                        json={
+                            "frame_data_url": frame_b64,
+                            "audio_url": f"/static/output/{test_audio_name}",
+                            "accent_color": "#9A3412",
+                            "include_waveform": False,
+                            "upload_to_r2": True,
+                            "show_brand_badge": True,
+                        },
+                    )
+                    self.assertEqual(reel_res.status_code, 200, reel_res.text)
+                    reel_json = reel_res.json()
+                    self.assertTrue(reel_json["success"])
+                    self.assertTrue(reel_json["brand_badge_applied"])
+                    self.assertTrue(reel_json["public_https_ready"])
+                    self.assertEqual(reel_json["daily_usage"]["render_used"], renders_before + 1)
+                    self.assertIn(f"/reels/{profile_id}/", reel_json["r2_url"])
+                    rendered_reel_name = reel_json["r2_url"].rsplit("/", 1)[-1]
+                    self.assertTrue(any(f"/mehfil-media/reels/{profile_id}/{rendered_reel_name}" in u for u in put_keys))
+
+                    # 3. Signed-in POST /api/media/stage-card succeeds cleanly & increments render quota
+                    card_res = self.client.post(
+                        "/api/media/stage-card",
+                        json={
+                            "frame_data_url": frame_b64,
+                            "aspect_ratio": "4:5",
+                            "output_format": "JPEG",
+                            "upload_to_r2": True,
+                            "show_brand_badge": True,
+                        },
+                    )
+                    self.assertEqual(card_res.status_code, 200, card_res.text)
+                    card_json = card_res.json()
+                    self.assertTrue(card_json["success"])
+                    self.assertEqual((card_json["width"], card_json["height"]), (1080, 1350))
+                    self.assertEqual(card_json["daily_usage"]["render_used"], renders_before + 2)
+                    self.assertIn(f"/cards/{profile_id}/", card_json["url"])
+
+                # 4. Cross-instance & >3.8 MB /api/download/reel_*.mp4 resolves user-scoped R2 key with 302
+                large_name = "reel_large_6mb_test.mp4"
+                def _large_r2_head(url, **kwargs):
+                    if url == f"https://media.mehfilvoicestudio.com/reels/{profile_id}/{large_name}":
+                        return _MockR2Resp(200, b"", headers={"Content-Length": "6200000"})
+                    return _MockR2Resp(404, b"")
+
+                with patch("requests.head", side_effect=_large_r2_head):
+                    dl_redirect = self.client.get(
+                        f"/api/download/{large_name}?name=mehfil_reel_6mb.mp4",
+                        follow_redirects=False,
+                    )
+                    self.assertEqual(dl_redirect.status_code, 302, dl_redirect.text)
+                    self.assertEqual(
+                        dl_redirect.headers.get("location"),
+                        f"https://media.mehfilvoicestudio.com/reels/{profile_id}/{large_name}",
+                    )
+                    self.assertEqual(
+                        dl_redirect.headers.get("cache-control"),
+                        "no-store, no-cache, must-revalidate, private",
+                    )
+
+                # 5. /api/content/generate-caption handles Hinglish, Hindi, Urdu, and null optional fields
+                samples = [
+                    ("Tum agar raadhaa ho toh main tumhara shyaam hoon\njitnaa door jaaoge phir bhi main tere paas hoon", "hinglish"),
+                    ("ज़िंदगी की राहों में ख़ामोशी ही सहारा है", "hindi"),
+                    ("زندگی کی راہوں میں خاموشی ہی سہارا ہے", "urdu"),
+                ]
+                for poem_txt, _lang in samples:
+                    cap_res = self.client.post(
+                        "/api/content/generate-caption",
+                        json={
+                            "script": poem_txt,
+                            "emotion": None,
+                            "voice_name": None,
+                            "poet_handle": None,
+                            "preset": None,
+                            "script_mode": None,
+                        },
+                    )
+                    self.assertEqual(cap_res.status_code, 200, cap_res.text)
+                    cap_json = cap_res.json()
+                    self.assertTrue(cap_json["success"])
+                    self.assertTrue(bool(cap_json.get("caption_body")))
+                    self.assertTrue(bool(cap_json.get("hashtags_str")))
+
+                # 6. Pure ASGI middleware preserves HEAD/GET caching and security headers
+                head_home = self.client.head("/")
+                self.assertEqual(head_home.status_code, 200)
+                self.assertEqual(
+                    head_home.headers.get("cache-control"),
+                    "no-store, no-cache, must-revalidate, private",
+                )
+                self.assertEqual(head_home.headers.get("x-content-type-options"), "nosniff")
+        finally:
+            self.client.cookies.clear()
+            test_audio_path.unlink(missing_ok=True)
+            if rendered_reel_name:
+                (cfg.OUTPUT_STATIC_DIR / rendered_reel_name).unlink(missing_ok=True)
+            if created_card_path:
+                created_card_path.unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     unittest.main()
