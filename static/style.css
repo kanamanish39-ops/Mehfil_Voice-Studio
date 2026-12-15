@@ -1,63 +1,63 @@
 @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600;700&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;0,900;1,600;1,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap');
 
 /* ==========================================================================
-   Mehfil Voice Studio — Default Cultural-Luxury Theme Tokens
-   - Locked Default: Shab-e-Mehfil (Nocturne Indigo & Candlelight Brass)
+   Mehfil Voice Studio — Default Theme Tokens
+   - Locked Default: Dastangoi Ivory (Museum Cotton Manuscript — Warm Light Theme)
    ========================================================================== */
 :root,
-html[data-studio-theme="shab-e-mehfil"] {
-  color-scheme: dark;
-  --canvas-bg: #080A12;
-  --card-bg: rgba(16, 20, 34, 0.72);
-  --glass-bg: rgba(16, 20, 34, 0.76);
-  --glass-border: rgba(255, 255, 255, 0.10);
-  --card-border: rgba(228, 180, 101, 0.18);
-  --card-border-hover: rgba(228, 180, 101, 0.42);
+html[data-studio-theme="dastangoi-ivory"] {
+  color-scheme: light;
+  --canvas-bg: #F6F1E7;
+  --card-bg: #FCF9F2;
+  --glass-bg: rgba(252, 249, 242, 0.88);
+  --glass-border: rgba(130, 96, 54, 0.22);
+  --card-border: rgba(130, 96, 54, 0.22);
+  --card-border-hover: rgba(158, 59, 43, 0.45);
 
-  --sepia-primary: #E4B465;
-  --sepia-dark: #F0C882;
-  --sepia-light: #F6DCA8;
-  --sepia-subtle: rgba(228, 180, 101, 0.14);
+  --sepia-primary: #9E3B2B;
+  --sepia-dark: #7D2A1D;
+  --sepia-light: #B47B3E;
+  --sepia-subtle: rgba(158, 59, 43, 0.10);
 
-  --ochre-accent: #E4B465;
-  --tungsten-accent: #F0C882;
-  --vu-primary: #E4B465;
-  --amber-primary: #E4B465;
-  --amber-dark: #B68339;
+  --ochre-accent: #B47B3E;
+  --tungsten-accent: #9E3B2B;
+  --vu-primary: #9E3B2B;
+  --amber-primary: #9E3B2B;
+  --amber-dark: #7D2A1D;
 
-  --ink-primary: #F5EFE4;
-  --ink-espresso: #D9D1C5;
-  --ink-muted: #98A0B3;
+  --ink-primary: #221812;
+  --ink-espresso: #433227;
+  --ink-muted: #6E5D4F;
 
-  --well-bg: rgba(24, 30, 50, 0.84);
-  --well-border: rgba(228, 180, 101, 0.22);
-  --editor-bg: rgba(12, 16, 28, 0.64);
-  --editor-rule: rgba(228, 180, 101, 0.085);
+  --well-bg: #EFE6D6;
+  --well-border: rgba(130, 96, 54, 0.24);
+  --editor-bg: #FCF9F2;
+  --editor-rule: rgba(130, 96, 54, 0.085);
 
-  --danger-accent: #F87171;
+  --danger-accent: #B91C1C;
 
-  --studio-canvas: #080A12;
-  --studio-surface: #101422;
-  --studio-well: #181E32;
-  --studio-border: rgba(228, 180, 101, 0.18);
-  --studio-accent: #E4B465;
-  --studio-accent-hover: #F0C882;
-  --studio-accent-contrast: #0D101B;
-  --studio-highlight: #F0C882;
-  --studio-text: #F5EFE4;
-  --studio-muted: #98A0B3;
-  --studio-glow: 0 0 24px rgba(228, 180, 101, 0.22);
-  --scrollbar-thumb: rgba(228, 180, 101, 0.34);
-  --scrollbar-track: #0C101C;
-  --canvas-gradient: radial-gradient(circle at 50% 12%, rgba(36, 46, 82, 0.36) 0%, transparent 56%), linear-gradient(180deg, #0A0D18 0%, #07080F 100%);
-  --header-bg: rgba(8, 10, 18, 0.72);
-  --deck-bg: rgba(16, 20, 34, 0.82);
-  --drawer-bg: rgba(12, 16, 28, 0.90);
-  --aura-color: #E4B465;
+  --studio-canvas: #F6F1E7;
+  --studio-surface: #FCF9F2;
+  --studio-well: #EFE6D6;
+  --studio-border: rgba(130, 96, 54, 0.22);
+  --studio-accent: #9E3B2B;
+  --studio-accent-hover: #7D2A1D;
+  --studio-accent-contrast: #FCF9F2;
+  --studio-highlight: #B47B3E;
+  --studio-text: #221812;
+  --studio-muted: #6E5D4F;
+  --studio-glow: 0 0 22px rgba(158, 59, 43, 0.16);
+  --scrollbar-thumb: #C7B49A;
+  --scrollbar-track: #EFE6D6;
+  --canvas-gradient: radial-gradient(circle at 50% 14%, #FAF5EC 0%, #ECE3D3 100%);
+  --header-bg: rgba(246, 241, 231, 0.86);
+  --deck-bg: rgba(252, 249, 242, 0.90);
+  --drawer-bg: rgba(252, 249, 242, 0.96);
+  --aura-color: #B47B3E;
 }
 
 /* Subtle Emotion-Reactive Ambient Aura Palette */
-html[data-studio-emotion="neutral"] { --aura-color: #E4B465; }
+html[data-studio-emotion="neutral"] { --aura-color: #B47B3E; }
 html[data-studio-emotion="dard"],
 html[data-studio-emotion="sad"] { --aura-color: #4A7BB8; }
 html[data-studio-emotion="ishq"],
@@ -896,7 +896,7 @@ input:user-invalid, select:user-invalid {
   -webkit-backdrop-filter: blur(22px);
   border: 1px solid var(--glass-border, var(--card-border));
   border-radius: 1.5rem;
-  box-shadow: 0 24px 64px rgba(4, 6, 12, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  box-shadow: 0 20px 52px rgba(68, 45, 24, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.75);
   transition: border-color 0.25s ease, box-shadow 0.25s ease, background-color 0.25s ease;
 }
 
@@ -920,7 +920,7 @@ input:user-invalid, select:user-invalid {
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
   border: 1px solid var(--glass-border, var(--studio-border));
-  box-shadow: 0 18px 48px rgba(4, 6, 12, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  box-shadow: 0 14px 36px rgba(66, 44, 24, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85);
   transition: background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
 }
 
@@ -946,7 +946,7 @@ input:user-invalid, select:user-invalid {
   -webkit-backdrop-filter: blur(28px);
   border: 1px solid var(--glass-border, var(--studio-border));
   border-radius: 1.25rem;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  box-shadow: 0 20px 52px rgba(66, 44, 24, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.78);
   transform-origin: bottom center;
   transition: opacity 250ms cubic-bezier(0.22, 1, 0.36, 1), transform 250ms cubic-bezier(0.22, 1, 0.36, 1);
   z-index: 45;
@@ -1005,7 +1005,7 @@ input:user-invalid, select:user-invalid {
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
   border: 1px solid var(--glass-border, var(--studio-border));
-  box-shadow: 0 16px 42px rgba(4, 6, 12, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  box-shadow: 0 12px 32px rgba(66, 44, 24, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.78);
 }
 
 .edge-rail-btn {
@@ -1033,7 +1033,7 @@ input:user-invalid, select:user-invalid {
   backdrop-filter: blur(28px);
   -webkit-backdrop-filter: blur(28px);
   border-left: 1px solid var(--glass-border, var(--studio-border));
-  box-shadow: -18px 0 60px rgba(0, 0, 0, 0.42);
+  box-shadow: -14px 0 48px rgba(66, 44, 24, 0.16);
   transform: translateX(104%);
   transition: transform 250ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -1060,98 +1060,10 @@ input:user-invalid, select:user-invalid {
   }
 }
 
-/* Dark Theme Surface & Utility Parity (Locked Default Theme: Shab-e-Mehfil)
-   Excludes social post canvas preview when displaying parchment theme for export */
-html[data-studio-theme="shab-e-mehfil"] .bg-\[\#FAF6EE\]:not(#shayariPostCanvasWrap .bg-\[\#FAF6EE\]),
-html[data-studio-theme="shab-e-mehfil"] .bg-\[\#FAF6EE\]\/95,
-html[data-studio-theme="shab-e-mehfil"] .bg-\[\#FCF9F2\]:not(#shayariPostCanvasWrap .bg-\[\#FCF9F2\]) {
-  background-color: var(--studio-surface) !important;
-}
-
-html[data-studio-theme="shab-e-mehfil"] .bg-\[\#F2E8DA\]:not(#shayariPostCanvasWrap .bg-\[\#F2E8DA\]),
-html[data-studio-theme="shab-e-mehfil"] .bg-\[\#F2E8DA\]\/90:not(#shayariPostCanvasWrap *),
-html[data-studio-theme="shab-e-mehfil"] .bg-\[\#F2E8DA\]\/70 {
-  background-color: var(--studio-well) !important;
-}
-
-html[data-studio-theme="shab-e-mehfil"] .border-\[\#D6C7B2\]:not(#shayariPostCanvasWrap *),
-html[data-studio-theme="shab-e-mehfil"] .border-\[\#D6C7B2\]\/80 {
-  border-color: var(--studio-border) !important;
-}
-
-html[data-studio-theme="shab-e-mehfil"] .text-\[\#1F1A17\]:not(#shayariPostCanvasWrap *) {
-  color: var(--studio-text) !important;
-}
-
-html[data-studio-theme="shab-e-mehfil"] .text-\[\#4A3D33\]:not(#shayariPostCanvasWrap *) {
-  color: var(--ink-espresso) !important;
-}
-
-html[data-studio-theme="shab-e-mehfil"] .text-\[\#7A6858\]:not(#shayariPostCanvasWrap *) {
-  color: var(--studio-muted) !important;
-}
-
-html[data-studio-theme="shab-e-mehfil"] .text-\[\#7C2D12\]:not(#shayariPostCanvasWrap *),
-html[data-studio-theme="shab-e-mehfil"] .text-\[\#9A3412\]:not(#shayariPostCanvasWrap *) {
-  color: var(--studio-accent) !important;
-}
-
-html[data-studio-theme="shab-e-mehfil"] .text-\[\#B45309\]:not(#shayariPostCanvasWrap *) {
-  color: var(--studio-highlight) !important;
-}
-
-html[data-studio-theme="shab-e-mehfil"] .bg-\[\#9A3412\] {
-  background-color: var(--studio-accent) !important;
-  color: var(--studio-accent-contrast) !important;
-}
-
-html[data-studio-theme="shab-e-mehfil"] .post-bg-swatch {
-  background-color: var(--studio-well);
-  border-color: var(--studio-border);
-  color: var(--ink-espresso);
-}
-
-html[data-studio-theme="shab-e-mehfil"] .post-bg-swatch.is-active {
-  background-color: var(--studio-accent) !important;
-  border-color: var(--studio-accent) !important;
-  color: var(--studio-accent-contrast) !important;
-}
-
-html[data-studio-theme="shab-e-mehfil"] .voice-step-pill,
-html[data-studio-theme="shab-e-mehfil"] .emotion-intensity-pill,
-html[data-studio-theme="shab-e-mehfil"] .ime-mode-switch button {
-  color: var(--ink-espresso);
-}
-
-html[data-studio-theme="shab-e-mehfil"] .voice-step-pill.is-active,
-html[data-studio-theme="shab-e-mehfil"] .emotion-intensity-pill.is-active {
-  background-color: var(--studio-surface) !important;
-  color: var(--studio-accent) !important;
-  border-color: var(--studio-accent) !important;
-}
-
-html[data-studio-theme="shab-e-mehfil"] .ime-mode-switch button.is-active {
-  background-color: var(--studio-accent) !important;
-  color: var(--studio-accent-contrast) !important;
-  border-color: var(--studio-accent) !important;
-}
-
-/* Keep social canvas controls readable inside parchment canvas even when studio theme is dark */
+/* Keep social canvas controls readable inside parchment canvas */
 #shayariPostCanvasWrap[data-post-theme="parchment"] .shayari-pane-header,
 #shayariPostCanvasWrap[data-post-theme="parchment"] .post-signature-bar {
   color: #221812;
-}
-
-html[data-studio-theme="shab-e-mehfil"] #shayariPostCanvasWrap[data-post-theme="parchment"] {
-  background-color: #FCF9F2;
-  color: #1F1A17;
-  border-color: #D6C7B2;
-}
-
-html[data-studio-theme="shab-e-mehfil"] #shayariPostCanvasWrap[data-post-theme="parchment"] .poetry-editor {
-  background-color: #FCF9F2 !important;
-  color: #1F1A17 !important;
-  --editor-rule: rgba(154, 52, 18, 0.09);
 }
 
 /* Safe-area spacing & 44px touch-friendly minimum hit targets on mobile / coarse pointers */

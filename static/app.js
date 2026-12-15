@@ -654,10 +654,10 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 // =========================================================================
-// Locked Default Studio Theme (Shab-e-Mehfil)
+// Locked Default Studio Theme (Dastangoi Ivory)
 // =========================================================================
 function initStudioTheme() {
-  document.documentElement.setAttribute("data-studio-theme", "shab-e-mehfil");
+  document.documentElement.setAttribute("data-studio-theme", "dastangoi-ivory");
   try {
     localStorage.removeItem("mehfil_studio_theme");
   } catch (e) {}

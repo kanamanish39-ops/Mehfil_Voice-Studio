@@ -1482,7 +1482,8 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
         self.assertIn('id="postBgUploadInput"', html_src)
         self.assertIn('id="clearCustomBgBtn"', html_src)
         self.assertIn("Download Card (9:16 .PNG)", html_src)
-        self.assertIn("style.css?v=13.3", html_src)
+        self.assertIn("style.css?v=13.4", html_src)
+        self.assertIn('data-studio-theme="dastangoi-ivory"', html_src)
         self.assertRegex(html_src, r"app\.js\?v=\d+\.\d+")
 
         # Removed theme switcher buttons and removed preset/veil/fit/fade Card BG controls stay absent
@@ -1491,6 +1492,7 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
             "Noor-e-Sahar",
             "Dastangoi Ivory",
             'id="studioThemeSwitcher"',
+            'id="studioThemeBtn-dastangoi-ivory"',
             'id="bgPreset-parchment"',
             'id="bgPreset-midnight"',
             'id="bgPreset-mehfil"',
