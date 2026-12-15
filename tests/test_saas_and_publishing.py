@@ -537,6 +537,16 @@ class TestFreeInstagramStudio(unittest.TestCase):
         self.assertIn("shouldIncludeBrandBadge", js)
         self.assertIn("startInstagramLogin", js)
 
+        # Broadcast dock default prompt labels while preserving underlying default values
+        self.assertIn('>Select Voice<', html)
+        self.assertIn('>Select Emotion<', html)
+        self.assertIn('>Select Mix<', html)
+        self.assertIn('Default: Madhur', html)
+        app_js = (REPO_ROOT / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('let hasUserChosenVoice = false;', app_js)
+        self.assertIn('let hasUserChosenEmotion = false;', app_js)
+        self.assertIn('let hasUserChosenMix = false;', app_js)
+
         # Verify valid JavaScript syntax on edited scripts
         for js_name in ("app.js", "saas_studio.js", "script_studio.js", "ime_keyboard.js"):
             chk = subprocess.run(["node", "--check", str(REPO_ROOT / "static" / js_name)], capture_output=True, text=True)

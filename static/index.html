@@ -849,7 +849,7 @@
               <label for="soundscapeVolumeSlider" class="text-[#4A3D33] text-[10px] font-medium font-serif-brand">BGM Level</label>
               <span id="soundscapeVolumeBadge" class="text-[10px] font-bold text-[#9A3412] bg-[#FAF6EE] px-1.5 py-0.5 rounded border border-[#D6C7B2] font-mono">45%</span>
             </div>
-            <input type="range" id="soundscapeVolumeSlider" min="0" max="100" value="45" step="1" oninput="updateSoundscapeVolumeBadge()" class="w-full cursor-pointer">
+            <input type="range" id="soundscapeVolumeSlider" min="0" max="100" value="45" step="1" oninput="updateSoundscapeVolumeBadge(true)" class="w-full cursor-pointer">
             <div class="relative h-5 text-[8px] text-[#7A6858] font-mono select-none" aria-hidden="true">
               <span class="absolute top-0 w-px h-1.5 bg-[var(--studio-border)]" style="left: 8px; transform: translateX(-50%);"></span>
               <span class="absolute top-0 w-[1.5px] h-2 bg-[var(--studio-accent)]/75 rounded-full" style="left: calc(8px + (100% - 16px) * 0.45); transform: translateX(-50%);"></span>
@@ -891,10 +891,10 @@
           <button type="button" id="dockVoicePillBtn" onclick="toggleBroadcastPopover('voiceCastPopover', event)" aria-expanded="false" aria-controls="voiceCastPopover"
             title="Select Voice Actor &amp; Audition Dry Sample"
             class="deck-trigger-pill px-2.5 py-1.5 rounded-full flex items-center gap-2 min-w-0 max-w-[195px] cursor-pointer">
-            <span id="dockVoiceMonogram" class="w-6 h-6 rounded-full bg-[var(--studio-accent)] text-[var(--studio-accent-contrast)] text-[10px] font-bold font-mono flex items-center justify-center shrink-0">M</span>
+            <span id="dockVoiceMonogram" class="w-6 h-6 rounded-full bg-[var(--studio-accent)] text-[var(--studio-accent-contrast)] text-[10px] font-bold font-mono flex items-center justify-center shrink-0">🎙️</span>
             <div class="text-left min-w-0">
-              <div id="dockActiveVoiceName" class="text-[11px] font-bold truncate leading-tight">Madhur</div>
-              <div id="dockActiveVoiceTimbre" class="text-[9px] text-[var(--studio-muted)] font-mono truncate leading-tight">Crisp Sahitya</div>
+              <div id="dockActiveVoiceName" class="text-[11px] font-bold truncate leading-tight">Select Voice</div>
+              <div id="dockActiveVoiceTimbre" class="text-[9px] text-[var(--studio-muted)] font-mono truncate leading-tight">Default: Madhur</div>
             </div>
             <span class="text-[9px] text-[var(--studio-muted)] shrink-0">▾</span>
           </button>
@@ -905,7 +905,7 @@
             class="deck-trigger-pill px-2.5 py-1.5 rounded-full flex items-center gap-1.5 cursor-pointer shrink-0">
             <span id="dockEmotionDot" class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: var(--aura-color, #E4B465);"></span>
             <div class="text-left">
-              <div id="dockActiveEmotionName" class="text-[11px] font-bold leading-tight">सामान्य</div>
+              <div id="dockActiveEmotionName" class="text-[11px] font-bold leading-tight">Select Emotion</div>
               <div id="dockRatePitchMini" class="text-[9px] text-[var(--studio-muted)] font-mono leading-tight">0.90x • -5Hz</div>
             </div>
             <span class="text-[9px] text-[var(--studio-muted)] shrink-0">▾</span>
@@ -925,7 +925,7 @@
               title="Background Rain / Sitar / Guitar Soundscape &amp; Mix"
               class="deck-trigger-pill px-2.5 py-1.5 rounded-full flex items-center gap-1 text-[10px] font-mono cursor-pointer max-w-[155px]">
               <span>🌧️</span>
-              <span id="dockAmbientLabel" class="truncate hidden sm:inline">khamoshi • 45%</span>
+              <span id="dockAmbientLabel" class="truncate hidden sm:inline">Select Mix</span>
               <span class="text-[9px] text-[var(--studio-muted)]">▾</span>
             </button>
           </div>
@@ -2186,7 +2186,7 @@
   <audio id="soundscapePreviewPlayer" class="hidden"></audio>
   <audio id="wordPreviewPlayer" class="hidden"></audio>
 
-  <script src="/static/app.js?v=14.5" defer></script>
+  <script src="/static/app.js?v=14.6" defer></script>
   <script src="/static/saas_studio.js?v=2.0" defer></script>
   <script src="/static/script_studio.js?v=1.3" defer></script>
   <script src="/static/ime_keyboard.js?v=1.1" defer></script>

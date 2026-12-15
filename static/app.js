@@ -49,6 +49,9 @@ const SOUNDSCAPES = [
 let allVoices = [];
 let voicesList = allVoices; // Global alias
 let selectedVoiceId = "pandit_madhur"; // Default canonical persona (zero silent Madhur fallback)
+let hasUserChosenVoice = false;
+let hasUserChosenEmotion = false;
+let hasUserChosenMix = false;
 let voiceSampleAuditionAudio = null;
 let voiceSampleAuditionCtrl = null;
 let voiceSampleAuditionVoiceId = "";
@@ -433,6 +436,7 @@ function invalidateEmotionPlaybackCache(reasonLabel) {
 
 function setEmotion(emotionKey) {
   if (!emotionKey) return;
+  hasUserChosenEmotion = true;
   const resolvedKey = resolveEmotionKeyClient(emotionKey);
   const changed = (resolvedKey !== currentEmotion);
   currentEmotion = resolvedKey;
@@ -486,7 +490,9 @@ function updateEmotionEngineUI() {
 
   const dockEmo = document.getElementById("dockActiveEmotionName");
   if (dockEmo) {
-    dockEmo.textContent = info.shortLabel || info.name || resolvedKey;
+    dockEmo.textContent = hasUserChosenEmotion
+      ? (info.shortLabel || info.name || resolvedKey)
+      : "Select Emotion";
   }
 
   const hintEl = document.getElementById("activeEmotionMethodHint");
@@ -813,9 +819,11 @@ function initFavoritesManager() {
     // Pre-select user's pinned favorites on fresh page load if present
     if (mehfil_fav_voices.length > 0) {
       selectedVoiceId = mehfil_fav_voices[0];
+      hasUserChosenVoice = true;
     }
     if (mehfil_fav_emotions.length > 0) {
       currentEmotion = mehfil_fav_emotions[0];
+      hasUserChosenEmotion = true;
       localStorage.setItem("mehfil_emotion", currentEmotion);
       const emoSel = document.getElementById("emotionSelect");
       if (emoSel) emoSel.value = currentEmotion;
@@ -823,6 +831,9 @@ function initFavoritesManager() {
     const bgmSel = document.getElementById("soundscapeSelect");
     if (bgmSel) {
       bgmSel.value = mehfil_fav_bgms.length > 0 ? mehfil_fav_bgms[0] : "khamoshi";
+    }
+    if (mehfil_fav_bgms.length > 0) {
+      hasUserChosenMix = true;
     }
   } catch (e) {
     console.warn("Could not initialize favorites from localStorage:", e);
@@ -1317,6 +1328,7 @@ function renderVoiceCards() {
 }
 
 function selectVoice(voiceId) {
+  hasUserChosenVoice = true;
   selectedVoiceId = resolveCanonicalVoiceId(voiceId);
   renderVoiceCards();
   if (typeof syncBroadcastDeckUI === "function") syncBroadcastDeckUI();
@@ -1651,6 +1663,7 @@ function renderSoundscapePills() {
 }
 
 function selectSoundscape(id) {
+  hasUserChosenMix = true;
   const select = document.getElementById("soundscapeSelect");
   if (select) {
     select.value = id;
@@ -1664,6 +1677,7 @@ function updateSoundscapePillUI(activeId) {
 }
 
 function onSoundscapeChange() {
+  hasUserChosenMix = true;
   const select = document.getElementById("soundscapeSelect");
   const volumeContainer = document.getElementById("soundscapeVolumeContainer");
   if (!select) return;
@@ -1685,7 +1699,8 @@ function getSelectedSoundscapeVolume() {
   return Number.isNaN(parsed) ? 45 : Math.max(0, Math.min(100, parsed));
 }
 
-function updateSoundscapeVolumeBadge() {
+function updateSoundscapeVolumeBadge(fromUser = false) {
+  if (fromUser) hasUserChosenMix = true;
   const slider = document.getElementById("soundscapeVolumeSlider");
   const badge = document.getElementById("soundscapeVolumeBadge");
   const volPct = getSelectedSoundscapeVolume();
@@ -7671,16 +7686,26 @@ function syncBroadcastDeckUI() {
   const mEl = document.getElementById("dockVoiceMonogram");
   const nEl = document.getElementById("dockActiveVoiceName");
   const tEl = document.getElementById("dockActiveVoiceTimbre");
-  if (mEl) mEl.textContent = monogram;
-  if (nEl) nEl.textContent = shortVoice;
-  if (tEl) tEl.textContent = timbre;
+  if (hasUserChosenVoice) {
+    if (mEl) mEl.textContent = monogram;
+    if (nEl) nEl.textContent = shortVoice;
+    if (tEl) tEl.textContent = timbre;
+  } else {
+    if (mEl) mEl.textContent = "🎙️";
+    if (nEl) nEl.textContent = "Select Voice";
+    if (tEl) tEl.textContent = `Default: ${shortVoice}`;
+  }
 
   const resolvedEmo = (typeof resolveEmotionKeyClient === "function")
     ? resolveEmotionKeyClient(currentEmotion || "neutral")
     : (currentEmotion || "neutral");
   const emoInfo = (typeof CRIKK_12_EMOTIONS !== "undefined" && CRIKK_12_EMOTIONS[resolvedEmo]) || { name: resolvedEmo };
   const emoEl = document.getElementById("dockActiveEmotionName");
-  if (emoEl) emoEl.textContent = emoInfo.shortLabel || emoInfo.name || "सामान्य";
+  if (emoEl) {
+    emoEl.textContent = hasUserChosenEmotion
+      ? (emoInfo.shortLabel || emoInfo.name || "सामान्य")
+      : "Select Emotion";
+  }
 
   const sp = parseFloat(document.getElementById("speedSlider")?.value || "0.90").toFixed(2);
   const ptVal = parseInt(document.getElementById("pitchSlider")?.value || "-5", 10);
@@ -7691,7 +7716,11 @@ function syncBroadcastDeckUI() {
   const scVal = scSel?.value || "khamoshi";
   const volPct = (typeof getSelectedSoundscapeVolume === "function") ? getSelectedSoundscapeVolume() : 45;
   const ambEl = document.getElementById("dockAmbientLabel");
-  if (ambEl) ambEl.textContent = scVal === "none" ? "No BGM" : `${scVal} • ${volPct}%`;
+  if (ambEl) {
+    ambEl.textContent = hasUserChosenMix
+      ? (scVal === "none" ? "No BGM" : `${scVal} • ${volPct}%`)
+      : "Select Mix";
+  }
 }
 window.syncBroadcastDeckUI = syncBroadcastDeckUI;
 
