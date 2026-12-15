@@ -1773,8 +1773,7 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
 
         html_txt = (Path(ROOT_DIR) / "static" / "index.html").read_text(encoding="utf-8")
         app_txt = (Path(ROOT_DIR) / "static" / "app.js").read_text(encoding="utf-8")
-        self.assertIn("runUrduSelfLearnBtn", html_txt)
-        self.assertIn("urduTutorWordTip", html_txt)
+        self.assertNotIn('id="stageTalaffuzFixer"', html_txt)
         self.assertIn("/api/tutor/self-learn", app_txt)
         self.assertIn("/api/tutor/status", app_txt)
 

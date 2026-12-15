@@ -194,11 +194,12 @@ class TestTalaffuzTutor(unittest.TestCase):
             if s_json.get("filename"):
                 (backend.config.OUTPUT_STATIC_DIR / s_json["filename"]).unlink(missing_ok=True)
 
-        # 5. Frontend Ustad-e-Talaffuz UI & JS hooks check
+        # 5. Frontend Ustad-e-Talaffuz X-Ray UI & JS hooks check (Stage Trainer removed from Recite Master)
         html_txt = (backend.config.STATIC_DIR / "index.html").read_text(encoding="utf-8")
         js_txt = (backend.config.STATIC_DIR / "app.js").read_text(encoding="utf-8")
-        for hook in ("toggleTutorXrayBtn", "tutorXrayPanel", "stageToggleTutorXrayBtn", "calibrateAllVoicesBtn", "tutorCalibrationPanel"):
+        for hook in ("toggleTutorXrayBtn", "tutorXrayPanel"):
             self.assertIn(hook, html_txt)
+        self.assertNotIn('id="stageTalaffuzFixer"', html_txt)
         for js_hook in ("function toggleTutorXrayPanel(", "function refreshTutorXray(", "function runAllVoicesCalibration(", "/api/tutor/xray", "/api/tutor/calibrate-all"):
             self.assertIn(js_hook, js_txt)
 

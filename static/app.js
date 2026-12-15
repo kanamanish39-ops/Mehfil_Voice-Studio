@@ -557,9 +557,15 @@ document.addEventListener("DOMContentLoaded", () => {
   fetchConfig();
   initStudioTheme();
   loadVoices(false);
-  loadPronunciationMemory({ silent: true });
-  loadUrduTutorStatus({ silent: true });
-  if (typeof loadSelfTrainingStatus === "function") loadSelfTrainingStatus();
+  if (document.getElementById("trainedMemoryCount") || document.getElementById("trainedMemoryActiveBadge") || document.getElementById("trainedMemoryList")) {
+    loadPronunciationMemory({ silent: true });
+  }
+  if (document.getElementById("urduTutorStatusText")) {
+    loadUrduTutorStatus({ silent: true });
+  }
+  if (document.getElementById("selfTrainingCard") && typeof loadSelfTrainingStatus === "function") {
+    loadSelfTrainingStatus();
+  }
   updateEmotionEngineUI();
   updateScriptCounters();
   renderSoundscapePills();
@@ -3606,10 +3612,12 @@ function openRecitationModal() {
     if (typeof window.syncStageScriptToolbarOnOpen === "function") {
       window.syncStageScriptToolbarOnOpen(modalBox ? (modalBox.value || modalBox.innerText || "") : "");
     }
-    populatePoemWordChips();
-    loadPronunciationMemory({ silent: true });
-    updateTrainedMemoryBadge();
-    syncTrainerVerificationState();
+    if (document.getElementById("stageTalaffuzFixer")) {
+      populatePoemWordChips();
+      loadPronunciationMemory({ silent: true });
+      updateTrainedMemoryBadge();
+      syncTrainerVerificationState();
+    }
     renderStagePostThumbnail();
     if (currentSeoPack) {
       renderInstagramSeoPanel(currentSeoPack);
@@ -3837,13 +3845,15 @@ async function generateSpeech(optionsOrBypass = true) {
       lastMemoryTotalCount = Number(meta.trained_memory_total_count);
     }
     memoryDirtyNeedsRecite = false;
-    renderActiveRulesInspector();
-    updateTrainedMemoryBadge();
-    loadPronunciationMemory({ silent: true });
+    if (document.getElementById("stageTalaffuzFixer")) {
+      renderActiveRulesInspector();
+      updateTrainedMemoryBadge();
+      loadPronunciationMemory({ silent: true });
+      setTimeout(() => loadUrduTutorStatus({ silent: true }), 1400);
+    }
     if (typeof syncPoeticFlowFromMeta === "function") {
       syncPoeticFlowFromMeta(meta);
     }
-    setTimeout(() => loadUrduTutorStatus({ silent: true }), 1400);
 
     // Populate Rhythmic Cadence Telemetry
     const critique = data.rhythm_critique || {

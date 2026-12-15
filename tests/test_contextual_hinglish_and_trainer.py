@@ -251,17 +251,13 @@ class TestContextualHinglishAndTrainer(unittest.TestCase):
         self.assertIn("scripts/daily_web_trainer.py", wf_text)
 
         html_text = (BASE_DIR / "static" / "index.html").read_text(encoding="utf-8")
-        for el_id in (
-            "selfTrainingCard",
-            "stUserTaughtCount",
-            "stWebNgramsCount",
-            "stLastTrainAt",
-            "runDailyTrainingNowBtn",
-            "togglePendingReviewBtn",
-            "pendingWordsDrawer",
-            "hinglishAlternatesBar",
-        ):
-            self.assertIn(el_id, html_text)
+        self.assertIn("hinglishAlternatesBar", html_text)
+        # Stage Pronunciation Trainer & Self-Training drawer removed from Recite & Generate Master
+        self.assertNotIn('id="stageTalaffuzFixer"', html_text)
+
+        app_text = (BASE_DIR / "static" / "app.js").read_text(encoding="utf-8")
+        for fn_hook in ("loadSelfTrainingStatus", "runDailyTrainingNow"):
+            self.assertIn(fn_hook, app_text)
 
         # Verify Kavya locked baseline untouched + Hindi/Urdu-only TTS hard gate preserves contextual disambiguation
         from backend.talaffuz_tutor import PoetryTalaffuzTutor, assert_native_recitation_script
