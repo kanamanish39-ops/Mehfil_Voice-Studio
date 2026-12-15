@@ -538,6 +538,58 @@ class TestFreeInstagramStudio(unittest.TestCase):
             chk = subprocess.run(["node", "--check", str(REPO_ROOT / "static" / js_name)], capture_output=True, text=True)
             self.assertEqual(chk.returncode, 0, f"Syntax error in {js_name}: {chk.stderr}")
 
+    def test_railway_container_config_health_caching_and_auth_enforcement(self):
+        # Lightweight health endpoints
+        for h_path in ("/api/health", "/healthz"):
+            h_res = self.client.get(h_path)
+            self.assertEqual(h_res.status_code, 200)
+            self.assertEqual(h_res.json().get("status"), "ok")
+
+        # Smart caching headers on HTML vs versioned static assets
+        root_res = self.client.get("/")
+        self.assertEqual(root_res.status_code, 200)
+        self.assertEqual(root_res.headers.get("cache-control"), "no-cache, must-revalidate")
+
+        js_res = self.client.get("/static/saas_studio.js?v=2.0", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(js_res.status_code, 200)
+        self.assertEqual(js_res.headers.get("cache-control"), "public, max-age=604800")
+
+        # Hosted Railway container enforces Instagram auth just like Vercel
+        with patch.dict(
+            os.environ,
+            {
+                "VERCEL": "",
+                "VERCEL_ENV": "",
+                "RAILWAY_ENVIRONMENT": "production",
+                "META_APP_ID": "2568283110247556",
+                "META_APP_SECRET": "meta_secret_abc",
+                "META_UNIFIED_CONFIG_ID": "1508098118078123",
+                "SESSION_SECRET": "session_secret_test_0123456789abcdef",
+            },
+            clear=False,
+        ):
+            unauth_tts = self.client.post("/api/tts/synthesize", json={"script": "ज़िंदगी एक ग़ज़ल है"})
+            self.assertEqual(unauth_tts.status_code, 401)
+
+        # Docker & Railway files present and exclude secrets
+        dockerignore = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8")
+        self.assertIn(".env.local", dockerignore)
+        self.assertIn("!.env.example", dockerignore)
+
+        dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("--proxy-headers", dockerfile)
+
+        railway_toml = (REPO_ROOT / "railway.toml").read_text(encoding="utf-8")
+        self.assertIn('builder = "DOCKERFILE"', railway_toml)
+        self.assertIn('healthcheckPath = "/api/health"', railway_toml)
+        self.assertIn("sleepApplication = false", railway_toml)
+
+        # Bundled voice cache loads cleanly without KeyError on retired personas
+        from backend.voice_registry import load_voices_from_cache
+        cached = load_voices_from_cache()
+        self.assertIsNotNone(cached)
+        self.assertGreater(len(cached.get("voices", [])), 5)
+
 
 if __name__ == "__main__":
     unittest.main()

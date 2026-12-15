@@ -841,9 +841,11 @@ def load_voices_from_cache() -> Optional[Dict[str, Any]]:
 
                 # Ensure flagship distinct male & female personas stay present cleanly
                 for p_id in (
-                    "ustad_salman", "mirza_asad", "pandit_madhur", "kabir_mehfil",
-                    "veena-kavya", "begum_gul", "uzma_dehlavi", "devi_swara", "meera_raat",
+                    "ustad_salman", "mirza_asad", "pandit_madhur",
+                    "veena-kavya", "begum_gul", "uzma_dehlavi", "devi_swara",
                 ):
+                    if p_id in REMOVED_TWIN_IDS or p_id not in CURATED_POETIC_METADATA:
+                        continue
                     existing_p = next((item for item in valid_voices if item.get("id") == p_id), None)
                     base_p = CURATED_POETIC_METADATA[p_id].copy()
                     base_p.setdefault("id", p_id)
@@ -896,17 +898,33 @@ def save_voices_to_cache(data: Dict[str, Any]):
 # Global memory cache
 _VOICE_REGISTRY_STATE: Optional[Dict[str, Any]] = None
 
-async def get_all_voices(force_refresh: bool = False) -> Dict[str, Any]:
+_BACKGROUND_REFRESH_TASK: Optional[asyncio.Task] = None
+
+
+async def _background_refresh_voices():
+    global _VOICE_REGISTRY_STATE, _BACKGROUND_REFRESH_TASK
+    try:
+        refreshed = await fetch_and_merge_voices()
+        save_voices_to_cache(refreshed)
+        _VOICE_REGISTRY_STATE = refreshed
+    except Exception as exc:
+        logger.debug("Background voice refresh skipped: %s", exc)
+    finally:
+        _BACKGROUND_REFRESH_TASK = None
+
+
+async def get_all_voices(force_refresh: bool = False, allow_stale: bool = False) -> Dict[str, Any]:
     """
     Main entry point: returns cached or freshly discovered Indian voice catalog.
     """
-    global _VOICE_REGISTRY_STATE
+    global _VOICE_REGISTRY_STATE, _BACKGROUND_REFRESH_TASK
 
-    if not force_refresh and _VOICE_REGISTRY_STATE and not is_cache_stale(_VOICE_REGISTRY_STATE):
+    if not force_refresh and _VOICE_REGISTRY_STATE and (allow_stale or not is_cache_stale(_VOICE_REGISTRY_STATE)):
         return _VOICE_REGISTRY_STATE
 
     cached = load_voices_from_cache()
-    if not force_refresh and cached and not is_cache_stale(cached) and len(cached.get("voices", [])) > 5:
+    stale_cache = is_cache_stale(cached) if cached else True
+    if not force_refresh and cached and (allow_stale or not stale_cache) and len(cached.get("voices", [])) > 5:
         voices_list = [v for v in cached.get("voices", []) if v.get("id") not in REMOVED_TWIN_IDS]
 
         # Merge Cloned Reference Voices (backend/voices/)
@@ -983,6 +1001,11 @@ async def get_all_voices(force_refresh: bool = False) -> Dict[str, Any]:
                 cached["voices_dict"].setdefault(leg_id, normalize_voice_metadata(leg_meta.copy()))
         cached["total_count"] = len(voices_list)
         _VOICE_REGISTRY_STATE = cached
+        if allow_stale and stale_cache and _BACKGROUND_REFRESH_TASK is None:
+            try:
+                _BACKGROUND_REFRESH_TASK = asyncio.create_task(_background_refresh_voices())
+            except RuntimeError:
+                pass
         return cached
 
     # Need refresh

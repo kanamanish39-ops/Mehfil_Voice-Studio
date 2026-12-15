@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, Query
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
@@ -49,9 +50,9 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"⚠️ Soundscape initialization notice: {e}")
 
-    # Initialize Indian-only voice registry & audit live Edge-TTS actors
+    # Initialize Indian-only voice registry from local/bundled cache without blocking startup on Edge-TTS
     try:
-        catalog = await get_all_voices(force_refresh=True)
+        catalog = await get_all_voices(force_refresh=False, allow_stale=True)
         print(f"🎙️ Native Indian Voice Registry: {catalog.get('total_count', len(catalog.get('voices', [])))} voices ready.")
     except Exception as e:
         print(f"⚠️ Voice registry startup note: {e}")
@@ -128,14 +129,24 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Disable caching for static files so UI updates immediately + security hardening headers
+app.add_middleware(GZipMiddleware, minimum_size=512)
+
+# Smart caching for static UI assets vs dynamic media + security hardening headers
 @app.middleware("http")
 async def add_no_cache_headers(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith("/static/") or request.url.path == "/":
+    path = request.url.path
+    if path.startswith("/static/output/") or path.startswith("/exports/"):
         response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
+    elif path.startswith("/static/"):
+        if "v" in request.query_params:
+            response.headers["Cache-Control"] = "public, max-age=604800"
+        else:
+            response.headers["Cache-Control"] = "public, max-age=300, must-revalidate"
+    elif path == "/":
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
@@ -381,6 +392,13 @@ class IMEPredictRequest(BaseModel):
     context_before: Optional[str] = ""
     script: Optional[str] = "hi"
     limit: Optional[int] = 5
+
+@app.get("/api/health")
+@app.get("/healthz")
+async def healthcheck():
+    """Lightweight health check for Railway/Docker probes."""
+    return {"status": "ok", "service": "mehfil-voice-studio"}
+
 
 @app.get("/", response_class=HTMLResponse)
 async def serve_index():
@@ -1128,14 +1146,20 @@ async def api_debug_transliterate_hinglish(req: DebugHinglishRequest):
 
 def _is_production_auth_enforced() -> bool:
     """
-    Requires signed-in Instagram session for full TTS & media exports on Vercel/hosted
-    deployments (`VERCEL=1` or `REQUIRE_INSTAGRAM_AUTH=1`), while keeping localhost dev
-    (`127.0.0.1:8000` + unit tests with production `.env.local` META_* creds) usable locally
-    even when `META_REDIRECT_URI` points to `https://mehfilvoicestudio.com/...`.
+    Requires signed-in Instagram session for full TTS & media exports on hosted
+    deployments (Vercel, Railway, Render, Fly.io, or `REQUIRE_INSTAGRAM_AUTH=1`),
+    while keeping localhost dev (`127.0.0.1:8000` + unit tests with production
+    `.env.local` META_* creds) usable locally even when `META_REDIRECT_URI` points
+    to `https://mehfilvoicestudio.com/...`.
     """
     return bool(
         (os.environ.get("VERCEL") or "").strip()
         or (os.environ.get("VERCEL_ENV") or "").strip()
+        or (os.environ.get("RAILWAY_ENVIRONMENT") or "").strip()
+        or (os.environ.get("RAILWAY_ENVIRONMENT_NAME") or "").strip()
+        or (os.environ.get("RAILWAY_SERVICE_ID") or "").strip()
+        or (os.environ.get("FLY_APP_NAME") or "").strip()
+        or (os.environ.get("RENDER") or "").strip()
         or (os.environ.get("REQUIRE_INSTAGRAM_AUTH") or "").strip() in ("1", "true", "TRUE", "yes")
     )
 
