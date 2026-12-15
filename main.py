@@ -425,14 +425,14 @@ class IMEPredictRequest(BaseModel):
     script: Optional[str] = "hi"
     limit: Optional[int] = 5
 
-@app.get("/api/health")
-@app.get("/healthz")
+@app.api_route("/api/health", methods=["GET", "HEAD"])
+@app.api_route("/healthz", methods=["GET", "HEAD"])
 async def healthcheck():
-    """Lightweight health check for Railway/Docker probes."""
+    """Lightweight health check for Railway/Docker/Vercel probes."""
     return {"status": "ok", "service": "mehfil-voice-studio"}
 
 
-@app.get("/", response_class=HTMLResponse)
+@app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def serve_index():
     index_file = STATIC_DIR / "index.html"
     if not index_file.exists():
@@ -471,7 +471,7 @@ async def get_config():
         },
     }
 
-@app.get("/api/soundscapes")
+@app.api_route("/api/soundscapes", methods=["GET", "HEAD"])
 async def api_get_soundscapes():
     """Returns the full 6-track Soundscape Library + custom tracks."""
     return {
@@ -532,7 +532,7 @@ def _get_voice_health_summary_safe(force_probe: bool = False) -> dict:
         return {"clone_worker": {"online": False, "status": "Offline", "message": str(exc)}}
 
 
-@app.get("/api/voices")
+@app.api_route("/api/voices", methods=["GET", "HEAD"])
 async def api_get_voices():
     """Returns the complete searchable catalog of Indian neural voices with poetic metadata."""
     catalog = await get_all_voices(force_refresh=False)
@@ -2367,8 +2367,8 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
     }
 
 
-@app.get("/api/auth/me")
-@app.get("/api/auth/session")
+@app.api_route("/api/auth/me", methods=["GET", "HEAD"])
+@app.api_route("/api/auth/session", methods=["GET", "HEAD"])
 async def api_auth_me(request: Request):
     """Returns signed-in Instagram creator public metadata (never `access_token`) + fair-use quota."""
     return await _build_auth_status_payload(request)
@@ -2385,7 +2385,7 @@ async def api_auth_logout():
     return resp
 
 
-@app.get("/api/auth/instagram/login")
+@app.api_route("/api/auth/instagram/login", methods=["GET", "HEAD"])
 async def api_instagram_login(request: Request):
     """
     Generates a cryptographically random CSRF `state`, stores it in an HttpOnly
@@ -2827,7 +2827,7 @@ async def api_list_posts(request: Request):
     return {"success": True, "posts": posts}
 
 
-@app.get("/api/content/starter-scripts")
+@app.api_route("/api/content/starter-scripts", methods=["GET", "HEAD"])
 async def api_starter_scripts():
     from backend.services.poetry_studio import list_starter_scripts
 
@@ -2883,7 +2883,7 @@ async def api_ime_predict_get(
     )
 
 
-@app.get("/api/ime/lexicon-bundle")
+@app.api_route("/api/ime/lexicon-bundle", methods=["GET", "HEAD"])
 async def api_ime_lexicon_bundle():
     """Returns compact Tier-1 + Tier-2 trie bundle for instant 0ms client-side keystroke suggestions."""
     from backend.ime_predictor import get_ime_lexicon_bundle

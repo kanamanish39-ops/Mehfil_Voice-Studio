@@ -552,6 +552,12 @@ class TestFreeInstagramStudio(unittest.TestCase):
                 h_res.headers.get("cache-control"),
                 "public, s-maxage=3600, stale-while-revalidate=86400",
             )
+            head_res = self.client.head(h_path)
+            self.assertEqual(head_res.status_code, 200)
+            self.assertEqual(
+                head_res.headers.get("cache-control"),
+                "public, s-maxage=3600, stale-while-revalidate=86400",
+            )
 
         for pub_path in ("/api/voices", "/api/soundscapes", "/api/content/starter-scripts"):
             pub_res = self.client.get(pub_path)
