@@ -32,20 +32,32 @@ def apply_warm_mehfil_acoustics(
     direct_voice = samples
 
     # Calibrated acoustic reflection parameters matched to reciting method
-    if acoustic_profile == "dark_melancholy":
+    if acoustic_profile in ("studio_kavya", "studio_kavya_melancholy", "studio_kavya_intimate"):
+        # Intimate Signature Studio room reverb: 13-17% wet mix, 0.85-1.0s warm smooth exponential decay
+        wet_mix = (
+            0.17 if acoustic_profile == "studio_kavya_melancholy"
+            else (0.13 if acoustic_profile == "studio_kavya_intimate" else 0.15)
+        )
+        tap_times_s = (0.028, 0.049, 0.074, 0.106, 0.145, 0.195, 0.255, 0.330, 0.420, 0.530, 0.655, 0.790, 0.920)
+        taps = [(int(sr * t_s), round(0.24 * float(np.exp(-t_s / 0.32)), 4)) for t_s in tap_times_s]
+        hp_hz, lp_hz = 240.0, 5200.0
+    elif acoustic_profile == "dark_melancholy":
         taps = [(int(sr * 0.046), 0.08), (int(sr * 0.095), 0.05)]
         wet_mix = 0.11
+        hp_hz, lp_hz = 350.0, 6000.0
     elif acoustic_profile == "mushaira_resonant":
         taps = [(int(sr * 0.036), 0.10), (int(sr * 0.078), 0.07), (int(sr * 0.128), 0.04)]
         wet_mix = 0.14
+        hp_hz, lp_hz = 350.0, 6000.0
     else:
         # Classic Mehfil
         taps = [(int(sr * 0.038), 0.07), (int(sr * 0.072), 0.04)]
         wet_mix = 0.08
+        hp_hz, lp_hz = 350.0, 6000.0
 
-    # Band-pass the reflection send only (350Hz - 6000Hz) to prevent low-end mud and harsh sibilant splash
-    b_hp, a_hp = signal.butter(1, 350.0 / (sr / 2.0), btype='high')
-    b_lp, a_lp = signal.butter(1, 6000.0 / (sr / 2.0), btype='low')
+    # Band-pass the reflection send only to prevent low-end mud and harsh sibilant splash
+    b_hp, a_hp = signal.butter(1, hp_hz / (sr / 2.0), btype='high')
+    b_lp, a_lp = signal.butter(1, lp_hz / (sr / 2.0), btype='low')
 
     if is_stereo:
         send = np.zeros_like(direct_voice)

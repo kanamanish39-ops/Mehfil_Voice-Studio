@@ -1091,3 +1091,69 @@ def devanagari_to_roman_hinglish(text: str) -> str:
     return ''.join(result)
 
 
+# ==============================================================================
+# Kavya (काव्या) Mehfil Poetess Integration (POST /api/sample & /api/synthesize)
+# ==============================================================================
+
+def standardize_pcm_44100_mono(segment: AudioSegment) -> AudioSegment:
+    """Standardizes speech audio to 44100 Hz mono 16-bit PCM before mastering."""
+    from backend.kavya_profile import standardize_kavya_pcm
+    return standardize_kavya_pcm(segment)
+
+
+def prepare_kavya_mehfil_recitation(
+    text: str,
+    *,
+    speed_override: Optional[float] = None,
+    pitch_override: Optional[int] = None,
+    available_voices: Optional[list[str]] = None,
+) -> Dict[str, Any]:
+    """
+    Prepares the Clear Indian Soprano recitation plan for `kavya-mehfil-poetess`
+    using `build_kavya_recitation_plan()` (voice tone & pauses only; commas intact,
+    single-timbre native Hindi actor locking).
+    """
+    from backend.kavya_profile import build_kavya_recitation_plan
+
+    return build_kavya_recitation_plan(
+        text,
+        speed_override=speed_override,
+        pitch_override=pitch_override,
+        available_voices=available_voices,
+    )
+
+
+def master_and_mix_kavya_mehfil(
+    voice_segment: AudioSegment,
+    *,
+    soundscape_id: Optional[str] = None,
+    bgm_volume_pct: Optional[float] = None,
+    duck_db: Optional[float] = None,
+    add_ambient: bool = True,
+    auto_duck: bool = True,
+    is_sample: bool = False,
+) -> tuple[AudioSegment, Dict[str, Any]]:
+    """
+    Acoustic finishing pipeline for `kavya-mehfil-poetess` (Clear Indian Soprano voice tone):
+      1. Standardizes to 44100 Hz mono PCM
+      2. Normalizes to -16.0 LUFS BEFORE applying silky top-end soprano EQ (3.2kHz/6.2kHz) + +0.2 dB gain + alimiter
+      3. Uses standard Soundscape/ducking behavior when ambient soundscape is explicitly supplied
+    """
+    from backend.kavya_profile import KAVYA_PROFILE, apply_kavya_mehfil_mastering
+    from backend.soundscapes import mix_voice_with_soundscape
+
+    mastered_voice = apply_kavya_mehfil_mastering(voice_segment, profile=KAVYA_PROFILE)
+    effective_sc = "none" if not add_ambient else (soundscape_id or "none")
+    effective_vol = 0.0 if bgm_volume_pct is None else float(bgm_volume_pct)
+    effective_duck = -17.0 if duck_db is None else float(duck_db)
+    return mix_voice_with_soundscape(
+        voice_audio=mastered_voice,
+        soundscape_id=effective_sc,
+        bgm_volume_pct=effective_vol,
+        is_sample=is_sample,
+        auto_duck=auto_duck,
+        duck_db=effective_duck,
+    )
+
+
+

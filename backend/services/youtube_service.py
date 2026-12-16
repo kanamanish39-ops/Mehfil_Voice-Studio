@@ -26,6 +26,7 @@ Implements Google OAuth 2.0 + YouTube Data API v3 Resumable Uploads:
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -43,8 +44,10 @@ from urllib.parse import urlencode
 import requests
 
 from backend.config import EXPORTS_DIR, OUTPUT_STATIC_DIR
-from backend.services.instagram_service import _b64u_decode, _b64u_encode, _session_secret
-from backend.services.r2_storage import is_allowed_staged_media_url
+from backend.services.auth_guard import sanitize_redirect_path
+from backend.services.crypto_service import decrypt_secret, encrypt_secret, seal_json_gcm, unseal_json_gcm
+from backend.services.r2_storage import is_allowed_staged_media_url, validate_user_owned_r2_url
+from backend.services.security_logger import redact_sensitive_text
 from backend.services.supabase_service import (
     _load_local_store,
     _save_local_store,
@@ -115,39 +118,23 @@ def get_youtube_public_config() -> Dict[str, Any]:
 
 
 def validate_safe_next_path(next_path: Optional[str]) -> str:
-    clean = (next_path or "").strip()
-    if not clean or not clean.startswith("/") or clean.startswith("//") or "\\" in clean:
-        return "/"
-    return clean
+    return sanitize_redirect_path(next_path)
+
+
+def generate_pkce_pair() -> Tuple[str, str]:
+    """Generates RFC 7636 PKCE (code_verifier, S256 code_challenge) for Google OAuth."""
+    verifier = secrets.token_urlsafe(64)
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return verifier, challenge
 
 
 # ---------------------------------------------------------------------------
-# Signed State & Authenticated Encryption Helpers for Server-Only Cookies
+# AES-256-GCM State, PKCE & Token Cookie Encryption Helpers
 # ---------------------------------------------------------------------------
-
-def _derive_yt_keys() -> Tuple[bytes, bytes]:
-    secret_bytes = _session_secret().encode("utf-8")
-    enc_key = hmac.new(secret_bytes, b"mehfil:yt:enc:v1", hashlib.sha256).digest()
-    mac_key = hmac.new(secret_bytes, b"mehfil:yt:mac:v1", hashlib.sha256).digest()
-    return enc_key, mac_key
-
-
-def _ctr_xor(key: bytes, nonce: bytes, data: bytes) -> bytes:
-    out = bytearray(len(data))
-    counter = 0
-    offset = 0
-    while offset < len(data):
-        block = hashlib.sha256(key + nonce + counter.to_bytes(4, "big")).digest()
-        chunk_len = min(len(block), len(data) - offset)
-        for i in range(chunk_len):
-            out[offset + i] = data[offset + i] ^ block[i]
-        offset += chunk_len
-        counter += 1
-    return bytes(out)
-
 
 def seal_youtube_connection(connection: Dict[str, Any]) -> str:
-    """Encrypts & HMAC-authenticates a YouTube OAuth connection payload for HttpOnly cookie storage."""
+    """AES-256-GCM encrypts & authenticates a YouTube OAuth connection payload for HttpOnly cookie storage."""
     payload = {
         "channelId": str(connection.get("channelId") or ""),
         "channelTitle": str(connection.get("channelTitle") or ""),
@@ -157,80 +144,45 @@ def seal_youtube_connection(connection: Dict[str, Any]) -> str:
         "expires_at": connection.get("expires_at"),
         "updated_at": connection.get("updated_at") or datetime.now(timezone.utc).isoformat(),
     }
-    raw_bytes = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    enc_key, mac_key = _derive_yt_keys()
-    nonce = os.urandom(16)
-    cipher = _ctr_xor(enc_key, nonce, raw_bytes)
-    body = f"yt1.{_b64u_encode(nonce)}.{_b64u_encode(cipher)}"
-    tag = hmac.new(mac_key, body.encode("ascii"), hashlib.sha256).digest()
-    return f"{body}.{_b64u_encode(tag)}"
+    return seal_json_gcm(payload, purpose="yt_auth")
 
 
 def unseal_youtube_connection(cookie_value: Optional[str]) -> Optional[Dict[str, Any]]:
-    raw = (cookie_value or "").strip()
-    if not raw or raw.count(".") != 3:
+    obj = unseal_json_gcm(cookie_value, expected_purpose="yt_auth", check_exp=False)
+    if not isinstance(obj, dict) or not obj.get("channelId"):
         return None
-    ver, nonce_b64, cipher_b64, tag_b64 = raw.split(".", 3)
-    if ver != "yt1":
-        return None
-    body = f"{ver}.{nonce_b64}.{cipher_b64}"
-    _, mac_key = _derive_yt_keys()
-    expected_tag = hmac.new(mac_key, body.encode("ascii"), hashlib.sha256).digest()
-    try:
-        actual_tag = _b64u_decode(tag_b64)
-        nonce = _b64u_decode(nonce_b64)
-        cipher = _b64u_decode(cipher_b64)
-    except Exception:
-        return None
-    if not hmac.compare_digest(expected_tag, actual_tag) or len(nonce) != 16:
-        return None
-    try:
-        enc_key, _ = _derive_yt_keys()
-        plain = _ctr_xor(enc_key, nonce, cipher)
-        obj = json.loads(plain.decode("utf-8"))
-        if not isinstance(obj, dict) or not obj.get("channelId"):
-            return None
-        return obj
-    except Exception:
-        return None
+    return obj
 
 
-def create_youtube_state_token(state: str, next_path: str = "/") -> str:
-    payload = {
-        "state": str(state),
-        "next": validate_safe_next_path(next_path),
-        "exp": int(time.time()) + 600,
-    }
-    body_b64 = _b64u_encode(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8"))
-    _, mac_key = _derive_yt_keys()
-    sig = hmac.new(mac_key, body_b64.encode("ascii"), hashlib.sha256).digest()
-    return f"{body_b64}.{_b64u_encode(sig)}"
+def create_youtube_state_token(
+    state: str,
+    next_path: str = "/",
+    *,
+    code_verifier: str = "",
+    profile_id: Optional[str] = None,
+) -> str:
+    return seal_json_gcm(
+        {
+            "state": str(state),
+            "next": sanitize_redirect_path(next_path),
+            "code_verifier": str(code_verifier or ""),
+            "profile_id": str(profile_id or ""),
+        },
+        purpose="yt_state",
+        ttl_seconds=600,
+    )
 
 
 def verify_youtube_state_token(token: Optional[str]) -> Optional[Dict[str, Any]]:
-    raw = (token or "").strip()
-    if not raw or "." not in raw:
-        return None
-    body_b64, sig_b64 = raw.split(".", 1)
-    _, mac_key = _derive_yt_keys()
-    expected_sig = hmac.new(mac_key, body_b64.encode("ascii"), hashlib.sha256).digest()
-    try:
-        actual_sig = _b64u_decode(sig_b64)
-        if not hmac.compare_digest(expected_sig, actual_sig):
-            return None
-        payload = json.loads(_b64u_decode(body_b64).decode("utf-8"))
-    except Exception:
-        return None
+    payload = unseal_json_gcm(token, expected_purpose="yt_state", check_exp=True)
     if not isinstance(payload, dict) or not payload.get("state"):
         return None
-    if int(payload.get("exp") or 0) <= int(time.time()):
-        return None
-    payload["next"] = validate_safe_next_path(payload.get("next"))
+    payload["next"] = sanitize_redirect_path(payload.get("next"))
     return payload
 
 
 # ---------------------------------------------------------------------------
-# Best-Effort Persistence (Supabase `youtube_connections` + Local Hybrid)
+# Per-User Encrypted Persistence (Supabase `youtube_connections` + Local Hybrid)
 # ---------------------------------------------------------------------------
 
 def _save_connection_store(conn: Dict[str, Any], profile_id: Optional[str] = None) -> None:
@@ -238,13 +190,15 @@ def _save_connection_store(conn: Dict[str, Any], profile_id: Optional[str] = Non
     if not channel_id:
         return
     now_iso = datetime.now(timezone.utc).isoformat()
+    access_plain = str(conn.get("access_token") or "")
+    refresh_plain = str(conn.get("refresh_token") or "")
     record = {
         "yt_channel_id": channel_id,
         "profile_id": profile_id or None,
         "channel_title": str(conn.get("channelTitle") or ""),
         "thumbnail_url": str(conn.get("thumbnailUrl") or ""),
-        "access_token": str(conn.get("access_token") or ""),
-        "refresh_token": str(conn.get("refresh_token") or ""),
+        "access_token": encrypt_secret(access_plain) if access_plain else "",
+        "refresh_token": encrypt_secret(refresh_plain) if refresh_plain else "",
         "expires_at": conn.get("expires_at"),
         "updated_at": now_iso,
     }
@@ -273,36 +227,57 @@ def _save_connection_store(conn: Dict[str, Any], profile_id: Optional[str] = Non
         pass
 
 
+def _decrypt_yt_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    raw_acc = str(row.get("access_token") or "")
+    raw_ref = str(row.get("refresh_token") or "")
+    try:
+        dec_acc = decrypt_secret(raw_acc) if raw_acc else ""
+    except ValueError:
+        dec_acc = ""
+    try:
+        dec_ref = decrypt_secret(raw_ref) if raw_ref else ""
+    except ValueError:
+        dec_ref = ""
+    return {
+        "channelId": row.get("yt_channel_id") or "",
+        "channelTitle": row.get("channel_title") or "",
+        "thumbnailUrl": row.get("thumbnail_url") or "",
+        "access_token": dec_acc,
+        "refresh_token": dec_ref,
+        "expires_at": row.get("expires_at"),
+    }
+
+
 def _load_connection_store(channel_id: Optional[str] = None, profile_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    if not channel_id and not profile_id:
+        return None
     if not is_supabase_configured():
         with _YT_STORE_LOCK:
             store = _load_local_store()
             yt_map = store.get("youtube_connections") or {}
             row = None
             if channel_id and channel_id in yt_map:
-                row = yt_map[channel_id]
+                cand = yt_map[channel_id]
+                # Strict tenant boundary: if caller has a profile_id, never cross into another owner's row
+                cand_pid = cand.get("profile_id")
+                if not profile_id or not cand_pid or str(cand_pid) == str(profile_id):
+                    row = cand
             elif profile_id:
                 for item in yt_map.values():
-                    if item.get("profile_id") == profile_id:
+                    if str(item.get("profile_id") or "") == str(profile_id):
                         row = item
                         break
-            elif not channel_id and not profile_id and len(yt_map) == 1:
-                row = next(iter(yt_map.values()))
             if not row:
                 return None
-            return {
-                "channelId": row.get("yt_channel_id") or "",
-                "channelTitle": row.get("channel_title") or "",
-                "thumbnailUrl": row.get("thumbnail_url") or "",
-                "access_token": row.get("access_token") or "",
-                "refresh_token": row.get("refresh_token") or "",
-                "expires_at": row.get("expires_at"),
-            }
+            return _decrypt_yt_row(row)
 
     try:
         base = _supabase_base_url()
         params: Dict[str, str] = {"select": "*"}
-        if channel_id:
+        if profile_id and channel_id:
+            params["yt_channel_id"] = f"eq.{channel_id}"
+            params["profile_id"] = f"eq.{profile_id}"
+        elif channel_id:
             params["yt_channel_id"] = f"eq.{channel_id}"
         elif profile_id:
             params["profile_id"] = f"eq.{profile_id}"
@@ -318,14 +293,7 @@ def _load_connection_store(channel_id: Optional[str] = None, profile_id: Optiona
         row = rows[0] if isinstance(rows, list) and rows else None
         if not row:
             return None
-        return {
-            "channelId": row.get("yt_channel_id") or "",
-            "channelTitle": row.get("channel_title") or "",
-            "thumbnailUrl": row.get("thumbnail_url") or "",
-            "access_token": row.get("access_token") or "",
-            "refresh_token": row.get("refresh_token") or "",
-            "expires_at": row.get("expires_at"),
-        }
+        return _decrypt_yt_row(row)
     except Exception:
         return None
 
@@ -403,7 +371,12 @@ def sanitize_youtube_status(connection: Optional[Dict[str, Any]]) -> Dict[str, A
 # Google / YouTube OAuth Flow + Auto-Refresh Helper
 # ---------------------------------------------------------------------------
 
-def build_youtube_login_url(*, state: str, fallback_redirect_uri: str = "") -> str:
+def build_youtube_login_url(
+    *,
+    state: str,
+    fallback_redirect_uri: str = "",
+    code_challenge: str = "",
+) -> str:
     client_id = _yt_client_id()
     client_secret = _yt_client_secret()
     if not client_id or not client_secret:
@@ -411,7 +384,7 @@ def build_youtube_login_url(*, state: str, fallback_redirect_uri: str = "") -> s
             "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be configured for YouTube OAuth."
         )
     redirect_uri = _yt_redirect_uri(fallback_redirect_uri)
-    params = urlencode({
+    params_dict = {
         "client_id": client_id,
         "redirect_uri": redirect_uri,
         "response_type": "code",
@@ -419,14 +392,18 @@ def build_youtube_login_url(*, state: str, fallback_redirect_uri: str = "") -> s
         "access_type": "offline",
         "prompt": "consent",
         "state": state,
-    })
-    return f"{GOOGLE_OAUTH_AUTH_URL}?{params}"
+    }
+    if code_challenge:
+        params_dict["code_challenge"] = code_challenge
+        params_dict["code_challenge_method"] = "S256"
+    return f"{GOOGLE_OAUTH_AUTH_URL}?{urlencode(params_dict)}"
 
 
 def complete_youtube_login(
     *,
     code: str,
     fallback_redirect_uri: str = "",
+    code_verifier: str = "",
     existing_connection: Optional[Dict[str, Any]] = None,
     profile_id: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -436,15 +413,19 @@ def complete_youtube_login(
         raise RuntimeError("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be configured.")
 
     redirect_uri = _yt_redirect_uri(fallback_redirect_uri)
+    token_form = {
+        "code": code,
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "redirect_uri": redirect_uri,
+        "grant_type": "authorization_code",
+    }
+    if code_verifier:
+        token_form["code_verifier"] = code_verifier
+
     tok_resp = requests.post(
         GOOGLE_OAUTH_TOKEN_URL,
-        data={
-            "code": code,
-            "client_id": client_id,
-            "client_secret": client_secret,
-            "redirect_uri": redirect_uri,
-            "grant_type": "authorization_code",
-        },
+        data=token_form,
         headers={"Content-Type": "application/x-www-form-urlencoded"},
         timeout=15,
     )
@@ -452,7 +433,7 @@ def complete_youtube_login(
     access_token = (tok_data.get("access_token") or "").strip()
     if tok_resp.status_code >= 400 or not access_token:
         err = tok_data.get("error_description") or tok_data.get("error") or "Failed exchanging Google OAuth code."
-        raise RuntimeError(str(err))
+        raise RuntimeError(redact_sensitive_text(str(err)))
 
     expires_in = int(tok_data.get("expires_in") or 3600)
     expires_at = (datetime.now(timezone.utc) + timedelta(seconds=expires_in)).isoformat()
@@ -651,20 +632,40 @@ def _sanitize_youtube_tags(raw_tags: Optional[List[str]]) -> List[str]:
     return out or list(DEFAULT_YT_TAGS)
 
 
-def _resolve_and_fetch_video_bytes(video_url: str) -> bytes:
-    """
-    Reads the rendered 9:16 MP4 strictly from our trusted Cloudflare R2 domain
-    (anti-SSRF), or from validated local studio exports when running offline without R2.
-    """
+def _validate_video_url_access(
+    video_url: str,
+    *,
+    owner_user_id: Optional[str] = None,
+) -> str:
     clean_url = (video_url or "").strip()
     if not clean_url:
         raise ValueError("videoUrl is required to publish a YouTube Short.")
+    if clean_url.lower().startswith(("http://", "https://")):
+        ok, status_code, reason = validate_user_owned_r2_url(
+            clean_url,
+            user_id=owner_user_id,
+            allow_local_offline=False,
+        )
+        if not ok:
+            if status_code == 403:
+                raise PermissionError(reason)
+            raise ValueError(reason)
+    return clean_url
+
+
+def _resolve_and_fetch_video_bytes(
+    video_url: str,
+    *,
+    owner_user_id: Optional[str] = None,
+) -> bytes:
+    """
+    Reads the rendered 9:16 MP4 strictly from caller's own Cloudflare R2
+    `users/<opaque_user_hash>/` directory (anti-SSRF + anti-IDOR), or from validated
+    local studio exports when running offline without R2.
+    """
+    clean_url = _validate_video_url_access(video_url, owner_user_id=owner_user_id)
 
     if clean_url.lower().startswith(("http://", "https://")):
-        if not is_allowed_staged_media_url(clean_url):
-            raise ValueError(
-                "videoUrl must belong to the trusted Cloudflare R2 domain (R2_PUBLIC_URL)."
-            )
         dl_resp = requests.get(clean_url, timeout=90)
         if dl_resp.status_code >= 400:
             raise RuntimeError(f"Could not download staged MP4 from Cloudflare R2 (HTTP {dl_resp.status_code}).")
@@ -705,6 +706,7 @@ def publish_youtube_short(
     tags: Optional[List[str]] = None,
     privacy_status: str = "public",
     profile_id: Optional[str] = None,
+    owner_user_id: Optional[str] = None,
     script_text: str = "",
 ) -> Dict[str, Any]:
     """
@@ -712,10 +714,12 @@ def publish_youtube_short(
       Step 1: POST resumable init -> extract Location URI
       Step 2: PUT MP4 bytes -> return { ok: True, videoId, shortsUrl }
     """
+    effective_uid = owner_user_id or profile_id or (f"yt_{connection['channelId']}" if connection and connection.get("channelId") else None)
+    _validate_video_url_access(video_url, owner_user_id=effective_uid)
     access_token, updated_conn, was_refreshed = get_valid_youtube_access_token(
         connection, profile_id=profile_id
     )
-    video_bytes = _resolve_and_fetch_video_bytes(video_url)
+    video_bytes = _resolve_and_fetch_video_bytes(video_url, owner_user_id=effective_uid)
     byte_length = len(video_bytes)
 
     clean_title = _sanitize_youtube_title(title, fallback_text=script_text or description)

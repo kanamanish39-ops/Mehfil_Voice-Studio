@@ -31,6 +31,9 @@ from urllib.parse import quote, urlencode
 
 import requests
 
+from backend.services.auth_guard import sanitize_redirect_path
+from backend.services.crypto_service import seal_json_gcm, unseal_json_gcm
+from backend.services.security_logger import redact_sensitive_text
 from backend.services.supabase_service import (
     get_creator_profile,
     sanitize_public_profile,
@@ -203,6 +206,29 @@ def verify_session_token(token: str) -> Optional[Dict[str, Any]]:
 
 def generate_oauth_state() -> str:
     return secrets.token_urlsafe(32)
+
+
+def create_ig_state_token(state: str, next_path: str = "/") -> str:
+    """Seals Instagram OAuth CSRF `state` and sanitized internal `?next=` path inside AES-GCM."""
+    return seal_json_gcm(
+        {"state": str(state), "next": sanitize_redirect_path(next_path)},
+        purpose="ig_state",
+        ttl_seconds=600,
+    )
+
+
+def verify_ig_state_token(token: Optional[str]) -> Optional[Dict[str, Any]]:
+    raw = (token or "").strip()
+    if not raw:
+        return None
+    if "." in raw:
+        parsed = unseal_json_gcm(raw, expected_purpose="ig_state", check_exp=True)
+        if parsed and parsed.get("state"):
+            parsed["next"] = sanitize_redirect_path(parsed.get("next"))
+            return parsed
+        return None
+    # Backward-compatible plain random state string if set directly
+    return {"state": raw, "next": "/"}
 
 
 def build_instagram_login_url(*, state: str, fallback_redirect_uri: str) -> str:
@@ -649,7 +675,7 @@ async def publish_to_instagram(
             if not clean_cover_url.lower().startswith("https://"):
                 raise ValueError("Instagram cover_url must be a public HTTPS JPEG URL.")
             create_params["cover_url"] = clean_cover_url
-            print(f"[IG-PUBLISH] REELS container cover_url={clean_cover_url}")
+            print("[IG-PUBLISH] REELS container custom cover_url attached")
         else:
             create_params["thumb_offset"] = "2000"
             print("[IG-PUBLISH] REELS container fallback thumb_offset=2000")
@@ -671,7 +697,7 @@ async def publish_to_instagram(
     creation_id = create_data.get("id")
     if create_resp.status_code >= 400 or not creation_id:
         err_msg = (create_data.get("error") or {}).get("message") or "Instagram /media container creation failed."
-        raise RuntimeError(err_msg)
+        raise RuntimeError(redact_sensitive_text(err_msg))
 
     await _poll_container_until_finished(str(creation_id), access_token)
 
@@ -686,7 +712,7 @@ async def publish_to_instagram(
     ig_media_id = pub_data.get("id")
     if pub_resp.status_code >= 400 or not ig_media_id:
         err_msg = (pub_data.get("error") or {}).get("message") or "Instagram /media_publish failed."
-        raise RuntimeError(err_msg)
+        raise RuntimeError(redact_sensitive_text(err_msg))
 
     permalink = f"https://www.instagram.com/{ig_username}/"
     perm_resp = await asyncio.to_thread(

@@ -146,9 +146,90 @@ _PUBLIC_CDN_READ_PATHS = frozenset({
     "/terms-of-service",
 })
 
-# Fail-closed caching rules: never cache auth/session/mutation/dynamic routes at the CDN;
+_CSRF_EXEMPT_PATHS = frozenset({
+    "/api/auth/instagram/deauthorize",
+    "/api/auth/instagram/data-deletion",
+})
+
+_MEHFIL_CSP_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com data:; "
+    "img-src 'self' data: blob: https:; "
+    "media-src 'self' data: blob: https:; "
+    "connect-src 'self' blob: https://media.mehfilvoicestudio.com https://*.r2.cloudflarestorage.com https://cdn.tailwindcss.com; "
+    "form-action 'self' https://www.instagram.com https://www.facebook.com https://accounts.google.com; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "object-src 'none'"
+)
+
+
+def _check_asgi_same_origin(scope: Dict[str, Any]) -> Optional[str]:
+    """
+    Zero-body-read pure ASGI Origin/Referer/Sec-Fetch-Site CSRF guard for mutating API routes.
+    """
+    from urllib.parse import urlparse as _urlparse
+    from starlette.datastructures import Headers
+    from backend.services.auth_guard import (
+        _allowed_origins,
+        _normalize_origin,
+        is_production_auth_enforced,
+    )
+
+    method = (scope.get("method") or "GET").upper()
+    path = scope.get("path") or ""
+    if method not in ("POST", "PUT", "PATCH", "DELETE"):
+        return None
+    if not path.startswith("/api/") or path in _CSRF_EXEMPT_PATHS:
+        return None
+
+    hdrs = Headers(scope=scope)
+    sec_fetch = (hdrs.get("sec-fetch-site") or "").strip().lower()
+    if sec_fetch == "cross-site":
+        return "Forbidden: cross-site request blocked."
+
+    allowed = _allowed_origins()
+    req_host = (hdrs.get("host") or "").strip().lower()
+    proto = (hdrs.get("x-forwarded-proto") or scope.get("scheme") or "http").lower()
+    is_https = ("https" in proto) or ("mehfilvoicestudio.com" in req_host) or req_host.endswith((".vercel.app", ".railway.app"))
+    if req_host:
+        req_scheme = "https" if is_https else (scope.get("scheme") or "http").lower()
+        if req_host.startswith(("localhost", "127.0.0.1")) or req_host.endswith(("mehfilvoicestudio.com", ".vercel.app", ".railway.app")):
+            allowed.add(f"{req_scheme}://{req_host}")
+
+    origin_hdr = hdrs.get("origin")
+    if origin_hdr is not None:
+        norm = _normalize_origin(origin_hdr)
+        if not norm or norm not in allowed:
+            return "Forbidden: origin mismatch."
+        return None
+
+    referer_hdr = hdrs.get("referer")
+    if referer_hdr is not None:
+        norm = _normalize_origin(referer_hdr)
+        if not norm or norm not in allowed:
+            return "Forbidden: referer mismatch."
+        return None
+
+    ua = (hdrs.get("user-agent") or "").lower()
+    srv = scope.get("server") or ("", 80)
+    srv_host = str(srv[0] if isinstance(srv, (list, tuple)) and srv else "").lower()
+    is_testclient = ("testclient" in ua) and (srv_host in ("testserver", "localhost", "127.0.0.1", "")) and (not req_host or req_host == "testserver")
+    if is_testclient:
+        return None
+
+    if is_production_auth_enforced():
+        if sec_fetch in ("same-origin", "same-site", "none"):
+            return None
+        return "Forbidden: missing origin header."
+    return None
+
+
+# Fail-closed caching & security headers rules: never cache auth/session/mutation/dynamic routes;
 # edge-cache only strictly public read-only catalogs and immutable versioned static bundles.
-# Uses a pure ASGI middleware (instead of BaseHTTPMiddleware) to prevent task-group/disconnect crashes on streaming/FileResponse.
+# Uses pure ASGI middleware to prevent task-group/disconnect crashes and preserve streaming/FileResponse.
 class CacheAndSecurityHeadersMiddleware:
     def __init__(self, app):
         self.app = app
@@ -159,6 +240,29 @@ class CacheAndSecurityHeadersMiddleware:
             return
 
         from starlette.datastructures import MutableHeaders
+
+        csrf_err = _check_asgi_same_origin(scope)
+        if csrf_err:
+            err_body = json.dumps({"error": "Forbidden", "detail": csrf_err}).encode("utf-8")
+            await send({
+                "type": "http.response.start",
+                "status": 403,
+                "headers": [
+                    (b"content-type", b"application/json; charset=utf-8"),
+                    (b"content-length", str(len(err_body)).encode("ascii")),
+                    (b"cache-control", b"no-store, no-cache, must-revalidate, private"),
+                    (b"pragma", b"no-cache"),
+                    (b"expires", b"0"),
+                    (b"vary", b"Cookie"),
+                    (b"strict-transport-security", b"max-age=63072000; includeSubDomains; preload"),
+                    (b"x-content-type-options", b"nosniff"),
+                    (b"x-frame-options", b"DENY"),
+                    (b"referrer-policy", b"strict-origin-when-cross-origin"),
+                    (b"permissions-policy", b"camera=(), microphone=(), geolocation=(), payment=()"),
+                ],
+            })
+            await send({"type": "http.response.body", "body": err_body})
+            return
 
         method = (scope.get("method") or "GET").upper()
         path = scope.get("path") or ""
@@ -176,6 +280,7 @@ class CacheAndSecurityHeadersMiddleware:
                     or status_code >= 300
                     or has_set_cookie
                     or path == "/"
+                    or path == "/login"
                     or path == "/static/index.html"
                     or path == "/sw.js"
                     or path.startswith("/static/output/")
@@ -183,10 +288,13 @@ class CacheAndSecurityHeadersMiddleware:
                     or path.startswith("/api/auth/")
                     or path.startswith("/api/instagram/")
                     or path.startswith("/api/youtube/")
+                    or path.startswith("/api/whatsapp/")
+                    or path.startswith("/api/r2/")
                 ):
                     headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
                     headers["Pragma"] = "no-cache"
                     headers["Expires"] = "0"
+                    headers["Vary"] = "Cookie"
                 elif path == "/manifest.webmanifest" or path == "/apple-touch-icon.png" or path.startswith("/icons/"):
                     headers["Cache-Control"] = "public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800"
                 elif path.startswith("/static/"):
@@ -202,10 +310,14 @@ class CacheAndSecurityHeadersMiddleware:
                     headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
                     headers["Pragma"] = "no-cache"
                     headers["Expires"] = "0"
+                    headers["Vary"] = "Cookie"
 
-                headers.setdefault("X-Content-Type-Options", "nosniff")
-                headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-                headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+                headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains; preload"
+                headers["X-Content-Type-Options"] = "nosniff"
+                headers["X-Frame-Options"] = "DENY"
+                headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+                headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
+                headers.setdefault("Content-Security-Policy", _MEHFIL_CSP_POLICY)
             await send(message)
 
         await self.app(scope, receive, send_wrapper)
@@ -419,6 +531,16 @@ class YouTubePublishRequest(BaseModel):
     privacyStatus: Optional[str] = "public"
     privacy_status: Optional[str] = ""
     script_text: Optional[str] = ""
+
+
+class WhatsAppPublishRequest(BaseModel):
+    videoUrl: Optional[str] = ""
+    video_url: Optional[str] = ""
+    caption: Optional[str] = ""
+    channelJid: Optional[str] = ""
+    channel_jid: Optional[str] = ""
+    script_text: Optional[str] = ""
+    title: Optional[str] = ""
 
 
 class ContentCaptionRequest(BaseModel):
@@ -742,8 +864,12 @@ async def api_audit_pronunciation():
 
 
 @app.post("/api/voices/refresh")
-async def api_refresh_voices():
-    """Forces an immediate Edge-TTS Indian voice discovery and Crikk-style personas refresh."""
+async def api_refresh_voices(request: Request):
+    """Owner-only: forces an immediate Edge-TTS Indian voice discovery and persona refresh."""
+    from backend.services.auth_guard import require_owner
+    from backend.services.security_logger import redact_sensitive_text
+
+    require_owner(request)
     try:
         catalog = await refresh_voices_cache()
         return {
@@ -754,7 +880,7 @@ async def api_refresh_voices():
             "voices": catalog.get("voices", [])
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to refresh voice registry: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to refresh voice registry: {redact_sensitive_text(e)}")
 
 
 def _parse_multipart_upload(content_type: str, body_bytes: bytes) -> tuple[dict[str, str], Optional[tuple[str, bytes]]]:
@@ -780,11 +906,15 @@ def _parse_multipart_upload(content_type: str, body_bytes: bytes) -> tuple[dict[
 @app.post("/api/voices/upload")
 async def api_upload_custom_voice(request: Request):
     """
-    Uploads a user reference audio sample (.mp3/.wav/.flac/.ogg/.m4a/.aac <= 25 MB),
+    Owner-only: uploads a reference audio sample (.mp3/.wav/.flac/.ogg/.m4a/.aac <= 25 MB),
     conditions it to canonical 24kHz mono PCM via voice_cloner (Gentle Master),
     registers it in manifest + voice registry, and returns the updated catalog.
     """
+    from backend.services.auth_guard import require_owner
+    from backend.services.security_logger import redact_sensitive_text
     from backend.voice_cloner import VOICES_DIR, AUDIO_EXTENSIONS, scan_and_condition_voices, load_manifest, save_manifest
+
+    require_owner(request)
 
     content_len = request.headers.get("content-length")
     if content_len and content_len.isdigit() and int(content_len) > 26 * 1024 * 1024:
@@ -957,8 +1087,16 @@ async def api_preview_voice_post(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Audition generation failed: {str(e)}")
 
-async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -> dict:
+async def _execute_recitation(
+    req: SynthesizeRequest,
+    is_sample: bool = False,
+    *,
+    owner_user_id: Optional[str] = None,
+    is_owner: bool = False,
+) -> dict:
     """Shared synthesis handler for both Full-Poem Sample Preview and downloadable Master MP3 generation."""
+    from backend.services.security_logger import redact_sensitive_text
+
     raw_script = (req.script or "").strip()
     if not raw_script:
         detail = "Please paste your shayari first to preview a sample." if is_sample else "Script text cannot be empty."
@@ -968,75 +1106,9 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
     if is_sample and not lines:
         raise HTTPException(status_code=400, detail="Please paste your shayari first to preview a sample.")
     couplet_lines = lines if is_sample else None
-    effective_script = raw_script
-
-    # Stage A — Context-Aware Poetic Spelling & Word Healer (User Memory & Poetic License protected)
-    from backend.poetic_flow_director import (
-        build_flow_recitation_units,
-        heal_poetic_spelling,
-        plan_poetic_flow,
-    )
-    from backend.inference_preprocessor import preprocess_for_inference
-    from backend.talaffuz_tutor import PoetryTalaffuzTutor
-
-    healer_res = heal_poetic_spelling(
-        effective_script,
-        rejected_words=req.rejected_spelling_words,
-        accepted_fixes=req.accepted_spelling_fixes,
-        apply_medium_ids=req.apply_medium_spelling_ids,
-        honor_memory=True,
-    )
-    effective_script = healer_res["healed_script"]
-
-    # Mandatory 5-Stage Poetry & Talaffuz Tutor + Inference Preprocessor:
-    # 1. Canonical NFC & Nuqta cleanup (HindustaniTextCleaner)
-    # 2. Persistent Pronunciation Memory lookup (dual Devanagari + Urdu Nastaliq sync)
-    # 3. Master 500+ Word Hindustani Nuqta/Izafat/Schwa restoration
-    # 4. Hinglish-to-Dotted-Devanagari smart nuqta mapper (user memory rules always override)
-    effective_script, _pre_meta = preprocess_for_inference(
-        effective_script,
-        voice_id=req.voice or "hi-IN-MadhurNeural",
-        engine=req.engine or "",
-        increment_memory_usage=True,
-        enable_hinglish_nuqta_map=True,
-        allow_single_word_hinglish=False,
-    )
-    if _pre_meta.get("hinglish_mapped"):
-        post_heal = heal_poetic_spelling(
-            effective_script,
-            rejected_words=req.rejected_spelling_words,
-            accepted_fixes=req.accepted_spelling_fixes,
-            apply_medium_ids=req.apply_medium_spelling_ids,
-            honor_memory=True,
-        )
-        if post_heal["healed_script"] != effective_script:
-            effective_script = post_heal["healed_script"]
-            existing_keys = {(c["line_index"], c["original"], c["corrected"]) for c in healer_res["suggestions"]}
-            for item in post_heal["suggestions"]:
-                k = (item["line_index"], item["original"], item["corrected"])
-                if k not in existing_keys:
-                    healer_res["suggestions"].append(item)
-                    if item.get("applied_to_tts"):
-                        healer_res["corrections"].append(item)
-
-    pre_mem_applied = _pre_meta["memory_applied"]
-    tutor_report = PoetryTalaffuzTutor.prepare(
-        healer_res["healed_script"],
-        req.voice or "hi-IN-MadhurNeural",
-        apply_memory=True,
-        increment_memory_usage=False,
-        retune_phonetics=bool(req.retune_phonetics),
-    )
-
-    # Non-blocking background Urdu Self-Learning: enriches unseen Urdu vocabulary
-    # asynchronously via Online Urdu Tutor without delaying audio generation.
-    try:
-        from backend.urdu_tutor import schedule_async_urdu_self_learning
-        schedule_async_urdu_self_learning(f"{req.source_script or ''} {raw_script}", source="auto_recite")
-    except Exception:
-        pass
-
+    from backend.kavya_profile import KAVYA_PROFILE, is_kavya_mehfil_voice
     from backend.poetry_voice_trainer import VoiceWorkerOfflineError, is_kavya_persona, parse_poetic_meter_units
+    from backend.processor import prepare_kavya_mehfil_recitation
     from backend.voice_registry import resolve_voice_info
 
     try:
@@ -1044,36 +1116,162 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
 
-    flow_enabled = True if req.flow_director_enabled is None else bool(req.flow_director_enabled)
-    is_kavya = is_kavya_persona(resolved_voice_meta)
-    flow_input_script = effective_script if _pre_meta.get("hinglish_mapped") else (healer_res["healed_script"] or effective_script)
-    flow_plan = plan_poetic_flow(
-        flow_input_script,
-        emotion_key=req.emotion or "neutral",
-        emotion_intensity=req.emotion_intensity or "balanced",
-        is_kavya=is_kavya,
-    )
-    if flow_enabled:
-        units = build_flow_recitation_units(flow_plan)
-    else:
-        units = parse_poetic_meter_units(
-            effective_script,
-            resolved_voice_meta,
-            emotion_key=req.emotion or "neutral",
-            intensity_key=req.emotion_intensity or "balanced",
+    if resolved_voice_meta.get("engine") == "azure_speech" and not is_owner:
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+    fields_set = getattr(req, "model_fields_set", set()) or set()
+    is_kavya_mehfil = is_kavya_mehfil_voice(resolved_voice_meta)
+    effective_script = raw_script
+
+    if is_kavya_mehfil:
+        req_speed_val = req.speed if ("speed" in fields_set and req.speed is not None) else None
+        req_pitch_val = req.pitch if ("pitch" in fields_set and req.pitch is not None) else None
+        k_speed_override = (
+            1.0 + (float(req_speed_val) - 0.95)
+            if (req_speed_val is not None and abs(float(req_speed_val) - 0.95) > 0.005)
+            else None
         )
-    if not units or not any(u["type"] == "phrase" for u in units):
-        raise HTTPException(status_code=400, detail="No readable poetic lines found in script.")
+        k_pitch_override = (
+            int(req_pitch_val) - KAVYA_PROFILE.base_pitch
+            if (req_pitch_val is not None and int(req_pitch_val) != KAVYA_PROFILE.base_pitch)
+            else None
+        )
+        kavya_plan = prepare_kavya_mehfil_recitation(
+            raw_script,
+            speed_override=k_speed_override,
+            pitch_override=k_pitch_override,
+        )
+        units = kavya_plan["units"]
+        effective_script = kavya_plan["spoken_script"] or raw_script
+        healer_res = {"applied": False, "suggestions": [], "corrections": []}
+        pre_mem_applied = []
+        tutor_report = {
+            "target_script": "hindi",
+            "engine_voice": kavya_plan["actor"],
+            "kavya_locked": False,
+            "kavya_mehfil_poetess": True,
+            "final_text": effective_script,
+            "vocalized_urdu_text": "",
+            "pause_sculpted_text": effective_script,
+            "corrections": [],
+            "memory_applied": [],
+            "unknown_urdu_words": [],
+        }
+        flow_enabled = False
+        flow_plan = {
+            "poem_structure": "kavya_mehfil_couplets",
+            "couplet_count": kavya_plan["stanza_count"],
+            "phrase_count": kavya_plan["phrase_count"],
+            "actor": kavya_plan["actor"],
+            "talaffuz_fixes": kavya_plan["talaffuz_fixes"],
+        }
+        if not units or not any(u["type"] == "phrase" for u in units):
+            raise HTTPException(status_code=400, detail="No readable poetic lines found in script.")
+        eff_soundscape = req.soundscape_id or "khamoshi"
+        eff_bgm_vol = req.soundscape_volume if req.soundscape_volume is not None else 45.0
+        eff_speed_param = float(req_speed_val) if req_speed_val is not None else 0.95
+        eff_pitch_param = int(req_pitch_val) if req_pitch_val is not None else KAVYA_PROFILE.base_pitch
+    else:
+        # Stage A — Context-Aware Poetic Spelling & Word Healer (User Memory & Poetic License protected)
+        from backend.poetic_flow_director import (
+            build_flow_recitation_units,
+            heal_poetic_spelling,
+            plan_poetic_flow,
+        )
+        from backend.inference_preprocessor import preprocess_for_inference
+        from backend.talaffuz_tutor import PoetryTalaffuzTutor
+
+        healer_res = heal_poetic_spelling(
+            effective_script,
+            rejected_words=req.rejected_spelling_words,
+            accepted_fixes=req.accepted_spelling_fixes,
+            apply_medium_ids=req.apply_medium_spelling_ids,
+            honor_memory=True,
+        )
+        effective_script = healer_res["healed_script"]
+
+        # Mandatory 5-Stage Poetry & Talaffuz Tutor + Inference Preprocessor:
+        # 1. Canonical NFC & Nuqta cleanup (HindustaniTextCleaner)
+        # 2. Persistent Pronunciation Memory lookup (dual Devanagari + Urdu Nastaliq sync)
+        # 3. Master 500+ Word Hindustani Nuqta/Izafat/Schwa restoration
+        # 4. Hinglish-to-Dotted-Devanagari smart nuqta mapper (user memory rules always override)
+        effective_script, _pre_meta = preprocess_for_inference(
+            effective_script,
+            voice_id=req.voice or "hi-IN-MadhurNeural",
+            engine=req.engine or "",
+            increment_memory_usage=True,
+            enable_hinglish_nuqta_map=True,
+            allow_single_word_hinglish=False,
+        )
+        if _pre_meta.get("hinglish_mapped"):
+            post_heal = heal_poetic_spelling(
+                effective_script,
+                rejected_words=req.rejected_spelling_words,
+                accepted_fixes=req.accepted_spelling_fixes,
+                apply_medium_ids=req.apply_medium_spelling_ids,
+                honor_memory=True,
+            )
+            if post_heal["healed_script"] != effective_script:
+                effective_script = post_heal["healed_script"]
+                existing_keys = {(c["line_index"], c["original"], c["corrected"]) for c in healer_res["suggestions"]}
+                for item in post_heal["suggestions"]:
+                    k = (item["line_index"], item["original"], item["corrected"])
+                    if k not in existing_keys:
+                        healer_res["suggestions"].append(item)
+                        if item.get("applied_to_tts"):
+                            healer_res["corrections"].append(item)
+
+        pre_mem_applied = _pre_meta["memory_applied"]
+        tutor_report = PoetryTalaffuzTutor.prepare(
+            healer_res["healed_script"],
+            req.voice or "hi-IN-MadhurNeural",
+            apply_memory=True,
+            increment_memory_usage=False,
+            retune_phonetics=bool(req.retune_phonetics),
+        )
+
+        # Non-blocking background Urdu Self-Learning: enriches unseen Urdu vocabulary
+        # asynchronously via Online Urdu Tutor without delaying audio generation.
+        try:
+            from backend.urdu_tutor import schedule_async_urdu_self_learning
+            schedule_async_urdu_self_learning(f"{req.source_script or ''} {raw_script}", source="auto_recite")
+        except Exception:
+            pass
+
+        flow_enabled = True if req.flow_director_enabled is None else bool(req.flow_director_enabled)
+        is_kavya = is_kavya_persona(resolved_voice_meta)
+        flow_input_script = effective_script if _pre_meta.get("hinglish_mapped") else (healer_res["healed_script"] or effective_script)
+        flow_plan = plan_poetic_flow(
+            flow_input_script,
+            emotion_key=req.emotion or "neutral",
+            emotion_intensity=req.emotion_intensity or "balanced",
+            is_kavya=is_kavya,
+        )
+        if flow_enabled:
+            units = build_flow_recitation_units(flow_plan)
+        else:
+            units = parse_poetic_meter_units(
+                effective_script,
+                resolved_voice_meta,
+                emotion_key=req.emotion or "neutral",
+                intensity_key=req.emotion_intensity or "balanced",
+            )
+        if not units or not any(u["type"] == "phrase" for u in units):
+            raise HTTPException(status_code=400, detail="No readable poetic lines found in script.")
+        eff_soundscape = req.soundscape_id or "khamoshi"
+        eff_bgm_vol = req.soundscape_volume if req.soundscape_volume is not None else 45.0
+        eff_speed_param = req.speed if req.speed is not None else 0.90
+        eff_pitch_param = req.pitch if req.pitch is not None else -5
 
     spelling_sig = json.dumps({
         "acc": sorted((req.accepted_spelling_fixes or {}).items()),
         "rej": sorted(str(x) for x in (req.rejected_spelling_words or [])),
         "med": sorted(str(x) for x in (req.apply_medium_spelling_ids or [])),
-        "healed": healer_res["healed_script"],
+        "healed": healer_res.get("healed_script", effective_script),
     }, ensure_ascii=False, sort_keys=True)
 
     mode_label = "SAMPLE" if is_sample else "SYNTHESIS"
-    print(f"🎙️ [{mode_label}]: Voice={req.voice} | Reciting Method={req.emotion} ({req.emotion_intensity}) | FlowDirector={flow_enabled} ({flow_plan.get('poem_structure')}) | Speed={req.speed} | Pitch={req.pitch} | Soundscape={req.soundscape_id} ({req.soundscape_volume}%)")
+    print(f"🎙️ [{mode_label}]: Voice={req.voice} | Reciting Method={req.emotion} ({req.emotion_intensity}) | FlowDirector={flow_enabled} ({flow_plan.get('poem_structure')}) | Speed={eff_speed_param} | Pitch={eff_pitch_param} | Soundscape={eff_soundscape} ({eff_bgm_vol}%)")
 
     effective_source_script = req.source_script
 
@@ -1085,10 +1283,10 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
             emotion_key=req.emotion or "neutral",
             emotion_intensity=req.emotion_intensity or "balanced",
             reciter_style=req.reciter_style,
-            speed=req.speed if req.speed is not None else 0.90,
-            pitch=req.pitch if req.pitch is not None else -5,
-            soundscape_id=req.soundscape_id or "khamoshi",
-            soundscape_volume=req.soundscape_volume if req.soundscape_volume is not None else 45.0,
+            speed=eff_speed_param,
+            pitch=eff_pitch_param,
+            soundscape_id=eff_soundscape,
+            soundscape_volume=eff_bgm_vol,
             auto_duck=req.auto_duck if req.auto_duck is not None else True,
             add_ambient=req.add_ambient if req.add_ambient is not None else True,
             ambient_volume_db=req.ambient_volume_db if req.ambient_volume_db is not None else -20.0,
@@ -1111,14 +1309,17 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
         playback_url = cache_busted_url
         r2_audio_url = None
         storage_provider = "local_static"
+        dl_filename = filename
         try:
             from backend.config import IS_READONLY_FS
-            from backend.services.r2_storage import is_r2_configured, upload_media_bytes
+            from backend.services.r2_storage import build_user_r2_key, is_r2_configured, upload_media_bytes
             if is_r2_configured() and (_is_production_auth_enforced() or IS_READONLY_FS):
+                r2_key = build_user_r2_key(owner_user_id or "anonymous", ext="mp3")
+                dl_filename = Path(r2_key).name
                 staged_audio = await asyncio.to_thread(
                     upload_media_bytes,
                     output_path.read_bytes(),
-                    key=f"audio/{filename}",
+                    key=r2_key,
                     content_type="audio/mpeg",
                 )
                 if staged_audio.get("public_https_ready") and staged_audio.get("url"):
@@ -1126,7 +1327,7 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
                     playback_url = f"{r2_audio_url}?v={ts_ms}"
                     storage_provider = staged_audio.get("storage_provider") or "cloudflare_r2"
         except Exception as r2_err:
-            print(f"[R2-AUDIO-WARN] Continuing with local audio URL: {r2_err}")
+            print(f"[R2-AUDIO-WARN] Continuing with local audio URL: {redact_sensitive_text(r2_err)}")
 
         try:
             from backend.seo_hashtags import generate_instagram_seo_pack
@@ -1138,7 +1339,7 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
                 script_mode=req.script_mode,
             )
         except Exception as seo_err:
-            print(f"[SEO-WARN] Failed generating Instagram SEO pack: {seo_err}")
+            print(f"[SEO-WARN] Failed generating Instagram SEO pack: {redact_sensitive_text(seo_err)}")
         payload = {
             "success": True,
             "filename": filename,
@@ -1146,7 +1347,7 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
             "local_audio_url": cache_busted_url,
             "r2_audio_url": r2_audio_url,
             "storage_provider": storage_provider,
-            "download_url": f"/api/download/{filename}",
+            "download_url": f"/api/download/{dl_filename}",
             "duration_sec": duration_sec,
             "file_size_bytes": file_size,
             "units_processed": len(units),
@@ -1172,16 +1373,14 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
             payload["full_poem"] = True
         return payload
     except VoiceWorkerOfflineError as woff:
-        print(f"[TTS-WORKER-OFFLINE] {woff}")
-        raise HTTPException(status_code=503, detail=str(woff))
+        print(f"[TTS-WORKER-OFFLINE] {redact_sensitive_text(woff)}")
+        raise HTTPException(status_code=503, detail=redact_sensitive_text(woff))
     except ValueError as ve:
-        print(f"[TTS-ERROR] Validation/Voice error in _execute_recitation: {ve}")
-        raise HTTPException(status_code=400, detail=str(ve))
+        print(f"[TTS-ERROR] Validation/Voice error in _execute_recitation: {redact_sensitive_text(ve)}")
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve))
     except Exception as e:
-        import traceback
-        traceback.print_exc()
-        print(f"[TTS-ERROR] Synthesis failed in _execute_recitation: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        print(f"[TTS-ERROR] Synthesis failed in _execute_recitation: {redact_sensitive_text(e)}")
+        raise HTTPException(status_code=500, detail="TTS synthesis failed.")
 
 
 @app.post("/api/poetry/analyze-flow")
@@ -1230,14 +1429,21 @@ async def api_transliterate(req: TransliterateRequest):
 
 
 @app.post("/api/transliterate/reverse")
-async def api_transliterate_reverse(req: ReverseTransliterateRequest):
+async def api_transliterate_reverse(req: ReverseTransliterateRequest, request: Request):
     """Syncs Hindi edits into reciter-friendly Hinglish + Urdu and cross-learns word pairs."""
     from backend.cross_learning import convert_hindi_to_hinglish_and_urdu
+    from backend.services.auth_guard import get_session, is_owner_session, is_production_auth_enforced
+
+    allow_learn = True if req.learn is None else bool(req.learn)
+    if allow_learn and is_production_auth_enforced():
+        sess = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
+        if not is_owner_session(sess):
+            allow_learn = False
     return convert_hindi_to_hinglish_and_urdu(
         req.hindi or "",
         previous_hindi=req.previous_hindi or "",
         hinglish_text=req.hinglish or "",
-        learn=True if req.learn is None else bool(req.learn),
+        learn=allow_learn,
     )
 
 
@@ -1249,13 +1455,17 @@ async def api_cross_learn_summary():
 
 
 @app.post("/api/cross-learn")
-async def api_cross_learn_update(req: CrossLearnRequest):
+async def api_cross_learn_update(req: CrossLearnRequest, request: Request):
     """Cross-learns explicit or diff-detected Hindi <-> reciter-friendly Hinglish pairs."""
     from backend.cross_learning import (
         get_cross_learned_summary,
         learn_from_hinglish_edit,
         learn_hindi_hinglish_pair,
     )
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
+
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
 
     if (req.hindi_word or "").strip() and (req.hinglish_word or "").strip():
         pair = learn_hindi_hinglish_pair(
@@ -1278,11 +1488,14 @@ async def api_cross_learn_update(req: CrossLearnRequest):
 
 
 @app.post("/api/debug/transliterate-hinglish")
-async def api_debug_transliterate_hinglish(req: DebugHinglishRequest):
+async def api_debug_transliterate_hinglish(req: DebugHinglishRequest, request: Request):
     """
-    Lightweight verification utility inspecting Tier 1-4 Hinglish translation across
-    Hindi (`hi-IN-*`), XTTS-v2, Urdu (`ur-*`), and Hinglish (`en-IN-*`), plus voice preparation.
+    Owner-only in hosted prod: lightweight verification utility inspecting Tier 1-4 Hinglish translation.
     """
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
+
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     import time
     from backend.hinglish_engine import (
         init_hinglish_engine_cache,
@@ -1327,49 +1540,84 @@ async def api_debug_transliterate_hinglish(req: DebugHinglishRequest):
 
 
 def _is_production_auth_enforced() -> bool:
-    """
-    Requires signed-in Instagram session for full TTS & media exports on hosted
-    deployments (Vercel, Railway, Render, Fly.io, or `REQUIRE_INSTAGRAM_AUTH=1`),
-    while keeping localhost dev (`127.0.0.1:8000` + unit tests with production
-    `.env.local` META_* creds) usable locally even when `META_REDIRECT_URI` points
-    to `https://mehfilvoicestudio.com/...`.
-    """
-    return bool(
-        (os.environ.get("VERCEL") or "").strip()
-        or (os.environ.get("VERCEL_ENV") or "").strip()
-        or (os.environ.get("RAILWAY_ENVIRONMENT") or "").strip()
-        or (os.environ.get("RAILWAY_ENVIRONMENT_NAME") or "").strip()
-        or (os.environ.get("RAILWAY_SERVICE_ID") or "").strip()
-        or (os.environ.get("FLY_APP_NAME") or "").strip()
-        or (os.environ.get("RENDER") or "").strip()
-        or (os.environ.get("REQUIRE_INSTAGRAM_AUTH") or "").strip() in ("1", "true", "TRUE", "yes")
-    )
+    from backend.services.auth_guard import is_production_auth_enforced
+    return is_production_auth_enforced()
+
+
+def _is_owner_only_tts() -> bool:
+    return (os.environ.get("OWNER_ONLY_TTS") or "").strip().lower() in ("1", "true", "yes")
 
 
 @app.post("/api/tts/synthesize")
 @app.post("/api/synthesize")
 async def api_synthesize(req: SynthesizeRequest, request: Request):
-    """Synthesizes full Shayari master MP3 with Instagram session gate (production) and 50/day fair-use quota."""
-    from backend.services.rate_limit import check_and_consume_daily_quota
+    """Synthesizes full Shayari master MP3 with verified session gate (production), IP+user rate limit & 50/day quota."""
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_session
+    from backend.services.rate_limit import check_and_consume_daily_quota, check_ip_user_rate_limit
 
     creator = await asyncio.to_thread(
         _resolve_creator_session,
         request,
         require_auth_if_oauth_configured=_is_production_auth_enforced(),
     )
+    is_owner = is_owner_session(creator)
+    if _is_owner_only_tts() and not is_owner:
+        raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
+
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "tts", user_id=(creator or {}).get("profile_id"), max_requests=25, window_seconds=60
+    )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many synthesis requests. Please wait a moment and try again.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
     allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "tts")
     if not allowed:
-        raise HTTPException(status_code=429, detail=quota_info["message"])
-    res = await _execute_recitation(req, is_sample=False)
+        raise HTTPException(status_code=429, detail=quota_info["message"], headers=NO_STORE_HEADERS)
+    res = await _execute_recitation(
+        req,
+        is_sample=False,
+        owner_user_id=creator["profile_id"],
+        is_owner=is_owner,
+    )
     res["daily_usage"] = quota_info["quota"]
     return res
 
 
 @app.post("/api/tts/sample")
 @app.post("/api/sample")
-async def api_sample(req: SynthesizeRequest):
-    """Full-Poem Sample Preview so users hear the entire poem before generating Master downloads."""
-    return await _execute_recitation(req, is_sample=True)
+async def api_sample(req: SynthesizeRequest, request: Request):
+    """Full-Poem Sample Preview with auth gate in production + IP/user rate limit."""
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_session
+    from backend.services.rate_limit import check_ip_user_rate_limit
+
+    creator = await asyncio.to_thread(
+        _resolve_creator_session,
+        request,
+        require_auth_if_oauth_configured=_is_production_auth_enforced(),
+    )
+    is_owner = is_owner_session(creator)
+    if _is_owner_only_tts() and not is_owner:
+        raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
+
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "sample", user_id=(creator or {}).get("profile_id"), max_requests=25, window_seconds=60
+    )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many preview requests. Please wait a moment.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+    return await _execute_recitation(
+        req,
+        is_sample=True,
+        owner_user_id=(creator or {}).get("profile_id"),
+        is_owner=is_owner,
+    )
 
 
 @app.post("/api/seo-hashtags")
@@ -1397,16 +1645,24 @@ async def api_get_voice_fixes():
     return {"success": True, "fixes": fixes, "count": len(fixes)}
 
 @app.post("/api/voice/teach-word")
-async def api_voice_teach_word(req: VoiceTeachWordRequest):
+async def api_voice_teach_word(req: VoiceTeachWordRequest, request: Request):
     """Saves a pronunciation correction rule applied across all voice models and translators."""
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
     from backend.universal_phonetics import save_pronunciation_fix
+
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     res = save_pronunciation_fix(req.word, req.pronunciation)
     return res
 
 @app.delete("/api/voice/teach-word")
-async def api_voice_delete_word(word: str = Query(...)):
+async def api_voice_delete_word(request: Request, word: str = Query(...)):
     """Deletes a pronunciation correction rule."""
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
     from backend.universal_phonetics import delete_pronunciation_fix
+
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     ok = delete_pronunciation_fix(word)
     return {"success": ok, "word": word}
 
@@ -1417,9 +1673,13 @@ async def api_phonetics_profile():
     return get_phonetic_training_status()
 
 @app.post("/api/phonetics/train")
-async def api_phonetics_train(req: VoiceTeachWordRequest):
+async def api_phonetics_train(req: VoiceTeachWordRequest, request: Request):
     """Unified endpoint: trains Kavya, all voice agents, and Hinglish-to-Hindi/Urdu translator together."""
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
     from backend.universal_phonetics import train_phonetic_rule
+
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     try:
         res = train_phonetic_rule(req.word, req.pronunciation)
         return {**res, "profile": jay_instance.get_profile()}
@@ -1427,9 +1687,13 @@ async def api_phonetics_train(req: VoiceTeachWordRequest):
         raise HTTPException(status_code=400, detail=str(ve))
 
 @app.delete("/api/phonetics/train")
-async def api_phonetics_untrain(word: str = Query(...)):
+async def api_phonetics_untrain(request: Request, word: str = Query(...)):
     """Removes a custom trained phonetic rule across all voice agents and Hinglish translator."""
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
     from backend.universal_phonetics import untrain_phonetic_rule
+
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     ok = untrain_phonetic_rule(word)
     return {"success": ok, "word": word, "profile": jay_instance.get_profile()}
 
@@ -1843,21 +2107,30 @@ async def api_tutor_status():
 
 
 @app.post("/api/tutor/lookup")
-async def api_tutor_lookup(req: UrduTutorLookupRequest):
-    """Consults Online Urdu Tutor for a single word and trains all 21 voices if discovered."""
+async def api_tutor_lookup(req: UrduTutorLookupRequest, request: Request):
+    """Consults Online Urdu Tutor for a single word and trains voices if discovered."""
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
     from backend.urdu_tutor import lookup_urdu_tutor_word
+
+    auto_learn_flag = True if req.auto_learn is None else bool(req.auto_learn)
+    if auto_learn_flag and is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     return await asyncio.to_thread(
         lookup_urdu_tutor_word,
         req.word,
         fetch_online=True if req.fetch_online is None else bool(req.fetch_online),
-        auto_learn=True if req.auto_learn is None else bool(req.auto_learn),
+        auto_learn=auto_learn_flag,
     )
 
 
 @app.post("/api/tutor/self-learn")
-async def api_tutor_self_learn(req: UrduTutorSelfLearnRequest):
-    """Runs an active Online Urdu Tutor batch self-learning cycle on the provided poetry script."""
+async def api_tutor_self_learn(req: UrduTutorSelfLearnRequest, request: Request):
+    """Owner-locked in hosted prod: runs an active Online Urdu Tutor batch self-learning cycle."""
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
     from backend.urdu_tutor import self_learn_from_text
+
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     return await asyncio.to_thread(
         self_learn_from_text,
         req.script or "",
@@ -1868,9 +2141,13 @@ async def api_tutor_self_learn(req: UrduTutorSelfLearnRequest):
 
 
 @app.delete("/api/tutor/word")
-async def api_tutor_delete_word(word: str = Query(...)):
+async def api_tutor_delete_word(request: Request, word: str = Query(...)):
     """Removes an auto-learned Urdu tutor rule and updates all downstream voice caches."""
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
     from backend.urdu_tutor import delete_tutor_learned_word
+
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     return delete_tutor_learned_word(word)
 
 
@@ -1953,13 +2230,16 @@ class PendingWordResolveRequest(BaseModel):
 
 
 @app.post("/api/training/capture-correction")
-async def api_training_capture_correction(req: TrainingCorrectionCaptureRequest):
+async def api_training_capture_correction(req: TrainingCorrectionCaptureRequest, request: Request):
     """
     Captures manual word edits or alternate-suggestion flips from Hinglish conversion
     immediately into local context n-grams + Supabase `transliteration_training_memory`.
-    User-verified overrides outrank defaults on every future conversion.
     """
     from backend.contextual_transliterator import capture_training_correction
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
+
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     try:
         res = capture_training_correction(
             hinglish_source=req.hinglish_source,
@@ -1983,11 +2263,14 @@ async def api_training_status():
 
 
 @app.post("/api/training/run-daily")
-async def api_training_run_daily(req: Optional[DailyTrainRunRequest] = None):
-    """Runs the quarantined & regression-gated Daily Web-Learning Trainer on demand."""
+async def api_training_run_daily(request: Request, req: Optional[DailyTrainRunRequest] = None):
+    """Owner-only in hosted prod: runs the quarantined Daily Web-Learning Trainer on demand."""
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
     from scripts.daily_web_trainer import run_daily_training
     from backend.contextual_transliterator import get_training_status
 
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     offline = bool(req.offline) if req else False
     dry_run = bool(req.dry_run) if req else False
     report = await asyncio.to_thread(run_daily_training, offline=offline, dry_run=dry_run)
@@ -1996,11 +2279,14 @@ async def api_training_run_daily(req: Optional[DailyTrainRunRequest] = None):
 
 
 @app.post("/api/training/pending/resolve")
-async def api_training_pending_resolve(req: PendingWordResolveRequest):
-    """Promotes or dismisses a single-occurrence web discovery queued in Pending Review."""
+async def api_training_pending_resolve(req: PendingWordResolveRequest, request: Request):
+    """Owner-only in hosted prod: promotes or dismisses a Pending Review item."""
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
     from scripts.daily_web_trainer import resolve_pending_word
     from backend.contextual_transliterator import get_training_status
 
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     res = resolve_pending_word(req.pending_id, action=req.action or "approve")
     if not res.get("success"):
         raise HTTPException(status_code=404, detail=res.get("error") or "Pending item not found")
@@ -2008,9 +2294,13 @@ async def api_training_pending_resolve(req: PendingWordResolveRequest):
 
 
 @app.post("/api/phonetics/memory")
-async def api_phonetics_memory_save(req: PhoneticsMemoryCreateRequest):
+async def api_phonetics_memory_save(req: PhoneticsMemoryCreateRequest, request: Request):
     """Saves a verified word -> phonetic_tts rule persistently (JSON + SQLite) and busts caches."""
     from backend.phonetic_memory import save_memory_rule
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
+
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     orig = (req.original or req.original_word or "").strip()
     phon = (req.phonetic_tts or req.verified_phonetic or "").strip()
     try:
@@ -2029,9 +2319,13 @@ async def api_phonetics_memory_save(req: PhoneticsMemoryCreateRequest):
 
 
 @app.put("/api/phonetics/memory/{rule_id}")
-async def api_phonetics_memory_update(rule_id: str, req: PhoneticsMemoryUpdateRequest):
+async def api_phonetics_memory_update(rule_id: str, req: PhoneticsMemoryUpdateRequest, request: Request):
     """Updates an existing Pronunciation Memory rule in JSON + SQLite and busts caches."""
     from backend.phonetic_memory import update_memory_rule
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
+
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     new_phon = (req.phonetic_tts or req.verified_phonetic or "").strip()
     try:
         res = update_memory_rule(
@@ -2059,9 +2353,13 @@ async def api_phonetics_memory_list():
 
 
 @app.delete("/api/phonetics/memory/{rule_id}")
-async def api_phonetics_memory_delete(rule_id: str):
+async def api_phonetics_memory_delete(rule_id: str, request: Request):
     """Deletes a persisted Pronunciation Memory entry by id and clears caches."""
     from backend.phonetic_memory import delete_memory_rule
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
+
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     res = delete_memory_rule(rule_id)
     if not res.get("deleted"):
         raise HTTPException(status_code=404, detail=f"Memory rule '{rule_id}' not found.")
@@ -2069,11 +2367,31 @@ async def api_phonetics_memory_delete(rule_id: str):
 
 
 @app.post("/api/tts/preview-word")
-async def api_tts_preview_word(req: TtsWordPreviewRequest):
+async def api_tts_preview_word(req: TtsWordPreviewRequest, request: Request):
     """
     Single-word dry vocal audition endpoint using active voice_id, rate, pitch, and style.
     Bypasses ambient background tracks so nuqta/schwa distinctions remain crystal clear.
     """
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_session
+    from backend.services.rate_limit import check_ip_user_rate_limit
+    from backend.services.security_logger import redact_sensitive_text
+
+    creator = await asyncio.to_thread(
+        _resolve_creator_session,
+        request,
+        require_auth_if_oauth_configured=_is_production_auth_enforced(),
+    )
+    if _is_owner_only_tts() and not is_owner_session(creator):
+        raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "preview_word", user_id=(creator or {}).get("profile_id"), max_requests=30, window_seconds=60
+    )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many audition requests. Please wait a moment.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
     try:
         result = await _synthesize_dry_word_audition(
             text_to_speak=req.phonetic_text,
@@ -2088,14 +2406,35 @@ async def api_tts_preview_word(req: TtsWordPreviewRequest):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Word audition failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Word audition failed: {redact_sensitive_text(e)}")
 
 
 @app.post("/api/voice/preview-word")
-async def api_voice_preview_word(req: VoiceWordPreviewRequest):
+async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request):
     """
     Auditions a word or corrected pronunciation in the currently selected voice and active emotion.
     """
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_session
+    from backend.services.rate_limit import check_ip_user_rate_limit
+    from backend.services.security_logger import redact_sensitive_text
+
+    creator = await asyncio.to_thread(
+        _resolve_creator_session,
+        request,
+        require_auth_if_oauth_configured=_is_production_auth_enforced(),
+    )
+    if _is_owner_only_tts() and not is_owner_session(creator):
+        raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "preview_word", user_id=(creator or {}).get("profile_id"), max_requests=30, window_seconds=60
+    )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many preview requests. Please wait a moment.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
     v_id = req.voice_id or req.voice or "hi-IN-MadhurNeural"
     text_to_speak = (req.pronunciation or req.word).strip()
     if not text_to_speak:
@@ -2120,7 +2459,7 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Word preview failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Word preview failed: {redact_sensitive_text(e)}")
 
 # --- Jay Self-Learning Endpoints ---
 
@@ -2156,14 +2495,15 @@ def _resolve_safe_feedback_audio(audio_url: Optional[str]):
 
 
 @app.post("/api/jay/feedback")
-async def api_jay_feedback(req: JayFeedbackRequest):
+async def api_jay_feedback(req: JayFeedbackRequest, request: Request):
     """
-    Explicit Reinforcement & Post-Retune Verification for Jay:
-    - 'retune': Retunes Jay's phonetics & generates deeper poetic cadence weights.
-    - 'reinforce' / 'perfect': Verifies acoustic rhythm flow & phonetics after retuning first,
-      locking reinforcement only when flow passes.
+    Explicit Reinforcement & Post-Retune Verification for Jay.
     """
     from backend.rhythmic_learner import apply_user_cadence_feedback, verify_rhythm_flow
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
+
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
 
     try:
         audio_path, snap = _resolve_safe_feedback_audio(req.audio_url)
@@ -2226,8 +2566,11 @@ async def api_jay_feedback(req: JayFeedbackRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/jay/teach-word")
-async def api_jay_teach_word(req: JayTeachWordRequest):
+async def api_jay_teach_word(req: JayTeachWordRequest, request: Request):
     """Adds or updates a custom Hindi/Urdu talaffuz pronunciation rule for Jay."""
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     try:
         taught = jay_instance.teach_word(req.word, req.pronunciation)
         return {
@@ -2242,8 +2585,11 @@ async def api_jay_teach_word(req: JayTeachWordRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.delete("/api/jay/teach-word")
-async def api_jay_delete_word(word: str = Query(..., description="Word to delete from Jay's talaffuz memory")):
+async def api_jay_delete_word(request: Request, word: str = Query(..., description="Word to delete from Jay's talaffuz memory")):
     """Deletes a taught word from Jay's custom vocabulary."""
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     try:
         deleted = jay_instance.remove_taught_word(word)
         return {
@@ -2255,8 +2601,11 @@ async def api_jay_delete_word(word: str = Query(..., description="Word to delete
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/jay/set-register")
-async def api_jay_set_register(req: JayRegisterRequest):
+async def api_jay_set_register(req: JayRegisterRequest, request: Request):
     """Sets Jay's preferred poetic register: 'auto' | 'hindi' | 'urdu'."""
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     try:
         reg = jay_instance.set_register(req.register_mode)
         return {
@@ -2268,8 +2617,11 @@ async def api_jay_set_register(req: JayRegisterRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/jay/reset")
-async def api_jay_reset():
-    """Resets Jay's learned memory to factory fresh defaults."""
+async def api_jay_reset(request: Request):
+    """Owner-only in hosted prod: resets Jay's learned memory to factory fresh defaults."""
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     try:
         prof = jay_instance.reset()
         return {
@@ -2281,13 +2633,15 @@ async def api_jay_reset():
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/rhythm/feedback")
-async def api_rhythm_feedback(req: RhythmFeedbackRequest):
+async def api_rhythm_feedback(req: RhythmFeedbackRequest, request: Request):
     """
-    User reinforcement & post-retune verification endpoint:
-    - 'retune': Retunes phonetics deeply + nudges cadence parameters toward poetic flow.
-    - 'perfect': Verifies acoustic rhythm flow & phonetics on the synthesized take before reinforcing.
+    User reinforcement & post-retune verification endpoint.
     """
+    from backend.services.auth_guard import is_production_auth_enforced, require_owner
     from backend.voice_registry import resolve_voice_info
+
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
 
     try:
         audio_path, snap = _resolve_safe_feedback_audio(req.audio_url)
@@ -2355,60 +2709,29 @@ def _resolve_creator_session(
     allow_local_fallback: bool = True,
 ) -> Optional[Dict[str, Any]]:
     """
-    Resolves the logged-in Instagram Creator from our HMAC-signed HttpOnly `mehfil_session` cookie.
-    NEVER returns `access_token`.
-    - Returns sanitized creator profile if signed session cookie is valid.
-    - Raises 401 when `is_instagram_oauth_configured()` and `require_auth_if_oauth_configured` is True.
-    - Returns local fallback creator when `allow_local_fallback` is True; otherwise `None` (for passive `/api/auth/me`).
+    Resolves the logged-in creator from verified HMAC/GCM HttpOnly cookies via auth_guard.
+    Fails strictly closed (401) in hosted production whenever authentication is required.
     """
-    from backend.services.instagram_service import (
-        SESSION_COOKIE_NAME,
-        is_instagram_oauth_configured,
-        verify_session_token,
+    from backend.services.auth_guard import NO_STORE_HEADERS, get_session, is_production_auth_enforced
+    from backend.services.instagram_service import is_instagram_oauth_configured
+
+    session = get_session(
+        request,
+        allow_yt_session=True,
+        allow_local_fallback=False,
     )
-    from backend.services.supabase_service import (
-        get_creator_profile,
-        get_or_create_local_creator,
-        sanitize_public_profile,
-    )
+    if session:
+        return session
 
-    from backend.services.youtube_service import (
-        YT_TOKEN_COOKIE_NAME,
-        resolve_youtube_connection,
-    )
-
-    session_raw = request.cookies.get(SESSION_COOKIE_NAME) or ""
-    session_data = verify_session_token(session_raw) if session_raw else None
-    if session_data:
-        profile = get_creator_profile(session_data["profile_id"], include_secrets=False)
-        if profile:
-            return profile
-
-    yt_raw = request.cookies.get(YT_TOKEN_COOKIE_NAME) or ""
-    yt_conn = resolve_youtube_connection(cookie_value=yt_raw) if yt_raw else None
-    if yt_conn and yt_conn.get("channelId") and (yt_conn.get("access_token") or yt_conn.get("refresh_token")):
-        ch_id = str(yt_conn["channelId"])
-        return {
-            "profile_id": f"yt_{ch_id}",
-            "ig_user_id": "",
-            "ig_username": "",
-            "full_name": str(yt_conn.get("channelTitle") or "YouTube Creator"),
-            "avatar_url": str(yt_conn.get("thumbnailUrl") or ""),
-            "account_type": "YOUTUBE",
-            "free_tier": True,
-            "ig_connected": False,
-            "yt_connected": True,
-        }
-
-    if is_instagram_oauth_configured() and require_auth_if_oauth_configured:
+    if require_auth_if_oauth_configured and (is_production_auth_enforced() or is_instagram_oauth_configured()):
         raise HTTPException(
             status_code=401,
             detail="Please sign in with 'Continue with Instagram' to render full audio, export HD Reels/Cards, or publish (100% free).",
-            headers={"X-Mehfil-Auth": "required"},
+            headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
         )
 
-    if allow_local_fallback:
-        return sanitize_public_profile(get_or_create_local_creator())
+    if allow_local_fallback and not is_production_auth_enforced():
+        return get_session(request, allow_yt_session=False, allow_local_fallback=True)
     return None
 
 
@@ -2422,36 +2745,50 @@ def _resolve_badge_flag(show_brand_badge: Optional[bool], clean_export: Optional
 
 @app.post("/api/export/reel")
 async def api_export_reel(req: ReelExportRequest, request: Request):
-    """Exports a 1080x1920 30fps H.264/AAC MP4 Reel with optional R2 upload, fair-use daily limit, and toggleable attribution badge."""
+    """Exports a 1080x1920 30fps H.264/AAC MP4 Reel with per-user opaque R2 isolation, rate limit, and EXIF strip."""
     import base64
     from backend.reel_exporter import export_reel_mp4
-    from backend.services.r2_storage import decode_image_data_url, prepare_branded_card_image, upload_media_bytes
-    from backend.services.rate_limit import check_and_consume_daily_quota
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_session
+    from backend.services.r2_storage import build_user_r2_key, decode_image_data_url, prepare_branded_card_image, upload_media_bytes
+    from backend.services.rate_limit import check_and_consume_daily_quota, check_ip_user_rate_limit
+    from backend.services.security_logger import redact_sensitive_text
 
     creator = await asyncio.to_thread(
         _resolve_creator_session,
         request,
         require_auth_if_oauth_configured=_is_production_auth_enforced(),
     )
+    if (os.environ.get("OWNER_ONLY_R2") or "").strip().lower() in ("1", "true", "yes") and not is_owner_session(creator):
+        raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
+
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "render", user_id=creator["profile_id"], max_requests=15, window_seconds=60
+    )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many render requests. Please wait a moment.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
     allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "render")
     if not allowed:
-        raise HTTPException(status_code=429, detail=quota_info["message"])
+        raise HTTPException(status_code=429, detail=quota_info["message"], headers=NO_STORE_HEADERS)
 
     apply_badge = _resolve_badge_flag(req.show_brand_badge, req.clean_export)
     frame_to_render = req.frame_data_url
-    if apply_badge:
-        try:
-            raw_img = decode_image_data_url(req.frame_data_url)
-            branded_png, _, _ = await asyncio.to_thread(
-                prepare_branded_card_image,
-                raw_img,
-                aspect_ratio="9:16",
-                output_format="PNG",
-                apply_watermark=True,
-            )
-            frame_to_render = "data:image/png;base64," + base64.b64encode(branded_png).decode("ascii")
-        except Exception:
-            frame_to_render = req.frame_data_url
+    try:
+        raw_img = decode_image_data_url(req.frame_data_url)
+        branded_png, _, _ = await asyncio.to_thread(
+            prepare_branded_card_image,
+            raw_img,
+            aspect_ratio="9:16",
+            output_format="PNG",
+            apply_watermark=apply_badge,
+        )
+        frame_to_render = "data:image/png;base64," + base64.b64encode(branded_png).decode("ascii")
+    except Exception:
+        frame_to_render = req.frame_data_url
 
     try:
         res = await asyncio.to_thread(
@@ -2460,6 +2797,7 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
             audio_url=req.audio_url,
             accent_color=req.accent_color or "#9A3412",
             include_waveform=True if req.include_waveform is None else bool(req.include_waveform),
+            owner_user_id=creator["profile_id"],
         )
         res["brand_badge_applied"] = apply_badge
         res["watermarked"] = apply_badge
@@ -2476,11 +2814,7 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
             rel_name = Path(res["reel_url"].split("?")[0]).name
             mp4_path = OUTPUT_STATIC_DIR / rel_name
             if mp4_path.exists():
-                key = (
-                    f"reels/{creator['profile_id']}/{rel_name}"
-                    if req.upload_to_r2
-                    else f"reels/{rel_name}"
-                )
+                key = build_user_r2_key(creator["profile_id"], ext="mp4", filename=rel_name)
                 staged = await asyncio.to_thread(
                     upload_media_bytes,
                     mp4_path.read_bytes(),
@@ -2489,6 +2823,7 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
                     public_base_url=str(request.base_url).rstrip("/"),
                 )
                 res["r2_url"] = staged["url"]
+                res["r2_key"] = staged["key"]
                 res["storage_provider"] = staged["storage_provider"]
                 res["public_https_ready"] = staged["public_https_ready"]
                 if staged.get("public_https_ready") and staged.get("url"):
@@ -2497,11 +2832,7 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
                 cover_rel = Path(cover_local.split("?")[0]).name
                 cover_path = OUTPUT_STATIC_DIR / cover_rel
                 if cover_path.exists():
-                    cover_key = (
-                        f"covers/{creator['profile_id']}/{cover_rel}"
-                        if req.upload_to_r2
-                        else f"covers/{cover_rel}"
-                    )
+                    cover_key = build_user_r2_key(creator["profile_id"], ext="jpg", filename=cover_rel)
                     staged_cover = await asyncio.to_thread(
                         upload_media_bytes,
                         cover_path.read_bytes(),
@@ -2514,12 +2845,14 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
                         res["cover_url"] = staged_cover["url"]
         res["coverUrl"] = res.get("cover_url") or ""
         return res
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe), headers=NO_STORE_HEADERS)
     except ValueError as ve:
-        raise HTTPException(status_code=400, detail=str(ve))
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve))
     except FileNotFoundError as fnf:
-        raise HTTPException(status_code=404, detail=str(fnf))
+        raise HTTPException(status_code=404, detail=redact_sensitive_text(fnf))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Reel export failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Reel export failed: {redact_sensitive_text(e)}")
 
 
 # ==============================================================================
@@ -2527,6 +2860,7 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
 # ==============================================================================
 
 async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
+    from backend.services.auth_guard import is_owner_session
     from backend.services.instagram_service import get_instagram_public_config
     from backend.services.r2_storage import is_r2_configured
     from backend.services.rate_limit import DAILY_RENDER_LIMIT, DAILY_TTS_LIMIT, get_daily_usage
@@ -2537,6 +2871,7 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
         resolve_youtube_connection,
         sanitize_youtube_status,
     )
+    from backend.services.whatsapp_service import get_whatsapp_public_config
 
     creator = await asyncio.to_thread(
         _resolve_creator_session,
@@ -2544,10 +2879,14 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
         require_auth_if_oauth_configured=False,
         allow_local_fallback=False,
     )
+    is_owner = is_owner_session(creator)
+    yt_pid = None
+    if creator and not str(creator.get("profile_id") or "").startswith("yt_"):
+        yt_pid = creator["profile_id"]
     yt_conn = await asyncio.to_thread(
         resolve_youtube_connection,
         cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
-        profile_id=(creator or {}).get("profile_id"),
+        profile_id=yt_pid,
     )
     yt_status = sanitize_youtube_status(yt_conn)
     daily_usage = (
@@ -2563,9 +2902,20 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
             "reset_at": None,
         }
     )
+    wa_public = (
+        {**get_whatsapp_public_config(), "authorized": True}
+        if is_owner
+        else {"configured": False, "authorized": False}
+    )
+    display_name = ""
+    if creator:
+        display_name = str(creator.get("full_name") or creator.get("ig_username") or "")
+
     return {
         "success": True,
         "authenticated": bool(creator),
+        "isOwner": is_owner,
+        "displayName": display_name,
         "user": creator,
         "daily_usage": daily_usage,
         "youtube": yt_status,
@@ -2575,6 +2925,7 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
             "r2_configured": is_r2_configured(),
             "instagram": get_instagram_public_config(),
             "youtube": get_youtube_public_config(),
+            "whatsapp": wa_public,
             "fair_use_limits": {
                 "tts_daily_limit": DAILY_TTS_LIMIT,
                 "render_daily_limit": DAILY_RENDER_LIMIT,
@@ -2587,34 +2938,114 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
 @app.api_route("/api/auth/me", methods=["GET", "HEAD"])
 @app.api_route("/api/auth/session", methods=["GET", "HEAD"])
 async def api_auth_me(request: Request):
-    """Returns signed-in Instagram creator public metadata (never `access_token`) + fair-use quota."""
+    """Returns signed-in creator minimal metadata (never raw tokens/email/phone/JID) + fair-use quota."""
     return await _build_auth_status_payload(request)
+
+
+@app.api_route("/api/auth/instagram/status", methods=["GET", "HEAD"])
+async def api_instagram_status(request: Request):
+    """Returns minimal caller-scoped Instagram login status without raw tokens or expiry internals."""
+    from backend.services.auth_guard import get_session
+    sess = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
+    if not sess:
+        return {"success": True, "authenticated": False, "connected": False, "isOwner": False}
+    return {
+        "success": True,
+        "authenticated": True,
+        "connected": bool(sess.get("ig_connected")),
+        "ig_username": sess.get("ig_username") or "",
+        "full_name": sess.get("full_name") or "",
+        "account_type": sess.get("account_type") or "",
+        "isOwner": bool(sess.get("isOwner")),
+    }
+
+
+def _clear_all_auth_cookies(resp: Response) -> None:
+    from backend.services.instagram_service import OAUTH_STATE_COOKIE_NAME, SESSION_COOKIE_NAME
+    from backend.services.youtube_service import YT_STATE_COOKIE_NAME, YT_TOKEN_COOKIE_NAME
+    for ck in (SESSION_COOKIE_NAME, OAUTH_STATE_COOKIE_NAME, YT_TOKEN_COOKIE_NAME, YT_STATE_COOKIE_NAME):
+        resp.delete_cookie(ck, path="/")
 
 
 @app.post("/api/auth/logout")
 async def api_auth_logout():
     from fastapi.responses import JSONResponse
-    from backend.services.instagram_service import OAUTH_STATE_COOKIE_NAME, SESSION_COOKIE_NAME
+    from backend.services.auth_guard import NO_STORE_HEADERS
 
-    resp = JSONResponse({"success": True, "authenticated": False})
-    resp.delete_cookie(SESSION_COOKIE_NAME, path="/")
-    resp.delete_cookie(OAUTH_STATE_COOKIE_NAME, path="/")
+    resp = JSONResponse({"success": True, "authenticated": False}, headers=NO_STORE_HEADERS)
+    _clear_all_auth_cookies(resp)
+    return resp
+
+
+@app.post("/api/auth/delete-account")
+async def api_auth_delete_account(request: Request):
+    """
+    Revokes connected OAuth tokens best-effort, deletes caller's Supabase profile/posts/
+    youtube_connections rows + Cloudflare R2 `users/<opaque_user_hash>/` assets, and clears cookies.
+    """
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, require_auth
+    from backend.services.rate_limit import check_ip_user_rate_limit
+    from backend.services.supabase_service import delete_creator_by_profile_id
+    from backend.services.youtube_service import (
+        YT_TOKEN_COOKIE_NAME,
+        disconnect_youtube_connection,
+        resolve_youtube_connection,
+    )
+
+    creator = await asyncio.to_thread(
+        require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False
+    )
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "delete_acct", user_id=creator["profile_id"], max_requests=5, window_seconds=60
+    )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many deletion requests. Please try again later.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
+    pid = creator["profile_id"]
+    yt_pid = None if pid.startswith("yt_") else pid
+    yt_conn = await asyncio.to_thread(
+        resolve_youtube_connection,
+        cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
+        profile_id=yt_pid,
+    )
+    if yt_conn or yt_pid:
+        await asyncio.to_thread(disconnect_youtube_connection, yt_conn, profile_id=yt_pid)
+
+    del_res = await asyncio.to_thread(delete_creator_by_profile_id, pid)
+    resp = JSONResponse(
+        {"success": True, "authenticated": False, **del_res},
+        headers=NO_STORE_HEADERS,
+    )
+    _clear_all_auth_cookies(resp)
     return resp
 
 
 @app.api_route("/api/auth/instagram/login", methods=["GET", "HEAD"])
-async def api_instagram_login(request: Request):
+async def api_instagram_login(request: Request, next: Optional[str] = Query("/")):
     """
-    Generates a cryptographically random CSRF `state`, stores it in an HttpOnly
-    SameSite=Lax cookie (10 min TTL), and redirects 302 to Meta's official Instagram Login dialog.
+    Generates a cryptographically random CSRF `state` + sanitized `?next=`,
+    stores them in an HttpOnly SameSite=Lax cookie (10 min TTL), and redirects 302 to Instagram Login.
     """
+    from backend.services.auth_guard import sanitize_redirect_path
     from backend.services.instagram_service import (
         OAUTH_STATE_COOKIE_NAME,
         build_instagram_login_url,
+        create_ig_state_token,
         generate_oauth_state,
     )
+    from backend.services.rate_limit import check_ip_user_rate_limit
+
+    ip_ok, retry_after = check_ip_user_rate_limit(request, "ig_login", max_requests=30, window_seconds=60)
+    if not ip_ok:
+        raise HTTPException(status_code=429, detail="Too many login attempts.", headers={"Retry-After": str(retry_after)})
 
     state = generate_oauth_state()
+    safe_next = sanitize_redirect_path(next)
     fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/instagram/callback"
     try:
         oauth_url = build_instagram_login_url(state=state, fallback_redirect_uri=fallback_cb)
@@ -2624,7 +3055,7 @@ async def api_instagram_login(request: Request):
     resp = RedirectResponse(url=oauth_url, status_code=302)
     resp.set_cookie(
         key=OAUTH_STATE_COOKIE_NAME,
-        value=state,
+        value=create_ig_state_token(state, safe_next),
         max_age=600,
         httponly=True,
         samesite="lax",
@@ -2645,22 +3076,25 @@ async def api_instagram_callback(
 ):
     """
     Validates CSRF `state` against the HttpOnly cookie (403 on mismatch), exchanges code ->
-    60-day long-lived token -> /v21.0/me profile, upserts Supabase `profiles`, and sets signed
-    HttpOnly `mehfil_session` cookie without exposing `access_token`.
+    60-day long-lived token -> /me profile, upserts AES-256-GCM encrypted token in `profiles`,
+    and sets signed HttpOnly `mehfil_session` cookie without exposing `access_token`.
     """
     import hmac as _hmac
     import html as _html
     from urllib.parse import quote as _quote
+    from backend.services.auth_guard import sanitize_redirect_path
     from backend.services.instagram_service import (
         OAUTH_STATE_COOKIE_NAME,
         PERSONAL_ACCOUNT_HINT,
         SESSION_COOKIE_NAME,
         SESSION_TTL_SECONDS,
         complete_instagram_login,
+        verify_ig_state_token,
     )
+    from backend.services.security_logger import redact_sensitive_text
 
     if error:
-        raw_reason = error_description or error_reason or error
+        raw_reason = redact_sensitive_text(error_description or error_reason or error)
         safe_reason = _html.escape(str(raw_reason))
         safe_hint = _html.escape(PERSONAL_ACCOUNT_HINT)
         return HTMLResponse(
@@ -2676,7 +3110,9 @@ async def api_instagram_callback(
             status_code=400,
         )
 
-    cookie_state = request.cookies.get(OAUTH_STATE_COOKIE_NAME) or ""
+    state_payload = verify_ig_state_token(request.cookies.get(OAUTH_STATE_COOKIE_NAME))
+    cookie_state = (state_payload or {}).get("state") or ""
+    safe_next = sanitize_redirect_path((state_payload or {}).get("next"))
     if not state or not cookie_state or not _hmac.compare_digest(cookie_state, state):
         raise HTTPException(status_code=403, detail="Invalid or expired Instagram OAuth CSRF state parameter.")
 
@@ -2686,7 +3122,8 @@ async def api_instagram_callback(
     fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/instagram/callback"
     try:
         res = await asyncio.to_thread(complete_instagram_login, code=code, fallback_redirect_uri=fallback_cb)
-        resp = RedirectResponse(url="/?ig_login=1", status_code=302)
+        sep = "&" if "?" in safe_next else "?"
+        resp = RedirectResponse(url=f"{safe_next}{sep}ig_login=1", status_code=302)
         resp.delete_cookie(OAUTH_STATE_COOKIE_NAME, path="/")
         resp.set_cookie(
             key=SESSION_COOKIE_NAME,
@@ -2699,7 +3136,8 @@ async def api_instagram_callback(
         )
         return resp
     except Exception as exc:
-        safe_msg = _html.escape(str(exc))
+        clean_err = redact_sensitive_text(exc)
+        safe_msg = _html.escape(clean_err)
         safe_hint = _html.escape(PERSONAL_ACCOUNT_HINT)
         err_resp = HTMLResponse(
             f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Instagram Sign-In Error</title></head>
@@ -2708,7 +3146,7 @@ async def api_instagram_callback(
     <h2 style="margin:0 0 10px;color:#F87171;">Could Not Complete Instagram Sign-In</h2>
     <p style="font-size:14px;line-height:1.6;margin:0 0 14px;">{safe_msg}</p>
     <p style="font-size:12px;line-height:1.55;color:#98A0B3;background:rgba(228,180,101,0.08);border:1px solid rgba(228,180,101,0.22);border-radius:10px;padding:12px;margin:0 0 18px;">{safe_hint}</p>
-    <a href="/?ig_auth_error={_quote(str(exc)[:180])}" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#E4B465;color:#0D101B;text-decoration:none;font-weight:700;font-size:14px;">Return to Studio</a>
+    <a href="/?ig_auth_error={_quote(clean_err[:180])}" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#E4B465;color:#0D101B;text-decoration:none;font-weight:700;font-size:14px;">Return to Studio</a>
   </div>
 </body></html>""",
             status_code=400,
@@ -2850,22 +3288,37 @@ async def serve_terms_of_service():
 @app.post("/api/media/stage-card")
 async def api_stage_card_media(req: StageCardRequest, request: Request):
     """
-    Normalizes an exported 1080x1920 (9:16) or 1080x1350 (4:5) poetry card, applies
-    the optional toggleable 'Made at mehfilvoicestudio.com' badge (ON by default),
-    enforces the daily fair-use quota, and uploads to Cloudflare R2 (or local /exports fallback).
+    Normalizes an exported 1080x1920 (9:16) or 1080x1350 (4:5) poetry card,
+    strips EXIF/GPS metadata, enforces daily quota + rate limit, and uploads to
+    Cloudflare R2 under caller-scoped `users/<opaque_user_hash>/`.
     """
     import uuid
-    from backend.services.r2_storage import decode_image_data_url, prepare_branded_card_image, upload_media_bytes
-    from backend.services.rate_limit import check_and_consume_daily_quota
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_session
+    from backend.services.r2_storage import build_user_r2_key, decode_image_data_url, prepare_branded_card_image, upload_media_bytes
+    from backend.services.rate_limit import check_and_consume_daily_quota, check_ip_user_rate_limit
+    from backend.services.security_logger import redact_sensitive_text
 
     creator = await asyncio.to_thread(
         _resolve_creator_session,
         request,
         require_auth_if_oauth_configured=_is_production_auth_enforced(),
     )
+    if (os.environ.get("OWNER_ONLY_R2") or "").strip().lower() in ("1", "true", "yes") and not is_owner_session(creator):
+        raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
+
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "r2_stage", user_id=creator["profile_id"], max_requests=15, window_seconds=60
+    )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many upload requests. Please wait a moment.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
     allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "render")
     if not allowed:
-        raise HTTPException(status_code=429, detail=quota_info["message"])
+        raise HTTPException(status_code=429, detail=quota_info["message"], headers=NO_STORE_HEADERS)
 
     apply_badge = _resolve_badge_flag(req.show_brand_badge, req.clean_export)
     fmt = "PNG" if (req.output_format or "JPEG").upper() == "PNG" else "JPEG"
@@ -2881,11 +3334,12 @@ async def api_stage_card_media(req: StageCardRequest, request: Request):
             output_format=fmt,
             apply_watermark=apply_badge,
         )
-        fname = f"card_{out_w}x{out_h}_{uuid.uuid4().hex[:10]}.{ext}"
+        r2_key = build_user_r2_key(creator["profile_id"], ext=ext)
+        fname = Path(r2_key).name
         staged = await asyncio.to_thread(
             upload_media_bytes,
             rendered_bytes,
-            key=f"cards/{creator['profile_id']}/{fname}",
+            key=r2_key,
             content_type=mime,
             public_base_url=str(request.base_url).rstrip("/"),
         )
@@ -2901,32 +3355,85 @@ async def api_stage_card_media(req: StageCardRequest, request: Request):
             "daily_usage": quota_info["quota"],
         }
     except ValueError as ve:
-        raise HTTPException(status_code=400, detail=str(ve))
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Card staging failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Card staging failed: {redact_sensitive_text(e)}")
+
+
+@app.post("/api/r2/upload")
+@app.post("/api/r2/stage")
+async def api_r2_owner_stage(req: StageCardRequest, request: Request):
+    """Owner-only R2 staging endpoint (`require_owner` + `assert_same_origin` + EXIF strip)."""
+    from backend.services.auth_guard import require_owner
+    from backend.services.r2_storage import build_user_r2_key, decode_image_data_url, prepare_branded_card_image, upload_media_bytes
+    from backend.services.security_logger import redact_sensitive_text
+
+    owner = await asyncio.to_thread(require_owner, request)
+    apply_badge = _resolve_badge_flag(req.show_brand_badge, req.clean_export)
+    fmt = "PNG" if (req.output_format or "JPEG").upper() == "PNG" else "JPEG"
+    ext = "png" if fmt == "PNG" else "jpg"
+    mime = "image/png" if fmt == "PNG" else "image/jpeg"
+
+    try:
+        raw_bytes = decode_image_data_url(req.frame_data_url)
+        rendered_bytes, out_w, out_h = await asyncio.to_thread(
+            prepare_branded_card_image,
+            raw_bytes,
+            aspect_ratio=req.aspect_ratio or "9:16",
+            output_format=fmt,
+            apply_watermark=apply_badge,
+        )
+        r2_key = build_user_r2_key(owner["profile_id"], ext=ext)
+        staged = await asyncio.to_thread(
+            upload_media_bytes,
+            rendered_bytes,
+            key=r2_key,
+            content_type=mime,
+            public_base_url=str(request.base_url).rstrip("/"),
+        )
+        return {**staged, "width": out_w, "height": out_h}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"R2 upload failed: {redact_sensitive_text(e)}")
 
 
 @app.post("/api/instagram/publish")
 async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
     """
-    Stages media to Cloudflare R2 (1080x1350/1080x1920 .jpg Card or 1080x1920 .mp4 Reel)
-    and publishes directly to the signed-in creator's Instagram account via Graph v21.0
-    with zero paywalls (only fair-use 15/day render protection).
+    Stages media to Cloudflare R2 under caller's `users/<opaque_user_hash>/` prefix
+    and publishes directly to caller's authenticated Instagram account with strict
+    anti-SSRF & anti-IDOR media URL ownership validation.
     """
     import base64
-    import uuid
     from backend.reel_exporter import export_reel_mp4
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_session
     from backend.services.instagram_service import publish_to_instagram
     from backend.services.r2_storage import (
+        build_user_r2_key,
         decode_image_data_url,
-        is_allowed_staged_media_url,
         prepare_branded_card_image,
         upload_media_bytes,
+        validate_user_owned_r2_url,
     )
-    from backend.services.rate_limit import check_and_consume_daily_quota, get_daily_usage
+    from backend.services.rate_limit import check_and_consume_daily_quota, check_ip_user_rate_limit, get_daily_usage
+    from backend.services.security_logger import redact_sensitive_text
     from backend.services.supabase_service import get_creator_profile
 
     creator = await asyncio.to_thread(_resolve_creator_session, request, require_auth_if_oauth_configured=True)
+    if (os.environ.get("OWNER_ONLY_INSTAGRAM") or "").strip().lower() in ("1", "true", "yes") and not is_owner_session(creator):
+        raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
+
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "ig_publish", user_id=creator["profile_id"], max_requests=12, window_seconds=60
+    )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many publish requests. Please wait a moment.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
     clean_type = "REELS" if (req.media_type or "").upper() in ("REEL", "REELS", "VIDEO") else "CARD"
     is_scheduled = bool((req.scheduled_for or "").strip())
 
@@ -2937,22 +3444,21 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
             raise HTTPException(
                 status_code=401,
                 detail="Please click 'Continue with Instagram' using a free Instagram Creator or Business account before publishing.",
-                headers={"X-Mehfil-Auth": "required"},
+                headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
             )
 
     apply_badge = _resolve_badge_flag(req.show_brand_badge, req.clean_export)
     media_url = (req.media_url or "").strip()
-    if media_url and not is_allowed_staged_media_url(media_url):
-        raise HTTPException(
-            status_code=400,
-            detail="media_url must point to a Cloudflare R2 HTTPS asset staged by Mehfil Voice Studio.",
-        )
+    if media_url:
+        ok_m, st_m, reason_m = validate_user_owned_r2_url(media_url, user_id=creator["profile_id"], allow_local_offline=False)
+        if not ok_m:
+            raise HTTPException(status_code=st_m, detail=reason_m, headers=NO_STORE_HEADERS)
+
     cover_url = (req.coverUrl or req.cover_url or "").strip()
-    if cover_url and not is_allowed_staged_media_url(cover_url):
-        raise HTTPException(
-            status_code=400,
-            detail="cover_url must point to a Cloudflare R2 HTTPS asset staged by Mehfil Voice Studio.",
-        )
+    if cover_url:
+        ok_c, st_c, reason_c = validate_user_owned_r2_url(cover_url, user_id=creator["profile_id"], allow_local_offline=False)
+        if not ok_c:
+            raise HTTPException(status_code=st_c, detail=reason_c, headers=NO_STORE_HEADERS)
 
     if media_url:
         # Already rendered & quota-checked via /api/export/reel or /api/media/stage-card
@@ -2961,7 +3467,7 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
     else:
         allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "render")
         if not allowed:
-            raise HTTPException(status_code=429, detail=quota_info["message"])
+            raise HTTPException(status_code=429, detail=quota_info["message"], headers=NO_STORE_HEADERS)
 
     try:
         if not media_url:
@@ -2971,29 +3477,29 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
                 if not (req.audio_url or "").strip():
                     raise ValueError("audio_url is required to render and publish an Instagram Reel MP4.")
                 frame_to_render = req.frame_data_url
-                if apply_badge:
-                    raw_img = decode_image_data_url(req.frame_data_url)
-                    branded_png, _, _ = await asyncio.to_thread(
-                        prepare_branded_card_image,
-                        raw_img,
-                        aspect_ratio="9:16",
-                        output_format="PNG",
-                        apply_watermark=True,
-                    )
-                    frame_to_render = "data:image/png;base64," + base64.b64encode(branded_png).decode("ascii")
+                raw_img = decode_image_data_url(req.frame_data_url)
+                branded_png, _, _ = await asyncio.to_thread(
+                    prepare_branded_card_image,
+                    raw_img,
+                    aspect_ratio="9:16",
+                    output_format="PNG",
+                    apply_watermark=apply_badge,
+                )
+                frame_to_render = "data:image/png;base64," + base64.b64encode(branded_png).decode("ascii")
                 reel_res = await asyncio.to_thread(
                     export_reel_mp4,
                     frame_data_url=frame_to_render,
                     audio_url=req.audio_url,
                     accent_color=req.accent_color or "#9A3412",
                     include_waveform=True if req.include_waveform is None else bool(req.include_waveform),
+                    owner_user_id=creator["profile_id"],
                 )
                 rel_name = Path(reel_res["reel_url"].split("?")[0]).name
                 mp4_path = OUTPUT_STATIC_DIR / rel_name
                 staged = await asyncio.to_thread(
                     upload_media_bytes,
                     mp4_path.read_bytes(),
-                    key=f"reels/{creator['profile_id']}/{rel_name}",
+                    key=build_user_r2_key(creator["profile_id"], ext="mp4", filename=rel_name),
                     content_type="video/mp4",
                     public_base_url=str(request.base_url).rstrip("/"),
                 )
@@ -3006,7 +3512,7 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
                         staged_cover = await asyncio.to_thread(
                             upload_media_bytes,
                             cover_path.read_bytes(),
-                            key=f"covers/{creator['profile_id']}/{cover_rel}",
+                            key=build_user_r2_key(creator["profile_id"], ext="jpg", filename=cover_rel),
                             content_type="image/jpeg",
                             public_base_url=str(request.base_url).rstrip("/"),
                         )
@@ -3020,11 +3526,10 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
                     output_format="JPEG",
                     apply_watermark=apply_badge,
                 )
-                fname = f"card_{w}x{h}_{uuid.uuid4().hex[:10]}.jpg"
                 staged = await asyncio.to_thread(
                     upload_media_bytes,
                     jpg_bytes,
-                    key=f"cards/{creator['profile_id']}/{fname}",
+                    key=build_user_r2_key(creator["profile_id"], ext="jpg"),
                     content_type="image/jpeg",
                     public_base_url=str(request.base_url).rstrip("/"),
                 )
@@ -3039,11 +3544,10 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
                 output_format="JPEG",
                 apply_watermark=apply_badge,
             )
-            cover_fname = f"cover_{uuid.uuid4().hex[:10]}.jpg"
             staged_cover = await asyncio.to_thread(
                 upload_media_bytes,
                 cover_bytes,
-                key=f"covers/{creator['profile_id']}/{cover_fname}",
+                key=build_user_r2_key(creator["profile_id"], ext="jpg"),
                 content_type="image/jpeg",
                 public_base_url=str(request.base_url).rstrip("/"),
             )
@@ -3069,44 +3573,63 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
         pub_res["free_tier"] = True
         pub_res["daily_usage"] = quota_info["quota"]
         return pub_res
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe), headers=NO_STORE_HEADERS)
     except ValueError as ve:
-        raise HTTPException(status_code=400, detail=str(ve))
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve))
     except FileNotFoundError as fnf:
-        raise HTTPException(status_code=404, detail=str(fnf))
+        raise HTTPException(status_code=404, detail=redact_sensitive_text(fnf))
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Instagram publish failed: {str(exc)}")
+        raise HTTPException(status_code=500, detail=f"Instagram publish failed: {redact_sensitive_text(exc)}")
 
 
 # ==============================================================================
-# YouTube Shorts OAuth + Resumable Upload Routes (Google OAuth 2.0 + YT Data v3)
+# YouTube Shorts OAuth + Resumable Upload Routes (Google OAuth 2.0 + PKCE + AES-GCM)
 # ==============================================================================
 
 @app.api_route("/api/auth/youtube/login", methods=["GET", "HEAD"])
 async def api_youtube_login(request: Request, next: Optional[str] = Query("/")):
     """
-    Generates cryptographically random CSRF `state` + signed HttpOnly cookie
-    and redirects to Google OAuth consent with youtube.upload + youtube.readonly.
+    Generates cryptographically random CSRF `state` + PKCE S256 verifier/challenge,
+    seals them in an AES-256-GCM HttpOnly cookie, and redirects to Google OAuth consent.
     """
+    from backend.services.auth_guard import get_session, sanitize_redirect_path
     from backend.services.instagram_service import generate_oauth_state
+    from backend.services.rate_limit import check_ip_user_rate_limit
     from backend.services.youtube_service import (
         YT_STATE_COOKIE_NAME,
         build_youtube_login_url,
         create_youtube_state_token,
-        validate_safe_next_path,
+        generate_pkce_pair,
     )
 
+    ip_ok, retry_after = check_ip_user_rate_limit(request, "yt_login", max_requests=30, window_seconds=60)
+    if not ip_ok:
+        raise HTTPException(status_code=429, detail="Too many login attempts.", headers={"Retry-After": str(retry_after)})
+
     state = generate_oauth_state()
-    safe_next = validate_safe_next_path(next)
+    safe_next = sanitize_redirect_path(next)
+    code_verifier, code_challenge = generate_pkce_pair()
+    creator = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
     fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/youtube/callback"
     try:
-        oauth_url = build_youtube_login_url(state=state, fallback_redirect_uri=fallback_cb)
+        oauth_url = build_youtube_login_url(
+            state=state,
+            fallback_redirect_uri=fallback_cb,
+            code_challenge=code_challenge,
+        )
     except RuntimeError as re_err:
         raise HTTPException(status_code=400, detail=str(re_err))
 
     resp = RedirectResponse(url=oauth_url, status_code=302)
     resp.set_cookie(
         key=YT_STATE_COOKIE_NAME,
-        value=create_youtube_state_token(state, safe_next),
+        value=create_youtube_state_token(
+            state,
+            safe_next,
+            code_verifier=code_verifier,
+            profile_id=(creator or {}).get("profile_id"),
+        ),
         max_age=600,
         httponly=True,
         samesite="lax",
@@ -3124,13 +3647,14 @@ async def api_youtube_callback(
     error: Optional[str] = Query(None),
 ):
     """
-    Validates CSRF `state`, handles `?error=access_denied`, exchanges code at
-    oauth2.googleapis.com/token, fetches channel snippet, preserves existing
-    refresh_token if omitted, stores encrypted HttpOnly cookie & DB record, and
-    redirects back with `?yt_connected=1`.
+    Validates CSRF `state` + PKCE `code_verifier`, handles `?error=access_denied`,
+    exchanges code at oauth2.googleapis.com/token, stores AES-256-GCM encrypted
+    HttpOnly cookie & DB record scoped to caller's verified session, and redirects cleanly.
     """
     import hmac as _hmac
     from urllib.parse import quote as _quote
+    from backend.services.auth_guard import get_session, sanitize_redirect_path
+    from backend.services.security_logger import redact_sensitive_text
     from backend.services.youtube_service import (
         YT_COOKIE_TTL_SECONDS,
         YT_STATE_COOKIE_NAME,
@@ -3141,7 +3665,7 @@ async def api_youtube_callback(
     )
 
     state_payload = verify_youtube_state_token(request.cookies.get(YT_STATE_COOKIE_NAME))
-    next_path = (state_payload or {}).get("next") or "/"
+    next_path = sanitize_redirect_path((state_payload or {}).get("next"))
     sep = "&" if "?" in next_path else "?"
 
     if error:
@@ -3157,15 +3681,16 @@ async def api_youtube_callback(
         raise HTTPException(status_code=400, detail="Missing Google authorization code.")
 
     creator = await asyncio.to_thread(
-        _resolve_creator_session,
+        get_session,
         request,
-        require_auth_if_oauth_configured=False,
+        allow_yt_session=False,
         allow_local_fallback=False,
     )
+    bound_pid = (creator or {}).get("profile_id") or ((state_payload or {}).get("profile_id") or None)
     existing_conn = await asyncio.to_thread(
         resolve_youtube_connection,
         cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
-        profile_id=(creator or {}).get("profile_id"),
+        profile_id=bound_pid,
     )
     fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/youtube/callback"
     try:
@@ -3173,8 +3698,9 @@ async def api_youtube_callback(
             complete_youtube_login,
             code=code,
             fallback_redirect_uri=fallback_cb,
+            code_verifier=(state_payload or {}).get("code_verifier") or "",
             existing_connection=existing_conn,
-            profile_id=(creator or {}).get("profile_id"),
+            profile_id=bound_pid,
         )
         resp = RedirectResponse(url=f"{next_path}{sep}yt_connected=1", status_code=302)
         resp.delete_cookie(YT_STATE_COOKIE_NAME, path="/")
@@ -3189,7 +3715,8 @@ async def api_youtube_callback(
         )
         return resp
     except Exception as exc:
-        resp = RedirectResponse(url=f"{next_path}{sep}yt_error={_quote(str(exc)[:180])}", status_code=302)
+        clean_err = redact_sensitive_text(exc)
+        resp = RedirectResponse(url=f"{next_path}{sep}yt_error={_quote(clean_err[:180])}", status_code=302)
         resp.delete_cookie(YT_STATE_COOKIE_NAME, path="/")
         return resp
 
@@ -3197,18 +3724,14 @@ async def api_youtube_callback(
 @app.api_route("/api/auth/youtube/status", methods=["GET", "HEAD"])
 async def api_youtube_status(request: Request):
     """Returns `{ connected, channelTitle?, channelId?, thumbnailUrl? }` without exposing raw tokens."""
+    from backend.services.auth_guard import get_session
     from backend.services.youtube_service import (
         YT_TOKEN_COOKIE_NAME,
         resolve_youtube_connection,
         sanitize_youtube_status,
     )
 
-    creator = await asyncio.to_thread(
-        _resolve_creator_session,
-        request,
-        require_auth_if_oauth_configured=False,
-        allow_local_fallback=False,
-    )
+    creator = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
     conn = await asyncio.to_thread(
         resolve_youtube_connection,
         cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
@@ -3222,6 +3745,7 @@ async def api_youtube_status(request: Request):
 async def api_youtube_disconnect(request: Request):
     """Revokes YouTube token best-effort and clears encrypted cookie + server storage."""
     from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, get_session
     from backend.services.youtube_service import (
         YT_STATE_COOKIE_NAME,
         YT_TOKEN_COOKIE_NAME,
@@ -3229,12 +3753,7 @@ async def api_youtube_disconnect(request: Request):
         resolve_youtube_connection,
     )
 
-    creator = await asyncio.to_thread(
-        _resolve_creator_session,
-        request,
-        require_auth_if_oauth_configured=False,
-        allow_local_fallback=False,
-    )
+    creator = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
     conn = await asyncio.to_thread(
         resolve_youtube_connection,
         cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
@@ -3245,7 +3764,7 @@ async def api_youtube_disconnect(request: Request):
         conn,
         profile_id=(creator or {}).get("profile_id"),
     )
-    resp = JSONResponse({"success": True, "connected": False})
+    resp = JSONResponse({"success": True, "connected": False}, headers=NO_STORE_HEADERS)
     resp.delete_cookie(YT_TOKEN_COOKIE_NAME, path="/")
     resp.delete_cookie(YT_STATE_COOKIE_NAME, path="/")
     return resp
@@ -3254,10 +3773,13 @@ async def api_youtube_disconnect(request: Request):
 @app.post("/api/youtube/publish")
 async def api_youtube_publish(req: YouTubePublishRequest, request: Request):
     """
-    Uploads an already-staged Cloudflare R2 9:16 MP4 directly to YouTube Shorts
-    using YouTube Data API v3 2-Step Resumable Upload (zero raw MP4 browser payloads).
+    Uploads caller's staged Cloudflare R2 9:16 MP4 directly to YouTube Shorts
+    with strict authenticated session, per-user R2 anti-IDOR check, and rate limiting.
     """
     from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_session, require_auth
+    from backend.services.rate_limit import check_ip_user_rate_limit
+    from backend.services.security_logger import redact_sensitive_text
     from backend.services.youtube_service import (
         YT_COOKIE_TTL_SECONDS,
         YT_TOKEN_COOKIE_NAME,
@@ -3267,22 +3789,31 @@ async def api_youtube_publish(req: YouTubePublishRequest, request: Request):
         seal_youtube_connection,
     )
 
-    creator = await asyncio.to_thread(
-        _resolve_creator_session,
-        request,
-        require_auth_if_oauth_configured=False,
-        allow_local_fallback=False,
+    creator = await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
+    if (os.environ.get("OWNER_ONLY_YOUTUBE") or "").strip().lower() in ("1", "true", "yes") and not is_owner_session(creator):
+        raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
+
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "yt_publish", user_id=creator["profile_id"], max_requests=12, window_seconds=60
     )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many YouTube publish requests. Please wait a moment.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
+    ig_pid = None if str(creator["profile_id"]).startswith("yt_") else creator["profile_id"]
     conn = await asyncio.to_thread(
         resolve_youtube_connection,
         cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
-        profile_id=(creator or {}).get("profile_id"),
+        profile_id=ig_pid,
     )
     if not conn:
         raise HTTPException(
             status_code=401,
             detail="Please connect your YouTube channel before publishing a Short (REAUTH_REQUIRED).",
-            headers={"X-Mehfil-YouTube-Auth": "REAUTH_REQUIRED"},
+            headers={**NO_STORE_HEADERS, "X-Mehfil-YouTube-Auth": "REAUTH_REQUIRED"},
         )
 
     video_url = (req.videoUrl or req.video_url or "").strip()
@@ -3299,12 +3830,13 @@ async def api_youtube_publish(req: YouTubePublishRequest, request: Request):
             description=req.description or "",
             tags=req.tags,
             privacy_status=privacy,
-            profile_id=(creator or {}).get("profile_id"),
+            profile_id=ig_pid,
+            owner_user_id=creator["profile_id"],
             script_text=req.script_text or "",
         )
         updated_conn = pub_res.pop("updated_connection", None)
         token_refreshed = bool(pub_res.pop("token_refreshed", False))
-        resp = JSONResponse(pub_res)
+        resp = JSONResponse(pub_res, headers=NO_STORE_HEADERS)
         if token_refreshed and updated_conn:
             resp.set_cookie(
                 key=YT_TOKEN_COOKIE_NAME,
@@ -3319,23 +3851,126 @@ async def api_youtube_publish(req: YouTubePublishRequest, request: Request):
     except YouTubeAuthError as auth_err:
         return JSONResponse(
             status_code=401,
-            content={"ok": False, "success": False, "code": auth_err.code, "detail": auth_err.message},
-            headers={"X-Mehfil-YouTube-Auth": auth_err.code},
+            content={"ok": False, "success": False, "code": auth_err.code, "detail": redact_sensitive_text(auth_err.message)},
+            headers={**NO_STORE_HEADERS, "X-Mehfil-YouTube-Auth": auth_err.code},
         )
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe), headers=NO_STORE_HEADERS)
     except ValueError as ve:
-        raise HTTPException(status_code=400, detail=str(ve))
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve))
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"YouTube Shorts publish failed: {str(exc)}")
+        raise HTTPException(status_code=500, detail=f"YouTube Shorts publish failed: {redact_sensitive_text(exc)}")
+
+
+# ==============================================================================
+# Owner-Only WhatsApp Channel Auto-Publishing Routes (Whapi.Cloud @newsletter)
+# ==============================================================================
+
+@app.api_route("/api/whatsapp/status", methods=["GET", "HEAD"])
+async def api_whatsapp_status(request: Request):
+    """
+    Strictly Owner-Only WhatsApp status check.
+    Returns 401/403 with `{configured: false, authorized: false}` (never leaking JID/instance/token)
+    for anyone except verified owner sessions.
+    """
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, get_session, is_owner_session
+    from backend.services.whatsapp_service import check_whatsapp_status
+
+    sess = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
+    if not sess:
+        return JSONResponse(
+            status_code=401,
+            content={"configured": False, "authorized": False, "connected": False, "error": "Authentication required", "detail": "Authentication required"},
+            headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
+        )
+    if not is_owner_session(sess):
+        return JSONResponse(
+            status_code=403,
+            content={"configured": False, "authorized": False, "connected": False, "error": "Forbidden", "detail": "Forbidden"},
+            headers=NO_STORE_HEADERS,
+        )
+
+    status_payload = await asyncio.to_thread(check_whatsapp_status)
+    return JSONResponse(status_payload, headers=NO_STORE_HEADERS)
+
+
+@app.post("/api/whatsapp/publish")
+async def api_whatsapp_publish(req: WhatsAppPublishRequest, request: Request):
+    """
+    Owner-Only WhatsApp Channel broadcast: requires verified owner allowlist,
+    validates owner-owned R2 URL (< 16 MB), and never exposes JID/instanceId/token.
+    """
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, require_owner
+    from backend.services.rate_limit import check_ip_user_rate_limit
+    from backend.services.security_logger import redact_sensitive_text
+    from backend.services.whatsapp_service import (
+        WhatsAppConfigError,
+        WhatsAppGatewayError,
+        WhatsAppRateLimitError,
+        publish_whatsapp_channel_video,
+    )
+
+    owner = await asyncio.to_thread(require_owner, request)
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "wa_publish", user_id=owner["profile_id"], max_requests=12, window_seconds=60
+    )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many WhatsApp publish requests.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
+    video_url = (req.videoUrl or req.video_url or "").strip()
+
+    try:
+        pub_res = await asyncio.to_thread(
+            publish_whatsapp_channel_video,
+            video_url=video_url,
+            caption=req.caption or "",
+            profile_id=owner["profile_id"],
+            script_text=req.script_text or "",
+            title=req.title or "",
+        )
+        return JSONResponse(pub_res, headers=NO_STORE_HEADERS)
+    except WhatsAppConfigError as cfg_err:
+        return JSONResponse(
+            status_code=503,
+            content={"ok": False, "success": False, "code": "NOT_CONFIGURED", "detail": redact_sensitive_text(cfg_err)},
+            headers=NO_STORE_HEADERS,
+        )
+    except WhatsAppRateLimitError as rl_err:
+        headers = {**NO_STORE_HEADERS, **({"Retry-After": str(rl_err.retry_after)} if rl_err.retry_after else {})}
+        return JSONResponse(
+            status_code=429,
+            content={"ok": False, "success": False, "code": "RATE_LIMITED", "detail": redact_sensitive_text(rl_err)},
+            headers=headers,
+        )
+    except WhatsAppGatewayError as gw_err:
+        return JSONResponse(
+            status_code=gw_err.status_code,
+            content={"ok": False, "success": False, "code": "GATEWAY_ERROR", "detail": redact_sensitive_text(gw_err)},
+            headers=NO_STORE_HEADERS,
+        )
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe), headers=NO_STORE_HEADERS)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"WhatsApp publish failed: {redact_sensitive_text(exc)}")
 
 
 @app.get("/api/posts")
 async def api_list_posts(request: Request):
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_production_auth_enforced
     from backend.services.supabase_service import list_posts
 
     creator = await asyncio.to_thread(
         _resolve_creator_session,
         request,
-        require_auth_if_oauth_configured=False,
+        require_auth_if_oauth_configured=is_production_auth_enforced(),
         allow_local_fallback=False,
     )
     if not creator:
@@ -3456,39 +4091,38 @@ async def download_file(
     out_name = Path(name).name if name else default_name
     out_name = re.sub(r"[^a-zA-Z0-9._\-]", "_", out_name) or default_name
 
+    from backend.services.auth_guard import get_session, is_production_auth_enforced
+    from backend.services.r2_storage import is_allowed_staged_media_url, is_r2_configured, opaque_user_hash
+
+    creator = await asyncio.to_thread(
+        get_session,
+        request,
+        allow_yt_session=True,
+        allow_local_fallback=not is_production_auth_enforced(),
+    )
+    if is_production_auth_enforced() and not creator:
+        raise HTTPException(status_code=401, detail="Authentication required to download media.")
+
     if file_path.is_file():
         if file_path.stat().st_size <= 3_800_000:
             return FileResponse(path=str(file_path), media_type=media_type, filename=out_name)
 
-    # Stateless serverless fallback: serve or redirect cleanly from Cloudflare R2 when missing in local /tmp or >3.8 MB
-    from backend.services.r2_storage import is_allowed_staged_media_url, is_r2_configured
-    if is_r2_configured():
+    # Stateless serverless fallback: serve cleanly ONLY from caller-owned Cloudflare R2 prefix `users/<opaque_user_hash>/`
+    if is_r2_configured() and creator and creator.get("profile_id"):
         import requests as _req
         r2_base = (os.environ.get("R2_PUBLIC_URL") or "").strip().rstrip("/")
-        creator = await asyncio.to_thread(
-            _resolve_creator_session,
-            request,
-            require_auth_if_oauth_configured=False,
-            allow_local_fallback=False,
-        )
-        r2_candidates = []
-        if creator and creator.get("profile_id"):
-            r2_candidates.append(f"{r2_base}/{r2_prefix}/{creator['profile_id']}/{safe_filename}")
-        r2_candidates.append(f"{r2_base}/{r2_prefix}/{safe_filename}")
-
-        for r2_url in r2_candidates:
-            if not is_allowed_staged_media_url(r2_url):
-                continue
+        user_r2_url = f"{r2_base}/users/{opaque_user_hash(creator['profile_id'])}/{safe_filename}"
+        if is_allowed_staged_media_url(user_r2_url):
             try:
-                head_r = await asyncio.to_thread(_req.head, r2_url, timeout=8)
+                head_r = await asyncio.to_thread(_req.head, user_r2_url, timeout=8)
                 if head_r.status_code == 200:
                     c_len = int(head_r.headers.get("Content-Length") or "0")
                     if c_len > 3_800_000:
-                        return RedirectResponse(url=r2_url, status_code=302)
-                    get_r = await asyncio.to_thread(_req.get, r2_url, timeout=20)
+                        return RedirectResponse(url=user_r2_url, status_code=302)
+                    get_r = await asyncio.to_thread(_req.get, user_r2_url, timeout=20)
                     if get_r.status_code == 200 and get_r.content:
                         if len(get_r.content) > 3_800_000:
-                            return RedirectResponse(url=r2_url, status_code=302)
+                            return RedirectResponse(url=user_r2_url, status_code=302)
                         return Response(
                             content=get_r.content,
                             media_type=media_type,

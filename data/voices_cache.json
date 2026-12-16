@@ -1,7 +1,7 @@
 {
   "schema_version": 4,
-  "last_updated": "2026-12-15T14:11:31.008784+00:00",
-  "total_count": 12,
+  "last_updated": "2026-12-16T16:49:29.865028+00:00",
+  "total_count": 13,
   "voices": [
     {
       "id": "ustad_salman",
@@ -54,6 +54,73 @@
         "salman",
         "male",
         "free",
+        "poetic_pick"
+      ],
+      "is_live_edge": true
+    },
+    {
+      "id": "kavya-mehfil-poetess",
+      "name": "Kavya (काव्या)",
+      "short_name": "Kavya (काव्या)",
+      "display_name": "Kavya (काव्या) — Clear Indian Soprano",
+      "gender": "Female",
+      "locale": "hi-IN",
+      "language": "Hindi",
+      "language_label": "Hindi / Urdu",
+      "languages": [
+        "hindi",
+        "urdu"
+      ],
+      "group": "Native Poetic Voices",
+      "timbre_label": "Clear Indian Soprano",
+      "timbre_profile": "clear_soprano",
+      "native_script_label": "Dotted Devanagari",
+      "target_script": "devanagari",
+      "compiler": "hi_in_kavya_mehfil",
+      "engine": "edge_tts",
+      "preferred_actors": [
+        "hi-IN-KavyaNeural",
+        "hi-IN-AartiNeural",
+        "hi-IN-SwaraNeural"
+      ],
+      "synthesis_voice_id": "hi-IN-SwaraNeural",
+      "fallback_voice_id": "hi-IN-SwaraNeural",
+      "persona": "Clear Indian Soprano poetess — single-timbre native Hindi soprano actor (hi-IN-KavyaNeural -> hi-IN-AartiNeural -> hi-IN-SwaraNeural, excluding en-IN-* and Multilingual), +3Hz base pitch, -5% rate, +2% volume, +2Hz/-1Hz couplet contour (+5Hz/+2Hz), pitch-preserving cadence smoothing, 650ms/1400ms waqfa, 95ms room tail, -16.0 LUFS + silky soprano EQ (3.2kHz/6.2kHz) + +0.2dB.",
+      "rate": "-5%",
+      "pitch": "+3Hz",
+      "volume": "+2%",
+      "rate_offset": -5,
+      "pitch_offset": 3,
+      "base_rate": -5,
+      "base_pitch": 3,
+      "base_volume": 2,
+      "misra_ula_pitch_lift": 2,
+      "misra_sani_pitch_drop": -1,
+      "pitch_semitones": 0.25,
+      "waqfa_scale": 1.0,
+      "caesura_pause_ms": 350,
+      "misra_pause_ms": 650,
+      "sher_pause_ms": 1400,
+      "room_tail_preserve_ms": 95,
+      "eq_filter": "highpass=f=115,equalizer=f=220:t=q:w=1.2:g=-1.5,equalizer=f=3200:t=q:w=1.3:g=2.2,treble=g=3.0:f=6200,alimiter=limit=0.92",
+      "post_eq_gain_db": 0.2,
+      "target_lufs": -16.0,
+      "poetic_score": 100,
+      "is_poetic_pick": true,
+      "badge": "CLEAR SOPRANO • HI-IN",
+      "aliases": [
+        "kavya-mehfil-poetess",
+        "kavya-mehfil",
+        "kavya_mehfil_poetess"
+      ],
+      "tags": [
+        "kavya",
+        "mehfil",
+        "poetess",
+        "hindi",
+        "urdu",
+        "soprano",
+        "female",
         "poetic_pick"
       ],
       "is_live_edge": true

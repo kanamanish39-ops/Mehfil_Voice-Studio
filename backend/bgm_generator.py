@@ -1050,6 +1050,7 @@ def synthesize_santoor_twilight(duration: float = RAW_DURATION, sr: int = SR) ->
 # ---------------------------------------------------------------------------
 
 BGM_GENERATORS: Dict[str, Any] = {
+    "bansuri_flute": synthesize_bansuri_flute,
     "acoustic_guitar": synthesize_acoustic_guitar,
     "mehfil_piano": synthesize_mehfil_piano,
     "sitar_tanpura": synthesize_sitar_tanpura,

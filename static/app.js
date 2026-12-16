@@ -34,6 +34,7 @@ jo jigar ke paas hai wo apna zaroor hai.`
 
 const SOUNDSCAPES = [
   { id: "khamoshi", icon: "🌫️", title: "khamoshi", subtitle: "khamoshi" },
+  { id: "bansuri_flute", icon: "🪈", title: "Bansuri Flute", subtitle: "Late-Night Mehfil" },
   { id: "rain-and-tears", icon: "🌧️", title: "rain-and-tears", subtitle: "rain-and-tears" },
   { id: "real_shayari", icon: "🎙️", title: "Real Shayari", subtitle: "Real Shayari" },
   { id: "sad_piano", icon: "🎹", title: "Sad Piano", subtitle: "Sad Piano" },
@@ -77,6 +78,10 @@ const VOICE_CANONICAL_ALIAS_MAP = {
   "dhruv-narrator": "ustad_salman",
   "dhruv-indian-narrator": "ustad_salman",
   "kavya": "veena-kavya",
+  "kavya-mehfil-poetess": "kavya-mehfil-poetess",
+  "kavya-mehfil": "kavya-mehfil-poetess",
+  "kavya_mehfil_poetess": "kavya-mehfil-poetess",
+  "en-IN-VeenaNeural": "kavya-mehfil-poetess",
   "ur-IN-GulNeural": "begum_gul",
   "gul": "begum_gul",
   "begum-gul": "begum_gul",
@@ -90,7 +95,7 @@ const VOICE_CANONICAL_ALIAS_MAP = {
   "neerja": "begum_gul",
   "meera": "begum_gul",
   "meera-classical": "begum_gul",
-  "hi-IN-KavyaNeural": "begum_gul",
+  "hi-IN-KavyaNeural": "veena-kavya",
   "hi-IN-AartiNeural": "begum_gul",
   "ananya": "begum_gul",
   "hi-IN-AnanyaNeural": "begum_gul",
@@ -201,7 +206,7 @@ function sanitizeLocalStorage() {
       "meera-classical": "begum_gul",
       "neerja": "begum_gul",
       "en-IN-NeerjaNeural": "begum_gul",
-      "hi-IN-KavyaNeural": "begum_gul",
+      "hi-IN-KavyaNeural": "veena-kavya",
       "hi-IN-AartiNeural": "begum_gul",
       "kunal": "mirza_asad",
       "hi-IN-KunalNeural": "mirza_asad",
@@ -1112,6 +1117,9 @@ function getVoiceLanguageRank(voice) {
 function voiceMatchesLanguage(voice, targetLangLower) {
   if (!voice) return false;
   if (targetLangLower === "all") return true;
+  if (resolveCanonicalVoiceId(voice.id) === "veena-kavya" || voice.synthesis_voice_id === "kavya") {
+    return true;
+  }
   if (Array.isArray(voice.languages) && voice.languages.some(l => String(l).toLowerCase() === targetLangLower)) {
     return true;
   }
@@ -1193,10 +1201,11 @@ function getFilteredAndSortedVoices() {
       pandit_madhur: 2,
       kabir_mehfil: 3,
       "veena-kavya": 0,
-      begum_gul: 1,
-      uzma_dehlavi: 2,
-      devi_swara: 3,
-      meera_raat: 4
+      "kavya-mehfil-poetess": 1,
+      begum_gul: 2,
+      uzma_dehlavi: 3,
+      devi_swara: 4,
+      meera_raat: 5
     };
     const aRank = Object.prototype.hasOwnProperty.call(flagshipOrder, a.id) ? flagshipOrder[a.id] : 99;
     const bRank = Object.prototype.hasOwnProperty.call(flagshipOrder, b.id) ? flagshipOrder[b.id] : 99;
@@ -1344,6 +1353,16 @@ function renderVoiceCards() {
 function selectVoice(voiceId) {
   hasUserChosenVoice = true;
   selectedVoiceId = resolveCanonicalVoiceId(voiceId);
+  if (selectedVoiceId === "kavya-mehfil-poetess") {
+    const spEl = document.getElementById("speedSlider");
+    const piEl = document.getElementById("pitchSlider");
+    if (spEl) spEl.value = "0.95";
+    if (piEl) piEl.value = "3";
+    const spLbl = document.getElementById("speedValue");
+    const piLbl = document.getElementById("pitchValue");
+    if (spLbl) spLbl.innerText = "0.95x";
+    if (piLbl) piLbl.innerText = "+3 Hz";
+  }
   renderVoiceCards();
   if (typeof syncBroadcastDeckUI === "function") syncBroadcastDeckUI();
   if (typeof tutorXrayOpen !== "undefined" && tutorXrayOpen && typeof refreshTutorXray === "function") {
@@ -1877,6 +1896,12 @@ function ensureSelectedVoiceMatchesLanguage(targetLang) {
   if (!Array.isArray(allVoices) || allVoices.length === 0) return;
   if (!targetLang || targetLang === "all") return;
 
+  const canonicalCur = resolveCanonicalVoiceId(selectedVoiceId);
+  if (canonicalCur === "veena-kavya") {
+    selectedVoiceId = "veena-kavya";
+    return;
+  }
+
   const targetLower = targetLang.toLowerCase();
   const currentVoice = allVoices.find(v => v.id === selectedVoiceId);
   if (currentVoice && voiceMatchesLanguage(currentVoice, targetLower)) {
@@ -1903,7 +1928,7 @@ function ensureSelectedVoiceMatchesLanguage(targetLang) {
 
   const preferredOrder = {
     hindi: ["pandit_madhur", "veena-kavya", "devi_swara"],
-    urdu: ["ustad_salman", "mirza_asad", "begum_gul", "uzma_dehlavi"]
+    urdu: ["ustad_salman", "mirza_asad", "begum_gul", "uzma_dehlavi", "veena-kavya"]
   }[targetLower] || [];
 
   for (const pid of preferredOrder) {
@@ -5402,12 +5427,16 @@ async function sampleRecitation() {
 
     const res = await fetch("/api/sample", {
       method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
     });
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
+      if (typeof window.handleMehfilAuthOrQuotaError === "function" && window.handleMehfilAuthOrQuotaError(res.status, err.detail)) {
+        return;
+      }
       throw new Error(err.detail || `Sample recitation failed (HTTP ${res.status})`);
     }
 
@@ -5972,23 +6001,22 @@ function onPostBgFileSelected(event) {
       return;
     }
 
-    // Resize high-megapixel images down to max 2160px edge so canvas & storage stay crisp and fast
+    // Always re-encode uploaded Card BG via Canvas (max 2160px edge) to strip 100% of EXIF, camera, and GPS metadata
     const maxEdge = 2160;
     let targetW = img.naturalWidth || img.width;
     let targetH = img.naturalHeight || img.height;
-    let finalDataUrl = rawUrl;
-    if (Math.max(targetW, targetH) > maxEdge || file.size > 900 * 1024) {
-      const scale = Math.min(1, maxEdge / Math.max(targetW, targetH));
-      targetW = Math.max(1, Math.round(targetW * scale));
-      targetH = Math.max(1, Math.round(targetH * scale));
-      const c = document.createElement("canvas");
-      c.width = targetW;
-      c.height = targetH;
-      c.getContext("2d").drawImage(img, 0, 0, targetW, targetH);
-      finalDataUrl = c.toDataURL("image/jpeg", 0.90);
-      await _loadCustomBgImage(finalDataUrl);
+    const scale = Math.min(1, maxEdge / Math.max(targetW, targetH));
+    targetW = Math.max(1, Math.round(targetW * scale));
+    targetH = Math.max(1, Math.round(targetH * scale));
+    const c = document.createElement("canvas");
+    c.width = targetW;
+    c.height = targetH;
+    const cCtx = c.getContext("2d");
+    if (cCtx) {
+      cCtx.drawImage(img, 0, 0, targetW, targetH);
     }
-
+    const cleanMime = file.type === "image/png" ? "image/png" : "image/jpeg";
+    const finalDataUrl = cleanMime === "image/png" ? c.toDataURL("image/png") : c.toDataURL("image/jpeg", 0.90);
     const finalImg = await _loadCustomBgImage(finalDataUrl) || img;
     const lumaStats = _detectImageBrightness(finalImg);
     postCustomOverlay = lumaStats.meanLuma >= 145 ? "parchment" : "dark";

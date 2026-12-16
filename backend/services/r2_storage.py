@@ -22,11 +22,12 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
-from urllib.parse import quote
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote, urlparse
+import xml.etree.ElementTree as ET
 
 import requests
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from backend.config import EXPORTS_DIR, FFMPEG_PATH
 
@@ -47,18 +48,110 @@ def is_r2_configured() -> bool:
     )
 
 
+def _r2_prefix_secret() -> str:
+    return (
+        _env("TOKEN_ENCRYPTION_KEY")
+        or _env("SESSION_SECRET")
+        or _env("R2_SECRET_ACCESS_KEY")
+        or "mehfil-dev-r2-prefix"
+    )
+
+
+def opaque_user_hash(user_id: Optional[str]) -> str:
+    """
+    Returns an opaque, irreversible 24-hex per-user directory token so R2 public
+    URLs never reveal user IDs, emails, handles, or sequential filenames.
+    """
+    clean = str(user_id or "").strip() or "anonymous"
+    digest = hmac.new(
+        _r2_prefix_secret().encode("utf-8"),
+        f"mehfil:r2-user:{clean}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return digest[:24]
+
+
+def build_user_r2_key(user_id: str, *, ext: str, filename: Optional[str] = None) -> str:
+    """
+    Builds a per-user R2 key under `users/<opaque_user_hash>/<random_or_filename>.<ext>`.
+    Rejects any traversal or unsafe filename characters.
+    """
+    clean_ext = str(ext or "bin").strip().lstrip(".").lower()
+    if not clean_ext.isalnum():
+        clean_ext = "bin"
+    user_dir = opaque_user_hash(user_id)
+    if filename:
+        safe_name = Path(str(filename)).name
+        if not safe_name or ".." in safe_name or "/" in safe_name or "\\" in safe_name:
+            safe_name = f"{uuid.uuid4().hex}.{clean_ext}"
+    else:
+        safe_name = f"{uuid.uuid4().hex}.{clean_ext}"
+    return f"users/{user_dir}/{safe_name}"
+
+
 def is_allowed_staged_media_url(media_url: str) -> bool:
     """
-    Prevents arbitrary third-party URL spoofing / SSRF via Meta fetch:
-    only permits media URLs belonging to our configured R2_PUBLIC_URL bucket.
+    Prevents arbitrary third-party URL spoofing / SSRF:
+    only permits HTTPS media URLs whose exact hostname matches R2_PUBLIC_URL
+    and without embedded userinfo credentials or path traversal.
     """
     clean = (media_url or "").strip()
     pub = _env("R2_PUBLIC_URL").rstrip("/")
-    if not clean or not clean.lower().startswith("https://"):
+    if not clean or not pub:
         return False
-    if pub and clean.startswith(pub + "/"):
-        return True
-    return False
+    parsed = urlparse(clean)
+    pub_parsed = urlparse(pub)
+    if parsed.scheme.lower() != "https" or pub_parsed.scheme.lower() != "https":
+        return False
+    if parsed.username or parsed.password:
+        return False
+    if not parsed.hostname or not pub_parsed.hostname:
+        return False
+    if parsed.hostname.lower() != pub_parsed.hostname.lower():
+        return False
+    if (parsed.port or 443) != (pub_parsed.port or 443):
+        return False
+    if ".." in parsed.path or "\\" in parsed.path:
+        return False
+    pub_prefix = pub_parsed.path.rstrip("/")
+    if pub_prefix and not parsed.path.startswith(pub_prefix + "/"):
+        return False
+    return clean.startswith(pub + "/")
+
+
+def validate_user_owned_r2_url(
+    media_url: str,
+    *,
+    user_id: Optional[str],
+    allow_local_offline: bool = False,
+) -> Tuple[bool, int, str]:
+    """
+    Combined SSRF + Anti-IDOR validator:
+    - Returns (False, 400, reason) for malformed or non-R2 external URLs (SSRF).
+    - Returns (False, 403, reason) when the R2 object path does not belong to
+      the authenticated caller's `users/<opaque_user_hash>/` prefix (IDOR).
+    """
+    clean = (media_url or "").strip()
+    if not clean:
+        return False, 400, "Media URL is required."
+
+    if allow_local_offline and clean.startswith(("/static/output/", "/exports/")):
+        return True, 200, ""
+
+    if not is_allowed_staged_media_url(clean):
+        return False, 400, "Media URL must belong to Mehfil Voice Studio's trusted Cloudflare R2 HTTPS domain."
+
+    uid = str(user_id or "").strip()
+    if not uid:
+        return False, 401, "Authentication required to publish staged media."
+
+    parsed = urlparse(clean)
+    pub_prefix = urlparse(_env("R2_PUBLIC_URL").rstrip("/")).path.rstrip("/")
+    rel_key = parsed.path[len(pub_prefix):].lstrip("/") if pub_prefix else parsed.path.lstrip("/")
+    expected_prefix = f"users/{opaque_user_hash(uid)}/"
+    if not rel_key.startswith(expected_prefix):
+        return False, 403, "Forbidden: you may only publish media belonging to your own session."
+    return True, 200, ""
 
 
 def decode_image_data_url(data_url: str) -> bytes:
@@ -88,8 +181,12 @@ def prepare_branded_card_image(
     on free-tier exports.
     """
     target_w, target_h = (1080, 1350) if str(aspect_ratio).strip() == "4:5" else (1080, 1920)
-    with Image.open(io.BytesIO(image_bytes)) as src:
-        img = src.convert("RGB")
+    with Image.open(io.BytesIO(image_bytes)) as raw_src:
+        # Apply orientation tag before copying into a clean pixel-only image (strips EXIF, GPS, camera metadata)
+        src = ImageOps.exif_transpose(raw_src)
+        converted = src.convert("RGB")
+        img = Image.new("RGB", converted.size)
+        img.paste(converted)
         if img.size != (target_w, target_h):
             img = img.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
@@ -274,3 +371,123 @@ def upload_media_bytes(
         "relative_url": f"{public_url}/{clean_key}",
         "size_bytes": len(data),
     }
+
+
+def _sigv4_headers_with_query(
+    *,
+    method: str,
+    host: str,
+    canonical_uri: str,
+    canonical_querystring: str,
+    payload_hash: str,
+    access_key: str,
+    secret_key: str,
+    region: str = "auto",
+    service: str = "s3",
+) -> Dict[str, str]:
+    now = datetime.now(timezone.utc)
+    amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = now.strftime("%Y%m%d")
+    canonical_headers = (
+        f"host:{host}\n"
+        f"x-amz-content-sha256:{payload_hash}\n"
+        f"x-amz-date:{amz_date}\n"
+    )
+    signed_headers = "host;x-amz-content-sha256;x-amz-date"
+    canonical_request = "\n".join([
+        method,
+        canonical_uri,
+        canonical_querystring,
+        canonical_headers,
+        signed_headers,
+        payload_hash,
+    ])
+    credential_scope = f"{date_stamp}/{region}/{service}/aws4_request"
+    string_to_sign = "\n".join([
+        "AWS4-HMAC-SHA256",
+        amz_date,
+        credential_scope,
+        hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
+    ])
+    k_date = _sign(("AWS4" + secret_key).encode("utf-8"), date_stamp)
+    k_region = _sign(k_date, region)
+    k_service = _sign(k_region, service)
+    k_signing = _sign(k_service, "aws4_request")
+    signature = hmac.new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    auth_header = (
+        f"AWS4-HMAC-SHA256 Credential={access_key}/{credential_scope}, "
+        f"SignedHeaders={signed_headers}, Signature={signature}"
+    )
+    return {
+        "Host": host,
+        "x-amz-content-sha256": payload_hash,
+        "x-amz-date": amz_date,
+        "Authorization": auth_header,
+    }
+
+
+def delete_user_r2_objects(user_id: Optional[str]) -> int:
+    """
+    Deletes all Cloudflare R2 objects staged under `users/<opaque_user_hash>/`
+    for user account/data deletion requests (best-effort, zero partial errors raised).
+    """
+    uid = str(user_id or "").strip()
+    if not uid or not is_r2_configured():
+        return 0
+
+    account_id = _env("R2_ACCOUNT_ID")
+    access_key = _env("R2_ACCESS_KEY_ID")
+    secret_key = _env("R2_SECRET_ACCESS_KEY")
+    bucket = _env("R2_BUCKET_NAME")
+    host = f"{account_id}.r2.cloudflarestorage.com"
+    prefix = f"users/{opaque_user_hash(uid)}/"
+    empty_hash = hashlib.sha256(b"").hexdigest()
+    deleted_count = 0
+
+    try:
+        canonical_uri = f"/{quote(bucket, safe='~._-')}"
+        canonical_qs = f"list-type=2&prefix={quote(prefix, safe='~._-')}"
+        list_headers = _sigv4_headers_with_query(
+            method="GET",
+            host=host,
+            canonical_uri=canonical_uri,
+            canonical_querystring=canonical_qs,
+            payload_hash=empty_hash,
+            access_key=access_key,
+            secret_key=secret_key,
+        )
+        list_resp = requests.get(
+            f"https://{host}{canonical_uri}?{canonical_qs}",
+            headers=list_headers,
+            timeout=15,
+        )
+        if list_resp.status_code != 200 or not list_resp.content:
+            return 0
+
+        root = ET.fromstring(list_resp.content)
+        keys: List[str] = []
+        for elem in root.iter():
+            if elem.tag.endswith("Key") and elem.text:
+                cand_key = elem.text.strip()
+                if cand_key.startswith(prefix):
+                    keys.append(cand_key)
+
+        for key in keys[:250]:
+            enc_obj = "/".join(quote(part, safe="~._-") for part in f"{bucket}/{key}".split("/"))
+            del_uri = f"/{enc_obj}"
+            del_headers = _sigv4_headers_with_query(
+                method="DELETE",
+                host=host,
+                canonical_uri=del_uri,
+                canonical_querystring="",
+                payload_hash=empty_hash,
+                access_key=access_key,
+                secret_key=secret_key,
+            )
+            del_resp = requests.delete(f"https://{host}{del_uri}", headers=del_headers, timeout=10)
+            if del_resp.status_code in (200, 204):
+                deleted_count += 1
+    except Exception:
+        return deleted_count
+
+    return deleted_count

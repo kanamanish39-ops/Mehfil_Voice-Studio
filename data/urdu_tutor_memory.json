@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "updated_at": "2026-12-12T13:22:49+05:30",
-  "count": 66,
+  "updated_at": "2026-12-16T23:14:55+05:30",
+  "count": 71,
   "entries": {
     "नज़्म": {
       "word_hi": "नज़्म",
@@ -1058,6 +1058,86 @@
       "mastery_score": 91.0,
       "seen_count": 1,
       "updated_at": "2026-12-12T01:26:15+05:30"
+    },
+    "kami": {
+      "word_hi": "कमी",
+      "word_ur": "کمی",
+      "word_ur_vocalized": "کَمی",
+      "ipa": "/kəmiː/",
+      "en_in": "kameay",
+      "veena": "कमी",
+      "xtts": "कमी",
+      "aliases_lat": [],
+      "aliases_dev_no_z": [],
+      "tutor_rule": "Online Urdu Tutor (Urdu): Authentic Hindustani Mushaira Diction",
+      "source": "wiktionary_online_tutor",
+      "mastery_score": 91.0,
+      "seen_count": 1,
+      "updated_at": "2026-12-16T22:55:41+05:30"
+    },
+    "masroof": {
+      "word_hi": "मसरूफ़",
+      "word_ur": "مصروف",
+      "word_ur_vocalized": "مَصْرُوف",
+      "ipa": "/məsəruːf/",
+      "en_in": "masroof",
+      "veena": "मसरूफ़",
+      "xtts": "मसरूफ़",
+      "aliases_lat": [],
+      "aliases_dev_no_z": [],
+      "tutor_rule": "Online Urdu Tutor (Urdu): फ़ (ف /f/): Upper-teeth-to-lip labiodental fricative",
+      "source": "wiktionary_online_tutor",
+      "mastery_score": 91.0,
+      "seen_count": 1,
+      "updated_at": "2026-12-16T22:55:41+05:30"
+    },
+    "ज़िंदगी": {
+      "word_hi": "ज़िन्दगी",
+      "word_ur": "زندگی",
+      "word_ur_vocalized": "زِنْدَگی",
+      "ipa": "/zɪn̪d̪əɡiː/",
+      "en_in": "zindageay",
+      "veena": "zindageay",
+      "xtts": "ज़िन्दगी",
+      "aliases_lat": [],
+      "aliases_dev_no_z": [],
+      "tutor_rule": "Online Urdu Tutor (Urdu): ज़ (/z/): Smooth alveolar buzz as in 'zoo', never hard 'ज'",
+      "source": "wiktionary_online_tutor",
+      "mastery_score": 91.0,
+      "seen_count": 1,
+      "updated_at": "2026-12-16T23:14:55+05:30"
+    },
+    "ज़िन्दगी": {
+      "word_hi": "ज़िन्दगी",
+      "word_ur": "زندگی",
+      "word_ur_vocalized": "زِنْدَگی",
+      "ipa": "/zɪn̪d̪əɡiː/",
+      "en_in": "zindageay",
+      "veena": "zindageay",
+      "xtts": "ज़िन्दगी",
+      "aliases_lat": [],
+      "aliases_dev_no_z": [],
+      "tutor_rule": "Online Urdu Tutor (Urdu): ज़ (/z/): Smooth alveolar buzz as in 'zoo', never hard 'ज'",
+      "source": "wiktionary_online_tutor",
+      "mastery_score": 91.0,
+      "seen_count": 1,
+      "updated_at": "2026-12-16T23:14:55+05:30"
+    },
+    "زندگی": {
+      "word_hi": "ज़िन्दगी",
+      "word_ur": "زندگی",
+      "word_ur_vocalized": "زِنْدَگی",
+      "ipa": "/zɪn̪d̪əɡiː/",
+      "en_in": "zindageay",
+      "veena": "zindageay",
+      "xtts": "ज़िन्दगी",
+      "aliases_lat": [],
+      "aliases_dev_no_z": [],
+      "tutor_rule": "Online Urdu Tutor (Urdu): ज़ (/z/): Smooth alveolar buzz as in 'zoo', never hard 'ज'",
+      "source": "wiktionary_online_tutor",
+      "mastery_score": 91.0,
+      "seen_count": 1,
+      "updated_at": "2026-12-16T23:14:55+05:30"
     }
   }
 }

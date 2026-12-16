@@ -84,6 +84,15 @@ SOUNDSCAPE_CATALOG: List[Dict[str, Any]] = [
         "default_volume_pct": 45
     },
     {
+        "id": "bansuri_flute",
+        "name": "Bansuri Flute",
+        "hindi_name": "🪈 बाँसुरी (Bansuri Flute)",
+        "icon": "🪈",
+        "filename": "bansuri_flute.mp3",
+        "description": "Soulful classical bamboo flute in slow Raga Yaman/Bhupali",
+        "default_volume_pct": 45
+    },
+    {
         "id": "acoustic_guitar",
         "name": "Acoustic Guitar",
         "hindi_name": "विंटेज अकूस्टिक गिटार",
@@ -129,8 +138,9 @@ SOUNDSCAPE_ALIASES: Dict[str, str] = {
     "sad_sitar": "sitar_tanpura",
     "rain_night": "khamoshi",
     "midnight_rain": "khamoshi",
-    "bansuri_flute": "khamoshi",
-    "bansuri_night": "khamoshi",
+    "bansuri": "bansuri_flute",
+    "bansuri_night": "bansuri_flute",
+    "bansuri_flute.mp3": "bansuri_flute",
     "dard_sarangi": "khamoshi",
     "santoor_twilight": "khamoshi",
     "default": "khamoshi"
@@ -426,7 +436,8 @@ def mix_voice_with_soundscape(
     soundscape_id: Optional[str] = "khamoshi",
     bgm_volume_pct: float = 45.0,
     is_sample: bool = False,
-    auto_duck: bool = True
+    auto_duck: bool = True,
+    duck_db: float = -17.0,
 ) -> Tuple[AudioSegment, Dict[str, Any]]:
     """
     Applies seamless looping & dynamic auto-ducking BGM mixing:
@@ -435,14 +446,16 @@ def mix_voice_with_soundscape(
     - Adds poetic intro (1200ms full / 600ms sample) with gentle cosine swell
     - Lingers warmly after the final spoken word and applies a slow perceptual outro fade-out
       (3.5s fade across ~4.6s tail on full recitations / 1.6s fade across ~2.4s tail on samples)
-    - Smoothly ducks by -4.5dB during active speech lines (attack=150ms, release=650ms)
+    - Smoothly ducks by `-17.0 dB` (-16 dB to -18 dB zone) during active vocal phrases and
+      swells gently back during 2.4s inter-couplet pauses (attack=180ms, release=650ms)
     """
     canonical_id = resolve_soundscape_id(soundscape_id)
+    duck_attenuation_db = -abs(float(duck_db)) if duck_db is not None else -17.0
     metadata = {
         "soundscape_id": canonical_id,
         "bgm_volume_pct": bgm_volume_pct,
         "auto_ducking_applied": False,
-        "ducking_attenuation_db": -4.5 if auto_duck else 0.0,
+        "ducking_attenuation_db": round(duck_attenuation_db, 2) if auto_duck else 0.0,
         "is_sample": is_sample
     }
 
@@ -569,8 +582,8 @@ def mix_voice_with_soundscape(
     metadata["applied_gain_db"] = round(base_gain_db, 2)
     metadata["auto_ducking_applied"] = bool(auto_duck)
 
-    # -4.5dB gentle musical ducking during active speech
-    ducked_gain_db = base_gain_db - 4.5 if auto_duck else base_gain_db
+    # Musical ducking (-16 dB to -18 dB default: -17.0 dB) during active speech, swelling smoothly in 2.4s pauses
+    ducked_gain_db = base_gain_db + duck_attenuation_db if auto_duck else base_gain_db
     ducked_gain = 10.0 ** (ducked_gain_db / 20.0)
 
     gain_envelope = np.full(actual_samples, base_gain, dtype=np.float32)
@@ -578,32 +591,42 @@ def mix_voice_with_soundscape(
     # Detect speech intervals in padded voice
     speech_ranges = detect_nonsilent(padded_voice, min_silence_len=180, silence_thresh=-48)
 
-    attack_samples = int(sr * (150 / 1000.0))   # 150ms smooth attack ramp down into ducking
-    release_samples = int(sr * (650 / 1000.0))  # 650ms warm musical swell back up into waqfa pause
+    attack_samples = int(sr * (180 / 1000.0))   # 180ms smooth attack ramp down into ducking
+    release_samples = int(sr * (650 / 1000.0))  # 650ms warm musical swell back up into 2.4s couplet pause
 
     if auto_duck and speech_ranges:
         metadata["auto_ducking_applied"] = True
         metadata["speech_windows_count"] = len(speech_ranges)
-
+        # Merge intra-phrase micro-gaps under 320ms while preserving 550ms misra and 2400ms sher breath swells
+        merged_ranges: List[Tuple[int, int]] = []
         for st_ms, end_ms in speech_ranges:
+            if merged_ranges and (st_ms - merged_ranges[-1][1]) < 320:
+                merged_ranges[-1] = (merged_ranges[-1][0], max(merged_ranges[-1][1], end_ms))
+            else:
+                merged_ranges.append((st_ms, end_ms))
+
+        attenuation_env = np.ones(actual_samples, dtype=np.float32)
+        for st_ms, end_ms in merged_ranges:
             duck_st = max(0, int(((st_ms - 60) / 1000.0) * sr))
             duck_end = min(actual_samples, int(((end_ms + 140) / 1000.0) * sr))
             if duck_end <= duck_st:
                 continue
 
-            # Ramp down monotonically into ducking (never bounce back up on rapid pauses)
             ramp_down_st = max(0, duck_st - attack_samples)
             if duck_st > ramp_down_st:
-                attack_curve = np.linspace(base_gain, ducked_gain, duck_st - ramp_down_st, dtype=np.float32)
-                gain_envelope[ramp_down_st:duck_st] = np.minimum(gain_envelope[ramp_down_st:duck_st], attack_curve)
+                x_atk = np.linspace(0.0, 1.0, duck_st - ramp_down_st, dtype=np.float32)
+                atk_curve = 0.5 * (1.0 + np.cos(np.pi * x_atk))
+                attenuation_env[ramp_down_st:duck_st] = np.minimum(attenuation_env[ramp_down_st:duck_st], atk_curve)
 
-            # Ducked region during speech
-            gain_envelope[duck_st:duck_end] = ducked_gain
+            attenuation_env[duck_st:duck_end] = 0.0
 
-            # Ramp up back to full volume after line finishes (release swell)
             ramp_up_end = min(actual_samples, duck_end + release_samples)
             if ramp_up_end > duck_end:
-                gain_envelope[duck_end:ramp_up_end] = np.linspace(ducked_gain, base_gain, ramp_up_end - duck_end, dtype=np.float32)
+                x_rel = np.linspace(0.0, 1.0, ramp_up_end - duck_end, dtype=np.float32)
+                rel_curve = 0.5 * (1.0 - np.cos(np.pi * x_rel))
+                attenuation_env[duck_end:ramp_up_end] = np.minimum(attenuation_env[duck_end:ramp_up_end], rel_curve)
+
+        gain_envelope = ducked_gain + (base_gain - ducked_gain) * attenuation_env
 
     # 3. Intro fade-in (smooth raised-cosine swell at start)
     in_fade_samples = min(actual_samples, int((intro_fade_ms / 1000.0) * sr))

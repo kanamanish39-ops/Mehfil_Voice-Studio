@@ -6,8 +6,10 @@
 
   let saasConfig = null;
   let currentCreator = null;
+  let isOwnerSession = false;
   let currentQuota = null;
   let youtubeStatus = { connected: false, configured: false };
+  let whatsappStatus = { configured: false, authorized: false, connected: false };
   let ytUserToggledManually = false;
   let starterScriptsCache = null;
   let selectedCardAspectRatio = "9:16"; // "9:16" (1080x1920) | "4:5" (1080x1350)
@@ -108,6 +110,9 @@
   async function initSaasStudio(serverSaasCfg) {
     if (serverSaasCfg) saasConfig = serverSaasCfg;
     await refreshSaasSession();
+    if (isOwnerSession) {
+      refreshWhatsAppStatus();
+    }
     _parseInstagramAuthRedirectParams();
   }
 
@@ -124,6 +129,30 @@
     }
   }
 
+  async function refreshWhatsAppStatus() {
+    if (!isOwnerSession) {
+      whatsappStatus = { configured: false, authorized: false, connected: false };
+      renderWhatsAppStatusUI();
+      return whatsappStatus;
+    }
+    try {
+      const res = await fetch("/api/whatsapp/status", { credentials: "same-origin" });
+      if (!res.ok) {
+        whatsappStatus = { configured: false, authorized: false, connected: false };
+        renderWhatsAppStatusUI();
+        return whatsappStatus;
+      }
+      const data = await res.json();
+      whatsappStatus = data || { configured: false, authorized: false, connected: false };
+      renderWhatsAppStatusUI();
+      return whatsappStatus;
+    } catch (err) {
+      whatsappStatus = { configured: false, authorized: false, connected: false };
+      renderWhatsAppStatusUI();
+      return whatsappStatus;
+    }
+  }
+
   async function refreshSaasSession() {
     try {
       const res = await fetch("/api/auth/me", { credentials: "same-origin" });
@@ -131,13 +160,20 @@
       const data = await res.json();
       if (data.saas) saasConfig = data.saas;
       currentCreator = data.authenticated ? (data.user || null) : null;
+      isOwnerSession = Boolean(data.authenticated && data.isOwner === true);
       currentQuota = data.daily_usage || null;
       if (data.youtube && typeof data.youtube === "object") {
         youtubeStatus = data.youtube;
       }
+      if (isOwnerSession && data.saas?.whatsapp && typeof data.saas.whatsapp === "object") {
+        whatsappStatus = { ...whatsappStatus, ...data.saas.whatsapp };
+      } else {
+        whatsappStatus = { configured: false, authorized: false, connected: false };
+      }
       renderNavbarCreatorState();
       renderPublishAccountStatus();
       renderYouTubeStatusUI();
+      renderWhatsAppStatusUI();
     } catch (err) {
       console.warn("[STUDIO-AUTH] Session refresh note:", err);
     }
@@ -501,13 +537,64 @@
     window.location.href = "/api/auth/instagram/login";
   }
 
+  async function _clearClientRuntimeCaches() {
+    try {
+      if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({ type: "MEHFIL_CLEAR_RUNTIME_CACHES" });
+      }
+      if (typeof caches !== "undefined" && typeof caches.keys === "function") {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+    } catch (e) {}
+  }
+
   async function signOutStudioAuth() {
     try {
       await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
     } catch (e) {}
     currentCreator = null;
+    isOwnerSession = false;
+    currentQuota = null;
+    youtubeStatus = { connected: false, configured: youtubeStatus?.configured ?? false };
+    whatsappStatus = { configured: false, authorized: false, connected: false };
+    await _clearClientRuntimeCaches();
     await refreshSaasSession();
-    if (typeof showFavToast === "function") showFavToast("Signed out of Instagram creator session.", false);
+    if (typeof showFavToast === "function") showFavToast("Signed out of creator session.", false);
+  }
+
+  async function deleteMyAccountData() {
+    const ok = window.confirm(
+      "Permanently delete your Mehfil creator profile, connected social tokens, post logs, and staged media?"
+    );
+    if (!ok) return;
+    try {
+      const res = await fetch("/api/auth/delete-account", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.detail || `Account deletion failed (HTTP ${res.status})`);
+      }
+      currentCreator = null;
+      isOwnerSession = false;
+      currentQuota = null;
+      youtubeStatus = { connected: false, configured: false };
+      whatsappStatus = { configured: false, authorized: false, connected: false };
+      try {
+        localStorage.removeItem("mehfil_custom_bg_dataurl");
+        localStorage.removeItem("mehfil_custom_overlay");
+      } catch (e) {}
+      await _clearClientRuntimeCaches();
+      await refreshSaasSession();
+      closeCreatorAccountDialog();
+      if (typeof showFavToast === "function") {
+        showFavToast("Your account data, tokens, and media have been deleted.", true);
+      }
+    } catch (err) {
+      if (typeof showErrorToast === "function") showErrorToast(err.message || "Could not delete account data.");
+    }
   }
 
   function handleMehfilAuthOrQuotaError(status, detail) {
@@ -591,9 +678,41 @@
     }
   }
 
+  function renderWhatsAppStatusUI() {
+    const allowedOwner = Boolean(isOwnerSession);
+    const configured = Boolean(allowedOwner && whatsappStatus && whatsappStatus.configured && whatsappStatus.authorized);
+    const connected = Boolean(configured && whatsappStatus && whatsappStatus.connected);
+    const card = document.getElementById("whatsappPublishDestCard");
+    const chk = document.getElementById("publishDestWaCheckbox");
+    const statusEl = document.getElementById("waPublishAccountStatus");
+    const badgeEl = document.getElementById("waPublishChannelBadge");
+
+    if (card) card.classList.toggle("hidden", !configured);
+    if (!configured && chk && chk.checked) {
+      chk.checked = false;
+    }
+    if (statusEl) {
+      if (!configured) {
+        statusEl.textContent = "Owner broadcast restricted";
+        statusEl.className = "text-[10px] font-mono text-[#7A6858] truncate";
+      } else if (connected) {
+        statusEl.textContent = "✅ Owner gateway connected • 9:16 MP4 (<16 MB)";
+        statusEl.className = "text-[10px] font-mono font-bold text-emerald-800 truncate";
+      } else {
+        statusEl.textContent = "⚠️ Channel configured (Gateway offline)";
+        statusEl.className = "text-[10px] font-mono font-semibold text-amber-800 truncate";
+      }
+    }
+    if (badgeEl) {
+      badgeEl.textContent = "Owner • 9:16 MP4";
+    }
+    onPublishDestinationToggle({ skipUserFlag: true });
+  }
+
   function onPublishDestinationToggle(opts = {}) {
     const igChk = document.getElementById("publishDestIgCheckbox");
     const ytChk = document.getElementById("publishDestYtCheckbox");
+    const waChk = document.getElementById("publishDestWaCheckbox");
     const ytFields = document.getElementById("ytPublishFieldsWrap");
     const btn = document.getElementById("igPublishSubmitBtn");
     const btnText = document.getElementById("publishSubmitBtnText");
@@ -603,17 +722,27 @@
 
     const useIg = Boolean(igChk && igChk.checked);
     const useYt = Boolean(ytChk && ytChk.checked);
+    const useWa = Boolean(isOwnerSession && waChk && waChk.checked && whatsappStatus?.configured && whatsappStatus?.authorized);
 
     if (ytFields) ytFields.classList.toggle("hidden", !useYt);
     if (useYt) autoPopulateYouTubeTitle({ force: false });
 
+    const targets = [];
+    if (useIg) targets.push("Instagram");
+    if (useYt) targets.push("YouTube");
+    if (useWa) targets.push("WhatsApp");
+
     if (btnText) {
-      if (useIg && useYt) btnText.textContent = "Publish to Instagram & YouTube";
-      else if (useYt) btnText.textContent = "Publish to YouTube Short";
-      else if (useIg) btnText.textContent = "Publish to Instagram";
-      else btnText.textContent = "Select Instagram or YouTube";
+      if (targets.length === 0) btnText.textContent = "Select a Destination";
+      else if (targets.length === 1) {
+        btnText.textContent = useWa ? "Publish to WhatsApp Channel" : (useYt ? "Publish to YouTube Short" : "Publish to Instagram");
+      } else if (targets.length === 2) {
+        btnText.textContent = `Publish to ${targets[0]} & ${targets[1]}`;
+      } else {
+        btnText.textContent = `Publish to ${targets[0]}, ${targets[1]} & ${targets[2]}`;
+      }
     }
-    if (btn) btn.disabled = !useIg && !useYt;
+    if (btn) btn.disabled = targets.length === 0;
   }
 
   function toggleIgPublishDrawer(forceOpen) {
@@ -629,7 +758,9 @@
       autoPopulateYouTubeTitle({ force: false });
       renderPublishAccountStatus();
       renderYouTubeStatusUI();
+      renderWhatsAppStatusUI();
       refreshYouTubeStatus();
+      if (isOwnerSession) refreshWhatsAppStatus();
     }
   }
 
@@ -685,19 +816,28 @@
     const resultCard = document.getElementById("igPublishResultCard");
     const igRow = document.getElementById("igPublishResultRow");
     const ytRow = document.getElementById("ytPublishResultRow");
+    const waRow = document.getElementById("waPublishResultRow");
     const igBadge = document.getElementById("igResultBadge");
     const ytBadge = document.getElementById("ytResultBadge");
+    const waBadge = document.getElementById("waResultBadge");
+    const waMsgBadge = document.getElementById("waMessageIdBadge");
     const ytLink = document.getElementById("ytPublishViewLink");
     const ytReauthBtn = document.getElementById("ytReauthQuickBtn");
 
     if (resultCard) resultCard.classList.add("hidden");
     if (igRow) igRow.classList.add("hidden");
     if (ytRow) ytRow.classList.add("hidden");
+    if (waRow) waRow.classList.add("hidden");
+    if (waMsgBadge) {
+      waMsgBadge.classList.add("hidden");
+      waMsgBadge.textContent = "";
+    }
 
     const pubIg = Boolean(document.getElementById("publishDestIgCheckbox")?.checked);
     const pubYt = Boolean(document.getElementById("publishDestYtCheckbox")?.checked);
-    if (!pubIg && !pubYt) {
-      if (typeof showErrorToast === "function") showErrorToast("Select Instagram Reels and/or YouTube Shorts to publish.");
+    const pubWa = Boolean(isOwnerSession && document.getElementById("publishDestWaCheckbox")?.checked && whatsappStatus?.configured && whatsappStatus?.authorized);
+    if (!pubIg && !pubYt && !pubWa) {
+      if (typeof showErrorToast === "function") showErrorToast("Select Instagram Reels, YouTube Shorts, or WhatsApp Channel to publish.");
       return;
     }
 
@@ -711,9 +851,9 @@
     const aspect = getSelectedCardAspectRatio();
     const showBadge = shouldIncludeBrandBadge();
 
-    const needsVideoReel = pubYt || mediaType === "REELS";
+    const needsVideoReel = pubYt || pubWa || mediaType === "REELS";
     if (needsVideoReel && !(typeof currentAudioUrl !== "undefined" && currentAudioUrl)) {
-      if (typeof showErrorToast === "function") showErrorToast("Recite the shayari first so voice + BGM audio exists for the Reel / Short.");
+      if (typeof showErrorToast === "function") showErrorToast("Recite the shayari first so voice + BGM audio exists for the Reel / Video.");
       return;
     }
 
@@ -752,7 +892,11 @@
       }
 
       if (statusBox) {
-        const targets = [pubIg ? "Instagram Reels" : "", pubYt ? "YouTube Shorts" : ""].filter(Boolean).join(" & ");
+        const targets = [
+          pubIg ? "Instagram Reels" : "",
+          pubYt ? "YouTube Shorts" : "",
+          pubWa ? "WhatsApp Channel" : "",
+        ].filter(Boolean).join(" • ");
         statusBox.textContent = `📤 2/2 Publishing concurrently to ${targets}...`;
       }
 
@@ -833,6 +977,38 @@
         });
       }
 
+      if (pubWa) {
+        const waCaptionParts = [];
+        if (caption) waCaptionParts.push(caption);
+        if (hashtags) waCaptionParts.push(hashtags);
+        if (!caption && scriptText) waCaptionParts.push(scriptText.slice(0, 600));
+        waCaptionParts.push("🎙️ Mehfil Voice Studio • https://mehfilvoicestudio.com");
+        const waPayload = {
+          videoUrl: stagedVideoUrl,
+          caption: waCaptionParts.filter(Boolean).join("\n\n"),
+          script_text: scriptText,
+          title: (scriptText.split("\n")[0] || "Mehfil Kalam").slice(0, 60),
+        };
+        publishJobs.push({
+          platform: "whatsapp",
+          promise: fetch("/api/whatsapp/publish", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(waPayload),
+          }).then(async (res) => {
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || (!data.ok && !data.success)) {
+              const err = new Error(data.detail || `WhatsApp failed (HTTP ${res.status})`);
+              err.status = res.status;
+              err.code = data.code || "";
+              throw err;
+            }
+            return data;
+          }),
+        });
+      }
+
       const settled = await Promise.allSettled(publishJobs.map(j => j.promise));
       let successCount = 0;
       let failCount = 0;
@@ -904,13 +1080,40 @@
             if (ytLink) ytLink.classList.add("hidden");
             if (ytReauthBtn) ytReauthBtn.classList.toggle("hidden", !isReauth);
           }
+        } else if (plat === "whatsapp") {
+          if (waRow) waRow.classList.remove("hidden");
+          if (resItem.status === "fulfilled") {
+            successCount += 1;
+            const data = resItem.value;
+            if (waBadge) {
+              waBadge.textContent = "🎉 Broadcasted to WhatsApp Channel!";
+              waBadge.className = "text-xs font-mono font-bold text-emerald-900";
+            }
+            if (waMsgBadge) {
+              waMsgBadge.textContent = data.messageId ? `ID: ${data.messageId}` : "Broadcast sent";
+              waMsgBadge.classList.remove("hidden");
+            }
+          } else {
+            failCount += 1;
+            const msg = resItem.reason?.message || "WhatsApp publish failed.";
+            if (waBadge) {
+              waBadge.textContent = `⚠️ WhatsApp: ${msg}`;
+              waBadge.className = "text-xs font-mono font-bold text-red-700";
+            }
+            if (waMsgBadge) waMsgBadge.classList.add("hidden");
+            if (resItem.reason?.status === 401) {
+              handleMehfilAuthOrQuotaError(401, msg);
+            }
+          }
         }
       });
 
       if (resultCard) resultCard.classList.remove("hidden");
       if (statusBox) {
         if (successCount > 0 && failCount === 0) {
-          statusBox.textContent = `✅ Published cleanly to ${successCount === 2 ? "Instagram & YouTube" : "selected platform"}!`;
+          statusBox.textContent = successCount > 1
+            ? `✅ Published cleanly across all ${successCount} selected platforms!`
+            : "✅ Published cleanly to selected platform!";
         } else if (successCount > 0) {
           statusBox.textContent = "⚠️ Completed with partial success — check status badges below.";
         } else {
@@ -921,7 +1124,7 @@
       await refreshSaasSession();
       if (successCount > 0 && typeof showFavToast === "function") {
         showFavToast(
-          successCount === 2 ? "🚀 Published live to Instagram & YouTube Shorts!" : "🚀 Publish completed!",
+          successCount > 1 ? `🚀 Published live to ${successCount} platforms!` : "🚀 Publish completed!",
           true
         );
       } else if (failCount > 0 && successCount === 0 && typeof showErrorToast === "function") {
@@ -963,12 +1166,14 @@
   window.closeCreatorAccountDialog = closeCreatorAccountDialog;
   window.startInstagramLogin = startInstagramLogin;
   window.signOutStudioAuth = signOutStudioAuth;
+  window.deleteMyAccountData = deleteMyAccountData;
   window.handleMehfilAuthOrQuotaError = handleMehfilAuthOrQuotaError;
   window.toggleIgPublishDrawer = toggleIgPublishDrawer;
   window.generateContentStudioCaption = generateContentStudioCaption;
   window.submitPublishToInstagram = submitDualPublish;
   window.submitDualPublish = submitDualPublish;
   window.refreshYouTubeStatus = refreshYouTubeStatus;
+  window.refreshWhatsAppStatus = refreshWhatsAppStatus;
   window.isYouTubeConnected = isYouTubeConnected;
   window.startYouTubeLogin = startYouTubeLogin;
   window.disconnectYouTube = disconnectYouTube;

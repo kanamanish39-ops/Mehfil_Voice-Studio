@@ -15,10 +15,10 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from backend.config import EXPORTS_DIR, FFMPEG_PATH, OUTPUT_STATIC_DIR, STATIC_DIR, setup_ffmpeg
 
@@ -59,8 +59,11 @@ def _decode_frame_data_url(frame_data_url: str, target_png: Path) -> None:
         raise ValueError("Decoded image frame is empty or exceeds 20 MB limit.")
 
     try:
-        with Image.open(io.BytesIO(img_bytes)) as img:
-            rgb_img = img.convert("RGB")
+        with Image.open(io.BytesIO(img_bytes)) as raw_img:
+            transposed = ImageOps.exif_transpose(raw_img)
+            converted = transposed.convert("RGB")
+            rgb_img = Image.new("RGB", converted.size)
+            rgb_img.paste(converted)
             if rgb_img.size != (1080, 1920):
                 rgb_img = rgb_img.resize((1080, 1920), Image.Resampling.LANCZOS)
             rgb_img.save(str(target_png), format="PNG", optimize=False)
@@ -71,15 +74,21 @@ def _decode_frame_data_url(frame_data_url: str, target_png: Path) -> None:
 _SAFE_AUDIO_NAME_RE = re.compile(r"^[a-zA-Z0-9._-]{3,128}\.(mp3|wav|m4a|aac|ogg)$", re.IGNORECASE)
 
 
-def _resolve_audio_path(audio_url: str) -> Path:
+def _resolve_audio_path(audio_url: str, *, owner_user_id: Optional[str] = None) -> Path:
     """
-    Safely maps /static/output/..., /exports/..., or R2 HTTPS audio URLs to a
-    validated local file path, hydrating from Cloudflare R2 when Vercel routes
-    the export/publish call to a different stateless instance.
+    Safely maps /static/output/..., /exports/..., or caller-owned R2 HTTPS audio
+    URLs to a validated local file path, hydrating from Cloudflare R2 when Vercel
+    routes the export/publish call to a different stateless instance.
     """
     import os
     import requests
-    from backend.services.r2_storage import is_allowed_staged_media_url, is_r2_configured
+    from backend.services.r2_storage import (
+        is_allowed_staged_media_url,
+        is_r2_configured,
+        opaque_user_hash,
+        validate_user_owned_r2_url,
+    )
+    from backend.services.security_logger import redact_sensitive_text
 
     raw = (audio_url or "").strip()
     if not raw:
@@ -89,6 +98,13 @@ def _resolve_audio_path(audio_url: str) -> Path:
     safe_name = Path(parsed.path).name
     if not safe_name or safe_name in (".", "..") or not _SAFE_AUDIO_NAME_RE.fullmatch(safe_name):
         raise ValueError("Invalid audio_url filename.")
+
+    if raw.lower().startswith(("http://", "https://")) and owner_user_id:
+        ok, status_code, reason = validate_user_owned_r2_url(raw, user_id=owner_user_id, allow_local_offline=False)
+        if not ok:
+            if status_code == 403:
+                raise PermissionError(reason)
+            raise ValueError(reason)
 
     candidates = [
         OUTPUT_STATIC_DIR / safe_name,
@@ -104,9 +120,14 @@ def _resolve_audio_path(audio_url: str) -> Path:
     if is_r2_configured():
         r2_pub = (os.environ.get("R2_PUBLIC_URL") or "").strip().rstrip("/")
         if r2_pub:
-            default_r2 = f"{r2_pub}/audio/{safe_name}"
-            if is_allowed_staged_media_url(default_r2) and default_r2 not in r2_candidates:
-                r2_candidates.append(default_r2)
+            if owner_user_id:
+                user_r2 = f"{r2_pub}/users/{opaque_user_hash(owner_user_id)}/{safe_name}"
+                if is_allowed_staged_media_url(user_r2) and user_r2 not in r2_candidates:
+                    r2_candidates.append(user_r2)
+            else:
+                default_r2 = f"{r2_pub}/audio/{safe_name}"
+                if is_allowed_staged_media_url(default_r2) and default_r2 not in r2_candidates:
+                    r2_candidates.append(default_r2)
 
     for r2_url in r2_candidates:
         try:
@@ -119,7 +140,7 @@ def _resolve_audio_path(audio_url: str) -> Path:
                 tmp_target.replace(target)
                 return target
         except Exception as exc:
-            print(f"[REEL-EXPORT-WARN] Could not hydrate audio from R2 ({r2_url}): {exc}")
+            print(f"[REEL-EXPORT-WARN] Could not hydrate audio from R2: {redact_sensitive_text(exc)}")
 
     raise FileNotFoundError(f"Master audio file '{safe_name}' not found on server. Please recite again.")
 
@@ -142,6 +163,7 @@ def export_reel_mp4(
     audio_url: str,
     accent_color: str = "#9A3412",
     include_waveform: bool = True,
+    owner_user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Combines a 1080x1920 canvas PNG frame with mastered 44.1kHz speech+BGM audio into a
@@ -150,7 +172,7 @@ def export_reel_mp4(
     from pydub import AudioSegment
 
     ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
-    audio_path = _resolve_audio_path(audio_url)
+    audio_path = _resolve_audio_path(audio_url, owner_user_id=owner_user_id)
     ff_color = _sanitize_ffmpeg_color(accent_color)
     audio_ext = audio_path.suffix.lstrip(".").lower() or None
     with open(audio_path, "rb") as _af:
@@ -197,7 +219,8 @@ def export_reel_mp4(
             "-g", "24",
             "-force_key_frames", "expr:eq(n,0)",
             "-c:a", "aac",
-            "-b:a", "192k",
+            "-b:a", "160k",
+            "-ac", "2",
             "-ar", "44100",
             "-movflags", "+faststart",
             "-t", f"{audio_dur_sec:.3f}",

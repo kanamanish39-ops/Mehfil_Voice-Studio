@@ -29,11 +29,14 @@ from backend.config import (
 OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
 from backend.emotion_engine import (
     apply_human_phrase_expression,
+    apply_kavya_signature_mastering,
     compute_emotion_prosody,
+    compute_kavya_signature_prosody,
     create_emotional_pause_segment,
     get_emotion_acoustic_profile,
     get_emotion_pause_timings,
     get_emotion_profile,
+    get_kavya_signature_pause_timings,
     resolve_emotion_key,
     shape_line_for_recitation_method,
 )
@@ -197,23 +200,23 @@ def cleanup_stale_exports(exports_dir: Path = EXPORTS_DIR, max_age_seconds: int 
 # Ensure ffmpeg
 setup_ffmpeg()
 
-def strip_dead_air_silence(segment: AudioSegment, keep_tail_ms: int = 42, silence_thresh: int = -46) -> AudioSegment:
+def strip_dead_air_silence(segment: AudioSegment, keep_tail_ms: int = 90, silence_thresh: int = -48) -> AudioSegment:
     """
-    Trims dead air silence tightly at phrase boundaries so multi-line poetic stitches
-    never accumulate stacked millisecond lags, while preserving a 42ms natural room tail
-    so closing Hindi/Urdu consonants (ज़, फ़, स, हैं) never clip.
+    Strips only true dead silence (below -48dB) while preserving a 90ms natural
+    room tail at the end of every line so closing Hindi/Urdu consonants (ज़, फ़, स, हैं)
+    and Kavya's delicate vocal decay never clip.
     """
-    if len(segment) <= 80:
+    if len(segment) <= 100:
         return segment
     try:
-        ranges = detect_nonsilent(segment, min_silence_len=40, silence_thresh=silence_thresh)
+        ranges = detect_nonsilent(segment, min_silence_len=60, silence_thresh=silence_thresh)
         if ranges:
-            start_ms = max(0, ranges[0][0] - 8)
+            start_ms = max(0, ranges[0][0] - 25)
             end_ms = min(len(segment), ranges[-1][1] + keep_tail_ms)
             if end_ms > start_ms:
                 trimmed = segment[start_ms:end_ms]
-                fade_in_len = min(8, len(trimmed) // 4)
-                fade_out_len = min(14, len(trimmed) // 4)
+                fade_in_len = min(15, len(trimmed) // 4)
+                fade_out_len = min(25, len(trimmed) // 4)
                 if fade_in_len > 0 and fade_out_len > 0:
                     trimmed = trimmed.fade_in(fade_in_len).fade_out(fade_out_len)
                 return trimmed
@@ -530,10 +533,10 @@ async def synthesize_phrase_edge_tts(
 
         spliced = _splice_khul_onsets_pcm(target_pcm, donor_pcm, t_wbs, d_wbs, khul_plan)
         if spliced is not None:
-            return strip_dead_air_silence(spliced, keep_tail_ms=42, silence_thresh=-46)
+            return strip_dead_air_silence(spliced, keep_tail_ms=90, silence_thresh=-48)
         if want_emp_wb:
             target_pcm = _apply_emphasis_micro_breath_pcm(target_pcm, t_wbs, emphasis_words or [])
-        return strip_dead_air_silence(target_pcm, keep_tail_ms=42, silence_thresh=-46)
+        return strip_dead_air_silence(target_pcm, keep_tail_ms=90, silence_thresh=-48)
 
     audio_bytes, wbs = await _collect_edge_tts_stream(
         text, voice, rate_str, pitch_str, safe_volume_str, want_wb=want_emp_wb, max_retries=max_retries
@@ -541,7 +544,7 @@ async def synthesize_phrase_edge_tts(
     raw_segment = standardize_pcm_44100_mono(audio_bytes, input_format="mp3")
     if want_emp_wb and wbs:
         raw_segment = _apply_emphasis_micro_breath_pcm(raw_segment, wbs, emphasis_words or [])
-    return strip_dead_air_silence(raw_segment, keep_tail_ms=42, silence_thresh=-46)
+    return strip_dead_air_silence(raw_segment, keep_tail_ms=90, silence_thresh=-48)
 
 
 def _splice_khul_onsets_pcm(
@@ -760,7 +763,7 @@ def compute_tts_cache_key(
         "retune": bool(retune_phonetics),
         "flow_director": bool(flow_director_enabled),
         "spelling_sig": str(spelling_override_signature or ""),
-        "emotion_ver": "human_v4_fluid",
+    "kavya_ver_tag": "kavya_soprano_v4" if "kavya-mehfil" in str(voice_id or "").lower() else ("kavya_sig_v5" if "kavya" in str(voice_id or "").lower() else "human_v4_fluid"),
     }
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     return digest[:20]
@@ -808,9 +811,34 @@ async def synthesize_single_pass(
     last_pause_mult = compute_emotion_prosody(emotion_key, emotion_intensity).pause_mult
 
     from backend.poetry_voice_trainer import is_kavya_persona, prepare_text_for_voice
+    from backend.kavya_profile import (
+        KAVYA_PROFILE,
+        _is_forbidden_kavya_actor,
+        apply_kavya_talaffuz,
+        equalize_kavya_segments_cadence,
+        is_kavya_mehfil_voice,
+        resolve_kavya_single_actor,
+    )
     from backend.voice_profiles import get_voice_acoustic_profile
 
     synth_profile_info = voice_info
+    is_kavya_mehfil = bool(
+        is_kavya_mehfil_voice(synth_profile_info)
+        or is_kavya_mehfil_voice(voice_info)
+        or is_kavya_mehfil_voice(requested_voice_key)
+    )
+    is_kavya_voice = (not is_kavya_mehfil) and bool(
+        is_kavya_persona(synth_profile_info)
+        or is_kavya_persona(voice_info)
+        or is_kavya_persona(requested_voice_key)
+    )
+    kavya_mehfil_timeline: List[Tuple[str, Any, Optional[str], bool]] = []
+    if is_kavya_mehfil:
+        assembled_audio = AudioSegment.silent(duration=80, frame_rate=44100).set_channels(1)
+        if _is_forbidden_kavya_actor(actual_voice):
+            actual_voice = resolve_kavya_single_actor(KAVYA_PROFILE.actor_priority)
+    elif is_kavya_voice:
+        assembled_audio = AudioSegment.silent(duration=200, frame_rate=44100).set_channels(1)
     if synth_profile_info.get("engine") in ("local_veena", "local_svara"):
         from backend.local_indic_tts import is_local_indic_tts_available
 
@@ -822,7 +850,7 @@ async def synthesize_single_pass(
             locale = str(synth_profile_info.get("locale") or locale)
 
     resolved_synth_emotion = resolve_emotion_key(emotion_key)
-    if resolved_synth_emotion == "neutral" and synth_profile_info.get("engine") in ("local_veena", "local_svara") and not (
+    if (is_kavya_voice or resolved_synth_emotion == "neutral") and synth_profile_info.get("engine") in ("local_veena", "local_svara") and not (
         bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"
     ):
         units = _coalesce_local_enjambed_couplets(units, source_script=source_script)
@@ -840,6 +868,111 @@ async def synthesize_single_pass(
     last_affect: Optional[Dict[str, Any]] = None
     last_stanza_progress: Optional[float] = None
     last_phrase_hint: str = ""
+    last_is_misra_e_sani: bool = False
+
+    def _split_kavya_midline_breaths(phrase_text: str) -> List[str]:
+        """Splits Kavya lines only on explicit mid-line ellipses (... / …) or dashes (— / –) for 350ms breath breaks."""
+        parts = [p.strip() for p in re.split(r"\s*(?:\.{3,}|…|[—–])\s*", phrase_text or "") if p.strip()]
+        if len(parts) <= 1:
+            return [phrase_text]
+        out: List[str] = []
+        for s_idx, part in enumerate(parts):
+            if s_idx < len(parts) - 1 and not re.search(r"[,।?!…\.]$", part):
+                out.append(f"{part},")
+            else:
+                out.append(part)
+        return out
+
+    async def _synthesize_kavya_or_standard_clause(
+        clause_text: str,
+        *,
+        is_misra_e_sani: bool,
+        hint_line: str,
+        raw_bridge_line: str,
+        line_speed: float,
+        line_pitch: int,
+        rate_str: str,
+        pitch_str: str,
+        vol_str: str,
+        prosody_res: Any,
+        log_voice_id: str,
+        micro_breath_words: List[str],
+        allow_micro_breath: bool,
+    ) -> Tuple[AudioSegment, bool]:
+        nonlocal actual_voice, render_proof_logged
+        use_xtts_runtime = bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"
+        from backend.talaffuz_tutor import assert_native_recitation_script
+        _gate_target = "urdu" if (str(locale).startswith("ur-") or str(actual_voice).startswith("ur-")) else "hindi"
+        clause_text, _ = assert_native_recitation_script(
+            clause_text,
+            target_script=_gate_target,
+            agent_id=str(log_voice_id or actual_voice),
+            source_context=raw_bridge_line or clause_text,
+        )
+        if use_xtts_runtime:
+            raise RuntimeError("XTTS path handled by main phrase branch")
+        if synth_profile_info.get("engine") in ("local_veena", "local_svara"):
+            from backend.local_indic_tts import (
+                apply_clean_atempo,
+                is_local_indic_tts_available,
+                synthesize_with_local_indic_llm,
+            )
+            if not is_local_indic_tts_available():
+                raise RuntimeError("Local Indic runtime unavailable in clause branch")
+            local_eng = str(synth_profile_info.get("engine"))
+            family = "veena" if local_eng == "local_veena" else "svara"
+            clause_text, _ = assert_native_recitation_script(
+                clause_text,
+                target_script="hindi",
+                agent_id=str(log_voice_id or actual_voice),
+                source_context=raw_bridge_line or clause_text,
+            )
+            if not render_proof_logged:
+                print(
+                    f"[RENDER-PROOF] voice_id={log_voice_id} -> "
+                    f"actual_engine={local_eng} | actual_actor={actual_voice} | "
+                    f"chars={len(clause_text)} | speed={effective_speed:.2f}x | emotion={emotion_key}"
+                )
+                render_proof_logged = True
+            seg = await asyncio.to_thread(
+                synthesize_with_local_indic_llm,
+                family=family,
+                speaker=actual_voice,
+                text=clause_text,
+                emotion_key=emotion_key,
+            )
+            local_tempo = float(prosody_res.xtts_speed) if is_kavya_voice else line_speed
+            seg = apply_clean_atempo(seg, local_tempo)
+            return strip_dead_air_silence(seg, keep_tail_ms=90, silence_thresh=-48), True
+
+        if actual_voice.startswith("en-IN"):
+            actual_voice = "ur-IN-GulNeural" if any(t in log_voice_id.lower() for t in ("meera", "neerja", "ananya", "female", "gul")) else "ur-IN-SalmanNeural"
+        _edge_target = "urdu" if actual_voice.startswith("ur-") else "hindi"
+        clause_text, _ = assert_native_recitation_script(
+            clause_text,
+            target_script=_edge_target,
+            agent_id=actual_voice,
+            source_context=raw_bridge_line or clause_text,
+        )
+        if not render_proof_logged:
+            print(
+                f"[RENDER-PROOF] voice_id={log_voice_id} -> "
+                f"actual_engine=edge-tts | actual_actor={actual_voice} | "
+                f"chars={len(clause_text)} | rate={rate_str} | pitch={pitch_str} | vol={vol_str}"
+            )
+            render_proof_logged = True
+        seg = await synthesize_phrase_edge_tts(
+            text=clause_text,
+            voice=actual_voice,
+            rate_str=rate_str,
+            pitch_str=pitch_str,
+            volume_str=vol_str,
+            is_misra_e_sani=is_misra_e_sani,
+            source_text=hint_line or clause_text,
+            emphasis_words=micro_breath_words,
+            enable_micro_breath=allow_micro_breath,
+        )
+        return seg, False
 
     for unit in units:
         utype = unit.get("type")
@@ -852,11 +985,24 @@ async def synthesize_single_pass(
             hint_line = src_lines[phrase_idx] if use_paired_src else (source_script or "")
             phrase_idx += 1
             is_misra_e_sani = unit.get("is_misra_e_sani", False)
+            last_is_misra_e_sani = bool(is_misra_e_sani)
+            has_following_line = (phrase_idx < phrase_units_total)
 
             t_ph0 = time.perf_counter()
-            if is_kavya_persona(synth_profile_info) or is_kavya_persona(voice_info):
-                # Guardrail: keep Kavya's model ID, pitch, rate, & FFmpeg mastering chain untouched,
-                # while ensuring the text entering her synthesizer is strictly NFC Dotted Devanagari (no Hinglish TTS).
+            if is_kavya_mehfil:
+                from backend.phonetic_memory import apply_pronunciation_memory
+                tts_candidate = str(unit.get("tts_text") or text)
+                raw_clean = apply_kavya_talaffuz(re.sub(r"\s+", " ", tts_candidate).strip())
+                prepared_text, mem_applied = apply_pronunciation_memory(
+                    raw_clean,
+                    increment_usage=False,
+                    target_script="hindi",
+                    vocalize_urdu=False,
+                )
+                applied_fixes = list(mem_applied or [])
+            elif is_kavya_voice:
+                # Restored Signature Studio Kavya phrasing:
+                # Stage 1-3 Talaffuz NFC Nuqta cleanup + misra 1 comma lift / misra 2 purna-viram cadence
                 from backend.talaffuz_tutor import PoetryTalaffuzTutor, assert_native_recitation_script
                 kavya_prep = PoetryTalaffuzTutor.prepare(
                     text,
@@ -866,8 +1012,18 @@ async def synthesize_single_pass(
                     is_misra_e_sani=is_misra_e_sani,
                     retune_phonetics=use_retune_phonetics,
                 )
+                k_text = re.sub(r"\s+", " ", (kavya_prep["final_text"] or "").strip())
+                if k_text:
+                    if (not is_misra_e_sani) and has_following_line:
+                        if not re.search(r"[?؟!…]$|\.{2,}$", k_text):
+                            k_core = re.sub(r"[,،।\.۔]+$", "", k_text).strip()
+                            k_text = f"{k_core},"
+                    else:
+                        if not re.search(r"[?؟!…]$|\.{2,}$", k_text):
+                            k_core = re.sub(r"[,،।\.۔]+$", "", k_text).strip()
+                            k_text = f"{k_core}।"
                 prepared_text, _ = assert_native_recitation_script(
-                    kavya_prep["final_text"],
+                    k_text,
                     target_script="hindi",
                     agent_id=str(synth_profile_info.get("id") or "veena-kavya"),
                     source_context=hint_line or text,
@@ -883,15 +1039,15 @@ async def synthesize_single_pass(
                     retune_phonetics=use_retune_phonetics,
                 )
                 applied_fixes = prep_meta.get("phonetic_fixes") or []
-            if synth_profile_info.get("engine") not in ("local_veena", "local_svara") and not (
-                bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"
-            ):
-                prepared_text = shape_line_for_recitation_method(
-                    prepared_text,
-                    emotion_key=emotion_key,
-                    is_misra_e_sani=is_misra_e_sani,
-                    intensity_key=emotion_intensity
-                )
+                if synth_profile_info.get("engine") not in ("local_veena", "local_svara") and not (
+                    bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"
+                ):
+                    prepared_text = shape_line_for_recitation_method(
+                        prepared_text,
+                        emotion_key=emotion_key,
+                        is_misra_e_sani=is_misra_e_sani,
+                        intensity_key=emotion_intensity
+                    )
             phonetic_total_ms += (time.perf_counter() - t_ph0) * 1000.0
             if applied_fixes:
                 all_applied_phonetics.extend(applied_fixes)
@@ -919,30 +1075,67 @@ async def synthesize_single_pass(
                 if use_paired_src
                 else (src_lines[min(phrase_idx - 1, len(src_lines) - 1)] if src_lines else text)
             )
-            prosody_res = compute_emotion_prosody(
-                emotion_key=emotion_key,
-                intensity_key=emotion_intensity,
-                is_misra_e_sani=is_misra_e_sani,
-                base_rate=v_rate + flow_rate_off,
-                base_pitch=v_pitch + flow_pitch_off,
-                manual_speed=line_speed,
-                manual_pitch=line_pitch,
-                base_vol=0,
-                text_hint=raw_bridge_line or text,
-                clause_index=int(unit.get("clause_index", 0) or 0),
-                clause_count=int(unit.get("clause_count", 1) or 1),
-                stanza_index=int(unit.get("stanza_index", 0) or 0),
-                total_stanzas=int(unit.get("total_stanzas", 1) or 1),
-            )
+            if is_kavya_mehfil:
+                k_rate_str = str(unit.get("rate_str") or KAVYA_PROFILE.base_rate_str)
+                k_pitch_str = str(unit.get("pitch_str") or KAVYA_PROFILE.pitch_for_misra(is_misra_e_sani=is_misra_e_sani)[1])
+                k_vol_val = int(unit["volume"]) if unit.get("volume") is not None else KAVYA_PROFILE.base_volume
+                k_vol_str = str(unit.get("volume_str") or KAVYA_PROFILE.base_volume_str)
+                k_rate_val = int(unit["rate"]) if unit.get("rate") is not None else KAVYA_PROFILE.base_rate
+                k_pitch_val = int(unit["pitch"]) if unit.get("pitch") is not None else KAVYA_PROFILE.base_pitch
+                prosody_res = compute_emotion_prosody(
+                    emotion_key="neutral",
+                    intensity_key="balanced",
+                    is_misra_e_sani=is_misra_e_sani,
+                    base_rate=k_rate_val,
+                    base_pitch=k_pitch_val,
+                    manual_speed=1.0,
+                    manual_pitch=0,
+                    base_vol=k_vol_val,
+                )
+                rate_str_override_kavya_mehfil = (k_rate_str, k_pitch_str, k_vol_str)
+            elif is_kavya_voice:
+                rate_str_override_kavya_mehfil = None
+                prosody_res = compute_kavya_signature_prosody(
+                    emotion_key=emotion_key,
+                    intensity_key=emotion_intensity,
+                    is_misra_e_sani=is_misra_e_sani,
+                    base_rate=v_rate,
+                    base_pitch=v_pitch,
+                    manual_speed=line_speed,
+                    manual_pitch=line_pitch,
+                    base_vol=0,
+                )
+            else:
+                rate_str_override_kavya_mehfil = None
+                prosody_res = compute_emotion_prosody(
+                    emotion_key=emotion_key,
+                    intensity_key=emotion_intensity,
+                    is_misra_e_sani=is_misra_e_sani,
+                    base_rate=v_rate + flow_rate_off,
+                    base_pitch=v_pitch + flow_pitch_off,
+                    manual_speed=line_speed,
+                    manual_pitch=line_pitch,
+                    base_vol=0,
+                    text_hint=raw_bridge_line or text,
+                    clause_index=int(unit.get("clause_index", 0) or 0),
+                    clause_count=int(unit.get("clause_count", 1) or 1),
+                    stanza_index=int(unit.get("stanza_index", 0) or 0),
+                    total_stanzas=int(unit.get("total_stanzas", 1) or 1),
+                )
             micro_breath_words = list(unit.get("micro_breaths_before") or [])
             allow_micro_breath = bool(
                 flow_director_enabled
                 and micro_breath_words
-                and not (is_kavya_persona(synth_profile_info) and resolved_synth_emotion == "neutral")
+                and not is_kavya_voice
+                and not is_kavya_mehfil
             )
-            rate_str = prosody_res.rate_str
-            pitch_str = prosody_res.pitch_str
-            vol_str = getattr(prosody_res, "vol_str", "+0%")
+            rate_str = rate_str_override_kavya_mehfil[0] if rate_str_override_kavya_mehfil else prosody_res.rate_str
+            pitch_str = rate_str_override_kavya_mehfil[1] if rate_str_override_kavya_mehfil else prosody_res.pitch_str
+            vol_str = (
+                rate_str_override_kavya_mehfil[2]
+                if (rate_str_override_kavya_mehfil and len(rate_str_override_kavya_mehfil) > 2)
+                else getattr(prosody_res, "vol_str", "+0%")
+            )
             last_pause_mult = prosody_res.pause_mult
             last_affect = getattr(prosody_res, "affect", None) or None
             if last_affect is not None:
@@ -1021,70 +1214,146 @@ async def synthesize_single_pass(
 
                     fb_meta = resolve_local_indic_cloud_fallback(synth_profile_info, script_text=raw_bridge_line or text)
                     fb_voice = str(fb_meta["synthesis_voice_id"])
-                    fb_text, _ = prepare_text_for_voice(
-                        raw_bridge_line or text,
-                        fb_meta,
-                        apply_memory=True,
-                        increment_memory_usage=False,
-                        is_misra_e_sani=is_misra_e_sani,
-                        retune_phonetics=use_retune_phonetics,
-                    )
-                    fb_text = fb_text[0] if isinstance(fb_text, tuple) else fb_text
-                    fb_text = shape_line_for_recitation_method(
-                        fb_text,
-                        emotion_key=emotion_key,
-                        is_misra_e_sani=is_misra_e_sani,
-                        intensity_key=emotion_intensity,
-                    )
                     fb_target = "urdu" if fb_voice.startswith("ur-") else "hindi"
+                    if is_kavya_voice and fb_target == "hindi":
+                        fb_text = prepared_text
+                    else:
+                        fb_text, _ = prepare_text_for_voice(
+                            raw_bridge_line or text,
+                            fb_meta,
+                            apply_memory=True,
+                            increment_memory_usage=False,
+                            is_misra_e_sani=is_misra_e_sani,
+                            retune_phonetics=use_retune_phonetics,
+                        )
+                        fb_text = fb_text[0] if isinstance(fb_text, tuple) else fb_text
+                        if not is_kavya_voice:
+                            fb_text = shape_line_for_recitation_method(
+                                fb_text,
+                                emotion_key=emotion_key,
+                                is_misra_e_sani=is_misra_e_sani,
+                                intensity_key=emotion_intensity,
+                            )
                     fb_text, _ = assert_native_recitation_script(
                         fb_text,
                         target_script=fb_target,
                         agent_id=fb_voice,
                         source_context=raw_bridge_line or text,
                     )
-                    phrase_audio = await synthesize_phrase_edge_tts(
-                        text=fb_text,
-                        voice=fb_voice,
-                        rate_str=rate_str,
-                        pitch_str=pitch_str,
-                        volume_str=vol_str,
-                        source_text=raw_bridge_line,
-                    )
-                    phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=42, silence_thresh=-46)
-                else:
-                    local_eng = str(synth_profile_info.get("engine"))
-                    family = "veena" if local_eng == "local_veena" else "svara"
-                    prepared_text, _ = assert_native_recitation_script(
-                        prepared_text,
-                        target_script="hindi",
-                        agent_id=str(log_voice_id or actual_voice),
-                        source_context=raw_bridge_line or text,
-                    )
-                    print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{prepared_text}"')
-                    if not render_proof_logged:
-                        print(
-                            f"[RENDER-PROOF] voice_id={log_voice_id} -> "
-                            f"actual_engine={local_eng} | actual_actor={actual_voice} | "
-                            f"text_sent={prepared_text[:60]} | speed={effective_speed:.2f}x | emotion={emotion_key}"
+                    fb_subclauses = _split_kavya_midline_breaths(fb_text) if is_kavya_voice else [fb_text]
+                    if len(fb_subclauses) > 1:
+                        if os.environ.get("MEHFIL_DEBUG_AUDIO_TEXT") == "1":
+                            print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{" [350ms] ".join(fb_subclauses)}"')
+                        stitched_fb = AudioSegment.empty()
+                        for sub_i, sub_txt in enumerate(fb_subclauses):
+                            sub_txt, _ = assert_native_recitation_script(
+                                sub_txt,
+                                target_script=fb_target,
+                                agent_id=fb_voice,
+                                source_context=raw_bridge_line or sub_txt,
+                            )
+                            if not render_proof_logged:
+                                print(
+                                    f"[RENDER-PROOF] voice_id={log_voice_id} -> "
+                                    f"actual_engine=edge-tts | actual_actor={fb_voice} | "
+                                    f"chars={len(sub_txt)} | rate={rate_str} | pitch={pitch_str} | vol={vol_str}"
+                                )
+                                render_proof_logged = True
+                            sub_seg = await synthesize_phrase_edge_tts(
+                                text=sub_txt,
+                                voice=fb_voice,
+                                rate_str=rate_str,
+                                pitch_str=pitch_str,
+                                volume_str=vol_str,
+                                source_text=raw_bridge_line or sub_txt,
+                            )
+                            sub_seg = sub_seg.set_frame_rate(44100).set_channels(1)
+                            stitched_fb = sub_seg if sub_i == 0 else (stitched_fb + sub_seg)
+                            if sub_i < len(fb_subclauses) - 1:
+                                stitched_fb = stitched_fb + AudioSegment.silent(duration=350, frame_rate=44100).set_channels(1)
+                        phrase_audio = stitched_fb
+                    else:
+                        if os.environ.get("MEHFIL_DEBUG_AUDIO_TEXT") == "1":
+                            print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{fb_text}"')
+                        if not render_proof_logged:
+                            print(
+                                f"[RENDER-PROOF] voice_id={log_voice_id} -> "
+                                f"actual_engine=edge-tts | actual_actor={fb_voice} | "
+                                f"chars={len(fb_text)} | rate={rate_str} | pitch={pitch_str} | vol={vol_str}"
+                            )
+                            render_proof_logged = True
+                        phrase_audio = await synthesize_phrase_edge_tts(
+                            text=fb_text,
+                            voice=fb_voice,
+                            rate_str=rate_str,
+                            pitch_str=pitch_str,
+                            volume_str=vol_str,
+                            source_text=raw_bridge_line,
                         )
-                        render_proof_logged = True
-                    phrase_audio = await asyncio.to_thread(
-                        synthesize_with_local_indic_llm,
-                        family=family,
-                        speaker=actual_voice,
-                        text=prepared_text,
-                        emotion_key=emotion_key,
-                    )
-                    phrase_audio = apply_clean_atempo(phrase_audio, line_speed)
-                    phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=42, silence_thresh=-46)
+                    phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=90, silence_thresh=-48)
+                else:
+                    kavya_subclauses = _split_kavya_midline_breaths(prepared_text) if is_kavya_voice else [prepared_text]
+                    if len(kavya_subclauses) > 1:
+                        if os.environ.get("MEHFIL_DEBUG_AUDIO_TEXT") == "1":
+                            print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{" [350ms] ".join(kavya_subclauses)}"')
+                        stitched_sub = AudioSegment.empty()
+                        for sub_i, sub_txt in enumerate(kavya_subclauses):
+                            sub_seg, _ = await _synthesize_kavya_or_standard_clause(
+                                sub_txt,
+                                is_misra_e_sani=is_misra_e_sani,
+                                hint_line=hint_line,
+                                raw_bridge_line=raw_bridge_line,
+                                line_speed=line_speed,
+                                line_pitch=line_pitch,
+                                rate_str=rate_str,
+                                pitch_str=pitch_str,
+                                vol_str=vol_str,
+                                prosody_res=prosody_res,
+                                log_voice_id=log_voice_id,
+                                micro_breath_words=micro_breath_words,
+                                allow_micro_breath=allow_micro_breath,
+                            )
+                            sub_seg = sub_seg.set_frame_rate(44100).set_channels(1)
+                            stitched_sub = sub_seg if sub_i == 0 else (stitched_sub + sub_seg)
+                            if sub_i < len(kavya_subclauses) - 1:
+                                stitched_sub = stitched_sub + AudioSegment.silent(duration=350, frame_rate=44100).set_channels(1)
+                        phrase_audio = stitched_sub
+                    else:
+                        local_eng = str(synth_profile_info.get("engine"))
+                        family = "veena" if local_eng == "local_veena" else "svara"
+                        prepared_text, _ = assert_native_recitation_script(
+                            prepared_text,
+                            target_script="hindi",
+                            agent_id=str(log_voice_id or actual_voice),
+                            source_context=raw_bridge_line or text,
+                        )
+                        if os.environ.get("MEHFIL_DEBUG_AUDIO_TEXT") == "1":
+                            print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{prepared_text}"')
+                        if not render_proof_logged:
+                            print(
+                                f"[RENDER-PROOF] voice_id={log_voice_id} -> "
+                                f"actual_engine={local_eng} | actual_actor={actual_voice} | "
+                                f"chars={len(prepared_text)} | speed={effective_speed:.2f}x | emotion={emotion_key}"
+                            )
+                            render_proof_logged = True
+                        phrase_audio = await asyncio.to_thread(
+                            synthesize_with_local_indic_llm,
+                            family=family,
+                            speaker=actual_voice,
+                            text=prepared_text,
+                            emotion_key=emotion_key,
+                        )
+                        local_tempo = float(prosody_res.xtts_speed) if is_kavya_voice else line_speed
+                        phrase_audio = apply_clean_atempo(phrase_audio, local_tempo)
+                        phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=90, silence_thresh=-48)
             elif synth_profile_info.get("engine") == "azure_speech":
-                print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{prepared_text}"')
+                if os.environ.get("MEHFIL_DEBUG_AUDIO_TEXT") == "1":
+                    print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{prepared_text}"')
                 if not render_proof_logged:
                     print(
                         f"[RENDER-PROOF] voice_id={log_voice_id} -> "
                         f"actual_engine=azure-tts | actual_actor={actual_voice} | "
-                        f"text_sent={prepared_text[:60]} | rate={rate_str} | pitch={pitch_str} | vol={vol_str}"
+                        f"chars={len(prepared_text)} | rate={rate_str} | pitch={pitch_str} | vol={vol_str}"
                     )
                     render_proof_logged = True
                 phrase_audio = synthesize_phrase_azure_tts(
@@ -1107,28 +1376,60 @@ async def synthesize_single_pass(
                     agent_id=actual_voice,
                     source_context=raw_bridge_line or text,
                 )
-                print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{prepared_text}"')
+                if os.environ.get("MEHFIL_DEBUG_AUDIO_TEXT") == "1":
+                    print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{prepared_text}"')
                 if not render_proof_logged:
                     print(
                         f"[RENDER-PROOF] voice_id={log_voice_id} -> "
                         f"actual_engine=edge-tts | actual_actor={actual_voice} | "
-                        f"text_sent={prepared_text[:60]} | rate={rate_str} | pitch={pitch_str} | vol={vol_str}"
+                        f"chars={len(prepared_text)} | rate={rate_str} | pitch={pitch_str} | vol={vol_str}"
                     )
                     render_proof_logged = True
-                phrase_audio = await synthesize_phrase_edge_tts(
-                    text=prepared_text,
-                    voice=actual_voice,
-                    rate_str=rate_str,
-                    pitch_str=pitch_str,
-                    volume_str=vol_str,
-                    is_misra_e_sani=is_misra_e_sani,
-                    source_text=hint_line or text,
-                    emphasis_words=micro_breath_words,
-                    enable_micro_breath=allow_micro_breath,
-                )
+                kavya_subclauses = _split_kavya_midline_breaths(prepared_text) if (is_kavya_voice and synth_profile_info.get("engine") not in ("local_veena", "local_svara") and synth_profile_info.get("engine") != "azure_speech") else [prepared_text]
+                if len(kavya_subclauses) > 1:
+                    stitched_sub = AudioSegment.empty()
+                    for sub_i, sub_txt in enumerate(kavya_subclauses):
+                        sub_seg, _ = await _synthesize_kavya_or_standard_clause(
+                            sub_txt,
+                            is_misra_e_sani=is_misra_e_sani,
+                            hint_line=hint_line,
+                            raw_bridge_line=raw_bridge_line,
+                            line_speed=line_speed,
+                            line_pitch=line_pitch,
+                            rate_str=rate_str,
+                            pitch_str=pitch_str,
+                            vol_str=vol_str,
+                            prosody_res=prosody_res,
+                            log_voice_id=log_voice_id,
+                            micro_breath_words=micro_breath_words,
+                            allow_micro_breath=allow_micro_breath,
+                        )
+                        sub_seg = sub_seg.set_frame_rate(44100).set_channels(1)
+                        stitched_sub = sub_seg if sub_i == 0 else (stitched_sub + sub_seg)
+                        if sub_i < len(kavya_subclauses) - 1:
+                            stitched_sub = stitched_sub + AudioSegment.silent(duration=350, frame_rate=44100).set_channels(1)
+                    phrase_audio = stitched_sub
+                else:
+                    phrase_audio = await synthesize_phrase_edge_tts(
+                        text=prepared_text,
+                        voice=actual_voice,
+                        rate_str=rate_str,
+                        pitch_str=pitch_str,
+                        volume_str=vol_str,
+                        is_misra_e_sani=is_misra_e_sani,
+                        source_text=hint_line or text,
+                        emphasis_words=micro_breath_words,
+                        enable_micro_breath=allow_micro_breath,
+                    )
 
-            phrase_audio = phrase_audio.set_frame_rate(44100).set_channels(1)
-            if resolved_synth_emotion != "neutral":
+            phrase_audio = standardize_pcm_44100_mono(phrase_audio)
+            if is_kavya_mehfil:
+                phrase_audio = strip_dead_air_silence(
+                    phrase_audio,
+                    keep_tail_ms=KAVYA_PROFILE.room_tail_preserve_ms,
+                    silence_thresh=-48,
+                )
+            elif resolved_synth_emotion != "neutral" and not is_kavya_voice:
                 phrase_audio = apply_human_phrase_expression(
                     phrase_audio,
                     emotion_key=resolved_synth_emotion,
@@ -1138,22 +1439,48 @@ async def synthesize_single_pass(
                     seed_text=last_phrase_hint or text,
                 )
 
-            if is_misra_e_sani:
-                even_segments.append(phrase_audio)
+            if is_kavya_mehfil:
+                kavya_mehfil_timeline.append(("phrase", phrase_audio, prepared_text, bool(is_misra_e_sani)))
             else:
-                odd_segments.append(phrase_audio)
+                if is_misra_e_sani:
+                    even_segments.append(phrase_audio)
+                else:
+                    odd_segments.append(phrase_audio)
 
-            if has_spoken_audio and len(assembled_audio) > 80:
-                assembled_audio = assembled_audio.append(phrase_audio, crossfade=15)
-            else:
-                assembled_audio = assembled_audio + phrase_audio
-            has_spoken_audio = True
+                if has_spoken_audio and len(assembled_audio) > 80:
+                    assembled_audio = assembled_audio.append(phrase_audio, crossfade=15)
+                else:
+                    assembled_audio = assembled_audio + phrase_audio
+                has_spoken_audio = True
 
         elif utype == "pause":
             pause_type = unit.get("pause_type", "misra")
             explicit_dur = unit.get("duration_ms")
             preserve_flow = bool(unit.get("preserve_flow_duration") and explicit_dur is not None)
-            if preserve_flow:
+            prev_hint_s = str(unit.get("phrase_hint") or last_phrase_hint or "").strip()
+            has_linger_punct = prev_hint_s.endswith(("...", "…", "—", "–"))
+            if is_kavya_mehfil:
+                dur = int(
+                    explicit_dur
+                    if explicit_dur is not None
+                    else (
+                        KAVYA_PROFILE.inter_couplet_pause_ms
+                        if (last_is_misra_e_sani or pause_type == "sher")
+                        else KAVYA_PROFILE.inter_line_pause_ms
+                    )
+                )
+                kavya_mehfil_timeline.append(("pause", dur, None, False))
+                continue
+            elif is_kavya_voice:
+                k_c_ms, k_m_ms, k_s_ms = get_kavya_signature_pause_timings(resolved_synth_emotion, emotion_intensity)
+                if pause_type in ("caesura", "enjambment"):
+                    dur = k_c_ms
+                elif last_is_misra_e_sani or pause_type == "sher":
+                    dur = k_s_ms
+                else:
+                    dur = k_m_ms
+                pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
+            elif preserve_flow:
                 dur = max(100, min(2900, int(explicit_dur)))
                 # Subtract natural 45ms phrase edge tail/lead so enjambment/caesura don't stack extra silence
                 if pause_type in ("caesura", "enjambment"):
@@ -1166,7 +1493,7 @@ async def synthesize_single_pass(
                         emotion_key=resolved_synth_emotion,
                         intensity_key=emotion_intensity,
                         pause_type=pause_type,
-                        phrase_hint=str(unit.get("phrase_hint") or last_phrase_hint or ""),
+                        phrase_hint=prev_hint_s,
                     )
                 else:
                     pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
@@ -1190,7 +1517,7 @@ async def synthesize_single_pass(
                     emotion_key=resolved_synth_emotion,
                     intensity_key=emotion_intensity,
                     pause_type=pause_type,
-                    phrase_hint=str(unit.get("phrase_hint") or last_phrase_hint or ""),
+                    phrase_hint=prev_hint_s,
                 )
             else:
                 if pause_type == "caesura":
@@ -1203,6 +1530,39 @@ async def synthesize_single_pass(
                     dur = max(180, min(2900, int(dur * last_pause_mult * voice_waqfa_scale * prof_waqfa_scale)))
                 pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
             assembled_audio = assembled_audio + pause_seg
+
+    if is_kavya_mehfil and kavya_mehfil_timeline:
+        phrase_pairs = [
+            (item[1], str(item[2] or ""))
+            for item in kavya_mehfil_timeline
+            if item[0] == "phrase"
+        ]
+        kavya_cadence_mult = max(0.80, min(1.30, float(effective_speed or 0.95) / 0.95))
+        eq_segments = equalize_kavya_segments_cadence(
+            phrase_pairs,
+            speed_multiplier=kavya_cadence_mult,
+        )
+        eq_iter = iter(eq_segments)
+        last_was_pause = True
+        for kind, payload, _ptxt, is_sani_flag in kavya_mehfil_timeline:
+            if kind == "phrase":
+                seg_eq = next(eq_iter, payload)
+                if is_sani_flag:
+                    even_segments.append(seg_eq)
+                else:
+                    odd_segments.append(seg_eq)
+                if has_spoken_audio and not last_was_pause and len(assembled_audio) > 80 and len(seg_eq) > 40:
+                    assembled_audio = assembled_audio.append(seg_eq, crossfade=12)
+                else:
+                    assembled_audio = assembled_audio + seg_eq
+                has_spoken_audio = True
+                last_was_pause = False
+            else:
+                assembled_audio = assembled_audio + AudioSegment.silent(
+                    duration=int(payload),
+                    frame_rate=44100,
+                ).set_channels(1)
+                last_was_pause = True
 
     # Final vocal decay and room settling tail
     if len(assembled_audio) > 100:
@@ -1309,6 +1669,28 @@ async def synthesize_shayari_pipeline(
                 "Clipchamp Arjun requires either a local reference clip ('arjun.mp3' uploaded via + Add Your Voice "
                 "or placed in backend/voices/) for XTTS-v2 cloning, or AZURE_SPEECH_KEY + AZURE_SPEECH_REGION in .env."
             )
+    elif canonical_vid in ("kavya-mehfil-poetess", "kavya-mehfil", "kavya_mehfil_poetess", "en-IN-VeenaNeural"):
+        from backend.kavya_profile import KAVYA_PROFILE, _is_forbidden_kavya_actor, resolve_kavya_single_actor
+
+        actual_voice = str(voice_info.get("synthesis_voice_id") or "").strip()
+        if not actual_voice or _is_forbidden_kavya_actor(actual_voice):
+            actual_voice = resolve_kavya_single_actor(KAVYA_PROFILE.actor_priority)
+        effective_engine_log = f"edge_tts({actual_voice}|kavya_mehfil_poetess)"
+        locale = "hi-IN"
+        synth_voice_info.update({
+            "id": "kavya-mehfil-poetess",
+            "use_xtts": False,
+            "engine": "edge_tts",
+            "synthesis_voice_id": actual_voice,
+            "target_script": "devanagari",
+            "language": "Hindi",
+            "locale": "hi-IN",
+            "compiler": "hi_in_kavya_mehfil",
+        })
+        script_routing = (
+            f"Kavya Clear Indian Soprano • Single-Timbre {actual_voice} "
+            f"({KAVYA_PROFILE.base_rate_str}, {KAVYA_PROFILE.base_pitch_str}, {KAVYA_PROFILE.base_volume_str}, +2Hz/-1Hz contour)"
+        )
     elif canonical_vid in ("pandit_madhur", "hi-IN-MadhurNeural", "madhur"):
         actual_voice = "hi-IN-MadhurNeural"
         effective_engine_log = "edge_tts(hi-IN-MadhurNeural)"
@@ -1535,18 +1917,59 @@ async def synthesize_shayari_pipeline(
     effective_duck = bool(auto_duck)
 
     from backend.emotion_engine import apply_emotion_dsp
+    from backend.kavya_profile import KAVYA_PROFILE, is_kavya_mehfil_voice
+    from backend.poetry_voice_trainer import is_kavya_persona
     from backend.voice_profiles import get_voice_acoustic_profile
+    is_kavya_mehfil_req = bool(
+        is_kavya_mehfil_voice(synth_voice_info)
+        or is_kavya_mehfil_voice(voice_info)
+        or is_kavya_mehfil_voice(voice_key)
+    )
+    is_kavya_req = (not is_kavya_mehfil_req) and bool(
+        is_kavya_persona(synth_voice_info)
+        or is_kavya_persona(voice_info)
+        or is_kavya_persona(voice_key)
+    )
     vp_sig = get_voice_acoustic_profile(eq_voice_info.get("id") or actual_voice)
     v_rate = int(vp_sig.get("rate_offset", voice_info.get("rate_offset", 0)) or 0)
     v_pitch = int(vp_sig.get("pitch_offset", voice_info.get("pitch_offset", 0)) or 0)
-    overall_prosody = compute_emotion_prosody(
-        emotion_key=resolved_emotion,
-        intensity_key=emotion_intensity,
-        base_rate=v_rate,
-        base_pitch=v_pitch,
-        manual_speed=effective_speed,
-        manual_pitch=effective_pitch
-    )
+    if is_kavya_mehfil_req:
+        overall_prosody = compute_emotion_prosody(
+            emotion_key="neutral",
+            intensity_key="balanced",
+            is_misra_e_sani=False,
+            base_rate=KAVYA_PROFILE.base_rate,
+            base_pitch=KAVYA_PROFILE.base_pitch,
+            manual_speed=1.0,
+            manual_pitch=0,
+            base_vol=KAVYA_PROFILE.base_volume,
+        )
+        overall_prosody.ffmpeg_profile = "kavya_soprano_lufs16_eq"
+        overall_prosody.eq_profile = "kavya_soprano_eq"
+        overall_prosody.post_gain = KAVYA_PROFILE.post_eq_gain_db
+        overall_prosody.caesura_pause_ms = 350
+        overall_prosody.misra_pause_ms = KAVYA_PROFILE.inter_line_pause_ms
+        overall_prosody.sher_pause_ms = KAVYA_PROFILE.inter_couplet_pause_ms
+        acoustic_profile = "kavya_soprano_eq"
+    elif is_kavya_req:
+        overall_prosody = compute_kavya_signature_prosody(
+            emotion_key=resolved_emotion,
+            intensity_key=emotion_intensity,
+            base_rate=v_rate,
+            base_pitch=v_pitch,
+            manual_speed=effective_speed,
+            manual_pitch=effective_pitch,
+        )
+        acoustic_profile = overall_prosody.acoustic_profile
+    else:
+        overall_prosody = compute_emotion_prosody(
+            emotion_key=resolved_emotion,
+            intensity_key=emotion_intensity,
+            base_rate=v_rate,
+            base_pitch=v_pitch,
+            manual_speed=effective_speed,
+            manual_pitch=effective_pitch
+        )
 
     render_uuid = uuid.uuid4().hex[:12]
     output_path = OUTPUT_STATIC_DIR / f"{render_uuid}.mp3"
@@ -1722,47 +2145,63 @@ async def synthesize_shayari_pipeline(
     # 1. Apply clean per-voice 44.1kHz vocal warmth EQ (skipped for pure uncolored actors),
     #    subtle room staging, and normalize speech to -16.0 LUFS FIRST.
     from backend.voice_profiles import apply_voice_profile_acoustic_signature
-    assembled_speech = apply_voice_profile_acoustic_signature(
-        assembled_speech,
-        synth_voice_info,
-        using_xtts=using_xtts
-    )
-    if acoustic_profile != "close_mic_intimate" and not is_cloned_req:
-        assembled_speech = apply_warm_mehfil_acoustics(
-            assembled_speech,
-            acoustic_profile=acoustic_profile,
-            pitch_hz=effective_pitch
-        )
     is_cloned_voice = bool(is_cloned_req or using_local_indic)
-    if resolved_emotion == "neutral":
-        # Neutral: normalize cleanly and bypass emotion filter chain (preserves Kavya & persona baseline 100%)
-        assembled_audio = loudnorm_speech_to_lufs(assembled_speech, target_lufs=-16.0)
-        assembled_audio = apply_emotion_dsp(
-            segment=assembled_audio,
-            emotion_key="neutral",
-            intensity_key=emotion_intensity,
-            is_cloned=is_cloned_voice,
-            pitch_delta_hz=overall_prosody.final_pitch,
-            apply_loudnorm=False,
-        )
+    if is_kavya_mehfil_req:
+        from backend.kavya_profile import KAVYA_PROFILE, apply_kavya_mehfil_mastering
+        assembled_audio = apply_kavya_mehfil_mastering(assembled_speech, profile=KAVYA_PROFILE)
     else:
-        # Layer 3: Apply emotion-specific FFmpeg filter chain first, followed by loudnorm=I=-16:TP=-1.5:LRA=11 & limiter
-        assembled_audio = apply_emotion_dsp(
-            segment=assembled_speech,
-            emotion_key=resolved_emotion,
-            intensity_key=emotion_intensity,
-            is_cloned=is_cloned_voice,
-            pitch_delta_hz=overall_prosody.final_pitch,
-            apply_loudnorm=True,
+        assembled_speech = apply_voice_profile_acoustic_signature(
+            assembled_speech,
+            synth_voice_info,
+            using_xtts=using_xtts
         )
+        if is_kavya_req:
+            # Restored feae52a / v4.0 Signature Studio mastering:
+            # warm room acoustics (non-neutral) -> -16.0 LUFS loudnorm -> phase-linear EQ + limiter
+            assembled_audio = apply_kavya_signature_mastering(
+                segment=assembled_speech,
+                emotion_key=resolved_emotion,
+                intensity_key=emotion_intensity,
+                pitch_hz=effective_pitch,
+                apply_loudnorm=True,
+            )
+        else:
+            if acoustic_profile != "close_mic_intimate" and not is_cloned_req:
+                assembled_speech = apply_warm_mehfil_acoustics(
+                    assembled_speech,
+                    acoustic_profile=acoustic_profile,
+                    pitch_hz=effective_pitch
+                )
+            if resolved_emotion == "neutral":
+                # Neutral: normalize cleanly and bypass emotion filter chain (preserves persona baseline 100%)
+                assembled_audio = loudnorm_speech_to_lufs(assembled_speech, target_lufs=-16.0)
+                assembled_audio = apply_emotion_dsp(
+                    segment=assembled_audio,
+                    emotion_key="neutral",
+                    intensity_key=emotion_intensity,
+                    is_cloned=is_cloned_voice,
+                    pitch_delta_hz=overall_prosody.final_pitch,
+                    apply_loudnorm=False,
+                )
+            else:
+                # Layer 3: Apply emotion-specific FFmpeg filter chain first, followed by loudnorm=I=-16:TP=-1.5:LRA=11 & limiter
+                assembled_audio = apply_emotion_dsp(
+                    segment=assembled_speech,
+                    emotion_key=resolved_emotion,
+                    intensity_key=emotion_intensity,
+                    is_cloned=is_cloned_voice,
+                    pitch_delta_hz=overall_prosody.final_pitch,
+                    apply_loudnorm=True,
+                )
 
-    # 3. Soundscape Audio Mixing with Interactive Dynamic Envelope Auto-Ducking (-4.5dB)
+    # 3. Soundscape Audio Mixing with standard -17 dB Auto-Ducking
     final_audio, bgm_mix_meta = mix_voice_with_soundscape(
         voice_audio=assembled_audio,
         soundscape_id=effective_soundscape,
         bgm_volume_pct=effective_volume,
         is_sample=is_sample,
-        auto_duck=effective_duck
+        auto_duck=effective_duck,
+        duck_db=-17.0,
     )
     playback_meta["bgm_mixing"] = bgm_mix_meta
 

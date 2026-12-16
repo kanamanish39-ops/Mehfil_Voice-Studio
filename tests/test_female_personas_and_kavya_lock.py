@@ -344,6 +344,204 @@ class TestFemalePersonasAndKavyaLock(unittest.TestCase):
         for token in ('"veena-kavya": 0', '"Signature Studio"', "begum_gul", "uzma_dehlavi", "devi_swara", "meera_raat", '"kavya": "veena-kavya"'):
             self.assertIn(token, js_txt)
 
+    def test_kavya_signature_studio_restored_pipeline_and_script_pin(self) -> None:
+        """
+        Verifies restored pre-refactor Signature Studio Kavya (veena-kavya) pipeline:
+        1. VEENA_EMOTION_DECODE + _KAVYA_ANCHORED_EMOTION_DECODE support canonical emotions (junoon/dard/ishq/tanhai/ruhani)
+        2. compute_kavya_signature_prosody('junoon', manual_speed=0.90, manual_pitch=-5) matches Signature Studio l1/l2 curve
+        3. apply_kavya_signature_mastering restores warm room acoustics + pre-EQ -16 LUFS + phase-linear EQ (no acompressor)
+        4. Non-neutral synthesis & sample for Kavya bypass synthetic noise/breath distortion and -45ms pause cutting
+        5. Local Veena coalesces enjambed couplets & translates Urdu script cleanly to NFC Devanagari for Kavya
+        6. Frontend keeps veena-kavya pinned across Hindi / Urdu / Hinglish script switches
+        """
+        from backend import emotion_engine, local_indic_tts, tts_engine
+        from backend.services import supabase_service
+
+        # 1. Local Veena canonical decode + anchored expressiveness
+        for k in ("dard", "ishq", "junoon", "tanhai", "ruhani", "khauf"):
+            self.assertIn(k, local_indic_tts.VEENA_EMOTION_DECODE)
+        self.assertIn("junoon", local_indic_tts._KAVYA_ANCHORED_EMOTION_DECODE)
+
+        # 2. Exact Signature Studio junoon + 0.90x / -5Hz prosody curve (0.88x-0.90x rate & -4Hz..-5Hz pitch)
+        p_l1 = emotion_engine.compute_kavya_signature_prosody(
+            "junoon", "balanced", is_misra_e_sani=False, manual_speed=0.90, manual_pitch=-5
+        )
+        p_l2 = emotion_engine.compute_kavya_signature_prosody(
+            "junoon", "balanced", is_misra_e_sani=True, manual_speed=0.90, manual_pitch=-5
+        )
+        self.assertEqual((p_l1.rate_str, p_l1.pitch_str, p_l1.vol_str), ("-11%", "-4Hz", "+8%"))
+        self.assertEqual((p_l2.rate_str, p_l2.pitch_str, p_l2.vol_str), ("-12%", "-5Hz", "+10%"))
+        self.assertEqual(p_l1.acoustic_profile, "studio_kavya")
+        self.assertEqual(p_l1.eq_profile, "assertive_bite")
+        self.assertEqual(p_l1.ffmpeg_profile, "studio_kavya+assertive_bite")
+        self.assertEqual(emotion_engine.get_kavya_signature_pause_timings("junoon", "balanced"), (350, 550, 2400))
+        self.assertEqual(emotion_engine.get_kavya_signature_pause_timings("neutral", "balanced"), (350, 550, 2400))
+        self.assertEqual(tts_engine.strip_dead_air_silence.__defaults__, (90, -48))
+        warm_eq = emotion_engine.KAVYA_SIGNATURE_EQ_FILTERS["studio_warm"]
+        self.assertIn("equalizer=f=220:t=q:w=1.2:g=2.0", warm_eq)
+        self.assertIn("deesser=", warm_eq)
+        self.assertIn("highshelf=f=7500:g=-3.5", warm_eq)
+
+        # 3. Signature Studio mastering restores intimate room reverb + warmth EQ + de-esser cleanly
+        tone = _tone_segment(ms=900, freq=230.0)
+        junoon_master = emotion_engine.apply_kavya_signature_mastering(tone, "junoon", "balanced", pitch_hz=-5)
+        dard_master = emotion_engine.apply_kavya_signature_mastering(tone, "dard", "balanced", pitch_hz=-5)
+        neutral_master = emotion_engine.apply_kavya_signature_mastering(tone, "neutral", "balanced", pitch_hz=-5)
+        self.assertGreater(len(junoon_master), 850)
+        self.assertGreater(len(neutral_master), 850)
+        self.assertNotEqual(junoon_master.raw_data[:4096], dard_master.raw_data[:4096])
+
+        # Reference poem nuqta words + hi-IN-KavyaNeural alias stability
+        from backend.services.script_converter import convert_script
+        from backend import talaffuz_tutor, soundscapes
+        self.assertEqual(voice_registry.resolve_voice_info("hi-IN-KavyaNeural")["id"], "veena-kavya")
+        ref_hg = "guzarishon se kahan waqt haath aata hai, raakh zikr nabz khidmat nazar"
+        ref_conv = convert_script(ref_hg, target_mode="hindi")["converted_text"]
+        ref_prep = talaffuz_tutor.PoetryTalaffuzTutor.prepare(ref_conv, "veena-kavya", apply_memory=False)["final_text"]
+        for expected_w in ("गुज़ारिशों", "वक़्त", "राख", "ज़िक्र", "नब्ज़", "ख़िदमत", "नज़र"):
+            self.assertIn(expected_w, ref_prep, msg=f"Missing nuqta/authentic word {expected_w!r} in {ref_prep!r}")
+        explicit_nuqta = talaffuz_tutor.PoetryTalaffuzTutor.prepare(
+            "गुज़ारिशों राख़ ज़िक्र नब्ज़ ख़िदमत नज़र", "veena-kavya", apply_memory=False
+        )["final_text"]
+        self.assertIn("राख़", explicit_nuqta)
+
+        # Smooth -17 dB BGM ducking during speech & warm swell inside 2.4s couplet gaps
+        voice_dummy = (
+            _tone_segment(ms=800, freq=220.0)
+            + AudioSegment.silent(duration=2400, frame_rate=44100).set_channels(1)
+            + _tone_segment(ms=800, freq=220.0)
+        )
+        mixed_bgm, mix_meta = soundscapes.mix_voice_with_soundscape(
+            voice_audio=voice_dummy,
+            soundscape_id="khamoshi",
+            bgm_volume_pct=45.0,
+            is_sample=False,
+            auto_duck=True,
+        )
+        self.assertTrue(mix_meta["auto_ducking_applied"])
+        self.assertEqual(mix_meta["ducking_attenuation_db"], -17.0)
+        self.assertEqual(mixed_bgm.channels, 2)
+
+        # 4. Cloud Fallback + Sample & Synthesize end-to-end (550ms/2400ms/350ms pacing + comma/viram shaping)
+        captured_edge = []
+
+        async def _capture_edge(text, voice, rate_str, pitch_str, volume_str="+0%", **kwargs):
+            captured_edge.append({"text": text, "voice": voice, "rate_str": rate_str, "pitch_str": pitch_str, "volume_str": volume_str})
+            return _tone_segment(ms=420, freq=235.0)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            orig_store = supabase_service._LOCAL_STORE_PATH
+            supabase_service._LOCAL_STORE_PATH = Path(tmpdir) / "quota_test.json"
+            try:
+                tts_engine.invalidate_tts_audio_cache("kavya_restore_test")
+                with (
+                    patch("backend.local_indic_tts.is_local_indic_tts_available", return_value=False),
+                    patch("backend.tts_engine.synthesize_phrase_edge_tts", side_effect=_capture_edge),
+                    patch("backend.tts_engine.apply_human_phrase_expression", side_effect=AssertionError("Synthetic phrase noise must not touch Kavya")),
+                    patch("backend.tts_engine.create_emotional_pause_segment", side_effect=AssertionError("Synthetic pause hiss must not touch Kavya")),
+                ):
+                    poem_4line_urdu = (
+                        "خاموشی میں بھی اک غزل چھپی ہے… وقت رکتا نہیں۔\n"
+                        "وقت کی نبض پر فریاد لکھی ہے۔\n"
+                        "راخ، ذکر، خدمت، نظر،\n"
+                        "گزارشوں سے کہاں وقت ہاتھ آتا ہے۔"
+                    )
+                    res_sample = self.client.post(
+                        "/api/sample",
+                        json={
+                            "script": poem_4line_urdu,
+                            "voice": "veena-kavya",
+                            "emotion": "junoon",
+                            "emotion_intensity": "balanced",
+                            "speed": 0.90,
+                            "pitch": -5,
+                            "add_ambient": False,
+                            "bypass_cache": True,
+                        },
+                    )
+                    res_syn = self.client.post(
+                        "/api/tts/synthesize",
+                        json={
+                            "script": poem_4line_urdu,
+                            "voice": "veena-kavya",
+                            "emotion": "junoon",
+                            "emotion_intensity": "balanced",
+                            "speed": 0.90,
+                            "pitch": -5,
+                            "add_ambient": False,
+                            "bypass_cache": True,
+                        },
+                    )
+                    self.assertEqual(res_sample.status_code, 200, msg=res_sample.text)
+                    self.assertEqual(res_syn.status_code, 200, msg=res_syn.text)
+                    syn_data = res_syn.json()
+                    self.assertEqual(syn_data["playback_meta"]["emotion_profile"]["ffmpeg_profile"], "studio_kavya+assertive_bite")
+                    self.assertEqual(syn_data["playback_meta"]["emotion_profile"]["pauses_ms"], {"caesura": 350, "misra": 550, "sher": 2400})
+                    # 4 lines + 1 mid-line ellipsis split = 5 clauses per call (>=10 across sample + synth)
+                    self.assertTrue(len(captured_edge) >= 10)
+                    for call in captured_edge:
+                        self.assertEqual(call["voice"], "hi-IN-SwaraNeural")
+                        self.assertFalse(re.search(r"[\u0600-\u06FFA-Za-z]", call["text"]), msg=f"Unexpected non-Devanagari in Kavya text: {call['text']!r}")
+                        self.assertIn(call["rate_str"], ("-11%", "-12%"))
+                        self.assertIn(call["pitch_str"], ("-4Hz", "-5Hz"))
+                    # Verify Misra 2 ends with । and Misra 3 ends with comma lift
+                    syn_calls = captured_edge[-5:]
+                    self.assertTrue(syn_calls[2]["text"].endswith("।"), msg=f"Expected misra 2 purna viram: {syn_calls[2]['text']!r}")
+                    self.assertTrue(syn_calls[3]["text"].endswith(","), msg=f"Expected misra 3 comma lift: {syn_calls[3]['text']!r}")
+                    # Verify inter-couplet 2400ms + 2x550ms + 350ms pause budget pushes duration cleanly above ~5.8s
+                    self.assertGreaterEqual(syn_data["duration_sec"], 5.8)
+                    for payload in (res_sample.json(), syn_data):
+                        fn = payload.get("filename")
+                        if fn:
+                            (backend.config.OUTPUT_STATIC_DIR / fn).unlink(missing_ok=True)
+                        surl = payload.get("sample_url") or ""
+                        if "/static/output/" in surl:
+                            (backend.config.OUTPUT_STATIC_DIR / surl.split("/static/output/", 1)[1].split("?", 1)[0]).unlink(missing_ok=True)
+
+                # 5. Local Veena GPU path passes emotion_key='junoon' & Devanagari even for Urdu input
+                local_calls = []
+
+                def _fake_local_llm(*, family, speaker, text, emotion_key="neutral"):
+                    local_calls.append({"family": family, "speaker": speaker, "text": text, "emotion_key": emotion_key})
+                    return _tone_segment(ms=460, freq=230.8)
+
+                with (
+                    patch("backend.local_indic_tts.is_local_indic_tts_available", return_value=True),
+                    patch("backend.tts_engine.synthesize_with_local_indic_llm" if hasattr(tts_engine, "synthesize_with_local_indic_llm") else "backend.local_indic_tts.synthesize_with_local_indic_llm", side_effect=_fake_local_llm),
+                ):
+                    res_local = self.client.post(
+                        "/api/tts/synthesize",
+                        json={
+                            "script": "خاموشی میں بھی ایک غزل چھپی ہے،\nوقت کی نبض پر فریاد لکھی ہے۔",
+                            "voice": "veena-kavya",
+                            "emotion": "junoon",
+                            "speed": 0.90,
+                            "pitch": -5,
+                            "add_ambient": False,
+                            "bypass_cache": True,
+                        },
+                    )
+                    self.assertEqual(res_local.status_code, 200, msg=res_local.text)
+                    self.assertTrue(local_calls)
+                    self.assertEqual(local_calls[0]["family"], "veena")
+                    self.assertEqual(local_calls[0]["speaker"], "kavya")
+                    self.assertEqual(local_calls[0]["emotion_key"], "junoon")
+                    self.assertFalse(re.search(r"[\u0600-\u06FFA-Za-z]", local_calls[0]["text"]))
+                    lfn = res_local.json().get("filename")
+                    if lfn:
+                        (backend.config.OUTPUT_STATIC_DIR / lfn).unlink(missing_ok=True)
+            finally:
+                supabase_service._LOCAL_STORE_PATH = orig_store
+
+        # 6. Frontend preserves veena-kavya & hi-IN-KavyaNeural alias + reel exporter uses 160k stereo AAC
+        js_txt = (backend.config.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+        self.assertIn('resolveCanonicalVoiceId(voice.id) === "veena-kavya"', js_txt)
+        self.assertIn('canonicalCur === "veena-kavya"', js_txt)
+        self.assertIn('"hi-IN-KavyaNeural": "veena-kavya"', js_txt)
+        reel_src = (backend.config.BASE_DIR / "backend" / "reel_exporter.py").read_text(encoding="utf-8")
+        self.assertIn('"-b:a", "160k"', reel_src)
+        self.assertIn('"-ac", "2"', reel_src)
+
 
 if __name__ == "__main__":
     unittest.main()

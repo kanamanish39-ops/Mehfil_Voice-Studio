@@ -12,10 +12,13 @@ storage for local studio runs and automated test suites.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import threading
+import time
+from collections import deque
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Deque, Dict, Optional, Tuple
 
 import requests
 
@@ -262,3 +265,57 @@ def check_and_consume_daily_quota(user_id: str, kind: str) -> Tuple[bool, Dict[s
         reset_at_iso=cur["window_started_at"],
     )
     return True, {"allowed": True, "quota": updated, "message": "OK"}
+
+
+_SLIDING_BUCKETS: Dict[str, Deque[float]] = {}
+_SLIDING_LOCK = threading.RLock()
+
+
+def _hashed_client_ip(request: Any) -> str:
+    hdrs = getattr(request, "headers", None) or {}
+    raw_ip = (
+        hdrs.get("x-vercel-forwarded-for")
+        or hdrs.get("x-real-ip")
+        or hdrs.get("x-forwarded-for")
+        or ""
+    ).split(",")[0].strip()
+    if not raw_ip:
+        client = getattr(request, "client", None)
+        raw_ip = getattr(client, "host", "") or "unknown"
+    return hashlib.sha256(raw_ip.encode("utf-8")).hexdigest()[:16]
+
+
+def check_ip_user_rate_limit(
+    request: Any,
+    bucket: str,
+    *,
+    user_id: Optional[str] = None,
+    max_requests: int = 30,
+    window_seconds: int = 60,
+) -> Tuple[bool, int]:
+    """
+    Lightweight sliding-window anti-abuse rate limiter keyed by hashed IP + user_id.
+    Returns `(allowed, retry_after_seconds)` without storing raw IP addresses.
+    """
+    now = time.monotonic()
+    cutoff = now - float(window_seconds)
+    ip_hash = _hashed_client_ip(request)
+    actor_hash = hashlib.sha256(str(user_id).encode("utf-8")).hexdigest()[:16] if user_id else "anon"
+    key = f"{bucket}:{ip_hash}:{actor_hash}"
+
+    with _SLIDING_LOCK:
+        dq = _SLIDING_BUCKETS.get(key)
+        if dq is None:
+            dq = deque()
+            _SLIDING_BUCKETS[key] = dq
+        while dq and dq[0] <= cutoff:
+            dq.popleft()
+        if len(dq) >= max_requests:
+            retry_after = max(1, int(dq[0] + float(window_seconds) - now) + 1)
+            return False, retry_after
+        dq.append(now)
+        if len(_SLIDING_BUCKETS) > 4096:
+            stale_keys = [k for k, q in _SLIDING_BUCKETS.items() if not q or q[-1] <= cutoff]
+            for sk in stale_keys[:1024]:
+                _SLIDING_BUCKETS.pop(sk, None)
+        return True, 0

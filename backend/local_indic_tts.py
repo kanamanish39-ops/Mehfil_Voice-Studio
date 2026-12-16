@@ -94,15 +94,37 @@ VEENA_EMOTION_DECODE: Dict[str, Dict[str, float]] = {
     "neutral": {"temp": 0.36, "top_p": 0.90, "repeat_penalty": 1.05},
     "happy": {"temp": 0.39, "top_p": 0.91, "repeat_penalty": 1.05},
     "sad": {"temp": 0.34, "top_p": 0.90, "repeat_penalty": 1.05},
+    "dard": {"temp": 0.34, "top_p": 0.90, "repeat_penalty": 1.05},
     "romantic": {"temp": 0.35, "top_p": 0.90, "repeat_penalty": 1.05},
+    "ishq": {"temp": 0.35, "top_p": 0.90, "repeat_penalty": 1.05},
     "angry": {"temp": 0.40, "top_p": 0.91, "repeat_penalty": 1.05},
+    "junoon": {"temp": 0.40, "top_p": 0.91, "repeat_penalty": 1.05},
     "whispering": {"temp": 0.34, "top_p": 0.89, "repeat_penalty": 1.05},
+    "tanhai": {"temp": 0.34, "top_p": 0.89, "repeat_penalty": 1.05},
     "excited": {"temp": 0.40, "top_p": 0.91, "repeat_penalty": 1.05},
     "calm": {"temp": 0.34, "top_p": 0.89, "repeat_penalty": 1.05},
+    "ruhani": {"temp": 0.34, "top_p": 0.89, "repeat_penalty": 1.05},
     "serious": {"temp": 0.35, "top_p": 0.90, "repeat_penalty": 1.05},
     "friendly": {"temp": 0.38, "top_p": 0.90, "repeat_penalty": 1.05},
     "fearful": {"temp": 0.37, "top_p": 0.90, "repeat_penalty": 1.05},
+    "khauf": {"temp": 0.37, "top_p": 0.90, "repeat_penalty": 1.05},
     "narration": {"temp": 0.36, "top_p": 0.90, "repeat_penalty": 1.05},
+}
+
+_KAVYA_ANCHORED_EMOTION_DECODE: Dict[str, Dict[str, Any]] = {
+    "junoon": {"temp": 0.37, "top_p": 0.90, "top_k": 48},
+    "angry": {"temp": 0.37, "top_p": 0.90, "top_k": 48},
+    "excited": {"temp": 0.37, "top_p": 0.90, "top_k": 48},
+    "ishq": {"temp": 0.33, "top_p": 0.89, "top_k": 46},
+    "romantic": {"temp": 0.33, "top_p": 0.89, "top_k": 46},
+    "happy": {"temp": 0.34, "top_p": 0.89, "top_k": 46},
+    "narration": {"temp": 0.32, "top_p": 0.88, "top_k": 45},
+    "dard": {"temp": 0.29, "top_p": 0.88, "top_k": 45},
+    "sad": {"temp": 0.29, "top_p": 0.88, "top_k": 45},
+    "tanhai": {"temp": 0.28, "top_p": 0.87, "top_k": 44},
+    "whispering": {"temp": 0.28, "top_p": 0.87, "top_k": 44},
+    "ruhani": {"temp": 0.31, "top_p": 0.88, "top_k": 45},
+    "calm": {"temp": 0.31, "top_p": 0.88, "top_k": 45},
 }
 
 LOCAL_LLM_CTX = 1536
@@ -500,10 +522,16 @@ def synthesize_with_local_indic_llm(
                     ]
                     cfg = VEENA_EMOTION_DECODE.get(emo_low, VEENA_EMOTION_DECODE["neutral"])
                     if speaker == "kavya" and anchor_turn:
-                        temp = _VEENA_ANCHORED_KAVYA_TEMPS[attempt % len(_VEENA_ANCHORED_KAVYA_TEMPS)]
-                        top_p = 0.88
+                        if attempt == 0 and emo_low in _KAVYA_ANCHORED_EMOTION_DECODE:
+                            k_cfg = _KAVYA_ANCHORED_EMOTION_DECODE[emo_low]
+                            temp = float(k_cfg["temp"])
+                            top_p = float(k_cfg["top_p"])
+                            top_k = int(k_cfg["top_k"])
+                        else:
+                            temp = _VEENA_ANCHORED_KAVYA_TEMPS[attempt % len(_VEENA_ANCHORED_KAVYA_TEMPS)]
+                            top_p = 0.88
+                            top_k = 45
                         rep_pen = 1.05
-                        top_k = 45
                     else:
                         temp = cfg["temp"] if attempt == 0 else _VEENA_RETRY_TEMPS[attempt % len(_VEENA_RETRY_TEMPS)]
                         top_p = cfg["top_p"]

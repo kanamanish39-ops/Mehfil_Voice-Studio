@@ -22,6 +22,8 @@ from typing import Any, Dict, List, Optional
 import requests
 
 from backend.config import DATA_DIR
+from backend.services.crypto_service import decrypt_secret, encrypt_secret
+from backend.services.security_logger import redact_sensitive_text
 
 _LOCAL_STORE_LOCK = threading.RLock()
 _LOCAL_STORE_PATH = DATA_DIR / "saas_local_store.json"
@@ -49,7 +51,6 @@ def get_supabase_public_config() -> Dict[str, Any]:
     return {
         "configured": is_supabase_configured(),
         "url": _supabase_base_url(),
-        "has_service_role": bool(_env("SUPABASE_SERVICE_ROLE_KEY")),
     }
 
 
@@ -120,10 +121,11 @@ def _save_local_store(store: Dict[str, Any]) -> None:
 def sanitize_public_profile(profile: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """
     Returns strictly public-safe creator fields.
-    NEVER exposes `access_token` or private internal credentials.
+    NEVER exposes `access_token`, `email`, raw expiry internals, or credentials.
     """
     if not profile:
         return None
+    has_tok = bool(profile.get("access_token") and profile.get("ig_user_id"))
     return {
         "profile_id": str(profile.get("id") or profile.get("profile_id") or ""),
         "ig_user_id": str(profile.get("ig_user_id") or ""),
@@ -131,11 +133,21 @@ def sanitize_public_profile(profile: Optional[Dict[str, Any]]) -> Optional[Dict[
         "full_name": str(profile.get("full_name") or ""),
         "avatar_url": str(profile.get("avatar_url") or ""),
         "account_type": str(profile.get("account_type") or ""),
-        "token_expires_at": profile.get("token_expires_at"),
         "last_login_at": profile.get("last_login_at"),
         "free_tier": True,
-        "ig_connected": bool(profile.get("access_token") and profile.get("ig_user_id")),
+        "ig_connected": has_tok,
     }
+
+
+def _decrypt_profile_secrets(prof: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(prof)
+    raw_tok = out.get("access_token") or ""
+    if raw_tok:
+        try:
+            out["access_token"] = decrypt_secret(str(raw_tok))
+        except ValueError:
+            out["access_token"] = ""
+    return out
 
 
 def upsert_instagram_creator(
@@ -153,6 +165,7 @@ def upsert_instagram_creator(
     if not clean_ig_id:
         raise ValueError("ig_user_id is required.")
     clean_username = str(ig_username or clean_ig_id).strip().lstrip("@")
+    sealed_token = encrypt_secret(access_token) if access_token else ""
     now = _now_iso()
 
     if not is_supabase_configured():
@@ -172,7 +185,7 @@ def upsert_instagram_creator(
                 "full_name": (full_name or prev.get("full_name") or clean_username).strip(),
                 "avatar_url": (avatar_url or prev.get("avatar_url") or "").strip(),
                 "account_type": (account_type or prev.get("account_type") or "CREATOR").strip(),
-                "access_token": access_token,
+                "access_token": sealed_token,
                 "token_expires_at": token_expires_at,
                 "last_login_at": now,
                 "daily_tts_count": int(prev.get("daily_tts_count") or 0),
@@ -184,12 +197,12 @@ def upsert_instagram_creator(
             }
             store.setdefault("profiles", {})[pid] = record
             _save_local_store(store)
-            return record
+            return _decrypt_profile_secrets(record)
 
     base = _supabase_base_url()
     # Look up existing UUID if already present
-    existing = get_creator_by_ig_user_id(clean_ig_id, include_secrets=True)
-    pid = str(existing["id"]) if existing and existing.get("id") else _profile_uuid_for_ig_user(clean_ig_id)
+    existing = get_creator_by_ig_user_id(clean_ig_id, include_secrets=False)
+    pid = str(existing["profile_id"]) if existing and existing.get("profile_id") else _profile_uuid_for_ig_user(clean_ig_id)
     payload = {
         "id": pid,
         "ig_user_id": clean_ig_id,
@@ -197,7 +210,7 @@ def upsert_instagram_creator(
         "full_name": (full_name or clean_username).strip(),
         "avatar_url": (avatar_url or "").strip(),
         "account_type": (account_type or "").strip(),
-        "access_token": access_token,
+        "access_token": sealed_token,
         "token_expires_at": token_expires_at,
         "last_login_at": now,
     }
@@ -209,9 +222,10 @@ def upsert_instagram_creator(
         timeout=12,
     )
     if resp.status_code >= 400:
-        raise RuntimeError(f"Failed saving Instagram creator profile in Supabase: {resp.text[:250]}")
+        raise RuntimeError(f"Failed saving Instagram creator profile in Supabase: {redact_sensitive_text(resp.text[:250])}")
     rows = resp.json() if resp.content else []
-    return rows[0] if isinstance(rows, list) and rows else payload
+    saved_row = rows[0] if isinstance(rows, list) and rows else payload
+    return _decrypt_profile_secrets(saved_row)
 
 
 def update_creator_token(
@@ -221,30 +235,31 @@ def update_creator_token(
     token_expires_at: Optional[str],
 ) -> Optional[Dict[str, Any]]:
     now = _now_iso()
+    sealed_token = encrypt_secret(access_token) if access_token else ""
     if not is_supabase_configured():
         store = _load_local_store()
         prof = store["profiles"].get(profile_id)
         if not prof:
             return None
-        prof["access_token"] = access_token
+        prof["access_token"] = sealed_token
         prof["token_expires_at"] = token_expires_at
         prof["updated_at"] = now
         store["profiles"][profile_id] = prof
         _save_local_store(store)
-        return prof
+        return _decrypt_profile_secrets(prof)
 
     base = _supabase_base_url()
     resp = requests.patch(
         f"{base}/rest/v1/profiles",
         headers=_service_headers({"Prefer": "return=representation"}),
         params={"id": f"eq.{profile_id}"},
-        json={"access_token": access_token, "token_expires_at": token_expires_at, "updated_at": now},
+        json={"access_token": sealed_token, "token_expires_at": token_expires_at, "updated_at": now},
         timeout=10,
     )
     if resp.status_code >= 400:
         return None
     rows = resp.json() if resp.content else []
-    return rows[0] if isinstance(rows, list) and rows else None
+    return _decrypt_profile_secrets(rows[0]) if isinstance(rows, list) and rows else None
 
 
 def get_creator_profile(profile_id: str, *, include_secrets: bool = False) -> Optional[Dict[str, Any]]:
@@ -267,7 +282,7 @@ def get_creator_profile(profile_id: str, *, include_secrets: bool = False) -> Op
     if not prof:
         return None
     if include_secrets:
-        return prof
+        return _decrypt_profile_secrets(prof)
     return sanitize_public_profile(prof)
 
 
@@ -295,7 +310,7 @@ def get_creator_by_ig_user_id(ig_user_id: str, *, include_secrets: bool = False)
     if not prof:
         return None
     if include_secrets:
-        return prof
+        return _decrypt_profile_secrets(prof)
     return sanitize_public_profile(prof)
 
 
@@ -358,10 +373,18 @@ def revoke_creator_token_by_ig_user_id(ig_user_id: str) -> bool:
 
 
 def delete_creator_by_ig_user_id(ig_user_id: str) -> bool:
-    """Deletes profile + post history for Meta Data Deletion Compliance callback."""
+    """Deletes profile, linked YouTube rows, post history & R2 assets for Meta Data Deletion."""
+    from backend.services.r2_storage import delete_user_r2_objects
+
     clean = str(ig_user_id or "").strip()
     if not clean:
         return False
+
+    existing = get_creator_by_ig_user_id(clean, include_secrets=False)
+    target_pid = (existing or {}).get("profile_id") or ""
+    if target_pid:
+        delete_user_r2_objects(target_pid)
+
     if not is_supabase_configured():
         store = _load_local_store()
         removed_ids = [
@@ -370,12 +393,25 @@ def delete_creator_by_ig_user_id(ig_user_id: str) -> bool:
         ]
         for pid in removed_ids:
             store["profiles"].pop(pid, None)
+            yt_map = store.get("youtube_connections") or {}
+            for k in [k for k, v in yt_map.items() if v.get("profile_id") == pid]:
+                yt_map.pop(k, None)
         if removed_ids:
             store["posts"] = [p for p in store.get("posts", []) if p.get("user_id") not in removed_ids]
             _save_local_store(store)
         return bool(removed_ids)
 
     base = _supabase_base_url()
+    if target_pid:
+        try:
+            requests.delete(
+                f"{base}/rest/v1/youtube_connections",
+                headers=_service_headers(),
+                params={"profile_id": f"eq.{target_pid}"},
+                timeout=10,
+            )
+        except Exception:
+            pass
     # Posts cascade cleanly via ON DELETE CASCADE on profiles(id)
     resp = requests.delete(
         f"{base}/rest/v1/profiles",
@@ -384,6 +420,57 @@ def delete_creator_by_ig_user_id(ig_user_id: str) -> bool:
         timeout=12,
     )
     return resp.status_code in (200, 204)
+
+
+def delete_creator_by_profile_id(profile_id: str) -> Dict[str, Any]:
+    """
+    Full self-service user deletion (`POST /api/auth/delete-account`):
+    purges R2 media (`users/<opaque_user_hash>/`), YouTube tokens, posts, and profile row.
+    """
+    from backend.services.r2_storage import delete_user_r2_objects
+
+    pid = str(profile_id or "").strip()
+    if not pid:
+        return {"deleted": False, "r2_deleted": 0}
+
+    r2_deleted = delete_user_r2_objects(pid)
+
+    if not is_supabase_configured():
+        store = _load_local_store()
+        existed = pid in (store.get("profiles") or {})
+        (store.get("profiles") or {}).pop(pid, None)
+        yt_map = store.get("youtube_connections") or {}
+        if pid.startswith("yt_"):
+            yt_map.pop(pid[3:], None)
+        for k in [k for k, v in yt_map.items() if v.get("profile_id") == pid]:
+            yt_map.pop(k, None)
+        store["posts"] = [p for p in store.get("posts", []) if p.get("user_id") != pid]
+        _save_local_store(store)
+        return {"deleted": bool(existed or pid.startswith("yt_")), "r2_deleted": r2_deleted}
+
+    base = _supabase_base_url()
+    if pid.startswith("yt_"):
+        requests.delete(
+            f"{base}/rest/v1/youtube_connections",
+            headers=_service_headers(),
+            params={"yt_channel_id": f"eq.{pid[3:]}"},
+            timeout=10,
+        )
+        return {"deleted": True, "r2_deleted": r2_deleted}
+
+    requests.delete(
+        f"{base}/rest/v1/youtube_connections",
+        headers=_service_headers(),
+        params={"profile_id": f"eq.{pid}"},
+        timeout=10,
+    )
+    resp = requests.delete(
+        f"{base}/rest/v1/profiles",
+        headers=_service_headers(),
+        params={"id": f"eq.{pid}"},
+        timeout=12,
+    )
+    return {"deleted": resp.status_code in (200, 204), "r2_deleted": r2_deleted}
 
 
 def save_post_record(
@@ -430,7 +517,7 @@ def save_post_record(
         timeout=10,
     )
     if resp.status_code >= 400:
-        raise RuntimeError(f"Failed saving post record: {resp.text[:250]}")
+        raise RuntimeError(f"Failed saving post record: {redact_sensitive_text(resp.text[:250])}")
     rows = resp.json() or []
     return rows[0] if rows else record
 

@@ -419,6 +419,95 @@ EMOTION_EQ_FILTERS: Dict[str, str] = {
     "open_clear": "equalizer=f=200:t=q:w=1.2:g=2.5,aecho=0.8:0.85:70|110:0.22|0.14",
 }
 
+# Restored Signature Studio phase-linear EQ & sibilant de-essing chains for Kavya:
+# +2 dB warm low-mid around 220 Hz + smooth high-shelf/de-esser above 7.5 kHz softening स/श/ज़ sibilants,
+# zero harsh dynamic compression, paired with intimate studio room reverb (studio_kavya).
+KAVYA_SIGNATURE_EQ_FILTERS: Dict[str, str] = {
+    "studio_warm": "equalizer=f=220:t=q:w=1.2:g=2.0,deesser=i=0.28:m=0.45:f=0.55,highshelf=f=7500:g=-3.5",
+    "close_whisper": "equalizer=f=220:t=q:w=1.1:g=2.2,highshelf=f=5000:g=-1.8,deesser=i=0.26:m=0.42:f=0.55,highshelf=f=7500:g=-3.5",
+    "warm_dark": "equalizer=f=220:t=q:w=1.1:g=2.5,deesser=i=0.28:m=0.45:f=0.55,highshelf=f=7500:g=-4.0",
+    "velvet_warm": "equalizer=f=220:t=q:w=1.2:g=2.4,deesser=i=0.26:m=0.45:f=0.55,highshelf=f=7500:g=-3.5",
+    "assertive_bite": "equalizer=f=220:t=q:w=1.2:g=2.0,equalizer=f=1800:t=q:w=1.2:g=1.4,deesser=i=0.25:m=0.42:f=0.55,highshelf=f=7500:g=-3.2",
+    "bright_lift": "equalizer=f=220:t=q:w=1.2:g=2.0,equalizer=f=1800:t=q:w=1.1:g=1.2,deesser=i=0.25:m=0.42:f=0.55,highshelf=f=7500:g=-3.0",
+    "deep_chest": "equalizer=f=220:t=q:w=1.1:g=2.4,deesser=i=0.28:m=0.45:f=0.55,highshelf=f=7500:g=-3.8",
+    "tense_thin": "equalizer=f=220:t=q:w=1.2:g=1.8,deesser=i=0.26:m=0.44:f=0.55,highshelf=f=7500:g=-3.2",
+    "open_clear": "equalizer=f=220:t=q:w=1.2:g=2.0,deesser=i=0.25:m=0.45:f=0.55,highshelf=f=7500:g=-3.0",
+    "none": "",
+}
+
+KAVYA_SIGNATURE_EMOTION_PROFILES: Dict[str, Dict[str, Any]] = {
+    "neutral": {
+        "rate": 0, "l1_rate": 0, "l2_rate": 0,
+        "pitch": 0, "l1_pitch": 0, "l2_pitch": 0,
+        "vol": 0, "l1_vol": 0, "l2_vol": 0,
+        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
+        "pause_mult": 1.00, "post_gain": 0.0, "eq": "studio_warm", "acoustic": "studio_kavya",
+    },
+    "dard": {
+        "rate": -4, "l1_rate": 0, "l2_rate": -2,
+        "pitch": -1, "l1_pitch": 0, "l2_pitch": -1,
+        "vol": -8, "l1_vol": 0, "l2_vol": -2,
+        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
+        "pause_mult": 1.00, "post_gain": -1.2, "eq": "warm_dark", "acoustic": "studio_kavya_melancholy",
+    },
+    "ishq": {
+        "rate": -2, "l1_rate": 0, "l2_rate": -2,
+        "pitch": 0, "l1_pitch": 1, "l2_pitch": -1,
+        "vol": -5, "l1_vol": 0, "l2_vol": -2,
+        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
+        "pause_mult": 1.00, "post_gain": -0.8, "eq": "velvet_warm", "acoustic": "studio_kavya",
+    },
+    "junoon": {
+        "rate": -1, "l1_rate": 0, "l2_rate": -1,
+        "pitch": 0, "l1_pitch": 1, "l2_pitch": 0,
+        "vol": 8, "l1_vol": 0, "l2_vol": 2,
+        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
+        "pause_mult": 1.00, "post_gain": 1.0, "eq": "assertive_bite", "acoustic": "studio_kavya",
+    },
+    "tanhai": {
+        "rate": -3, "l1_rate": 0, "l2_rate": -2,
+        "pitch": 0, "l1_pitch": 0, "l2_pitch": -1,
+        "vol": -12, "l1_vol": 0, "l2_vol": -2,
+        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
+        "pause_mult": 1.00, "post_gain": -3.2, "eq": "close_whisper", "acoustic": "studio_kavya_intimate",
+    },
+    "ruhani": {
+        "rate": -2, "l1_rate": 0, "l2_rate": -2,
+        "pitch": 0, "l1_pitch": 0, "l2_pitch": -1,
+        "vol": -6, "l1_vol": 0, "l2_vol": 0,
+        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
+        "pause_mult": 1.00, "post_gain": -0.8, "eq": "open_clear", "acoustic": "studio_kavya",
+    },
+    "happy": {
+        "rate": 1, "l1_rate": 0, "l2_rate": -1,
+        "pitch": 1, "l1_pitch": 1, "l2_pitch": 0,
+        "vol": 4, "l1_vol": 0, "l2_vol": 0,
+        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
+        "pause_mult": 1.00, "post_gain": 0.5, "eq": "bright_lift", "acoustic": "studio_kavya",
+    },
+    "narration": {
+        "rate": 0, "l1_rate": 0, "l2_rate": -1,
+        "pitch": 0, "l1_pitch": 1, "l2_pitch": -1,
+        "vol": 4, "l1_vol": 0, "l2_vol": 0,
+        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
+        "pause_mult": 1.00, "post_gain": 0.6, "eq": "velvet_warm", "acoustic": "studio_kavya",
+    },
+    "serious": {
+        "rate": -2, "l1_rate": 0, "l2_rate": -1,
+        "pitch": -1, "l1_pitch": 0, "l2_pitch": -1,
+        "vol": 0, "l1_vol": 0, "l2_vol": 0,
+        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
+        "pause_mult": 1.00, "post_gain": 0.2, "eq": "deep_chest", "acoustic": "studio_kavya",
+    },
+    "fearful": {
+        "rate": 0, "l1_rate": 0, "l2_rate": -1,
+        "pitch": 1, "l1_pitch": 1, "l2_pitch": -1,
+        "vol": -4, "l1_vol": 0, "l2_vol": 0,
+        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
+        "pause_mult": 1.00, "post_gain": -0.6, "eq": "tense_thin", "acoustic": "studio_kavya_melancholy",
+    },
+}
+
 
 def resolve_emotion_key(emotion: Optional[str]) -> str:
     """Normalizes any legacy, retired, or custom emotion identifier into a canonical emotion key."""
@@ -1423,3 +1512,179 @@ def apply_emotion_dsp(
         if abs(post_gain) > 0.05:
             return segment + post_gain
         return segment
+
+
+def get_kavya_signature_profile(emotion_key: Optional[str]) -> Dict[str, Any]:
+    """Returns Kavya's restored pre-refactor (feae52a / v4.0) Signature Studio emotion curve."""
+    key = resolve_emotion_key(emotion_key)
+    return dict(KAVYA_SIGNATURE_EMOTION_PROFILES.get(key, KAVYA_SIGNATURE_EMOTION_PROFILES["neutral"]))
+
+
+def get_kavya_signature_pause_timings(
+    emotion_key: Optional[str],
+    intensity_key: str = "balanced",
+) -> Tuple[int, int, int]:
+    """Returns locked Signature Studio (caesura=350ms, misra=550ms, sher=2400ms) pauses for Kavya."""
+    prof = get_kavya_signature_profile(emotion_key)
+    return (
+        int(prof.get("caesura_pause_ms", 350)),
+        int(prof.get("misra_pause_ms", 550)),
+        int(prof.get("sher_pause_ms", 2400)),
+    )
+
+
+def compute_kavya_signature_prosody(
+    emotion_key: Optional[str],
+    intensity_key: str = "balanced",
+    *,
+    is_misra_e_sani: bool = False,
+    base_rate: int = 0,
+    base_pitch: int = 0,
+    manual_speed: Optional[float] = 1.0,
+    manual_pitch: Optional[int] = 0,
+    base_vol: int = 0,
+) -> EmotionProsodyResult:
+    """
+    Restores Kavya's Signature Studio prosody curve from feae52a / v4.0:
+    combines manual speed/pitch sliders (e.g., 0.90x / -5Hz) cleanly with the
+    pure l1/l2 emotion contour (without semantic cue jitter or synthetic breathing).
+    """
+    resolved = resolve_emotion_key(emotion_key)
+    if resolved == "neutral":
+        return compute_emotion_prosody(
+            emotion_key="neutral",
+            intensity_key=intensity_key,
+            is_misra_e_sani=is_misra_e_sani,
+            base_rate=base_rate,
+            base_pitch=base_pitch,
+            manual_speed=manual_speed,
+            manual_pitch=manual_pitch,
+            base_vol=base_vol,
+        )
+
+    prof = get_kavya_signature_profile(resolved)
+    scale = EMOTION_INTENSITY_SCALES.get((intensity_key or "balanced").strip().lower(), 1.0)
+
+    e_rate = int(round((prof["rate"] + (prof["l2_rate"] if is_misra_e_sani else prof["l1_rate"])) * scale))
+    e_pitch = int(round((prof["pitch"] + (prof["l2_pitch"] if is_misra_e_sani else prof["l1_pitch"])) * scale))
+    e_vol = int(round((prof["vol"] + (prof["l2_vol"] if is_misra_e_sani else prof["l1_vol"])) * scale))
+
+    req_speed = float(manual_speed) if manual_speed is not None else 1.0
+    slider_rate_pct = int(round((req_speed - 1.00) * 100))
+    slider_pitch_hz = int(manual_pitch) if manual_pitch is not None else 0
+
+    final_rate = max(-35, min(20, int(base_rate) + slider_rate_pct + e_rate))
+    final_pitch = max(-14, min(10, int(base_pitch) + slider_pitch_hz + e_pitch))
+    final_vol = max(-15, min(15, int(base_vol) + e_vol))
+
+    caesura_ms, misra_ms, sher_ms = get_kavya_signature_pause_timings(resolved, intensity_key)
+    eq_key = str(prof.get("eq", "none"))
+    acoustic = str(prof.get("acoustic", "close_mic_intimate"))
+    eq_str = KAVYA_SIGNATURE_EQ_FILTERS.get(eq_key, "")
+    post_gain = round(float(prof.get("post_gain", 0.0)) * scale, 2)
+    pause_mult = round(1.0 + (float(prof.get("pause_mult", 1.0)) - 1.0) * scale, 3)
+
+    return EmotionProsodyResult(
+        final_rate=final_rate,
+        final_pitch=final_pitch,
+        rate_str=f"{final_rate:+d}%",
+        pitch_str=f"{final_pitch:+d}Hz",
+        pause_mult=pause_mult,
+        gain_db=post_gain,
+        vol_str=f"{final_vol:+d}%",
+        vol_pct=final_vol,
+        post_gain=post_gain,
+        eq_profile=eq_key,
+        acoustic_profile=acoustic,
+        xtts_speed=round(max(0.80, min(1.25, req_speed * (1.0 + e_rate / 100.0))), 3),
+        xtts_temp=0.36,
+        ffmpeg_profile=f"{acoustic}+{eq_key}" if eq_str else "bypass(neutral)",
+        caesura_pause_ms=caesura_ms,
+        misra_pause_ms=misra_ms,
+        sher_pause_ms=sher_ms,
+        affect={},
+        breath_style="none",
+    )
+
+
+def _run_ffmpeg_wav_filter(segment: AudioSegment, filter_chain: str, context_label: str = "FFmpeg") -> Optional[AudioSegment]:
+    """Pipes 44.1kHz mono WAV PCM through an FFmpeg `-af` filter graph cleanly."""
+    if not filter_chain or len(segment) < 120:
+        return segment
+    from backend.config import FFMPEG_PATH
+
+    ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
+    try:
+        in_buf = io.BytesIO()
+        segment.export(in_buf, format="wav")
+        cmd = [
+            ffmpeg_bin,
+            "-y",
+            "-f", "wav",
+            "-i", "pipe:0",
+            "-af", filter_chain,
+            "-ar", "44100",
+            "-ac", "1",
+            "-c:a", "pcm_s16le",
+            "-f", "wav",
+            "pipe:1",
+        ]
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        out_bytes, err = proc.communicate(input=in_buf.getvalue())
+        if proc.returncode == 0 and len(out_bytes) > 200:
+            return AudioSegment.from_file(io.BytesIO(out_bytes), format="wav")
+        print(f"[TTS-ERROR] {context_label} failed (rc={proc.returncode}): {err.decode('utf-8', errors='ignore')[:200]}")
+    except Exception as exc:
+        print(f"[TTS-ERROR] {context_label} error: {exc}")
+    return None
+
+
+def apply_kavya_signature_mastering(
+    segment: AudioSegment,
+    emotion_key: Optional[str],
+    intensity_key: str = "balanced",
+    pitch_hz: int = -5,
+    apply_loudnorm: bool = True,
+) -> AudioSegment:
+    """
+    Restores Kavya's Signature Studio 3-stage mastering chain (feae52a / v4.0):
+      1. Optional Warm Mehfil Room Acoustics (mushaira_resonant / classic_mehfil / dark_melancholy)
+      2. EBU R128 loudness normalization to -16.0 LUFS (-1.5dBTP) FIRST
+      3. Pure phase-linear EQ (`assertive_bite`, `velvet_warm`, `warm_dark`, etc.) + relative gain + `alimiter=0.92`
+    On `neutral`, bypasses room reverb and emotion EQ cleanly (loudnorm only when requested).
+    """
+    resolved = resolve_emotion_key(emotion_key)
+    if len(segment) < 120:
+        return segment
+
+    from backend.audio_mixer import apply_warm_mehfil_acoustics
+
+    prof = get_kavya_signature_profile(resolved)
+    acoustic = str(prof.get("acoustic", "studio_kavya"))
+    eq_name = str(prof.get("eq", "studio_warm"))
+    eq_filter = KAVYA_SIGNATURE_EQ_FILTERS.get(eq_name, KAVYA_SIGNATURE_EQ_FILTERS["studio_warm"])
+    scale = EMOTION_INTENSITY_SCALES.get((intensity_key or "balanced").strip().lower(), 1.0)
+    post_gain = 0.0 if resolved == "neutral" else round(float(prof.get("post_gain", 0.0)) * scale, 2)
+
+    staged = segment
+    if acoustic != "close_mic_intimate":
+        staged = apply_warm_mehfil_acoustics(staged, acoustic_profile=acoustic, pitch_hz=pitch_hz)
+
+    if apply_loudnorm and len(staged) >= 150:
+        norm_out = _run_ffmpeg_wav_filter(staged, "loudnorm=I=-16.0:TP=-1.5:LRA=11", "Kavya pre-EQ loudnorm")
+        if norm_out is not None:
+            staged = norm_out
+
+    filters: List[str] = []
+    if eq_filter:
+        filters.append(eq_filter)
+    if abs(post_gain) > 0.05:
+        filters.append(f"volume={post_gain:+.2f}dB")
+    filters.append("alimiter=limit=0.92:attack=5:release=50:asc=1")
+
+    eq_out = _run_ffmpeg_wav_filter(staged, ",".join(filters), "Kavya Signature EQ")
+    if eq_out is not None:
+        return eq_out
+    if abs(post_gain) > 0.05:
+        return staged + post_gain
+    return staged

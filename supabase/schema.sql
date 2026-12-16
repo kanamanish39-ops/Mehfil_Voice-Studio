@@ -131,9 +131,11 @@ BEGIN
 END;
 $$;
 
--- Strict Row Level Security: protect `profiles.access_token` exclusively inside backend `service_role`
+-- Strict Row Level Security: protect encrypted OAuth tokens exclusively inside backend `service_role`
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.profiles FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.posts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.posts FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Service role full access on profiles" ON public.profiles;
 CREATE POLICY "Service role full access on profiles"
@@ -191,7 +193,9 @@ CREATE TRIGGER trg_training_memory_updated_at
     FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
 
 ALTER TABLE public.transliteration_training_memory ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.transliteration_training_memory FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.daily_training_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.daily_training_logs FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Authenticated users read training memory" ON public.transliteration_training_memory;
 CREATE POLICY "Authenticated users read training memory"
@@ -232,6 +236,7 @@ CREATE TRIGGER trg_youtube_connections_updated_at
     FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
 
 ALTER TABLE public.youtube_connections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.youtube_connections FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Service role full access on youtube_connections" ON public.youtube_connections;
 CREATE POLICY "Service role full access on youtube_connections"
