@@ -139,6 +139,7 @@ _PUBLIC_CDN_READ_PATHS = frozenset({
     "/api/soundscapes",
     "/api/soundscapes/preview",
     "/api/content/starter-scripts",
+    "/api/growth/metadata",
     "/api/ime/lexicon-bundle",
     "/privacy",
     "/privacy-policy",
@@ -289,6 +290,9 @@ class CacheAndSecurityHeadersMiddleware:
                     or path.startswith("/api/instagram/")
                     or path.startswith("/api/youtube/")
                     or path.startswith("/api/whatsapp/")
+                    or path.startswith("/api/facebook/")
+                    or path.startswith("/api/compilations/")
+                    or path.startswith("/api/scripts")
                     or path.startswith("/api/r2/")
                 ):
                     headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
@@ -488,6 +492,7 @@ class ReelExportRequest(BaseModel):
     audio_url: str
     accent_color: Optional[str] = "#9A3412"
     include_waveform: Optional[bool] = True
+    seamless_loop: Optional[bool] = False
     aspect_ratio: Optional[str] = "9:16"
     upload_to_r2: Optional[bool] = False
     show_brand_badge: Optional[bool] = True
@@ -508,15 +513,21 @@ class InstagramPublishRequest(BaseModel):
     media_url: Optional[str] = ""
     cover_url: Optional[str] = ""
     coverUrl: Optional[str] = ""
+    carousel_urls: Optional[List[str]] = None
+    carousel_frames: Optional[List[str]] = None
     frame_data_url: Optional[str] = ""
     audio_url: Optional[str] = ""
     aspect_ratio: Optional[str] = "9:16"
     include_waveform: Optional[bool] = True
+    seamless_loop: Optional[bool] = False
     accent_color: Optional[str] = "#9A3412"
     caption: str = ""
     hashtags: Optional[str] = ""
     script_text: Optional[str] = ""
     title: Optional[str] = ""
+    bucket: Optional[str] = ""
+    follower_handle: Optional[str] = ""
+    challenge_word: Optional[str] = ""
     scheduled_for: Optional[str] = ""
     show_brand_badge: Optional[bool] = True
     clean_export: Optional[bool] = False
@@ -531,16 +542,76 @@ class YouTubePublishRequest(BaseModel):
     privacyStatus: Optional[str] = "public"
     privacy_status: Optional[str] = ""
     script_text: Optional[str] = ""
+    format: Optional[str] = "shorts"
+    video_format: Optional[str] = ""
+    chapters: Optional[List[Dict[str, Any]]] = None
+    bucket: Optional[str] = ""
+    follower_handle: Optional[str] = ""
+    challenge_word: Optional[str] = ""
 
 
 class WhatsAppPublishRequest(BaseModel):
     videoUrl: Optional[str] = ""
     video_url: Optional[str] = ""
+    imageUrl: Optional[str] = ""
+    image_url: Optional[str] = ""
+    broadcast_format: Optional[str] = "video_only"
+    broadcastFormat: Optional[str] = ""
+    statusText: Optional[str] = ""
+    status_text: Optional[str] = ""
     caption: Optional[str] = ""
     channelJid: Optional[str] = ""
     channel_jid: Optional[str] = ""
     script_text: Optional[str] = ""
     title: Optional[str] = ""
+    bucket: Optional[str] = ""
+    follower_handle: Optional[str] = ""
+    challenge_word: Optional[str] = ""
+
+
+class FacebookPublishRequest(BaseModel):
+    media_type: str = "PHOTO"
+    media_url: Optional[str] = ""
+    mediaUrl: Optional[str] = ""
+    caption: Optional[str] = ""
+    title: Optional[str] = ""
+    script_text: Optional[str] = ""
+    bucket: Optional[str] = ""
+    follower_handle: Optional[str] = ""
+    challenge_word: Optional[str] = ""
+
+
+class SavedScriptRequest(BaseModel):
+    id: Optional[str] = None
+    title: Optional[str] = ""
+    script_text: str
+    bucket: Optional[str] = "raat_ke_alfaaz"
+    follower_handle: Optional[str] = ""
+    challenge_word: Optional[str] = ""
+    audio_url: Optional[str] = ""
+    voice_id: Optional[str] = ""
+    emotion: Optional[str] = ""
+    soundscape_id: Optional[str] = ""
+    duration_sec: Optional[float] = 0.0
+
+
+class CompilationTrackInput(BaseModel):
+    id: Optional[str] = None
+    title: Optional[str] = ""
+    script_text: str = ""
+    audio_url: str = ""
+    bucket: Optional[str] = ""
+
+
+class CompilationExportRequest(BaseModel):
+    title: Optional[str] = "Mehfil Midnight Shayari Compilation"
+    tracks: List[CompilationTrackInput]
+    bg_preset: Optional[str] = "rain_parchment"
+    custom_bg_data_url: Optional[str] = ""
+    soundscape_id: Optional[str] = "none"
+    bgm_volume: Optional[float] = 0.16
+    pause_ms: Optional[int] = 2800
+    upload_to_r2: Optional[bool] = True
 
 
 class ContentCaptionRequest(BaseModel):
@@ -550,6 +621,14 @@ class ContentCaptionRequest(BaseModel):
     poet_handle: Optional[str] = ""
     preset: Optional[str] = "late_night"
     script_mode: Optional[str] = None
+    bucket: Optional[str] = "raat_ke_alfaaz"
+    follower_handle: Optional[str] = ""
+    challenge_word: Optional[str] = ""
+    growth_cta: Optional[str] = ""
+    include_whatsapp_funnel: Optional[bool] = False
+    title: Optional[str] = ""
+    video_format: Optional[str] = "shorts"
+    chapters: Optional[List[Dict[str, Any]]] = None
 
 
 class ScriptConvertRequest(BaseModel):
@@ -2797,6 +2876,7 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
             audio_url=req.audio_url,
             accent_color=req.accent_color or "#9A3412",
             include_waveform=True if req.include_waveform is None else bool(req.include_waveform),
+            seamless_loop=bool(req.seamless_loop),
             owner_user_id=creator["profile_id"],
         )
         res["brand_badge_applied"] = apply_badge
@@ -2961,9 +3041,10 @@ async def api_instagram_status(request: Request):
 
 
 def _clear_all_auth_cookies(resp: Response) -> None:
+    from backend.services.facebook_service import FB_CONN_COOKIE
     from backend.services.instagram_service import OAUTH_STATE_COOKIE_NAME, SESSION_COOKIE_NAME
     from backend.services.youtube_service import YT_STATE_COOKIE_NAME, YT_TOKEN_COOKIE_NAME
-    for ck in (SESSION_COOKIE_NAME, OAUTH_STATE_COOKIE_NAME, YT_TOKEN_COOKIE_NAME, YT_STATE_COOKIE_NAME):
+    for ck in (SESSION_COOKIE_NAME, OAUTH_STATE_COOKIE_NAME, YT_TOKEN_COOKIE_NAME, YT_STATE_COOKIE_NAME, FB_CONN_COOKIE):
         resp.delete_cookie(ck, path="/")
 
 
@@ -3121,6 +3202,8 @@ async def api_instagram_callback(
 
     fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/instagram/callback"
     try:
+        from backend.services.facebook_service import FB_CONN_COOKIE
+
         res = await asyncio.to_thread(complete_instagram_login, code=code, fallback_redirect_uri=fallback_cb)
         sep = "&" if "?" in safe_next else "?"
         resp = RedirectResponse(url=f"{safe_next}{sep}ig_login=1", status_code=302)
@@ -3134,6 +3217,16 @@ async def api_instagram_callback(
             secure=_is_https_request(request),
             path="/",
         )
+        if res.get("fb_cookie_value"):
+            resp.set_cookie(
+                key=FB_CONN_COOKIE,
+                value=res["fb_cookie_value"],
+                max_age=SESSION_TTL_SECONDS,
+                httponly=True,
+                samesite="lax",
+                secure=_is_https_request(request),
+                path="/",
+            )
         return resp
     except Exception as exc:
         clean_err = redact_sensitive_text(exc)
@@ -3434,7 +3527,15 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
             headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
         )
 
-    clean_type = "REELS" if (req.media_type or "").upper() in ("REEL", "REELS", "VIDEO") else "CARD"
+    raw_mode = (req.media_type or "").strip().upper()
+    slides_urls = [str(u or "").strip() for u in (req.carousel_urls or []) if str(u or "").strip()]
+    slides_frames = [str(f or "").strip() for f in (req.carousel_frames or []) if str(f or "").strip()]
+    if raw_mode == "CAROUSEL" or len(slides_urls) >= 2 or len(slides_frames) >= 2:
+        clean_type = "CAROUSEL"
+    elif raw_mode in ("REEL", "REELS", "VIDEO"):
+        clean_type = "REELS"
+    else:
+        clean_type = "CARD"
     is_scheduled = bool((req.scheduled_for or "").strip())
 
     # Validate Instagram login session token & payload URLs BEFORE consuming daily render quota
@@ -3454,13 +3555,18 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
         if not ok_m:
             raise HTTPException(status_code=st_m, detail=reason_m, headers=NO_STORE_HEADERS)
 
+    for s_url in slides_urls:
+        ok_s, st_s, reason_s = validate_user_owned_r2_url(s_url, user_id=creator["profile_id"], allow_local_offline=False)
+        if not ok_s:
+            raise HTTPException(status_code=st_s, detail=reason_s, headers=NO_STORE_HEADERS)
+
     cover_url = (req.coverUrl or req.cover_url or "").strip()
     if cover_url:
         ok_c, st_c, reason_c = validate_user_owned_r2_url(cover_url, user_id=creator["profile_id"], allow_local_offline=False)
         if not ok_c:
             raise HTTPException(status_code=st_c, detail=reason_c, headers=NO_STORE_HEADERS)
 
-    if media_url:
+    if media_url or len(slides_urls) >= 2:
         # Already rendered & quota-checked via /api/export/reel or /api/media/stage-card
         quota_now = await asyncio.to_thread(get_daily_usage, creator["profile_id"])
         quota_info = {"allowed": True, "quota": quota_now, "message": "OK"}
@@ -3470,7 +3576,31 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
             raise HTTPException(status_code=429, detail=quota_info["message"], headers=NO_STORE_HEADERS)
 
     try:
-        if not media_url:
+        if clean_type == "CAROUSEL" and len(slides_urls) < 2:
+            if len(slides_frames) < 2:
+                raise ValueError("Instagram Carousel requires at least 2 staged slide URLs or frames.")
+            staged_slides: List[str] = []
+            for frame_b64 in slides_frames[:10]:
+                raw_s = decode_image_data_url(frame_b64)
+                jpg_bytes, _, _ = await asyncio.to_thread(
+                    prepare_branded_card_image,
+                    raw_s,
+                    aspect_ratio="4:5",
+                    output_format="JPEG",
+                    apply_watermark=apply_badge,
+                )
+                staged_s = await asyncio.to_thread(
+                    upload_media_bytes,
+                    jpg_bytes,
+                    key=build_user_r2_key(creator["profile_id"], ext="jpg"),
+                    content_type="image/jpeg",
+                    public_base_url=str(request.base_url).rstrip("/"),
+                )
+                staged_slides.append(staged_s["url"])
+            slides_urls = staged_slides
+            media_url = slides_urls[0]
+
+        if clean_type != "CAROUSEL" and not media_url:
             if not (req.frame_data_url or "").strip():
                 raise ValueError("Provide either media_url or frame_data_url to publish.")
             if clean_type == "REELS":
@@ -3492,6 +3622,7 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
                     audio_url=req.audio_url,
                     accent_color=req.accent_color or "#9A3412",
                     include_waveform=True if req.include_waveform is None else bool(req.include_waveform),
+                    seamless_loop=bool(req.seamless_loop),
                     owner_user_id=creator["profile_id"],
                 )
                 rel_name = Path(reel_res["reel_url"].split("?")[0]).name
@@ -3553,16 +3684,24 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
             )
             cover_url = staged_cover["url"]
 
+        challenge_meta = (
+            {"follower_handle": (req.follower_handle or "").strip(), "challenge_word": (req.challenge_word or "").strip()}
+            if ((req.follower_handle or "").strip() or (req.challenge_word or "").strip())
+            else {}
+        )
         pub_res = await publish_to_instagram(
             profile_id=creator["profile_id"],
             media_type=clean_type,
-            media_url=media_url,
+            media_url=media_url or (slides_urls[0] if slides_urls else ""),
             cover_url=cover_url if clean_type == "REELS" else "",
+            carousel_urls=slides_urls if clean_type == "CAROUSEL" else None,
             caption=req.caption,
             hashtags=req.hashtags or "",
             script_text=req.script_text or "",
             title=req.title or "",
             scheduled_for=req.scheduled_for or None,
+            bucket=req.bucket or "",
+            challenge_meta=challenge_meta,
         )
         pub_res["media_url"] = media_url
         if clean_type == "REELS":
@@ -3820,6 +3959,12 @@ async def api_youtube_publish(req: YouTubePublishRequest, request: Request):
     privacy = (req.privacyStatus or req.privacy_status or "public").strip().lower()
     if privacy not in ("public", "unlisted", "private"):
         privacy = "public"
+    video_fmt = "long_form" if (req.video_format or req.format or "shorts").strip().lower() == "long_form" else "shorts"
+    challenge_meta = (
+        {"follower_handle": (req.follower_handle or "").strip(), "challenge_word": (req.challenge_word or "").strip()}
+        if ((req.follower_handle or "").strip() or (req.challenge_word or "").strip())
+        else {}
+    )
 
     try:
         pub_res = await asyncio.to_thread(
@@ -3833,6 +3978,10 @@ async def api_youtube_publish(req: YouTubePublishRequest, request: Request):
             profile_id=ig_pid,
             owner_user_id=creator["profile_id"],
             script_text=req.script_text or "",
+            video_format=video_fmt,
+            chapters=req.chapters,
+            bucket=req.bucket or "",
+            challenge_meta=challenge_meta,
         )
         updated_conn = pub_res.pop("updated_connection", None)
         token_refreshed = bool(pub_res.pop("token_refreshed", False))
@@ -3909,6 +4058,7 @@ async def api_whatsapp_publish(req: WhatsAppPublishRequest, request: Request):
         WhatsAppConfigError,
         WhatsAppGatewayError,
         WhatsAppRateLimitError,
+        publish_whatsapp_channel_growth,
         publish_whatsapp_channel_video,
     )
 
@@ -3924,16 +4074,39 @@ async def api_whatsapp_publish(req: WhatsAppPublishRequest, request: Request):
         )
 
     video_url = (req.videoUrl or req.video_url or "").strip()
+    image_url = (req.imageUrl or req.image_url or "").strip()
+    b_fmt = (req.broadcastFormat or req.broadcast_format or "video_only").strip().lower()
+    s_text = (req.statusText or req.status_text or "").strip()
+    challenge_meta = (
+        {"follower_handle": (req.follower_handle or "").strip(), "challenge_word": (req.challenge_word or "").strip()}
+        if ((req.follower_handle or "").strip() or (req.challenge_word or "").strip())
+        else {}
+    )
 
     try:
-        pub_res = await asyncio.to_thread(
-            publish_whatsapp_channel_video,
-            video_url=video_url,
-            caption=req.caption or "",
-            profile_id=owner["profile_id"],
-            script_text=req.script_text or "",
-            title=req.title or "",
-        )
+        if b_fmt == "video_only" and not s_text:
+            pub_res = await asyncio.to_thread(
+                publish_whatsapp_channel_video,
+                video_url=video_url,
+                caption=req.caption or "",
+                profile_id=owner["profile_id"],
+                script_text=req.script_text or "",
+                title=req.title or "",
+            )
+        else:
+            pub_res = await asyncio.to_thread(
+                publish_whatsapp_channel_growth,
+                broadcast_format=b_fmt,
+                video_url=video_url,
+                image_url=image_url,
+                caption=req.caption or "",
+                status_text=s_text,
+                profile_id=owner["profile_id"],
+                script_text=req.script_text or "",
+                title=req.title or "",
+                bucket=req.bucket or "",
+                challenge_meta=challenge_meta,
+            )
         return JSONResponse(pub_res, headers=NO_STORE_HEADERS)
     except WhatsAppConfigError as cfg_err:
         return JSONResponse(
@@ -3987,6 +4160,12 @@ async def api_starter_scripts():
     return {"success": True, "count": len(scripts), "scripts": scripts}
 
 
+@app.api_route("/api/growth/metadata", methods=["GET", "HEAD"])
+async def api_growth_metadata():
+    from backend.services.growth_engine import get_bucket_metadata
+    return {"success": True, **get_bucket_metadata()}
+
+
 @app.post("/api/content/generate-caption")
 async def api_content_generate_caption(req: ContentCaptionRequest):
     try:
@@ -3999,11 +4178,207 @@ async def api_content_generate_caption(req: ContentCaptionRequest):
             poet_handle=req.poet_handle or "",
             preset=req.preset or "late_night",
             script_mode=req.script_mode,
+            bucket=req.bucket or "raat_ke_alfaaz",
+            follower_handle=req.follower_handle or "",
+            challenge_word=req.challenge_word or "",
+            growth_cta=req.growth_cta or "",
+            include_whatsapp_funnel=bool(req.include_whatsapp_funnel),
+            title=req.title or "",
+            video_format=req.video_format or "shorts",
+            chapters=req.chapters,
         )
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Caption generation failed: {str(e)}")
+
+
+@app.get("/api/facebook/status")
+async def api_facebook_status(request: Request):
+    """Owner-only Facebook Page status check (`require_owner` + `NO_STORE_HEADERS`)."""
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, require_owner
+    from backend.services.facebook_service import (
+        FB_CONN_COOKIE,
+        resolve_facebook_page_connection,
+        sanitize_facebook_status,
+    )
+
+    owner = await asyncio.to_thread(require_owner, request)
+    conn = await asyncio.to_thread(
+        resolve_facebook_page_connection,
+        profile_id=owner["profile_id"],
+        cookie_val=request.cookies.get(FB_CONN_COOKIE) or "",
+    )
+    return JSONResponse(sanitize_facebook_status(conn), headers=NO_STORE_HEADERS)
+
+
+@app.post("/api/facebook/publish")
+async def api_facebook_publish(req: FacebookPublishRequest, request: Request):
+    """Owner-only Facebook Page publish (`PHOTO` 1:1 card or `REELS` 9:16 MP4) with `NO_STORE_HEADERS`."""
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, require_owner
+    from backend.services.facebook_service import FB_CONN_COOKIE, publish_to_facebook_page
+    from backend.services.rate_limit import check_ip_user_rate_limit
+    from backend.services.security_logger import redact_sensitive_text
+
+    owner = await asyncio.to_thread(require_owner, request)
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "fb_publish", user_id=owner["profile_id"], max_requests=12, window_seconds=60
+    )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many Facebook publish requests.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
+    media_url = (req.mediaUrl or req.media_url or "").strip()
+    challenge_meta = (
+        {"follower_handle": (req.follower_handle or "").strip(), "challenge_word": (req.challenge_word or "").strip()}
+        if ((req.follower_handle or "").strip() or (req.challenge_word or "").strip())
+        else {}
+    )
+    try:
+        res = await publish_to_facebook_page(
+            profile_id=owner["profile_id"],
+            media_type=req.media_type or "PHOTO",
+            media_url=media_url,
+            caption=req.caption or "",
+            title=req.title or "",
+            script_text=req.script_text or "",
+            cookie_val=request.cookies.get(FB_CONN_COOKIE) or "",
+            bucket=req.bucket or "",
+            challenge_meta=challenge_meta,
+        )
+        return JSONResponse(res, headers=NO_STORE_HEADERS)
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=redact_sensitive_text(pe), headers=NO_STORE_HEADERS)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Facebook Page publish failed: {redact_sensitive_text(exc)}", headers=NO_STORE_HEADERS)
+
+
+@app.get("/api/scripts")
+async def api_list_saved_scripts(request: Request, bucket: Optional[str] = Query(None)):
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_production_auth_enforced
+    from backend.services.supabase_service import list_saved_scripts
+
+    creator = await asyncio.to_thread(
+        _resolve_creator_session,
+        request,
+        require_auth_if_oauth_configured=is_production_auth_enforced(),
+    )
+    scripts = await asyncio.to_thread(list_saved_scripts, creator["profile_id"], bucket=bucket)
+    return JSONResponse({"success": True, "scripts": scripts}, headers=NO_STORE_HEADERS)
+
+
+@app.post("/api/scripts")
+async def api_save_script(req: SavedScriptRequest, request: Request):
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_production_auth_enforced
+    from backend.services.growth_engine import normalize_bucket
+    from backend.services.supabase_service import save_script_record
+
+    creator = await asyncio.to_thread(
+        _resolve_creator_session,
+        request,
+        require_auth_if_oauth_configured=is_production_auth_enforced(),
+    )
+    try:
+        saved = await asyncio.to_thread(
+            save_script_record,
+            user_id=creator["profile_id"],
+            script_id=req.id,
+            title=req.title or "",
+            script_text=req.script_text,
+            bucket=normalize_bucket(req.bucket),
+            follower_handle=req.follower_handle or "",
+            challenge_word=req.challenge_word or "",
+            audio_url=req.audio_url or "",
+            voice_id=req.voice_id or "",
+            emotion=req.emotion or "",
+            soundscape_id=req.soundscape_id or "",
+            duration_sec=req.duration_sec or 0.0,
+        )
+        return JSONResponse({"success": True, "script": saved}, headers=NO_STORE_HEADERS)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve), headers=NO_STORE_HEADERS)
+
+
+@app.delete("/api/scripts/{script_id}")
+async def api_delete_saved_script(script_id: str, request: Request):
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_production_auth_enforced
+    from backend.services.supabase_service import delete_script_record
+
+    creator = await asyncio.to_thread(
+        _resolve_creator_session,
+        request,
+        require_auth_if_oauth_configured=is_production_auth_enforced(),
+    )
+    deleted = await asyncio.to_thread(delete_script_record, creator["profile_id"], script_id)
+    return JSONResponse({"success": True, "deleted": deleted}, headers=NO_STORE_HEADERS)
+
+
+@app.post("/api/compilations/export")
+async def api_export_compilation(req: CompilationExportRequest, request: Request):
+    """Owner-only 16:9 Horizontal YouTube Shayari Compilation exporter (`require_owner` + `NO_STORE_HEADERS`)."""
+    from fastapi.responses import JSONResponse
+    from backend.compilation_builder import export_compilation_mp4
+    from backend.services.auth_guard import NO_STORE_HEADERS, require_owner
+    from backend.services.r2_storage import build_user_r2_key, is_r2_configured, upload_media_bytes
+    from backend.services.rate_limit import check_ip_user_rate_limit
+    from backend.services.security_logger import redact_sensitive_text
+
+    owner = await asyncio.to_thread(require_owner, request)
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "compilation", user_id=owner["profile_id"], max_requests=6, window_seconds=60
+    )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many compilation requests. Please wait a moment.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
+    track_dicts = [t.model_dump() for t in (req.tracks or [])]
+    try:
+        res = await asyncio.to_thread(
+            export_compilation_mp4,
+            tracks=track_dicts,
+            compilation_title=req.title or "Mehfil Midnight Shayari Compilation",
+            bg_preset=req.bg_preset or "rain_parchment",
+            custom_bg_data_url=req.custom_bg_data_url or "",
+            soundscape_id=req.soundscape_id or "none",
+            bgm_volume=float(req.bgm_volume if req.bgm_volume is not None else 0.16),
+            pause_ms=int(req.pause_ms if req.pause_ms is not None else 2800),
+            owner_user_id=owner["profile_id"],
+        )
+        if req.upload_to_r2 or is_r2_configured():
+            rel_name = Path(res["compilation_url"].split("?")[0]).name
+            mp4_path = OUTPUT_STATIC_DIR / rel_name
+            if mp4_path.exists():
+                key = build_user_r2_key(owner["profile_id"], ext="mp4", filename=rel_name)
+                staged = await asyncio.to_thread(
+                    upload_media_bytes,
+                    mp4_path.read_bytes(),
+                    key=key,
+                    content_type="video/mp4",
+                    public_base_url=str(request.base_url).rstrip("/"),
+                )
+                res["r2_url"] = staged["url"]
+                if staged.get("public_https_ready") and staged.get("url"):
+                    res["compilation_url"] = staged["url"]
+        return JSONResponse(res, headers=NO_STORE_HEADERS)
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=redact_sensitive_text(pe), headers=NO_STORE_HEADERS)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Compilation export failed: {redact_sensitive_text(exc)}", headers=NO_STORE_HEADERS)
 
 
 @app.post("/api/ime/predict")

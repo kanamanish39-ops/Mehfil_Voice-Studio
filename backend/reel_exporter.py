@@ -157,17 +157,41 @@ def _cleanup_old_reels(max_age_seconds: int = 3600) -> None:
                     pass
 
 
+def _trim_for_seamless_loop(seg) -> Any:
+    """
+    Trims dead leading/trailing silence (< -45 dBFS) while preserving natural
+    attack/decay envelopes and applies a 120ms cross-edge fade for seamless Shorts looping.
+    """
+    from pydub.silence import detect_nonsilent
+
+    if len(seg) <= 350:
+        return seg.fade_in(40).fade_out(80)
+
+    nonsilent = detect_nonsilent(seg, min_silence_len=80, silence_thresh=-45.0, seek_step=15)
+    if nonsilent:
+        start_ms = max(0, nonsilent[0][0] - 50)
+        end_ms = min(len(seg), nonsilent[-1][1] + 90)
+        if end_ms - start_ms >= 350:
+            seg = seg[start_ms:end_ms]
+
+    fade_in_ms = min(60, max(20, len(seg) // 12))
+    fade_out_ms = min(120, max(40, len(seg) // 10))
+    return seg.fade_in(fade_in_ms).fade_out(fade_out_ms)
+
+
 def export_reel_mp4(
     *,
     frame_data_url: str,
     audio_url: str,
     accent_color: str = "#9A3412",
     include_waveform: bool = True,
+    seamless_loop: bool = False,
     owner_user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Combines a 1080x1920 canvas PNG frame with mastered 44.1kHz speech+BGM audio into a
-    30fps H.264/AAC .mp4 Reel suitable for Instagram Reels, YouTube Shorts, and Facebook Reels.
+    H.264/AAC .mp4 Reel suitable for Instagram Reels, YouTube Shorts, and Facebook Reels.
+    Supports seamless_loop trimming (dead lead/tail silence trim + 120ms cross-edge fade).
     """
     from pydub import AudioSegment
 
@@ -176,9 +200,19 @@ def export_reel_mp4(
     ff_color = _sanitize_ffmpeg_color(accent_color)
     audio_ext = audio_path.suffix.lstrip(".").lower() or None
     with open(audio_path, "rb") as _af:
-        audio_dur_sec = max(0.5, float(len(AudioSegment.from_file(_af, format=audio_ext))) / 1000.0)
+        raw_seg = AudioSegment.from_file(_af, format=audio_ext)
 
     render_id = uuid.uuid4().hex[:10]
+    tmp_loop_audio_path = EXPORTS_DIR / f"_tmp_loop_audio_{render_id}.wav"
+    ffmpeg_audio_input = audio_path
+    if seamless_loop:
+        loop_seg = _trim_for_seamless_loop(raw_seg)
+        loop_seg.export(str(tmp_loop_audio_path), format="wav")
+        ffmpeg_audio_input = tmp_loop_audio_path
+        audio_dur_sec = max(0.5, float(len(loop_seg)) / 1000.0)
+    else:
+        audio_dur_sec = max(0.5, float(len(raw_seg)) / 1000.0)
+
     tmp_frame_path = EXPORTS_DIR / f"_tmp_reel_frame_{render_id}.png"
     out_internal_name = f"reel_{render_id}.mp4"
     out_path = OUTPUT_STATIC_DIR / out_internal_name
@@ -190,7 +224,7 @@ def export_reel_mp4(
             filter_complex = (
                 "[0:v]copy[bg];"
                 f"[1:a]aformat=channel_layouts=mono,showwaves=s=720x84:mode=cline:rate=24:colors={ff_color}@0.85:draw=full[waves];"
-                "[bg][waves]overlay=x=(W-w)/2:y=1465:shortest=1,format=yuv420p[v]"
+                "[bg][waves]overlay=x=(W-w)/2:y=1445:shortest=1,format=yuv420p[v]"
             )
         else:
             filter_complex = "[0:v]format=yuv420p[v]"
@@ -201,7 +235,7 @@ def export_reel_mp4(
             "-loop", "1",
             "-framerate", "24",
             "-i", str(tmp_frame_path),
-            "-i", str(audio_path),
+            "-i", str(ffmpeg_audio_input),
             "-filter_complex", filter_complex,
             "-map", "[v]",
             "-map", "1:a",
@@ -254,7 +288,8 @@ def export_reel_mp4(
 
         print(
             f"[REEL-EXPORT] rendered={out_internal_name} ({size_bytes / 1024:.1f} KB) "
-            f"cover={cover_internal_name} waveform={include_waveform} color={ff_color} time={elapsed:.2f}s"
+            f"cover={cover_internal_name} waveform={include_waveform} loop={seamless_loop} "
+            f"color={ff_color} time={elapsed:.2f}s"
         )
 
         cover_local_url = f"/static/output/{cover_internal_name}?v={ts_ms}"
@@ -267,7 +302,10 @@ def export_reel_mp4(
             "cover_local_url": cover_local_url,
             "cover_filename": friendly_cover_name,
             "file_size_bytes": size_bytes,
+            "duration_sec": round(audio_dur_sec, 2),
+            "seamless_loop": bool(seamless_loop),
             "render_time_sec": round(elapsed, 2),
         }
     finally:
         tmp_frame_path.unlink(missing_ok=True)
+        tmp_loop_audio_path.unlink(missing_ok=True)

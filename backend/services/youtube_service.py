@@ -601,25 +601,39 @@ def disconnect_youtube_connection(
 
 def _sanitize_youtube_title(raw_title: str, fallback_text: str = "") -> str:
     src = (raw_title or "").strip()
+def _sanitize_youtube_title(raw_title: Optional[str], fallback_text: str = "", *, video_format: str = "shorts") -> str:
+    src = (raw_title or "").strip()
+    is_long = str(video_format or "shorts").strip().lower() == "long_form"
     if not src:
         first_line = next((ln.strip() for ln in (fallback_text or "").splitlines() if ln.strip()), "")
-        src = f"{first_line[:90]} #Shorts" if first_line else "Mehfil Voice Studio #Shorts"
+        if is_long:
+            src = first_line[:95] if first_line else "Mehfil Voice Studio Compilation"
+        else:
+            src = f"{first_line[:90]} #Shorts" if first_line else "Mehfil Voice Studio #Shorts"
+    if is_long:
+        src = re.sub(r"#shorts\b", "", src, flags=re.IGNORECASE).strip()
     # Strip ASCII control chars & forbidden angle brackets
     cleaned = re.sub(r"[\x00-\x1f\x7f<>]", " ", src).strip()
-    cleaned = re.sub(r"\s+", " ", cleaned) or "Mehfil Voice Studio #Shorts"
+    cleaned = re.sub(r"\s+", " ", cleaned) or (
+        "Mehfil Voice Studio Compilation" if is_long else "Mehfil Voice Studio #Shorts"
+    )
     if len(cleaned) > 100:
         cleaned = cleaned[:100].rstrip()
     return cleaned
 
 
-def _sanitize_youtube_tags(raw_tags: Optional[List[str]]) -> List[str]:
-    base = list(raw_tags) if isinstance(raw_tags, list) and raw_tags else list(DEFAULT_YT_TAGS)
+def _sanitize_youtube_tags(raw_tags: Optional[List[str]], *, video_format: str = "shorts") -> List[str]:
+    is_long = str(video_format or "shorts").strip().lower() == "long_form"
+    default_tags = [t for t in DEFAULT_YT_TAGS if t.lower() != "shorts"] if is_long else list(DEFAULT_YT_TAGS)
+    if is_long:
+        default_tags.extend(["Shayari Compilation", "Relaxing Poetry", "Late Night Mehfil"])
+    base = list(raw_tags) if isinstance(raw_tags, list) and raw_tags else default_tags
     out: List[str] = []
     total_chars = 0
     seen = set()
     for tag in base:
         t = re.sub(r"[^A-Za-z0-9\u0900-\u097F\u0600-\u06FF _-]", "", str(tag or "").lstrip("#")).strip()
-        if not t:
+        if not t or (is_long and t.lower() == "shorts"):
             continue
         low = t.lower()
         if low in seen:
@@ -629,7 +643,7 @@ def _sanitize_youtube_tags(raw_tags: Optional[List[str]]) -> List[str]:
         seen.add(low)
         out.append(t)
         total_chars += len(t)
-    return out or list(DEFAULT_YT_TAGS)
+    return out or default_tags
 
 
 def _validate_video_url_access(
@@ -708,12 +722,16 @@ def publish_youtube_short(
     profile_id: Optional[str] = None,
     owner_user_id: Optional[str] = None,
     script_text: str = "",
+    video_format: str = "shorts",
+    chapters: Optional[List[Dict[str, Any]]] = None,
+    bucket: str = "",
+    challenge_meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
-    Executes Google YouTube Data API v3 2-Step Resumable Upload:
-      Step 1: POST resumable init -> extract Location URI
-      Step 2: PUT MP4 bytes -> return { ok: True, videoId, shortsUrl }
+    Executes Google YouTube Data API v3 2-Step Resumable Upload for either 9:16 Shorts
+    (`video_format='shorts'`) or 16:9 long-form compilations (`video_format='long_form'`).
     """
+    fmt = "long_form" if str(video_format or "shorts").strip().lower() == "long_form" else "shorts"
     effective_uid = owner_user_id or profile_id or (f"yt_{connection['channelId']}" if connection and connection.get("channelId") else None)
     _validate_video_url_access(video_url, owner_user_id=effective_uid)
     access_token, updated_conn, was_refreshed = get_valid_youtube_access_token(
@@ -722,15 +740,22 @@ def publish_youtube_short(
     video_bytes = _resolve_and_fetch_video_bytes(video_url, owner_user_id=effective_uid)
     byte_length = len(video_bytes)
 
-    clean_title = _sanitize_youtube_title(title, fallback_text=script_text or description)
+    clean_title = _sanitize_youtube_title(title, fallback_text=script_text or description, video_format=fmt)
     clean_privacy = str(privacy_status or "public").strip().lower()
     if clean_privacy not in ("public", "unlisted", "private"):
         clean_privacy = "public"
-    clean_tags = _sanitize_youtube_tags(tags)
+    clean_tags = _sanitize_youtube_tags(tags, video_format=fmt)
 
     desc_body = (description or script_text or clean_title).strip()
-    if "#shorts" not in desc_body.lower():
-        desc_body = f"{desc_body}\n\n#Shorts".strip()
+    if fmt == "long_form":
+        from backend.services.growth_engine import format_youtube_chapters
+        desc_body = re.sub(r"#shorts\b", "", desc_body, flags=re.IGNORECASE).strip()
+        chapter_block = format_youtube_chapters(chapters)
+        if chapter_block and "00:00" not in desc_body:
+            desc_body = f"{desc_body}\n\nChapters:\n{chapter_block}".strip()
+    else:
+        if "#shorts" not in desc_body.lower():
+            desc_body = f"{desc_body}\n\n#Shorts".strip()
     clean_desc = desc_body[:5000]
 
     metadata_body = {
@@ -802,7 +827,11 @@ def publish_youtube_short(
     if not video_id:
         raise RuntimeError("YouTube upload completed without returning a videoId.")
 
-    shorts_url = f"https://youtube.com/shorts/{video_id}"
+    shorts_url = (
+        f"https://www.youtube.com/watch?v={video_id}"
+        if fmt == "long_form"
+        else f"https://youtube.com/shorts/{video_id}"
+    )
 
     # Best-effort publish log if user also has a creator profile UUID
     if profile_id:
@@ -818,6 +847,8 @@ def publish_youtube_short(
                 status="published",
                 ig_media_id=f"yt:{video_id}",
                 permalink=shorts_url,
+                bucket=bucket,
+                challenge_meta=challenge_meta,
             )
         except Exception:
             pass
@@ -827,6 +858,8 @@ def publish_youtube_short(
         "success": True,
         "videoId": video_id,
         "shortsUrl": shorts_url,
+        "watchUrl": f"https://www.youtube.com/watch?v={video_id}",
+        "videoFormat": fmt,
         "title": clean_title,
         "privacyStatus": clean_privacy,
         "byteLength": byte_length,

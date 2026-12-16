@@ -105,10 +105,20 @@ def generate_mehfil_caption_pack(
     poet_handle: str = "",
     preset: str = "late_night",
     script_mode: Optional[str] = None,
+    bucket: str = "raat_ke_alfaaz",
+    follower_handle: str = "",
+    challenge_word: str = "",
+    growth_cta: str = "",
+    include_whatsapp_funnel: bool = False,
+    title: str = "",
+    video_format: str = "shorts",
+    chapters: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     raw_script = (script_text or "").strip()
     if not raw_script:
         raise ValueError("Poetry script text is required to generate a caption.")
+
+    from backend.services.growth_engine import build_growth_caption_pack
 
     lang = _detect_script_language(raw_script, script_mode=script_mode)
     preset_key = preset if preset in _PRESET_EXTRA_TAGS else "late_night"
@@ -163,7 +173,27 @@ def generate_mehfil_caption_pack(
     credit += "🎙️ mehfilvoicestudio.com"
 
     hashtags_line = " ".join(tags_12[:12])
-    caption_body = f"{intro}\n\n{raw_script}\n\n{comment_q}\n\n{credit}"
+    growth_pack = build_growth_caption_pack(
+        script_text=raw_script,
+        title=title,
+        bucket=bucket,
+        follower_handle=follower_handle,
+        challenge_word=challenge_word,
+        growth_cta=growth_cta,
+        include_whatsapp_funnel=include_whatsapp_funnel,
+        mood=emo_key,
+        base_hashtags=hashtags_line,
+        video_format=video_format,
+        chapters=chapters,
+    )
+    pill = growth_pack.get("challenge_pill") or ""
+    cta_line = growth_pack.get("growth_cta") or comment_q
+    caption_body = (
+        f"{'✍️ ' + pill + chr(10) + chr(10) if pill else ''}{intro}\n\n{raw_script}\n\n👉 {cta_line}\n\n{credit}"
+    )
+    if include_whatsapp_funnel:
+        from backend.services.growth_engine import WHATSAPP_CHANNEL_FUNNEL_LINE
+        caption_body = f"{caption_body}\n\n{WHATSAPP_CHANNEL_FUNNEL_LINE}"
     full_caption = f"{caption_body}\n\n{hashtags_line}"
 
     return {
@@ -171,11 +201,22 @@ def generate_mehfil_caption_pack(
         "language": lang,
         "preset": preset_key,
         "intro_hook": intro,
-        "comment_question": comment_q,
+        "comment_question": cta_line,
         "caption_body": caption_body,
         "hashtags": tags_12[:12],
         "hashtags_str": hashtags_line,
         "full_caption": full_caption,
         "seo_keywords": seo_pack.get("seo_keywords", ""),
         "alt_text": seo_pack.get("alt_text", ""),
+        "bucket": growth_pack["bucket"],
+        "bucket_label": growth_pack["bucket_label"],
+        "schedule_badge": growth_pack["schedule_badge"],
+        "challenge_pill": pill,
+        "growth_cta": cta_line,
+        "instagram_caption": full_caption,
+        "youtube_description": growth_pack["youtube_description"],
+        "facebook_page_caption": growth_pack["facebook_page_caption"],
+        "facebook_group_caption": growth_pack["facebook_group_caption"],
+        "whatsapp_image_caption": growth_pack["whatsapp_image_caption"],
+        "whatsapp_status_text": growth_pack["whatsapp_status_text"],
     }

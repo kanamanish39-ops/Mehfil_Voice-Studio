@@ -26,18 +26,20 @@ import os
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlencode
 
 import requests
 
 from backend.services.auth_guard import sanitize_redirect_path
 from backend.services.crypto_service import seal_json_gcm, unseal_json_gcm
+from backend.services.facebook_service import seal_facebook_cookie
 from backend.services.security_logger import redact_sensitive_text
 from backend.services.supabase_service import (
     get_creator_profile,
     sanitize_public_profile,
     save_post_record,
+    update_creator_facebook_page,
     update_creator_token,
     upsert_instagram_creator,
 )
@@ -364,25 +366,35 @@ def _complete_meta_unified_login(*, code: str, redirect_uri: str, app_id: str, a
             avatar_url = str(ig_item.get("profile_picture_url") or "").strip()
             break
 
-    # 2b. Fallback discovery via linked Facebook Pages -> instagram_business_account
-    if not ig_user_id:
+    # 2b. Discover linked Facebook Pages (for optional FB Page publishing + fallback IG Biz account)
+    fb_page_id = ""
+    fb_page_name = ""
+    fb_page_token = ""
+    try:
         pages_resp = requests.get(
             f"{fb_base}/me/accounts",
             params={
-                "fields": "id,name,instagram_business_account{id,username,name,profile_picture_url}",
+                "fields": "id,name,access_token,instagram_business_account{id,username,name,profile_picture_url}",
                 "access_token": access_token,
             },
             timeout=15,
         )
         pages_data = pages_resp.json() if pages_resp.content else {}
         for page in pages_data.get("data") or []:
+            if not fb_page_id and page.get("id") and page.get("access_token"):
+                fb_page_id = str(page["id"])
+                fb_page_name = str(page.get("name") or "Facebook Page").strip()
+                fb_page_token = str(page["access_token"]).strip()
             ig_biz = page.get("instagram_business_account") or {}
-            if ig_biz.get("id"):
+            if not ig_user_id and ig_biz.get("id"):
                 ig_user_id = str(ig_biz["id"])
                 ig_username = str(ig_biz.get("username") or "").lstrip("@").strip()
                 full_name = str(ig_biz.get("name") or ig_username).strip()
                 avatar_url = str(ig_biz.get("profile_picture_url") or "").strip()
+            if fb_page_id and ig_user_id:
                 break
+    except Exception:
+        pass
 
     if not ig_user_id:
         raise RuntimeError(
@@ -412,6 +424,26 @@ def _complete_meta_unified_login(*, code: str, redirect_uri: str, app_id: str, a
         token_expires_at=expires_at,
     )
     profile_id = str(saved.get("id") or saved.get("profile_id") or "")
+    fb_cookie_value = ""
+    if fb_page_id and fb_page_token and profile_id:
+        try:
+            updated_fb = update_creator_facebook_page(
+                profile_id,
+                page_id=fb_page_id,
+                page_name=fb_page_name,
+                page_access_token=fb_page_token,
+            )
+            if updated_fb:
+                saved = updated_fb
+        except Exception:
+            pass
+        fb_cookie_value = seal_facebook_cookie(
+            profile_id=profile_id,
+            page_id=fb_page_id,
+            page_name=fb_page_name,
+            page_access_token=fb_page_token,
+        )
+
     session_jwt = create_session_token(
         profile_id=profile_id,
         ig_user_id=ig_user_id,
@@ -420,6 +452,7 @@ def _complete_meta_unified_login(*, code: str, redirect_uri: str, app_id: str, a
     return {
         "success": True,
         "session_token": session_jwt,
+        "fb_cookie_value": fb_cookie_value,
         "user": sanitize_public_profile(saved),
     }
 
@@ -604,25 +637,37 @@ async def publish_to_instagram(
     *,
     profile_id: str,
     media_type: str,
-    media_url: str,
+    media_url: str = "",
     cover_url: str = "",
+    carousel_urls: Optional[List[str]] = None,
     caption: str,
     hashtags: str = "",
     script_text: str = "",
     title: str = "",
     scheduled_for: Optional[str] = None,
+    bucket: str = "",
+    challenge_meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
-    Publishes a staged public HTTPS image (.jpg) or Reel (.mp4) directly to the
-    logged-in creator's Instagram account using `graph.instagram.com/v21.0`
-    and their server-side `access_token` (auto-refreshing if <10 days remain).
+    Publishes a staged public HTTPS image (.jpg), 2+ slide Carousel, or Reel (.mp4) directly
+    to the logged-in creator's Instagram account using their server-side `access_token`
+    (auto-refreshing if <10 days remain).
     """
     full_caption = caption.strip()
     if hashtags.strip() and hashtags.strip() not in full_caption:
         full_caption = f"{full_caption}\n\n{hashtags.strip()}".strip()
 
-    clean_type = "REELS" if str(media_type).upper() in ("REEL", "REELS", "VIDEO") else "CARD"
-    share_bundle = build_whatsapp_share_bundle(full_caption, media_url=media_url)
+    raw_mt = str(media_type).strip().upper()
+    slides = [str(u or "").strip() for u in (carousel_urls or []) if str(u or "").strip()]
+    if raw_mt == "CAROUSEL" or (raw_mt in ("CARD", "IMAGE", "PHOTO") and len(slides) >= 2):
+        clean_type = "CAROUSEL"
+    elif raw_mt in ("REEL", "REELS", "VIDEO"):
+        clean_type = "REELS"
+    else:
+        clean_type = "CARD"
+
+    primary_media_url = (media_url or (slides[0] if slides else "")).strip()
+    share_bundle = build_whatsapp_share_bundle(full_caption, media_url=primary_media_url)
 
     # Scheduled mode: store post with scheduled_for timestamp without calling Graph publish immediately
     if (scheduled_for or "").strip():
@@ -633,9 +678,11 @@ async def publish_to_instagram(
             caption=caption,
             hashtags=hashtags,
             media_type=clean_type,
-            media_url=media_url,
+            media_url=primary_media_url,
             status="scheduled",
             scheduled_for=scheduled_for,
+            bucket=bucket,
+            challenge_meta=challenge_meta,
         )
         return {
             "success": True,
@@ -656,35 +703,65 @@ async def publish_to_instagram(
     ig_username = str(creator.get("ig_username") or "mehfilvoicestudio").lstrip("@")
     access_token = str(creator["access_token"])
 
-    if not media_url.lower().startswith("https://"):
-        raise ValueError(
-            "Instagram Graph API requires a public HTTPS media URL (configure Cloudflare R2 credentials in .env.local)."
-        )
-
-    create_params: Dict[str, Any] = {
-        "caption": full_caption,
-    }
-    if clean_type == "REELS":
-        create_params.update({
-            "media_type": "REELS",
-            "video_url": media_url,
-            "share_to_feed": "true",
-        })
-        clean_cover_url = (cover_url or "").strip()
-        if clean_cover_url:
-            if not clean_cover_url.lower().startswith("https://"):
-                raise ValueError("Instagram cover_url must be a public HTTPS JPEG URL.")
-            create_params["cover_url"] = clean_cover_url
-            print("[IG-PUBLISH] REELS container custom cover_url attached")
-        else:
-            create_params["thumb_offset"] = "2000"
-            print("[IG-PUBLISH] REELS container fallback thumb_offset=2000")
-    else:
-        create_params.update({
-            "image_url": media_url,
-        })
-
     publish_base = _publish_graph_versioned_base(access_token)
+
+    if clean_type == "CAROUSEL":
+        if len(slides) < 2:
+            raise ValueError("Instagram Carousel requires at least 2 public HTTPS JPEG slide URLs.")
+        if any(not u.lower().startswith("https://") for u in slides):
+            raise ValueError("All Instagram Carousel slide URLs must be public HTTPS URLs.")
+        children_ids: List[str] = []
+        for idx, slide_url in enumerate(slides[:10]):
+            child_resp = await asyncio.to_thread(
+                requests.post,
+                f"{publish_base}/{ig_user_id}/media",
+                data={
+                    "image_url": slide_url,
+                    "is_carousel_item": "true",
+                },
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=20,
+            )
+            child_data = child_resp.json() if child_resp.content else {}
+            child_id = child_data.get("id")
+            if child_resp.status_code >= 400 or not child_id:
+                err_msg = (child_data.get("error") or {}).get("message") or f"Carousel item {idx + 1} creation failed."
+                raise RuntimeError(redact_sensitive_text(err_msg))
+            await _poll_container_until_finished(str(child_id), access_token)
+            children_ids.append(str(child_id))
+
+        create_params: Dict[str, Any] = {
+            "media_type": "CAROUSEL",
+            "children": ",".join(children_ids),
+            "caption": full_caption,
+        }
+    else:
+        if not primary_media_url.lower().startswith("https://"):
+            raise ValueError(
+                "Instagram Graph API requires a public HTTPS media URL (configure Cloudflare R2 credentials in .env.local)."
+            )
+        create_params = {
+            "caption": full_caption,
+        }
+        if clean_type == "REELS":
+            create_params.update({
+                "media_type": "REELS",
+                "video_url": primary_media_url,
+                "share_to_feed": "true",
+            })
+            clean_cover_url = (cover_url or "").strip()
+            if clean_cover_url:
+                if not clean_cover_url.lower().startswith("https://"):
+                    raise ValueError("Instagram cover_url must be a public HTTPS JPEG URL.")
+                create_params["cover_url"] = clean_cover_url
+                print("[IG-PUBLISH] REELS container custom cover_url attached")
+            else:
+                create_params["thumb_offset"] = "2000"
+                print("[IG-PUBLISH] REELS container fallback thumb_offset=2000")
+        else:
+            create_params.update({
+                "image_url": primary_media_url,
+            })
 
     create_resp = await asyncio.to_thread(
         requests.post,
@@ -734,16 +811,19 @@ async def publish_to_instagram(
         caption=caption,
         hashtags=hashtags,
         media_type=clean_type,
-        media_url=media_url,
+        media_url=primary_media_url,
         status="published",
         ig_media_id=str(ig_media_id),
         permalink=permalink,
+        bucket=bucket,
+        challenge_meta=challenge_meta,
     )
-    final_share = build_whatsapp_share_bundle(full_caption, permalink=permalink, media_url=media_url)
+    final_share = build_whatsapp_share_bundle(full_caption, permalink=permalink, media_url=primary_media_url)
     return {
         "success": True,
         "mode": "published",
         "status": "published",
+        "media_type": clean_type,
         "ig_username": ig_username,
         "ig_media_id": str(ig_media_id),
         "permalink": permalink,

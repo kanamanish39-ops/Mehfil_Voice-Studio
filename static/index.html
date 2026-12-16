@@ -527,6 +527,53 @@
               महफ़िल • MEHFIL
             </span>
           </div>
+
+          <!-- Content Bucket & Follower Word Challenge Row (Always Visible, Mobile-Safe Flex Wrap) -->
+          <div id="contentBucketRow" class="px-3 py-2 border-t border-current/15 flex flex-col gap-2 min-w-0">
+            <div class="flex items-center justify-between gap-2 flex-wrap min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap min-w-0" role="group" aria-label="Content Bucket Selector">
+                <span class="text-[10px] font-mono font-bold uppercase tracking-wider opacity-80 shrink-0">Bucket:</span>
+                <button type="button" id="bucketBtn-raat_ke_alfaaz" onclick="selectContentBucket('raat_ke_alfaaz')"
+                  class="px-2.5 py-1 rounded-full text-[11px] font-mono font-bold border transition cursor-pointer bg-[#9A3412] text-[#FAF6EE] border-[#9A3412]">
+                  🌙 Raat Ke Alfaaz
+                </button>
+                <button type="button" id="bucketBtn-hausla" onclick="selectContentBucket('hausla')"
+                  class="px-2.5 py-1 rounded-full text-[11px] font-mono font-bold border transition cursor-pointer bg-[#FAF6EE]/80 text-[#4A3D33] border-[#D6C7B2] hover:border-[#9A3412]">
+                  🔥 Hausla
+                </button>
+                <button type="button" id="bucketBtn-follower_challenge" onclick="selectContentBucket('follower_challenge')"
+                  class="px-2.5 py-1 rounded-full text-[11px] font-mono font-bold border transition cursor-pointer bg-[#FAF6EE]/80 text-[#4A3D33] border-[#D6C7B2] hover:border-[#9A3412]">
+                  ✍️ Follower Challenge
+                </button>
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                <span id="bucketScheduleBadge"
+                  class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-700/30 text-[10px] font-mono font-semibold text-[#7C2D12] shrink-0">
+                  🕒 Best after 9:00 PM IST
+                </span>
+                <button type="button" id="saveScriptBucketBtn" onclick="saveCurrentScriptToBucket()"
+                  class="px-2.5 py-1 rounded-full bg-[#FAF6EE] hover:bg-[#F2E8DA] border border-[#D6C7B2] hover:border-[#9A3412] text-[10px] font-mono font-bold text-[#7C2D12] cursor-pointer transition shrink-0">
+                  💾 Save Kalam
+                </button>
+              </div>
+            </div>
+
+            <!-- Optional Follower Word Challenge Inputs (Shown when Follower Word Challenge is selected) -->
+            <div id="followerChallengeInputs" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-2 p-2 rounded-xl bg-[#FAF6EE]/80 border border-[#D6C7B2] min-w-0">
+              <div class="flex flex-col gap-0.5 min-w-0">
+                <label for="followerHandleInput" class="text-[10px] font-mono font-semibold text-[#7A6858]">Follower Handle / Name (optional)</label>
+                <input type="text" id="followerHandleInput" maxlength="48" placeholder="@aarav"
+                  oninput="onFollowerChallengeChanged()"
+                  class="w-full min-w-0 bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2.5 py-1.5 text-base sm:text-xs font-mono text-[#1F1A17] focus:outline-none focus:border-[#9A3412]">
+              </div>
+              <div class="flex flex-col gap-0.5 min-w-0">
+                <label for="followerChallengeWordInput" class="text-[10px] font-mono font-semibold text-[#7A6858]">Requested Word (optional)</label>
+                <input type="text" id="followerChallengeWordInput" maxlength="48" placeholder="Khamoshi / Intezaar / Baarish"
+                  oninput="onFollowerChallengeChanged()"
+                  class="w-full min-w-0 bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2.5 py-1.5 text-base sm:text-xs font-mono text-[#1F1A17] focus:outline-none focus:border-[#9A3412]">
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- Auto-Opening Hindi & Urdu Virtual Keyboard + Live Word Prediction Dock (Directly below Folio) -->
@@ -573,11 +620,12 @@
           </div>
         </div>
 
-        <!-- Mobile 4-Tab Even Grid Tool Strip (< md screens — Zero horizontal clipping) -->
+        <!-- Mobile Equal-Grid Tool Strip (< md screens — Zero horizontal clipping) -->
         <nav id="mobileStudioNavBar" aria-label="Studio Tool Tabs" class="grid md:hidden grid-cols-4 gap-1.5 w-full shrink-0 pt-0.5">
           <button type="button" onclick="openStudioSlideDrawer('kalam')" class="min-h-[44px] px-1 py-1 rounded-xl bg-[#F2E8DA] hover:bg-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#7C2D12] flex items-center justify-center gap-1 cursor-pointer transition min-w-0"><span>📜</span><span class="truncate">Scripts</span></button>
           <button type="button" onclick="openStudioSlideDrawer('talaffuz')" class="min-h-[44px] px-1 py-1 rounded-xl bg-[#F2E8DA] hover:bg-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#7C2D12] flex items-center justify-center gap-1 cursor-pointer transition min-w-0"><span>✨</span><span class="truncate">Talaffuz</span></button>
           <button type="button" onclick="openStudioSlideDrawer('qafiya')" class="min-h-[44px] px-1 py-1 rounded-xl bg-[#F2E8DA] hover:bg-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#7C2D12] flex items-center justify-center gap-1 cursor-pointer transition min-w-0"><span>🎵</span><span class="truncate">Qafiya</span></button>
+          <button type="button" id="mobileNavBtn-compilations" onclick="openStudioSlideDrawer('compilations')" class="hidden min-h-[44px] px-1 py-1 rounded-xl bg-[#F2E8DA] hover:bg-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#7C2D12] flex items-center justify-center gap-1 cursor-pointer transition min-w-0"><span>🎞️</span><span class="truncate">Mixes</span></button>
           <button type="button" onclick="openStudioSlideDrawer('publish')" class="min-h-[44px] px-1 py-1 rounded-xl bg-[#F2E8DA] hover:bg-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono font-semibold text-[#7C2D12] flex items-center justify-center gap-1 cursor-pointer transition min-w-0"><span>📤</span><span class="truncate">Publish</span></button>
         </nav>
 
@@ -969,6 +1017,11 @@
       <span class="text-base leading-none" aria-hidden="true">📤</span>
       <span class="edge-rail-label">Publish</span>
     </button>
+    <button type="button" id="edgeRailBtn-compilations" data-rail-tab="compilations" onclick="openStudioSlideDrawer('compilations')"
+      title="16:9 YouTube Compilations (Owner)" class="hidden edge-rail-btn cursor-pointer">
+      <span class="text-base leading-none" aria-hidden="true">🎞️</span>
+      <span class="edge-rail-label">Mixes</span>
+    </button>
   </aside>
 
   <!-- Slide-Over Backdrop + Frosted 420px Sheet -->
@@ -986,11 +1039,12 @@
       </button>
     </div>
 
-    <!-- Compact 4-Tab Equal-Grid Strip (Zero horizontal clipping on narrow phones) -->
-    <div class="px-3 sm:px-4 py-2 border-b border-[var(--studio-border)] grid grid-cols-4 gap-1.5 text-[10px] font-mono shrink-0">
+    <!-- Compact Equal-Grid Tab Strip (Zero horizontal clipping on narrow phones; Compilations shown for owner) -->
+    <div id="drawerTabsStrip" class="px-3 sm:px-4 py-2 border-b border-[var(--studio-border)] grid grid-cols-4 gap-1.5 text-[10px] font-mono shrink-0">
       <button type="button" id="drawerTabBtn-kalam" onclick="openStudioSlideDrawer('kalam')" class="min-h-[36px] px-1 py-1 rounded-xl border border-[var(--studio-border)] cursor-pointer flex items-center justify-center gap-1 min-w-0"><span aria-hidden="true">📜</span><span class="truncate">Scripts</span></button>
       <button type="button" id="drawerTabBtn-talaffuz" onclick="openStudioSlideDrawer('talaffuz')" class="min-h-[36px] px-1 py-1 rounded-xl border border-[var(--studio-border)] cursor-pointer flex items-center justify-center gap-1 min-w-0"><span aria-hidden="true">✨</span><span class="truncate">Talaffuz</span></button>
       <button type="button" id="drawerTabBtn-qafiya" onclick="openStudioSlideDrawer('qafiya')" class="min-h-[36px] px-1 py-1 rounded-xl border border-[var(--studio-border)] cursor-pointer flex items-center justify-center gap-1 min-w-0"><span aria-hidden="true">🎵</span><span class="truncate">Qafiya</span></button>
+      <button type="button" id="drawerTabBtn-compilations" onclick="openStudioSlideDrawer('compilations')" class="hidden min-h-[36px] px-1 py-1 rounded-xl border border-[var(--studio-border)] cursor-pointer flex items-center justify-center gap-1 min-w-0"><span aria-hidden="true">🎞️</span><span class="truncate">Mixes</span></button>
       <button type="button" id="drawerTabBtn-publish" onclick="openStudioSlideDrawer('publish')" class="min-h-[36px] px-1 py-1 rounded-xl border border-[var(--studio-border)] cursor-pointer flex items-center justify-center gap-1 min-w-0"><span aria-hidden="true">📤</span><span class="truncate">Publish</span></button>
     </div>
 
@@ -1030,6 +1084,72 @@
           <div id="drawerQafiyaAnalysis" class="text-[11px] text-[var(--studio-muted)]">Add couplet lines to detect recurring radif and vowel endings.</div>
         </div>
         <div id="drawerQafiyaBank" class="space-y-2.5"></div>
+      </div>
+
+      <!-- Owner-Only Tab: 5-to-10-Min Horizontal 16:9 YouTube Compilation Builder -->
+      <div id="slideTabPanel-compilations" class="hidden space-y-3 text-xs font-mono">
+        <div class="p-3 rounded-xl bg-[var(--studio-well)] border border-[var(--studio-border)] space-y-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="font-bold text-[var(--studio-accent)]">🎞️ 16:9 YouTube Compilation Builder</span>
+            <button type="button" onclick="loadCompilationScripts(true)" class="px-2 py-0.5 rounded-full bg-[var(--studio-surface)] border border-[var(--studio-border)] text-[10px] cursor-pointer">🔄 Refresh</button>
+          </div>
+          <p class="text-[10px] text-[var(--studio-muted)]">Select 5-20 saved tracks below to stitch with 2.8s pauses, smooth fades &amp; auto chapters (00:00 ...).</p>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <label for="compilationBucketFilter" class="text-[10px] text-[var(--studio-muted)]">Filter Bucket:</label>
+            <select id="compilationBucketFilter" onchange="loadCompilationScripts(false)"
+              class="min-h-[38px] sm:min-h-0 bg-[var(--studio-surface)] border border-[var(--studio-border)] rounded-lg px-2 py-1 text-base sm:text-[11px] flex-1 min-w-0">
+              <option value="all">All Saved Kalams</option>
+              <option value="raat_ke_alfaaz">🌙 Raat Ke Alfaaz</option>
+              <option value="hausla">🔥 Hausla</option>
+              <option value="follower_challenge">✍️ Follower Challenge</option>
+            </select>
+          </div>
+          <div>
+            <label for="compilationTitleInput" class="block text-[10px] text-[var(--studio-muted)] mb-0.5">Compilation Video Title</label>
+            <input type="text" id="compilationTitleInput" maxlength="100" value="Late Night Hindi &amp; Urdu Shayari Mehfil"
+              class="w-full min-w-0 bg-[var(--studio-surface)] border border-[var(--studio-border)] rounded-lg px-2.5 py-1.5 text-base sm:text-xs">
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label for="compilationBgPreset" class="block text-[10px] text-[var(--studio-muted)] mb-0.5">16:9 Canvas</label>
+              <select id="compilationBgPreset" class="w-full min-h-[38px] sm:min-h-0 bg-[var(--studio-surface)] border border-[var(--studio-border)] rounded-lg px-2 py-1 text-base sm:text-[11px]">
+                <option value="rain_parchment">🌧️ Rain on Parchment</option>
+                <option value="fireplace_glow">🔥 Warm Fireplace Glow</option>
+              </select>
+            </div>
+            <div>
+              <label for="compilationBgmSelect" class="block text-[10px] text-[var(--studio-muted)] mb-0.5">Ambient Bed</label>
+              <select id="compilationBgmSelect" class="w-full min-h-[38px] sm:min-h-0 bg-[var(--studio-surface)] border border-[var(--studio-border)] rounded-lg px-2 py-1 text-base sm:text-[11px]">
+                <option value="none">🔇 Vocals Only</option>
+                <option value="midnight_rain">🌧️ Midnight Rain</option>
+                <option value="bansuri_flute">🪈 Bansuri Flute</option>
+                <option value="sad_lofi">🎹 Soft Lo-Fi</option>
+                <option value="acoustic_guitar">🎸 Acoustic Guitar</option>
+              </select>
+            </div>
+          </div>
+          <div id="compilationTrackChecklist" class="space-y-1.5 max-h-56 overflow-y-auto custom-scrollbar p-1.5 rounded-lg bg-[var(--studio-surface)] border border-[var(--studio-border)]">
+            <div class="text-[11px] text-[var(--studio-muted)] p-2">Open drawer to load saved scripts or save your active Shayari via "💾 Save Kalam".</div>
+          </div>
+          <div class="flex items-center justify-between gap-2 text-[10px] text-[var(--studio-muted)]">
+            <span id="compilationCountLabel">0 / 20 tracks selected</span>
+            <button type="button" id="buildCompilationBtn" onclick="buildAndStageCompilation()"
+              class="px-3 py-1.5 rounded-xl bg-[var(--studio-accent)] text-[var(--studio-accent-contrast)] font-bold text-xs cursor-pointer">
+              🎬 Render 16:9 Compilation
+            </button>
+          </div>
+          <div id="compilationStatusText" class="hidden text-[11px] text-[var(--studio-accent)] font-semibold"></div>
+          <div id="compilationResultCard" class="hidden p-2.5 rounded-xl bg-[var(--studio-surface)] border border-emerald-700/35 space-y-2">
+            <div id="compilationChaptersPreview" class="text-[10px] whitespace-pre-wrap text-[var(--studio-text)] max-h-28 overflow-y-auto custom-scrollbar"></div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <a id="compilationDownloadLink" href="#" target="_blank" rel="noopener noreferrer"
+                class="px-2.5 py-1 rounded-lg bg-[#9A3412] text-[#FAF6EE] text-[10px] font-bold">⬇️ Download 16:9 MP4</a>
+              <button type="button" id="publishCompilationYtBtn" onclick="publishCompilationToYouTube()"
+                class="px-2.5 py-1 rounded-lg bg-red-700 text-white text-[10px] font-bold cursor-pointer">▶ Publish Long-Form YouTube</button>
+            </div>
+            <div id="compilationYtResultLinkWrap" class="hidden text-[11px]"></div>
+          </div>
+        </div>
       </div>
 
       <!-- Tab 4: Publish to Instagram / YouTube Shorts / WhatsApp -->
@@ -1592,25 +1712,54 @@
               </button>
             </div>
 
-            <!-- WhatsApp Channel Destination Card (Shown when configured: true) -->
-            <div id="whatsappPublishDestCard" class="hidden sm:col-span-2 p-2.5 rounded-xl bg-[#FAF6EE] border border-emerald-700/35 flex items-center justify-between gap-2 min-w-0 flex-wrap">
-              <label for="publishDestWaCheckbox" class="flex items-center gap-2 min-w-0 flex-1 cursor-pointer select-none">
-                <input type="checkbox" id="publishDestWaCheckbox" onchange="onPublishDestinationToggle()" class="w-4 h-4 accent-emerald-700 shrink-0">
-                <div class="min-w-0">
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    <span class="text-xs font-bold text-[#1F1A17] font-mono">💬 WhatsApp Channel</span>
-                    <span class="px-1.5 py-0.5 rounded-md bg-emerald-700/10 text-emerald-900 border border-emerald-700/25 text-[9px] font-mono font-bold">
-                      Automated Broadcast
-                    </span>
+            <!-- WhatsApp Channel Destination Card (Shown when configured: true & Owner) -->
+            <div id="whatsappPublishDestCard" class="hidden sm:col-span-2 p-2.5 rounded-xl bg-[#FAF6EE] border border-emerald-700/35 space-y-2 min-w-0">
+              <div class="flex items-center justify-between gap-2 flex-wrap min-w-0">
+                <label for="publishDestWaCheckbox" class="flex items-center gap-2 min-w-0 flex-1 cursor-pointer select-none">
+                  <input type="checkbox" id="publishDestWaCheckbox" onchange="onPublishDestinationToggle()" class="w-4 h-4 accent-emerald-700 shrink-0">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="text-xs font-bold text-[#1F1A17] font-mono">💬 WhatsApp Channel</span>
+                      <span class="px-1.5 py-0.5 rounded-md bg-emerald-700/10 text-emerald-900 border border-emerald-700/25 text-[9px] font-mono font-bold">
+                        Daily Status Growth
+                      </span>
+                    </div>
+                    <div id="waPublishAccountStatus" class="text-[10px] font-mono text-[#7A6858] truncate">
+                      Checking WhatsApp gateway...
+                    </div>
                   </div>
-                  <div id="waPublishAccountStatus" class="text-[10px] font-mono text-[#7A6858] truncate">
-                    Checking WhatsApp gateway...
+                </label>
+                <span id="waPublishChannelBadge" class="text-[10px] font-mono text-emerald-900 bg-emerald-50 border border-emerald-700/25 px-2 py-0.5 rounded-lg shrink-0 truncate max-w-full">
+                  Owner • Daily Status
+                </span>
+              </div>
+              <div class="flex items-center gap-2 flex-wrap min-w-0">
+                <label for="waBroadcastFormatSelect" class="text-[10px] font-mono font-semibold text-[#7A6858] shrink-0">Broadcast Format:</label>
+                <select id="waBroadcastFormatSelect"
+                  class="flex-1 min-w-0 min-h-[40px] sm:min-h-0 bg-white border border-[#D6C7B2] rounded-lg px-2 py-1 text-base sm:text-xs font-mono text-[#1F1A17] outline-none">
+                  <option value="status_image_text" selected>🖼️ HD Status Image (1080×1920) + Copy-Paste Text (Default)</option>
+                  <option value="video_text">🎬 9:16 Reel Video + Copy-Paste Text</option>
+                  <option value="image_only">🖼️ Image Only</option>
+                  <option value="video_only">🎬 Video Only</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Facebook Page Destination Card (Shown ONLY when Owner has linked Page token) -->
+            <div id="facebookPublishDestCard" class="hidden sm:col-span-2 p-2.5 rounded-xl bg-[#FAF6EE] border border-blue-800/35 flex items-center justify-between gap-2 min-w-0 flex-wrap">
+              <label for="publishDestFbCheckbox" class="flex items-center gap-2 min-w-0 flex-1 cursor-pointer select-none">
+                <input type="checkbox" id="publishDestFbCheckbox" onchange="onPublishDestinationToggle()" class="w-4 h-4 accent-blue-700 shrink-0">
+                <div class="min-w-0">
+                  <div class="text-xs font-bold text-[#1F1A17] font-mono truncate">📘 Facebook Page</div>
+                  <div id="fbPublishAccountStatus" class="text-[10px] font-mono text-[#7A6858] truncate">
+                    Checking Facebook Page linkage...
                   </div>
                 </div>
               </label>
-              <span id="waPublishChannelBadge" class="text-[10px] font-mono text-emerald-900 bg-emerald-50 border border-emerald-700/25 px-2 py-0.5 rounded-lg shrink-0 truncate max-w-full">
-                Owner • 9:16 MP4
-              </span>
+              <select id="fbPublishMediaFormat" class="min-h-[38px] sm:min-h-0 bg-white border border-[#D6C7B2] rounded-lg px-2 py-1 text-base sm:text-xs font-mono text-[#1F1A17]">
+                <option value="PHOTO">🖼️ 1:1 Quote Card</option>
+                <option value="REELS">🎬 9:16 Page Reel</option>
+              </select>
             </div>
           </div>
 
@@ -1636,6 +1785,13 @@
                 </select>
               </div>
             </div>
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <label for="ytSeamlessLoopCheckbox" class="inline-flex items-center gap-1.5 cursor-pointer text-[11px] font-mono font-bold text-[#7C2D12]">
+                <input type="checkbox" id="ytSeamlessLoopCheckbox" onchange="if(typeof invalidateReelCache==='function') invalidateReelCache();" class="w-4 h-4 accent-[#9A3412]">
+                <span>🔁 Seamless Loop Shorts Mode</span>
+              </label>
+              <span class="text-[10px] font-mono text-[#7A6858]">Tip: End your last line so it flows naturally into Line 1.</span>
+            </div>
             <p class="text-[10px] font-mono text-[#7A6858]">Reuses your poetic caption &amp; hashtags below automatically as the YouTube description (#Shorts).</p>
           </div>
 
@@ -1644,6 +1800,7 @@
               <label for="igPublishMediaType" class="block text-[10px] font-mono font-semibold text-[#7A6858] mb-0.5">IG Media Format</label>
               <select id="igPublishMediaType" class="w-full min-h-[44px] sm:min-h-0 bg-[#FAF6EE] border border-[#D6C7B2] rounded-lg px-2 py-1.5 text-base sm:text-xs font-mono text-[#1F1A17] outline-none">
                 <option value="REELS">🎬 Reel (.MP4 • 1080×1920)</option>
+                <option value="CAROUSEL">🗂️ 2-Slide Carousel (1080×1350)</option>
                 <option value="CARD">🖼️ Card (.JPG • 9:16 / 4:5)</option>
               </select>
             </div>
@@ -1656,12 +1813,47 @@
                 <option value="viral_reel">🔥 Viral Reels Reach</option>
               </select>
             </div>
-            <div class="flex items-end">
+            <div class="flex items-end gap-1.5">
               <button type="button" onclick="generateContentStudioCaption()"
-                class="w-full min-h-[44px] sm:min-h-0 py-1.5 px-2.5 rounded-lg bg-[#9A3412]/10 hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#9A3412]/40 text-xs font-mono font-bold cursor-pointer transition">
-                ✨ Generate Caption &amp; 12 Tags
+                class="flex-1 min-h-[44px] sm:min-h-0 py-1.5 px-2.5 rounded-lg bg-[#9A3412]/10 hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#9A3412]/40 text-xs font-mono font-bold cursor-pointer transition">
+                ✨ Caption &amp; Tags
+              </button>
+              <button type="button" id="generateGrowthPackBtn" onclick="generateGrowthPackPreview()"
+                class="min-h-[44px] sm:min-h-0 py-1.5 px-2.5 rounded-lg bg-[#7C2D12] hover:bg-[#9A3412] text-[#FAF6EE] text-xs font-mono font-bold cursor-pointer transition shrink-0">
+                ⚡ Growth Pack
               </button>
             </div>
+          </div>
+
+          <!-- Rotatable Growth CTA Chips + WhatsApp Funnel Toggle + Facebook Group Kit -->
+          <div class="p-2 rounded-xl bg-[#FAF6EE] border border-[#D6C7B2] space-y-2 min-w-0">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-[10px] font-mono font-bold text-[#7C2D12] uppercase">Growth CTA Prompts (1-Click):</span>
+              <button type="button" id="fbGroupKitBtn" onclick="exportFacebookGroupKit()"
+                class="px-2.5 py-1 rounded-full bg-blue-700/10 hover:bg-blue-700 text-blue-900 hover:text-white border border-blue-700/30 text-[10px] font-mono font-bold cursor-pointer transition">
+                📘 Facebook Group Kit (1:1 JPG + Copy)
+              </button>
+            </div>
+            <div id="growthCtaChipsRow" class="flex items-center gap-1.5 flex-wrap min-w-0">
+              <button type="button" onclick="applyGrowthCtaChip('Save this for 2 AM thoughts when words feel heavy.')" class="px-2 py-0.5 rounded-full bg-[#F2E8DA] hover:bg-[#9A3412] hover:text-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono cursor-pointer transition">Save 2 AM</button>
+              <button type="button" onclick="applyGrowthCtaChip('Drop 1 word in the comments for tomorrow\'s shayari!')" class="px-2 py-0.5 rounded-full bg-[#F2E8DA] hover:bg-[#9A3412] hover:text-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono cursor-pointer transition">Drop 1 Word</button>
+              <button type="button" onclick="applyGrowthCtaChip('Tag someone who understands your silence without explanations.')" class="px-2 py-0.5 rounded-full bg-[#F2E8DA] hover:bg-[#9A3412] hover:text-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono cursor-pointer transition">Tag Someone</button>
+              <button type="button" onclick="applyGrowthCtaChip('Comment \'HAUSLA\' if you are building quietly right now.')" class="px-2 py-0.5 rounded-full bg-[#F2E8DA] hover:bg-[#9A3412] hover:text-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono cursor-pointer transition">Comment HAUSLA</button>
+              <button type="button" onclick="applyGrowthCtaChip('Which line hit deepest — 1 or 2? Tell us below.')" class="px-2 py-0.5 rounded-full bg-[#F2E8DA] hover:bg-[#9A3412] hover:text-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono cursor-pointer transition">Line 1 vs 2</button>
+            </div>
+            <label for="igWhatsappFunnelCheckbox" class="inline-flex items-center gap-1.5 cursor-pointer text-[10px] font-mono text-[#4A3D33]">
+              <input type="checkbox" id="igWhatsappFunnelCheckbox" onchange="generateContentStudioCaption({silent:true})" class="w-3.5 h-3.5 accent-emerald-700">
+              <span>Include WhatsApp Channel funnel line ("Join our WhatsApp Channel... link in bio.")</span>
+            </label>
+          </div>
+
+          <!-- Unified Growth Pack 4-Visual Preview Strip -->
+          <div id="growthPackPreviewGrid" class="hidden p-2 rounded-xl bg-[#F2E8DA]/75 border border-[#D6C7B2] space-y-2 min-w-0">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-[10px] font-mono font-bold text-[#7C2D12]">📦 Ready Visual Pack (Preview &amp; Download)</span>
+              <span id="growthPackStatusNote" class="text-[10px] font-mono text-[#7A6858]"></span>
+            </div>
+            <div id="growthPackCardsContainer" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
           </div>
 
           <div class="space-y-1.5">
@@ -1725,6 +1917,15 @@
             <div id="waPublishResultRow" class="hidden flex items-center justify-between gap-2 flex-wrap p-2 rounded-lg bg-[#FAF6EE] border border-emerald-700/35">
               <span id="waResultBadge" class="text-xs font-mono font-bold text-emerald-900">🎉 Broadcasted to WhatsApp Channel!</span>
               <span id="waMessageIdBadge" class="hidden text-[10px] font-mono text-[#7A6858] bg-[#F2E8DA] px-2 py-0.5 rounded border border-[#D6C7B2] truncate max-w-full"></span>
+            </div>
+
+            <!-- Independent Facebook Page Result Row -->
+            <div id="fbPublishResultRow" class="hidden flex items-center justify-between gap-2 flex-wrap p-2 rounded-lg bg-[#FAF6EE] border border-blue-700/35">
+              <span id="fbResultBadge" class="text-xs font-mono font-bold text-emerald-900">🎉 Published to Facebook Page!</span>
+              <a id="fbPublishViewLink" href="#" target="_blank" rel="noopener noreferrer"
+                class="px-2.5 py-1 rounded-lg bg-blue-700 text-white text-[11px] font-mono font-bold">
+                📘 View on Facebook
+              </a>
             </div>
           </div>
         </div>
@@ -2115,8 +2316,8 @@
   <audio id="soundscapePreviewPlayer" playsinline webkit-playsinline preload="metadata" class="hidden"></audio>
   <audio id="wordPreviewPlayer" playsinline webkit-playsinline preload="metadata" class="hidden"></audio>
 
-  <script src="/static/app.js?v=16.2" defer></script>
-  <script src="/static/saas_studio.js?v=2.7" defer></script>
+  <script src="/static/app.js?v=16.3" defer></script>
+  <script src="/static/saas_studio.js?v=2.8" defer></script>
   <script src="/static/script_studio.js?v=1.5" defer></script>
   <script src="/static/ime_keyboard.js?v=1.4" defer></script>
 </body>

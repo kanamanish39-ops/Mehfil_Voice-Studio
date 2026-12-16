@@ -176,11 +176,17 @@ def prepare_branded_card_image(
     apply_watermark: bool = True,
 ) -> Tuple[bytes, int, int]:
     """
-    Normalizes an exported poetry card to 1080x1920 (9:16) or 1080x1350 (4:5)
-    and optionally adds subtle bottom-edge 'Made at mehfilvoicestudio.com' branding
-    on free-tier exports.
+    Normalizes an exported poetry card to 1080x1920 (9:16), 1080x1350 (4:5),
+    1080x1080 (1:1), or 1920x1080 (16:9) and strips all EXIF/GPS metadata.
+    Optionally adds subtle bottom-edge 'Made at mehfilvoicestudio.com' branding.
     """
-    target_w, target_h = (1080, 1350) if str(aspect_ratio).strip() == "4:5" else (1080, 1920)
+    ratio_map = {
+        "4:5": (1080, 1350),
+        "1:1": (1080, 1080),
+        "16:9": (1920, 1080),
+        "9:16": (1080, 1920),
+    }
+    target_w, target_h = ratio_map.get(str(aspect_ratio).strip(), (1080, 1920))
     with Image.open(io.BytesIO(image_bytes)) as raw_src:
         # Apply orientation tag before copying into a clean pixel-only image (strips EXIF, GPS, camera metadata)
         src = ImageOps.exif_transpose(raw_src)
@@ -201,7 +207,8 @@ def prepare_branded_card_image(
             pill_w = tw + pad_x * 2
             pill_h = th + pad_y * 2
             x0 = (target_w - pill_w) // 2
-            y0 = target_h - pill_h - (28 if target_h == 1350 else 38)
+            bottom_pad = 26 if target_h <= 1350 else 38
+            y0 = target_h - pill_h - bottom_pad
             draw.rounded_rectangle(
                 [x0, y0, x0 + pill_w, y0 + pill_h],
                 radius=pill_h // 2,

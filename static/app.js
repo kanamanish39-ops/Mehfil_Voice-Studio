@@ -6219,6 +6219,7 @@ function _wrapCanvasLines(ctx, rawText, maxW) {
 }
 
 async function renderSocialCardCanvas(canvas, W = 1080, H = 1920, mode = "reel") {
+  const opts = (arguments.length > 4 && arguments[4] && typeof arguments[4] === "object") ? arguments[4] : {};
   if (!canvas) return canvas;
   canvas.width = W;
   canvas.height = H;
@@ -6239,9 +6240,41 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1920, mode = "reel")
   const ctx = canvas.getContext("2d");
   const pal = getActivePostPalette();
   const isNineSixteen = (H > W * 1.4);
+  const isSquare = (mode === "square") || (W === H && W >= 900);
+  const carouselSlide = (mode === "carousel_slide1" || opts.carouselSlide === 1)
+    ? 1
+    : ((mode === "carousel_slide2" || opts.carouselSlide === 2) ? 2 : 0);
   const isReelGuide = (mode === "reel");
-  const textToDraw = getExportShayariText();
+
+  let textToDraw = (typeof opts.overrideText === "string" ? opts.overrideText : getExportShayariText()) || "";
+  if (carouselSlide > 0 && typeof opts.overrideText !== "string") {
+    const nonEmpty = textToDraw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    if (carouselSlide === 1) {
+      textToDraw = nonEmpty.slice(0, 2).join("\n");
+    } else {
+      textToDraw = nonEmpty.slice(2, 6).join("\n");
+    }
+  }
   const isUrdu = /[\u0600-\u06FF]/.test(textToDraw);
+
+  const challengeWordVal = String(
+    opts.challengeWord !== undefined
+      ? opts.challengeWord
+      : (document.getElementById("followerChallengeWordInput")?.value || "")
+  ).trim();
+  const followerHandleVal = String(
+    opts.followerHandle !== undefined
+      ? opts.followerHandle
+      : (document.getElementById("followerHandleInput")?.value || "")
+  ).trim();
+  let challengePillText = "";
+  if (challengeWordVal && followerHandleVal) {
+    challengePillText = `Requested word: "${challengeWordVal}" — ${followerHandleVal}`;
+  } else if (challengeWordVal) {
+    challengePillText = `Requested word: "${challengeWordVal}"`;
+  } else if (followerHandleVal) {
+    challengePillText = `Dedicated to ${followerHandleVal}`;
+  }
 
   // Guarantee an opaque Frame 0 canvas fill so no transparent/black pixels ever reach JPEG/MP4
   ctx.save();
@@ -6252,11 +6285,11 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1920, mode = "reel")
   ctx.fillRect(0, 0, W, H);
   ctx.restore();
 
-  // Default 9:16 Instagram safe bounds (inside 3:4 profile-grid y=240..1680 and above waveform at y=1465..1550)
-  let frameX = 76;
+  // Story-Share & DM Safe-Zone Layout for 9:16: >= 12% left/right (135px) & >= 18% top/bottom (355px)
+  let frameX = isNineSixteen ? Math.round(W * 0.125) : (isSquare ? 104 : 88);
   let frameW = W - frameX * 2;
-  let frameY = isNineSixteen ? 245 : 68;
-  let frameH = isNineSixteen ? 1180 : (H - 136);
+  let frameY = isNineSixteen ? Math.round(H * 0.185) : (isSquare ? 96 : 108);
+  let frameH = isNineSixteen ? 1072 : (H - frameY * 2);
   let needCompactBackdrop = false;
 
   // 1. Background Fill / Procedural Texture / Custom Uploaded Paper
@@ -6332,19 +6365,25 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1920, mode = "reel")
       drawVeil(paperX, paperY, paperW, paperH, fadeStrength);
       ctx.restore();
 
+      // Enforce 9:16 Story & 3:4 profile-grid outer safe zone inside custom paper inset
+      const minSafeX = isNineSixteen ? Math.round(W * 0.125) : 76;
+      const minSafeTop = isNineSixteen ? Math.round(H * 0.185) : frameY;
+      const maxSafeBot = isNineSixteen ? 1425 : (H - 68);
       if (paperH >= 660) {
-        const insetX = Math.max(36, Math.round(paperW * 0.055));
-        const insetY = Math.max(34, Math.round(paperH * 0.048));
-        frameX = paperX + insetX;
-        frameW = paperW - insetX * 2;
-        frameY = paperY + insetY;
-        frameH = paperH - insetY * 2;
+        const insetX = Math.max(42, Math.round(paperW * 0.06));
+        const insetY = Math.max(38, Math.round(paperH * 0.055));
+        frameX = Math.max(minSafeX, paperX + insetX);
+        const rightEdge = Math.min(W - minSafeX, paperX + paperW - insetX);
+        frameW = Math.max(360, rightEdge - frameX);
+        frameY = Math.max(minSafeTop, paperY + insetY);
+        const botEdge = Math.min(maxSafeBot, paperY + paperH - insetY);
+        frameH = Math.max(360, botEdge - frameY);
       } else {
         // Very wide panoramic photos keep poetry comfortably readable across 3:4 safe vertical zone
-        frameX = 76;
-        frameW = W - 152;
-        frameY = Math.max(245, paperY - 90);
-        frameH = Math.min(820, (isNineSixteen ? 1425 : H - 60) - frameY);
+        frameX = minSafeX;
+        frameW = W - minSafeX * 2;
+        frameY = Math.max(minSafeTop, paperY - 60);
+        frameH = Math.min(820, maxSafeBot - frameY);
         needCompactBackdrop = true;
       }
     } else {
@@ -6417,9 +6456,38 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1920, mode = "reel")
   ctx.stroke();
   ctx.restore();
 
+  // 3b. Optional Follower Word Challenge Pill Badge
+  let challengeExtraOffset = 0;
+  if (challengePillText) {
+    challengeExtraOffset = 52;
+    const pillY = titleY + 52;
+    ctx.save();
+    ctx.font = '600 20px "JetBrains Mono", "Inter", sans-serif';
+    const maxPillW = frameW - 72;
+    let pillTxt = challengePillText;
+    while (pillTxt.length > 16 && ctx.measureText(pillTxt).width + 36 > maxPillW) {
+      pillTxt = pillTxt.slice(0, -4) + "...";
+    }
+    const pillW = Math.min(maxPillW, Math.ceil(ctx.measureText(pillTxt).width) + 36);
+    const pillH = 36;
+    const pillX = Math.round(frameX + frameW / 2 - pillW / 2);
+    ctx.fillStyle = pal.dark ? "rgba(217, 119, 6, 0.22)" : "rgba(154, 52, 18, 0.12)";
+    ctx.strokeStyle = pal.accent;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY - pillH / 2, pillW, pillH, 18);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = pal.dark ? "#FDE68A" : pal.accent;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(pillTxt, frameX + frameW / 2, pillY, maxPillW - 24);
+    ctx.restore();
+  }
+
   // 4. Auto-Scaled Shayari Typography (24px to 54px, scales cleanly inside short or tall papers)
   const fullPoetLabel = _formatPoetSignatureLabel(poetHandle);
-  const textAreaTop = titleY + 52;
+  const textAreaTop = titleY + 52 + challengeExtraOffset;
   const handleReserve = fullPoetLabel ? 98 : 76;
   const textAreaBottom = (frameY + frameH) - handleReserve;
   const maxTextW = frameW - 96;
@@ -6537,15 +6605,42 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1920, mode = "reel")
   ctx.fillText(sigText, startX + iconSize + iconGap, sigY, maxSigRowW - iconSize - iconGap);
   ctx.restore();
 
-  // Subtle waveform cradle guide in Reel mode at y=1445 (waveform overlays right below at y=1465..1549)
+  // Subtle waveform cradle guide in Reel mode (waveform overlays at y=1445..1529)
   if (isReelGuide && isNineSixteen) {
     ctx.save();
     ctx.strokeStyle = pal.frameInner;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(W / 2 - 360, 1445);
-    ctx.lineTo(W / 2 + 360, 1445);
+    ctx.moveTo(W / 2 - 360, 1438);
+    ctx.lineTo(W / 2 + 360, 1438);
     ctx.stroke();
+    ctx.restore();
+  }
+
+  // Story-Share & Carousel growth cues inside safe zone
+  if (carouselSlide === 1) {
+    ctx.save();
+    ctx.font = '700 22px "JetBrains Mono", "Inter", sans-serif';
+    ctx.fillStyle = pal.accent;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    ctx.fillText("Swipe →", frameX + frameW - 36, (frameY + frameH) - 46);
+    ctx.restore();
+  } else if (carouselSlide === 2) {
+    ctx.save();
+    ctx.font = '600 19px "JetBrains Mono", "Inter", sans-serif';
+    ctx.fillStyle = pal.accent;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("@mehfilvoicestudio  •  Save & Share", frameX + frameW / 2, (frameY + frameH) - 18);
+    ctx.restore();
+  } else if (isNineSixteen) {
+    ctx.save();
+    ctx.font = '600 20px "JetBrains Mono", "Inter", sans-serif';
+    ctx.fillStyle = pal.muted;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("@mehfilvoicestudio", W / 2, 1554);
     ctx.restore();
   }
 
@@ -6709,14 +6804,47 @@ function _canvasToJpegDataUrl(canvas, quality = 0.92) {
 }
 window._canvasToJpegDataUrl = _canvasToJpegDataUrl;
 
+window.renderCarouselSlides = async function renderCarouselSlides(opts = {}) {
+  const raw = getExportShayariText();
+  const nonEmpty = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (nonEmpty.length < 4) {
+    throw new Error("2-Slide Carousel requires at least 4 lines of poetry.");
+  }
+  const slides = [];
+  for (const slideNum of [1, 2]) {
+    const c = document.createElement("canvas");
+    await renderSocialCardCanvas(c, 1080, 1350, `carousel_slide${slideNum}`, { ...opts, carouselSlide: slideNum });
+    const dataUrl = await _canvasToJpegDataUrl(c, 0.92);
+    slides.push({ slide: slideNum, dataUrl, width: 1080, height: 1350 });
+  }
+  return slides;
+};
+
+window.renderSquareQuoteCard = async function renderSquareQuoteCard(opts = {}) {
+  const c = document.createElement("canvas");
+  await renderSocialCardCanvas(c, 1080, 1080, "square", opts);
+  const dataUrl = await _canvasToJpegDataUrl(c, 0.92);
+  return { dataUrl, width: 1080, height: 1080 };
+};
+
+window.renderStatusImageCard = async function renderStatusImageCard(opts = {}) {
+  const c = document.createElement("canvas");
+  await renderSocialCardCanvas(c, 1080, 1920, "card", opts);
+  const dataUrl = await _canvasToJpegDataUrl(c, 0.92);
+  return { dataUrl, width: 1080, height: 1920 };
+};
+
 async function _ensureReelExported() {
   if (!currentAudioUrl) {
     throw new Error("Please recite your shayari first to export a Reel MP4.");
   }
   const includeWaveform = document.getElementById("reelWaveformToggle")?.checked ?? true;
+  const seamlessLoop = Boolean(document.getElementById("ytSeamlessLoopCheckbox")?.checked);
   const showBadge = typeof window.shouldIncludeBrandBadge === "function" ? window.shouldIncludeBrandBadge() : true;
   const accentColor = getActiveAccentHex();
-  const cacheKey = `${currentAudioUrl}|${getExportShayariText()}|${postTheme}|${postCustomOverlay}|${postCustomBgFit}|${postCustomBgIntensity}|${poetHandle}|${includeWaveform}|${showBadge}|${postCustomBgDataUrl.slice(0, 48)}`;
+  const challengeWord = (document.getElementById("followerChallengeWordInput")?.value || "").trim();
+  const followerHandle = (document.getElementById("followerHandleInput")?.value || "").trim();
+  const cacheKey = `${currentAudioUrl}|${getExportShayariText()}|${postTheme}|${postCustomOverlay}|${postCustomBgFit}|${postCustomBgIntensity}|${poetHandle}|${challengeWord}|${followerHandle}|${includeWaveform}|${seamlessLoop}|${showBadge}|${postCustomBgDataUrl.slice(0, 48)}`;
   if (cachedReelExport.key === cacheKey && cachedReelExport.data) {
     return cachedReelExport.data;
   }
@@ -6738,6 +6866,7 @@ async function _ensureReelExported() {
         audio_url: currentAudioUrl,
         accent_color: accentColor,
         include_waveform: includeWaveform,
+        seamless_loop: seamlessLoop,
         show_brand_badge: showBadge,
         upload_to_r2: true,
       }),
@@ -7748,7 +7877,8 @@ const SLIDE_DRAWER_META = {
   kalam: { title: "📜 Starter Mehfil Library", subtitle: "5 curated nuqta-accurate launch scripts" },
   talaffuz: { title: "✨ Talaffuz X-Ray & Tutor", subtitle: "Inspect nuqta restorations, izafat & pauses" },
   qafiya: { title: "🎵 Qafiya & Radif Studio", subtitle: "Detect couplet rhyme & insert words at cursor" },
-  publish: { title: "📤 Publish & Export Studio", subtitle: "Instagram Cards, Reels & WhatsApp Share" },
+  compilations: { title: "🎞️ 16:9 Compilation Builder", subtitle: "Stitch 5-20 kalams with chapter timestamps" },
+  publish: { title: "📤 Publish & Export Studio", subtitle: "Instagram, YouTube, Facebook & WhatsApp Growth" },
 };
 
 const QAFYA_WORD_BANKS = [
@@ -8011,6 +8141,8 @@ async function openStudioSlideDrawer(tabKey = "kalam") {
     if (typeof refreshTutorXray === "function") refreshTutorXray(false);
   } else if (activeSlideDrawerTab === "qafiya") {
     updateQafiyaAndFolioStrip({ includeBank: true });
+  } else if (activeSlideDrawerTab === "compilations") {
+    if (typeof window.loadCompilationScripts === "function") await window.loadCompilationScripts(false);
   }
 }
 window.openStudioSlideDrawer = openStudioSlideDrawer;

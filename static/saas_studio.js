@@ -10,6 +10,14 @@
   let currentQuota = null;
   let youtubeStatus = { connected: false, configured: false };
   let whatsappStatus = { configured: false, authorized: false, connected: false };
+  let facebookStatus = { configured: false, connected: false, pageId: "", pageName: "" };
+  let selectedContentBucket = "raat_ke_alfaaz";
+  let selectedGrowthCta = "";
+  let lastGrowthCaptionPack = null;
+  let lastGrowthPackAssets = null;
+  let compilationSavedScripts = [];
+  let compilationSelectedOrder = [];
+  let lastCompilationResult = null;
   let ytUserToggledManually = false;
   let starterScriptsCache = null;
   let selectedCardAspectRatio = "9:16"; // "9:16" (1080x1920) | "4:5" (1080x1350)
@@ -107,11 +115,70 @@
     }
   }
 
+  function renderOwnerGrowthVisibility() {
+    const allowed = Boolean(isOwnerSession);
+    const railComp = document.getElementById("edgeRailBtn-compilations");
+    const tabComp = document.getElementById("drawerTabBtn-compilations");
+    const mobComp = document.getElementById("mobileNavBtn-compilations");
+    const tabsStrip = document.getElementById("drawerTabsStrip");
+    const mobStrip = document.getElementById("mobileStudioNavBar");
+    if (railComp) railComp.classList.toggle("hidden", !allowed);
+    if (tabComp) tabComp.classList.toggle("hidden", !allowed);
+    if (mobComp) mobComp.classList.toggle("hidden", !allowed);
+    if (tabsStrip) {
+      tabsStrip.classList.toggle("grid-cols-5", allowed);
+      tabsStrip.classList.toggle("grid-cols-4", !allowed);
+    }
+    if (mobStrip) {
+      mobStrip.classList.toggle("grid-cols-5", allowed);
+      mobStrip.classList.toggle("grid-cols-4", !allowed);
+    }
+  }
+
+  async function refreshFacebookStatus() {
+    if (!isOwnerSession) {
+      facebookStatus = { configured: false, connected: false, pageId: "", pageName: "" };
+      renderFacebookStatusUI();
+      return facebookStatus;
+    }
+    try {
+      const res = await fetch("/api/facebook/status", { credentials: "same-origin" });
+      if (!res.ok) {
+        facebookStatus = { configured: false, connected: false, pageId: "", pageName: "" };
+        renderFacebookStatusUI();
+        return facebookStatus;
+      }
+      facebookStatus = (await res.json()) || { configured: false, connected: false };
+      renderFacebookStatusUI();
+      return facebookStatus;
+    } catch (_) {
+      facebookStatus = { configured: false, connected: false, pageId: "", pageName: "" };
+      renderFacebookStatusUI();
+      return facebookStatus;
+    }
+  }
+
+  function renderFacebookStatusUI() {
+    const showFb = Boolean(isOwnerSession && facebookStatus && facebookStatus.connected && facebookStatus.pageId);
+    const card = document.getElementById("facebookPublishDestCard");
+    const chk = document.getElementById("publishDestFbCheckbox");
+    const statusEl = document.getElementById("fbPublishAccountStatus");
+    if (card) card.classList.toggle("hidden", !showFb);
+    if (!showFb && chk && chk.checked) chk.checked = false;
+    if (statusEl) {
+      statusEl.textContent = showFb
+        ? `✅ Linked Page: ${facebookStatus.pageName || facebookStatus.pageId}`
+        : "Page token not granted (use Facebook Group Kit below)";
+    }
+    onPublishDestinationToggle({ skipUserFlag: true });
+  }
+
   async function initSaasStudio(serverSaasCfg) {
     if (serverSaasCfg) saasConfig = serverSaasCfg;
     await refreshSaasSession();
     if (isOwnerSession) {
       refreshWhatsAppStatus();
+      refreshFacebookStatus();
     }
     _parseInstagramAuthRedirectParams();
   }
@@ -171,9 +238,12 @@
         whatsappStatus = { configured: false, authorized: false, connected: false };
       }
       renderNavbarCreatorState();
+      renderOwnerGrowthVisibility();
       renderPublishAccountStatus();
       renderYouTubeStatusUI();
       renderWhatsAppStatusUI();
+      renderFacebookStatusUI();
+      if (isOwnerSession) refreshFacebookStatus();
     } catch (err) {
       console.warn("[STUDIO-AUTH] Session refresh note:", err);
     }
@@ -704,15 +774,252 @@
       }
     }
     if (badgeEl) {
-      badgeEl.textContent = "Owner • 9:16 MP4";
+      badgeEl.textContent = "Owner • Daily Status";
     }
     onPublishDestinationToggle({ skipUserFlag: true });
+  }
+
+  function invalidateReelCache() {
+    if (typeof cachedReelExport !== "undefined") {
+      cachedReelExport = { key: "", data: null };
+    }
+    lastGrowthPackAssets = null;
+  }
+
+  function selectContentBucket(bucketId) {
+    const valid = ["raat_ke_alfaaz", "hausla", "follower_challenge"];
+    selectedContentBucket = valid.includes(bucketId) ? bucketId : "raat_ke_alfaaz";
+    valid.forEach((b) => {
+      const btn = document.getElementById(`bucketBtn-${b}`);
+      if (!btn) return;
+      const act = b === selectedContentBucket;
+      btn.classList.toggle("bg-[#9A3412]", act);
+      btn.classList.toggle("text-[#FAF6EE]", act);
+      btn.classList.toggle("border-[#9A3412]", act);
+      btn.classList.toggle("bg-[#FAF6EE]/80", !act);
+      btn.classList.toggle("text-[#4A3D33]", !act);
+      btn.classList.toggle("border-[#D6C7B2]", !act);
+    });
+    const scheduleEl = document.getElementById("bucketScheduleBadge");
+    if (scheduleEl) {
+      const badges = {
+        raat_ke_alfaaz: "🕒 Best after 9:00 PM IST",
+        hausla: "🕒 Best 7:00-10:00 AM IST",
+        follower_challenge: "🕒 Post within 24h of request",
+      };
+      scheduleEl.textContent = badges[selectedContentBucket] || badges.raat_ke_alfaaz;
+    }
+    const chBox = document.getElementById("followerChallengeInputs");
+    if (chBox) chBox.classList.toggle("hidden", selectedContentBucket !== "follower_challenge");
+    invalidateReelCache();
+    if (typeof renderStagePostThumbnail === "function") {
+      renderStagePostThumbnail().catch(() => {});
+    }
+    const pubDrawer = document.getElementById("igPublishDrawer");
+    if (pubDrawer && !pubDrawer.classList.contains("hidden")) {
+      generateContentStudioCaption({ silent: true });
+    }
+  }
+
+  function onFollowerChallengeChanged() {
+    invalidateReelCache();
+    if (typeof renderStagePostThumbnail === "function") {
+      renderStagePostThumbnail().catch(() => {});
+    }
+  }
+
+  async function saveCurrentScriptToBucket() {
+    const scriptText = (typeof getExportShayariText === "function" ? getExportShayariText() : (document.getElementById("rawInput")?.value || "")).trim();
+    if (!scriptText) {
+      if (typeof showErrorToast === "function") showErrorToast("Write or paste shayari first before saving.");
+      return;
+    }
+    const followerHandle = (document.getElementById("followerHandleInput")?.value || "").trim();
+    const challengeWord = (document.getElementById("followerChallengeWordInput")?.value || "").trim();
+    const firstLine = (scriptText.split(/\r?\n/).map(s => s.trim()).find(Boolean) || "Mehfil Kalam").slice(0, 80);
+    const btn = document.getElementById("saveScriptBucketBtn");
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch("/api/scripts", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: firstLine,
+          script_text: scriptText,
+          bucket: selectedContentBucket,
+          follower_handle: followerHandle,
+          challenge_word: challengeWord,
+          audio_url: typeof currentAudioUrl !== "undefined" ? (currentAudioUrl || "") : "",
+          voice_id: typeof selectedVoiceId !== "undefined" ? (selectedVoiceId || "") : "",
+          emotion: typeof currentEmotion !== "undefined" ? (currentEmotion || "neutral") : "neutral",
+          soundscape_id: typeof selectedSoundscapeId !== "undefined" ? (selectedSoundscapeId || "none") : "none",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        if (typeof handleMehfilAuthOrQuotaError === "function") handleMehfilAuthOrQuotaError(res.status, data.detail);
+        throw new Error(data.detail || "Could not save kalam.");
+      }
+      if (typeof showFavToast === "function") showFavToast("💾 Saved Kalam to library!", true);
+      if (isOwnerSession) loadCompilationScripts(false).catch(() => {});
+    } catch (err) {
+      if (typeof showErrorToast === "function") showErrorToast(err.message || "Could not save script.");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function applyGrowthCtaChip(ctaText) {
+    selectedGrowthCta = String(ctaText || "").trim();
+    generateContentStudioCaption({ silent: false });
+  }
+
+  async function _stageDataUrlToR2(dataUrl, aspectRatio = "9:16") {
+    const res = await fetch("/api/media/stage-card", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        frame_data_url: dataUrl,
+        aspect_ratio: aspectRatio,
+        output_format: "JPEG",
+        upload_to_r2: true,
+        show_brand_badge: shouldIncludeBrandBadge(),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.url) {
+      throw new Error(data.detail || `Failed staging ${aspectRatio} image (HTTP ${res.status})`);
+    }
+    return data;
+  }
+
+  function _downloadDataUrl(dataUrl, filename) {
+    const a = document.createElement("a");
+    a.href = dataUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  async function exportFacebookGroupKit() {
+    const scriptText = (typeof getExportShayariText === "function" ? getExportShayariText() : (document.getElementById("rawInput")?.value || "")).trim();
+    if (!scriptText) {
+      if (typeof showErrorToast === "function") showErrorToast("Write or paste shayari first.");
+      return;
+    }
+    try {
+      if (typeof window.renderSquareQuoteCard !== "function") {
+        throw new Error("Canvas renderer unavailable.");
+      }
+      const sq = await window.renderSquareQuoteCard({
+        followerHandle: document.getElementById("followerHandleInput")?.value || "",
+        challengeWord: document.getElementById("followerChallengeWordInput")?.value || "",
+      });
+      _downloadDataUrl(sq.dataUrl, `mehfil_fb_quote_${Date.now()}.jpg`);
+
+      await generateContentStudioCaption({ silent: true });
+      const rawFb = (lastGrowthCaptionPack && lastGrowthCaptionPack.facebook_group_caption)
+        || scriptText.replace(/https?:\/\/\S+|www\.\S+/gi, "").trim();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(rawFb).catch(() => {});
+      }
+      if (typeof showFavToast === "function") {
+        showFavToast("📘 Downloaded 1:1 FB Quote JPG & copied link-free Group caption!", true);
+      }
+    } catch (err) {
+      if (typeof showErrorToast === "function") showErrorToast(err.message || "Facebook Group Kit export failed.");
+    }
+  }
+
+  async function generateGrowthPackPreview() {
+    const scriptText = (typeof getExportShayariText === "function" ? getExportShayariText() : (document.getElementById("rawInput")?.value || "")).trim();
+    if (!scriptText) {
+      if (typeof showErrorToast === "function") showErrorToast("Write or paste shayari first.");
+      return;
+    }
+    const grid = document.getElementById("growthPackPreviewGrid");
+    const cardsBox = document.getElementById("growthPackCardsContainer");
+    const noteEl = document.getElementById("growthPackStatusNote");
+    if (grid) grid.classList.remove("hidden");
+    if (noteEl) noteEl.textContent = "⏳ Rendering 4-format Growth Pack...";
+    if (cardsBox) cardsBox.innerHTML = `<div class="col-span-full text-[11px] font-mono text-[#7A6858]">Rendering visuals...</div>`;
+
+    try {
+      await generateContentStudioCaption({ silent: true });
+      const challengeOpts = {
+        followerHandle: document.getElementById("followerHandleInput")?.value || "",
+        challengeWord: document.getElementById("followerChallengeWordInput")?.value || "",
+      };
+      const statusCard = await window.renderStatusImageCard(challengeOpts);
+      const fbSquare = await window.renderSquareQuoteCard(challengeOpts);
+      let carouselSlides = [];
+      const nonEmptyCount = scriptText.split(/\r?\n/).map(s => s.trim()).filter(Boolean).length;
+      if (nonEmptyCount >= 4 && typeof window.renderCarouselSlides === "function") {
+        carouselSlides = await window.renderCarouselSlides(challengeOpts);
+      }
+      let reelRes = null;
+      if (typeof currentAudioUrl !== "undefined" && currentAudioUrl && typeof window._ensureReelExported === "function") {
+        reelRes = await window._ensureReelExported();
+      }
+      lastGrowthPackAssets = { statusCard, fbSquare, carouselSlides, reelRes };
+
+      const tileHtml = [];
+      if (reelRes) {
+        tileHtml.push(`
+          <div class="p-1.5 rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] space-y-1">
+            <img src="${_esc(reelRes.cover_local_url || statusCard.dataUrl)}" alt="9:16 Reel Cover" class="w-full h-24 object-cover rounded border border-[#D6C7B2]">
+            <div class="text-[10px] font-mono font-bold text-[#1F1A17] truncate">🎬 9:16 Reel MP4</div>
+            <a href="${_esc(reelRes.download_url || reelRes.reel_url)}" download class="block text-center py-0.5 rounded bg-[#9A3412] text-[#FAF6EE] text-[10px] font-mono font-bold">Download MP4</a>
+          </div>
+        `);
+      }
+      tileHtml.push(`
+        <div class="p-1.5 rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] space-y-1">
+          <img src="${statusCard.dataUrl}" alt="1080x1920 Status Card" class="w-full h-24 object-cover rounded border border-[#D6C7B2]">
+          <div class="text-[10px] font-mono font-bold text-[#1F1A17] truncate">💬 9:16 HD Status</div>
+          <a href="${statusCard.dataUrl}" download="mehfil_status_9x16.jpg" class="block text-center py-0.5 rounded bg-emerald-700 text-white text-[10px] font-mono font-bold">Download JPG</a>
+        </div>
+      `);
+      tileHtml.push(`
+        <div class="p-1.5 rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] space-y-1">
+          <img src="${fbSquare.dataUrl}" alt="1080x1080 FB Quote Card" class="w-full h-24 object-cover rounded border border-[#D6C7B2]">
+          <div class="text-[10px] font-mono font-bold text-[#1F1A17] truncate">📘 1:1 FB Square</div>
+          <a href="${fbSquare.dataUrl}" download="mehfil_fb_1x1.jpg" class="block text-center py-0.5 rounded bg-blue-700 text-white text-[10px] font-mono font-bold">Download 1:1</a>
+        </div>
+      `);
+      if (carouselSlides.length === 2) {
+        carouselSlides.forEach((sl) => {
+          tileHtml.push(`
+            <div class="p-1.5 rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] space-y-1">
+              <img src="${sl.dataUrl}" alt="Slide ${sl.slide}" class="w-full h-24 object-cover rounded border border-[#D6C7B2]">
+              <div class="text-[10px] font-mono font-bold text-[#1F1A17] truncate">🗂️ Carousel ${sl.slide}/2</div>
+              <a href="${sl.dataUrl}" download="mehfil_carousel_slide${sl.slide}.jpg" class="block text-center py-0.5 rounded bg-[#7C2D12] text-[#FAF6EE] text-[10px] font-mono font-bold">Slide ${sl.slide} JPG</a>
+            </div>
+          `);
+        });
+      } else {
+        tileHtml.push(`
+          <div class="p-2 rounded-lg bg-[#FAF6EE] border border-dashed border-[#D6C7B2] flex items-center justify-center text-center text-[10px] font-mono text-[#7A6858]">
+            🗂️ Carousel slides auto-unlock with 4+ lines
+          </div>
+        `);
+      }
+
+      if (cardsBox) cardsBox.innerHTML = tileHtml.join("");
+      if (noteEl) noteEl.textContent = reelRes ? "All 4 formats ready!" : "Images ready (Recite audio for MP4 Reel)";
+    } catch (err) {
+      if (noteEl) noteEl.textContent = `⚠️ ${err.message || "Preview failed"}`;
+    }
   }
 
   function onPublishDestinationToggle(opts = {}) {
     const igChk = document.getElementById("publishDestIgCheckbox");
     const ytChk = document.getElementById("publishDestYtCheckbox");
     const waChk = document.getElementById("publishDestWaCheckbox");
+    const fbChk = document.getElementById("publishDestFbCheckbox");
     const ytFields = document.getElementById("ytPublishFieldsWrap");
     const btn = document.getElementById("igPublishSubmitBtn");
     const btnText = document.getElementById("publishSubmitBtnText");
@@ -723,6 +1030,7 @@
     const useIg = Boolean(igChk && igChk.checked);
     const useYt = Boolean(ytChk && ytChk.checked);
     const useWa = Boolean(isOwnerSession && waChk && waChk.checked && whatsappStatus?.configured && whatsappStatus?.authorized);
+    const useFb = Boolean(isOwnerSession && fbChk && fbChk.checked && facebookStatus?.connected && facebookStatus?.pageId);
 
     if (ytFields) ytFields.classList.toggle("hidden", !useYt);
     if (useYt) autoPopulateYouTubeTitle({ force: false });
@@ -730,16 +1038,15 @@
     const targets = [];
     if (useIg) targets.push("Instagram");
     if (useYt) targets.push("YouTube");
+    if (useFb) targets.push("Facebook");
     if (useWa) targets.push("WhatsApp");
 
     if (btnText) {
       if (targets.length === 0) btnText.textContent = "Select a Destination";
       else if (targets.length === 1) {
-        btnText.textContent = useWa ? "Publish to WhatsApp Channel" : (useYt ? "Publish to YouTube Short" : "Publish to Instagram");
-      } else if (targets.length === 2) {
-        btnText.textContent = `Publish to ${targets[0]} & ${targets[1]}`;
+        btnText.textContent = `Publish to ${targets[0]}`;
       } else {
-        btnText.textContent = `Publish to ${targets[0]}, ${targets[1]} & ${targets[2]}`;
+        btnText.textContent = `Publish to ${targets.length} Platforms (${targets.join(" + ")})`;
       }
     }
     if (btn) btn.disabled = targets.length === 0;
@@ -759,8 +1066,12 @@
       renderPublishAccountStatus();
       renderYouTubeStatusUI();
       renderWhatsAppStatusUI();
+      renderFacebookStatusUI();
       refreshYouTubeStatus();
-      if (isOwnerSession) refreshWhatsAppStatus();
+      if (isOwnerSession) {
+        refreshWhatsAppStatus();
+        refreshFacebookStatus();
+      }
     }
   }
 
@@ -785,10 +1096,17 @@
           voice_name: voiceObj?.name || "",
           poet_handle: poet,
           preset,
+          bucket: selectedContentBucket,
+          follower_handle: (document.getElementById("followerHandleInput")?.value || "").trim(),
+          challenge_word: (document.getElementById("followerChallengeWordInput")?.value || "").trim(),
+          growth_cta: selectedGrowthCta,
+          include_whatsapp_funnel: Boolean(document.getElementById("igWhatsappFunnelCheckbox")?.checked),
+          title: (scriptText.split(/\r?\n/).map(s => s.trim()).find(Boolean) || "").slice(0, 60),
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) throw new Error(data.detail || "Caption generation failed.");
+      lastGrowthCaptionPack = data;
 
       const capEl = document.getElementById("igPublishCaptionInput");
       const tagsEl = document.getElementById("igPublishHashtagsInput");
@@ -817,17 +1135,21 @@
     const igRow = document.getElementById("igPublishResultRow");
     const ytRow = document.getElementById("ytPublishResultRow");
     const waRow = document.getElementById("waPublishResultRow");
+    const fbRow = document.getElementById("fbPublishResultRow");
     const igBadge = document.getElementById("igResultBadge");
     const ytBadge = document.getElementById("ytResultBadge");
     const waBadge = document.getElementById("waResultBadge");
+    const fbBadge = document.getElementById("fbResultBadge");
     const waMsgBadge = document.getElementById("waMessageIdBadge");
     const ytLink = document.getElementById("ytPublishViewLink");
+    const fbLink = document.getElementById("fbPublishViewLink");
     const ytReauthBtn = document.getElementById("ytReauthQuickBtn");
 
     if (resultCard) resultCard.classList.add("hidden");
     if (igRow) igRow.classList.add("hidden");
     if (ytRow) ytRow.classList.add("hidden");
     if (waRow) waRow.classList.add("hidden");
+    if (fbRow) fbRow.classList.add("hidden");
     if (waMsgBadge) {
       waMsgBadge.classList.add("hidden");
       waMsgBadge.textContent = "";
@@ -836,12 +1158,17 @@
     const pubIg = Boolean(document.getElementById("publishDestIgCheckbox")?.checked);
     const pubYt = Boolean(document.getElementById("publishDestYtCheckbox")?.checked);
     const pubWa = Boolean(isOwnerSession && document.getElementById("publishDestWaCheckbox")?.checked && whatsappStatus?.configured && whatsappStatus?.authorized);
-    if (!pubIg && !pubYt && !pubWa) {
-      if (typeof showErrorToast === "function") showErrorToast("Select Instagram Reels, YouTube Shorts, or WhatsApp Channel to publish.");
+    const pubFb = Boolean(isOwnerSession && document.getElementById("publishDestFbCheckbox")?.checked && facebookStatus?.connected && facebookStatus?.pageId);
+    if (!pubIg && !pubYt && !pubWa && !pubFb) {
+      if (typeof showErrorToast === "function") showErrorToast("Select at least one platform to publish.");
       return;
     }
 
     const mediaType = document.getElementById("igPublishMediaType")?.value || "REELS";
+    const waBroadcastFormat = document.getElementById("waBroadcastFormatSelect")?.value || "status_image_text";
+    const fbMediaFormat = document.getElementById("fbPublishMediaFormat")?.value || "PHOTO";
+    const followerHandle = (document.getElementById("followerHandleInput")?.value || "").trim();
+    const challengeWord = (document.getElementById("followerChallengeWordInput")?.value || "").trim();
     const caption = (document.getElementById("igPublishCaptionInput")?.value || "").trim();
     const hashtags = (document.getElementById("igPublishHashtagsInput")?.value || "").trim();
     const scheduledFor = (document.getElementById("igPublishScheduleInput")?.value || "").trim();
@@ -851,7 +1178,10 @@
     const aspect = getSelectedCardAspectRatio();
     const showBadge = shouldIncludeBrandBadge();
 
-    const needsVideoReel = pubYt || pubWa || mediaType === "REELS";
+    const needsVideoReel = pubYt
+      || (pubIg && mediaType === "REELS")
+      || (pubFb && fbMediaFormat === "REELS")
+      || (pubWa && (waBroadcastFormat === "video_text" || waBroadcastFormat === "video_only"));
     if (needsVideoReel && !(typeof currentAudioUrl !== "undefined" && currentAudioUrl)) {
       if (typeof showErrorToast === "function") showErrorToast("Recite the shayari first so voice + BGM audio exists for the Reel / Video.");
       return;
@@ -866,7 +1196,7 @@
 
     if (btn) btn.disabled = true;
     if (statusBox) {
-      statusBox.textContent = "⏳ 1/2 Rendering 9:16 video & staging once to Cloudflare R2...";
+      statusBox.textContent = "⏳ 1/2 Rendering & staging Growth visuals once to Cloudflare R2...";
       statusBox.classList.remove("hidden");
     }
 
@@ -874,6 +1204,9 @@
       let stagedVideoUrl = "";
       let stagedCoverUrl = "";
       let cardFrameDataUrl = "";
+      let carouselUrls = [];
+      let stagedWaImageUrl = "";
+      let stagedFbPhotoUrl = "";
 
       if (needsVideoReel && typeof window._ensureReelExported === "function") {
         const reelRes = await window._ensureReelExported();
@@ -881,20 +1214,43 @@
         stagedCoverUrl = (reelRes && (reelRes.coverUrl || reelRes.cover_r2_url || reelRes.cover_url)) || "";
       }
 
-      if (pubIg && (!stagedVideoUrl || (mediaType === "REELS" && (!stagedCoverUrl || !/^https:\/\//i.test(stagedCoverUrl))))) {
+      if (pubIg && mediaType === "CAROUSEL") {
+        const slides = await window.renderCarouselSlides({ followerHandle, challengeWord });
+        for (const sl of slides) {
+          const st = await _stageDataUrlToR2(sl.dataUrl, "4:5");
+          carouselUrls.push(st.url);
+        }
+      } else if (pubIg && (!stagedVideoUrl || (mediaType === "REELS" && (!stagedCoverUrl || !/^https:\/\//i.test(stagedCoverUrl))) || mediaType === "CARD")) {
         const W = 1080;
         const H = mediaType === "REELS" ? 1920 : (aspect === "4:5" ? 1350 : 1920);
         const offscreen = document.createElement("canvas");
-        await renderSocialCardCanvas(offscreen, W, H, mediaType === "REELS" ? "reel" : "card");
+        await renderSocialCardCanvas(offscreen, W, H, mediaType === "REELS" ? "reel" : "card", { followerHandle, challengeWord });
         cardFrameDataUrl = typeof window._canvasToJpegDataUrl === "function"
           ? await window._canvasToJpegDataUrl(offscreen, 0.92)
           : offscreen.toDataURL("image/jpeg", 0.92);
       }
 
+      if (pubWa && (waBroadcastFormat === "status_image_text" || waBroadcastFormat === "image_only")) {
+        if (stagedCoverUrl && /^https:\/\//i.test(stagedCoverUrl)) {
+          stagedWaImageUrl = stagedCoverUrl;
+        } else {
+          const stCard = await window.renderStatusImageCard({ followerHandle, challengeWord });
+          const stRes = await _stageDataUrlToR2(stCard.dataUrl, "9:16");
+          stagedWaImageUrl = stRes.url;
+        }
+      }
+
+      if (pubFb && fbMediaFormat !== "REELS") {
+        const sqCard = await window.renderSquareQuoteCard({ followerHandle, challengeWord });
+        const sqRes = await _stageDataUrlToR2(sqCard.dataUrl, "1:1");
+        stagedFbPhotoUrl = sqRes.url;
+      }
+
       if (statusBox) {
         const targets = [
-          pubIg ? "Instagram Reels" : "",
+          pubIg ? (mediaType === "CAROUSEL" ? "IG Carousel" : "Instagram Reels") : "",
           pubYt ? "YouTube Shorts" : "",
+          pubFb ? "Facebook Page" : "",
           pubWa ? "WhatsApp Channel" : "",
         ].filter(Boolean).join(" • ");
         statusBox.textContent = `📤 2/2 Publishing concurrently to ${targets}...`;
@@ -905,17 +1261,24 @@
       if (pubIg) {
         const igPayload = {
           media_type: mediaType,
-          aspect_ratio: aspect,
+          aspect_ratio: mediaType === "CAROUSEL" ? "4:5" : aspect,
           include_waveform: document.getElementById("reelWaveformToggle")?.checked ?? true,
+          seamless_loop: Boolean(document.getElementById("ytSeamlessLoopCheckbox")?.checked),
           accent_color: typeof getActiveAccentHex === "function" ? getActiveAccentHex() : "#9A3412",
           caption,
           hashtags,
           script_text: scriptText,
           title: (scriptText.split("\n")[0] || "Mehfil Kalam").slice(0, 60),
+          bucket: selectedContentBucket,
+          follower_handle: followerHandle,
+          challenge_word: challengeWord,
           scheduled_for: scheduledFor,
           show_brand_badge: showBadge,
         };
-        if (mediaType === "REELS" && stagedVideoUrl) {
+        if (mediaType === "CAROUSEL" && carouselUrls.length >= 2) {
+          igPayload.carousel_urls = carouselUrls;
+          igPayload.media_url = carouselUrls[0];
+        } else if (mediaType === "REELS" && stagedVideoUrl) {
           igPayload.media_url = stagedVideoUrl;
           if (stagedCoverUrl && /^https:\/\//i.test(stagedCoverUrl)) {
             igPayload.cover_url = stagedCoverUrl;
@@ -948,14 +1311,19 @@
       }
 
       if (pubYt) {
-        const ytDescription = [caption, hashtags, "#Shorts"].filter(Boolean).join("\n\n");
+        const ytDescription = (lastGrowthCaptionPack && lastGrowthCaptionPack.youtube_description)
+          || [caption, hashtags, "#Shorts"].filter(Boolean).join("\n\n");
         const ytPayload = {
           videoUrl: stagedVideoUrl,
           title: ytTitle,
           description: ytDescription,
           tags: _extractTagsFromHashtagString(hashtags),
           privacyStatus: ytPrivacy,
+          format: "shorts",
           script_text: scriptText,
+          bucket: selectedContentBucket,
+          follower_handle: followerHandle,
+          challenge_word: challengeWord,
         };
         publishJobs.push({
           platform: "youtube",
@@ -977,17 +1345,53 @@
         });
       }
 
+      if (pubFb) {
+        const fbMediaUrl = fbMediaFormat === "REELS" ? stagedVideoUrl : stagedFbPhotoUrl;
+        const fbCap = (lastGrowthCaptionPack && lastGrowthCaptionPack.facebook_page_caption) || [caption, hashtags].filter(Boolean).join("\n\n");
+        publishJobs.push({
+          platform: "facebook",
+          promise: fetch("/api/facebook/publish", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              media_type: fbMediaFormat,
+              media_url: fbMediaUrl,
+              caption: fbCap,
+              script_text: scriptText,
+              title: (scriptText.split("\n")[0] || "Mehfil Kalam").slice(0, 60),
+              bucket: selectedContentBucket,
+              follower_handle: followerHandle,
+              challenge_word: challengeWord,
+            }),
+          }).then(async (res) => {
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || (!data.ok && !data.success)) {
+              const err = new Error(data.detail || `Facebook Page failed (HTTP ${res.status})`);
+              err.status = res.status;
+              throw err;
+            }
+            return data;
+          }),
+        });
+      }
+
       if (pubWa) {
-        const waCaptionParts = [];
-        if (caption) waCaptionParts.push(caption);
-        if (hashtags) waCaptionParts.push(hashtags);
-        if (!caption && scriptText) waCaptionParts.push(scriptText.slice(0, 600));
-        waCaptionParts.push("🎙️ Mehfil Voice Studio • https://mehfilvoicestudio.com");
+        const waImageCap = (lastGrowthCaptionPack && lastGrowthCaptionPack.whatsapp_image_caption)
+          || [caption ? caption.slice(0, 500) : scriptText.slice(0, 400)].filter(Boolean).join("\n\n");
+        const waStatusBody = (lastGrowthCaptionPack && lastGrowthCaptionPack.whatsapp_status_text)
+          || `${scriptText}\n\n— Mehfil Voice Studio`;
         const waPayload = {
+          broadcast_format: waBroadcastFormat,
           videoUrl: stagedVideoUrl,
-          caption: waCaptionParts.filter(Boolean).join("\n\n"),
+          imageUrl: stagedWaImageUrl,
+          caption: waImageCap,
+          statusText: waStatusBody,
           script_text: scriptText,
           title: (scriptText.split("\n")[0] || "Mehfil Kalam").slice(0, 60),
+          bucket: selectedContentBucket,
+          follower_handle: followerHandle,
+          challenge_word: challengeWord,
         };
         publishJobs.push({
           platform: "whatsapp",
@@ -1105,6 +1509,28 @@
               handleMehfilAuthOrQuotaError(401, msg);
             }
           }
+        } else if (plat === "facebook") {
+          if (fbRow) fbRow.classList.remove("hidden");
+          if (resItem.status === "fulfilled") {
+            successCount += 1;
+            const data = resItem.value;
+            if (fbBadge) {
+              fbBadge.textContent = `🎉 Published to ${data.pageName || "Facebook Page"}!`;
+              fbBadge.className = "text-xs font-mono font-bold text-emerald-900";
+            }
+            if (fbLink) {
+              fbLink.classList.remove("hidden");
+              fbLink.href = data.permalink || "https://www.facebook.com/";
+            }
+          } else {
+            failCount += 1;
+            const msg = resItem.reason?.message || "Facebook Page publish failed.";
+            if (fbBadge) {
+              fbBadge.textContent = `⚠️ Facebook: ${msg}`;
+              fbBadge.className = "text-xs font-mono font-bold text-red-700";
+            }
+            if (fbLink) fbLink.classList.add("hidden");
+          }
         }
       });
 
@@ -1149,6 +1575,194 @@
     }).catch(() => {});
   }
 
+  function _renderCompilationChecklist() {
+    const box = document.getElementById("compilationTrackChecklist");
+    const countEl = document.getElementById("compilationCountLabel");
+    if (!box) return;
+    if (!compilationSavedScripts.length) {
+      box.innerHTML = `<div class="p-2 text-[11px] text-[var(--studio-muted)]">No saved kalams in this bucket yet. Click "💾 Save Kalam" in the Composer to add recited tracks.</div>`;
+      if (countEl) countEl.textContent = "0 / 20 tracks selected";
+      return;
+    }
+
+    const byId = new Map(compilationSavedScripts.map(s => [s.id, s]));
+    const selectedItems = compilationSelectedOrder.map(id => byId.get(id)).filter(Boolean);
+    const unselectedItems = compilationSavedScripts.filter(s => !compilationSelectedOrder.includes(s.id));
+    const ordered = [...selectedItems, ...unselectedItems];
+
+    box.innerHTML = ordered.map((s) => {
+      const idx = compilationSelectedOrder.indexOf(s.id);
+      const isSel = idx !== -1;
+      const hasAudio = Boolean(s.audio_url);
+      return `
+        <div class="p-1.5 rounded-lg border ${isSel ? "border-[var(--studio-accent)] bg-amber-500/10" : "border-[var(--studio-border)]"} flex items-center justify-between gap-1.5">
+          <label class="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer">
+            <input type="checkbox" ${isSel ? "checked" : ""} ${!hasAudio ? "disabled" : ""}
+              onchange="toggleCompilationTrack('${_esc(s.id)}')" class="w-3.5 h-3.5 accent-[#9A3412] shrink-0">
+            <div class="min-w-0">
+              <div class="text-[11px] font-bold text-[var(--studio-text)] truncate">${isSel ? `#${idx + 1} ` : ""}${_esc(s.title || "Mehfil Kalam")}</div>
+              <div class="text-[9px] text-[var(--studio-muted)] truncate">${_esc(s.bucket || "raat_ke_alfaaz")} ${hasAudio ? "• ✅ Audio Ready" : "• ⚠️ Recite & Save"}</div>
+            </div>
+          </label>
+          ${isSel ? `
+            <div class="flex items-center gap-0.5 shrink-0">
+              <button type="button" onclick="moveCompilationTrack('${_esc(s.id)}', -1)" class="px-1.5 py-0.5 rounded bg-[var(--studio-well)] border border-[var(--studio-border)] text-[9px] cursor-pointer">↑</button>
+              <button type="button" onclick="moveCompilationTrack('${_esc(s.id)}', 1)" class="px-1.5 py-0.5 rounded bg-[var(--studio-well)] border border-[var(--studio-border)] text-[9px] cursor-pointer">↓</button>
+            </div>
+          ` : ""}
+        </div>
+      `;
+    }).join("");
+
+    if (countEl) {
+      countEl.textContent = `${compilationSelectedOrder.length} / 20 tracks selected (5-20 recommended)`;
+    }
+  }
+
+  async function loadCompilationScripts(forceShowToast = false) {
+    if (!isOwnerSession) return;
+    const bucket = document.getElementById("compilationBucketFilter")?.value || "all";
+    try {
+      const res = await fetch(`/api/scripts?bucket=${encodeURIComponent(bucket)}`, { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data.detail || "Failed loading saved scripts.");
+      compilationSavedScripts = Array.isArray(data.scripts) ? data.scripts : [];
+      compilationSelectedOrder = compilationSelectedOrder.filter(id => compilationSavedScripts.some(s => s.id === id && s.audio_url));
+      _renderCompilationChecklist();
+      if (forceShowToast && typeof showFavToast === "function") {
+        showFavToast(`Loaded ${compilationSavedScripts.length} saved kalams.`, true);
+      }
+    } catch (err) {
+      if (forceShowToast && typeof showErrorToast === "function") showErrorToast(err.message);
+    }
+  }
+
+  function toggleCompilationTrack(scriptId) {
+    const idx = compilationSelectedOrder.indexOf(scriptId);
+    if (idx !== -1) {
+      compilationSelectedOrder.splice(idx, 1);
+    } else {
+      if (compilationSelectedOrder.length >= 20) {
+        if (typeof showErrorToast === "function") showErrorToast("Maximum 20 tracks allowed per compilation.");
+        return;
+      }
+      compilationSelectedOrder.push(scriptId);
+    }
+    _renderCompilationChecklist();
+  }
+
+  function moveCompilationTrack(scriptId, delta) {
+    const idx = compilationSelectedOrder.indexOf(scriptId);
+    if (idx === -1) return;
+    const nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= compilationSelectedOrder.length) return;
+    const copy = [...compilationSelectedOrder];
+    const [item] = copy.splice(idx, 1);
+    copy.splice(nextIdx, 0, item);
+    compilationSelectedOrder = copy;
+    _renderCompilationChecklist();
+  }
+
+  async function buildAndStageCompilation() {
+    if (!isOwnerSession) return;
+    if (compilationSelectedOrder.length < 1) {
+      if (typeof showErrorToast === "function") showErrorToast("Select 5-20 recited tracks with saved audio first.");
+      return;
+    }
+    const byId = new Map(compilationSavedScripts.map(s => [s.id, s]));
+    const selectedTracks = compilationSelectedOrder.map(id => byId.get(id)).filter(Boolean);
+    const title = (document.getElementById("compilationTitleInput")?.value || "Mehfil Midnight Shayari Compilation").trim();
+    const bgPreset = document.getElementById("compilationBgPreset")?.value || "rain_parchment";
+    const bgmId = document.getElementById("compilationBgmSelect")?.value || "none";
+    const customBg = (typeof postTheme !== "undefined" && postTheme === "custom" && typeof postCustomBgDataUrl !== "undefined")
+      ? (postCustomBgDataUrl || "")
+      : "";
+
+    const btn = document.getElementById("buildCompilationBtn");
+    const statusEl = document.getElementById("compilationStatusText");
+    const card = document.getElementById("compilationResultCard");
+    const chapEl = document.getElementById("compilationChaptersPreview");
+    const dlEl = document.getElementById("compilationDownloadLink");
+    if (btn) btn.disabled = true;
+    if (statusEl) {
+      statusEl.textContent = `⏳ Rendering ${selectedTracks.length}-track 16:9 HD compilation & staging to R2...`;
+      statusEl.classList.remove("hidden");
+    }
+    try {
+      const res = await fetch("/api/compilations/export", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          tracks: selectedTracks.map(t => ({
+            id: t.id,
+            title: t.title,
+            script_text: t.script_text,
+            audio_url: t.audio_url,
+            bucket: t.bucket || "",
+          })),
+          bg_preset: bgPreset,
+          custom_bg_data_url: customBg,
+          soundscape_id: bgmId,
+          upload_to_r2: true,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data.detail || "16:9 compilation export failed.");
+      lastCompilationResult = { ...data, title };
+      if (card) card.classList.remove("hidden");
+      if (chapEl) chapEl.textContent = `Chapters (${data.duration_sec}s total):\n${data.chapters_text || ""}`;
+      if (dlEl) dlEl.href = data.download_url || data.r2_url || data.compilation_url || "#";
+      if (statusEl) statusEl.textContent = `✅ 16:9 Compilation ready (${data.track_count} tracks, ${data.duration_sec}s)!`;
+      if (typeof showFavToast === "function") showFavToast("🎬 16:9 Compilation rendered & staged!", true);
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `⚠️ ${err.message}`;
+      if (typeof showErrorToast === "function") showErrorToast(err.message);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function publishCompilationToYouTube() {
+    if (!lastCompilationResult) return;
+    if (!isYouTubeConnected()) {
+      if (typeof showErrorToast === "function") showErrorToast("Connect YouTube first before uploading compilation.");
+      return;
+    }
+    const videoUrl = lastCompilationResult.r2_url || lastCompilationResult.compilation_url;
+    const ytWrap = document.getElementById("compilationYtResultLinkWrap");
+    const btn = document.getElementById("publishCompilationYtBtn");
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch("/api/youtube/publish", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          videoUrl,
+          title: lastCompilationResult.title || "Mehfil Shayari Compilation",
+          description: `Mehfil Voice Studio 16:9 Shayari Compilation.\n\nChapters:\n${lastCompilationResult.chapters_text || ""}`,
+          format: "long_form",
+          chapters: lastCompilationResult.chapters || [],
+          privacyStatus: "public",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || (!data.ok && !data.success)) throw new Error(data.detail || "YouTube long-form publish failed.");
+      const url = data.watchUrl || data.shortsUrl || `https://www.youtube.com/watch?v=${data.videoId}`;
+      if (ytWrap) {
+        ytWrap.innerHTML = `<a href="${_esc(url)}" target="_blank" rel="noopener noreferrer" class="text-emerald-800 underline font-bold">▶ Watch 16:9 Compilation on YouTube</a>`;
+        ytWrap.classList.remove("hidden");
+      }
+      if (typeof showFavToast === "function") showFavToast("🚀 Published 16:9 Compilation to YouTube!", true);
+    } catch (err) {
+      if (typeof showErrorToast === "function") showErrorToast(err.message);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   // Expose cleanly for HTML onclicks & app.js hooks
   window.initSaasStudio = initSaasStudio;
   window.refreshSaasSession = refreshSaasSession;
@@ -1159,6 +1773,19 @@
   window.onBrandBadgeToggleChange = onBrandBadgeToggleChange;
   window.getSelectedCardAspectRatio = getSelectedCardAspectRatio;
   window.setCardAspectRatio = setCardAspectRatio;
+  window.selectContentBucket = selectContentBucket;
+  window.onFollowerChallengeChanged = onFollowerChallengeChanged;
+  window.saveCurrentScriptToBucket = saveCurrentScriptToBucket;
+  window.applyGrowthCtaChip = applyGrowthCtaChip;
+  window.exportFacebookGroupKit = exportFacebookGroupKit;
+  window.generateGrowthPackPreview = generateGrowthPackPreview;
+  window.invalidateReelCache = invalidateReelCache;
+  window.refreshFacebookStatus = refreshFacebookStatus;
+  window.loadCompilationScripts = loadCompilationScripts;
+  window.toggleCompilationTrack = toggleCompilationTrack;
+  window.moveCompilationTrack = moveCompilationTrack;
+  window.buildAndStageCompilation = buildAndStageCompilation;
+  window.publishCompilationToYouTube = publishCompilationToYouTube;
   window.openStarterKalamDialog = openStarterKalamDialog;
   window.closeStarterKalamDialog = closeStarterKalamDialog;
   window.loadStarterKalamIntoStage = loadStarterKalamIntoStage;

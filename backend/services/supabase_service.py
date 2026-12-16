@@ -82,6 +82,7 @@ def _load_local_store() -> Dict[str, Any]:
                 if isinstance(data, dict):
                     data.setdefault("profiles", {})
                     data.setdefault("posts", [])
+                    data.setdefault("scripts", [])
                     return data
             except Exception:
                 pass
@@ -106,6 +107,7 @@ def _load_local_store() -> Dict[str, Any]:
                 }
             },
             "posts": [],
+            "scripts": [],
         }
         _LOCAL_STORE_PATH.parent.mkdir(parents=True, exist_ok=True)
         _LOCAL_STORE_PATH.write_text(json.dumps(default_store, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -126,6 +128,7 @@ def sanitize_public_profile(profile: Optional[Dict[str, Any]]) -> Optional[Dict[
     if not profile:
         return None
     has_tok = bool(profile.get("access_token") and profile.get("ig_user_id"))
+    has_fb = bool(profile.get("fb_page_id") and profile.get("fb_page_access_token"))
     return {
         "profile_id": str(profile.get("id") or profile.get("profile_id") or ""),
         "ig_user_id": str(profile.get("ig_user_id") or ""),
@@ -136,17 +139,21 @@ def sanitize_public_profile(profile: Optional[Dict[str, Any]]) -> Optional[Dict[
         "last_login_at": profile.get("last_login_at"),
         "free_tier": True,
         "ig_connected": has_tok,
+        "fb_connected": has_fb,
+        "fb_page_id": str(profile.get("fb_page_id") or ""),
+        "fb_page_name": str(profile.get("fb_page_name") or ""),
     }
 
 
 def _decrypt_profile_secrets(prof: Dict[str, Any]) -> Dict[str, Any]:
     out = dict(prof)
-    raw_tok = out.get("access_token") or ""
-    if raw_tok:
-        try:
-            out["access_token"] = decrypt_secret(str(raw_tok))
-        except ValueError:
-            out["access_token"] = ""
+    for field in ("access_token", "fb_page_access_token"):
+        raw_tok = out.get(field) or ""
+        if raw_tok:
+            try:
+                out[field] = decrypt_secret(str(raw_tok))
+            except ValueError:
+                out[field] = ""
     return out
 
 
@@ -422,6 +429,49 @@ def delete_creator_by_ig_user_id(ig_user_id: str) -> bool:
     return resp.status_code in (200, 204)
 
 
+def update_creator_facebook_page(
+    profile_id: str,
+    *,
+    page_id: str,
+    page_name: str,
+    page_access_token: str,
+) -> Optional[Dict[str, Any]]:
+    now = _now_iso()
+    sealed_fb = encrypt_secret(page_access_token) if page_access_token else ""
+    if not is_supabase_configured():
+        store = _load_local_store()
+        prof = store["profiles"].get(profile_id)
+        if not prof:
+            return None
+        prof["fb_page_id"] = page_id.strip()
+        prof["fb_page_name"] = page_name.strip()
+        prof["fb_page_access_token"] = sealed_fb
+        prof["fb_connected_at"] = now if sealed_fb else None
+        prof["updated_at"] = now
+        store["profiles"][profile_id] = prof
+        _save_local_store(store)
+        return _decrypt_profile_secrets(prof)
+
+    base = _supabase_base_url()
+    resp = requests.patch(
+        f"{base}/rest/v1/profiles",
+        headers=_service_headers({"Prefer": "return=representation"}),
+        params={"id": f"eq.{profile_id}"},
+        json={
+            "fb_page_id": page_id.strip(),
+            "fb_page_name": page_name.strip(),
+            "fb_page_access_token": sealed_fb,
+            "fb_connected_at": now if sealed_fb else None,
+            "updated_at": now,
+        },
+        timeout=10,
+    )
+    if resp.status_code >= 400:
+        return None
+    rows = resp.json() if resp.content else []
+    return _decrypt_profile_secrets(rows[0]) if isinstance(rows, list) and rows else None
+
+
 def delete_creator_by_profile_id(profile_id: str) -> Dict[str, Any]:
     """
     Full self-service user deletion (`POST /api/auth/delete-account`):
@@ -445,6 +495,7 @@ def delete_creator_by_profile_id(profile_id: str) -> Dict[str, Any]:
         for k in [k for k, v in yt_map.items() if v.get("profile_id") == pid]:
             yt_map.pop(k, None)
         store["posts"] = [p for p in store.get("posts", []) if p.get("user_id") != pid]
+        store["scripts"] = [s for s in store.get("scripts", []) if s.get("user_id") != pid]
         _save_local_store(store)
         return {"deleted": bool(existed or pid.startswith("yt_")), "r2_deleted": r2_deleted}
 
@@ -486,6 +537,8 @@ def save_post_record(
     ig_media_id: Optional[str] = None,
     permalink: Optional[str] = None,
     scheduled_for: Optional[str] = None,
+    bucket: str = "",
+    challenge_meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     record = {
         "user_id": user_id,
@@ -500,6 +553,8 @@ def save_post_record(
         "permalink": permalink,
         "scheduled_for": scheduled_for,
         "published_at": _now_iso() if status == "published" else None,
+        "bucket": (bucket or "")[:48],
+        "challenge_meta": challenge_meta or {},
     }
     if not is_supabase_configured():
         store = _load_local_store()
@@ -516,6 +571,14 @@ def save_post_record(
         json=record,
         timeout=10,
     )
+    if resp.status_code >= 400 and ("bucket" in resp.text or "challenge_meta" in resp.text or "PGRST204" in resp.text):
+        fallback_rec = {k: v for k, v in record.items() if k not in ("bucket", "challenge_meta")}
+        resp = requests.post(
+            url,
+            headers=_service_headers({"Prefer": "return=representation"}),
+            json=fallback_rec,
+            timeout=10,
+        )
     if resp.status_code >= 400:
         raise RuntimeError(f"Failed saving post record: {redact_sensitive_text(resp.text[:250])}")
     rows = resp.json() or []
@@ -537,3 +600,138 @@ def list_posts(user_id: str, limit: int = 20) -> List[Dict[str, Any]]:
         timeout=10,
     )
     return resp.json() if resp.status_code == 200 and resp.content else []
+
+
+def save_script_record(
+    *,
+    user_id: str,
+    title: str,
+    script_text: str,
+    bucket: str = "raat_ke_alfaaz",
+    follower_handle: str = "",
+    challenge_word: str = "",
+    audio_url: str = "",
+    voice_id: str = "",
+    emotion: str = "",
+    soundscape_id: str = "",
+    duration_sec: float = 0.0,
+    script_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    if not user_id:
+        raise ValueError("user_id is required")
+    clean_text = (script_text or "").strip()
+    if not clean_text:
+        raise ValueError("script_text is required")
+    now = _now_iso()
+    sid = (script_id or "").strip() or str(uuid.uuid4())
+    record = {
+        "id": sid,
+        "user_id": user_id,
+        "title": (title or clean_text.splitlines()[0] or "Mehfil Shayari").strip()[:160],
+        "script_text": clean_text,
+        "bucket": (bucket or "raat_ke_alfaaz").strip()[:48],
+        "follower_handle": (follower_handle or "").strip()[:60],
+        "challenge_word": (challenge_word or "").strip()[:60],
+        "audio_url": (audio_url or "").strip()[:512],
+        "voice_id": (voice_id or "").strip()[:80],
+        "emotion": (emotion or "").strip()[:48],
+        "soundscape_id": (soundscape_id or "").strip()[:64],
+        "duration_sec": round(max(0.0, float(duration_sec or 0.0)), 2),
+        "updated_at": now,
+    }
+    if not is_supabase_configured():
+        store = _load_local_store()
+        scripts = store.setdefault("scripts", [])
+        idx = next((i for i, s in enumerate(scripts) if s.get("id") == sid and s.get("user_id") == user_id), None)
+        if idx is not None:
+            record["created_at"] = scripts[idx].get("created_at") or now
+            scripts[idx] = record
+        else:
+            record["created_at"] = now
+            scripts.insert(0, record)
+        store["scripts"] = scripts[:250]
+        _save_local_store(store)
+        return record
+
+    url = f"{_supabase_base_url()}/rest/v1/saved_scripts"
+    resp = requests.post(
+        url,
+        headers=_service_headers({"Prefer": "return=representation,resolution=merge-duplicates"}),
+        params={"on_conflict": "id"},
+        json=record,
+        timeout=10,
+    )
+    if resp.status_code >= 400:
+        # Graceful local hybrid fallback if table hasn't been migrated in Supabase SQL Editor yet
+        if "saved_scripts" in resp.text or "42P01" in resp.text or "PGRST205" in resp.text:
+            store = _load_local_store()
+            scripts = store.setdefault("scripts", [])
+            record["created_at"] = now
+            scripts = [s for s in scripts if s.get("id") != sid]
+            scripts.insert(0, record)
+            store["scripts"] = scripts[:250]
+            _save_local_store(store)
+            return {**record, "storage": "local_fallback"}
+        raise RuntimeError(f"Failed saving script record: {redact_sensitive_text(resp.text[:250])}")
+    rows = resp.json() or []
+    return rows[0] if rows else record
+
+
+def list_saved_scripts(user_id: str, bucket: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
+    if not user_id:
+        return []
+    clean_bucket = (bucket or "").strip()
+    if not is_supabase_configured():
+        store = _load_local_store()
+        rows = [s for s in store.get("scripts", []) if s.get("user_id") == user_id]
+        if clean_bucket and clean_bucket != "all":
+            rows = [s for s in rows if s.get("bucket") == clean_bucket]
+        return rows[:limit]
+
+    url = f"{_supabase_base_url()}/rest/v1/saved_scripts"
+    params: Dict[str, str] = {
+        "user_id": f"eq.{user_id}",
+        "select": "*",
+        "order": "updated_at.desc",
+        "limit": str(limit),
+    }
+    if clean_bucket and clean_bucket != "all":
+        params["bucket"] = f"eq.{clean_bucket}"
+    resp = requests.get(url, headers=_service_headers(), params=params, timeout=10)
+    if resp.status_code >= 400 and ("saved_scripts" in resp.text or "42P01" in resp.text or "PGRST205" in resp.text):
+        store = _load_local_store()
+        rows = [s for s in store.get("scripts", []) if s.get("user_id") == user_id]
+        if clean_bucket and clean_bucket != "all":
+            rows = [s for s in rows if s.get("bucket") == clean_bucket]
+        return rows[:limit]
+    return resp.json() if resp.status_code == 200 and resp.content else []
+
+
+def delete_script_record(user_id: str, script_id: str) -> bool:
+    if not user_id or not script_id:
+        return False
+    if not is_supabase_configured():
+        store = _load_local_store()
+        before = len(store.get("scripts", []))
+        store["scripts"] = [
+            s for s in store.get("scripts", []) if not (s.get("id") == script_id and s.get("user_id") == user_id)
+        ]
+        _save_local_store(store)
+        return len(store["scripts"]) < before
+
+    url = f"{_supabase_base_url()}/rest/v1/saved_scripts"
+    resp = requests.delete(
+        url,
+        headers=_service_headers(),
+        params={"id": f"eq.{script_id}", "user_id": f"eq.{user_id}"},
+        timeout=10,
+    )
+    if resp.status_code >= 400 and ("saved_scripts" in resp.text or "42P01" in resp.text or "PGRST205" in resp.text):
+        store = _load_local_store()
+        before = len(store.get("scripts", []))
+        store["scripts"] = [
+            s for s in store.get("scripts", []) if not (s.get("id") == script_id and s.get("user_id") == user_id)
+        ]
+        _save_local_store(store)
+        return len(store["scripts"]) < before
+    return resp.status_code in (200, 204)

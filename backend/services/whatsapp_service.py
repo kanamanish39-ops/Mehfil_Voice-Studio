@@ -342,3 +342,197 @@ def publish_whatsapp_channel_video(
         "broadcastTarget": "WhatsApp Channel",
         "messageId": message_id,
     }
+
+
+def _whapi_post_with_retry(
+    *,
+    endpoint: str,
+    headers: Dict[str, str],
+    body: Dict[str, Any],
+    token: str,
+    max_attempts: int = 3,
+) -> Dict[str, Any]:
+    resp: Optional[requests.Response] = None
+    for attempt in range(max_attempts):
+        try:
+            resp = requests.post(endpoint, headers=headers, json=body, timeout=30)
+        except requests.RequestException as exc:
+            if attempt < max_attempts - 1:
+                time.sleep(0.5 * (2 ** attempt))
+                continue
+            raise WhatsAppGatewayError(
+                f"WhatsApp gateway request failed: {_redact_secret(str(exc), token)}",
+                status_code=502,
+            ) from exc
+
+        if resp.status_code == 429 and attempt < max_attempts - 1:
+            default_wait = 1.0 * (2 ** attempt)
+            time.sleep(_parse_retry_after(resp, default_sec=default_wait))
+            continue
+        break
+
+    assert resp is not None
+    if resp.status_code == 429:
+        retry_hdr = (resp.headers or {}).get("Retry-After") or (resp.headers or {}).get("retry-after")
+        retry_sec: Optional[int] = None
+        try:
+            retry_sec = int(float(str(retry_hdr).strip())) if retry_hdr else None
+        except (TypeError, ValueError):
+            retry_sec = None
+        raise WhatsAppRateLimitError(
+            "WhatsApp gateway rate-limited (HTTP 429). Please retry in a few seconds.",
+            retry_after=retry_sec,
+        )
+
+    if resp.status_code >= 400:
+        err_msg = ""
+        try:
+            err_json = resp.json() if resp.content else {}
+            if isinstance(err_json, dict):
+                err_obj = err_json.get("error")
+                if isinstance(err_obj, dict) and err_obj.get("message"):
+                    err_msg = str(err_obj["message"])
+                elif err_json.get("message"):
+                    err_msg = str(err_json["message"])
+        except ValueError:
+            err_msg = ""
+        if not err_msg:
+            err_msg = (resp.text or "").strip()[:200] or f"Gateway returned HTTP {resp.status_code}."
+        raise WhatsAppGatewayError(
+            f"WhatsApp gateway error (HTTP {resp.status_code}): {_redact_secret(err_msg, token)}",
+            status_code=502,
+        )
+
+    try:
+        return resp.json() if resp.content else {}
+    except ValueError:
+        return {}
+
+
+def publish_whatsapp_channel_growth(
+    *,
+    broadcast_format: str = "status_image_text",
+    video_url: str = "",
+    image_url: str = "",
+    caption: str = "",
+    status_text: str = "",
+    profile_id: Optional[str] = None,
+    script_text: str = "",
+    title: str = "",
+    bucket: str = "",
+    challenge_meta: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Broadcasts WhatsApp Channel content in the chosen Growth Engine format:
+      - 'status_image_text': 1080x1920 JPEG via /messages/image + copy-paste poem via /messages/text
+      - 'video_text': <16MB MP4 via /messages/video + copy-paste poem via /messages/text
+      - 'image_only': 1080x1920 JPEG via /messages/image
+      - 'video_only': <16MB MP4 via /messages/video
+    All media URLs must belong strictly to caller-owned Cloudflare R2 prefix.
+    """
+    fmt = (broadcast_format or "video_only").strip().lower()
+    if fmt == "video_only":
+        return publish_whatsapp_channel_video(
+            video_url=video_url,
+            caption=caption,
+            profile_id=profile_id,
+            script_text=script_text,
+            title=title,
+        )
+
+    token = _whatsapp_token()
+    target_jid = resolve_target_channel_jid()
+    if not token or not target_jid:
+        raise WhatsAppConfigError("WhatsApp Channel publishing is not configured on this server.")
+    if not _NEWSLETTER_JID_RE.fullmatch(target_jid):
+        raise WhatsAppConfigError("Server WhatsApp channel configuration is invalid.")
+
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    base_url = _whatsapp_base_url()
+
+    primary_msg_id = ""
+    text_msg_id = ""
+    used_media_url = ""
+
+    if fmt in ("status_image_text", "image_only"):
+        clean_img = (image_url or "").strip()
+        if not clean_img:
+            raise ValueError("imageUrl is required for HD Status Image broadcast.")
+        ok, sc, reason = validate_user_owned_r2_url(clean_img, user_id=profile_id, allow_local_offline=False)
+        if not ok:
+            if sc == 403:
+                raise PermissionError(reason)
+            raise ValueError(reason)
+        img_resp = _whapi_post_with_retry(
+            endpoint=f"{base_url}/messages/image",
+            headers=headers,
+            body={
+                "to": target_jid,
+                "media": clean_img,
+                "mime_type": "image/jpeg",
+                "caption": (caption or "").strip()[:1024],
+            },
+            token=token,
+        )
+        primary_msg_id = _extract_message_id(img_resp)
+        used_media_url = clean_img
+    elif fmt == "video_text":
+        vid_res = publish_whatsapp_channel_video(
+            video_url=video_url,
+            caption=caption,
+            profile_id=None,
+            script_text=script_text,
+            title=title,
+        )
+        primary_msg_id = str(vid_res.get("messageId") or "")
+        used_media_url = (video_url or "").strip()
+    else:
+        raise ValueError(f"Unsupported WhatsApp broadcast_format '{fmt}'.")
+
+    if fmt in ("status_image_text", "video_text"):
+        copy_body = (status_text or script_text or caption or "").strip()
+        if copy_body:
+            if "Mehfil Voice Studio" not in copy_body:
+                copy_body = f"{copy_body}\n\n— Mehfil Voice Studio"
+            txt_resp = _whapi_post_with_retry(
+                endpoint=f"{base_url}/messages/text",
+                headers=headers,
+                body={
+                    "to": target_jid,
+                    "body": copy_body[:4096],
+                },
+                token=token,
+            )
+            text_msg_id = _extract_message_id(txt_resp)
+
+    if profile_id:
+        try:
+            save_post_record(
+                user_id=profile_id,
+                title=(title or "Mehfil WhatsApp Broadcast")[:80],
+                script_text=script_text or status_text or caption,
+                caption=caption or status_text,
+                hashtags="",
+                media_type="CARD" if "image" in fmt else "REELS",
+                media_url=used_media_url,
+                status="published",
+                ig_media_id=f"wa:{primary_msg_id or text_msg_id or 'broadcast'}",
+                permalink=None,
+                bucket=bucket,
+                challenge_meta=challenge_meta,
+            )
+        except Exception:
+            pass
+
+    return {
+        "ok": True,
+        "success": True,
+        "broadcastTarget": "WhatsApp Channel",
+        "broadcastFormat": fmt,
+        "messageId": primary_msg_id,
+        "textMessageId": text_msg_id,
+    }
