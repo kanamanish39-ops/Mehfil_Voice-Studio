@@ -557,7 +557,7 @@ URDU_POETIC_DICTIONARY: dict[str, str] = {
     'मेहफ़िल-ए-शब': 'محفلِ شب', 'राज़-ए-दिल': 'رازِ دل', 'हाल-ए-दिल': 'حالِ دل',
     'ग़म-ए-हयात': 'غمِ حیات', 'हुस्न-ए-बयाँ': 'حسنِ بیاں', 'हुस्न-ए-बयान': 'حسنِ بیاں',
     'दर्द-ए-जिगर': 'دردِ جگر', 'चश्म-ए-तर': 'چشمِ تر',
-    'ज़िगर': 'جگر', 'जिगर': 'جگر', 'तल्ख़': 'تلخ', 'मुंतज़िर': 'منتظر', 'शफ़क़': 'شفق',
+    'ज़िगर': 'زگر', 'जिगर': 'جگر', 'तल्ख़': 'تلخ', 'मुंतज़िर': 'منتظر', 'शफ़क़': 'شفق',
 
     # Classic Poetic Vocabulary (Harakaat-free so Microsoft Edge Urdu TTS never corrupts pesh/zer)
     'मुस्कान': 'مسکان', 'मुस्कुराहट': 'مسکراہٹ', 'मुस्कुरा': 'مسکرا', 'मुस्कुराना': 'مسکرانا',
@@ -906,7 +906,7 @@ D2R_WORD_DICT: dict[str, str] = {
     'आज': 'aaj', 'कुछ': 'kuchh', 'भरे': 'bharay', 'राहों': 'raahon',
     'मुस्कान': 'muskaan', 'राज़': 'raaz', 'किताब': 'kitaab', 'खुली': 'khulee', 'खुला': 'khulaa', 'खुले': 'khulay', 'खुलना': 'khulna', 'सिर्फ़': 'sirf', 'सिर्फ': 'sirf',
     'रूह': 'rooh', 'दफ़न': 'dafan', 'दफ़्न': 'dafan', 'जज़्बात': 'jazbaat', 'कोई': 'koee',
-    'ज़िगर': 'jigar', 'तल्ख़': 'talkh', 'मुंतज़िर': 'muntazir', 'शफ़क़': 'shafaq',
+    'ज़िगर': 'zigar', 'तल्ख़': 'talkh', 'मुंतज़िर': 'muntazir', 'शफ़क़': 'shafaq',
     'सुनने': 'sunne', 'वाला': 'waala', 'वाली': 'waali', 'वाले': 'waale', 'पीछे': 'peechhay',
     'ख़ुद': 'khud', 'तकरार': 'takraar', 'साथ': 'saath', 'छूटना': 'chhootna',
     'दस्तूर': 'dastoor', 'अकेले': 'akele', 'अकेला': 'akela', 'रहना': 'rehna',
@@ -921,7 +921,7 @@ D2R_WORD_DICT: dict[str, str] = {
     'मोहब्बत': 'mohabbat', 'दर्द': 'dard', 'याद': 'yaad', 'यादें': 'yaadein',
     'बात': 'baat', 'बातें': 'baatein', 'रात': 'raat', 'रातें': 'raatein',
     'ज़ुल्फ़ें': 'zulfein', 'ज़ुल्फ़': 'zulf', 'साफ़': 'saaf', 'माफ़': 'maaf',
-    'आसमान': 'aasmaan', 'ज़मीन': 'zameen', 'एहसास': 'ehsaas', 'एह्सास': 'ehsaas',
+    'आसमान': 'aasmaan', 'ज़मीन': 'zameen', 'ज़माना': 'zamaana', 'जमाना': 'jamaana', 'बेहया': 'be-hayaa', 'एहसास': 'ehsaas', 'एह्सास': 'ehsaas',
     'मोहताज': 'mohtaaj', 'मोहताज़': 'mohtaaj', 'मोह्ताज': 'mohtaaj', 'मोहताजी': 'mohtaajee',
     'नब्ज़': 'nabz', 'नब्ज': 'nabj', 'नब्ज़्': 'nabz',
     'राख': 'raakh', 'छोड़': 'chhod', 'फिसल': 'fisal', 'फ़िसल': 'fisal',

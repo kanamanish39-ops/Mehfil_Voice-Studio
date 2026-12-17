@@ -151,8 +151,6 @@ _DEV_TYPO_MAP: Dict[str, Tuple[str, str, str]] = {
     "खुद": ("ख़ुद", "Missing uvular nuqta (ख़) in 'ख़ुद'", "high"),
     "ख़ुसि": ("ख़ुशी", "Final vowel/sibilant typo healed to 'ख़ुशी'", "high"),
     "खुशि": ("ख़ुशी", "Vowel/nuqta typo healed to 'ख़ुशी'", "high"),
-    "जमाना": ("ज़माना", "Missing nuqta (ज़) in 'ज़माना'", "high"),
-    "जमाने": ("ज़माने", "Missing nuqta (ज़) in 'ज़माने'", "high"),
     "नजर": ("नज़र", "Missing nuqta (ज़) in 'नज़र'", "high"),
     "आवाज": ("आवाज़", "Missing nuqta (ज़) in 'आवाज़'", "high"),
     "अंदाज": ("अंदाज़", "Missing nuqta (ज़) in 'अंदाज़'", "high"),

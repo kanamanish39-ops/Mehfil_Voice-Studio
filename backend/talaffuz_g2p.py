@@ -58,6 +58,11 @@ _CURATED_IPA_OVERRIDES: Dict[str, str] = {
     "इंतज़ार": "/ɪnt̪ɪzaːr/",
     "शफ़क़": "/ʃəfəq/",
     "ज़मीन": "/zəmiːn/",
+    "ज़माना": "/zəmaːnaː/",
+    "जमाना": "/dʒəmaːnaː/",
+    "ज़िगर": "/zɪɡər/",
+    "जिगर": "/dʒɪɡər/",
+    "बेहया": "/beːɦəjaː/",
 }
 
 _URDU_VOCALIZED_MAP: Dict[str, str] = {

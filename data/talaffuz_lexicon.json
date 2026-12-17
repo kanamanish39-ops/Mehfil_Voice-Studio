@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "description": "Master 500+ Word Hindi & Urdu Poetry Talaffuz Lexicon (Nuqta, Izafat, Schwa, Vocalized Nastaliq)",
-  "count": 936,
+  "count": 937,
   "entries": [
     {
       "id": "tal_0001",
@@ -826,7 +826,7 @@
       "tts_hi": "ज़माना",
       "ur": "زمانہ",
       "ur_vocalized": "زَمانَہ",
-      "roman": "zamaanaa",
+      "roman": "zamaana",
       "category": "nuqta",
       "aliases_hi": [],
       "aliases_lat": [
@@ -8860,14 +8860,16 @@
       "id": "tal_0470",
       "canonical_hi": "ज़िगर",
       "tts_hi": "ज़िगर",
-      "ur": "جگر",
-      "ur_vocalized": "جگر",
-      "roman": "jigar",
+      "ur": "زگر",
+      "ur_vocalized": "زگر",
+      "roman": "zigar",
       "category": "nuqta",
       "aliases_hi": [],
-      "aliases_lat": [],
+      "aliases_lat": [
+        "zigar"
+      ],
       "aliases_ur": [
-        "جگر"
+        "زگر"
       ],
       "rule_note": "Poetic nuqta vocabulary"
     },
@@ -16858,6 +16860,25 @@
         "خاموش"
       ],
       "rule_note": "Poetic classical vocabulary"
+    },
+    {
+      "id": "tal_0937",
+      "canonical_hi": "बेहया",
+      "tts_hi": "बेहया",
+      "ur": "بے حیا",
+      "ur_vocalized": "بے حَیا",
+      "roman": "be-hayaa",
+      "category": "classical",
+      "aliases_hi": [],
+      "aliases_lat": [
+        "behaya",
+        "be-haya",
+        "be-hayaa"
+      ],
+      "aliases_ur": [
+        "بے حیا"
+      ],
+      "rule_note": "Speak as be-hayaa, with a clear long final aa"
     }
   ]
 }
