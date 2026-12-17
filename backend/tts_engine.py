@@ -1576,7 +1576,7 @@ async def synthesize_single_pass(
                     keep_tail_ms=KAVYA_PROFILE.room_tail_preserve_ms,
                     silence_thresh=-48,
                 )
-            elif resolved_synth_emotion != "neutral" and not is_kavya_voice and not pending_edge_audio:
+            if resolved_synth_emotion != "neutral" and not pending_edge_audio:
                 phrase_audio = apply_human_phrase_expression(
                     phrase_audio,
                     emotion_key=resolved_synth_emotion,
@@ -1613,10 +1613,29 @@ async def synthesize_single_pass(
                 )
                 if resolved_synth_emotion != "neutral":
                     _emo_caesura, _emo_misra, _emo_sher = get_emotion_pause_timings(
-                        resolved_synth_emotion, emotion_intensity
+                        resolved_synth_emotion,
+                        emotion_intensity,
+                        stanza_progress=last_stanza_progress,
+                        affect=last_affect,
                     )
                     dur = _emo_sher if (last_is_misra_e_sani or pause_type == "sher") else _emo_misra
-                kavya_mehfil_timeline.append(("pause", dur, None, False))
+                    pause_audio = create_emotional_pause_segment(
+                        duration_ms=dur,
+                        emotion_key=resolved_synth_emotion,
+                        intensity_key=emotion_intensity,
+                        pause_type=(
+                            "sher"
+                            if (last_is_misra_e_sani or pause_type == "sher")
+                            else pause_type
+                        ),
+                        phrase_hint=prev_hint_s,
+                    )
+                else:
+                    pause_audio = AudioSegment.silent(
+                        duration=dur,
+                        frame_rate=44100,
+                    ).set_channels(1)
+                kavya_mehfil_timeline.append(("pause", pause_audio, None, False))
                 continue
             elif is_kavya_voice:
                 k_c_ms, k_m_ms, k_s_ms = get_kavya_signature_pause_timings(
@@ -1640,7 +1659,16 @@ async def synthesize_single_pass(
                     dur = k_s_ms
                 else:
                     dur = k_m_ms
-                pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
+                if resolved_synth_emotion != "neutral":
+                    pause_seg = create_emotional_pause_segment(
+                        duration_ms=dur,
+                        emotion_key=resolved_synth_emotion,
+                        intensity_key=emotion_intensity,
+                        pause_type=pause_type,
+                        phrase_hint=prev_hint_s,
+                    )
+                else:
+                    pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
             elif preserve_flow:
                 dur = max(100, min(2900, int(explicit_dur)))
                 # Subtract natural 45ms phrase edge tail/lead so enjambment/caesura don't stack extra silence
@@ -1766,10 +1794,13 @@ async def synthesize_single_pass(
                 has_spoken_audio = True
                 last_was_pause = False
             else:
-                assembled_audio = assembled_audio + AudioSegment.silent(
-                    duration=int(payload),
-                    frame_rate=44100,
-                ).set_channels(1)
+                if isinstance(payload, AudioSegment):
+                    assembled_audio = assembled_audio + payload
+                else:
+                    assembled_audio = assembled_audio + AudioSegment.silent(
+                        duration=int(payload),
+                        frame_rate=44100,
+                    ).set_channels(1)
                 last_was_pause = True
 
     # Final vocal decay and room settling tail
