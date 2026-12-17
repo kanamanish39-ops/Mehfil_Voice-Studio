@@ -964,6 +964,12 @@ async def synthesize_single_pass(
     last_stanza_progress: Optional[float] = None
     last_phrase_hint: str = ""
     last_is_misra_e_sani: bool = False
+    speech_timeline: List[Tuple[Any, ...]] = []
+    edge_request_limit = asyncio.Semaphore(3)
+
+    async def _synthesize_edge_limited(**kwargs: Any) -> AudioSegment:
+        async with edge_request_limit:
+            return await synthesize_phrase_edge_tts(**kwargs)
 
     def _split_kavya_midline_breaths(phrase_text: str) -> List[str]:
         """Splits Kavya lines only on explicit mid-line ellipses (... / …) or dashes (— / –) for 350ms breath breaks."""
@@ -1539,20 +1545,28 @@ async def synthesize_single_pass(
                             stitched_sub = stitched_sub + AudioSegment.silent(duration=350, frame_rate=44100).set_channels(1)
                     phrase_audio = stitched_sub
                 else:
-                    phrase_audio = await synthesize_phrase_edge_tts(
-                        text=prepared_text,
-                        voice=actual_voice,
-                        rate_str=rate_str,
-                        pitch_str=pitch_str,
-                        volume_str=vol_str,
-                        is_misra_e_sani=is_misra_e_sani,
-                        source_text=hint_line or text,
-                        emphasis_words=micro_breath_words,
-                        enable_micro_breath=allow_micro_breath,
-                        kavya_cadence=kavya_cadence_ctx,
-                    )
+                    edge_kwargs = {
+                        "text": prepared_text,
+                        "voice": actual_voice,
+                        "rate_str": rate_str,
+                        "pitch_str": pitch_str,
+                        "volume_str": vol_str,
+                        "is_misra_e_sani": is_misra_e_sani,
+                        "source_text": hint_line or text,
+                        "emphasis_words": micro_breath_words,
+                        "enable_micro_breath": allow_micro_breath,
+                        "kavya_cadence": kavya_cadence_ctx,
+                    }
+                    if not is_kavya_mehfil and not is_kavya_voice:
+                        # Ordinary Edge voices are independent per line; run a small bounded
+                        # batch concurrently and reassemble below in the original unit order.
+                        phrase_audio = asyncio.create_task(_synthesize_edge_limited(**edge_kwargs))
+                    else:
+                        phrase_audio = await synthesize_phrase_edge_tts(**edge_kwargs)
 
-            phrase_audio = standardize_pcm_44100_mono(phrase_audio)
+            pending_edge_audio = isinstance(phrase_audio, asyncio.Future)
+            if not pending_edge_audio:
+                phrase_audio = standardize_pcm_44100_mono(phrase_audio)
             if is_kavya_voice and unit.get("is_repeat_misra"):
                 repeat_gain = float(unit.get("repeat_gain_db", -2.0) or -2.0)
                 phrase_audio = phrase_audio.apply_gain(repeat_gain)
@@ -1562,7 +1576,7 @@ async def synthesize_single_pass(
                     keep_tail_ms=KAVYA_PROFILE.room_tail_preserve_ms,
                     silence_thresh=-48,
                 )
-            elif resolved_synth_emotion != "neutral" and not is_kavya_voice:
+            elif resolved_synth_emotion != "neutral" and not is_kavya_voice and not pending_edge_audio:
                 phrase_audio = apply_human_phrase_expression(
                     phrase_audio,
                     emotion_key=resolved_synth_emotion,
@@ -1575,15 +1589,10 @@ async def synthesize_single_pass(
             if is_kavya_mehfil:
                 kavya_mehfil_timeline.append(("phrase", phrase_audio, prepared_text, bool(is_misra_e_sani)))
             else:
-                if is_misra_e_sani:
-                    even_segments.append(phrase_audio)
+                if pending_edge_audio:
+                    speech_timeline.append(("pending_phrase", phrase_audio, prepared_text, bool(is_misra_e_sani), last_affect, last_phrase_hint))
                 else:
-                    odd_segments.append(phrase_audio)
-
-                if has_spoken_audio and len(assembled_audio) > 80:
-                    assembled_audio = assembled_audio.append(phrase_audio, crossfade=15)
-                else:
-                    assembled_audio = assembled_audio + phrase_audio
+                    speech_timeline.append(("phrase", phrase_audio, bool(is_misra_e_sani)))
                 has_spoken_audio = True
 
         elif utype == "pause":
@@ -1681,7 +1690,54 @@ async def synthesize_single_pass(
                     dur = int(explicit_dur or voice_prof_sig.get("sher_pause_override") or preset.get("sher_pause_ms", 1400))
                     dur = max(180, min(2900, int(dur * last_pause_mult * voice_waqfa_scale * prof_waqfa_scale)))
                 pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
-            assembled_audio = assembled_audio + pause_seg
+            speech_timeline.append(("pause", pause_seg))
+
+    if not is_kavya_mehfil and speech_timeline:
+        pending_tasks = [event[1] for event in speech_timeline if event[0] == "pending_phrase"]
+        batch_started_at = time.perf_counter()
+        try:
+            pending_results = await asyncio.gather(*pending_tasks) if pending_tasks else []
+        except Exception:
+            for task in pending_tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*pending_tasks, return_exceptions=True)
+            raise
+        if pending_tasks:
+            print(
+                f"[TTS-BATCH] engine=edge-tts | lines={len(pending_tasks)} | "
+                f"max_concurrency=3 | elapsed_ms={int((time.perf_counter() - batch_started_at) * 1000)}"
+            )
+        pending_audio_by_task = dict(zip(pending_tasks, pending_results))
+        assembled_audio = AudioSegment.silent(duration=60, frame_rate=44100).set_channels(1)
+        assembled_has_audio = False
+        for event in speech_timeline:
+            if event[0] == "pause":
+                assembled_audio = assembled_audio + event[1]
+                continue
+            if event[0] == "pending_phrase":
+                _kind, task, phrase_text, is_sani, affect, phrase_hint = event
+                phrase_audio = standardize_pcm_44100_mono(pending_audio_by_task[task])
+                if resolved_synth_emotion != "neutral":
+                    phrase_audio = apply_human_phrase_expression(
+                        phrase_audio,
+                        emotion_key=resolved_synth_emotion,
+                        intensity_key=emotion_intensity,
+                        is_misra_e_sani=is_sani,
+                        affect=affect,
+                        seed_text=phrase_hint or phrase_text,
+                    )
+            else:
+                _kind, phrase_audio, is_sani = event
+            if is_sani:
+                even_segments.append(phrase_audio)
+            else:
+                odd_segments.append(phrase_audio)
+            if assembled_has_audio and len(assembled_audio) > 80:
+                assembled_audio = assembled_audio.append(phrase_audio, crossfade=15)
+            else:
+                assembled_audio = assembled_audio + phrase_audio
+            assembled_has_audio = True
 
     if is_kavya_mehfil and kavya_mehfil_timeline:
         phrase_pairs = [
