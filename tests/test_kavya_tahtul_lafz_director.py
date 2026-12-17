@@ -234,18 +234,18 @@ class TestKavyaTahtulLafzDirector(unittest.TestCase):
     def test_05_kavya_dry_vocal_edge_calibration_and_anchor_consistency(self) -> None:
         from backend import emotion_engine
 
-        # Nominal Taht-ul-Lafz (-9%, +4Hz) maps to Swara dry-vocal calibration (+3%, -16Hz)
-        self.assertEqual(emotion_engine.calibrate_kavya_edge_tts_prosody("-9%", "+4Hz"), ("+3%", "-16Hz"))
+        # Nominal Taht-ul-Lafz (-9%, +4Hz) maps to Swara de-nasalized dry-vocal calibration (+3%, -10Hz)
+        self.assertEqual(emotion_engine.calibrate_kavya_edge_tts_prosody("-9%", "+4Hz"), ("+3%", "-10Hz"))
         # Sani landing deceleration (-14%, +3Hz) preserves relative -5% slowing and -1Hz drop
-        self.assertEqual(emotion_engine.calibrate_kavya_edge_tts_prosody("-14%", "+3Hz"), ("-2%", "-17Hz"))
+        self.assertEqual(emotion_engine.calibrate_kavya_edge_tts_prosody("-14%", "+3Hz"), ("-2%", "-11Hz"))
         # Safe clamping
         self.assertEqual(emotion_engine.calibrate_kavya_edge_tts_prosody("-45%", "-10Hz"), ("-30%", "-22Hz"))
 
         # Dry-vocal Edge-TTS EQ differs measurably from local Veena EQ and produces valid PCM
         dry_eq = emotion_engine.KAVYA_EDGE_DRY_VOCAL_EQ_FILTERS["studio_warm"]
-        self.assertIn("equalizer=f=215:t=q:w=1.1:g=4.2", dry_eq)
-        self.assertIn("equalizer=f=1850:t=q:w=1.1:g=-2.6", dry_eq)
-        self.assertIn("equalizer=f=6200:t=q:w=1.4:g=-4.2", dry_eq)
+        self.assertIn("equalizer=f=1120:t=q:w=1.8:g=-10.5", dry_eq)
+        self.assertIn("equalizer=f=2150:t=q:w=1.1:g=-4.5", dry_eq)
+        self.assertIn("equalizer=f=5500:t=q:w=1.2:g=-5.0", dry_eq)
         tone = _tone_segment(ms=650, freq=260.0)
         edge_master = emotion_engine.apply_kavya_signature_mastering(tone, "neutral", engine_backend="edge_tts")
         veena_master = emotion_engine.apply_kavya_signature_mastering(tone, "neutral", engine_backend="local_veena")

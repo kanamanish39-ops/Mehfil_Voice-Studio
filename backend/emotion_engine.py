@@ -440,44 +440,42 @@ KAVYA_SIGNATURE_EQ_FILTERS: Dict[str, str] = {
     "none": "",
 }
 
-# Transparent micro-matched EQ for Local Veena (`veena-kavya`) over her 2-line dry-vocal Golden Anchor:
-# Raw anchored Veena already matches the uploaded dry vocal within 0.98 dB across 2.5-7.5kHz, so avoid
-# heavy de-essing/7kHz cuts that previously muffled highs by -6.5 dB. This gentle curve reaches 0.89 dB MAE.
+# Transparent micro-matched & de-nasalized EQ for Local Veena (`veena-kavya`) over her 2-line dry-vocal Golden Anchor:
+# Removes Veena's +3.9 dB 900-1300Hz & +3.2 dB 1300-1800Hz nasal honk without muffling open-throat presence.
 KAVYA_VEENA_DRY_VOCAL_EQ_FILTERS: Dict[str, str] = {
-    "studio_warm": "highpass=f=110,equalizer=f=215:t=q:w=1.2:g=2.0,equalizer=f=1800:t=q:w=1.2:g=-1.5,highshelf=f=9500:g=1.2",
-    "close_whisper": "highpass=f=105,equalizer=f=210:t=q:w=1.2:g=2.4,equalizer=f=1800:t=q:w=1.2:g=-1.8,highshelf=f=9500:g=0.8",
-    "warm_dark": "highpass=f=105,equalizer=f=205:t=q:w=1.2:g=2.6,equalizer=f=1800:t=q:w=1.2:g=-1.8,highshelf=f=9000:g=0.4",
-    "velvet_warm": "highpass=f=110,equalizer=f=215:t=q:w=1.2:g=2.2,equalizer=f=1800:t=q:w=1.2:g=-1.6,highshelf=f=9500:g=1.0",
-    "assertive_bite": "highpass=f=110,equalizer=f=215:t=q:w=1.2:g=1.6,equalizer=f=1800:t=q:w=1.2:g=-1.0,equalizer=f=3400:t=q:w=1.3:g=0.8,highshelf=f=9500:g=1.4",
-    "bright_lift": "highpass=f=110,equalizer=f=215:t=q:w=1.2:g=1.7,equalizer=f=1800:t=q:w=1.2:g=-1.2,highshelf=f=9500:g=1.6",
-    "deep_chest": "highpass=f=100,equalizer=f=200:t=q:w=1.2:g=2.6,equalizer=f=1800:t=q:w=1.2:g=-1.7,highshelf=f=9000:g=0.5",
-    "tense_thin": "highpass=f=115,equalizer=f=215:t=q:w=1.2:g=1.5,equalizer=f=1800:t=q:w=1.2:g=-1.2,highshelf=f=9500:g=1.2",
-    "open_clear": "highpass=f=110,equalizer=f=215:t=q:w=1.2:g=1.9,equalizer=f=1800:t=q:w=1.2:g=-1.4,highshelf=f=9500:g=1.4",
+    "studio_warm": "highpass=f=110,equalizer=f=220:t=q:w=1.2:g=1.5,equalizer=f=1120:t=q:w=1.4:g=-3.8,equalizer=f=1600:t=q:w=1.4:g=-2.6,equalizer=f=5600:t=q:w=1.2:g=-2.5,highshelf=f=9500:g=0.8",
+    "close_whisper": "highpass=f=105,equalizer=f=215:t=q:w=1.2:g=2.0,equalizer=f=1120:t=q:w=1.4:g=-4.0,equalizer=f=1600:t=q:w=1.4:g=-2.8,equalizer=f=5600:t=q:w=1.2:g=-2.8,highshelf=f=9500:g=0.5",
+    "warm_dark": "highpass=f=105,equalizer=f=210:t=q:w=1.2:g=2.2,equalizer=f=1120:t=q:w=1.4:g=-4.0,equalizer=f=1600:t=q:w=1.4:g=-2.8,equalizer=f=5600:t=q:w=1.2:g=-3.0,highshelf=f=9000:g=0.2",
+    "velvet_warm": "highpass=f=110,equalizer=f=220:t=q:w=1.2:g=1.8,equalizer=f=1120:t=q:w=1.4:g=-3.8,equalizer=f=1600:t=q:w=1.4:g=-2.6,equalizer=f=5600:t=q:w=1.2:g=-2.6,highshelf=f=9500:g=0.6",
+    "assertive_bite": "highpass=f=110,equalizer=f=220:t=q:w=1.2:g=1.2,equalizer=f=1120:t=q:w=1.4:g=-3.5,equalizer=f=1600:t=q:w=1.4:g=-2.2,equalizer=f=3400:t=q:w=1.3:g=0.8,equalizer=f=5600:t=q:w=1.2:g=-2.0,highshelf=f=9500:g=1.0",
+    "bright_lift": "highpass=f=110,equalizer=f=220:t=q:w=1.2:g=1.3,equalizer=f=1120:t=q:w=1.4:g=-3.6,equalizer=f=1600:t=q:w=1.4:g=-2.4,equalizer=f=5600:t=q:w=1.2:g=-2.2,highshelf=f=9500:g=1.2",
+    "deep_chest": "highpass=f=100,equalizer=f=205:t=q:w=1.2:g=2.2,equalizer=f=1120:t=q:w=1.4:g=-4.0,equalizer=f=1600:t=q:w=1.4:g=-2.7,equalizer=f=5600:t=q:w=1.2:g=-2.8,highshelf=f=9000:g=0.3",
+    "tense_thin": "highpass=f=115,equalizer=f=220:t=q:w=1.2:g=1.2,equalizer=f=1120:t=q:w=1.4:g=-3.5,equalizer=f=1600:t=q:w=1.4:g=-2.3,equalizer=f=5600:t=q:w=1.2:g=-2.2,highshelf=f=9500:g=0.8",
+    "open_clear": "highpass=f=110,equalizer=f=220:t=q:w=1.2:g=1.5,equalizer=f=1120:t=q:w=1.4:g=-3.8,equalizer=f=1600:t=q:w=1.4:g=-2.5,equalizer=f=5600:t=q:w=1.2:g=-2.4,highshelf=f=9500:g=1.0",
     "none": "",
 }
 
-# Measured Dry-Vocal Acoustic Calibration EQ for Vercel Cloud Edge-TTS (`hi-IN-SwaraNeural`):
-# Raw Swara sits ~50Hz higher than Kavya's 208.7Hz reference dry vocal with -5.4dB less 150-300Hz
-# body and +4.1 to +5.9dB excess across 1.2kHz-12kHz. These 6-band curves match the dry vocal's
-# spectral envelope within ~0.9 dB MAE while preserving emotion contrast and zero extra latency.
+# Measured Dry-Vocal & De-Nasalized EQ for Vercel Cloud Edge-TTS (`hi-IN-SwaraNeural`):
+# Raw Swara carries a +11.4 dB nasal honk at 900-1300 Hz and +7.7 dB pinched formant at 1800-2600 Hz.
+# Targeted 1120 Hz & 2150 Hz de-nasalizing notches + -10Hz gentle pitch shift remove the nasal buzz
+# while preserving open-throat 2.6-4.0 kHz clarity.
 KAVYA_EDGE_DRY_VOCAL_EQ_FILTERS: Dict[str, str] = {
-    "studio_warm": "highpass=f=125,equalizer=f=215:t=q:w=1.1:g=4.2,equalizer=f=1850:t=q:w=1.1:g=-2.6,equalizer=f=3400:t=q:w=1.3:g=-1.2,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6200:t=q:w=1.4:g=-4.2,highshelf=f=8500:g=-1.6",
-    "close_whisper": "highpass=f=125,equalizer=f=210:t=q:w=1.1:g=4.5,equalizer=f=1850:t=q:w=1.1:g=-2.8,equalizer=f=3300:t=q:w=1.3:g=-1.5,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6100:t=q:w=1.4:g=-4.4,highshelf=f=8500:g=-2.0",
-    "warm_dark": "highpass=f=125,equalizer=f=205:t=q:w=1.1:g=4.6,equalizer=f=1850:t=q:w=1.1:g=-2.8,equalizer=f=3300:t=q:w=1.3:g=-1.6,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6000:t=q:w=1.4:g=-4.4,highshelf=f=8500:g=-2.2",
-    "velvet_warm": "highpass=f=125,equalizer=f=215:t=q:w=1.1:g=4.3,equalizer=f=1850:t=q:w=1.1:g=-2.6,equalizer=f=3400:t=q:w=1.3:g=-1.3,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6200:t=q:w=1.4:g=-4.2,highshelf=f=8500:g=-1.7",
-    "assertive_bite": "highpass=f=125,equalizer=f=215:t=q:w=1.1:g=3.8,equalizer=f=1850:t=q:w=1.1:g=-2.2,equalizer=f=3500:t=q:w=1.3:g=-0.8,deesser=i=0.24:m=0.45:f=0.60,equalizer=f=6400:t=q:w=1.4:g=-3.8,highshelf=f=8500:g=-1.2",
-    "bright_lift": "highpass=f=125,equalizer=f=215:t=q:w=1.1:g=3.9,equalizer=f=1850:t=q:w=1.1:g=-2.3,equalizer=f=3500:t=q:w=1.3:g=-0.9,deesser=i=0.22:m=0.44:f=0.58,equalizer=f=6300:t=q:w=1.4:g=-3.9,highshelf=f=8500:g=-1.1",
-    "deep_chest": "highpass=f=125,equalizer=f=200:t=q:w=1.1:g=4.6,equalizer=f=1850:t=q:w=1.1:g=-2.7,equalizer=f=3300:t=q:w=1.3:g=-1.5,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6100:t=q:w=1.4:g=-4.3,highshelf=f=8500:g=-2.0",
-    "tense_thin": "highpass=f=125,equalizer=f=215:t=q:w=1.1:g=3.8,equalizer=f=1850:t=q:w=1.1:g=-2.4,equalizer=f=3400:t=q:w=1.3:g=-1.1,deesser=i=0.23:m=0.44:f=0.58,equalizer=f=6200:t=q:w=1.4:g=-4.1,highshelf=f=8500:g=-1.5",
-    "open_clear": "highpass=f=125,equalizer=f=215:t=q:w=1.1:g=4.0,equalizer=f=1850:t=q:w=1.1:g=-2.5,equalizer=f=3500:t=q:w=1.3:g=-1.0,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6200:t=q:w=1.4:g=-4.0,highshelf=f=8500:g=-1.4",
+    "studio_warm": "highpass=f=125,equalizer=f=1120:t=q:w=1.8:g=-10.5,equalizer=f=2150:t=q:w=1.1:g=-4.5,equalizer=f=3300:t=q:w=1.3:g=-1.0,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=5500:t=q:w=1.2:g=-5.0",
+    "close_whisper": "highpass=f=125,equalizer=f=215:t=q:w=1.2:g=1.0,equalizer=f=1120:t=q:w=1.8:g=-10.8,equalizer=f=2150:t=q:w=1.1:g=-4.8,equalizer=f=3200:t=q:w=1.3:g=-1.2,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=5400:t=q:w=1.2:g=-5.2",
+    "warm_dark": "highpass=f=125,equalizer=f=210:t=q:w=1.2:g=1.2,equalizer=f=1120:t=q:w=1.8:g=-10.8,equalizer=f=2150:t=q:w=1.1:g=-4.8,equalizer=f=3200:t=q:w=1.3:g=-1.3,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=5400:t=q:w=1.2:g=-5.4",
+    "velvet_warm": "highpass=f=125,equalizer=f=1120:t=q:w=1.8:g=-10.5,equalizer=f=2150:t=q:w=1.1:g=-4.6,equalizer=f=3300:t=q:w=1.3:g=-1.1,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=5500:t=q:w=1.2:g=-5.0",
+    "assertive_bite": "highpass=f=125,equalizer=f=1120:t=q:w=1.8:g=-10.0,equalizer=f=2150:t=q:w=1.1:g=-4.0,equalizer=f=3400:t=q:w=1.3:g=-0.5,deesser=i=0.24:m=0.45:f=0.60,equalizer=f=5600:t=q:w=1.2:g=-4.5",
+    "bright_lift": "highpass=f=125,equalizer=f=1120:t=q:w=1.8:g=-10.2,equalizer=f=2150:t=q:w=1.1:g=-4.2,equalizer=f=3400:t=q:w=1.3:g=-0.6,deesser=i=0.22:m=0.44:f=0.58,equalizer=f=5600:t=q:w=1.2:g=-4.6",
+    "deep_chest": "highpass=f=125,equalizer=f=205:t=q:w=1.2:g=1.2,equalizer=f=1120:t=q:w=1.8:g=-10.6,equalizer=f=2150:t=q:w=1.1:g=-4.6,equalizer=f=3200:t=q:w=1.3:g=-1.2,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=5400:t=q:w=1.2:g=-5.2",
+    "tense_thin": "highpass=f=125,equalizer=f=1120:t=q:w=1.8:g=-10.2,equalizer=f=2150:t=q:w=1.1:g=-4.2,equalizer=f=3300:t=q:w=1.3:g=-0.9,deesser=i=0.23:m=0.44:f=0.58,equalizer=f=5500:t=q:w=1.2:g=-4.8",
+    "open_clear": "highpass=f=125,equalizer=f=1120:t=q:w=1.8:g=-10.4,equalizer=f=2150:t=q:w=1.1:g=-4.4,equalizer=f=3400:t=q:w=1.3:g=-0.8,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=5500:t=q:w=1.2:g=-4.8",
     "none": "",
 }
 
 # Edge-TTS Swara -> Dry Vocal calibration offsets (applied only on Edge-TTS cloud fallback):
-# Compensates hi-IN-SwaraNeural's native high 259Hz pitch & slower base speaking cadence so
-# Kavya's nominal Taht-ul-Lafz (-9%, +4Hz) lands on ~212Hz silky timbre with crisp flow.
+# -14Hz keeps Swara around ~218Hz without triggering Edge-TTS's -16Hz nasal PSOLA formant pinch.
 KAVYA_EDGE_DRY_VOCAL_RATE_OFFSET = 12
-KAVYA_EDGE_DRY_VOCAL_PITCH_OFFSET = -20
+KAVYA_EDGE_DRY_VOCAL_PITCH_OFFSET = -14
 
 
 def calibrate_kavya_edge_tts_prosody(rate_str: str, pitch_str: str) -> Tuple[str, str]:

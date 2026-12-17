@@ -858,7 +858,7 @@ def compute_tts_cache_key(
         "spelling_sig": str(spelling_override_signature or ""),
         "reciter_style": str(reciter_style or "").strip().lower(),
         "mehfil_emphasis": bool(mehfil_emphasis),
-        "kavya_ver_tag": "kavya_soprano_v4" if "kavya-mehfil" in str(voice_id or "").lower() else ("kavya_drycal_v9" if "kavya" in str(voice_id or "").lower() else ("kavya_clone_v2" if "clone" in str(voice_id or "").lower() else "human_v4_fluid")),
+        "kavya_ver_tag": "kavya_soprano_v4" if "kavya-mehfil" in str(voice_id or "").lower() else ("kavya_drycal_v10" if "kavya" in str(voice_id or "").lower() else ("kavya_clone_v2" if "clone" in str(voice_id or "").lower() else "human_v4_fluid")),
     }
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     return digest[:20]
