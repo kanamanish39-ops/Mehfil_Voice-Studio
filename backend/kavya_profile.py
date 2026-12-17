@@ -630,6 +630,8 @@ def _run_ffmpeg_pcm_pipe(
 def apply_kavya_mehfil_mastering(
     segment: AudioSegment,
     profile: KavyaVoiceProfile = KAVYA_PROFILE,
+    emotion_key: str = "neutral",
+    intensity_key: str = "balanced",
 ) -> AudioSegment:
     """
     Applies Kavya's Clear Indian Soprano mastering chain:
@@ -652,11 +654,29 @@ def apply_kavya_mehfil_mastering(
     staged = normed if normed is not None else pcm
 
     eq_base = re.sub(r",?\s*alimiter=[^,]+$", "", profile.velvet_eq_filter).strip(",")
-    eq_chain = (
-        f"{eq_base},"
-        f"volume={profile.post_eq_gain_db:+.2f}dB,"
-        f"alimiter=limit=0.92"
-    )
+    eq_chain_parts = [eq_base]
+    resolved_emotion = str(emotion_key or "neutral").strip().lower()
+    if resolved_emotion != "neutral":
+        from backend.emotion_engine import (
+            EMOTION_INTENSITY_SCALES,
+            get_emotion_ffmpeg_profile,
+            get_emotion_profile,
+            resolve_emotion_key,
+        )
+        resolved_emotion = resolve_emotion_key(resolved_emotion)
+        emotion_filter = get_emotion_ffmpeg_profile(resolved_emotion)
+        if emotion_filter:
+            eq_chain_parts.append(emotion_filter)
+        emotion_prof = get_emotion_profile(resolved_emotion)
+        intensity_scale = EMOTION_INTENSITY_SCALES.get((intensity_key or "balanced").strip().lower(), 1.0)
+        emotion_gain = float(emotion_prof.get("post_gain", 0.0)) * intensity_scale
+    else:
+        emotion_gain = 0.0
+    total_gain = profile.post_eq_gain_db + emotion_gain
+    if abs(total_gain) > 0.05:
+        eq_chain_parts.append(f"volume={total_gain:+.2f}dB")
+    eq_chain_parts.append("alimiter=limit=0.92")
+    eq_chain = ",".join(part for part in eq_chain_parts if part)
     mastered = _run_ffmpeg_pcm_pipe(
         staged,
         eq_chain,

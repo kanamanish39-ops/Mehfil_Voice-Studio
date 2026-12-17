@@ -1171,15 +1171,12 @@ async def synthesize_single_pass(
                 else (src_lines[min(phrase_idx - 1, len(src_lines) - 1)] if src_lines else text)
             )
             if is_kavya_mehfil:
-                k_rate_str = str(unit.get("rate_str") or KAVYA_PROFILE.base_rate_str)
-                k_pitch_str = str(unit.get("pitch_str") or KAVYA_PROFILE.pitch_for_misra(is_misra_e_sani=is_misra_e_sani)[1])
                 k_vol_val = int(unit["volume"]) if unit.get("volume") is not None else KAVYA_PROFILE.base_volume
-                k_vol_str = str(unit.get("volume_str") or KAVYA_PROFILE.base_volume_str)
                 k_rate_val = int(unit["rate"]) if unit.get("rate") is not None else KAVYA_PROFILE.base_rate
                 k_pitch_val = int(unit["pitch"]) if unit.get("pitch") is not None else KAVYA_PROFILE.base_pitch
                 prosody_res = compute_emotion_prosody(
-                    emotion_key="neutral",
-                    intensity_key="balanced",
+                    emotion_key=emotion_key,
+                    intensity_key=emotion_intensity,
                     is_misra_e_sani=is_misra_e_sani,
                     base_rate=k_rate_val,
                     base_pitch=k_pitch_val,
@@ -1187,7 +1184,7 @@ async def synthesize_single_pass(
                     manual_pitch=0,
                     base_vol=k_vol_val,
                 )
-                rate_str_override_kavya_mehfil = (k_rate_str, k_pitch_str, k_vol_str)
+                rate_str_override_kavya_mehfil = None
             elif is_kavya_voice:
                 rate_str_override_kavya_mehfil = None
                 prosody_res = compute_kavya_signature_prosody(
@@ -1605,6 +1602,11 @@ async def synthesize_single_pass(
                         else KAVYA_PROFILE.inter_line_pause_ms
                     )
                 )
+                if resolved_synth_emotion != "neutral":
+                    _emo_caesura, _emo_misra, _emo_sher = get_emotion_pause_timings(
+                        resolved_synth_emotion, emotion_intensity
+                    )
+                    dur = _emo_sher if (last_is_misra_e_sani or pause_type == "sher") else _emo_misra
                 kavya_mehfil_timeline.append(("pause", dur, None, False))
                 continue
             elif is_kavya_voice:
@@ -2087,13 +2089,13 @@ async def synthesize_shayari_pipeline(
     v_pitch = int(vp_sig.get("pitch_offset", voice_info.get("pitch_offset", 0)) or 0)
     if is_kavya_mehfil_req:
         overall_prosody = compute_emotion_prosody(
-            emotion_key="neutral",
-            intensity_key="balanced",
+            emotion_key=resolved_emotion,
+            intensity_key=emotion_intensity,
             is_misra_e_sani=False,
             base_rate=KAVYA_PROFILE.base_rate,
             base_pitch=KAVYA_PROFILE.base_pitch,
-            manual_speed=1.0,
-            manual_pitch=0,
+            manual_speed=1.0 + (effective_speed - 0.95),
+            manual_pitch=effective_pitch - KAVYA_PROFILE.base_pitch,
             base_vol=KAVYA_PROFILE.base_volume,
         )
         overall_prosody.ffmpeg_profile = "kavya_soprano_lufs16_eq"
@@ -2315,7 +2317,12 @@ async def synthesize_shayari_pipeline(
     is_cloned_voice = bool(is_cloned_req or using_local_indic)
     if is_kavya_mehfil_req:
         from backend.kavya_profile import KAVYA_PROFILE, apply_kavya_mehfil_mastering
-        assembled_audio = apply_kavya_mehfil_mastering(assembled_speech, profile=KAVYA_PROFILE)
+        assembled_audio = apply_kavya_mehfil_mastering(
+            assembled_speech,
+            profile=KAVYA_PROFILE,
+            emotion_key=resolved_emotion,
+            intensity_key=emotion_intensity,
+        )
     else:
         assembled_speech = apply_voice_profile_acoustic_signature(
             assembled_speech,
