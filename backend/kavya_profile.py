@@ -156,6 +156,49 @@ def is_kavya_mehfil_voice(voice_or_meta: Any) -> bool:
     return vid in ("kavya-mehfil-poetess", "kavya-mehfil", "kavya_mehfil_poetess")
 
 
+KAVYA_LOCKED_VOICE_IDS = frozenset({
+    "veena-kavya",
+    "kavya",
+    "kavya-mehfil-poetess",
+    "kavya-mehfil",
+    "kavya_mehfil_poetess",
+    "hi-in-kavyaneural",
+    "hi-in-kavyamultilingualneural",
+    "en-in-veenaneural",
+})
+
+
+def is_owner_locked_kavya_voice(voice_or_meta: Any) -> bool:
+    """
+    Returns True when a voice identifier or metadata dictionary resolves to any
+    Kavya persona/model (`veena-kavya`, `kavya-mehfil-poetess`, or aliases)
+    so it stays locked strictly to the owner's Instagram account.
+    """
+    if not voice_or_meta:
+        return False
+    if isinstance(voice_or_meta, dict):
+        candidates = (
+            voice_or_meta.get("id"),
+            voice_or_meta.get("voice_id"),
+            voice_or_meta.get("slug"),
+        )
+        for cand in candidates:
+            if str(cand or "").strip().lower() in KAVYA_LOCKED_VOICE_IDS:
+                return True
+        eng = str(voice_or_meta.get("engine") or "").strip().lower()
+        synth = str(voice_or_meta.get("synthesis_voice_id") or "").strip().lower()
+        comp = str(voice_or_meta.get("compiler") or "").strip().lower()
+        if eng == "local_veena" and synth == "kavya":
+            return True
+        if synth in ("kavya", "hi-in-kavyaneural", "hi-in-kavyamultilingualneural", "en-in-veenaneural"):
+            return True
+        if comp == "hi_in_kavya_mehfil":
+            return True
+        return False
+    clean = str(voice_or_meta or "").strip().lower()
+    return clean in KAVYA_LOCKED_VOICE_IDS
+
+
 def _is_forbidden_kavya_actor(actor_name: str, profile: KavyaVoiceProfile = KAVYA_PROFILE) -> bool:
     low = str(actor_name or "").strip().lower()
     if not low:

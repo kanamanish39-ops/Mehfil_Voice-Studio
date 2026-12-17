@@ -88,68 +88,77 @@ class TestNativeHindiUrduRecitationOnly(unittest.TestCase):
                 self.assertIn(req_hi, res_h["final_text"], msg=f"Missing dotted Devanagari '{req_hi}' in {res_h['final_text']!r}")
 
     def test_hinglish_never_hits_tts_as_roman_script(self) -> None:
+        from backend.services import supabase_service
+        import tempfile
+
         sent_to_edge = []
 
         async def _capture_edge_tts(*, text, voice, **kwargs):
             sent_to_edge.append({"text": text, "voice": voice})
             return _tone_segment(ms=350)
 
-        with (
-            patch("backend.local_indic_tts.is_local_indic_tts_available", return_value=False),
-            patch("backend.tts_engine.synthesize_phrase_edge_tts", side_effect=_capture_edge_tts),
-        ):
-            # Hindi voices convert Hinglish -> NFC Dotted Devanagari before TTS
-            for hi_voice in ("pandit_madhur", "devi_swara", "veena-kavya"):
-                before = len(sent_to_edge)
-                resp = self.client.post(
-                    "/api/synthesize",
-                    json={"script": HINGLISH_BENCHMARK, "voice": hi_voice, "add_ambient": False},
-                )
-                self.assertEqual(resp.status_code, 200, msg=f"{hi_voice}: {resp.text}")
-                payload_fn = resp.json().get("filename")
-                if payload_fn:
-                    (backend.config.OUTPUT_STATIC_DIR / payload_fn).unlink(missing_ok=True)
-                calls = sent_to_edge[before:]
-                self.assertTrue(calls, msg=f"No TTS calls captured for {hi_voice}")
-                joined = " ".join(c["text"] for c in calls)
-                self.assertFalse(re.search(r"[A-Za-z]", joined), msg=f"Roman text leaked to TTS for {hi_voice}: {joined!r}")
-                for tok in ("ख़ामोशी", "ग़ज़ल", "वक़्त", "नब्ज़", "फ़रियाद"):
-                    self.assertIn(tok, joined, msg=f"Missing converted token '{tok}' for {hi_voice}: {joined!r}")
+        with tempfile.TemporaryDirectory() as tmpquota:
+            orig_store = supabase_service._LOCAL_STORE_PATH
+            supabase_service._LOCAL_STORE_PATH = Path(tmpquota) / "native_quota.json"
+            try:
+                with (
+                    patch("backend.local_indic_tts.is_local_indic_tts_available", return_value=False),
+                    patch("backend.tts_engine.synthesize_phrase_edge_tts", side_effect=_capture_edge_tts),
+                ):
+                    # Hindi voices convert Hinglish -> NFC Dotted Devanagari before TTS
+                    for hi_voice in ("pandit_madhur", "devi_swara", "veena-kavya"):
+                        before = len(sent_to_edge)
+                        resp = self.client.post(
+                            "/api/synthesize",
+                            json={"script": HINGLISH_BENCHMARK, "voice": hi_voice, "add_ambient": False},
+                        )
+                        self.assertEqual(resp.status_code, 200, msg=f"{hi_voice}: {resp.text}")
+                        payload_fn = resp.json().get("filename")
+                        if payload_fn:
+                            (backend.config.OUTPUT_STATIC_DIR / payload_fn).unlink(missing_ok=True)
+                        calls = sent_to_edge[before:]
+                        self.assertTrue(calls, msg=f"No TTS calls captured for {hi_voice}")
+                        joined = " ".join(c["text"] for c in calls)
+                        self.assertFalse(re.search(r"[A-Za-z]", joined), msg=f"Roman text leaked to TTS for {hi_voice}: {joined!r}")
+                        for tok in ("ख़ामोशी", "ग़ज़ल", "वक़्त", "नब्ज़", "फ़रियाद"):
+                            self.assertIn(tok, joined, msg=f"Missing converted token '{tok}' for {hi_voice}: {joined!r}")
 
-            # Urdu voices convert Hinglish -> Urdu Nastaliq before TTS
-            for ur_voice in ("ustad_salman", "begum_gul"):
-                before = len(sent_to_edge)
-                resp = self.client.post(
-                    "/api/sample",
-                    json={"script": HINGLISH_BENCHMARK, "voice": ur_voice, "add_ambient": False},
-                )
-                self.assertEqual(resp.status_code, 200, msg=f"{ur_voice}: {resp.text}")
-                sample_url = resp.json().get("sample_url") or ""
-                if "/static/output/" in sample_url:
-                    fname = sample_url.split("/static/output/", 1)[1].split("?", 1)[0]
-                    (backend.config.OUTPUT_STATIC_DIR / fname).unlink(missing_ok=True)
-                calls = sent_to_edge[before:]
-                self.assertTrue(calls)
-                joined = " ".join(c["text"] for c in calls)
-                self.assertFalse(re.search(r"[A-Za-z\u0900-\u097F]", joined), msg=f"Non-Urdu leaked to TTS for {ur_voice}: {joined!r}")
-                for ur_tok in ("خاموشی", "غزل", "وقت", "فریاد"):
-                    self.assertIn(ur_tok, joined, msg=f"Missing Urdu '{ur_tok}' in {joined!r}")
+                    # Urdu voices convert Hinglish -> Urdu Nastaliq before TTS
+                    for ur_voice in ("ustad_salman", "begum_gul"):
+                        before = len(sent_to_edge)
+                        resp = self.client.post(
+                            "/api/sample",
+                            json={"script": HINGLISH_BENCHMARK, "voice": ur_voice, "add_ambient": False},
+                        )
+                        self.assertEqual(resp.status_code, 200, msg=f"{ur_voice}: {resp.text}")
+                        sample_url = resp.json().get("sample_url") or ""
+                        if "/static/output/" in sample_url:
+                            fname = sample_url.split("/static/output/", 1)[1].split("?", 1)[0]
+                            (backend.config.OUTPUT_STATIC_DIR / fname).unlink(missing_ok=True)
+                        calls = sent_to_edge[before:]
+                        self.assertTrue(calls)
+                        joined = " ".join(c["text"] for c in calls)
+                        self.assertFalse(re.search(r"[A-Za-z\u0900-\u097F]", joined), msg=f"Non-Urdu leaked to TTS for {ur_voice}: {joined!r}")
+                        for ur_tok in ("خاموشی", "غزل", "وقت", "فریاد"):
+                            self.assertIn(ur_tok, joined, msg=f"Missing Urdu '{ur_tok}' in {joined!r}")
 
-            # Single-word Hinglish audition via /api/tts/preview-word also converts before TTS
-            before = len(sent_to_edge)
-            pw = self.client.post(
-                "/api/tts/preview-word",
-                json={"phonetic_text": "khamoshi", "voice_id": "pandit_madhur", "faithful_candidate": True},
-            )
-            self.assertEqual(pw.status_code, 200, msg=pw.text)
-            calls = sent_to_edge[before:]
-            self.assertEqual(len(calls), 1)
-            self.assertIn("ख़ामोशी", calls[0]["text"])
-            self.assertFalse(re.search(r"[A-Za-z]", calls[0]["text"]))
-            audio_url = pw.json().get("audio_url", "")
-            if "/exports/" in audio_url:
-                fname = audio_url.split("/exports/", 1)[1].split("?", 1)[0]
-                (backend.config.EXPORTS_DIR / fname).unlink(missing_ok=True)
+                    # Single-word Hinglish audition via /api/tts/preview-word also converts before TTS
+                    before = len(sent_to_edge)
+                    pw = self.client.post(
+                        "/api/tts/preview-word",
+                        json={"phonetic_text": "khamoshi", "voice_id": "pandit_madhur", "faithful_candidate": True},
+                    )
+                    self.assertEqual(pw.status_code, 200, msg=pw.text)
+                    calls = sent_to_edge[before:]
+                    self.assertEqual(len(calls), 1)
+                    self.assertIn("ख़ामोशी", calls[0]["text"])
+                    self.assertFalse(re.search(r"[A-Za-z]", calls[0]["text"]))
+                    audio_url = pw.json().get("audio_url", "")
+                    if "/exports/" in audio_url:
+                        fname = audio_url.split("/exports/", 1)[1].split("?", 1)[0]
+                        (backend.config.EXPORTS_DIR / fname).unlink(missing_ok=True)
+            finally:
+                supabase_service._LOCAL_STORE_PATH = orig_store
 
     def test_assert_native_recitation_script_hard_gate(self) -> None:
         # Both snake_case and CamelCase entry points exist on talaffuz_tutor and tts_engine
@@ -223,15 +232,15 @@ class TestNativeHindiUrduRecitationOnly(unittest.TestCase):
             self.assertFalse(str(v.get("locale", "")).startswith("en-"), msg=f"en-* locale leaked in /api/voices: {v}")
             self.assertNotIn("hinglish", [str(l).lower() for l in (v.get("languages") or [])])
 
-        # Kavya's model ID, fallback, pitch, rate, waqfa, and EQ remain strictly untouched
+        # Kavya's hi-IN synthesis lock & Lyric Soprano prosody calibration stay intact
         kavya_meta = voice_registry.resolve_voice_info("veena-kavya")
         kavya_prof = voice_profiles.get_voice_acoustic_profile("veena-kavya")
         self.assertEqual(kavya_meta["synthesis_voice_id"], "kavya")
         self.assertEqual(kavya_meta["fallback_voice_id"], "hi-IN-SwaraNeural")
-        self.assertEqual(kavya_prof["rate_offset"], 0)
-        self.assertEqual(kavya_prof["pitch_offset"], 0)
+        self.assertEqual(kavya_prof["rate_offset"], -9)
+        self.assertEqual(kavya_prof["pitch_offset"], 4)
         self.assertEqual(kavya_prof["waqfa_scale"], 1.0)
-        self.assertEqual(kavya_prof["eq_filter"], "")
+        self.assertIn("highpass=f=100", kavya_prof["eq_filter"])
 
         # And Kavya's prepared synthesis script is strictly NFC Dotted Devanagari even on Hinglish input
         k_prep = talaffuz_tutor.PoetryTalaffuzTutor.prepare(HINGLISH_BENCHMARK, "veena-kavya", apply_memory=False)

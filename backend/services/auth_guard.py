@@ -322,3 +322,53 @@ def assert_same_origin(request: Request) -> None:
         if sec_fetch in ("same-origin", "same-site", "none"):
             return
         raise HTTPException(status_code=403, detail="Forbidden: missing origin header.", headers=NO_STORE_HEADERS)
+
+
+def can_access_kavya_voice(
+    request: Request,
+    creator: Optional[Dict[str, Any]] = None,
+) -> Tuple[bool, int, str]:
+    """
+    Restricts Kavya (`veena-kavya`, `kavya-mehfil-poetess`, and aliases) strictly to
+    the studio owner's verified Instagram account (`OWNER_ALLOWED_IG_USERNAMES`).
+    Fails closed (403) for anonymous visitors in hosted production, proxies/tunnels,
+    YouTube-only sessions, and any other Instagram accounts.
+    """
+    sess = creator if (creator and creator.get("verified") and not creator.get("is_local_fallback")) else None
+    if sess is None:
+        sess = get_session(request, allow_yt_session=True, allow_local_fallback=False)
+
+    if sess and sess.get("verified") and not sess.get("is_local_fallback"):
+        if is_owner_session(sess):
+            return True, 200, "owner"
+        return False, 403, "Kavya is locked and available exclusively to the owner's Instagram account."
+
+    if _env("OWNER_ONLY_KAVYA").lower() in ("1", "true", "yes") or is_production_auth_enforced():
+        return False, 403, "Kavya is locked. Sign in with the owner's Instagram account to unlock."
+
+    fwd_for = (request.headers.get("x-forwarded-for") or "").strip()
+    fwd_host = (request.headers.get("x-forwarded-host") or "").strip()
+    raw_host = (request.headers.get("host") or request.url.hostname or "").split(":")[0].strip().lower()
+    url_host = (request.url.hostname or "").strip().lower()
+    client_host = str(getattr(getattr(request, "client", None), "host", "") or "").strip().lower()
+    loopback_hosts = {"localhost", "127.0.0.1", "::1", "testserver", "testclient", ""}
+    if (
+        fwd_for
+        or fwd_host
+        or raw_host not in loopback_hosts
+        or url_host not in loopback_hosts
+        or client_host not in loopback_hosts
+    ):
+        return False, 403, "Kavya is locked. Sign in with the owner's Instagram account to unlock."
+
+    return True, 200, "local_loopback"
+
+
+def require_kavya_access(
+    request: Request,
+    creator: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Enforces owner-only access for Kavya endpoints with fail-closed `NO_STORE_HEADERS`."""
+    allowed, status_code, detail = can_access_kavya_voice(request, creator=creator)
+    if not allowed:
+        raise HTTPException(status_code=status_code, detail=detail, headers=NO_STORE_HEADERS)

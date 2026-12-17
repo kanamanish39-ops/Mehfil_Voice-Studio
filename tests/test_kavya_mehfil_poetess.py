@@ -124,10 +124,11 @@ class TestKavyaMehfilPoetessIntegration(unittest.TestCase):
         self.assertNotIn("Multilingual", meta["synthesis_voice_id"])
         self.assertTrue(str(meta["synthesis_voice_id"]).startswith("hi-IN-"))
 
-        # Legacy veena-kavya stays untouched and locked
+        # Owner-locked veena-kavya preserves Soprano preset & lock
         locked_kavya = voice_registry.resolve_voice_info("kavya")
         self.assertEqual(locked_kavya["id"], "veena-kavya")
-        self.assertEqual(locked_kavya["rate_offset"], 0)
+        self.assertEqual(locked_kavya["rate_offset"], -9)
+        self.assertEqual(locked_kavya["pitch_offset"], 4)
 
         cache_path = backend.config.DATA_DIR / "voices_cache.json"
         cache_json = json.loads(cache_path.read_text(encoding="utf-8"))

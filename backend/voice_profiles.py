@@ -295,7 +295,6 @@ DISTINCT_VOICE_ACOUSTIC_PROFILES["ur-PK-AsadNeural"] = dict(DISTINCT_VOICE_ACOUS
 # Local GPU Multilingual Indian Models (Veena & Svara-TTS v1 — clean 24kHz SNAC, zero artificial EQ)
 for _local_vid, _w_scale in (
     ("veena-agastya", 1.00),
-    ("veena-kavya", 1.00),
     ("veena-maitri", 1.04),
     ("veena-vinaya", 1.06),
     ("svara-hi-male", 1.02),
@@ -309,6 +308,15 @@ for _local_vid, _w_scale in (
         "waqfa_scale": _w_scale,
         "eq_filter": "",
     }
+
+# Kavya (Signature Studio): Lyric Soprano calibration (0.91x / -9% rate, +4Hz soprano pitch, silky clarity EQ)
+DISTINCT_VOICE_ACOUSTIC_PROFILES["veena-kavya"] = {
+    "rate_offset": -9,
+    "pitch_offset": 4,
+    "waqfa_scale": 1.00,
+    "timbre_profile": "lyric_soprano",
+    "eq_filter": "highpass=f=100,equalizer=f=3600:t=q:w=1.2:g=1.8,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=7000:t=q:w=1.6:g=-3.0,highshelf=f=10000:g=1.0",
+}
 
 
 def get_voice_acoustic_profile(voice_id: str) -> Dict[str, Any]:

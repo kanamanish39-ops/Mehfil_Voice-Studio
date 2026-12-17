@@ -1,15 +1,15 @@
 // Mehfil Voice Studio - Safe Minimal App-Shell Service Worker
 // Strictly bypasses /api/auth/**, /api/instagram/**, /api/**, HTML navigation,
 // POST/non-GET requests, and R2/audio/video media streams.
-const CACHE_NAME = "mehfil-shell-v3";
+const CACHE_NAME = "mehfil-shell-v5";
 const PRECACHE_URLS = [
   "/manifest.webmanifest",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/apple-touch-icon.png",
   "/static/style.css?v=14.0",
-  "/static/app.js?v=16.3",
-  "/static/saas_studio.js?v=2.8",
+  "/static/app.js?v=16.6",
+  "/static/saas_studio.js?v=2.9",
   "/static/script_studio.js?v=1.5",
   "/static/ime_keyboard.js?v=1.4"
 ];

@@ -7,6 +7,7 @@
   let saasConfig = null;
   let currentCreator = null;
   let isOwnerSession = false;
+  let canUseKavya = false;
   let currentQuota = null;
   let youtubeStatus = { connected: false, configured: false };
   let whatsappStatus = { configured: false, authorized: false, connected: false };
@@ -228,6 +229,7 @@
       if (data.saas) saasConfig = data.saas;
       currentCreator = data.authenticated ? (data.user || null) : null;
       isOwnerSession = Boolean(data.authenticated && data.isOwner === true);
+      canUseKavya = Boolean(data.canUseKavya ?? isOwnerSession);
       currentQuota = data.daily_usage || null;
       if (data.youtube && typeof data.youtube === "object") {
         youtubeStatus = data.youtube;
@@ -244,6 +246,9 @@
       renderWhatsAppStatusUI();
       renderFacebookStatusUI();
       if (isOwnerSession) refreshFacebookStatus();
+      if (typeof window.onMehfilAccessUpdated === "function") {
+        window.onMehfilAccessUpdated({ isOwner: isOwnerSession, canUseKavya });
+      }
     } catch (err) {
       console.warn("[STUDIO-AUTH] Session refresh note:", err);
     }
@@ -555,7 +560,8 @@
       selectEmotion(item.recommended_emotion);
     }
     if (typeof selectVoice === "function" && item.recommended_voice && Array.isArray(allVoices)) {
-      if (allVoices.some(v => v.id === item.recommended_voice)) {
+      const isRecLocked = typeof window.isVoiceLockedForCurrentUser === "function" && window.isVoiceLockedForCurrentUser(item.recommended_voice);
+      if (!isRecLocked && allVoices.some(v => v.id === item.recommended_voice)) {
         selectVoice(item.recommended_voice);
       }
     }
@@ -625,9 +631,13 @@
     } catch (e) {}
     currentCreator = null;
     isOwnerSession = false;
+    canUseKavya = false;
     currentQuota = null;
     youtubeStatus = { connected: false, configured: youtubeStatus?.configured ?? false };
     whatsappStatus = { configured: false, authorized: false, connected: false };
+    if (typeof window.onMehfilAccessUpdated === "function") {
+      window.onMehfilAccessUpdated({ isOwner: false, canUseKavya: false });
+    }
     await _clearClientRuntimeCaches();
     await refreshSaasSession();
     if (typeof showFavToast === "function") showFavToast("Signed out of creator session.", false);
@@ -649,9 +659,13 @@
       }
       currentCreator = null;
       isOwnerSession = false;
+      canUseKavya = false;
       currentQuota = null;
       youtubeStatus = { connected: false, configured: false };
       whatsappStatus = { configured: false, authorized: false, connected: false };
+      if (typeof window.onMehfilAccessUpdated === "function") {
+        window.onMehfilAccessUpdated({ isOwner: false, canUseKavya: false });
+      }
       try {
         localStorage.removeItem("mehfil_custom_bg_dataurl");
         localStorage.removeItem("mehfil_custom_overlay");
@@ -670,6 +684,12 @@
   function handleMehfilAuthOrQuotaError(status, detail) {
     if (status === 401) {
       openCreatorAccountDialog(detail || "Please continue with Instagram to access free audio generation and exports.");
+      return true;
+    }
+    if (status === 403 && /kavya/i.test(String(detail || ""))) {
+      if (typeof showErrorToast === "function") {
+        showErrorToast(detail || "Kavya is locked and reserved for the owner's Instagram account.");
+      }
       return true;
     }
     if (status === 429) {
@@ -1768,6 +1788,8 @@
   window.refreshSaasSession = refreshSaasSession;
   window.getSaasAuthHeaders = getAuthHeaders;
   window.isCreatorSignedIn = isCreatorSignedIn;
+  window.isMehfilOwnerSession = () => Boolean(isOwnerSession);
+  window.canUseKavyaVoice = () => Boolean(canUseKavya);
   window.shouldIncludeBrandBadge = shouldIncludeBrandBadge;
   window.shouldApplyFreeWatermark = shouldApplyFreeWatermark;
   window.onBrandBadgeToggleChange = onBrandBadgeToggleChange;

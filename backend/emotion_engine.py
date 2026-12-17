@@ -422,16 +422,21 @@ EMOTION_EQ_FILTERS: Dict[str, str] = {
 # Restored Signature Studio phase-linear EQ & sibilant de-essing chains for Kavya:
 # +2 dB warm low-mid around 220 Hz + smooth high-shelf/de-esser above 7.5 kHz softening स/श/ज़ sibilants,
 # zero harsh dynamic compression, paired with intimate studio room reverb (studio_kavya).
+# Lyric Soprano EQ chains for Kavya (Signature Studio):
+#   - High-pass below 100 Hz (air & mud removal)
+#   - Presence/clarity bell (+1.5 to +2.0 dB around 3.2-4.0 kHz)
+#   - Sibilance control (de-esser + -2.8 to -3.2 dB attenuation around 6.8-7.2 kHz)
+#   - Airy Soprano sheen (+0.8 to +1.2 dB high-shelf around 10 kHz)
 KAVYA_SIGNATURE_EQ_FILTERS: Dict[str, str] = {
-    "studio_warm": "equalizer=f=220:t=q:w=1.2:g=2.0,deesser=i=0.28:m=0.45:f=0.55,highshelf=f=7500:g=-3.5",
-    "close_whisper": "equalizer=f=220:t=q:w=1.1:g=2.2,highshelf=f=5000:g=-1.8,deesser=i=0.26:m=0.42:f=0.55,highshelf=f=7500:g=-3.5",
-    "warm_dark": "equalizer=f=220:t=q:w=1.1:g=2.5,deesser=i=0.28:m=0.45:f=0.55,highshelf=f=7500:g=-4.0",
-    "velvet_warm": "equalizer=f=220:t=q:w=1.2:g=2.4,deesser=i=0.26:m=0.45:f=0.55,highshelf=f=7500:g=-3.5",
-    "assertive_bite": "equalizer=f=220:t=q:w=1.2:g=2.0,equalizer=f=1800:t=q:w=1.2:g=1.4,deesser=i=0.25:m=0.42:f=0.55,highshelf=f=7500:g=-3.2",
-    "bright_lift": "equalizer=f=220:t=q:w=1.2:g=2.0,equalizer=f=1800:t=q:w=1.1:g=1.2,deesser=i=0.25:m=0.42:f=0.55,highshelf=f=7500:g=-3.0",
-    "deep_chest": "equalizer=f=220:t=q:w=1.1:g=2.4,deesser=i=0.28:m=0.45:f=0.55,highshelf=f=7500:g=-3.8",
-    "tense_thin": "equalizer=f=220:t=q:w=1.2:g=1.8,deesser=i=0.26:m=0.44:f=0.55,highshelf=f=7500:g=-3.2",
-    "open_clear": "equalizer=f=220:t=q:w=1.2:g=2.0,deesser=i=0.25:m=0.45:f=0.55,highshelf=f=7500:g=-3.0",
+    "studio_warm": "highpass=f=100,equalizer=f=3600:t=q:w=1.2:g=1.8,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=7000:t=q:w=1.6:g=-3.0,highshelf=f=10000:g=1.0",
+    "close_whisper": "highpass=f=100,equalizer=f=3400:t=q:w=1.3:g=1.5,deesser=i=0.20:m=0.42:f=0.58,equalizer=f=6800:t=q:w=1.5:g=-3.2,highshelf=f=10000:g=0.9",
+    "warm_dark": "highpass=f=100,equalizer=f=3300:t=q:w=1.3:g=1.5,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6900:t=q:w=1.5:g=-3.2,highshelf=f=10000:g=0.8",
+    "velvet_warm": "highpass=f=100,equalizer=f=3500:t=q:w=1.2:g=1.7,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=7000:t=q:w=1.6:g=-3.0,highshelf=f=10000:g=1.0",
+    "assertive_bite": "highpass=f=100,equalizer=f=3800:t=q:w=1.2:g=2.0,deesser=i=0.24:m=0.45:f=0.60,equalizer=f=7200:t=q:w=1.6:g=-2.8,highshelf=f=10000:g=1.0",
+    "bright_lift": "highpass=f=100,equalizer=f=3700:t=q:w=1.2:g=1.9,deesser=i=0.22:m=0.44:f=0.58,equalizer=f=7100:t=q:w=1.6:g=-2.9,highshelf=f=10000:g=1.2",
+    "deep_chest": "highpass=f=100,equalizer=f=3300:t=q:w=1.2:g=1.6,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6800:t=q:w=1.6:g=-3.1,highshelf=f=10000:g=0.8",
+    "tense_thin": "highpass=f=100,equalizer=f=3600:t=q:w=1.2:g=1.7,deesser=i=0.23:m=0.44:f=0.58,equalizer=f=7000:t=q:w=1.6:g=-3.0,highshelf=f=10000:g=1.0",
+    "open_clear": "highpass=f=100,equalizer=f=3600:t=q:w=1.2:g=1.8,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=7000:t=q:w=1.6:g=-3.0,highshelf=f=10000:g=1.1",
     "none": "",
 }
 
@@ -440,70 +445,70 @@ KAVYA_SIGNATURE_EMOTION_PROFILES: Dict[str, Dict[str, Any]] = {
         "rate": 0, "l1_rate": 0, "l2_rate": 0,
         "pitch": 0, "l1_pitch": 0, "l2_pitch": 0,
         "vol": 0, "l1_vol": 0, "l2_vol": 0,
-        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
+        "caesura_pause_ms": 350, "misra_pause_ms": 600, "sher_pause_ms": 2400,
         "pause_mult": 1.00, "post_gain": 0.0, "eq": "studio_warm", "acoustic": "studio_kavya",
     },
     "dard": {
         "rate": -4, "l1_rate": 0, "l2_rate": -2,
         "pitch": -1, "l1_pitch": 0, "l2_pitch": -1,
-        "vol": -8, "l1_vol": 0, "l2_vol": -2,
-        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
-        "pause_mult": 1.00, "post_gain": -1.2, "eq": "warm_dark", "acoustic": "studio_kavya_melancholy",
+        "vol": -6, "l1_vol": 0, "l2_vol": -2,
+        "caesura_pause_ms": 350, "misra_pause_ms": 600, "sher_pause_ms": 2400,
+        "pause_mult": 1.00, "post_gain": -1.0, "eq": "warm_dark", "acoustic": "studio_kavya_melancholy",
     },
     "ishq": {
         "rate": -2, "l1_rate": 0, "l2_rate": -2,
-        "pitch": 0, "l1_pitch": 1, "l2_pitch": -1,
-        "vol": -5, "l1_vol": 0, "l2_vol": -2,
-        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
-        "pause_mult": 1.00, "post_gain": -0.8, "eq": "velvet_warm", "acoustic": "studio_kavya",
+        "pitch": 0, "l1_pitch": 1, "l2_pitch": 0,
+        "vol": -4, "l1_vol": 0, "l2_vol": -2,
+        "caesura_pause_ms": 350, "misra_pause_ms": 600, "sher_pause_ms": 2400,
+        "pause_mult": 1.00, "post_gain": -0.6, "eq": "velvet_warm", "acoustic": "studio_kavya",
     },
     "junoon": {
-        "rate": -1, "l1_rate": 0, "l2_rate": -1,
-        "pitch": 0, "l1_pitch": 1, "l2_pitch": 0,
+        "rate": 0, "l1_rate": 0, "l2_rate": -1,
+        "pitch": 1, "l1_pitch": 1, "l2_pitch": 0,
         "vol": 8, "l1_vol": 0, "l2_vol": 2,
-        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
+        "caesura_pause_ms": 350, "misra_pause_ms": 600, "sher_pause_ms": 2400,
         "pause_mult": 1.00, "post_gain": 1.0, "eq": "assertive_bite", "acoustic": "studio_kavya",
     },
     "tanhai": {
         "rate": -3, "l1_rate": 0, "l2_rate": -2,
-        "pitch": 0, "l1_pitch": 0, "l2_pitch": -1,
-        "vol": -12, "l1_vol": 0, "l2_vol": -2,
-        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
-        "pause_mult": 1.00, "post_gain": -3.2, "eq": "close_whisper", "acoustic": "studio_kavya_intimate",
+        "pitch": -1, "l1_pitch": 0, "l2_pitch": -1,
+        "vol": -10, "l1_vol": 0, "l2_vol": -2,
+        "caesura_pause_ms": 350, "misra_pause_ms": 600, "sher_pause_ms": 2400,
+        "pause_mult": 1.00, "post_gain": -2.4, "eq": "close_whisper", "acoustic": "studio_kavya_intimate",
     },
     "ruhani": {
         "rate": -2, "l1_rate": 0, "l2_rate": -2,
-        "pitch": 0, "l1_pitch": 0, "l2_pitch": -1,
-        "vol": -6, "l1_vol": 0, "l2_vol": 0,
-        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
-        "pause_mult": 1.00, "post_gain": -0.8, "eq": "open_clear", "acoustic": "studio_kavya",
+        "pitch": 0, "l1_pitch": 1, "l2_pitch": -1,
+        "vol": -4, "l1_vol": 0, "l2_vol": 0,
+        "caesura_pause_ms": 350, "misra_pause_ms": 600, "sher_pause_ms": 2400,
+        "pause_mult": 1.00, "post_gain": -0.5, "eq": "open_clear", "acoustic": "studio_kavya",
     },
     "happy": {
-        "rate": 1, "l1_rate": 0, "l2_rate": -1,
+        "rate": 2, "l1_rate": 0, "l2_rate": -1,
         "pitch": 1, "l1_pitch": 1, "l2_pitch": 0,
         "vol": 4, "l1_vol": 0, "l2_vol": 0,
-        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
+        "caesura_pause_ms": 350, "misra_pause_ms": 600, "sher_pause_ms": 2400,
         "pause_mult": 1.00, "post_gain": 0.5, "eq": "bright_lift", "acoustic": "studio_kavya",
     },
     "narration": {
-        "rate": 0, "l1_rate": 0, "l2_rate": -1,
-        "pitch": 0, "l1_pitch": 1, "l2_pitch": -1,
-        "vol": 4, "l1_vol": 0, "l2_vol": 0,
-        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
-        "pause_mult": 1.00, "post_gain": 0.6, "eq": "velvet_warm", "acoustic": "studio_kavya",
+        "rate": 1, "l1_rate": 0, "l2_rate": -1,
+        "pitch": 0, "l1_pitch": 0, "l2_pitch": -1,
+        "vol": 3, "l1_vol": 0, "l2_vol": 0,
+        "caesura_pause_ms": 350, "misra_pause_ms": 600, "sher_pause_ms": 2400,
+        "pause_mult": 1.00, "post_gain": 0.4, "eq": "velvet_warm", "acoustic": "studio_kavya",
     },
     "serious": {
         "rate": -2, "l1_rate": 0, "l2_rate": -1,
         "pitch": -1, "l1_pitch": 0, "l2_pitch": -1,
         "vol": 0, "l1_vol": 0, "l2_vol": 0,
-        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
-        "pause_mult": 1.00, "post_gain": 0.2, "eq": "deep_chest", "acoustic": "studio_kavya",
+        "caesura_pause_ms": 350, "misra_pause_ms": 600, "sher_pause_ms": 2400,
+        "pause_mult": 1.00, "post_gain": 0.0, "eq": "deep_chest", "acoustic": "studio_kavya",
     },
     "fearful": {
         "rate": 0, "l1_rate": 0, "l2_rate": -1,
-        "pitch": 1, "l1_pitch": 1, "l2_pitch": -1,
+        "pitch": 1, "l1_pitch": 1, "l2_pitch": 0,
         "vol": -4, "l1_vol": 0, "l2_vol": 0,
-        "caesura_pause_ms": 350, "misra_pause_ms": 550, "sher_pause_ms": 2400,
+        "caesura_pause_ms": 350, "misra_pause_ms": 600, "sher_pause_ms": 2400,
         "pause_mult": 1.00, "post_gain": -0.6, "eq": "tense_thin", "acoustic": "studio_kavya_melancholy",
     },
 }
@@ -1523,14 +1528,29 @@ def get_kavya_signature_profile(emotion_key: Optional[str]) -> Dict[str, Any]:
 def get_kavya_signature_pause_timings(
     emotion_key: Optional[str],
     intensity_key: str = "balanced",
+    *,
+    style_key: Optional[str] = None,
 ) -> Tuple[int, int, int]:
-    """Returns locked Signature Studio (caesura=350ms, misra=550ms, sher=2400ms) pauses for Kavya."""
+    """Returns classic Taht-ul-Lafz / Signature Studio (caesura, misra, sher) pauses for Kavya."""
+    if style_key:
+        from backend.kavya_director_prompt import get_kavya_recitation_style_preset
+        sp = get_kavya_recitation_style_preset(style_key)
+        return (
+            int(sp.get("caesura_pause_ms", 350)),
+            int(sp.get("misra_pause_ms", 600)),
+            int(sp.get("sher_pause_ms", 2400)),
+        )
     prof = get_kavya_signature_profile(emotion_key)
     return (
         int(prof.get("caesura_pause_ms", 350)),
-        int(prof.get("misra_pause_ms", 550)),
+        int(prof.get("misra_pause_ms", 600)),
         int(prof.get("sher_pause_ms", 2400)),
     )
+
+
+KAVYA_SOPRANO_BASE_SPEED = 0.91
+KAVYA_SOPRANO_BASE_RATE = -9
+KAVYA_SOPRANO_BASE_PITCH = 4
 
 
 def compute_kavya_signature_prosody(
@@ -1538,52 +1558,55 @@ def compute_kavya_signature_prosody(
     intensity_key: str = "balanced",
     *,
     is_misra_e_sani: bool = False,
-    base_rate: int = 0,
-    base_pitch: int = 0,
-    manual_speed: Optional[float] = 1.0,
-    manual_pitch: Optional[int] = 0,
+    base_rate: int = KAVYA_SOPRANO_BASE_RATE,
+    base_pitch: int = KAVYA_SOPRANO_BASE_PITCH,
+    manual_speed: Optional[float] = None,
+    manual_pitch: Optional[int] = None,
     base_vol: int = 0,
+    slider_centered_on_soprano: bool = False,
 ) -> EmotionProsodyResult:
     """
-    Restores Kavya's Signature Studio prosody curve from feae52a / v4.0:
-    combines manual speed/pitch sliders (e.g., 0.90x / -5Hz) cleanly with the
-    pure l1/l2 emotion contour (without semantic cue jitter or synthetic breathing).
+    Computes Kavya's Lyric Soprano prosody curve (0.91x / -9% rate, +4Hz base pitch,
+    adjustable across +2Hz to +6Hz via Emotion presets without dragging down to -5Hz).
+    Preserves pure l1/l2 couplet contour and 350ms / 550ms / 2400ms poetic pauses across
+    all emotions including `neutral`.
     """
     resolved = resolve_emotion_key(emotion_key)
-    if resolved == "neutral":
-        return compute_emotion_prosody(
-            emotion_key="neutral",
-            intensity_key=intensity_key,
-            is_misra_e_sani=is_misra_e_sani,
-            base_rate=base_rate,
-            base_pitch=base_pitch,
-            manual_speed=manual_speed,
-            manual_pitch=manual_pitch,
-            base_vol=base_vol,
-        )
-
     prof = get_kavya_signature_profile(resolved)
     scale = EMOTION_INTENSITY_SCALES.get((intensity_key or "balanced").strip().lower(), 1.0)
 
     e_rate = int(round((prof["rate"] + (prof["l2_rate"] if is_misra_e_sani else prof["l1_rate"])) * scale))
-    e_pitch = int(round((prof["pitch"] + (prof["l2_pitch"] if is_misra_e_sani else prof["l1_pitch"])) * scale))
+    e_pitch_raw = int(round((prof["pitch"] + (prof["l2_pitch"] if is_misra_e_sani else prof["l1_pitch"])) * scale))
+    e_pitch = max(-2, min(2, e_pitch_raw))
     e_vol = int(round((prof["vol"] + (prof["l2_vol"] if is_misra_e_sani else prof["l1_vol"])) * scale))
 
-    req_speed = float(manual_speed) if manual_speed is not None else 1.0
-    slider_rate_pct = int(round((req_speed - 1.00) * 100))
-    slider_pitch_hz = int(manual_pitch) if manual_pitch is not None else 0
+    if slider_centered_on_soprano:
+        req_speed = float(manual_speed) if manual_speed is not None else KAVYA_SOPRANO_BASE_SPEED
+        slider_rate_pct = int(round((req_speed - KAVYA_SOPRANO_BASE_SPEED) * 100))
+        slider_pitch_hz = (int(manual_pitch) - KAVYA_SOPRANO_BASE_PITCH) if manual_pitch is not None else 0
+    else:
+        req_speed = float(manual_speed) if manual_speed is not None else 1.0
+        slider_rate_pct = int(round((req_speed - 1.00) * 100))
+        slider_pitch_hz = int(manual_pitch) if manual_pitch is not None else 0
 
+    eff_base_pitch = int(base_pitch)
     final_rate = max(-35, min(20, int(base_rate) + slider_rate_pct + e_rate))
-    final_pitch = max(-14, min(10, int(base_pitch) + slider_pitch_hz + e_pitch))
+    unclamped_pitch = eff_base_pitch + slider_pitch_hz + e_pitch
+    if slider_pitch_hz == 0:
+        # Keep Emotion presets strictly within [+2Hz, +6Hz] Lyric Soprano band by default
+        final_pitch = max(2, min(6, unclamped_pitch))
+    else:
+        final_pitch = max(-6, min(10, unclamped_pitch))
     final_vol = max(-15, min(15, int(base_vol) + e_vol))
 
     caesura_ms, misra_ms, sher_ms = get_kavya_signature_pause_timings(resolved, intensity_key)
-    eq_key = str(prof.get("eq", "none"))
-    acoustic = str(prof.get("acoustic", "close_mic_intimate"))
+    eq_key = str(prof.get("eq", "studio_warm"))
+    acoustic = str(prof.get("acoustic", "studio_kavya"))
     eq_str = KAVYA_SIGNATURE_EQ_FILTERS.get(eq_key, "")
-    post_gain = round(float(prof.get("post_gain", 0.0)) * scale, 2)
+    post_gain = 0.0 if resolved == "neutral" else round(float(prof.get("post_gain", 0.0)) * scale, 2)
     pause_mult = round(1.0 + (float(prof.get("pause_mult", 1.0)) - 1.0) * scale, 3)
 
+    xtts_base = req_speed if slider_centered_on_soprano else max(0.80, min(1.25, KAVYA_SOPRANO_BASE_SPEED * req_speed))
     return EmotionProsodyResult(
         final_rate=final_rate,
         final_pitch=final_pitch,
@@ -1596,7 +1619,7 @@ def compute_kavya_signature_prosody(
         post_gain=post_gain,
         eq_profile=eq_key,
         acoustic_profile=acoustic,
-        xtts_speed=round(max(0.80, min(1.25, req_speed * (1.0 + e_rate / 100.0))), 3),
+        xtts_speed=round(max(0.80, min(1.25, xtts_base * (1.0 + e_rate / 100.0))), 3),
         xtts_temp=0.36,
         ffmpeg_profile=f"{acoustic}+{eq_key}" if eq_str else "bypass(neutral)",
         caesura_pause_ms=caesura_ms,
@@ -1643,28 +1666,35 @@ def apply_kavya_signature_mastering(
     segment: AudioSegment,
     emotion_key: Optional[str],
     intensity_key: str = "balanced",
-    pitch_hz: int = -5,
+    pitch_hz: int = KAVYA_SOPRANO_BASE_PITCH,
     apply_loudnorm: bool = True,
+    reciter_style: Optional[str] = None,
 ) -> AudioSegment:
     """
-    Restores Kavya's Signature Studio 3-stage mastering chain (feae52a / v4.0):
-      1. Optional Warm Mehfil Room Acoustics (mushaira_resonant / classic_mehfil / dark_melancholy)
+    Applies Kavya's Lyric Soprano 3-stage mastering chain:
+      1. Luminous studio room acoustics (12-16% wet, ~1.0s airy decay; warmer intimate reverb in Shab-e-Mehfil)
       2. EBU R128 loudness normalization to -16.0 LUFS (-1.5dBTP) FIRST
-      3. Pure phase-linear EQ (`assertive_bite`, `velvet_warm`, `warm_dark`, etc.) + relative gain + `alimiter=0.92`
-    On `neutral`, bypasses room reverb and emotion EQ cleanly (loudnorm only when requested).
+      3. Soprano EQ (highpass 100Hz, +3.6kHz presence, de-esser + 7kHz dip, +10kHz airy sheen) + `alimiter=0.92`
     """
     resolved = resolve_emotion_key(emotion_key)
     if len(segment) < 120:
         return segment
 
     from backend.audio_mixer import apply_warm_mehfil_acoustics
+    from backend.kavya_director_prompt import get_kavya_recitation_style_preset, resolve_kavya_recitation_style
 
     prof = get_kavya_signature_profile(resolved)
+    style_id = resolve_kavya_recitation_style(reciter_style)
+    style_preset = get_kavya_recitation_style_preset(style_id)
     acoustic = str(prof.get("acoustic", "studio_kavya"))
+    if style_id == "shab_e_mehfil" and acoustic == "studio_kavya":
+        acoustic = str(style_preset.get("acoustic_profile") or "studio_kavya_melancholy")
     eq_name = str(prof.get("eq", "studio_warm"))
     eq_filter = KAVYA_SIGNATURE_EQ_FILTERS.get(eq_name, KAVYA_SIGNATURE_EQ_FILTERS["studio_warm"])
     scale = EMOTION_INTENSITY_SCALES.get((intensity_key or "balanced").strip().lower(), 1.0)
-    post_gain = 0.0 if resolved == "neutral" else round(float(prof.get("post_gain", 0.0)) * scale, 2)
+    base_gain = 0.0 if resolved == "neutral" else float(prof.get("post_gain", 0.0)) * scale
+    style_gain = float(style_preset.get("post_gain_offset_db", 0.0) or 0.0) if reciter_style else 0.0
+    post_gain = round(base_gain + style_gain, 2)
 
     staged = segment
     if acoustic != "close_mic_intimate":

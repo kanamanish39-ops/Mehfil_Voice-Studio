@@ -124,6 +124,8 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "target_lufs": KAVYA_PROFILE.target_lufs,
         "poetic_score": 100,
         "is_poetic_pick": True,
+        "owner_only": True,
+        "owner_lock_reason": "Owner Instagram Only",
         "badge": "CLEAR SOPRANO • HI-IN",
         "aliases": ["kavya-mehfil-poetess", "kavya-mehfil", "kavya_mehfil_poetess"],
         "tags": ["kavya", "mehfil", "poetess", "hindi", "urdu", "soprano", "female", "poetic_pick"],
@@ -196,31 +198,36 @@ CURATED_POETIC_METADATA.update({
         "tags": ["veena", "agastya", "hindi", "urdu", "hinglish", "multilingual", "local", "male", "poetic_pick"]
     },
     "veena-kavya": {
-        "name": "Kavya (काव्या) — Urdu/Hindi Poetic (24K)",
+        "name": "Kavya (काव्या) — Lyric Soprano (hi-IN)",
         "short_name": "Kavya",
-        "display_name": "Kavya (काव्या) — Urdu/Hindi Poetic (24K)",
+        "display_name": "Kavya (काव्या) — Lyric Soprano (hi-IN)",
         "gender": "female",
         "locale": "hi-IN",
         "language": "Hindi",
         "language_label": "Urdu / Hindi",
         "languages": ["hindi", "urdu"],
         "group": "Native Poetic Voices",
-        "persona": "Fluent conversational Urdu & Hindi poetess — gentle L1 timbre lock, crisp Nuqta sounds & soulful shayari cadence",
+        "persona": "Lyric Soprano — high, clear, crystalline female timbre for expressive Hindi & Urdu shayari (0.91x, +4Hz)",
+        "timbre_label": "Soprano — High & Clear",
         "engine": "local_veena",
-        "rate_offset": 0,
-        "pitch_offset": 0,
-        "base_rate": 0,
-        "base_pitch": 0,
-        "pitch_semitones": 0.5,
-        "timbre_profile": "expressive_soprano",
+        "rate": "-9%",
+        "pitch": "+4Hz",
+        "rate_offset": -9,
+        "pitch_offset": 4,
+        "base_rate": -9,
+        "base_pitch": 4,
+        "pitch_semitones": 0.0,
+        "timbre_profile": "lyric_soprano",
         "waqfa_scale": 1.00,
         "compiler": "indic_veena",
         "poetic_score": 98,
         "is_poetic_pick": True,
+        "owner_only": True,
+        "owner_lock_reason": "Owner Instagram Only",
         "synthesis_voice_id": "kavya",
         "fallback_voice_id": "hi-IN-SwaraNeural",
-        "badge": "LOCAL GPU • 24K NEURAL",
-        "tags": ["veena", "kavya", "hindi", "urdu", "hinglish", "multilingual", "local", "female", "poetic_pick"]
+        "badge": "OWNER STUDIO • SOPRANO",
+        "tags": ["veena", "kavya", "soprano", "hindi", "urdu", "hinglish", "multilingual", "local", "female", "poetic_pick"]
     },
     "veena-maitri": {
         "name": "Maitri (मैत्री) — Veena Soft Poetic",
@@ -345,7 +352,12 @@ _LOCAL_INDIC_CLOUD_FALLBACKS: Dict[str, Dict[str, str]] = {
         "locale": "hi-IN",
         "language": "Hindi",
         "compiler": "hi_in_sahityik",
-        "badge": "CLOUD NEURAL • KAVYA STYLE",
+        "timbre_label": "Soprano — High & Clear",
+        "rate": "-9%",
+        "pitch": "+4Hz",
+        "rate_offset": -9,
+        "pitch_offset": 4,
+        "badge": "CLOUD NEURAL • KAVYA SOPRANO",
     },
     "veena-maitri": {
         "synthesis_voice_id": "ur-IN-GulNeural",
@@ -615,6 +627,13 @@ def normalize_voice_metadata(v: Dict[str, Any]) -> Dict[str, Any]:
         if str(x).strip().lower() in {"hindi", "urdu"}
     ]
     v["languages"] = list(dict.fromkeys(existing_langs)) if existing_langs else [language.lower()]
+    from backend.kavya_profile import is_owner_locked_kavya_voice
+    if is_owner_locked_kavya_voice(v):
+        v["owner_only"] = True
+        v["owner_lock_reason"] = "Owner Instagram Only"
+    else:
+        v.pop("owner_only", None)
+        v.pop("owner_lock_reason", None)
     return v
 
 def get_language_label(locale: str) -> str:
@@ -1081,7 +1100,7 @@ async def get_all_voices(force_refresh: bool = False, allow_stale: bool = False)
             vid = str(v.get("id") or "").strip()
             if vid and vid not in seen_cached:
                 seen_cached.add(vid)
-                deduped_cached.append(v)
+                deduped_cached.append(normalize_voice_metadata(v))
         voices_list = deduped_cached
 
         cached["voices"] = voices_list
@@ -1183,19 +1202,23 @@ async def generate_voice_preview(
     use_canonical_sher = bool(kwargs.get("sample_sher"))
     custom_text_override = str(kwargs.get("custom_text") or "").strip()
 
+    is_kavya_sig_slug = safe_name.lower() in ("veena-kavya", "kavya", "hi-in-kavyaneural")
+    pv_style = str(kwargs.get("reciter_style") or "taht_ul_lafz")
+    pv_emphasis = bool(kwargs.get("mehfil_emphasis", False))
+    kavya_cache_tag = f"_tahtul_v7_{pv_style}{'_rep' if pv_emphasis else ''}" if is_kavya_sig_slug else ""
     if use_canonical_sher:
-        preview_file = PREVIEWS_DIR / f"sample_sher_{safe_name}_dry.mp3"
+        preview_file = PREVIEWS_DIR / f"sample_sher_{safe_name}{kavya_cache_tag}_dry.mp3"
     elif safe_emotion == "neutral" and safe_intensity == "balanced":
-        preview_file = PREVIEWS_DIR / f"{safe_name}_{safe_emotion}_{safe_intensity}.mp3"
+        preview_file = PREVIEWS_DIR / f"{safe_name}_{safe_emotion}_{safe_intensity}{kavya_cache_tag}.mp3"
     else:
-        preview_file = PREVIEWS_DIR / f"{safe_name}_{safe_emotion}_{safe_intensity}_human2.mp3"
+        preview_file = PREVIEWS_DIR / f"{safe_name}_{safe_emotion}_{safe_intensity}{kavya_cache_tag}_human2.mp3"
 
     # Fast path: already generated (unless caller forced regeneration)
     if not kwargs.get("force_refresh") and not custom_text_override and preview_file.exists() and preview_file.stat().st_size > 1000:
         return preview_file
 
-    # Check for legacy neutral preview if requesting neutral balanced (skip when comparing canonical sher!)
-    if not use_canonical_sher and not custom_text_override and safe_emotion == "neutral" and safe_intensity == "balanced":
+    # Check for legacy neutral preview if requesting neutral balanced (skip when comparing canonical sher or Soprano Kavya)
+    if not is_kavya_sig_slug and not use_canonical_sher and not custom_text_override and safe_emotion == "neutral" and safe_intensity == "balanced":
         legacy_preview = PREVIEWS_DIR / f"{safe_name}.mp3"
         if legacy_preview.exists() and legacy_preview.stat().st_size > 1000:
             return legacy_preview
@@ -1258,12 +1281,26 @@ async def generate_voice_preview(
         else:
             actual_voice = preview_actor
     if is_kavya_preview:
+        from backend.kavya_director_prompt import get_kavya_recitation_style_preset, resolve_kavya_recitation_style
+        from backend.kavya_recitation_director import plan_kavya_recitation
+        pv_style = resolve_kavya_recitation_style(kwargs.get("reciter_style"))
+        pv_style_preset = get_kavya_recitation_style_preset(pv_style)
+        pv_emphasis = bool(kwargs.get("mehfil_emphasis", False))
+        kavya_pv_plan = plan_kavya_recitation(
+            sample_text,
+            style_key=pv_style,
+            emotion_key=safe_emotion,
+            emotion_intensity=safe_intensity,
+            mehfil_emphasis=pv_emphasis,
+            apply_memory=True,
+            increment_memory_usage=False,
+        )
         prosody = compute_kavya_signature_prosody(
             emotion_key=safe_emotion,
             intensity_key=safe_intensity,
             is_misra_e_sani=False,
-            base_rate=rate_offset,
-            base_pitch=pitch_offset,
+            base_rate=int(pv_style_preset.get("base_rate_pct", rate_offset)),
+            base_pitch=int(pv_style_preset.get("base_pitch_hz", pitch_offset)),
         )
     elif is_kavya_mehfil_preview:
         prosody = compute_emotion_prosody(
@@ -1362,7 +1399,7 @@ async def generate_voice_preview(
                 text=text_to_speak,
                 emotion_key=safe_emotion,
             )
-            if is_kavya_preview and safe_emotion != "neutral":
+            if is_kavya_preview:
                 raw_seg = apply_clean_atempo(raw_seg, float(prosody.xtts_speed))
     elif engine == "azure_speech":
         from backend.tts_engine import synthesize_phrase_azure_tts
@@ -1373,6 +1410,7 @@ async def generate_voice_preview(
             rate_str=rate_str,
             pitch_str=pitch_str,
             volume_str=vol_str,
+            express_style=("empathetic" if (is_kavya_preview and actual_voice == "hi-IN-SwaraNeural") else None),
         )
 
     if raw_seg is None:
@@ -1387,16 +1425,28 @@ async def generate_voice_preview(
             clause_cnt: int = 1,
             stanza_idx: int = 0,
             total_stanzas: int = 1,
+            unit_meta: Optional[Dict[str, Any]] = None,
         ) -> AudioSegment:
             from backend.talaffuz_tutor import PoetryTalaffuzTutor
             if is_kavya_preview:
-                line_prosody = compute_kavya_signature_prosody(
-                    emotion_key=safe_emotion,
-                    intensity_key=safe_intensity,
-                    is_misra_e_sani=is_sani,
-                    base_rate=rate_offset,
-                    base_pitch=pitch_offset,
-                )
+                if unit_meta and unit_meta.get("rate_str"):
+                    l_rate = str(unit_meta["rate_str"])
+                    l_pitch = str(unit_meta.get("pitch_str") or prosody.pitch_str)
+                    l_vol = str(unit_meta.get("vol_str") or "+0%")
+                    l_affect = None
+                    line_prosody = prosody
+                else:
+                    line_prosody = compute_kavya_signature_prosody(
+                        emotion_key=safe_emotion,
+                        intensity_key=safe_intensity,
+                        is_misra_e_sani=is_sani,
+                        base_rate=rate_offset,
+                        base_pitch=pitch_offset,
+                    )
+                    l_rate = line_prosody.rate_str
+                    l_pitch = line_prosody.pitch_str
+                    l_vol = getattr(line_prosody, "vol_str", "+0%")
+                    l_affect = getattr(line_prosody, "affect", None)
             elif is_kavya_mehfil_preview:
                 k_p_num, _ = KAVYA_PROFILE.pitch_for_misra(is_misra_e_sani=is_sani)
                 line_prosody = compute_emotion_prosody(
@@ -1407,6 +1457,10 @@ async def generate_voice_preview(
                     base_pitch=k_p_num,
                     base_vol=KAVYA_PROFILE.base_volume,
                 )
+                l_rate = line_prosody.rate_str
+                l_pitch = line_prosody.pitch_str
+                l_vol = getattr(line_prosody, "vol_str", "+0%")
+                l_affect = getattr(line_prosody, "affect", None)
             else:
                 line_prosody = compute_emotion_prosody(
                     emotion_key=safe_emotion,
@@ -1420,15 +1474,18 @@ async def generate_voice_preview(
                     stanza_index=stanza_idx,
                     total_stanzas=total_stanzas,
                 )
-            l_rate = line_prosody.rate_str
-            l_pitch = line_prosody.pitch_str
-            l_vol = getattr(line_prosody, "vol_str", "+0%")
-            l_affect = getattr(line_prosody, "affect", None)
+                l_rate = line_prosody.rate_str
+                l_pitch = line_prosody.pitch_str
+                l_vol = getattr(line_prosody, "vol_str", "+0%")
+                l_affect = getattr(line_prosody, "affect", None)
             if is_kavya_mehfil_preview:
                 l_rate = KAVYA_PROFILE.base_rate_str
                 _, l_pitch = KAVYA_PROFILE.pitch_for_misra(is_misra_e_sani=is_sani)
                 l_vol = KAVYA_PROFILE.base_volume_str
                 spoken_line = apply_kavya_talaffuz(phrase_text)
+            elif is_kavya_preview:
+                from backend.kavya_talaffuz import normalize_kavya_talaffuz
+                spoken_line = phrase_text if (unit_meta and unit_meta.get("rate_str")) else (normalize_kavya_talaffuz(phrase_text, apply_memory=True, increment_memory_usage=False)["normalized_text"] or phrase_text)
             else:
                 tutor_prep = PoetryTalaffuzTutor.prepare(
                     phrase_text,
@@ -1438,7 +1495,7 @@ async def generate_voice_preview(
                     is_misra_e_sani=is_sani,
                 )
                 spoken_line = tutor_prep["wire_tts_text"] or tutor_prep["final_text"] or phrase_text
-            if is_kavya_preview:
+            if is_kavya_preview and not (unit_meta and unit_meta.get("is_caesura_fragment")):
                 from backend.reader_accent import apply_breath_phrasing_and_closure
                 spoken_line = apply_breath_phrasing_and_closure(
                     spoken_line,
@@ -1447,7 +1504,7 @@ async def generate_voice_preview(
                     insert_breath_comma=True,
                     speech_mode=True,
                 )
-            if safe_emotion != "neutral":
+            elif safe_emotion != "neutral" and not is_kavya_mehfil_preview and not is_kavya_preview:
                 spoken_line = shape_line_for_recitation_method(
                     spoken_line,
                     emotion_key=safe_emotion,
@@ -1536,16 +1593,19 @@ async def generate_voice_preview(
                     stitched = stitched + AudioSegment.silent(duration=int(payload), frame_rate=44100).set_channels(1)
             stitched += AudioSegment.silent(duration=150, frame_rate=44100).set_channels(1)
             raw_seg = stitched
-        elif "\n" in sample_text or "।" in sample_text or "," in sample_text:
-            from backend.poetic_flow_director import build_flow_recitation_units, plan_poetic_flow
-            units = build_flow_recitation_units(
-                plan_poetic_flow(
-                    sample_text,
-                    emotion_key=safe_emotion,
-                    emotion_intensity=safe_intensity,
-                    is_kavya=is_kavya_preview,
+        elif is_kavya_preview or "\n" in sample_text or "।" in sample_text or "," in sample_text:
+            if is_kavya_preview:
+                units = list(kavya_pv_plan.get("units") or [])
+            else:
+                from backend.poetic_flow_director import build_flow_recitation_units, plan_poetic_flow
+                units = build_flow_recitation_units(
+                    plan_poetic_flow(
+                        sample_text,
+                        emotion_key=safe_emotion,
+                        emotion_intensity=safe_intensity,
+                        is_kavya=False,
+                    )
                 )
-            )
             stitched = AudioSegment.silent(duration=200 if is_kavya_preview else 60, frame_rate=44100).set_channels(1)
             has_spoken = False
             last_hint = sample_text
@@ -1561,16 +1621,26 @@ async def generate_voice_preview(
                         clause_cnt=int(u.get("clause_count", 1) or 1),
                         stanza_idx=int(u.get("stanza_index", 0) or 0),
                         total_stanzas=int(u.get("total_stanzas", 1) or 1),
+                        unit_meta=u,
                     )
                     seg = seg.set_frame_rate(44100).set_channels(1)
+                    if is_kavya_preview and u.get("is_repeat_misra"):
+                        seg = seg.apply_gain(float(u.get("repeat_gain_db", -2.0) or -2.0))
                     stitched = stitched.append(seg, crossfade=15) if (has_spoken and len(stitched) > 80 and len(seg) > 40) else (stitched + seg)
                     has_spoken = True
                 elif u.get("type") == "pause":
                     p_type = str(u.get("pause_type") or "misra")
                     p_dur = int(u.get("duration_ms") or 300)
                     if is_kavya_preview:
-                        k_c, k_m, k_s = get_kavya_signature_pause_timings(safe_emotion, safe_intensity)
-                        p_dur = k_c if p_type in ("caesura", "enjambment") else (k_s if (p_type == "sher" or last_sani) else k_m)
+                        if u.get("duration_ms") is not None and bool(u.get("preserve_flow_duration")):
+                            p_dur = int(u["duration_ms"])
+                        else:
+                            k_c, k_m, k_s = get_kavya_signature_pause_timings(
+                                safe_emotion,
+                                safe_intensity,
+                                style_key=kwargs.get("reciter_style"),
+                            )
+                            p_dur = k_c if p_type in ("caesura", "enjambment") else (k_s if (p_type == "sher" or last_sani) else k_m)
                         stitched += AudioSegment.silent(duration=p_dur, frame_rate=44100).set_channels(1)
                     else:
                         if p_type in ("caesura", "enjambment"):
@@ -1609,6 +1679,7 @@ async def generate_voice_preview(
             intensity_key=safe_intensity,
             pitch_hz=final_pitch,
             apply_loudnorm=True,
+            reciter_style=kwargs.get("reciter_style"),
         )
     elif is_kavya_mehfil_preview:
         mastered = apply_kavya_mehfil_mastering(processed)
@@ -1635,7 +1706,13 @@ async def generate_voice_preview(
     return preview_file
 
 
-async def generate_canonical_sher_audition(voice_id: str, force_refresh: bool = False) -> Path:
+async def generate_canonical_sher_audition(
+    voice_id: str,
+    force_refresh: bool = False,
+    *,
+    reciter_style: str = "taht_ul_lafz",
+    mehfil_emphasis: bool = False,
+) -> Path:
     """Generates a dry-vocal canonical sher sample audition for side-by-side voice comparison."""
     return await generate_voice_preview(
         voice_id=voice_id,
@@ -1643,5 +1720,7 @@ async def generate_canonical_sher_audition(voice_id: str, force_refresh: bool = 
         emotion_intensity="balanced",
         sample_sher=True,
         force_refresh=force_refresh,
+        reciter_style=reciter_style,
+        mehfil_emphasis=mehfil_emphasis,
     )
 

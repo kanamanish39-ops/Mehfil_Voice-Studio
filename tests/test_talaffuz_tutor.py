@@ -104,14 +104,14 @@ class TestTalaffuzTutor(unittest.TestCase):
         self.assertIn("ग़ज़ल", k_raw["final_text"])
         self.assertNotIn("ghazal", k_raw["final_text"].lower())
 
-        # Underlying model params remain zeroed/locked
+        # Underlying Lyric Soprano calibration params remain intact
         k_meta = voice_registry.resolve_voice_info("veena-kavya")
         k_prof = voice_profiles.get_voice_acoustic_profile("veena-kavya")
         self.assertEqual(k_meta["synthesis_voice_id"], "kavya")
         self.assertEqual(k_meta["fallback_voice_id"], "hi-IN-SwaraNeural")
-        self.assertEqual(k_prof["rate_offset"], 0)
-        self.assertEqual(k_prof["pitch_offset"], 0)
-        self.assertEqual(k_prof["eq_filter"], "")
+        self.assertEqual(k_prof["rate_offset"], -9)
+        self.assertEqual(k_prof["pitch_offset"], 4)
+        self.assertIn("highpass=f=100", k_prof["eq_filter"])
 
     def test_one_click_teach_all_agents_dual_script_memory(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -174,25 +174,32 @@ class TestTalaffuzTutor(unittest.TestCase):
         self.assertEqual(cdata["failed_count"], 0, msg=f"Failed voices: {[r for r in cdata['results'] if not r['passed']]}")
 
         # 4. /api/synthesize & /api/tts/preview-word pass through tutor cleanly
+        from backend.services import supabase_service
         async def _fake_edge(*args, **kwargs):
             return _tone_segment(ms=350)
 
-        with (
-            patch("backend.local_indic_tts.is_local_indic_tts_available", return_value=False),
-            patch("backend.tts_engine.synthesize_phrase_edge_tts", side_effect=_fake_edge),
-        ):
-            syn = self.client.post(
-                "/api/synthesize",
-                json={"script": "गजल और दर्द-ए-दिल।", "voice": "devi_swara", "add_ambient": False},
-            )
-            self.assertEqual(syn.status_code, 200, msg=syn.text)
-            s_json = syn.json()
-            tutor_meta = s_json["playback_meta"].get("talaffuz_tutor") or {}
-            self.assertEqual(tutor_meta.get("target_script"), "devanagari")
-            self.assertIn("ग़ज़ल", tutor_meta.get("final_text", ""))
-            self.assertIn("दर्दे-दिल", tutor_meta.get("final_text", ""))
-            if s_json.get("filename"):
-                (backend.config.OUTPUT_STATIC_DIR / s_json["filename"]).unlink(missing_ok=True)
+        with tempfile.TemporaryDirectory() as tmpquota:
+            orig_store = supabase_service._LOCAL_STORE_PATH
+            supabase_service._LOCAL_STORE_PATH = Path(tmpquota) / "tutor_quota.json"
+            try:
+                with (
+                    patch("backend.local_indic_tts.is_local_indic_tts_available", return_value=False),
+                    patch("backend.tts_engine.synthesize_phrase_edge_tts", side_effect=_fake_edge),
+                ):
+                    syn = self.client.post(
+                        "/api/synthesize",
+                        json={"script": "गजल और दर्द-ए-दिल।", "voice": "devi_swara", "add_ambient": False},
+                    )
+            finally:
+                supabase_service._LOCAL_STORE_PATH = orig_store
+        self.assertEqual(syn.status_code, 200, msg=syn.text)
+        s_json = syn.json()
+        tutor_meta = s_json["playback_meta"].get("talaffuz_tutor") or {}
+        self.assertEqual(tutor_meta.get("target_script"), "devanagari")
+        self.assertIn("ग़ज़ल", tutor_meta.get("final_text", ""))
+        self.assertIn("दर्दे-दिल", tutor_meta.get("final_text", ""))
+        if s_json.get("filename"):
+            (backend.config.OUTPUT_STATIC_DIR / s_json["filename"]).unlink(missing_ok=True)
 
         # 5. Frontend Ustad-e-Talaffuz X-Ray UI & JS hooks check (Stage Trainer removed from Recite Master)
         html_txt = (backend.config.STATIC_DIR / "index.html").read_text(encoding="utf-8")

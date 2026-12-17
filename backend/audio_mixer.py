@@ -33,14 +33,14 @@ def apply_warm_mehfil_acoustics(
 
     # Calibrated acoustic reflection parameters matched to reciting method
     if acoustic_profile in ("studio_kavya", "studio_kavya_melancholy", "studio_kavya_intimate"):
-        # Intimate Signature Studio room reverb: 13-17% wet mix, 0.85-1.0s warm smooth exponential decay
+        # Luminous Lyric Soprano studio room reverb: 12-16% wet mix, ~1.0s warm airy decay
         wet_mix = (
-            0.17 if acoustic_profile == "studio_kavya_melancholy"
-            else (0.13 if acoustic_profile == "studio_kavya_intimate" else 0.15)
+            0.16 if acoustic_profile == "studio_kavya_melancholy"
+            else (0.13 if acoustic_profile == "studio_kavya_intimate" else 0.145)
         )
-        tap_times_s = (0.028, 0.049, 0.074, 0.106, 0.145, 0.195, 0.255, 0.330, 0.420, 0.530, 0.655, 0.790, 0.920)
-        taps = [(int(sr * t_s), round(0.24 * float(np.exp(-t_s / 0.32)), 4)) for t_s in tap_times_s]
-        hp_hz, lp_hz = 240.0, 5200.0
+        tap_times_s = (0.028, 0.049, 0.074, 0.106, 0.145, 0.195, 0.255, 0.330, 0.420, 0.530, 0.655, 0.790, 0.985)
+        taps = [(int(sr * t_s), round(0.24 * float(np.exp(-t_s / 0.34)), 4)) for t_s in tap_times_s]
+        hp_hz, lp_hz = 280.0, 6800.0
     elif acoustic_profile == "dark_melancholy":
         taps = [(int(sr * 0.046), 0.08), (int(sr * 0.095), 0.05)]
         wet_mix = 0.11

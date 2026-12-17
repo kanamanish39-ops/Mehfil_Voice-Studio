@@ -75,10 +75,13 @@ class TestThreeLayerEmotionEngine(unittest.TestCase):
                 pass
 
     def test_01_no_ignored_mstts_express_as_tags_in_edge_tts_pipeline(self) -> None:
-        """Edge-TTS hi-IN / ur-IN / ur-PK must never receive ignored <mstts:express-as> SSML tags."""
-        src = (ROOT_DIR / "backend" / "tts_engine.py").read_text(encoding="utf-8")
-        self.assertNotIn("mstts:express-as", src)
-        self.assertIn("volume_str", src)
+        """Edge-TTS hi-IN / ur-IN / ur-PK must never receive ignored <mstts:express-as> SSML tags (Azure Speech SSML only)."""
+        import inspect
+        edge_stream_src = inspect.getsource(tts_engine._collect_edge_tts_stream)
+        edge_phrase_src = inspect.getsource(tts_engine.synthesize_phrase_edge_tts)
+        self.assertNotIn("mstts:express-as", edge_stream_src)
+        self.assertNotIn("mstts:express-as", edge_phrase_src)
+        self.assertIn("volume_str", edge_phrase_src)
 
     def test_02_layer1_relative_prosody_presets_and_safe_clamps(self) -> None:
         """Layer 1 computes exact emotion deltas + clamps rate [-35,+20], pitch [-14,+10], vol [-15,+15]."""
@@ -165,12 +168,13 @@ class TestThreeLayerEmotionEngine(unittest.TestCase):
         self.assertNotEqual(dard_out.raw_data[:4096], junoon_out.raw_data[:4096])
 
     def test_05_kavya_neutral_baseline_locked_and_emotions_work(self) -> None:
-        """Kavya baseline (neutral) stays untouched while non-neutral emotions modulate her delivery."""
+        """Kavya Lyric Soprano baseline (-9%, +4Hz) stays consistent & emotions stay inside +2Hz..+6Hz."""
+        from backend.emotion_engine import compute_kavya_signature_prosody
         kavya_meta = CURATED_POETIC_METADATA["veena-kavya"]
         kavya_ac = DISTINCT_VOICE_ACOUSTIC_PROFILES["veena-kavya"]
-        self.assertEqual(kavya_meta.get("rate_offset", 0), 0)
-        self.assertEqual(kavya_meta.get("pitch_offset", 0), 0)
-        self.assertEqual(kavya_ac.get("eq_filter", ""), "")
+        self.assertEqual(kavya_meta.get("rate_offset", 0), -9)
+        self.assertEqual(kavya_meta.get("pitch_offset", 0), 4)
+        self.assertIn("highpass=f=100", kavya_ac.get("eq_filter", ""))
 
         sher = "ज़ख़्म तो दिए तुमने, और हमने कोशिश भी की उसे भुलाने में,\nतुम भी क़ाबिल निकले मेरा आशियाना जलाने में।"
         kavya_neutral_units = parse_poetic_meter_units(sher, "veena-kavya", emotion_key="neutral")
@@ -180,8 +184,12 @@ class TestThreeLayerEmotionEngine(unittest.TestCase):
         # Stored metadata unchanged even after computing dard / junoon prosody & pause units
         kavya_dard_units = parse_poetic_meter_units(sher, "veena-kavya", emotion_key="dard")
         self.assertTrue(any(u.get("duration_ms") == 1050 for u in kavya_dard_units if u["type"] == "pause"))
-        self.assertEqual(CURATED_POETIC_METADATA["veena-kavya"].get("rate_offset", 0), 0)
-        self.assertEqual(CURATED_POETIC_METADATA["veena-kavya"].get("pitch_offset", 0), 0)
+        self.assertEqual(CURATED_POETIC_METADATA["veena-kavya"].get("rate_offset", 0), -9)
+        self.assertEqual(CURATED_POETIC_METADATA["veena-kavya"].get("pitch_offset", 0), 4)
+        for emo in ("neutral", "dard", "ishq", "junoon", "tanhai", "ruhani", "serious"):
+            kp = compute_kavya_signature_prosody(emo, "balanced")
+            self.assertGreaterEqual(kp.final_pitch, 2)
+            self.assertLessEqual(kp.final_pitch, 6)
 
     def test_06_cache_key_invalidation_endpoint_telemetry_and_dard_vs_junoon_comparison(self) -> None:
         """

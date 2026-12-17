@@ -224,51 +224,60 @@ class TestPoeticFlowDirector(unittest.TestCase):
         self.assertIn("बात", af_json["healing"]["healed_script"])
         self.assertGreaterEqual(len(af_json["flow_plan"]["lines"]), 2)
 
-        # 2. Full synthesis receives healed Dotted Devanagari & reports spelling_healer + flow_plan
-        with patch("backend.tts_engine.synthesize_phrase_edge_tts", new=AsyncMock(side_effect=_mock_edge_tts)):
-            r1 = client.post("/api/tts/synthesize", json={
-                "script": poem,
-                "voice": "pandit_madhur",
-                "emotion": "neutral",
-                "speed": 1.0,
-                "pitch": 0,
-                "soundscape_id": "none",
-                "add_ambient": False,
-                "flow_director_enabled": True,
-            })
-            r2_rejected = client.post("/api/tts/synthesize", json={
-                "script": poem,
-                "voice": "pandit_madhur",
-                "emotion": "neutral",
-                "speed": 1.0,
-                "pitch": 0,
-                "soundscape_id": "none",
-                "add_ambient": False,
-                "flow_director_enabled": True,
-                "rejected_spelling_words": ["खमोशी"],
-            })
-            r3_flow_off = client.post("/api/tts/synthesize", json={
-                "script": poem,
-                "voice": "pandit_madhur",
-                "emotion": "neutral",
-                "speed": 1.0,
-                "pitch": 0,
-                "soundscape_id": "none",
-                "add_ambient": False,
-                "flow_director_enabled": False,
-            })
+        import tempfile
+        from backend.services import supabase_service
 
-            # 3. Kavya regression check (healed text + untouched neutral rate/pitch baseline)
-            kavya_res = client.post("/api/tts/synthesize", json={
-                "script": "खमोशी मे भी एक गजल छुपी है।\nदिल की भात अधूरी रह गई।",
-                "voice": "veena-kavya",
-                "emotion": "neutral",
-                "speed": 1.0,
-                "pitch": 0,
-                "soundscape_id": "none",
-                "add_ambient": False,
-                "flow_director_enabled": True,
-            })
+        # 2. Full synthesis receives healed Dotted Devanagari & reports spelling_healer + flow_plan
+        with tempfile.TemporaryDirectory() as tmpdir:
+            orig_store = supabase_service._LOCAL_STORE_PATH
+            supabase_service._LOCAL_STORE_PATH = Path(tmpdir) / "flow_quota_test.json"
+            try:
+                with patch("backend.tts_engine.synthesize_phrase_edge_tts", new=AsyncMock(side_effect=_mock_edge_tts)):
+                    r1 = client.post("/api/tts/synthesize", json={
+                        "script": poem,
+                        "voice": "pandit_madhur",
+                        "emotion": "neutral",
+                        "speed": 1.0,
+                        "pitch": 0,
+                        "soundscape_id": "none",
+                        "add_ambient": False,
+                        "flow_director_enabled": True,
+                    })
+                    r2_rejected = client.post("/api/tts/synthesize", json={
+                        "script": poem,
+                        "voice": "pandit_madhur",
+                        "emotion": "neutral",
+                        "speed": 1.0,
+                        "pitch": 0,
+                        "soundscape_id": "none",
+                        "add_ambient": False,
+                        "flow_director_enabled": True,
+                        "rejected_spelling_words": ["खमोशी"],
+                    })
+                    r3_flow_off = client.post("/api/tts/synthesize", json={
+                        "script": poem,
+                        "voice": "pandit_madhur",
+                        "emotion": "neutral",
+                        "speed": 1.0,
+                        "pitch": 0,
+                        "soundscape_id": "none",
+                        "add_ambient": False,
+                        "flow_director_enabled": False,
+                    })
+
+                    # 3. Kavya regression check (healed text + Lyric Soprano baseline -9% / +4Hz)
+                    kavya_res = client.post("/api/tts/synthesize", json={
+                        "script": "खमोशी मे भी एक गजल छुपी है।\nदिल की भात अधूरी रह गई।",
+                        "voice": "veena-kavya",
+                        "emotion": "neutral",
+                        "speed": 0.91,
+                        "pitch": 4,
+                        "soundscape_id": "none",
+                        "add_ambient": False,
+                        "flow_director_enabled": True,
+                    })
+            finally:
+                supabase_service._LOCAL_STORE_PATH = orig_store
 
         self.assertEqual(r1.status_code, 200, r1.text)
         self.assertEqual(r2_rejected.status_code, 200, r2_rejected.text)
@@ -288,14 +297,14 @@ class TestPoeticFlowDirector(unittest.TestCase):
         self.assertIn("ख़ामोशी", madhur_first_call)
         self.assertIn("ग़ज़ल", madhur_first_call)
 
-        # Kavya stored baseline 100% locked
-        self.assertEqual(CURATED_POETIC_METADATA["veena-kavya"].get("rate_offset", 0), 0)
-        self.assertEqual(CURATED_POETIC_METADATA["veena-kavya"].get("pitch_offset", 0), 0)
-        self.assertEqual(DISTINCT_VOICE_ACOUSTIC_PROFILES["veena-kavya"].get("eq_filter", ""), "")
+        # Kavya Lyric Soprano calibration check
+        self.assertEqual(CURATED_POETIC_METADATA["veena-kavya"].get("rate_offset", 0), -9)
+        self.assertEqual(CURATED_POETIC_METADATA["veena-kavya"].get("pitch_offset", 0), 4)
+        self.assertIn("highpass=f=100", DISTINCT_VOICE_ACOUSTIC_PROFILES["veena-kavya"].get("eq_filter", ""))
         kavya_meta = kavya_res.json()["playback_meta"]
         self.assertIn("ख़ामोशी", kavya_meta["spelling_healer"]["healed_script"])
         self.assertIn("बात", kavya_meta["spelling_healer"]["healed_script"])
-        self.assertEqual(kavya_meta["emotion_profile"]["ffmpeg_profile"], "bypass(neutral)")
+        self.assertEqual(kavya_meta["emotion_profile"]["ffmpeg_profile"], "studio_kavya+studio_warm")
 
     def test_06_ui_healer_strip_and_flow_map_hooks_present(self) -> None:
         """Verifies HTML and JS hooks for Auto-Healed Spelling strip & Poetic Flow Map toggle."""

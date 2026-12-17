@@ -92,24 +92,26 @@ class TestFemalePersonasAndKavyaLock(unittest.TestCase):
         self.assertEqual(kavya_curated["synthesis_voice_id"], "kavya")
         self.assertEqual(kavya_curated["fallback_voice_id"], "hi-IN-SwaraNeural")
         self.assertEqual(kavya_curated["compiler"], "indic_veena")
-        self.assertEqual(kavya_curated["rate_offset"], 0)
-        self.assertEqual(kavya_curated["pitch_offset"], 0)
+        self.assertEqual(kavya_curated["rate_offset"], -9)
+        self.assertEqual(kavya_curated["pitch_offset"], 4)
         self.assertEqual(kavya_curated["waqfa_scale"], 1.00)
+        self.assertEqual(kavya_curated["timbre_label"], "Soprano — High & Clear")
 
         # Alias "kavya" resolves directly to locked "veena-kavya"
         resolved_kavya = voice_registry.resolve_voice_info("kavya")
         resolved_veena = voice_registry.resolve_voice_info("veena-kavya")
         self.assertEqual(resolved_kavya["id"], "veena-kavya")
         self.assertEqual(resolved_veena["id"], "veena-kavya")
-        self.assertEqual(resolved_veena["rate_offset"], 0)
-        self.assertEqual(resolved_veena["pitch_offset"], 0)
+        self.assertEqual(resolved_veena["rate_offset"], -9)
+        self.assertEqual(resolved_veena["pitch_offset"], 4)
 
-        # Acoustic profile for Kavya stays zeroed/empty (never polluted by devi_swara)
+        # Acoustic profile for Kavya uses Lyric Soprano (+4Hz, -9%, silky Soprano EQ)
         kavya_prof = voice_profiles.get_voice_acoustic_profile("veena-kavya")
-        self.assertEqual(kavya_prof["rate_offset"], 0)
-        self.assertEqual(kavya_prof["pitch_offset"], 0)
+        self.assertEqual(kavya_prof["rate_offset"], -9)
+        self.assertEqual(kavya_prof["pitch_offset"], 4)
         self.assertEqual(kavya_prof["waqfa_scale"], 1.00)
-        self.assertEqual(kavya_prof["eq_filter"], "")
+        self.assertIn("highpass=f=100", kavya_prof["eq_filter"])
+        self.assertIn("highshelf=f=10000:g=1.0", kavya_prof["eq_filter"])
 
         # Guard predicate is True ONLY for Kavya
         self.assertTrue(poetry_voice_trainer.is_kavya_persona("veena-kavya"))
@@ -341,7 +343,7 @@ class TestFemalePersonasAndKavyaLock(unittest.TestCase):
                 voice_registry.PREVIEWS_DIR = orig_prev
 
         js_txt = (backend.config.STATIC_DIR / "app.js").read_text(encoding="utf-8")
-        for token in ('"veena-kavya": 0', '"Signature Studio"', "begum_gul", "uzma_dehlavi", "devi_swara", "meera_raat", '"kavya": "veena-kavya"'):
+        for token in ('"veena-kavya": 0', '"Soprano — High & Clear"', "begum_gul", "uzma_dehlavi", "devi_swara", "meera_raat", '"kavya": "veena-kavya"'):
             self.assertIn(token, js_txt)
 
     def test_kavya_signature_studio_restored_pipeline_and_script_pin(self) -> None:
@@ -362,31 +364,43 @@ class TestFemalePersonasAndKavyaLock(unittest.TestCase):
             self.assertIn(k, local_indic_tts.VEENA_EMOTION_DECODE)
         self.assertIn("junoon", local_indic_tts._KAVYA_ANCHORED_EMOTION_DECODE)
 
-        # 2. Exact Signature Studio junoon + 0.90x / -5Hz prosody curve (0.88x-0.90x rate & -4Hz..-5Hz pitch)
+        # 2. Exact Lyric Soprano prosody curve: default 0.91x (-9%) / +4Hz; emotions stay within +2Hz..+6Hz
+        p_neutral = emotion_engine.compute_kavya_signature_prosody(
+            "neutral", "balanced", is_misra_e_sani=False, manual_speed=0.91, manual_pitch=4, slider_centered_on_soprano=True
+        )
+        self.assertEqual((p_neutral.rate_str, p_neutral.pitch_str, p_neutral.vol_str), ("-9%", "+4Hz", "+0%"))
+        for emo_name in ("neutral", "dard", "ishq", "junoon", "tanhai", "ruhani", "happy", "narration", "serious", "fearful"):
+            for sani in (False, True):
+                ep = emotion_engine.compute_kavya_signature_prosody(emo_name, "balanced", is_misra_e_sani=sani)
+                self.assertGreaterEqual(ep.final_pitch, 2, msg=f"Emotion {emo_name} (sani={sani}) dragged pitch below +2Hz: {ep.final_pitch}")
+                self.assertLessEqual(ep.final_pitch, 6, msg=f"Emotion {emo_name} (sani={sani}) pushed pitch above +6Hz: {ep.final_pitch}")
+
         p_l1 = emotion_engine.compute_kavya_signature_prosody(
-            "junoon", "balanced", is_misra_e_sani=False, manual_speed=0.90, manual_pitch=-5
+            "junoon", "balanced", is_misra_e_sani=False, manual_speed=0.91, manual_pitch=4, slider_centered_on_soprano=True
         )
         p_l2 = emotion_engine.compute_kavya_signature_prosody(
-            "junoon", "balanced", is_misra_e_sani=True, manual_speed=0.90, manual_pitch=-5
+            "junoon", "balanced", is_misra_e_sani=True, manual_speed=0.91, manual_pitch=4, slider_centered_on_soprano=True
         )
-        self.assertEqual((p_l1.rate_str, p_l1.pitch_str, p_l1.vol_str), ("-11%", "-4Hz", "+8%"))
-        self.assertEqual((p_l2.rate_str, p_l2.pitch_str, p_l2.vol_str), ("-12%", "-5Hz", "+10%"))
+        self.assertEqual((p_l1.rate_str, p_l1.pitch_str, p_l1.vol_str), ("-9%", "+6Hz", "+8%"))
+        self.assertEqual((p_l2.rate_str, p_l2.pitch_str, p_l2.vol_str), ("-10%", "+5Hz", "+10%"))
         self.assertEqual(p_l1.acoustic_profile, "studio_kavya")
         self.assertEqual(p_l1.eq_profile, "assertive_bite")
         self.assertEqual(p_l1.ffmpeg_profile, "studio_kavya+assertive_bite")
-        self.assertEqual(emotion_engine.get_kavya_signature_pause_timings("junoon", "balanced"), (350, 550, 2400))
-        self.assertEqual(emotion_engine.get_kavya_signature_pause_timings("neutral", "balanced"), (350, 550, 2400))
+        self.assertEqual(emotion_engine.get_kavya_signature_pause_timings("junoon", "balanced"), (350, 600, 2400))
+        self.assertEqual(emotion_engine.get_kavya_signature_pause_timings("neutral", "balanced"), (350, 600, 2400))
         self.assertEqual(tts_engine.strip_dead_air_silence.__defaults__, (90, -48))
         warm_eq = emotion_engine.KAVYA_SIGNATURE_EQ_FILTERS["studio_warm"]
-        self.assertIn("equalizer=f=220:t=q:w=1.2:g=2.0", warm_eq)
+        self.assertIn("highpass=f=100", warm_eq)
+        self.assertIn("equalizer=f=3600:t=q:w=1.2:g=1.8", warm_eq)
         self.assertIn("deesser=", warm_eq)
-        self.assertIn("highshelf=f=7500:g=-3.5", warm_eq)
+        self.assertIn("equalizer=f=7000:t=q:w=1.6:g=-3.0", warm_eq)
+        self.assertIn("highshelf=f=10000:g=1.0", warm_eq)
 
-        # 3. Signature Studio mastering restores intimate room reverb + warmth EQ + de-esser cleanly
-        tone = _tone_segment(ms=900, freq=230.0)
-        junoon_master = emotion_engine.apply_kavya_signature_mastering(tone, "junoon", "balanced", pitch_hz=-5)
-        dard_master = emotion_engine.apply_kavya_signature_mastering(tone, "dard", "balanced", pitch_hz=-5)
-        neutral_master = emotion_engine.apply_kavya_signature_mastering(tone, "neutral", "balanced", pitch_hz=-5)
+        # 3. Lyric Soprano mastering applies luminous room reverb + pre-EQ loudnorm + Soprano EQ & de-esser cleanly
+        tone = _tone_segment(ms=900, freq=260.0)
+        junoon_master = emotion_engine.apply_kavya_signature_mastering(tone, "junoon", "balanced", pitch_hz=4)
+        dard_master = emotion_engine.apply_kavya_signature_mastering(tone, "dard", "balanced", pitch_hz=4)
+        neutral_master = emotion_engine.apply_kavya_signature_mastering(tone, "neutral", "balanced", pitch_hz=4)
         self.assertGreater(len(junoon_master), 850)
         self.assertGreater(len(neutral_master), 850)
         self.assertNotEqual(junoon_master.raw_data[:4096], dard_master.raw_data[:4096])
@@ -453,8 +467,8 @@ class TestFemalePersonasAndKavyaLock(unittest.TestCase):
                             "voice": "veena-kavya",
                             "emotion": "junoon",
                             "emotion_intensity": "balanced",
-                            "speed": 0.90,
-                            "pitch": -5,
+                            "speed": 0.91,
+                            "pitch": 4,
                             "add_ambient": False,
                             "bypass_cache": True,
                         },
@@ -466,8 +480,8 @@ class TestFemalePersonasAndKavyaLock(unittest.TestCase):
                             "voice": "veena-kavya",
                             "emotion": "junoon",
                             "emotion_intensity": "balanced",
-                            "speed": 0.90,
-                            "pitch": -5,
+                            "speed": 0.91,
+                            "pitch": 4,
                             "add_ambient": False,
                             "bypass_cache": True,
                         },
@@ -476,14 +490,15 @@ class TestFemalePersonasAndKavyaLock(unittest.TestCase):
                     self.assertEqual(res_syn.status_code, 200, msg=res_syn.text)
                     syn_data = res_syn.json()
                     self.assertEqual(syn_data["playback_meta"]["emotion_profile"]["ffmpeg_profile"], "studio_kavya+assertive_bite")
-                    self.assertEqual(syn_data["playback_meta"]["emotion_profile"]["pauses_ms"], {"caesura": 350, "misra": 550, "sher": 2400})
+                    self.assertEqual(syn_data["playback_meta"]["kavya_director"]["pauses_ms"]["misra"], 600)
+                    self.assertEqual(syn_data["playback_meta"]["kavya_director"]["pauses_ms"]["sher"], 2400)
                     # 4 lines + 1 mid-line ellipsis split = 5 clauses per call (>=10 across sample + synth)
                     self.assertTrue(len(captured_edge) >= 10)
                     for call in captured_edge:
                         self.assertEqual(call["voice"], "hi-IN-SwaraNeural")
                         self.assertFalse(re.search(r"[\u0600-\u06FFA-Za-z]", call["text"]), msg=f"Unexpected non-Devanagari in Kavya text: {call['text']!r}")
-                        self.assertIn(call["rate_str"], ("-11%", "-12%"))
-                        self.assertIn(call["pitch_str"], ("-4Hz", "-5Hz"))
+                        self.assertIn(call["rate_str"], ("-6%", "-7%", "-8%", "-9%", "-10%", "-11%"))
+                        self.assertIn(call["pitch_str"], ("+2Hz", "+3Hz", "+4Hz", "+5Hz", "+6Hz"))
                     # Verify Misra 2 ends with । and Misra 3 ends with comma lift
                     syn_calls = captured_edge[-5:]
                     self.assertTrue(syn_calls[2]["text"].endswith("।"), msg=f"Expected misra 2 purna viram: {syn_calls[2]['text']!r}")

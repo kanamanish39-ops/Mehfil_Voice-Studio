@@ -135,22 +135,24 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
             phrases = [u["text"] for u in coalesced if u.get("type") == "phrase"]
             self.assertEqual(len(phrases), 1)
 
-    def test_default_speed_090_and_deep_pitch(self):
+    def test_default_speed_091_and_soprano_pitch(self):
         import main
 
         req = main.SynthesizeRequest(script="test")
-        self.assertAlmostEqual(float(req.speed), 0.90, places=2)
-        self.assertEqual(int(req.pitch), -5)
+        self.assertAlmostEqual(float(req.speed), 0.91, places=2)
+        self.assertEqual(int(req.pitch), 4)
 
         with open(os.path.join(ROOT_DIR, "static", "index.html"), "r", encoding="utf-8") as fh:
             html = fh.read()
-        self.assertIn('id="speedSlider" min="0.80" max="1.25" value="0.90"', html)
-        self.assertIn('id="pitchSlider" min="-5" max="5" value="-5"', html)
+        self.assertIn('id="speedSlider" min="0.80" max="1.25" value="0.91" step="0.01"', html)
+        self.assertIn('id="pitchSlider" min="-5" max="6" value="4"', html)
+        self.assertIn("Soprano · 0.91x · +4Hz", html)
 
         with open(os.path.join(ROOT_DIR, "static", "app.js"), "r", encoding="utf-8") as fh:
             js = fh.read()
-        self.assertIn('if (speedSlider) speedSlider.value = "0.90";', js)
-        self.assertIn('if (pitchSlider) pitchSlider.value = "-5";', js)
+        self.assertIn('speed: "0.91"', js)
+        self.assertIn('pitch: "4"', js)
+        self.assertIn('"Soprano — High & Clear"', js)
 
     def test_seamless_soundscape_loop_and_slow_fadeout(self):
         import math
@@ -1488,7 +1490,7 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
 
         # Removed theme switcher buttons and removed preset/veil/fit/fade Card BG controls stay absent
         for removed in (
-            "Shab-e-Mehfil",
+            "studioThemeBtn-shab-e-mehfil",
             "Noor-e-Sahar",
             "Dastangoi Ivory",
             'id="studioThemeSwitcher"',

@@ -342,8 +342,9 @@ class SynthesizeRequest(BaseModel):
     emotion: Optional[str] = "neutral"
     emotion_intensity: Optional[str] = "balanced"
     reciter_style: Optional[str] = None
-    speed: Optional[float] = 0.90
-    pitch: Optional[int] = -5
+    mehfil_emphasis: Optional[bool] = False
+    speed: Optional[float] = 0.91
+    pitch: Optional[int] = 4
     soundscape_id: Optional[str] = "khamoshi"
     soundscape_volume: Optional[float] = 45.0
     auto_duck: Optional[bool] = True
@@ -436,8 +437,8 @@ class VoiceWordPreviewRequest(BaseModel):
 class TtsWordPreviewRequest(BaseModel):
     phonetic_text: str
     voice_id: Optional[str] = "hi-IN-MadhurNeural"
-    rate: Optional[float] = 0.90
-    pitch: Optional[int] = -5
+    rate: Optional[float] = 1.0
+    pitch: Optional[int] = 0
     style: Optional[str] = "neutral"
     intensity: Optional[str] = "balanced"
 
@@ -900,7 +901,7 @@ async def api_get_voices_health(force: bool = Query(False)):
         "id": "veena-kavya",
         "short_name": kavya_meta.get("short_name", "Kavya"),
         "gender": "female",
-        "timbre_label": "Signature Studio",
+        "timbre_label": kavya_meta.get("timbre_label", "Soprano — High & Clear"),
         "native_script_label": "Dotted Devanagari / Veena",
         "target_script": "devanagari",
         "engine_voice": kavya_meta.get("synthesis_voice_id", "kavya"),
@@ -1074,24 +1075,71 @@ async def api_upload_custom_voice(request: Request):
         target_path.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail=f"Voice upload failed: {str(e)}")
 
+def _enforce_kavya_voice_access(
+    request: Optional[Request],
+    voice_id_or_meta: Any,
+    *,
+    raw_voice_id: str = "",
+    creator: Optional[Dict[str, Any]] = None,
+    is_owner: bool = False,
+) -> None:
+    """Rejects Kavya synthesis/preview requests unless caller holds owner IG session (or verified local loopback)."""
+    from backend.kavya_profile import is_owner_locked_kavya_voice
+    from backend.services.auth_guard import NO_STORE_HEADERS, require_kavya_access
+    from backend.voice_registry import resolve_voice_info
+
+    matched = is_owner_locked_kavya_voice(voice_id_or_meta) or (
+        bool(raw_voice_id) and is_owner_locked_kavya_voice(raw_voice_id)
+    )
+    if not matched:
+        candidate = raw_voice_id or (
+            str(voice_id_or_meta.get("id") or "")
+            if isinstance(voice_id_or_meta, dict)
+            else str(voice_id_or_meta or "")
+        )
+        if candidate.strip():
+            try:
+                resolved = resolve_voice_info(candidate)
+                matched = is_owner_locked_kavya_voice(resolved)
+            except Exception:
+                matched = False
+
+    if not matched:
+        return
+    if request is not None:
+        require_kavya_access(request, creator=creator)
+    elif not is_owner:
+        raise HTTPException(
+            status_code=403,
+            detail="Kavya is locked and available exclusively to the owner's Instagram account.",
+            headers=NO_STORE_HEADERS,
+        )
+
+
 @app.get("/api/voices/preview")
 async def api_preview_voice(
+    request: Request,
     voice_id: str = Query("pandit_madhur", description="Voice ID to preview"),
     emotion: Optional[str] = Query("neutral", description="Emotion to audition"),
     emotion_intensity: Optional[str] = Query("balanced", description="Emotion intensity"),
-    sample_sher: Optional[bool] = Query(False, description="When true, recites canonical comparison sher dry")
+    sample_sher: Optional[bool] = Query(False, description="When true, recites canonical comparison sher dry"),
+    reciter_style: Optional[str] = Query("taht_ul_lafz", description="Kavya Taht-ul-Lafz recitation preset"),
+    mehfil_emphasis: Optional[bool] = Query(False, description="Optional Mehfil Emphasis repeat toggle"),
 ):
     """
     Returns a cached signature audition sample (or canonical comparison sher when sample_sher=true).
     Refuses silent fallback to Madhur if a clone worker is Offline.
     """
     from backend.poetry_voice_trainer import VoiceWorkerOfflineError
+    _enforce_kavya_voice_access(request, voice_id, raw_voice_id=voice_id)
     try:
         preview_path = await generate_voice_preview(
             voice_id,
             emotion=emotion or "neutral",
             emotion_intensity=emotion_intensity or "balanced",
             sample_sher=bool(sample_sher),
+            reciter_style=reciter_style or "taht_ul_lafz",
+            mehfil_emphasis=bool(mehfil_emphasis),
         )
         media_type = "audio/wav" if str(preview_path).endswith(".wav") else "audio/mpeg"
         return FileResponse(
@@ -1109,14 +1157,23 @@ async def api_preview_voice(
 
 @app.get("/api/voices/sample-audition")
 async def api_voice_sample_audition(
+    request: Request,
     voice_id: str = Query(..., description="Persona or voice ID to audition on canonical dry sher"),
-    force_refresh: bool = Query(False)
+    force_refresh: bool = Query(False),
+    reciter_style: str = Query("taht_ul_lafz"),
+    mehfil_emphasis: bool = Query(False),
 ):
     """Dry-vocal side-by-side sample sher audition for Voice Character Cards."""
     from backend.poetry_voice_trainer import VoiceWorkerOfflineError
     from backend.voice_registry import generate_canonical_sher_audition
+    _enforce_kavya_voice_access(request, voice_id, raw_voice_id=voice_id)
     try:
-        preview_path = await generate_canonical_sher_audition(voice_id, force_refresh=force_refresh)
+        preview_path = await generate_canonical_sher_audition(
+            voice_id,
+            force_refresh=force_refresh,
+            reciter_style=reciter_style,
+            mehfil_emphasis=mehfil_emphasis,
+        )
         media_type = "audio/wav" if str(preview_path).endswith(".wav") else "audio/mpeg"
         return FileResponse(
             path=str(preview_path),
@@ -1132,6 +1189,7 @@ async def api_voice_sample_audition(
 
 @app.post("/api/voices/preview")
 async def api_preview_voice_post(
+    request: Request,
     req: Optional[VoicePreviewRequest] = None,
     voice_id: Optional[str] = Query(None),
     emotion: Optional[str] = Query(None),
@@ -1146,6 +1204,7 @@ async def api_preview_voice_post(
     target_voice = (req.voice_id if req and req.voice_id else None) or voice_id or "pandit_madhur"
     target_emotion = (req.emotion if req and req.emotion else None) or emotion or "neutral"
     target_intensity = (req.emotion_intensity if req and req.emotion_intensity else None) or emotion_intensity or "balanced"
+    _enforce_kavya_voice_access(request, target_voice, raw_voice_id=target_voice)
     try:
         preview_path = await generate_voice_preview(
             target_voice,
@@ -1172,6 +1231,8 @@ async def _execute_recitation(
     *,
     owner_user_id: Optional[str] = None,
     is_owner: bool = False,
+    request: Optional[Request] = None,
+    creator: Optional[Dict[str, Any]] = None,
 ) -> dict:
     """Shared synthesis handler for both Full-Poem Sample Preview and downloadable Master MP3 generation."""
     from backend.services.security_logger import redact_sensitive_text
@@ -1197,10 +1258,20 @@ async def _execute_recitation(
 
     if resolved_voice_meta.get("engine") == "azure_speech" and not is_owner:
         raise HTTPException(status_code=403, detail="Forbidden")
+    _enforce_kavya_voice_access(
+        request,
+        resolved_voice_meta,
+        raw_voice_id=req.voice or "",
+        creator=creator,
+        is_owner=is_owner,
+    )
 
     fields_set = getattr(req, "model_fields_set", set()) or set()
     is_kavya_mehfil = is_kavya_mehfil_voice(resolved_voice_meta)
     effective_script = raw_script
+    eff_reciter_style = req.reciter_style
+    eff_mehfil_emphasis = bool(req.mehfil_emphasis)
+    kavya_director_meta: Optional[Dict[str, Any]] = None
 
     if is_kavya_mehfil:
         req_speed_val = req.speed if ("speed" in fields_set and req.speed is not None) else None
@@ -1319,28 +1390,68 @@ async def _execute_recitation(
 
         flow_enabled = True if req.flow_director_enabled is None else bool(req.flow_director_enabled)
         is_kavya = is_kavya_persona(resolved_voice_meta)
+        is_kavya_sig_voice = str(resolved_voice_meta.get("id") or "") == "veena-kavya"
         flow_input_script = effective_script if _pre_meta.get("hinglish_mapped") else (healer_res["healed_script"] or effective_script)
-        flow_plan = plan_poetic_flow(
-            flow_input_script,
-            emotion_key=req.emotion or "neutral",
-            emotion_intensity=req.emotion_intensity or "balanced",
-            is_kavya=is_kavya,
-        )
-        if flow_enabled:
-            units = build_flow_recitation_units(flow_plan)
-        else:
-            units = parse_poetic_meter_units(
-                effective_script,
-                resolved_voice_meta,
-                emotion_key=req.emotion or "neutral",
-                intensity_key=req.emotion_intensity or "balanced",
-            )
-        if not units or not any(u["type"] == "phrase" for u in units):
-            raise HTTPException(status_code=400, detail="No readable poetic lines found in script.")
+
         eff_soundscape = req.soundscape_id or "khamoshi"
         eff_bgm_vol = req.soundscape_volume if req.soundscape_volume is not None else 45.0
-        eff_speed_param = req.speed if req.speed is not None else 0.90
-        eff_pitch_param = req.pitch if req.pitch is not None else -5
+        if is_kavya_sig_voice:
+            from backend.kavya_director_prompt import get_kavya_recitation_style_preset, resolve_kavya_recitation_style
+            from backend.kavya_recitation_director import plan_kavya_recitation
+            eff_reciter_style = resolve_kavya_recitation_style(req.reciter_style)
+            k_style_preset = get_kavya_recitation_style_preset(eff_reciter_style)
+            eff_speed_param = float(req.speed) if ("speed" in fields_set and req.speed is not None) else float(k_style_preset["base_speed"])
+            eff_pitch_param = int(req.pitch) if ("pitch" in fields_set and req.pitch is not None) else int(k_style_preset["base_pitch_hz"])
+            k_dir_plan = plan_kavya_recitation(
+                flow_input_script,
+                style_key=eff_reciter_style,
+                emotion_key=req.emotion or "neutral",
+                emotion_intensity=req.emotion_intensity or "balanced",
+                manual_speed=eff_speed_param,
+                manual_pitch=eff_pitch_param,
+                mehfil_emphasis=eff_mehfil_emphasis,
+                apply_memory=True,
+                increment_memory_usage=False,
+            )
+            units = k_dir_plan["units"]
+            effective_script = k_dir_plan["normalized_script"] or effective_script
+            flow_plan = {
+                "poem_structure": k_dir_plan["poem_form"],
+                "line_count": k_dir_plan["line_count"],
+                "stanza_count": k_dir_plan["stanza_count"],
+                "lines": k_dir_plan["lines"],
+            }
+            kavya_director_meta = {
+                "recitation_style": eff_reciter_style,
+                "style_label": k_dir_plan["style_label"],
+                "style_subtitle": k_dir_plan["style_subtitle"],
+                "mehfil_emphasis": bool(k_dir_plan["mehfil_emphasis"]),
+                "poem_form": k_dir_plan["poem_form"],
+                "radif": k_dir_plan["radif"],
+                "qafiya_words": k_dir_plan["qafiya_words"],
+                "pauses_ms": k_dir_plan["pauses_ms"],
+                "ssml_preview": (k_dir_plan["ssml"] or "")[:1200],
+            }
+        else:
+            flow_plan = plan_poetic_flow(
+                flow_input_script,
+                emotion_key=req.emotion or "neutral",
+                emotion_intensity=req.emotion_intensity or "balanced",
+                is_kavya=is_kavya,
+            )
+            if flow_enabled:
+                units = build_flow_recitation_units(flow_plan)
+            else:
+                units = parse_poetic_meter_units(
+                    effective_script,
+                    resolved_voice_meta,
+                    emotion_key=req.emotion or "neutral",
+                    intensity_key=req.emotion_intensity or "balanced",
+                )
+            eff_speed_param = float(req.speed) if ("speed" in fields_set and req.speed is not None) else 1.0
+            eff_pitch_param = int(req.pitch) if ("pitch" in fields_set and req.pitch is not None) else 0
+        if not units or not any(u["type"] == "phrase" for u in units):
+            raise HTTPException(status_code=400, detail="No readable poetic lines found in script.")
 
     spelling_sig = json.dumps({
         "acc": sorted((req.accepted_spelling_fixes or {}).items()),
@@ -1361,7 +1472,7 @@ async def _execute_recitation(
             voice_key=req.voice or "hi-IN-MadhurNeural",
             emotion_key=req.emotion or "neutral",
             emotion_intensity=req.emotion_intensity or "balanced",
-            reciter_style=req.reciter_style,
+            reciter_style=eff_reciter_style if not is_kavya_mehfil else req.reciter_style,
             speed=eff_speed_param,
             pitch=eff_pitch_param,
             soundscape_id=eff_soundscape,
@@ -1380,6 +1491,8 @@ async def _execute_recitation(
             flow_plan=flow_plan,
             spelling_healer=healer_res,
             spelling_override_signature=spelling_sig,
+            mehfil_emphasis=eff_mehfil_emphasis if not is_kavya_mehfil else False,
+            kavya_director_meta=kavya_director_meta if not is_kavya_mehfil else None,
         )
 
         filename = output_path.name
@@ -1642,6 +1755,7 @@ async def api_synthesize(req: SynthesizeRequest, request: Request):
     is_owner = is_owner_session(creator)
     if _is_owner_only_tts() and not is_owner:
         raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
+    _enforce_kavya_voice_access(request, req.voice or "", raw_voice_id=req.voice or "", creator=creator, is_owner=is_owner)
 
     ip_ok, retry_after = check_ip_user_rate_limit(
         request, "tts", user_id=(creator or {}).get("profile_id"), max_requests=25, window_seconds=60
@@ -1661,6 +1775,8 @@ async def api_synthesize(req: SynthesizeRequest, request: Request):
         is_sample=False,
         owner_user_id=creator["profile_id"],
         is_owner=is_owner,
+        request=request,
+        creator=creator,
     )
     res["daily_usage"] = quota_info["quota"]
     return res
@@ -1681,6 +1797,7 @@ async def api_sample(req: SynthesizeRequest, request: Request):
     is_owner = is_owner_session(creator)
     if _is_owner_only_tts() and not is_owner:
         raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
+    _enforce_kavya_voice_access(request, req.voice or "", raw_voice_id=req.voice or "", creator=creator, is_owner=is_owner)
 
     ip_ok, retry_after = check_ip_user_rate_limit(
         request, "sample", user_id=(creator or {}).get("profile_id"), max_requests=25, window_seconds=60
@@ -1696,6 +1813,8 @@ async def api_sample(req: SynthesizeRequest, request: Request):
         is_sample=True,
         owner_user_id=(creator or {}).get("profile_id"),
         is_owner=is_owner,
+        request=request,
+        creator=creator,
     )
 
 
@@ -2039,24 +2158,41 @@ async def _synthesize_dry_word_audition(
     spoken_label = plan["spoken_label"]
     tts_render_text = plan["tts_render_text"]
 
-    base_speed = max(0.80, min(1.25, float(speed if speed is not None else 0.90)))
+    from backend.poetry_voice_trainer import is_kavya_persona
+    is_kavya_sig_word = is_kavya_persona(v_info)
+    def_aud_speed = 0.91 if is_kavya_sig_word else 1.0
+    def_aud_pitch = 4 if is_kavya_sig_word else 0
+    base_speed = max(0.80, min(1.25, float(speed if speed is not None else def_aud_speed)))
     aud_speed = max(0.75, min(1.25, base_speed * float(plan["speed_scale"])))
-    safe_pitch = max(-5, min(5, int(round(pitch if pitch is not None else -5))))
+    safe_pitch = max(-6, min(6, int(round(pitch if pitch is not None else def_aud_pitch))))
     if v_info.get("is_cloud_fallback"):
-        v_rate = int(v_info.get("rate_offset", -5))
-        v_pitch = int(v_info.get("pitch_offset", 2))
+        v_rate = int(v_info.get("rate_offset", -9 if is_kavya_sig_word else -5))
+        v_pitch = int(v_info.get("pitch_offset", 4 if is_kavya_sig_word else 2))
     else:
         v_rate = int(vp_sig.get("rate_offset", v_info.get("rate_offset", 0)) or 0)
         v_pitch = int(vp_sig.get("pitch_offset", v_info.get("pitch_offset", 0)) or 0)
-    prosody = compute_emotion_prosody(
-        emotion_key=style or "neutral",
-        intensity_key=intensity or "balanced",
-        is_misra_e_sani=False,
-        base_rate=v_rate,
-        base_pitch=v_pitch,
-        manual_speed=aud_speed,
-        manual_pitch=safe_pitch,
-    )
+    if is_kavya_sig_word:
+        from backend.emotion_engine import compute_kavya_signature_prosody
+        prosody = compute_kavya_signature_prosody(
+            emotion_key=style or "neutral",
+            intensity_key=intensity or "balanced",
+            is_misra_e_sani=False,
+            base_rate=v_rate,
+            base_pitch=v_pitch,
+            manual_speed=aud_speed,
+            manual_pitch=safe_pitch,
+            slider_centered_on_soprano=True,
+        )
+    else:
+        prosody = compute_emotion_prosody(
+            emotion_key=style or "neutral",
+            intensity_key=intensity or "balanced",
+            is_misra_e_sani=False,
+            base_rate=v_rate,
+            base_pitch=v_pitch,
+            manual_speed=aud_speed,
+            manual_pitch=safe_pitch,
+        )
 
     if use_xtts:
         slug = str(v_info.get("slug") or v_info.get("id") or "custom")
@@ -2460,8 +2596,16 @@ async def api_tts_preview_word(req: TtsWordPreviewRequest, request: Request):
         request,
         require_auth_if_oauth_configured=_is_production_auth_enforced(),
     )
-    if _is_owner_only_tts() and not is_owner_session(creator):
+    is_owner_req = is_owner_session(creator)
+    if _is_owner_only_tts() and not is_owner_req:
         raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
+    _enforce_kavya_voice_access(
+        request,
+        req.voice_id or "hi-IN-MadhurNeural",
+        raw_voice_id=req.voice_id or "",
+        creator=creator,
+        is_owner=is_owner_req,
+    )
     ip_ok, retry_after = check_ip_user_rate_limit(
         request, "preview_word", user_id=(creator or {}).get("profile_id"), max_requests=30, window_seconds=60
     )
@@ -2472,11 +2616,16 @@ async def api_tts_preview_word(req: TtsWordPreviewRequest, request: Request):
             headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
         )
     try:
+        from backend.poetry_voice_trainer import is_kavya_persona as _is_kavya_wd
+        _is_kw = _is_kavya_wd(req.voice_id or "hi-IN-MadhurNeural")
+        _wd_fields = getattr(req, "model_fields_set", set()) or set()
+        _wd_rate = float(req.rate) if ("rate" in _wd_fields and req.rate is not None) else (0.91 if _is_kw else 1.0)
+        _wd_pitch = int(req.pitch) if ("pitch" in _wd_fields and req.pitch is not None) else (4 if _is_kw else 0)
         result = await _synthesize_dry_word_audition(
             text_to_speak=req.phonetic_text,
             voice_id=req.voice_id or "hi-IN-MadhurNeural",
-            speed=req.rate if req.rate is not None else 0.90,
-            pitch=req.pitch if req.pitch is not None else -5,
+            speed=_wd_rate,
+            pitch=_wd_pitch,
             style=req.style or "neutral",
             intensity=req.intensity or "balanced",
             faithful_candidate=True,
@@ -2502,8 +2651,17 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request)
         request,
         require_auth_if_oauth_configured=_is_production_auth_enforced(),
     )
-    if _is_owner_only_tts() and not is_owner_session(creator):
+    is_owner_req = is_owner_session(creator)
+    if _is_owner_only_tts() and not is_owner_req:
         raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
+    v_id = req.voice_id or req.voice or "hi-IN-MadhurNeural"
+    _enforce_kavya_voice_access(
+        request,
+        v_id,
+        raw_voice_id=v_id,
+        creator=creator,
+        is_owner=is_owner_req,
+    )
     ip_ok, retry_after = check_ip_user_rate_limit(
         request, "preview_word", user_id=(creator or {}).get("profile_id"), max_requests=30, window_seconds=60
     )
@@ -2514,7 +2672,6 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request)
             headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
         )
 
-    v_id = req.voice_id or req.voice or "hi-IN-MadhurNeural"
     text_to_speak = (req.pronunciation or req.word).strip()
     if not text_to_speak:
         raise HTTPException(status_code=400, detail="Word text is required.")
@@ -2725,6 +2882,7 @@ async def api_rhythm_feedback(req: RhythmFeedbackRequest, request: Request):
     try:
         audio_path, snap = _resolve_safe_feedback_audio(req.audio_url)
         v_meta = resolve_voice_info(req.voice_id)
+        _enforce_kavya_voice_access(request, v_meta, raw_voice_id=req.voice_id)
         effective_text = (req.script or "").strip() or ((snap or {}).get("full_script") or "")
         online_tutor_res = None
         if req.action == "retune" and effective_text:
@@ -2940,7 +3098,7 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
 # ==============================================================================
 
 async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
-    from backend.services.auth_guard import is_owner_session
+    from backend.services.auth_guard import can_access_kavya_voice, is_owner_session
     from backend.services.instagram_service import get_instagram_public_config
     from backend.services.r2_storage import is_r2_configured
     from backend.services.rate_limit import DAILY_RENDER_LIMIT, DAILY_TTS_LIMIT, get_daily_usage
@@ -2960,6 +3118,7 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
         allow_local_fallback=False,
     )
     is_owner = is_owner_session(creator)
+    can_use_kavya, _, _ = await asyncio.to_thread(can_access_kavya_voice, request, creator=creator)
     yt_pid = None
     if creator and not str(creator.get("profile_id") or "").startswith("yt_"):
         yt_pid = creator["profile_id"]
@@ -2995,6 +3154,7 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
         "success": True,
         "authenticated": bool(creator),
         "isOwner": is_owner,
+        "canUseKavya": bool(can_use_kavya),
         "displayName": display_name,
         "user": creator,
         "daily_usage": daily_usage,

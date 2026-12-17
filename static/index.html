@@ -782,15 +782,55 @@
           </select>
         </section>
 
+        <!-- Kavya Classic Recitation Style Presets (Taht-ul-Lafz / Shab-e-Mehfil / Kavi Sammelan) -->
+        <section id="kavyaRecitationStyleSection" class="pt-2 border-t border-[var(--studio-border)] space-y-1.5 shrink-0 min-w-0">
+          <div class="flex items-center justify-between gap-2 flex-wrap min-w-0">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="text-xs shrink-0" aria-hidden="true">🎙️</span>
+              <span class="text-[#1F1A17] console-micro-label text-[11px] uppercase tracking-[0.12em] truncate">Recitation Style</span>
+              <span id="activeRecitationStyleBadge" class="bg-[#9A3412]/12 text-[#9A3412] font-mono font-bold text-[9px] px-1.5 py-0.5 rounded-full border border-[#9A3412]/30 shrink-0">Taht-ul-Lafz</span>
+            </div>
+            <button type="button" id="mehfilEmphasisToggleBtn" onclick="toggleMehfilEmphasis()" aria-pressed="false"
+              title="Mushaira Subtlety: Repeat poignant opening misra softly slower &amp; quieter after 450ms pause before the punchline"
+              class="min-h-[28px] px-2.5 py-1 rounded-full bg-[#F2E8DA] border border-[#D6C7B2] hover:border-[#9A3412]/60 text-[10px] font-mono font-semibold text-[#4A3D33] transition cursor-pointer shrink-0 flex items-center gap-1">
+              <span>🔁</span>
+              <span>Repeat Key Misra</span>
+            </button>
+          </div>
+          <div class="grid grid-cols-1 min-[370px]:grid-cols-3 gap-1.5 min-w-0" id="recitationStylePillsGrid">
+            <button type="button" onclick="setKavyaRecitationStyle('taht_ul_lafz')" id="style-pill-taht_ul_lafz" aria-pressed="true"
+              title="Classic — Poised mushaira cadence (0.91x, +4Hz, 600ms / 2400ms pauses)"
+              class="emotion-pill is-active w-full min-w-0 px-2 py-1.5 rounded-lg border text-left transition cursor-pointer flex flex-col gap-0.5">
+              <span class="text-[11px] font-bold text-[#7C2D12] truncate">Taht-ul-Lafz</span>
+              <span class="text-[9px] font-mono text-[#7A6858] truncate">Classic • 0.91x · +4Hz</span>
+            </button>
+            <button type="button" onclick="setKavyaRecitationStyle('shab_e_mehfil')" id="style-pill-shab_e_mehfil" aria-pressed="false"
+              title="Intimate Late-Night — Softer &amp; slower (0.87x, +3Hz, 700ms / 2600ms) for Raat Ke Alfaaz"
+              class="emotion-pill w-full min-w-0 px-2 py-1.5 rounded-lg border text-left transition cursor-pointer flex flex-col gap-0.5">
+              <span class="text-[11px] font-semibold text-[#4A3D33] truncate">Shab-e-Mehfil</span>
+              <span class="text-[9px] font-mono text-[#7A6858] truncate">Late-Night • 0.87x · +3Hz</span>
+            </button>
+            <button type="button" onclick="setKavyaRecitationStyle('kavi_sammelan')" id="style-pill-kavi_sammelan" aria-pressed="false"
+              title="Stage Presence — Crisp articulation (0.93x, +4.5Hz, 580ms / 2350ms) for Hausla &amp; Challenges"
+              class="emotion-pill w-full min-w-0 px-2 py-1.5 rounded-lg border text-left transition cursor-pointer flex flex-col gap-0.5">
+              <span class="text-[11px] font-semibold text-[#4A3D33] truncate">Kavi Sammelan</span>
+              <span class="text-[9px] font-mono text-[#7A6858] truncate">Stage • 0.93x · +4.5Hz</span>
+            </button>
+          </div>
+          <p id="recitationStyleHint" class="text-[9px] font-mono text-[#7A6858] truncate">
+            Classic Taht-ul-Lafz • 600ms misra / 2400ms sher thehrav · Qafiya slowdown
+          </p>
+        </section>
+
         <!-- Pitch & Speed Faders inside Emotion Deck Popover -->
         <section id="speedPitchCard" class="pt-2 border-t border-[var(--studio-border)] space-y-1.5 shrink-0">
           <div class="grid grid-cols-1 min-[370px]:grid-cols-2 gap-3">
             <div class="space-y-0.5">
               <div class="flex justify-between items-center text-xs">
                 <label for="speedSlider" class="text-[var(--studio-text)] console-micro-label text-[10px]">⏱️ Speed</label>
-                <span id="speedBadge" class="text-[10px] font-bold text-[var(--studio-accent)] bg-[var(--studio-well)] px-1.5 py-0.5 rounded-full border border-[var(--studio-border)] font-mono">0.90x</span>
+                <span id="speedBadge" class="text-[10px] font-bold text-[var(--studio-accent)] bg-[var(--studio-well)] px-1.5 py-0.5 rounded-full border border-[var(--studio-border)] font-mono">0.91x</span>
               </div>
-              <input type="range" id="speedSlider" min="0.80" max="1.25" value="0.90" step="0.05" oninput="updateSpeedPitchBadges()" class="w-full cursor-pointer">
+              <input type="range" id="speedSlider" min="0.80" max="1.25" value="0.91" step="0.01" oninput="updateSpeedPitchBadges({fromUserInput:true})" class="w-full cursor-pointer">
               <div id="speedTicksScale" class="relative h-4 text-[8px] text-[var(--studio-muted)] font-mono select-none" aria-hidden="true">
                 <span class="absolute top-0 w-px h-1.5 bg-[var(--studio-border)]" style="left: calc(8px + (100% - 16px) * 0); transform: translateX(-50%);"></span>
                 <span class="absolute top-0 w-[1.5px] h-2 bg-[var(--studio-accent)]/75 rounded-full" style="left: calc(8px + (100% - 16px) * 0.444444); transform: translateX(-50%);"></span>
@@ -804,16 +844,16 @@
             <div class="space-y-0.5">
               <div class="flex justify-between items-center text-xs">
                 <label for="pitchSlider" class="text-[var(--studio-text)] console-micro-label text-[10px]">🎵 Pitch</label>
-                <span id="pitchBadge" class="text-[10px] font-bold text-[var(--studio-accent)] bg-[var(--studio-well)] px-1.5 py-0.5 rounded-full border border-[var(--studio-border)] font-mono">-5Hz</span>
+                <span id="pitchBadge" class="text-[10px] font-bold text-[var(--studio-accent)] bg-[var(--studio-well)] px-1.5 py-0.5 rounded-full border border-[var(--studio-border)] font-mono">+4Hz</span>
               </div>
-              <input type="range" id="pitchSlider" min="-5" max="5" value="-5" step="1" oninput="updateSpeedPitchBadges()" class="w-full cursor-pointer">
+              <input type="range" id="pitchSlider" min="-5" max="6" value="4" step="1" oninput="updateSpeedPitchBadges({fromUserInput:true})" class="w-full cursor-pointer">
               <div id="pitchTicksScale" class="relative h-4 text-[8px] text-[var(--studio-muted)] font-mono select-none" aria-hidden="true">
                 <span class="absolute top-0 w-px h-1.5 bg-[var(--studio-border)]" style="left: calc(8px + (100% - 16px) * 0); transform: translateX(-50%);"></span>
-                <span class="absolute top-0 w-[1.5px] h-2 bg-[var(--studio-accent)]/75 rounded-full" style="left: 50%; transform: translateX(-50%);"></span>
+                <span class="absolute top-0 w-[1.5px] h-2 bg-[var(--studio-accent)]/75 rounded-full" style="left: 45.5%; transform: translateX(-50%);"></span>
                 <span class="absolute top-0 w-px h-1.5 bg-[var(--studio-border)]" style="left: calc(100% - 8px); transform: translateX(-50%);"></span>
                 <span class="absolute top-2 left-0 whitespace-nowrap">-5Hz</span>
-                <span class="absolute top-2 font-semibold text-[var(--studio-text)]/80 whitespace-nowrap" style="left: 50%; transform: translateX(-50%);">0Hz</span>
-                <span class="absolute top-2 right-0 whitespace-nowrap">+5Hz</span>
+                <span class="absolute top-2 font-semibold text-[var(--studio-text)]/80 whitespace-nowrap" style="left: 45.5%; transform: translateX(-50%);">0Hz</span>
+                <span class="absolute top-2 right-0 whitespace-nowrap">+6Hz</span>
               </div>
             </div>
           </div>
@@ -932,7 +972,7 @@
             <span id="dockEmotionDot" class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color: var(--aura-color, #E4B465);"></span>
             <div class="text-left min-w-0 flex-1">
               <div id="dockActiveEmotionName" class="text-[11px] font-bold truncate leading-tight">Select Emotion</div>
-              <div id="dockRatePitchMini" class="hidden sm:block text-[9px] text-[var(--studio-muted)] font-mono leading-tight">0.90x • -5Hz</div>
+              <div id="dockRatePitchMini" class="hidden sm:block text-[9px] text-[var(--studio-muted)] font-mono leading-tight">Soprano · 0.91x · +4Hz</div>
             </div>
             <span class="text-[9px] text-[var(--studio-muted)] shrink-0">▾</span>
           </button>
@@ -1264,8 +1304,8 @@
           <span id="metaScriptRouting" class="bg-[#FAF6EE] text-[#4A3D33] px-2 py-0.5 rounded border border-[#D6C7B2] text-[10px]">Devanagari</span>
         </div>
         <div class="flex items-center justify-between text-[11px] text-[var(--studio-muted)] flex-wrap gap-2 pt-1 border-t border-[var(--studio-border)]">
-          <span id="metaSpeed">⏱️ Speed: 0.90x</span>
-          <span id="metaPitch">🎵 Pitch: -5Hz</span>
+          <span id="metaSpeed">⏱️ Speed: 0.91x</span>
+          <span id="metaPitch">🎵 Pitch: +4Hz</span>
           <span id="metaStyle" class="font-semibold text-[#7C2D12]">🎭 सामान्य • Neutral (Balanced)</span>
           <select id="stageEmotionQuickSelect" onchange="setEmotion(this.value)" title="Switch भाव / Emotion for Re-Recitation"
             class="bg-[#FAF6EE] border border-[#D6C7B2] rounded px-1.5 py-0.5 text-[10px] font-mono text-[#4A3D33] cursor-pointer">
@@ -2316,8 +2356,8 @@
   <audio id="soundscapePreviewPlayer" playsinline webkit-playsinline preload="metadata" class="hidden"></audio>
   <audio id="wordPreviewPlayer" playsinline webkit-playsinline preload="metadata" class="hidden"></audio>
 
-  <script src="/static/app.js?v=16.3" defer></script>
-  <script src="/static/saas_studio.js?v=2.8" defer></script>
+  <script src="/static/app.js?v=16.6" defer></script>
+  <script src="/static/saas_studio.js?v=2.9" defer></script>
   <script src="/static/script_studio.js?v=1.5" defer></script>
   <script src="/static/ime_keyboard.js?v=1.4" defer></script>
 </body>

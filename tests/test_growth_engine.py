@@ -590,8 +590,8 @@ class TestGrowthPublishingAndSecurity(unittest.TestCase):
         sw_text = (STATIC_DIR / "sw.js").read_text(encoding="utf-8")
         for required_route in ("/api/facebook/", "/api/compilations/", "/api/scripts", "/api/growth/"):
             self.assertIn(required_route, sw_text)
-        self.assertIn('app.js?v=16.3', sw_text)
-        self.assertIn('saas_studio.js?v=2.8', sw_text)
+        self.assertIn('app.js?v=16.6', sw_text)
+        self.assertIn('saas_studio.js?v=2.9', sw_text)
 
         forbidden_markers = (
             "WHATSAPP_GATEWAY_TOKEN",
