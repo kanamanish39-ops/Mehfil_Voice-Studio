@@ -35,7 +35,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600;700&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;0,900;1,600;1,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
   
   <link rel="stylesheet" href="/static/tailwind.css?v=1">
-  <link rel="stylesheet" href="/static/style.css?v=15.0">
+  <link rel="stylesheet" href="/static/style.css?v=15.1">
 </head>
 <body class="min-h-dvh studio-cockpit-body flex flex-col overflow-x-clip antialiased">
 
@@ -413,6 +413,19 @@
           <div id="spellingHealerDrawer" class="hidden border-t border-amber-700/30 bg-[#FCF9F2] px-2.5 py-1.5 space-y-1 max-h-36 overflow-y-auto custom-scrollbar text-[10px] font-mono"></div>
         </div>
 
+        <section id="selectedWordSpellcheckPanel" class="hidden word-spellcheck-panel" role="region" aria-live="polite" aria-label="Hindi and Urdu spelling suggestions">
+          <div class="word-spellcheck-heading">
+            <div class="min-w-0">
+              <span class="word-spellcheck-title">Spelling help</span>
+              <strong id="selectedWordSpellcheckWord" class="word-spellcheck-word" dir="auto"></strong>
+              <span id="selectedWordSpellcheckStatus" class="word-spellcheck-status">Checking the poetry dictionary…</span>
+            </div>
+            <button type="button" onclick="closeSelectedWordSpellcheck()" class="word-spellcheck-close" aria-label="Close spelling suggestions" title="Close">×</button>
+          </div>
+          <div id="selectedWordSpellcheckSuggestions" class="word-spellcheck-suggestions"></div>
+          <p class="word-spellcheck-note">Suggestions come from the studio’s Hindi and Urdu poetry vocabulary. Choose one only if it matches your intended meaning.</p>
+        </section>
+
         <!-- Mobile Segmented Switcher (< 768px): Tall Full-Height Write Poem vs Audio Script (Synced) -->
         <div id="mobileEditorTabs" class="hidden md:hidden grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F2E8DA] border border-[#D6C7B2] shrink-0" role="tablist" aria-label="Switch Write Poem or Audio Script view">
           <button type="button" id="mobileTabWriteBtn" role="tab" aria-selected="true" onclick="setMobileEditorTab('write')"
@@ -425,6 +438,7 @@
             <span id="mobileTabAudioLangPill" class="px-1.5 py-0.5 rounded bg-[#FAF6EE] border border-[#D6C7B2] text-[#7C2D12] text-[9px]">हिंदी</span>
           </button>
         </div>
+        <p class="text-[9px] font-mono text-[#7A6858] px-1">Tip: select one Hindi or Urdu word to see spelling suggestions.</p>
 
         <!-- Live Post Canvas Wrapper (Carries active theme into Paste Shayari, Stage & Exports) -->
         <div id="shayariPostCanvasWrap" data-post-theme="parchment" data-custom-overlay="dark"
@@ -1417,6 +1431,18 @@
               placeholder="Edit any word, nuqta, or line here and click Re-recite..."
               class="w-full max-h-36 min-h-[5.5rem] overflow-y-auto custom-scrollbar poetry-font text-[#1F1A17] text-[17px] leading-[1.85rem] text-center italic bg-[#FAF6EE]/65 focus:bg-[#FCF9F2] border border-[#D6C7B2]/80 focus:border-[#9A3412] rounded-lg px-2.5 py-1.5 outline-none resize-y"></textarea>
           </div>
+          <section id="stageSelectedWordSpellcheckPanel" class="hidden word-spellcheck-panel" role="region" aria-live="polite" aria-label="Hindi and Urdu spelling suggestions">
+            <div class="word-spellcheck-heading">
+              <div class="min-w-0">
+                <span class="word-spellcheck-title">Spelling help</span>
+                <strong id="stageSelectedWordSpellcheckWord" class="word-spellcheck-word" dir="auto"></strong>
+                <span id="stageSelectedWordSpellcheckStatus" class="word-spellcheck-status">Checking the poetry dictionary...</span>
+              </div>
+              <button type="button" onclick="closeSelectedWordSpellcheck()" class="word-spellcheck-close" aria-label="Close spelling suggestions" title="Close">×</button>
+            </div>
+            <div id="stageSelectedWordSpellcheckSuggestions" class="word-spellcheck-suggestions"></div>
+            <p class="word-spellcheck-note">Suggestions come from the studio's Hindi and Urdu poetry vocabulary. Choose one only if it matches your intended meaning.</p>
+          </section>
 
           <!-- Stage Poetic Flow Map Preview Strip -->
           <div id="stagePoeticFlowMapPanel" class="hidden p-2 rounded-lg bg-[#FAF6EE] border border-[#9A3412]/35 space-y-1 text-[10px] font-mono">
@@ -2344,7 +2370,7 @@
   <audio id="soundscapePreviewPlayer" playsinline webkit-playsinline preload="metadata" class="hidden"></audio>
   <audio id="wordPreviewPlayer" playsinline webkit-playsinline preload="metadata" class="hidden"></audio>
 
-  <script src="/static/app.js?v=16.6" defer></script>
+  <script src="/static/app.js?v=16.7" defer></script>
   <script>try{if(!localStorage.getItem('mehfil_first_run_seen'))document.getElementById('firstRunGuide')?.removeAttribute('hidden')}catch(e){}</script>
   <script src="/static/saas_studio.js?v=2.9" defer></script>
   <script src="/static/script_studio.js?v=1.5" defer></script>

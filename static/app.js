@@ -2223,16 +2223,147 @@ function bindSplitEditorControls() {
   if (urBox) urBox.addEventListener("scroll", () => syncScrollBetween(urBox, rawEl));
   if (hgBox) hgBox.addEventListener("scroll", () => syncScrollBetween(hgBox, rawEl));
 
-  ["rawInput", "convertedHindiText", "convertedUrduText", "convertedHinglishText"].forEach((boxId) => {
+  ["rawInput", "convertedHindiText", "convertedUrduText", "convertedHinglishText", "modalLyricsBox"].forEach((boxId) => {
     const el = document.getElementById(boxId);
     if (!el) return;
-    ["select", "mouseup", "keyup"].forEach((evt) => {
-      el.addEventListener(evt, () => _handlePoetrySelectionChange(boxId));
+    ["select", "mouseup", "pointerup", "keyup"].forEach((evt) => {
+      el.addEventListener(evt, () => {
+        _handlePoetrySelectionChange(boxId);
+        if (["rawInput", "convertedHindiText", "convertedUrduText", "modalLyricsBox"].includes(boxId)) {
+          checkSelectedWordSpelling(boxId);
+        }
+      });
     });
   });
 
   window.addEventListener("resize", () => syncSplitEditorTypography());
 }
+
+let selectedWordSpellcheckTimer = null;
+let selectedWordSpellcheckController = null;
+let selectedWordSpellcheckSequence = 0;
+let selectedWordSpellcheckRange = null;
+
+function closeSelectedWordSpellcheck() {
+  clearTimeout(selectedWordSpellcheckTimer);
+  if (selectedWordSpellcheckController) selectedWordSpellcheckController.abort();
+  selectedWordSpellcheckController = null;
+  selectedWordSpellcheckRange = null;
+  ["selectedWordSpellcheckPanel", "stageSelectedWordSpellcheckPanel"].forEach(id => {
+    const panel = document.getElementById(id);
+    if (panel) panel.classList.add("hidden");
+  });
+}
+window.closeSelectedWordSpellcheck = closeSelectedWordSpellcheck;
+
+function _getNativeWordSelection(el) {
+  if (!el || typeof el.selectionStart !== "number" || typeof el.selectionEnd !== "number") return null;
+  const start = el.selectionStart;
+  const end = el.selectionEnd;
+  if (end <= start) return null;
+  const selectedText = String(el.value || "").slice(start, end);
+  if (!selectedText || /\s/u.test(selectedText)) return null;
+
+  const matches = Array.from(selectedText.matchAll(/[\p{Script=Devanagari}\p{Script=Arabic}\p{M}\u200c\u200d]+/gu));
+  if (matches.length !== 1) return null;
+  const match = matches[0];
+  const word = match[0].normalize("NFC");
+  if ([...word].length < 2 || !/\p{L}/u.test(word)) return null;
+  const hasHindi = /\p{Script=Devanagari}/u.test(word);
+  const hasUrdu = /\p{Script=Arabic}/u.test(word);
+  if (hasHindi === hasUrdu) return null;
+  return {
+    boxId: el.id,
+    word,
+    script: hasUrdu ? "ur" : "hi",
+    start: start + match.index,
+    end: start + match.index + match[0].length,
+    valueSnapshot: String(el.value || ""),
+  };
+}
+
+function checkSelectedWordSpelling(boxId) {
+  const el = document.getElementById(boxId);
+  const selected = _getNativeWordSelection(el);
+  if (!selected) {
+    closeSelectedWordSpellcheck();
+    return;
+  }
+  const signature = `${selected.boxId}:${selected.start}:${selected.end}:${selected.word}`;
+  if (selectedWordSpellcheckRange?.signature === signature) return;
+
+  clearTimeout(selectedWordSpellcheckTimer);
+  if (selectedWordSpellcheckController) selectedWordSpellcheckController.abort();
+  selectedWordSpellcheckController = null;
+  selectedWordSpellcheckRange = { ...selected, signature };
+  const stageMode = selected.boxId === "modalLyricsBox";
+  const panel = document.getElementById(stageMode ? "stageSelectedWordSpellcheckPanel" : "selectedWordSpellcheckPanel");
+  const wordEl = document.getElementById(stageMode ? "stageSelectedWordSpellcheckWord" : "selectedWordSpellcheckWord");
+  const statusEl = document.getElementById(stageMode ? "stageSelectedWordSpellcheckStatus" : "selectedWordSpellcheckStatus");
+  const suggestionsEl = document.getElementById(stageMode ? "stageSelectedWordSpellcheckSuggestions" : "selectedWordSpellcheckSuggestions");
+  if (!panel || !wordEl || !statusEl || !suggestionsEl) return;
+  panel.classList.remove("hidden");
+  wordEl.textContent = selected.word;
+  statusEl.textContent = `Checking ${selected.script === "ur" ? "Urdu" : "Hindi"} poetry spelling…`;
+  suggestionsEl.replaceChildren();
+
+  const sequence = ++selectedWordSpellcheckSequence;
+  selectedWordSpellcheckTimer = setTimeout(async () => {
+    const controller = new AbortController();
+    selectedWordSpellcheckController = controller;
+    try {
+      const response = await fetch("/api/ime/spellcheck", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({ word: selected.word, script: selected.script }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (sequence !== selectedWordSpellcheckSequence || selectedWordSpellcheckRange?.signature !== signature) return;
+      if (!response.ok || !data.success) throw new Error(data.detail || "Spelling suggestions are unavailable.");
+
+      const suggestions = Array.isArray(data.suggestions) ? data.suggestions : [];
+      if (data.known_word) {
+        statusEl.textContent = `This spelling appears in the ${selected.script === "ur" ? "Urdu" : "Hindi"} poetry vocabulary.`;
+      } else if (suggestions.length) {
+        statusEl.textContent = `Possible ${selected.script === "ur" ? "Urdu" : "Hindi"} spellings — choose one to replace this word.`;
+        suggestionsEl.innerHTML = suggestions.map(item => `
+          <button type="button" class="word-spellcheck-choice"
+            onclick="applySelectedWordSpelling('${escapeJsArg(item.word)}')"
+            aria-label="Replace selected word with ${escapeHtmlAttr(item.word)}">
+            <span dir="auto">${escapeHtml(item.word)}</span><small>Use this spelling</small>
+          </button>
+        `).join("");
+      } else {
+        statusEl.textContent = "No close match in the poetry vocabulary. Your spelling may still be valid.";
+      }
+    } catch (error) {
+      if (error?.name === "AbortError" || sequence !== selectedWordSpellcheckSequence) return;
+      statusEl.textContent = error.message || "Spelling suggestions are unavailable.";
+    }
+  }, 180);
+}
+
+function applySelectedWordSpelling(correctedWord) {
+  const state = selectedWordSpellcheckRange;
+  const el = state ? document.getElementById(state.boxId) : null;
+  const correction = String(correctedWord || "").normalize("NFC");
+  if (!state || !el || !correction) return;
+  if (el.value !== state.valueSnapshot || el.value.slice(state.start, state.end).normalize("NFC") !== state.word) {
+    closeSelectedWordSpellcheck();
+    showErrorToast("That word changed. Select it again to check its spelling.");
+    return;
+  }
+
+  el.value = el.value.slice(0, state.start) + correction + el.value.slice(state.end);
+  closeSelectedWordSpellcheck();
+  el.focus();
+  try { el.setSelectionRange(state.start, state.start + correction.length); } catch (e) {}
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  if (typeof selectReciteLineScope === "function") selectReciteLineScope("all");
+  showFavToast(`Changed spelling to ${correction}`, true);
+}
+window.applySelectedWordSpelling = applySelectedWordSpelling;
 
 function getNonEmptyPoemLines(text) {
   return String(text || "")

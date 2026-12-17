@@ -722,6 +722,104 @@ def predict_words(
     return out
 
 
+def _spellcheck_normalize(word: str, script: str) -> str:
+    clean = _nfc(word).strip()
+    if script == "ur":
+        clean = _strip_ur_aerab(clean)
+        return clean.translate(str.maketrans({"\u064a": "\u06cc", "\u0649": "\u06cc", "\u0643": "\u06a9"}))
+    return _strip_hi_nuqta(clean)
+
+
+def _spellcheck_units(word: str) -> List[str]:
+    """Keep vowel marks and Indic conjuncts attached for useful edit distances."""
+    units: List[str] = []
+    for char in _nfc(word):
+        if units and (unicodedata.category(char).startswith("M") or units[-1].endswith("\u094d")):
+            units[-1] += char
+        else:
+            units.append(char)
+    return units
+
+
+def _bounded_edit_distance(left: List[str], right: List[str], max_distance: int) -> int:
+    if abs(len(left) - len(right)) > max_distance:
+        return max_distance + 1
+    previous = list(range(len(right) + 1))
+    for i, left_unit in enumerate(left, 1):
+        current = [i]
+        row_min = i
+        for j, right_unit in enumerate(right, 1):
+            cost = 0 if left_unit == right_unit else 1
+            value = min(current[j - 1] + 1, previous[j] + 1, previous[j - 1] + cost)
+            current.append(value)
+            row_min = min(row_min, value)
+        if row_min > max_distance:
+            return max_distance + 1
+        previous = current
+    return previous[-1]
+
+
+def suggest_spelling_corrections(word: str, script: str = "hi", limit: int = 5) -> Dict[str, Any]:
+    """Suggests close Hindi/Urdu poetry-lexicon matches without auto-changing the text."""
+    norm_script = _normalize_script_arg(script)
+    token = _nfc(word or "").strip()
+    safe_limit = max(1, min(5, int(limit or 5)))
+    if not token:
+        return {"success": True, "script": norm_script, "word": token, "known_word": False, "suggestions": []}
+
+    idx = _build_ime_index()
+    entries = idx["ur_list"] if norm_script == "ur" else idx["hi_list"]
+    token_key = _spellcheck_normalize(token, norm_script)
+    if not token_key:
+        return {"success": True, "script": norm_script, "word": token, "known_word": False, "suggestions": []}
+
+    exact = [
+        rec for rec in entries
+        if (
+            _nfc(rec["word"]) == token
+            if norm_script == "hi"
+            else _spellcheck_normalize(rec["word"], norm_script) == token_key
+        )
+    ]
+    if exact:
+        return {"success": True, "script": norm_script, "word": token, "known_word": True, "suggestions": []}
+
+    token_units = _spellcheck_units(token_key)
+    max_distance = 1 if len(token_units) < 6 else 2
+    candidates = []
+    for rec in entries:
+        candidate = rec["word"]
+        if candidate == token:
+            continue
+        candidate_key = _spellcheck_normalize(candidate, norm_script)
+        distance = _bounded_edit_distance(token_units, _spellcheck_units(candidate_key), max_distance)
+        if distance <= max_distance:
+            candidates.append((distance, int(rec.get("tier") or 9), -int(rec.get("score") or 0), candidate, rec))
+
+    candidates.sort(key=lambda item: item[:4])
+    suggestions = []
+    seen = set()
+    for distance, _tier, _score, candidate, rec in candidates:
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        suggestions.append({
+            "word": candidate,
+            "distance": distance,
+            "hint": str(rec.get("note") or "Hindi/Urdu poetry vocabulary"),
+        })
+        if len(suggestions) >= safe_limit:
+            break
+
+    return {
+        "success": True,
+        "script": norm_script,
+        "word": token,
+        "known_word": False,
+        "suggestions": suggestions,
+    }
+
+
 def get_ime_lexicon_bundle() -> Dict[str, Any]:
     """
     Exports compact Tier 1 + Tier 2 lexicon + izafat/next-word tables so the browser

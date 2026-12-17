@@ -1850,6 +1850,95 @@ dialog {
   line-height: 1.55;
 }
 
+.word-spellcheck-panel {
+  padding: 0.7rem 0.8rem;
+  border: 1px solid rgba(154, 52, 18, 0.25);
+  border-radius: 0.9rem;
+  background: linear-gradient(115deg, #fffaf0, #f8efe1);
+  box-shadow: 0 5px 16px rgba(68, 45, 24, 0.07);
+}
+
+.word-spellcheck-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.word-spellcheck-title {
+  margin-right: 0.45rem;
+  color: #7c2d12;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+}
+
+.word-spellcheck-word {
+  margin-right: 0.45rem;
+  color: #1f1a17;
+  font-family: 'Tiro Devanagari Hindi', 'Noto Nastaliq Urdu', Georgia, serif;
+  font-size: 1rem;
+}
+
+.word-spellcheck-status,
+.word-spellcheck-note {
+  color: #7a6858;
+  font-size: 0.68rem;
+}
+
+.word-spellcheck-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.55rem;
+}
+
+.word-spellcheck-choice {
+  min-height: 42px;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid rgba(154, 52, 18, 0.3);
+  border-radius: 999px;
+  background: #fffdf8;
+  color: #4a2719;
+  cursor: pointer;
+  font-family: 'Tiro Devanagari Hindi', 'Noto Nastaliq Urdu', Georgia, serif;
+  font-size: 0.98rem;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+}
+
+.word-spellcheck-choice:hover,
+.word-spellcheck-choice:focus-visible {
+  border-color: #9a3412;
+  background: #f2e8da;
+  outline: none;
+  transform: translateY(-1px);
+}
+
+.word-spellcheck-choice small {
+  margin-left: 0.35rem;
+  color: #8a6e57;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.58rem;
+}
+
+.word-spellcheck-close {
+  width: 36px;
+  min-height: 36px;
+  flex: 0 0 auto;
+  border: 1px solid #d6c7b2;
+  border-radius: 999px;
+  background: #fffdf8;
+  color: #7a6858;
+  cursor: pointer;
+  font-size: 1.1rem;
+}
+
+.word-spellcheck-note {
+  margin: 0.4rem 0 0;
+  line-height: 1.35;
+}
+
 @media (max-width: 639px) {
   #reciteActionsBlock > div:first-child {
     display: grid !important;

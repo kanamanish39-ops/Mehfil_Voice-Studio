@@ -656,6 +656,11 @@ class IMEPredictRequest(BaseModel):
     script: Optional[str] = "hi"
     limit: Optional[int] = 5
 
+
+class SpellcheckWordRequest(BaseModel):
+    word: str = Field(..., min_length=1, max_length=64)
+    script: str = Field("hi", max_length=12)
+
 @app.api_route("/api/health", methods=["GET", "HEAD"])
 @app.api_route("/healthz", methods=["GET", "HEAD"])
 async def healthcheck():
@@ -4571,6 +4576,13 @@ async def api_ime_predict(req: IMEPredictRequest):
         script=req.script or "hi",
         limit=req.limit or 5,
     )
+
+
+@app.post("/api/ime/spellcheck")
+async def api_ime_spellcheck(req: SpellcheckWordRequest):
+    """Returns close word-level Hindi/Urdu spellings from the studio poetry lexicon."""
+    from backend.ime_predictor import suggest_spelling_corrections
+    return suggest_spelling_corrections(req.word, script=req.script or "hi")
 
 
 @app.get("/api/ime/predict")
