@@ -35,7 +35,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600;700&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;0,900;1,600;1,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
   
   <link rel="stylesheet" href="/static/tailwind.css?v=1">
-  <link rel="stylesheet" href="/static/style.css?v=14.0">
+  <link rel="stylesheet" href="/static/style.css?v=15.0">
 </head>
 <body class="min-h-dvh studio-cockpit-body flex flex-col overflow-x-clip antialiased">
 
@@ -173,10 +173,10 @@
   <main class="flex-1 w-full mx-auto pl-3 sm:pl-5 lg:pl-6 pr-3 sm:pr-5 md:pr-24 lg:pr-28 pt-2.5 sm:pt-4 pb-2 md:pb-36 relative z-10 flex flex-col">
 
     <section id="firstRunGuide" class="first-run-guide" aria-labelledby="firstRunTitle" hidden>
-      <div><p class="first-run-kicker">MEHFIL VOICE STUDIO</p><h2 id="firstRunTitle">Bring your poetry to life</h2>
-        <p>Write or paste a sher, choose a voice, then create a recitation or shareable card.</p></div>
-      <div class="first-run-actions"><button type="button" onclick="document.getElementById('shayariInput')?.focus(); document.getElementById('firstRunGuide')?.setAttribute('hidden','')">Start with your poetry</button>
-        <button type="button" class="first-run-dismiss" onclick="document.getElementById('firstRunGuide')?.setAttribute('hidden',''); try{localStorage.setItem('mehfil_first_run_seen','1')}catch(e){}">Explore the studio</button></div>
+      <div class="first-run-copy"><p class="first-run-kicker">A DIGITAL MEHFIL · शायरी का सफ़र</p><h2 id="firstRunTitle">Let your words find a voice</h2>
+        <p>Begin with a sher. Choose its mood, lend it a voice, and carry it into the world.</p></div>
+      <div class="first-run-actions"><button type="button" onclick="try{localStorage.setItem('mehfil_first_run_seen','1')}catch(e){}; document.getElementById('firstRunGuide')?.setAttribute('hidden',''); document.getElementById('rawInput')?.focus()">Begin with a sher <span aria-hidden="true">↗</span></button>
+        <button type="button" class="first-run-dismiss" onclick="document.getElementById('firstRunGuide')?.setAttribute('hidden',''); try{localStorage.setItem('mehfil_first_run_seen','1')}catch(e){}">Enter the studio</button></div>
     </section>
 
     <!-- ========================================================================= -->
