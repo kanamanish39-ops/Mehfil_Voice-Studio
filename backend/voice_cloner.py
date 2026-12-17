@@ -51,7 +51,8 @@ KAVYA_CLONE_XTTS_DECODE_CONFIG = {
     "top_p": 0.78,
     "repetition_penalty": 8.0,
     "length_penalty": 1.0,
-    "speed": 1.12,
+    "speed": 1.65,
+    "atempo": 1.12,
     "language": "hi",
 }
 
@@ -382,6 +383,7 @@ def synthesize_with_xtts_clone(
     length_penalty: float = 1.0,
     speed: float = 0.98,
     language: str = "hi",
+    atempo: float = 1.0,
 ) -> AudioSegment:
     """
     Executes true local XTTS-v2 zero-shot clone synthesis from data/voice_latents/<slug>.pt.
@@ -441,12 +443,12 @@ def synthesize_with_xtts_clone(
             language=language,
             gpt_cond_latent=gpt_cond_latent,
             speaker_embedding=speaker_embedding,
-            temperature=max(0.46, min(0.68, float(temperature))),
+            temperature=max(0.32, min(0.68, float(temperature))),
             top_k=int(top_k),
             top_p=float(top_p),
             repetition_penalty=max(6.0, min(10.0, float(repetition_penalty))),
             length_penalty=float(length_penalty),
-            speed=max(0.94, min(1.08, float(speed))),
+            speed=max(0.80, min(1.75, float(speed))),
             enable_text_splitting=False,
         )
         wav_arr = np.asarray(out["wav"], dtype=np.float32)
@@ -454,7 +456,22 @@ def synthesize_with_xtts_clone(
         buf = io.BytesIO()
         wavfile.write(buf, 24000, pcm16)
         buf.seek(0)
-        return AudioSegment.from_file(buf, format="wav").set_frame_rate(44100).set_channels(1).set_sample_width(2)
+        seg = AudioSegment.from_file(buf, format="wav").set_frame_rate(44100).set_channels(1).set_sample_width(2)
+        eff_atempo = max(0.75, min(1.35, float(atempo)))
+        if abs(eff_atempo - 1.0) >= 0.02 and len(seg) >= 120:
+            ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
+            inb = io.BytesIO()
+            seg.export(inb, format="wav")
+            proc = subprocess.Popen(
+                [ffmpeg_bin, "-y", "-f", "wav", "-i", "pipe:0", "-af", f"atempo={eff_atempo:.3f}", "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav", "pipe:1"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            outb, _ = proc.communicate(input=inb.getvalue())
+            if proc.returncode == 0 and len(outb) > 200:
+                seg = AudioSegment.from_file(io.BytesIO(outb), format="wav").set_frame_rate(44100).set_channels(1).set_sample_width(2)
+        return seg
     except ValueError:
         raise
     except Exception as exc:

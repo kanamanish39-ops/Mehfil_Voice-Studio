@@ -858,7 +858,7 @@ def compute_tts_cache_key(
         "spelling_sig": str(spelling_override_signature or ""),
         "reciter_style": str(reciter_style or "").strip().lower(),
         "mehfil_emphasis": bool(mehfil_emphasis),
-        "kavya_ver_tag": "kavya_soprano_v4" if "kavya-mehfil" in str(voice_id or "").lower() else ("kavya_drycal_v9" if "kavya" in str(voice_id or "").lower() else "human_v4_fluid"),
+        "kavya_ver_tag": "kavya_soprano_v4" if "kavya-mehfil" in str(voice_id or "").lower() else ("kavya_drycal_v9" if "kavya" in str(voice_id or "").lower() else ("kavya_clone_v2" if "clone" in str(voice_id or "").lower() else "human_v4_fluid")),
     }
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     return digest[:20]
@@ -1306,7 +1306,8 @@ async def synthesize_single_pass(
                         )
                         render_proof_logged = True
                     xtts_temp_eff = float(decode_cfg.get("temperature", prosody_res.xtts_temp)) if resolved_synth_emotion == "neutral" else prosody_res.xtts_temp
-                    xtts_speed_eff = round(float(decode_cfg.get("speed", 1.0)) * float(prosody_res.xtts_speed), 3) if resolved_synth_emotion == "neutral" else prosody_res.xtts_speed
+                    xtts_speed_eff = round(float(decode_cfg.get("speed", 1.0)) * float(prosody_res.xtts_speed), 3) if resolved_synth_emotion == "neutral" else round(float(decode_cfg.get("speed", 1.0)) * float(prosody_res.xtts_speed) / max(0.85, float(line_speed)), 3)
+                    xtts_atempo_eff = round(float(decode_cfg.get("atempo", 1.0)) * float(line_speed), 3)
                     phrase_audio = synthesize_with_xtts_clone(
                         text=xtts_text,
                         latent_slug=slug,
@@ -1318,6 +1319,7 @@ async def synthesize_single_pass(
                         length_penalty=float(decode_cfg.get("length_penalty", 1.0)),
                         speed=xtts_speed_eff,
                         language=str(decode_cfg.get("language", "hi")),
+                        atempo=xtts_atempo_eff,
                     )
                 phrase_audio = standardize_pcm_44100_mono(phrase_audio, input_format="wav")
                 phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=90, silence_thresh=-48)
