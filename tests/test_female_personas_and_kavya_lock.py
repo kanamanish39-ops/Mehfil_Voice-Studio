@@ -497,7 +497,7 @@ class TestFemalePersonasAndKavyaLock(unittest.TestCase):
                     for call in captured_edge:
                         self.assertEqual(call["voice"], "hi-IN-SwaraNeural")
                         self.assertFalse(re.search(r"[\u0600-\u06FFA-Za-z]", call["text"]), msg=f"Unexpected non-Devanagari in Kavya text: {call['text']!r}")
-                        self.assertIn(call["rate_str"], ("-3%", "-2%", "-1%", "+0%", "+1%", "+2%", "+3%"))
+                        self.assertIn(call["rate_str"], ("-2%", "-1%", "+0%", "+1%", "+2%", "+3%", "+4%", "+5%", "+6%"))
                         self.assertIn(call["pitch_str"], ("-18Hz", "-17Hz", "-16Hz", "-15Hz", "-14Hz"))
                     # Verify Misra 2 ends with । and Misra 3 ends with comma lift
                     syn_calls = captured_edge[-5:]

@@ -858,7 +858,7 @@ def compute_tts_cache_key(
         "spelling_sig": str(spelling_override_signature or ""),
         "reciter_style": str(reciter_style or "").strip().lower(),
         "mehfil_emphasis": bool(mehfil_emphasis),
-        "kavya_ver_tag": "kavya_soprano_v4" if "kavya-mehfil" in str(voice_id or "").lower() else ("kavya_drycal_v8" if "kavya" in str(voice_id or "").lower() else "human_v4_fluid"),
+        "kavya_ver_tag": "kavya_soprano_v4" if "kavya-mehfil" in str(voice_id or "").lower() else ("kavya_drycal_v9" if "kavya" in str(voice_id or "").lower() else "human_v4_fluid"),
     }
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     return digest[:20]
@@ -1043,7 +1043,9 @@ async def synthesize_single_pass(
                 text=clause_text,
                 emotion_key=emotion_key,
             )
-            local_tempo = float(prosody_res.xtts_speed) if is_kavya_voice else line_speed
+            # Keep local Veena at native 1.00x tempo when Speed slider is at Kavya's default (0.91x)
+            # so zero atempo stretching distorts her dry-vocal timbre; still honor explicit slider changes.
+            local_tempo = round(float(line_speed) / 0.91, 3) if is_kavya_voice else line_speed
             seg = apply_clean_atempo(seg, local_tempo)
             return strip_dead_air_silence(seg, keep_tail_ms=90, silence_thresh=-48), True
 
@@ -1303,16 +1305,18 @@ async def synthesize_single_pass(
                             f"text_sent={xtts_text[:60]} | rate=speed:{prosody_res.xtts_speed} | pitch={pitch_str} | vol={vol_str}"
                         )
                         render_proof_logged = True
+                    xtts_temp_eff = float(decode_cfg.get("temperature", prosody_res.xtts_temp)) if resolved_synth_emotion == "neutral" else prosody_res.xtts_temp
+                    xtts_speed_eff = round(float(decode_cfg.get("speed", 1.0)) * float(prosody_res.xtts_speed), 3) if resolved_synth_emotion == "neutral" else prosody_res.xtts_speed
                     phrase_audio = synthesize_with_xtts_clone(
                         text=xtts_text,
                         latent_slug=slug,
                         wav_path=ref_clip,
-                        temperature=prosody_res.xtts_temp,
+                        temperature=xtts_temp_eff,
                         top_k=int(decode_cfg.get("top_k", 45)),
                         top_p=float(decode_cfg.get("top_p", 0.82)),
                         repetition_penalty=float(decode_cfg.get("repetition_penalty", 8.0)),
                         length_penalty=float(decode_cfg.get("length_penalty", 1.0)),
-                        speed=prosody_res.xtts_speed,
+                        speed=xtts_speed_eff,
                         language=str(decode_cfg.get("language", "hi")),
                     )
                 phrase_audio = standardize_pcm_44100_mono(phrase_audio, input_format="wav")
@@ -1479,7 +1483,7 @@ async def synthesize_single_pass(
                             text=prepared_text,
                             emotion_key=emotion_key,
                         )
-                        local_tempo = float(prosody_res.xtts_speed) if is_kavya_voice else line_speed
+                        local_tempo = round(float(line_speed) / 0.91, 3) if is_kavya_voice else line_speed
                         phrase_audio = apply_clean_atempo(phrase_audio, local_tempo)
                         phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=90, silence_thresh=-48)
             elif synth_profile_info.get("engine") == "azure_speech":

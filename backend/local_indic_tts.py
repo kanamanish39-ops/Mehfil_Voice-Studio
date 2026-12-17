@@ -457,7 +457,7 @@ def _estimate_median_f0(audio_np: np.ndarray, sr: int = 24000) -> float:
 # stays in the speaker's authentic native register without altering their true timbre.
 _VEENA_IDEAL_F0_BAND: Dict[str, tuple[float, float]] = {
     "agastya": (80.0, 160.0),
-    "kavya": (185.0, 265.0),
+    "kavya": (172.0, 265.0),
     "maitri": (210.0, 290.0),
     "vinaya": (200.0, 285.0),
 }

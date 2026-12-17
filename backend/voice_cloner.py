@@ -45,6 +45,16 @@ CLONE_XTTS_DECODE_DEFAULTS = {
     "language": "hi",
 }
 
+KAVYA_CLONE_XTTS_DECODE_CONFIG = {
+    "temperature": 0.36,
+    "top_k": 40,
+    "top_p": 0.78,
+    "repetition_penalty": 8.0,
+    "length_penalty": 1.0,
+    "speed": 1.12,
+    "language": "hi",
+}
+
 _XTTS_MODEL_SINGLETON = None
 _XTTS_LOAD_FAILED = False
 
@@ -247,19 +257,26 @@ def _register_xtts_torch_safe_globals():
 
 def _build_dry_xtts_conditioning_wav(slug: str, src_wav: Path) -> Path:
     """
-    Produces a speech-only dry reference WAV for XTTS-v2 speaker embedding extraction
-    by lightly attenuating stationary background hum and stripping >0.25s silent pauses
-    so ambient noise/music is never baked into gpt_cond_latent.
+    Produces a speech-only dry reference WAV for XTTS-v2 speaker embedding extraction.
+    Clean pre-isolated clips (`*_clean`) bypass FFT spectral denoising (`afftdn`) so high-frequency
+    vocal harmonics (4-12 kHz) stay crystal-faithful for maximum speaker similarity.
     """
     ensure_directories()
     dry_path = CONDITIONED_DIR / f"_cond_dry_{slug}.wav"
     ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
-    af = (
-        "highpass=f=80,"
-        "afftdn=nf=-28,"
-        "silenceremove=stop_periods=-1:stop_duration=0.25:stop_threshold=-38dB,"
-        "loudnorm=I=-18:TP=-1.5:LRA=7"
-    )
+    is_already_clean = ("_clean" in src_wav.stem.lower()) or ("_clean" in str(slug or "").lower())
+    if is_already_clean:
+        af = (
+            "highpass=f=80,"
+            "loudnorm=I=-18:TP=-1.5:LRA=7"
+        )
+    else:
+        af = (
+            "highpass=f=80,"
+            "afftdn=nf=-28,"
+            "silenceremove=stop_periods=-1:stop_duration=0.25:stop_threshold=-38dB,"
+            "loudnorm=I=-18:TP=-1.5:LRA=7"
+        )
     try:
         proc = subprocess.run(
             [ffmpeg_bin, "-y", "-i", str(src_wav), "-af", af, "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(dry_path)],
@@ -818,7 +835,7 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
                 "use_xtts": bool(xtts_available and latent_ready_path),
                 "fallback_voice_id": fallback_voice,
                 "fallback_neural_voice": fallback_voice,
-                "xtts_decode_config": dict(CLONE_XTTS_DECODE_DEFAULTS),
+                "xtts_decode_config": dict(KAVYA_CLONE_XTTS_DECODE_CONFIG if "kavya" in voice_id else CLONE_XTTS_DECODE_DEFAULTS),
                 "timbre": v_timbre if (xtts_available and latent_ready_path) else f"{v_short} • XTTS / RVC Worker",
                 "timbre_label": f"{clean_name} Clone",
                 "native_script_label": "Cloned Reference",
@@ -845,7 +862,7 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
                 "xtts_status": latent_status,
                 "fallback_voice_id": fallback_voice,
                 "fallback_neural_voice": fallback_voice,
-                "xtts_decode_config": dict(CLONE_XTTS_DECODE_DEFAULTS),
+                "xtts_decode_config": dict(KAVYA_CLONE_XTTS_DECODE_CONFIG if "kavya" in voice_id else CLONE_XTTS_DECODE_DEFAULTS),
                 "is_cloned": True,
             })
             if is_arjun:

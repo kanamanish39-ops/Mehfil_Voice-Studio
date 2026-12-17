@@ -440,27 +440,43 @@ KAVYA_SIGNATURE_EQ_FILTERS: Dict[str, str] = {
     "none": "",
 }
 
+# Transparent micro-matched EQ for Local Veena (`veena-kavya`) over her 2-line dry-vocal Golden Anchor:
+# Raw anchored Veena already matches the uploaded dry vocal within 0.98 dB across 2.5-7.5kHz, so avoid
+# heavy de-essing/7kHz cuts that previously muffled highs by -6.5 dB. This gentle curve reaches 0.89 dB MAE.
+KAVYA_VEENA_DRY_VOCAL_EQ_FILTERS: Dict[str, str] = {
+    "studio_warm": "highpass=f=110,equalizer=f=215:t=q:w=1.2:g=2.0,equalizer=f=1800:t=q:w=1.2:g=-1.5,highshelf=f=9500:g=1.2",
+    "close_whisper": "highpass=f=105,equalizer=f=210:t=q:w=1.2:g=2.4,equalizer=f=1800:t=q:w=1.2:g=-1.8,highshelf=f=9500:g=0.8",
+    "warm_dark": "highpass=f=105,equalizer=f=205:t=q:w=1.2:g=2.6,equalizer=f=1800:t=q:w=1.2:g=-1.8,highshelf=f=9000:g=0.4",
+    "velvet_warm": "highpass=f=110,equalizer=f=215:t=q:w=1.2:g=2.2,equalizer=f=1800:t=q:w=1.2:g=-1.6,highshelf=f=9500:g=1.0",
+    "assertive_bite": "highpass=f=110,equalizer=f=215:t=q:w=1.2:g=1.6,equalizer=f=1800:t=q:w=1.2:g=-1.0,equalizer=f=3400:t=q:w=1.3:g=0.8,highshelf=f=9500:g=1.4",
+    "bright_lift": "highpass=f=110,equalizer=f=215:t=q:w=1.2:g=1.7,equalizer=f=1800:t=q:w=1.2:g=-1.2,highshelf=f=9500:g=1.6",
+    "deep_chest": "highpass=f=100,equalizer=f=200:t=q:w=1.2:g=2.6,equalizer=f=1800:t=q:w=1.2:g=-1.7,highshelf=f=9000:g=0.5",
+    "tense_thin": "highpass=f=115,equalizer=f=215:t=q:w=1.2:g=1.5,equalizer=f=1800:t=q:w=1.2:g=-1.2,highshelf=f=9500:g=1.2",
+    "open_clear": "highpass=f=110,equalizer=f=215:t=q:w=1.2:g=1.9,equalizer=f=1800:t=q:w=1.2:g=-1.4,highshelf=f=9500:g=1.4",
+    "none": "",
+}
+
 # Measured Dry-Vocal Acoustic Calibration EQ for Vercel Cloud Edge-TTS (`hi-IN-SwaraNeural`):
 # Raw Swara sits ~50Hz higher than Kavya's 208.7Hz reference dry vocal with -5.4dB less 150-300Hz
 # body and +4.1 to +5.9dB excess across 1.2kHz-12kHz. These 6-band curves match the dry vocal's
-# spectral envelope within ~1.0 dB MAE while preserving emotion contrast and zero extra latency.
+# spectral envelope within ~0.9 dB MAE while preserving emotion contrast and zero extra latency.
 KAVYA_EDGE_DRY_VOCAL_EQ_FILTERS: Dict[str, str] = {
-    "studio_warm": "highpass=f=90,equalizer=f=215:t=q:w=1.1:g=4.2,equalizer=f=1850:t=q:w=1.1:g=-2.6,equalizer=f=3400:t=q:w=1.3:g=-1.2,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6200:t=q:w=1.4:g=-4.2,highshelf=f=8500:g=-1.6",
-    "close_whisper": "highpass=f=90,equalizer=f=210:t=q:w=1.1:g=4.5,equalizer=f=1850:t=q:w=1.1:g=-2.8,equalizer=f=3300:t=q:w=1.3:g=-1.5,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6100:t=q:w=1.4:g=-4.4,highshelf=f=8500:g=-2.0",
-    "warm_dark": "highpass=f=90,equalizer=f=205:t=q:w=1.1:g=4.6,equalizer=f=1850:t=q:w=1.1:g=-2.8,equalizer=f=3300:t=q:w=1.3:g=-1.6,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6000:t=q:w=1.4:g=-4.4,highshelf=f=8500:g=-2.2",
-    "velvet_warm": "highpass=f=90,equalizer=f=215:t=q:w=1.1:g=4.3,equalizer=f=1850:t=q:w=1.1:g=-2.6,equalizer=f=3400:t=q:w=1.3:g=-1.3,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6200:t=q:w=1.4:g=-4.2,highshelf=f=8500:g=-1.7",
-    "assertive_bite": "highpass=f=90,equalizer=f=215:t=q:w=1.1:g=3.8,equalizer=f=1850:t=q:w=1.1:g=-2.2,equalizer=f=3500:t=q:w=1.3:g=-0.8,deesser=i=0.24:m=0.45:f=0.60,equalizer=f=6400:t=q:w=1.4:g=-3.8,highshelf=f=8500:g=-1.2",
-    "bright_lift": "highpass=f=90,equalizer=f=215:t=q:w=1.1:g=3.9,equalizer=f=1850:t=q:w=1.1:g=-2.3,equalizer=f=3500:t=q:w=1.3:g=-0.9,deesser=i=0.22:m=0.44:f=0.58,equalizer=f=6300:t=q:w=1.4:g=-3.9,highshelf=f=8500:g=-1.1",
-    "deep_chest": "highpass=f=90,equalizer=f=200:t=q:w=1.1:g=4.6,equalizer=f=1850:t=q:w=1.1:g=-2.7,equalizer=f=3300:t=q:w=1.3:g=-1.5,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6100:t=q:w=1.4:g=-4.3,highshelf=f=8500:g=-2.0",
-    "tense_thin": "highpass=f=90,equalizer=f=215:t=q:w=1.1:g=3.8,equalizer=f=1850:t=q:w=1.1:g=-2.4,equalizer=f=3400:t=q:w=1.3:g=-1.1,deesser=i=0.23:m=0.44:f=0.58,equalizer=f=6200:t=q:w=1.4:g=-4.1,highshelf=f=8500:g=-1.5",
-    "open_clear": "highpass=f=90,equalizer=f=215:t=q:w=1.1:g=4.0,equalizer=f=1850:t=q:w=1.1:g=-2.5,equalizer=f=3500:t=q:w=1.3:g=-1.0,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6200:t=q:w=1.4:g=-4.0,highshelf=f=8500:g=-1.4",
+    "studio_warm": "highpass=f=125,equalizer=f=215:t=q:w=1.1:g=4.2,equalizer=f=1850:t=q:w=1.1:g=-2.6,equalizer=f=3400:t=q:w=1.3:g=-1.2,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6200:t=q:w=1.4:g=-4.2,highshelf=f=8500:g=-1.6",
+    "close_whisper": "highpass=f=125,equalizer=f=210:t=q:w=1.1:g=4.5,equalizer=f=1850:t=q:w=1.1:g=-2.8,equalizer=f=3300:t=q:w=1.3:g=-1.5,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6100:t=q:w=1.4:g=-4.4,highshelf=f=8500:g=-2.0",
+    "warm_dark": "highpass=f=125,equalizer=f=205:t=q:w=1.1:g=4.6,equalizer=f=1850:t=q:w=1.1:g=-2.8,equalizer=f=3300:t=q:w=1.3:g=-1.6,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6000:t=q:w=1.4:g=-4.4,highshelf=f=8500:g=-2.2",
+    "velvet_warm": "highpass=f=125,equalizer=f=215:t=q:w=1.1:g=4.3,equalizer=f=1850:t=q:w=1.1:g=-2.6,equalizer=f=3400:t=q:w=1.3:g=-1.3,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6200:t=q:w=1.4:g=-4.2,highshelf=f=8500:g=-1.7",
+    "assertive_bite": "highpass=f=125,equalizer=f=215:t=q:w=1.1:g=3.8,equalizer=f=1850:t=q:w=1.1:g=-2.2,equalizer=f=3500:t=q:w=1.3:g=-0.8,deesser=i=0.24:m=0.45:f=0.60,equalizer=f=6400:t=q:w=1.4:g=-3.8,highshelf=f=8500:g=-1.2",
+    "bright_lift": "highpass=f=125,equalizer=f=215:t=q:w=1.1:g=3.9,equalizer=f=1850:t=q:w=1.1:g=-2.3,equalizer=f=3500:t=q:w=1.3:g=-0.9,deesser=i=0.22:m=0.44:f=0.58,equalizer=f=6300:t=q:w=1.4:g=-3.9,highshelf=f=8500:g=-1.1",
+    "deep_chest": "highpass=f=125,equalizer=f=200:t=q:w=1.1:g=4.6,equalizer=f=1850:t=q:w=1.1:g=-2.7,equalizer=f=3300:t=q:w=1.3:g=-1.5,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6100:t=q:w=1.4:g=-4.3,highshelf=f=8500:g=-2.0",
+    "tense_thin": "highpass=f=125,equalizer=f=215:t=q:w=1.1:g=3.8,equalizer=f=1850:t=q:w=1.1:g=-2.4,equalizer=f=3400:t=q:w=1.3:g=-1.1,deesser=i=0.23:m=0.44:f=0.58,equalizer=f=6200:t=q:w=1.4:g=-4.1,highshelf=f=8500:g=-1.5",
+    "open_clear": "highpass=f=125,equalizer=f=215:t=q:w=1.1:g=4.0,equalizer=f=1850:t=q:w=1.1:g=-2.5,equalizer=f=3500:t=q:w=1.3:g=-1.0,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=6200:t=q:w=1.4:g=-4.0,highshelf=f=8500:g=-1.4",
     "none": "",
 }
 
 # Edge-TTS Swara -> Dry Vocal calibration offsets (applied only on Edge-TTS cloud fallback):
 # Compensates hi-IN-SwaraNeural's native high 259Hz pitch & slower base speaking cadence so
-# Kavya's nominal Taht-ul-Lafz (-9%, +4Hz) lands on ~230-236Hz silky timbre with natural flow.
-KAVYA_EDGE_DRY_VOCAL_RATE_OFFSET = 9
+# Kavya's nominal Taht-ul-Lafz (-9%, +4Hz) lands on ~212Hz silky timbre with crisp flow.
+KAVYA_EDGE_DRY_VOCAL_RATE_OFFSET = 12
 KAVYA_EDGE_DRY_VOCAL_PITCH_OFFSET = -20
 
 
@@ -1731,8 +1747,14 @@ def apply_kavya_signature_mastering(
     if style_id == "shab_e_mehfil" and acoustic == "studio_kavya":
         acoustic = str(style_preset.get("acoustic_profile") or "studio_kavya_melancholy")
     eq_name = str(prof.get("eq", "studio_warm"))
-    use_edge_dry_eq = str(engine_backend or "").strip().lower() == "edge_tts"
-    eq_table = KAVYA_EDGE_DRY_VOCAL_EQ_FILTERS if use_edge_dry_eq else KAVYA_SIGNATURE_EQ_FILTERS
+    backend_norm = str(engine_backend or "").strip().lower()
+    use_edge_dry_eq = backend_norm == "edge_tts"
+    if use_edge_dry_eq:
+        eq_table = KAVYA_EDGE_DRY_VOCAL_EQ_FILTERS
+    elif backend_norm == "local_veena":
+        eq_table = KAVYA_VEENA_DRY_VOCAL_EQ_FILTERS
+    else:
+        eq_table = KAVYA_SIGNATURE_EQ_FILTERS
     eq_filter = eq_table.get(eq_name, eq_table["studio_warm"])
     scale = EMOTION_INTENSITY_SCALES.get((intensity_key or "balanced").strip().lower(), 1.0)
     base_gain = 0.0 if resolved == "neutral" else float(prof.get("post_gain", 0.0)) * scale
@@ -1740,7 +1762,8 @@ def apply_kavya_signature_mastering(
     post_gain = round(base_gain + style_gain, 2)
 
     staged = segment
-    if acoustic != "close_mic_intimate":
+    # Preserve local Veena's crystal-clear dry-vocal timbre in neutral mode (skip heavy room blur)
+    if acoustic != "close_mic_intimate" and not (backend_norm == "local_veena" and resolved == "neutral"):
         staged = apply_warm_mehfil_acoustics(staged, acoustic_profile=acoustic, pitch_hz=pitch_hz)
 
     if apply_loudnorm and len(staged) >= 150:

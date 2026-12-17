@@ -1401,7 +1401,8 @@ async def generate_voice_preview(
                 emotion_key=safe_emotion,
             )
             if is_kavya_preview:
-                raw_seg = apply_clean_atempo(raw_seg, float(prosody.xtts_speed))
+                # Keep local Veena at native 1.00x tempo in dry audition previews (zero atempo smear)
+                pass
     elif engine == "azure_speech":
         from backend.tts_engine import synthesize_phrase_azure_tts
         text_to_speak, _ = prepare_text_for_voice(sample_text, prepare_meta, apply_memory=True, increment_memory_usage=False)
