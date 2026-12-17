@@ -2,7 +2,7 @@
 Mehfil Voice Studio - Fair-Use Daily Quota & Anti-Abuse Rate Limiter
 ===================================================================
 Replaces paid credits with generous 100% free per-creator 24-hour limits:
-  - 50 full TTS recitations / 24h
+  - 50 full-poem previews and recitations / 24h
   - 15 Reel / Card / Instagram renders & publishes / 24h
 
 Persists atomically in Supabase `profiles` (`consume_daily_quota` RPC) when
@@ -265,6 +265,80 @@ def check_and_consume_daily_quota(user_id: str, kind: str) -> Tuple[bool, Dict[s
         reset_at_iso=cur["window_started_at"],
     )
     return True, {"allowed": True, "quota": updated, "message": "OK"}
+
+
+def refund_daily_quota(user_id: str, kind: str) -> bool:
+    """Returns one daily quota unit after a charged job fails before producing output."""
+    if not user_id:
+        return True
+
+    clean_kind = "render" if kind == "render" else "tts"
+    field = "daily_render_count" if clean_kind == "render" else "daily_tts_count"
+    local_store = (
+        (not is_supabase_configured())
+        or (user_id == _DEFAULT_LOCAL_USER_ID)
+        or str(user_id).startswith("yt_")
+    )
+
+    if local_store:
+        with _QUOTA_LOCK:
+            store = _load_local_store()
+            prof = store["profiles"].get(user_id)
+            if not prof:
+                return True
+            now = datetime.now(timezone.utc)
+            if _window_reset_needed(prof.get("daily_usage_reset_at"), now):
+                prof["daily_tts_count"] = 0
+                prof["daily_render_count"] = 0
+                prof["daily_usage_reset_at"] = now.isoformat()
+                store["profiles"][user_id] = prof
+                _save_local_store(store)
+                return True
+            prof[field] = max(0, int(prof.get(field) or 0) - 1)
+            store["profiles"][user_id] = prof
+            _save_local_store(store)
+            return True
+
+    # Compare-and-set so simultaneous jobs cannot overwrite each other's counts.
+    base = _supabase_base_url()
+    for _ in range(4):
+        resp = requests.get(
+            f"{base}/rest/v1/profiles",
+            headers=_service_headers(),
+            params={"id": f"eq.{user_id}", "select": f"id,{field},daily_usage_reset_at"},
+            timeout=10,
+        )
+        if resp.status_code >= 400:
+            return False
+        rows = resp.json() if resp.content else []
+        if not rows:
+            return True
+        row = rows[0]
+        now = datetime.now(timezone.utc)
+        reset_at = row.get("daily_usage_reset_at")
+        if _window_reset_needed(reset_at, now):
+            get_daily_usage(user_id)
+            continue
+        used = int(row.get(field) or 0)
+        if used <= 0:
+            return True
+        patch = requests.patch(
+            f"{base}/rest/v1/profiles",
+            headers={**_service_headers(), "Prefer": "return=representation"},
+            params={
+                "id": f"eq.{user_id}",
+                field: f"eq.{used}",
+                "daily_usage_reset_at": f"eq.{reset_at}",
+            },
+            json={field: used - 1},
+            timeout=10,
+        )
+        if patch.status_code >= 400:
+            return False
+        changed = patch.json() if patch.content else []
+        if changed:
+            return True
+    return False
 
 
 _SLIDING_BUCKETS: Dict[str, Deque[float]] = {}

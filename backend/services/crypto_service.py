@@ -61,6 +61,23 @@ def _b64u_decode(data: str) -> bytes:
     return base64.urlsafe_b64decode(clean + pad)
 
 
+def _legacy_fallback_key() -> Optional[bytes]:
+    """Recreates the pre-dedicated-key derivation for safe key rotation reads."""
+    session_secret = (
+        _env("SESSION_SECRET")
+        or _env("INSTAGRAM_APP_SECRET")
+        or _env("META_APP_SECRET")
+        or _env("SUPABASE_SERVICE_ROLE_KEY")
+    )
+    if not session_secret:
+        return None
+    return hmac.new(
+        b"mehfil:aes256gcm:fallback-key:v1",
+        session_secret.encode("utf-8"),
+        hashlib.sha256,
+    ).digest()
+
+
 def get_token_encryption_key() -> bytes:
     """
     Resolves a validated 32-byte AES-256 key from `TOKEN_ENCRYPTION_KEY` (64-hex).
@@ -86,18 +103,9 @@ def get_token_encryption_key() -> bytes:
             "TOKEN_ENCRYPTION_KEY must be a valid 64-character hex (32-byte) key."
         )
 
-    session_secret = (
-        _env("SESSION_SECRET")
-        or _env("INSTAGRAM_APP_SECRET")
-        or _env("META_APP_SECRET")
-        or _env("SUPABASE_SERVICE_ROLE_KEY")
-    )
-    if session_secret:
-        return hmac.new(
-            b"mehfil:aes256gcm:fallback-key:v1",
-            session_secret.encode("utf-8"),
-            hashlib.sha256,
-        ).digest()
+    fallback_key = _legacy_fallback_key()
+    if fallback_key:
+        return fallback_key
 
     if _is_hosted_prod():
         raise RuntimeError(
@@ -150,11 +158,18 @@ def decrypt_secret(value: Optional[str], *, aad: bytes = _DEFAULT_AAD) -> str:
         raise ValueError("Invalid AES-256-GCM nonce or authentication tag.")
 
     key = get_token_encryption_key()
-    try:
-        plain = AESGCM(key).decrypt(iv, ciphertext, aad)
-    except InvalidTag as exc:
-        raise ValueError("Encrypted secret failed GCM authentication tag check.") from exc
-    return plain.decode("utf-8")
+    keys = [key]
+    if _env("TOKEN_ENCRYPTION_KEY"):
+        legacy_key = _legacy_fallback_key()
+        if legacy_key and legacy_key != key:
+            keys.append(legacy_key)
+    for candidate in keys:
+        try:
+            plain = AESGCM(candidate).decrypt(iv, ciphertext, aad)
+            return plain.decode("utf-8")
+        except InvalidTag:
+            continue
+    raise ValueError("Encrypted secret failed GCM authentication tag check.")
 
 
 def seal_json_gcm(
@@ -201,9 +216,21 @@ def unseal_json_gcm(
         ct = _b64u_decode(ct_b64)
         if len(iv) != 12 or len(ct) < 16:
             return None
-        key = get_token_encryption_key()
         aad = f"mehfil:seal:{expected_purpose}:v1".encode("utf-8")
-        plain = AESGCM(key).decrypt(iv, ct, aad)
+        key = get_token_encryption_key()
+        keys = [key]
+        if _env("TOKEN_ENCRYPTION_KEY"):
+            legacy_key = _legacy_fallback_key()
+            if legacy_key and legacy_key != key:
+                keys.append(legacy_key)
+        for candidate in keys:
+            try:
+                plain = AESGCM(candidate).decrypt(iv, ct, aad)
+                break
+            except InvalidTag:
+                continue
+        else:
+            return None
         data = json.loads(plain.decode("utf-8"))
     except Exception:
         return None

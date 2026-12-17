@@ -8232,6 +8232,7 @@ function syncHeaderAudioScriptButtons(targetLang) {
 
 function setHeaderAudioScriptMode(lang) {
   const clean = (lang === "urdu") ? "urdu" : "hindi";
+  document.documentElement.lang = (clean === "urdu") ? "ur" : "hi";
   if (typeof setHinglishReciteTarget === "function") {
     setHinglishReciteTarget(clean);
   }

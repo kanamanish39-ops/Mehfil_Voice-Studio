@@ -58,19 +58,6 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"⚠️ Voice registry startup note: {e}")
 
-    # Run 15-word multi-engine pronunciation benchmark audit on startup
-    try:
-        from backend.phonetic_trainer import run_pronunciation_audit
-        audit = run_pronunciation_audit()
-        comps = audit.get("compilers", {})
-        print(f"🔤 [Phonetic Audit] Verified {audit.get('benchmark_word_count', 0)} tricky words across 4 compilers:")
-        print(f"   • Compiler A (XTTS-v2):   {comps.get('compiler_a_xtts_v2', {}).get('sample_output', '')}")
-        print(f"   • Compiler B (hi-IN Jay): {comps.get('compiler_b_hi_in', {}).get('jay_dilli_awadhi_output', '')}")
-        print(f"   • Compiler C (ur-IN/PK):  {comps.get('compiler_c_ur_script', {}).get('sample_output', '')}")
-        print(f"   • Compiler D (en-IN):     {comps.get('compiler_d_en_in_roman', {}).get('sample_output', '')}")
-    except Exception as e:
-        print(f"⚠️ Phonetic audit startup note: {e}")
-
     # Run Hindustani Unicode & Nuqta (\u093C / \u0958-\u095F) cleaner assertion, Talaffuz Tutor shield & tokenizer audit
     try:
         from backend.talaffuz_cleaner import audit_local_tokenizers
@@ -336,7 +323,7 @@ app.mount("/exports", StaticFiles(directory=str(EXPORTS_DIR)), name="exports")
 
 # Schemas
 class SynthesizeRequest(BaseModel):
-    script: str
+    script: str = Field(..., max_length=10000)
     voice: Optional[str] = "hi-IN-MadhurNeural"
     engine: Optional[str] = "edge_tts"
     emotion: Optional[str] = "neutral"
@@ -1740,6 +1727,18 @@ def _is_owner_only_tts() -> bool:
     return (os.environ.get("OWNER_ONLY_TTS") or "").strip().lower() in ("1", "true", "yes")
 
 
+async def _refund_daily_quota_after_failure(user_id: Optional[str], kind: str) -> None:
+    from backend.services.rate_limit import refund_daily_quota
+
+    try:
+        refunded = await asyncio.to_thread(refund_daily_quota, user_id or "", kind)
+    except Exception as exc:
+        print(f"Daily {kind} quota refund failed: {type(exc).__name__}")
+        return
+    if not refunded:
+        print(f"Daily {kind} quota refund could not be confirmed.")
+
+
 @app.post("/api/tts/synthesize")
 @app.post("/api/synthesize")
 async def api_synthesize(req: SynthesizeRequest, request: Request):
@@ -1770,14 +1769,18 @@ async def api_synthesize(req: SynthesizeRequest, request: Request):
     allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "tts")
     if not allowed:
         raise HTTPException(status_code=429, detail=quota_info["message"], headers=NO_STORE_HEADERS)
-    res = await _execute_recitation(
-        req,
-        is_sample=False,
-        owner_user_id=creator["profile_id"],
-        is_owner=is_owner,
-        request=request,
-        creator=creator,
-    )
+    try:
+        res = await _execute_recitation(
+            req,
+            is_sample=False,
+            owner_user_id=creator["profile_id"],
+            is_owner=is_owner,
+            request=request,
+            creator=creator,
+        )
+    except Exception:
+        await _refund_daily_quota_after_failure(creator["profile_id"], "tts")
+        raise
     res["daily_usage"] = quota_info["quota"]
     return res
 
@@ -1787,7 +1790,7 @@ async def api_synthesize(req: SynthesizeRequest, request: Request):
 async def api_sample(req: SynthesizeRequest, request: Request):
     """Full-Poem Sample Preview with auth gate in production + IP/user rate limit."""
     from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_session
-    from backend.services.rate_limit import check_ip_user_rate_limit
+    from backend.services.rate_limit import check_and_consume_daily_quota, check_ip_user_rate_limit
 
     creator = await asyncio.to_thread(
         _resolve_creator_session,
@@ -1808,14 +1811,25 @@ async def api_sample(req: SynthesizeRequest, request: Request):
             detail="Too many preview requests. Please wait a moment.",
             headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
         )
-    return await _execute_recitation(
-        req,
-        is_sample=True,
-        owner_user_id=(creator or {}).get("profile_id"),
-        is_owner=is_owner,
-        request=request,
-        creator=creator,
+    allowed, quota_info = await asyncio.to_thread(
+        check_and_consume_daily_quota, (creator or {}).get("profile_id"), "tts"
     )
+    if not allowed:
+        raise HTTPException(status_code=429, detail=quota_info["message"], headers=NO_STORE_HEADERS)
+    try:
+        res = await _execute_recitation(
+            req,
+            is_sample=True,
+            owner_user_id=(creator or {}).get("profile_id"),
+            is_owner=is_owner,
+            request=request,
+            creator=creator,
+        )
+    except Exception:
+        await _refund_daily_quota_after_failure((creator or {}).get("profile_id"), "tts")
+        raise
+    res["daily_usage"] = quota_info["quota"]
+    return res
 
 
 @app.post("/api/seo-hashtags")
@@ -3084,12 +3098,16 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
         res["coverUrl"] = res.get("cover_url") or ""
         return res
     except PermissionError as pe:
+        await _refund_daily_quota_after_failure(creator["profile_id"], "render")
         raise HTTPException(status_code=403, detail=str(pe), headers=NO_STORE_HEADERS)
     except ValueError as ve:
+        await _refund_daily_quota_after_failure(creator["profile_id"], "render")
         raise HTTPException(status_code=400, detail=redact_sensitive_text(ve))
     except FileNotFoundError as fnf:
+        await _refund_daily_quota_after_failure(creator["profile_id"], "render")
         raise HTTPException(status_code=404, detail=redact_sensitive_text(fnf))
     except Exception as e:
+        await _refund_daily_quota_after_failure(creator["profile_id"], "render")
         raise HTTPException(status_code=500, detail=f"Reel export failed: {redact_sensitive_text(e)}")
 
 
@@ -3527,7 +3545,7 @@ async def serve_terms_of_service():
     <h1 style="margin:0 0 8px;color:#E4B465;font-size:26px;">Terms of Use — Mehfil Voice Studio</h1>
     <p style="color:#98A0B3;font-size:13px;margin:0 0 24px;">Effective Date: December 15, 2026 • Free Creator Access</p>
     <h2 style="color:#E4B465;font-size:17px;">1. Free Forever Studio & Fair-Use Limits</h2>
-    <p>Mehfil Voice Studio is provided free to poets, storytellers, and spoken-word creators. To prevent automated abuse and keep hosting free for everyone, accounts operate within generous 24-hour fair-use limits (50 audio recitations and 15 Reel/Card renders per day).</p>
+    <p>Mehfil Voice Studio is provided free to poets, storytellers, and spoken-word creators. To prevent automated abuse and keep hosting free for everyone, accounts operate within generous 24-hour fair-use limits (50 full-poem previews or recitations and 15 Reel/Card renders per day).</p>
     <h2 style="color:#E4B465;font-size:17px;">2. Creator Ownership & Attribution</h2>
     <p>You retain full rights to your poetry scripts, recitations, cards, and Reels. Optional attribution badges ("Made at mehfilvoicestudio.com") can be toggled ON or OFF freely before export or publish.</p>
     <h2 style="color:#E4B465;font-size:17px;">3. Meta & Instagram Compliance</h2>
@@ -3608,8 +3626,10 @@ async def api_stage_card_media(req: StageCardRequest, request: Request):
             "daily_usage": quota_info["quota"],
         }
     except ValueError as ve:
+        await _refund_daily_quota_after_failure(creator["profile_id"], "render")
         raise HTTPException(status_code=400, detail=redact_sensitive_text(ve))
     except Exception as e:
+        await _refund_daily_quota_after_failure(creator["profile_id"], "render")
         raise HTTPException(status_code=500, detail=f"Card staging failed: {redact_sensitive_text(e)}")
 
 
