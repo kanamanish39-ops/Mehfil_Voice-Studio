@@ -770,6 +770,7 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
             is_arjun = (voice_id == ARJUN_CANONICAL_ID)
             fallback_voice = None
 
+            is_female_ref = any(w in voice_id for w in ["female", "swara", "neerja", "priya", "gul", "uzma", "meera", "kavya", "shreya"])
             if is_arjun:
                 v_name = "Arjun (अर्जुन) — Clipchamp Clone"
                 v_short = "Arjun"
@@ -781,8 +782,12 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
                 v_name = f"{clean_name} (Cloned Voice)"
                 v_short = clean_name
                 v_disp = f"🎙️ {clean_name} (Reference Clone)"
-                v_langs = ["hindi"]
-                v_timbre = f"Close-Mic Intimate Baritone • {cond_mode}"
+                v_langs = ["hindi", "urdu"]
+                v_timbre = (
+                    f"Warm Intimate Soprano • {cond_mode}"
+                    if is_female_ref
+                    else f"Close-Mic Intimate Baritone • {cond_mode}"
+                )
                 v_tags = ["cloned", "reference", "hindi", "urdu", "custom"]
 
             entry = {
@@ -805,7 +810,7 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
                 "silent_gap_ratio": cond_meta.get("silent_gap_ratio", 0.0),
                 "duration_sec": cond_meta.get("duration_sec", 0.0),
                 "last_conditioned": cond_meta.get("timestamp", datetime.now(timezone.utc).isoformat()),
-                "gender": "Female" if any(w in voice_id for w in ["female", "swara", "neerja", "priya", "gul", "uzma", "meera"]) else "Male",
+                "gender": "Female" if is_female_ref else "Male",
                 "language": "Hindi",
                 "languages": v_langs,
                 "engine": "XTTS-v2-Clone" if (xtts_available and latent_ready_path) else "cloned",

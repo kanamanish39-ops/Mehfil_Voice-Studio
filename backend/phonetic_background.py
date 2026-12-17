@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, List, Set
 
 from backend.config import BASE_DIR, DATA_DIR
+from backend.talaffuz_cleaner import DEFAULT_CLEANER
 from backend.hinglish_master_vocab import convert_hinglish_to_devanagari
 from backend.processor import (
     devanagari_to_urdu_script,

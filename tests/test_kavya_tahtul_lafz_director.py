@@ -230,3 +230,24 @@ class TestKavyaTahtulLafzDirector(unittest.TestCase):
             locked_resp = self.client.post("/api/tts/synthesize", json={"script": "दिल", "voice": "veena-kavya"})
             self.assertIn(locked_resp.status_code, (401, 403))
             self.assertEqual(locked_resp.headers.get("cache-control"), "no-store, no-cache, must-revalidate, private")
+
+    def test_05_kavya_dry_vocal_edge_calibration_and_anchor_consistency(self) -> None:
+        from backend import emotion_engine
+
+        # Nominal Taht-ul-Lafz (-9%, +4Hz) maps to Swara dry-vocal calibration (+0%, -16Hz)
+        self.assertEqual(emotion_engine.calibrate_kavya_edge_tts_prosody("-9%", "+4Hz"), ("+0%", "-16Hz"))
+        # Sani landing deceleration (-14%, +3Hz) preserves relative -5% slowing and -1Hz drop
+        self.assertEqual(emotion_engine.calibrate_kavya_edge_tts_prosody("-14%", "+3Hz"), ("-5%", "-17Hz"))
+        # Safe clamping
+        self.assertEqual(emotion_engine.calibrate_kavya_edge_tts_prosody("-40%", "-10Hz"), ("-30%", "-22Hz"))
+
+        # Dry-vocal Edge-TTS EQ differs measurably from local Veena EQ and produces valid PCM
+        dry_eq = emotion_engine.KAVYA_EDGE_DRY_VOCAL_EQ_FILTERS["studio_warm"]
+        self.assertIn("equalizer=f=215:t=q:w=1.1:g=4.2", dry_eq)
+        self.assertIn("equalizer=f=1850:t=q:w=1.1:g=-2.6", dry_eq)
+        self.assertIn("equalizer=f=6200:t=q:w=1.4:g=-4.2", dry_eq)
+        tone = _tone_segment(ms=650, freq=260.0)
+        edge_master = emotion_engine.apply_kavya_signature_mastering(tone, "neutral", engine_backend="edge_tts")
+        veena_master = emotion_engine.apply_kavya_signature_mastering(tone, "neutral", engine_backend="local_veena")
+        self.assertGreater(len(edge_master), 600)
+        self.assertNotEqual(edge_master.raw_data[:4096], veena_master.raw_data[:4096])

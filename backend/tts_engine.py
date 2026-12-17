@@ -30,6 +30,7 @@ OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
 from backend.emotion_engine import (
     apply_human_phrase_expression,
     apply_kavya_signature_mastering,
+    calibrate_kavya_edge_tts_prosody,
     compute_emotion_prosody,
     compute_kavya_signature_prosody,
     create_emotional_pause_segment,
@@ -857,7 +858,7 @@ def compute_tts_cache_key(
         "spelling_sig": str(spelling_override_signature or ""),
         "reciter_style": str(reciter_style or "").strip().lower(),
         "mehfil_emphasis": bool(mehfil_emphasis),
-        "kavya_ver_tag": "kavya_soprano_v4" if "kavya-mehfil" in str(voice_id or "").lower() else ("kavya_tahtul_v7" if "kavya" in str(voice_id or "").lower() else "human_v4_fluid"),
+        "kavya_ver_tag": "kavya_soprano_v4" if "kavya-mehfil" in str(voice_id or "").lower() else ("kavya_drycal_v8" if "kavya" in str(voice_id or "").lower() else "human_v4_fluid"),
     }
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     return digest[:20]
@@ -1055,18 +1056,23 @@ async def synthesize_single_pass(
             agent_id=actual_voice,
             source_context=raw_bridge_line or clause_text,
         )
+        edge_rate_str, edge_pitch_str = (
+            calibrate_kavya_edge_tts_prosody(rate_str, pitch_str)
+            if is_kavya_voice
+            else (rate_str, pitch_str)
+        )
         if not render_proof_logged:
             print(
                 f"[RENDER-PROOF] voice_id={log_voice_id} -> "
                 f"actual_engine=edge-tts | actual_actor={actual_voice} | "
-                f"chars={len(clause_text)} | rate={rate_str} | pitch={pitch_str} | vol={vol_str}"
+                f"chars={len(clause_text)} | rate={edge_rate_str} | pitch={edge_pitch_str} | vol={vol_str}"
             )
             render_proof_logged = True
         seg = await synthesize_phrase_edge_tts(
             text=clause_text,
             voice=actual_voice,
-            rate_str=rate_str,
-            pitch_str=pitch_str,
+            rate_str=edge_rate_str,
+            pitch_str=edge_pitch_str,
             volume_str=vol_str,
             is_misra_e_sani=is_misra_e_sani,
             source_text=hint_line or clause_text,
@@ -1365,18 +1371,23 @@ async def synthesize_single_pass(
                                 agent_id=fb_voice,
                                 source_context=raw_bridge_line or sub_txt,
                             )
+                            fb_rate_str, fb_pitch_str = (
+                                calibrate_kavya_edge_tts_prosody(rate_str, pitch_str)
+                                if is_kavya_voice
+                                else (rate_str, pitch_str)
+                            )
                             if not render_proof_logged:
                                 print(
                                     f"[RENDER-PROOF] voice_id={log_voice_id} -> "
                                     f"actual_engine=edge-tts | actual_actor={fb_voice} | "
-                                    f"chars={len(sub_txt)} | rate={rate_str} | pitch={pitch_str} | vol={vol_str}"
+                                    f"chars={len(sub_txt)} | rate={fb_rate_str} | pitch={fb_pitch_str} | vol={vol_str}"
                                 )
                                 render_proof_logged = True
                             sub_seg = await synthesize_phrase_edge_tts(
                                 text=sub_txt,
                                 voice=fb_voice,
-                                rate_str=rate_str,
-                                pitch_str=pitch_str,
+                                rate_str=fb_rate_str,
+                                pitch_str=fb_pitch_str,
                                 volume_str=vol_str,
                                 source_text=raw_bridge_line or sub_txt,
                                 kavya_cadence=(kavya_cadence_ctx if (is_kavya_voice and sub_i == len(fb_subclauses) - 1) else None),
@@ -1387,20 +1398,25 @@ async def synthesize_single_pass(
                                 stitched_fb = stitched_fb + AudioSegment.silent(duration=350, frame_rate=44100).set_channels(1)
                         phrase_audio = stitched_fb
                     else:
+                        fb_rate_str, fb_pitch_str = (
+                            calibrate_kavya_edge_tts_prosody(rate_str, pitch_str)
+                            if is_kavya_voice
+                            else (rate_str, pitch_str)
+                        )
                         if os.environ.get("MEHFIL_DEBUG_AUDIO_TEXT") == "1":
                             print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{fb_text}"')
                         if not render_proof_logged:
                             print(
                                 f"[RENDER-PROOF] voice_id={log_voice_id} -> "
                                 f"actual_engine=edge-tts | actual_actor={fb_voice} | "
-                                f"chars={len(fb_text)} | rate={rate_str} | pitch={pitch_str} | vol={vol_str}"
+                                f"chars={len(fb_text)} | rate={fb_rate_str} | pitch={fb_pitch_str} | vol={vol_str}"
                             )
                             render_proof_logged = True
                         phrase_audio = await synthesize_phrase_edge_tts(
                             text=fb_text,
                             voice=fb_voice,
-                            rate_str=rate_str,
-                            pitch_str=pitch_str,
+                            rate_str=fb_rate_str,
+                            pitch_str=fb_pitch_str,
                             volume_str=vol_str,
                             source_text=raw_bridge_line,
                             kavya_cadence=kavya_cadence_ctx,
@@ -1508,11 +1524,16 @@ async def synthesize_single_pass(
                 )
                 if os.environ.get("MEHFIL_DEBUG_AUDIO_TEXT") == "1":
                     print(f'[HINGLISH-BRIDGE] voice={log_voice_id} | raw="{raw_bridge_line}" -> spoken="{prepared_text}"')
+                edge_rate_str, edge_pitch_str = (
+                    calibrate_kavya_edge_tts_prosody(rate_str, pitch_str)
+                    if is_kavya_voice
+                    else (rate_str, pitch_str)
+                )
                 if not render_proof_logged:
                     print(
                         f"[RENDER-PROOF] voice_id={log_voice_id} -> "
                         f"actual_engine=edge-tts | actual_actor={actual_voice} | "
-                        f"chars={len(prepared_text)} | rate={rate_str} | pitch={pitch_str} | vol={vol_str}"
+                        f"chars={len(prepared_text)} | rate={edge_rate_str} | pitch={edge_pitch_str} | vol={vol_str}"
                     )
                     render_proof_logged = True
                 kavya_subclauses = (
@@ -1548,8 +1569,8 @@ async def synthesize_single_pass(
                     edge_kwargs = {
                         "text": prepared_text,
                         "voice": actual_voice,
-                        "rate_str": rate_str,
-                        "pitch_str": pitch_str,
+                        "rate_str": edge_rate_str,
+                        "pitch_str": edge_pitch_str,
                         "volume_str": vol_str,
                         "is_misra_e_sani": is_misra_e_sani,
                         "source_text": hint_line or text,
@@ -1576,7 +1597,7 @@ async def synthesize_single_pass(
                     keep_tail_ms=KAVYA_PROFILE.room_tail_preserve_ms,
                     silence_thresh=-48,
                 )
-            if resolved_synth_emotion != "neutral" and not pending_edge_audio:
+            if resolved_synth_emotion != "neutral" and not pending_edge_audio and not is_kavya_voice and not is_kavya_mehfil:
                 phrase_audio = apply_human_phrase_expression(
                     phrase_audio,
                     emotion_key=resolved_synth_emotion,
@@ -1659,16 +1680,8 @@ async def synthesize_single_pass(
                     dur = k_s_ms
                 else:
                     dur = k_m_ms
-                if resolved_synth_emotion != "neutral":
-                    pause_seg = create_emotional_pause_segment(
-                        duration_ms=dur,
-                        emotion_key=resolved_synth_emotion,
-                        intensity_key=emotion_intensity,
-                        pause_type=pause_type,
-                        phrase_hint=prev_hint_s,
-                    )
-                else:
-                    pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
+                # Keep Kavya's poetic pauses studio-silent (zero synthetic breath/hiss artifacts)
+                pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
             elif preserve_flow:
                 dur = max(100, min(2900, int(explicit_dur)))
                 # Subtract natural 45ms phrase edge tail/lead so enjambment/caesura don't stack extra silence
@@ -2417,8 +2430,13 @@ async def synthesize_shayari_pipeline(
             using_xtts=using_xtts
         )
         if is_kavya_req:
-            # Taht-ul-Lafz Lyric Soprano mastering:
-            # luminous room acoustics -> -16.0 LUFS loudnorm -> Soprano clarity/de-ess/air EQ + limiter
+            # Taht-ul-Lafz mastering:
+            # - On local Veena GPU: luminous room acoustics -> -16.0 LUFS loudnorm -> Soprano EQ over dry-vocal Golden Anchor
+            # - On Vercel Edge-TTS (`hi-IN-SwaraNeural`): dry-vocal spectral compensation EQ (~1.0 dB MAE) + limiter
+            from backend.local_indic_tts import is_local_indic_tts_available
+            _kavya_on_edge = (engine == "edge_tts") or (
+                engine in ("local_veena", "local_svara") and not is_local_indic_tts_available()
+            )
             assembled_audio = apply_kavya_signature_mastering(
                 segment=assembled_speech,
                 emotion_key=resolved_emotion,
@@ -2426,6 +2444,7 @@ async def synthesize_shayari_pipeline(
                 pitch_hz=effective_pitch,
                 apply_loudnorm=True,
                 reciter_style=reciter_style,
+                engine_backend=("edge_tts" if _kavya_on_edge else "local_veena"),
             )
         else:
             if acoustic_profile != "close_mic_intimate" and not is_cloned_req:

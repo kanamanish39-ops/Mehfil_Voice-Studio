@@ -33,6 +33,7 @@ from backend.emotion_engine import (
     get_emotion_sample_line,
     compute_emotion_prosody,
     compute_kavya_signature_prosody,
+    calibrate_kavya_edge_tts_prosody,
     get_kavya_signature_pause_timings,
     apply_kavya_signature_mastering,
     find_emotion_clone_clip,
@@ -1447,6 +1448,7 @@ async def generate_voice_preview(
                     l_pitch = line_prosody.pitch_str
                     l_vol = getattr(line_prosody, "vol_str", "+0%")
                     l_affect = getattr(line_prosody, "affect", None)
+                l_rate, l_pitch = calibrate_kavya_edge_tts_prosody(l_rate, l_pitch)
             elif is_kavya_mehfil_preview:
                 k_p_num, _ = KAVYA_PROFILE.pitch_for_misra(is_misra_e_sani=is_sani)
                 line_prosody = compute_emotion_prosody(
@@ -1680,6 +1682,7 @@ async def generate_voice_preview(
             pitch_hz=final_pitch,
             apply_loudnorm=True,
             reciter_style=kwargs.get("reciter_style"),
+            engine_backend=("edge_tts" if engine == "edge_tts" else "local_veena"),
         )
     elif is_kavya_mehfil_preview:
         mastered = apply_kavya_mehfil_mastering(processed)

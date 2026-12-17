@@ -45,8 +45,10 @@ class TestLockedVoiceAndPhonetics(unittest.TestCase):
         anchors_path = os.path.join(ROOT_DIR, "backend", "veena_anchors.json")
         with open(anchors_path, "r", encoding="utf-8") as fh:
             anchors = json.load(fh)
-        self.assertEqual(len(anchors["kavya"]["snac"]), 189)
-        self.assertAlmostEqual(float(anchors["kavya"]["f0"]), 230.8, places=1)
+        self.assertEqual(len(anchors["kavya"]["snac"]), 175)
+        self.assertAlmostEqual(float(anchors["kavya"]["f0"]), 208.7, places=1)
+        self.assertIn("गुज़ारिशों", anchors["kavya"]["text"])
+        self.assertIn("वक़्त", anchors["kavya"]["text"])
         self.assertEqual(len(anchors["agastya"]["snac"]), 217)
         self.assertAlmostEqual(float(anchors["agastya"]["f0"]), 111.6, places=1)
 
