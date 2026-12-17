@@ -863,9 +863,9 @@ window.unlockIosAudioSynchronously = unlockIosAudioSynchronously;
 // Locked Default Studio Theme (Dastangoi Ivory)
 // =========================================================================
 function initStudioTheme() {
-  document.documentElement.setAttribute("data-studio-theme", "dastangoi-ivory");
   try {
-    localStorage.removeItem("mehfil_studio_theme");
+    const theme = localStorage.getItem("mehfil_studio_theme") || "dastangoi-ivory";
+    document.documentElement.setAttribute("data-studio-theme", theme);
   } catch (e) {}
 }
 

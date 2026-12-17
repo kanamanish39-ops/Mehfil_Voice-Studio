@@ -8,6 +8,13 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Mehfil Studio">
+  <meta name="description" content="Turn Hindi and Urdu poetry into expressive voiceovers, shareable poetry cards, and Reels with Mehfil Voice Studio.">
+  <link rel="canonical" href="https://mehfilvoicestudio.com/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://mehfilvoicestudio.com/">
+  <meta property="og:title" content="Mehfil Voice Studio — Hindi &amp; Urdu Poetry Recitation">
+  <meta property="og:description" content="Create expressive Hindi and Urdu poetry voiceovers, cards, and Reels.">
+  <meta name="twitter:card" content="summary">
   <title>Mehfil Voice Studio — Hindi &amp; Urdu Poetry Recitation Studio</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
@@ -15,8 +22,8 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220%22%20%22100%22%20%22100%22><text y=%22.9em%22 font-size=%2290%22>📜</text></svg>">
   <script>
     (function(){try{
-      localStorage.removeItem("mehfil_studio_theme");
-      document.documentElement.setAttribute("data-studio-theme","dastangoi-ivory");
+      var theme=localStorage.getItem("mehfil_studio_theme")||"dastangoi-ivory";
+      document.documentElement.setAttribute("data-studio-theme",theme);
       var emo=localStorage.getItem("mehfil_emotion");
       if(emo){document.documentElement.setAttribute("data-studio-emotion",emo);}
     }catch(_){}})();
@@ -27,33 +34,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600;700&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;0,900;1,600;1,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
   
-  <!-- Tailwind CSS CDN with Cultural-Luxury & Parchment Compat Palette -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            canvas: '#EFE5D8',
-            creamcard: '#FAF6EE',
-            inputwell: '#F2E8DA',
-            bordercolor: '#D6C7B2',
-            sepia: {
-              DEFAULT: '#9A3412',
-              dark: '#7C2D12',
-              light: '#C2410C'
-            },
-            ochre: '#B45309',
-            ink: {
-              DEFAULT: '#1F1A17',
-              espresso: '#4A3D33',
-              muted: '#7A6858'
-            }
-          }
-        }
-      }
-    }
-  </script>
+  <link rel="stylesheet" href="/static/tailwind.css?v=1">
   <link rel="stylesheet" href="/static/style.css?v=14.0">
 </head>
 <body class="min-h-dvh studio-cockpit-body flex flex-col overflow-x-clip antialiased">
@@ -190,6 +171,13 @@
 
   <!-- Main Zen Studio Canvas: Full-Width Illuminated Poetry Folio -->
   <main class="flex-1 w-full mx-auto pl-3 sm:pl-5 lg:pl-6 pr-3 sm:pr-5 md:pr-24 lg:pr-28 pt-2.5 sm:pt-4 pb-2 md:pb-36 relative z-10 flex flex-col">
+
+    <section id="firstRunGuide" class="first-run-guide" aria-labelledby="firstRunTitle" hidden>
+      <div><p class="first-run-kicker">MEHFIL VOICE STUDIO</p><h2 id="firstRunTitle">Bring your poetry to life</h2>
+        <p>Write or paste a sher, choose a voice, then create a recitation or shareable card.</p></div>
+      <div class="first-run-actions"><button type="button" onclick="document.getElementById('shayariInput')?.focus(); document.getElementById('firstRunGuide')?.setAttribute('hidden','')">Start with your poetry</button>
+        <button type="button" class="first-run-dismiss" onclick="document.getElementById('firstRunGuide')?.setAttribute('hidden',''); try{localStorage.setItem('mehfil_first_run_seen','1')}catch(e){}">Explore the studio</button></div>
+    </section>
 
     <!-- ========================================================================= -->
     <!-- CENTERPIECE: Illuminated Poetry Folio (Full Available Workspace Width)    -->
@@ -2357,6 +2345,7 @@
   <audio id="wordPreviewPlayer" playsinline webkit-playsinline preload="metadata" class="hidden"></audio>
 
   <script src="/static/app.js?v=16.6" defer></script>
+  <script>try{if(!localStorage.getItem('mehfil_first_run_seen'))document.getElementById('firstRunGuide')?.removeAttribute('hidden')}catch(e){}</script>
   <script src="/static/saas_studio.js?v=2.9" defer></script>
   <script src="/static/script_studio.js?v=1.5" defer></script>
   <script src="/static/ime_keyboard.js?v=1.4" defer></script>
