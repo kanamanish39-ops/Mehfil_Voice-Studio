@@ -33,12 +33,12 @@ from backend.processor import (
 # Compiler A: XTTS-v2 Devanagari Phonetic Lexicon (Dhruv & Local Clones)
 # ---------------------------------------------------------------------------
 XTTS_DEVANAGARI_MAP: Dict[str, str] = {
-    "महफ़िल": "मेहफिल",
+    "महफ़िल": "मेहफ़िल",
     "महफिल": "मेहफिल",
     "मोहताज": "मोह्ताज",
-    "मोहताज़": "मोह्ताज",
+    "मोहताज़": "मोह्-ताज़",
     "मोहताजी": "मोह्ताजी",
-    "मोहताज़ी": "मोह्ताजी",
+    "मोहताज़ी": "मोह्-ताज़ी",
     "एहसास": "एहसास",
     "अहसास": "एहसास",
     "एहसासों": "एहसासों",
@@ -55,7 +55,7 @@ XTTS_DEVANAGARI_MAP: Dict[str, str] = {
     "बे-रह्म": "बेरेह्म",
     "बेरेहम": "बेरेह्म",
     "बेरेह्म": "बेरेह्म",
-    "दफ़न": "दफ्न",
+    "दफ़न": "दफ़्न",
     "दफन": "दफ्न",
     "जज़्बात": "जज़बात",
     "जज्बात": "जज्बात",
@@ -66,19 +66,19 @@ XTTS_DEVANAGARI_MAP: Dict[str, str] = {
     "जिंदगी": "जिन्दगी",
     "इंतज़ार": "इंतिज़ार",
     "इंतजार": "इंतिजार",
-    "ग़ुरूर": "गुरूर",
+    "ग़ुरूर": "ग़ुरूर",
     "गुरूर": "गुरूर",
-    "क़िस्मत": "किस्मत",
+    "क़िस्मत": "क़िस्मत",
     "किस्मत": "किस्मत",
-    "वक़्त": "वक्त",
+    "वक़्त": "वक़्त",
     "बयाँ": "बयान",
     "दर्द-ए-दिल": "दर्दे दिल",
-    "शब-ए-ग़म": "शबे गम",
-    "महफ़िल-ए-शब": "मेहफिले शब",
+    "शब-ए-ग़म": "शबे ग़म",
+    "महफ़िल-ए-शब": "मेहफ़िले शब",
     "अंदाज़-ए-बयाँ": "अंदाज़े बयान",
-    "ग़ज़ल": "गज़ल",
-    "ग़ज़लें": "गज़लें",
-    "ग़ज़लों": "गज़लों",
+    "ग़ज़ल": "ग़ज़ल",
+    "ग़ज़लें": "ग़ज़लें",
+    "ग़ज़लों": "ग़ज़लों",
     "मंज़िल": "मंज़िल",
     "मंज़िलें": "मंज़िलें",
     "मंज़िलों": "मंज़िलों",
@@ -157,10 +157,10 @@ XTTS_DEVANAGARI_MAP: Dict[str, str] = {
 # Compiler B: Dilli-Awadhi Lehja (Jay) vs Sahityik Hindi (Madhur / Swara)
 # ---------------------------------------------------------------------------
 JAY_DILLI_AWADHI_MAP: Dict[str, str] = {
-    "महफ़िल": "मेह्फिल",
+    "महफ़िल": "मेहफ़िल",
     "महफिल": "मेह्फिल",
     "मोहताज": "मोह्ताज",
-    "मोहताज़": "मोह्ताज",
+    "मोहताज़": "मोह्ताज़",
     "मोहताजी": "मोह्ताजी",
     "एहसास": "एहसास",
     "अहसास": "एहसास",
@@ -185,8 +185,8 @@ JAY_DILLI_AWADHI_MAP: Dict[str, str] = {
     "ज़ख़्म": "ज़ख़्म्",
     "जख्म": "जख़्म्",
     "दर्द-ए-दिल": "दर्दे दिल",
-    "शब-ए-ग़म": "शबे गम",
-    "महफ़िल-ए-शब": "मेहफिले शब",
+    "शब-ए-ग़म": "शबे ग़म",
+    "महफ़िल-ए-शब": "मेहफ़िले शब",
     "अंदाज़-ए-बयाँ": "अंदाज़े बयाँ",
     "बयाँ": "बयान",
 }
@@ -1052,7 +1052,7 @@ VEENA_URDU_DEVANAGARI_MAP: Dict[str, str] = {
     "ज़ीरो": "zero",
     "जग": "जग",
     "जैम": "जैम",
-    "वक़्त": "वक्त",
+    "वक़्त": "वक़्त",
     "बयाँ": "बयान",
     "वो ही": "वोह ही",
     "वो हीं": "वोह हीं",
@@ -1102,7 +1102,7 @@ def _convert_hinglish_segments(clean: str) -> str:
     return re.sub(r"\b[a-zA-Z]+\b", _mixed_tok, out)
 
 
-def compile_local_indic_script(text: str, add_terminal_stop: bool = True, strip_q_conjunct: bool = True) -> str:
+def compile_local_indic_script(text: str, add_terminal_stop: bool = True, strip_q_conjunct: bool = False) -> str:
     """
     Compiler E: Local Multilingual GPU Models (Veena & Svara-TTS v1).
     - Supports pure Hindi (Devanagari), pure Urdu (Perso-Arabic), Hinglish (Roman),
@@ -1138,7 +1138,10 @@ def compile_local_indic_script(text: str, add_terminal_stop: bool = True, strip_
         "\u0959": "\u0916\u093c",  # ख़
         "\u095a": "\u0917\u093c",  # ग़
         "\u095b": "\u091c\u093c",  # ज़
+        "\u095c": "\u0921\u093c",  # ड़
+        "\u095d": "\u0922\u093c",  # ढ़
         "\u095e": "\u092b\u093c",  # फ़
+        "\u095f": "\u092f\u093c",  # य़
     }))
 
     # Restore authentic Urdu nuqtas (ज़, फ़) and smooth conversational izafat compounds
@@ -1169,20 +1172,20 @@ def compile_local_indic_script(text: str, add_terminal_stop: bool = True, strip_
         compiled,
     )
 
-    # Preserve crisp ज़ (/z/) and फ़ (/f/) nuqtas for authentic Urdu talaffuz, while folding
-    # क़/ख़/ग़ to standard क/ख/ग (which avoids Veena GGUF BPE artifacts like वक्रत/कड़म/घजल).
-    compiled = re.sub(r"(?<=[\u0915\u0916\u0917])\u093c", "", compiled)
+    # Keep every phonemic nuqta intact for the local tokenizer.
     compiled = compiled.translate(str.maketrans({
-        "\u0958": "\u0915",  # क़ -> क
-        "\u0959": "\u0916",  # ख़ -> ख
-        "\u095a": "\u0917",  # ग़ -> ग
+        "\u0958": "\u0915\u093c",  # क़
+        "\u0959": "\u0916\u093c",  # ख़
+        "\u095a": "\u0917\u093c",  # ग़
         "\u095b": "\u091c\u093c",  # ज़ canonical NFC
+        "\u095c": "\u0921\u093c",  # ड़
+        "\u095d": "\u0922\u093c",  # ढ़
         "\u095e": "\u092b\u093c",  # फ़ canonical NFC
+        "\u095f": "\u092f\u093c",  # य़
     }))
     # Prevent Veena/Svara BPE from fusing anusvara + hard-J ('ंज') before orphan nuqta ('़')
     compiled = re.sub(r"\u0902(?=\u091c\u093c)", "\u0928\u094d", compiled)
-    if strip_q_conjunct:
-        compiled = compiled.replace("\u0958\u094d", "\u0915\u094d").replace("\u0915\u093c\u094d", "\u0915\u094d")
+    # `strip_q_conjunct` remains accepted for backwards compatibility; it never deletes nuqtas.
     # Preserve 'क़यामत' nuqta (prevents BPE slurring 'कयामत' -> 'क्यामत') & isolate 'सर्द आह' breath
     compiled = re.sub(r"कयामत(?=[\s।,!?]|$)", "क़यामत", compiled)
     compiled = re.sub(r"सर्द\s+आह", "सर्द, आह", compiled)
@@ -1333,7 +1336,7 @@ def select_compiler_for_voice(
 @lru_cache(maxsize=4096)
 def _cached_compile(text: str, compiler_key: str, is_misra_e_sani: bool) -> str:
     if compiler_key == "indic_veena":
-        return compile_local_indic_script(text, add_terminal_stop=True, strip_q_conjunct=True)
+        return compile_local_indic_script(text, add_terminal_stop=True, strip_q_conjunct=False)
     if compiler_key == "indic_svara":
         return compile_local_indic_script(text, add_terminal_stop=True, strip_q_conjunct=False)
     if compiler_key == "xtts_v2":

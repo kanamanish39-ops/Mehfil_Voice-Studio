@@ -478,16 +478,24 @@ def compile_for_voice_accent(word: str, cache_entry: Dict[str, Any], voice_meta:
 
     if engine in ("local_veena", "local_svara"):
         # Local Veena/Svara: preserve crisp ज़ (/z/) & फ़ (/f/) Urdu nuqta forms cleanly
-        # while avoiding broken क़्त / ख़ clusters and word-final halants.
+        # while preserving every nuqta and avoiding word-final halants.
         src_val = cache_entry.get("dev") or cache_entry.get("xtts") or ""
         if src_val:
             dev_text = re.sub(r"्(?=[\s।,!?।\.\-]|$)", "", src_val)
             dev_text = re.sub(r"्$", "", dev_text)
-            dev_text = re.sub(r"(?<=[\u0915\u0916\u0917])\u093c", "", dev_text)
             return dev_text
 
     if use_xtts:
         out_val = cache_entry.get("xtts") or cache_entry.get("dev") or word
+        dev_val = cache_entry.get("dev") or ""
+        if dev_val and re.search(r"[\u0900-\u097F]", dev_val) and re.search(r"[\u0900-\u097F]", out_val):
+            target_nuqtas = DEFAULT_CLEANER.nuqta_inventory(dev_val)
+            output_nuqtas = DEFAULT_CLEANER.nuqta_inventory(out_val)
+            if any(
+                output_nuqtas.get(sound, 0) < target_nuqtas.get(sound, 0)
+                for sound in ("qa", "kha", "gha", "za", "dda", "ddha", "fa")
+            ):
+                out_val = dev_val
         if re.search(r"[a-zA-Z\u0600-\u06FF]", out_val):
             from backend.phonetic_trainer import apply_kavya_trained_phonetics
             out_val = apply_kavya_trained_phonetics(out_val, target_compiler="xtts_v2")

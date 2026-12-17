@@ -88,9 +88,9 @@ _RAW_NUQTA_PROMPTS: List[Tuple[str, str]] = [
     ("whispering", "ख़ामोश पत्तों की सरसराहट में किसी का पैग़ाम है... सुनसान बाग़ में, पुरानी ख़्वाहिशें जाग उठी हैं।"),
     ("calm", "नीले फ़लक तले ख़ामोश गुफ़्तगू चली... दिल के तमाम फ़ैसले, इत्मीनान से हो गए।"),
     ("angry", "मज़ाक़ समझ रखा था हमारी शराफ़त को... अब जवाब, पूरे वक़ार और क़ायदे से मिलेगा!"),
-    ("excited", "फ़तह के परचम फ़लक पे लहरा रहे हैं... मेहनत और ज़िद का, आज मीठा फल मिला है!"),
-    ("friendly", "ग़म को ज़रा किनारे रखिए जनाब... आज तो सिर्फ़ ख़ुशियों और नज़्मों का दौर चलेगा।"),
-    ("narration", "शब-ए-ग़म ढलने को है... सहर की पहली किरण में, नई मंज़िल का नज़ारा साफ दिखाई देता है।"),
+    ("sad", "सड़क के मोड़ पर लड़ाई नहीं, दुआ थी... दौड़ते क़दमों ने, ख़्वाब की मंज़िल तक राह बदली।"),
+    ("romantic", "पढ़ाई की राह पर बूढ़ी आँखें भी बढ़ीं... बेहया हँसी ने, ज़माने की रोशनी भी फीकी कर दी।"),
+    ("calm", "चढ़ाई से लौटकर, पढ़ाई ने फिर बुलाया... बढ़ते क़दमों की लड़ाई में, फ़ैसला ज़माने ने नहीं, हौसले ने किया।"),
 ]
 
 # High-frequency Urdu/Persian roots in Devanagari that REQUIRE nuqta before training
@@ -302,6 +302,8 @@ def audit_and_prepare_dataset(
     target_sr: int = 22050,
     output_dir: Optional[Path] = None,
     write_clean_metadata: bool = True,
+    minimum_phoneme_occurrences: int = 5,
+    minimum_phoneme_samples: int = 2,
 ) -> Dict[str, Any]:
     """
     Scans `metadata.csv` and `.wav` files in `dataset_dir`, enforces NFC + intact
@@ -319,12 +321,20 @@ def audit_and_prepare_dataset(
     missing_nuqta_warnings: List[Dict[str, Any]] = []
     audio_stats: List[Dict[str, Any]] = []
     total_nuqta_chars = 0
+    phoneme_names = ("qa", "kha", "gha", "za", "dda", "ddha", "fa")
+    nuqta_phoneme_counts = {sound: 0 for sound in phoneme_names}
+    nuqta_phoneme_samples = {sound: 0 for sound in phoneme_names}
 
     for line_no, (audio_ref, transcript) in enumerate(rows, start=1):
         cleaned = DEFAULT_CLEANER.clean(transcript)
         nfc_raw = unicodedata.normalize("NFC", transcript or "").strip()
         is_nfc_clean = (cleaned == nfc_raw) and bool(cleaned)
         total_nuqta_chars += cleaned.count(COMBINING_NUQTA)
+        inventory = DEFAULT_CLEANER.nuqta_inventory(cleaned)
+        for sound in phoneme_names:
+            occurrences = inventory.get(sound, 0)
+            nuqta_phoneme_counts[sound] += occurrences
+            nuqta_phoneme_samples[sound] += int(occurrences > 0)
 
         missing = find_missing_nuqta_words(cleaned)
         if missing:
@@ -365,16 +375,27 @@ def audit_and_prepare_dataset(
             encoding="utf-8",
         )
 
+    phoneme_coverage_gaps = {
+        sound: {"occurrences": nuqta_phoneme_counts[sound], "samples": nuqta_phoneme_samples[sound]}
+        for sound in phoneme_names
+        if nuqta_phoneme_counts[sound] < minimum_phoneme_occurrences
+        or nuqta_phoneme_samples[sound] < minimum_phoneme_samples
+    }
+
     return {
         "total_rows": len(rows),
         "clean_rows": len(clean_rows),
         "flagged_rows": len(missing_nuqta_warnings),
         "total_nuqta_chars": total_nuqta_chars,
+        "nuqta_phoneme_counts": nuqta_phoneme_counts,
+        "nuqta_phoneme_samples": nuqta_phoneme_samples,
+        "phoneme_coverage_minimum": {"occurrences": minimum_phoneme_occurrences, "samples": minimum_phoneme_samples},
+        "phoneme_coverage_gaps": phoneme_coverage_gaps,
         "missing_nuqta_warnings": missing_nuqta_warnings,
         "audio_files_processed": len(audio_stats),
         "audio_stats": audio_stats,
         "issues": issues,
-        "ready_for_training": (len(issues) == 0 and len(missing_nuqta_warnings) == 0 and len(rows) > 0),
+        "ready_for_training": (len(issues) == 0 and len(missing_nuqta_warnings) == 0 and not phoneme_coverage_gaps and len(rows) > 0),
     }
 
 

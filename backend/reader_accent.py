@@ -324,8 +324,8 @@ XTTS_SPOKEN_RULES: List[Tuple[re.Pattern, str]] = [
     _d_word("सजदा|सज्दा|सज्-दा", "सज्दा"),
     _d_word("सजदे|सज्दे", "सज्दे"),
     _d_word("सजदों|सज्दों", "सज्दों"),
-    _d_word("महफ़िल", "मेहफिल"),
-    _d_word("महफ़िले|मेहफ़िले", "मेहफिले"),
+    _d_word("महफ़िल", "मेहफ़िल"),
+    _d_word("महफ़िले|मेहफ़िले", "मेहफ़िले"),
     _d_word("मुहताज|मुह्ताज|मोहताज|मोह्ताज", "मोह्ताज"),
     _d_word("मुहताजी|मुह्ताजी|मोहताजी|मोह्ताजी", "मोह्ताजी"),
     _d_word("मुहताजों|मुह्ताजों|मोहताजों|मोह्ताजों", "मोह्ताजों"),
@@ -343,17 +343,17 @@ XTTS_SPOKEN_RULES: List[Tuple[re.Pattern, str]] = [
     _d_word("नब्ज़", "नब्ज़"),
     _d_word("नब्ज", "नब्ज"),
     _d_word("नज़र", "नज़र"),
-    _d_word("दफ़न|दफ़्न", "दफ्न"),
+    _d_word("दफ़न|दफ़्न", "दफ़्न"),
     _d_word("ज़िद", "ज़िद्द"),
     _d_word("ज़िंदगी", "ज़िन्दगी"),
     _d_word("इंतज़ार", "इंतिज़ार"),
-    _d_word("वक़्त", "वक्त"),
+    _d_word("वक़्त", "वक़्त"),
     _d_word("बयाँ", "बयान"),
-    _d_word("ख़्वाब", "ख्वाब"),
-    _d_word("ख़ामोशी", "खामोशी"),
-    _d_word("इश्क़", "इश्क"),
-    _d_word("ग़ुरूर", "गुरूर"),
-    _d_word("ग़ज़ल", "गज़ल"),
+    _d_word("ख़्वाब", "ख़्वाब"),
+    _d_word("ख़ामोशी", "ख़ामोशी"),
+    _d_word("इश्क़", "इश्क़"),
+    _d_word("ग़ुरूर", "ग़ुरूर"),
+    _d_word("ग़ज़ल", "ग़ज़ल"),
 ]
 
 # Calibrated Indian-Phonetic Roman Spelling Map for Hinglish (en-IN-*) voices.
@@ -956,8 +956,6 @@ def prepare_professional_reading(
     elif compiler_key in ("indic_veena", "indic_svara"):
         script_type = "hindi"
         spoken, _ = compile_phonetics_for_model(fixed_line, voice_meta, is_misra_e_sani=is_misra_e_sani)
-        if compiler_key == "indic_veena":
-            spoken = spoken.replace("\u0958\u094d", "\u0915\u094d").replace("\u0915\u093c\u094d", "\u0915\u094d")
     elif compiler_key == "xtts_v2":
         script_type = "hindi"
         hindi_buf, _ = compile_phonetics_for_model(fixed_line, voice_meta, effective_engine="XTTS-v2-Clone", is_misra_e_sani=is_misra_e_sani)
