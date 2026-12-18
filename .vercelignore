@@ -1,0 +1,41 @@
+# Environment secrets & local runtime config (never upload to Vercel builds)
+.env
+.env.*
+!.env.example
+
+# Python virtualenvs & caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local GPU models, voice cloning weights & RVC tooling (desktop-only)
+tools/
+data/rvc_models/
+data/conditioned_voices/
+data/voice_latents/
+data/previews/
+
+# Local dev helpers, backups, tests & scratch artifacts
+tests/
+backups/
+scratch/
+.system_generated/
+.vscode/
+run_server.bat
+pyrefly.toml
+README.md
+*.log
+
+# Generated media outputs (staged on /tmp or Cloudflare R2 in production)
+exports/*
+static/output/*
+temp/
+outputs/
+
+# OS metadata
+.DS_Store
+Thumbs.db

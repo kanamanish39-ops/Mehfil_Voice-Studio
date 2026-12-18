@@ -117,6 +117,17 @@ _FAVICON_SVG = (
 
 
 # Smart cache separation & baseline security headers
+_USER_SCOPED_API_PREFIXES = (
+    "/api/auth/",
+    "/api/instagram/",
+    "/api/youtube/",
+    "/api/whatsapp/",
+    "/api/facebook/",
+    "/api/r2/",
+    "/api/media/",
+    "/api/posts",
+)
+
 @app.middleware("http")
 async def apply_cache_and_security_headers(request: Request, call_next):
     response = await call_next(request)
@@ -127,11 +138,13 @@ async def apply_cache_and_security_headers(request: Request, call_next):
     if path == "/":
         response.headers["Cache-Control"] = "no-cache, must-revalidate"
     elif path == "/api/health":
-        response.headers["Cache-Control"] = "public, s-maxage=60, stale-while-revalidate=300"
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
     elif request.method in ("GET", "HEAD") and path in _PUBLIC_CACHEABLE_API_PATHS:
         response.headers["Cache-Control"] = "public, s-maxage=3600, stale-while-revalidate=86400"
     elif path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+        if path.startswith(_USER_SCOPED_API_PREFIXES):
+            response.headers["Vary"] = "Cookie"
     elif path.startswith("/static/output/") or path.startswith("/exports/"):
         response.headers["Cache-Control"] = "private, max-age=600"
     elif path.startswith("/static/"):
@@ -247,11 +260,18 @@ async def serve_favicon():
 @app.api_route("/api/health", methods=["GET", "HEAD"])
 async def api_health():
     """Lightweight health check for uptime probes and edge verification."""
+    from backend.services.r2_storage import is_r2_configured
+
     soundscapes = get_available_soundscapes()
     ready_bgm = sum(1 for s in soundscapes if s.get("id") != "none" and s.get("exists"))
+    r2_ok = is_r2_configured()
     return {
+        "ok": True,
         "status": "ok",
         "service": "Mehfil Voice Studio",
+        "region": os.environ.get("VERCEL_REGION") or "bom1",
+        "mode": "vercel-r2" if r2_ok else "vercel-tmp",
+        "r2Configured": r2_ok,
         "ffmpeg_installed": bool(FFMPEG_PATH),
         "soundscapes_ready": ready_bgm,
         "soundscapes_catalog": max(0, len(SOUNDSCAPE_CATALOG) - 1),
@@ -906,6 +926,9 @@ async def download_file(filename: str, name: Optional[str] = Query(None, descrip
         media_type=media_type,
         filename=out_name
     )
+
+from backend.routers.publish_oauth import router as publish_oauth_router
+app.include_router(publish_oauth_router)
 
 if __name__ == "__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

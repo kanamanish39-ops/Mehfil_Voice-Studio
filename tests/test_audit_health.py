@@ -77,9 +77,13 @@ def test_http_routes_headers_and_security():
         r_health = client.get("/api/health")
         assert r_health.status_code == 200
         hdata = r_health.json()
+        assert hdata["ok"] is True
         assert hdata["status"] == "ok"
+        assert hdata["region"] == "bom1"
+        assert hdata["mode"] in ("vercel-r2", "vercel-tmp")
+        assert isinstance(hdata["r2Configured"], bool)
         assert hdata["soundscapes_ready"] == hdata["soundscapes_catalog"] == 9
-        assert "s-maxage=60" in r_health.headers.get("cache-control", "")
+        assert "no-store" in r_health.headers.get("cache-control", "")
 
         # Config: no ffmpeg_path leak, no-store header
         r_cfg = client.get("/api/config")

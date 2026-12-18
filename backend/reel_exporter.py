@@ -1,8 +1,9 @@
 """
-Mehfil Voice Studio - Local CPU-Fast .MP4 Reel Exporter
-=====================================================
-Renders 1080x1920 30fps H.264/AAC vertical Reels for Instagram Reels, YouTube Shorts,
-and Facebook Reels using FFmpeg, with optional synchronized live audio waveform overlay.
+Mehfil Voice Studio - Local & Serverless CPU-Fast .MP4 Reel Exporter
+===================================================================
+Renders 1080x1920 24fps H.264/AAC vertical Reels (superfast + faststart)
+for Instagram Reels, YouTube Shorts, and Facebook Reels using FFmpeg, with
+optional synchronized waveform overlay and Cloudflare R2 media staging.
 """
 
 from __future__ import annotations
@@ -68,13 +69,29 @@ def _decode_frame_data_url(frame_data_url: str, target_png: Path) -> None:
         raise ValueError(f"Could not decode image frame as PNG/JPEG/WEBP: {exc}") from exc
 
 
-def _resolve_audio_path(audio_url: str) -> Path:
-    """Safely maps /static/output/... or /exports/... URL to local audio file on disk."""
+def _resolve_audio_path(audio_url: str) -> tuple[Path, bool]:
+    """
+    Safely maps /static/output/..., /exports/..., or trusted Cloudflare R2 HTTPS URL
+    to a local audio file on disk. Returns (path, is_temp_download).
+    """
     raw = (audio_url or "").strip()
     if not raw:
         raise ValueError("audio_url is required to render a Reel MP4.")
 
-    parsed_path = urlparse(raw).path
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() in ("http", "https"):
+        from backend.services.r2_storage import is_allowed_staged_media_url
+        if not is_allowed_staged_media_url(raw):
+            raise ValueError("External audio_url is not permitted; must use local output or trusted Cloudflare R2 HTTPS domain.")
+        import requests
+        resp = requests.get(raw, timeout=30)
+        if resp.status_code != 200 or len(resp.content) < 128:
+            raise FileNotFoundError("Staged audio file could not be retrieved from Cloudflare R2.")
+        tmp_audio = EXPORTS_DIR / f"_tmp_r2_audio_{uuid.uuid4().hex[:10]}.mp3"
+        tmp_audio.write_bytes(resp.content)
+        return tmp_audio, True
+
+    parsed_path = parsed.path
     safe_name = Path(parsed_path).name
     if not safe_name or safe_name in (".", ".."):
         raise ValueError("Invalid audio_url filename.")
@@ -86,7 +103,7 @@ def _resolve_audio_path(audio_url: str) -> Path:
     ]
     for cand in candidates:
         if cand.is_file() and cand.stat().st_size > 128:
-            return cand
+            return cand, False
 
     raise FileNotFoundError(f"Master audio file '{safe_name}' not found on server. Please recite again.")
 
@@ -108,6 +125,8 @@ def export_reel_mp4(
     audio_url: str,
     accent_color: str = "#9A3412",
     include_waveform: bool = True,
+    seamless_loop: bool = False,
+    owner_user_id: str | None = None,
 ) -> Dict[str, Any]:
     """
     Combines a 1080x1920 canvas PNG frame with mastered 44.1kHz speech+BGM audio into a
@@ -116,7 +135,7 @@ def export_reel_mp4(
     from pydub import AudioSegment
 
     ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
-    audio_path = _resolve_audio_path(audio_url)
+    audio_path, is_temp_audio = _resolve_audio_path(audio_url)
     ff_color = _sanitize_ffmpeg_color(accent_color)
     audio_dur_sec = max(0.5, float(len(AudioSegment.from_file(str(audio_path)))) / 1000.0)
 
@@ -185,13 +204,58 @@ def export_reel_mp4(
             f"waveform={include_waveform} color={ff_color} time={elapsed:.2f}s"
         )
 
-        return {
+        result: Dict[str, Any] = {
             "success": True,
             "reel_url": f"/static/output/{out_internal_name}?v={ts_ms}",
             "download_url": f"/api/download/{out_internal_name}?name={friendly_name}",
             "filename": friendly_name,
             "file_size_bytes": size_bytes,
             "render_time_sec": round(elapsed, 2),
+            "storage_provider": "local_tmp",
         }
+
+        # Stage MP4 + EXIF-stripped 1080x1920 JPEG cover on Cloudflare R2 when configured
+        try:
+            from backend.services.r2_storage import (
+                build_user_r2_key,
+                is_r2_configured,
+                prepare_branded_card_image,
+                upload_media_bytes,
+            )
+            if is_r2_configured():
+                r2_owner = (owner_user_id or "studio").strip() or "studio"
+                mp4_key = build_user_r2_key(r2_owner, ext="mp4")
+                mp4_up = upload_media_bytes(
+                    out_path.read_bytes(),
+                    key=mp4_key,
+                    content_type="video/mp4",
+                )
+                result["storage_provider"] = mp4_up.get("storage_provider", "cloudflare_r2")
+                result["r2_key"] = mp4_up.get("key")
+                result["r2_url"] = mp4_up.get("url")
+                if mp4_up.get("public_https_ready") and mp4_up.get("url"):
+                    result["reel_url"] = mp4_up["url"]
+
+                cover_bytes, _, _ = prepare_branded_card_image(
+                    tmp_frame_path.read_bytes(),
+                    aspect_ratio="9:16",
+                    output_format="JPEG",
+                    apply_watermark=False,
+                )
+                cover_key = build_user_r2_key(r2_owner, ext="jpg")
+                cover_up = upload_media_bytes(
+                    cover_bytes,
+                    key=cover_key,
+                    content_type="image/jpeg",
+                )
+                if cover_up.get("public_https_ready") and cover_up.get("url"):
+                    result["cover_url"] = cover_up["url"]
+                    result["cover_key"] = cover_up.get("key")
+        except Exception as r2_exc:
+            print(f"[REEL-EXPORT] R2 staging skipped: {r2_exc}")
+
+        return result
     finally:
         tmp_frame_path.unlink(missing_ok=True)
+        if is_temp_audio:
+            audio_path.unlink(missing_ok=True)

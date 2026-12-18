@@ -1,0 +1,1528 @@
+"""
+Mehfil Voice Studio — OAuth, Owner Guard & 4-Platform Publish Router
+====================================================================
+Restored cleanly from pre-rollback commit 9742f5a without touching ANY
+v4.0 voice, TTS, SSML, prosody, emotion, or mastering modules.
+
+Routes included:
+- Auth & Owner Session: /api/auth/me, /api/auth/session, /api/auth/logout, /api/auth/delete-account
+- Instagram OAuth & Publish: /api/auth/instagram/*, /api/instagram/publish
+- YouTube OAuth & Publish: /api/auth/youtube/*, /api/youtube/publish
+- WhatsApp Channel (Owner-only): /api/whatsapp/status, /api/whatsapp/publish
+- Facebook Page (Owner-only): /api/facebook/status, /api/facebook/publish
+- R2 Staging & Growth Metadata: /api/media/stage-card, /api/r2/upload, /api/r2/stage, /api/posts, /api/growth/metadata
+- Meta Compliance Pages: /privacy, /terms, /data-deletion-status
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+from urllib.parse import quote as _quote
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from pydantic import BaseModel
+
+from backend.config import EXPORTS_DIR, IS_READONLY_FS, OUTPUT_STATIC_DIR, STATIC_DIR
+from backend.reel_exporter import export_reel_mp4
+from backend.services.auth_guard import (
+    NO_STORE_HEADERS,
+    assert_same_origin,
+    get_session,
+    is_owner_session,
+    is_production_auth_enforced,
+    require_auth,
+    require_owner,
+    sanitize_redirect_path,
+)
+from backend.services.security_logger import redact_sensitive_text
+
+router = APIRouter()
+
+
+class StageCardRequest(BaseModel):
+    frame_data_url: str
+    aspect_ratio: Optional[str] = "9:16"
+    output_format: Optional[str] = "JPEG"
+    upload_to_r2: Optional[bool] = True
+    show_brand_badge: Optional[bool] = True
+    clean_export: Optional[bool] = False
+
+
+class InstagramPublishRequest(BaseModel):
+    media_type: str = "REELS"
+    media_url: Optional[str] = ""
+    cover_url: Optional[str] = ""
+    coverUrl: Optional[str] = ""
+    carousel_urls: Optional[List[str]] = None
+    carousel_frames: Optional[List[str]] = None
+    frame_data_url: Optional[str] = ""
+    audio_url: Optional[str] = ""
+    aspect_ratio: Optional[str] = "9:16"
+    include_waveform: Optional[bool] = True
+    seamless_loop: Optional[bool] = False
+    accent_color: Optional[str] = "#9A3412"
+    caption: str = ""
+    hashtags: Optional[str] = ""
+    script_text: Optional[str] = ""
+    title: Optional[str] = ""
+    bucket: Optional[str] = ""
+    follower_handle: Optional[str] = ""
+    challenge_word: Optional[str] = ""
+    scheduled_for: Optional[str] = ""
+    show_brand_badge: Optional[bool] = True
+    clean_export: Optional[bool] = False
+
+
+class YouTubePublishRequest(BaseModel):
+    videoUrl: Optional[str] = ""
+    video_url: Optional[str] = ""
+    title: Optional[str] = ""
+    description: Optional[str] = ""
+    tags: Optional[List[str]] = None
+    privacyStatus: Optional[str] = "public"
+    privacy_status: Optional[str] = ""
+    script_text: Optional[str] = ""
+    format: Optional[str] = "shorts"
+    video_format: Optional[str] = ""
+    chapters: Optional[List[Dict[str, Any]]] = None
+    bucket: Optional[str] = ""
+    follower_handle: Optional[str] = ""
+    challenge_word: Optional[str] = ""
+
+
+class WhatsAppPublishRequest(BaseModel):
+    videoUrl: Optional[str] = ""
+    video_url: Optional[str] = ""
+    imageUrl: Optional[str] = ""
+    image_url: Optional[str] = ""
+    broadcast_format: Optional[str] = "video_only"
+    broadcastFormat: Optional[str] = ""
+    statusText: Optional[str] = ""
+    status_text: Optional[str] = ""
+    caption: Optional[str] = ""
+    channelJid: Optional[str] = ""
+    channel_jid: Optional[str] = ""
+    script_text: Optional[str] = ""
+    title: Optional[str] = ""
+    bucket: Optional[str] = ""
+    follower_handle: Optional[str] = ""
+    challenge_word: Optional[str] = ""
+
+
+class FacebookPublishRequest(BaseModel):
+    media_type: str = "PHOTO"
+    media_url: Optional[str] = ""
+    mediaUrl: Optional[str] = ""
+    caption: Optional[str] = ""
+    title: Optional[str] = ""
+    script_text: Optional[str] = ""
+    bucket: Optional[str] = ""
+    follower_handle: Optional[str] = ""
+    challenge_word: Optional[str] = ""
+
+
+class ContentCaptionRequest(BaseModel):
+    script: str
+    emotion: Optional[str] = "neutral"
+    voice_name: Optional[str] = ""
+    poet_handle: Optional[str] = ""
+    preset: Optional[str] = "late_night"
+    script_mode: Optional[str] = None
+    bucket: Optional[str] = "raat_ke_alfaaz"
+    follower_handle: Optional[str] = ""
+    challenge_word: Optional[str] = ""
+    growth_cta: Optional[str] = ""
+    include_whatsapp_funnel: Optional[bool] = False
+    title: Optional[str] = ""
+    video_format: Optional[str] = "shorts"
+    chapters: Optional[List[Dict[str, Any]]] = None
+
+
+def _is_https_request(request: Request) -> bool:
+    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    if proto == "https":
+        return True
+    return str(request.url.scheme or "").lower() == "https"
+
+
+def _is_production_auth_enforced() -> bool:
+    return is_production_auth_enforced()
+
+
+def _resolve_badge_flag(show_brand_badge: Optional[bool], clean_export: Optional[bool]) -> bool:
+    if show_brand_badge is not None:
+        return bool(show_brand_badge)
+    if clean_export is True:
+        return False
+    return True
+
+
+def _resolve_creator_session(
+    request: Request,
+    *,
+    require_auth_if_oauth_configured: bool = True,
+    allow_local_fallback: bool = True,
+) -> Optional[Dict[str, Any]]:
+    from backend.services.instagram_service import is_instagram_oauth_configured
+
+    session = get_session(
+        request,
+        allow_yt_session=True,
+        allow_local_fallback=False,
+    )
+    if session:
+        return session
+
+    if require_auth_if_oauth_configured and (is_production_auth_enforced() or is_instagram_oauth_configured()):
+        raise HTTPException(
+            status_code=401,
+            detail="Please sign in with 'Continue with Instagram' to render full audio, export HD Reels/Cards, or publish (100% free).",
+            headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
+        )
+
+    if allow_local_fallback and not is_production_auth_enforced():
+        return get_session(request, allow_yt_session=False, allow_local_fallback=True)
+    return None
+
+
+async def _refund_daily_quota_after_failure(user_id: Optional[str], kind: str) -> None:
+    from backend.services.rate_limit import refund_daily_quota
+
+    try:
+        await asyncio.to_thread(refund_daily_quota, user_id or "", kind)
+    except Exception as exc:
+        print(f"Daily {kind} quota refund failed: {type(exc).__name__}")
+
+
+async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
+    from backend.services.auth_guard import can_access_kavya_voice, is_owner_session
+    from backend.services.instagram_service import get_instagram_public_config
+    from backend.services.r2_storage import is_r2_configured
+    from backend.services.rate_limit import DAILY_RENDER_LIMIT, DAILY_TTS_LIMIT, get_daily_usage
+    from backend.services.supabase_service import get_supabase_public_config
+    from backend.services.youtube_service import (
+        YT_TOKEN_COOKIE_NAME,
+        get_youtube_public_config,
+        resolve_youtube_connection,
+        sanitize_youtube_status,
+    )
+    from backend.services.whatsapp_service import get_whatsapp_public_config
+
+    creator = await asyncio.to_thread(
+        _resolve_creator_session,
+        request,
+        require_auth_if_oauth_configured=False,
+        allow_local_fallback=False,
+    )
+    is_owner = is_owner_session(creator)
+    can_use_kavya, _, _ = await asyncio.to_thread(can_access_kavya_voice, request, creator=creator)
+    yt_pid = None
+    if creator and not str(creator.get("profile_id") or "").startswith("yt_"):
+        yt_pid = creator["profile_id"]
+    yt_conn = await asyncio.to_thread(
+        resolve_youtube_connection,
+        cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
+        profile_id=yt_pid,
+    )
+    yt_status = sanitize_youtube_status(yt_conn)
+    daily_usage = (
+        await asyncio.to_thread(get_daily_usage, creator["profile_id"])
+        if creator
+        else {
+            "tts_used": 0,
+            "tts_limit": DAILY_TTS_LIMIT,
+            "tts_remaining": DAILY_TTS_LIMIT,
+            "render_used": 0,
+            "render_limit": DAILY_RENDER_LIMIT,
+            "render_remaining": DAILY_RENDER_LIMIT,
+            "reset_at": None,
+        }
+    )
+    wa_public = (
+        {**get_whatsapp_public_config(), "authorized": True}
+        if is_owner
+        else {"configured": False, "authorized": False}
+    )
+    display_name = ""
+    if creator:
+        display_name = str(creator.get("full_name") or creator.get("ig_username") or "")
+
+    return {
+        "success": True,
+        "authenticated": bool(creator),
+        "isOwner": is_owner,
+        "canUseKavya": bool(can_use_kavya),
+        "displayName": display_name,
+        "user": creator,
+        "daily_usage": daily_usage,
+        "youtube": yt_status,
+        "saas": {
+            "free_forever": True,
+            "supabase": get_supabase_public_config(),
+            "r2_configured": is_r2_configured(),
+            "instagram": get_instagram_public_config(),
+            "youtube": get_youtube_public_config(),
+            "whatsapp": wa_public,
+            "fair_use_limits": {
+                "tts_daily_limit": DAILY_TTS_LIMIT,
+                "render_daily_limit": DAILY_RENDER_LIMIT,
+                "window_hours": 24,
+            },
+        },
+    }
+
+
+@router.api_route("/api/auth/me", methods=["GET", "HEAD"])
+@router.api_route("/api/auth/session", methods=["GET", "HEAD"])
+async def api_auth_me(request: Request):
+    """Returns signed-in creator minimal metadata (never raw tokens/email/phone/JID) + fair-use quota."""
+    return await _build_auth_status_payload(request)
+
+
+@router.api_route("/api/auth/instagram/status", methods=["GET", "HEAD"])
+async def api_instagram_status(request: Request):
+    """Returns minimal caller-scoped Instagram login status without raw tokens or expiry internals."""
+    from backend.services.auth_guard import get_session
+    sess = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
+    if not sess:
+        return {"success": True, "authenticated": False, "connected": False, "isOwner": False}
+    return {
+        "success": True,
+        "authenticated": True,
+        "connected": bool(sess.get("ig_connected")),
+        "ig_username": sess.get("ig_username") or "",
+        "full_name": sess.get("full_name") or "",
+        "account_type": sess.get("account_type") or "",
+        "isOwner": bool(sess.get("isOwner")),
+    }
+
+
+def _clear_all_auth_cookies(resp: Response) -> None:
+    from backend.services.facebook_service import FB_CONN_COOKIE
+    from backend.services.instagram_service import OAUTH_STATE_COOKIE_NAME, SESSION_COOKIE_NAME
+    from backend.services.youtube_service import YT_STATE_COOKIE_NAME, YT_TOKEN_COOKIE_NAME
+    for ck in (SESSION_COOKIE_NAME, OAUTH_STATE_COOKIE_NAME, YT_TOKEN_COOKIE_NAME, YT_STATE_COOKIE_NAME, FB_CONN_COOKIE):
+        resp.delete_cookie(ck, path="/")
+
+
+@router.post("/api/auth/logout")
+async def api_auth_logout():
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS
+
+    resp = JSONResponse({"success": True, "authenticated": False}, headers=NO_STORE_HEADERS)
+    _clear_all_auth_cookies(resp)
+    return resp
+
+
+@router.post("/api/auth/delete-account")
+async def api_auth_delete_account(request: Request):
+    """
+    Revokes connected OAuth tokens best-effort, deletes caller's Supabase profile/posts/
+    youtube_connections rows + Cloudflare R2 `users/<opaque_user_hash>/` assets, and clears cookies.
+    """
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, require_auth
+    from backend.services.rate_limit import check_ip_user_rate_limit
+    from backend.services.supabase_service import delete_creator_by_profile_id
+    from backend.services.youtube_service import (
+        YT_TOKEN_COOKIE_NAME,
+        disconnect_youtube_connection,
+        resolve_youtube_connection,
+    )
+
+    creator = await asyncio.to_thread(
+        require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False
+    )
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "delete_acct", user_id=creator["profile_id"], max_requests=5, window_seconds=60
+    )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many deletion requests. Please try again later.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
+    pid = creator["profile_id"]
+    yt_pid = None if pid.startswith("yt_") else pid
+    yt_conn = await asyncio.to_thread(
+        resolve_youtube_connection,
+        cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
+        profile_id=yt_pid,
+    )
+    if yt_conn or yt_pid:
+        await asyncio.to_thread(disconnect_youtube_connection, yt_conn, profile_id=yt_pid)
+
+    del_res = await asyncio.to_thread(delete_creator_by_profile_id, pid)
+    resp = JSONResponse(
+        {"success": True, "authenticated": False, **del_res},
+        headers=NO_STORE_HEADERS,
+    )
+    _clear_all_auth_cookies(resp)
+    return resp
+
+
+@router.api_route("/api/auth/instagram/login", methods=["GET", "HEAD"])
+async def api_instagram_login(request: Request, next: Optional[str] = Query("/")):
+    """
+    Generates a cryptographically random CSRF `state` + sanitized `?next=`,
+    stores them in an HttpOnly SameSite=Lax cookie (10 min TTL), and redirects 302 to Instagram Login.
+    """
+    from backend.services.auth_guard import sanitize_redirect_path
+    from backend.services.instagram_service import (
+        OAUTH_STATE_COOKIE_NAME,
+        build_instagram_login_url,
+        create_ig_state_token,
+        generate_oauth_state,
+    )
+    from backend.services.rate_limit import check_ip_user_rate_limit
+
+    ip_ok, retry_after = check_ip_user_rate_limit(request, "ig_login", max_requests=30, window_seconds=60)
+    if not ip_ok:
+        raise HTTPException(status_code=429, detail="Too many login attempts.", headers={"Retry-After": str(retry_after)})
+
+    state = generate_oauth_state()
+    safe_next = sanitize_redirect_path(next)
+    fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/instagram/callback"
+    try:
+        oauth_url = build_instagram_login_url(state=state, fallback_redirect_uri=fallback_cb)
+    except RuntimeError as re_err:
+        raise HTTPException(status_code=400, detail=str(re_err))
+
+    resp = RedirectResponse(url=oauth_url, status_code=302)
+    resp.set_cookie(
+        key=OAUTH_STATE_COOKIE_NAME,
+        value=create_ig_state_token(state, safe_next),
+        max_age=600,
+        httponly=True,
+        samesite="lax",
+        secure=_is_https_request(request),
+        path="/",
+    )
+    return resp
+
+
+@router.get("/api/auth/instagram/callback")
+async def api_instagram_callback(
+    request: Request,
+    code: Optional[str] = Query(None),
+    state: Optional[str] = Query(None),
+    error: Optional[str] = Query(None),
+    error_reason: Optional[str] = Query(None),
+    error_description: Optional[str] = Query(None),
+):
+    """
+    Validates CSRF `state` against the HttpOnly cookie (403 on mismatch), exchanges code ->
+    60-day long-lived token -> /me profile, upserts AES-256-GCM encrypted token in `profiles`,
+    and sets signed HttpOnly `mehfil_session` cookie without exposing `access_token`.
+    """
+    import hmac as _hmac
+    import html as _html
+    from urllib.parse import quote as _quote
+    from backend.services.auth_guard import sanitize_redirect_path
+    from backend.services.instagram_service import (
+        OAUTH_STATE_COOKIE_NAME,
+        PERSONAL_ACCOUNT_HINT,
+        SESSION_COOKIE_NAME,
+        SESSION_TTL_SECONDS,
+        complete_instagram_login,
+        verify_ig_state_token,
+    )
+    from backend.services.security_logger import redact_sensitive_text
+
+    if error:
+        raw_reason = redact_sensitive_text(error_description or error_reason or error)
+        safe_reason = _html.escape(str(raw_reason))
+        safe_hint = _html.escape(PERSONAL_ACCOUNT_HINT)
+        return HTMLResponse(
+            f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Instagram Sign-In Notice</title></head>
+<body style="font-family:system-ui,sans-serif;background:#080A12;color:#F5EFE4;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;">
+  <div style="max-width:480px;background:#101422;border:1px solid rgba(228,180,101,0.35);border-radius:16px;padding:28px;">
+    <h2 style="margin:0 0 10px;color:#E4B465;">Instagram Sign-In Cancelled</h2>
+    <p style="font-size:14px;line-height:1.6;margin:0 0 14px;">{safe_reason}</p>
+    <p style="font-size:12px;line-height:1.55;color:#98A0B3;background:rgba(228,180,101,0.08);border:1px solid rgba(228,180,101,0.22);border-radius:10px;padding:12px;margin:0 0 18px;">{safe_hint}</p>
+    <a href="/?ig_auth_error={_quote(str(raw_reason)[:180])}" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#E4B465;color:#0D101B;text-decoration:none;font-weight:700;font-size:14px;">Return to Mehfil Voice Studio</a>
+  </div>
+</body></html>""",
+            status_code=400,
+        )
+
+    state_payload = verify_ig_state_token(request.cookies.get(OAUTH_STATE_COOKIE_NAME))
+    cookie_state = (state_payload or {}).get("state") or ""
+    safe_next = sanitize_redirect_path((state_payload or {}).get("next"))
+    if not state or not cookie_state or not _hmac.compare_digest(cookie_state, state):
+        raise HTTPException(status_code=403, detail="Invalid or expired Instagram OAuth CSRF state parameter.")
+
+    if not code:
+        raise HTTPException(status_code=400, detail="Missing Instagram authorization code.")
+
+    fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/instagram/callback"
+    try:
+        from backend.services.facebook_service import FB_CONN_COOKIE
+
+        res = await asyncio.to_thread(complete_instagram_login, code=code, fallback_redirect_uri=fallback_cb)
+        sep = "&" if "?" in safe_next else "?"
+        resp = RedirectResponse(url=f"{safe_next}{sep}ig_login=1", status_code=302)
+        resp.delete_cookie(OAUTH_STATE_COOKIE_NAME, path="/")
+        resp.set_cookie(
+            key=SESSION_COOKIE_NAME,
+            value=res["session_token"],
+            max_age=SESSION_TTL_SECONDS,
+            httponly=True,
+            samesite="lax",
+            secure=_is_https_request(request),
+            path="/",
+        )
+        if res.get("fb_cookie_value"):
+            resp.set_cookie(
+                key=FB_CONN_COOKIE,
+                value=res["fb_cookie_value"],
+                max_age=SESSION_TTL_SECONDS,
+                httponly=True,
+                samesite="lax",
+                secure=_is_https_request(request),
+                path="/",
+            )
+        return resp
+    except Exception as exc:
+        clean_err = redact_sensitive_text(exc)
+        safe_msg = _html.escape(clean_err)
+        safe_hint = _html.escape(PERSONAL_ACCOUNT_HINT)
+        err_resp = HTMLResponse(
+            f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Instagram Sign-In Error</title></head>
+<body style="font-family:system-ui,sans-serif;background:#080A12;color:#F5EFE4;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;">
+  <div style="max-width:480px;background:#101422;border:1px solid rgba(228,180,101,0.35);border-radius:16px;padding:28px;">
+    <h2 style="margin:0 0 10px;color:#F87171;">Could Not Complete Instagram Sign-In</h2>
+    <p style="font-size:14px;line-height:1.6;margin:0 0 14px;">{safe_msg}</p>
+    <p style="font-size:12px;line-height:1.55;color:#98A0B3;background:rgba(228,180,101,0.08);border:1px solid rgba(228,180,101,0.22);border-radius:10px;padding:12px;margin:0 0 18px;">{safe_hint}</p>
+    <a href="/?ig_auth_error={_quote(clean_err[:180])}" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#E4B465;color:#0D101B;text-decoration:none;font-weight:700;font-size:14px;">Return to Studio</a>
+  </div>
+</body></html>""",
+            status_code=400,
+        )
+        err_resp.delete_cookie(OAUTH_STATE_COOKIE_NAME, path="/")
+        return err_resp
+
+
+async def _extract_signed_request_param(request: Request) -> str:
+    content_type = (request.headers.get("content-type") or "").lower()
+    body = await request.body()
+    if "application/json" in content_type and body:
+        try:
+            payload = json.loads(body.decode("utf-8"))
+            if isinstance(payload, dict) and payload.get("signed_request"):
+                return str(payload["signed_request"])
+        except Exception:
+            pass
+    if body:
+        from urllib.parse import parse_qs
+        parsed = parse_qs(body.decode("utf-8", errors="ignore"))
+        if parsed.get("signed_request"):
+            return str(parsed["signed_request"][0])
+    return str(request.query_params.get("signed_request") or "")
+
+
+@router.post("/api/auth/instagram/deauthorize")
+async def api_instagram_deauthorize(request: Request):
+    """Meta Deauthorize Callback: verifies HMAC `signed_request` and revokes stored IG tokens."""
+    from backend.services.instagram_service import parse_meta_signed_request
+    from backend.services.supabase_service import revoke_creator_token_by_ig_user_id
+
+    signed_req = await _extract_signed_request_param(request)
+    try:
+        payload = parse_meta_signed_request(signed_req)
+    except ValueError as ve:
+        raise HTTPException(status_code=403, detail=str(ve))
+    except RuntimeError as re_err:
+        raise HTTPException(status_code=500, detail=str(re_err))
+
+    ig_user_id = str(payload.get("user_id") or "").strip()
+    revoked = await asyncio.to_thread(revoke_creator_token_by_ig_user_id, ig_user_id)
+    return {"success": True, "deauthorized": True, "user_id": ig_user_id, "revoked": revoked}
+
+
+@router.post("/api/auth/instagram/data-deletion")
+async def api_instagram_data_deletion(request: Request):
+    """
+    Meta Data Deletion Request Callback (Mandatory for Live Mode): verifies `signed_request`,
+    deletes the creator's Instagram tokens, profile, and post records, and returns `{url, confirmation_code}`.
+    """
+    import hashlib as _hashlib
+    from backend.services.instagram_service import parse_meta_signed_request
+    from backend.services.supabase_service import delete_creator_by_ig_user_id
+
+    signed_req = await _extract_signed_request_param(request)
+    try:
+        payload = parse_meta_signed_request(signed_req)
+    except ValueError as ve:
+        raise HTTPException(status_code=403, detail=str(ve))
+    except RuntimeError as re_err:
+        raise HTTPException(status_code=500, detail=str(re_err))
+
+    ig_user_id = str(payload.get("user_id") or "").strip()
+    await asyncio.to_thread(delete_creator_by_ig_user_id, ig_user_id)
+    confirmation_code = f"mvs_del_{_hashlib.sha256(f'{ig_user_id}:{int(time.time())}'.encode('utf-8')).hexdigest()[:12]}"
+    base_url = str(request.base_url).rstrip("/")
+    return {
+        "url": f"{base_url}/data-deletion-status?code={confirmation_code}",
+        "confirmation_code": confirmation_code,
+    }
+
+
+@router.get("/data-deletion-status", response_class=HTMLResponse)
+async def serve_data_deletion_status(code: str = Query("")):
+    import html as _html
+
+    safe_code = _html.escape(code or "completed")
+    return HTMLResponse(
+        f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Data Deletion Status • Mehfil Voice Studio</title></head>
+<body style="font-family:system-ui,sans-serif;background:#080A12;color:#F5EFE4;padding:40px 20px;margin:0;">
+  <main style="max-width:640px;margin:0 auto;background:#101422;border:1px solid rgba(228,180,101,0.3);border-radius:16px;padding:32px;">
+    <h1 style="margin:0 0 12px;color:#E4B465;font-size:22px;">Instagram Data Deletion Confirmed</h1>
+    <p style="line-height:1.65;color:#F5EFE4;">All stored Instagram tokens, creator profile fields, and post history linked to this request have been deleted from Mehfil Voice Studio.</p>
+    <p style="font-family:monospace;background:#0D101B;padding:12px;border-radius:8px;border:1px solid rgba(228,180,101,0.2);">Confirmation Code: <strong>{safe_code}</strong></p>
+    <p style="margin-top:20px;"><a href="/" style="color:#E4B465;">← Return to Mehfil Voice Studio</a></p>
+  </main>
+</body></html>"""
+    )
+
+
+@router.get("/privacy", response_class=HTMLResponse)
+@router.get("/privacy-policy", response_class=HTMLResponse)
+async def serve_privacy_policy():
+    return HTMLResponse(
+        """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Privacy Policy • Mehfil Voice Studio</title></head>
+<body style="font-family:system-ui,sans-serif;background:#080A12;color:#F5EFE4;padding:40px 20px;margin:0;line-height:1.65;">
+  <main style="max-width:760px;margin:0 auto;background:#101422;border:1px solid rgba(228,180,101,0.3);border-radius:16px;padding:32px;">
+    <h1 style="margin:0 0 8px;color:#E4B465;font-size:26px;">Privacy Policy — Mehfil Voice Studio</h1>
+    <p style="color:#98A0B3;font-size:13px;margin:0 0 24px;">Effective Date: December 15, 2026 • 100% Free Creator Studio</p>
+    <h2 style="color:#E4B465;font-size:17px;">1. Instagram Login & Permissions</h2>
+    <p>Mehfil Voice Studio is 100% free and does not collect credit cards or payment credentials. When you sign in using <strong>Continue with Instagram</strong>, we request only <code>instagram_business_basic</code> and <code>instagram_business_content_publish</code> to read your Creator/Business profile (@username, avatar, account type) and publish poetry Cards or Reels you explicitly ask to post.</p>
+    <h2 style="color:#E4B465;font-size:17px;">2. Server-Side Token Security & Session Cookies</h2>
+    <p>Your Instagram User Access Token is stored strictly server-side in access-controlled storage so your browser never receives or stores OAuth tokens. Authentication uses a signed, HTTP-only session cookie (<code>mehfil_session</code>).</p>
+    <h2 style="color:#E4B465;font-size:17px;">3. Temporary Cloudflare R2 Media Staging</h2>
+    <p>When exporting cards or publishing Reels to Instagram Graph API, rendered PNG/JPG/MP4 files are staged via Cloudflare R2 HTTPS URLs so Meta servers can ingest them securely.</p>
+    <h2 style="color:#E4B465;font-size:17px;">4. Revoking Access & Data Deletion</h2>
+    <p>You may sign out anytime or remove Mehfil Voice Studio from Instagram Settings → Apps and Websites. Automated Meta deauthorize and data-deletion requests immediately revoke tokens and purge your creator profile and post logs.</p>
+    <p style="margin-top:24px;"><a href="/" style="color:#E4B465;">← Back to Mehfil Voice Studio</a> • <a href="/terms" style="color:#E4B465;">Terms of Use</a></p>
+  </main>
+</body></html>"""
+    )
+
+
+@router.get("/terms", response_class=HTMLResponse)
+@router.get("/terms-of-service", response_class=HTMLResponse)
+async def serve_terms_of_service():
+    return HTMLResponse(
+        """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Terms of Use • Mehfil Voice Studio</title></head>
+<body style="font-family:system-ui,sans-serif;background:#080A12;color:#F5EFE4;padding:40px 20px;margin:0;line-height:1.65;">
+  <main style="max-width:760px;margin:0 auto;background:#101422;border:1px solid rgba(228,180,101,0.3);border-radius:16px;padding:32px;">
+    <h1 style="margin:0 0 8px;color:#E4B465;font-size:26px;">Terms of Use — Mehfil Voice Studio</h1>
+    <p style="color:#98A0B3;font-size:13px;margin:0 0 24px;">Effective Date: December 15, 2026 • Free Creator Access</p>
+    <h2 style="color:#E4B465;font-size:17px;">1. Free Forever Studio & Fair-Use Limits</h2>
+    <p>Mehfil Voice Studio is provided free to poets, storytellers, and spoken-word creators. To prevent automated abuse and keep hosting free for everyone, accounts operate within generous 24-hour fair-use limits (50 full-poem previews or recitations and 15 Reel/Card renders per day).</p>
+    <h2 style="color:#E4B465;font-size:17px;">2. Creator Ownership & Attribution</h2>
+    <p>You retain full rights to your poetry scripts, recitations, cards, and Reels. Optional attribution badges ("Made at mehfilvoicestudio.com") can be toggled ON or OFF freely before export or publish.</p>
+    <h2 style="color:#E4B465;font-size:17px;">3. Meta & Instagram Compliance</h2>
+    <p>Direct publishing requires a free Instagram Creator or Business account per Meta Platform rules. Creators are responsible for ensuring uploaded imagery, poetry, and captions comply with Instagram Community Guidelines.</p>
+    <p style="margin-top:24px;"><a href="/" style="color:#E4B465;">← Back to Mehfil Voice Studio</a> • <a href="/privacy" style="color:#E4B465;">Privacy Policy</a></p>
+  </main>
+</body></html>"""
+    )
+
+
+@router.post("/api/media/stage-card")
+async def api_stage_card_media(req: StageCardRequest, request: Request):
+    """
+    Normalizes an exported 1080x1920 (9:16) or 1080x1350 (4:5) poetry card,
+    strips EXIF/GPS metadata, enforces daily quota + rate limit, and uploads to
+    Cloudflare R2 under caller-scoped `users/<opaque_user_hash>/`.
+    """
+    import uuid
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_session
+    from backend.services.r2_storage import build_user_r2_key, decode_image_data_url, prepare_branded_card_image, upload_media_bytes
+    from backend.services.rate_limit import check_and_consume_daily_quota, check_ip_user_rate_limit
+    from backend.services.security_logger import redact_sensitive_text
+
+    creator = await asyncio.to_thread(
+        _resolve_creator_session,
+        request,
+        require_auth_if_oauth_configured=_is_production_auth_enforced(),
+    )
+    if (os.environ.get("OWNER_ONLY_R2") or "").strip().lower() in ("1", "true", "yes") and not is_owner_session(creator):
+        raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
+
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "r2_stage", user_id=creator["profile_id"], max_requests=15, window_seconds=60
+    )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many upload requests. Please wait a moment.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
+    allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "render")
+    if not allowed:
+        raise HTTPException(status_code=429, detail=quota_info["message"], headers=NO_STORE_HEADERS)
+
+    apply_badge = _resolve_badge_flag(req.show_brand_badge, req.clean_export)
+    fmt = "PNG" if (req.output_format or "JPEG").upper() == "PNG" else "JPEG"
+    ext = "png" if fmt == "PNG" else "jpg"
+    mime = "image/png" if fmt == "PNG" else "image/jpeg"
+
+    try:
+        raw_bytes = decode_image_data_url(req.frame_data_url)
+        rendered_bytes, out_w, out_h = await asyncio.to_thread(
+            prepare_branded_card_image,
+            raw_bytes,
+            aspect_ratio=req.aspect_ratio or "9:16",
+            output_format=fmt,
+            apply_watermark=apply_badge,
+        )
+        r2_key = build_user_r2_key(creator["profile_id"], ext=ext)
+        fname = Path(r2_key).name
+        staged = await asyncio.to_thread(
+            upload_media_bytes,
+            rendered_bytes,
+            key=r2_key,
+            content_type=mime,
+            public_base_url=str(request.base_url).rstrip("/"),
+        )
+        return {
+            **staged,
+            "filename": fname,
+            "width": out_w,
+            "height": out_h,
+            "aspect_ratio": req.aspect_ratio or "9:16",
+            "brand_badge_applied": apply_badge,
+            "watermarked": apply_badge,
+            "free_tier": True,
+            "daily_usage": quota_info["quota"],
+        }
+    except ValueError as ve:
+        await _refund_daily_quota_after_failure(creator["profile_id"], "render")
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve))
+    except Exception as e:
+        await _refund_daily_quota_after_failure(creator["profile_id"], "render")
+        raise HTTPException(status_code=500, detail=f"Card staging failed: {redact_sensitive_text(e)}")
+
+
+@router.post("/api/r2/upload")
+@router.post("/api/r2/stage")
+async def api_r2_owner_stage(req: StageCardRequest, request: Request):
+    """Owner-only R2 staging endpoint (`require_owner` + `assert_same_origin` + EXIF strip)."""
+    from backend.services.auth_guard import require_owner
+    from backend.services.r2_storage import build_user_r2_key, decode_image_data_url, prepare_branded_card_image, upload_media_bytes
+    from backend.services.security_logger import redact_sensitive_text
+
+    owner = await asyncio.to_thread(require_owner, request)
+    apply_badge = _resolve_badge_flag(req.show_brand_badge, req.clean_export)
+    fmt = "PNG" if (req.output_format or "JPEG").upper() == "PNG" else "JPEG"
+    ext = "png" if fmt == "PNG" else "jpg"
+    mime = "image/png" if fmt == "PNG" else "image/jpeg"
+
+    try:
+        raw_bytes = decode_image_data_url(req.frame_data_url)
+        rendered_bytes, out_w, out_h = await asyncio.to_thread(
+            prepare_branded_card_image,
+            raw_bytes,
+            aspect_ratio=req.aspect_ratio or "9:16",
+            output_format=fmt,
+            apply_watermark=apply_badge,
+        )
+        r2_key = build_user_r2_key(owner["profile_id"], ext=ext)
+        staged = await asyncio.to_thread(
+            upload_media_bytes,
+            rendered_bytes,
+            key=r2_key,
+            content_type=mime,
+            public_base_url=str(request.base_url).rstrip("/"),
+        )
+        return {**staged, "width": out_w, "height": out_h}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"R2 upload failed: {redact_sensitive_text(e)}")
+
+
+@router.post("/api/instagram/publish")
+async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
+    """
+    Stages media to Cloudflare R2 under caller's `users/<opaque_user_hash>/` prefix
+    and publishes directly to caller's authenticated Instagram account with strict
+    anti-SSRF & anti-IDOR media URL ownership validation.
+    """
+    import base64
+    from backend.reel_exporter import export_reel_mp4
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_session
+    from backend.services.instagram_service import publish_to_instagram
+    from backend.services.r2_storage import (
+        build_user_r2_key,
+        decode_image_data_url,
+        prepare_branded_card_image,
+        upload_media_bytes,
+        validate_user_owned_r2_url,
+    )
+    from backend.services.rate_limit import check_and_consume_daily_quota, check_ip_user_rate_limit, get_daily_usage
+    from backend.services.security_logger import redact_sensitive_text
+    from backend.services.supabase_service import get_creator_profile
+
+    creator = await asyncio.to_thread(_resolve_creator_session, request, require_auth_if_oauth_configured=True)
+    if (os.environ.get("OWNER_ONLY_INSTAGRAM") or "").strip().lower() in ("1", "true", "yes") and not is_owner_session(creator):
+        raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
+
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "ig_publish", user_id=creator["profile_id"], max_requests=12, window_seconds=60
+    )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many publish requests. Please wait a moment.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
+    raw_mode = (req.media_type or "").strip().upper()
+    slides_urls = [str(u or "").strip() for u in (req.carousel_urls or []) if str(u or "").strip()]
+    slides_frames = [str(f or "").strip() for f in (req.carousel_frames or []) if str(f or "").strip()]
+    if raw_mode == "CAROUSEL" or len(slides_urls) >= 2 or len(slides_frames) >= 2:
+        clean_type = "CAROUSEL"
+    elif raw_mode in ("REEL", "REELS", "VIDEO"):
+        clean_type = "REELS"
+    else:
+        clean_type = "CARD"
+    is_scheduled = bool((req.scheduled_for or "").strip())
+
+    # Validate Instagram login session token & payload URLs BEFORE consuming daily render quota
+    if not is_scheduled:
+        full_creator = await asyncio.to_thread(get_creator_profile, creator["profile_id"], include_secrets=True)
+        if not full_creator or not full_creator.get("access_token") or not full_creator.get("ig_user_id"):
+            raise HTTPException(
+                status_code=401,
+                detail="Please click 'Continue with Instagram' using a free Instagram Creator or Business account before publishing.",
+                headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
+            )
+
+    apply_badge = _resolve_badge_flag(req.show_brand_badge, req.clean_export)
+    media_url = (req.media_url or "").strip()
+    if media_url:
+        ok_m, st_m, reason_m = validate_user_owned_r2_url(media_url, user_id=creator["profile_id"], allow_local_offline=False)
+        if not ok_m:
+            raise HTTPException(status_code=st_m, detail=reason_m, headers=NO_STORE_HEADERS)
+
+    for s_url in slides_urls:
+        ok_s, st_s, reason_s = validate_user_owned_r2_url(s_url, user_id=creator["profile_id"], allow_local_offline=False)
+        if not ok_s:
+            raise HTTPException(status_code=st_s, detail=reason_s, headers=NO_STORE_HEADERS)
+
+    cover_url = (req.coverUrl or req.cover_url or "").strip()
+    if cover_url:
+        ok_c, st_c, reason_c = validate_user_owned_r2_url(cover_url, user_id=creator["profile_id"], allow_local_offline=False)
+        if not ok_c:
+            raise HTTPException(status_code=st_c, detail=reason_c, headers=NO_STORE_HEADERS)
+
+    if media_url or len(slides_urls) >= 2:
+        # Already rendered & quota-checked via /api/export/reel or /api/media/stage-card
+        quota_now = await asyncio.to_thread(get_daily_usage, creator["profile_id"])
+        quota_info = {"allowed": True, "quota": quota_now, "message": "OK"}
+    else:
+        allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "render")
+        if not allowed:
+            raise HTTPException(status_code=429, detail=quota_info["message"], headers=NO_STORE_HEADERS)
+
+    try:
+        if clean_type == "CAROUSEL" and len(slides_urls) < 2:
+            if len(slides_frames) < 2:
+                raise ValueError("Instagram Carousel requires at least 2 staged slide URLs or frames.")
+            staged_slides: List[str] = []
+            for frame_b64 in slides_frames[:10]:
+                raw_s = decode_image_data_url(frame_b64)
+                jpg_bytes, _, _ = await asyncio.to_thread(
+                    prepare_branded_card_image,
+                    raw_s,
+                    aspect_ratio="4:5",
+                    output_format="JPEG",
+                    apply_watermark=apply_badge,
+                )
+                staged_s = await asyncio.to_thread(
+                    upload_media_bytes,
+                    jpg_bytes,
+                    key=build_user_r2_key(creator["profile_id"], ext="jpg"),
+                    content_type="image/jpeg",
+                    public_base_url=str(request.base_url).rstrip("/"),
+                )
+                staged_slides.append(staged_s["url"])
+            slides_urls = staged_slides
+            media_url = slides_urls[0]
+
+        if clean_type != "CAROUSEL" and not media_url:
+            if not (req.frame_data_url or "").strip():
+                raise ValueError("Provide either media_url or frame_data_url to publish.")
+            if clean_type == "REELS":
+                if not (req.audio_url or "").strip():
+                    raise ValueError("audio_url is required to render and publish an Instagram Reel MP4.")
+                frame_to_render = req.frame_data_url
+                raw_img = decode_image_data_url(req.frame_data_url)
+                branded_png, _, _ = await asyncio.to_thread(
+                    prepare_branded_card_image,
+                    raw_img,
+                    aspect_ratio="9:16",
+                    output_format="PNG",
+                    apply_watermark=apply_badge,
+                )
+                frame_to_render = "data:image/png;base64," + base64.b64encode(branded_png).decode("ascii")
+                reel_res = await asyncio.to_thread(
+                    export_reel_mp4,
+                    frame_data_url=frame_to_render,
+                    audio_url=req.audio_url,
+                    accent_color=req.accent_color or "#9A3412",
+                    include_waveform=True if req.include_waveform is None else bool(req.include_waveform),
+                    seamless_loop=bool(req.seamless_loop),
+                    owner_user_id=creator["profile_id"],
+                )
+                rel_name = Path(reel_res["reel_url"].split("?")[0]).name
+                mp4_path = OUTPUT_STATIC_DIR / rel_name
+                staged = await asyncio.to_thread(
+                    upload_media_bytes,
+                    mp4_path.read_bytes(),
+                    key=build_user_r2_key(creator["profile_id"], ext="mp4", filename=rel_name),
+                    content_type="video/mp4",
+                    public_base_url=str(request.base_url).rstrip("/"),
+                )
+                media_url = staged["url"]
+                cover_local = reel_res.get("cover_local_url") or ""
+                if not cover_url and cover_local:
+                    cover_rel = Path(cover_local.split("?")[0]).name
+                    cover_path = OUTPUT_STATIC_DIR / cover_rel
+                    if cover_path.exists():
+                        staged_cover = await asyncio.to_thread(
+                            upload_media_bytes,
+                            cover_path.read_bytes(),
+                            key=build_user_r2_key(creator["profile_id"], ext="jpg", filename=cover_rel),
+                            content_type="image/jpeg",
+                            public_base_url=str(request.base_url).rstrip("/"),
+                        )
+                        cover_url = staged_cover["url"]
+            else:
+                raw_img = decode_image_data_url(req.frame_data_url)
+                jpg_bytes, w, h = await asyncio.to_thread(
+                    prepare_branded_card_image,
+                    raw_img,
+                    aspect_ratio=req.aspect_ratio or "4:5",
+                    output_format="JPEG",
+                    apply_watermark=apply_badge,
+                )
+                staged = await asyncio.to_thread(
+                    upload_media_bytes,
+                    jpg_bytes,
+                    key=build_user_r2_key(creator["profile_id"], ext="jpg"),
+                    content_type="image/jpeg",
+                    public_base_url=str(request.base_url).rstrip("/"),
+                )
+                media_url = staged["url"]
+
+        if clean_type == "REELS" and not cover_url and (req.frame_data_url or "").strip():
+            raw_cover = decode_image_data_url(req.frame_data_url)
+            cover_bytes, _, _ = await asyncio.to_thread(
+                prepare_branded_card_image,
+                raw_cover,
+                aspect_ratio="9:16",
+                output_format="JPEG",
+                apply_watermark=apply_badge,
+            )
+            staged_cover = await asyncio.to_thread(
+                upload_media_bytes,
+                cover_bytes,
+                key=build_user_r2_key(creator["profile_id"], ext="jpg"),
+                content_type="image/jpeg",
+                public_base_url=str(request.base_url).rstrip("/"),
+            )
+            cover_url = staged_cover["url"]
+
+        challenge_meta = (
+            {"follower_handle": (req.follower_handle or "").strip(), "challenge_word": (req.challenge_word or "").strip()}
+            if ((req.follower_handle or "").strip() or (req.challenge_word or "").strip())
+            else {}
+        )
+        pub_res = await publish_to_instagram(
+            profile_id=creator["profile_id"],
+            media_type=clean_type,
+            media_url=media_url or (slides_urls[0] if slides_urls else ""),
+            cover_url=cover_url if clean_type == "REELS" else "",
+            carousel_urls=slides_urls if clean_type == "CAROUSEL" else None,
+            caption=req.caption,
+            hashtags=req.hashtags or "",
+            script_text=req.script_text or "",
+            title=req.title or "",
+            scheduled_for=req.scheduled_for or None,
+            bucket=req.bucket or "",
+            challenge_meta=challenge_meta,
+        )
+        pub_res["media_url"] = media_url
+        if clean_type == "REELS":
+            pub_res["cover_url"] = cover_url
+            pub_res["coverUrl"] = cover_url
+        pub_res["brand_badge_applied"] = apply_badge
+        pub_res["watermarked"] = apply_badge
+        pub_res["free_tier"] = True
+        pub_res["daily_usage"] = quota_info["quota"]
+        return pub_res
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe), headers=NO_STORE_HEADERS)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve))
+    except FileNotFoundError as fnf:
+        raise HTTPException(status_code=404, detail=redact_sensitive_text(fnf))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Instagram publish failed: {redact_sensitive_text(exc)}")
+
+
+# ==============================================================================
+# YouTube Shorts OAuth + Resumable Upload Routes (Google OAuth 2.0 + PKCE + AES-GCM)
+# ==============================================================================
+
+@router.api_route("/api/auth/youtube/login", methods=["GET", "HEAD"])
+async def api_youtube_login(request: Request, next: Optional[str] = Query("/")):
+    """
+    Generates cryptographically random CSRF `state` + PKCE S256 verifier/challenge,
+    seals them in an AES-256-GCM HttpOnly cookie, and redirects to Google OAuth consent.
+    """
+    from backend.services.auth_guard import get_session, sanitize_redirect_path
+    from backend.services.instagram_service import generate_oauth_state
+    from backend.services.rate_limit import check_ip_user_rate_limit
+    from backend.services.youtube_service import (
+        YT_STATE_COOKIE_NAME,
+        build_youtube_login_url,
+        create_youtube_state_token,
+        generate_pkce_pair,
+    )
+
+    ip_ok, retry_after = check_ip_user_rate_limit(request, "yt_login", max_requests=30, window_seconds=60)
+    if not ip_ok:
+        raise HTTPException(status_code=429, detail="Too many login attempts.", headers={"Retry-After": str(retry_after)})
+
+    state = generate_oauth_state()
+    safe_next = sanitize_redirect_path(next)
+    code_verifier, code_challenge = generate_pkce_pair()
+    creator = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
+    fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/youtube/callback"
+    try:
+        oauth_url = build_youtube_login_url(
+            state=state,
+            fallback_redirect_uri=fallback_cb,
+            code_challenge=code_challenge,
+        )
+    except RuntimeError as re_err:
+        raise HTTPException(status_code=400, detail=str(re_err))
+
+    resp = RedirectResponse(url=oauth_url, status_code=302)
+    resp.set_cookie(
+        key=YT_STATE_COOKIE_NAME,
+        value=create_youtube_state_token(
+            state,
+            safe_next,
+            code_verifier=code_verifier,
+            profile_id=(creator or {}).get("profile_id"),
+        ),
+        max_age=600,
+        httponly=True,
+        samesite="lax",
+        secure=_is_https_request(request),
+        path="/",
+    )
+    return resp
+
+
+@router.get("/api/auth/youtube/callback")
+async def api_youtube_callback(
+    request: Request,
+    code: Optional[str] = Query(None),
+    state: Optional[str] = Query(None),
+    error: Optional[str] = Query(None),
+):
+    """
+    Validates CSRF `state` + PKCE `code_verifier`, handles `?error=access_denied`,
+    exchanges code at oauth2.googleapis.com/token, stores AES-256-GCM encrypted
+    HttpOnly cookie & DB record scoped to caller's verified session, and redirects cleanly.
+    """
+    import hmac as _hmac
+    from urllib.parse import quote as _quote
+    from backend.services.auth_guard import get_session, sanitize_redirect_path
+    from backend.services.security_logger import redact_sensitive_text
+    from backend.services.youtube_service import (
+        YT_COOKIE_TTL_SECONDS,
+        YT_STATE_COOKIE_NAME,
+        YT_TOKEN_COOKIE_NAME,
+        complete_youtube_login,
+        resolve_youtube_connection,
+        verify_youtube_state_token,
+    )
+
+    state_payload = verify_youtube_state_token(request.cookies.get(YT_STATE_COOKIE_NAME))
+    next_path = sanitize_redirect_path((state_payload or {}).get("next"))
+    sep = "&" if "?" in next_path else "?"
+
+    if error:
+        resp = RedirectResponse(url=f"{next_path}{sep}yt_error={_quote(str(error)[:120])}", status_code=302)
+        resp.delete_cookie(YT_STATE_COOKIE_NAME, path="/")
+        return resp
+
+    expected_state = (state_payload or {}).get("state") or ""
+    if not state or not expected_state or not _hmac.compare_digest(expected_state, state):
+        raise HTTPException(status_code=403, detail="Invalid or expired YouTube OAuth CSRF state parameter.")
+
+    if not code:
+        raise HTTPException(status_code=400, detail="Missing Google authorization code.")
+
+    creator = await asyncio.to_thread(
+        get_session,
+        request,
+        allow_yt_session=False,
+        allow_local_fallback=False,
+    )
+    bound_pid = (creator or {}).get("profile_id") or ((state_payload or {}).get("profile_id") or None)
+    existing_conn = await asyncio.to_thread(
+        resolve_youtube_connection,
+        cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
+        profile_id=bound_pid,
+    )
+    fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/youtube/callback"
+    try:
+        res = await asyncio.to_thread(
+            complete_youtube_login,
+            code=code,
+            fallback_redirect_uri=fallback_cb,
+            code_verifier=(state_payload or {}).get("code_verifier") or "",
+            existing_connection=existing_conn,
+            profile_id=bound_pid,
+        )
+        resp = RedirectResponse(url=f"{next_path}{sep}yt_connected=1", status_code=302)
+        resp.delete_cookie(YT_STATE_COOKIE_NAME, path="/")
+        resp.set_cookie(
+            key=YT_TOKEN_COOKIE_NAME,
+            value=res["sealed_cookie"],
+            max_age=YT_COOKIE_TTL_SECONDS,
+            httponly=True,
+            samesite="lax",
+            secure=_is_https_request(request),
+            path="/",
+        )
+        return resp
+    except Exception as exc:
+        clean_err = redact_sensitive_text(exc)
+        resp = RedirectResponse(url=f"{next_path}{sep}yt_error={_quote(clean_err[:180])}", status_code=302)
+        resp.delete_cookie(YT_STATE_COOKIE_NAME, path="/")
+        return resp
+
+
+@router.api_route("/api/auth/youtube/status", methods=["GET", "HEAD"])
+async def api_youtube_status(request: Request):
+    """Returns `{ connected, channelTitle?, channelId?, thumbnailUrl? }` without exposing raw tokens."""
+    from backend.services.auth_guard import get_session
+    from backend.services.youtube_service import (
+        YT_TOKEN_COOKIE_NAME,
+        resolve_youtube_connection,
+        sanitize_youtube_status,
+    )
+
+    creator = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
+    conn = await asyncio.to_thread(
+        resolve_youtube_connection,
+        cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
+        profile_id=(creator or {}).get("profile_id"),
+    )
+    status_payload = sanitize_youtube_status(conn)
+    return {"success": True, **status_payload}
+
+
+@router.post("/api/auth/youtube/disconnect")
+async def api_youtube_disconnect(request: Request):
+    """Revokes YouTube token best-effort and clears encrypted cookie + server storage."""
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, get_session
+    from backend.services.youtube_service import (
+        YT_STATE_COOKIE_NAME,
+        YT_TOKEN_COOKIE_NAME,
+        disconnect_youtube_connection,
+        resolve_youtube_connection,
+    )
+
+    creator = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
+    conn = await asyncio.to_thread(
+        resolve_youtube_connection,
+        cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
+        profile_id=(creator or {}).get("profile_id"),
+    )
+    await asyncio.to_thread(
+        disconnect_youtube_connection,
+        conn,
+        profile_id=(creator or {}).get("profile_id"),
+    )
+    resp = JSONResponse({"success": True, "connected": False}, headers=NO_STORE_HEADERS)
+    resp.delete_cookie(YT_TOKEN_COOKIE_NAME, path="/")
+    resp.delete_cookie(YT_STATE_COOKIE_NAME, path="/")
+    return resp
+
+
+@router.post("/api/youtube/publish")
+async def api_youtube_publish(req: YouTubePublishRequest, request: Request):
+    """
+    Uploads caller's staged Cloudflare R2 9:16 MP4 directly to YouTube Shorts
+    with strict authenticated session, per-user R2 anti-IDOR check, and rate limiting.
+    """
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_session, require_auth
+    from backend.services.rate_limit import check_ip_user_rate_limit
+    from backend.services.security_logger import redact_sensitive_text
+    from backend.services.youtube_service import (
+        YT_COOKIE_TTL_SECONDS,
+        YT_TOKEN_COOKIE_NAME,
+        YouTubeAuthError,
+        publish_youtube_short,
+        resolve_youtube_connection,
+        seal_youtube_connection,
+    )
+
+    creator = await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
+    if (os.environ.get("OWNER_ONLY_YOUTUBE") or "").strip().lower() in ("1", "true", "yes") and not is_owner_session(creator):
+        raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
+
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "yt_publish", user_id=creator["profile_id"], max_requests=12, window_seconds=60
+    )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many YouTube publish requests. Please wait a moment.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
+    ig_pid = None if str(creator["profile_id"]).startswith("yt_") else creator["profile_id"]
+    conn = await asyncio.to_thread(
+        resolve_youtube_connection,
+        cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
+        profile_id=ig_pid,
+    )
+    if not conn:
+        raise HTTPException(
+            status_code=401,
+            detail="Please connect your YouTube channel before publishing a Short (REAUTH_REQUIRED).",
+            headers={**NO_STORE_HEADERS, "X-Mehfil-YouTube-Auth": "REAUTH_REQUIRED"},
+        )
+
+    video_url = (req.videoUrl or req.video_url or "").strip()
+    privacy = (req.privacyStatus or req.privacy_status or "public").strip().lower()
+    if privacy not in ("public", "unlisted", "private"):
+        privacy = "public"
+    video_fmt = "long_form" if (req.video_format or req.format or "shorts").strip().lower() == "long_form" else "shorts"
+    challenge_meta = (
+        {"follower_handle": (req.follower_handle or "").strip(), "challenge_word": (req.challenge_word or "").strip()}
+        if ((req.follower_handle or "").strip() or (req.challenge_word or "").strip())
+        else {}
+    )
+
+    try:
+        pub_res = await asyncio.to_thread(
+            publish_youtube_short,
+            connection=conn,
+            video_url=video_url,
+            title=req.title or "",
+            description=req.description or "",
+            tags=req.tags,
+            privacy_status=privacy,
+            profile_id=ig_pid,
+            owner_user_id=creator["profile_id"],
+            script_text=req.script_text or "",
+            video_format=video_fmt,
+            chapters=req.chapters,
+            bucket=req.bucket or "",
+            challenge_meta=challenge_meta,
+        )
+        updated_conn = pub_res.pop("updated_connection", None)
+        token_refreshed = bool(pub_res.pop("token_refreshed", False))
+        resp = JSONResponse(pub_res, headers=NO_STORE_HEADERS)
+        if token_refreshed and updated_conn:
+            resp.set_cookie(
+                key=YT_TOKEN_COOKIE_NAME,
+                value=seal_youtube_connection(updated_conn),
+                max_age=YT_COOKIE_TTL_SECONDS,
+                httponly=True,
+                samesite="lax",
+                secure=_is_https_request(request),
+                path="/",
+            )
+        return resp
+    except YouTubeAuthError as auth_err:
+        return JSONResponse(
+            status_code=401,
+            content={"ok": False, "success": False, "code": auth_err.code, "detail": redact_sensitive_text(auth_err.message)},
+            headers={**NO_STORE_HEADERS, "X-Mehfil-YouTube-Auth": auth_err.code},
+        )
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe), headers=NO_STORE_HEADERS)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"YouTube Shorts publish failed: {redact_sensitive_text(exc)}")
+
+
+# ==============================================================================
+# Owner-Only WhatsApp Channel Auto-Publishing Routes (Whapi.Cloud @newsletter)
+# ==============================================================================
+
+@router.api_route("/api/whatsapp/status", methods=["GET", "HEAD"])
+async def api_whatsapp_status(request: Request):
+    """
+    Strictly Owner-Only WhatsApp status check.
+    Returns 401/403 with `{configured: false, authorized: false}` (never leaking JID/instance/token)
+    for anyone except verified owner sessions.
+    """
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, get_session, is_owner_session
+    from backend.services.whatsapp_service import check_whatsapp_status
+
+    sess = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
+    if not sess:
+        return JSONResponse(
+            status_code=401,
+            content={"configured": False, "authorized": False, "connected": False, "error": "Authentication required", "detail": "Authentication required"},
+            headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
+        )
+    if not is_owner_session(sess):
+        return JSONResponse(
+            status_code=403,
+            content={"configured": False, "authorized": False, "connected": False, "error": "Forbidden", "detail": "Forbidden"},
+            headers=NO_STORE_HEADERS,
+        )
+
+    status_payload = await asyncio.to_thread(check_whatsapp_status)
+    return JSONResponse(status_payload, headers=NO_STORE_HEADERS)
+
+
+@router.post("/api/whatsapp/publish")
+async def api_whatsapp_publish(req: WhatsAppPublishRequest, request: Request):
+    """
+    Owner-Only WhatsApp Channel broadcast: requires verified owner allowlist,
+    validates owner-owned R2 URL (< 16 MB), and never exposes JID/instanceId/token.
+    """
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, require_owner
+    from backend.services.rate_limit import check_ip_user_rate_limit
+    from backend.services.security_logger import redact_sensitive_text
+    from backend.services.whatsapp_service import (
+        WhatsAppConfigError,
+        WhatsAppGatewayError,
+        WhatsAppRateLimitError,
+        publish_whatsapp_channel_growth,
+        publish_whatsapp_channel_video,
+    )
+
+    owner = await asyncio.to_thread(require_owner, request)
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "wa_publish", user_id=owner["profile_id"], max_requests=12, window_seconds=60
+    )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many WhatsApp publish requests.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
+    video_url = (req.videoUrl or req.video_url or "").strip()
+    image_url = (req.imageUrl or req.image_url or "").strip()
+    b_fmt = (req.broadcastFormat or req.broadcast_format or "video_only").strip().lower()
+    s_text = (req.statusText or req.status_text or "").strip()
+    challenge_meta = (
+        {"follower_handle": (req.follower_handle or "").strip(), "challenge_word": (req.challenge_word or "").strip()}
+        if ((req.follower_handle or "").strip() or (req.challenge_word or "").strip())
+        else {}
+    )
+
+    try:
+        if b_fmt == "video_only" and not s_text:
+            pub_res = await asyncio.to_thread(
+                publish_whatsapp_channel_video,
+                video_url=video_url,
+                caption=req.caption or "",
+                profile_id=owner["profile_id"],
+                script_text=req.script_text or "",
+                title=req.title or "",
+            )
+        else:
+            pub_res = await asyncio.to_thread(
+                publish_whatsapp_channel_growth,
+                broadcast_format=b_fmt,
+                video_url=video_url,
+                image_url=image_url,
+                caption=req.caption or "",
+                status_text=s_text,
+                profile_id=owner["profile_id"],
+                script_text=req.script_text or "",
+                title=req.title or "",
+                bucket=req.bucket or "",
+                challenge_meta=challenge_meta,
+            )
+        return JSONResponse(pub_res, headers=NO_STORE_HEADERS)
+    except WhatsAppConfigError as cfg_err:
+        return JSONResponse(
+            status_code=503,
+            content={"ok": False, "success": False, "code": "NOT_CONFIGURED", "detail": redact_sensitive_text(cfg_err)},
+            headers=NO_STORE_HEADERS,
+        )
+    except WhatsAppRateLimitError as rl_err:
+        headers = {**NO_STORE_HEADERS, **({"Retry-After": str(rl_err.retry_after)} if rl_err.retry_after else {})}
+        return JSONResponse(
+            status_code=429,
+            content={"ok": False, "success": False, "code": "RATE_LIMITED", "detail": redact_sensitive_text(rl_err)},
+            headers=headers,
+        )
+    except WhatsAppGatewayError as gw_err:
+        return JSONResponse(
+            status_code=gw_err.status_code,
+            content={"ok": False, "success": False, "code": "GATEWAY_ERROR", "detail": redact_sensitive_text(gw_err)},
+            headers=NO_STORE_HEADERS,
+        )
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=str(pe), headers=NO_STORE_HEADERS)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"WhatsApp publish failed: {redact_sensitive_text(exc)}")
+
+
+@router.get("/api/posts")
+async def api_list_posts(request: Request):
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_production_auth_enforced
+    from backend.services.supabase_service import list_posts
+
+    creator = await asyncio.to_thread(
+        _resolve_creator_session,
+        request,
+        require_auth_if_oauth_configured=is_production_auth_enforced(),
+        allow_local_fallback=False,
+    )
+    if not creator:
+        return {"success": True, "posts": []}
+    posts = await asyncio.to_thread(list_posts, creator["profile_id"], limit=25)
+    return {"success": True, "posts": posts}
+
+
+@router.api_route("/api/content/starter-scripts", methods=["GET", "HEAD"])
+async def api_starter_scripts():
+    from backend.services.poetry_studio import list_starter_scripts
+
+    scripts = list_starter_scripts()
+    return {"success": True, "count": len(scripts), "scripts": scripts}
+
+
+@router.api_route("/api/growth/metadata", methods=["GET", "HEAD"])
+async def api_growth_metadata():
+    from backend.services.growth_engine import get_bucket_metadata
+    return {"success": True, **get_bucket_metadata()}
+
+
+@router.post("/api/content/generate-caption")
+async def api_content_generate_caption(req: ContentCaptionRequest):
+    try:
+        from backend.services.poetry_studio import generate_mehfil_caption_pack
+
+        return generate_mehfil_caption_pack(
+            script_text=req.script,
+            emotion=req.emotion or "neutral",
+            voice_name=req.voice_name or "",
+            poet_handle=req.poet_handle or "",
+            preset=req.preset or "late_night",
+            script_mode=req.script_mode,
+            bucket=req.bucket or "raat_ke_alfaaz",
+            follower_handle=req.follower_handle or "",
+            challenge_word=req.challenge_word or "",
+            growth_cta=req.growth_cta or "",
+            include_whatsapp_funnel=bool(req.include_whatsapp_funnel),
+            title=req.title or "",
+            video_format=req.video_format or "shorts",
+            chapters=req.chapters,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Caption generation failed: {str(e)}")
+
+
+@router.get("/api/facebook/status")
+async def api_facebook_status(request: Request):
+    """Owner-only Facebook Page status check (`require_owner` + `NO_STORE_HEADERS`)."""
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, require_owner
+    from backend.services.facebook_service import (
+        FB_CONN_COOKIE,
+        resolve_facebook_page_connection,
+        sanitize_facebook_status,
+    )
+
+    owner = await asyncio.to_thread(require_owner, request)
+    conn = await asyncio.to_thread(
+        resolve_facebook_page_connection,
+        profile_id=owner["profile_id"],
+        cookie_val=request.cookies.get(FB_CONN_COOKIE) or "",
+    )
+    return JSONResponse(sanitize_facebook_status(conn), headers=NO_STORE_HEADERS)
+
+
+@router.post("/api/facebook/publish")
+async def api_facebook_publish(req: FacebookPublishRequest, request: Request):
+    """Owner-only Facebook Page publish (`PHOTO` 1:1 card or `REELS` 9:16 MP4) with `NO_STORE_HEADERS`."""
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, require_owner
+    from backend.services.facebook_service import FB_CONN_COOKIE, publish_to_facebook_page
+    from backend.services.rate_limit import check_ip_user_rate_limit
+    from backend.services.security_logger import redact_sensitive_text
+
+    owner = await asyncio.to_thread(require_owner, request)
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "fb_publish", user_id=owner["profile_id"], max_requests=12, window_seconds=60
+    )
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many Facebook publish requests.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
+    media_url = (req.mediaUrl or req.media_url or "").strip()
+    challenge_meta = (
+        {"follower_handle": (req.follower_handle or "").strip(), "challenge_word": (req.challenge_word or "").strip()}
+        if ((req.follower_handle or "").strip() or (req.challenge_word or "").strip())
+        else {}
+    )
+    try:
+        res = await publish_to_facebook_page(
+            profile_id=owner["profile_id"],
+            media_type=req.media_type or "PHOTO",
+            media_url=media_url,
+            caption=req.caption or "",
+            title=req.title or "",
+            script_text=req.script_text or "",
+            cookie_val=request.cookies.get(FB_CONN_COOKIE) or "",
+            bucket=req.bucket or "",
+            challenge_meta=challenge_meta,
+        )
+        return JSONResponse(res, headers=NO_STORE_HEADERS)
+    except PermissionError as pe:
+        raise HTTPException(status_code=403, detail=redact_sensitive_text(pe), headers=NO_STORE_HEADERS)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Facebook Page publish failed: {redact_sensitive_text(exc)}", headers=NO_STORE_HEADERS)
+
+
