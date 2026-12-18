@@ -848,9 +848,27 @@
           </p>
         </section>
 
-        <!-- Pitch & Speed Faders inside Emotion Deck Popover -->
+        <!-- Layer 2: Optional Pitch & Speed Faders inside Emotion Deck Popover -->
         <section id="speedPitchCard" class="pt-2 border-t border-[var(--studio-border)] space-y-1.5 shrink-0">
-          <div class="grid grid-cols-1 min-[370px]:grid-cols-2 gap-3">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="px-1.5 py-0.5 rounded bg-[#9A3412]/12 border border-[#9A3412]/30 text-[9px] font-mono font-bold text-[#7C2D12] shrink-0">LAYER 2</span>
+              <span class="text-[10px] font-mono uppercase tracking-wider font-bold text-[#4A3D33] truncate">Pitch &amp; Speed (Optional)</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <label for="layer2PitchSpeedToggle" class="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono text-[#4A3D33] cursor-pointer select-none"
+                title="Toggle Layer 2 ON to adjust Speed &amp; Pitch, or leave OFF to skip and keep Artist Dry Voice">
+                <input type="checkbox" id="layer2PitchSpeedToggle" onchange="setLayer2Enabled(this.checked)" class="w-3.5 h-3.5 accent-[#9A3412] cursor-pointer">
+                <span id="layer2ToggleStatusText">Skip (Dry Default)</span>
+              </label>
+              <button type="button" onclick="resetLayer2SpeedPitch()" title="Reset Speed &amp; Pitch to artist native baseline and skip Layer 2"
+                class="px-2 py-0.5 rounded-full bg-[#F2E8DA] hover:bg-[#FAF6EE] border border-[#D6C7B2] text-[9px] font-mono text-[#7A6858] hover:text-[#9A3412] cursor-pointer">
+                Reset
+              </button>
+            </div>
+          </div>
+
+          <div id="speedPitchSlidersWrap" class="grid grid-cols-1 min-[370px]:grid-cols-2 gap-3 transition-opacity opacity-55">
             <div class="space-y-0.5">
               <div class="flex justify-between items-center text-xs">
                 <label for="speedSlider" class="text-[var(--studio-text)] console-micro-label text-[10px]">⏱️ Speed</label>
@@ -886,16 +904,21 @@
         </section>
       </div>
 
-      <!-- Popover 3: Ambient Soundscape & Mix -->
-      <div id="ambientDeckPopover" class="deck-popover hidden right-0 left-0 sm:left-auto sm:w-[500px] p-3.5 sm:p-4 max-h-[68dvh] overflow-y-auto custom-scrollbar space-y-2.5" role="dialog" aria-label="Ambient Soundscape and Mix">
+      <!-- Popover 3: Layer 3 — Optional Ambient Soundscape & Mix -->
+      <div id="ambientDeckPopover" class="deck-popover hidden right-0 left-0 sm:left-auto sm:w-[500px] p-3.5 sm:p-4 max-h-[68dvh] overflow-y-auto custom-scrollbar space-y-2.5" role="dialog" aria-label="Layer 3 Ambient Soundscape and Mix">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="flex items-center gap-1.5 min-w-0">
-            <span class="text-sm">🌧️</span>
+            <span class="px-1.5 py-0.5 rounded bg-[#9A3412]/12 border border-[#9A3412]/30 text-[9px] font-mono font-bold text-[#7C2D12] shrink-0">LAYER 3</span>
             <h3 class="text-[#1F1A17] console-micro-label text-[11px] uppercase tracking-[0.14em] truncate">
-              Ambient Soundscape &amp; Mix (संगीत वातावरण)
+              Ambient Soundscape &amp; Mix
             </h3>
           </div>
-          <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <label for="layer3AmbientToggle" class="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono text-[#4A3D33] cursor-pointer select-none"
+              title="Toggle Layer 3 ON to mix Background Soundscape, or leave OFF to skip and keep Dry Voice">
+              <input type="checkbox" id="layer3AmbientToggle" onchange="setLayer3Enabled(this.checked)" class="w-3.5 h-3.5 accent-[#9A3412] cursor-pointer">
+              <span id="layer3ToggleStatusText">Skip (Dry)</span>
+            </label>
             <button type="button" id="soundscapeFavFilterBtn" onclick="toggleSoundscapeFavFilter()" title="Filter by favorited soundscapes"
               class="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F2E8DA] hover:bg-[#FAF6EE] border border-[#D6C7B2] text-[10px] font-mono text-[#7A6858] transition cursor-pointer select-none">
               <span id="soundscapeFavFilterIcon">★</span>
@@ -972,6 +995,42 @@
 
       <!-- Status / Progress Ticker -->
       <div id="statusMessage" class="hidden text-center text-[10px] text-[#7A6858] pb-1.5 font-mono"></div>
+
+      <!-- Composable 3-Layer Recitation Pipeline Strip (L1 Dry Voice -> Optional L2 Pitch/Speed -> Optional L3 Ambient Mix) -->
+      <div id="audioLayersStrip" class="mb-1.5 flex items-center justify-between gap-1 flex-wrap px-2 py-1 rounded-xl bg-[#F2E8DA]/80 border border-[#D6C7B2] text-[10px] font-mono">
+        <div class="flex items-center gap-1 flex-wrap min-w-0">
+          <button type="button" id="layer1StripBtn" onclick="toggleBroadcastPopover('voiceCastPopover', event)"
+            title="Layer 1 (Always Active): Pure Dry Voice &amp; Artist Tone"
+            class="px-2 py-0.5 rounded-full bg-[#9A3412] text-[#FAF6EE] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap">
+            <span>1·Dry Voice</span>
+            <span aria-hidden="true">✓</span>
+          </button>
+          <span class="text-[#7A6858] text-[9px] select-none" aria-hidden="true">→</span>
+          <button type="button" id="layer2StripBtn" onclick="toggleLayer2PitchSpeed(event)"
+            title="Layer 2 (Optional): Click to Enable or Skip Pitch &amp; Speed tuning"
+            class="px-2 py-0.5 rounded-full bg-[#FAF6EE] border border-[#D6C7B2] text-[#7A6858] hover:border-[#9A3412] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap transition">
+            <span id="layer2StripLabel">2·Pitch/Speed: Skip</span>
+          </button>
+          <span class="text-[#7A6858] text-[9px] select-none" aria-hidden="true">→</span>
+          <button type="button" id="layer3StripBtn" onclick="toggleLayer3Ambient(event)"
+            title="Layer 3 (Optional): Click to Enable or Skip Ambient Soundscape &amp; Mix"
+            class="px-2 py-0.5 rounded-full bg-[#FAF6EE] border border-[#D6C7B2] text-[#7A6858] hover:border-[#9A3412] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap transition">
+            <span id="layer3StripLabel">3·Ambient: Skip</span>
+          </button>
+        </div>
+        <div class="flex items-center gap-1 shrink-0 ml-auto">
+          <button type="button" id="layerDryOnlyBtn" onclick="setDryVoiceOnlyMode()"
+            title="Skip Layer 2 &amp; Layer 3 — keep Pure Dry Voice Only"
+            class="px-2 py-0.5 rounded-full bg-[#FAF6EE] border border-[#D6C7B2] text-[#4A3D33] hover:border-[#9A3412] hover:text-[#9A3412] font-semibold cursor-pointer whitespace-nowrap transition">
+            Dry Only
+          </button>
+          <button type="button" id="layerInstantRemixBtn" onclick="applyAudioLayersInstant()"
+            title="Instantly apply your current Layer 2 / Layer 3 toggles onto your Layer 1 Dry Voice take without re-reciting"
+            class="hidden px-2.5 py-0.5 rounded-full bg-[#7C2D12] hover:bg-[#9A3412] text-[#FAF6EE] font-bold cursor-pointer whitespace-nowrap shadow-sm transition">
+            ⚡ Apply Layers
+          </button>
+        </div>
+      </div>
 
       <!-- Main Tactile Analog Broadcast Deck (2 Crisp Rows on Mobile, 1 Row on Desktop) -->
       <div id="reciteActionsBlock" class="flex flex-col lg:flex-row lg:items-center justify-between gap-1.5 sm:gap-2">
@@ -1346,7 +1405,29 @@
             <option value="happy">😊 Happy (ख़ुशी)</option>
             <option value="fearful">😨 Khauf (ख़ौफ़)</option>
           </select>
-          <span id="metaSoundscape">🎼 BGM: Midnight Rain</span>
+          <span id="metaSoundscape">🎼 BGM: Dry Voice Only</span>
+        </div>
+        <!-- Live 3-Layer Non-Destructive Remix Controls inside Stage Modal -->
+        <div id="stageLayerRemixBar" class="mt-2 pt-2 border-t border-[#D6C7B2]/70 flex items-center justify-between gap-1.5 flex-wrap text-[10px] font-mono">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="px-2 py-0.5 rounded-full bg-[#9A3412]/12 border border-[#9A3412]/30 text-[#7C2D12] font-bold">1·Dry Voice ✓</span>
+            <button type="button" id="stageLayer2Chip" onclick="toggleLayer2PitchSpeed(event)"
+              class="px-2 py-0.5 rounded-full bg-[#FAF6EE] border border-[#D6C7B2] text-[#4A3D33] hover:border-[#9A3412] cursor-pointer transition">
+              2·Pitch/Speed: Skip
+            </button>
+            <button type="button" id="stageLayer3Chip" onclick="toggleLayer3Ambient(event)"
+              class="px-2 py-0.5 rounded-full bg-[#FAF6EE] border border-[#D6C7B2] text-[#4A3D33] hover:border-[#9A3412] cursor-pointer transition">
+              3·Ambient: Skip
+            </button>
+            <button type="button" onclick="setDryVoiceOnlyMode()"
+              class="px-2 py-0.5 rounded-full bg-[#FAF6EE] border border-[#D6C7B2] text-[#7A6858] hover:text-[#9A3412] cursor-pointer transition">
+              Dry Only
+            </button>
+          </div>
+          <button type="button" id="stageApplyLayersBtn" onclick="applyAudioLayersInstant()"
+            class="px-2.5 py-1 rounded-full bg-[#9A3412] hover:bg-[#7C2D12] text-[#FAF6EE] font-bold cursor-pointer shadow-sm transition whitespace-nowrap">
+            ⚡ Apply Layers to Dry Take
+          </button>
         </div>
       </div>
 
@@ -2394,7 +2475,7 @@
   <audio id="soundscapePreviewPlayer" playsinline webkit-playsinline preload="metadata" class="hidden"></audio>
   <audio id="wordPreviewPlayer" playsinline webkit-playsinline preload="metadata" class="hidden"></audio>
 
-  <script src="/static/app.js?v=16.7" defer></script>
+  <script src="/static/app.js?v=16.8" defer></script>
   <script>try{if(!localStorage.getItem('mehfil_first_run_seen'))document.getElementById('firstRunGuide')?.removeAttribute('hidden')}catch(e){}</script>
   <script src="/static/saas_studio.js?v=2.9" defer></script>
   <script src="/static/script_studio.js?v=1.5" defer></script>

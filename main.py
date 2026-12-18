@@ -344,9 +344,26 @@ class SynthesizeRequest(BaseModel):
     poet_handle: Optional[str] = None
     flow_director_enabled: Optional[bool] = True
     performance_mode: Optional[str] = "auto"
+    layer_pitch_speed_enabled: Optional[bool] = None
+    layer_ambient_enabled: Optional[bool] = None
     accepted_spelling_fixes: Optional[Dict[str, str]] = None
     rejected_spelling_words: Optional[List[str]] = None
     apply_medium_spelling_ids: Optional[List[str]] = None
+
+
+class ApplyLayersRequest(BaseModel):
+    dry_filename: str
+    dry_r2_url: Optional[str] = None
+    voice: Optional[str] = "pandit_madhur"
+    emotion: Optional[str] = "neutral"
+    layer_pitch_speed_enabled: bool = False
+    speed: Optional[float] = 1.0
+    pitch: Optional[int] = 0
+    layer_ambient_enabled: bool = False
+    soundscape_id: Optional[str] = "none"
+    soundscape_volume: Optional[float] = 45.0
+    auto_duck: Optional[bool] = True
+    is_sample: Optional[bool] = False
 
 
 class AnalyzePoeticFlowRequest(BaseModel):
@@ -1494,10 +1511,10 @@ async def _execute_recitation(
             reciter_style=eff_reciter_style if not is_kavya_mehfil else req.reciter_style,
             speed=eff_speed_param,
             pitch=eff_pitch_param,
-            soundscape_id=eff_soundscape,
+            soundscape_id=("none" if req.layer_ambient_enabled is False else eff_soundscape),
             soundscape_volume=eff_bgm_vol,
             auto_duck=req.auto_duck if req.auto_duck is not None else True,
-            add_ambient=req.add_ambient if req.add_ambient is not None else True,
+            add_ambient=(False if req.layer_ambient_enabled is False else (req.add_ambient if req.add_ambient is not None else True)),
             ambient_volume_db=req.ambient_volume_db if req.ambient_volume_db is not None else -20.0,
             full_script=effective_script,
             bypass_cache=bool(req.bypass_cache),
@@ -1514,6 +1531,8 @@ async def _execute_recitation(
             kavya_director_meta=kavya_director_meta if not is_kavya_mehfil else None,
             performance_mode=resolved_perf_mode,
             agent_style_profile=agent_style_profile,
+            layer_pitch_speed_enabled=req.layer_pitch_speed_enabled,
+            layer_ambient_enabled=req.layer_ambient_enabled,
         )
 
         filename = output_path.name
@@ -1521,6 +1540,9 @@ async def _execute_recitation(
         cache_busted_url = f"/static/output/{filename}?v={ts_ms}"
         playback_url = cache_busted_url
         r2_audio_url = None
+        dry_filename = str(playback_meta.get("dry_filename") or "")
+        dry_audio_url = f"/static/output/{dry_filename}?v={ts_ms}" if dry_filename else None
+        dry_r2_url = None
         storage_provider = "local_static"
         dl_filename = filename
         try:
@@ -1539,6 +1561,22 @@ async def _execute_recitation(
                     r2_audio_url = staged_audio["url"]
                     playback_url = f"{r2_audio_url}?v={ts_ms}"
                     storage_provider = staged_audio.get("storage_provider") or "cloudflare_r2"
+                # Also stage Layer 1 dry vocal stem to user-scoped R2 so serverless remixing works across containers
+                if dry_filename:
+                    dry_local_p = output_path.parent / dry_filename
+                    if dry_local_p.is_file() and dry_local_p.stat().st_size > 200:
+                        dry_r2_key = build_user_r2_key(owner_user_id or "anonymous", ext="mp3", filename=dry_filename)
+                        staged_dry = await asyncio.to_thread(
+                            upload_media_bytes,
+                            dry_local_p.read_bytes(),
+                            key=dry_r2_key,
+                            content_type="audio/mpeg",
+                        )
+                        if staged_dry.get("public_https_ready") and staged_dry.get("url"):
+                            dry_r2_url = staged_dry["url"]
+                            dry_audio_url = f"{dry_r2_url}?v={ts_ms}"
+                            playback_meta["dry_r2_url"] = dry_r2_url
+                            playback_meta["dry_audio_url"] = dry_audio_url
         except Exception as r2_err:
             print(f"[R2-AUDIO-WARN] Continuing with local audio URL: {redact_sensitive_text(r2_err)}")
 
@@ -1559,6 +1597,10 @@ async def _execute_recitation(
             "audio_url": playback_url,
             "local_audio_url": cache_busted_url,
             "r2_audio_url": r2_audio_url,
+            "dry_filename": dry_filename or None,
+            "dry_audio_url": dry_audio_url,
+            "dry_r2_url": dry_r2_url,
+            "audio_layers": playback_meta.get("audio_layers"),
             "storage_provider": storage_provider,
             "download_url": f"/api/download/{dl_filename}",
             "duration_sec": duration_sec,
@@ -1674,6 +1716,138 @@ async def api_post_agent_feedback(req: AgentFeedbackRequest, request: Request):
     invalidate_tts_audio_cache(reason=f"agent_style_feedback:{updated['agent_id']}")
     return JSONResponse(
         content={"success": True, "mastery": updated},
+        headers=NO_STORE_HEADERS,
+    )
+
+
+@app.post("/api/tts/apply-layers")
+async def api_apply_audio_layers(req: ApplyLayersRequest, request: Request):
+    """
+    Non-destructive 3-Layer instant remixer:
+    Applies optional Layer 2 (Pitch & Speed) and/or optional Layer 3 (Ambient Soundscape & Mix)
+    directly onto an already-generated Layer 1 Dry Vocal stem without re-synthesizing TTS.
+    """
+    from fastapi.responses import JSONResponse
+    from backend.config import IS_READONLY_FS
+    from backend.services.auth_guard import (
+        NO_STORE_HEADERS,
+        assert_same_origin,
+        get_session,
+        is_owner_session,
+        is_production_auth_enforced,
+        require_auth,
+    )
+    from backend.tts_engine import OUTPUT_STATIC_DIR, _DRY_FILENAME_RE, remix_layers_from_dry_stem
+
+    assert_same_origin(request)
+    owner_user_id = "local_dev"
+    creator = None
+    is_owner = False
+    if is_production_auth_enforced():
+        sess = await asyncio.to_thread(require_auth, request)
+        owner_user_id = str(sess.get("user_id") or "")
+        creator = sess.get("profile")
+        is_owner = is_owner_session(sess)
+    else:
+        sess = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=True)
+        owner_user_id = str((sess or {}).get("user_id") or "local_dev")
+        creator = (sess or {}).get("profile")
+        is_owner = is_owner_session(sess)
+
+    _enforce_kavya_voice_access(
+        request,
+        req.voice or "",
+        raw_voice_id=req.voice or "",
+        creator=creator,
+        is_owner=is_owner,
+    )
+
+    clean_dry = str(req.dry_filename or "").strip()
+    if not _DRY_FILENAME_RE.match(clean_dry):
+        raise HTTPException(status_code=400, detail="Invalid dry vocal stem filename.", headers=NO_STORE_HEADERS)
+
+    dry_local_path = OUTPUT_STATIC_DIR / clean_dry
+    # Serverless cross-container fallback: validate user-owned R2 dry stem URL (Anti-IDOR & Anti-SSRF)
+    if (not dry_local_path.is_file() or dry_local_path.stat().st_size < 200) and req.dry_r2_url:
+        try:
+            import requests as _req
+            from backend.services.r2_storage import validate_user_owned_r2_url
+
+            safe_dry_url = validate_user_owned_r2_url(
+                req.dry_r2_url,
+                user_id=owner_user_id,
+                allow_unscoped_owner=is_owner,
+            )
+            r = await asyncio.to_thread(_req.get, safe_dry_url, timeout=15)
+            if r.status_code == 200 and len(r.content) > 200 and len(r.content) <= 15 * 1024 * 1024:
+                OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
+                dry_local_path.write_bytes(r.content)
+        except Exception as fetch_err:
+            print(f"[LAYERS-R2-NOTE] Could not hydrate dry stem from R2: {redact_sensitive_text(fetch_err)}")
+
+    try:
+        out_path, duration_sec, file_size, playback_meta = await asyncio.to_thread(
+            remix_layers_from_dry_stem,
+            clean_dry,
+            voice_key=req.voice or "pandit_madhur",
+            emotion_key=req.emotion or "neutral",
+            layer_pitch_speed_enabled=bool(req.layer_pitch_speed_enabled),
+            speed=float(req.speed if req.speed is not None else 1.0),
+            pitch=int(req.pitch if req.pitch is not None else 0),
+            layer_ambient_enabled=bool(req.layer_ambient_enabled),
+            soundscape_id=req.soundscape_id or "none",
+            soundscape_volume=float(req.soundscape_volume if req.soundscape_volume is not None else 45.0),
+            auto_duck=bool(req.auto_duck if req.auto_duck is not None else True),
+            is_sample=bool(req.is_sample),
+        )
+    except FileNotFoundError as fnf:
+        raise HTTPException(status_code=404, detail=str(fnf), headers=NO_STORE_HEADERS)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve), headers=NO_STORE_HEADERS)
+
+    filename = out_path.name
+    ts_ms = int(time.time() * 1000)
+    cache_busted_url = f"/static/output/{filename}?v={ts_ms}"
+    playback_url = cache_busted_url
+    r2_audio_url = None
+    storage_provider = "local_static"
+    dl_filename = filename
+    try:
+        from backend.services.r2_storage import build_user_r2_key, is_r2_configured, upload_media_bytes
+        if is_r2_configured() and (_is_production_auth_enforced() or IS_READONLY_FS):
+            r2_key = build_user_r2_key(owner_user_id or "anonymous", ext="mp3")
+            dl_filename = Path(r2_key).name
+            staged_audio = await asyncio.to_thread(
+                upload_media_bytes,
+                out_path.read_bytes(),
+                key=r2_key,
+                content_type="audio/mpeg",
+            )
+            if staged_audio.get("public_https_ready") and staged_audio.get("url"):
+                r2_audio_url = staged_audio["url"]
+                playback_url = f"{r2_audio_url}?v={ts_ms}"
+                storage_provider = staged_audio.get("storage_provider") or "cloudflare_r2"
+    except Exception as r2_err:
+        print(f"[R2-REMIX-WARN] Continuing with local audio URL: {redact_sensitive_text(r2_err)}")
+
+    return JSONResponse(
+        content={
+            "success": True,
+            "filename": filename,
+            "audio_url": playback_url,
+            "local_audio_url": cache_busted_url,
+            "r2_audio_url": r2_audio_url,
+            "dry_filename": clean_dry,
+            "dry_audio_url": req.dry_r2_url or f"/static/output/{clean_dry}?v={ts_ms}",
+            "dry_r2_url": req.dry_r2_url,
+            "audio_layers": playback_meta.get("audio_layers"),
+            "storage_provider": storage_provider,
+            "download_url": f"/api/download/{dl_filename}",
+            "duration_sec": duration_sec,
+            "file_size_bytes": file_size,
+            "playback_meta": playback_meta,
+            "metadata": playback_meta,
+        },
         headers=NO_STORE_HEADERS,
     )
 

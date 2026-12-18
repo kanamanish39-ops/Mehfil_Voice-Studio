@@ -1829,8 +1829,12 @@ function updateSpeedPitchBadges(opts = {}) {
 
   if (opts && opts.fromUserInput) {
     hasUserCustomizedSpeedPitch = true;
+    if (typeof layer2PitchSpeedEnabled !== "undefined" && !layer2PitchSpeedEnabled) {
+      layer2PitchSpeedEnabled = true;
+      try { localStorage.setItem("mehfil_layer2_pitch_speed", "1"); } catch (e) {}
+    }
     if (typeof invalidateEmotionPlaybackCache === "function") {
-      invalidateEmotionPlaybackCache("🎚️ Speed/Pitch adjusted — click Recite / Sample First to render fresh delivery.");
+      invalidateEmotionPlaybackCache("🎚️ Speed/Pitch adjusted — click Apply Layers or Recite.");
     }
   }
 
@@ -1942,6 +1946,9 @@ function selectSoundscape(id) {
   const select = document.getElementById("soundscapeSelect");
   if (select) {
     select.value = id;
+  }
+  if (typeof setLayer3Enabled === "function") {
+    setLayer3Enabled(id !== "none", { skipSync: true });
   }
   renderSoundscapePills();
   onSoundscapeChange();
@@ -4177,10 +4184,17 @@ async function generateSpeech(optionsOrBypass = true) {
   const emotion = currentEmotion || "neutral";
   const emotionIntensity = currentEmotionIntensity || "balanced";
   const isKavyaSig = (resolveCanonicalVoiceId(voice) === "veena-kavya");
-  const speed = parseFloat(document.getElementById("speedSlider")?.value || (isKavyaSig ? "0.91" : "1.00"));
-  const pitch = parseInt(document.getElementById("pitchSlider")?.value || (isKavyaSig ? "4" : "0"), 10);
-  const soundscape = document.getElementById("soundscapeSelect")?.value || "khamoshi";
-  const soundscapeVolume = getSelectedSoundscapeVolume();
+  const l2Enabled = Boolean(typeof layer2PitchSpeedEnabled !== "undefined" && layer2PitchSpeedEnabled);
+  const l3Enabled = Boolean(typeof layer3AmbientEnabled !== "undefined" && layer3AmbientEnabled);
+  const speed = l2Enabled
+    ? parseFloat(document.getElementById("speedSlider")?.value || (isKavyaSig ? "0.91" : "1.00"))
+    : (isKavyaSig ? 0.91 : 1.00);
+  const pitch = l2Enabled
+    ? parseInt(document.getElementById("pitchSlider")?.value || (isKavyaSig ? "4" : "0"), 10)
+    : (isKavyaSig ? 4 : 0);
+  const rawSoundscape = document.getElementById("soundscapeSelect")?.value || "khamoshi";
+  const soundscape = l3Enabled ? rawSoundscape : "none";
+  const soundscapeVolume = l3Enabled ? getSelectedSoundscapeVolume() : 0;
   const autoDuck = document.getElementById("autoDuckToggle")?.checked ?? true;
 
   // UI loading states
@@ -4216,6 +4230,9 @@ async function generateSpeech(optionsOrBypass = true) {
       soundscape_id: soundscape,
       soundscape_volume: soundscapeVolume,
       auto_duck: autoDuck,
+      add_ambient: l3Enabled && soundscape !== "none",
+      layer_pitch_speed_enabled: l2Enabled,
+      layer_ambient_enabled: l3Enabled,
       bypass_cache: bypassCache,
       retune_phonetics: retunePhonetics,
       source_script: resolved.sourceScript,
@@ -4246,6 +4263,17 @@ async function generateSpeech(optionsOrBypass = true) {
     currentAudioUrl = data.audio_url;
     currentRecitedText = scriptToRecite;
     currentRecitedScriptMode = resolved.scriptMode || detectActiveReciteScript() || "hindi";
+    if (data.dry_filename) {
+      currentDryStem = {
+        dryFilename: data.dry_filename,
+        dryAudioUrl: data.dry_audio_url || "",
+        dryR2Url: data.dry_r2_url || "",
+        script: scriptToRecite,
+        voice: voice,
+        emotion: emotion
+      };
+    }
+    if (typeof syncAudioLayersUI === "function") syncAudioLayersUI();
     lastRecitedScopeSnapshot = { ...reciteLineScope };
     cachedReelExport = { key: "", data: null };
     cachedReelPromise = null;
@@ -5783,10 +5811,17 @@ async function sampleRecitation() {
   const emotion = currentEmotion || "neutral";
   const emotionIntensity = currentEmotionIntensity || "balanced";
   const isKavyaSamp = (resolveCanonicalVoiceId(voice) === "veena-kavya");
-  const speed = parseFloat(document.getElementById("speedSlider")?.value || (isKavyaSamp ? "0.91" : "1.00"));
-  const pitch = parseInt(document.getElementById("pitchSlider")?.value || (isKavyaSamp ? "4" : "0"), 10);
-  const soundscape = document.getElementById("soundscapeSelect")?.value || "khamoshi";
-  const soundscapeVolume = getSelectedSoundscapeVolume();
+  const l2Enabled = Boolean(typeof layer2PitchSpeedEnabled !== "undefined" && layer2PitchSpeedEnabled);
+  const l3Enabled = Boolean(typeof layer3AmbientEnabled !== "undefined" && layer3AmbientEnabled);
+  const speed = l2Enabled
+    ? parseFloat(document.getElementById("speedSlider")?.value || (isKavyaSamp ? "0.91" : "1.00"))
+    : (isKavyaSamp ? 0.91 : 1.00);
+  const pitch = l2Enabled
+    ? parseInt(document.getElementById("pitchSlider")?.value || (isKavyaSamp ? "4" : "0"), 10)
+    : (isKavyaSamp ? 4 : 0);
+  const rawSoundscape = document.getElementById("soundscapeSelect")?.value || "khamoshi";
+  const soundscape = l3Enabled ? rawSoundscape : "none";
+  const soundscapeVolume = l3Enabled ? getSelectedSoundscapeVolume() : 0;
   const autoDuck = document.getElementById("autoDuckToggle")?.checked ?? true;
 
   const sampleBtn = document.getElementById("sampleBtn");
@@ -5818,6 +5853,9 @@ async function sampleRecitation() {
       soundscape_id: soundscape,
       soundscape_volume: soundscapeVolume,
       auto_duck: autoDuck,
+      add_ambient: l3Enabled && soundscape !== "none",
+      layer_pitch_speed_enabled: l2Enabled,
+      layer_ambient_enabled: l3Enabled,
       bypass_cache: true,
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
@@ -5843,6 +5881,17 @@ async function sampleRecitation() {
     }
 
     const data = await res.json();
+    if (data.dry_filename) {
+      currentDryStem = {
+        dryFilename: data.dry_filename,
+        dryAudioUrl: data.dry_audio_url || "",
+        dryR2Url: data.dry_r2_url || "",
+        script: resolved.script || rawText,
+        voice: voice,
+        emotion: emotion
+      };
+      if (typeof syncAudioLayersUI === "function") syncAudioLayersUI();
+    }
     if (typeof syncPoeticFlowFromMeta === "function") {
       syncPoeticFlowFromMeta(data.metadata || data.playback_meta || {});
     }
@@ -8523,12 +8572,308 @@ function syncBroadcastDeckUI() {
   const volPct = (typeof getSelectedSoundscapeVolume === "function") ? getSelectedSoundscapeVolume() : 45;
   const ambEl = document.getElementById("dockAmbientLabel");
   if (ambEl) {
-    ambEl.textContent = hasUserChosenMix
-      ? (scVal === "none" ? "No BGM" : `${scVal} • ${volPct}%`)
-      : "Select Mix";
+    if (typeof layer3AmbientEnabled !== "undefined" && !layer3AmbientEnabled) {
+      ambEl.textContent = "Dry (Skip Mix)";
+    } else {
+      ambEl.textContent = hasUserChosenMix
+        ? (scVal === "none" ? "No BGM" : `${scVal} • ${volPct}%`)
+        : "Select Mix";
+    }
   }
+  if (typeof syncAudioLayersUI === "function") syncAudioLayersUI();
 }
 window.syncBroadcastDeckUI = syncBroadcastDeckUI;
+
+// =========================================================================
+// COMPOSABLE 3-LAYER RECITATION PIPELINE (L1 Dry Voice -> L2 Pitch/Speed -> L3 Ambient Mix)
+// =========================================================================
+let layer2PitchSpeedEnabled = (function () {
+  try { return localStorage.getItem("mehfil_layer2_pitch_speed") === "1"; } catch (e) { return false; }
+})();
+let layer3AmbientEnabled = (function () {
+  try { return localStorage.getItem("mehfil_layer3_ambient") === "1"; } catch (e) { return false; }
+})();
+let currentDryStem = null;
+
+function _hasMatchingDryStemForRemix() {
+  if (!currentDryStem || !currentDryStem.dryFilename) return false;
+  const rawScript = (typeof getActiveReciteScriptText === "function")
+    ? String(getActiveReciteScriptText() || "").trim()
+    : String(document.getElementById("shayariInput")?.value || "").trim();
+  if (!rawScript) return false;
+  const curVoice = selectedVoiceId || "pandit_madhur";
+  const curEmo = currentEmotion || "neutral";
+  return currentDryStem.voice === curVoice && currentDryStem.emotion === curEmo;
+}
+
+function syncAudioLayersUI() {
+  const canonicalId = resolveCanonicalVoiceId(selectedVoiceId || "pandit_madhur");
+  const isKavya = canonicalId === "veena-kavya";
+  const sp = parseFloat(document.getElementById("speedSlider")?.value || (isKavya ? "0.91" : "1.00")).toFixed(2);
+  const ptVal = parseInt(document.getElementById("pitchSlider")?.value || (isKavya ? "4" : "0"), 10);
+  const ptStr = `${ptVal >= 0 ? `+${ptVal}` : ptVal}Hz`;
+
+  const scVal = document.getElementById("soundscapeSelect")?.value || "khamoshi";
+  const volPct = (typeof getSelectedSoundscapeVolume === "function") ? getSelectedSoundscapeVolume() : 45;
+  const scMeta = (typeof SOUNDSCAPES !== "undefined" ? SOUNDSCAPES.find(s => s.id === scVal) : null);
+  const scTitle = scMeta ? scMeta.title : scVal;
+
+  const l2Toggle = document.getElementById("layer2PitchSpeedToggle");
+  const l2Status = document.getElementById("layer2ToggleStatusText");
+  const l2Wrap = document.getElementById("speedPitchSlidersWrap");
+  if (l2Toggle) l2Toggle.checked = Boolean(layer2PitchSpeedEnabled);
+  if (l2Status) l2Status.textContent = layer2PitchSpeedEnabled ? `ON (${sp}x · ${ptStr})` : "Skip (Dry Default)";
+  if (l2Wrap) l2Wrap.classList.toggle("opacity-55", !layer2PitchSpeedEnabled);
+
+  const l3Toggle = document.getElementById("layer3AmbientToggle");
+  const l3Status = document.getElementById("layer3ToggleStatusText");
+  if (l3Toggle) l3Toggle.checked = Boolean(layer3AmbientEnabled);
+  if (l3Status) l3Status.textContent = layer3AmbientEnabled ? `ON (${volPct}%)` : "Skip (Dry)";
+
+  const l2Text = layer2PitchSpeedEnabled ? `2·Pitch/Speed: ${sp}x ${ptStr}` : "2·Pitch/Speed: Skip";
+  const l3Text = (layer3AmbientEnabled && scVal !== "none") ? `3·Ambient: ${scTitle} ${volPct}%` : "3·Ambient: Skip";
+
+  const l2Btn = document.getElementById("layer2StripBtn");
+  const l2Lbl = document.getElementById("layer2StripLabel");
+  if (l2Lbl) l2Lbl.textContent = l2Text;
+  if (l2Btn) {
+    l2Btn.classList.toggle("bg-[#9A3412]/15", layer2PitchSpeedEnabled);
+    l2Btn.classList.toggle("border-[#9A3412]", layer2PitchSpeedEnabled);
+    l2Btn.classList.toggle("text-[#7C2D12]", layer2PitchSpeedEnabled);
+    l2Btn.classList.toggle("bg-[#FAF6EE]", !layer2PitchSpeedEnabled);
+    l2Btn.classList.toggle("text-[#7A6858]", !layer2PitchSpeedEnabled);
+  }
+
+  const l3Btn = document.getElementById("layer3StripBtn");
+  const l3Lbl = document.getElementById("layer3StripLabel");
+  if (l3Lbl) l3Lbl.textContent = l3Text;
+  if (l3Btn) {
+    const l3On = Boolean(layer3AmbientEnabled && scVal !== "none");
+    l3Btn.classList.toggle("bg-[#9A3412]/15", l3On);
+    l3Btn.classList.toggle("border-[#9A3412]", l3On);
+    l3Btn.classList.toggle("text-[#7C2D12]", l3On);
+    l3Btn.classList.toggle("bg-[#FAF6EE]", !l3On);
+    l3Btn.classList.toggle("text-[#7A6858]", !l3On);
+  }
+
+  const dryOnlyBtn = document.getElementById("layerDryOnlyBtn");
+  const isDryOnly = !layer2PitchSpeedEnabled && !layer3AmbientEnabled;
+  if (dryOnlyBtn) {
+    dryOnlyBtn.classList.toggle("bg-[#9A3412]/12", isDryOnly);
+    dryOnlyBtn.classList.toggle("border-[#9A3412]", isDryOnly);
+    dryOnlyBtn.classList.toggle("text-[#7C2D12]", isDryOnly);
+  }
+
+  const stageL2 = document.getElementById("stageLayer2Chip");
+  if (stageL2) {
+    stageL2.textContent = l2Text;
+    stageL2.classList.toggle("bg-[#9A3412]/15", layer2PitchSpeedEnabled);
+    stageL2.classList.toggle("border-[#9A3412]", layer2PitchSpeedEnabled);
+    stageL2.classList.toggle("text-[#7C2D12]", layer2PitchSpeedEnabled);
+  }
+  const stageL3 = document.getElementById("stageLayer3Chip");
+  if (stageL3) {
+    const l3On = Boolean(layer3AmbientEnabled && scVal !== "none");
+    stageL3.textContent = l3Text;
+    stageL3.classList.toggle("bg-[#9A3412]/15", l3On);
+    stageL3.classList.toggle("border-[#9A3412]", l3On);
+    stageL3.classList.toggle("text-[#7C2D12]", l3On);
+  }
+
+  const remixBtn = document.getElementById("layerInstantRemixBtn");
+  if (remixBtn) {
+    remixBtn.classList.toggle("hidden", !_hasMatchingDryStemForRemix());
+  }
+}
+window.syncAudioLayersUI = syncAudioLayersUI;
+
+function setLayer2Enabled(enabled, opts = {}) {
+  layer2PitchSpeedEnabled = Boolean(enabled);
+  try { localStorage.setItem("mehfil_layer2_pitch_speed", layer2PitchSpeedEnabled ? "1" : "0"); } catch (e) {}
+  if (!opts.skipSync && typeof syncBroadcastDeckUI === "function") syncBroadcastDeckUI();
+}
+window.setLayer2Enabled = setLayer2Enabled;
+
+function setLayer3Enabled(enabled, opts = {}) {
+  layer3AmbientEnabled = Boolean(enabled);
+  if (layer3AmbientEnabled) {
+    const sel = document.getElementById("soundscapeSelect");
+    if (sel && sel.value === "none") {
+      sel.value = "khamoshi";
+    }
+    hasUserChosenMix = true;
+  }
+  try { localStorage.setItem("mehfil_layer3_ambient", layer3AmbientEnabled ? "1" : "0"); } catch (e) {}
+  if (!opts.skipSync && typeof syncBroadcastDeckUI === "function") syncBroadcastDeckUI();
+}
+window.setLayer3Enabled = setLayer3Enabled;
+
+function toggleLayer2PitchSpeed(ev) {
+  if (ev) ev.stopPropagation();
+  const next = !layer2PitchSpeedEnabled;
+  setLayer2Enabled(next);
+  if (next && typeof toggleBroadcastPopover === "function") {
+    const pop = document.getElementById("emotionDeckPopover");
+    if (pop && pop.classList.contains("hidden")) {
+      toggleBroadcastPopover("emotionDeckPopover", ev);
+    }
+  }
+}
+window.toggleLayer2PitchSpeed = toggleLayer2PitchSpeed;
+
+function toggleLayer3Ambient(ev) {
+  if (ev) ev.stopPropagation();
+  const next = !layer3AmbientEnabled;
+  setLayer3Enabled(next);
+  if (next && typeof toggleBroadcastPopover === "function") {
+    const pop = document.getElementById("ambientDeckPopover");
+    if (pop && pop.classList.contains("hidden")) {
+      toggleBroadcastPopover("ambientDeckPopover", ev);
+    }
+  }
+}
+window.toggleLayer3Ambient = toggleLayer3Ambient;
+
+function resetLayer2SpeedPitch() {
+  const canonicalId = resolveCanonicalVoiceId(selectedVoiceId || "pandit_madhur");
+  const spEl = document.getElementById("speedSlider");
+  const piEl = document.getElementById("pitchSlider");
+  if (spEl) spEl.value = canonicalId === "veena-kavya" ? "0.91" : "1.00";
+  if (piEl) piEl.value = canonicalId === "veena-kavya" ? "4" : "0";
+  hasUserCustomizedSpeedPitch = false;
+  setLayer2Enabled(false, { skipSync: true });
+  if (typeof updateSpeedPitchBadges === "function") updateSpeedPitchBadges({ skipInvalidate: true });
+  syncAudioLayersUI();
+}
+window.resetLayer2SpeedPitch = resetLayer2SpeedPitch;
+
+function setDryVoiceOnlyMode() {
+  setLayer2Enabled(false, { skipSync: true });
+  setLayer3Enabled(false, { skipSync: true });
+  if (typeof syncBroadcastDeckUI === "function") syncBroadcastDeckUI();
+  if (typeof showFavToast === "function") {
+    showFavToast("🎙️ Dry Voice Only selected (Layer 2 & Layer 3 skipped)", true);
+  }
+}
+window.setDryVoiceOnlyMode = setDryVoiceOnlyMode;
+
+async function applyAudioLayersInstant() {
+  if (!_hasMatchingDryStemForRemix()) {
+    if (typeof generateSpeech === "function") return generateSpeech();
+    return;
+  }
+  const voice = selectedVoiceId || "pandit_madhur";
+  const isKavya = (resolveCanonicalVoiceId(voice) === "veena-kavya");
+  const speed = parseFloat(document.getElementById("speedSlider")?.value || (isKavya ? "0.91" : "1.00"));
+  const pitch = parseInt(document.getElementById("pitchSlider")?.value || (isKavya ? "4" : "0"), 10);
+  const rawSoundscape = document.getElementById("soundscapeSelect")?.value || "khamoshi";
+  const soundscape = layer3AmbientEnabled ? rawSoundscape : "none";
+  const soundscapeVolume = layer3AmbientEnabled ? getSelectedSoundscapeVolume() : 0;
+  const autoDuck = document.getElementById("autoDuckToggle")?.checked ?? true;
+
+  const btns = [
+    document.getElementById("layerInstantRemixBtn"),
+    document.getElementById("stageApplyLayersBtn"),
+  ].filter(Boolean);
+  btns.forEach(b => { b.disabled = true; b.dataset.prevText = b.textContent; b.textContent = "⏳ Mixing..."; });
+
+  try {
+    const res = await fetch("/api/tts/apply-layers", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        dry_filename: currentDryStem.dryFilename,
+        dry_r2_url: currentDryStem.dryR2Url || null,
+        voice: voice,
+        emotion: currentEmotion || "neutral",
+        layer_pitch_speed_enabled: Boolean(layer2PitchSpeedEnabled),
+        speed: speed,
+        pitch: pitch,
+        layer_ambient_enabled: Boolean(layer3AmbientEnabled),
+        soundscape_id: soundscape,
+        soundscape_volume: soundscapeVolume,
+        auto_duck: autoDuck,
+        is_sample: false
+      })
+    });
+    if (res.status === 404) {
+      currentDryStem = null;
+      syncAudioLayersUI();
+      if (typeof generateSpeech === "function") return generateSpeech();
+      return;
+    }
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || `Layer remix failed (HTTP ${res.status})`);
+    }
+    const data = await res.json();
+    currentAudioUrl = data.audio_url;
+    cachedReelExport = { key: "", data: null };
+    const audioPlayer = document.getElementById("audioPlayer");
+    if (audioPlayer && data.audio_url) {
+      const joiner = data.audio_url.includes("?") ? "&" : "?";
+      audioPlayer.src = `${data.audio_url}${joiner}t=${Date.now()}`;
+      audioPlayer.load();
+    }
+    const meta = data.metadata || data.playback_meta || {};
+    const outputDuration = document.getElementById("outputDuration");
+    const sizeKb = data.file_size_bytes ? (data.file_size_bytes / 1024).toFixed(1) : "0.0";
+    if (outputDuration) outputDuration.innerText = `${Number(data.duration_sec || 0).toFixed(1)}s • ${sizeKb} KB`;
+    const metaSpeed = document.getElementById("metaSpeed");
+    const metaPitch = document.getElementById("metaPitch");
+    const metaSoundscape = document.getElementById("metaSoundscape");
+    if (metaSpeed) metaSpeed.innerText = `⏱️ Speed: ${Number(meta.speed ?? speed).toFixed(2)}x`;
+    const actualPitch = Number(meta.pitch ?? pitch);
+    if (metaPitch) metaPitch.innerText = `🎵 Pitch: ${actualPitch >= 0 ? `+${actualPitch}` : actualPitch}Hz`;
+    const bgmLabel = meta.bgm_mixing?.soundscape_name
+      || (meta.soundscape_id === "none" ? "Dry Voice Only" : (SOUNDSCAPES.find(s => s.id === meta.soundscape_id)?.title || meta.soundscape_id));
+    if (metaSoundscape) metaSoundscape.innerText = `🎼 BGM: ${bgmLabel}`;
+
+    const rawDlUrl = data.download_url || data.audio_url;
+    const masterStamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const masterFilename = `mehfil_master_${masterStamp}.mp3`;
+    const dlJoin = rawDlUrl.includes("?") ? "&" : "?";
+    const resolvedDlUrl = rawDlUrl.includes("/api/download/")
+      ? `${rawDlUrl}${dlJoin}name=${encodeURIComponent(masterFilename)}`
+      : rawDlUrl;
+    ["downloadBtn", "miniDownloadBtn"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.href = resolvedDlUrl;
+        el.setAttribute("download", masterFilename);
+      }
+    });
+    const outputCard = document.getElementById("outputCard");
+    if (outputCard && outputCard.classList.contains("hidden")) {
+      outputCard.classList.remove("hidden");
+    }
+    if (audioPlayer) {
+      audioPlayer.play().catch(() => {});
+    }
+    if (typeof showFavToast === "function") {
+      const lbl = (data.audio_layers && data.audio_layers.label) || "Layers updated";
+      showFavToast(`⚡ ${lbl}`, true);
+    }
+  } catch (err) {
+    if (typeof showErrorToast === "function") {
+      showErrorToast(err?.message || "Failed to apply audio layers.");
+    }
+  } finally {
+    btns.forEach(b => {
+      b.disabled = false;
+      if (b.dataset.prevText) b.textContent = b.dataset.prevText;
+    });
+    syncAudioLayersUI();
+  }
+}
+window.applyAudioLayersInstant = applyAudioLayersInstant;
+
+document.addEventListener("DOMContentLoaded", () => {
+  setTimeout(() => {
+    if (typeof syncAudioLayersUI === "function") syncAudioLayersUI();
+  }, 60);
+});
 
 function syncDeckEqState() {
   const players = [

@@ -835,6 +835,8 @@ def compute_tts_cache_key(
     reciter_style: Optional[str] = None,
     mehfil_emphasis: bool = False,
     performance_mode: Optional[str] = None,
+    layer_pitch_speed_enabled: Optional[bool] = None,
+    layer_ambient_enabled: Optional[bool] = None,
 ) -> str:
     """
     Deterministic cache key encompassing script text, voice, resolved emotion ID,
@@ -868,6 +870,8 @@ def compute_tts_cache_key(
         "reciter_style": str(reciter_style or "").strip().lower(),
         "mehfil_emphasis": bool(mehfil_emphasis),
         "performance_mode": str(performance_mode or "poetry").strip().lower(),
+        "layer_pitch_speed": layer_pitch_speed_enabled,
+        "layer_ambient": layer_ambient_enabled,
         "kavya_ver_tag": "kavya_soprano_v4" if "kavya-mehfil" in str(voice_id or "").lower() else (_kavya_rvc_tag if "kavya" in str(voice_id or "").lower() else ("kavya_clone_v2" if "clone" in str(voice_id or "").lower() else "human_v4_fluid")),
     }
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
@@ -1843,6 +1847,239 @@ async def synthesize_single_pass(
         pass
     return assembled_audio, odd_segments, even_segments, all_applied_phonetics, round(phonetic_total_ms, 2)
 
+_DRY_LAYER_STEM_CACHE: Dict[str, Dict[str, Any]] = {}
+_DRY_FILENAME_RE = re.compile(r"^dry_[a-f0-9]{12}\.mp3$")
+
+
+def get_artist_native_baseline(
+    voice_id: str,
+    *,
+    is_kavya_req: bool = False,
+    is_kavya_mehfil_req: bool = False,
+) -> Tuple[float, int]:
+    """
+    Returns each artist's untouched Layer 1 Dry Voice baseline `(speed, pitch_hz)`.
+    When Layer 2 (Pitch & Speed) is skipped, Layer 1 renders strictly at this baseline.
+    """
+    vid = str(voice_id or "").strip().lower()
+    if is_kavya_mehfil_req or vid in ("kavya-mehfil-poetess", "kavya-mehfil", "kavya_mehfil_poetess"):
+        from backend.kavya_profile import KAVYA_PROFILE
+        return 0.95, int(KAVYA_PROFILE.base_pitch)
+    if is_kavya_req or vid in ("veena-kavya", "kavya", "kavya_clone_clean", "kavya-clone-clean") or vid.startswith(("kavya_clone", "kavya-clone")):
+        return 0.91, 4
+    return 1.00, 0
+
+
+def _build_chained_atempo_filters(tempo: float) -> List[str]:
+    """Safely chains FFmpeg `atempo` filters (each stage strictly within [0.5, 2.0])."""
+    t = max(0.50, min(2.00, float(tempo)))
+    stages: List[str] = []
+    while t > 2.0:
+        stages.append("atempo=2.0000")
+        t /= 2.0
+    while t < 0.5:
+        stages.append("atempo=0.5000")
+        t /= 0.5
+    if abs(t - 1.0) >= 0.004:
+        stages.append(f"atempo={t:.4f}")
+    return stages
+
+
+def apply_layer2_pitch_speed(
+    dry_segment: AudioSegment,
+    *,
+    speed_ratio: float = 1.0,
+    pitch_delta_hz: int = 0,
+    target_speed: float = 1.0,
+    target_pitch: int = 0,
+) -> Tuple[AudioSegment, Dict[str, Any]]:
+    """
+    Layer 2 — Optional User Pitch & Speed Tuning applied cleanly on top of Layer 1 Dry Voice.
+    - Pure speed change uses artifact-free WSOLA `atempo` (preserves artist formants 100%).
+    - Pitch adjustment shifts musical pitch cleanly (~0.35 semitones per slider step) with
+      compensated WSOLA `atempo` so tempo and pitch remain independently controllable on EVERY voice.
+    """
+    from backend.emotion_engine import _run_ffmpeg_wav_filter
+
+    safe_ratio = max(0.75, min(1.35, float(speed_ratio)))
+    safe_pitch_delta = max(-8, min(8, int(round(pitch_delta_hz))))
+
+    if abs(safe_ratio - 1.0) < 0.005 and safe_pitch_delta == 0:
+        return dry_segment, {
+            "enabled": True,
+            "applied": False,
+            "skipped": False,
+            "speed": round(float(target_speed), 2),
+            "pitch": int(target_pitch),
+            "speed_ratio": 1.0,
+            "pitch_delta_hz": 0,
+        }
+
+    filters: List[str] = []
+    if safe_pitch_delta != 0:
+        # ~0.35 semitones per Hz-slider step -> audible, warm, musical without chipmunk/monster distortion
+        semitones = safe_pitch_delta * 0.35
+        pitch_factor = 2.0 ** (semitones / 12.0)
+        filters.append(f"asetrate=44100*{pitch_factor:.5f}")
+        filters.append("aresample=44100")
+        compensated_tempo = safe_ratio / pitch_factor
+    else:
+        compensated_tempo = safe_ratio
+
+    filters.extend(_build_chained_atempo_filters(compensated_tempo))
+    filters.append("alimiter=limit=0.92:attack=5:release=50:asc=1")
+    chain = ",".join(filters)
+
+    processed = _run_ffmpeg_wav_filter(dry_segment, chain, "Layer2 Pitch & Speed")
+    if processed is None or len(processed) < 100:
+        processed = dry_segment
+
+    return processed, {
+        "enabled": True,
+        "applied": True,
+        "skipped": False,
+        "speed": round(float(target_speed), 2),
+        "pitch": int(target_pitch),
+        "speed_ratio": round(safe_ratio, 3),
+        "pitch_delta_hz": safe_pitch_delta,
+        "dsp_chain": chain,
+    }
+
+
+def _describe_layer_mode(layer2_active: bool, layer3_active: bool) -> Tuple[str, str]:
+    if layer2_active and layer3_active:
+        return "all_3_layers", "L1 Dry Voice + L2 Pitch & Speed + L3 Ambient Mix"
+    if layer2_active:
+        return "dry_plus_pitch_speed", "L1 Dry Voice + L2 Pitch & Speed (No BGM)"
+    if layer3_active:
+        return "dry_plus_ambient", "L1 Dry Voice + L3 Ambient Mix (Native Pitch/Speed)"
+    return "dry_only", "L1 Dry Voice Only"
+
+
+def remix_layers_from_dry_stem(
+    dry_filename: str,
+    *,
+    voice_key: str = "pandit_madhur",
+    emotion_key: str = "neutral",
+    layer_pitch_speed_enabled: bool = False,
+    speed: float = 1.0,
+    pitch: int = 0,
+    layer_ambient_enabled: bool = False,
+    soundscape_id: Optional[str] = "none",
+    soundscape_volume: float = 45.0,
+    auto_duck: bool = True,
+    is_sample: bool = False,
+) -> Tuple[Path, float, int, Dict[str, Any]]:
+    """
+    Non-destructive 3-layer instant remixer:
+    Loads an existing Layer 1 Dry Vocal stem (`dry_<12hex>.mp3`) and applies
+    optional Layer 2 (Pitch & Speed) and/or optional Layer 3 (Ambient Soundscape & Mix)
+    without re-running TTS.
+    """
+    clean_dry = str(dry_filename or "").strip()
+    if not _DRY_FILENAME_RE.match(clean_dry):
+        raise ValueError("Invalid dry vocal stem filename.")
+    dry_path = OUTPUT_STATIC_DIR / clean_dry
+    if not dry_path.is_file() or dry_path.stat().st_size < 200:
+        raise FileNotFoundError("Layer 1 dry vocal stem expired or not found. Please recite again.")
+
+    dry_seg = (
+        AudioSegment.from_file(str(dry_path))
+        .set_frame_rate(44100)
+        .set_channels(1)
+        .set_sample_width(2)
+    )
+    stem_meta = dict(_DRY_LAYER_STEM_CACHE.get(clean_dry) or {})
+    eff_voice = str(stem_meta.get("voice_id") or voice_key or "pandit_madhur")
+    eff_emotion = str(stem_meta.get("emotion") or resolve_emotion_key(emotion_key))
+    base_speed, base_pitch = get_artist_native_baseline(eff_voice)
+
+    req_speed = max(0.80, min(1.25, round(float(speed), 2)))
+    req_pitch = max(-5, min(6, int(round(pitch))))
+
+    working = dry_seg
+    if layer_pitch_speed_enabled:
+        working, layer2_meta = apply_layer2_pitch_speed(
+            working,
+            speed_ratio=req_speed / base_speed,
+            pitch_delta_hz=req_pitch - base_pitch,
+            target_speed=req_speed,
+            target_pitch=req_pitch,
+        )
+    else:
+        layer2_meta = {
+            "enabled": False,
+            "applied": False,
+            "skipped": True,
+            "speed": base_speed,
+            "pitch": base_pitch,
+            "speed_ratio": 1.0,
+            "pitch_delta_hz": 0,
+        }
+
+    eff_soundscape = (str(soundscape_id or "none").strip() or "none") if layer_ambient_enabled else "none"
+    eff_vol = max(0.0, min(100.0, float(soundscape_volume))) if layer_ambient_enabled else 0.0
+    layer3_active = bool(layer_ambient_enabled and eff_soundscape.lower() != "none" and eff_vol > 0.0)
+
+    final_audio, bgm_mix_meta = mix_voice_with_soundscape(
+        voice_audio=working,
+        soundscape_id=eff_soundscape if layer3_active else "none",
+        bgm_volume_pct=eff_vol,
+        is_sample=is_sample,
+        auto_duck=bool(auto_duck),
+        duck_db=-17.0,
+    )
+    final_audio = (
+        AudioSegment.silent(duration=100, frame_rate=44100)
+        + final_audio
+        + AudioSegment.silent(duration=250, frame_rate=44100)
+    )
+
+    out_uuid = uuid.uuid4().hex[:12]
+    out_path = OUTPUT_STATIC_DIR / f"{out_uuid}.mp3"
+    final_audio.export(str(out_path), format="mp3", bitrate="192k")
+    cleanup_stale_exports(OUTPUT_STATIC_DIR, max_age_seconds=3600)
+
+    mode_key, mode_label = _describe_layer_mode(bool(layer_pitch_speed_enabled), layer3_active)
+    duration_sec = round(len(final_audio) / 1000.0, 2)
+    file_size = out_path.stat().st_size
+    playback_meta = {
+        "voice_id": eff_voice,
+        "voice_rendered": str(stem_meta.get("voice_rendered") or eff_voice),
+        "emotion": eff_emotion,
+        "speed": layer2_meta["speed"],
+        "pitch": layer2_meta["pitch"],
+        "soundscape_id": eff_soundscape if layer3_active else "none",
+        "soundscape_volume": eff_vol if layer3_active else 0.0,
+        "auto_duck": bool(auto_duck),
+        "bgm_mixing": bgm_mix_meta,
+        "dry_filename": clean_dry,
+        "dry_audio_url": f"/static/output/{clean_dry}",
+        "remixed_from_dry": True,
+        "audio_layers": {
+            "mode": mode_key,
+            "label": mode_label,
+            "layer1_dry_voice": {
+                "enabled": True,
+                "voice_id": eff_voice,
+                "emotion": eff_emotion,
+                "dry_filename": clean_dry,
+                "dry_audio_url": f"/static/output/{clean_dry}",
+            },
+            "layer2_pitch_speed": layer2_meta,
+            "layer3_ambient_mix": {
+                "enabled": layer3_active,
+                "skipped": not layer3_active,
+                "soundscape_id": eff_soundscape if layer3_active else "none",
+                "volume_pct": eff_vol if layer3_active else 0.0,
+                "auto_duck": bool(auto_duck),
+            },
+        },
+        "badge_text": f"{mode_label} | ⏱️ {layer2_meta['speed']:.2f}x | 🎵 {layer2_meta['pitch']:+d}Hz",
+    }
+    return out_path, duration_sec, file_size, playback_meta
+
+
 async def synthesize_shayari_pipeline(
     units: list[dict],
     engine: str = "edge_tts",
@@ -1872,6 +2109,8 @@ async def synthesize_shayari_pipeline(
     kavya_director_meta: Optional[Dict[str, Any]] = None,
     performance_mode: Optional[str] = "auto",
     agent_style_profile: Optional[Dict[str, Any]] = None,
+    layer_pitch_speed_enabled: Optional[bool] = None,
+    layer_ambient_enabled: Optional[bool] = None,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Pure Neural Shayari Recitation Pipeline:
@@ -2237,14 +2476,16 @@ async def synthesize_shayari_pipeline(
 
     effective_soundscape = soundscape_id
     effective_volume = float(soundscape_volume) if soundscape_volume is not None else 45.0
-    if not add_ambient and soundscape_id != "none":
+    if layer_ambient_enabled is False:
+        effective_soundscape = "none"
+    elif (not add_ambient) and soundscape_id != "none" and layer_ambient_enabled is not True:
         effective_soundscape = "none"
 
     current_profile = get_voice_learned_profile(voice_key)
 
     resolved_emotion = resolve_emotion_key(emotion_key)
     effective_speed = max(0.80, min(1.25, round(float(speed), 2)))
-    effective_pitch = max(-5, min(5, int(round(pitch))))
+    effective_pitch = max(-5, min(6, int(round(pitch))))
     effective_style = resolved_emotion
     acoustic_profile = get_emotion_acoustic_profile(resolved_emotion)
     effective_duck = bool(auto_duck)
@@ -2263,6 +2504,20 @@ async def synthesize_shayari_pipeline(
         or is_kavya_persona(voice_info)
         or is_kavya_persona(voice_key)
     )
+
+    # 3-Layer Recitation Pipeline gating:
+    # When explicit 3-layer mode is active (`layer_pitch_speed_enabled is not None`),
+    # Layer 1 ALWAYS synthesizes pure Dry Voice & Artist Tone at the artist's untouched
+    # native baseline, and Layer 2 applies user Speed & Pitch cleanly on top if enabled.
+    explicit_layered_mode = layer_pitch_speed_enabled is not None
+    artist_base_speed, artist_base_pitch = get_artist_native_baseline(
+        canonical_vid,
+        is_kavya_req=is_kavya_req,
+        is_kavya_mehfil_req=is_kavya_mehfil_req,
+    )
+    layer1_speed = artist_base_speed if explicit_layered_mode else effective_speed
+    layer1_pitch = artist_base_pitch if explicit_layered_mode else effective_pitch
+
     vp_sig = get_voice_acoustic_profile(eq_voice_info.get("id") or actual_voice)
     v_rate = int(vp_sig.get("rate_offset", voice_info.get("rate_offset", 0)) or 0)
     v_pitch = int(vp_sig.get("pitch_offset", voice_info.get("pitch_offset", 0)) or 0)
@@ -2273,8 +2528,8 @@ async def synthesize_shayari_pipeline(
             is_misra_e_sani=False,
             base_rate=KAVYA_PROFILE.base_rate,
             base_pitch=KAVYA_PROFILE.base_pitch,
-            manual_speed=1.0 + (effective_speed - 0.95),
-            manual_pitch=effective_pitch - KAVYA_PROFILE.base_pitch,
+            manual_speed=1.0 + (layer1_speed - 0.95),
+            manual_pitch=layer1_pitch - KAVYA_PROFILE.base_pitch,
             base_vol=KAVYA_PROFILE.base_volume,
         )
         overall_prosody.ffmpeg_profile = "kavya_soprano_lufs16_eq"
@@ -2290,8 +2545,8 @@ async def synthesize_shayari_pipeline(
             intensity_key=emotion_intensity,
             base_rate=v_rate,
             base_pitch=v_pitch,
-            manual_speed=effective_speed,
-            manual_pitch=effective_pitch,
+            manual_speed=layer1_speed,
+            manual_pitch=layer1_pitch,
             slider_centered_on_soprano=True,
         )
         if reciter_style:
@@ -2310,8 +2565,8 @@ async def synthesize_shayari_pipeline(
             intensity_key=emotion_intensity,
             base_rate=v_rate,
             base_pitch=v_pitch,
-            manual_speed=effective_speed,
-            manual_pitch=effective_pitch
+            manual_speed=layer1_speed,
+            manual_pitch=layer1_pitch
         )
 
     render_uuid = uuid.uuid4().hex[:12]
@@ -2350,6 +2605,8 @@ async def synthesize_shayari_pipeline(
         reciter_style=reciter_style,
         mehfil_emphasis=mehfil_emphasis,
         performance_mode=resolved_perf_mode,
+        layer_pitch_speed_enabled=layer_pitch_speed_enabled,
+        layer_ambient_enabled=layer_ambient_enabled,
     )
 
     emotion_prof_meta = get_emotion_profile(resolved_emotion)
@@ -2408,14 +2665,14 @@ async def synthesize_shayari_pipeline(
         "badge_text": f"Voice: {voice_info.get('name', actual_voice)} | 🎭 {emotion_prof_meta.get('name', resolved_emotion)} ({emotion_intensity}) | ⏱️ {effective_speed:.2f}x | 🎵 {effective_pitch:+d}Hz"
     }
 
-    # Synthesize line-by-line with active emotion prosody & pause shaping
+    # Synthesize Layer 1 (Dry Voice & Artist Tone) line-by-line with active emotion prosody & pause shaping
     assembled_speech, odd_segs, even_segs, applied_phonetics, phonetic_ms = await synthesize_single_pass(
         units=units,
         engine=engine,
         actual_voice=actual_voice,
         locale=locale,
-        effective_speed=effective_speed,
-        effective_pitch=effective_pitch,
+        effective_speed=layer1_speed,
+        effective_pitch=layer1_pitch,
         preset=preset,
         profile=current_profile,
         voice_info=synth_voice_info,
@@ -2633,16 +2890,100 @@ async def synthesize_shayari_pipeline(
                     apply_loudnorm=True,
                 )
 
-    # 3. Soundscape Audio Mixing with standard -17 dB Auto-Ducking
+    # Preserve Layer 1 Dry Vocal Stem (before Layer 2 Pitch/Speed & Layer 3 Ambient Mix)
+    # so the user can keep Dry Voice Only OR instantly remix Layer 2 / Layer 3 without re-calling TTS.
+    dry_stem_filename = f"dry_{render_uuid}.mp3"
+    dry_stem_path = OUTPUT_STATIC_DIR / dry_stem_filename
+    try:
+        assembled_audio.export(str(dry_stem_path), format="mp3", bitrate="192k")
+        if len(_DRY_LAYER_STEM_CACHE) >= 32:
+            _DRY_LAYER_STEM_CACHE.pop(next(iter(_DRY_LAYER_STEM_CACHE)))
+        _DRY_LAYER_STEM_CACHE[dry_stem_filename] = {
+            "voice_id": canonical_vid,
+            "voice_rendered": str(voice_info.get("name", actual_voice)),
+            "emotion": resolved_emotion,
+        }
+        playback_meta["dry_filename"] = dry_stem_filename
+        playback_meta["dry_audio_url"] = f"/static/output/{dry_stem_filename}"
+    except Exception as dry_exc:
+        print(f"[AUDIO-LAYER1] Dry stem export note: {dry_exc}")
+        dry_stem_filename = ""
+
+    # 2. Layer 2 — Optional Pitch & Speed Tuning applied cleanly on top of Layer 1 Dry Voice
+    if explicit_layered_mode:
+        if layer_pitch_speed_enabled:
+            assembled_audio, layer2_meta = apply_layer2_pitch_speed(
+                assembled_audio,
+                speed_ratio=effective_speed / artist_base_speed,
+                pitch_delta_hz=effective_pitch - artist_base_pitch,
+                target_speed=effective_speed,
+                target_pitch=effective_pitch,
+            )
+            layer2_active = True
+        else:
+            layer2_meta = {
+                "enabled": False,
+                "applied": False,
+                "skipped": True,
+                "speed": artist_base_speed,
+                "pitch": artist_base_pitch,
+                "speed_ratio": 1.0,
+                "pitch_delta_hz": 0,
+            }
+            layer2_active = False
+    else:
+        layer2_applied = (abs(effective_speed - artist_base_speed) >= 0.005) or (effective_pitch != artist_base_pitch)
+        layer2_meta = {
+            "enabled": True,
+            "applied": layer2_applied,
+            "skipped": False,
+            "speed": effective_speed,
+            "pitch": effective_pitch,
+            "speed_ratio": round(effective_speed / artist_base_speed, 3),
+            "pitch_delta_hz": effective_pitch - artist_base_pitch,
+        }
+        layer2_active = layer2_applied
+
+    # 3. Layer 3 — Optional Ambient Soundscape & Mix with smooth -17 dB Auto-Ducking
+    layer3_active = bool(
+        effective_soundscape
+        and str(effective_soundscape).strip().lower() != "none"
+        and effective_volume > 0.0
+        and layer_ambient_enabled is not False
+    )
     final_audio, bgm_mix_meta = mix_voice_with_soundscape(
         voice_audio=assembled_audio,
-        soundscape_id=effective_soundscape,
-        bgm_volume_pct=effective_volume,
+        soundscape_id=effective_soundscape if layer3_active else "none",
+        bgm_volume_pct=effective_volume if layer3_active else 0.0,
         is_sample=is_sample,
         auto_duck=effective_duck,
         duck_db=-17.0,
     )
     playback_meta["bgm_mixing"] = bgm_mix_meta
+    playback_meta["speed"] = layer2_meta["speed"]
+    playback_meta["pitch"] = layer2_meta["pitch"]
+    playback_meta["soundscape_id"] = effective_soundscape if layer3_active else "none"
+    playback_meta["soundscape_volume"] = effective_volume if layer3_active else 0.0
+    mode_key, mode_label = _describe_layer_mode(layer2_active, layer3_active)
+    playback_meta["audio_layers"] = {
+        "mode": mode_key,
+        "label": mode_label,
+        "layer1_dry_voice": {
+            "enabled": True,
+            "voice_id": canonical_vid,
+            "emotion": resolved_emotion,
+            "dry_filename": dry_stem_filename,
+            "dry_audio_url": f"/static/output/{dry_stem_filename}" if dry_stem_filename else "",
+        },
+        "layer2_pitch_speed": layer2_meta,
+        "layer3_ambient_mix": {
+            "enabled": layer3_active,
+            "skipped": not layer3_active,
+            "soundscape_id": effective_soundscape if layer3_active else "none",
+            "volume_pct": effective_volume if layer3_active else 0.0,
+            "auto_duck": effective_duck,
+        },
+    }
 
     print(
         f"[AUDIO] voice={voice_key} | actor={actual_voice} | engine={effective_engine_log} | emotion={emotion_key} ({emotion_intensity}) | "
