@@ -88,8 +88,8 @@
         </nav>
       </div>
 
-      <!-- Right: Compact EN | हिंदी Toggle + ☆ Saved -->
-      <div class="flex items-center gap-2 sm:gap-3 shrink-0">
+      <!-- Right: Compact EN | हिंदी Toggle + ☆ Saved + Sign in + Publish -->
+      <div class="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
         <span id="voiceCountBadge" class="sr-only">Synced • 21 Voices</span>
 
         <div class="ui-lang-switch" role="group" aria-label="Choose UI Language">
@@ -102,9 +102,20 @@
         </div>
 
         <button type="button" id="quickFavMenuBtn" onclick="openFavoritesDialog()" title="Saved Favorites (Alt+F)"
-          class="min-h-[34px] px-2 sm:px-3 py-1 rounded-xl bg-transparent hover:bg-[#FAF1DF]/70 text-[#2B1B11] hover:text-[#8C3515] font-serif-brand font-semibold transition text-sm sm:text-base flex items-center gap-1 cursor-pointer shrink-0">
+          class="min-h-[34px] px-1.5 sm:px-2.5 py-1 rounded-xl bg-transparent hover:bg-[#FAF1DF]/70 text-[#2B1B11] hover:text-[#8C3515] font-serif-brand font-semibold transition text-sm sm:text-base flex items-center gap-1 cursor-pointer shrink-0">
           <span class="text-[#8C3515] text-lg leading-none">☆</span>
-          <span data-i18n="navSaved" class="hidden sm:inline">Saved</span>
+          <span data-i18n="navSaved" class="hidden md:inline">Saved</span>
+        </button>
+
+        <a id="headerAuthBtn" href="/api/auth/instagram/login" title="Sign in with Instagram"
+          class="hidden sm:inline-flex items-center gap-1.5 min-h-[34px] px-2.5 py-1 rounded-xl border border-[#C49B63] bg-[#FFFDF8]/85 hover:bg-[#FAF1DF] text-[#2B1B11] font-mono text-[11px] font-semibold transition whitespace-nowrap shrink-0">
+          <span id="headerAuthLabel">Sign in</span>
+        </a>
+
+        <button type="button" id="headerPublishBtn" title="Publish Reel / Short / Channel"
+          class="min-h-[34px] px-2.5 sm:px-3 py-1 rounded-xl bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] font-serif-brand font-bold text-xs sm:text-sm flex items-center gap-1 shadow-sm cursor-pointer whitespace-nowrap shrink-0">
+          <span aria-hidden="true">↗</span>
+          <span>Publish</span>
         </button>
       </div>
     </div>
@@ -909,8 +920,146 @@
     </div>
   </dialog>
 
+  <!-- Multi-Platform Publish & Account Dialog -->
+  <dialog id="publishDialog" closedby="any" aria-labelledby="publishDialogTitle"
+    class="m-auto w-[calc(100%-1.25rem)] max-w-xl rounded-2xl border border-[#C49B63] bg-[#FAF1DF] p-0 shadow-2xl">
+    <div class="p-4 sm:p-5 space-y-3.5 text-[#2B1B11] max-h-[88dvh] overflow-y-auto custom-scrollbar pb-[calc(1rem+env(safe-area-inset-bottom))]">
+      <div class="flex items-center justify-between pb-2.5 border-b border-[#C9A370] gap-2">
+        <div class="min-w-0">
+          <h2 id="publishDialogTitle" class="text-sm sm:text-base font-bold font-serif-brand flex items-center gap-1.5">
+            <span>↗</span> <span>Publish Studio</span>
+          </h2>
+          <p id="publishAccountSubtitle" class="text-[11px] font-mono text-[#785D46] truncate">Checking connected accounts…</p>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" id="publishSignOutBtn" class="hidden min-h-[34px] px-2.5 py-1 rounded-lg bg-[#F4E6CC] border border-[#C9A370] text-[11px] font-mono text-red-800 hover:bg-red-50 cursor-pointer">Sign out</button>
+          <button type="button" id="publishCloseBtn" aria-label="Close Publish Dialog" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#F4E6CC] text-[#785D46] hover:text-[#2B1B11] text-xs font-mono cursor-pointer">✕</button>
+        </div>
+      </div>
+
+      <!-- Connected Platforms / Destinations -->
+      <div class="space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">Destinations</span>
+          <label class="inline-flex items-center gap-1.5 min-h-[32px] px-2.5 py-1 rounded-lg bg-[#FFFDF8] border border-[#C9A370] hover:border-[#8C3515] text-[11px] font-mono text-[#2B1B11] cursor-pointer">
+            <span>Card BG: Upload BG</span>
+            <input type="file" id="pubCardBgInput" accept="image/jpeg,image/png,image/webp" class="hidden">
+          </label>
+        </div>
+        <div id="pubCardBgPreviewRow" class="hidden flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#F4E6CC] border border-[#C9A370] text-[11px] font-mono">
+          <span class="truncate text-[#4C3525]">Custom 9:16 BG active (EXIF stripped)</span>
+          <button type="button" id="pubCardBgClearBtn" class="text-red-800 font-semibold hover:underline cursor-pointer shrink-0">Remove</button>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <!-- Instagram Reels -->
+          <div class="p-2.5 rounded-xl bg-[#FFFDF8] border border-[#C9A370] flex items-center justify-between gap-2 min-h-[52px]">
+            <label class="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
+              <input type="checkbox" id="pubDestIg" class="w-4 h-4 accent-[#8C3515] shrink-0">
+              <div class="min-w-0">
+                <div class="text-xs font-bold font-serif-brand leading-tight">Instagram Reels</div>
+                <div id="pubIgStatus" class="text-[10px] font-mono text-[#785D46] truncate">Not signed in</div>
+              </div>
+            </label>
+            <a id="pubIgConnectLink" href="/api/auth/instagram/login" class="shrink-0 min-h-[32px] px-2.5 py-1 rounded-lg bg-[#8C3515] text-[#FFFDF8] text-[10px] font-mono font-bold inline-flex items-center">Connect</a>
+          </div>
+
+          <!-- YouTube Shorts -->
+          <div class="p-2.5 rounded-xl bg-[#FFFDF8] border border-[#C9A370] flex items-center justify-between gap-2 min-h-[52px]">
+            <label class="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
+              <input type="checkbox" id="pubDestYt" class="w-4 h-4 accent-[#8C3515] shrink-0">
+              <div class="min-w-0">
+                <div class="text-xs font-bold font-serif-brand leading-tight">YouTube Shorts</div>
+                <div id="pubYtStatus" class="text-[10px] font-mono text-[#785D46] truncate">Not connected</div>
+              </div>
+            </label>
+            <a id="pubYtConnectLink" href="/api/auth/youtube/login" class="shrink-0 min-h-[32px] px-2.5 py-1 rounded-lg bg-[#8C3515] text-[#FFFDF8] text-[10px] font-mono font-bold inline-flex items-center">Connect</a>
+            <button type="button" id="pubYtDisconnectBtn" class="hidden shrink-0 min-h-[32px] px-2 py-1 rounded-lg bg-[#F4E6CC] border border-[#C9A370] text-[10px] font-mono text-[#6D260C] cursor-pointer">Disconnect</button>
+          </div>
+
+          <!-- WhatsApp Channel (Owner-only, shown when authorized & configured) -->
+          <div id="pubWaCard" class="hidden p-2.5 rounded-xl bg-[#FFFDF8] border border-[#C9A370] flex items-center justify-between gap-2 min-h-[52px]">
+            <label class="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
+              <input type="checkbox" id="pubDestWa" class="w-4 h-4 accent-[#8C3515] shrink-0">
+              <div class="min-w-0">
+                <div class="text-xs font-bold font-serif-brand leading-tight">WhatsApp Channel</div>
+                <div id="pubWaStatus" class="text-[10px] font-mono text-[#785D46] truncate">Owner broadcast ready</div>
+              </div>
+            </label>
+            <span class="shrink-0 text-[9px] font-mono px-1.5 py-0.5 rounded bg-[#F4E6CC] border border-[#C9A370] text-[#6D260C]">OWNER</span>
+          </div>
+
+          <!-- Facebook Page (Owner-only, shown when linked) -->
+          <div id="pubFbCard" class="hidden p-2.5 rounded-xl bg-[#FFFDF8] border border-[#C9A370] flex items-center justify-between gap-2 min-h-[52px]">
+            <label class="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
+              <input type="checkbox" id="pubDestFb" class="w-4 h-4 accent-[#8C3515] shrink-0">
+              <div class="min-w-0">
+                <div class="text-xs font-bold font-serif-brand leading-tight">Facebook Page</div>
+                <div id="pubFbStatus" class="text-[10px] font-mono text-[#785D46] truncate">Connected</div>
+              </div>
+            </label>
+            <span class="shrink-0 text-[9px] font-mono px-1.5 py-0.5 rounded bg-[#F4E6CC] border border-[#C9A370] text-[#6D260C]">PAGE</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- YouTube Shorts Options -->
+      <div id="pubYtOptions" class="hidden p-3 rounded-xl bg-[#F4E6CC]/75 border border-[#C9A370] space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <label for="pubYtTitle" class="text-[11px] font-mono font-bold text-[#4C3525]">YouTube Title</label>
+          <span id="pubYtTitleCount" class="text-[10px] font-mono text-[#785D46]">0/100</span>
+        </div>
+        <input type="text" id="pubYtTitle" maxlength="100" placeholder="Opening line #Shorts"
+          class="w-full px-3 py-2 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-base focus:border-[#8C3515] outline-none">
+        <div class="flex items-center justify-between gap-2">
+          <label for="pubYtPrivacy" class="text-[11px] font-mono text-[#4C3525]">Visibility</label>
+          <select id="pubYtPrivacy" class="px-2.5 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm font-mono">
+            <option value="public">Public</option>
+            <option value="unlisted">Unlisted</option>
+            <option value="private">Private</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- WhatsApp Broadcast Format -->
+      <div id="pubWaOptions" class="hidden p-3 rounded-xl bg-[#F4E6CC]/75 border border-[#C9A370] flex items-center justify-between gap-2">
+        <label for="pubWaFormat" class="text-[11px] font-mono font-bold text-[#4C3525]">WhatsApp Format</label>
+        <select id="pubWaFormat" class="px-2.5 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm font-mono">
+          <option value="status_image_and_text">HD Status Image + Text</option>
+          <option value="video_and_text">9:16 Video + Text</option>
+          <option value="video_only">9:16 Video Only</option>
+        </select>
+      </div>
+
+      <!-- Caption -->
+      <div class="space-y-1">
+        <label for="pubCaption" class="block text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">Caption / Description</label>
+        <textarea id="pubCaption" rows="3" placeholder="Shayari caption & hashtags..."
+          class="w-full px-3 py-2 rounded-xl bg-[#FFFDF8] border border-[#C9A370] text-base leading-relaxed focus:border-[#8C3515] outline-none poetry-font"></textarea>
+      </div>
+
+      <p id="pubAudioHint" class="hidden text-[11px] font-mono text-[#8C3515] bg-[#F4E6CC] border border-[#C9A370] px-2.5 py-1.5 rounded-lg">
+        Tip: Recite your poem in Studio first so the 9:16 Reel MP4 includes audio.
+      </p>
+
+      <!-- Progress & Independent Per-Platform Results -->
+      <div id="pubStatusBox" class="hidden space-y-1.5 p-3 rounded-xl bg-[#FFFDF8] border border-[#C9A370] text-xs font-mono"></div>
+
+      <!-- Actions -->
+      <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-[#C9A370]">
+        <button type="button" id="pubDownloadCardBtn" class="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#F4E6CC] hover:bg-[#FFFDF8] border border-[#C9A370] text-xs font-serif-brand font-bold text-[#2B1B11] cursor-pointer">
+          Download 9:16 Card
+        </button>
+        <button type="button" id="pubSubmitBtn" class="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] text-xs sm:text-sm font-serif-brand font-bold shadow cursor-pointer disabled:opacity-60">
+          Publish Now
+        </button>
+      </div>
+    </div>
+  </dialog>
+
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
   <script src="/static/app.js?v=15.1"></script>
+  <script src="/static/publish_ui.js?v=1.0"></script>
 </body>
 </html>
