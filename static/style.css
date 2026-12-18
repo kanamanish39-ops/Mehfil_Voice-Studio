@@ -1,153 +1,412 @@
 /* ==========================================================================
-   Purana Kagaz (Aged Parchment & Fountain Ink — Warm Light Mode) Design Tokens
-   Primary Accent: #9A3412 (Sepia Rust)
-   Secondary Accent: #B45309 (Warm Ochre / Brass)
-   Canvas: #EFE5D8 (Warm Aged Parchment)
-   Cards: #FAF6EE (Soft Cream Handmade Paper)
-   Wells: #F2E8DA (Recessed Input Well)
-   Borders: #D6C7B2
-   Typography: #1F1A17 (Deep Charcoal Ink), #4A3D33 (Espresso), #7A6858 (Sepia Ash)
+   Mehfil Voice Studio — Illuminated Heritage Parchment Theme (v14.0)
+   Warm Antique Manuscript Paper, Mughal Gold Filigree & Burnt-Sienna Ink
    ========================================================================== */
 :root {
-  --canvas-bg: #EFE5D8;           /* Warm Aged Parchment */
-  --card-bg: #FAF6EE;             /* Soft Cream Handmade Paper */
-  --card-border: #D6C7B2;
-  --card-border-hover: rgba(154, 52, 18, 0.50);
-  
-  --sepia-primary: #9A3412;       /* Sepia Rust */
-  --sepia-dark: #7C2D12;
-  --sepia-light: #C2410C;
-  --sepia-subtle: rgba(154, 52, 18, 0.10);
-  
-  --ochre-accent: #B45309;        /* Warm Ochre / Brass */
-  --tungsten-accent: #B45309;     /* Aliased for legacy references */
-  --vu-primary: #9A3412;          /* Aliased for legacy references */
-  --amber-primary: #9A3412;       /* Aliased for legacy references */
-  --amber-dark: #7C2D12;
-  
-  --ink-primary: #1F1A17;         /* Deep Charcoal Fountain Ink */
-  --ink-espresso: #4A3D33;        /* Warm Espresso Reading */
-  --ink-muted: #7A6858;           /* Faded Sepia Ash */
-  
-  --well-bg: #F2E8DA;             /* Recessed Control & Input Well */
-  --well-border: #CBB9A1;
-  --editor-bg: #FCF9F2;           /* Cream Ruled Writing Sheet */
-  
+  --canvas-bg: #EFE0C4;
+  --parchment-top: #F6EBD5;
+  --parchment-mid: #F0DFC1;
+  --parchment-edge: #E3CCA4;
+
+  --card-bg: rgba(252, 246, 234, 0.80);
+  --card-solid: #FAF3E5;
+  --card-border: #CFB186;
+  --card-border-soft: rgba(182, 139, 84, 0.42);
+  --card-border-hover: rgba(140, 53, 21, 0.52);
+
+  --sepia-primary: #8C3515;
+  --sepia-dark: #6E260D;
+  --sepia-light: #AD461E;
+  --sepia-subtle: rgba(140, 53, 21, 0.10);
+
+  --ochre-accent: #B07228;
+  --gold-border: #C49B63;
+  --tungsten-accent: #B07228;
+  --vu-primary: #8C3515;
+  --amber-primary: #8C3515;
+  --amber-dark: #6E260D;
+
+  --ink-primary: #2A1B12;
+  --ink-espresso: #4C3526;
+  --ink-muted: #765B46;
+
+  --well-bg: #F6EBDA;
+  --well-border: #D2B790;
+  --editor-bg: #FFFDF9;
   --danger-accent: #B91C1C;
 
-  /* Purana Kagaz Semantic Tokens */
-  --studio-canvas: #EFE5D8;
-  --studio-surface: #FAF6EE;
-  --studio-well: #F2E8DA;
-  --studio-border: #D6C7B2;
-  --studio-accent: #9A3412;
-  --studio-accent-hover: #7C2D12;
-  --studio-accent-contrast: #FAF6EE;
-  --studio-highlight: #B45309;
-  --studio-text: #1F1A17;
-  --studio-muted: #7A6858;
+  /* Semantic Studio Tokens */
+  --studio-canvas: #EFE0C4;
+  --studio-surface: #FAF3E5;
+  --studio-well: #F5E8D2;
+  --studio-border: #CFB186;
+  --studio-accent: #8C3515;
+  --studio-accent-hover: #6E260D;
+  --studio-accent-contrast: #FFFDF8;
+  --studio-highlight: #B07228;
+  --studio-text: #2A1B12;
+  --studio-muted: #765B46;
+}
+
+html {
+  background-color: var(--canvas-bg);
+  color: var(--ink-primary);
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
-  font-family: 'Inter', sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  line-height: 1.5;
   background-color: var(--canvas-bg);
   color: var(--ink-primary);
-  /* Pure CSS Paper-Edge Vignette & Subtle Warm Grain Texture */
-  background-image: 
-    radial-gradient(circle at 50% 20%, #F5EDE2 0%, #E7D9C6 100%),
-    repeating-radial-gradient(circle at 17% 23%, rgba(122, 104, 88, 0.02) 0px, rgba(122, 104, 88, 0.02) 1px, transparent 1px, transparent 4px);
+  /* Multi-layered Aged Manuscript Parchment Texture + Warm Edge Vignette */
+  background-image:
+    radial-gradient(ellipse 85% 70% at 50% 30%, rgba(255, 250, 239, 0.72) 0%, rgba(242, 224, 192, 0.42) 55%, rgba(216, 186, 141, 0.56) 100%),
+    radial-gradient(circle at 12% 18%, rgba(196, 155, 99, 0.22) 0%, transparent 45%),
+    radial-gradient(circle at 88% 82%, rgba(182, 132, 74, 0.22) 0%, transparent 48%),
+    radial-gradient(circle at 80% 15%, rgba(196, 155, 99, 0.14) 0%, transparent 38%),
+    repeating-radial-gradient(circle at 23% 31%, rgba(122, 92, 58, 0.025) 0px, rgba(122, 92, 58, 0.025) 1px, transparent 1px, transparent 5px);
   background-attachment: fixed;
   min-height: 100vh;
   min-height: 100dvh;
+  overflow-x: clip;
 }
 
-button, [role="button"], label[for] {
+/* Tactile Tap Response */
+button, [role="button"], label[for], select, summary {
   touch-action: manipulation;
 }
 
-@media (max-width: 639px) {
-  .poetry-editor,
-  input[type="text"],
-  select {
-    font-size: max(16px, var(--editor-font-size, 16px));
-  }
-}
-
-/* Typography Classes */
+/* Typography Hierarchy */
 .font-serif-brand, .font-console-header {
-  font-family: 'Playfair Display', Georgia, serif;
+  font-family: 'Playfair Display', 'Tiro Devanagari Hindi', Georgia, serif;
 }
 
 .poetry-font {
   font-family: 'Tiro Devanagari Hindi', 'Noto Serif Devanagari', Georgia, serif;
 }
 
+.urdu-font {
+  font-family: 'Noto Nastaliq Urdu', 'Urdu Typesetting', 'Noto Naskh Arabic', Georgia, serif;
+}
+
 .mono-font, .font-mono {
   font-family: 'JetBrains Mono', monospace;
 }
 
-/* Studio Diary Sheet Cards */
-.studio-card {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: 1rem;
-  box-shadow: 0 4px 20px rgba(68, 44, 24, 0.07), 0 1px 3px rgba(68, 44, 24, 0.04);
-  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+/* ==========================================================================
+   Botanical Corner Vines & Heritage Watermarks (Non-Interactive Decor)
+   ========================================================================== */
+.heritage-decor-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
 }
 
-.studio-card:hover {
-  border-color: var(--card-border-hover);
+.corner-vine {
+  position: absolute;
+  width: clamp(92px, 11vw, 178px);
+  height: auto;
+  opacity: 0.72;
+  user-select: none;
 }
 
-.studio-card-inner {
-  background: var(--well-bg);
-  border: 1px solid var(--well-border);
+.corner-vine-tl {
+  top: -4px;
+  left: -4px;
 }
 
-/* Paste Shayari 1-Column / 2-Column Split Layout + Responsive Typography */
-.shayari-columns-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  gap: 0.625rem;
-  container: shayari-grid / inline-size;
-  --editor-font-size: clamp(0.95rem, 0.86rem + 0.22cqi, 1.0625rem);
-  --editor-urdu-font-size: clamp(1.02rem, 0.92rem + 0.25cqi, 1.15rem);
-  --editor-line-height: 30px;
-  --editor-pad-y: 10px;
+.corner-vine-tr {
+  top: -4px;
+  right: -4px;
+  transform: scaleX(-1);
 }
 
-.shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)) {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
-  --editor-font-size: clamp(0.8rem, 0.68rem + 0.35cqi, 0.9375rem);
-  --editor-urdu-font-size: clamp(0.875rem, 0.74rem + 0.42cqi, 1.03125rem);
-  --editor-line-height: clamp(22px, 18px + 0.8cqi, 26px);
-  --editor-pad-y: 8px;
+.heritage-palace-watermark {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: clamp(220px, 24vw, 350px);
+  height: auto;
+  opacity: 0.24;
+  display: none;
+}
+
+.heritage-quill-watermark {
+  position: absolute;
+  bottom: 6px;
+  right: 12px;
+  width: clamp(110px, 12vw, 165px);
+  height: auto;
+  opacity: 0.34;
+  display: none;
+}
+
+@media (min-width: 1280px) {
+  .heritage-palace-watermark,
+  .heritage-quill-watermark {
+    display: block;
+  }
+}
+
+@media (max-width: 639px) {
+  .corner-vine {
+    width: 78px;
+    opacity: 0.38;
+  }
+}
+
+/* ==========================================================================
+   Top Illuminated Header Bar & Circular Brand Medallion
+   ========================================================================== */
+.mehfil-header {
+  position: relative;
+  z-index: 30;
+  background: linear-gradient(180deg, rgba(248, 237, 217, 0.90) 0%, rgba(244, 229, 203, 0.78) 100%);
+  border-bottom: 1px solid rgba(196, 155, 99, 0.48);
+  backdrop-filter: blur(8px);
+}
+
+.mehfil-logo-ring {
+  width: 40px;
+  height: 40px;
+  border-radius: 9999px;
+  object-fit: cover;
+  display: block;
+  box-shadow: 0 2px 10px rgba(42, 27, 18, 0.25), 0 0 0 1.5px rgba(196, 155, 99, 0.65);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.mehfil-logo-ring:hover {
+  transform: scale(1.04);
+  box-shadow: 0 3px 14px rgba(140, 53, 21, 0.32), 0 0 0 2px rgba(196, 155, 99, 0.85);
 }
 
 @media (min-width: 640px) {
-  .shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: minmax(0, 1fr);
+  .mehfil-logo-ring {
+    width: 46px;
+    height: 46px;
   }
 }
 
-@supports not selector(:has(*)) {
-  .shayari-columns-grid.is-split {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
-    --editor-font-size: clamp(0.8rem, 0.68rem + 0.35cqi, 0.9375rem);
-    --editor-urdu-font-size: clamp(0.875rem, 0.74rem + 0.42cqi, 1.03125rem);
-    --editor-line-height: clamp(22px, 18px + 0.8cqi, 26px);
-    --editor-pad-y: 8px;
-  }
+.nav-tab-btn {
+  position: relative;
+  padding: 0.5rem 0.75rem;
+  min-block-size: 40px;
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 0.975rem;
+  font-weight: 600;
+  color: var(--ink-espresso);
+  transition: color 0.18s ease;
+  cursor: pointer;
+}
 
-  @media (min-width: 640px) {
-    .shayari-columns-grid.is-split {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      grid-template-rows: minmax(0, 1fr);
-    }
+.nav-tab-btn:hover {
+  color: var(--sepia-primary);
+}
+
+.nav-tab-btn.is-active {
+  color: var(--sepia-primary);
+  font-weight: 700;
+}
+
+.nav-tab-btn.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0.5rem;
+  right: 0.5rem;
+  bottom: 2px;
+  height: 2.5px;
+  border-radius: 9999px;
+  background: var(--sepia-primary);
+}
+
+/* ==========================================================================
+   3-Column Responsive Illuminated Workspace Grid
+   ========================================================================== */
+.mehfil-workspace-shell {
+  position: relative;
+  z-index: 10;
+  width: 100%;
+  max-inline-size: 1460px;
+  margin-inline: auto;
+  padding-inline: clamp(0.625rem, 1.8vw, 1.5rem);
+  padding-block: clamp(0.625rem, 1.4vw, 1rem);
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+
+.mehfil-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.875rem;
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+
+/* Tablet Portrait & Landscape (768px - 1279px): 2 Columns (Editor + Voice/Mood) */
+@media (min-width: 768px) and (max-width: 1279px) {
+  .mehfil-studio-grid {
+    grid-template-columns: minmax(0, 1.25fr) minmax(290px, 0.85fr);
+    gap: 1rem;
+  }
+}
+
+/* Laptop & Desktop (1280px+): Exact 3-Column Manuscript Studio */
+@media (min-width: 1280px) {
+  .mehfil-studio-grid {
+    grid-template-columns: minmax(235px, 268px) minmax(0, 1fr) minmax(300px, 345px);
+    gap: 1.125rem;
+  }
+}
+
+/* Parchment Manuscript Panel Cards */
+.studio-card {
+  background: linear-gradient(180deg, rgba(253, 248, 238, 0.78) 0%, rgba(247, 235, 214, 0.72) 100%);
+  border: 1px solid rgba(198, 162, 111, 0.65);
+  border-radius: 1rem;
+  box-shadow:
+    0 6px 24px rgba(72, 44, 18, 0.08),
+    inset 0 1px 0 rgba(255, 253, 248, 0.75);
+  backdrop-filter: blur(4px);
+  transition: border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+.studio-card:hover {
+  border-color: rgba(164, 118, 66, 0.78);
+}
+
+/* Ornamental Section Divider (Hairline + Centered Lotus Motif) */
+.ornate-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-block: 0.35rem 0.65rem;
+  color: #B48750;
+}
+
+.ornate-divider::before,
+.ornate-divider::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(186, 142, 86, 0.65), transparent);
+}
+
+/* ==========================================================================
+   Left Column: Recent Drafts Manuscript Items
+   ========================================================================== */
+.recent-draft-item {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  width: 100%;
+  text-align: start;
+  padding: 0.55rem 0.65rem;
+  border-radius: 0.75rem;
+  background: rgba(253, 248, 238, 0.72);
+  border: 1px solid rgba(203, 171, 126, 0.65);
+  box-shadow: 0 1px 3px rgba(72, 44, 18, 0.05);
+  transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.15s ease;
+  cursor: pointer;
+}
+
+.recent-draft-item:hover {
+  background: #FFFDF8;
+  border-color: rgba(140, 53, 21, 0.55);
+  transform: translateY(-1px);
+}
+
+.recent-draft-item.is-active {
+  background: rgba(140, 53, 21, 0.09);
+  border-color: var(--sepia-primary);
+}
+
+.draft-play-disc {
+  width: 26px;
+  height: 26px;
+  border-radius: 9999px;
+  background: #F6E9D2;
+  border: 1px solid #C8A16E;
+  color: var(--sepia-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  flex-shrink: 0;
+}
+
+.recent-draft-item:hover .draft-play-disc {
+  background: var(--sepia-primary);
+  border-color: var(--sepia-primary);
+  color: #FFFDF8;
+}
+
+/* ==========================================================================
+   Center Column: Segmented Tabs, Hinglish Split Editor & Illuminated Card
+   ========================================================================== */
+.manuscript-segmented {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(244, 231, 208, 0.85);
+  border: 1px solid #CFAF82;
+  border-radius: 0.65rem;
+  padding: 2px;
+  gap: 2px;
+}
+
+.manuscript-tab-btn {
+  min-block-size: 32px;
+  padding: 0.25rem 0.9rem;
+  border-radius: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ink-espresso);
+  transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+  cursor: pointer;
+}
+
+.manuscript-tab-btn:hover {
+  color: var(--sepia-primary);
+}
+
+.manuscript-tab-btn.is-active {
+  background: linear-gradient(180deg, #9A3B18 0%, #7E2D10 100%);
+  color: #FFFDF8;
+  box-shadow: 0 2px 6px rgba(126, 45, 16, 0.28);
+}
+
+/* Hinglish Split Columns Grid */
+.shayari-columns-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.625rem;
+  container: shayari-grid / inline-size;
+  --editor-font-size: clamp(1rem, 0.92rem + 0.35cqi, 1.15rem);
+  --editor-urdu-font-size: clamp(1.1rem, 0.98rem + 0.4cqi, 1.3rem);
+  --editor-line-height: 1.75;
+  --editor-pad-y: 12px;
+}
+
+.shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)),
+.shayari-columns-grid.is-split {
+  grid-template-columns: minmax(0, 1fr);
+  --editor-font-size: clamp(0.95rem, 0.88rem + 0.25cqi, 1.05rem);
+  --editor-urdu-font-size: clamp(1.05rem, 0.95rem + 0.35cqi, 1.22rem);
+  --editor-line-height: 1.7;
+  --editor-pad-y: 10px;
+}
+
+@media (min-width: 640px) {
+  .shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)),
+  .shayari-columns-grid.is-split {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -170,53 +429,331 @@ button, [role="button"], label[for] {
   border-top-right-radius: 0;
 }
 
-/* Poetry Editor: Hand-Ruled Poet's Diary Paper */
+/* Clean Manuscript Writing Box (matching Attachment 1's crisp ivory textarea) */
 .poetry-editor {
   font-family: 'Tiro Devanagari Hindi', 'Noto Serif Devanagari', Georgia, serif;
-  font-size: var(--editor-font-size, 16px);
-  line-height: var(--editor-line-height, 30px);
-  padding: var(--editor-pad-y, 10px) 12px;
-  letter-spacing: 0.015em;
-  background-color: var(--editor-bg) !important;
-  background-image: repeating-linear-gradient(
-    to bottom,
-    transparent 0px,
-    transparent calc(var(--editor-line-height, 30px) - 1px),
-    rgba(154, 52, 18, 0.09) var(--editor-line-height, 30px)
-  ) !important;
-  background-position: 0 var(--editor-pad-y, 10px);
-  background-attachment: local;
+  font-size: var(--editor-font-size, 1.0625rem);
+  line-height: var(--editor-line-height, 1.75);
+  padding: var(--editor-pad-y, 12px) 14px;
+  min-block-size: 138px;
+  background-color: var(--editor-bg);
+  border: 1px solid #D2B58C;
+  border-radius: 0.75rem;
+  color: var(--ink-primary);
+  box-shadow: inset 0 1px 4px rgba(72, 44, 18, 0.06);
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
-  border-left: 4px solid rgba(154, 52, 18, 0.70) !important;
-  color: var(--ink-primary) !important;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.poetry-editor:focus {
+  border-color: var(--sepia-primary);
+  box-shadow: 0 0 0 3px rgba(140, 53, 21, 0.14);
 }
 
 .poetry-editor-urdu {
-  font-family: 'Noto Nastaliq Urdu', 'Urdu Typesetting', 'Noto Naskh Arabic', 'Segoe UI', Georgia, serif;
-  font-size: var(--editor-urdu-font-size, 17px);
-  line-height: var(--editor-line-height, 30px);
+  font-family: 'Noto Nastaliq Urdu', 'Urdu Typesetting', 'Noto Naskh Arabic', Georgia, serif;
+  font-size: var(--editor-urdu-font-size, 1.15rem);
+  line-height: 2.15;
   letter-spacing: 0;
 }
 
 .poetry-editor::placeholder {
-  color: rgba(122, 104, 88, 0.55);
+  color: rgba(118, 91, 70, 0.56);
 }
 
-/* Purana Kagaz Active Button Helpers */
+@media (max-width: 639px) {
+  .poetry-editor,
+  input[type="text"],
+  select {
+    font-size: max(16px, var(--editor-font-size, 16px));
+  }
+}
 
-/* Sepia Rust Hero CTA Button */
+/* ==========================================================================
+   Illuminated Ornate Couplet Preview Card (Exact Golden Filigree Box)
+   ========================================================================== */
+.illuminated-couplet-card {
+  position: relative;
+  border-radius: 0.875rem;
+  padding: clamp(1rem, 2.2vw, 1.5rem) clamp(1.25rem, 3vw, 2.25rem);
+  background:
+    radial-gradient(ellipse at 50% 45%, #FBF0D9 0%, #F1D9AD 65%, #E7C68E 100%);
+  border: 1.5px solid #BE9355;
+  box-shadow:
+    inset 0 0 0 4px rgba(250, 240, 218, 0.62),
+    inset 0 0 0 5px rgba(182, 134, 72, 0.45),
+    0 5px 18px rgba(84, 52, 20, 0.12);
+  color: #2A1B12;
+  text-align: center;
+  min-block-size: 118px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  transition: background 0.25s ease, color 0.2s ease, border-color 0.25s ease;
+}
+
+.illuminated-couplet-card[data-post-theme="midnight"] {
+  background:
+    radial-gradient(circle at 25% 20%, rgba(56, 189, 248, 0.10), transparent 55%),
+    linear-gradient(155deg, #161A25 0%, #0D0F16 100%);
+  border-color: rgba(148, 163, 184, 0.48);
+  box-shadow:
+    inset 0 0 0 4px rgba(22, 26, 37, 0.6),
+    inset 0 0 0 5px rgba(147, 197, 253, 0.28),
+    0 6px 20px rgba(0, 0, 0, 0.28);
+  color: #F5EFE6;
+}
+
+.illuminated-couplet-card[data-post-theme="mehfil"] {
+  background:
+    radial-gradient(circle at 50% 25%, rgba(217, 119, 6, 0.22), transparent 62%),
+    linear-gradient(155deg, #27160E 0%, #120A07 100%);
+  border-color: rgba(217, 119, 6, 0.56);
+  box-shadow:
+    inset 0 0 0 4px rgba(36, 21, 14, 0.58),
+    inset 0 0 0 5px rgba(217, 119, 6, 0.35),
+    0 6px 20px rgba(0, 0, 0, 0.28);
+  color: #FBF3E4;
+}
+
+.illuminated-couplet-card[data-post-theme="custom"] {
+  background-size: cover;
+  background-position: center;
+}
+
+.illuminated-couplet-card[data-post-theme="custom"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.illuminated-couplet-card[data-post-theme="custom"][data-custom-overlay="dark"] {
+  color: #FAF6EE;
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
+.illuminated-couplet-card[data-post-theme="custom"][data-custom-overlay="dark"]::before {
+  background: radial-gradient(circle at 50% 45%, rgba(12, 9, 8, 0.48) 0%, rgba(10, 7, 6, 0.72) 100%);
+}
+
+.illuminated-couplet-card[data-post-theme="custom"][data-custom-overlay="parchment"] {
+  color: #2A1B12;
+  border-color: rgba(140, 53, 21, 0.50);
+}
+
+.illuminated-couplet-card[data-post-theme="custom"][data-custom-overlay="parchment"]::before {
+  background: radial-gradient(circle at 50% 45%, rgba(250, 242, 224, 0.78) 0%, rgba(238, 221, 192, 0.88) 100%);
+}
+
+.filigree-corner {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  color: #9A6728;
+  opacity: 0.78;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.illuminated-couplet-card[data-post-theme="midnight"] .filigree-corner { color: #93C5FD; opacity: 0.55; }
+.illuminated-couplet-card[data-post-theme="mehfil"] .filigree-corner,
+.illuminated-couplet-card[data-post-theme="custom"][data-custom-overlay="dark"] .filigree-corner { color: #F5B959; opacity: 0.72; }
+
+.filigree-tl { top: 8px; left: 8px; }
+.filigree-tr { top: 8px; right: 8px; transform: scaleX(-1); }
+.filigree-bl { bottom: 8px; left: 8px; transform: scaleY(-1); }
+.filigree-br { bottom: 8px; right: 8px; transform: scale(-1, -1); }
+
+.illuminated-couplet-text {
+  position: relative;
+  z-index: 2;
+  font-family: 'Tiro Devanagari Hindi', 'Noto Serif Devanagari', Georgia, serif;
+  font-size: clamp(1.05rem, 0.95rem + 0.55vw, 1.32rem);
+  line-height: 1.82;
+  font-weight: 500;
+  white-space: pre-line;
+  max-inline-size: 46ch;
+  overflow-wrap: break-word;
+}
+
+.illuminated-couplet-text.is-urdu {
+  font-family: 'Noto Nastaliq Urdu', 'Urdu Typesetting', Georgia, serif;
+  font-size: clamp(1.18rem, 1.05rem + 0.65vw, 1.5rem);
+  line-height: 2.25;
+}
+
+/* ==========================================================================
+   Right Column: आवाज़ और एहसास Controls, Mood Segmented Bar & Accordions
+   ========================================================================== */
+.parchment-select {
+  width: 100%;
+  min-block-size: 42px;
+  padding: 0.5rem 2.25rem 0.5rem 2.25rem;
+  border-radius: 0.7rem;
+  background-color: #FFFDF8;
+  border: 1px solid #CFB186;
+  color: var(--ink-primary);
+  font-size: 0.9rem;
+  font-weight: 600;
+  appearance: none;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(72, 44, 18, 0.06);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.parchment-select:focus {
+  outline: none;
+  border-color: var(--sepia-primary);
+  box-shadow: 0 0 0 3px rgba(140, 53, 21, 0.14);
+}
+
+.mood-segmented-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: #FFFDF8;
+  border: 1px solid #CFB186;
+  border-radius: 0.7rem;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(72, 44, 18, 0.05);
+}
+
+.mood-seg-btn {
+  min-block-size: 38px;
+  padding: 0.35rem 0.25rem;
+  font-family: 'Tiro Devanagari Hindi', 'Inter', sans-serif;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-espresso);
+  border-inline-end: 1px solid rgba(207, 177, 134, 0.55);
+  transition: background-color 0.18s ease, color 0.18s ease;
+  cursor: pointer;
+  text-align: center;
+}
+
+.mood-seg-btn:last-child {
+  border-inline-end: none;
+}
+
+.mood-seg-btn:hover {
+  background: #F6EBDA;
+  color: var(--sepia-primary);
+}
+
+.mood-seg-btn.is-active {
+  background: linear-gradient(180deg, #9A3B18 0%, #7E2D10 100%);
+  color: #FFFDF8;
+}
+
+/* Collapsible Parchment Accordion Rows (अभिवाचन / ठहराव) */
+details.parchment-accordion {
+  background: rgba(255, 253, 248, 0.82);
+  border: 1px solid #CFB186;
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 3px rgba(72, 44, 18, 0.05);
+  transition: border-color 0.18s ease;
+}
+
+details.parchment-accordion[open] {
+  border-color: rgba(140, 53, 21, 0.55);
+  background: rgba(255, 253, 248, 0.94);
+}
+
+details.parchment-accordion > summary {
+  list-style: none;
+  min-block-size: 42px;
+  padding: 0.5rem 0.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+  user-select: none;
+}
+
+details.parchment-accordion > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.parchment-accordion > summary .acc-chevron {
+  transition: transform 0.2s ease;
+  color: var(--ink-muted);
+}
+
+details.parchment-accordion[open] > summary .acc-chevron {
+  transform: rotate(180deg);
+  color: var(--sepia-primary);
+}
+
+/* ==========================================================================
+   Bottom Ornamental Audio Player Bar (Exact Scalloped Framed Parchment Dock)
+   ========================================================================== */
+.ornate-audio-bar {
+  position: relative;
+  width: 100%;
+  max-inline-size: 980px;
+  margin-inline: auto;
+  padding: 0.65rem 1rem;
+  border-radius: 0.875rem;
+  background: linear-gradient(180deg, rgba(253, 247, 235, 0.94) 0%, rgba(244, 229, 203, 0.92) 100%);
+  border: 1.5px solid #BF955A;
+  box-shadow:
+    inset 0 0 0 3px rgba(252, 245, 232, 0.85),
+    inset 0 0 0 4px rgba(188, 146, 92, 0.42),
+    0 8px 26px rgba(68, 40, 16, 0.13);
+}
+
+@media (max-width: 639px) {
+  .ornate-audio-bar {
+    padding: 0.65rem 0.75rem calc(0.65rem + env(safe-area-inset-bottom));
+  }
+}
+
+.ornate-play-btn {
+  width: 46px;
+  height: 46px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 30%, #AE461E 0%, #8C3515 65%, #6A230B 100%);
+  color: #FFFDF8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(124, 45, 18, 0.36);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ornate-play-btn:hover {
+  transform: scale(1.05);
+  box-shadow: 0 6px 16px rgba(124, 45, 18, 0.44);
+}
+
+.ornate-play-btn:active {
+  transform: scale(0.97);
+}
+
+/* ==========================================================================
+   Buttons, Pills, Sliders & Interactive Controls
+   ========================================================================== */
 .btn-vu-hero, .btn-amber-hero, .btn-sepia-hero, .btn-emerald-hero {
-  background: linear-gradient(135deg, #9A3412 0%, #7C2D12 100%);
-  color: #FAF6EE !important;
-  box-shadow: 0 4px 18px rgba(154, 52, 18, 0.28);
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  background: linear-gradient(180deg, #9C3C19 0%, #7B2B10 100%);
+  color: #FFFDF8 !important;
+  box-shadow: 0 4px 14px rgba(126, 45, 16, 0.28);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
 }
 
 .btn-vu-hero:hover, .btn-amber-hero:hover, .btn-sepia-hero:hover, .btn-emerald-hero:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 24px rgba(154, 52, 18, 0.38);
-  background: linear-gradient(135deg, #C2410C 0%, #9A3412 100%);
+  transform: translateY(-1px);
+  box-shadow: 0 7px 20px rgba(126, 45, 16, 0.38);
+  background: linear-gradient(180deg, #B04720 0%, #8C3515 100%);
   color: #FFFFFF !important;
 }
 
@@ -224,80 +761,120 @@ button, [role="button"], label[for] {
   transform: translateY(0);
 }
 
-/* Tactile Toggle Switch (Warm Parchment & Sepia Rust) */
-.toggle-track {
-  width: 48px;
-  height: 26px;
-  background-color: #D6C7B2;
-  border: 1px solid #CBB9A1;
-  border-radius: 9999px;
-  padding: 3px;
-  transition: background-color 0.25s ease, border-color 0.25s ease;
-  cursor: pointer;
-  position: relative;
-}
-
-.toggle-thumb {
-  width: 20px;
-  height: 20px;
-  background-color: #FAF6EE;
-  border-radius: 9999px;
-  transition: transform 0.25s ease, background-color 0.25s ease;
-  box-shadow: 0 1px 4px rgba(68, 44, 24, 0.25);
-}
-
-.toggle-track.is-on {
-  background-color: #9A3412;
-  border-color: #7C2D12;
-}
-
-.toggle-track.is-on .toggle-thumb {
-  transform: translateX(22px);
-  background-color: #FAF6EE;
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3);
-}
-
 /* Voice Card Selection */
 .voice-grid-card {
-  background: #FAF6EE;
-  border: 1px solid #D6C7B2;
-  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  background: rgba(255, 253, 248, 0.88);
+  border: 1px solid #D5BA92;
+  transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .voice-grid-card:hover {
-  background: #F5EDE2;
-  border-color: rgba(154, 52, 18, 0.45);
+  background: #FFFDF8;
+  border-color: rgba(140, 53, 21, 0.50);
 }
 
 .voice-grid-card.is-selected {
-  background: rgba(154, 52, 18, 0.10) !important;
-  border-color: #9A3412 !important;
-  box-shadow: 0 0 0 1px #9A3412, 0 0 12px rgba(154, 52, 18, 0.18) !important;
+  background: rgba(140, 53, 21, 0.10) !important;
+  border-color: #8C3515 !important;
+  box-shadow: 0 0 0 1px #8C3515, 0 0 10px rgba(140, 53, 21, 0.16) !important;
 }
 
 /* Soundscape Pill Buttons */
 .soundscape-pill {
-  transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, box-shadow 0.2s ease;
+  transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
   user-select: none;
-  background-color: #F2E8DA;
-  border: 1px solid #D6C7B2;
-  color: #4A3D33;
+  background-color: #F6EBDA;
+  border: 1px solid #D2B790;
+  color: var(--ink-espresso);
 }
 
 .soundscape-pill:hover {
-  border-color: rgba(154, 52, 18, 0.50) !important;
-  background-color: #FAF6EE;
-  color: #1F1A17;
+  border-color: rgba(140, 53, 21, 0.52) !important;
+  background-color: #FFFDF8;
+  color: var(--ink-primary);
 }
 
 .soundscape-pill.is-active {
-  border-color: #9A3412 !important;
-  background-color: rgba(154, 52, 18, 0.12) !important;
-  color: #7C2D12 !important;
-  box-shadow: 0 0 0 1px #9A3412, 0 0 10px rgba(154, 52, 18, 0.16);
+  border-color: #8C3515 !important;
+  background-color: rgba(140, 53, 21, 0.12) !important;
+  color: #6E260D !important;
+  box-shadow: 0 0 0 1px #8C3515;
 }
 
-/* Tactile Favorite Star Buttons */
+/* Post Background Swatches */
+.post-bg-swatch {
+  background-color: #F6EBDA;
+  border: 1px solid #D2B790;
+  color: var(--ink-espresso);
+  transition: all 0.18s ease;
+  user-select: none;
+}
+
+.post-bg-swatch:hover {
+  background-color: #FFFDF8;
+  border-color: rgba(140, 53, 21, 0.55);
+  color: var(--ink-primary);
+}
+
+.post-bg-swatch.is-active {
+  background-color: #8C3515 !important;
+  border-color: #6E260D !important;
+  color: #FFFDF8 !important;
+  font-weight: 700;
+}
+
+/* Emotion Pills */
+.emotion-pill {
+  background-color: #F6EBDA;
+  border: 1px solid #D2B790;
+  color: var(--ink-espresso);
+  transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+  user-select: none;
+}
+
+.emotion-pill:hover {
+  background-color: #FFFDF8;
+  border-color: rgba(140, 53, 21, 0.45);
+  color: var(--ink-primary);
+}
+
+.emotion-pill.is-active {
+  background-color: rgba(140, 53, 21, 0.12) !important;
+  border-color: #8C3515 !important;
+  color: #6E260D !important;
+  box-shadow: 0 0 0 1px #8C3515;
+}
+
+.emotion-intensity-pill,
+.voice-step-pill {
+  color: var(--ink-espresso);
+  transition: all 0.18s ease;
+  user-select: none;
+}
+
+.emotion-intensity-pill:hover,
+.voice-step-pill:hover {
+  color: var(--ink-primary);
+  background-color: rgba(255, 253, 248, 0.78);
+}
+
+.emotion-intensity-pill.is-active,
+.voice-step-pill.is-active {
+  background-color: #FFFDF8 !important;
+  color: #8C3515 !important;
+  font-weight: 700 !important;
+  border: 1px solid rgba(140, 53, 21, 0.45);
+  box-shadow: 0 1px 3px rgba(68, 44, 24, 0.12);
+}
+
+#voiceMyPicksBtn.is-active {
+  background-color: rgba(176, 114, 40, 0.16) !important;
+  border-color: #B07228 !important;
+  color: #8C3515 !important;
+  font-weight: 700 !important;
+}
+
+/* Favorite Stars */
 .fav-star-btn {
   display: inline-flex;
   align-items: center;
@@ -305,73 +882,31 @@ button, [role="button"], label[for] {
   min-width: 1.5rem;
   min-height: 1.5rem;
   border-radius: 0.375rem;
-  transition: transform 0.15s ease, color 0.15s ease, filter 0.15s ease;
+  transition: transform 0.15s ease, color 0.15s ease;
   user-select: none;
 }
 
+.fav-star-btn:hover { transform: scale(1.2); }
+.fav-star-btn.is-fav { color: #B07228 !important; }
+.fav-star-btn.not-fav { color: #8A715B !important; }
+.fav-star-btn.not-fav:hover { color: #B07228 !important; }
+
 .fav-star-btn:focus-visible,
-.voice-grid-card button:focus-visible,
-.soundscape-pill button:focus-visible,
-.emotion-pill button:focus-visible {
+button:focus-visible,
+a:focus-visible {
   outline: 2px solid var(--studio-accent);
   outline-offset: 2px;
 }
 
-.fav-star-btn:hover {
-  transform: scale(1.25);
-}
-
-.fav-star-btn.is-fav {
-  color: #B45309 !important;
-  filter: drop-shadow(0 0 6px rgba(180, 83, 9, 0.55));
-}
-
-.fav-star-btn.not-fav {
-  color: #7A6858 !important;
-}
-
-.fav-star-btn.not-fav:hover {
-  color: #B45309 !important;
-}
-
-/* 3-Step Voice Filter Bar Pills */
-.voice-step-pill {
-  color: #4A3D33;
-  transition: all 0.18s ease;
-  user-select: none;
-}
-
-.voice-step-pill:hover {
-  color: #1F1A17;
-  background-color: rgba(250, 246, 238, 0.75);
-}
-
-.voice-step-pill.is-active {
-  background-color: #FAF6EE !important;
-  color: #9A3412 !important;
-  font-weight: 700 !important;
-  border: 1px solid rgba(154, 52, 18, 0.45);
-  box-shadow: 0 1px 3px rgba(68, 44, 24, 0.12);
-}
-
-/* Step 3: My Picks High-Contrast Active State */
-#voiceMyPicksBtn.is-active {
-  background-color: rgba(180, 83, 9, 0.15) !important;
-  border-color: #B45309 !important;
-  color: #B45309 !important;
-  font-weight: 700 !important;
-  box-shadow: 0 0 10px rgba(180, 83, 9, 0.20) !important;
-}
-
-/* Custom Range Sliders (Modern Baseline with Cross-Browser Fallbacks) */
+/* Custom Tempo / Pitch / Seek Range Sliders (Warm Ivory Ring Thumb like Attachment 1) */
 input[type="range"] {
   --slider-track-size: 0.375rem;
-  --slider-thumb-size: 1rem;
+  --slider-thumb-size: 1.125rem;
   --slider-track-radius: 9999px;
   --slider-thumb-radius: 50%;
-  --slider-track-color: #DED0BE;
+  --slider-track-color: #DFC9A6;
   --slider-fill-color: var(--studio-accent);
-  --slider-thumb-color: var(--studio-accent);
+  --slider-thumb-color: #FFFDF8;
   --slider-direction: to right;
   --attr-min: attr(min type(<number>), 0);
   --attr-max: attr(max type(<number>), 100);
@@ -382,17 +917,12 @@ input[type="range"] {
   accent-color: var(--studio-accent);
   appearance: none;
   inline-size: 100%;
-  block-size: 1.25rem;
+  block-size: 1.35rem;
   background: transparent;
   cursor: pointer;
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 0;
-}
-
-input[type="range"]:dir(rtl) {
-  --slider-direction: to left;
 }
 
 @supports not (opacity: progress(1, 0, 100)) {
@@ -409,8 +939,7 @@ input[type="range"]::-webkit-slider-runnable-track {
   );
   block-size: var(--slider-track-size);
   border-radius: var(--slider-track-radius);
-  border: 0;
-  box-shadow: inset 0 0 0 1px rgba(122, 104, 88, 0.28);
+  box-shadow: inset 0 0 0 1px rgba(154, 114, 68, 0.25);
 }
 
 input[type="range"]::-webkit-slider-thumb {
@@ -421,22 +950,20 @@ input[type="range"]::-webkit-slider-thumb {
   border-radius: var(--slider-thumb-radius);
   background: var(--slider-thumb-color);
   margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
-  box-shadow: 0 0 6px rgba(154, 52, 18, 0.35);
-  border: 2px solid var(--studio-surface);
+  border: 2.5px solid var(--studio-accent);
+  box-shadow: 0 2px 6px rgba(72, 44, 18, 0.25);
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 input[type="range"]::-webkit-slider-thumb:hover {
-  transform: scale(1.15);
-  box-shadow: 0 0 10px rgba(180, 83, 9, 0.50);
+  transform: scale(1.12);
+  box-shadow: 0 2px 10px rgba(140, 53, 21, 0.38);
 }
 
 input[type="range"]::-moz-range-track {
   block-size: var(--slider-track-size);
   border-radius: var(--slider-track-radius);
   background: var(--slider-track-color);
-  border: 0;
-  box-shadow: inset 0 0 0 1px rgba(122, 104, 88, 0.28);
 }
 
 input[type="range"]::-moz-range-progress {
@@ -450,28 +977,17 @@ input[type="range"]::-moz-range-thumb {
   inline-size: var(--slider-thumb-size);
   border-radius: var(--slider-thumb-radius);
   background: var(--slider-thumb-color);
-  border: 2px solid var(--studio-surface);
+  border: 2.5px solid var(--studio-accent);
   cursor: pointer;
 }
 
-input[type="range"]:focus-visible {
-  outline: 2px solid var(--studio-accent);
-  outline-offset: 3px;
-  border-radius: 6px;
-}
-
-/* Native Switch & Modal Dialog Controls */
 input[type="checkbox"][switch] {
   accent-color: var(--studio-accent);
   margin: 0;
   cursor: pointer;
 }
 
-input[type="checkbox"][switch]:focus-visible {
-  outline: 2px solid var(--studio-accent);
-  outline-offset: 3px;
-}
-
+/* Native Modal Dialogs */
 dialog:modal {
   overscroll-behavior: contain;
 }
@@ -479,292 +995,66 @@ dialog:modal {
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background-color: rgba(31, 26, 23, 0.55);
-  backdrop-filter: blur(2px);
+  background-color: rgba(42, 27, 18, 0.56);
+  backdrop-filter: blur(3px);
 }
 
-input:user-invalid, select:user-invalid {
-  border-color: var(--danger-accent) !important;
-}
-
-/* Custom Scrollbars (Aged Parchment Palette) */
+/* Custom Parchment Scrollbars */
 .custom-scrollbar {
   scrollbar-width: thin;
-  scrollbar-color: #C4B299 #EFE5D8;
+  scrollbar-color: #C7A678 rgba(242, 226, 198, 0.6);
 }
 
 .custom-scrollbar::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 
 .custom-scrollbar::-webkit-scrollbar-track {
-  background: #EFE5D8;
+  background: rgba(242, 226, 198, 0.55);
   border-radius: 4px;
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: #C4B299;
+  background: #C7A678;
   border-radius: 4px;
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: #9A3412;
+  background: #8C3515;
 }
 
-/* Global Fallback Scrollbars */
-::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+.glow-sepia-subtle {
+  box-shadow: 0 6px 24px rgba(140, 53, 21, 0.16);
 }
 
-::-webkit-scrollbar-track {
-  background: #EFE5D8;
+.glow-ochre-subtle {
+  box-shadow: 0 2px 10px rgba(176, 114, 40, 0.18);
 }
 
-::-webkit-scrollbar-thumb {
-  background: #C4B299;
-  border-radius: 4px;
+/* Responsive Panel Visibility Helpers (controlled via data-mobile-view on #studioViewRoot) */
+@media (max-width: 1279px) {
+  #studioViewRoot[data-nav-view="studio"] #recentDraftsAside {
+    display: none;
+  }
+  #studioViewRoot[data-nav-view="drafts"] #centerComposerCol,
+  #studioViewRoot[data-nav-view="drafts"] #rightControlsAside {
+    display: none;
+  }
+  #studioViewRoot[data-nav-view="drafts"] #recentDraftsAside {
+    display: flex;
+    grid-column: 1 / -1;
+  }
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: #9A3412;
+#studioViewRoot[data-nav-view="voices"] #studioMainGrid {
+  display: none;
 }
 
-/* Subtle Glow Highlights */
-.glow-sepia-subtle, .glow-amber-subtle, .glow-vu-subtle {
-  box-shadow: 0 0 16px rgba(154, 52, 18, 0.18);
+#studioViewRoot[data-nav-view="voices"] #voicesExplorerView {
+  display: flex;
 }
 
-.glow-ochre-subtle, .glow-tungsten-subtle {
-  box-shadow: 0 0 14px rgba(180, 83, 9, 0.20);
+#studioViewRoot:not([data-nav-view="voices"]) #voicesExplorerView {
+  display: none;
 }
-
-/* Emotion Engine Pills (भाव / Emotion) */
-.emotion-pill {
-  background-color: var(--well-bg);
-  border: 1px solid var(--card-border);
-  color: var(--ink-espresso);
-  transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
-  user-select: none;
-}
-
-.emotion-pill:hover {
-  background-color: var(--card-bg);
-  border-color: var(--card-border-hover);
-  color: var(--ink-primary);
-}
-
-.emotion-pill.is-active {
-  background-color: rgba(154, 52, 18, 0.12) !important;
-  border-color: var(--sepia-primary) !important;
-  color: var(--sepia-dark) !important;
-  box-shadow: 0 0 0 1px var(--sepia-primary), 0 0 8px rgba(154, 52, 18, 0.15);
-}
-
-/* Emotion Intensity Switcher Pills */
-.emotion-intensity-pill {
-  color: var(--ink-espresso);
-  transition: all 0.18s ease;
-  user-select: none;
-}
-
-.emotion-intensity-pill:hover {
-  color: var(--ink-primary);
-  background-color: rgba(250, 246, 238, 0.75);
-}
-
-.emotion-intensity-pill.is-active {
-  background-color: var(--card-bg) !important;
-  color: var(--sepia-primary) !important;
-  font-weight: 700 !important;
-  border: 1px solid rgba(154, 52, 18, 0.45);
-  box-shadow: 0 1px 3px rgba(68, 44, 24, 0.12);
-}
-
-/* ==========================================================================
-   Social Post Canvas Themes inside Paste Shayari (Component-Scoped Light/Dark)
-   ========================================================================== */
-.post-bg-swatch {
-  background-color: #F2E8DA;
-  border: 1px solid #D6C7B2;
-  color: #4A3D33;
-  transition: all 0.18s ease;
-  user-select: none;
-}
-
-.post-bg-swatch:hover {
-  background-color: #FAF6EE;
-  border-color: rgba(154, 52, 18, 0.55);
-  color: #1F1A17;
-}
-
-.post-bg-swatch.is-active {
-  background-color: #9A3412 !important;
-  border-color: #7C2D12 !important;
-  color: #FAF6EE !important;
-  font-weight: 700;
-  box-shadow: 0 1px 5px rgba(154, 52, 18, 0.28);
-}
-
-#shayariPostCanvasWrap {
-  --post-surface: #FCF9F2;
-  --post-ink: #1F1A17;
-  --post-muted: #7A6858;
-  --post-accent: #9A3412;
-  --post-border: #D6C7B2;
-  --post-rule: rgba(154, 52, 18, 0.09);
-  --post-pane-bg: rgba(242, 232, 218, 0.85);
-  position: relative;
-  color-scheme: light;
-  background-color: var(--post-surface);
-  color: var(--post-ink);
-  border: 1px solid var(--post-border);
-  transition: background 0.25s ease, border-color 0.25s ease, color 0.2s ease;
-}
-
-#shayariPostCanvasWrap[data-post-theme="midnight"] {
-  --post-surface: #11151E;
-  --post-ink: #F5EFE6;
-  --post-muted: #94A3B8;
-  --post-accent: #93C5FD;
-  --post-border: rgba(148, 163, 184, 0.35);
-  --post-rule: rgba(148, 163, 184, 0.10);
-  --post-pane-bg: rgba(22, 27, 38, 0.88);
-  color-scheme: only dark;
-  background: radial-gradient(circle at 20% 15%, rgba(56, 189, 248, 0.08), transparent 55%),
-              linear-gradient(155deg, #161922 0%, #0D0F14 100%);
-  color: var(--post-ink);
-  caret-color: var(--post-ink);
-  accent-color: var(--post-accent);
-}
-
-#shayariPostCanvasWrap[data-post-theme="mehfil"] {
-  --post-surface: #1A0F0A;
-  --post-ink: #FBF3E4;
-  --post-muted: #D6B89C;
-  --post-accent: #D97706;
-  --post-border: rgba(217, 119, 6, 0.42);
-  --post-rule: rgba(217, 119, 6, 0.11);
-  --post-pane-bg: rgba(36, 21, 14, 0.88);
-  color-scheme: only dark;
-  background: radial-gradient(circle at 50% 25%, rgba(217, 119, 6, 0.18), transparent 62%),
-              linear-gradient(155deg, #24150E 0%, #120A07 100%);
-  color: var(--post-ink);
-  caret-color: var(--post-ink);
-  accent-color: var(--post-accent);
-}
-
-#shayariPostCanvasWrap[data-post-theme="custom"] {
-  background-size: cover;
-  background-position: center;
-}
-
-#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"] {
-  --post-ink: #FAF6EE;
-  --post-muted: #E2D5C3;
-  --post-accent: #F59E0B;
-  --post-border: rgba(245, 158, 11, 0.45);
-  --post-rule: rgba(255, 255, 255, 0.08);
-  --post-pane-bg: rgba(15, 11, 10, 0.72);
-  color-scheme: only dark;
-  color: var(--post-ink);
-  caret-color: var(--post-ink);
-}
-
-#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="parchment"] {
-  --post-ink: #1F1A17;
-  --post-muted: #5C4B3E;
-  --post-accent: #9A3412;
-  --post-border: rgba(154, 52, 18, 0.45);
-  --post-rule: rgba(154, 52, 18, 0.08);
-  --post-pane-bg: rgba(250, 246, 238, 0.88);
-  color-scheme: light;
-  color: var(--post-ink);
-  caret-color: var(--post-ink);
-}
-
-#shayariPostCanvasWrap[data-post-theme="custom"]::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  transition: background-color 0.2s ease;
-}
-
-#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"]::before {
-  background: radial-gradient(circle at 50% 45%, rgba(12, 9, 8, 0.52) 0%, rgba(10, 7, 6, 0.72) 100%);
-}
-
-#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="parchment"]::before {
-  background: radial-gradient(circle at 50% 45%, rgba(250, 246, 238, 0.78) 0%, rgba(239, 229, 216, 0.88) 100%);
-}
-
-#shayariPostCanvasWrap > * {
-  position: relative;
-  z-index: 1;
-}
-
-#shayariPostCanvasWrap[data-post-theme="midnight"] .poetry-editor,
-#shayariPostCanvasWrap[data-post-theme="mehfil"] .poetry-editor,
-#shayariPostCanvasWrap[data-post-theme="custom"] .poetry-editor {
-  background-color: transparent !important;
-  background-image: repeating-linear-gradient(
-    to bottom,
-    transparent 0px,
-    transparent calc(var(--editor-line-height, 30px) - 1px),
-    var(--post-rule) var(--editor-line-height, 30px)
-  ) !important;
-  color: var(--post-ink) !important;
-  border-color: var(--post-border) !important;
-  border-left: 4px solid var(--post-accent) !important;
-}
-
-#shayariPostCanvasWrap[data-post-theme="midnight"] .poetry-editor::placeholder,
-#shayariPostCanvasWrap[data-post-theme="mehfil"] .poetry-editor::placeholder,
-#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"] .poetry-editor::placeholder {
-  color: rgba(245, 239, 230, 0.45);
-}
-
-#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"] .poetry-editor {
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
-}
-
-#shayariPostCanvasWrap .shayari-pane-header {
-  background-color: var(--post-pane-bg) !important;
-  border-color: var(--post-border) !important;
-  color: var(--post-ink) !important;
-}
-
-#shayariPostCanvasWrap[data-post-theme="midnight"] .shayari-pane-header span:not(.peer-checked\:text-\[\#FAF6EE\]),
-#shayariPostCanvasWrap[data-post-theme="mehfil"] .shayari-pane-header span:not(.peer-checked\:text-\[\#FAF6EE\]),
-#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"] .shayari-pane-header span:not(.peer-checked\:text-\[\#FAF6EE\]) {
-  color: var(--post-ink);
-}
-
-#shayariPostCanvasWrap[data-post-theme="midnight"] .shayari-pane-header fieldset,
-#shayariPostCanvasWrap[data-post-theme="mehfil"] .shayari-pane-header fieldset,
-#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"] .shayari-pane-header fieldset {
-  background-color: rgba(255, 255, 255, 0.08);
-  border-color: var(--post-border);
-}
-
-#shayariPostCanvasWrap .post-signature-bar {
-  background-color: var(--post-pane-bg);
-  border-top: 1px solid var(--post-border);
-  color: var(--post-muted);
-}
-
-#shayariPostCanvasWrap .post-signature-bar input {
-  color: var(--post-ink);
-  border-color: var(--post-border);
-}
-
-#shayariPostCanvasWrap[data-post-theme="midnight"] .post-signature-bar input::placeholder,
-#shayariPostCanvasWrap[data-post-theme="mehfil"] .post-signature-bar input::placeholder,
-#shayariPostCanvasWrap[data-post-theme="custom"][data-custom-overlay="dark"] .post-signature-bar input::placeholder {
-  color: rgba(245, 239, 230, 0.48);
-}
-
-

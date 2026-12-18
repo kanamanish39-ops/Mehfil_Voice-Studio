@@ -3,15 +3,8 @@
 // Features: Persistent 3-Pillar Favorites (★), Auto-Ducking, Urdu Talaffuz, Self-Tuning Cadence
 
 const SAMPLES = {
-  dard: `मेरी मुस्कान के पीछे भी एक राज़ है,
-कहने को हम एक खुली किताब हैं...
-लेकिन रूह में दफ़न, आज भी कुछ जज़्बात हैं...
-
-साथ छूटना तो एक दस्तूर है,
-पर अकेले रहना... किसका ग़ुरूर है?
-
-दिल की ज़िद बस इतनी सी है अब,
-जो जिगर के पास है... वो अपना ज़रूर है।`,
+  dard: `ख़ामोशी में भी इक ग़ज़ल छिपी होती है,
+मगर दर्द-दिल से शबे-ग़म सजी होती है।`,
 
   ishq: `तेरे ख़्वाबों की ख़ामोशी में, हम खो से गए,
 तेरी आँखों की एक नज़र पर, हम फ़ना हो गए...
@@ -19,16 +12,39 @@ const SAMPLES = {
 ना शिकायत रही ज़माने से, ना कोई मलाल है,
 दिल के हर कोने में बस, तेरा ही ख़याल है।`,
 
-  hinglish: `meri muskan ke peeche bhi ek raaz hai,
-kehne ko hum ek khuli kitaab hain...
-lekin rooh mein dafan aaj bhi kuch jazbaat hain...
+  hinglish: `khamoshi mein bhi ek ghazal chhupi hoti hai,
+magar dard-e-dil se shab-e-gham saji hoti hai...
 
 saath chhootna to ek dastoor hai,
-par akele rehna kiska ghuroor hai?
-
-dil ki zid bas itni si hai ab,
-jo jigar ke paas hai... wo apna zaroor hai.`
+par akele rehna kiska ghuroor hai?`
 };
+
+const SEEDED_MEHFIL_DRAFTS = [
+  {
+    id: "seed-1",
+    title: "ख़ामोशी में भी इक ग़ज़ल...",
+    text: "ख़ामोशी में भी इक ग़ज़ल छिपी होती है,\nमगर दर्द-दिल से शबे-ग़म सजी होती है।",
+    minsAgo: 5
+  },
+  {
+    id: "seed-2",
+    title: "तेरी याद का मौसम आज...",
+    text: "तेरी याद का मौसम आज फिर लौट आया है,\nतन्हाई के आँगन में एक दीप जल आया है।",
+    minsAgo: 17
+  },
+  {
+    id: "seed-3",
+    title: "दिल की वीरानी में फिर...",
+    text: "दिल की वीरानी में फिर से कोई नक़्श उभरा है,\nख़ामोश लबों पर आज फिर तेरा नाम ठहरा है।",
+    minsAgo: 41
+  },
+  {
+    id: "seed-4",
+    title: "khamoshi mein bhi ek ghazal...",
+    text: "khamoshi mein bhi ek ghazal chhupi hoti hai,\nmagar dard-e-dil se shab-e-gham saji hoti hai.",
+    minsAgo: 60
+  }
+];
 
 // Global UI & Config Options
 
@@ -203,6 +219,10 @@ function renderEmotionPills() {
   }).join("");
 }
 
+function selectEmotion(emotionKey) {
+  setEmotion(emotionKey);
+}
+
 function setEmotion(emotionKey) {
   if (!emotionKey) return;
   const resolvedKey = Object.prototype.hasOwnProperty.call(CRIKK_12_EMOTIONS, emotionKey) ? emotionKey : "neutral";
@@ -245,6 +265,11 @@ function updateEmotionEngineUI() {
   document.querySelectorAll(".emotion-intensity-pill").forEach(el => el.classList.remove("is-active"));
   const activeIntBtn = document.getElementById(`intensity-${currentEmotionIntensity}`);
   if (activeIntBtn) activeIntBtn.classList.add("is-active");
+
+  ["neutral", "sad", "romantic", "calm"].forEach(m => {
+    const btn = document.getElementById(`quickMood-${m}`);
+    if (btn) btn.classList.toggle("is-active", currentEmotion === m);
+  });
 
   const scrollBox = document.getElementById("emotionScrollContainer");
   const activePill = document.getElementById(`emo-pill-${currentEmotion}`);
@@ -297,6 +322,7 @@ document.addEventListener("DOMContentLoaded", () => {
   renderSoundscapePills();
 
   const rawInput = document.getElementById("rawInput");
+  renderRecentDrafts();
 
   // Raw Input keystroke listeners
   rawInput.addEventListener("input", () => {
@@ -343,13 +369,16 @@ document.addEventListener("DOMContentLoaded", () => {
   try {
     savedRawScript = localStorage.getItem("mehfil_raw_script");
   } catch (e) {}
-  if (savedRawScript !== null) {
+  if (savedRawScript !== null && savedRawScript.trim()) {
     rawInput.value = savedRawScript;
+    saveRawScriptDraft(savedRawScript);
     updateScriptCounters();
     onRawScriptChanged(savedRawScript);
   } else {
     loadSample('dard');
   }
+  syncIlluminatedCoupletCard();
+  drawOrnateWaveform(0, null);
 });
 
 function _getFavoriteStore(category) {
@@ -886,11 +915,40 @@ function renderVoiceCards() {
   });
 
   container.innerHTML = cardsHtml;
+  syncQuickVoiceDropdown();
+}
+
+function syncQuickVoiceDropdown() {
+  const select = document.getElementById("voiceQuickSelect");
+  if (!select || !Array.isArray(allVoices) || allVoices.length === 0) return;
+
+  const prev = selectedVoiceId || select.value;
+  select.replaceChildren();
+
+  allVoices.forEach(v => {
+    const opt = document.createElement("option");
+    opt.value = v.id;
+    const baseName = v.short_name || v.name || v.id;
+    const langTag = getVoiceLanguage(v);
+    opt.textContent = langTag ? `${baseName} (${langTag})` : baseName;
+    if (v.id === prev) opt.selected = true;
+    select.appendChild(opt);
+  });
+
+  if (prev && Array.from(select.options).some(o => o.value === prev)) {
+    select.value = prev;
+  }
+}
+
+function onQuickVoiceDropdownChange(voiceId) {
+  if (!voiceId) return;
+  selectVoice(voiceId);
 }
 
 function selectVoice(voiceId) {
   selectedVoiceId = voiceId;
   renderVoiceCards();
+  syncQuickVoiceDropdown();
 }
 
 function toggleFavVoice(voiceId, e) {
@@ -1520,6 +1578,7 @@ function updateHinglishTargetUI() {
   }
 
   syncSplitEditorTypography();
+  syncIlluminatedCoupletCard();
 }
 
 function setHinglishReciteTarget(lang) {
@@ -1536,6 +1595,7 @@ function onConvertedScriptEdit(lang) {
   if (lang === "hindi" || lang === "urdu" || lang === "hinglish") {
     manualConvertedEdits[lang] = true;
     setHinglishReciteTarget(lang);
+    syncIlluminatedCoupletCard();
   }
 }
 
@@ -1546,6 +1606,7 @@ function onRawScriptChanged(text) {
     manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
     clearTimeout(transliterateDebounceTimer);
     syncVoiceEngineToActiveScript({ render: true });
+    syncIlluminatedCoupletCard();
     return;
   }
 
@@ -1558,6 +1619,7 @@ function onRawScriptChanged(text) {
     hgBox.value = text || "";
   }
   syncVoiceEngineToActiveScript({ render: true });
+  syncIlluminatedCoupletCard();
 
   clearTimeout(transliterateDebounceTimer);
   transliterateDebounceTimer = setTimeout(() => {
@@ -1590,6 +1652,7 @@ async function transliterateHinglishNow(explicitText = null) {
     if (hiBox && !manualConvertedEdits.hindi) hiBox.value = data.hindi || "";
     if (urBox && !manualConvertedEdits.urdu) urBox.value = data.urdu || "";
     syncSplitEditorTypography(true);
+    syncIlluminatedCoupletCard();
     return data;
   } catch (e) {
     console.warn("Hinglish conversion failed:", e);
@@ -1640,8 +1703,289 @@ async function resolveScriptForRecitation() {
 
 function saveRawScriptDraft(text) {
   try {
-    localStorage.setItem("mehfil_raw_script", String(text ?? ""));
+    const value = String(text ?? "");
+    localStorage.setItem("mehfil_raw_script", value);
+    if (value.trim()) {
+      const drafts = JSON.parse(localStorage.getItem("mehfil_recent_drafts") || "[]");
+      const title = value.trim().split(/\r?\n/)[0].slice(0, 42) || "Untitled draft";
+      const existing = drafts.findIndex((draft) => draft.id === "current");
+      const current = { id: "current", title, text: value, updatedAt: Date.now() };
+      if (existing >= 0) drafts.splice(existing, 1);
+      drafts.unshift(current);
+      localStorage.setItem("mehfil_recent_drafts", JSON.stringify(drafts.slice(0, 8)));
+      renderRecentDrafts();
+    }
   } catch (e) {}
+}
+
+function _formatHindiRelativeTime(updatedAt) {
+  const diffMins = Math.max(0, Math.round((Date.now() - Number(updatedAt || Date.now())) / 60000));
+  if (diffMins < 1) return "अभी-अभी";
+  if (diffMins < 60) return `${diffMins} मिनट पहले`;
+  const hrs = Math.round(diffMins / 60);
+  if (hrs < 24) return `${hrs} घंटा पहले`;
+  return new Date(updatedAt).toLocaleDateString("hi-IN", { day: "numeric", month: "short" });
+}
+
+function _getEffectiveRecentDrafts() {
+  let drafts = [];
+  try { drafts = JSON.parse(localStorage.getItem("mehfil_recent_drafts") || "[]"); } catch (e) {}
+  if (!Array.isArray(drafts) || drafts.length < 2) {
+    const now = Date.now();
+    const existingTexts = new Set((drafts || []).map(d => (d.text || "").trim()));
+    const merged = [...(drafts || [])];
+    SEEDED_MEHFIL_DRAFTS.forEach(s => {
+      if (!existingTexts.has(s.text.trim())) {
+        merged.push({ id: s.id, title: s.title, text: s.text, updatedAt: now - s.minsAgo * 60000 });
+      }
+    });
+    return merged.slice(0, 8);
+  }
+  return drafts;
+}
+
+function renderRecentDrafts() {
+  const targets = [
+    document.getElementById("recentDraftsList"),
+    document.getElementById("composerHistoryList")
+  ].filter(Boolean);
+  if (!targets.length) return;
+
+  const drafts = _getEffectiveRecentDrafts();
+  const activeRaw = (document.getElementById("rawInput")?.value || "").trim();
+
+  targets.forEach((list) => {
+    list.replaceChildren();
+    drafts.forEach((draft) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      const isCurrent = activeRaw && (draft.text || "").trim() === activeRaw;
+      button.className = `recent-draft-item ${isCurrent ? "is-active" : ""}`;
+      button.title = "Open this draft in Studio";
+
+      const disc = document.createElement("span");
+      disc.className = "draft-play-disc";
+      disc.setAttribute("aria-hidden", "true");
+      disc.textContent = "▶";
+
+      const body = document.createElement("span");
+      body.className = "flex-1 min-w-0 flex items-center justify-between gap-2";
+
+      const title = document.createElement("span");
+      title.className = "poetry-font text-xs sm:text-[13px] font-semibold text-[#2A1B12] truncate";
+      title.textContent = draft.title || "नई ग़ज़ल";
+
+      const meta = document.createElement("span");
+      meta.className = "text-[10px] font-mono text-[#765B46] shrink-0 whitespace-nowrap";
+      meta.textContent = _formatHindiRelativeTime(draft.updatedAt);
+
+      body.append(title, meta);
+      button.append(disc, body);
+
+      button.addEventListener("click", () => {
+        const input = document.getElementById("rawInput");
+        if (!input) return;
+        input.value = draft.text || "";
+        saveRawScriptDraft(input.value);
+        updateScriptCounters();
+        onRawScriptChanged(input.value);
+        setStudioNavView("studio");
+        setComposerTab("text");
+      });
+      list.append(button);
+    });
+  });
+}
+
+// =============================================================================
+// Illuminated Heritage Layout Navigation, Tabs & Live Couplet Card Mirror
+// =============================================================================
+function setStudioNavView(view) {
+  const safeView = (view === "voices" || view === "drafts") ? view : "studio";
+  const root = document.getElementById("studioViewRoot");
+  if (root) root.dataset.navView = safeView;
+
+  const desktopMap = { studio: "navTabStudio", voices: "navTabVoices", drafts: "navTabDrafts" };
+  Object.entries(desktopMap).forEach(([key, id]) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle("is-active", key === safeView);
+  });
+
+  const mobileMap = { studio: "mobileNavStudio", voices: "mobileNavVoices", drafts: "mobileNavDrafts" };
+  Object.entries(mobileMap).forEach(([key, id]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (key === safeView) {
+      el.className = "min-h-[38px] rounded-lg text-xs font-serif-brand font-bold transition cursor-pointer bg-[#8C3515] text-[#FFFDF8] shadow-xs";
+    } else {
+      el.className = "min-h-[38px] rounded-lg text-xs font-serif-brand font-semibold transition cursor-pointer bg-[#FAF3E5] text-[#4C3526] border border-[#CFB186]";
+    }
+  });
+
+  if (safeView === "voices") renderVoiceCards();
+  if (safeView === "drafts") renderRecentDrafts();
+}
+
+function setComposerTab(tab) {
+  const safeTab = (tab === "preview" || tab === "history") ? tab : "text";
+  const panels = {
+    text: document.getElementById("composerTextPanel"),
+    preview: document.getElementById("composerPreviewPanel"),
+    history: document.getElementById("composerHistoryPanel")
+  };
+  const tabs = {
+    text: document.getElementById("composerTabText"),
+    preview: document.getElementById("composerTabPreview"),
+    history: document.getElementById("composerTabHistory")
+  };
+
+  Object.entries(panels).forEach(([k, el]) => {
+    if (!el) return;
+    el.classList.toggle("hidden", k !== safeTab);
+    el.classList.toggle("flex", k === safeTab);
+  });
+
+  Object.entries(tabs).forEach(([k, btn]) => {
+    if (!btn) return;
+    btn.classList.toggle("is-active", k === safeTab);
+    btn.setAttribute("aria-selected", k === safeTab ? "true" : "false");
+  });
+
+  if (safeTab === "preview") renderStagePostThumbnail();
+  if (safeTab === "history") renderRecentDrafts();
+}
+
+function startFreshDraft() {
+  clearInput();
+  setStudioNavView("studio");
+  setComposerTab("text");
+  document.getElementById("rawInput")?.focus();
+}
+
+function loadSampleAndFocus(key) {
+  loadSample(key);
+  setStudioNavView("studio");
+  setComposerTab("text");
+}
+
+function toggleOrTryHinglishConverter() {
+  const rawEl = document.getElementById("rawInput");
+  const rawText = rawEl ? rawEl.value.trim() : "";
+  if (rawText && isHinglishInputText(rawText)) {
+    toggleHinglishReciteShift();
+  } else {
+    loadSample("hinglish");
+    setComposerTab("text");
+    showFavToast("Hinglish → हिंदी & اردو live conversion active!", true);
+  }
+}
+
+function syncIlluminatedCoupletCard() {
+  const display = document.getElementById("illuminatedCoupletDisplay");
+  const handleEl = document.getElementById("illuminatedHandleDisplay");
+  const statusBadge = document.getElementById("hinglishModeStatusBadge");
+
+  const rawText = (document.getElementById("rawInput")?.value || "").trim();
+  const isHg = isHinglishInputText(rawText);
+
+  let activeText = rawText;
+  let isUrdu = false;
+
+  if (isHg) {
+    if (hinglishTargetLang === "urdu") {
+      activeText = (document.getElementById("convertedUrduText")?.value || "").trim() || rawText;
+      isUrdu = true;
+      if (statusBadge) statusBadge.textContent = "Hinglish → اردو Active";
+    } else if (hinglishTargetLang === "hinglish") {
+      activeText = (document.getElementById("convertedHinglishText")?.value || "").trim() || rawText;
+      if (statusBadge) statusBadge.textContent = "Hinglish Mode Active";
+    } else {
+      activeText = (document.getElementById("convertedHindiText")?.value || "").trim() || rawText;
+      if (statusBadge) statusBadge.textContent = "Hinglish → हिंदी Active";
+    }
+  } else {
+    isUrdu = /[\u0600-\u06FF]/.test(rawText) && !/[\u0900-\u097F]/.test(rawText);
+    if (statusBadge) statusBadge.textContent = "Hinglish → हिंदी / اردو";
+  }
+
+  if (display) {
+    const previewLines = (activeText || SAMPLES.dard).split(/\r?\n/).slice(0, 6).join("\n");
+    display.textContent = previewLines;
+    display.dir = isUrdu ? "rtl" : "auto";
+    display.classList.toggle("is-urdu", isUrdu);
+  }
+
+  if (handleEl) {
+    handleEl.textContent = (poetHandle || "").trim() || "महफ़िल • MEHFIL";
+  }
+}
+
+function drawOrnateWaveform(progressRatio = 0, freqData = null) {
+  const canvas = document.getElementById("ornateWaveformCanvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const width = canvas.width;
+  const height = canvas.height;
+  ctx.clearRect(0, 0, width, height);
+
+  const barCount = 72;
+  const gap = 3.2;
+  const barWidth = Math.max(2.2, (width - gap * (barCount - 1)) / barCount);
+  const clampedProg = Math.max(0, Math.min(1, progressRatio || 0));
+
+  for (let i = 0; i < barCount; i++) {
+    let normAmp;
+    if (freqData && freqData.length > 0) {
+      const idx = Math.min(freqData.length - 1, Math.floor((i / barCount) * freqData.length));
+      normAmp = 0.16 + (freqData[idx] / 255) * 0.84;
+    } else {
+      const env = Math.sin((i / (barCount - 1)) * Math.PI);
+      const pulse = 0.45 + 0.55 * Math.abs(Math.sin(i * 0.62) * Math.cos(i * 0.27));
+      normAmp = Math.max(0.12, env * pulse);
+    }
+
+    const barH = Math.max(4, normAmp * (height - 4));
+    const x = i * (barWidth + gap);
+    const y = (height - barH) / 2;
+    const isPlayed = (i / barCount) <= clampedProg;
+
+    ctx.fillStyle = isPlayed ? "#8C3515" : "rgba(124, 68, 40, 0.48)";
+    ctx.beginPath();
+    if (ctx.roundRect) {
+      ctx.roundRect(x, y, barWidth, barH, 2);
+    } else {
+      ctx.rect(x, y, barWidth, barH);
+    }
+    ctx.fill();
+  }
+}
+
+function onOrnatePlayClick() {
+  const audio = document.getElementById("audioPlayer");
+  if (audio && audio.src && currentAudioUrl) {
+    togglePlayPause();
+  } else {
+    generateSpeech();
+  }
+}
+
+function onOrnateWaveformSeek(event) {
+  const audio = document.getElementById("audioPlayer");
+  const canvas = document.getElementById("ornateWaveformCanvas");
+  if (!audio || !canvas || !audio.duration || isNaN(audio.duration)) return;
+  const rect = canvas.getBoundingClientRect();
+  const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+  audio.currentTime = ratio * audio.duration;
+  drawOrnateWaveform(ratio, null);
+}
+
+function onDownloadClickGuard(event) {
+  if (!currentAudioUrl) {
+    event.preventDefault();
+    showErrorToast("Please click 'Recite & Master MP3' first to generate your downloadable MP3.");
+    return false;
+  }
+  return true;
 }
 
 function clearInput() {
@@ -1776,9 +2120,13 @@ function setupWaveformCanvas() {
       }
       ctx.fill();
     }
+
+    const prog = (audio.duration && !isNaN(audio.duration)) ? (audio.currentTime / audio.duration) : 0;
+    drawOrnateWaveform(prog, dataArray);
   }
 
   drawIdleFrame();
+  drawOrnateWaveform(0, null);
 
   audio.addEventListener("play", () => {
     if (!audioCtx) {
@@ -1891,13 +2239,11 @@ function formatSeconds(sec) {
   return `${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`;
 }
 
-// Stage Modal Management
+// Stage Modal Management (Ornate bottom player bar stays visible in layout)
 function openRecitationModal() {
   const modal = document.getElementById("recitationModal");
-  const miniDock = document.getElementById("miniPlayerDock");
   if (modal) {
     modal.classList.remove("hidden");
-    if (miniDock) miniDock.classList.add("hidden");
     populatePoemWordChips();
     renderStagePostThumbnail();
   }
@@ -1905,12 +2251,8 @@ function openRecitationModal() {
 
 function closeRecitationModal() {
   const modal = document.getElementById("recitationModal");
-  const miniDock = document.getElementById("miniPlayerDock");
   if (modal) {
     modal.classList.add("hidden");
-    if (miniDock && currentAudioUrl) {
-      miniDock.classList.remove("hidden");
-    }
   }
 }
 
@@ -1921,10 +2263,6 @@ function onModalBackdropClick(e) {
 }
 
 function closeMiniPlayerDock() {
-  const miniDock = document.getElementById("miniPlayerDock");
-  if (miniDock) {
-    miniDock.classList.add("hidden");
-  }
   const audio = document.getElementById("audioPlayer");
   if (audio && !audio.paused) {
     audio.pause();
@@ -2039,6 +2377,8 @@ async function generateSpeech(bypassCache = true) {
 
     if (downloadBtn) downloadBtn.href = data.download_url || data.audio_url;
     if (miniDownloadBtn) miniDownloadBtn.href = data.download_url || data.audio_url;
+    const mobileMiniDownloadBtn = document.getElementById("mobileMiniDownloadBtn");
+    if (mobileMiniDownloadBtn) mobileMiniDownloadBtn.href = data.download_url || data.audio_url;
 
     if (modalLyricsBox) {
       modalLyricsBox.innerText = scriptToRecite;
@@ -3036,10 +3376,8 @@ function onPoetHandleChanged(val) {
   try {
     localStorage.setItem("mehfil_poet_handle", poetHandle);
   } catch (e) {}
-  const modal = document.getElementById("recitationModal");
-  if (modal && !modal.classList.contains("hidden")) {
-    renderStagePostThumbnail();
-  }
+  syncIlluminatedCoupletCard();
+  renderStagePostThumbnail();
 }
 
 function onPostBgFileSelected(event) {
@@ -3126,10 +3464,7 @@ function updatePostCanvasThemeUI() {
     overlayBtn.textContent = (postCustomOverlay === "dark") ? "🌓 Veil: Dark Vignette" : "📜 Veil: Parchment";
   }
 
-  const modal = document.getElementById("recitationModal");
-  if (modal && !modal.classList.contains("hidden")) {
-    renderStagePostThumbnail();
-  }
+  renderStagePostThumbnail();
 }
 
 function getActivePostPalette() {
@@ -3457,13 +3792,18 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1350, mode = "post")
 }
 
 async function renderStagePostThumbnail() {
-  const thumbCanvas = document.getElementById("stagePostThumbCanvas");
-  if (!thumbCanvas) return;
+  const targets = [
+    document.getElementById("stagePostThumbCanvas"),
+    document.getElementById("previewTabCardCanvas")
+  ].filter(Boolean);
+  if (!targets.length) return;
   const offscreen = document.createElement("canvas");
   await renderSocialCardCanvas(offscreen, 1080, 1350, "post");
-  const tCtx = thumbCanvas.getContext("2d");
-  tCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
-  tCtx.drawImage(offscreen, 0, 0, thumbCanvas.width, thumbCanvas.height);
+  targets.forEach((thumbCanvas) => {
+    const tCtx = thumbCanvas.getContext("2d");
+    tCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+    tCtx.drawImage(offscreen, 0, 0, thumbCanvas.width, thumbCanvas.height);
+  });
 }
 
 function getActiveAccentHex() {

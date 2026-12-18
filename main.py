@@ -230,6 +230,13 @@ async def serve_index():
 
 @app.get("/favicon.ico", include_in_schema=False)
 async def serve_favicon():
+    favicon_png = STATIC_DIR / "images" / "favicon-64.png"
+    if favicon_png.is_file():
+        return FileResponse(
+            str(favicon_png),
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
     return Response(
         content=_FAVICON_SVG,
         media_type="image/svg+xml",

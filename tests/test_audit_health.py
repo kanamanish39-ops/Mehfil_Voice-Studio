@@ -53,12 +53,17 @@ def test_http_routes_headers_and_security():
         r_get = client.get("/")
         assert r_get.status_code == 200
         assert "Mehfil Voice Studio" in r_get.text
-        assert "viewBox=%220 0 100 100%22" in r_get.text
+        assert "/static/images/mehfil-logo.png" in r_get.text
 
-        # Favicon
+        # Favicon (PNG logo)
         r_fav = client.get("/favicon.ico")
         assert r_fav.status_code == 200
-        assert "svg" in r_fav.headers.get("content-type", "")
+        assert "png" in r_fav.headers.get("content-type", "") or "svg" in r_fav.headers.get("content-type", "")
+
+        # Circular Logo & Apple Touch Icon assets
+        for img_name in ("mehfil-logo.png", "favicon-64.png", "apple-touch-icon.png"):
+            r_img = client.get(f"/static/images/{img_name}")
+            assert r_img.status_code == 200 and len(r_img.content) > 2000, f"Logo asset missing: {img_name}"
 
         # Health
         r_health = client.get("/api/health")
@@ -108,6 +113,17 @@ def test_http_routes_headers_and_security():
         # Script length validation guard (>10,000 chars rejected with 422)
         r_huge = client.post("/api/sample", json={"script": "a" * 10050, "voice": "hi-IN-MadhurNeural"})
         assert r_huge.status_code == 422
+
+        # Hinglish -> Hindi (Devanagari) & Urdu (Nastaliq) live conversion
+        r_tr = client.post(
+            "/api/transliterate",
+            json={"script": "khamoshi mein bhi ek ghazal chhupi hoti hai,\nmagar dard-e-dil se shab-e-gham saji hoti hai."},
+        )
+        assert r_tr.status_code == 200
+        tr = r_tr.json()
+        assert tr["is_hinglish"] is True
+        assert "ख़ामोशी" in tr["hindi"] and "छुपी" in tr["hindi"] and "सजी" in tr["hindi"], f"Unexpected Hindi: {tr['hindi']}"
+        assert "خاموشی" in tr["urdu"] and "چھپی" in tr["urdu"] and "سجی" in tr["urdu"], f"Unexpected Urdu: {tr['urdu']}"
 
 
 def test_sample_synthesis_and_download_flow():

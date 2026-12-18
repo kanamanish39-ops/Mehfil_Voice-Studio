@@ -383,7 +383,7 @@ def _transliterate_core(w: str) -> str:
             if i > 0 and w[i - 1] in 'aeiou':
                 res.append('ई' if i == n - 1 else 'इ')
             else:
-                res.append(VOWELS_MATRA['i'])
+                res.append('ी' if i == n - 1 else VOWELS_MATRA['i'])
         elif ch == 'u':
             if i > 0 and w[i - 1] in 'aeiou':
                 res.append('ऊ' if i == n - 1 else 'उ')
