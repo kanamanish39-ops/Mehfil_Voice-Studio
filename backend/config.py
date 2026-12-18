@@ -44,8 +44,9 @@ else:
     for _d in (STATIC_DIR, ASSETS_DIR, EXPORTS_DIR, DATA_DIR, OUTPUT_STATIC_DIR, VOICES_DIR, PREVIEWS_DIR):
         _d.mkdir(parents=True, exist_ok=True)
 
-# Load environment variables
-load_dotenv(BASE_DIR / ".env")
+# Load environment variables (.env and .env.local without overriding host env)
+load_dotenv(BASE_DIR / ".env", override=False)
+load_dotenv(BASE_DIR / ".env.local", override=False)
 
 # Locate FFmpeg
 def setup_ffmpeg():

@@ -655,7 +655,7 @@ async def synthesize_single_pass(
             prepared_text, applied_fixes = prepare_professional_reading(
                 text, synth_profile_info, is_misra_e_sani=is_misra_e_sani
             )
-            if synth_profile_info.get("engine") not in ("local_veena", "local_svara") and not (
+            if synth_profile_info.get("engine") not in ("local_veena", "local_svara", "gemini_tts") and not (
                 bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"
             ):
                 prepared_text = shape_line_for_recitation_method(
@@ -743,6 +743,48 @@ async def synthesize_single_pass(
                     emotion_key=emotion_key,
                 )
                 phrase_audio = apply_clean_atempo(phrase_audio, effective_speed)
+                phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=90, silence_thresh=-48)
+            elif synth_profile_info.get("engine") == "gemini_tts":
+                from backend.gemini_tts import (
+                    GeminiTTSUnavailableError,
+                    synthesize_phrase_gemini_tts,
+                )
+                fb_voice = str(synth_profile_info.get("fallback_voice_id") or "hi-IN-SwaraNeural")
+                try:
+                    phrase_audio, used_model = await asyncio.to_thread(
+                        synthesize_phrase_gemini_tts,
+                        text=prepared_text,
+                        voice=actual_voice,
+                        emotion_key=emotion_key,
+                        intensity_key=emotion_intensity,
+                        is_misra_e_sani=is_misra_e_sani,
+                        speed=effective_speed,
+                    )
+                    if not render_proof_logged:
+                        print(
+                            f"[RENDER-PROOF] voice_id={requested_voice_key or acoustic_voice_info.get('id')} -> "
+                            f"actual_engine=gemini_tts({used_model}) | actual_actor={actual_voice} | "
+                            f"text_sent={prepared_text[:60]} | speed={effective_speed:.2f}x | emotion={emotion_key}"
+                        )
+                        render_proof_logged = True
+                except GeminiTTSUnavailableError as g_exc:
+                    print(f"[TTS-CLOUD-FALLBACK] Gemini TTS unavailable ({g_exc}); falling back to {fb_voice}")
+                    if not render_proof_logged:
+                        print(
+                            f"[RENDER-PROOF] voice_id={requested_voice_key or acoustic_voice_info.get('id')} -> "
+                            f"actual_engine=edge-tts(gemini-fallback) | actual_actor={fb_voice} | "
+                            f"text_sent={prepared_text[:60]} | rate={rate_str} | pitch={pitch_str} | vol={vol_str}"
+                        )
+                        render_proof_logged = True
+                    phrase_audio = await synthesize_phrase_edge_tts(
+                        text=prepared_text,
+                        voice=fb_voice,
+                        rate_str=rate_str,
+                        pitch_str=pitch_str,
+                        volume_str=vol_str,
+                        is_misra_e_sani=is_misra_e_sani,
+                        source_text=hint_line or text,
+                    )
                 phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=90, silence_thresh=-48)
             elif synth_profile_info.get("engine") == "azure_speech":
                 if not render_proof_logged:
@@ -988,6 +1030,40 @@ async def synthesize_shayari_pipeline(
             "compiler": "en_in_roman",
         })
         script_routing = f"Compiler D • Indian-Phonetic Romanizer ({actual_voice})"
+    elif voice_info.get("engine") == "gemini_tts":
+        from backend.gemini_tts import is_gemini_tts_configured
+
+        fb_voice = str(voice_info.get("fallback_voice_id") or "hi-IN-SwaraNeural")
+        if is_gemini_tts_configured():
+            actual_voice = str(voice_info.get("gemini_voice") or voice_info.get("synthesis_voice_id") or "Sulafat")
+            locale = str(voice_info.get("locale") or "hi-IN")
+            effective_engine_log = f"gemini_tts({actual_voice})"
+            synth_voice_info.update({
+                "id": canonical_vid,
+                "use_xtts": False,
+                "engine": "gemini_tts",
+                "synthesis_voice_id": actual_voice,
+                "fallback_voice_id": fb_voice,
+                "locale": locale,
+                "language": str(voice_info.get("language") or "Hindi"),
+                "compiler": "hi_in_sahityik",
+            })
+            script_routing = f"Gemini 3.8 TTS • {actual_voice} (Taht-ul-Lafz)"
+        else:
+            actual_voice = fb_voice
+            locale = "hi-IN"
+            effective_engine_log = f"edge_tts({actual_voice}|gemini_key_missing:{canonical_vid})"
+            synth_voice_info.update({
+                "id": canonical_vid,
+                "use_xtts": False,
+                "engine": "edge_tts",
+                "synthesis_voice_id": actual_voice,
+                "locale": locale,
+                "language": "Hindi",
+                "compiler": "hi_in_sahityik",
+            })
+            script_routing = f"Cloud Fallback (Add GEMINI_API_KEY) • {canonical_vid} ({actual_voice})"
+            print(f"[TTS-CLOUD-FALLBACK] GEMINI_API_KEY not set; routing {canonical_vid} -> {actual_voice}")
     elif voice_info.get("engine") in ("local_veena", "local_svara"):
         from backend.local_indic_tts import is_local_indic_tts_available
 

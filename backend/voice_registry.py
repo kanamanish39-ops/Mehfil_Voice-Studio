@@ -892,6 +892,17 @@ async def fetch_and_merge_voices() -> Dict[str, Any]:
         catalog.append(arjun_entry)
         processed_ids.add("arjun-clipchamp")
 
+    # 5b. Google Gemini 3.8 TTS Studio Voices (Free AI Studio key, automatic Edge-TTS fallback if unset)
+    try:
+        from backend.gemini_tts import get_gemini_voice_catalog
+        for gv in get_gemini_voice_catalog():
+            gv_id = gv["id"]
+            if gv_id not in processed_ids:
+                catalog.append(gv)
+                processed_ids.add(gv_id)
+    except Exception as exc:
+        logger.warning("Gemini TTS catalog merge note: %s", exc)
+
     # 6. Sort: Poetic picks at top, then highest poetic score
     catalog.sort(key=lambda x: (
         not x.get("is_poetic_pick", False),
@@ -934,7 +945,7 @@ def load_voices_from_cache() -> Optional[Dict[str, Any]]:
                         continue
                     if eng == "azure_speech" and not _is_azure_configured():
                         continue
-                    if eng in ("cloned", "XTTS-v2-Clone", "azure_speech", "local_veena", "local_svara") or any(loc.startswith(al) for al in INDIAN_ALLOWED_LOCALES):
+                    if eng in ("cloned", "XTTS-v2-Clone", "azure_speech", "local_veena", "local_svara", "gemini_tts") or any(loc.startswith(al) for al in INDIAN_ALLOWED_LOCALES):
                         if v_id in CURATED_POETIC_METADATA:
                             cur = CURATED_POETIC_METADATA[v_id]
                             for field in [
@@ -956,6 +967,15 @@ def load_voices_from_cache() -> Optional[Dict[str, Any]]:
                     for cp in resolve_crikk_personas():
                         if not any(item.get("id") == cp.get("id") for item in valid_voices):
                             valid_voices.append(normalize_voice_metadata(cp.copy()))
+                except Exception:
+                    pass
+
+                # Ensure Google Gemini 3.8 TTS studio voices are present cleanly
+                try:
+                    from backend.gemini_tts import get_gemini_voice_catalog
+                    for gv in get_gemini_voice_catalog():
+                        if not any(item.get("id") == gv["id"] for item in valid_voices):
+                            valid_voices.append(normalize_voice_metadata(gv))
                 except Exception:
                     pass
 
@@ -1077,6 +1097,18 @@ async def get_all_voices(force_refresh: bool = False) -> Dict[str, Any]:
             if "voices_dict" in cached:
                 cached["voices_dict"]["arjun-clipchamp"] = az_arjun
 
+        # Ensure Gemini 3.8 TTS voices are always merged cleanly into cached catalog
+        try:
+            from backend.gemini_tts import get_gemini_voice_catalog
+            for gv in get_gemini_voice_catalog():
+                norm_gv = normalize_voice_metadata(gv)
+                if not any(v.get("id") == norm_gv["id"] for v in voices_list):
+                    voices_list.append(norm_gv)
+                if "voices_dict" in cached:
+                    cached["voices_dict"][norm_gv["id"]] = norm_gv
+        except Exception:
+            pass
+
         cached["voices"] = voices_list
         if "voices_dict" in cached:
             cached["voices_dict"]["jay-poetic-ai"] = jay_entry
@@ -1122,6 +1154,14 @@ def resolve_voice_info(voice_id: str, voices_dict: Optional[Dict[str, Any]] = No
     for cp in resolve_crikk_personas():
         if cp["id"] == actual_id:
             return normalize_voice_metadata(cp.copy())
+
+    # Check Google Gemini 3.8 TTS Studio Voices
+    try:
+        from backend.gemini_tts import GEMINI_TTS_VOICES_BY_ID
+        if actual_id in GEMINI_TTS_VOICES_BY_ID:
+            return normalize_voice_metadata(GEMINI_TTS_VOICES_BY_ID[actual_id].copy())
+    except Exception as exc:
+        print(f"[TTS-ERROR] Failed reading Gemini TTS catalog during lookup for '{voice_id}': {exc}")
 
     # Check Cloned Reference Voices (backend/voices/)
     try:
@@ -1278,6 +1318,34 @@ async def generate_voice_preview(
             pitch_str=pitch_str,
             volume_str=vol_str,
         )
+    elif engine == "gemini_tts":
+        from backend.gemini_tts import (
+            GeminiTTSUnavailableError,
+            is_gemini_tts_configured,
+            synthesize_phrase_gemini_tts,
+        )
+        fb_voice = str(prepare_meta.get("fallback_voice_id") or "hi-IN-SwaraNeural")
+        if is_gemini_tts_configured():
+            text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)
+            try:
+                raw_seg, used_model = await asyncio.to_thread(
+                    synthesize_phrase_gemini_tts,
+                    text=text_to_speak,
+                    voice=actual_voice,
+                    emotion_key=safe_emotion,
+                    intensity_key=safe_intensity,
+                    is_misra_e_sani=False,
+                    speed=1.0,
+                )
+                logger.info("Gemini TTS preview rendered with %s (%s)", actual_voice, used_model)
+            except GeminiTTSUnavailableError as g_exc:
+                logger.warning("Gemini TTS preview unavailable for '%s' (%s); falling back -> %s", voice_id, g_exc, fb_voice)
+                prepare_meta["engine"] = "edge_tts"
+                actual_voice = fb_voice
+        else:
+            logger.info("GEMINI_API_KEY not set for preview '%s'; routing -> %s", voice_id, fb_voice)
+            prepare_meta["engine"] = "edge_tts"
+            actual_voice = fb_voice
 
     if raw_seg is None:
         if prepare_meta.get("id") == "jay-poetic-ai" and actual_voice == "jay-poetic-ai":
