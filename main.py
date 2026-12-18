@@ -572,14 +572,9 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
         raise HTTPException(status_code=400, detail=detail)
 
     couplet_lines = None
-    if is_sample:
-        lines = [l.strip() for l in raw_script.splitlines() if l.strip()]
-        if not lines:
-            raise HTTPException(status_code=400, detail="Please paste your shayari first to preview a sample.")
-        couplet_lines = lines[:2]
-        effective_script = "\n".join(couplet_lines)[:300]
-    else:
-        effective_script = raw_script
+    if not raw_script:
+        raise HTTPException(status_code=400, detail="Please paste your shayari first to preview a sample.")
+    effective_script = raw_script
 
     units = parse_into_recitation_units(effective_script, is_auto_format=False)
     if not units or not any(u["type"] == "phrase" for u in units):
@@ -589,9 +584,6 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
     print(f"🎙️ [{mode_label}]: Voice={req.voice} | Reciting Method={req.emotion} ({req.emotion_intensity}) | Speed={req.speed} | Pitch={req.pitch} | Soundscape={req.soundscape_id} ({req.soundscape_volume}%)")
 
     effective_source_script = req.source_script
-    if is_sample and effective_source_script:
-        src_lines = [l.strip() for l in effective_source_script.splitlines() if l.strip()]
-        effective_source_script = "\n".join(src_lines[:2])[:300]
 
     try:
         output_path, duration_sec, file_size, playback_meta = await synthesize_shayari_pipeline(
