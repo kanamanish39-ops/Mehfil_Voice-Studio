@@ -977,13 +977,13 @@
             <button type="button" id="pubYtDisconnectBtn" class="hidden shrink-0 min-h-[32px] px-2 py-1 rounded-lg bg-[#F4E6CC] border border-[#C9A370] text-[10px] font-mono text-[#6D260C] cursor-pointer">Disconnect</button>
           </div>
 
-          <!-- WhatsApp Channel (Owner-only, shown when authorized & configured) -->
-          <div id="pubWaCard" class="hidden p-2.5 rounded-xl bg-[#FFFDF8] border border-[#C9A370] flex items-center justify-between gap-2 min-h-[52px]">
+          <!-- WhatsApp Channel (Owner-only backend lock; visible status row) -->
+          <div id="pubWaCard" class="p-2.5 rounded-xl bg-[#FFFDF8] border border-[#C9A370] flex items-center justify-between gap-2 min-h-[52px]">
             <label class="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
-              <input type="checkbox" id="pubDestWa" class="w-4 h-4 accent-[#8C3515] shrink-0">
+              <input type="checkbox" id="pubDestWa" disabled class="w-4 h-4 accent-[#8C3515] shrink-0">
               <div class="min-w-0">
                 <div class="text-xs font-bold font-serif-brand leading-tight">WhatsApp Channel</div>
-                <div id="pubWaStatus" class="text-[10px] font-mono text-[#785D46] truncate">Owner broadcast ready</div>
+                <div id="pubWaStatus" class="text-[10px] font-mono text-[#785D46] truncate">Sign in with owner Instagram to unlock</div>
               </div>
             </label>
             <span class="shrink-0 text-[9px] font-mono px-1.5 py-0.5 rounded bg-[#F4E6CC] border border-[#C9A370] text-[#6D260C]">OWNER</span>
@@ -1060,6 +1060,6 @@
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
   <script src="/static/app.js?v=15.1"></script>
-  <script src="/static/publish_ui.js?v=1.0"></script>
+  <script src="/static/publish_ui.js?v=1.1"></script>
 </body>
 </html>

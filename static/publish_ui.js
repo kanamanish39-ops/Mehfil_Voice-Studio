@@ -125,12 +125,33 @@
       if (!ytConnected) ytChk.checked = false;
     }
 
-    // WhatsApp Channel (Owner-only)
-    const waReady = Boolean(authState.isOwner && authState.whatsapp?.configured && authState.whatsapp?.authorized);
+    // WhatsApp Channel (Owner-only backend lock; always show clear status in UI without leaking JID/token)
     const waCard = $("pubWaCard");
     const waChk = $("pubDestWa");
-    if (waCard) waCard.classList.toggle("hidden", !waReady);
-    if (waChk && !waReady) waChk.checked = false;
+    const waStatus = $("pubWaStatus");
+    const waConfigured = Boolean(authState.whatsapp?.configured);
+    const waAuthorized = Boolean(authState.isOwner && authState.whatsapp?.authorized);
+    const waConnected = Boolean(authState.whatsapp?.connected);
+    const waReady = Boolean(waAuthorized && waConfigured);
+
+    if (waCard) waCard.classList.remove("hidden");
+    if (waChk) {
+      waChk.disabled = !waReady;
+      if (!waReady) waChk.checked = false;
+    }
+    if (waStatus) {
+      if (waReady && waConnected) {
+        waStatus.textContent = "Channel broadcast ready";
+      } else if (waReady) {
+        waStatus.textContent = "Configured (gateway offline / check Whapi)";
+      } else if (authState.isOwner && !waConfigured) {
+        waStatus.textContent = "Missing WhatsApp env vars on Vercel";
+      } else if (authState.authenticated) {
+        waStatus.textContent = "Owner Instagram account required";
+      } else {
+        waStatus.textContent = "Sign in with owner Instagram to unlock";
+      }
+    }
 
     // Facebook Page (Owner-only when linked)
     const fbReady = Boolean(authState.isOwner && authState.facebook?.connected);
