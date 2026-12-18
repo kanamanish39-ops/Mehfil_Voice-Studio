@@ -1,71 +1,75 @@
 /* ==========================================================================
-   Mehfil Voice Studio — Illuminated Heritage Parchment Theme (v14.0)
-   Warm Antique Manuscript Paper, Mughal Gold Filigree & Burnt-Sienna Ink
+   Mehfil Voice Studio — Authentic Illuminated Heritage Parchment Theme (v15.0)
+   Sheer Translucent Manuscript Panels over Hand-Painted Mughal Watercolor Paper
    ========================================================================== */
 :root {
-  --canvas-bg: #EFE0C4;
-  --parchment-top: #F6EBD5;
-  --parchment-mid: #F0DFC1;
-  --parchment-edge: #E3CCA4;
-
-  --card-bg: rgba(252, 246, 234, 0.80);
-  --card-solid: #FAF3E5;
-  --card-border: #CFB186;
-  --card-border-soft: rgba(182, 139, 84, 0.42);
-  --card-border-hover: rgba(140, 53, 21, 0.52);
+  --canvas-bg: #EFE0C2;
+  --card-bg: rgba(252, 245, 231, 0.36);
+  --card-solid: #FAF1DF;
+  --card-border: rgba(193, 151, 96, 0.62);
+  --card-border-hover: rgba(146, 56, 22, 0.56);
 
   --sepia-primary: #8C3515;
-  --sepia-dark: #6E260D;
-  --sepia-light: #AD461E;
+  --sepia-dark: #6D260C;
+  --sepia-light: #AB441D;
   --sepia-subtle: rgba(140, 53, 21, 0.10);
 
-  --ochre-accent: #B07228;
+  --ochre-accent: #AE7228;
   --gold-border: #C49B63;
-  --tungsten-accent: #B07228;
+  --tungsten-accent: #AE7228;
   --vu-primary: #8C3515;
   --amber-primary: #8C3515;
-  --amber-dark: #6E260D;
+  --amber-dark: #6D260C;
 
-  --ink-primary: #2A1B12;
-  --ink-espresso: #4C3526;
-  --ink-muted: #765B46;
+  --ink-primary: #2B1B11;
+  --ink-espresso: #4C3525;
+  --ink-muted: #785D46;
 
-  --well-bg: #F6EBDA;
-  --well-border: #D2B790;
-  --editor-bg: #FFFDF9;
+  --well-bg: rgba(246, 234, 212, 0.65);
+  --well-border: rgba(198, 160, 108, 0.68);
+  --editor-bg: rgba(255, 253, 249, 0.88);
   --danger-accent: #B91C1C;
 
   /* Semantic Studio Tokens */
-  --studio-canvas: #EFE0C4;
-  --studio-surface: #FAF3E5;
-  --studio-well: #F5E8D2;
-  --studio-border: #CFB186;
+  --studio-canvas: #EFE0C2;
+  --studio-surface: #FAF1DF;
+  --studio-well: #F4E6CC;
+  --studio-border: #C9A370;
   --studio-accent: #8C3515;
-  --studio-accent-hover: #6E260D;
+  --studio-accent-hover: #6D260C;
   --studio-accent-contrast: #FFFDF8;
-  --studio-highlight: #B07228;
-  --studio-text: #2A1B12;
-  --studio-muted: #765B46;
+  --studio-highlight: #AE7228;
+  --studio-text: #2B1B11;
+  --studio-muted: #785D46;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
 }
 
 html {
   background-color: var(--canvas-bg);
   color: var(--ink-primary);
+  max-width: 100%;
+  overflow-x: clip;
   -webkit-text-size-adjust: 100%;
 }
 
 body {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   line-height: 1.5;
-  background-color: var(--canvas-bg);
   color: var(--ink-primary);
-  /* Multi-layered Aged Manuscript Parchment Texture + Warm Edge Vignette */
-  background-image:
-    radial-gradient(ellipse 85% 70% at 50% 30%, rgba(255, 250, 239, 0.72) 0%, rgba(242, 224, 192, 0.42) 55%, rgba(216, 186, 141, 0.56) 100%),
-    radial-gradient(circle at 12% 18%, rgba(196, 155, 99, 0.22) 0%, transparent 45%),
-    radial-gradient(circle at 88% 82%, rgba(182, 132, 74, 0.22) 0%, transparent 48%),
-    radial-gradient(circle at 80% 15%, rgba(196, 155, 99, 0.14) 0%, transparent 38%),
-    repeating-radial-gradient(circle at 23% 31%, rgba(122, 92, 58, 0.025) 0px, rgba(122, 92, 58, 0.025) 1px, transparent 1px, transparent 5px);
+  background-color: var(--canvas-bg);
+  max-width: 100%;
+  /* Genuine Hand-Painted Antique Parchment Artwork (Botanical Vines, Haveli & Books+Quill) */
+  background-image: url('/static/images/mehfil-parchment-bg.jpg');
+  background-image: image-set(
+    url('/static/images/mehfil-parchment-bg.webp') type('image/webp'),
+    url('/static/images/mehfil-parchment-bg.jpg') type('image/jpeg')
+  );
+  background-size: cover;
+  background-position: center center;
+  background-repeat: no-repeat;
   background-attachment: fixed;
   min-height: 100vh;
   min-height: 100dvh;
@@ -75,6 +79,10 @@ body {
 /* Tactile Tap Response */
 button, [role="button"], label[for], select, summary {
   touch-action: manipulation;
+}
+
+canvas {
+  max-width: 100%;
 }
 
 /* Typography Hierarchy */
@@ -95,93 +103,44 @@ button, [role="button"], label[for], select, summary {
 }
 
 /* ==========================================================================
-   Botanical Corner Vines & Heritage Watermarks (Non-Interactive Decor)
-   ========================================================================== */
-.heritage-decor-layer {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  overflow: hidden;
-}
-
-.corner-vine {
-  position: absolute;
-  width: clamp(92px, 11vw, 178px);
-  height: auto;
-  opacity: 0.72;
-  user-select: none;
-}
-
-.corner-vine-tl {
-  top: -4px;
-  left: -4px;
-}
-
-.corner-vine-tr {
-  top: -4px;
-  right: -4px;
-  transform: scaleX(-1);
-}
-
-.heritage-palace-watermark {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  width: clamp(220px, 24vw, 350px);
-  height: auto;
-  opacity: 0.24;
-  display: none;
-}
-
-.heritage-quill-watermark {
-  position: absolute;
-  bottom: 6px;
-  right: 12px;
-  width: clamp(110px, 12vw, 165px);
-  height: auto;
-  opacity: 0.34;
-  display: none;
-}
-
-@media (min-width: 1280px) {
-  .heritage-palace-watermark,
-  .heritage-quill-watermark {
-    display: block;
-  }
-}
-
-@media (max-width: 639px) {
-  .corner-vine {
-    width: 78px;
-    opacity: 0.38;
-  }
-}
-
-/* ==========================================================================
-   Top Illuminated Header Bar & Circular Brand Medallion
+   Transparent Illuminated Header Bar (Lets Top Corner Vines Breathe Freely!)
    ========================================================================== */
 .mehfil-header {
   position: relative;
   z-index: 30;
-  background: linear-gradient(180deg, rgba(248, 237, 217, 0.90) 0%, rgba(244, 229, 203, 0.78) 100%);
-  border-bottom: 1px solid rgba(196, 155, 99, 0.48);
-  backdrop-filter: blur(8px);
+  background: transparent;
+  padding-inline: 1rem;
+  padding-block: clamp(0.55rem, 1.1vw, 0.9rem);
+}
+
+@media (min-width: 1200px) {
+  .mehfil-header {
+    padding-inline: clamp(3rem, 8.5vw, 9rem);
+  }
+}
+
+@media (max-width: 767px) {
+  .mehfil-header {
+    background: linear-gradient(180deg, rgba(246, 233, 208, 0.88) 0%, rgba(244, 229, 201, 0.72) 100%);
+    backdrop-filter: blur(6px);
+    border-bottom: 1px solid rgba(196, 155, 99, 0.45);
+    padding-inline: 0.65rem;
+  }
 }
 
 .mehfil-logo-ring {
-  width: 40px;
-  height: 40px;
+  width: 34px;
+  height: 34px;
   border-radius: 9999px;
   object-fit: cover;
   display: block;
-  box-shadow: 0 2px 10px rgba(42, 27, 18, 0.25), 0 0 0 1.5px rgba(196, 155, 99, 0.65);
+  box-shadow: 0 3px 12px rgba(43, 27, 17, 0.28), 0 0 0 1.5px rgba(196, 155, 99, 0.72);
   transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
 .mehfil-logo-ring:hover {
-  transform: scale(1.04);
-  box-shadow: 0 3px 14px rgba(140, 53, 21, 0.32), 0 0 0 2px rgba(196, 155, 99, 0.85);
+  transform: scale(1.05);
+  box-shadow: 0 4px 16px rgba(140, 53, 21, 0.34), 0 0 0 2px rgba(196, 155, 99, 0.92);
 }
 
 @media (min-width: 640px) {
@@ -193,10 +152,10 @@ button, [role="button"], label[for], select, summary {
 
 .nav-tab-btn {
   position: relative;
-  padding: 0.5rem 0.75rem;
-  min-block-size: 40px;
-  font-family: 'Playfair Display', Georgia, serif;
-  font-size: 0.975rem;
+  padding: 0.35rem 0.75rem;
+  min-block-size: 38px;
+  font-family: 'Playfair Display', 'Tiro Devanagari Hindi', Georgia, serif;
+  font-size: 1.02rem;
   font-weight: 600;
   color: var(--ink-espresso);
   transition: color 0.18s ease;
@@ -215,34 +174,34 @@ button, [role="button"], label[for], select, summary {
 .nav-tab-btn.is-active::after {
   content: "";
   position: absolute;
-  left: 0.5rem;
-  right: 0.5rem;
+  left: 0.45rem;
+  right: 0.45rem;
   bottom: 2px;
   height: 2.5px;
   border-radius: 9999px;
   background: var(--sepia-primary);
 }
 
-/* Bilingual UI Microcopy Switcher (EN | हिंदी) */
+/* Bilingual UI Language Toggle (EN | हिंदी) */
 .ui-lang-switch {
   display: inline-flex;
   align-items: center;
-  background: rgba(244, 231, 208, 0.9);
-  border: 1px solid #CFB186;
-  border-radius: 0.7rem;
+  background: rgba(252, 245, 232, 0.56);
+  border: 1px solid rgba(196, 155, 99, 0.72);
+  border-radius: 0.65rem;
   padding: 2px;
   gap: 2px;
   flex-shrink: 0;
 }
 
 .ui-lang-btn {
-  min-block-size: 32px;
-  padding: 0.2rem 0.6rem;
-  border-radius: 0.5rem;
+  min-block-size: 30px;
+  padding: 0.15rem 0.55rem;
+  border-radius: 0.45rem;
   font-size: 0.75rem;
   font-weight: 700;
   color: var(--ink-espresso);
-  transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+  transition: background-color 0.18s ease, color 0.18s ease;
   cursor: pointer;
   line-height: 1.2;
 }
@@ -252,77 +211,89 @@ button, [role="button"], label[for], select, summary {
 }
 
 .ui-lang-btn.is-active {
-  background: linear-gradient(180deg, #9A3B18 0%, #7E2D10 100%);
+  background: linear-gradient(180deg, #9A3B18 0%, #7C2C10 100%);
   color: #FFFDF8;
-  box-shadow: 0 2px 5px rgba(126, 45, 16, 0.25);
+  box-shadow: 0 2px 5px rgba(124, 44, 16, 0.24);
 }
 
 /* ==========================================================================
-   3-Column Responsive Illuminated Workspace Grid
+   Airy 3-Column Layout (Leaves Bottom-Left Haveli & Bottom-Right Books OPEN!)
    ========================================================================== */
 .mehfil-workspace-shell {
   position: relative;
   z-index: 10;
   width: 100%;
-  max-inline-size: 1460px;
+  max-inline-size: 1380px;
   margin-inline: auto;
-  padding-inline: clamp(0.625rem, 1.8vw, 1.5rem);
-  padding-block: clamp(0.625rem, 1.4vw, 1rem);
+  padding-inline: clamp(0.625rem, 2.2vw, 2rem);
+  padding-block: 0.35rem clamp(0.75rem, 1.8vw, 1.25rem);
   display: flex;
   flex-direction: column;
-  gap: 0.875rem;
+  justify-content: flex-start;
+  gap: clamp(0.75rem, 1.6vw, 1.25rem);
   flex: 1 1 auto;
-  min-block-size: 0;
+}
+
+@media (min-width: 1200px) {
+  .mehfil-workspace-shell {
+    justify-content: space-between;
+  }
 }
 
 .mehfil-studio-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.875rem;
-  align-items: stretch;
-  flex: 1 1 auto;
-  min-block-size: 0;
+  gap: 0.9rem;
+  align-items: start;
 }
 
-/* Tablet Portrait & Landscape (768px - 1279px): 2 Columns (Editor + Voice/Mood) */
-@media (min-width: 768px) and (max-width: 1279px) {
+/* Tablet Portrait & Landscape (768px - 1199px): Clean 2 Columns */
+@media (min-width: 768px) and (max-width: 1199px) {
   .mehfil-studio-grid {
-    grid-template-columns: minmax(0, 1.25fr) minmax(290px, 0.85fr);
+    grid-template-columns: minmax(0, 1.28fr) minmax(275px, 0.85fr);
     gap: 1rem;
   }
 }
 
-/* Laptop & Desktop (1280px+): Exact 3-Column Manuscript Studio */
-@media (min-width: 1280px) {
+/* Laptop & Desktop (1200px+): Exact 3-Column Manuscript Proportions */
+@media (min-width: 1200px) {
   .mehfil-studio-grid {
-    grid-template-columns: minmax(235px, 268px) minmax(0, 1fr) minmax(300px, 345px);
-    gap: 1.125rem;
+    grid-template-columns: minmax(230px, 272px) minmax(0, 1fr) minmax(285px, 336px);
+    gap: clamp(1rem, 1.8vw, 1.5rem);
+    align-items: start;
   }
 }
 
-/* Parchment Manuscript Panel Cards */
+/* Sheer Translucent Parchment Manuscript Panels (Artwork Breathes Through!) */
 .studio-card {
-  background: linear-gradient(180deg, rgba(253, 248, 238, 0.78) 0%, rgba(247, 235, 214, 0.72) 100%);
-  border: 1px solid rgba(198, 162, 111, 0.65);
+  background: rgba(252, 245, 232, 0.34);
+  border: 1px solid rgba(196, 155, 100, 0.65);
   border-radius: 1rem;
   box-shadow:
-    0 6px 24px rgba(72, 44, 18, 0.08),
-    inset 0 1px 0 rgba(255, 253, 248, 0.75);
-  backdrop-filter: blur(4px);
-  transition: border-color 0.22s ease, box-shadow 0.22s ease;
+    0 3px 16px rgba(78, 46, 18, 0.05),
+    inset 0 1px 0 rgba(255, 253, 246, 0.55);
+  transition: border-color 0.22s ease, background-color 0.22s ease;
 }
 
 .studio-card:hover {
-  border-color: rgba(164, 118, 66, 0.78);
+  border-color: rgba(176, 128, 70, 0.82);
 }
 
-/* Ornamental Section Divider (Hairline + Centered Lotus Motif) */
+/* On narrow phones, slightly increase card translucency for crystal-clear legibility */
+@media (max-width: 767px) {
+  .studio-card {
+    background: rgba(252, 246, 235, 0.72);
+    backdrop-filter: blur(4px);
+  }
+}
+
+/* Delicate Mughal Hairline Divider with Tiny Centered Floral Flourish */
 .ornate-divider {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  margin-block: 0.35rem 0.65rem;
-  color: #B48750;
+  gap: 0.55rem;
+  margin-block: 0.35rem 0.75rem;
+  color: #AE8048;
 }
 
 .ornate-divider::before,
@@ -330,44 +301,43 @@ button, [role="button"], label[for], select, summary {
   content: "";
   flex: 1 1 auto;
   height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(186, 142, 86, 0.65), transparent);
+  background: linear-gradient(90deg, rgba(186, 142, 86, 0.22), rgba(186, 142, 86, 0.78), rgba(186, 142, 86, 0.22));
 }
 
 /* ==========================================================================
-   Left Column: Recent Drafts Manuscript Items
+   Left Column: Compact Recent Drafts (Top-Aligned so Haveli Shines Below!)
    ========================================================================== */
 .recent-draft-item {
   display: flex;
   align-items: center;
-  gap: 0.625rem;
+  gap: 0.55rem;
   width: 100%;
   text-align: start;
   padding: 0.55rem 0.65rem;
-  border-radius: 0.75rem;
-  background: rgba(253, 248, 238, 0.72);
-  border: 1px solid rgba(203, 171, 126, 0.65);
-  box-shadow: 0 1px 3px rgba(72, 44, 18, 0.05);
+  border-radius: 0.65rem;
+  background: rgba(253, 247, 235, 0.54);
+  border: 1px solid rgba(203, 169, 122, 0.65);
   transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.15s ease;
   cursor: pointer;
 }
 
 .recent-draft-item:hover {
-  background: #FFFDF8;
+  background: rgba(255, 253, 248, 0.86);
   border-color: rgba(140, 53, 21, 0.55);
   transform: translateY(-1px);
 }
 
 .recent-draft-item.is-active {
-  background: rgba(140, 53, 21, 0.09);
+  background: rgba(255, 252, 245, 0.82);
   border-color: var(--sepia-primary);
 }
 
 .draft-play-disc {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border-radius: 9999px;
-  background: #F6E9D2;
-  border: 1px solid #C8A16E;
+  background: rgba(246, 233, 208, 0.85);
+  border: 1px solid #C2965C;
   color: var(--sepia-primary);
   display: inline-flex;
   align-items: center;
@@ -376,33 +346,34 @@ button, [role="button"], label[for], select, summary {
   flex-shrink: 0;
 }
 
-.recent-draft-item:hover .draft-play-disc {
+.recent-draft-item:hover .draft-play-disc,
+.recent-draft-item.is-active .draft-play-disc {
   background: var(--sepia-primary);
   border-color: var(--sepia-primary);
   color: #FFFDF8;
 }
 
 /* ==========================================================================
-   Center Column: Segmented Tabs, Hinglish Split Editor & Illuminated Card
+   Center Column: Segmented Tabs, Hinglish Split & Hand-Painted Filigree Plaque
    ========================================================================== */
 .manuscript-segmented {
   display: inline-flex;
   align-items: center;
-  background: rgba(244, 231, 208, 0.85);
-  border: 1px solid #CFAF82;
-  border-radius: 0.65rem;
+  background: rgba(250, 241, 224, 0.68);
+  border: 1px solid rgba(202, 165, 114, 0.78);
+  border-radius: 0.6rem;
   padding: 2px;
   gap: 2px;
 }
 
 .manuscript-tab-btn {
   min-block-size: 32px;
-  padding: 0.25rem 0.9rem;
-  border-radius: 0.5rem;
-  font-size: 0.8125rem;
+  padding: 0.25rem 0.95rem;
+  border-radius: 0.45rem;
+  font-size: 0.82rem;
   font-weight: 600;
   color: var(--ink-espresso);
-  transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+  transition: background-color 0.18s ease, color 0.18s ease;
   cursor: pointer;
 }
 
@@ -411,29 +382,29 @@ button, [role="button"], label[for], select, summary {
 }
 
 .manuscript-tab-btn.is-active {
-  background: linear-gradient(180deg, #9A3B18 0%, #7E2D10 100%);
+  background: linear-gradient(180deg, #9B3C19 0%, #7C2C10 100%);
   color: #FFFDF8;
-  box-shadow: 0 2px 6px rgba(126, 45, 16, 0.28);
+  box-shadow: 0 2px 6px rgba(124, 44, 16, 0.26);
 }
 
-/* Hinglish Split Columns Grid */
+/* Hinglish 1-Col / 2-Col Live Split Editor */
 .shayari-columns-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.625rem;
   container: shayari-grid / inline-size;
-  --editor-font-size: clamp(1rem, 0.92rem + 0.35cqi, 1.15rem);
-  --editor-urdu-font-size: clamp(1.1rem, 0.98rem + 0.4cqi, 1.3rem);
-  --editor-line-height: 1.75;
-  --editor-pad-y: 12px;
+  --editor-font-size: clamp(1.06rem, 0.96rem + 0.42cqi, 1.28rem);
+  --editor-urdu-font-size: clamp(1.16rem, 1.02rem + 0.45cqi, 1.38rem);
+  --editor-line-height: 1.8;
+  --editor-pad-y: 14px;
 }
 
 .shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)),
 .shayari-columns-grid.is-split {
   grid-template-columns: minmax(0, 1fr);
-  --editor-font-size: clamp(0.95rem, 0.88rem + 0.25cqi, 1.05rem);
-  --editor-urdu-font-size: clamp(1.05rem, 0.95rem + 0.35cqi, 1.22rem);
-  --editor-line-height: 1.7;
+  --editor-font-size: clamp(0.98rem, 0.9rem + 0.25cqi, 1.08rem);
+  --editor-urdu-font-size: clamp(1.08rem, 0.98rem + 0.35cqi, 1.24rem);
+  --editor-line-height: 1.72;
   --editor-pad-y: 10px;
 }
 
@@ -444,18 +415,9 @@ button, [role="button"], label[for], select, summary {
   }
 }
 
-.shayari-quick-shift:not(.hidden) {
-  display: inline-flex;
-}
-
-.shayari-pane-header:not(.hidden) {
-  display: flex;
-}
-
-#hinglishConvertedPane:not(.hidden) {
-  display: flex;
-  flex-direction: column;
-}
+.shayari-quick-shift:not(.hidden) { display: inline-flex; }
+.shayari-pane-header:not(.hidden) { display: flex; }
+#hinglishConvertedPane:not(.hidden) { display: flex; flex-direction: column; }
 
 .shayari-columns-grid:has(#hinglishConvertedPane:not(.hidden)) #rawInput,
 .shayari-columns-grid.is-split #rawInput {
@@ -463,18 +425,18 @@ button, [role="button"], label[for], select, summary {
   border-top-right-radius: 0;
 }
 
-/* Clean Manuscript Writing Box (matching Attachment 1's crisp ivory textarea) */
+/* Crisp Warm Ivory Manuscript Writing Box */
 .poetry-editor {
   font-family: 'Tiro Devanagari Hindi', 'Noto Serif Devanagari', Georgia, serif;
-  font-size: var(--editor-font-size, 1.0625rem);
-  line-height: var(--editor-line-height, 1.75);
-  padding: var(--editor-pad-y, 12px) 14px;
-  min-block-size: 138px;
+  font-size: var(--editor-font-size, 1.18rem);
+  line-height: var(--editor-line-height, 1.8);
+  padding: var(--editor-pad-y, 14px) 16px;
+  min-block-size: 146px;
   background-color: var(--editor-bg);
-  border: 1px solid #D2B58C;
-  border-radius: 0.75rem;
+  border: 1px solid rgba(203, 168, 120, 0.78);
+  border-radius: 0.7rem;
   color: var(--ink-primary);
-  box-shadow: inset 0 1px 4px rgba(72, 44, 18, 0.06);
+  box-shadow: inset 0 1px 4px rgba(72, 44, 18, 0.05);
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
@@ -482,18 +444,18 @@ button, [role="button"], label[for], select, summary {
 
 .poetry-editor:focus {
   border-color: var(--sepia-primary);
-  box-shadow: 0 0 0 3px rgba(140, 53, 21, 0.14);
+  background-color: rgba(255, 254, 251, 0.96);
+  box-shadow: 0 0 0 3px rgba(140, 53, 21, 0.12);
 }
 
 .poetry-editor-urdu {
   font-family: 'Noto Nastaliq Urdu', 'Urdu Typesetting', 'Noto Naskh Arabic', Georgia, serif;
-  font-size: var(--editor-urdu-font-size, 1.15rem);
+  font-size: var(--editor-urdu-font-size, 1.22rem);
   line-height: 2.15;
-  letter-spacing: 0;
 }
 
 .poetry-editor::placeholder {
-  color: rgba(118, 91, 70, 0.56);
+  color: rgba(120, 93, 70, 0.56);
 }
 
 @media (max-width: 639px) {
@@ -505,51 +467,52 @@ button, [role="button"], label[for], select, summary {
 }
 
 /* ==========================================================================
-   Illuminated Ornate Couplet Preview Card (Exact Golden Filigree Box)
+   Hand-Painted Golden Mughal Filigree Couplet Plaque (Centerpiece Artwork!)
    ========================================================================== */
 .illuminated-couplet-card {
   position: relative;
-  border-radius: 0.875rem;
-  padding: clamp(1rem, 2.2vw, 1.5rem) clamp(1.25rem, 3vw, 2.25rem);
-  background:
-    radial-gradient(ellipse at 50% 45%, #FBF0D9 0%, #F1D9AD 65%, #E7C68E 100%);
-  border: 1.5px solid #BE9355;
-  box-shadow:
-    inset 0 0 0 4px rgba(250, 240, 218, 0.62),
-    inset 0 0 0 5px rgba(182, 134, 72, 0.45),
-    0 5px 18px rgba(84, 52, 20, 0.12);
-  color: #2A1B12;
+  width: 100%;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  border-radius: 0.75rem;
+  padding: clamp(1.15rem, 2.8vw, 2.1rem) clamp(1.25rem, 4.2vw, 3.25rem);
+  background-color: #EED5A3;
+  background-image: url('/static/images/couplet-frame-bg.jpg');
+  background-image: image-set(
+    url('/static/images/couplet-frame-bg.webp') type('image/webp'),
+    url('/static/images/couplet-frame-bg.jpg') type('image/jpeg')
+  );
+  background-size: 100% 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  border: 1px solid rgba(188, 140, 74, 0.75);
+  box-shadow: 0 6px 20px rgba(78, 48, 18, 0.13);
+  color: #2B1B11;
   text-align: center;
-  min-block-size: 118px;
+  min-block-size: clamp(120px, 18vw, 178px);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  transition: background 0.25s ease, color 0.2s ease, border-color 0.25s ease;
+  transition: background 0.25s ease, color 0.2s ease;
 }
 
 .illuminated-couplet-card[data-post-theme="midnight"] {
-  background:
+  background-image:
     radial-gradient(circle at 25% 20%, rgba(56, 189, 248, 0.10), transparent 55%),
     linear-gradient(155deg, #161A25 0%, #0D0F16 100%);
   border-color: rgba(148, 163, 184, 0.48);
-  box-shadow:
-    inset 0 0 0 4px rgba(22, 26, 37, 0.6),
-    inset 0 0 0 5px rgba(147, 197, 253, 0.28),
-    0 6px 20px rgba(0, 0, 0, 0.28);
+  box-shadow: inset 0 0 0 6px rgba(147, 197, 253, 0.14), 0 6px 20px rgba(0, 0, 0, 0.26);
   color: #F5EFE6;
 }
 
 .illuminated-couplet-card[data-post-theme="mehfil"] {
-  background:
+  background-image:
     radial-gradient(circle at 50% 25%, rgba(217, 119, 6, 0.22), transparent 62%),
     linear-gradient(155deg, #27160E 0%, #120A07 100%);
   border-color: rgba(217, 119, 6, 0.56);
-  box-shadow:
-    inset 0 0 0 4px rgba(36, 21, 14, 0.58),
-    inset 0 0 0 5px rgba(217, 119, 6, 0.35),
-    0 6px 20px rgba(0, 0, 0, 0.28);
+  box-shadow: inset 0 0 0 6px rgba(217, 119, 6, 0.16), 0 6px 20px rgba(0, 0, 0, 0.26);
   color: #FBF3E4;
 }
 
@@ -568,7 +531,6 @@ button, [role="button"], label[for], select, summary {
 
 .illuminated-couplet-card[data-post-theme="custom"][data-custom-overlay="dark"] {
   color: #FAF6EE;
-  border-color: rgba(245, 158, 11, 0.55);
 }
 
 .illuminated-couplet-card[data-post-theme="custom"][data-custom-overlay="dark"]::before {
@@ -576,177 +538,140 @@ button, [role="button"], label[for], select, summary {
 }
 
 .illuminated-couplet-card[data-post-theme="custom"][data-custom-overlay="parchment"] {
-  color: #2A1B12;
-  border-color: rgba(140, 53, 21, 0.50);
+  color: #2B1B11;
 }
 
 .illuminated-couplet-card[data-post-theme="custom"][data-custom-overlay="parchment"]::before {
   background: radial-gradient(circle at 50% 45%, rgba(250, 242, 224, 0.78) 0%, rgba(238, 221, 192, 0.88) 100%);
 }
 
-.filigree-corner {
-  position: absolute;
-  width: 34px;
-  height: 34px;
-  color: #9A6728;
-  opacity: 0.78;
-  pointer-events: none;
-  z-index: 2;
-}
-
-.illuminated-couplet-card[data-post-theme="midnight"] .filigree-corner { color: #93C5FD; opacity: 0.55; }
-.illuminated-couplet-card[data-post-theme="mehfil"] .filigree-corner,
-.illuminated-couplet-card[data-post-theme="custom"][data-custom-overlay="dark"] .filigree-corner { color: #F5B959; opacity: 0.72; }
-
-.filigree-tl { top: 8px; left: 8px; }
-.filigree-tr { top: 8px; right: 8px; transform: scaleX(-1); }
-.filigree-bl { bottom: 8px; left: 8px; transform: scaleY(-1); }
-.filigree-br { bottom: 8px; right: 8px; transform: scale(-1, -1); }
-
 .illuminated-couplet-text {
   position: relative;
   z-index: 2;
+  width: 100%;
   font-family: 'Tiro Devanagari Hindi', 'Noto Serif Devanagari', Georgia, serif;
-  font-size: clamp(1.05rem, 0.95rem + 0.55vw, 1.32rem);
-  line-height: 1.82;
-  font-weight: 500;
+  font-size: clamp(0.98rem, 0.88rem + 0.65vw, 1.42rem);
+  line-height: 1.78;
+  font-weight: 600;
   white-space: pre-line;
-  max-inline-size: 46ch;
-  overflow-wrap: break-word;
+  max-inline-size: 42ch;
+  overflow-wrap: anywhere;
 }
 
 .illuminated-couplet-text.is-urdu {
   font-family: 'Noto Nastaliq Urdu', 'Urdu Typesetting', Georgia, serif;
-  font-size: clamp(1.18rem, 1.05rem + 0.65vw, 1.5rem);
+  font-size: clamp(1.25rem, 1.1rem + 0.7vw, 1.62rem);
   line-height: 2.25;
 }
 
 /* ==========================================================================
-   Right Column: आवाज़ और एहसास Controls, Mood Segmented Bar & Accordions
+   Right Column: आवाज़ और एहसास (Compact, Calm, Matching Reference Proportions)
    ========================================================================== */
 .parchment-select {
   width: 100%;
   min-block-size: 42px;
-  padding: 0.5rem 2.25rem 0.5rem 2.25rem;
-  border-radius: 0.7rem;
-  background-color: #FFFDF8;
-  border: 1px solid #CFB186;
+  padding: 0.45rem 2.25rem 0.45rem 2.3rem;
+  border-radius: 0.65rem;
+  background-color: rgba(255, 253, 248, 0.82);
+  border: 1px solid rgba(202, 165, 114, 0.78);
   color: var(--ink-primary);
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   font-weight: 600;
   appearance: none;
   cursor: pointer;
-  box-shadow: 0 1px 3px rgba(72, 44, 18, 0.06);
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .parchment-select:focus {
   outline: none;
   border-color: var(--sepia-primary);
-  box-shadow: 0 0 0 3px rgba(140, 53, 21, 0.14);
+  box-shadow: 0 0 0 3px rgba(140, 53, 21, 0.12);
 }
 
 .mood-segmented-bar {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  background: #FFFDF8;
-  border: 1px solid #CFB186;
-  border-radius: 0.7rem;
+  background: rgba(255, 253, 248, 0.80);
+  border: 1px solid rgba(202, 165, 114, 0.78);
+  border-radius: 0.65rem;
   overflow: hidden;
-  box-shadow: 0 1px 3px rgba(72, 44, 18, 0.05);
 }
 
 .mood-seg-btn {
   min-block-size: 38px;
-  padding: 0.35rem 0.25rem;
+  padding: 0.35rem 0.2rem;
   font-family: 'Tiro Devanagari Hindi', 'Inter', sans-serif;
-  font-size: 0.82rem;
+  font-size: 0.84rem;
   font-weight: 600;
   color: var(--ink-espresso);
-  border-inline-end: 1px solid rgba(207, 177, 134, 0.55);
+  border-inline-end: 1px solid rgba(202, 165, 114, 0.55);
   transition: background-color 0.18s ease, color 0.18s ease;
   cursor: pointer;
   text-align: center;
 }
 
-.mood-seg-btn:last-child {
-  border-inline-end: none;
-}
-
-.mood-seg-btn:hover {
-  background: #F6EBDA;
-  color: var(--sepia-primary);
-}
-
+.mood-seg-btn:last-child { border-inline-end: none; }
+.mood-seg-btn:hover { background: rgba(244, 231, 207, 0.75); color: var(--sepia-primary); }
 .mood-seg-btn.is-active {
-  background: linear-gradient(180deg, #9A3B18 0%, #7E2D10 100%);
+  background: linear-gradient(180deg, #9B3C19 0%, #7C2C10 100%);
   color: #FFFDF8;
 }
 
-/* Collapsible Parchment Accordion Rows (अभिवाचन / ठहराव) */
+/* Signature 2 Clean Collapsible Accordions */
 details.parchment-accordion {
-  background: rgba(255, 253, 248, 0.82);
-  border: 1px solid #CFB186;
-  border-radius: 0.75rem;
-  box-shadow: 0 1px 3px rgba(72, 44, 18, 0.05);
-  transition: border-color 0.18s ease;
+  background: rgba(255, 253, 248, 0.66);
+  border: 1px solid rgba(202, 165, 114, 0.74);
+  border-radius: 0.65rem;
+  transition: border-color 0.18s ease, background-color 0.18s ease;
 }
 
 details.parchment-accordion[open] {
-  border-color: rgba(140, 53, 21, 0.55);
-  background: rgba(255, 253, 248, 0.94);
+  border-color: rgba(140, 53, 21, 0.52);
+  background: rgba(255, 253, 248, 0.90);
 }
 
 details.parchment-accordion > summary {
   list-style: none;
   min-block-size: 42px;
-  padding: 0.5rem 0.75rem;
+  padding: 0.5rem 0.8rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
   cursor: pointer;
-  font-size: 0.875rem;
+  font-size: 0.9rem;
   font-weight: 600;
   color: var(--ink-primary);
   user-select: none;
 }
 
-details.parchment-accordion > summary::-webkit-details-marker {
-  display: none;
-}
-
-details.parchment-accordion > summary .acc-chevron {
-  transition: transform 0.2s ease;
-  color: var(--ink-muted);
-}
-
-details.parchment-accordion[open] > summary .acc-chevron {
-  transform: rotate(180deg);
-  color: var(--sepia-primary);
-}
+details.parchment-accordion > summary::-webkit-details-marker { display: none; }
+details.parchment-accordion > summary .acc-chevron { transition: transform 0.2s ease; color: var(--ink-muted); }
+details.parchment-accordion[open] > summary .acc-chevron { transform: rotate(180deg); color: var(--sepia-primary); }
 
 /* ==========================================================================
-   Bottom Ornamental Audio Player Bar (Exact Scalloped Framed Parchment Dock)
+   Bottom Ornamental Framed Audio Player Bar (Centered Between Haveli & Books!)
    ========================================================================== */
 .ornate-audio-bar {
   position: relative;
   width: 100%;
-  max-inline-size: 980px;
+  max-inline-size: 820px;
   margin-inline: auto;
-  padding: 0.65rem 1rem;
-  border-radius: 0.875rem;
-  background: linear-gradient(180deg, rgba(253, 247, 235, 0.94) 0%, rgba(244, 229, 203, 0.92) 100%);
-  border: 1.5px solid #BF955A;
+  padding: 0.65rem 1.05rem;
+  border-radius: 0.8rem;
+  background: rgba(252, 244, 229, 0.72);
+  border: 1.5px solid #BD9257;
   box-shadow:
-    inset 0 0 0 3px rgba(252, 245, 232, 0.85),
-    inset 0 0 0 4px rgba(188, 146, 92, 0.42),
-    0 8px 26px rgba(68, 40, 16, 0.13);
+    inset 0 0 0 3px rgba(253, 247, 236, 0.80),
+    inset 0 0 0 4px rgba(188, 146, 92, 0.44),
+    0 6px 22px rgba(68, 40, 16, 0.10);
+  backdrop-filter: blur(4px);
 }
 
 @media (max-width: 639px) {
   .ornate-audio-bar {
     padding: 0.65rem 0.75rem calc(0.65rem + env(safe-area-inset-bottom));
+    background: rgba(252, 245, 232, 0.90);
   }
 }
 
@@ -754,25 +679,19 @@ details.parchment-accordion[open] > summary .acc-chevron {
   width: 46px;
   height: 46px;
   border-radius: 9999px;
-  background: radial-gradient(circle at 35% 30%, #AE461E 0%, #8C3515 65%, #6A230B 100%);
+  background: radial-gradient(circle at 35% 30%, #B1461E 0%, #8C3515 65%, #6A230B 100%);
   color: #FFFDF8;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 12px rgba(124, 45, 18, 0.36);
+  box-shadow: 0 4px 12px rgba(124, 45, 18, 0.34);
   transition: transform 0.18s ease, box-shadow 0.18s ease;
   cursor: pointer;
   flex-shrink: 0;
 }
 
-.ornate-play-btn:hover {
-  transform: scale(1.05);
-  box-shadow: 0 6px 16px rgba(124, 45, 18, 0.44);
-}
-
-.ornate-play-btn:active {
-  transform: scale(0.97);
-}
+.ornate-play-btn:hover { transform: scale(1.05); box-shadow: 0 6px 16px rgba(124, 45, 18, 0.42); }
+.ornate-play-btn:active { transform: scale(0.97); }
 
 /* ==========================================================================
    Buttons, Pills, Sliders & Interactive Controls
@@ -780,13 +699,13 @@ details.parchment-accordion[open] > summary .acc-chevron {
 .btn-vu-hero, .btn-amber-hero, .btn-sepia-hero, .btn-emerald-hero {
   background: linear-gradient(180deg, #9C3C19 0%, #7B2B10 100%);
   color: #FFFDF8 !important;
-  box-shadow: 0 4px 14px rgba(126, 45, 16, 0.28);
+  box-shadow: 0 3px 12px rgba(126, 45, 16, 0.26);
   transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
 }
 
 .btn-vu-hero:hover, .btn-amber-hero:hover, .btn-sepia-hero:hover, .btn-emerald-hero:hover {
   transform: translateY(-1px);
-  box-shadow: 0 7px 20px rgba(126, 45, 16, 0.38);
+  box-shadow: 0 6px 18px rgba(126, 45, 16, 0.36);
   background: linear-gradient(180deg, #B04720 0%, #8C3515 100%);
   color: #FFFFFF !important;
 }
@@ -795,120 +714,72 @@ details.parchment-accordion[open] > summary .acc-chevron {
   transform: translateY(0);
 }
 
-/* Voice Card Selection */
 .voice-grid-card {
-  background: rgba(255, 253, 248, 0.88);
+  background: rgba(255, 253, 248, 0.82);
   border: 1px solid #D5BA92;
   transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
-.voice-grid-card:hover {
-  background: #FFFDF8;
-  border-color: rgba(140, 53, 21, 0.50);
-}
-
+.voice-grid-card:hover { background: #FFFDF8; border-color: rgba(140, 53, 21, 0.50); }
 .voice-grid-card.is-selected {
   background: rgba(140, 53, 21, 0.10) !important;
   border-color: #8C3515 !important;
-  box-shadow: 0 0 0 1px #8C3515, 0 0 10px rgba(140, 53, 21, 0.16) !important;
+  box-shadow: 0 0 0 1px #8C3515 !important;
 }
 
-/* Soundscape Pill Buttons */
-.soundscape-pill {
-  transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+.soundscape-pill, .post-bg-swatch, .emotion-pill {
+  transition: background-color 0.18s ease, border-color 0.18s ease;
   user-select: none;
-  background-color: #F6EBDA;
+  background-color: rgba(246, 235, 216, 0.82);
   border: 1px solid #D2B790;
   color: var(--ink-espresso);
 }
 
-.soundscape-pill:hover {
+.soundscape-pill:hover, .post-bg-swatch:hover, .emotion-pill:hover {
   border-color: rgba(140, 53, 21, 0.52) !important;
   background-color: #FFFDF8;
   color: var(--ink-primary);
 }
 
-.soundscape-pill.is-active {
+.soundscape-pill.is-active, .emotion-pill.is-active {
   border-color: #8C3515 !important;
   background-color: rgba(140, 53, 21, 0.12) !important;
-  color: #6E260D !important;
+  color: #6D260C !important;
   box-shadow: 0 0 0 1px #8C3515;
-}
-
-/* Post Background Swatches */
-.post-bg-swatch {
-  background-color: #F6EBDA;
-  border: 1px solid #D2B790;
-  color: var(--ink-espresso);
-  transition: all 0.18s ease;
-  user-select: none;
-}
-
-.post-bg-swatch:hover {
-  background-color: #FFFDF8;
-  border-color: rgba(140, 53, 21, 0.55);
-  color: var(--ink-primary);
 }
 
 .post-bg-swatch.is-active {
   background-color: #8C3515 !important;
-  border-color: #6E260D !important;
+  border-color: #6D260C !important;
   color: #FFFDF8 !important;
   font-weight: 700;
 }
 
-/* Emotion Pills */
-.emotion-pill {
-  background-color: #F6EBDA;
-  border: 1px solid #D2B790;
-  color: var(--ink-espresso);
-  transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
-  user-select: none;
-}
-
-.emotion-pill:hover {
-  background-color: #FFFDF8;
-  border-color: rgba(140, 53, 21, 0.45);
-  color: var(--ink-primary);
-}
-
-.emotion-pill.is-active {
-  background-color: rgba(140, 53, 21, 0.12) !important;
-  border-color: #8C3515 !important;
-  color: #6E260D !important;
-  box-shadow: 0 0 0 1px #8C3515;
-}
-
-.emotion-intensity-pill,
-.voice-step-pill {
+.emotion-intensity-pill, .voice-step-pill {
   color: var(--ink-espresso);
   transition: all 0.18s ease;
   user-select: none;
 }
 
-.emotion-intensity-pill:hover,
-.voice-step-pill:hover {
+.emotion-intensity-pill:hover, .voice-step-pill:hover {
   color: var(--ink-primary);
   background-color: rgba(255, 253, 248, 0.78);
 }
 
-.emotion-intensity-pill.is-active,
-.voice-step-pill.is-active {
+.emotion-intensity-pill.is-active, .voice-step-pill.is-active {
   background-color: #FFFDF8 !important;
   color: #8C3515 !important;
   font-weight: 700 !important;
   border: 1px solid rgba(140, 53, 21, 0.45);
-  box-shadow: 0 1px 3px rgba(68, 44, 24, 0.12);
 }
 
 #voiceMyPicksBtn.is-active {
-  background-color: rgba(176, 114, 40, 0.16) !important;
-  border-color: #B07228 !important;
+  background-color: rgba(174, 114, 40, 0.18) !important;
+  border-color: #AE7228 !important;
   color: #8C3515 !important;
   font-weight: 700 !important;
 }
 
-/* Favorite Stars */
 .fav-star-btn {
   display: inline-flex;
   align-items: center;
@@ -921,24 +792,21 @@ details.parchment-accordion[open] > summary .acc-chevron {
 }
 
 .fav-star-btn:hover { transform: scale(1.2); }
-.fav-star-btn.is-fav { color: #B07228 !important; }
+.fav-star-btn.is-fav { color: #AE7228 !important; }
 .fav-star-btn.not-fav { color: #8A715B !important; }
-.fav-star-btn.not-fav:hover { color: #B07228 !important; }
 
-.fav-star-btn:focus-visible,
-button:focus-visible,
-a:focus-visible {
+.fav-star-btn:focus-visible, button:focus-visible, a:focus-visible {
   outline: 2px solid var(--studio-accent);
   outline-offset: 2px;
 }
 
-/* Custom Tempo / Pitch / Seek Range Sliders (Warm Ivory Ring Thumb like Attachment 1) */
+/* Custom Range Sliders (Warm Ivory Ring Thumb on Terracotta Track) */
 input[type="range"] {
   --slider-track-size: 0.375rem;
-  --slider-thumb-size: 1.125rem;
+  --slider-thumb-size: 1.15rem;
   --slider-track-radius: 9999px;
   --slider-thumb-radius: 50%;
-  --slider-track-color: #DFC9A6;
+  --slider-track-color: rgba(210, 182, 140, 0.78);
   --slider-fill-color: var(--studio-accent);
   --slider-thumb-color: #FFFDF8;
   --slider-direction: to right;
@@ -973,7 +841,6 @@ input[type="range"]::-webkit-slider-runnable-track {
   );
   block-size: var(--slider-track-size);
   border-radius: var(--slider-track-radius);
-  box-shadow: inset 0 0 0 1px rgba(154, 114, 68, 0.25);
 }
 
 input[type="range"]::-webkit-slider-thumb {
@@ -985,14 +852,11 @@ input[type="range"]::-webkit-slider-thumb {
   background: var(--slider-thumb-color);
   margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
   border: 2.5px solid var(--studio-accent);
-  box-shadow: 0 2px 6px rgba(72, 44, 18, 0.25);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  box-shadow: 0 2px 6px rgba(72, 44, 18, 0.24);
+  transition: transform 0.15s ease;
 }
 
-input[type="range"]::-webkit-slider-thumb:hover {
-  transform: scale(1.12);
-  box-shadow: 0 2px 10px rgba(140, 53, 21, 0.38);
-}
+input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.12); }
 
 input[type="range"]::-moz-range-track {
   block-size: var(--slider-track-size);
@@ -1015,80 +879,30 @@ input[type="range"]::-moz-range-thumb {
   cursor: pointer;
 }
 
-input[type="checkbox"][switch] {
-  accent-color: var(--studio-accent);
-  margin: 0;
-  cursor: pointer;
-}
+input[type="checkbox"][switch] { accent-color: var(--studio-accent); margin: 0; cursor: pointer; }
 
-/* Native Modal Dialogs */
-dialog:modal {
-  overscroll-behavior: contain;
-}
-
+dialog:modal { overscroll-behavior: contain; }
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background-color: rgba(42, 27, 18, 0.56);
+  background-color: rgba(43, 27, 17, 0.54);
   backdrop-filter: blur(3px);
 }
 
-/* Custom Parchment Scrollbars */
-.custom-scrollbar {
-  scrollbar-width: thin;
-  scrollbar-color: #C7A678 rgba(242, 226, 198, 0.6);
-}
+.custom-scrollbar { scrollbar-width: thin; scrollbar-color: #C49B63 rgba(242, 226, 198, 0.45); }
+.custom-scrollbar::-webkit-scrollbar { width: 5px; height: 5px; }
+.custom-scrollbar::-webkit-scrollbar-track { background: rgba(242, 226, 198, 0.4); border-radius: 4px; }
+.custom-scrollbar::-webkit-scrollbar-thumb { background: #C49B63; border-radius: 4px; }
+.custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #8C3515; }
 
-.custom-scrollbar::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-.custom-scrollbar::-webkit-scrollbar-track {
-  background: rgba(242, 226, 198, 0.55);
-  border-radius: 4px;
-}
-
-.custom-scrollbar::-webkit-scrollbar-thumb {
-  background: #C7A678;
-  border-radius: 4px;
-}
-
-.custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: #8C3515;
-}
-
-.glow-sepia-subtle {
-  box-shadow: 0 6px 24px rgba(140, 53, 21, 0.16);
-}
-
-.glow-ochre-subtle {
-  box-shadow: 0 2px 10px rgba(176, 114, 40, 0.18);
-}
-
-/* Responsive Panel Visibility Helpers (controlled via data-mobile-view on #studioViewRoot) */
-@media (max-width: 1279px) {
-  #studioViewRoot[data-nav-view="studio"] #recentDraftsAside {
-    display: none;
-  }
+/* Responsive Panel Visibility Helpers */
+@media (max-width: 1199px) {
+  #studioViewRoot[data-nav-view="studio"] #recentDraftsAside { display: none; }
   #studioViewRoot[data-nav-view="drafts"] #centerComposerCol,
-  #studioViewRoot[data-nav-view="drafts"] #rightControlsAside {
-    display: none;
-  }
-  #studioViewRoot[data-nav-view="drafts"] #recentDraftsAside {
-    display: flex;
-    grid-column: 1 / -1;
-  }
+  #studioViewRoot[data-nav-view="drafts"] #rightControlsAside { display: none; }
+  #studioViewRoot[data-nav-view="drafts"] #recentDraftsAside { display: flex; grid-column: 1 / -1; }
 }
 
-#studioViewRoot[data-nav-view="voices"] #studioMainGrid {
-  display: none;
-}
-
-#studioViewRoot[data-nav-view="voices"] #voicesExplorerView {
-  display: flex;
-}
-
-#studioViewRoot:not([data-nav-view="voices"]) #voicesExplorerView {
-  display: none;
-}
+#studioViewRoot[data-nav-view="voices"] #studioMainGrid { display: none; }
+#studioViewRoot[data-nav-view="voices"] #voicesExplorerView { display: flex; }
+#studioViewRoot:not([data-nav-view="voices"]) #voicesExplorerView { display: none; }

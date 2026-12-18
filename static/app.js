@@ -313,6 +313,7 @@ function setUiLanguage(lang, opts = {}) {
   updateHinglishTargetUI();
   syncIlluminatedCoupletCard();
   updateVoiceFilterButtonsUI();
+  updateFavoritesBadges();
 
   const vcBadge = document.getElementById("voiceCountBadge");
   if (vcBadge && Array.isArray(allVoices) && allVoices.length > 0) {
@@ -826,33 +827,36 @@ function updateFavoritesBadges() {
   // Step 3 My Picks Label
   const voiceMyPicksLabel = document.getElementById("voiceMyPicksLabel");
   if (voiceMyPicksLabel) {
-    voiceMyPicksLabel.innerText = `My Picks (${mehfil_fav_voices.length})`;
+    voiceMyPicksLabel.innerText = `${tUi("myPicksPrefix")} (${mehfil_fav_voices.length})`;
   }
 
   // Soundscape Fav Filter Label
   const soundscapeFavLabel = document.getElementById("soundscapeFavFilterLabel");
   if (soundscapeFavLabel) {
-    soundscapeFavLabel.innerText = `Fav (${mehfil_fav_bgms.length})`;
+    soundscapeFavLabel.innerText = `${tUi("favsPrefix")} (${mehfil_fav_bgms.length})`;
   }
 
   const totalFavs = mehfil_fav_voices.length + mehfil_fav_emotions.length + mehfil_fav_bgms.length;
 
-  // Quick Menu Fav Button Label & Status
+  // Quick Menu Saved Button Label & Status (respects EN | हिंदी UI language)
   const quickFavBtn = document.getElementById("quickFavMenuBtn");
   if (quickFavBtn) {
+    const savedLabel = tUi("navSaved");
+    const starChar = totalFavs > 0 ? "★" : "☆";
     quickFavBtn.innerHTML = totalFavs > 0
-      ? `<span class="text-xs">★</span><span class="font-bold">Fav (${totalFavs})</span>`
-      : `<span class="text-xs">★</span><span>Fav</span>`;
-    quickFavBtn.title = `Open Saved Favorites (${totalFavs}/3 categories pinned) — inspect details or remove items (Alt+F)`;
+      ? `<span class="text-[#8C3515] text-lg leading-none">${starChar}</span><span class="hidden sm:inline font-bold">${savedLabel} (${totalFavs})</span>`
+      : `<span class="text-[#8C3515] text-lg leading-none">${starChar}</span><span class="hidden sm:inline">${savedLabel}</span>`;
+    quickFavBtn.title = `${savedLabel} (${totalFavs}/3) — Alt+F`;
   }
 
   // Inline Paste Shayari Fav Button Label
   const pasteFavBtn = document.getElementById("pasteFavBtn");
   if (pasteFavBtn) {
+    const favShort = tUi("favShort");
     pasteFavBtn.innerHTML = totalFavs > 0
-      ? `<span>★ Fav (${totalFavs})</span>`
-      : `<span>★ Fav</span>`;
-    pasteFavBtn.title = `Open Saved Favorites (${totalFavs}/3 categories pinned) — inspect details or remove items (Alt+F)`;
+      ? `<span>${favShort} (${totalFavs})</span>`
+      : `<span>${favShort}</span>`;
+    pasteFavBtn.title = `${tUi("navSaved")} (${totalFavs}/3) — Alt+F`;
   }
 }
 
@@ -2038,7 +2042,8 @@ function renderRecentDrafts() {
 
   targets.forEach((list) => {
     list.replaceChildren();
-    drafts.forEach((draft) => {
+    const visibleDrafts = (list.id === "recentDraftsList") ? drafts.slice(0, 4) : drafts;
+    visibleDrafts.forEach((draft) => {
       const button = document.createElement("button");
       button.type = "button";
       const isCurrent = activeRaw && (draft.text || "").trim() === activeRaw;
@@ -2142,12 +2147,6 @@ function startFreshDraft() {
   setStudioNavView("studio");
   setComposerTab("text");
   document.getElementById("rawInput")?.focus();
-}
-
-function loadSampleAndFocus(key) {
-  loadSample(key);
-  setStudioNavView("studio");
-  setComposerTab("text");
 }
 
 function toggleOrTryHinglishConverter() {

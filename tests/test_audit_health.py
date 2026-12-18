@@ -60,10 +60,18 @@ def test_http_routes_headers_and_security():
         assert r_fav.status_code == 200
         assert "png" in r_fav.headers.get("content-type", "") or "svg" in r_fav.headers.get("content-type", "")
 
-        # Circular Logo & Apple Touch Icon assets
-        for img_name in ("mehfil-logo.png", "favicon-64.png", "apple-touch-icon.png"):
+        # Circular Logo, Apple Touch Icon & Hand-Painted Theme Artwork assets
+        for img_name in (
+            "mehfil-logo.png",
+            "favicon-64.png",
+            "apple-touch-icon.png",
+            "mehfil-parchment-bg.webp",
+            "mehfil-parchment-bg.jpg",
+            "couplet-frame-bg.webp",
+            "couplet-frame-bg.jpg",
+        ):
             r_img = client.get(f"/static/images/{img_name}")
-            assert r_img.status_code == 200 and len(r_img.content) > 2000, f"Logo asset missing: {img_name}"
+            assert r_img.status_code == 200 and len(r_img.content) > 2000, f"Theme asset missing: {img_name}"
 
         # Health
         r_health = client.get("/api/health")
