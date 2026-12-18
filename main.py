@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Optional
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, Query
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
 import uvicorn
@@ -17,10 +17,17 @@ from backend.config import (
     EXPORTS_DIR,
     OUTPUT_STATIC_DIR,
     EMOTION_PRESETS,
-    FFMPEG_PATH
+    FFMPEG_PATH,
+    IS_READONLY_FS,
 )
 from backend.processor import parse_into_recitation_units
-from backend.soundscapes import ensure_default_soundscapes, get_available_soundscapes, BGM_DIR, resolve_soundscape_id
+from backend.soundscapes import (
+    ensure_default_soundscapes,
+    get_available_soundscapes,
+    BGM_DIR,
+    SOUNDSCAPE_CATALOG,
+    resolve_soundscape_id,
+)
 from backend.tts_engine import synthesize_shayari_pipeline
 from backend.jay_learner import jay_instance
 from backend.voice_registry import (
@@ -39,33 +46,35 @@ async def lifespan(app: FastAPI):
     print("🌙 Mehfil Voice Studio Initializing...")
     print(f"🎵 FFmpeg status: {'FOUND at ' + FFMPEG_PATH if FFMPEG_PATH else 'NOT FOUND (Check PATH)'}")
 
-    # Ensure default procedural soundscapes exist
+    # Ensure default procedural soundscapes exist (skip disk writes on read-only serverless FS)
     try:
-        ensure_default_soundscapes()
+        if not IS_READONLY_FS:
+            ensure_default_soundscapes()
         soundscapes = get_available_soundscapes()
         print(f"🎶 Soundscape Library: {len(soundscapes)} tracks ready (with -4.5dB envelope auto-ducking).")
     except Exception as e:
         print(f"⚠️ Soundscape initialization notice: {e}")
 
-    # Initialize Indian-only voice registry & audit live Edge-TTS actors
+    # Initialize Indian-only voice registry (use cached catalog on serverless cold start for instant boot)
     try:
-        catalog = await get_all_voices(force_refresh=True)
+        catalog = await get_all_voices(force_refresh=not IS_READONLY_FS)
         print(f"🎙️ Native Indian Voice Registry: {catalog.get('total_count', len(catalog.get('voices', [])))} voices ready.")
     except Exception as e:
         print(f"⚠️ Voice registry startup note: {e}")
 
-    # Run 15-word multi-engine pronunciation benchmark audit on startup
-    try:
-        from backend.phonetic_trainer import run_pronunciation_audit
-        audit = run_pronunciation_audit()
-        comps = audit.get("compilers", {})
-        print(f"🔤 [Phonetic Audit] Verified {audit.get('benchmark_word_count', 0)} tricky words across 4 compilers:")
-        print(f"   • Compiler A (XTTS-v2):   {comps.get('compiler_a_xtts_v2', {}).get('sample_output', '')}")
-        print(f"   • Compiler B (hi-IN Jay): {comps.get('compiler_b_hi_in', {}).get('jay_dilli_awadhi_output', '')}")
-        print(f"   • Compiler C (ur-IN/PK):  {comps.get('compiler_c_ur_script', {}).get('sample_output', '')}")
-        print(f"   • Compiler D (en-IN):     {comps.get('compiler_d_en_in_roman', {}).get('sample_output', '')}")
-    except Exception as e:
-        print(f"⚠️ Phonetic audit startup note: {e}")
+    # Run 15-word multi-engine pronunciation benchmark audit on local startup
+    if not IS_READONLY_FS:
+        try:
+            from backend.phonetic_trainer import run_pronunciation_audit
+            audit = run_pronunciation_audit()
+            comps = audit.get("compilers", {})
+            print(f"🔤 [Phonetic Audit] Verified {audit.get('benchmark_word_count', 0)} tricky words across 4 compilers:")
+            print(f"   • Compiler A (XTTS-v2):   {comps.get('compiler_a_xtts_v2', {}).get('sample_output', '')}")
+            print(f"   • Compiler B (hi-IN Jay): {comps.get('compiler_b_hi_in', {}).get('jay_dilli_awadhi_output', '')}")
+            print(f"   • Compiler C (ur-IN/PK):  {comps.get('compiler_c_ur_script', {}).get('sample_output', '')}")
+            print(f"   • Compiler D (en-IN):     {comps.get('compiler_d_en_in_roman', {}).get('sample_output', '')}")
+        except Exception as e:
+            print(f"⚠️ Phonetic audit startup note: {e}")
 
     # Initialize learned profiles cache
     try:
@@ -93,14 +102,40 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Disable caching for static files so UI updates immediately
+_PUBLIC_CACHEABLE_API_PATHS = {
+    "/api/voices",
+    "/api/soundscapes",
+    "/api/soundscapes/preview",
+}
+
+_FAVICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+    '<rect width="100" height="100" rx="22" fill="#EFE5D8"/>'
+    '<text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-size="64">📜</text>'
+    '</svg>'
+)
+
+
+# Smart cache separation & baseline security headers
 @app.middleware("http")
-async def add_no_cache_headers(request: Request, call_next):
+async def apply_cache_and_security_headers(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith("/static/") or request.url.path == "/":
-        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-        response.headers["Pragma"] = "no-cache"
-        response.headers["Expires"] = "0"
+    path = request.url.path
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+
+    if path == "/":
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    elif path == "/api/health":
+        response.headers["Cache-Control"] = "public, s-maxage=60, stale-while-revalidate=300"
+    elif request.method in ("GET", "HEAD") and path in _PUBLIC_CACHEABLE_API_PATHS:
+        response.headers["Cache-Control"] = "public, s-maxage=3600, stale-while-revalidate=86400"
+    elif path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+    elif path.startswith("/static/output/") or path.startswith("/exports/"):
+        response.headers["Cache-Control"] = "private, max-age=600"
+    elif path.startswith("/static/"):
+        response.headers["Cache-Control"] = "public, max-age=3600, stale-while-revalidate=86400"
     return response
 
 # Serve dynamically generated audio/video outputs from OUTPUT_STATIC_DIR (/tmp on Vercel, static/output locally)
@@ -121,26 +156,26 @@ app.mount("/exports", StaticFiles(directory=str(EXPORTS_DIR)), name="exports")
 
 # Schemas
 class SynthesizeRequest(BaseModel):
-    script: str
+    script: str = Field(..., max_length=10000)
     voice: Optional[str] = "hi-IN-MadhurNeural"
     engine: Optional[str] = "edge_tts"
     emotion: Optional[str] = "neutral"
     emotion_intensity: Optional[str] = "balanced"
     reciter_style: Optional[str] = None
-    speed: Optional[float] = 1.00
-    pitch: Optional[int] = 0
+    speed: Optional[float] = Field(default=1.00, ge=0.5, le=2.0)
+    pitch: Optional[int] = Field(default=0, ge=-12, le=12)
     soundscape_id: Optional[str] = "khamoshi"
-    soundscape_volume: Optional[float] = 45.0
+    soundscape_volume: Optional[float] = Field(default=45.0, ge=0.0, le=100.0)
     auto_duck: Optional[bool] = True
     add_ambient: Optional[bool] = True
     ambient_volume_db: Optional[float] = -20.0
     bypass_cache: Optional[bool] = False
-    source_script: Optional[str] = None
+    source_script: Optional[str] = Field(default=None, max_length=10000)
     script_mode: Optional[str] = None
 
 
 class TransliterateRequest(BaseModel):
-    script: str
+    script: str = Field(..., max_length=10000)
 
 class JayFeedbackRequest(BaseModel):
     action: str  # "reinforce" | "retune"
@@ -185,12 +220,37 @@ class ReelExportRequest(BaseModel):
     accent_color: Optional[str] = "#9A3412"
     include_waveform: Optional[bool] = True
 
-@app.get("/", response_class=HTMLResponse)
+@app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def serve_index():
     index_file = STATIC_DIR / "index.html"
     if not index_file.exists():
         return HTMLResponse("<h1>Mehfil Voice Studio: static/index.html not found</h1>", status_code=404)
     return FileResponse(str(index_file))
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def serve_favicon():
+    return Response(
+        content=_FAVICON_SVG,
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@app.api_route("/api/health", methods=["GET", "HEAD"])
+async def api_health():
+    """Lightweight health check for uptime probes and edge verification."""
+    soundscapes = get_available_soundscapes()
+    ready_bgm = sum(1 for s in soundscapes if s.get("id") != "none" and s.get("exists"))
+    return {
+        "status": "ok",
+        "service": "Mehfil Voice Studio",
+        "ffmpeg_installed": bool(FFMPEG_PATH),
+        "soundscapes_ready": ready_bgm,
+        "soundscapes_catalog": max(0, len(SOUNDSCAPE_CATALOG) - 1),
+        "serverless": IS_READONLY_FS,
+    }
+
 
 @app.get("/api/config")
 async def get_config():
@@ -198,7 +258,6 @@ async def get_config():
     catalog = await get_all_voices(force_refresh=False)
     return {
         "ffmpeg_installed": bool(FFMPEG_PATH),
-        "ffmpeg_path": FFMPEG_PATH,
         "emotions": EMOTION_PRESETS,
         "voices": catalog.get("voices", []),
         "soundscapes": get_available_soundscapes(),
@@ -218,8 +277,11 @@ async def api_get_soundscapes():
 async def api_preview_soundscape(
     soundscape_id: str = Query("khamoshi", description="Soundscape ID to test")
 ):
-    """Returns preview snippet of the chosen soundscape for the Test BGM button."""
+    """Returns preview audio of the chosen soundscape for the Test BGM button."""
     resolved_id = resolve_soundscape_id(soundscape_id)
+    if resolved_id == "none":
+        raise HTTPException(status_code=400, detail="Soundscape is set to None. Select an ambient theme first.")
+
     soundscapes = get_available_soundscapes()
     chosen = None
     for s in soundscapes:
@@ -227,14 +289,15 @@ async def api_preview_soundscape(
             chosen = s
             break
 
-    if not chosen and soundscapes:
-        chosen = soundscapes[0]
+    filename = chosen.get("filename") if chosen else "khamoshi.mp3"
+    if not filename:
+        raise HTTPException(status_code=400, detail="Soundscape is set to None. Select an ambient theme first.")
 
-    bgm_path = BGM_DIR / (chosen["filename"] if chosen else "khamoshi.mp3")
-    if not bgm_path.exists():
+    bgm_path = BGM_DIR / filename
+    if not bgm_path.is_file() and not IS_READONLY_FS:
         ensure_default_soundscapes()
 
-    if not bgm_path.exists():
+    if not bgm_path.is_file():
         raise HTTPException(status_code=404, detail="Soundscape file not found.")
 
     return FileResponse(
@@ -319,7 +382,20 @@ async def api_upload_custom_voice(request: Request):
     conditions it to canonical 24kHz mono PCM via voice_cloner (Gentle Master),
     registers it in manifest + voice registry, and returns the updated catalog.
     """
-    from backend.voice_cloner import VOICES_DIR, AUDIO_EXTENSIONS, scan_and_condition_voices, load_manifest, save_manifest
+    from backend.voice_cloner import (
+        VOICES_DIR,
+        AUDIO_EXTENSIONS,
+        is_coqui_xtts_available,
+        scan_and_condition_voices,
+        load_manifest,
+        save_manifest,
+    )
+
+    if IS_READONLY_FS and not is_coqui_xtts_available():
+        raise HTTPException(
+            status_code=400,
+            detail="Custom voice cloning requires local studio XTTS-v2 mode (unavailable on serverless cloud)."
+        )
 
     content_len = request.headers.get("content-length")
     if content_len and content_len.isdigit() and int(content_len) > 26 * 1024 * 1024:
@@ -614,18 +690,30 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
 
     try:
         from backend.voice_profiles import apply_voice_profile_acoustic_signature
+        from backend.voice_registry import resolve_local_indic_cloud_fallback
         v_eng = str(v_info.get("engine") or "")
         if v_eng in ("local_veena", "local_svara"):
             import asyncio
-            from backend.local_indic_tts import synthesize_with_local_indic_llm
-            family = "veena" if v_eng == "local_veena" else "svara"
-            phrase_seg = await asyncio.to_thread(
-                synthesize_with_local_indic_llm,
-                family=family,
-                speaker=actual_voice,
-                text=prepared_text,
-                emotion_key=req.emotion or "neutral",
-            )
+            from backend.local_indic_tts import is_local_indic_tts_available, synthesize_with_local_indic_llm
+            if is_local_indic_tts_available():
+                family = "veena" if v_eng == "local_veena" else "svara"
+                phrase_seg = await asyncio.to_thread(
+                    synthesize_with_local_indic_llm,
+                    family=family,
+                    speaker=actual_voice,
+                    text=prepared_text,
+                    emotion_key=req.emotion or "neutral",
+                )
+            else:
+                cloud_info = resolve_local_indic_cloud_fallback(v_info)
+                v_info = cloud_info
+                prepared_text, _ = prepare_professional_reading(text_to_speak, v_info)
+                phrase_seg = await synthesize_phrase_edge_tts(
+                    text=prepared_text,
+                    voice=str(cloud_info["synthesis_voice_id"]),
+                    rate_str=rate_str,
+                    pitch_str=pitch_str
+                )
         else:
             synth_voice = "hi-IN-MadhurNeural" if actual_voice == "jay-poetic-ai" else actual_voice
             phrase_seg = await synthesize_phrase_edge_tts(
@@ -779,10 +867,17 @@ async def api_export_reel(req: ReelExportRequest):
 @app.get("/api/download/{filename}")
 async def download_file(filename: str, name: Optional[str] = Query(None, description="Optional clean download filename")):
     """Provides a one-click download with proper attachment headers for MP3/MP4/PNG Reels & Audio."""
+    if not re.match(r"^[A-Za-z0-9_.\-]+$", filename) or ".." in filename:
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+
     safe_filename = Path(filename).name
-    output_cand = STATIC_DIR / "output" / safe_filename
-    file_path = output_cand if output_cand.exists() else (EXPORTS_DIR / safe_filename)
-    if not file_path.exists():
+    candidates = [
+        OUTPUT_STATIC_DIR / safe_filename,
+        STATIC_DIR / "output" / safe_filename,
+        EXPORTS_DIR / safe_filename,
+    ]
+    file_path = next((c for c in candidates if c.is_file()), None)
+    if file_path is None:
         raise HTTPException(status_code=404, detail="Requested media file not found.")
 
     ext = file_path.suffix.lower()

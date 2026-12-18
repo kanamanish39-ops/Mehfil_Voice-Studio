@@ -591,13 +591,6 @@ function loadMyFavorites(notify = true) {
   }
 }
 
-// =========================================================================
-// Favorites Inspector & Manager Popup (No auto-synthesis)
-// =========================================================================
-function quickFavAndStart() {
-  openFavoritesDialog();
-}
-
 // Couplets & Lines Counter
 function updateScriptCounters() {
   const text = document.getElementById("rawInput").value.trim();
@@ -904,10 +897,6 @@ function toggleFavVoice(voiceId, e) {
   toggleSingleFavorite("voices", voiceId, e);
 }
 
-function togglePinVoice(voiceId) {
-  toggleFavVoice(voiceId);
-}
-
 // 3-Step Voice Filter Actions
 function setVoiceGenderFilter(gender) {
   voiceGenderFilter = gender;
@@ -986,33 +975,6 @@ function updateVoiceFilterButtonsUI() {
       myPicksBtn.classList.remove("is-active");
     }
   }
-}
-
-// Backward Compatibility Filter Function
-function setVoiceFilter(filterType) {
-  if (filterType === "all") {
-    voiceGenderFilter = "all";
-    voiceLangFilter = "all";
-    voiceMyPicksOnly = false;
-    activeVoiceFilter = "all";
-  } else if (filterType === "favorites") {
-    voiceMyPicksOnly = true;
-    activeVoiceFilter = "favorites";
-  } else if (filterType === "poetic_picks") {
-    activeVoiceFilter = "poetic_picks";
-  } else if (filterType === "male") {
-    voiceGenderFilter = "male";
-  } else if (filterType === "female") {
-    voiceGenderFilter = "female";
-  } else if (filterType === "hindi") {
-    voiceLangFilter = "hindi";
-  } else if (filterType === "urdu") {
-    voiceLangFilter = "urdu";
-  } else if (filterType === "hinglish") {
-    voiceLangFilter = "hinglish";
-  }
-
-  renderVoiceCards();
 }
 
 function onVoiceSearch() {
@@ -1167,10 +1129,6 @@ function selectSoundscape(id) {
   onSoundscapeChange();
 }
 
-function updateSoundscapePillUI(activeId) {
-  renderSoundscapePills();
-}
-
 function onSoundscapeChange() {
   const select = document.getElementById("soundscapeSelect");
   const volumeContainer = document.getElementById("soundscapeVolumeContainer");
@@ -1207,6 +1165,8 @@ function updateSoundscapeVolumeBadge() {
   }
 }
 
+let soundscapePreviewTimer = null;
+
 function previewSoundscape() {
   const select = document.getElementById("soundscapeSelect");
   const player = document.getElementById("soundscapePreviewPlayer");
@@ -1224,14 +1184,20 @@ function previewSoundscape() {
   const volumePct = getSelectedSoundscapeVolume();
   player.volume = Math.max(0.0, Math.min(1.0, volumePct / 100.0));
 
+  if (soundscapePreviewTimer) {
+    clearTimeout(soundscapePreviewTimer);
+    soundscapePreviewTimer = null;
+  }
+
   if (!isSoundscapeTesting) {
-    player.src = `/api/soundscapes/preview?soundscape_id=${soundscapeId}&t=${Date.now()}`;
+    player.src = `/api/soundscapes/preview?soundscape_id=${encodeURIComponent(soundscapeId)}&t=${Date.now()}`;
     player.load();
     player.play().then(() => {
       isSoundscapeTesting = true;
       if (icon) icon.innerText = "⏹";
       if (btn) btn.classList.add("border-[#9A3412]");
-      setTimeout(() => {
+      soundscapePreviewTimer = setTimeout(() => {
+        soundscapePreviewTimer = null;
         if (isSoundscapeTesting) {
           player.pause();
           isSoundscapeTesting = false;
@@ -1251,6 +1217,10 @@ function previewSoundscape() {
   }
 
   player.onended = () => {
+    if (soundscapePreviewTimer) {
+      clearTimeout(soundscapePreviewTimer);
+      soundscapePreviewTimer = null;
+    }
     isSoundscapeTesting = false;
     if (icon) icon.innerText = "▶";
     if (btn) btn.classList.remove("border-[#9A3412]");
@@ -1691,28 +1661,30 @@ function clearInput() {
   syncVoiceEngineToActiveScript({ render: true });
 }
 
-// Two-Stage Formatter (Legacy stub - reciting directly from selected script)
-async function prepareScript(isAutoSync = false) {
-  return;
-}
-
 // Toast Notification
+let errorToastTimer = null;
+
 function showErrorToast(msg) {
   const toast = document.getElementById("errorToast");
   const msgEl = document.getElementById("errorToastMessage");
   if (toast && msgEl) {
     msgEl.innerText = msg;
     toast.classList.remove("hidden");
-    setTimeout(() => hideErrorToast(), 7000);
+    if (errorToastTimer) clearTimeout(errorToastTimer);
+    errorToastTimer = setTimeout(() => hideErrorToast(), 7000);
   }
 }
 
 function hideErrorToast() {
+  if (errorToastTimer) {
+    clearTimeout(errorToastTimer);
+    errorToastTimer = null;
+  }
   const toast = document.getElementById("errorToast");
   if (toast) toast.classList.add("hidden");
 }
 
-// Real-Time Canvas Waveform Visualizer
+// Real-Time Canvas Waveform Visualizer (runs rAF ONLY during active playback)
 function setupWaveformCanvas() {
   const canvas = document.getElementById("waveformCanvas");
   const audio = document.getElementById("audioPlayer");
@@ -1720,80 +1692,93 @@ function setupWaveformCanvas() {
 
   const ctx = canvas.getContext("2d");
 
+  function drawIdleFrame() {
+    const width = canvas.width;
+    const height = canvas.height;
+    ctx.clearRect(0, 0, width, height);
+    const barCount = 42;
+    const barWidth = Math.max(3, (width / barCount) - 2.5);
+    for (let i = 0; i < barCount; i++) {
+      const h = 4 + Math.sin(i * 0.3) * 2;
+      const x = i * (barWidth + 2.5);
+      const y = (height - h) / 2;
+      ctx.fillStyle = "rgba(154, 52, 18, 0.22)";
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(x, y, barWidth, h, 2);
+      } else {
+        ctx.rect(x, y, barWidth, h);
+      }
+      ctx.fill();
+    }
+  }
+
+  function stopWaveformLoop() {
+    if (canvasAnimId) {
+      cancelAnimationFrame(canvasAnimId);
+      canvasAnimId = null;
+    }
+    drawIdleFrame();
+  }
+
   function draw() {
+    if (audio.paused || audio.ended) {
+      stopWaveformLoop();
+      return;
+    }
+
     canvasAnimId = requestAnimationFrame(draw);
     const width = canvas.width;
     const height = canvas.height;
     ctx.clearRect(0, 0, width, height);
 
-    const isPlaying = (!audio.paused && !audio.ended && audio.currentTime > 0);
+    let dataArray = null;
+    if (analyserNode) {
+      try {
+        const bufferLength = analyserNode.frequencyBinCount;
+        dataArray = new Uint8Array(bufferLength);
+        analyserNode.getByteFrequencyData(dataArray);
+      } catch (e) {
+        dataArray = null;
+      }
+    }
 
-    if (isPlaying) {
-      let dataArray = null;
-      if (analyserNode) {
-        try {
-          const bufferLength = analyserNode.frequencyBinCount;
-          dataArray = new Uint8Array(bufferLength);
-          analyserNode.getByteFrequencyData(dataArray);
-        } catch (e) {
-          dataArray = null;
-        }
+    const barCount = 42;
+    const barWidth = Math.max(3, (width / barCount) - 2.5);
+
+    for (let i = 0; i < barCount; i++) {
+      let barHeight = 6;
+      if (dataArray) {
+        const step = Math.floor(dataArray.length / barCount);
+        const val = dataArray[i * step] || 0;
+        barHeight = Math.max(5, (val / 255) * (height - 8));
+      } else {
+        // Dynamic simulated visualizer if WebAudio node is restricted
+        const time = Date.now() / 150.0;
+        const wave = Math.sin(time + i * 0.45) * Math.cos(time * 0.7 + i * 0.2);
+        barHeight = Math.max(6, Math.abs(wave) * (height - 10));
       }
 
-      const barCount = 42;
-      const barWidth = Math.max(3, (width / barCount) - 2.5);
+      const x = i * (barWidth + 2.5);
+      const y = (height - barHeight) / 2;
 
-      for (let i = 0; i < barCount; i++) {
-        let barHeight = 6;
-        if (dataArray) {
-          const step = Math.floor(dataArray.length / barCount);
-          const val = dataArray[i * step] || 0;
-          barHeight = Math.max(5, (val / 255) * (height - 8));
-        } else {
-          // Dynamic simulated visualizer if WebAudio node is restricted
-          const time = Date.now() / 150.0;
-          const wave = Math.sin(time + i * 0.45) * Math.cos(time * 0.7 + i * 0.2);
-          barHeight = Math.max(6, Math.abs(wave) * (height - 10));
-        }
+      const grad = ctx.createLinearGradient(0, y, 0, y + barHeight);
+      grad.addColorStop(0, "#C2410C");
+      grad.addColorStop(0.35, "#9A3412");
+      grad.addColorStop(1, "#7C2D12");
 
-        const x = i * (barWidth + 2.5);
-        const y = (height - barHeight) / 2;
-
-        const grad = ctx.createLinearGradient(0, y, 0, y + barHeight);
-        grad.addColorStop(0, "#C2410C");
-        grad.addColorStop(0.35, "#9A3412");
-        grad.addColorStop(1, "#7C2D12");
-
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        if (ctx.roundRect) {
-          ctx.roundRect(x, y, barWidth, barHeight, 2);
-        } else {
-          ctx.rect(x, y, barWidth, barHeight);
-        }
-        ctx.fill();
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(x, y, barWidth, barHeight, 2);
+      } else {
+        ctx.rect(x, y, barWidth, barHeight);
       }
-    } else {
-      // Idle / Resting Waveform
-      const barCount = 42;
-      const barWidth = Math.max(3, (width / barCount) - 2.5);
-      for (let i = 0; i < barCount; i++) {
-        const h = 4 + Math.sin(i * 0.3) * 2;
-        const x = i * (barWidth + 2.5);
-        const y = (height - h) / 2;
-        ctx.fillStyle = "rgba(154, 52, 18, 0.22)";
-        ctx.beginPath();
-        if (ctx.roundRect) {
-          ctx.roundRect(x, y, barWidth, h, 2);
-        } else {
-          ctx.rect(x, y, barWidth, h);
-        }
-        ctx.fill();
-      }
+      ctx.fill();
     }
   }
 
-  draw();
+  drawIdleFrame();
 
   audio.addEventListener("play", () => {
     if (!audioCtx) {
@@ -1812,7 +1797,13 @@ function setupWaveformCanvas() {
     if (audioCtx && audioCtx.state === "suspended") {
       audioCtx.resume();
     }
+    if (!canvasAnimId) {
+      canvasAnimId = requestAnimationFrame(draw);
+    }
   });
+
+  audio.addEventListener("pause", stopWaveformLoop);
+  audio.addEventListener("ended", stopWaveformLoop);
 }
 
 // Custom Player Controls & Mehfil Stage Sync
@@ -2427,7 +2418,8 @@ async function replaceInPoemAndRecite() {
   const rawInput = document.getElementById("rawInput");
   if (rawInput) {
     const original = rawInput.value;
-    const regex = new RegExp(wordToReplace, "gi");
+    const escapedWord = wordToReplace.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(escapedWord, "gi");
     rawInput.value = original.replace(regex, replacementWord);
     saveRawScriptDraft(rawInput.value);
     updateScriptCounters();

@@ -81,6 +81,7 @@ def _resolve_audio_path(audio_url: str) -> Path:
 
     candidates = [
         OUTPUT_STATIC_DIR / safe_name,
+        STATIC_DIR / "output" / safe_name,
         EXPORTS_DIR / safe_name,
     ]
     for cand in candidates:
@@ -130,21 +131,21 @@ def export_reel_mp4(
         if include_waveform:
             filter_complex = (
                 "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
-                "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,fade=t=in:st=0:d=0.35[bg];"
-                f"[1:a]aformat=channel_layouts=mono,showwaves=s=760x90:mode=cline:rate=30:colors={ff_color}@0.85:draw=full[waves];"
+                "pad=1080:1920:(ow-iw)/2:(oh-ih)/2[bg];"
+                f"[1:a]aformat=channel_layouts=mono,showwaves=s=760x90:mode=cline:rate=24:colors={ff_color}@0.85:draw=full[waves];"
                 "[bg][waves]overlay=x=(W-w)/2:y=1450:shortest=1,format=yuv420p[v]"
             )
         else:
             filter_complex = (
                 "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
-                "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,fade=t=in:st=0:d=0.35,format=yuv420p[v]"
+                "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,format=yuv420p[v]"
             )
 
         cmd = [
             ffmpeg_bin,
             "-y",
             "-loop", "1",
-            "-framerate", "30",
+            "-framerate", "24",
             "-i", str(tmp_frame_path),
             "-i", str(audio_path),
             "-filter_complex", filter_complex,
@@ -152,9 +153,9 @@ def export_reel_mp4(
             "-map", "1:a",
             "-c:v", "libx264",
             "-pix_fmt", "yuv420p",
-            "-crf", "20",
-            "-preset", "veryfast",
-            "-r", "30",
+            "-crf", "21",
+            "-preset", "superfast",
+            "-r", "24",
             "-c:a", "aac",
             "-b:a", "192k",
             "-ar", "44100",

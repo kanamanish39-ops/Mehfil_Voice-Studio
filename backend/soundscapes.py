@@ -9,7 +9,7 @@ import numpy as np
 from pydub import AudioSegment
 from pydub.silence import detect_nonsilent
 
-from backend.config import setup_ffmpeg, BASE_DIR, FFMPEG_PATH
+from backend.config import setup_ffmpeg, BASE_DIR, FFMPEG_PATH, IS_READONLY_FS
 from backend.bgm_generator import BGM_DIR, generate_all_soundscapes, master_to_lufs
 
 setup_ffmpeg()
@@ -293,10 +293,10 @@ def mix_voice_with_soundscape(
         metadata["soundscape_name"] = "khamoshi"
 
     bgm_path = BGM_DIR / bgm_filename
-    if not bgm_path.exists():
+    if not bgm_path.is_file() and not IS_READONLY_FS:
         ensure_default_soundscapes()
 
-    if not bgm_path.exists():
+    if not bgm_path.is_file():
         return voice_audio, metadata
 
     try:

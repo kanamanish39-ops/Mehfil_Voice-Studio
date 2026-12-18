@@ -2,14 +2,15 @@
 <html lang="hi">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#EFE5D8">
   <title>Mehfil Voice Studio | Purana Kagaz • Fountain Ink & Aged Parchment Console</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220%22%20%22100%22%20%22100%22><text y=%22.9em%22 font-size=%2290%22>📜</text></svg>">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📜</text></svg>">
   
-  <!-- Google Fonts CDN: Space Grotesk, Playfair Display, Tiro Devanagari Hindi, Noto Serif Devanagari, Inter & JetBrains Mono -->
+  <!-- Google Fonts CDN: Space Grotesk, Playfair Display, Tiro Devanagari Hindi, Noto Serif Devanagari, Noto Nastaliq Urdu, Inter & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;0,900;1,600;1,700&family=Space+Grotesk:wght@500;600;700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;0,900;1,600;1,700&family=Space+Grotesk:wght@500;600;700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
   
   <!-- Tailwind CSS CDN with Purana Kagaz Parchment & Fountain Ink Palette Extension -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -38,9 +39,9 @@
       }
     }
   </script>
-  <link rel="stylesheet" href="/static/style.css?v=12.6">
+  <link rel="stylesheet" href="/static/style.css?v=13.0">
 </head>
-<body class="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-[#EFE5D8] text-[#1F1A17] selection:bg-[#9A3412] selection:text-[#FAF6EE] antialiased">
+<body class="min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden overflow-x-clip flex flex-col bg-[#EFE5D8] text-[#1F1A17] selection:bg-[#9A3412] selection:text-[#FAF6EE] antialiased">
 
   <!-- Ambient Aged Paper Vignette & Warm Glows -->
   <div class="fixed top-0 left-1/2 -translate-x-1/2 w-[720px] h-[360px] bg-[#9A3412]/[0.04] rounded-full blur-[140px] pointer-events-none"></div>
@@ -54,7 +55,7 @@
         <span id="favToastIcon" class="text-[#B45309] text-sm">★</span>
         <span id="favToastMessage" class="text-xs text-[#1F1A17] font-medium">Added to Favorites</span>
       </div>
-      <button onclick="hideFavToast()" class="text-[#7A6858] hover:text-[#1F1A17] text-xs">✕</button>
+      <button type="button" onclick="hideFavToast()" aria-label="Dismiss favorite notice" class="text-[#7A6858] hover:text-[#1F1A17] text-xs cursor-pointer">✕</button>
     </div>
 
     <!-- Error/Notice Toast -->
@@ -64,7 +65,7 @@
         <strong class="font-semibold block text-red-800 text-xs font-mono">Studio System Notice</strong>
         <p id="errorToastMessage" class="text-xs text-red-900/90 mt-0.5"></p>
       </div>
-      <button onclick="hideErrorToast()" class="text-red-700 hover:text-red-900 text-base leading-none">✕</button>
+      <button type="button" onclick="hideErrorToast()" aria-label="Dismiss system notice" class="text-red-700 hover:text-red-900 text-base leading-none cursor-pointer">✕</button>
     </div>
   </div>
 
@@ -419,7 +420,7 @@
             </span>
             <input type="text" id="voiceSearchInput" oninput="onVoiceSearch()" placeholder="Search Madhur, Agastya, Kavya, Svara, Urdu, Hinglish..."
               class="w-full bg-[#F2E8DA] border border-[#D6C7B2] focus:border-[#9A3412] focus:ring-1 focus:ring-[#9A3412]/30 rounded-lg pl-7 pr-7 py-1.5 text-xs text-[#1F1A17] placeholder-[#7A6858]/70 outline-none transition font-mono">
-            <button id="clearVoiceSearch" onclick="clearVoiceSearch()" class="hidden absolute inset-y-0 right-0 pr-2.5 flex items-center text-[#7A6858] hover:text-[#1F1A17] text-xs">
+            <button type="button" id="clearVoiceSearch" onclick="clearVoiceSearch()" aria-label="Clear voice search" class="hidden absolute inset-y-0 right-0 pr-2.5 flex items-center text-[#7A6858] hover:text-[#1F1A17] text-xs cursor-pointer">
               ✕
             </button>
           </div>
@@ -638,7 +639,7 @@
         </div>
 
         <!-- Hidden Audio Element for Quick Sample -->
-        <audio id="quickSampleAudio" class="hidden"></audio>
+        <audio id="quickSampleAudio" class="hidden" playsinline preload="none"></audio>
 
         <!-- Status / Progress Text -->
         <div id="statusMessage" class="hidden text-center text-[10px] text-[#7A6858] pt-1 font-mono"></div>
@@ -649,7 +650,7 @@
   </main>
 
   <!-- Slim Docked Mini-Player Bar (Revealed When Modal Is Closed) -->
-  <div id="miniPlayerDock" class="hidden shrink-0 bg-[#FAF6EE]/95 backdrop-blur-md border-t border-[#9A3412]/40 px-4 sm:px-6 py-2 flex items-center justify-between gap-3 sm:gap-4 z-40 transition-all shadow-2xl">
+  <div id="miniPlayerDock" class="hidden shrink-0 bg-[#FAF6EE]/95 backdrop-blur-md border-t border-[#9A3412]/40 px-4 sm:px-6 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex items-center justify-between gap-3 sm:gap-4 z-40 transition-all shadow-2xl">
     <!-- Left: Play/Pause + Timecode + Badge -->
     <div class="flex items-center gap-2.5 shrink-0">
       <button type="button" id="miniPlayPauseBtn" onclick="togglePlayPause()"
@@ -693,7 +694,7 @@
   <div id="recitationModal" onclick="onModalBackdropClick(event)" 
     class="hidden fixed inset-0 z-50 flex items-center justify-center bg-[#1F1A17]/55 backdrop-blur-sm p-3 sm:p-4 transition-all duration-200">
     
-    <div id="outputCard" class="w-full max-w-2xl bg-[#FAF6EE] border border-[#9A3412]/45 rounded-2xl shadow-2xl p-4 sm:p-5 flex flex-col gap-3 max-h-[92vh] overflow-y-auto custom-scrollbar relative glow-sepia-subtle" onclick="event.stopPropagation()">
+    <div id="outputCard" class="w-full max-w-2xl bg-[#FAF6EE] border border-[#9A3412]/45 rounded-2xl shadow-2xl p-4 sm:p-5 flex flex-col gap-3 max-h-[92dvh] overflow-y-auto custom-scrollbar relative glow-sepia-subtle" onclick="event.stopPropagation()">
       
       <!-- Modal Header -->
       <div class="flex items-center justify-between pb-2 border-b border-[#D6C7B2] shrink-0">
@@ -722,7 +723,7 @@
           <span id="metaSpeed">⏱️ Speed: 1.00x</span>
           <span id="metaPitch">🎵 Pitch: +0Hz</span>
           <span id="metaStyle">🎭 Style: Neutral (Balanced)</span>
-          <span id="metaSoundscape">🎼 BGM: Midnight Rain</span>
+          <span id="metaSoundscape">🎼 BGM: khamoshi</span>
         </div>
       </div>
 
@@ -772,7 +773,7 @@
           </span>
         </div>
 
-        <audio id="audioPlayer" class="hidden"></audio>
+        <audio id="audioPlayer" class="hidden" playsinline preload="none"></audio>
       </div>
 
       <!-- Compact Rhythmic Cadence Telemetry Section -->
@@ -969,9 +970,9 @@
     class="m-auto w-full max-w-md rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-surface)] p-0 shadow-2xl">
     <form id="addVoiceForm" method="post" class="p-4 sm:p-5 space-y-3 text-[var(--studio-text)]" novalidate>
       <div class="flex items-center justify-between pb-2 border-b border-[var(--studio-border)]">
-        <h1 id="addVoiceDialogTitle" class="text-sm font-bold font-serif-brand flex items-center gap-2">
+        <h2 id="addVoiceDialogTitle" class="text-sm font-bold font-serif-brand flex items-center gap-2">
           <span>🎙️</span> Add Custom Studio Voice Reference
-        </h1>
+        </h2>
         <button type="button" onclick="closeAddVoiceDialog()" aria-label="Close Add Voice Dialog"
           class="px-2 py-1 rounded-lg bg-[var(--studio-well)] hover:bg-[var(--studio-canvas)] text-[var(--studio-muted)] hover:text-[var(--studio-text)] text-xs font-mono cursor-pointer">
           ✕
@@ -1040,9 +1041,9 @@
     <div class="p-4 sm:p-5 space-y-3 text-[var(--studio-text)]">
       <div class="flex items-center justify-between pb-2 border-b border-[var(--studio-border)] gap-2">
         <div class="flex items-center gap-2 min-w-0">
-          <h1 id="favoritesDialogTitle" class="text-sm font-bold font-serif-brand flex items-center gap-1.5 truncate">
+          <h2 id="favoritesDialogTitle" class="text-sm font-bold font-serif-brand flex items-center gap-1.5 truncate">
             <span class="text-[#B45309]">★</span> Saved Studio Favorites
-          </h1>
+          </h2>
           <span id="favoritesDialogCountBadge" class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-[var(--studio-well)] border border-[var(--studio-border)] text-[var(--studio-accent)]">
             0 Saved
           </span>
@@ -1057,7 +1058,7 @@
         One ★ Favorite per category (Background Soundscape, Voice & Engine, भाव / Emotion). Selecting another automatically replaces the previous one.
       </p>
 
-      <div id="favoritesDialogBody" class="max-h-[58vh] overflow-y-auto custom-scrollbar space-y-3 pr-1">
+      <div id="favoritesDialogBody" class="max-h-[58dvh] overflow-y-auto custom-scrollbar space-y-3 pr-1">
         <!-- Populated dynamically by renderFavoritesDialog() -->
       </div>
 
@@ -1081,8 +1082,8 @@
   </dialog>
 
   <!-- Hidden background players -->
-  <audio id="soundscapePreviewPlayer" class="hidden"></audio>
+  <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script src="/static/app.js?v=12.7"></script>
+  <script src="/static/app.js?v=13.0"></script>
 </body>
 </html>
