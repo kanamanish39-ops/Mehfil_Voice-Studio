@@ -258,7 +258,15 @@ def _ensure_family_loaded(family: str):
         snac_model, snac_dev = _get_snac_model()
         return _ACTIVE_LLM, tok, snac_model, snac_dev
 
-    # Free previously loaded GGUF before allocating the next one on 4 GB GPUs
+    # Free previously loaded GGUF and any active local RVC worker VRAM on 4 GB GPUs
+    try:
+        import sys as _sys
+        if "backend.rvc_converter" in _sys.modules:
+            _unload_rvc = getattr(_sys.modules["backend.rvc_converter"], "unload_rvc_worker", None)
+            if callable(_unload_rvc):
+                _unload_rvc()
+    except Exception:
+        pass
     if _ACTIVE_LLM is not None:
         print(f"[LOCAL-TTS] Switching VRAM model: {_ACTIVE_FAMILY} -> {family}")
         _unload_active_llm()

@@ -853,27 +853,214 @@ def _detect_poem_structure(stanzas: List[List[str]], enjamb_count: int) -> str:
     return "ghazal"
 
 
+def _split_story_sentences(paragraph: str) -> List[str]:
+    """
+    Splits a Hindi/Urdu storytelling paragraph into natural spoken sentences at
+    purna viram (`।`), Urdu full stop (`۔`), `?`, `!`, or line breaks while keeping
+    quoted dialogue blocks and ellipses (`...`) intact.
+    """
+    cleaned = re.sub(r"[ \t]+", " ", (paragraph or "").strip())
+    if not cleaned:
+        return []
+    out: List[str] = []
+    for raw_ln in cleaned.splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        # Protect ellipses so `...` does not splinter a sentence prematurely
+        protected = ln.replace("...", "<<<ELLIPSIS>>>").replace("…", "<<<UELLIPSIS>>>")
+        # Split after sentence-ending punctuation followed by whitespace (not inside closing quote)
+        parts = re.split(r'(?<=[।۔?!])(?=["”»’\']?\s+)', protected)
+        buf = ""
+        for part in parts:
+            seg = part.replace("<<<ELLIPSIS>>>", "...").replace("<<<UELLIPSIS>>>", "…").strip()
+            if not seg:
+                continue
+            # If a closing quote got detached at start of next fragment, attach to previous
+            if seg and seg[0] in ('"', "”", "»", "’", "'") and out and len(seg) <= 3:
+                out[-1] = f"{out[-1]}{seg}"
+                continue
+            if buf:
+                candidate = f"{buf} {seg}".strip()
+                buf = ""
+                out.append(candidate)
+            elif len(_WORD_TOKEN_RE.findall(seg)) <= 2 and not re.search(r"[?!]$", seg):
+                buf = seg
+            else:
+                out.append(seg)
+        if buf:
+            if out:
+                out[-1] = f"{out[-1]} {buf}".strip()
+            else:
+                out.append(buf)
+    return [s for s in out if s.strip()]
+
+
+def _plan_storytelling_flow(
+    normalized: str,
+    *,
+    genre_info: Dict[str, Any],
+    emotion_key: str,
+    emotion_intensity: str,
+    is_kavya: bool,
+    agent_style_profile: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """
+    Builds a dramatic Hindi/Urdu Dastangoi & Kahani Storytelling Performance Plan:
+    scene opening, conversational dialogue lift, suspense deceleration, paragraph
+    scene-change breathing, and resonant story closing (*ikhtitaam*).
+    """
+    from backend.agent_style_learner import _QUOTE_RE, _STORY_DIALOGUE_CUES, _STORY_SUSPENSE_CUES
+
+    params = dict((agent_style_profile or {}).get("params") or {})
+    rate_bias = int(round(float(params.get("rate_bias_pct", 2.0))))
+    pitch_bias = int(round(float(params.get("pitch_bias_hz", 0.0))))
+    waqfa_scale = max(0.82, min(1.20, float(params.get("waqfa_scale", 1.0))))
+    dlg_lift_hz = int(round(float(params.get("dialogue_lift_hz", 2.0))))
+    dlg_rate_delta = int(round(float(params.get("dialogue_rate_delta", 2.5))))
+    susp_slow_pct = int(round(float(params.get("suspense_slow_pct", -5.5))))
+    base_sent_ms = int(round(float(params.get("sentence_pause_ms", 420.0)) * waqfa_scale))
+    base_para_ms = int(round(float(params.get("paragraph_pause_ms", 940.0)) * waqfa_scale))
+
+    paragraphs = [b.strip() for b in re.split(r"\n\s*\n+", normalized) if b.strip()]
+    para_sentences: List[List[str]] = []
+    for para in paragraphs:
+        sents = _split_story_sentences(para)
+        if sents:
+            para_sentences.append(sents)
+
+    flat: List[Tuple[int, int, int, str]] = []
+    for p_idx, sents in enumerate(para_sentences):
+        for s_in_p, s_txt in enumerate(sents):
+            flat.append((len(flat), p_idx, s_in_p, s_txt))
+
+    total_sents = len(flat)
+    total_paras = len(para_sentences)
+    planned_lines: List[Dict[str, Any]] = []
+
+    for idx, p_idx, s_in_p, s_txt in flat:
+        is_first = idx == 0
+        is_last = idx == total_sents - 1
+        is_para_end = s_in_p == len(para_sentences[p_idx]) - 1
+        low = s_txt.lower()
+
+        is_dialogue = bool(_QUOTE_RE.search(s_txt)) or any(c in s_txt or c in low for c in _STORY_DIALOGUE_CUES)
+        is_suspense = any(c in s_txt or c in low for c in _STORY_SUSPENSE_CUES) or ("..." in s_txt or "…" in s_txt)
+        is_question = s_txt.rstrip().endswith(("?", "؟"))
+
+        if is_last and total_sents >= 2:
+            role = "story_closing"
+            rate_off = max(-8, min(4, rate_bias - 5))
+            pitch_off = max(-3, min(2, pitch_bias - 2))
+            pause_ms = max(850, min(1300, base_para_ms + 120))
+            pause_type = "stanza"
+            badge = "✦ ending"
+        elif is_dialogue:
+            role = "story_dialogue"
+            rate_off = max(-4, min(8, rate_bias + dlg_rate_delta))
+            pitch_off = max(-2, min(4, pitch_bias + dlg_lift_hz))
+            pause_ms = base_para_ms if is_para_end else max(280, int(round(base_sent_ms * 0.85)))
+            pause_type = "stanza" if is_para_end else "misra"
+            badge = "💬 dialogue"
+        elif is_first:
+            role = "story_opening"
+            rate_off = max(-6, min(4, rate_bias - 2))
+            pitch_off = max(-2, min(3, pitch_bias + 1))
+            pause_ms = base_para_ms if is_para_end else max(420, int(round(base_sent_ms * 1.2)))
+            pause_type = "stanza" if is_para_end else "misra"
+            badge = "📖 opening"
+        elif is_suspense:
+            role = "story_suspense"
+            rate_off = max(-10, min(2, rate_bias + susp_slow_pct))
+            pitch_off = max(-3, min(2, pitch_bias - 1))
+            pause_ms = max(500, int(round(base_sent_ms * 1.35))) if not is_para_end else max(950, base_para_ms + 80)
+            pause_type = "stanza" if is_para_end else "misra"
+            badge = "🌙 suspense"
+        else:
+            role = "story_narration"
+            rate_off = max(-6, min(7, rate_bias))
+            pitch_off = max(-2, min(3, pitch_bias + (1 if is_question else 0)))
+            pause_ms = base_para_ms if is_para_end else base_sent_ms
+            pause_type = "stanza" if is_para_end else "misra"
+            badge = "¶ scene" if is_para_end else "• story"
+
+        chunks = _split_waqfa_chunks(s_txt)
+        emphasis_words = _extract_emphasis_words(s_txt, limit=2)
+        planned_lines.append({
+            "line_index": idx,
+            "stanza_index": p_idx,
+            "total_stanzas": total_paras,
+            "role": role,
+            "is_misra_e_sani": role in ("story_closing", "story_suspense"),
+            "text": s_txt,
+            "waqfa_chunks": chunks,
+            "waqfa_pause_ms": 200 if len(chunks) > 1 else 0,
+            "emphasis_words": emphasis_words,
+            "micro_breaths_before": [emphasis_words[0]] if (role == "story_suspense" and emphasis_words) else [],
+            "rate_offset_pct": rate_off,
+            "pitch_offset_hz": pitch_off,
+            "pause_after_ms": pause_ms,
+            "pause_type": pause_type,
+            "enjambment_to_next": False,
+            "badge": badge,
+        })
+
+    return {
+        "poem_structure": genre_info.get("genre", "dastangoi_story"),
+        "performance_mode": "storytelling",
+        "genre_info": genre_info,
+        "line_count": len(planned_lines),
+        "stanza_count": total_paras,
+        "lines": planned_lines,
+    }
+
+
 def plan_poetic_flow(
     script_text: str,
     *,
     emotion_key: str = "neutral",
     emotion_intensity: str = "balanced",
     is_kavya: bool = False,
+    performance_mode: str = "auto",
+    agent_style_profile: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
-    Stage B — Holistic Poetic Flow & Performance Director.
-    Produces a complete Line-by-Line Recitation Performance Plan identifying
-    structure, enjambment, misra/climax roles, waqfa breath chunks, emphasis words,
-    pause timings, and clamped prosodic offsets.
+    Stage B — Holistic Poetic & Storytelling Flow Director.
+    Detects Poetry (`ghazal`, `nazm`, `muktak`, `free_verse`) vs Storytelling
+    (`dastangoi_story`, `hindi_kahani`), builds a complete dramatic arc, and applies
+    the voice agent's self-learned craft parameters safely.
     """
+    from backend.agent_style_learner import detect_performance_genre
     from backend.emotion_engine import get_emotion_pause_timings, resolve_emotion_key
 
     normalized = _nfc(re.sub(r"[\u200b\ufeff\u200e\u200f]", "", (script_text or "").replace("\r\n", "\n"))).strip()
     if not normalized:
-        return {"poem_structure": "ghazal", "lines": []}
+        return {"poem_structure": "ghazal", "performance_mode": "poetry", "lines": []}
+
+    genre_info = detect_performance_genre(normalized, requested_mode=performance_mode)
+    if genre_info["mode"] == "storytelling":
+        return _plan_storytelling_flow(
+            normalized,
+            genre_info=genre_info,
+            emotion_key=emotion_key,
+            emotion_intensity=emotion_intensity,
+            is_kavya=is_kavya,
+            agent_style_profile=agent_style_profile,
+        )
 
     emo = resolve_emotion_key(emotion_key)
     emo_c, emo_m, emo_s = get_emotion_pause_timings(emo, emotion_intensity)
+
+    # Pull bounded self-learned poetry biases for this agent (bypassed on locked Kavya neutral baseline)
+    learned_params = dict((agent_style_profile or {}).get("params") or {})
+    apply_learned = bool(agent_style_profile) and not (is_kavya and emo == "neutral")
+    learned_rate_bias = int(round(float(learned_params.get("rate_bias_pct", 0.0)))) if apply_learned else 0
+    learned_pitch_bias = int(round(float(learned_params.get("pitch_bias_hz", 0.0)))) if apply_learned else 0
+    learned_waqfa_scale = (
+        max(0.85, min(1.22, float(learned_params.get("waqfa_scale", 1.0))))
+        if apply_learned
+        else 1.0
+    )
 
     stanza_blocks = [b.strip() for b in re.split(r"\n\s*\n+", normalized) if b.strip()]
     stanzas: List[List[str]] = []
@@ -923,24 +1110,23 @@ def plan_poetic_flow(
         is_misra_e_sani = role in ("misra_e_sani", "climax", "closing_line")
         line_ends_sher = bool(re.search(r"[।۔!]\s*$", l_text))
 
-        # Calibrate pause_after_ms per Flow Direction rules
+        # Calibrate pause_after_ms per Flow Direction rules + learned waqfa scale
         if enjamb_next:
-            # Quick continuation (150ms - 220ms band)
             pause_after_ms = 165 if emo == "junoon" else (195 if emo in ("dard", "tanhai") else 180)
             pause_type = "enjambment"
         elif is_last_in_stanza or is_misra_e_sani or line_ends_sher:
-            # Resonant couplet / stanza punchline landing (1300ms - 1600ms base range)
             if emo == "neutral":
-                pause_after_ms = 1400
+                base_p = 1400
             else:
-                pause_after_ms = max(1300, min(1600, emo_s if is_last_in_stanza else int(round((emo_m + emo_s) * 0.5))))
+                base_p = max(1300, min(1600, emo_s if is_last_in_stanza else int(round((emo_m + emo_s) * 0.5))))
+            pause_after_ms = max(950, min(2200, int(round(base_p * learned_waqfa_scale))))
             pause_type = "sher"
         else:
-            # Complete misra-e-ula setup pause (650ms - 800ms base range)
             if emo == "neutral":
-                pause_after_ms = 750
+                base_p = 750
             else:
-                pause_after_ms = max(650, min(800, emo_m))
+                base_p = max(650, min(800, emo_m))
+            pause_after_ms = max(480, min(1150, int(round(base_p * learned_waqfa_scale))))
             pause_type = "misra"
 
         chunks = _split_waqfa_chunks(l_text)
@@ -952,17 +1138,20 @@ def plan_poetic_flow(
             rate_off = 0
             pitch_off = 0
         elif role in ("climax", "closing_line"):
-            rate_off = -5 if emo != "junoon" else -2
-            pitch_off = -1 if emo != "junoon" else 1
+            rate_off = (-5 if emo != "junoon" else -2) + learned_rate_bias
+            pitch_off = (-1 if emo != "junoon" else 1) + learned_pitch_bias
         elif role == "misra_e_sani":
-            rate_off = -4
-            pitch_off = -1
+            rate_off = -4 + learned_rate_bias
+            pitch_off = -1 + learned_pitch_bias
         elif role == "enjambed_continuation":
-            rate_off = -1
-            pitch_off = 0
+            rate_off = -1 + learned_rate_bias
+            pitch_off = 0 + learned_pitch_bias
         else:
-            rate_off = -2
-            pitch_off = 0 if not is_last_in_stanza else -1
+            rate_off = -2 + learned_rate_bias
+            pitch_off = (0 if not is_last_in_stanza else -1) + learned_pitch_bias
+        if not (is_kavya and emo == "neutral"):
+            rate_off = max(-10, min(6, rate_off))
+            pitch_off = max(-3, min(3, pitch_off))
 
         micro_breaths = (
             [emphasis_words[0]]
@@ -970,7 +1159,6 @@ def plan_poetic_flow(
             else []
         )
 
-        # Visual Flow Map badge hint for UI
         if enjamb_next:
             badge = "↳ flow"
         elif is_misra_e_sani:
@@ -1001,6 +1189,8 @@ def plan_poetic_flow(
 
     return {
         "poem_structure": poem_structure,
+        "performance_mode": "poetry",
+        "genre_info": genre_info,
         "line_count": len(planned_lines),
         "stanza_count": total_stanzas,
         "lines": planned_lines,

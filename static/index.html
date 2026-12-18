@@ -291,6 +291,30 @@
                 class="px-2 py-0.5 rounded-lg bg-[#9A3412]/10 hover:bg-[#9A3412] text-[#7C2D12] hover:text-[#FAF6EE] border border-[#9A3412]/35 text-[10px] font-mono font-bold cursor-pointer transition">
                 🎼 Flow Pacing: Auto-Director ON
               </button>
+              <div id="performanceModeGroup" class="inline-flex items-center rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] p-0.5 gap-0.5 text-[10px] font-mono flex-wrap max-w-full"
+                role="group" aria-label="Recitation Style Mode">
+                <span class="px-1 text-[#7A6858] font-bold">🎭</span>
+                <button type="button" data-perf-mode="auto" onclick="setPerformanceMode('auto')" aria-pressed="true"
+                  title="Auto-detect Hindi/Urdu Poetry vs Storytelling (Dastangoi / Kahani)"
+                  class="px-1.5 py-0.5 rounded bg-[#9A3412] text-[#FAF6EE] font-bold cursor-pointer transition">Auto</button>
+                <button type="button" data-perf-mode="poetry" onclick="setPerformanceMode('poetry')" aria-pressed="false"
+                  title="Classical Poetry Recitation (Ghazal / Nazm / Kavita)"
+                  class="px-1.5 py-0.5 rounded text-[#5C4B3B] hover:text-[#1F1A17] font-semibold cursor-pointer transition">Poetry</button>
+                <button type="button" data-perf-mode="storytelling" onclick="setPerformanceMode('storytelling')" aria-pressed="false"
+                  title="Expressive Storytelling (Dastangoi / Kahani / Dialogue)"
+                  class="px-1.5 py-0.5 rounded text-[#5C4B3B] hover:text-[#1F1A17] font-semibold cursor-pointer transition">Story</button>
+              </div>
+              <div id="agentMasteryBar" class="hidden w-full mt-1 px-2 py-1 rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] flex items-center justify-between gap-1.5 flex-wrap text-[10px] font-mono">
+                <span id="agentMasterySummary" class="text-[#5C4B3B] font-semibold"></span>
+                <div class="inline-flex items-center gap-1 flex-wrap">
+                  <span class="text-[#7A6858]">Teach:</span>
+                  <button type="button" onclick="sendAgentStyleFeedback('perfect')" class="px-1.5 py-0.5 rounded bg-emerald-700/10 hover:bg-emerald-700 text-emerald-900 hover:text-white border border-emerald-700/30 cursor-pointer transition">✓ Perfect</button>
+                  <button type="button" onclick="sendAgentStyleFeedback('too_fast')" class="px-1.5 py-0.5 rounded bg-[#F2E8DA] hover:bg-[#9A3412] text-[#5C4B3B] hover:text-[#FAF6EE] border border-[#D6C7B2] cursor-pointer transition">Slower</button>
+                  <button type="button" onclick="sendAgentStyleFeedback('too_slow')" class="px-1.5 py-0.5 rounded bg-[#F2E8DA] hover:bg-[#9A3412] text-[#5C4B3B] hover:text-[#FAF6EE] border border-[#D6C7B2] cursor-pointer transition">Faster</button>
+                  <button type="button" onclick="sendAgentStyleFeedback('more_pauses')" class="px-1.5 py-0.5 rounded bg-[#F2E8DA] hover:bg-[#9A3412] text-[#5C4B3B] hover:text-[#FAF6EE] border border-[#D6C7B2] cursor-pointer transition">+Pause</button>
+                  <button type="button" onclick="sendAgentStyleFeedback('more_expressive')" class="px-1.5 py-0.5 rounded bg-[#F2E8DA] hover:bg-[#9A3412] text-[#5C4B3B] hover:text-[#FAF6EE] border border-[#D6C7B2] cursor-pointer transition">+Feel</button>
+                </div>
+              </div>
               <div id="mainImeModeGroup" class="ime-mode-switch inline-flex items-center rounded-lg bg-[#FAF6EE] border border-[#D6C7B2] p-0.5 gap-0.5 text-[10px] font-mono flex-wrap max-w-full"
                 role="group" aria-label="Hindustani Keyboard Mode">
                 <span class="px-1 text-[#7A6858] font-bold">⌨️</span>

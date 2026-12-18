@@ -263,12 +263,41 @@ def prepare_text_for_voice(
     has_ur = bool(re.search(r"[\u0600-\u06FF]", work_text))
     has_lat = bool(re.search(r"[A-Za-z]", work_text))
 
+    # Apply shared classical Urdu + Shuddh Hindi lehja upgrades (shielding User Memory outputs!)
+    shared_lehja_fixes: List[Dict[str, Any]] = []
+    if has_dev:
+        from backend.kavya_talaffuz import apply_shared_hindustani_lehja
+        from backend.talaffuz_tutor import _pua_sentinel
+
+        _mem_shield: Dict[str, str] = {}
+        for _mi, _mrec in enumerate(pre_mem or []):
+            _mphon = str(_mrec.get("phonetic_tts") or _mrec.get("pronunciation") or "").strip()
+            if _mphon and _mphon in work_text:
+                _mtag = _pua_sentinel("\uE005", _mi)
+                _mem_shield[_mtag] = _mphon
+                work_text = work_text.replace(_mphon, _mtag)
+
+        # For Urdu agents, restore nuqtas BEFORE Devanagari->Urdu conversion so ق/خ/غ/ز/ف map accurately;
+        # keep izafat linking for Devanagari agents (Urdu script converter handles izafat natively in Nastaliq).
+        work_text, shared_lehja_fixes = apply_shared_hindustani_lehja(
+            work_text,
+            apply_nuqta=True,
+            apply_hindi_lehja=(target_script != "urdu"),
+            apply_izafat=(target_script != "urdu"),
+        )
+        for _mtag, _mphon in _mem_shield.items():
+            work_text = work_text.replace(_mtag, _mphon)
+
     if target_script == "urdu" and (has_dev or has_lat):
         conv = convert_script(work_text, target_mode="urdu", apply_memory_check=False)
         work_text = _post_clean_urdu_nasal_hamza(conv.get("converted_text") or work_text)
     elif target_script == "devanagari" and (has_ur or (has_lat and not has_dev)):
         conv = convert_script(work_text, target_mode="hindi", apply_memory_check=False)
         work_text = DEFAULT_CLEANER.clean(conv.get("converted_text") or work_text)
+        if re.search(r"[\u0900-\u097F]", work_text):
+            from backend.kavya_talaffuz import apply_shared_hindustani_lehja
+            work_text, post_lehja = apply_shared_hindustani_lehja(work_text)
+            shared_lehja_fixes.extend(post_lehja)
 
     if target_script == "urdu":
         voice_meta["compiler"] = "ur_script"
@@ -316,7 +345,7 @@ def prepare_text_for_voice(
         "target_script": target_script,
         "persona_id": voice_meta.get("id"),
         "memory_applied": memory_applied,
-        "phonetic_fixes": phonetic_fixes,
+        "phonetic_fixes": list(shared_lehja_fixes) + list(phonetic_fixes or []),
         "tutor_corrections": tutor_res.get("corrections") or [],
         "urdu_vocalized_text": tutor_res.get("vocalized_urdu_text") or "",
         "pause_sculpted_text": tutor_res.get("pause_sculpted_text") or "",

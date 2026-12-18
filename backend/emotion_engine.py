@@ -1747,21 +1747,28 @@ def apply_kavya_signature_mastering(
     eq_name = str(prof.get("eq", "studio_warm"))
     backend_norm = str(engine_backend or "").strip().lower()
     use_edge_dry_eq = backend_norm == "edge_tts"
-    if use_edge_dry_eq:
-        eq_table = KAVYA_EDGE_DRY_VOCAL_EQ_FILTERS
-    elif backend_norm == "local_veena":
-        eq_table = KAVYA_VEENA_DRY_VOCAL_EQ_FILTERS
+    if backend_norm == "local_rvc":
+        # Trained Kavya RVC v2 already matches target vocal timbre (~0.68 dB spectral MAE):
+        # keep mastering transparent (gentle sub-rumble highpass + loudnorm + limiter only).
+        eq_filter = "highpass=f=75"
     else:
-        eq_table = KAVYA_SIGNATURE_EQ_FILTERS
-    eq_filter = eq_table.get(eq_name, eq_table["studio_warm"])
+        if use_edge_dry_eq:
+            eq_table = KAVYA_EDGE_DRY_VOCAL_EQ_FILTERS
+        elif backend_norm == "local_veena":
+            eq_table = KAVYA_VEENA_DRY_VOCAL_EQ_FILTERS
+        else:
+            eq_table = KAVYA_SIGNATURE_EQ_FILTERS
+        eq_filter = eq_table.get(eq_name, eq_table["studio_warm"])
     scale = EMOTION_INTENSITY_SCALES.get((intensity_key or "balanced").strip().lower(), 1.0)
     base_gain = 0.0 if resolved == "neutral" else float(prof.get("post_gain", 0.0)) * scale
     style_gain = float(style_preset.get("post_gain_offset_db", 0.0) or 0.0) if reciter_style else 0.0
     post_gain = round(base_gain + style_gain, 2)
 
     staged = segment
-    # Preserve local Veena's crystal-clear dry-vocal timbre in neutral mode (skip heavy room blur)
-    if acoustic != "close_mic_intimate" and not (backend_norm == "local_veena" and resolved == "neutral"):
+    # Preserve local Veena / RVC crystal-clear dry-vocal timbre in neutral mode (skip heavy room blur)
+    if acoustic != "close_mic_intimate" and not (
+        backend_norm in ("local_veena", "local_rvc") and resolved == "neutral"
+    ):
         staged = apply_warm_mehfil_acoustics(staged, acoustic_profile=acoustic, pitch_hz=pitch_hz)
 
     if apply_loudnorm and len(staged) >= 150:

@@ -251,3 +251,48 @@ class TestKavyaTahtulLafzDirector(unittest.TestCase):
         veena_master = emotion_engine.apply_kavya_signature_mastering(tone, "neutral", engine_backend="local_veena")
         self.assertGreater(len(edge_master), 600)
         self.assertNotEqual(edge_master.raw_data[:4096], veena_master.raw_data[:4096])
+
+    def test_06_classic_urdu_mushaira_and_shuddh_hindi_lehja_mastery(self) -> None:
+        from backend import kavya_talaffuz
+
+        # 1. Classical Urdu mushaira Devanagari: nuqtas, izafat (vowel/matra stems), atf (-ओ-), zero fake nuqtas on ग़/ग
+        ur_dev = (
+            "महफिल-ए-शब में दर्द-ओ-गम का एहसास बाकी है, चेहरा मोहताज-ए-नजर नहीं।\n"
+            "अहल-ए-दिल जानते हैं रस्म-ए-वफा, चश्म-ए-नम में छुपी है शब-ओ-रोज की दास्तान।\n"
+            "तहजीब के शहर में जहर सा फैला है, खुदगर्ज जमाने में बदगुमानी और गफलत न कर।\n"
+            "काफिला गुजर गया, फजा में गजल का आगाज, परवाज, तखल्लुस, काफिया, रदीफ और मकता बाकी है।"
+        )
+        out_ur = kavya_talaffuz.normalize_kavya_talaffuz(ur_dev, apply_memory=False)["normalized_text"]
+        for expected in (
+            "महफ़िले-शब", "दर्दो-ग़म", "बाक़ी", "मोहताजे-नज़र",
+            "अहले-दिल", "रस्मे-वफ़ा", "चश्मे-नम", "शबो-रोज़",
+            "तहज़ीब", "ज़हर", "ख़ुदग़र्ज़", "ज़माने", "बदगुमानी", "ग़फ़लत",
+            "क़ाफ़िला", "गुज़र", "फ़ज़ा", "आग़ाज़", "परवाज़",
+            "तख़ल्लुस", "क़ाफ़िया", "रदीफ़", "मक़ता",
+        ):
+            self.assertIn(expected, out_ur, msg=f"Missing Urdu lehja token {expected!r} in: {out_ur}")
+        # Verify authentic gāf (گ) words never get false غ nuqtas
+        self.assertNotIn("बदग़ुमानी", out_ur)
+        self.assertNotIn("ग़ुज़र", out_ur)
+
+        # 2. Shuddh Hindi Kavi Sammelan: Chandrabindu & Sanskritic orthography
+        hi_shuddh = "श्रृंगार नहीं, उज्वल चांदनी में आंखों के आंसू, सांसों की गूंज और तन्हाइयां हैं।"
+        out_hi = kavya_talaffuz.normalize_kavya_talaffuz(hi_shuddh, apply_memory=False)["normalized_text"]
+        for expected in ("शृंगार", "उज्ज्वल", "चाँदनी", "आँखों", "आँसू", "साँसों", "गूँज", "तन्हाइयाँ"):
+            self.assertIn(expected, out_hi, msg=f"Missing Shuddh Hindi lehja token {expected!r} in: {out_hi}")
+
+        # 3. Nastaliq Urdu: initial Ain+Alif (عام -> आम, never अआम), izafat zer, spaced بے prefix
+        ur_nast = "وقتِ رخصت چشمِ نم میں دردِ دل، تمہارے حسن کے چرچے عام ہیں، یہ زمانہ بے حیا بہت ہے۔"
+        out_nast = kavya_talaffuz.normalize_kavya_talaffuz(ur_nast, apply_memory=False)["normalized_text"]
+        for expected in ("वक़्ते-रुख़सत", "चश्मे-नम", "दर्दे-दिल", "चर्चे", "आम", "ज़माना", "बेहया"):
+            self.assertIn(expected, out_nast, msg=f"Missing Nastaliq token {expected!r} in: {out_nast}")
+        self.assertNotIn("अआम", out_nast)
+        self.assertNotIn("चशमे", out_nast)
+
+        # 4. Hinglish inflections & mushaira compounds (gayin -> गईं, never गायीं)
+        hg = "dard-e-dil aur shab-o-roz ki tanhaaiyan, faqat khamoshiyan rah gayin, ahl-e-dil aur rasm-e-wafa."
+        out_hg = kavya_talaffuz.normalize_kavya_talaffuz(hg, apply_memory=False)["normalized_text"]
+        for expected in ("दर्दे-दिल", "शबो-रोज़", "तन्हाइयाँ", "फ़क़त", "ख़ामोशियाँ", "गईं", "अहले-दिल", "रस्मे-वफ़ा"):
+            self.assertIn(expected, out_hg, msg=f"Missing Hinglish lehja token {expected!r} in: {out_hg}")
+        self.assertNotIn("गायीं", out_hg)
+

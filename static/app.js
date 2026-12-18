@@ -4215,6 +4215,7 @@ async function generateSpeech(optionsOrBypass = true) {
       script_mode: resolved.scriptMode,
       poet_handle: poetHandle || "",
       flow_director_enabled: (typeof flowDirectorEnabled !== "undefined" ? flowDirectorEnabled : true),
+      performance_mode: (typeof currentPerformanceMode !== "undefined" ? currentPerformanceMode : "auto"),
       accepted_spelling_fixes: (typeof acceptedSpellingFixes !== "undefined" ? acceptedSpellingFixes : {}),
       rejected_spelling_words: (typeof rejectedSpellingWords !== "undefined" ? Array.from(rejectedSpellingWords) : [])
     };
@@ -4249,6 +4250,9 @@ async function generateSpeech(optionsOrBypass = true) {
     }
 
     // Load audio cleanly with cache-buster aware query join
+    if (typeof syncPoeticFlowFromMeta === "function") {
+      syncPoeticFlowFromMeta(data.metadata || data.playback_meta || {});
+    }
     const audioPlayer = document.getElementById("audioPlayer");
     const urlJoin = data.audio_url.includes("?") ? "&" : "?";
     audioPlayer.src = `${data.audio_url}${urlJoin}t=${Date.now()}`;
@@ -5811,6 +5815,7 @@ async function sampleRecitation() {
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
       flow_director_enabled: (typeof flowDirectorEnabled !== "undefined" ? flowDirectorEnabled : true),
+      performance_mode: (typeof currentPerformanceMode !== "undefined" ? currentPerformanceMode : "auto"),
       accepted_spelling_fixes: (typeof acceptedSpellingFixes !== "undefined" ? acceptedSpellingFixes : {}),
       rejected_spelling_words: (typeof rejectedSpellingWords !== "undefined" ? Array.from(rejectedSpellingWords) : [])
     };
@@ -7700,7 +7705,88 @@ function syncPoeticFlowFromMeta(meta) {
     syncFlowDirectorToggleUI();
     renderPoeticFlowMap();
   }
+  if (meta.agent_mastery && typeof renderAgentMasteryBar === "function") {
+    renderAgentMasteryBar(meta.agent_mastery);
+  }
 }
+
+let currentPerformanceMode = (function () {
+  try {
+    const saved = localStorage.getItem("mehfil_performance_mode");
+    return (saved === "poetry" || saved === "storytelling") ? saved : "auto";
+  } catch (e) {
+    return "auto";
+  }
+})();
+let lastAgentMasteryData = null;
+
+function syncPerformanceModeUI() {
+  const group = document.getElementById("performanceModeGroup");
+  if (!group) return;
+  group.querySelectorAll("button[data-perf-mode]").forEach(btn => {
+    const active = btn.getAttribute("data-perf-mode") === currentPerformanceMode;
+    btn.setAttribute("aria-pressed", String(active));
+    btn.className = active
+      ? "px-1.5 py-0.5 rounded bg-[#9A3412] text-[#FAF6EE] font-bold cursor-pointer transition"
+      : "px-1.5 py-0.5 rounded text-[#5C4B3B] hover:text-[#1F1A17] font-semibold cursor-pointer transition";
+  });
+}
+
+function setPerformanceMode(mode) {
+  const m = (mode === "poetry" || mode === "storytelling") ? mode : "auto";
+  currentPerformanceMode = m;
+  try { localStorage.setItem("mehfil_performance_mode", m); } catch (e) {}
+  syncPerformanceModeUI();
+  invalidateEmotionPlaybackCache(
+    m === "storytelling"
+      ? "Storytelling mode (Dastangoi / Kahani) active — click Recite / Sample to hear narrative pacing."
+      : (m === "poetry" ? "Classical Poetry mode active." : "Auto Style Detection active (Poetry & Storytelling).")
+  );
+  schedulePoeticFlowAnalysis(false);
+}
+
+function renderAgentMasteryBar(mastery) {
+  if (!mastery) return;
+  lastAgentMasteryData = mastery;
+  const bar = document.getElementById("agentMasteryBar");
+  const summary = document.getElementById("agentMasterySummary");
+  if (!bar || !summary) return;
+  const genreLabel = String(mastery.detected_genre || mastery.mode || "poetry").replace(/_/g, " ").toUpperCase();
+  const scoreVal = mastery.take_score ?? mastery.rolling_score ?? 90;
+  const icon = mastery.mode === "storytelling" ? "📖" : "🎓";
+  summary.textContent = `${icon} Lvl ${mastery.level || 1} ${mastery.title || ""} • ${scoreVal}/100 • ${genreLabel}`;
+  summary.title = mastery.last_adjustment || mastery.specialty || "";
+  bar.classList.remove("hidden");
+}
+
+async function sendAgentStyleFeedback(feedbackKey) {
+  const voiceId = (lastAgentMasteryData && lastAgentMasteryData.agent_id) || selectedVoiceId || "pandit_madhur";
+  const mode = (lastAgentMasteryData && lastAgentMasteryData.mode) || (currentPerformanceMode === "storytelling" ? "storytelling" : "poetry");
+  try {
+    const res = await fetch("/api/agents/feedback", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ voice_id: voiceId, feedback: feedbackKey, performance_mode: mode })
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && data.success && data.mastery) {
+      renderAgentMasteryBar(data.mastery);
+      const summary = document.getElementById("agentMasterySummary");
+      if (summary && data.mastery.last_adjustment) {
+        summary.textContent = `✨ Learned: ${data.mastery.last_adjustment} (Lvl ${data.mastery.level})`;
+      }
+      invalidateEmotionPlaybackCache("Voice agent updated from your feedback — recite again to hear the refinement.");
+    }
+  } catch (e) {
+    console.debug("Agent feedback note:", e);
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  syncPerformanceModeUI();
+});
 
 function schedulePoeticFlowAnalysis(preferStage = false) {
   clearTimeout(poeticFlowAnalyzeTimer);
@@ -7735,6 +7821,7 @@ async function runPoeticFlowAnalysis(opts = {}) {
         emotion: currentEmotion || "neutral",
         emotion_intensity: currentEmotionIntensity || "balanced",
         flow_director_enabled: flowDirectorEnabled,
+        performance_mode: currentPerformanceMode || "auto",
         accepted_spelling_fixes: acceptedSpellingFixes,
         rejected_spelling_words: Array.from(rejectedSpellingWords),
       })

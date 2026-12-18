@@ -834,6 +834,7 @@ def compute_tts_cache_key(
     spelling_override_signature: str = "",
     reciter_style: Optional[str] = None,
     mehfil_emphasis: bool = False,
+    performance_mode: Optional[str] = None,
 ) -> str:
     """
     Deterministic cache key encompassing script text, voice, resolved emotion ID,
@@ -841,6 +842,14 @@ def compute_tts_cache_key(
     flow director toggle, and spelling overrides so controls never reuse stale audio.
     """
     resolved_em = resolve_emotion_key(emotion_id)
+    _kavya_rvc_tag = "kavya_drycal_v11"
+    if "kavya" in str(voice_id or "").lower() and "kavya-mehfil" not in str(voice_id or "").lower():
+        try:
+            from backend.rvc_converter import is_kavya_rvc_available
+            if is_kavya_rvc_available():
+                _kavya_rvc_tag = "kavya_rvc_v2_lehja1"
+        except Exception:
+            pass
     payload = {
         "script": str(script_text or "").strip(),
         "voice_id": str(voice_id or "").strip(),
@@ -858,7 +867,8 @@ def compute_tts_cache_key(
         "spelling_sig": str(spelling_override_signature or ""),
         "reciter_style": str(reciter_style or "").strip().lower(),
         "mehfil_emphasis": bool(mehfil_emphasis),
-        "kavya_ver_tag": "kavya_soprano_v4" if "kavya-mehfil" in str(voice_id or "").lower() else ("kavya_drycal_v10" if "kavya" in str(voice_id or "").lower() else ("kavya_clone_v2" if "clone" in str(voice_id or "").lower() else "human_v4_fluid")),
+        "performance_mode": str(performance_mode or "poetry").strip().lower(),
+        "kavya_ver_tag": "kavya_soprano_v4" if "kavya-mehfil" in str(voice_id or "").lower() else (_kavya_rvc_tag if "kavya" in str(voice_id or "").lower() else ("kavya_clone_v2" if "clone" in str(voice_id or "").lower() else "human_v4_fluid")),
     }
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     return digest[:20]
@@ -1176,7 +1186,7 @@ async def synthesize_single_pass(
                 line_pitch = max(-10, min(10, effective_pitch + extra_line_pitch))
             flow_rate_off = int(unit.get("flow_rate_offset_pct", 0) or 0) if flow_director_enabled else 0
             flow_pitch_off = int(unit.get("flow_pitch_offset_hz", 0) or 0) if flow_director_enabled else 0
-            if is_kavya_persona(synth_profile_info) and resolved_synth_emotion == "neutral":
+            if is_kavya_persona(synth_profile_info) and resolved_synth_emotion == "neutral" and not str(unit.get("flow_role") or "").startswith("story_"):
                 flow_rate_off, flow_pitch_off = 0, 0
 
             raw_bridge_line = (
@@ -1860,6 +1870,8 @@ async def synthesize_shayari_pipeline(
     spelling_override_signature: str = "",
     mehfil_emphasis: bool = False,
     kavya_director_meta: Optional[Dict[str, Any]] = None,
+    performance_mode: Optional[str] = "auto",
+    agent_style_profile: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Pure Neural Shayari Recitation Pipeline:
@@ -2244,6 +2256,20 @@ async def synthesize_shayari_pipeline(
     render_uuid = uuid.uuid4().hex[:12]
     output_path = OUTPUT_STATIC_DIR / f"{render_uuid}.mp3"
 
+    from backend.agent_style_learner import (
+        detect_performance_genre,
+        evaluate_agent_performance,
+        get_agent_style_profile,
+        record_and_learn_agent_performance,
+    )
+
+    genre_info = (flow_plan or {}).get("genre_info") or detect_performance_genre(
+        full_script or (source_script or ""),
+        requested_mode=performance_mode or "auto",
+    )
+    resolved_perf_mode = str(genre_info.get("mode") or "poetry")
+    active_style_profile = agent_style_profile or get_agent_style_profile(canonical_vid, mode=resolved_perf_mode)
+
     use_retune = bool(retune_phonetics or current_profile.get("retuned_phonetics", False))
     cache_key = compute_tts_cache_key(
         script_text=full_script or (source_script or ""),
@@ -2262,6 +2288,7 @@ async def synthesize_shayari_pipeline(
         spelling_override_signature=spelling_override_signature,
         reciter_style=reciter_style,
         mehfil_emphasis=mehfil_emphasis,
+        performance_mode=resolved_perf_mode,
     )
 
     emotion_prof_meta = get_emotion_profile(resolved_emotion)
@@ -2407,6 +2434,36 @@ async def synthesize_shayari_pipeline(
         }
 
     playback_meta["rhythm_critique"] = critique
+    # Universal Closed-Loop Self-Learning for EVERY voice agent (Poetry & Storytelling)
+    try:
+        agent_eval = evaluate_agent_performance(
+            assembled_speech,
+            full_script or (source_script or ""),
+            mode=resolved_perf_mode,
+            odd_segments=odd_segs,
+            even_segments=even_segs,
+        )
+        lock_kavya_neutral = bool(is_kavya_req and resolved_emotion == "neutral" and resolved_perf_mode == "poetry")
+        agent_mastery = record_and_learn_agent_performance(
+            canonical_vid,
+            agent_eval,
+            genre_info=genre_info,
+            emotion_key=resolved_emotion,
+            lock_prosody_mutation=lock_kavya_neutral,
+        )
+        playback_meta["agent_mastery"] = agent_mastery
+        playback_meta["performance_mode"] = resolved_perf_mode
+        playback_meta["detected_genre"] = genre_info.get("genre")
+        playback_meta["detected_register"] = genre_info.get("register")
+        critique["mode"] = resolved_perf_mode
+        critique["grade"] = agent_eval.get("grade")
+        if resolved_perf_mode == "storytelling":
+            critique["score"] = agent_eval["score"]
+            critique["rhythm_score"] = agent_eval["score"]
+            critique["flaws"] = agent_eval.get("flaws") or critique.get("flaws")
+    except Exception as learn_err:
+        print(f"[AGENT-LEARNER-WARN] Self-learning step skipped for {canonical_vid}: {learn_err}")
+
     store_dry_rhythm_snapshot(
         output_path.name,
         {
@@ -2437,12 +2494,46 @@ async def synthesize_shayari_pipeline(
         )
         if is_kavya_req:
             # Taht-ul-Lafz mastering:
-            # - On local Veena GPU: luminous room acoustics -> -16.0 LUFS loudnorm -> Soprano EQ over dry-vocal Golden Anchor
-            # - On Vercel Edge-TTS (`hi-IN-SwaraNeural`): dry-vocal spectral compensation EQ (~1.0 dB MAE) + limiter
+            # - When local trained Kavya RVC v2 (`data/rvc_models/kavya/kavya.pth`) is available:
+            #   convert dry speech through Kavya RVC v2 (e90) and keep mastering transparent.
+            # - On local Veena GPU without RVC: luminous room acoustics -> -16.0 LUFS loudnorm -> dry-vocal EQ.
+            # - On Vercel Edge-TTS (`hi-IN-SwaraNeural`): dry-vocal spectral compensation EQ (~1.0 dB MAE) + limiter.
             from backend.local_indic_tts import is_local_indic_tts_available
-            _kavya_on_edge = (engine == "edge_tts") or (
-                engine in ("local_veena", "local_svara") and not is_local_indic_tts_available()
+            from backend.rvc_converter import (
+                convert_kavya_segment_with_rvc,
+                is_kavya_rvc_available,
+                load_kavya_rvc_config,
             )
+
+            _kavya_on_edge = not using_local_indic
+            _kavya_master_backend = "edge_tts" if _kavya_on_edge else "local_veena"
+
+            if is_kavya_rvc_available():
+                try:
+                    t_rvc = time.perf_counter()
+                    assembled_speech = await asyncio.to_thread(
+                        convert_kavya_segment_with_rvc,
+                        assembled_speech,
+                        source_backend=_kavya_master_backend,
+                    )
+                    rvc_ms = int((time.perf_counter() - t_rvc) * 1000)
+                    rvc_cfg = load_kavya_rvc_config()
+                    _kavya_master_backend = "local_rvc"
+                    playback_meta["rvc_applied"] = True
+                    playback_meta["rvc_checkpoint"] = str(rvc_cfg.get("checkpoint", "kavya.pth"))
+                    playback_meta["rvc_ms"] = rvc_ms
+                    _ckpt_label = str(rvc_cfg.get("model_name") or "kavya_v2")
+                    effective_engine_log = f"{effective_engine_log}+RVC({_ckpt_label})"
+                    playback_meta["engine_used"] = effective_engine_log
+                    print(
+                        f"[KAVYA-RVC] Converted dry Kavya speech ({'edge_tts' if _kavya_on_edge else 'local_veena'} -> "
+                        f"{playback_meta['rvc_checkpoint']}) in {rvc_ms}ms"
+                    )
+                except Exception as rvc_exc:
+                    playback_meta["rvc_applied"] = False
+                    playback_meta["rvc_error"] = str(rvc_exc)[:200]
+                    print(f"[KAVYA-RVC] Warning: conversion failed ({rvc_exc}); using dry Kavya speech.")
+
             assembled_audio = apply_kavya_signature_mastering(
                 segment=assembled_speech,
                 emotion_key=resolved_emotion,
@@ -2450,7 +2541,7 @@ async def synthesize_shayari_pipeline(
                 pitch_hz=effective_pitch,
                 apply_loudnorm=True,
                 reciter_style=reciter_style,
-                engine_backend=("edge_tts" if _kavya_on_edge else "local_veena"),
+                engine_backend=_kavya_master_backend,
             )
         else:
             if acoustic_profile != "close_mic_intimate" and not is_cloned_req:

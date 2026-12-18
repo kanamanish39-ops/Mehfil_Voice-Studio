@@ -280,20 +280,28 @@ def get_lexicon_summary() -> Dict[str, Any]:
 
 def _shield_izafat_devanagari(text: str) -> Tuple[str, List[Dict[str, str]]]:
     """
-    Normalizes remaining dynamic Persian/Urdu `-ए-` / `-ओ-` izafat phrases into smooth
-    TTS-friendly linked Devanagari (e.g., `दर्द-ए-दिल` -> `दर्दे-दिल`, `कत्ल-ए-आम` -> `क़त्ले-आम`).
-    Leaves vowel-final `आ/ई/ऊ/ँ` stems intact with spaced `-ए-` glide (`दास्ताँ-ए-ग़म`).
+    Normalizes remaining dynamic Persian/Urdu `-ए-` (izafat) & `-ओ-` (atf) phrases into smooth
+    TTS-friendly linked Devanagari (e.g., `दर्द-ए-दिल` -> `दर्दे-दिल`, `अहल-ए-दिल` -> `अहले-दिल`,
+    `फ़रेब-ए-दुनिया` -> `फ़रेबे-दुनिया`, `दर्द-ओ-ग़म` -> `दर्दो-ग़म`, `शब-ओ-रोज़` -> `शबो-रोज़`).
+    Leaves vowel-final `आ/ई/ऊ/ँ` stems intact (`दास्ताँ-ए-ग़म`, `तमन्ना-ए-दिल`).
     """
     notes: List[Dict[str, str]] = []
-    # Match word1-ए-word2 where word1 ends in consonant (not matra) -> attach 'े-' directly
+    # Match full Devanagari stems (including initial vowels & internal matras) where stem ends in a consonant
     _IZAFAT_DYN_RE = re.compile(
         r"(?<![\w\u0900-\u097F\u0600-\u06FF])"
-        r"([\u0915-\u0939\u0958-\u095F\u093C\u094D\u0901-\u0903]{2,})"
+        r"([\u0900-\u0963\u0966-\u097F]{2,})"
         r"\s*-\s*ए\s*-\s*"
         r"([\u0905-\u0939\u0958-\u095F][\u0900-\u097F]*)"
         r"(?![\w\u0900-\u097F\u0600-\u06FF])"
     )
-    _NO_LINK_FINAL = set("ािीुूेैोौृँंःअआइईउऊएऐओऔ")
+    _ATF_DYN_RE = re.compile(
+        r"(?<![\w\u0900-\u097F\u0600-\u06FF])"
+        r"([\u0900-\u0963\u0966-\u097F]{2,})"
+        r"\s*-\s*ओ\s*-\s*"
+        r"([\u0905-\u0939\u0958-\u095F][\u0900-\u097F]*)"
+        r"(?![\w\u0900-\u097F\u0600-\u06FF])"
+    )
+    _NO_LINK_FINAL = set("ािीुूेैोौृँंःअआइईउऊएऐओऔ्")
 
     def _rep_iz(m: re.Match) -> str:
         full = m.group(0)
@@ -310,7 +318,24 @@ def _shield_izafat_devanagari(text: str) -> Tuple[str, List[Dict[str, str]]]:
             })
         return linked
 
-    return _IZAFAT_DYN_RE.sub(_rep_iz, text), notes
+    def _rep_atf(m: re.Match) -> str:
+        full = m.group(0)
+        left, right = m.group(1), m.group(2)
+        if left[-1] in _NO_LINK_FINAL:
+            return full
+        linked = f"{left}ो-{right}"
+        if linked != full:
+            notes.append({
+                "original": full,
+                "corrected": linked,
+                "category": "izafat",
+                "rule_note": "Dynamic Atf (-ओ- → -ो-): Smooth poetic conjunction",
+            })
+        return linked
+
+    out = _IZAFAT_DYN_RE.sub(_rep_iz, text)
+    out = _ATF_DYN_RE.sub(_rep_atf, out)
+    return out, notes
 
 
 _PUA_DIGITS = ("\uE00A", "\uE00B", "\uE00C", "\uE00D")

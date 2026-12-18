@@ -20,12 +20,15 @@ exports/*.mp4
 exports/*.png
 exports/*.jpg
 data/saas_local_store.json
+data/agent_style_memory.json
 static/output/*.mp3
 static/output/*.mp4
 data/previews/*.mp3
 data/previews/*.wav
 data/conditioned_voices/
 data/voice_latents/
+data/rvc_models/
+tools/rvc/
 temp/
 outputs/
 *.mp3

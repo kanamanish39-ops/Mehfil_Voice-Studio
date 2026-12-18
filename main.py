@@ -343,6 +343,7 @@ class SynthesizeRequest(BaseModel):
     script_mode: Optional[str] = None
     poet_handle: Optional[str] = None
     flow_director_enabled: Optional[bool] = True
+    performance_mode: Optional[str] = "auto"
     accepted_spelling_fixes: Optional[Dict[str, str]] = None
     rejected_spelling_words: Optional[List[str]] = None
     apply_medium_spelling_ids: Optional[List[str]] = None
@@ -353,10 +354,17 @@ class AnalyzePoeticFlowRequest(BaseModel):
     voice: Optional[str] = "pandit_madhur"
     emotion: Optional[str] = "neutral"
     emotion_intensity: Optional[str] = "balanced"
+    performance_mode: Optional[str] = "auto"
     flow_director_enabled: Optional[bool] = True
     accepted_spelling_fixes: Optional[Dict[str, str]] = None
     rejected_spelling_words: Optional[List[str]] = None
     apply_medium_spelling_ids: Optional[List[str]] = None
+
+
+class AgentFeedbackRequest(BaseModel):
+    voice_id: str
+    feedback: str
+    performance_mode: Optional[str] = "poetry"
 
 
 class TransliterateRequest(BaseModel):
@@ -1380,14 +1388,24 @@ async def _execute_recitation(
         except Exception:
             pass
 
+        from backend.agent_style_learner import detect_performance_genre, get_agent_style_profile
+
         flow_enabled = True if req.flow_director_enabled is None else bool(req.flow_director_enabled)
         is_kavya = is_kavya_persona(resolved_voice_meta)
         is_kavya_sig_voice = str(resolved_voice_meta.get("id") or "") == "veena-kavya"
         flow_input_script = effective_script if _pre_meta.get("hinglish_mapped") else (healer_res["healed_script"] or effective_script)
 
+        req_perf_mode = str(req.performance_mode or "auto").strip().lower()
+        genre_info = detect_performance_genre(flow_input_script, requested_mode=req_perf_mode)
+        resolved_perf_mode = genre_info["mode"]
+        agent_style_profile = get_agent_style_profile(
+            str(resolved_voice_meta.get("id") or req.voice or "pandit_madhur"),
+            mode=resolved_perf_mode,
+        )
+
         eff_soundscape = req.soundscape_id or "khamoshi"
         eff_bgm_vol = req.soundscape_volume if req.soundscape_volume is not None else 45.0
-        if is_kavya_sig_voice:
+        if is_kavya_sig_voice and resolved_perf_mode != "storytelling":
             from backend.kavya_director_prompt import get_kavya_recitation_style_preset, resolve_kavya_recitation_style
             from backend.kavya_recitation_director import plan_kavya_recitation
             eff_reciter_style = resolve_kavya_recitation_style(req.reciter_style)
@@ -1409,6 +1427,8 @@ async def _execute_recitation(
             effective_script = k_dir_plan["normalized_script"] or effective_script
             flow_plan = {
                 "poem_structure": k_dir_plan["poem_form"],
+                "performance_mode": "poetry",
+                "genre_info": genre_info,
                 "line_count": k_dir_plan["line_count"],
                 "stanza_count": k_dir_plan["stanza_count"],
                 "lines": k_dir_plan["lines"],
@@ -1430,8 +1450,10 @@ async def _execute_recitation(
                 emotion_key=req.emotion or "neutral",
                 emotion_intensity=req.emotion_intensity or "balanced",
                 is_kavya=is_kavya,
+                performance_mode=resolved_perf_mode,
+                agent_style_profile=agent_style_profile,
             )
-            if flow_enabled:
+            if flow_enabled or resolved_perf_mode == "storytelling":
                 units = build_flow_recitation_units(flow_plan)
             else:
                 units = parse_poetic_meter_units(
@@ -1440,8 +1462,12 @@ async def _execute_recitation(
                     emotion_key=req.emotion or "neutral",
                     intensity_key=req.emotion_intensity or "balanced",
                 )
-            eff_speed_param = float(req.speed) if ("speed" in fields_set and req.speed is not None) else 1.0
-            eff_pitch_param = int(req.pitch) if ("pitch" in fields_set and req.pitch is not None) else 0
+            if is_kavya_sig_voice:
+                eff_speed_param = float(req.speed) if ("speed" in fields_set and req.speed is not None) else 0.91
+                eff_pitch_param = int(req.pitch) if ("pitch" in fields_set and req.pitch is not None) else 4
+            else:
+                eff_speed_param = float(req.speed) if ("speed" in fields_set and req.speed is not None) else 1.0
+                eff_pitch_param = int(req.pitch) if ("pitch" in fields_set and req.pitch is not None) else 0
         if not units or not any(u["type"] == "phrase" for u in units):
             raise HTTPException(status_code=400, detail="No readable poetic lines found in script.")
 
@@ -1485,6 +1511,8 @@ async def _execute_recitation(
             spelling_override_signature=spelling_sig,
             mehfil_emphasis=eff_mehfil_emphasis if not is_kavya_mehfil else False,
             kavya_director_meta=kavya_director_meta if not is_kavya_mehfil else None,
+            performance_mode=resolved_perf_mode,
+            agent_style_profile=agent_style_profile,
         )
 
         filename = output_path.name
@@ -1570,9 +1598,10 @@ async def _execute_recitation(
 @app.post("/api/poetry/analyze-flow")
 async def api_analyze_poetic_flow(req: AnalyzePoeticFlowRequest):
     """
-    Runs Stage A (Contextual Spelling Healer) and Stage B (Holistic Poetic Flow Director)
-    immediately for the Auto-Healed Spelling interactive strip & Poetic Flow Map preview.
+    Runs Stage A (Contextual Spelling Healer) and Stage B (Holistic Poetic & Storytelling Flow Director)
+    immediately for the Auto-Healed Spelling interactive strip & Poetic/Story Flow Map preview.
     """
+    from backend.agent_style_learner import detect_performance_genre, get_agent_style_profile
     from backend.poetic_flow_director import heal_poetic_spelling, plan_poetic_flow
     from backend.poetry_voice_trainer import is_kavya_persona
 
@@ -1584,19 +1613,68 @@ async def api_analyze_poetic_flow(req: AnalyzePoeticFlowRequest):
         honor_memory=True,
     )
     is_kavya = is_kavya_persona(req.voice or "")
+    target_script = healer["healed_script"] or (req.script or "")
+    genre_info = detect_performance_genre(target_script, requested_mode=req.performance_mode or "auto")
+    agent_style_profile = get_agent_style_profile(req.voice or "pandit_madhur", mode=genre_info["mode"])
     flow_plan = plan_poetic_flow(
-        healer["healed_script"] or (req.script or ""),
+        target_script,
         emotion_key=req.emotion or "neutral",
         emotion_intensity=req.emotion_intensity or "balanced",
         is_kavya=is_kavya,
+        performance_mode=genre_info["mode"],
+        agent_style_profile=agent_style_profile,
     )
     return {
         "success": True,
         "healing": healer,
         "flow_plan": flow_plan,
+        "performance_mode": genre_info["mode"],
+        "genre_info": genre_info,
+        "agent_mastery": agent_style_profile,
         "kavya_locked": is_kavya,
         "flow_director_enabled": True if req.flow_director_enabled is None else bool(req.flow_director_enabled),
     }
+
+
+@app.get("/api/agents/mastery")
+async def api_get_agents_mastery():
+    """Returns Poetry & Storytelling self-learning mastery profiles for every voice agent."""
+    from fastapi.responses import JSONResponse
+    from backend.agent_style_learner import get_all_agents_mastery
+    from backend.services.auth_guard import NO_STORE_HEADERS
+
+    return JSONResponse(
+        content={"success": True, "agents": get_all_agents_mastery()},
+        headers=NO_STORE_HEADERS,
+    )
+
+
+@app.post("/api/agents/feedback")
+async def api_post_agent_feedback(req: AgentFeedbackRequest, request: Request):
+    """Applies 1-click creator reinforcement feedback to tune a specific agent's poetry/storytelling craft."""
+    from fastapi.responses import JSONResponse
+    from backend.agent_style_learner import apply_user_style_feedback
+    from backend.services.auth_guard import NO_STORE_HEADERS, assert_same_origin, is_production_auth_enforced, require_auth
+    from backend.tts_engine import invalidate_tts_audio_cache
+
+    assert_same_origin(request)
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_auth, request)
+
+    try:
+        updated = apply_user_style_feedback(
+            req.voice_id,
+            req.feedback,
+            mode=req.performance_mode or "poetry",
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve), headers=NO_STORE_HEADERS)
+
+    invalidate_tts_audio_cache(reason=f"agent_style_feedback:{updated['agent_id']}")
+    return JSONResponse(
+        content={"success": True, "mastery": updated},
+        headers=NO_STORE_HEADERS,
+    )
 
 
 @app.post("/api/transliterate")
