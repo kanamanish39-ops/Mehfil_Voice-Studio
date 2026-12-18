@@ -182,6 +182,15 @@ def test_frontend_static_integrity():
     for dead_fn in ("prepareScript", "quickFavAndStart", "setVoiceFilter", "togglePinVoice", "updateSoundscapePillUI"):
         assert dead_fn not in js_fns, f"Dead JS function still present: {dead_fn}"
 
+    # Bilingual UI copy (EN + Hindi) parity check
+    assert 'id="uiLangBtnEn"' in html and 'id="uiLangBtnHi"' in html, "Missing EN/Hindi UI toggle buttons"
+    assert "setUiLanguage" in js_fns, "Missing setUiLanguage() in app.js"
+    i18n_keys = set(re.findall(r'data-i18n(?:-placeholder)?="([A-Za-z0-9_]+)"', html))
+    assert len(i18n_keys) >= 40, f"Expected >=40 bilingual UI keys, found {len(i18n_keys)}"
+    for key in i18n_keys:
+        matches = re.findall(rf"\b{re.escape(key)}\s*:", js)
+        assert len(matches) >= 2, f"Missing EN or HI translation for i18n key '{key}' (found {len(matches)})"
+
 
 def run_all():
     tests = [

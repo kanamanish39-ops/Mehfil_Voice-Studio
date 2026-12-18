@@ -223,6 +223,40 @@ button, [role="button"], label[for], select, summary {
   background: var(--sepia-primary);
 }
 
+/* Bilingual UI Microcopy Switcher (EN | हिंदी) */
+.ui-lang-switch {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(244, 231, 208, 0.9);
+  border: 1px solid #CFB186;
+  border-radius: 0.7rem;
+  padding: 2px;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.ui-lang-btn {
+  min-block-size: 32px;
+  padding: 0.2rem 0.6rem;
+  border-radius: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--ink-espresso);
+  transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.ui-lang-btn:hover {
+  color: var(--sepia-primary);
+}
+
+.ui-lang-btn.is-active {
+  background: linear-gradient(180deg, #9A3B18 0%, #7E2D10 100%);
+  color: #FFFDF8;
+  box-shadow: 0 2px 5px rgba(126, 45, 16, 0.25);
+}
+
 /* ==========================================================================
    3-Column Responsive Illuminated Workspace Grid
    ========================================================================== */

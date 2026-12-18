@@ -71,6 +71,268 @@ let pinnedVoiceIds = []; // Backward compatible alias for mehfil_fav_voices
 let currentAudioUrl = "";
 let currentRecitedText = "";
 let currentRecitedScriptMode = "hindi";
+let currentUiLang = "hi"; // 'en' | 'hi'
+
+// Bilingual UI Copy / Microcopy Dictionary (English + Hindi)
+const UI_COPY = {
+  en: {
+    brandTagline: "Mehfil • Hindi, Urdu & Hinglish Taht-ul-Lafz Studio",
+    navStudio: "Studio",
+    navVoices: "Voices",
+    navDrafts: "Drafts",
+    navSaved: "Saved",
+    mobileNavStudio: "✍️ Studio",
+    mobileNavVoices: "🎙️ Voices",
+    mobileNavDrafts: "📜 Drafts",
+    recentDraftsTitle: "Recent Drafts",
+    newDraftBtn: "+ New",
+    quickTemplatesLabel: "Quick Templates",
+    templateHinglish: "🔤 Hinglish",
+    templateGhazal: "🕯️ Ghazal",
+    composerTitle: "New Ghazal — Draft",
+    syncingLabel: "⚡ Syncing...",
+    favShort: "★ Fav",
+    clearBtn: "Clear",
+    tabText: "Text",
+    tabPreview: "Preview",
+    tabHistory: "History",
+    hinglishInputTitle: "Hinglish Input",
+    hinglishAutoConvert: "Auto-Converting Live",
+    rawInputPlaceholder: "Write or paste your shayari in Hindi, Urdu, or Roman Hinglish (e.g. khamoshi mein bhi ek ghazal chhupi hoti hai)...",
+    cardBgLabel: "Card BG:",
+    uploadBgBtn: "🖼️ + Upload BG",
+    poetHandleLabel: "✒️ Poet / Handle:",
+    poetHandlePlaceholder: "@handle or pen name",
+    previewCardTitle: "Instagram Post & 9:16 Reel Preview",
+    previewCardDesc: "Choose your background theme or upload your own photo above. Your live Hindi, Urdu, or Hinglish text and poet handle render automatically on exported 1080×1350 PNG cards and 1080×1920 MP4 Reels.",
+    downloadIgPngBtn: "🖼️ Download IG Post (.PNG)",
+    openReelStageBtn: "🎬 Open Reel & Stage",
+    historyPrompt: "Tap any saved draft below to restore it into the editor immediately:",
+    sampleBtn: "Sample (2 Lines)",
+    reciteMasterBtn: "🎙️ Recite & Master MP3",
+    rightPanelTitle: "Voice & Emotion",
+    voiceLabel: "Voice",
+    exploreAllVoices: "Explore all voices →",
+    moodLabel: "Mood (Feeling)",
+    moodNeutral: "Neutral",
+    moodSad: "Sad",
+    moodRomantic: "Romantic",
+    moodCalm: "Sufi",
+    allEmotionsSummary: "🎭 All 12 Emotions & Intensity",
+    intensityLabel: "Intensity:",
+    intensitySubtle: "Subtle",
+    intensityBalanced: "Balanced",
+    intensityExpressive: "Expressive",
+    tempoLabel: "Tempo (Speed)",
+    accRecitationTitle: "Recitation (Pronunciation)",
+    pitchLabel: "🎵 Pitch (Depth)",
+    pitchDeep: "-5Hz (Deep)",
+    pitchBright: "+5Hz (Bright)",
+    talaffuzNote: "Urdu Nuqta & Hindi Talaffuz rules run automatically before recitation. After reciting, open Stage to fine-tune any individual word.",
+    accPauseBgmTitle: "Pauses & Soundscape",
+    bgmSectionLabel: "Ambient Soundscape (BGM)",
+    testBgmBtn: "Test BGM",
+    autoDuckLabel: "⚡ Duck -4.5dB",
+    bgmLevelLabel: "BGM Level",
+    voicesGalleryTitle: "🎙️ Studio Voices Roster",
+    addYourVoiceBtn: "+ Add Your Voice",
+    syncBtn: "Sync",
+    backToStudioBtn: "← Back to Studio",
+    voiceSearchPlaceholder: "Search Kavya, Swara, Madhur, Agastya, Jay, Urdu, Hinglish...",
+    filterGenderLabel: "Gender:",
+    filterLangLabel: "Lang:",
+    filterAll: "All",
+    filterMale: "Male",
+    filterFemale: "Female",
+    filterHindi: "Hindi",
+    filterUrdu: "Urdu",
+    filterHinglish: "Hinglish",
+    stageReelBtn: "🎬 Stage / Reel",
+    downloadMp3Btn: "Download MP3",
+    stageModalTitle: "🎙️ Master Recitation Stage (Ready)",
+    favoritesDialogTitle: "Saved Studio Favorites",
+    favoritesDialogDesc: "One ★ Favorite per category (Background Soundscape, Voice & Engine, Mood / Emotion).",
+    clearAllBtn: "Clear All",
+    applyTopPicksBtn: "Apply Top Picks",
+    closeBtn: "Close",
+    readyBadge: "Ready • Tap ▶ or Recite",
+    hinglishIdleBadge: "Hinglish → हिंदी / اردو",
+    hinglishHindiActive: "Hinglish → Hindi Active",
+    hinglishUrduActive: "Hinglish → Urdu Active",
+    hinglishModeActive: "Hinglish Mode Active",
+    syncedVoicesPrefix: "Synced •",
+    voicesUnit: "Voices",
+    myPicksPrefix: "My Picks",
+    favsPrefix: "Favs",
+    needGenerateToast: "Please click 'Recite & Master MP3' first to generate your downloadable MP3.",
+    hinglishToast: "Hinglish → Hindi & Urdu live conversion active!",
+    langSwitchedToast: "Interface switched to English"
+  },
+  hi: {
+    brandTagline: "महफ़िल • हिंदी, उर्दू व हिंग्लिश शायरी स्टूडियो",
+    navStudio: "स्टूडियो",
+    navVoices: "आवाज़ें",
+    navDrafts: "ड्राफ्ट्स",
+    navSaved: "सहेजे गए",
+    mobileNavStudio: "✍️ स्टूडियो",
+    mobileNavVoices: "🎙️ आवाज़ें",
+    mobileNavDrafts: "📜 ड्राफ्ट्स",
+    recentDraftsTitle: "हाल के ड्राफ्ट",
+    newDraftBtn: "+ नया",
+    quickTemplatesLabel: "त्वरित नमूने",
+    templateHinglish: "🔤 हिंग्लिश",
+    templateGhazal: "🕯️ ग़ज़ल",
+    composerTitle: "नई ग़ज़ल — ड्राफ्ट",
+    syncingLabel: "⚡ सिंक हो रहा है...",
+    favShort: "★ पसंदीदा",
+    clearBtn: "साफ़ करें",
+    tabText: "लेखन",
+    tabPreview: "पूर्वावलोकन",
+    tabHistory: "इतिहास",
+    hinglishInputTitle: "हिंग्लिश लेखन",
+    hinglishAutoConvert: "लाइव रूपांतरण चालू",
+    rawInputPlaceholder: "अपनी शायरी यहाँ लिखें या हिंग्लिश टाइप करें (जैसे: khamoshi mein bhi ek ghazal chhupi hoti hai)...",
+    cardBgLabel: "कार्ड पृष्ठभूमि:",
+    uploadBgBtn: "🖼️ + फोटो लगाएँ",
+    poetHandleLabel: "✒️ शायर / हैंडल:",
+    poetHandlePlaceholder: "@हैंडल या उपनाम",
+    previewCardTitle: "इंस्टाग्राम पोस्ट व 9:16 रील पूर्वावलोकन",
+    previewCardDesc: "ऊपर अपनी पसंद की पृष्ठभूमि चुनें या अपनी फ़ोटो अपलोड करें। आपकी हिंदी, उर्दू या हिंग्लिश शायरी और शायर का नाम 1080×1350 PNG व 1080×1920 MP4 रील पर स्वतः दिखेगा।",
+    downloadIgPngBtn: "🖼️ पोस्ट डाउनलोड (.PNG)",
+    openReelStageBtn: "🎬 रील व मंच खोलें",
+    historyPrompt: "संपादक में खोलने के लिए नीचे किसी भी सहेजे ड्राफ्ट पर टैप करें:",
+    sampleBtn: "नमूना (2 पंक्तियाँ)",
+    reciteMasterBtn: "🎙️ सस्वर पाठ व MP3 बनाएँ",
+    rightPanelTitle: "आवाज़ और एहसास",
+    voiceLabel: "आवाज़",
+    exploreAllVoices: "सभी आवाज़ें देखें →",
+    moodLabel: "मूड (एहसास)",
+    moodNeutral: "सादा",
+    moodSad: "दर्दभरा",
+    moodRomantic: "रोमांटिक",
+    moodCalm: "सूफ़ियाना",
+    allEmotionsSummary: "🎭 सभी 12 भाव व तीव्रता",
+    intensityLabel: "तीव्रता:",
+    intensitySubtle: "कोमल",
+    intensityBalanced: "संतुलित",
+    intensityExpressive: "भावपूर्ण",
+    tempoLabel: "गति (Tempo)",
+    accRecitationTitle: "अभिवाचन (उच्चारण)",
+    pitchLabel: "🎵 स्वर-पिच (गंभीरता)",
+    pitchDeep: "-5Hz (गंभीर)",
+    pitchBright: "+5Hz (मधुर)",
+    talaffuzNote: "उर्दू नुक़्ता और हिंदी तलफ़्फ़ुज़ नियम स्वतः लागू होते हैं। पाठ के बाद मंच (Stage) खोलकर किसी भी शब्द का उच्चारण सुधार सकते हैं।",
+    accPauseBgmTitle: "ठहराव (Pause) व संगीत",
+    bgmSectionLabel: "संगीत वातावरण (BGM)",
+    testBgmBtn: "संगीत सुनें",
+    autoDuckLabel: "⚡ ऑटो-डक -4.5dB",
+    bgmLevelLabel: "संगीत स्तर",
+    voicesGalleryTitle: "🎙️ स्टूडियो आवाज़ें चुनें",
+    addYourVoiceBtn: "+ अपनी आवाज़ जोड़ें",
+    syncBtn: "सिंक",
+    backToStudioBtn: "← स्टूडियो पर लौटें",
+    voiceSearchPlaceholder: "काव्या, स्वरा, मधुर, अगस्त्य, जय, उर्दू, हिंग्लिश खोजें...",
+    filterGenderLabel: "लिंग:",
+    filterLangLabel: "भाषा:",
+    filterAll: "सभी",
+    filterMale: "पुरुष",
+    filterFemale: "महिला",
+    filterHindi: "हिंदी",
+    filterUrdu: "उर्दू",
+    filterHinglish: "हिंग्लिश",
+    stageReelBtn: "🎬 मंच / रील",
+    downloadMp3Btn: "MP3 डाउनलोड",
+    stageModalTitle: "🎙️ सस्वर पाठ मंच (शायरी तैयार है)",
+    favoritesDialogTitle: "सहेजे गए पसंदीदा",
+    favoritesDialogDesc: "प्रत्येक श्रेणी (संगीत, आवाज़, भाव) में एक ★ पसंदीदा सहेजा जाता है।",
+    clearAllBtn: "सभी हटाएँ",
+    applyTopPicksBtn: "पसंदीदा लागू करें",
+    closeBtn: "बंद करें",
+    readyBadge: "तैयार • ▶ दबाएँ या पाठ करें",
+    hinglishIdleBadge: "हिंग्लिश → हिंदी / اردو",
+    hinglishHindiActive: "हिंग्लिश → हिंदी सक्रिय",
+    hinglishUrduActive: "हिंग्लिश → उर्दू सक्रिय",
+    hinglishModeActive: "हिंग्लिश मोड सक्रिय",
+    syncedVoicesPrefix: "सिंक •",
+    voicesUnit: "आवाज़ें",
+    myPicksPrefix: "मेरी पसंद",
+    favsPrefix: "पसंदीदा",
+    needGenerateToast: "MP3 डाउनलोड करने से पहले कृपया 'सस्वर पाठ व MP3 बनाएँ' पर क्लिक करें।",
+    hinglishToast: "हिंग्लिश → हिंदी व उर्दू लाइव रूपांतरण चालू!",
+    langSwitchedToast: "इंटरफ़ेस भाषा हिंदी में बदल दी गई"
+  }
+};
+
+function tUi(key) {
+  const pack = UI_COPY[currentUiLang] || UI_COPY.hi;
+  return pack[key] || UI_COPY.en[key] || key;
+}
+
+function initUiLanguage() {
+  let saved = "hi";
+  try {
+    const stored = localStorage.getItem("mehfil_ui_lang");
+    if (stored === "en" || stored === "hi") saved = stored;
+  } catch (e) {}
+  setUiLanguage(saved, { silent: true });
+}
+
+function setUiLanguage(lang, opts = {}) {
+  const safeLang = (lang === "en") ? "en" : "hi";
+  currentUiLang = safeLang;
+  try {
+    localStorage.setItem("mehfil_ui_lang", safeLang);
+  } catch (e) {}
+
+  document.documentElement.lang = safeLang;
+
+  const btnEn = document.getElementById("uiLangBtnEn");
+  const btnHi = document.getElementById("uiLangBtnHi");
+  if (btnEn) {
+    btnEn.classList.toggle("is-active", safeLang === "en");
+    btnEn.setAttribute("aria-pressed", safeLang === "en" ? "true" : "false");
+  }
+  if (btnHi) {
+    btnHi.classList.toggle("is-active", safeLang === "hi");
+    btnHi.setAttribute("aria-pressed", safeLang === "hi" ? "true" : "false");
+  }
+
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    const key = el.getAttribute("data-i18n");
+    if (key) el.textContent = tUi(key);
+  });
+
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+    const key = el.getAttribute("data-i18n-placeholder");
+    if (key) el.setAttribute("placeholder", tUi(key));
+  });
+
+  // Sync dynamic counters & badges
+  updateScriptCounters();
+  renderRecentDrafts();
+  updateHinglishTargetUI();
+  syncIlluminatedCoupletCard();
+  updateVoiceFilterButtonsUI();
+
+  const vcBadge = document.getElementById("voiceCountBadge");
+  if (vcBadge && Array.isArray(allVoices) && allVoices.length > 0) {
+    vcBadge.innerText = `${tUi("syncedVoicesPrefix")} ${allVoices.length} ${tUi("voicesUnit")}`;
+  }
+
+  const favSoundLabel = document.getElementById("soundscapeFavFilterLabel");
+  if (favSoundLabel) {
+    favSoundLabel.innerText = `${tUi("favsPrefix")} (${mehfil_fav_bgms.length})`;
+  }
+
+  const miniBadge = document.getElementById("miniVoiceBadge");
+  if (miniBadge && !currentAudioUrl) {
+    miniBadge.innerText = tUi("readyBadge");
+  }
+
+  if (!opts.silent) {
+    showFavToast(tUi("langSwitchedToast"), true);
+  }
+}
 
 // Social Post & Reel Canvas State
 let postTheme = "parchment";           // 'parchment' | 'midnight' | 'mehfil' | 'custom'
@@ -377,6 +639,7 @@ document.addEventListener("DOMContentLoaded", () => {
   } else {
     loadSample('dard');
   }
+  initUiLanguage();
   syncIlluminatedCoupletCard();
   drawOrnateWaveform(0, null);
 });
@@ -631,8 +894,16 @@ function updateScriptCounters() {
 
   const sherEl = document.getElementById("sherCounter");
   const misraEl = document.getElementById("misraCounter");
-  if (sherEl) sherEl.innerText = `${sherCount} Sher${sherCount !== 1 ? 's' : ''} (शेर)`;
-  if (misraEl) misraEl.innerText = `${lineCount} Misra${lineCount !== 1 ? 's' : ''} (मिसरे)`;
+  if (sherEl) {
+    sherEl.innerText = currentUiLang === "hi"
+      ? `${sherCount} शेर`
+      : `${sherCount} Sher${sherCount !== 1 ? "s" : ""}`;
+  }
+  if (misraEl) {
+    misraEl.innerText = currentUiLang === "hi"
+      ? `${lineCount} मिसरे`
+      : `${lineCount} Misra${lineCount !== 1 ? "s" : ""}`;
+  }
 }
 
 // Config & API status
@@ -668,7 +939,7 @@ async function loadVoices(forceRefresh = false) {
     voicesList = allVoices;
 
     if (badge) {
-      badge.innerText = `Synced • ${allVoices.length} Voices`;
+      badge.innerText = `${tUi("syncedVoicesPrefix")} ${allVoices.length} ${tUi("voicesUnit")}`;
     }
 
     // Default to favorited voice, otherwise Madhur, then sync cleanly with active script
@@ -1024,7 +1295,7 @@ function updateVoiceFilterButtonsUI() {
   const myPicksBtn = document.getElementById("voiceMyPicksBtn");
   const myPicksLabel = document.getElementById("voiceMyPicksLabel");
   if (myPicksLabel) {
-    myPicksLabel.innerText = `My Picks (${mehfil_fav_voices.length})`;
+    myPicksLabel.innerText = `${tUi("myPicksPrefix")} (${mehfil_fav_voices.length})`;
   }
   if (myPicksBtn) {
     if (voiceMyPicksOnly) {
@@ -1563,18 +1834,22 @@ function updateHinglishTargetUI() {
       : (target === "hinglish" ? "● Hinglish Active" : "● Hindi Active");
   }
 
-  const nextLabelMap = { hindi: "Urdu", urdu: "Hinglish", hinglish: "Hindi" };
-  const capMap = { hindi: "Hindi", urdu: "Urdu", hinglish: "Hinglish" };
-  const nextName = nextLabelMap[target] || "Urdu";
+  const nextLabelMap = currentUiLang === "hi"
+    ? { hindi: "उर्दू", urdu: "हिंग्लिश", hinglish: "हिंदी" }
+    : { hindi: "Urdu", urdu: "Hinglish", hinglish: "Hindi" };
+  const capMap = currentUiLang === "hi"
+    ? { hindi: "हिंदी", urdu: "उर्दू", hinglish: "हिंग्लिश" }
+    : { hindi: "Hindi", urdu: "Urdu", hinglish: "Hinglish" };
+  const nextName = nextLabelMap[target] || (currentUiLang === "hi" ? "उर्दू" : "Urdu");
 
   const shiftLabel = document.getElementById("hinglishShiftBtnLabel");
   if (shiftLabel) {
-    shiftLabel.innerText = `Shift to ${nextName}`;
+    shiftLabel.innerText = currentUiLang === "hi" ? `${nextName} में बदलें` : `Shift to ${nextName}`;
   }
 
   const quickShiftLabel = document.getElementById("hinglishQuickShiftLabel");
   if (quickShiftLabel) {
-    quickShiftLabel.innerText = `Shift: ${capMap[target]} ➔ ${nextName}`;
+    quickShiftLabel.innerText = `${capMap[target]} ➔ ${nextName}`;
   }
 
   syncSplitEditorTypography();
@@ -1720,6 +1995,13 @@ function saveRawScriptDraft(text) {
 
 function _formatHindiRelativeTime(updatedAt) {
   const diffMins = Math.max(0, Math.round((Date.now() - Number(updatedAt || Date.now())) / 60000));
+  if (currentUiLang === "en") {
+    if (diffMins < 1) return "Just now";
+    if (diffMins < 60) return `${diffMins} min ago`;
+    const hrs = Math.round(diffMins / 60);
+    if (hrs < 24) return `${hrs} hr ago`;
+    return new Date(updatedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  }
   if (diffMins < 1) return "अभी-अभी";
   if (diffMins < 60) return `${diffMins} मिनट पहले`;
   const hrs = Math.round(diffMins / 60);
@@ -1876,7 +2158,7 @@ function toggleOrTryHinglishConverter() {
   } else {
     loadSample("hinglish");
     setComposerTab("text");
-    showFavToast("Hinglish → हिंदी & اردو live conversion active!", true);
+    showFavToast(tUi("hinglishToast"), true);
   }
 }
 
@@ -1895,17 +2177,17 @@ function syncIlluminatedCoupletCard() {
     if (hinglishTargetLang === "urdu") {
       activeText = (document.getElementById("convertedUrduText")?.value || "").trim() || rawText;
       isUrdu = true;
-      if (statusBadge) statusBadge.textContent = "Hinglish → اردو Active";
+      if (statusBadge) statusBadge.textContent = tUi("hinglishUrduActive");
     } else if (hinglishTargetLang === "hinglish") {
       activeText = (document.getElementById("convertedHinglishText")?.value || "").trim() || rawText;
-      if (statusBadge) statusBadge.textContent = "Hinglish Mode Active";
+      if (statusBadge) statusBadge.textContent = tUi("hinglishModeActive");
     } else {
       activeText = (document.getElementById("convertedHindiText")?.value || "").trim() || rawText;
-      if (statusBadge) statusBadge.textContent = "Hinglish → हिंदी Active";
+      if (statusBadge) statusBadge.textContent = tUi("hinglishHindiActive");
     }
   } else {
     isUrdu = /[\u0600-\u06FF]/.test(rawText) && !/[\u0900-\u097F]/.test(rawText);
-    if (statusBadge) statusBadge.textContent = "Hinglish → हिंदी / اردو";
+    if (statusBadge) statusBadge.textContent = tUi("hinglishIdleBadge");
   }
 
   if (display) {
@@ -1982,7 +2264,7 @@ function onOrnateWaveformSeek(event) {
 function onDownloadClickGuard(event) {
   if (!currentAudioUrl) {
     event.preventDefault();
-    showErrorToast("Please click 'Recite & Master MP3' first to generate your downloadable MP3.");
+    showErrorToast(tUi("needGenerateToast"));
     return false;
   }
   return true;

@@ -40,7 +40,7 @@
       }
     }
   </script>
-  <link rel="stylesheet" href="/static/style.css?v=14.0">
+  <link rel="stylesheet" href="/static/style.css?v=14.1">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -164,7 +164,7 @@
             <h1 class="font-serif-brand italic font-bold text-base sm:text-xl md:text-2xl tracking-tight text-[#2A1B12] leading-tight truncate">
               Mehfil Voice Studio
             </h1>
-            <p class="text-[10px] text-[#765B46] font-mono hidden md:block truncate">
+            <p data-i18n="brandTagline" class="text-[10px] text-[#765B46] font-mono hidden md:block truncate">
               महफ़िल • Hindi, Urdu &amp; Hinglish Taht-ul-Lafz Studio
             </p>
           </div>
@@ -172,44 +172,54 @@
 
         <!-- Vertical Hairline + Primary Nav Tabs (Studio | Voices | Drafts on <xl) -->
         <nav aria-label="Primary Studio Navigation" class="hidden sm:flex items-center gap-1 sm:gap-2 pl-3 sm:pl-4 ml-1 border-l border-[#C9A777]/65">
-          <button type="button" id="navTabStudio" onclick="setStudioNavView('studio')" class="nav-tab-btn is-active">
+          <button type="button" id="navTabStudio" onclick="setStudioNavView('studio')" data-i18n="navStudio" class="nav-tab-btn is-active">
             Studio
           </button>
-          <button type="button" id="navTabVoices" onclick="setStudioNavView('voices')" class="nav-tab-btn">
+          <button type="button" id="navTabVoices" onclick="setStudioNavView('voices')" data-i18n="navVoices" class="nav-tab-btn">
             Voices
           </button>
-          <button type="button" id="navTabDrafts" onclick="setStudioNavView('drafts')" class="nav-tab-btn xl:hidden">
+          <button type="button" id="navTabDrafts" onclick="setStudioNavView('drafts')" data-i18n="navDrafts" class="nav-tab-btn xl:hidden">
             Drafts
           </button>
         </nav>
       </div>
 
-      <!-- Right: Voice Sync Badge (md+) + Saved Favorites Action -->
-      <div class="flex items-center gap-2 sm:gap-3 shrink-0">
-        <div id="registryStatusBadge" class="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FAF3E5]/90 border border-[#CFB186] text-[11px] font-mono text-[#765B46]">
+      <!-- Right: Voice Sync Badge (lg+) + EN/हिंदी UI Language Toggle + Saved Favorites Action -->
+      <div class="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        <div id="registryStatusBadge" class="hidden xl:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FAF3E5]/90 border border-[#CFB186] text-[11px] font-mono text-[#765B46]">
           <span class="w-2 h-2 rounded-full bg-[#B07228]"></span>
           <span id="voiceCountBadge">Synced • 21 Voices</span>
         </div>
 
+        <!-- UI Copy Language Switcher (English / हिंदी) -->
+        <div class="ui-lang-switch" role="group" aria-label="Choose UI Language">
+          <button type="button" id="uiLangBtnEn" onclick="setUiLanguage('en')" aria-pressed="false" title="Switch interface language to English" class="ui-lang-btn font-mono">
+            EN
+          </button>
+          <button type="button" id="uiLangBtnHi" onclick="setUiLanguage('hi')" aria-pressed="true" title="इंटरफ़ेस भाषा हिंदी में बदलें" class="ui-lang-btn poetry-font is-active">
+            हिंदी
+          </button>
+        </div>
+
         <button type="button" id="quickFavMenuBtn" onclick="openFavoritesDialog()" title="View Saved Favorites (Alt+F)"
-          class="min-h-[38px] px-3 sm:px-3.5 py-1.5 rounded-xl bg-[#FAF3E5]/90 hover:bg-[#FFFDF8] text-[#2A1B12] hover:text-[#8C3515] border border-[#CFB186] hover:border-[#8C3515]/60 font-serif-brand font-semibold transition text-sm flex items-center gap-1.5 shadow-xs cursor-pointer">
+          class="min-h-[38px] px-2.5 sm:px-3.5 py-1.5 rounded-xl bg-[#FAF3E5]/90 hover:bg-[#FFFDF8] text-[#2A1B12] hover:text-[#8C3515] border border-[#CFB186] hover:border-[#8C3515]/60 font-serif-brand font-semibold transition text-xs sm:text-sm flex items-center gap-1 sm:gap-1.5 shadow-xs cursor-pointer">
           <span class="text-[#B07228] text-base leading-none">☆</span>
-          <span>Saved</span>
+          <span data-i18n="navSaved">Saved</span>
         </button>
       </div>
     </div>
 
     <!-- Compact Mobile Navigation Strip (< 640px: Studio | Voices | Drafts) -->
     <nav aria-label="Mobile Studio Navigation" class="sm:hidden grid grid-cols-3 gap-1.5 mt-2 pt-2 border-t border-[#CFB186]/50">
-      <button type="button" id="mobileNavStudio" onclick="setStudioNavView('studio')"
+      <button type="button" id="mobileNavStudio" onclick="setStudioNavView('studio')" data-i18n="mobileNavStudio"
         class="min-h-[38px] rounded-lg text-xs font-serif-brand font-bold transition cursor-pointer bg-[#8C3515] text-[#FFFDF8] shadow-xs">
         ✍️ Studio
       </button>
-      <button type="button" id="mobileNavVoices" onclick="setStudioNavView('voices')"
+      <button type="button" id="mobileNavVoices" onclick="setStudioNavView('voices')" data-i18n="mobileNavVoices"
         class="min-h-[38px] rounded-lg text-xs font-serif-brand font-semibold transition cursor-pointer bg-[#FAF3E5] text-[#4C3526] border border-[#CFB186]">
         🎙️ Voices
       </button>
-      <button type="button" id="mobileNavDrafts" onclick="setStudioNavView('drafts')"
+      <button type="button" id="mobileNavDrafts" onclick="setStudioNavView('drafts')" data-i18n="mobileNavDrafts"
         class="min-h-[38px] rounded-lg text-xs font-serif-brand font-semibold transition cursor-pointer bg-[#FAF3E5] text-[#4C3526] border border-[#CFB186]">
         📜 Drafts
       </button>
@@ -231,8 +241,8 @@
       <!-- =================================================================== -->
       <aside id="recentDraftsAside" class="studio-card p-3.5 sm:p-4 flex flex-col min-h-0">
         <div class="flex items-center justify-between gap-2">
-          <h2 class="font-serif-brand font-bold text-lg text-[#2A1B12] tracking-tight">Recent Drafts</h2>
-          <button type="button" onclick="startFreshDraft()" title="Start a new empty draft"
+          <h2 data-i18n="recentDraftsTitle" class="font-serif-brand font-bold text-lg text-[#2A1B12] tracking-tight">Recent Drafts</h2>
+          <button type="button" onclick="startFreshDraft()" data-i18n="newDraftBtn" title="Start a new empty draft"
             class="min-h-[30px] px-2.5 py-0.5 rounded-lg bg-[#FAF3E5] hover:bg-[#FFFDF8] border border-[#CFB186] text-[#8C3515] text-xs font-mono font-semibold cursor-pointer transition">
             + New
           </button>
@@ -248,13 +258,13 @@
 
         <!-- Quick Hinglish Showcase Preset Card inside Left Sidebar -->
         <div class="mt-3 pt-2.5 border-t border-[#CFB186]/60 space-y-1.5">
-          <div class="text-[11px] font-mono font-semibold text-[#765B46] uppercase tracking-wide">Quick Templates</div>
+          <div data-i18n="quickTemplatesLabel" class="text-[11px] font-mono font-semibold text-[#765B46] uppercase tracking-wide">Quick Templates</div>
           <div class="grid grid-cols-2 gap-1.5">
-            <button type="button" onclick="loadSampleAndFocus('hinglish')"
+            <button type="button" onclick="loadSampleAndFocus('hinglish')" data-i18n="templateHinglish"
               class="min-h-[34px] px-2 py-1 rounded-lg bg-[#FFFDF8] hover:bg-[#8C3515] text-[#4C3526] hover:text-[#FFFDF8] border border-[#CFB186] text-[11px] font-mono font-semibold transition cursor-pointer">
               🔤 Hinglish
             </button>
-            <button type="button" onclick="loadSampleAndFocus('ishq')"
+            <button type="button" onclick="loadSampleAndFocus('ishq')" data-i18n="templateGhazal"
               class="min-h-[34px] px-2 py-1 rounded-lg bg-[#FFFDF8] hover:bg-[#8C3515] text-[#4C3526] hover:text-[#FFFDF8] border border-[#CFB186] text-[11px] font-mono font-semibold transition cursor-pointer">
               🕯️ ग़ज़ल
             </button>
@@ -269,7 +279,7 @@
 
         <!-- Center Card Heading Row -->
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <h2 class="poetry-font font-bold text-xl sm:text-2xl text-[#2A1B12] leading-snug">
+          <h2 data-i18n="composerTitle" class="poetry-font font-bold text-xl sm:text-2xl text-[#2A1B12] leading-snug">
             नई ग़ज़ल — ड्राफ्ट
           </h2>
           <div class="flex items-center gap-1.5 flex-wrap justify-end">
@@ -279,12 +289,12 @@
             <span id="misraCounter" class="font-mono bg-[#F6EBDA] border border-[#CFB186] px-2 py-0.5 rounded-md text-[#4C3526] text-[11px] hidden sm:inline-block">
               0 Misras
             </span>
-            <span id="syncIndicator" class="hidden text-[11px] text-[#8C3515] font-mono animate-pulse font-semibold">⚡ Syncing...</span>
+            <span id="syncIndicator" data-i18n="syncingLabel" class="hidden text-[11px] text-[#8C3515] font-mono animate-pulse font-semibold">⚡ Syncing...</span>
             <button type="button" id="pasteFavBtn" onclick="openFavoritesDialog()" title="Saved Favorites (Alt+F)"
               class="min-h-[28px] text-[11px] text-[#B07228] hover:text-[#8C3515] px-2 py-0.5 rounded-md bg-[#FFFDF8] border border-[#CFB186] font-mono font-bold transition cursor-pointer hidden md:inline-flex items-center gap-1">
-              <span>★ Fav</span>
+              <span data-i18n="favShort">★ Fav</span>
             </button>
-            <button type="button" onclick="clearInput()" title="Clear Shayari"
+            <button type="button" onclick="clearInput()" data-i18n="clearBtn" title="Clear Shayari"
               class="min-h-[28px] text-xs text-[#765B46] hover:text-red-700 px-2 py-0.5 rounded-md hover:bg-[#F6EBDA] transition cursor-pointer font-mono">
               Clear
             </button>
@@ -298,13 +308,13 @@
         <!-- Text / Preview / History Tabs + Hinglish → Hindi / Urdu Conversion Controls -->
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="manuscript-segmented" role="tablist" aria-label="Composer View">
-            <button type="button" role="tab" id="composerTabText" aria-selected="true" onclick="setComposerTab('text')" class="manuscript-tab-btn is-active">
+            <button type="button" role="tab" id="composerTabText" aria-selected="true" onclick="setComposerTab('text')" data-i18n="tabText" class="manuscript-tab-btn is-active">
               Text
             </button>
-            <button type="button" role="tab" id="composerTabPreview" aria-selected="false" onclick="setComposerTab('preview')" class="manuscript-tab-btn">
+            <button type="button" role="tab" id="composerTabPreview" aria-selected="false" onclick="setComposerTab('preview')" data-i18n="tabPreview" class="manuscript-tab-btn">
               Preview
             </button>
-            <button type="button" role="tab" id="composerTabHistory" aria-selected="false" onclick="setComposerTab('history')" class="manuscript-tab-btn">
+            <button type="button" role="tab" id="composerTabHistory" aria-selected="false" onclick="setComposerTab('history')" data-i18n="tabHistory" class="manuscript-tab-btn">
               History
             </button>
           </div>
@@ -338,12 +348,12 @@
               <div id="hinglishSourceHeader" class="shayari-pane-header hidden min-h-[34px] items-center justify-between gap-2 px-3 py-1 bg-[#F4E5CA] border border-b-0 border-[#CFB186] rounded-t-xl shrink-0">
                 <span class="text-[11px] font-mono font-bold text-[#6E260D] flex items-center gap-1.5">
                   <span aria-hidden="true">🔤</span>
-                  <span>Hinglish Input</span>
+                  <span data-i18n="hinglishInputTitle">Hinglish Input</span>
                 </span>
-                <span class="text-[10px] font-mono text-[#765B46]">Auto-Converting Live</span>
+                <span data-i18n="hinglishAutoConvert" class="text-[10px] font-mono text-[#765B46]">Auto-Converting Live</span>
               </div>
               <label for="rawInput" class="sr-only">Paste Shayari in Hindi, Urdu, or Hinglish</label>
-              <textarea id="rawInput" rows="4"
+              <textarea id="rawInput" rows="4" data-i18n-placeholder="rawInputPlaceholder"
                 placeholder="अपनी शायरी यहाँ लिखें या Hinglish टाइप करें (e.g. khamoshi mein bhi ek ghazal chhupi hoti hai)..."
                 class="shayari-textarea poetry-editor w-full resize-y custom-scrollbar outline-none"></textarea>
             </div>
@@ -452,7 +462,7 @@
           <div class="bg-[#F6EBDA]/80 border border-[#CFB186] rounded-xl p-3 space-y-2.5">
             <div class="flex items-center justify-between gap-2 flex-wrap" role="group" aria-label="Post &amp; Reel Background Theme">
               <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="text-[11px] font-mono text-[#765B46] font-semibold uppercase tracking-wide">Card BG:</span>
+                <span data-i18n="cardBgLabel" class="text-[11px] font-mono text-[#765B46] font-semibold uppercase tracking-wide">Card BG:</span>
                 <button type="button" id="bgPreset-parchment" onclick="setPostBackgroundTheme('parchment')" aria-pressed="true"
                   class="post-bg-swatch is-active min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-mono cursor-pointer">
                   📜 Purana Kagaz
@@ -467,7 +477,7 @@
                 </button>
                 <label for="postBgUploadInput" id="bgPreset-custom"
                   class="post-bg-swatch inline-flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-mono cursor-pointer">
-                  <span>🖼️ + Upload BG</span>
+                  <span data-i18n="uploadBgBtn">🖼️ + Upload BG</span>
                   <input type="file" id="postBgUploadInput" accept="image/jpeg,image/png,image/webp" class="sr-only" onchange="onPostBgFileSelected(event)">
                 </label>
               </div>
@@ -486,10 +496,10 @@
 
             <!-- Poet / Handle Input -->
             <div class="flex items-center gap-2 pt-1 border-t border-[#CFB186]/50">
-              <label for="poetHandleInput" class="text-[11px] font-mono font-semibold text-[#6E260D] shrink-0">
+              <label for="poetHandleInput" data-i18n="poetHandleLabel" class="text-[11px] font-mono font-semibold text-[#6E260D] shrink-0">
                 ✒️ Poet / Handle:
               </label>
-              <input type="text" id="poetHandleInput" maxlength="48" autocomplete="username"
+              <input type="text" id="poetHandleInput" maxlength="48" autocomplete="username" data-i18n-placeholder="poetHandlePlaceholder"
                 placeholder="@manishkana or pen name"
                 oninput="onPoetHandleChanged(this.value)"
                 class="flex-1 min-w-0 bg-[#FFFDF8] border border-[#CFB186] rounded-lg px-2.5 py-1.5 text-sm font-mono text-[#2A1B12] outline-none focus:border-[#8C3515]">
@@ -501,16 +511,16 @@
             <canvas id="previewTabCardCanvas" width="320" height="400"
               class="w-40 sm:w-44 aspect-[4/5] rounded-xl border border-[#C49B63] shadow-lg bg-[#FAF3E5] shrink-0"></canvas>
             <div class="flex-1 space-y-2.5 text-center sm:text-left">
-              <h3 class="font-serif-brand font-bold text-base text-[#2A1B12]">Instagram Post &amp; 9:16 Reel Preview</h3>
-              <p class="text-xs text-[#765B46]">
+              <h3 data-i18n="previewCardTitle" class="font-serif-brand font-bold text-base text-[#2A1B12]">Instagram Post &amp; 9:16 Reel Preview</h3>
+              <p data-i18n="previewCardDesc" class="text-xs text-[#765B46]">
                 Choose your background theme or upload your own photo above. Your live Hindi, Urdu, or Hinglish text and poet handle render automatically on exported 1080×1350 PNG cards and 1080×1920 MP4 Reels.
               </p>
               <div class="flex flex-wrap gap-2 justify-center sm:justify-start pt-1">
-                <button type="button" onclick="downloadInstagramPostPng()"
+                <button type="button" onclick="downloadInstagramPostPng()" data-i18n="downloadIgPngBtn"
                   class="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#FFFDF8] hover:bg-[#F6EBDA] border border-[#8C3515]/50 text-[#6E260D] font-serif-brand font-bold text-xs cursor-pointer transition">
                   🖼️ Download IG Post (.PNG)
                 </button>
-                <button type="button" onclick="openRecitationModal()"
+                <button type="button" onclick="openRecitationModal()" data-i18n="openReelStageBtn"
                   class="min-h-[38px] px-3.5 py-1.5 rounded-xl btn-amber-hero font-serif-brand font-bold text-xs cursor-pointer">
                   🎬 Open Reel &amp; Stage
                 </button>
@@ -523,7 +533,7 @@
         <!-- COMPOSER PANEL 3: HISTORY (Drafts & Recent Recitations Mirror)  -->
         <!-- =============================================================== -->
         <div id="composerHistoryPanel" class="hidden flex-col gap-2.5 flex-1">
-          <p class="text-xs text-[#765B46] font-mono">Tap any saved draft below to restore it into the editor immediately:</p>
+          <p data-i18n="historyPrompt" class="text-xs text-[#765B46] font-mono">Tap any saved draft below to restore it into the editor immediately:</p>
           <div id="composerHistoryList" class="space-y-2 max-h-[320px] overflow-y-auto custom-scrollbar pr-1">
             <!-- Populated by renderRecentDrafts() -->
           </div>
@@ -539,7 +549,7 @@
                 <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
               </svg>
               <span id="sampleBtnIcon">🎧</span>
-              <span id="sampleBtnText" class="truncate">Sample (2 Lines)</span>
+              <span id="sampleBtnText" data-i18n="sampleBtn" class="truncate">Sample (2 Lines)</span>
             </button>
 
             <button id="generateBtn" type="button" onclick="generateSpeech()"
@@ -548,7 +558,7 @@
                 <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                 <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
               </svg>
-              <span id="generateBtnText">🎙️ Recite &amp; Master MP3</span>
+              <span id="generateBtnText" data-i18n="reciteMasterBtn">🎙️ Recite &amp; Master MP3</span>
               <span class="text-[10px] opacity-85 hidden lg:inline font-mono">(Ctrl+Enter)</span>
             </button>
           </div>
@@ -583,7 +593,7 @@
       <!-- =================================================================== -->
       <aside id="rightControlsAside" class="studio-card p-3.5 sm:p-4 flex flex-col gap-3.5 min-w-0">
         <div>
-          <h2 class="poetry-font font-bold text-xl text-[#2A1B12] leading-snug">आवाज़ और एहसास</h2>
+          <h2 data-i18n="rightPanelTitle" class="poetry-font font-bold text-xl text-[#2A1B12] leading-snug">आवाज़ और एहसास</h2>
           <div class="ornate-divider" aria-hidden="true">
             <svg width="16" height="10" viewBox="0 0 16 10" fill="currentColor"><path d="M8 0 L10 4 L16 5 L10 6 L8 10 L6 6 L0 5 L6 4 Z"/></svg>
           </div>
@@ -592,8 +602,8 @@
         <!-- 1. आवाज़ (Voice Selector Dropdown + All Voices Explorer Link) -->
         <div class="space-y-1.5">
           <div class="flex items-center justify-between gap-2">
-            <label for="voiceQuickSelect" class="poetry-font font-semibold text-sm text-[#2A1B12]">आवाज़</label>
-            <button type="button" onclick="setStudioNavView('voices')"
+            <label for="voiceQuickSelect" data-i18n="voiceLabel" class="poetry-font font-semibold text-sm text-[#2A1B12]">आवाज़</label>
+            <button type="button" onclick="setStudioNavView('voices')" data-i18n="exploreAllVoices"
               class="text-[11px] font-mono font-semibold text-[#8C3515] hover:underline cursor-pointer">
               Explore all voices →
             </button>
@@ -615,17 +625,17 @@
         <!-- 2. मूड (एहसास) — 4 Classic Mehfil Segmented Pills + Expandable All 12 Emotions -->
         <div class="space-y-2">
           <div class="flex items-center justify-between gap-2">
-            <span class="poetry-font font-semibold text-sm text-[#2A1B12]">मूड (एहसास)</span>
+            <span data-i18n="moodLabel" class="poetry-font font-semibold text-sm text-[#2A1B12]">मूड (एहसास)</span>
             <span id="activeEmotionBadge" class="bg-[#8C3515]/12 text-[#8C3515] font-mono font-bold text-[10px] px-2 py-0.5 rounded-md border border-[#8C3515]/30">
               Neutral
             </span>
           </div>
 
           <div class="mood-segmented-bar" role="group" aria-label="Quick Mood Selector">
-            <button type="button" id="quickMood-neutral" onclick="selectEmotion('neutral')" class="mood-seg-btn is-active">सादा</button>
-            <button type="button" id="quickMood-sad" onclick="selectEmotion('sad')" class="mood-seg-btn">दर्दभरा</button>
-            <button type="button" id="quickMood-romantic" onclick="selectEmotion('romantic')" class="mood-seg-btn">रोमांटिक</button>
-            <button type="button" id="quickMood-calm" onclick="selectEmotion('calm')" class="mood-seg-btn">सूफ़ियाना</button>
+            <button type="button" id="quickMood-neutral" onclick="selectEmotion('neutral')" data-i18n="moodNeutral" class="mood-seg-btn is-active">सादा</button>
+            <button type="button" id="quickMood-sad" onclick="selectEmotion('sad')" data-i18n="moodSad" class="mood-seg-btn">दर्दभरा</button>
+            <button type="button" id="quickMood-romantic" onclick="selectEmotion('romantic')" data-i18n="moodRomantic" class="mood-seg-btn">रोमांटिक</button>
+            <button type="button" id="quickMood-calm" onclick="selectEmotion('calm')" data-i18n="moodCalm" class="mood-seg-btn">सूफ़ियाना</button>
           </div>
 
           <p id="activeEmotionMethodHint" class="text-[11px] text-[#765B46] font-mono truncate">
@@ -635,16 +645,16 @@
           <!-- Expandable All 12 Moods & Intensity (Progressive Disclosure) -->
           <details class="parchment-accordion">
             <summary class="text-xs font-mono text-[#6E260D]">
-              <span>🎭 All 12 Emotions &amp; Intensity</span>
+              <span data-i18n="allEmotionsSummary">🎭 All 12 Emotions &amp; Intensity</span>
               <span class="acc-chevron">▾</span>
             </summary>
             <div class="px-2.5 pb-2.5 pt-1 space-y-2 border-t border-[#CFB186]/45">
               <div class="flex items-center justify-between bg-[#F6EBDA] p-0.5 rounded-lg border border-[#CFB186] text-[10px] font-mono">
-                <span class="text-[#765B46] px-1.5 font-semibold uppercase">Intensity:</span>
+                <span data-i18n="intensityLabel" class="text-[#765B46] px-1.5 font-semibold uppercase">Intensity:</span>
                 <div class="flex items-center gap-0.5">
-                  <button type="button" onclick="setEmotionIntensity('subtle')" id="intensity-subtle" class="emotion-intensity-pill min-h-[26px] px-2 py-0.5 rounded font-medium cursor-pointer">Subtle</button>
-                  <button type="button" onclick="setEmotionIntensity('balanced')" id="intensity-balanced" class="emotion-intensity-pill min-h-[26px] px-2 py-0.5 rounded font-medium cursor-pointer is-active">Balanced</button>
-                  <button type="button" onclick="setEmotionIntensity('expressive')" id="intensity-expressive" class="emotion-intensity-pill min-h-[26px] px-2 py-0.5 rounded font-medium cursor-pointer">Expressive</button>
+                  <button type="button" onclick="setEmotionIntensity('subtle')" id="intensity-subtle" data-i18n="intensitySubtle" class="emotion-intensity-pill min-h-[26px] px-2 py-0.5 rounded font-medium cursor-pointer">Subtle</button>
+                  <button type="button" onclick="setEmotionIntensity('balanced')" id="intensity-balanced" data-i18n="intensityBalanced" class="emotion-intensity-pill min-h-[26px] px-2 py-0.5 rounded font-medium cursor-pointer is-active">Balanced</button>
+                  <button type="button" onclick="setEmotionIntensity('expressive')" id="intensity-expressive" data-i18n="intensityExpressive" class="emotion-intensity-pill min-h-[26px] px-2 py-0.5 rounded font-medium cursor-pointer">Expressive</button>
                 </div>
               </div>
               <div id="emotionScrollContainer" class="max-h-[126px] overflow-y-auto pr-1 custom-scrollbar">
@@ -672,7 +682,7 @@
         <!-- 3. गति (Tempo) Slider -->
         <div class="space-y-1">
           <div class="flex items-center justify-between text-sm">
-            <label for="speedSlider" class="poetry-font font-semibold text-[#2A1B12]">गति (Tempo)</label>
+            <label for="speedSlider" data-i18n="tempoLabel" class="poetry-font font-semibold text-[#2A1B12]">गति (Tempo)</label>
             <span id="speedBadge" class="font-mono font-bold text-sm text-[#8C3515]">1.00x</span>
           </div>
           <input type="range" id="speedSlider" min="0.80" max="1.25" value="1.00" step="0.05" oninput="updateSpeedPitchBadges()" class="w-full cursor-pointer">
@@ -689,25 +699,25 @@
           <summary>
             <span class="flex items-center gap-2">
               <span class="font-serif-brand font-bold text-[#8C3515] text-base underline underline-offset-2">A</span>
-              <span class="poetry-font font-semibold text-[#2A1B12]">अभिवाचन (उच्चारण)</span>
+              <span data-i18n="accRecitationTitle" class="poetry-font font-semibold text-[#2A1B12]">अभिवाचन (उच्चारण)</span>
             </span>
             <svg class="acc-chevron w-4 h-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z" clip-rule="evenodd"/></svg>
           </summary>
           <div class="px-3 pb-3 pt-2 space-y-2.5 border-t border-[#CFB186]/50">
             <div class="space-y-1">
               <div class="flex items-center justify-between text-xs">
-                <label for="pitchSlider" class="font-serif-brand font-semibold text-[#4C3526]">🎵 Pitch (गंभीरता)</label>
+                <label for="pitchSlider" data-i18n="pitchLabel" class="font-serif-brand font-semibold text-[#4C3526]">🎵 Pitch (गंभीरता)</label>
                 <span id="pitchBadge" class="text-[11px] font-bold text-[#8C3515] bg-[#F6EBDA] px-1.5 py-0.5 rounded border border-[#CFB186] font-mono">+0Hz</span>
               </div>
               <input type="range" id="pitchSlider" min="-5" max="5" value="0" step="1" oninput="updateSpeedPitchBadges()" class="w-full cursor-pointer">
               <div class="flex justify-between text-[10px] text-[#765B46] font-mono">
-                <span>-5Hz (Deep)</span>
+                <span data-i18n="pitchDeep">-5Hz (Deep)</span>
                 <span>0Hz</span>
-                <span>+5Hz (Bright)</span>
+                <span data-i18n="pitchBright">+5Hz (Bright)</span>
               </div>
             </div>
-            <p class="text-[11px] text-[#765B46] leading-relaxed">
-              Urdu Nuqta &amp; Hindi Talaffuz rules run automatically before recitation. After reciting, open <strong>Stage</strong> to fine-tune any individual word.
+            <p data-i18n="talaffuzNote" class="text-[11px] text-[#765B46] leading-relaxed">
+              Urdu Nuqta &amp; Hindi Talaffuz rules run automatically before recitation. After reciting, open Stage to fine-tune any individual word.
             </p>
           </div>
         </details>
@@ -717,13 +727,13 @@
           <summary>
             <span class="flex items-center gap-2">
               <span class="font-mono font-bold text-[#8C3515] text-xs tracking-tighter">||</span>
-              <span class="poetry-font font-semibold text-[#2A1B12]">ठहराव (Pause) व संगीत</span>
+              <span data-i18n="accPauseBgmTitle" class="poetry-font font-semibold text-[#2A1B12]">ठहराव (Pause) व संगीत</span>
             </span>
             <svg class="acc-chevron w-4 h-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z" clip-rule="evenodd"/></svg>
           </summary>
           <div class="px-3 pb-3 pt-2 space-y-2.5 border-t border-[#CFB186]/50">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-[11px] font-mono font-semibold text-[#4C3526]">संगीत वातावरण (BGM)</span>
+              <span data-i18n="bgmSectionLabel" class="text-[11px] font-mono font-semibold text-[#4C3526]">संगीत वातावरण (BGM)</span>
               <button type="button" id="soundscapeFavFilterBtn" onclick="toggleSoundscapeFavFilter()"
                 class="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F6EBDA] border border-[#CFB186] text-[10px] font-mono text-[#765B46] hover:text-[#B07228] cursor-pointer">
                 <span id="soundscapeFavFilterIcon">★</span>
@@ -751,17 +761,17 @@
             <div class="flex items-center justify-between gap-2">
               <button type="button" onclick="previewSoundscape()" id="testBgmBtn"
                 class="flex-1 min-h-[34px] text-xs font-semibold text-[#8C3515] hover:text-[#6E260D] flex items-center justify-center gap-1.5 py-1 px-2.5 rounded-lg bg-[#FFFDF8] border border-[#CFB186] hover:border-[#8C3515] cursor-pointer font-mono">
-                <span id="bgmTestIcon">▶</span> <span>Test BGM</span>
+                <span id="bgmTestIcon">▶</span> <span data-i18n="testBgmBtn">Test BGM</span>
               </button>
               <label for="autoDuckToggle" class="min-h-[34px] px-2 py-1 rounded-lg bg-[#F6EBDA] border border-[#CFB186] text-[10px] font-mono text-[#6E260D] flex items-center gap-1.5 shrink-0 cursor-pointer">
                 <input type="checkbox" id="autoDuckToggle" name="auto_duck" switch checked class="w-3.5 h-3.5">
-                <span>⚡ Duck -4.5dB</span>
+                <span data-i18n="autoDuckLabel">⚡ Duck -4.5dB</span>
               </label>
             </div>
 
             <div id="soundscapeVolumeContainer" class="space-y-0.5">
               <div class="flex items-center justify-between text-xs">
-                <label for="soundscapeVolumeSlider" class="text-[#4C3526] text-[11px] font-medium font-serif-brand">BGM Level</label>
+                <label for="soundscapeVolumeSlider" data-i18n="bgmLevelLabel" class="text-[#4C3526] text-[11px] font-medium font-serif-brand">BGM Level</label>
                 <span id="soundscapeVolumeBadge" class="text-[11px] font-bold text-[#8C3515] font-mono">45%</span>
               </div>
               <input type="range" id="soundscapeVolumeSlider" min="0" max="100" value="45" step="1" oninput="updateSoundscapeVolumeBadge()" class="w-full cursor-pointer">
@@ -777,19 +787,19 @@
     <section id="voicesExplorerView" class="studio-card p-4 sm:p-5 flex-col gap-3.5 flex-1">
       <div class="flex items-center justify-between gap-2 flex-wrap">
         <div class="flex items-center gap-2.5 min-w-0">
-          <h2 class="font-serif-brand font-bold text-xl text-[#2A1B12]">🎙️ Studio Voices Roster (आवाज़ चुनें)</h2>
+          <h2 data-i18n="voicesGalleryTitle" class="font-serif-brand font-bold text-xl text-[#2A1B12]">🎙️ Studio Voices Roster (आवाज़ चुनें)</h2>
           <span id="voiceAutoScriptBadge" class="hidden text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-[#8C3515]/10 border border-[#8C3515]/30 text-[#6E260D]"></span>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
-          <button type="button" id="openAddVoiceBtn" onclick="openAddVoiceDialog()"
+          <button type="button" id="openAddVoiceBtn" onclick="openAddVoiceDialog()" data-i18n="addYourVoiceBtn"
             class="min-h-[36px] px-3 py-1 rounded-xl bg-[#FFFDF8] border border-[#8C3515]/45 hover:border-[#8C3515] text-[#8C3515] text-xs font-mono font-semibold transition cursor-pointer">
             + Add Your Voice
           </button>
           <button type="button" id="refreshVoiceBtn" onclick="refreshVoiceRegistry()" title="Sync upstream voices"
             class="min-h-[36px] px-2.5 py-1 rounded-xl bg-[#F6EBDA] border border-[#CFB186] hover:border-[#8C3515] text-[#4C3526] text-xs font-mono transition cursor-pointer">
-            <span id="refreshSpinIcon" class="inline-block">🔄</span> Sync
+            <span id="refreshSpinIcon" class="inline-block">🔄</span> <span data-i18n="syncBtn">Sync</span>
           </button>
-          <button type="button" onclick="setStudioNavView('studio')"
+          <button type="button" onclick="setStudioNavView('studio')" data-i18n="backToStudioBtn"
             class="min-h-[36px] px-3.5 py-1 rounded-xl btn-amber-hero text-xs font-serif-brand font-bold cursor-pointer">
             ← Back to Studio
           </button>
@@ -804,7 +814,7 @@
       <div class="flex flex-col md:flex-row items-stretch md:items-center gap-2.5">
         <div class="relative flex-1 min-w-[200px]">
           <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#765B46] text-xs">🔍</span>
-          <input type="text" id="voiceSearchInput" oninput="onVoiceSearch()" placeholder="Search Kavya, Swara, Madhur, Agastya, Jay, Urdu, Hinglish..."
+          <input type="text" id="voiceSearchInput" oninput="onVoiceSearch()" data-i18n-placeholder="voiceSearchPlaceholder" placeholder="Search Kavya, Swara, Madhur, Agastya, Jay, Urdu, Hinglish..."
             class="w-full bg-[#FFFDF8] border border-[#CFB186] focus:border-[#8C3515] rounded-xl pl-8 pr-8 py-2 text-sm text-[#2A1B12] placeholder-[#765B46]/70 outline-none font-mono">
           <button type="button" id="clearVoiceSearch" onclick="clearVoiceSearch()" aria-label="Clear voice search"
             class="hidden absolute inset-y-0 right-0 pr-3 flex items-center text-[#765B46] hover:text-[#2A1B12] text-xs cursor-pointer">✕</button>
@@ -812,18 +822,18 @@
 
         <div class="flex items-center gap-2 flex-wrap">
           <div class="flex items-center bg-[#F6EBDA] p-0.5 rounded-xl border border-[#CFB186] text-[11px] font-mono">
-            <span class="text-[#765B46] text-[10px] px-1.5 font-semibold uppercase">Gender:</span>
-            <button type="button" onclick="setVoiceGenderFilter('all')" id="v-gender-all" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer is-active">All</button>
-            <button type="button" onclick="setVoiceGenderFilter('male')" id="v-gender-male" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer">Male</button>
-            <button type="button" onclick="setVoiceGenderFilter('female')" id="v-gender-female" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer">Female</button>
+            <span data-i18n="filterGenderLabel" class="text-[#765B46] text-[10px] px-1.5 font-semibold uppercase">Gender:</span>
+            <button type="button" onclick="setVoiceGenderFilter('all')" id="v-gender-all" data-i18n="filterAll" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer is-active">All</button>
+            <button type="button" onclick="setVoiceGenderFilter('male')" id="v-gender-male" data-i18n="filterMale" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer">Male</button>
+            <button type="button" onclick="setVoiceGenderFilter('female')" id="v-gender-female" data-i18n="filterFemale" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer">Female</button>
           </div>
 
           <div class="flex items-center bg-[#F6EBDA] p-0.5 rounded-xl border border-[#CFB186] text-[11px] font-mono">
-            <span class="text-[#765B46] text-[10px] px-1.5 font-semibold uppercase">Lang:</span>
-            <button type="button" onclick="setVoiceLangFilter('all')" id="v-lang-all" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer is-active">All</button>
-            <button type="button" onclick="setVoiceLangFilter('hindi')" id="v-lang-hindi" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer">Hindi</button>
-            <button type="button" onclick="setVoiceLangFilter('urdu')" id="v-lang-urdu" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer">Urdu</button>
-            <button type="button" onclick="setVoiceLangFilter('hinglish')" id="v-lang-hinglish" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer">Hinglish</button>
+            <span data-i18n="filterLangLabel" class="text-[#765B46] text-[10px] px-1.5 font-semibold uppercase">Lang:</span>
+            <button type="button" onclick="setVoiceLangFilter('all')" id="v-lang-all" data-i18n="filterAll" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer is-active">All</button>
+            <button type="button" onclick="setVoiceLangFilter('hindi')" id="v-lang-hindi" data-i18n="filterHindi" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer">Hindi</button>
+            <button type="button" onclick="setVoiceLangFilter('urdu')" id="v-lang-urdu" data-i18n="filterUrdu" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer">Urdu</button>
+            <button type="button" onclick="setVoiceLangFilter('hinglish')" id="v-lang-hinglish" data-i18n="filterHinglish" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer">Hinglish</button>
           </div>
 
           <button type="button" onclick="toggleVoiceMyPicksFilter()" id="voiceMyPicksBtn"
@@ -876,12 +886,12 @@
         <div class="hidden sm:flex items-center gap-2 shrink-0">
           <button type="button" onclick="openRecitationModal()" title="Open Stage, IG Post PNG, MP4 Reel &amp; Pronunciation Fixer"
             class="min-h-[42px] px-3 py-2 rounded-xl bg-[#FFFDF8] hover:bg-[#F6EBDA] text-[#6E260D] border border-[#CFB186] hover:border-[#8C3515] text-xs font-mono font-semibold flex items-center gap-1.5 transition cursor-pointer">
-            <span>🎬 Stage / Reel</span>
+            <span data-i18n="stageReelBtn">🎬 Stage / Reel</span>
           </button>
           <a id="miniDownloadBtn" href="#" download="shayari_voiceover.mp3" onclick="return onDownloadClickGuard(event)"
             class="btn-amber-hero min-h-[42px] px-4 py-2 rounded-xl font-bold text-sm flex items-center gap-2 transition cursor-pointer poetry-font">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span>MP3 डाउनलोड</span>
+            <span data-i18n="downloadMp3Btn">MP3 डाउनलोड</span>
           </a>
         </div>
 
@@ -901,7 +911,7 @@
       <div class="flex items-center justify-between pb-2 border-b border-[#CFB186] shrink-0 gap-2">
         <div class="flex items-center gap-2 min-w-0">
           <span class="w-2.5 h-2.5 rounded-full bg-[#8C3515] animate-pulse shrink-0"></span>
-          <h2 class="text-[#2A1B12] font-bold text-sm sm:text-base font-serif-brand truncate">
+          <h2 data-i18n="stageModalTitle" class="text-[#2A1B12] font-bold text-sm sm:text-base font-serif-brand truncate">
             🎙️ Master Recitation Stage (शायरी तैयार है)
           </h2>
           <span id="outputDuration" class="text-[11px] font-mono text-[#8C3515] bg-[#F6EBDA] px-2 py-0.5 rounded border border-[#CFB186] font-semibold shrink-0">
@@ -1163,7 +1173,7 @@
       <div class="flex items-center justify-between pb-2 border-b border-[#CFB186] gap-2">
         <div class="flex items-center gap-2 min-w-0">
           <h2 id="favoritesDialogTitle" class="text-sm font-bold font-serif-brand flex items-center gap-1.5 truncate">
-            <span class="text-[#B07228]">★</span> Saved Studio Favorites
+            <span class="text-[#B07228]">★</span> <span data-i18n="favoritesDialogTitle">Saved Studio Favorites</span>
           </h2>
           <span id="favoritesDialogCountBadge" class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#F6EBDA] border border-[#CFB186] text-[#8C3515]">
             0 Saved
@@ -1173,23 +1183,23 @@
           class="px-2 py-1 rounded-lg bg-[#F6EBDA] hover:bg-[#EFE0C4] text-[#765B46] text-xs font-mono cursor-pointer shrink-0">✕</button>
       </div>
 
-      <p class="text-[11px] text-[#765B46] font-mono">
+      <p data-i18n="favoritesDialogDesc" class="text-[11px] text-[#765B46] font-mono">
         One ★ Favorite per category (Background Soundscape, Voice &amp; Engine, भाव / Emotion).
       </p>
 
       <div id="favoritesDialogBody" class="max-h-[58dvh] overflow-y-auto custom-scrollbar space-y-3 pr-1"></div>
 
       <div class="flex items-center justify-between gap-2 pt-2.5 border-t border-[#CFB186] flex-wrap">
-        <button type="button" id="favoritesClearAllBtn" onclick="clearAllFavorites()"
+        <button type="button" id="favoritesClearAllBtn" onclick="clearAllFavorites()" data-i18n="clearAllBtn"
           class="px-2.5 py-1.5 rounded-lg bg-[#F6EBDA] border border-[#CFB186] hover:border-red-500/60 text-xs font-mono text-red-700 hover:bg-red-50 transition cursor-pointer">
           Clear All
         </button>
         <div class="flex items-center gap-2">
-          <button type="button" id="favoritesApplyAllBtn" onclick="applyAllFavoritesFromDialog()"
+          <button type="button" id="favoritesApplyAllBtn" onclick="applyAllFavoritesFromDialog()" data-i18n="applyTopPicksBtn"
             class="px-3 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#B07228]/50 text-xs font-mono font-semibold text-[#B07228] hover:bg-[#F6EBDA] transition cursor-pointer">
             Apply Top Picks
           </button>
-          <button type="button" id="favoritesDialogCloseBtn" onclick="closeFavoritesDialog()" autofocus
+          <button type="button" id="favoritesDialogCloseBtn" onclick="closeFavoritesDialog()" autofocus data-i18n="closeBtn"
             class="btn-amber-hero px-4 py-1.5 rounded-lg text-xs font-bold font-serif-brand cursor-pointer">
             Close
           </button>
@@ -1200,6 +1210,6 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script src="/static/app.js?v=14.0"></script>
+  <script src="/static/app.js?v=14.1"></script>
 </body>
 </html>
