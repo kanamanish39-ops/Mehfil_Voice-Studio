@@ -104,10 +104,16 @@ def check_whatsapp_status() -> Dict[str, Any]:
     configured = bool(token and channel_jid)
 
     if not configured:
+        missing = []
+        if not token:
+            missing.append("WHATSAPP_GATEWAY_TOKEN")
+        if not channel_jid:
+            missing.append("WHATSAPP_CHANNEL_JID")
         return {
             "configured": False,
             "authorized": True,
             "connected": False,
+            "missing_keys": missing,
         }
 
     base_url = _whatsapp_base_url()

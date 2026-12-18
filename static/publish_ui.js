@@ -145,7 +145,10 @@
       } else if (waReady) {
         waStatus.textContent = "Configured (gateway offline / check Whapi)";
       } else if (authState.isOwner && !waConfigured) {
-        waStatus.textContent = "Missing WhatsApp env vars on Vercel";
+        const missing = Array.isArray(authState.whatsapp?.missing_keys) ? authState.whatsapp.missing_keys : [];
+        waStatus.textContent = missing.length
+          ? `Missing on Vercel: ${missing.join(", ")}`
+          : "Missing WhatsApp env vars on Vercel";
       } else if (authState.authenticated) {
         waStatus.textContent = "Owner Instagram account required";
       } else {
