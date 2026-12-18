@@ -30,6 +30,40 @@ CACHE_FILE = DATA_DIR / "voices_cache.json"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 PREVIEWS_DIR.mkdir(parents=True, exist_ok=True)
 
+_LOCAL_INDIC_CLOUD_FALLBACKS: Dict[str, Dict[str, str]] = {
+    "veena-kavya": {"synthesis_voice_id": "hi-IN-SwaraNeural", "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_sahityik"},
+    "veena-maitri": {"synthesis_voice_id": "ur-IN-GulNeural", "locale": "ur-IN", "language": "Urdu", "compiler": "ur_script"},
+    "veena-vinaya": {"synthesis_voice_id": "ur-PK-UzmaNeural", "locale": "ur-PK", "language": "Urdu", "compiler": "ur_script"},
+    "veena-agastya": {"synthesis_voice_id": "hi-IN-MadhurNeural", "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_sahityik"},
+    "svara-hi-male": {"synthesis_voice_id": "hi-IN-MadhurNeural", "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_sahityik"},
+    "svara-hi-female": {"synthesis_voice_id": "hi-IN-SwaraNeural", "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_sahityik"},
+    "svara-en-male": {"synthesis_voice_id": "en-IN-PrabhatNeural", "locale": "en-IN", "language": "Hinglish", "compiler": "en_in_roman"},
+    "svara-en-female": {"synthesis_voice_id": "en-IN-NeerjaNeural", "locale": "en-IN", "language": "Hinglish", "compiler": "en_in_roman"},
+}
+
+
+def resolve_local_indic_cloud_fallback(voice_info: Dict[str, Any]) -> Dict[str, Any]:
+    """Maps local GPU Veena/Svara voices cleanly to native Indian Edge-TTS actors when running on serverless CPU (Vercel)."""
+    vid = str(voice_info.get("id") or voice_info.get("voice_id") or "").strip().lower()
+    gender = str(voice_info.get("gender") or "").strip().lower()
+    fb = _LOCAL_INDIC_CLOUD_FALLBACKS.get(vid)
+    if not fb:
+        if gender == "female" or any(k in vid for k in ("kavya", "maitri", "vinaya", "female")):
+            fb = {"synthesis_voice_id": "hi-IN-SwaraNeural", "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_sahityik"}
+        else:
+            fb = {"synthesis_voice_id": "hi-IN-MadhurNeural", "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_sahityik"}
+    out = dict(voice_info)
+    out.update({
+        "use_xtts": False,
+        "engine": "edge_tts",
+        "synthesis_voice_id": fb["synthesis_voice_id"],
+        "locale": fb["locale"],
+        "language": fb["language"],
+        "compiler": fb["compiler"],
+    })
+    return out
+
+
 # Signature line used for instant voice previews
 SIGNATURE_PREVIEW_LINE_HINDI = "मेरी मुस्कान के पीछे भी, एक राज़ है..."
 
@@ -1219,16 +1253,21 @@ async def generate_voice_preview(
         from backend.local_indic_tts import is_local_indic_tts_available, synthesize_with_local_indic_llm
 
         if not is_local_indic_tts_available():
-            raise ValueError("Local Indic GGUF runtime (llama_cpp + snac) is not installed in active venv.")
-        family = "veena" if engine == "local_veena" else "svara"
-        text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)
-        raw_seg = await asyncio.to_thread(
-            synthesize_with_local_indic_llm,
-            family=family,
-            speaker=actual_voice,
-            text=text_to_speak,
-            emotion_key=safe_emotion,
-        )
+            cloud_meta = resolve_local_indic_cloud_fallback(prepare_meta)
+            prepare_meta = cloud_meta
+            engine = "edge_tts"
+            actual_voice = str(cloud_meta["synthesis_voice_id"])
+            logger.info("Local Indic GGUF unavailable for preview '%s'; routing -> %s", voice_id, actual_voice)
+        else:
+            family = "veena" if engine == "local_veena" else "svara"
+            text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)
+            raw_seg = await asyncio.to_thread(
+                synthesize_with_local_indic_llm,
+                family=family,
+                speaker=actual_voice,
+                text=text_to_speak,
+                emotion_key=safe_emotion,
+            )
     elif engine == "azure_speech":
         from backend.tts_engine import synthesize_phrase_azure_tts
         text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)

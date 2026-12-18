@@ -992,25 +992,43 @@ async def synthesize_shayari_pipeline(
         from backend.local_indic_tts import is_local_indic_tts_available
 
         if not is_local_indic_tts_available():
-            raise ValueError("Local Indic GGUF runtime (llama_cpp + snac) is not installed in active venv.")
-        local_eng = str(voice_info.get("engine"))
-        actual_voice = str(voice_info.get("synthesis_voice_id") or "")
-        if not actual_voice:
-            raise ValueError(f"Missing speaker identifier for local voice '{canonical_vid}'")
-        using_local_indic = True
-        locale = str(voice_info.get("locale") or "hi-IN")
-        comp = "indic_veena" if local_eng == "local_veena" else "indic_svara"
-        effective_engine_log = f"{local_eng}({actual_voice})"
-        synth_voice_info.update({
-            "id": canonical_vid,
-            "use_xtts": False,
-            "engine": local_eng,
-            "synthesis_voice_id": actual_voice,
-            "locale": locale,
-            "compiler": comp,
-        })
-        label = "Veena 24kHz" if local_eng == "local_veena" else "Svara RASA"
-        script_routing = f"Compiler E • Local GPU {label} ({actual_voice})"
+            from backend.voice_registry import resolve_local_indic_cloud_fallback
+
+            cloud_fb = resolve_local_indic_cloud_fallback(synth_voice_info)
+            actual_voice = str(cloud_fb["synthesis_voice_id"])
+            locale = str(cloud_fb["locale"])
+            using_local_indic = False
+            effective_engine_log = f"edge_tts({actual_voice}|cloud_fallback:{canonical_vid})"
+            synth_voice_info.update({
+                "id": canonical_vid,
+                "use_xtts": False,
+                "engine": "edge_tts",
+                "synthesis_voice_id": actual_voice,
+                "locale": locale,
+                "language": cloud_fb["language"],
+                "compiler": cloud_fb["compiler"],
+            })
+            script_routing = f"Cloud Neural Fallback • {canonical_vid} ({actual_voice})"
+            print(f"[TTS-CLOUD-FALLBACK] Local Indic GGUF unavailable; routing {canonical_vid} -> {actual_voice}")
+        else:
+            local_eng = str(voice_info.get("engine"))
+            actual_voice = str(voice_info.get("synthesis_voice_id") or "")
+            if not actual_voice:
+                raise ValueError(f"Missing speaker identifier for local voice '{canonical_vid}'")
+            using_local_indic = True
+            locale = str(voice_info.get("locale") or "hi-IN")
+            comp = "indic_veena" if local_eng == "local_veena" else "indic_svara"
+            effective_engine_log = f"{local_eng}({actual_voice})"
+            synth_voice_info.update({
+                "id": canonical_vid,
+                "use_xtts": False,
+                "engine": local_eng,
+                "synthesis_voice_id": actual_voice,
+                "locale": locale,
+                "compiler": comp,
+            })
+            label = "Veena 24kHz" if local_eng == "local_veena" else "Svara RASA"
+            script_routing = f"Compiler E • Local GPU {label} ({actual_voice})"
     else:
         is_cloned_req = bool(voice_info.get("is_cloned")) or voice_info.get("engine") in ("cloned", "XTTS-v2-Clone")
         if is_cloned_req:
