@@ -247,15 +247,12 @@ async def serve_favicon():
 @app.api_route("/api/health", methods=["GET", "HEAD"])
 async def api_health():
     """Lightweight health check for uptime probes and edge verification."""
-    from backend.gemini_tts import is_gemini_tts_configured
-
     soundscapes = get_available_soundscapes()
     ready_bgm = sum(1 for s in soundscapes if s.get("id") != "none" and s.get("exists"))
     return {
         "status": "ok",
         "service": "Mehfil Voice Studio",
         "ffmpeg_installed": bool(FFMPEG_PATH),
-        "gemini_tts_configured": is_gemini_tts_configured(),
         "soundscapes_ready": ready_bgm,
         "soundscapes_catalog": max(0, len(SOUNDSCAPE_CATALOG) - 1),
         "serverless": IS_READONLY_FS,
@@ -265,12 +262,9 @@ async def api_health():
 @app.get("/api/config")
 async def get_config():
     """Returns available voice options, emotion presets, soundscapes, and system capabilities."""
-    from backend.gemini_tts import is_gemini_tts_configured
-
     catalog = await get_all_voices(force_refresh=False)
     return {
         "ffmpeg_installed": bool(FFMPEG_PATH),
-        "gemini_tts_configured": is_gemini_tts_configured(),
         "emotions": EMOTION_PRESETS,
         "voices": catalog.get("voices", []),
         "soundscapes": get_available_soundscapes(),
@@ -726,36 +720,6 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
                     voice=str(cloud_info["synthesis_voice_id"]),
                     rate_str=rate_str,
                     pitch_str=pitch_str
-                )
-        elif v_eng == "gemini_tts":
-            import asyncio
-            from backend.gemini_tts import (
-                GeminiTTSUnavailableError,
-                is_gemini_tts_configured,
-                synthesize_phrase_gemini_tts,
-            )
-            fb_voice = str(v_info.get("fallback_voice_id") or "hi-IN-SwaraNeural")
-            if is_gemini_tts_configured():
-                try:
-                    phrase_seg, _ = await asyncio.to_thread(
-                        synthesize_phrase_gemini_tts,
-                        text=prepared_text,
-                        voice=actual_voice,
-                        emotion_key=req.emotion or "neutral",
-                    )
-                except GeminiTTSUnavailableError:
-                    phrase_seg = await synthesize_phrase_edge_tts(
-                        text=prepared_text,
-                        voice=fb_voice,
-                        rate_str=rate_str,
-                        pitch_str=pitch_str,
-                    )
-            else:
-                phrase_seg = await synthesize_phrase_edge_tts(
-                    text=prepared_text,
-                    voice=fb_voice,
-                    rate_str=rate_str,
-                    pitch_str=pitch_str,
                 )
         else:
             synth_voice = "hi-IN-MadhurNeural" if actual_voice == "jay-poetic-ai" else actual_voice
