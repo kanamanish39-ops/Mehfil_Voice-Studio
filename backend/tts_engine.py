@@ -842,7 +842,7 @@ def compute_tts_cache_key(
     flow director toggle, and spelling overrides so controls never reuse stale audio.
     """
     resolved_em = resolve_emotion_key(emotion_id)
-    _kavya_rvc_tag = "kavya_drycal_v11"
+    _kavya_rvc_tag = "kavya_drycal_v12_fir"
     if "kavya" in str(voice_id or "").lower() and "kavya-mehfil" not in str(voice_id or "").lower():
         try:
             from backend.rvc_converter import is_kavya_rvc_available

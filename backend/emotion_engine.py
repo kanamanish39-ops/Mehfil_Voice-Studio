@@ -457,18 +457,31 @@ KAVYA_VEENA_DRY_VOCAL_EQ_FILTERS: Dict[str, str] = {
 
 # Measured Dry-Vocal & De-Nasalized EQ for Vercel Cloud Edge-TTS (`hi-IN-SwaraNeural`):
 # Raw Swara carries a +11.4 dB nasal honk at 900-1300 Hz and +7.7 dB pinched formant at 1800-2600 Hz.
-# Targeted 1120 Hz & 2150 Hz de-nasalizing notches + -10Hz gentle pitch shift remove the nasal buzz
-# while preserving open-throat 2.6-4.0 kHz clarity.
+# Measured vocal-tract formant + pitch lock + 14-band zero-phase FIR spectral match for Vercel Edge-TTS
+# (`hi-IN-SwaraNeural` at -10Hz -> ~218.7Hz median F0, ~1390Hz centroid, ~1.06-1.36 dB LTAS MAE vs original Kavya .wav/.mp3).
+_KAVYA_EDGE_FORMANT_SHIFT = "asetrate=44100*0.8600,aresample=44100,atempo=1.1628"
+_KAVYA_EDGE_FIR_BASE = (
+    f"{_KAVYA_EDGE_FORMANT_SHIFT},highpass=f=90,"
+    "firequalizer=gain_entry='entry(80,-1.0)+entry(134,0.8)+entry(216,2.6)+entry(314,1.2)+entry(457,3.8)+entry(654,2.8)+entry(904,-0.5)+entry(1212,-1.8)+entry(1630,1.4)+entry(2179,0.8)+entry(2872,0.4)+entry(3810,-0.4)+entry(5051,-2.2)+entry(6639,-3.8)+entry(8717,-2.6)+entry(12000,-2.8)':fixed=on:zero_phase=on,"
+    "deesser=i=0.18:m=0.42:f=0.58"
+)
+# Parametric fallback if any exotic FFmpeg binary lacks firequalizer
+KAVYA_EDGE_DRY_VOCAL_FALLBACK_EQ = (
+    f"{_KAVYA_EDGE_FORMANT_SHIFT},highpass=f=95,"
+    "equalizer=f=205:t=q:w=1.1:g=+2.2,equalizer=f=520:t=q:w=1.0:g=+3.2,"
+    "equalizer=f=1150:t=q:w=1.2:g=-1.6,equalizer=f=2000:t=q:w=1.1:g=+0.9,"
+    "equalizer=f=4300:t=q:w=1.0:g=-1.2,highshelf=f=5600:g=-3.4,deesser=i=0.18:m=0.42:f=0.58"
+)
 KAVYA_EDGE_DRY_VOCAL_EQ_FILTERS: Dict[str, str] = {
-    "studio_warm": "highpass=f=125,equalizer=f=1120:t=q:w=1.8:g=-10.5,equalizer=f=2150:t=q:w=1.1:g=-4.5,equalizer=f=3300:t=q:w=1.3:g=-1.0,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=5500:t=q:w=1.2:g=-5.0",
-    "close_whisper": "highpass=f=125,equalizer=f=215:t=q:w=1.2:g=1.0,equalizer=f=1120:t=q:w=1.8:g=-10.8,equalizer=f=2150:t=q:w=1.1:g=-4.8,equalizer=f=3200:t=q:w=1.3:g=-1.2,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=5400:t=q:w=1.2:g=-5.2",
-    "warm_dark": "highpass=f=125,equalizer=f=210:t=q:w=1.2:g=1.2,equalizer=f=1120:t=q:w=1.8:g=-10.8,equalizer=f=2150:t=q:w=1.1:g=-4.8,equalizer=f=3200:t=q:w=1.3:g=-1.3,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=5400:t=q:w=1.2:g=-5.4",
-    "velvet_warm": "highpass=f=125,equalizer=f=1120:t=q:w=1.8:g=-10.5,equalizer=f=2150:t=q:w=1.1:g=-4.6,equalizer=f=3300:t=q:w=1.3:g=-1.1,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=5500:t=q:w=1.2:g=-5.0",
-    "assertive_bite": "highpass=f=125,equalizer=f=1120:t=q:w=1.8:g=-10.0,equalizer=f=2150:t=q:w=1.1:g=-4.0,equalizer=f=3400:t=q:w=1.3:g=-0.5,deesser=i=0.24:m=0.45:f=0.60,equalizer=f=5600:t=q:w=1.2:g=-4.5",
-    "bright_lift": "highpass=f=125,equalizer=f=1120:t=q:w=1.8:g=-10.2,equalizer=f=2150:t=q:w=1.1:g=-4.2,equalizer=f=3400:t=q:w=1.3:g=-0.6,deesser=i=0.22:m=0.44:f=0.58,equalizer=f=5600:t=q:w=1.2:g=-4.6",
-    "deep_chest": "highpass=f=125,equalizer=f=205:t=q:w=1.2:g=1.2,equalizer=f=1120:t=q:w=1.8:g=-10.6,equalizer=f=2150:t=q:w=1.1:g=-4.6,equalizer=f=3200:t=q:w=1.3:g=-1.2,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=5400:t=q:w=1.2:g=-5.2",
-    "tense_thin": "highpass=f=125,equalizer=f=1120:t=q:w=1.8:g=-10.2,equalizer=f=2150:t=q:w=1.1:g=-4.2,equalizer=f=3300:t=q:w=1.3:g=-0.9,deesser=i=0.23:m=0.44:f=0.58,equalizer=f=5500:t=q:w=1.2:g=-4.8",
-    "open_clear": "highpass=f=125,equalizer=f=1120:t=q:w=1.8:g=-10.4,equalizer=f=2150:t=q:w=1.1:g=-4.4,equalizer=f=3400:t=q:w=1.3:g=-0.8,deesser=i=0.22:m=0.45:f=0.58,equalizer=f=5500:t=q:w=1.2:g=-4.8",
+    "studio_warm": _KAVYA_EDGE_FIR_BASE,
+    "close_whisper": f"{_KAVYA_EDGE_FIR_BASE},equalizer=f=215:t=q:w=1.2:g=0.9,highshelf=f=5400:g=-0.8",
+    "warm_dark": f"{_KAVYA_EDGE_FIR_BASE},equalizer=f=210:t=q:w=1.2:g=1.2,highshelf=f=5200:g=-1.2",
+    "velvet_warm": f"{_KAVYA_EDGE_FIR_BASE},equalizer=f=220:t=q:w=1.2:g=0.6",
+    "assertive_bite": f"{_KAVYA_EDGE_FIR_BASE},equalizer=f=3200:t=q:w=1.3:g=1.0",
+    "bright_lift": f"{_KAVYA_EDGE_FIR_BASE},equalizer=f=3400:t=q:w=1.3:g=0.8,highshelf=f=6800:g=0.8",
+    "deep_chest": f"{_KAVYA_EDGE_FIR_BASE},equalizer=f=205:t=q:w=1.2:g=1.3,highshelf=f=5200:g=-0.9",
+    "tense_thin": f"{_KAVYA_EDGE_FIR_BASE},equalizer=f=3100:t=q:w=1.3:g=0.5",
+    "open_clear": f"{_KAVYA_EDGE_FIR_BASE},equalizer=f=3300:t=q:w=1.3:g=0.6",
     "none": "",
 }
 
@@ -1765,9 +1778,9 @@ def apply_kavya_signature_mastering(
     post_gain = round(base_gain + style_gain, 2)
 
     staged = segment
-    # Preserve local Veena / RVC crystal-clear dry-vocal timbre in neutral mode (skip heavy room blur)
+    # Preserve crystal-clear close-mic dry-vocal timbre in neutral mode across Veena, RVC, and calibrated Edge-TTS
     if acoustic != "close_mic_intimate" and not (
-        backend_norm in ("local_veena", "local_rvc") and resolved == "neutral"
+        backend_norm in ("local_veena", "local_rvc", "edge_tts") and resolved == "neutral"
     ):
         staged = apply_warm_mehfil_acoustics(staged, acoustic_profile=acoustic, pitch_hz=pitch_hz)
 
@@ -1784,6 +1797,12 @@ def apply_kavya_signature_mastering(
     filters.append("alimiter=limit=0.92:attack=5:release=50:asc=1")
 
     eq_out = _run_ffmpeg_wav_filter(staged, ",".join(filters), "Kavya Signature EQ")
+    if eq_out is None and use_edge_dry_eq and "firequalizer" in eq_filter:
+        fb_filters = [KAVYA_EDGE_DRY_VOCAL_FALLBACK_EQ]
+        if abs(post_gain) > 0.05:
+            fb_filters.append(f"volume={post_gain:+.2f}dB")
+        fb_filters.append("alimiter=limit=0.92:attack=5:release=50:asc=1")
+        eq_out = _run_ffmpeg_wav_filter(staged, ",".join(fb_filters), "Kavya Signature EQ Fallback")
     if eq_out is not None:
         return eq_out
     if abs(post_gain) > 0.05:

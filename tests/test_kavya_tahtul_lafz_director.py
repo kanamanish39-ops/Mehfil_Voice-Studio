@@ -241,11 +241,11 @@ class TestKavyaTahtulLafzDirector(unittest.TestCase):
         # Safe clamping
         self.assertEqual(emotion_engine.calibrate_kavya_edge_tts_prosody("-45%", "-10Hz"), ("-30%", "-22Hz"))
 
-        # Dry-vocal Edge-TTS EQ differs measurably from local Veena EQ and produces valid PCM
+        # Dry-vocal Edge-TTS EQ uses vocal-tract formant lock + zero-phase 14-band FIR and produces valid PCM
         dry_eq = emotion_engine.KAVYA_EDGE_DRY_VOCAL_EQ_FILTERS["studio_warm"]
-        self.assertIn("equalizer=f=1120:t=q:w=1.8:g=-10.5", dry_eq)
-        self.assertIn("equalizer=f=2150:t=q:w=1.1:g=-4.5", dry_eq)
-        self.assertIn("equalizer=f=5500:t=q:w=1.2:g=-5.0", dry_eq)
+        self.assertIn("asetrate=44100*0.8600", dry_eq)
+        self.assertIn("firequalizer=", dry_eq)
+        self.assertIn("deesser=", dry_eq)
         tone = _tone_segment(ms=650, freq=260.0)
         edge_master = emotion_engine.apply_kavya_signature_mastering(tone, "neutral", engine_backend="edge_tts")
         veena_master = emotion_engine.apply_kavya_signature_mastering(tone, "neutral", engine_backend="local_veena")

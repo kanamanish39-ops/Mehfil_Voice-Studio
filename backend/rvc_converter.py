@@ -106,11 +106,30 @@ def load_kavya_rvc_config() -> Dict[str, Any]:
     return cfg
 
 
+def get_remote_kavya_rvc_url() -> str:
+    """Return validated server-only HTTPS URL for an optional free remote Kavya RVC v2 worker."""
+    raw = str(os.environ.get("KAVYA_RVC_WORKER_URL") or "").strip().rstrip("/")
+    if not raw:
+        return ""
+    low = raw.lower()
+    if low.startswith("https://"):
+        return raw
+    # Allow loopback HTTP only in local development
+    if not (os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")):
+        if low.startswith(("http://127.0.0.1", "http://localhost")):
+            return raw
+    return ""
+
+
+def _has_local_kavya_rvc() -> bool:
+    if os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+        return False
+    paths = get_kavya_rvc_paths()
+    return bool(paths["python"] and paths["worker_script"] and paths["pth"])
+
+
 def is_kavya_rvc_available() -> bool:
     if _env_disabled():
-        return False
-    # Never attempt local RVC inside Vercel serverless runtime
-    if os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
         return False
     # Keep unit tests mocking TTS fast & deterministic unless explicitly enabled
     _in_unittest = False
@@ -125,8 +144,7 @@ def is_kavya_rvc_available() -> bool:
         os.environ.get("MEHFIL_KAVYA_RVC_ALLOW_IN_TESTS", "")
     ).strip().lower() not in ("1", "true", "yes"):
         return False
-    paths = get_kavya_rvc_paths()
-    return bool(paths["python"] and paths["worker_script"] and paths["pth"])
+    return _has_local_kavya_rvc() or bool(get_remote_kavya_rvc_url())
 
 
 def get_kavya_rvc_preferred_source() -> str:
@@ -474,6 +492,49 @@ def _preserve_waqfa_silences(
     )
 
 
+def _convert_via_remote_rvc_worker(
+    src_std: AudioSegment,
+    *,
+    source_backend: str = "edge_tts",
+    pitch_semitones: Optional[int] = None,
+    timeout_sec: float = 20.0,
+) -> AudioSegment:
+    """POSTs dry 44.1kHz mono WAV to an optional free remote Kavya RVC v2 worker (HF Space or Cloudflare Tunnel)."""
+    import io
+    import requests
+
+    base_url = get_remote_kavya_rvc_url()
+    if not base_url:
+        raise RuntimeError("KAVYA_RVC_WORKER_URL not configured")
+    endpoint = f"{base_url}/convert" if not base_url.endswith("/convert") else base_url
+    headers: Dict[str, str] = {"Accept": "audio/wav"}
+    token = str(os.environ.get("KAVYA_RVC_WORKER_TOKEN") or "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    buf = io.BytesIO()
+    src_std.export(buf, format="wav")
+    form_data: Dict[str, str] = {"source_backend": str(source_backend or "edge_tts")}
+    if pitch_semitones is not None:
+        form_data["pitch"] = str(int(pitch_semitones))
+
+    resp = requests.post(
+        endpoint,
+        headers=headers,
+        data=form_data,
+        files={"audio": ("kavya_dry.wav", buf.getvalue(), "audio/wav")},
+        timeout=timeout_sec,
+    )
+    if resp.status_code != 200 or len(resp.content) < 500:
+        raise RuntimeError(f"Remote Kavya RVC worker returned HTTP {resp.status_code} ({len(resp.content)} bytes)")
+    return (
+        AudioSegment.from_file(io.BytesIO(resp.content), format="wav")
+        .set_frame_rate(44100)
+        .set_channels(1)
+        .set_sample_width(2)
+    )
+
+
 def convert_kavya_segment_with_rvc(
     segment: AudioSegment,
     *,
@@ -485,12 +546,25 @@ def convert_kavya_segment_with_rvc(
     preserve_silences: bool = True,
 ) -> AudioSegment:
     """
-    Convert a dry Kavya speech AudioSegment through the local Kavya RVC v2 model.
+    Convert a dry Kavya speech AudioSegment through Kavya RVC v2 (local GPU worker
+    if installed, or optional free remote RVC worker via KAVYA_RVC_WORKER_URL).
     Returns a standardized 44100 Hz mono 16-bit AudioSegment.
     """
+    src_std = segment.set_frame_rate(44100).set_channels(1).set_sample_width(2)
     paths = get_kavya_rvc_paths()
     pth = pth_override or paths["pth"]
     index = index_override if index_override is not None else paths["index"]
+
+    if (not pth or not pth.is_file() or not paths["python"] or not paths["worker_script"]) and get_remote_kavya_rvc_url():
+        conv_seg = _convert_via_remote_rvc_worker(
+            src_std,
+            source_backend=source_backend,
+            pitch_semitones=pitch_semitones,
+        )
+        if preserve_silences:
+            conv_seg = _preserve_waqfa_silences(src_std, conv_seg)
+        return conv_seg
+
     if not pth or not pth.is_file():
         raise FileNotFoundError(f"Kavya RVC checkpoint not found: {pth}")
 
@@ -513,7 +587,6 @@ def convert_kavya_segment_with_rvc(
         with tempfile.NamedTemporaryFile(prefix="kavya_rvc_out_", suffix=".wav", delete=False) as tf_out:
             out_path = Path(tf_out.name)
 
-        src_std = segment.set_frame_rate(44100).set_channels(1).set_sample_width(2)
         with in_path.open("wb") as fh_in:
             src_std.export(fh_in, format="wav")
 
