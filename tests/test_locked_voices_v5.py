@@ -73,13 +73,15 @@ class TestLockedVoicesV5(unittest.TestCase):
         self.assertEqual(prosody.rate_str, "-9%")
         self.assertEqual(prosody.pitch_str, "+4Hz")
 
-        # 3. Kavya owner-only Instagram lock intact in backend + frontend
+        # 3. Kavya owner-only Instagram lock intact in backend + frontend (including kavya_clone_clean)
         self.assertTrue(kavya_profile.is_owner_locked_kavya_voice("veena-kavya"))
+        self.assertTrue(kavya_profile.is_owner_locked_kavya_voice("kavya_clone_clean"))
         self.assertTrue(kavya_profile.is_owner_locked_kavya_voice("kavya-mehfil-poetess"))
         self.assertFalse(kavya_profile.is_owner_locked_kavya_voice("pandit_madhur"))
         self.assertFalse(kavya_profile.is_owner_locked_kavya_voice("ustad_salman"))
         app_js = (ROOT_DIR / "static" / "app.js").read_text(encoding="utf-8")
         self.assertIn("KAVYA_OWNER_LOCKED_IDS", app_js)
+        self.assertIn("kavya_clone_clean", app_js)
         self.assertIn("isVoiceLockedForCurrentUser", app_js)
 
         # 4. If local RVC weights exist on this workstation, verify kavya_v2 config intact
@@ -155,6 +157,96 @@ class TestLockedVoicesV5(unittest.TestCase):
                 )
                 roles = [ln["role"] for ln in plan["lines"]]
                 self.assertEqual(roles, ["story_opening", "story_suspense", "story_dialogue", "story_closing"])
+
+    def test_05_kavya_clone_serverless_fallback_and_non_kavya_guardrail(self) -> None:
+        import asyncio
+        from pydub import AudioSegment
+        from backend import tts_engine, voice_cloner
+        from backend.poetry_voice_trainer import VoiceWorkerOfflineError
+
+        # 1. Female/Kavya clone cloud fallback never falls back to male ur-IN-SalmanNeural or Madhur
+        k_fb = voice_cloner.resolve_clone_cloud_fallback_profile({"id": "kavya_clone_clean", "gender": "Female"})
+        self.assertEqual(k_fb["synthesis_voice_id"], "hi-IN-SwaraNeural")
+        self.assertEqual(k_fb["id"], "veena-kavya")
+        f_fb = voice_cloner.resolve_clone_cloud_fallback_profile({"id": "custom_female_voice", "gender": "Female"})
+        self.assertEqual(f_fb["synthesis_voice_id"], "ur-IN-GulNeural")
+
+        # 2. Simulate Vercel serverless (no XTTS, no local Veena GGUF, no local RVC)
+        fake_wav = AudioSegment.silent(duration=850, frame_rate=44100).set_channels(1)
+
+        async def _fake_edge(*args, **kwargs):
+            return fake_wav
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            tmp_store = out_dir / "agent_style_memory.json"
+            kavya_clone_meta = {
+                "id": "kavya_clone_clean",
+                "voice_id": "kavya_clone_clean",
+                "slug": "kavya_clone_clean",
+                "engine": "XTTS-v2-Clone",
+                "is_cloned": True,
+                "use_xtts": True,
+                "gender": "Female",
+                "locale": "hi-IN",
+            }
+            non_kavya_clone_meta = {
+                "id": "custom_baritone_clone",
+                "voice_id": "custom_baritone_clone",
+                "slug": "custom_baritone_clone",
+                "engine": "XTTS-v2-Clone",
+                "is_cloned": True,
+                "use_xtts": True,
+                "gender": "Male",
+                "locale": "hi-IN",
+            }
+            units = [{"type": "phrase", "text": "गुज़ारिशों से कहाँ वक़्त हाथ आता है", "is_misra_e_sani": False}]
+            with (
+                mock.patch.object(tts_engine, "OUTPUT_STATIC_DIR", out_dir),
+                mock.patch.object(agent_style_learner, "_LOCAL_STORE_PATH", tmp_store),
+                mock.patch.object(voice_cloner, "is_coqui_xtts_available", return_value=False),
+                mock.patch.object(local_indic_tts, "is_local_indic_tts_available", return_value=False),
+                mock.patch.object(rvc_converter, "is_kavya_rvc_available", return_value=False),
+                mock.patch.object(tts_engine, "synthesize_phrase_edge_tts", side_effect=_fake_edge),
+                mock.patch.object(
+                    tts_engine,
+                    "resolve_voice_info",
+                    side_effect=lambda vid: kavya_clone_meta if "kavya" in str(vid).lower() else non_kavya_clone_meta,
+                ),
+            ):
+                agent_style_learner.reset_agent_style_memory_cache()
+                out_path, _, _, meta = asyncio.run(
+                    tts_engine.synthesize_shayari_pipeline(
+                        units=units,
+                        voice_key="kavya_clone_clean",
+                        emotion_key="neutral",
+                        speed=0.91,
+                        pitch=4,
+                        add_ambient=False,
+                        soundscape_id="none",
+                        full_script="गुज़ारिशों से कहाँ वक़्त हाथ आता है",
+                        bypass_cache=True,
+                        is_sample=True,
+                    )
+                )
+                self.assertTrue(Path(out_path).exists())
+                self.assertIn("hi-IN-SwaraNeural", str(meta.get("engine_used", "")))
+                self.assertNotIn("Madhur", str(meta.get("engine_used", "")))
+
+                # Non-Kavya clone MUST still raise VoiceWorkerOfflineError when XTTS-v2 is absent
+                with self.assertRaises(VoiceWorkerOfflineError):
+                    asyncio.run(
+                        tts_engine.synthesize_shayari_pipeline(
+                            units=units,
+                            voice_key="custom_baritone_clone",
+                            emotion_key="neutral",
+                            add_ambient=False,
+                            soundscape_id="none",
+                            full_script="गुज़ारिशों से कहाँ वक़्त हाथ आता है",
+                            bypass_cache=True,
+                            is_sample=True,
+                        )
+                    )
 
 
 if __name__ == "__main__":

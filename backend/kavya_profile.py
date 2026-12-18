@@ -159,6 +159,8 @@ def is_kavya_mehfil_voice(voice_or_meta: Any) -> bool:
 KAVYA_LOCKED_VOICE_IDS = frozenset({
     "veena-kavya",
     "kavya",
+    "kavya_clone_clean",
+    "kavya-clone-clean",
     "kavya-mehfil-poetess",
     "kavya-mehfil",
     "kavya_mehfil_poetess",
@@ -171,8 +173,8 @@ KAVYA_LOCKED_VOICE_IDS = frozenset({
 def is_owner_locked_kavya_voice(voice_or_meta: Any) -> bool:
     """
     Returns True when a voice identifier or metadata dictionary resolves to any
-    Kavya persona/model (`veena-kavya`, `kavya-mehfil-poetess`, or aliases)
-    so it stays locked strictly to the owner's Instagram account.
+    Kavya persona/model (`veena-kavya`, `kavya_clone_clean`, `kavya-mehfil-poetess`,
+    or aliases) so it stays locked strictly to the owner's Instagram account.
     """
     if not voice_or_meta:
         return False
@@ -183,7 +185,8 @@ def is_owner_locked_kavya_voice(voice_or_meta: Any) -> bool:
             voice_or_meta.get("slug"),
         )
         for cand in candidates:
-            if str(cand or "").strip().lower() in KAVYA_LOCKED_VOICE_IDS:
+            low_cand = str(cand or "").strip().lower()
+            if low_cand in KAVYA_LOCKED_VOICE_IDS or low_cand.startswith(("kavya_clone", "kavya-clone")):
                 return True
         eng = str(voice_or_meta.get("engine") or "").strip().lower()
         synth = str(voice_or_meta.get("synthesis_voice_id") or "").strip().lower()
@@ -196,7 +199,7 @@ def is_owner_locked_kavya_voice(voice_or_meta: Any) -> bool:
             return True
         return False
     clean = str(voice_or_meta or "").strip().lower()
-    return clean in KAVYA_LOCKED_VOICE_IDS
+    return clean in KAVYA_LOCKED_VOICE_IDS or clean.startswith(("kavya_clone", "kavya-clone"))
 
 
 def _is_forbidden_kavya_actor(actor_name: str, profile: KavyaVoiceProfile = KAVYA_PROFILE) -> bool:

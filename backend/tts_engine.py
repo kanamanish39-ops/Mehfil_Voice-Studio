@@ -2150,7 +2150,68 @@ async def synthesize_shayari_pipeline(
             script_routing = f"Compiler E • Local GPU {label} ({actual_voice})"
     else:
         is_cloned_req = bool(voice_info.get("is_cloned")) or voice_info.get("engine") in ("cloned", "XTTS-v2-Clone")
-        if is_cloned_req:
+        is_kavya_clone_req = is_cloned_req and (
+            "kavya" in canonical_vid.lower()
+            or "kavya" in str(voice_info.get("slug") or "").lower()
+            or "kavya" in str(voice_info.get("id") or "").lower()
+        )
+        if is_kavya_clone_req:
+            from backend.local_indic_tts import is_local_indic_tts_available
+            from backend.rvc_converter import is_kavya_rvc_available
+
+            if is_kavya_rvc_available() or not is_coqui_xtts_available():
+                is_cloned_req = False
+                using_xtts = False
+                if is_local_indic_tts_available():
+                    using_local_indic = True
+                    actual_voice = "kavya"
+                    locale = "hi-IN"
+                    effective_engine_log = f"local_veena(kavya|kavya_clone:{canonical_vid})"
+                    synth_voice_info.update({
+                        "id": "veena-kavya",
+                        "use_xtts": False,
+                        "is_cloned": False,
+                        "engine": "local_veena",
+                        "synthesis_voice_id": "kavya",
+                        "target_script": "devanagari",
+                        "language": "Hindi",
+                        "locale": "hi-IN",
+                        "compiler": "indic_veena",
+                    })
+                    script_routing = "Compiler E • Kavya Cloned Voice via Veena + Kavya RVC v2"
+                else:
+                    from backend.voice_registry import resolve_local_indic_cloud_fallback
+
+                    cloud_fb = resolve_local_indic_cloud_fallback(
+                        {"id": "veena-kavya", "engine": "local_veena", "synthesis_voice_id": "kavya", "locale": "hi-IN"},
+                        script_text=full_script,
+                    )
+                    actual_voice = str(cloud_fb["synthesis_voice_id"])
+                    locale = str(cloud_fb["locale"])
+                    using_local_indic = False
+                    effective_engine_log = f"edge_tts({actual_voice}|kavya_clone_cloud:{canonical_vid})"
+                    synth_voice_info.update({
+                        "id": "veena-kavya",
+                        "use_xtts": False,
+                        "is_cloned": False,
+                        "engine": "edge_tts",
+                        "synthesis_voice_id": actual_voice,
+                        "target_script": "devanagari",
+                        "language": cloud_fb["language"],
+                        "locale": locale,
+                        "compiler": cloud_fb["compiler"],
+                    })
+                    script_routing = f"Kavya Cloned Voice • Calibrated Cloud Soprano ({actual_voice})"
+                    print(f"[TTS-CLOUD-FALLBACK] XTTS-v2 unavailable for Kavya clone '{canonical_vid}'; routing -> veena-kavya calibrated cloud ({actual_voice})")
+                eq_voice_info = dict(synth_voice_info)
+            else:
+                using_xtts = True
+                actual_voice = "XTTS-v2-Clone"
+                effective_engine_log = "XTTS-v2"
+                locale = voice_info.get("locale", "hi-IN")
+                synth_voice_info.update({"use_xtts": True, "engine": "XTTS-v2-Clone", "compiler": "xtts_v2"})
+                script_routing = "Compiler A • XTTS-v2 Phonetics"
+        elif is_cloned_req:
             if not is_coqui_xtts_available():
                 raise VoiceWorkerOfflineError("XTTS-v2 not installed in active venv (refusing silent Madhur fallback).")
             using_xtts = True

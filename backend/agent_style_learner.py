@@ -390,6 +390,8 @@ _AGENT_ALIASES: Dict[str, str] = {
     "ur-IN-GulNeural": "begum_gul",
     "ur-PK-UzmaNeural": "uzma_dehlavi",
     "kavya": "veena-kavya",
+    "kavya_clone_clean": "veena-kavya",
+    "kavya-clone-clean": "veena-kavya",
     "kavya-mehfil": "kavya-mehfil-poetess",
 }
 

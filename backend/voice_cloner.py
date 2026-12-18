@@ -149,13 +149,63 @@ def get_clone_worker_status(slug: str = "", force_probe: bool = False) -> Dict[s
 
 
 CLONE_NON_MADHUR_CLOUD_ACTOR = "ur-IN-SalmanNeural"
+CLONE_FEMALE_CLOUD_ACTOR = "ur-IN-GulNeural"
 
 
 def resolve_clone_cloud_fallback_profile(voice_info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
     Non-Madhur Cloud Fallback profile for custom clones when local/remote GPU clone worker is Offline.
+    Preserves voice gender & routes Kavya clones cleanly to Kavya's calibrated hi-IN Soprano profile.
     """
     base = dict(voice_info or {})
+    vid = str(base.get("id") or base.get("voice_id") or base.get("slug") or "").strip().lower()
+    gender = str(base.get("gender") or "").strip().lower()
+    is_kavya_clone = "kavya" in vid
+    is_female = is_kavya_clone or gender == "female" or any(
+        w in vid for w in ("female", "swara", "neerja", "priya", "gul", "uzma", "meera", "shreya")
+    )
+
+    if is_kavya_clone:
+        base.update({
+            "id": "veena-kavya",
+            "engine": "edge_tts",
+            "use_xtts": False,
+            "is_cloned": False,
+            "synthesis_voice_id": "hi-IN-SwaraNeural",
+            "fallback_voice_id": "hi-IN-SwaraNeural",
+            "target_script": "devanagari",
+            "language": "Hindi",
+            "locale": "hi-IN",
+            "compiler": "hi_in_sahityik",
+            "rate_offset": -9,
+            "pitch_offset": 4,
+            "base_rate": -9,
+            "base_pitch": 4,
+            "is_cloud_fallback": True,
+            "worker_mode": "kavya_cloud_calibrated",
+        })
+        return base
+
+    if is_female:
+        base.update({
+            "engine": "edge_tts",
+            "use_xtts": False,
+            "is_cloned": False,
+            "synthesis_voice_id": CLONE_FEMALE_CLOUD_ACTOR,
+            "fallback_voice_id": CLONE_FEMALE_CLOUD_ACTOR,
+            "target_script": "urdu",
+            "language": "Urdu",
+            "locale": "ur-IN",
+            "compiler": "ur_script",
+            "rate_offset": -5,
+            "pitch_offset": 1,
+            "base_rate": -5,
+            "base_pitch": 1,
+            "is_cloud_fallback": True,
+            "worker_mode": "cloud_fallback",
+        })
+        return base
+
     base.update({
         "engine": "edge_tts",
         "use_xtts": False,
@@ -824,6 +874,13 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
                 )
                 v_tags = ["cloned", "reference", "hindi", "urdu", "custom"]
 
+            is_kavya_clone = "kavya" in voice_id
+            try:
+                from backend.rvc_converter import is_kavya_rvc_available
+                kavya_rvc_ready = is_kavya_clone and is_kavya_rvc_available()
+            except Exception:
+                kavya_rvc_ready = False
+
             entry = {
                 "id": voice_id,
                 "voice_id": voice_id,
@@ -849,22 +906,45 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
                 "languages": v_langs,
                 "engine": "XTTS-v2-Clone" if (xtts_available and latent_ready_path) else "cloned",
                 "is_cloned": True,
-                "use_xtts": bool(xtts_available and latent_ready_path),
+                "use_xtts": bool(xtts_available and latent_ready_path and not kavya_rvc_ready),
                 "fallback_voice_id": fallback_voice,
                 "fallback_neural_voice": fallback_voice,
-                "xtts_decode_config": dict(KAVYA_CLONE_XTTS_DECODE_CONFIG if "kavya" in voice_id else CLONE_XTTS_DECODE_DEFAULTS),
-                "timbre": v_timbre if (xtts_available and latent_ready_path) else f"{v_short} • XTTS / RVC Worker",
+                "xtts_decode_config": dict(KAVYA_CLONE_XTTS_DECODE_CONFIG if is_kavya_clone else CLONE_XTTS_DECODE_DEFAULTS),
+                "timbre": (
+                    "Warm Intimate Soprano • Kavya RVC v2"
+                    if kavya_rvc_ready
+                    else (
+                        "Kavya Lyric Soprano • Cloud Calibrated"
+                        if (is_kavya_clone and not (xtts_available and latent_ready_path))
+                        else (v_timbre if (xtts_available and latent_ready_path) else f"{v_short} • XTTS / RVC Worker")
+                    )
+                ),
                 "timbre_label": f"{clean_name} Clone",
                 "native_script_label": "Cloned Reference",
                 "timbre_profile": "baritone_poetic" if is_arjun else "cloned_reference",
                 "is_poetic_pick": True,
                 "poetic_score": 97,
-                "badge": "XTTS-V2 • CLONED" if (xtts_available and latent_ready_path) else "CLONE WORKER • OFFLINE",
+                "worker_online": bool(kavya_rvc_ready or is_kavya_clone or (xtts_available and latent_ready_path)),
+                "badge": (
+                    "KAVYA RVC-V2 • CLONED"
+                    if kavya_rvc_ready
+                    else (
+                        "KAVYA CLONE • CLOUD READY"
+                        if (is_kavya_clone and not (xtts_available and latent_ready_path))
+                        else ("XTTS-V2 • CLONED" if (xtts_available and latent_ready_path) else "CLONE WORKER • OFFLINE")
+                    )
+                ),
                 "tags": v_tags
             }
         else:
             entry = prev_entry.copy()
             is_arjun = (voice_id == ARJUN_CANONICAL_ID)
+            is_kavya_clone = "kavya" in voice_id
+            try:
+                from backend.rvc_converter import is_kavya_rvc_available
+                kavya_rvc_ready = is_kavya_clone and is_kavya_rvc_available()
+            except Exception:
+                kavya_rvc_ready = False
             fallback_voice = entry.get("fallback_voice_id")
             latent_ready_path, latent_status = ensure_xtts_speaker_latent(latent_slug, cond_wav, force=False)
             entry.update({
@@ -879,9 +959,17 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
                 "xtts_status": latent_status,
                 "fallback_voice_id": fallback_voice,
                 "fallback_neural_voice": fallback_voice,
-                "xtts_decode_config": dict(KAVYA_CLONE_XTTS_DECODE_CONFIG if "kavya" in voice_id else CLONE_XTTS_DECODE_DEFAULTS),
+                "xtts_decode_config": dict(KAVYA_CLONE_XTTS_DECODE_CONFIG if is_kavya_clone else CLONE_XTTS_DECODE_DEFAULTS),
                 "is_cloned": True,
             })
+            if is_kavya_clone:
+                entry["worker_online"] = True
+                entry["badge"] = "KAVYA RVC-V2 • CLONED" if kavya_rvc_ready else "KAVYA CLONE • CLOUD READY"
+                entry["timbre"] = (
+                    "Warm Intimate Soprano • Kavya RVC v2"
+                    if kavya_rvc_ready
+                    else "Kavya Lyric Soprano • Cloud Calibrated"
+                )
             if is_arjun:
                 entry.setdefault("languages", ["hindi", "hinglish"])
 

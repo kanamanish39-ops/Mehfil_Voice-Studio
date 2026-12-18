@@ -111,6 +111,8 @@ function resolveCanonicalVoiceId(id) {
 const KAVYA_OWNER_LOCKED_IDS = new Set([
   "veena-kavya",
   "kavya",
+  "kavya_clone_clean",
+  "kavya-clone-clean",
   "kavya-mehfil-poetess",
   "kavya-mehfil",
   "kavya_mehfil_poetess",
@@ -126,14 +128,19 @@ function isKavyaVoiceId(voiceOrId) {
     const vid = String(voiceOrId.id || voiceOrId.voice_id || "").trim().toLowerCase();
     const synth = String(voiceOrId.synthesis_voice_id || "").trim().toLowerCase();
     const eng = String(voiceOrId.engine || "").trim().toLowerCase();
-    if (KAVYA_OWNER_LOCKED_IDS.has(vid)) return true;
+    if (KAVYA_OWNER_LOCKED_IDS.has(vid) || vid.startsWith("kavya_clone") || vid.startsWith("kavya-clone")) return true;
     if (eng === "local_veena" && synth === "kavya") return true;
     if (synth === "kavya" || synth === "hi-in-kavyaneural" || synth === "en-in-veenaneural") return true;
     return false;
   }
   const clean = String(voiceOrId || "").trim().toLowerCase();
   const canon = resolveCanonicalVoiceId(String(voiceOrId || "").trim()).toLowerCase();
-  return KAVYA_OWNER_LOCKED_IDS.has(clean) || KAVYA_OWNER_LOCKED_IDS.has(canon);
+  return (
+    KAVYA_OWNER_LOCKED_IDS.has(clean)
+    || KAVYA_OWNER_LOCKED_IDS.has(canon)
+    || clean.startsWith("kavya_clone")
+    || clean.startsWith("kavya-clone")
+  );
 }
 
 function canUseKavyaVoiceNow() {

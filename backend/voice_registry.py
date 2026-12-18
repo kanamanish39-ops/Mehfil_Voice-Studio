@@ -1333,16 +1333,20 @@ async def generate_voice_preview(
     prepare_meta = dict(voice_meta)
     if is_cloned_voice:
         clone_slug = str(prepare_meta.get("slug") or prepare_meta.get("id") or "")
+        is_kavya_clone_preview = "kavya" in clone_slug.lower() or "kavya" in str(voice_id or "").lower()
         clone_stat = get_clone_worker_status(slug=clone_slug)
-        if not clone_stat["online"]:
+        if is_kavya_clone_preview or not clone_stat["online"]:
             logger.warning(
-                "[TTS-CLOUD-FALLBACK] Clone worker Offline (%s) — routing cleanly via non-Madhur Close-Mic Cloud Neural mode.",
+                "[TTS-CLOUD-FALLBACK] Clone '%s' routing cleanly via calibrated non-Madhur Cloud/Kavya Neural mode (%s).",
+                clone_slug,
                 clone_stat["message"],
             )
             prepare_meta = resolve_clone_cloud_fallback_profile(prepare_meta)
             engine = "edge_tts"
             actual_voice = str(prepare_meta["synthesis_voice_id"])
             is_cloned_voice = False
+            if is_kavya_clone_preview:
+                is_kavya_preview = True
             prosody = compute_emotion_prosody(
                 emotion_key=safe_emotion,
                 intensity_key=safe_intensity,

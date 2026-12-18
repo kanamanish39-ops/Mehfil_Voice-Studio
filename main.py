@@ -1392,7 +1392,8 @@ async def _execute_recitation(
 
         flow_enabled = True if req.flow_director_enabled is None else bool(req.flow_director_enabled)
         is_kavya = is_kavya_persona(resolved_voice_meta)
-        is_kavya_sig_voice = str(resolved_voice_meta.get("id") or "") == "veena-kavya"
+        _res_vid_low = str(resolved_voice_meta.get("id") or "").strip().lower()
+        is_kavya_sig_voice = _res_vid_low == "veena-kavya" or _res_vid_low.startswith(("kavya_clone", "kavya-clone"))
         flow_input_script = effective_script if _pre_meta.get("hinglish_mapped") else (healer_res["healed_script"] or effective_script)
 
         req_perf_mode = str(req.performance_mode or "auto").strip().lower()
