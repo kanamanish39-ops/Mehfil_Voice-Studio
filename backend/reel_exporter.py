@@ -137,7 +137,16 @@ def export_reel_mp4(
     ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
     audio_path, is_temp_audio = _resolve_audio_path(audio_url)
     ff_color = _sanitize_ffmpeg_color(accent_color)
-    audio_dur_sec = max(0.5, float(len(AudioSegment.from_file(str(audio_path)))) / 1000.0)
+    # Decode via FFmpeg -> WAV pipe so serverless hosts without `ffprobe` succeed cleanly
+    probe_proc = subprocess.run(
+        [ffmpeg_bin, "-v", "error", "-i", str(audio_path), "-ar", "22050", "-ac", "1", "-f", "wav", "pipe:1"],
+        capture_output=True,
+        timeout=25,
+    )
+    if probe_proc.returncode == 0 and len(probe_proc.stdout) > 200:
+        audio_dur_sec = max(0.5, float(len(AudioSegment.from_wav(io.BytesIO(probe_proc.stdout)))) / 1000.0)
+    else:
+        audio_dur_sec = max(0.5, float(len(AudioSegment.from_file(str(audio_path)))) / 1000.0)
 
     render_id = uuid.uuid4().hex[:10]
     tmp_frame_path = EXPORTS_DIR / f"_tmp_reel_frame_{render_id}.png"

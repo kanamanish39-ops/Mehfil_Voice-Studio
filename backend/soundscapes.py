@@ -300,9 +300,30 @@ def mix_voice_with_soundscape(
         return voice_audio, metadata
 
     try:
-        raw_bgm = AudioSegment.from_file(str(bgm_path))
+        # Decode directly via FFmpeg -> 44.1kHz stereo PCM WAV so serverless hosts
+        # without `ffprobe` (e.g., Vercel + imageio-ffmpeg) always mix BGM cleanly.
+        ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
+        proc = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-v", "error",
+                "-i", str(bgm_path),
+                "-ar", "44100",
+                "-ac", "2",
+                "-c:a", "pcm_s16le",
+                "-f", "wav",
+                "pipe:1",
+            ],
+            capture_output=True,
+            timeout=25,
+        )
+        if proc.returncode == 0 and len(proc.stdout) > 200:
+            raw_bgm = AudioSegment.from_wav(io.BytesIO(proc.stdout))
+        else:
+            raw_bgm = AudioSegment.from_file(str(bgm_path), format=bgm_path.suffix.lstrip(".").lower() or "mp3")
     except Exception as e:
         print(f"⚠️ Error loading soundscape {bgm_path}: {e}")
+        metadata["load_error"] = str(e)[:180]
         return voice_audio, metadata
 
     # Ensure 44100Hz Stereo

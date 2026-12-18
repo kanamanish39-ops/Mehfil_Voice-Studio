@@ -15,7 +15,7 @@
   const $ = (id) => document.getElementById(id);
 
   function getActivePoemText() {
-    const el = $("scriptInput") || $("shayariInput") || $("poetryInput");
+    const el = $("rawInput") || $("scriptInput") || $("shayariInput") || $("poetryInput");
     return el ? String(el.value || "").trim() : "";
   }
 
