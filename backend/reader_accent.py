@@ -169,54 +169,9 @@ NUQTA_CANONICAL_PATTERNS: List[Tuple[re.Pattern, str]] = [
     _d_word("खफा|ख़फा|खफ़ा", "ख़फ़ा"),
     _d_word("अफसाना|अफ़साना", "अफ़साना"),
     _d_word("कदर", "क़द्र"),
-    _d_word("काबिल|क़ाबिल", "क़ाबिल"),
     _d_word("ज़ौक", "ज़ौक़"),
     _d_word("जौक", "जौक़"),
 ]
-
-# Canonical Poetic Devanagari Typo & Izafat Repairs (runs silently in spoken pipeline)
-POETIC_SPELLING_CANONICAL_PATTERNS: List[Tuple[re.Pattern, str]] = [
-    (re.compile(r"([\u0900-\u097F])[-–—][इई][-–—]([\u0900-\u097F])"), r"\1-ए-\2"),
-    (re.compile(r"(?<![\u0900-\u097F])कतरा(?=[-–—][एई])"), "क़तरा"),
-    _d_word("अशक|अशक़|अश्क़", "अश्क"),
-    _d_word("अशकों|अशक़ों|अश्क़ों", "अश्कों"),
-    _d_word("हिमालाया|हिमलाया|हिमालया", "हिमालय"),
-    _d_word("घूंत|घून्त|घूंट", "घूँट"),
-    _d_word("घूंतों|घून्तों|घूंटों", "घूँटों"),
-    _d_word("सरद", "सर्द"),
-    _d_word("क़यमत|कयमत|क़याम्त|कयाम्त", "क़यामत"),
-    _d_word("जयसे", "जैसे"),
-    _d_word("जयसा", "जैसा"),
-    _d_word("जयसी", "जैसी"),
-    _d_word("कयसे", "कैसे"),
-    _d_word("कयसा", "कैसा"),
-    _d_word("कयसी", "कैसी"),
-    _d_word("वयसे", "वैसे"),
-    _d_word("वयसा", "वैसा"),
-    _d_word("वयसी", "वैसी"),
-    _d_word("अयसे", "ऐसे"),
-    _d_word("अयसा", "ऐसा"),
-    _d_word("अयसी", "ऐसी"),
-    _d_word("हूंत|होंत|हुंत|हूँठ|होठ", "होंठ"),
-    _d_word("हूंतों|होंतों|हुंतों|हूँठों|होठों", "होंठों"),
-    (
-        re.compile(
-            rf"{_DEVANAGARI_BOUNDARY_PREFIX}दूब(?=(?:\s+(?:जाए|जाएँ|जाएं|गया|गई|गयी|गए|कर|जाना|रहा|रही|रहे|ना|नहीं)|कर{_DEVANAGARI_BOUNDARY_SUFFIX}))"
-        ),
-        "डूब",
-    ),
-]
-
-
-def canonicalize_poetic_devanagari(text: str) -> str:
-    """Repairs common Devanagari poetic spelling & izafat slips on internal spoken buffers."""
-    if not text:
-        return text
-    out = unicodedata.normalize("NFC", text)
-    for pat, repl in POETIC_SPELLING_CANONICAL_PATTERNS:
-        out = pat.sub(repl, out)
-    return out
-
 
 # Crisp Hindi/Urdu Nasalization Reinforcement
 NASALIZATION_CANONICAL_PATTERNS: List[Tuple[re.Pattern, str]] = [
@@ -262,34 +217,23 @@ IZAFAT_SMOOTHING_PATTERNS: List[Tuple[re.Pattern, str]] = [
     (re.compile(r"शाम[-–—]ओ[-–—]सहर"), "शामो सहर"),
     (re.compile(r"([\u0915-\u0939])ू\u0901[-–—]ए[-–—](\S+)"), r"\1ूने \2"),
     (re.compile(r"([\u0915-\u0939\u0958-\u095F\u093c])[-–—]ए[-–—](\S+)"), r"\1े \2"),
-    (re.compile(r"([ािीुूेैोौ])[-–—]ए[-–—](\S+)"), r"\1 ए \2"),
+    (re.compile(r"([ािीुूेैोौ])[-–—]ए[-–—](\S+)"), r"\1-ए \2"),
 ]
 
 # Edge-TTS Hindi Neural Natural Schwa-Deletion & Medial-ह Forms
 # Suppresses unwanted 'अ' schwa retention in medial-ह clusters (e.g. मोह्ताज, एह्सास, मेह्मान)
 # and final consonants (वक़्त्, नब्ज़्) while strictly preserving hard ज (/dʒ/) vs ज़ (/z/).
 EDGE_HINDI_SCHWA_RULES: List[Tuple[re.Pattern, str]] = [
-    _d_word("वो ही|वोह ही", "वोह ही"),
-    _d_word("वो हीं|वोह हीं", "वोह हीं"),
-    _d_word("सजदा|सज्दा|सज्-दा", "सज्दा"),
-    _d_word("सजदे|सज्दे", "सज्दे"),
-    _d_word("सजदों|सज्दों", "सज्दों"),
     _d_word("महफ़िल|मेहफ़िल", "मेहफ़िल"),
     _d_word("महफ़िलों|मेहफ़िलों", "मेहफ़िलों"),
-    _d_word("महफ़िलें|मेहफ़िलें", "मेहफ़िलें"),
     _d_word("महफ़िले|मेहफ़िले", "मेहफ़िले"),
-    _d_word("मुहताज|मुह्ताज|मोहताज|मोह्ताज", "मोह्ताज"),
-    _d_word("मुहताजी|मुह्ताजी|मोहताजी|मोह्ताजी", "मोह्ताजी"),
-    _d_word("मुहताजों|मुह्ताजों|मोहताजों|मोह्ताजों", "मोह्ताजों"),
-    _d_word("मुहताज़|मोहताज़", "मोह्ताज़"),
-    _d_word("मुहताज़ी|मोहताज़ी", "मोह्ताज़ी"),
-    _d_word("मुहताज़ों|मोहताज़ों", "मोह्ताज़ों"),
+    _d_word("मोहताज|मोह्ताज", "मोह्ताज"),
+    _d_word("मोहताजी|मोह्ताजी", "मोह्ताजी"),
     _d_word("एहसास|अहसास|एह्सास", "एहसास"),
     _d_word("एहसासों|अहसासों|एह्सासों", "एहसासों"),
     _d_word("मेहमान|महमान|मेह्मान", "मेह्मान"),
     _d_word("मेहमानों|मेह्मानों", "मेह्मानों"),
     _d_word("रहमत|रेह्मत", "रेह्मत"),
-    (re.compile(r"(?<![\u0900-\u097F])(?:बे[-–—]?रह्?म|बे[-–—]?रेह्?म|बेरैह्?म|बेरैहेम)(?![\u0900-\u097F])"), "बेरेह्म"),
     _d_word("सोहबत|सोह्बत", "सोह्बत"),
     _d_word("शहज़ादा|शेह्ज़ादा", "शेह्ज़ादा"),
     _d_word("शहजादा", "शेह्जादा"),
@@ -319,41 +263,31 @@ _MEDIAL_H_SCHWA_RE = re.compile(
 
 # XTTS-v2 Smooth Spoken Hindi Spellings (no word-final halants, crisp medial-ह, gentle nuqtas)
 XTTS_SPOKEN_RULES: List[Tuple[re.Pattern, str]] = [
-    _d_word("वो ही|वोह ही", "वोह ही"),
-    _d_word("वो हीं|वोह हीं", "वोह हीं"),
-    _d_word("सजदा|सज्दा|सज्-दा", "सज्दा"),
-    _d_word("सजदे|सज्दे", "सज्दे"),
-    _d_word("सजदों|सज्दों", "सज्दों"),
-    _d_word("महफ़िल", "मेहफ़िल"),
-    _d_word("महफ़िले|मेहफ़िले", "मेहफ़िले"),
-    _d_word("मुहताज|मुह्ताज|मोहताज|मोह्ताज", "मोह्ताज"),
-    _d_word("मुहताजी|मुह्ताजी|मोहताजी|मोह्ताजी", "मोह्ताजी"),
-    _d_word("मुहताजों|मुह्ताजों|मोहताजों|मोह्ताजों", "मोह्ताजों"),
-    _d_word("बेहतर|बेह्तर", "बेह्तर"),
-    _d_word("तहज़ीब|तेह्ज़ीब", "तेह्ज़ीब"),
-    _d_word("मेहरबान|मेह्रबान", "मेह्रबान"),
+    _d_word("महफ़िल", "मेहफिल"),
+    _d_word("महफ़िले|मेहफ़िले", "मेहफिले"),
+    _d_word("मोहताज|मोह्ताज", "मोह्ताज"),
+    _d_word("मोहताजी|मोह्ताजी", "मोह्ताजी"),
     _d_word("एहसास|अहसास|एह्सास", "एहसास"),
     _d_word("एहसासों|एह्सासों", "एहसासों"),
     _d_word("मेहमान", "मेह्मान"),
     _d_word("रहमत", "रेह्मत"),
-    (re.compile(r"(?<![\u0900-\u097F])(?:बे[-–—]?रह्?म|बे[-–—]?रेह्?म|बेरैह्?म|बेरैहेम)(?![\u0900-\u097F])"), "बेरेह्म"),
     _d_word("सोहबत", "सोह्बत"),
     _d_word("शहज़ादा", "शेह्ज़ादा"),
     _d_word("शहजादा", "शेह्जादा"),
     _d_word("नब्ज़", "नब्ज़"),
     _d_word("नब्ज", "नब्ज"),
     _d_word("नज़र", "नज़र"),
-    _d_word("दफ़न|दफ़्न", "दफ़्न"),
+    _d_word("दफ़न|दफ़्न", "दफ्न"),
     _d_word("ज़िद", "ज़िद्द"),
     _d_word("ज़िंदगी", "ज़िन्दगी"),
     _d_word("इंतज़ार", "इंतिज़ार"),
-    _d_word("वक़्त", "वक़्त"),
+    _d_word("वक़्त", "वक्त"),
     _d_word("बयाँ", "बयान"),
-    _d_word("ख़्वाब", "ख़्वाब"),
-    _d_word("ख़ामोशी", "ख़ामोशी"),
-    _d_word("इश्क़", "इश्क़"),
-    _d_word("ग़ुरूर", "ग़ुरूर"),
-    _d_word("ग़ज़ल", "ग़ज़ल"),
+    _d_word("ख़्वाब", "ख्वाब"),
+    _d_word("ख़ामोशी", "खामोशी"),
+    _d_word("इश्क़", "इश्क"),
+    _d_word("ग़ुरूर", "गुरूर"),
+    _d_word("ग़ज़ल", "गज़ल"),
 ]
 
 # Calibrated Indian-Phonetic Roman Spelling Map for Hinglish (en-IN-*) voices.
@@ -534,26 +468,8 @@ HINGLISH_INDIAN_PHONETIC_MAP: Tuple[Tuple[str, str], ...] = (
     ("ye", "yeh"),
     ("koi", "koee"),
     ("jaise", "jaisay"),
-    ("jayse", "jaisay"),
-    ("jeyse", "jaisay"),
-    ("jaisa", "jaisaa"),
-    ("jaysa", "jaisaa"),
-    ("jaisi", "jaisee"),
-    ("jaysi", "jaisee"),
     ("kaise", "kaisay"),
-    ("kayse", "kaisay"),
     ("waise", "waisay"),
-    ("wayse", "waisay"),
-    ("honth", "honth"),
-    ("hont", "honth"),
-    ("hoont", "honth"),
-    ("hunth", "honth"),
-    ("hoth", "honth"),
-    ("honthon", "honthon"),
-    ("honton", "honthon"),
-    ("hoonton", "honthon"),
-    ("hothon", "honthon"),
-    ("manzil", "manzil"),
     ("yahan", "yahaan"),
     ("wahan", "wahaan"),
     ("kahan", "kahaan"),
@@ -568,64 +484,26 @@ _HINGLISH_EN_IN_REGEX = re.compile(
     re.IGNORECASE,
 )
 
-# Poetic opening turn words & emotional exclamations (trigger gentle beat right after opener)
-_SIGH_OPENERS = {
-    "आह", "हाय", "उफ़", "काश", "آہ", "ہائے", "اف", "کاش", "aah", "haay", "uff", "kaash", "kash",
-}
-_POETIC_TURN_OPENERS = {
-    "मगर", "लेकिन", "पर", "शायद", "ख़ैर", "सुनो", "देखो", "अक्सर", "बेशक",
-    "مگر", "لیکن", "پر", "شاید", "خیر", "سنو", "دیکھو", "اکثر", "بیشک",
-    "magar", "maggarr", "lekin", "par", "purr", "shayad", "khair", "suno", "dekho",
-}
-_TWO_WORD_OPENERS = {
-    ("फिर", "भी"), ("ऐ", "दिल"), ("ऐ", "दोस्त"), ("ऐ", "ख़ुदा"),
-    ("پھر", "بھی"), ("اے", "دل"), ("اے", "دوست"), ("اے", "خدا"),
-    ("phir", "bhi"), ("phir", "bhee"), ("ae", "dil"), ("ai", "dil"), ("ae", "dost"),
-}
-# Contrasting turns where a clause pause belongs BEFORE the turn token
-# Note: 'पर' / 'پر' / 'par' is excluded here because it is far more often the locative
-# postposition "on/at" ('नब्ज़ पर', 'दिल पर'), handled only post-verb below.
-_PAUSE_BEFORE_TURNS = {
-    "मगर", "लेकिन", "परन्तु", "वरना", "क्योंकि", "जबकि", "हालाँकि", "हालांकि",
-    "مگر", "لیکن", "ورنہ", "کیونکہ", "جبکہ", "حالانکہ",
-    "magar", "maggarr", "lekin", "warna", "kyunki",
-}
-_CLAUSE_VERB_BEFORE_PAR = {
-    "है", "हैं", "था", "थी", "थे", "हूँ", "हो", "गया", "गई", "गए", "रहा", "रही", "रहे", "हुआ", "हुई", "हुए",
-    "ہے", "ہیں", "تھا", "تھی", "تھے", "ہوں", "ہو", "گیا", "ہوا",
-    "hai", "hain", "tha", "thaa", "thi", "thee", "the", "thay", "hoon", "ho", "gaya", "raha", "hua",
-}
-_PAR_TURN_WORDS = {"पर", "پر", "par", "purr"}
-_CONDITIONAL_OPENERS = {"अगर", "गर", "जब", "जो", "اگر", "جب", "جو", "agar", "jab", "jubb", "jo", "joh"}
-_CONDITIONAL_THEN = {"तो", "तब", "تو", "تب", "to", "toh", "tab", "tubb"}
-
-# Linguistic clause-pivot words for gentle internal breath commas after mid-line clauses
-# (Never break right after particles like 'भी', 'जब', 'तो', or postposition 'पर')
+# Linguistic clause-pivot words for gentle internal breath commas on >= 7-word unbroken lines
 _PIVOT_AFTER = {
-    # Hindi (conjunction 'और' belongs before the clause turn, never as 'और,')
-    "लेकिन", "मगर", "है", "हैं", "था", "थी", "थे", "हूँ", "हो",
+    # Hindi
+    "भी", "पर", "लेकिन", "मगर", "जब", "तो", "और", "है", "हैं",
     # Urdu
-    "لیکن", "مگر", "ہے", "ہیں", "تھا", "تھی", "تھے", "ہوں", "ہو",
+    "بھی", "پر", "لیکن", "مگر", "جب", "تو", "اور", "ہے", "ہیں",
     # Hinglish
-    "lekin", "magar", "maggarr", "hai", "hain", "tha", "thaa", "thi", "thee", "the", "thay", "hoon",
+    "bhi", "bhee", "par", "purr", "lekin", "magar", "jab", "jubb", "to", "toh", "aur", "hai", "hain",
 }
-_PAUSE_BEFORE_CLAUSE_CONJ = {"और", "اور", "aur"}
-# Case markers & pre-modifiers we must never place a pause immediately AFTER (e.g., never 'के, पीछे', 'हर, लम्हा', or 'और, हमने')
+# Case markers & pre-modifiers we must never place a pause immediately AFTER (e.g., never 'के, पीछे' or 'हर, लम्हा')
 _BOUND_AFTER = {
-    "और", "के", "की", "का", "में", "से", "को", "पर", "ने", "तक", "बस", "एक", "इतनी", "इतना", "इतने", "हर", "कुछ", "कोई", "सब", "बहुत", "न", "ना", "सर्द", "क़तरा", "कतरा", "कोहे", "कोह",
-    "उसकी", "मेरी", "तेरी", "हमारी", "तुम्हारी", "उनकी", "इनकी", "उसका", "मेरा", "तेरा", "हमारा", "तुम्हारा", "उनका", "उनके", "मेरे", "तेरे",
-    "اور", "کے", "کی", "کا", "میں", "سے", "کو", "پر", "نے", "تک", "بس", "ایک", "اتنی", "اتنا", "اتنے", "ہر", "کچھ", "کوئی", "سب", "بہت", "نہ", "سرد", "قطرہ", "کوہ", "کوہے",
-    "اس کی", "میری", "تیری", "ہماری", "تمہاری", "ان کی", "اس کا", "میرا", "تیرا",
-    "aur", "ke", "kay", "ki", "kee", "ka", "kaa", "mein", "may", "se", "say", "ko", "koh", "ne", "nay", "tak", "buss", "ek", "aik", "itni", "itnee", "itna", "itnaa", "itne", "itnay", "har", "hurr", "kuch", "kuchh", "sard",
-    "uski", "meri", "teri", "hamari", "tumhari", "unki", "inki",
+    "के", "की", "का", "में", "से", "को", "पर", "ने", "तक", "बस", "एक", "इतनी", "इतना", "इतने", "हर", "कुछ", "कोई", "सब", "बहुत", "न", "ना",
+    "کے", "کی", "کا", "میں", "سے", "کو", "پر", "نے", "تک", "بس", "ایک", "اتنی", "اتنا", "اتنے", "ہر", "کچھ", "کوئی", "سب", "بہت", "نہ",
+    "ke", "kay", "ki", "kee", "ka", "kaa", "mein", "se", "say", "ko", "koh", "ne", "nay", "tak", "buss", "ek", "aik", "itni", "itnee", "itna", "itnaa", "itne", "itnay", "har", "hurr", "kuch", "kuchh"
 }
-# Enclitics, postpositions & auxiliaries we must never place a pause immediately BEFORE (e.g., never 'इतनी, सी' or 'डूब, जाए')
+# Enclitics, postpositions & auxiliaries we must never place a pause immediately BEFORE (e.g., never 'इतनी, सी')
 _BOUND_BEFORE = {
     "के", "की", "का", "में", "से", "को", "पर", "ने", "तक", "सी", "सा", "से", "भी", "ही", "है", "हैं", "हूँ", "हो", "नहीं", "नही", "न", "मत", "था", "थी", "थे",
-    "गया", "गई", "गयी", "गए", "जाए", "जाएँ", "जाएं", "रहा", "रही", "रहे", "हुआ", "हुई", "हुए", "कर", "आह", "ए", "अश्क", "हिमालय",
     "کے", "کی", "کا", "میں", "سے", "کو", "پر", "نے", "تک", "سی", "سا", "سے", "بھی", "ہی", "ہے", "ہیں", "ہوں", "ہو", "نہیں", "نہ", "مت", "تھا", "تھی", "تھے",
-    "گیا", "گئی", "گئے", "جائے", "رہا", "رہی", "رہے", "ہوا", "ہوئی", "ہوئے", "کر", "آہ", "اشک", "ہمالیہ",
-    "ke", "kay", "ki", "kee", "ka", "kaa", "mein", "may", "se", "say", "ko", "koh", "ne", "nay", "tak", "si", "see", "sa", "saa", "bhi", "bhee", "hi", "hee", "hai", "hain", "hoon", "hun", "hu", "ho", "nahi", "nahin", "naheen", "na", "naa", "mat", "tha", "thaa", "thi", "thee", "the", "thay", "gaya", "gayi", "gaye", "jaye", "jaaye", "kar", "kurr", "aah",
+    "ke", "kay", "ki", "kee", "ka", "kaa", "mein", "se", "say", "ko", "koh", "ne", "nay", "tak", "si", "see", "sa", "saa", "bhi", "bhee", "hi", "hee", "hai", "hain", "hoon", "hun", "hu", "ho", "nahi", "nahin", "naheen", "na", "naa", "mat", "tha", "thaa", "thi", "thee", "the", "thay",
 }
 
 
@@ -634,7 +512,7 @@ def apply_hindi_broadcast_talaffuz(text: str, for_xtts: bool = False) -> str:
     if not text:
         return text
 
-    norm = canonicalize_poetic_devanagari(normalize_nuqtas(text))
+    norm = normalize_nuqtas(text)
 
     for pat, repl in IZAFAT_SMOOTHING_PATTERNS:
         norm = pat.sub(repl, norm)
@@ -685,14 +563,7 @@ def normalize_urdu_for_neural(text: str) -> str:
             norm = transliterate_to_devanagari(norm)
         urdu_text = devanagari_to_urdu_script(norm)
 
-    # Long vowel izafat (-a/-o/-i + zer -> 'ئے'), vocalic short-a he-mukhtafi ('ۂ' / 'ہِ' -> 'ا اے'),
-    # while consonantal final 'ہ' after long vowel (کوہِ، راہِ) glides smoothly via 'ے' ('کوہے').
-    urdu_text = re.sub(
-        r"(?<=[\u0620-\u064A\u0679-\u06D2])(?<![\u0627\u0648\u06CC])(?:\u06C1\u0650|\u06C2)(?=\s+[\u0600-\u06FF])",
-        "ا اے",
-        urdu_text,
-    )
-    urdu_text = re.sub(r"([اوی])\u0650(?=\s+[\u0600-\u06FF])", r"\1 ئے", urdu_text)
+    urdu_text = re.sub(r"([اویہ])\u0650(?=\s+[\u0600-\u06FF])", r"\1 ئے", urdu_text)
     urdu_text = re.sub(r"([\u0620-\u064A\u0679-\u06D2])\u0650(?=\s+[\u0600-\u06FF])", r"\1ے", urdu_text)
     return re.sub(r"[\u064b-\u064d\u064f-\u065f]", "", urdu_text)
 
@@ -712,114 +583,11 @@ def calibrate_hinglish_for_indian_english(text: str) -> str:
     if re.search(r"[\u0900-\u097F]", text):
         text = devanagari_to_roman_hinglish(text)
 
-    from backend.hinglish_engine import transliterate_hinglish_line
-
-    expanded = transliterate_hinglish_line(text, target_script="hinglish")
+    expanded = re.sub(r"([a-zA-Z])-e-([a-zA-Z])", r"\1 ay \2", text, flags=re.IGNORECASE)
     return _HINGLISH_EN_IN_REGEX.sub(
         lambda m: _HINGLISH_EN_IN_DICT.get(m.group(1).lower(), m.group(1)),
         expanded,
     )
-
-
-def apply_poetic_pauses(
-    line: str,
-    script_type: str = "hindi",
-    insert_pauses: bool = True,
-    speech_mode: bool = False,
-) -> str:
-    """
-    Inserts authentic Urdu/Hindi mushaira breath pauses (waqfa commas & sigh ellipses)
-    at poetic turns, exclamations, conditional hinges, and clause seams without breaking
-    bound postpositions or izafat/compound phrases.
-    When `speech_mode=True` (TTS synthesis), skips weak non-contrastive mid-line commas
-    (e.g. before 'और' or after auxiliary 'है/था') so reciters never stutter mid-thought.
-    """
-    s = re.sub(r"\s+", " ", (line or "").strip())
-    if not s or not insert_pauses:
-        return s
-
-    has_internal_pause = bool(re.search(r"[,;—–…،:]|\.{2,}", s))
-    if has_internal_pause:
-        return s
-
-    words = s.split(" ")
-    if len(words) < 5:
-        return s
-
-    comma = "،" if script_type == "urdu" else ","
-    ellipsis = "..." if script_type == "hinglish" else "…"
-    strip_chars = "।.,!?؟،…'\"‘’“”"
-
-    def _clean(tok: str) -> str:
-        return tok.strip(strip_chars).lower()
-
-    w0 = _clean(words[0])
-    w1 = _clean(words[1])
-
-    turn_openers = (
-        {"मगर", "लेकिन", "ख़ैर", "सुनो", "देखो", "مگر", "لیکن", "خیر", "سنو", "دیکھو", "magar", "maggarr", "lekin", "khair", "suno", "dekho"}
-        if speech_mode
-        else _POETIC_TURN_OPENERS
-    )
-
-    # 1. Opening sigh/turn pause (e.g. "मगर, लगता है...", "काश… एक पल...")
-    if w0 in _SIGH_OPENERS and len(words) >= 5 and _clean(words[1]) not in _BOUND_BEFORE:
-        if not re.search(r"[,،…\.]$", words[0]):
-            words[0] = words[0] + ellipsis
-        return " ".join(words)
-
-    if len(words) >= 5 and (w0, w1) in _TWO_WORD_OPENERS and _clean(words[2]) not in _BOUND_BEFORE:
-        if not re.search(r"[,،…\.]$", words[1]):
-            words[1] = words[1] + comma
-        return " ".join(words)
-
-    if w0 in turn_openers and len(words) >= 5 and _clean(words[1]) not in _BOUND_BEFORE:
-        if not re.search(r"[,،…\.]$", words[0]):
-            words[0] = words[0] + comma
-        return " ".join(words)
-
-    # 2. Internal clause pause for >= 6-word unbroken lines
-    if len(words) >= 6:
-        split_idx: Optional[int] = None
-        has_cond_opener = any(_clean(w) in _CONDITIONAL_OPENERS for w in words[:3])
-
-        # Priority A: Contrastive pivot BEFORE turn word (e.g., "... हैं, मगर दिल रोता है")
-        for idx in range(2, len(words) - 1):
-            nxt = _clean(words[idx + 1])
-            cur = _clean(words[idx])
-            if (nxt in _PAUSE_BEFORE_TURNS or (nxt in _PAR_TURN_WORDS and cur in _CLAUSE_VERB_BEFORE_PAR)) and cur not in _BOUND_AFTER:
-                split_idx = idx
-                break
-
-        # Priority B: Conditional 'अगर/जब/जो ... , तो/तब ...'
-        if split_idx is None and has_cond_opener:
-            for idx in range(2, len(words) - 2):
-                if _clean(words[idx + 1]) in _CONDITIONAL_THEN and _clean(words[idx]) not in _BOUND_AFTER:
-                    split_idx = idx
-                    break
-
-        if not speech_mode:
-            # Priority B2: Written-punctuation clause-joining 'और / اور / aur' on >= 8-word lines
-            if split_idx is None and len(words) >= 8:
-                for idx in range(3, len(words) - 4):
-                    if _clean(words[idx + 1]) in _PAUSE_BEFORE_CLAUSE_CONJ and _clean(words[idx]) not in _BOUND_AFTER:
-                        split_idx = idx
-                        break
-
-            # Priority C: Written-punctuation finite verb clause boundary only on >= 8-word lines
-            if split_idx is None and len(words) >= 8:
-                for idx in range(2, len(words) - 3):
-                    cur = _clean(words[idx])
-                    nxt = _clean(words[idx + 1])
-                    if cur in _PIVOT_AFTER and nxt not in _BOUND_BEFORE:
-                        split_idx = idx
-                        break
-
-        if split_idx is not None and not re.search(r"[,،…]$", words[split_idx]):
-            words[split_idx] = words[split_idx] + comma
-            s = " ".join(words)
-
-    return s
 
 
 def apply_breath_phrasing_and_closure(
@@ -827,19 +595,47 @@ def apply_breath_phrasing_and_closure(
     script_type: str = "hindi",
     is_misra_e_sani: bool = False,
     insert_breath_comma: bool = True,
-    speech_mode: bool = False,
 ) -> str:
     """
-    Applies authentic poetic pause phrasing on unbroken poetic lines (>= 5 words)
-    without splitting bound phrases, and guarantees clean terminal cadence closure (। / ۔ / . / ?)
-    so ending consonants never clip.
+    On long unbroken lines (>= 9 words, no internal comma/pause mark), inserts a single
+    breath comma at a safe clause pivot without breaking postpositions (e.g., 'के पीछे'),
+    and guarantees a clean terminal cadence mark (। / ۔ / . / ?) so ending consonants never clip.
     """
     s = re.sub(r"\s+", " ", (line or "").strip())
     if not s:
         return s
 
-    if insert_breath_comma:
-        s = apply_poetic_pauses(s, script_type=script_type, insert_pauses=True, speech_mode=speech_mode)
+    has_internal_pause = bool(re.search(r"[,;—–…،:]|\.{2,}", s))
+    words = s.split(" ")
+    if insert_breath_comma and not has_internal_pause and len(words) >= 9:
+        mid_lo = 2
+        mid_hi = len(words) - 1
+        split_idx = None
+
+        # Prefer natural clause-pivot particle away from bound postpositional phrases
+        for idx in range(mid_lo, mid_hi):
+            w_clean = words[idx].strip("।.,!?؟،…").lower()
+            next_clean = words[idx + 1].strip("।.,!?؟،…").lower()
+            if w_clean in _PIVOT_AFTER and next_clean not in _BOUND_BEFORE:
+                split_idx = idx
+                break
+
+        # Fallback: only insert an unpivoted midpoint pause on extra-long unbroken lines (>= 12 words)
+        if split_idx is None and len(words) >= 12:
+            cand = len(words) // 2
+            for shift in (0, -1, 1, -2, 2, -3, 3):
+                pos = cand + shift
+                if mid_lo <= pos < mid_hi:
+                    cur_clean = words[pos].strip("।.,!?؟،…").lower()
+                    nxt_clean = words[pos + 1].strip("।.,!?؟،…").lower()
+                    if cur_clean not in _BOUND_AFTER and nxt_clean not in _BOUND_BEFORE:
+                        split_idx = pos
+                        break
+
+        if split_idx is not None and not re.search(r"[,،]$", words[split_idx]):
+            comma = "،" if script_type == "urdu" else ","
+            words[split_idx] = words[split_idx] + comma
+            s = " ".join(words)
 
     # Ensure terminal cadence closure (including Urdu '۔') so closing consonants never clip or double
     if not re.search(r"[।\u06D4\.\?!؟…]$", s):
@@ -858,92 +654,26 @@ def prepare_professional_reading(
     text: str,
     voice_meta: Dict[str, Any],
     is_misra_e_sani: bool = False,
-    retune_phonetics: bool = False,
 ) -> Tuple[str, List[Dict[str, str]]]:
     """
     Master Professional Hindi/Urdu/Hinglish Reader Engine (< 2ms RAM latency).
     Routes each voice agent through its dedicated Phonetic Compiler in
     backend.phonetic_trainer (A: XTTS-v2, B: hi-IN, C: ur-IN/PK, D: en-IN),
-    applies broadcast talaffuz, lehja rules, and emotional breath phrasing without
-    mutating the visible UI text. When `retune_phonetics=True`, applies deeper
-    cluster/vowel/pause clarity retuning for the active neural engine.
+    applies broadcast talaffuz, lehja rules, and breath phrasing without
+    mutating the visible UI text.
     """
     if not text or not text.strip():
         return text, []
 
-    from backend.hinglish_engine import score_clause_hinglish, transliterate_hinglish_line
-    from backend.jay_scripts import urdu_to_jay_devanagari
     from backend.phonetic_background import apply_zero_latency_phonetics
-    from backend.phonetic_memory import apply_pronunciation_memory, list_memory_rules
-    from backend.phonetic_trainer import (
-        apply_kavya_trained_phonetics,
-        compile_phonetics_for_model,
-        retune_phonetics_deeply,
-        select_compiler_for_voice,
-    )
+    from backend.phonetic_trainer import compile_phonetics_for_model, select_compiler_for_voice
     from backend.universal_phonetics import apply_universal_word_fixes
 
-    compiler_key = select_compiler_for_voice(voice_meta)
-
-    # Pre-synthesis hook: apply persisted Pronunciation Memory with whole-word Unicode boundaries
-    # and shield both newly applied & upstream-applied user replacements from canonicalizer overrides.
-    mem_text, mem_matches = apply_pronunciation_memory(text, increment_usage=False)
-    shield_map: Dict[str, str] = {}
-    work_mem = mem_text
-    shield_vals: List[str] = [rec["pronunciation"] for rec in mem_matches if rec.get("pronunciation")]
-    for rule in list_memory_rules():
-        p_tts = rule.get("phonetic_tts") or rule.get("verified_phonetic") or ""
-        if (
-            p_tts
-            and p_tts not in shield_vals
-            and p_tts != rule.get("original")
-            and (any(ch in p_tts for ch in ("-", "ऽ")) or p_tts.endswith("\u094d"))
-        ):
-            shield_vals.append(p_tts)
-
-    # Shield longer tokens first so compound overrides protect inner components (zero ASCII letters in tag)
-    shield_vals.sort(key=len, reverse=True)
-    for idx, phon_val in enumerate(shield_vals):
-        token_tag = f"\uE000_{idx}_\uE001"
-        if phon_val and phon_val in work_mem:
-            shield_map[token_tag] = phon_val
-            work_mem = work_mem.replace(phon_val, token_tag)
-    text_for_pipeline = work_mem
-
-    has_dev_or_ur = bool(re.search(r"[\u0900-\u097F\u0600-\u06FF]", text_for_pipeline))
-    has_latin = bool(re.search(r"[a-zA-Z]", text_for_pipeline))
-    cls_info = score_clause_hinglish(text_for_pipeline) if has_latin else {"is_hinglish": False}
-
-    # Preserve pure English clauses cleanly when no Indic/memory overrides require Indic compilation
-    if has_latin and not has_dev_or_ur and not cls_info["is_hinglish"] and not shield_map:
-        return unicodedata.normalize(
-            "NFC",
-            apply_breath_phrasing_and_closure(
-                text_for_pipeline,
-                script_type="hinglish",
-                is_misra_e_sani=is_misra_e_sani,
-                insert_breath_comma=False,
-            ),
-        ), []
-
-    # Bridge Roman Hinglish lines (and code-mixed Indic+Hinglish lines) using Kavya's trained skills first
-    bridge_input = text_for_pipeline
-    if has_latin and not has_dev_or_ur and cls_info["is_hinglish"] and compiler_key != "en_in_roman":
-        target = "xtts" if compiler_key == "xtts_v2" else "hindi"
-        bridge_input = transliterate_hinglish_line(text_for_pipeline, target_script=target)
-    elif has_latin and compiler_key not in ("en_in_roman", "indic_veena", "indic_svara"):
-        bridge_input = apply_kavya_trained_phonetics(bridge_input, target_compiler=compiler_key)
-
-    # Canonicalize broken Devanagari poetic forms & izafat BEFORE per-token RAM replacement
-    # so compound patterns (e.g. 'क़तरा-ई-अशक' -> 'क़तरा-ए-अश्क') never fracture across scripts.
-    if re.search(r"[\u0900-\u097F]", bridge_input):
-        bridge_input = canonicalize_poetic_devanagari(normalize_nuqtas(bridge_input))
-
-    ram_line, ram_phonetics, _ = apply_zero_latency_phonetics(bridge_input, voice_meta)
+    ram_line, ram_phonetics, _ = apply_zero_latency_phonetics(text, voice_meta)
     fixed_line, user_phonetics = apply_universal_word_fixes(ram_line)
-    if compiler_key not in ("indic_veena", "indic_svara"):
-        fixed_line = apply_kavya_trained_phonetics(fixed_line, target_compiler=compiler_key)
-    applied_phonetics = list(mem_matches) + list(ram_phonetics) + list(user_phonetics)
+    applied_phonetics = list(ram_phonetics) + list(user_phonetics)
+
+    compiler_key = select_compiler_for_voice(voice_meta)
 
     if compiler_key == "en_in_roman":
         script_type = "hinglish"
@@ -956,6 +686,8 @@ def prepare_professional_reading(
     elif compiler_key in ("indic_veena", "indic_svara"):
         script_type = "hindi"
         spoken, _ = compile_phonetics_for_model(fixed_line, voice_meta, is_misra_e_sani=is_misra_e_sani)
+        if compiler_key == "indic_veena":
+            spoken = spoken.replace("\u0958\u094d", "\u0915\u094d").replace("\u0915\u093c\u094d", "\u0915\u094d")
     elif compiler_key == "xtts_v2":
         script_type = "hindi"
         hindi_buf, _ = compile_phonetics_for_model(fixed_line, voice_meta, effective_engine="XTTS-v2-Clone", is_misra_e_sani=is_misra_e_sani)
@@ -971,31 +703,10 @@ def prepare_professional_reading(
         hindi_buf, _ = compile_phonetics_for_model(fixed_line, voice_meta, is_misra_e_sani=is_misra_e_sani)
         spoken = apply_hindi_broadcast_talaffuz(hindi_buf, for_xtts=False)
 
-    if retune_phonetics:
-        spoken, retune_fixes = retune_phonetics_deeply(spoken, compiler_key)
-        if retune_fixes:
-            applied_phonetics.extend(retune_fixes)
-
-    # Restore shielded Pronunciation Memory tokens faithfully for target voice engine
-    if shield_map:
-        for token_tag, verified_val in shield_map.items():
-            restored = verified_val
-            if compiler_key == "en_in_roman" and re.search(r"[\u0900-\u097F\u0600-\u06FF]", restored):
-                restored = compile_phonetics_for_model(restored, voice_meta, is_misra_e_sani=is_misra_e_sani)[0].rstrip(".")
-            elif compiler_key == "ur_script" and re.search(r"[\u0900-\u097F]", restored) and not re.search(r"[\u0600-\u06FF]", restored):
-                restored = compile_phonetics_for_model(restored, voice_meta, is_misra_e_sani=is_misra_e_sani)[0].rstrip("۔.")
-            elif compiler_key in ("hi_in_sahityik", "hi_in_jay", "xtts_v2", "indic_veena", "indic_svara"):
-                if re.search(r"[\u0600-\u06FF]", restored) and not re.search(r"[\u0900-\u097F]", restored):
-                    restored = urdu_to_jay_devanagari(restored)
-                if compiler_key in ("hi_in_sahityik", "hi_in_jay", "xtts_v2") and re.search(r"[a-zA-Z]", restored):
-                    restored = apply_kavya_trained_phonetics(restored, target_compiler=compiler_key)
-            spoken = spoken.replace(token_tag, restored)
-
     spoken = apply_breath_phrasing_and_closure(
         spoken,
         script_type=script_type,
         is_misra_e_sani=is_misra_e_sani,
-        insert_breath_comma=True,
-        speech_mode=True,
+        insert_breath_comma=(compiler_key not in ("xtts_v2", "indic_veena", "indic_svara")),
     )
     return unicodedata.normalize("NFC", spoken), applied_phonetics

@@ -10,13 +10,43 @@ with 2-tier keyless resolution:
 import re
 from pathlib import Path
 from typing import Dict, Any, List, Optional
-from backend.config import BASE_DIR, VOICES_DIR
+from backend.config import BASE_DIR
 
+VOICES_DIR = BASE_DIR / "backend" / "voices"
 AUDIO_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"}
 
 # Curated Expressive Indian Personas Lineup (Distinct Actors, Timbres & Lehjas)
 CRIKK_INDIAN_PERSONAS: List[Dict[str, Any]] = [
-    # 1. Kabir - Deep Classical Ghazal & Mushaira Narrator (ur-PK-AsadNeural + Perso-Arabic Urdu Script Compiler)
+    # 1. Dhruv - Original Intimate Poetic Narrator (Edge-TTS hi-IN-MadhurNeural — zero XTTS clone!)
+    {
+        "slug": "dhruv",
+        "id": "dhruv-indian-narrator",
+        "aliases": ["dhruv", "dhruv-narrator"],
+        "name": "Dhruv (ध्रुव)",
+        "short_name": "Dhruv",
+        "display_name": "Dhruv (ध्रुव) — Intimate Poetic Narrator",
+        "gender": "male",
+        "locale": "hi-IN",
+        "language": "Hindi",
+        "language_label": "Hindi",
+        "languages": ["hindi", "urdu"],
+        "group": "Native Poetic Voices",
+        "persona": "Original intimate close-mic poetic narrator on native Edge-TTS (hi-IN-MadhurNeural, -4% rate, +2Hz, 560/1300ms waqfa)",
+        "timbre": "Intimate Poetic Narrator • 12 Emotions",
+        "timbre_profile": "poetic_tenor",
+        "rate_offset": -4,
+        "pitch_offset": 2,
+        "base_rate": -4,
+        "base_pitch": 2,
+        "preferred_neural_voices": ["hi-IN-MadhurNeural"],
+        "fallback_neural_voice": "hi-IN-MadhurNeural",
+        "fallback_voice_id": "hi-IN-MadhurNeural",
+        "compiler": "hi_in_sahityik",
+        "is_poetic_pick": True,
+        "poetic_score": 99,
+        "tags": ["dhruv", "male", "crikk", "storyteller", "hindi", "urdu", "poetic_pick"]
+    },
+    # 2. Kabir - Deep Classical Ghazal & Mushaira Narrator (ur-PK-AsadNeural + Perso-Arabic Urdu Script Compiler)
     {
         "slug": "kabir",
         "id": "kabir-dramatic-narrator",
@@ -50,8 +80,11 @@ CRIKK_INDIAN_PERSONAS: List[Dict[str, Any]] = [
 def find_local_clone_reference(slug: str) -> Optional[Path]:
     """
     Priority 1 Resolution for user-added custom clones (e.g. backend/voices/arjun.mp3).
+    Excludes Dhruv so Dhruv always uses its clean original Edge-TTS neural voice.
     """
     s = slug.lower().replace(" ", "_")
+    if re.search(r"d\s*h?\s*r\s*u\s*v", s):
+        return None
 
     for ext in AUDIO_EXTS:
         cand = VOICES_DIR / f"{s}{ext}"
@@ -68,61 +101,37 @@ def find_local_clone_reference(slug: str) -> Optional[Path]:
 
 def resolve_crikk_personas(available_edge_names: Optional[set] = None) -> List[Dict[str, Any]]:
     """
-    Resolves Crikk-style personas cleanly without silent fallback to hi-IN-MadhurNeural:
-    - kabir-dramatic-narrator / mirza_asad: ur-PK-AsadNeural paired with Urdu Nastaliq script
+    Resolves Crikk-style personas cleanly using native Indian Edge-TTS neural actors:
+    - Dhruv: Original hi-IN-MadhurNeural intimate poetic voice (-4% rate, +2Hz, 560/1300ms waqfa)
+    - Kabir: ur-PK-AsadNeural paired with Perso-Arabic Urdu script
     """
-    from backend.voice_cloner import get_clone_worker_status
-
     resolved: List[Dict[str, Any]] = []
     edge_names = available_edge_names or set()
-    clone_status = get_clone_worker_status()
 
     for item in CRIKK_INDIAN_PERSONAS:
         entry = item.copy()
         slug = entry.get("slug", "")
 
-        if entry.get("engine") == "XTTS-v2-Clone":
-            clone_clip = find_local_clone_reference(slug)
-            entry["engine"] = "XTTS-v2-Clone"
+        clone_clip = find_local_clone_reference(slug)
+        if clone_clip:
+            entry["engine"] = "cloned"
             entry["is_cloned"] = True
-            entry["use_xtts"] = True
-            entry["synthesis_voice_id"] = "XTTS-v2-Clone"
-            entry["fallback_voice_id"] = None
-            entry["fallback_neural_voice"] = None
-            if clone_clip:
-                entry["source_clip"] = str(clone_clip)
-            entry["worker_status"] = clone_status["status"]
-            entry["worker_online"] = clone_status["online"]
-            entry["worker_backend"] = clone_status["backend"]
-            entry["worker_message"] = clone_status["message"]
-            entry["badge"] = (
-                "CLONE WORKER • ONLINE" if clone_status["online"] else "CLONE WORKER • OFFLINE"
-            )
+            entry["source_clip"] = str(clone_clip)
+            entry["badge"] = "CLONED • 12 EMOTIONS"
+            entry["synthesis_voice_id"] = entry.get("fallback_neural_voice", "hi-IN-MadhurNeural")
         else:
-            clone_clip = find_local_clone_reference(slug)
-            if clone_clip:
-                entry["engine"] = "cloned"
-                entry["is_cloned"] = True
-                entry["source_clip"] = str(clone_clip)
-                entry["badge"] = "CLONED • 12 EMOTIONS"
-                entry["synthesis_voice_id"] = entry.get("fallback_neural_voice")
-            else:
-                entry["engine"] = "edge_tts"
-                entry["is_cloned"] = False
-                preferred_list = [
-                    c for c in (entry.get("preferred_neural_voices") or []) if c
-                ]
-                chosen = None
-                for cand in preferred_list:
-                    if not edge_names or cand in edge_names:
-                        chosen = cand
-                        break
-                if not chosen:
-                    chosen = entry.get("fallback_neural_voice")
-                    if not chosen:
-                        print(f"[VOICE-REGISTRY-WARN] No live preferred neural voice for '{entry.get('id')}' and refusing silent Madhur fallback.")
-                entry["synthesis_voice_id"] = chosen
-                entry["badge"] = "EXPRESSIVE • 12 EMOTIONS"
+            entry["engine"] = "edge_tts"
+            entry["is_cloned"] = False
+            preferred_list = entry.get("preferred_neural_voices") or [entry.get("fallback_neural_voice", "hi-IN-MadhurNeural")]
+            chosen = None
+            for cand in preferred_list:
+                if not edge_names or cand in edge_names:
+                    chosen = cand
+                    break
+            if not chosen:
+                chosen = entry.get("fallback_neural_voice") or ("hi-IN-MadhurNeural" if entry.get("gender") == "male" else "hi-IN-SwaraNeural")
+            entry["synthesis_voice_id"] = chosen
+            entry["badge"] = "EXPRESSIVE • 12 EMOTIONS"
 
         resolved.append(entry)
 

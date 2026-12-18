@@ -43,7 +43,6 @@ HINGLISH_COMPOUNDS: list[tuple[str, str]] = [
     (r'\bdard-e-jigar\b', 'दर्द-ए-जिगर'),
     (r'\bdarde-jigar\b', 'दर्द-ए-जिगर'),
     (r'\bgham-e-hayat\b', 'ग़म-ए-हयात'),
-    (r'\b(?:be|bay)[-\s]?(?:rahm|rahem|rehm|raham|reham)\b', 'बेरहम'),
     (r'\bghame-hayat\b', 'ग़म-ए-हयात'),
     (r'\bhaal-e-dil\b', 'हाल-ए-दिल'),
     (r'\bhaale-dil\b', 'हाल-ए-दिल'),
@@ -219,8 +218,6 @@ MASTER_HINGLISH_VOCAB: Dict[str, str] = {
     'pehla': 'पहला', 'pehli': 'पहली', 'pehle': 'पहले', 'shehar': 'शहर', 'shahar': 'शहर',
     'zehar': 'ज़हर', 'zahar': 'ज़हर', 'lehar': 'लहर', 'pehar': 'पहर', 'sehar': 'सहर',
     'reham': 'रहम', 'raham': 'रहम', 'rehmat': 'रहमत', 'behtar': 'बेहतर',
-    'berahem': 'बेरहम', 'beraham': 'बेरहम', 'bereham': 'बेरहम', 'berahm': 'बेरहम',
-    'berehm': 'बेरहम', 'bayrehem': 'बेरहम', 'bayrehm': 'बेरहम', 'bayrahem': 'बेरहम',
     'meharban': 'मेहरबान', 'meherbaan': 'मेहरबान',
     'khwahish': 'ख़्वाहिश', 'khwahishein': 'ख़्वाहिशें', 'khamoshiyan': 'ख़ामोशियाँ', 'tanhaiyan': 'तन्हाइयाँ',
     'raahon': 'राहों', 'saanson': 'साँसों', 'baahon': 'बाहों',
@@ -455,18 +452,30 @@ def phonetic_transliterate_word(word: str) -> str:
 
 def convert_hinglish_to_devanagari(text: str) -> str:
     """
-    Converts full Hinglish text into nuqta-exact Devanagari poetry via the 4-tier
-    context-aware Hinglish engine while preserving line breaks and pure English clauses.
+    Converts full Hinglish text into authentic Devanagari poetry.
+    1. Replaces compound poetic idioms.
+    2. Replaces whole-word matches against MASTER_HINGLISH_VOCAB.
+    3. Transliterates any remaining Latin words phonetically.
+    Guarantees 100% Devanagari output with zero dropped words.
     """
     if not text:
         return text
 
-    from backend.hinglish_engine import transliterate_hinglish_line
+    processed = text
 
-    if "\n" not in text:
-        return transliterate_hinglish_line(text, target_script="hindi")
+    # Step 1: Compound idioms
+    for pattern, replacement in HINGLISH_COMPOUNDS:
+        processed = re.sub(pattern, replacement, processed, flags=re.IGNORECASE)
 
-    return "\n".join(
-        transliterate_hinglish_line(line, target_script="hindi") if line.strip() else ""
-        for line in text.splitlines()
-    )
+    # Step 2: Whole-word vocabulary substitutions
+    def vocab_replacer(match: re.Match) -> str:
+        token = match.group(0)
+        low = token.lower()
+        if low in MASTER_HINGLISH_VOCAB:
+            return MASTER_HINGLISH_VOCAB[low]
+        # Step 3: Phonetic fallback for unlisted words
+        return phonetic_transliterate_word(low)
+
+    processed = re.sub(r'\b[a-zA-Z]+\b', vocab_replacer, processed)
+
+    return processed

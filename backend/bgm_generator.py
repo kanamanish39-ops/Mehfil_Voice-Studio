@@ -29,7 +29,10 @@ from backend.config import setup_ffmpeg, BASE_DIR
 setup_ffmpeg()
 
 BGM_DIR = BASE_DIR / "assets" / "bgm"
-BGM_DIR.mkdir(parents=True, exist_ok=True)
+try:
+    BGM_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    pass
 SR = 44100
 TARGET_DURATION = 36.0  # 36.0 seconds seamless loop
 RAW_DURATION = 39.0     # 39.0s synthesized, 3.0s equal-power crossfaded into loop start
@@ -1050,7 +1053,6 @@ def synthesize_santoor_twilight(duration: float = RAW_DURATION, sr: int = SR) ->
 # ---------------------------------------------------------------------------
 
 BGM_GENERATORS: Dict[str, Any] = {
-    "bansuri_flute": synthesize_bansuri_flute,
     "acoustic_guitar": synthesize_acoustic_guitar,
     "mehfil_piano": synthesize_mehfil_piano,
     "sitar_tanpura": synthesize_sitar_tanpura,

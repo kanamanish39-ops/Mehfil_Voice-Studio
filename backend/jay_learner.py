@@ -217,50 +217,7 @@ DEFAULT_TALAFFUZ_DICTIONARY = {
     "faisla": "फ़ैसला",
     "tareef": "तारीफ़",
     "shayar": "शायर",
-    "shayari": "शायरी",
-    # Canonical user-trained hard-J vs explicit-Z, Kavya & ghazal lexicon
-    "mohtaj": "मोहताज",
-    "mohtaaj": "मोहताज",
-    "sajda": "सजदा",
-    "badal": "बदल",
-    "ehsaas": "एहसास",
-    "ahsaas": "एहसास",
-    "mehfil": "महफ़िल",
-    "najar": "नजर",
-    "jindagi": "जिंदगी",
-    "andaj": "अंदाज",
-    "andaaj": "अंदाज",
-    "raaj": "राज",
-    "taj": "ताज",
-    "taaj": "ताज",
-    "zikr": "ज़िक्र",
-    "nabz": "नब्ज़",
-    "alfaaz": "अल्फ़ाज़",
-    "alfaz": "अल्फ़ाज़",
-    "zidd": "ज़िद",
-    "qatra": "क़तरा",
-    "ashk": "अश्क",
-    "koh": "कोह",
-    "himalaya": "हिमालय",
-    "doob": "डूब",
-    "ghoont": "घूँट",
-    "sookh": "सूख",
-    "aashiq": "आशिक़",
-    "haraya": "हराया",
-    "harayi": "हरायी",
-    "haraye": "हराये",
-    "sard": "सर्द",
-    "sarad": "सर्द",
-    "aah": "आह",
-    "kayamat": "क़यामत",
-    "dhoondhta": "ढूँढता",
-    "kal wo hi": "कल वो ही",
-    "kal woh hi": "कल वो ही",
-    "अशक": "अश्क",
-    "हिमालाया": "हिमालय",
-    "घूंत": "घूँट",
-    "सरद": "सर्द",
-    "क़यमत": "क़यामत",
+    "shayari": "शायरी"
 }
 
 def get_default_jay_state() -> Dict[str, Any]:
@@ -308,15 +265,6 @@ class JayLearner:
                         for sk, sv in defaults["style_profiles"].items():
                             if sk not in data["style_profiles"]:
                                 data["style_profiles"][sk] = sv.copy()
-                    # Hydrate any newly trained default phonetic entries into existing memory without overriding user customizations
-                    t_dict = data.setdefault("talaffuz_dictionary", {})
-                    updated_defaults = False
-                    for dk, dv in DEFAULT_TALAFFUZ_DICTIONARY.items():
-                        if dk not in t_dict:
-                            t_dict[dk] = dv
-                            updated_defaults = True
-                    if updated_defaults:
-                        self._save_state(data)
                     return data
             except Exception as e:
                 print(f"⚠️ Jay memory load warning: {e}. Reverting to defaults.")
@@ -338,15 +286,9 @@ class JayLearner:
         self._save_state(self.state)
 
     def reset(self) -> Dict[str, Any]:
-        """Resets Jay's learned memory to factory fresh poetic defaults and syncs all agents."""
+        """Resets Jay's learned memory to factory fresh poetic defaults."""
         self.state = get_default_jay_state()
         self.save()
-        try:
-            from backend.universal_phonetics import _persist_unified_rules, sync_all_phonetic_agents
-            _persist_unified_rules(dict(self.state["talaffuz_dictionary"]))
-            sync_all_phonetic_agents(flush_disk=True)
-        except Exception:
-            pass
         return self.get_profile()
 
     def get_profile(self) -> Dict[str, Any]:
@@ -374,18 +316,41 @@ class JayLearner:
         return hashlib.md5(json.dumps(rules, sort_keys=True).encode("utf-8")).hexdigest()[:8]
 
     def teach_word(self, word: str, pronunciation: str) -> Dict[str, str]:
-        """Adds or updates a custom talaffuz rule across Jay, Kavya, all voice agents, and Hinglish translator."""
-        from backend.universal_phonetics import train_phonetic_rule
+        """Adds or updates a custom talaffuz pronunciation rule."""
+        w = word.strip()
+        p = pronunciation.strip()
+        if not w or not p:
+            raise ValueError("Word and pronunciation cannot be empty.")
 
-        res = train_phonetic_rule(word, pronunciation)
-        w_norm = res["word"]
-        p_norm = res["pronunciation"]
+        w_norm = unicodedata.normalize("NFC", w)
+        p_norm = unicodedata.normalize("NFC", p)
+
+        self.state["talaffuz_dictionary"][w_norm.lower()] = p_norm
+        self.state["talaffuz_dictionary"][w_norm] = p_norm
+        self.save()
+
+        try:
+            from backend.processor import URDU_POETIC_DICTIONARY
+            URDU_POETIC_DICTIONARY[w_norm] = p_norm
+            URDU_POETIC_DICTIONARY[w_norm.lower()] = p_norm
+        except Exception:
+            pass
+
         return {w_norm: p_norm}
 
     def remove_taught_word(self, word: str) -> bool:
-        """Deletes a custom taught word across Jay, all voice agents, and Hinglish translator."""
-        from backend.universal_phonetics import untrain_phonetic_rule
-        return untrain_phonetic_rule(word)
+        """Deletes a custom taught word."""
+        w = word.strip().lower()
+        removed = False
+        dict_copy = dict(self.state.get("talaffuz_dictionary", {}))
+        for k in list(dict_copy.keys()):
+            if k.lower() == w:
+                del self.state["talaffuz_dictionary"][k]
+                removed = True
+        if removed:
+            self.save()
+            return True
+        return False
 
     def apply_talaffuz(self, text: str) -> str:
         """
@@ -649,8 +614,7 @@ class JayLearner:
             p["line2_pitch"] = max(-6, min(2, p.get("line2_pitch", -3) - 1))
 
             p["confidence_score"] = max(80.0, round(p.get("confidence_score", 90.0) - 1.0, 1))
-            self.state["retuned_phonetics"] = True
-            msg = f"🎛️ Retuned {style_key} phonetics & delivery: deeper talaffuz, wider waqfa pauses, and clearer landing applied."
+            msg = f"🎛️ Retuned {style_key} delivery: wider waqfa pauses and deeper landing applied."
 
         else:
             msg = f"Unknown action: {action}"

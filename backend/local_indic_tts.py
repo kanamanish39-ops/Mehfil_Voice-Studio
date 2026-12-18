@@ -27,11 +27,11 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 try:
     import soundfile as sf
-except ImportError:  # pragma: no cover - optional for cloud Edge-TTS runtime
+except Exception:
     sf = None  # type: ignore[assignment]
 try:
     import torch
-except ImportError:  # pragma: no cover - optional for cloud Edge-TTS runtime
+except Exception:
     torch = None  # type: ignore[assignment]
 from pydub import AudioSegment
 
@@ -40,12 +40,13 @@ from backend.config import setup_ffmpeg
 setup_ffmpeg()
 
 # On Windows, ensure PyTorch's bundled CUDA 12.4 DLL directory is searchable before loading llama_cpp
-_TORCH_LIB_DIR = os.path.join(os.path.dirname(torch.__file__), "lib") if torch is not None else ""
-if _TORCH_LIB_DIR and os.path.isdir(_TORCH_LIB_DIR) and hasattr(os, "add_dll_directory"):
-    try:
-        os.add_dll_directory(_TORCH_LIB_DIR)
-    except Exception:
-        pass
+if torch is not None:
+    _TORCH_LIB_DIR = os.path.join(os.path.dirname(torch.__file__), "lib")
+    if os.path.isdir(_TORCH_LIB_DIR) and hasattr(os, "add_dll_directory"):
+        try:
+            os.add_dll_directory(_TORCH_LIB_DIR)
+        except Exception:
+            pass
 
 # Shared SNAC / Orpheus-style token boundaries
 BOS_TOKEN = 128000
@@ -94,37 +95,15 @@ VEENA_EMOTION_DECODE: Dict[str, Dict[str, float]] = {
     "neutral": {"temp": 0.36, "top_p": 0.90, "repeat_penalty": 1.05},
     "happy": {"temp": 0.39, "top_p": 0.91, "repeat_penalty": 1.05},
     "sad": {"temp": 0.34, "top_p": 0.90, "repeat_penalty": 1.05},
-    "dard": {"temp": 0.34, "top_p": 0.90, "repeat_penalty": 1.05},
     "romantic": {"temp": 0.35, "top_p": 0.90, "repeat_penalty": 1.05},
-    "ishq": {"temp": 0.35, "top_p": 0.90, "repeat_penalty": 1.05},
     "angry": {"temp": 0.40, "top_p": 0.91, "repeat_penalty": 1.05},
-    "junoon": {"temp": 0.40, "top_p": 0.91, "repeat_penalty": 1.05},
     "whispering": {"temp": 0.34, "top_p": 0.89, "repeat_penalty": 1.05},
-    "tanhai": {"temp": 0.34, "top_p": 0.89, "repeat_penalty": 1.05},
     "excited": {"temp": 0.40, "top_p": 0.91, "repeat_penalty": 1.05},
     "calm": {"temp": 0.34, "top_p": 0.89, "repeat_penalty": 1.05},
-    "ruhani": {"temp": 0.34, "top_p": 0.89, "repeat_penalty": 1.05},
     "serious": {"temp": 0.35, "top_p": 0.90, "repeat_penalty": 1.05},
     "friendly": {"temp": 0.38, "top_p": 0.90, "repeat_penalty": 1.05},
     "fearful": {"temp": 0.37, "top_p": 0.90, "repeat_penalty": 1.05},
-    "khauf": {"temp": 0.37, "top_p": 0.90, "repeat_penalty": 1.05},
     "narration": {"temp": 0.36, "top_p": 0.90, "repeat_penalty": 1.05},
-}
-
-_KAVYA_ANCHORED_EMOTION_DECODE: Dict[str, Dict[str, Any]] = {
-    "junoon": {"temp": 0.37, "top_p": 0.90, "top_k": 48},
-    "angry": {"temp": 0.37, "top_p": 0.90, "top_k": 48},
-    "excited": {"temp": 0.37, "top_p": 0.90, "top_k": 48},
-    "ishq": {"temp": 0.33, "top_p": 0.89, "top_k": 46},
-    "romantic": {"temp": 0.33, "top_p": 0.89, "top_k": 46},
-    "happy": {"temp": 0.34, "top_p": 0.89, "top_k": 46},
-    "narration": {"temp": 0.32, "top_p": 0.88, "top_k": 45},
-    "dard": {"temp": 0.29, "top_p": 0.88, "top_k": 45},
-    "sad": {"temp": 0.29, "top_p": 0.88, "top_k": 45},
-    "tanhai": {"temp": 0.28, "top_p": 0.87, "top_k": 44},
-    "whispering": {"temp": 0.28, "top_p": 0.87, "top_k": 44},
-    "ruhani": {"temp": 0.31, "top_p": 0.88, "top_k": 45},
-    "calm": {"temp": 0.31, "top_p": 0.88, "top_k": 45},
 }
 
 LOCAL_LLM_CTX = 1536
@@ -174,7 +153,7 @@ def get_locked_veena_speakers() -> tuple[str, ...]:
 
 
 def is_local_indic_tts_available() -> bool:
-    """Checks whether torch, llama_cpp, and snac are installed in the active Python environment."""
+    """Checks whether torch, llama_cpp and snac are installed in the active Python environment."""
     if torch is None:
         return False
     try:
@@ -258,15 +237,7 @@ def _ensure_family_loaded(family: str):
         snac_model, snac_dev = _get_snac_model()
         return _ACTIVE_LLM, tok, snac_model, snac_dev
 
-    # Free previously loaded GGUF and any active local RVC worker VRAM on 4 GB GPUs
-    try:
-        import sys as _sys
-        if "backend.rvc_converter" in _sys.modules:
-            _unload_rvc = getattr(_sys.modules["backend.rvc_converter"], "unload_rvc_worker", None)
-            if callable(_unload_rvc):
-                _unload_rvc()
-    except Exception:
-        pass
+    # Free previously loaded GGUF before allocating the next one on 4 GB GPUs
     if _ACTIVE_LLM is not None:
         print(f"[LOCAL-TTS] Switching VRAM model: {_ACTIVE_FAMILY} -> {family}")
         _unload_active_llm()
@@ -336,7 +307,7 @@ def _split_long_clause(text: str, max_chars: int = 125) -> List[str]:
     if len(clean) <= max_chars:
         return [clean] if clean else []
 
-    clauses = [c.strip() for c in re.split(r"(?<=[,;।.!?\-–—…])\s+", clean) if c.strip()]
+    clauses = [c.strip() for c in re.split(r"(?<=[,;।.!?\-–—])\s+", clean) if c.strip()]
     if len(clauses) <= 1:
         words = clean.split(" ")
         mid = len(words) // 2
@@ -396,19 +367,14 @@ def apply_clean_atempo(segment: AudioSegment, speed_factor: float) -> AudioSegme
 
 
 def _normalize_attempt_clause(chunk: str) -> str:
-    """Ensures an utterance clause closes cleanly with terminal punctuation and maps poetic ellipses to breath commas."""
-    stripped = re.sub(r"[\u200b\ufeff\u200e\u200f]", "", chunk or "").strip()
+    """Ensures an utterance clause closes cleanly with terminal punctuation (never ellipses or dangling commas)."""
+    stripped = (chunk or "").strip()
     if not stripped:
         return stripped
-    stripped = re.sub(r"^[,;:\-–—…\s]+", "", stripped).strip()
     stripped = re.sub(r"(?:[,;:\-]+|\.{2,}|…+)$", "", stripped).strip()
-    # Replace internal poetic ellipses with crisp comma breaths so Veena/Svara pause smoothly without OOV tokens
-    stripped = re.sub(r"(?:\.{2,}|…)\s*", ", ", stripped)
-    if re.search(r"[\u0900-\u097F]\.$", stripped):
-        stripped = f"{stripped[:-1]}।"
-    elif stripped and stripped[-1] not in ("।", ".", "!", "?"):
+    if stripped and stripped[-1] not in ("।", ".", "!", "?"):
         stripped = f"{stripped}।" if re.search(r"[\u0900-\u097F]", stripped) else f"{stripped}."
-    return re.sub(r"\s+", " ", stripped).strip()
+    return stripped
 
 
 def _has_snac_loop(snac_tokens: List[int], audio_len_samples: int, chunk_text: str) -> bool:
@@ -465,7 +431,7 @@ def _estimate_median_f0(audio_np: np.ndarray, sr: int = 24000) -> float:
 # stays in the speaker's authentic native register without altering their true timbre.
 _VEENA_IDEAL_F0_BAND: Dict[str, tuple[float, float]] = {
     "agastya": (80.0, 160.0),
-    "kavya": (172.0, 265.0),
+    "kavya": (195.0, 245.0),
     "maitri": (210.0, 290.0),
     "vinaya": (200.0, 285.0),
 }
@@ -506,8 +472,7 @@ def synthesize_with_local_indic_llm(
 
         for idx, chunk in enumerate(chunks):
             t0 = time.time()
-            n_compact = len(re.sub(r"\s+", "", chunk or ""))
-            min_samples_expected = max(7200, min(14400, n_compact * 1200))
+            min_samples_expected = 7200 if len(chunk) >= 12 else 1600
             best_audio_np: Optional[np.ndarray] = None
             best_snac_count = 0
             best_score = -1.0
@@ -530,16 +495,10 @@ def synthesize_with_local_indic_llm(
                     ]
                     cfg = VEENA_EMOTION_DECODE.get(emo_low, VEENA_EMOTION_DECODE["neutral"])
                     if speaker == "kavya" and anchor_turn:
-                        if attempt == 0 and emo_low in _KAVYA_ANCHORED_EMOTION_DECODE:
-                            k_cfg = _KAVYA_ANCHORED_EMOTION_DECODE[emo_low]
-                            temp = float(k_cfg["temp"])
-                            top_p = float(k_cfg["top_p"])
-                            top_k = int(k_cfg["top_k"])
-                        else:
-                            temp = _VEENA_ANCHORED_KAVYA_TEMPS[attempt % len(_VEENA_ANCHORED_KAVYA_TEMPS)]
-                            top_p = 0.88
-                            top_k = 45
+                        temp = _VEENA_ANCHORED_KAVYA_TEMPS[attempt % len(_VEENA_ANCHORED_KAVYA_TEMPS)]
+                        top_p = 0.88
                         rep_pen = 1.05
+                        top_k = 45
                     else:
                         temp = cfg["temp"] if attempt == 0 else _VEENA_RETRY_TEMPS[attempt % len(_VEENA_RETRY_TEMPS)]
                         top_p = cfg["top_p"]
@@ -599,13 +558,8 @@ def synthesize_with_local_indic_llm(
                 dur_ok = True
                 if valid_len and speaker == "kavya" and anchor_turn:
                     nch = len(re.sub(r"[\s।.,!?\-]", "", attempt_chunk))
-                    d_lo = max(0.45, nch * 0.042)
-                    if nch <= 7:
-                        d_hi = max(0.95, nch * 0.115 + 0.34)
-                    elif nch < 14:
-                        d_hi = max(1.15, nch * 0.115 + 0.40)
-                    else:
-                        d_hi = max(2.10, nch * 0.098 + 0.48)
+                    d_lo = max(0.85, nch * 0.042)
+                    d_hi = max(2.45, nch * 0.098 + 0.48)
                     dur_ok = (d_lo <= dur_sec <= d_hi)
                 in_ideal_f0 = True
                 score = 1.0 if (valid_len and not has_loop) else (0.2 if audio_np is not None else -1.0)
@@ -656,7 +610,6 @@ def synthesize_with_local_indic_llm(
             if len(out_seg) == 0:
                 out_seg = seg
             else:
-                inter_ms = 320 if emo_low in ("sad", "romantic", "calm", "whispering", "fearful", "serious") else 180
-                out_seg = out_seg + AudioSegment.silent(duration=inter_ms, frame_rate=44100).set_channels(1) + seg
+                out_seg = out_seg + AudioSegment.silent(duration=180, frame_rate=44100).set_channels(1) + seg
 
     return out_seg

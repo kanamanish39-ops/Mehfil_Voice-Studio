@@ -29,13 +29,15 @@ from typing import Dict, Any, List, Optional, Tuple
 from pydub import AudioSegment
 from pydub.silence import detect_silence, detect_leading_silence
 
-from backend.config import BASE_DIR, DATA_DIR, FFMPEG_PATH, VOICES_DIR
+from backend.config import BASE_DIR, FFMPEG_PATH
 
 logger = logging.getLogger("mehfil.voice_cloner")
 
+DHRUV_CANONICAL_ID = "dhruv-indian-narrator"
 ARJUN_CANONICAL_ID = "arjun-clipchamp"
+DHRUV_NON_MADHUR_FALLBACK = "ur-PK-AsadNeural"
 XTTS_LATENT_VERSION = 2
-CLONE_XTTS_DECODE_DEFAULTS = {
+DHRUV_XTTS_DECODE_DEFAULTS = {
     "temperature": 0.52,
     "top_k": 45,
     "top_p": 0.82,
@@ -45,213 +47,8 @@ CLONE_XTTS_DECODE_DEFAULTS = {
     "language": "hi",
 }
 
-KAVYA_CLONE_XTTS_DECODE_CONFIG = {
-    "temperature": 0.36,
-    "top_k": 40,
-    "top_p": 0.78,
-    "repetition_penalty": 8.0,
-    "length_penalty": 1.0,
-    "speed": 1.65,
-    "atempo": 1.12,
-    "language": "hi",
-}
-
 _XTTS_MODEL_SINGLETON = None
 _XTTS_LOAD_FAILED = False
-
-
-def _resolve_clone_worker_url() -> str:
-    for env_key in ("CLONE_WORKER_URL", "COLAB_TTS_URL", "XTTS_WORKER_URL", "RVC_WORKER_URL"):
-        val = (os.environ.get(env_key) or "").strip().rstrip("/")
-        if val:
-            return val
-    return ""
-
-
-_REMOTE_WORKER_PROBE_CACHE: Dict[str, Any] = {"url": "", "ts": 0.0, "online": False, "reason": ""}
-
-
-def get_clone_worker_status(slug: str = "", force_probe: bool = False) -> Dict[str, Any]:
-    """
-    Checks live health status of local GPU XTTS-v2 or remote Colab clone worker.
-    Never triggers heavy model download or crashes in serverless CPU environments.
-    """
-    clean_slug = re.sub(r"[^a-z0-9_]+", "_", str(slug or "").strip().lower()).strip("_")
-    ref_clip = None
-    if clean_slug:
-        for ext in AUDIO_EXTENSIONS:
-            cand = VOICES_DIR / f"{clean_slug}{ext}"
-            if cand.exists() and cand.stat().st_size > 1000:
-                ref_clip = cand
-                break
-        cond_wav = CONDITIONED_DIR / f"{clean_slug}.wav"
-        has_ref = bool(ref_clip or (cond_wav.exists() and cond_wav.stat().st_size > 1000))
-    else:
-        has_ref = any(
-            p.suffix.lower() in AUDIO_EXTENSIONS and p.stat().st_size > 1000
-            for p in VOICES_DIR.iterdir()
-            if p.is_file()
-        ) if VOICES_DIR.exists() else False
-
-    worker_url = _resolve_clone_worker_url()
-    if worker_url:
-        now = time.monotonic()
-        if not force_probe and _REMOTE_WORKER_PROBE_CACHE["url"] == worker_url and (now - _REMOTE_WORKER_PROBE_CACHE["ts"]) < 15.0:
-            remote_ok = bool(_REMOTE_WORKER_PROBE_CACHE["online"])
-            reason = str(_REMOTE_WORKER_PROBE_CACHE["reason"])
-        else:
-            remote_ok = False
-            reason = "Remote clone worker unreachable"
-            try:
-                import requests
-                resp = requests.get(f"{worker_url}/health", timeout=2.0)
-                if resp.status_code < 400:
-                    remote_ok = True
-                    reason = "Remote Colab/GPU clone worker online"
-                else:
-                    reason = f"Remote worker HTTP {resp.status_code}"
-            except Exception as exc:
-                reason = f"Remote clone worker offline: {exc}"
-            _REMOTE_WORKER_PROBE_CACHE.update({"url": worker_url, "ts": now, "online": remote_ok, "reason": reason})
-
-        return {
-            "online": remote_ok,
-            "status": "Online" if remote_ok else "Offline",
-            "backend": "remote_worker" if remote_ok else "offline",
-            "worker_url": worker_url,
-            "reference_clip_found": has_ref,
-            "message": reason,
-        }
-
-    xtts_ready = is_coqui_xtts_available() and has_ref
-    if xtts_ready:
-        return {
-            "online": True,
-            "status": "Online",
-            "backend": "xtts_local",
-            "worker_url": "",
-            "reference_clip_found": has_ref,
-            "message": "Local Coqui XTTS-v2 worker online with reference clip",
-        }
-
-    if not is_coqui_xtts_available():
-        msg = "Offline (local XTTS-v2/F5-TTS/RVC not installed and CLONE_WORKER_URL not configured)"
-    else:
-        msg = "Offline (reference audio clip missing in backend/voices/)"
-    return {
-        "online": False,
-        "status": "Offline",
-        "backend": "offline",
-        "worker_url": "",
-        "reference_clip_found": has_ref,
-        "message": msg,
-    }
-
-
-CLONE_NON_MADHUR_CLOUD_ACTOR = "ur-IN-SalmanNeural"
-CLONE_FEMALE_CLOUD_ACTOR = "ur-IN-GulNeural"
-
-
-def resolve_clone_cloud_fallback_profile(voice_info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """
-    Non-Madhur Cloud Fallback profile for custom clones when local/remote GPU clone worker is Offline.
-    Preserves voice gender & routes Kavya clones cleanly to Kavya's calibrated hi-IN Soprano profile.
-    """
-    base = dict(voice_info or {})
-    vid = str(base.get("id") or base.get("voice_id") or base.get("slug") or "").strip().lower()
-    gender = str(base.get("gender") or "").strip().lower()
-    is_kavya_clone = "kavya" in vid
-    is_female = is_kavya_clone or gender == "female" or any(
-        w in vid for w in ("female", "swara", "neerja", "priya", "gul", "uzma", "meera", "shreya")
-    )
-
-    if is_kavya_clone:
-        base.update({
-            "id": "veena-kavya",
-            "engine": "edge_tts",
-            "use_xtts": False,
-            "is_cloned": False,
-            "synthesis_voice_id": "hi-IN-SwaraNeural",
-            "fallback_voice_id": "hi-IN-SwaraNeural",
-            "target_script": "devanagari",
-            "language": "Hindi",
-            "locale": "hi-IN",
-            "compiler": "hi_in_sahityik",
-            "rate_offset": -9,
-            "pitch_offset": 4,
-            "base_rate": -9,
-            "base_pitch": 4,
-            "is_cloud_fallback": True,
-            "worker_mode": "kavya_cloud_calibrated",
-        })
-        return base
-
-    if is_female:
-        base.update({
-            "engine": "edge_tts",
-            "use_xtts": False,
-            "is_cloned": False,
-            "synthesis_voice_id": CLONE_FEMALE_CLOUD_ACTOR,
-            "fallback_voice_id": CLONE_FEMALE_CLOUD_ACTOR,
-            "target_script": "urdu",
-            "language": "Urdu",
-            "locale": "ur-IN",
-            "compiler": "ur_script",
-            "rate_offset": -5,
-            "pitch_offset": 1,
-            "base_rate": -5,
-            "base_pitch": 1,
-            "is_cloud_fallback": True,
-            "worker_mode": "cloud_fallback",
-        })
-        return base
-
-    base.update({
-        "engine": "edge_tts",
-        "use_xtts": False,
-        "is_cloned": False,
-        "synthesis_voice_id": CLONE_NON_MADHUR_CLOUD_ACTOR,
-        "fallback_voice_id": CLONE_NON_MADHUR_CLOUD_ACTOR,
-        "target_script": "urdu",
-        "language": "Urdu",
-        "locale": "ur-IN",
-        "compiler": "ur_script",
-        "rate_offset": -5,
-        "pitch_offset": 2,
-        "base_rate": -5,
-        "base_pitch": 2,
-        "is_cloud_fallback": True,
-        "worker_mode": "cloud_fallback",
-    })
-    return base
-
-
-def synthesize_via_remote_clone_worker(
-    *,
-    text: str,
-    slug: str = "custom",
-    speed: float = 0.96,
-    pitch: int = 1,
-    language: str = "hi",
-) -> AudioSegment:
-    """Invokes configured remote Colab/GPU clone worker (XTTS / F5-TTS / RVC) for cloned voices."""
-    worker_url = _resolve_clone_worker_url()
-    if not worker_url:
-        raise RuntimeError("No CLONE_WORKER_URL / COLAB_TTS_URL configured for remote clone worker.")
-
-    import requests
-
-    resp = requests.post(
-        f"{worker_url}/synthesize",
-        json={"text": text, "voice_slug": slug, "speed": speed, "pitch": pitch, "language": language},
-        timeout=45,
-    )
-    if resp.status_code >= 400 or not resp.content:
-        raise RuntimeError(f"Clone worker HTTP {resp.status_code}: {resp.text[:200]}")
-
-    ctype = (resp.headers.get("content-type") or "").lower()
-    fmt = "mp3" if "mpeg" in ctype or "mp3" in ctype else "wav"
-    return AudioSegment.from_file(io.BytesIO(resp.content), format=fmt).set_frame_rate(44100).set_channels(1)
 
 
 def is_coqui_xtts_available() -> bool:
@@ -264,12 +61,15 @@ def is_coqui_xtts_available() -> bool:
 
 def _canonical_clone_identity(file_path: Path) -> Tuple[str, str, str]:
     """
-    Maps discovered reference clips (including *arjun* variants)
+    Maps discovered reference clips (including *dhruv* / *druv* and *arjun* variants)
     to their canonical studio ID, latent slug, and clean display label.
     """
     stem = file_path.stem.strip()
     parent_name = file_path.parent.name.strip().lower()
     combined = f"{stem.lower()} {parent_name}"
+
+    if re.search(r"d\s*h?\s*r\s*u\s*v", combined):
+        return DHRUV_CANONICAL_ID, "dhruv", "Dhruv"
 
     if re.search(r"\barjun\b|arjun", combined):
         return ARJUN_CANONICAL_ID, "arjun", "Arjun"
@@ -308,26 +108,19 @@ def _register_xtts_torch_safe_globals():
 
 def _build_dry_xtts_conditioning_wav(slug: str, src_wav: Path) -> Path:
     """
-    Produces a speech-only dry reference WAV for XTTS-v2 speaker embedding extraction.
-    Clean pre-isolated clips (`*_clean`) bypass FFT spectral denoising (`afftdn`) so high-frequency
-    vocal harmonics (4-12 kHz) stay crystal-faithful for maximum speaker similarity.
+    Produces a speech-only dry reference WAV for XTTS-v2 speaker embedding extraction
+    by lightly attenuating stationary background hum and stripping >0.25s silent pauses
+    so ambient noise/music is never baked into gpt_cond_latent.
     """
     ensure_directories()
     dry_path = CONDITIONED_DIR / f"_cond_dry_{slug}.wav"
     ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
-    is_already_clean = ("_clean" in src_wav.stem.lower()) or ("_clean" in str(slug or "").lower())
-    if is_already_clean:
-        af = (
-            "highpass=f=80,"
-            "loudnorm=I=-18:TP=-1.5:LRA=7"
-        )
-    else:
-        af = (
-            "highpass=f=80,"
-            "afftdn=nf=-28,"
-            "silenceremove=stop_periods=-1:stop_duration=0.25:stop_threshold=-38dB,"
-            "loudnorm=I=-18:TP=-1.5:LRA=7"
-        )
+    af = (
+        "highpass=f=80,"
+        "afftdn=nf=-28,"
+        "silenceremove=stop_periods=-1:stop_duration=0.25:stop_threshold=-38dB,"
+        "loudnorm=I=-18:TP=-1.5:LRA=7"
+    )
     try:
         proc = subprocess.run(
             [ffmpeg_bin, "-y", "-i", str(src_wav), "-af", af, "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(dry_path)],
@@ -433,7 +226,6 @@ def synthesize_with_xtts_clone(
     length_penalty: float = 1.0,
     speed: float = 0.98,
     language: str = "hi",
-    atempo: float = 1.0,
 ) -> AudioSegment:
     """
     Executes true local XTTS-v2 zero-shot clone synthesis from data/voice_latents/<slug>.pt.
@@ -493,12 +285,12 @@ def synthesize_with_xtts_clone(
             language=language,
             gpt_cond_latent=gpt_cond_latent,
             speaker_embedding=speaker_embedding,
-            temperature=max(0.32, min(0.68, float(temperature))),
+            temperature=max(0.46, min(0.68, float(temperature))),
             top_k=int(top_k),
             top_p=float(top_p),
             repetition_penalty=max(6.0, min(10.0, float(repetition_penalty))),
             length_penalty=float(length_penalty),
-            speed=max(0.80, min(1.75, float(speed))),
+            speed=max(0.94, min(1.08, float(speed))),
             enable_text_splitting=False,
         )
         wav_arr = np.asarray(out["wav"], dtype=np.float32)
@@ -506,43 +298,28 @@ def synthesize_with_xtts_clone(
         buf = io.BytesIO()
         wavfile.write(buf, 24000, pcm16)
         buf.seek(0)
-        seg = AudioSegment.from_file(buf, format="wav").set_frame_rate(44100).set_channels(1).set_sample_width(2)
-        eff_atempo = max(0.75, min(1.35, float(atempo)))
-        if abs(eff_atempo - 1.0) >= 0.02 and len(seg) >= 120:
-            ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
-            inb = io.BytesIO()
-            seg.export(inb, format="wav")
-            proc = subprocess.Popen(
-                [ffmpeg_bin, "-y", "-f", "wav", "-i", "pipe:0", "-af", f"atempo={eff_atempo:.3f}", "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav", "pipe:1"],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-            outb, _ = proc.communicate(input=inb.getvalue())
-            if proc.returncode == 0 and len(outb) > 200:
-                seg = AudioSegment.from_file(io.BytesIO(outb), format="wav").set_frame_rate(44100).set_channels(1).set_sample_width(2)
-        return seg
+        return AudioSegment.from_file(buf, format="wav").set_frame_rate(44100).set_channels(1).set_sample_width(2)
     except ValueError:
         raise
     except Exception as exc:
         print(f"[TTS-ERROR] XTTS synthesis failed for {latent_slug}: {exc}")
         raise RuntimeError(f"XTTS-v2 synthesis failed for {latent_slug}: {exc}") from exc
 
-# Directories (VOICES_DIR is routed to /tmp when running on read-only serverless FS)
+# Directories
+from backend.config import DATA_DIR as _CFG_DATA_DIR, PREVIEWS_DIR as _CFG_PREVIEWS_DIR, VOICES_DIR as _CFG_VOICES_DIR
+VOICES_DIR = _CFG_VOICES_DIR
 MANIFEST_PATH = VOICES_DIR / "manifest.json"
+DATA_DIR = _CFG_DATA_DIR
 CONDITIONED_DIR = DATA_DIR / "conditioned_voices"
 LATENTS_DIR = DATA_DIR / "voice_latents"
-PREVIEWS_DIR = DATA_DIR / "previews"
+PREVIEWS_DIR = _CFG_PREVIEWS_DIR
 
 # Supported input audio extensions
 AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"}
 
 def ensure_directories():
     """Ensures all required storage directories exist."""
-    try:
-        VOICES_DIR.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        pass
+    VOICES_DIR.mkdir(parents=True, exist_ok=True)
     CONDITIONED_DIR.mkdir(parents=True, exist_ok=True)
     LATENTS_DIR.mkdir(parents=True, exist_ok=True)
     PREVIEWS_DIR.mkdir(parents=True, exist_ok=True)
@@ -805,6 +582,9 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
 
     for file_path in sorted(found_files, key=lambda p: p.name.lower()):
         voice_id, latent_slug, clean_name = _canonical_clone_identity(file_path)
+        # Skip Dhruv reference clips so Dhruv uses its clean original Edge-TTS neural voice
+        if voice_id == DHRUV_CANONICAL_ID or latent_slug == "dhruv":
+            continue
         if voice_id in active_voices:
             continue
 
@@ -851,11 +631,18 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
             create_preview_audio(cond_path, latent_slug)
 
             latent_ready_path, latent_status = ensure_xtts_speaker_latent(latent_slug, cond_path, force=(file_hash != prev_hash))
+            is_dhruv = (voice_id == DHRUV_CANONICAL_ID)
             is_arjun = (voice_id == ARJUN_CANONICAL_ID)
-            fallback_voice = None
+            fallback_voice = DHRUV_NON_MADHUR_FALLBACK if is_dhruv else "hi-IN-MadhurNeural"
 
-            is_female_ref = any(w in voice_id for w in ["female", "swara", "neerja", "priya", "gul", "uzma", "meera", "kavya", "shreya"])
-            if is_arjun:
+            if is_dhruv:
+                v_name = "Dhruv (ध्रुव)"
+                v_short = "Dhruv"
+                v_disp = "Dhruv (ध्रुव) — Close-Mic Intimate Baritone"
+                v_langs = ["hindi", "urdu"]
+                v_timbre = "Close-Mic Intimate Baritone • XTTS-v2"
+                v_tags = ["dhruv", "cloned", "reference", "hindi", "urdu", "xtts", "poetic_pick"]
+            elif is_arjun:
                 v_name = "Arjun (अर्जुन) — Clipchamp Clone"
                 v_short = "Arjun"
                 v_disp = "Arjun (अर्जुन) — Clipchamp Voice Clone"
@@ -866,20 +653,9 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
                 v_name = f"{clean_name} (Cloned Voice)"
                 v_short = clean_name
                 v_disp = f"🎙️ {clean_name} (Reference Clone)"
-                v_langs = ["hindi", "urdu"]
-                v_timbre = (
-                    f"Warm Intimate Soprano • {cond_mode}"
-                    if is_female_ref
-                    else f"Close-Mic Intimate Baritone • {cond_mode}"
-                )
+                v_langs = ["hindi"]
+                v_timbre = f"Close-Mic Intimate Baritone • {cond_mode}"
                 v_tags = ["cloned", "reference", "hindi", "urdu", "custom"]
-
-            is_kavya_clone = "kavya" in voice_id
-            try:
-                from backend.rvc_converter import is_kavya_rvc_available
-                kavya_rvc_ready = is_kavya_clone and is_kavya_rvc_available()
-            except Exception:
-                kavya_rvc_ready = False
 
             entry = {
                 "id": voice_id,
@@ -901,51 +677,29 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
                 "silent_gap_ratio": cond_meta.get("silent_gap_ratio", 0.0),
                 "duration_sec": cond_meta.get("duration_sec", 0.0),
                 "last_conditioned": cond_meta.get("timestamp", datetime.now(timezone.utc).isoformat()),
-                "gender": "Female" if is_female_ref else "Male",
+                "gender": "Female" if any(w in voice_id for w in ["female", "swara", "neerja", "priya", "gul", "uzma", "meera"]) else "Male",
                 "language": "Hindi",
                 "languages": v_langs,
                 "engine": "XTTS-v2-Clone" if (xtts_available and latent_ready_path) else "cloned",
                 "is_cloned": True,
-                "use_xtts": bool(xtts_available and latent_ready_path and not kavya_rvc_ready),
                 "fallback_voice_id": fallback_voice,
                 "fallback_neural_voice": fallback_voice,
-                "xtts_decode_config": dict(KAVYA_CLONE_XTTS_DECODE_CONFIG if is_kavya_clone else CLONE_XTTS_DECODE_DEFAULTS),
-                "timbre": (
-                    "Warm Intimate Soprano • Kavya RVC v2"
-                    if kavya_rvc_ready
-                    else (
-                        "Kavya Lyric Soprano • Cloud Calibrated"
-                        if (is_kavya_clone and not (xtts_available and latent_ready_path))
-                        else (v_timbre if (xtts_available and latent_ready_path) else f"{v_short} • XTTS / RVC Worker")
-                    )
-                ),
-                "timbre_label": f"{clean_name} Clone",
-                "native_script_label": "Cloned Reference",
-                "timbre_profile": "baritone_poetic" if is_arjun else "cloned_reference",
+                "xtts_decode_config": dict(DHRUV_XTTS_DECODE_DEFAULTS),
+                "timbre": v_timbre if (xtts_available and latent_ready_path) else f"{v_short} • {cond_mode}",
+                "timbre_profile": "baritone_poetic" if (is_dhruv or is_arjun) else "cloned_reference",
                 "is_poetic_pick": True,
-                "poetic_score": 97,
-                "worker_online": bool(kavya_rvc_ready or is_kavya_clone or (xtts_available and latent_ready_path)),
-                "badge": (
-                    "KAVYA RVC-V2 • CLONED"
-                    if kavya_rvc_ready
-                    else (
-                        "KAVYA CLONE • CLOUD READY"
-                        if (is_kavya_clone and not (xtts_available and latent_ready_path))
-                        else ("XTTS-V2 • CLONED" if (xtts_available and latent_ready_path) else "CLONE WORKER • OFFLINE")
-                    )
-                ),
+                "poetic_score": 99 if (is_dhruv or is_arjun) else 97,
+                "badge": "XTTS-V2 • CLONED" if (xtts_available and latent_ready_path) else "CLONE • INSTALL XTTS",
                 "tags": v_tags
             }
         else:
+            # Retain cached metadata & ensure latent/fallback invariants hold (never Madhur for Dhruv!)
             entry = prev_entry.copy()
+            is_dhruv = (voice_id == DHRUV_CANONICAL_ID)
             is_arjun = (voice_id == ARJUN_CANONICAL_ID)
-            is_kavya_clone = "kavya" in voice_id
-            try:
-                from backend.rvc_converter import is_kavya_rvc_available
-                kavya_rvc_ready = is_kavya_clone and is_kavya_rvc_available()
-            except Exception:
-                kavya_rvc_ready = False
-            fallback_voice = entry.get("fallback_voice_id")
+            fallback_voice = DHRUV_NON_MADHUR_FALLBACK if is_dhruv else entry.get("fallback_voice_id", "hi-IN-MadhurNeural")
+            if is_dhruv and fallback_voice == "hi-IN-MadhurNeural":
+                fallback_voice = DHRUV_NON_MADHUR_FALLBACK
             latent_ready_path, latent_status = ensure_xtts_speaker_latent(latent_slug, cond_wav, force=False)
             entry.update({
                 "id": voice_id,
@@ -959,17 +713,9 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
                 "xtts_status": latent_status,
                 "fallback_voice_id": fallback_voice,
                 "fallback_neural_voice": fallback_voice,
-                "xtts_decode_config": dict(KAVYA_CLONE_XTTS_DECODE_CONFIG if is_kavya_clone else CLONE_XTTS_DECODE_DEFAULTS),
+                "xtts_decode_config": dict(DHRUV_XTTS_DECODE_DEFAULTS),
                 "is_cloned": True,
             })
-            if is_kavya_clone:
-                entry["worker_online"] = True
-                entry["badge"] = "KAVYA RVC-V2 • CLONED" if kavya_rvc_ready else "KAVYA CLONE • CLOUD READY"
-                entry["timbre"] = (
-                    "Warm Intimate Soprano • Kavya RVC v2"
-                    if kavya_rvc_ready
-                    else "Kavya Lyric Soprano • Cloud Calibrated"
-                )
             if is_arjun:
                 entry.setdefault("languages", ["hindi", "hinglish"])
 
@@ -979,7 +725,7 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
         updated_manifest[voice_id] = entry
         active_voices[voice_id] = entry
 
-    # 2. Prune any stale/duplicate keys from manifest
+    # 2. Prune any stale/duplicate keys from manifest (including legacy 'dhruv' replaced by 'dhruv-indian-narrator')
     for v_id in list(updated_manifest.keys()):
         if v_id not in active_voices:
             del updated_manifest[v_id]
@@ -990,8 +736,9 @@ def scan_and_condition_voices(force_refresh: bool = False) -> Dict[str, Any]:
 
 def get_conditioned_voice_path(voice_id: str) -> Optional[Path]:
     """Retrieves the conditioned reference .wav file path for a given cloned voice."""
-    norm_id = str(voice_id or "").strip()
-    cond_path = CONDITIONED_DIR / f"{norm_id}.wav"
+    if re.search(r"d\s*h?\s*r\s*u\s*v", str(voice_id or "").lower()):
+        return None
+    cond_path = CONDITIONED_DIR / f"{voice_id}.wav"
     if cond_path.exists() and cond_path.stat().st_size > 1000:
         return cond_path
     return None
@@ -1002,11 +749,12 @@ def get_voice_preview_path(voice_id: str) -> Optional[Path]:
     Retrieves the audition sample path for POST /api/voices/preview.
     Prefers web-optimized data/previews/<slug>.mp3, falls back to .wav.
     """
-    norm_id = str(voice_id or "").strip()
-    mp3_preview = PREVIEWS_DIR / f"{norm_id}.mp3"
+    if re.search(r"d\s*h?\s*r\s*u\s*v", str(voice_id or "").lower()):
+        return None
+    mp3_preview = PREVIEWS_DIR / f"{voice_id}.mp3"
     if mp3_preview.exists() and mp3_preview.stat().st_size > 500:
         return mp3_preview
-    cond_wav = CONDITIONED_DIR / f"{norm_id}.wav"
+    cond_wav = CONDITIONED_DIR / f"{voice_id}.wav"
     if cond_wav.exists() and cond_wav.stat().st_size > 1000:
         return cond_wav
     return None
