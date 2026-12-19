@@ -36,7 +36,7 @@
       }
     }
   </script>
-  <link rel="stylesheet" href="/static/style.css?v=15.1">
+  <link rel="stylesheet" href="/static/style.css?v=15.2">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -191,7 +191,7 @@
           <svg width="18" height="10" viewBox="0 0 18 10" fill="currentColor"><path d="M9 0 L11 4 L18 5 L11 6 L9 10 L7 6 L0 5 L7 4 Z"/></svg>
         </div>
 
-        <!-- Single Calm Strip: Text / Preview / History + Subtle Hinglish → हिंदी / اردو Pill -->
+        <!-- Single Calm Row: Text / Preview / History + ONE Unified Script Switcher (Hindi | Urdu | Hinglish) + Keyboard Toggle -->
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="manuscript-segmented" role="tablist" aria-label="Composer View">
             <button type="button" role="tab" id="composerTabText" aria-selected="true" onclick="setComposerTab('text')" data-i18n="tabText" class="manuscript-tab-btn is-active">
@@ -205,28 +205,37 @@
             </button>
           </div>
 
-          <div class="flex items-center gap-1.5 flex-wrap">
-            <button type="button" id="hinglishHelperPill" onclick="toggleOrTryHinglishConverter()"
-              title="Type Roman Hinglish to convert live into Hindi (Devanagari) &amp; Urdu (Nastaliq)"
-              class="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#FFFDF8]/75 hover:bg-[#FFFDF8] border border-[#C9A370] text-[#6D260C] text-[11px] font-mono font-semibold flex items-center gap-1.5 cursor-pointer transition">
-              <span aria-hidden="true">🔤</span>
-              <span id="hinglishModeStatusBadge">हिंग्लिश → हिंदी / اردو</span>
-            </button>
-            <button type="button" id="hinglishQuickShiftBtn" onclick="toggleHinglishReciteShift()"
-              title="Shift script between Hindi, Urdu, and Hinglish"
-              class="shayari-quick-shift hidden items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-lg bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] text-[11px] font-mono font-bold transition cursor-pointer">
-              <span aria-hidden="true">⇄</span>
-              <span id="hinglishQuickShiftLabel">हिंदी ➔ उर्दू</span>
+          <div id="scriptModeToolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Active Script Mode and Virtual Keyboard" class="flex items-center gap-1.5 flex-wrap">
+            <div role="group" aria-label="Active Script Mode" class="script-mode-group">
+              <button type="button" id="scriptModeBtnHindi" data-script-mode="hindi" aria-pressed="true" class="script-mode-btn">हिंदी</button>
+              <button type="button" id="scriptModeBtnUrdu" data-script-mode="urdu" aria-pressed="false" class="script-mode-btn urdu-font">اردو</button>
+              <button type="button" id="scriptModeBtnHinglish" data-script-mode="hinglish" aria-pressed="false" class="script-mode-btn font-mono">Hinglish</button>
+            </div>
+            <span role="separator" aria-orientation="vertical" class="script-toolbar-sep" aria-hidden="true"></span>
+            <button type="button" id="virtualKbToggleBtn" aria-pressed="false" aria-controls="virtualKeyboardDock"
+              title="Toggle Hindi / Urdu Virtual Keyboard" class="script-kb-toggle-btn">
+              <span aria-hidden="true">⌨️</span>
+              <span>Keyboard</span>
             </button>
           </div>
         </div>
 
-        <!-- PANEL 1: TEXT + LIVE HINGLISH CONVERTER + GOLDEN FILIGREE PLAQUE -->
-        <div id="composerTextPanel" class="flex flex-col gap-3">
-          <div id="shayariColumnsGrid" class="shayari-columns-grid">
+        <!-- PANEL 1: EXPANDED POEM EDITOR + PREDICTIVE SUGGESTIONS + COLLAPSIBLE VIRTUAL KEYBOARD -->
+        <div id="composerTextPanel" class="flex flex-col gap-2.5 flex-1">
+          <!-- Cursor-Based Predictive Word & Spelling Suggestion Bar -->
+          <div id="predictiveSuggestionBar" class="predict-bar hidden" role="region" aria-label="Spelling and transliteration suggestions">
+            <div class="flex items-center gap-1.5 min-w-0 flex-wrap flex-1">
+              <span id="predictActiveWordBadge" class="predict-word-badge">Word</span>
+              <div id="predictChipList" class="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Suggested replacements"></div>
+            </div>
+            <span class="text-[10px] font-mono text-[#785D46] hidden sm:inline shrink-0" title="Keyboard shortcuts">Alt+1–5</span>
+          </div>
+          <p id="editorImeLiveStatus" role="status" aria-live="polite" class="sr-only"></p>
+
+          <div id="shayariColumnsGrid" class="shayari-columns-grid flex-1">
             <!-- Source Editor -->
             <div id="hinglishSourcePane" class="shayari-pane flex flex-col min-w-0">
-              <div id="hinglishSourceHeader" class="shayari-pane-header hidden min-h-[32px] items-center justify-between gap-2 px-3 py-1 bg-[#F2E2C4]/85 border border-b-0 border-[#C9A370] rounded-t-xl shrink-0">
+              <div id="hinglishSourceHeader" class="shayari-pane-header hidden min-h-[30px] items-center justify-between gap-2 px-3 py-1 bg-[#F2E2C4]/85 border border-b-0 border-[#C9A370] rounded-t-xl shrink-0">
                 <span class="text-[11px] font-mono font-bold text-[#6D260C] flex items-center gap-1.5">
                   <span aria-hidden="true">🔤</span>
                   <span data-i18n="hinglishInputTitle">Hinglish Input</span>
@@ -234,64 +243,48 @@
                 <span data-i18n="hinglishAutoConvert" class="text-[10px] font-mono text-[#785D46]">Auto-Converting Live</span>
               </div>
               <label for="rawInput" class="sr-only">Write Shayari in Hindi, Urdu, or Hinglish</label>
-              <textarea id="rawInput" rows="4" data-i18n-placeholder="rawInputPlaceholder"
+              <textarea id="rawInput" rows="9" dir="auto" data-i18n-placeholder="rawInputPlaceholder"
                 placeholder="अपनी शायरी यहाँ लिखें या हिंग्लिश टाइप करें (जैसे: khamoshi mein bhi ek ghazal chhupi hoti hai)..."
-                class="shayari-textarea poetry-editor w-full resize-y custom-scrollbar outline-none"></textarea>
+                class="shayari-textarea poetry-editor w-full resize-y custom-scrollbar outline-none flex-1"></textarea>
             </div>
 
-            <!-- Converted Hindi / Urdu / Hinglish Live Panel -->
+            <!-- Converted Hindi / Urdu / Hinglish Live Panel (Clean Single Label — Zero Duplicate Buttons) -->
             <div id="hinglishConvertedPane" class="shayari-pane hidden min-w-0">
-              <div class="shayari-pane-header min-h-[32px] flex items-center justify-between gap-1.5 px-2.5 py-1 bg-[#F2E2C4]/85 border border-b-0 border-[#C9A370] rounded-t-xl shrink-0 flex-wrap">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  <fieldset class="flex items-center bg-[#FFFDF8]/90 p-0.5 rounded-lg border border-[#C9A370] text-[10px] font-mono shrink-0">
-                    <legend class="sr-only">Choose Hindi, Urdu, or Hinglish script</legend>
-                    <label for="reciteScriptHindi" class="cursor-pointer select-none">
-                      <input type="radio" name="hinglishReciteTarget" id="reciteScriptHindi" value="hindi" class="sr-only peer" checked onchange="setHinglishReciteTarget('hindi')">
-                      <span class="inline-flex items-center gap-1 min-h-[24px] px-2 py-0.5 rounded font-semibold text-[#4C3525] peer-checked:bg-[#8C3515] peer-checked:text-[#FFFDF8] transition">🇮🇳 हिंदी</span>
-                    </label>
-                    <label for="reciteScriptUrdu" class="cursor-pointer select-none">
-                      <input type="radio" name="hinglishReciteTarget" id="reciteScriptUrdu" value="urdu" class="sr-only peer" onchange="setHinglishReciteTarget('urdu')">
-                      <span class="inline-flex items-center gap-1 min-h-[24px] px-2 py-0.5 rounded font-semibold text-[#4C3525] peer-checked:bg-[#8C3515] peer-checked:text-[#FFFDF8] transition">🌙 اردو</span>
-                    </label>
-                    <label for="reciteScriptHinglish" class="cursor-pointer select-none">
-                      <input type="radio" name="hinglishReciteTarget" id="reciteScriptHinglish" value="hinglish" class="sr-only peer" onchange="setHinglishReciteTarget('hinglish')">
-                      <span class="inline-flex items-center gap-1 min-h-[24px] px-2 py-0.5 rounded font-semibold text-[#4C3525] peer-checked:bg-[#8C3515] peer-checked:text-[#FFFDF8] transition">🔤 Hinglish</span>
-                    </label>
-                  </fieldset>
-                  <span id="hinglishActiveScriptBadge" class="hidden text-[10px] font-mono font-bold text-[#6D260C]">● Hindi Active</span>
-                </div>
-
-                <button type="button" id="hinglishShiftBtn" onclick="toggleHinglishReciteShift()"
-                  class="inline-flex items-center gap-1 min-h-[24px] px-2 py-0.5 rounded-md bg-[#FFFDF8] hover:bg-[#8C3515] text-[#6D260C] hover:text-[#FFFDF8] border border-[#8C3515]/45 text-[10px] font-mono font-bold transition cursor-pointer shrink-0">
-                  <span aria-hidden="true">⇄</span>
-                  <span id="hinglishShiftBtnLabel">उर्दू में बदलें</span>
-                </button>
+              <div class="shayari-pane-header min-h-[30px] flex items-center justify-between gap-2 px-3 py-1 bg-[#F2E2C4]/85 border border-b-0 border-[#C9A370] rounded-t-xl shrink-0">
+                <span id="convertedPaneLabel" class="text-[11px] font-mono font-bold text-[#6D260C]">हिंदी (Devanagari)</span>
+                <span id="crossSyncLearnedBadge" class="text-[10px] font-mono text-[#785D46]">Cross-Sync Active</span>
               </div>
 
               <label for="convertedHindiText" class="sr-only">Converted Hindi Shayari</label>
-              <textarea id="convertedHindiText" rows="4" lang="hi" oninput="onConvertedScriptEdit('hindi')"
+              <textarea id="convertedHindiText" rows="9" lang="hi" oninput="onConvertedScriptEdit('hindi')"
                 placeholder="हिन्दी रूपान्तरण यहाँ दिखेगा..."
-                class="shayari-textarea poetry-editor w-full resize-y custom-scrollbar rounded-t-none outline-none"></textarea>
+                class="shayari-textarea poetry-editor w-full resize-y custom-scrollbar rounded-t-none outline-none flex-1"></textarea>
 
               <label for="convertedUrduText" class="sr-only">Converted Urdu Shayari</label>
-              <textarea id="convertedUrduText" rows="4" dir="rtl" lang="ur" oninput="onConvertedScriptEdit('urdu')"
+              <textarea id="convertedUrduText" rows="9" dir="rtl" lang="ur" oninput="onConvertedScriptEdit('urdu')"
                 placeholder="اردو ترجمہ یہاں نظر آئے گا..."
-                class="hidden shayari-textarea poetry-editor poetry-editor-urdu w-full resize-y custom-scrollbar rounded-t-none outline-none"></textarea>
+                class="hidden shayari-textarea poetry-editor poetry-editor-urdu w-full resize-y custom-scrollbar rounded-t-none outline-none flex-1"></textarea>
 
               <label for="convertedHinglishText" class="sr-only">Hinglish Recitation Shayari</label>
-              <textarea id="convertedHinglishText" rows="4" lang="en-IN" oninput="onConvertedScriptEdit('hinglish')"
+              <textarea id="convertedHinglishText" rows="9" lang="en-IN" oninput="onConvertedScriptEdit('hinglish')"
                 placeholder="Hinglish Roman Shayari yahan dikhegi..."
-                class="hidden shayari-textarea poetry-editor w-full resize-y custom-scrollbar rounded-t-none outline-none"></textarea>
+                class="hidden shayari-textarea poetry-editor w-full resize-y custom-scrollbar rounded-t-none outline-none flex-1"></textarea>
             </div>
           </div>
 
-          <!-- Authentic Hand-Painted Golden Mughal Filigree Couplet Plaque -->
-          <div id="shayariPostCanvasWrap" data-post-theme="parchment" data-custom-overlay="dark" class="illuminated-couplet-card">
-            <div id="illuminatedCoupletDisplay" dir="auto" class="illuminated-couplet-text">
-              ख़ामोशी में भी इक ग़ज़ल छिपी होती है,
-              मगर दर्द-दिल से शबे-ग़म सजी होती है।
+          <!-- Collapsible Hindi (Devanagari + Nuqta) & Urdu (Nastaliq RTL) Virtual Keyboard -->
+          <div id="virtualKeyboardDock" class="vkb-dock hidden" role="region" aria-label="Hindi and Urdu Virtual Keyboard">
+            <div class="vkb-header">
+              <div role="group" aria-label="Virtual Keyboard Layout" class="flex items-center gap-1">
+                <button type="button" id="vkbTabHindi" data-vkb-lang="hindi" aria-pressed="true" class="vkb-tab-btn">हिंदी (Devanagari)</button>
+                <button type="button" id="vkbTabUrdu" data-vkb-lang="urdu" aria-pressed="false" class="vkb-tab-btn urdu-font">اردو (Phonetic RTL)</button>
+              </div>
+              <div class="flex items-center gap-2">
+                <span id="vkbLexiconCount" class="text-[10px] font-mono text-[#785D46]" title="Learned Hinglish ↔ Hindi ↔ Urdu words">0 learned</span>
+                <button type="button" id="vkbCloseBtn" aria-label="Close Virtual Keyboard" class="min-h-[26px] px-2 py-0.5 rounded bg-[#FFFDF8] border border-[#C9A370] text-[11px] font-mono text-[#6D260C] cursor-pointer">✕</button>
+              </div>
             </div>
-            <span id="illuminatedHandleDisplay" class="sr-only">महफ़िल • MEHFIL</span>
+            <div id="vkbKeysContainer" class="vkb-body"></div>
           </div>
         </div>
 
@@ -1106,7 +1099,8 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script src="/static/app.js?v=15.1"></script>
+  <script src="/static/app.js?v=15.2"></script>
+  <script src="/static/editor_keyboard_ime.js?v=1.0"></script>
   <script src="/static/publish_ui.js?v=2.1"></script>
 </body>
 </html>

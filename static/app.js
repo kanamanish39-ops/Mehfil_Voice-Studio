@@ -1817,12 +1817,14 @@ function syncSplitEditorTypography(forceSplitState = null) {
 
 function updateHinglishTargetUI() {
   const target = (hinglishTargetLang === "urdu" || hinglishTargetLang === "hinglish") ? hinglishTargetLang : "hindi";
-  const rHindi = document.getElementById("reciteScriptHindi");
-  const rUrdu = document.getElementById("reciteScriptUrdu");
-  const rHinglish = document.getElementById("reciteScriptHinglish");
-  if (rHindi) rHindi.checked = (target === "hindi");
-  if (rUrdu) rUrdu.checked = (target === "urdu");
-  if (rHinglish) rHinglish.checked = (target === "hinglish");
+
+  // Sync single unified script-mode switcher buttons (aria-pressed)
+  const btnHi = document.getElementById("scriptModeBtnHindi");
+  const btnUr = document.getElementById("scriptModeBtnUrdu");
+  const btnHg = document.getElementById("scriptModeBtnHinglish");
+  if (btnHi) btnHi.setAttribute("aria-pressed", target === "hindi" ? "true" : "false");
+  if (btnUr) btnUr.setAttribute("aria-pressed", target === "urdu" ? "true" : "false");
+  if (btnHg) btnHg.setAttribute("aria-pressed", target === "hinglish" ? "true" : "false");
 
   const hiBox = document.getElementById("convertedHindiText");
   const urBox = document.getElementById("convertedUrduText");
@@ -1831,33 +1833,25 @@ function updateHinglishTargetUI() {
   if (urBox) urBox.classList.toggle("hidden", target !== "urdu");
   if (hgBox) hgBox.classList.toggle("hidden", target !== "hinglish");
 
-  const badge = document.getElementById("hinglishActiveScriptBadge");
-  if (badge) {
-    badge.innerText = target === "urdu"
-      ? "● Urdu Active"
-      : (target === "hinglish" ? "● Hinglish Active" : "● Hindi Active");
+  const paneLabel = document.getElementById("convertedPaneLabel");
+  if (paneLabel) {
+    paneLabel.textContent = target === "urdu"
+      ? "اردو (Urdu Nastaliq)"
+      : (target === "hinglish" ? "Hinglish (Roman)" : "हिंदी (Devanagari)");
   }
 
-  const nextLabelMap = currentUiLang === "hi"
-    ? { hindi: "उर्दू", urdu: "हिंग्लिश", hinglish: "हिंदी" }
-    : { hindi: "Urdu", urdu: "Hinglish", hinglish: "Hindi" };
-  const capMap = currentUiLang === "hi"
-    ? { hindi: "हिंदी", urdu: "उर्दू", hinglish: "हिंग्लिश" }
-    : { hindi: "Hindi", urdu: "Urdu", hinglish: "Hinglish" };
-  const nextName = nextLabelMap[target] || (currentUiLang === "hi" ? "उर्दू" : "Urdu");
-
-  const shiftLabel = document.getElementById("hinglishShiftBtnLabel");
-  if (shiftLabel) {
-    shiftLabel.innerText = currentUiLang === "hi" ? `${nextName} में बदलें` : `Shift to ${nextName}`;
-  }
-
-  const quickShiftLabel = document.getElementById("hinglishQuickShiftLabel");
-  if (quickShiftLabel) {
-    quickShiftLabel.innerText = `${capMap[target]} ➔ ${nextName}`;
+  // Keep rawInput direction aligned when user writes directly in Urdu
+  const rawEl = document.getElementById("rawInput");
+  if (rawEl && !isHinglishInputText(rawEl.value || "")) {
+    rawEl.dir = target === "urdu" ? "rtl" : "auto";
+    rawEl.classList.toggle("poetry-editor-urdu", target === "urdu");
   }
 
   syncSplitEditorTypography();
   syncIlluminatedCoupletCard();
+  if (window.MehfilCrossSync && typeof window.MehfilCrossSync.onScriptModeChanged === "function") {
+    window.MehfilCrossSync.onScriptModeChanged(target);
+  }
 }
 
 function setHinglishReciteTarget(lang) {
@@ -1928,8 +1922,14 @@ async function transliterateHinglishNow(explicitText = null) {
     lastTransliteratedSource = text;
     const hiBox = document.getElementById("convertedHindiText");
     const urBox = document.getElementById("convertedUrduText");
-    if (hiBox && !manualConvertedEdits.hindi) hiBox.value = data.hindi || "";
-    if (urBox && !manualConvertedEdits.urdu) urBox.value = data.urdu || "";
+    let hiOut = data.hindi || "";
+    let urOut = data.urdu || "";
+    if (window.MehfilCrossSync && typeof window.MehfilCrossSync.applyLearnedToText === "function") {
+      hiOut = window.MehfilCrossSync.applyLearnedToText(text, hiOut, "hindi");
+      urOut = window.MehfilCrossSync.applyLearnedToText(text, urOut, "urdu");
+    }
+    if (hiBox && !manualConvertedEdits.hindi) hiBox.value = hiOut;
+    if (urBox && !manualConvertedEdits.urdu) urBox.value = urOut;
     syncSplitEditorTypography(true);
     syncIlluminatedCoupletCard();
     return data;
@@ -1958,10 +1958,9 @@ async function resolveScriptForRecitation() {
     await transliterateHinglishNow(fullRaw);
   }
 
-  const checkedRadio = document.querySelector('input[name="hinglishReciteTarget"]:checked')?.value;
-  const activeTarget = (checkedRadio === "urdu" || checkedRadio === "hindi" || checkedRadio === "hinglish")
-    ? checkedRadio
-    : hinglishTargetLang;
+  const activeTarget = (hinglishTargetLang === "urdu" || hinglishTargetLang === "hindi" || hinglishTargetLang === "hinglish")
+    ? hinglishTargetLang
+    : "hindi";
   hinglishTargetLang = activeTarget;
 
   let chosen = rawText;

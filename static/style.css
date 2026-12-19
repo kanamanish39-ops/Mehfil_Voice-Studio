@@ -425,13 +425,13 @@ canvas {
   border-top-right-radius: 0;
 }
 
-/* Crisp Warm Ivory Manuscript Writing Box */
+/* Crisp Warm Ivory Manuscript Writing Box (Expanded Distraction-Free Canvas) */
 .poetry-editor {
   font-family: 'Tiro Devanagari Hindi', 'Noto Serif Devanagari', Georgia, serif;
   font-size: var(--editor-font-size, 1.18rem);
-  line-height: var(--editor-line-height, 1.8);
-  padding: var(--editor-pad-y, 14px) 16px;
-  min-block-size: 146px;
+  line-height: var(--editor-line-height, 1.85);
+  padding: var(--editor-pad-y, 16px) 18px;
+  min-block-size: clamp(235px, 34dvh, 360px);
   background-color: var(--editor-bg);
   border: 1px solid rgba(203, 168, 120, 0.78);
   border-radius: 0.7rem;
@@ -439,7 +439,291 @@ canvas {
   box-shadow: inset 0 1px 4px rgba(72, 44, 18, 0.05);
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .poetry-editor,
+  .script-mode-btn,
+  .script-kb-toggle-btn,
+  .predict-chip,
+  .vkb-key {
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+  }
+}
+
+/* Unified Single-Row Script Mode Switcher & Virtual Keyboard Toolbar */
+.script-mode-group {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(250, 241, 224, 0.78);
+  border: 1px solid rgba(202, 165, 114, 0.85);
+  border-radius: 0.6rem;
+  padding: 2px;
+  gap: 2px;
+}
+
+.script-mode-btn,
+.script-kb-toggle-btn {
+  min-block-size: 32px;
+  min-inline-size: 44px;
+  padding: 0.2rem 0.65rem;
+  border-radius: 0.45rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-espresso);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+}
+
+.script-kb-toggle-btn {
+  background: rgba(255, 253, 248, 0.82);
+  border-color: rgba(202, 165, 114, 0.85);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+}
+
+.script-mode-btn[aria-pressed="true"],
+.script-kb-toggle-btn[aria-pressed="true"] {
+  background: linear-gradient(180deg, #9B3C19 0%, #7C2C10 100%);
+  color: #FFFDF8;
+  border-color: #6D260C;
+  box-shadow: 0 2px 6px rgba(124, 44, 16, 0.25);
+}
+
+.script-mode-btn:focus-visible,
+.script-kb-toggle-btn:focus-visible,
+.predict-chip:focus-visible,
+.vkb-key:focus-visible,
+.vkb-tab-btn:focus-visible {
+  outline: 2px solid var(--sepia-primary);
+  outline-offset: 2px;
+}
+
+.script-toolbar-sep {
+  display: inline-block;
+  inline-size: 1px;
+  block-size: 20px;
+  border-inline-start: 1px solid rgba(196, 155, 99, 0.65);
+}
+
+@media (hover: hover) {
+  .script-mode-btn:not([aria-pressed="true"]):hover,
+  .script-kb-toggle-btn:not([aria-pressed="true"]):hover {
+    background: rgba(255, 253, 248, 0.9);
+    color: var(--sepia-primary);
+  }
+}
+
+@media (pointer: coarse) {
+  .script-mode-btn,
+  .script-kb-toggle-btn,
+  .predict-chip {
+    min-block-size: 38px;
+  }
+}
+
+/* Cursor-Based Predictive Spelling Suggestion Bar */
+.predict-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: 0.65rem;
+  background: rgba(250, 241, 223, 0.92);
+  border: 1px solid rgba(196, 155, 99, 0.85);
+  box-shadow: 0 2px 8px rgba(72, 44, 18, 0.08);
+}
+
+.predict-bar.hidden {
+  display: none;
+}
+
+.predict-word-badge {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #6D260C;
+  background: rgba(174, 114, 40, 0.16);
+  border: 1px solid rgba(174, 114, 40, 0.42);
+  padding: 0.15rem 0.45rem;
+  border-radius: 0.4rem;
+  white-space: nowrap;
+}
+
+.predict-chip {
+  min-block-size: 30px;
+  padding: 0.18rem 0.55rem;
+  border-radius: 0.45rem;
+  background: #FFFDF8;
+  border: 1px solid rgba(196, 155, 99, 0.85);
+  color: var(--ink-primary);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.predict-chip--learned {
+  border-color: rgba(140, 53, 21, 0.55);
+  background: rgba(255, 250, 240, 0.98);
+}
+
+.predict-chip-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.62rem;
+  color: #8C3515;
+  opacity: 0.85;
+}
+
+@media (hover: hover) {
+  .predict-chip:hover {
+    background: #8C3515;
+    color: #FFFDF8;
+    border-color: #6D260C;
+  }
+  .predict-chip:hover .predict-chip-tag {
+    color: #FAF1DF;
+  }
+}
+
+/* Collapsible Hindi & Urdu Virtual Keyboard */
+.vkb-dock {
+  border-radius: 0.75rem;
+  border: 1px solid rgba(196, 155, 99, 0.9);
+  background: rgba(247, 236, 214, 0.95);
+  padding: 0.5rem;
+  box-shadow: 0 6px 18px rgba(72, 44, 18, 0.12);
+}
+
+.vkb-dock.hidden {
+  display: none;
+}
+
+.vkb-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding-bottom: 0.4rem;
+  margin-bottom: 0.45rem;
+  border-bottom: 1px solid rgba(196, 155, 99, 0.55);
+}
+
+.vkb-tab-btn {
+  min-block-size: 28px;
+  padding: 0.15rem 0.6rem;
+  border-radius: 0.4rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--ink-espresso);
+  background: rgba(255, 253, 248, 0.75);
+  border: 1px solid rgba(196, 155, 99, 0.75);
+  cursor: pointer;
+}
+
+.vkb-tab-btn[aria-pressed="true"] {
+  background: #8C3515;
+  color: #FFFDF8;
+  border-color: #6D260C;
+}
+
+.vkb-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.vkb-row-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.62rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #785D46;
+  margin-bottom: 0.1rem;
+}
+
+.vkb-keys-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.vkb-keys-grid.is-rtl {
+  direction: rtl;
+}
+
+.vkb-key {
+  min-inline-size: 32px;
+  min-block-size: 32px;
+  padding: 0.15rem 0.4rem;
+  border-radius: 0.4rem;
+  background: #FFFDF8;
+  border: 1px solid rgba(196, 155, 99, 0.85);
+  color: #2B1B11;
+  font-family: 'Tiro Devanagari Hindi', 'Noto Serif Devanagari', Georgia, serif;
+  font-size: 0.98rem;
+  font-weight: 600;
+  line-height: 1.1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  flex: 1 0 auto;
+  max-inline-size: 56px;
+}
+
+.vkb-key--urdu {
+  font-family: 'Noto Nastaliq Urdu', 'Noto Naskh Arabic', Georgia, serif;
+  font-size: 1.08rem;
+  min-inline-size: 36px;
+}
+
+.vkb-key--nuqta {
+  background: rgba(174, 114, 40, 0.16);
+  border-color: rgba(140, 53, 21, 0.55);
+  color: #6D260C;
+}
+
+.vkb-key--matra {
+  background: rgba(244, 230, 204, 0.9);
+  border-color: rgba(174, 114, 40, 0.65);
+  color: #4C3525;
+}
+
+.vkb-key--action {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: #F4E6CC;
+  color: #6D260C;
+  max-inline-size: 120px;
+  padding-inline: 0.65rem;
+}
+
+@media (hover: hover) {
+  .vkb-key:hover {
+    background: #8C3515;
+    color: #FFFDF8;
+    border-color: #6D260C;
+  }
+}
+
+@media (pointer: coarse) {
+  .vkb-key {
+    min-inline-size: 36px;
+    min-block-size: 38px;
+  }
 }
 
 .poetry-editor:focus {
