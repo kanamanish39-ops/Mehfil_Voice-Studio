@@ -426,6 +426,7 @@ def publish_whatsapp_channel_growth(
     title: str = "",
     bucket: str = "",
     challenge_meta: Optional[Dict[str, Any]] = None,
+    _skip_post_record: bool = False,
 ) -> Dict[str, Any]:
     """
     Broadcasts WhatsApp Channel content in the chosen Growth Engine format:

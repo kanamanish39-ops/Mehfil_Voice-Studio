@@ -749,6 +749,7 @@ async def api_r2_owner_stage(req: StageCardRequest, request: Request):
     from backend.services.r2_storage import build_user_r2_key, decode_image_data_url, prepare_branded_card_image, upload_media_bytes
     from backend.services.security_logger import redact_sensitive_text
 
+    assert_same_origin(request)
     owner = await asyncio.to_thread(require_owner, request)
     apply_badge = _resolve_badge_flag(req.show_brand_badge, req.clean_export)
     fmt = "PNG" if (req.output_format or "JPEG").upper() == "PNG" else "JPEG"
@@ -1471,7 +1472,8 @@ async def api_growth_metadata():
 
 
 @router.post("/api/content/generate-caption")
-async def api_content_generate_caption(req: ContentCaptionRequest):
+async def api_content_generate_caption(req: ContentCaptionRequest, request: Request):
+    assert_same_origin(request)
     try:
         from backend.services.poetry_studio import generate_mehfil_caption_pack
 
