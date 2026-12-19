@@ -15,6 +15,8 @@
   let customBgDataUrl = "";
   let currentSeoPack = null;
   let currentYtTags = [];
+  let lastSeoPoem = "";
+  let seoInFlight = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -309,68 +311,83 @@
     } catch {}
   }
 
-  async function generateViralSeo() {
+  async function generateViralSeo(opts = {}) {
+    const { preserveManual = false, silent = false } = opts || {};
+    const poem = getActivePoemText();
     const btn = $("pubGenSeoBtn");
     if (btn) {
       btn.disabled = true;
       btn.textContent = "⏳ Optimizing…";
     }
-    try {
-      persistHandlesFromInputs();
-      const res = await fetch("/api/seo/generate", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          script: getActivePoemText(),
-          emotion: getActiveEmotion(),
-          top_handles: getTop3Handles(),
-          include_live_trends: true,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.success) {
-        throw new Error(data.detail || `SEO generation failed (HTTP ${res.status})`);
-      }
-      currentSeoPack = data;
-      currentYtTags = Array.isArray(data.youtube?.tags) ? data.youtube.tags : [];
+    const task = (async () => {
+      try {
+        persistHandlesFromInputs();
+        const res = await fetch("/api/seo/generate", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            script: poem,
+            emotion: getActiveEmotion(),
+            top_handles: getTop3Handles(),
+            include_live_trends: true,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          throw new Error(data.detail || `SEO generation failed (HTTP ${res.status})`);
+        }
+        currentSeoPack = data;
+        currentYtTags = Array.isArray(data.youtube?.tags) ? data.youtube.tags : [];
+        lastSeoPoem = poem;
 
-      if ($("pubHookInput") && data.on_screen_hook) $("pubHookInput").value = data.on_screen_hook;
-      if ($("pubCaption") && data.instagram?.caption) $("pubCaption").value = data.instagram.caption;
-      if ($("pubYtTitle") && data.youtube?.title) {
-        $("pubYtTitle").value = data.youtube.title;
-        updateYtTitleCount();
+        const hookEl = $("pubHookInput");
+        const capEl = $("pubCaption");
+        const ytEl = $("pubYtTitle");
+        if (hookEl && data.on_screen_hook && (!preserveManual || !hookEl.value.trim())) {
+          hookEl.value = data.on_screen_hook;
+        }
+        if (capEl && data.instagram?.caption && (!preserveManual || !capEl.value.trim())) {
+          capEl.value = data.instagram.caption;
+        }
+        if (ytEl && data.youtube?.title && (!preserveManual || !ytEl.value.trim())) {
+          ytEl.value = data.youtube.title;
+          updateYtTitleCount();
+        }
+        if ($("pubBestTimeBadge") && data.best_ist_window) {
+          $("pubBestTimeBadge").textContent = `⏰ Best: ${data.best_ist_window}`;
+        }
+        const scoreBadge = $("pubViralScoreBadge");
+        if (scoreBadge) {
+          scoreBadge.textContent = `Score ${data.viral_score || 0}/100`;
+          scoreBadge.classList.remove("hidden");
+        }
+        const metaLine = $("pubSeoMetaLine");
+        if (metaLine) {
+          metaLine.textContent = `${data.theme_label || "Shayari SEO"} · ${(data.instagram?.hashtags || []).length} Niche Tags · ${currentYtTags.length} YT Tags`;
+        }
+        if (Array.isArray(data.suggested_handles)) renderSuggestedHandles(data.suggested_handles);
+        renderLearningInsights({
+          winning_hook: data.selected_strategy?.hook_label,
+          winning_cta: data.selected_strategy?.cta_label,
+          top_learned_hashtags: data.instagram?.hashtags || [],
+          live_trends: data.live_trends || [],
+          synced_ig_posts: data.selected_strategy?.synced_ig_posts,
+          synced_yt_videos: data.selected_strategy?.synced_yt_videos,
+          best_ist_window: data.best_ist_window,
+        });
+      } catch (err) {
+        if (!silent) appendStatus("Viral SEO", false, err?.message || String(err));
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "⚡ Auto SEO";
+        }
+        seoInFlight = null;
       }
-      if ($("pubBestTimeBadge") && data.best_ist_window) {
-        $("pubBestTimeBadge").textContent = `⏰ Best: ${data.best_ist_window}`;
-      }
-      const scoreBadge = $("pubViralScoreBadge");
-      if (scoreBadge) {
-        scoreBadge.textContent = `Score ${data.viral_score || 0}/100`;
-        scoreBadge.classList.remove("hidden");
-      }
-      const metaLine = $("pubSeoMetaLine");
-      if (metaLine) {
-        metaLine.textContent = `${data.theme_label || "Shayari SEO"} · ${(data.instagram?.hashtags || []).length} Niche Tags · ${currentYtTags.length} YT Tags`;
-      }
-      if (Array.isArray(data.suggested_handles)) renderSuggestedHandles(data.suggested_handles);
-      renderLearningInsights({
-        winning_hook: data.selected_strategy?.hook_label,
-        winning_cta: data.selected_strategy?.cta_label,
-        top_learned_hashtags: data.instagram?.hashtags || [],
-        live_trends: data.live_trends || [],
-        synced_ig_posts: data.selected_strategy?.synced_ig_posts,
-        synced_yt_videos: data.selected_strategy?.synced_yt_videos,
-        best_ist_window: data.best_ist_window,
-      });
-    } catch (err) {
-      appendStatus("Viral SEO", false, err?.message || String(err));
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = "⚡ Auto SEO";
-      }
-    }
+    })();
+    seoInFlight = task;
+    return task;
   }
 
   async function syncAndLearnTrends() {
@@ -566,9 +583,17 @@
 
     try {
       persistHandlesFromInputs();
+      const poem = getActivePoemText();
+      // Always guarantee Viral SEO + live trends + YT tags are prepared before rendering Frame 0 & publishing
+      if (seoInFlight) {
+        setProgress("Finishing automatic Viral SEO & live trend optimization…");
+        await seoInFlight;
+      } else if (poem && poem !== lastSeoPoem) {
+        setProgress("Preparing automatic Viral SEO, Hook & live trends…");
+        await generateViralSeo({ preserveManual: true, silent: true });
+      }
       const topHandles = getTop3Handles();
       const caption = ($("pubCaption")?.value || "").trim();
-      const poem = getActivePoemText();
       const audioUrl = getActiveAudioUrl();
       const needsVideo = ig || yt || fb || (wa && $("pubWaFormat")?.value !== "status_image_and_text");
 
@@ -732,6 +757,10 @@
     else dlg.setAttribute("open", "");
     refreshAuthStatus();
     loadSeoLearningProfile();
+    const poem = getActivePoemText();
+    if (poem && poem !== lastSeoPoem) {
+      generateViralSeo({ preserveManual: false, silent: true });
+    }
   }
 
   function bindEvents() {
