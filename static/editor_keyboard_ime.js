@@ -898,8 +898,19 @@
       const spokenHi = String(e.spokenHindi || hi || "").trim();
       const category = String(e.category || "").trim();
 
-      // Sanitize corrupted stored entries so old bad records can NEVER re-inject Hindi/Urdu into Hinglish!
+      // Sanitize corrupted stored entries so old bad records can NEVER re-inject Hindi/Urdu or extra words/spaces!
       if (isLearned) {
+        const hasTaughtMeta = Boolean(
+          e.pronunciationTaught ||
+          (e.perVoiceOverrides && Object.keys(e.perVoiceOverrides).length > 0) ||
+          (e.perVoiceModes && Object.keys(e.perVoiceModes).length > 0) ||
+          (e.pronunciationMode && e.pronunciationMode !== "nuqta")
+        );
+        // Drop legacy keystroke-corrupted entries (stray spaces / half-typed fragments) unless explicitly taught
+        if (!hasTaughtMeta && (/\s/.test(hg) || /\s/.test(hi) || (hg.length <= 1 && hi.length > 2))) {
+          repairedSavedEntry = true;
+          return;
+        }
         const seed = findSeedByAny(isStrictHinglish(hg) ? hg : "", isStrictHindi(hi) ? hi : "", isStrictUrdu(ur) ? ur : "");
         if (hg && !isStrictHinglish(hg)) {
           repairedSavedEntry = true;
@@ -1377,35 +1388,68 @@
     );
   }
 
-  // Called automatically by app.js after /api/transliterate so learned spellings persist!
-  function applyLearnedToText(sourceHinglish, convertedText, targetLang) {
-    if (!sourceHinglish || !convertedText) return convertedText;
-    const learnedEntries = userLexicon.filter((e) => e.learned && e.hinglish && e[targetLang]);
+  // Called automatically by app.js after /api/transliterate so learned spellings persist
+  // STRICTLY whitespace-preserving: NEVER strips, merges, or collapses spaces or adds extra words!
+  function applyLearnedToText(sourceText, convertedText, targetLang) {
+    if (!sourceText || !convertedText) return convertedText;
+    const srcIsHindi = hasDevanagari(sourceText) && !hasLatin(sourceText);
+    const srcField = srcIsHindi ? "hindi" : "hinglish";
+    const learnedEntries = userLexicon.filter(
+      (e) =>
+        e.learned &&
+        e[srcField] &&
+        e[targetLang] &&
+        !/\s/.test(String(e[srcField]).trim()) &&
+        !/\s/.test(String(e[targetLang]).trim())
+    );
     if (!learnedEntries.length) return convertedText;
 
-    const mapByHg = new Map();
-    learnedEntries.forEach((e) => mapByHg.set(e.hinglish.toLowerCase(), e[targetLang]));
+    const mapBySrc = new Map();
+    learnedEntries.forEach((e) => {
+      const k = srcField === "hinglish"
+        ? String(e.hinglish).trim().toLowerCase()
+        : String(e.hindi).normalize("NFC").trim();
+      if (k) mapBySrc.set(k, String(e[targetLang]).trim());
+    });
 
-    const srcLines = String(sourceHinglish).split(/\r?\n/);
-    const outLines = String(convertedText).split(/\r?\n/);
+    const srcLines = String(sourceText).split("\n");
+    const outLines = String(convertedText).split("\n");
     for (let li = 0; li < Math.min(srcLines.length, outLines.length); li++) {
-      const srcWords = srcLines[li].trim().split(/\s+/).filter(Boolean);
-      const outWords = outLines[li].trim().split(/\s+/).filter(Boolean);
-      if (!srcWords.length || srcWords.length !== outWords.length) continue;
+      // Preserve every single whitespace run verbatim via capturing split
+      const srcParts = srcLines[li].split(/(\s+)/);
+      const outParts = outLines[li].split(/(\s+)/);
+      const srcWordIdxs = [];
+      const outWordIdxs = [];
+      for (let i = 0; i < srcParts.length; i++) {
+        if (srcParts[i] && !/^\s+$/.test(srcParts[i])) srcWordIdxs.push(i);
+      }
+      for (let i = 0; i < outParts.length; i++) {
+        if (outParts[i] && !/^\s+$/.test(outParts[i])) outWordIdxs.push(i);
+      }
+      if (!srcWordIdxs.length || srcWordIdxs.length !== outWordIdxs.length) continue;
+
       let changed = false;
-      for (let wi = 0; wi < srcWords.length; wi++) {
-        const cleanSrc = srcWords[wi].toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9'-]+$/gi, "");
-        if (cleanSrc && mapByHg.has(cleanSrc)) {
-          const punctTrail = outWords[wi].match(/[।॥,.?!،؛۔؟]+$/)?.[0] || "";
-          const rawLearned = mapByHg.get(cleanSrc);
-          const learnedWord = ensureStrictScript(rawLearned, targetLang);
-          if (learnedWord) {
-            outWords[wi] = learnedWord.endsWith(punctTrail) ? learnedWord : `${learnedWord}${punctTrail}`;
-            changed = true;
-          }
+      for (let wi = 0; wi < srcWordIdxs.length; wi++) {
+        const sTok = srcParts[srcWordIdxs[wi]];
+        const oIdx = outWordIdxs[wi];
+        const oTok = outParts[oIdx];
+        const cleanSrc = srcField === "hinglish"
+          ? sTok.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9'-]+$/gi, "")
+          : sTok.normalize("NFC").replace(/^[।॥,.?!،؛۔؟"'()]+|[।॥,.?!،؛۔؟"'()]+$/g, "");
+        if (!cleanSrc || !mapBySrc.has(cleanSrc)) continue;
+
+        const leadPunct = oTok.match(/^[।॥,.?!،؛۔؟"'()]+/)?.[0] || "";
+        const trailPunct = oTok.match(/[।॥,.?!،؛۔؟"'()]+$/)?.[0] || "";
+        const learnedWord = ensureStrictScript(mapBySrc.get(cleanSrc), targetLang);
+        if (learnedWord && !/\s/.test(learnedWord)) {
+          const core = targetLang === "hinglish"
+            ? matchCaseLike(oTok.slice(leadPunct.length, oTok.length - trailPunct.length), learnedWord)
+            : learnedWord;
+          outParts[oIdx] = `${leadPunct}${core}${trailPunct}`;
+          changed = true;
         }
       }
-      if (changed) outLines[li] = outWords.join(" ");
+      if (changed) outLines[li] = outParts.join("");
     }
     return outLines.join("\n");
   }
@@ -1536,7 +1580,6 @@
     }
     el.dispatchEvent(new Event("input", { bubbles: true }));
     if (EDITOR_IDS.includes(el.id)) {
-      scheduleCrossSyncFromEditor(el);
       refreshPredictionsForEditor(el);
     }
   }
@@ -1556,7 +1599,6 @@
     }
     el.dispatchEvent(new Event("input", { bubbles: true }));
     if (EDITOR_IDS.includes(el.id)) {
-      scheduleCrossSyncFromEditor(el);
       refreshPredictionsForEditor(el);
     }
   }
@@ -1589,58 +1631,16 @@
     return null;
   }
 
-  function replaceWordAtPosition(textarea, lineIdx, wordIdx, newWord, expectedScript = null) {
-    if (!textarea || !newWord) return false;
-    const targetScript = expectedScript || getTextareaExpectedScript(textarea);
-    const lines = (textarea.value || "").split(/\r?\n/);
-    if (lineIdx < 0 || lineIdx >= lines.length) return false;
-    const words = lines[lineIdx].trim().split(/\s+/).filter(Boolean);
-    if (wordIdx < 0 || wordIdx >= words.length) return false;
-
-    const existingWord = words[wordIdx].replace(/[।॥,.?!،؛۔؟]+$/g, "").trim();
-    let safeWord = String(newWord).trim();
-    if (targetScript) {
-      safeWord = ensureStrictScript(safeWord, targetScript);
-      if (!safeWord || !matchesStrictScript(safeWord, targetScript)) return false;
-      if (targetScript === "hinglish") safeWord = matchCaseLike(existingWord, safeWord);
-    }
-
-    const punctTrail = words[wordIdx].match(/[।॥,.?!،؛۔؟]+$/)?.[0] || "";
-    const cleanNew = safeWord.endsWith(punctTrail) ? safeWord : `${safeWord}${punctTrail}`;
-    if (words[wordIdx] === cleanNew) return false;
-    words[wordIdx] = cleanNew;
-    lines[lineIdx] = words.join(" ");
-    textarea.value = lines.join("\n");
-    return true;
-  }
-
-  function getWordAtLineIndex(textarea, lineIdx, wordIdx) {
-    if (!textarea) return "";
-    const lines = (textarea.value || "").split(/\r?\n/);
-    if (lineIdx < 0 || lineIdx >= lines.length) return "";
-    const words = lines[lineIdx].trim().split(/\s+/).filter(Boolean);
-    if (wordIdx < 0 || wordIdx >= words.length) return "";
-    return words[wordIdx].replace(/[।॥,.?!،؛۔؟]+$/g, "").trim();
-  }
-
+  // Called ONLY on explicit 1-click spelling suggestion selection (never mid-keystroke).
+  // Delegates actual cross-pane text syncing to app.js's whitespace-preserving bidirectional sync
+  // so spaces are never removed and word indices never collide or duplicate words.
   function crossSyncWordEdit(ctx, editedWord) {
     if (!ctx || !editedWord) return;
-    const rawEl = $("rawInput");
-    const hiEl = $("convertedHindiText");
-    const urEl = $("convertedUrduText");
-    const hgEl = $("convertedHinglishText");
-
     const cleanEdited = editedWord.replace(/[।॥,.?!،؛۔؟]+$/g, "").trim();
-    if (!cleanEdited) return;
+    if (!cleanEdited || /\s/.test(cleanEdited)) return;
 
     const existing = findTripletByWord(cleanEdited) || findTripletByWord(ctx.word);
     const editedLang = detectWordScript(cleanEdited, ctx.el);
-
-    // Strictly resolve each script separately — NEVER let Devanagari/Urdu bleed into Hinglish or vice versa
-    const rawSlot = getWordAtLineIndex(rawEl, ctx.lineIdx, ctx.wordIdx);
-    const hgSlot = getWordAtLineIndex(hgEl, ctx.lineIdx, ctx.wordIdx);
-    const hiSlot = getWordAtLineIndex(hiEl, ctx.lineIdx, ctx.wordIdx);
-    const urSlot = getWordAtLineIndex(urEl, ctx.lineIdx, ctx.wordIdx);
 
     const hgWord = ensureStrictScript(
       editedLang === "hinglish"
@@ -1648,59 +1648,28 @@
         : (existing && isStrictHinglish(existing.hinglish) ? existing.hinglish : cleanEdited),
       "hinglish",
       existing
-    ) || (isStrictHinglish(hgSlot) ? hgSlot : (isStrictHinglish(rawSlot) ? rawSlot : ""));
-
+    );
     const hiWord = ensureStrictScript(
       editedLang === "hindi"
         ? cleanEdited
         : (existing && isStrictHindi(existing.hindi) ? existing.hindi : cleanEdited),
       "hindi",
       existing
-    ) || (isStrictHindi(hiSlot) ? hiSlot : "");
-
+    );
     const urWord = ensureStrictScript(
       editedLang === "urdu"
         ? cleanEdited
         : (existing && isStrictUrdu(existing.urdu) ? existing.urdu : (hiWord || cleanEdited)),
       "urdu",
       existing
-    ) || (isStrictUrdu(urSlot) ? urSlot : "");
+    );
 
-    const splitOpen = $("hinglishConvertedPane") && !$("hinglishConvertedPane").classList.contains("hidden");
-    const rawIsHinglish = rawEl && getTextareaExpectedScript(rawEl) === "hinglish";
-
-    if (splitOpen) {
-      if (editedLang === "hindi") {
-        if (urEl && urWord) replaceWordAtPosition(urEl, ctx.lineIdx, ctx.wordIdx, urWord, "urdu");
-        if (hgEl && hgWord) replaceWordAtPosition(hgEl, ctx.lineIdx, ctx.wordIdx, hgWord, "hinglish");
-        if (rawIsHinglish && hgWord && ctx.el !== rawEl) {
-          replaceWordAtPosition(rawEl, ctx.lineIdx, ctx.wordIdx, hgWord, "hinglish");
-        }
-      } else if (editedLang === "urdu") {
-        if (hiEl && hiWord) replaceWordAtPosition(hiEl, ctx.lineIdx, ctx.wordIdx, hiWord, "hindi");
-        if (hgEl && hgWord) replaceWordAtPosition(hgEl, ctx.lineIdx, ctx.wordIdx, hgWord, "hinglish");
-        if (rawIsHinglish && hgWord && ctx.el !== rawEl) {
-          replaceWordAtPosition(rawEl, ctx.lineIdx, ctx.wordIdx, hgWord, "hinglish");
-        }
-      } else if (editedLang === "hinglish") {
-        if (hiEl && hiWord) replaceWordAtPosition(hiEl, ctx.lineIdx, ctx.wordIdx, hiWord, "hindi");
-        if (urEl && urWord) replaceWordAtPosition(urEl, ctx.lineIdx, ctx.wordIdx, urWord, "urdu");
-        if (hgEl && hgWord && ctx.el !== hgEl) replaceWordAtPosition(hgEl, ctx.lineIdx, ctx.wordIdx, hgWord, "hinglish");
-        if (rawIsHinglish && hgWord && ctx.el !== rawEl) replaceWordAtPosition(rawEl, ctx.lineIdx, ctx.wordIdx, hgWord, "hinglish");
-      }
+    if (hgWord && hiWord && !/\s/.test(hgWord) && !/\s/.test(hiWord)) {
+      learnTriplet({ hinglish: hgWord, hindi: hiWord, urdu: urWord, alias: ctx.word !== cleanEdited ? ctx.word : "" });
     }
-
-    learnTriplet({ hinglish: hgWord, hindi: hiWord, urdu: urWord, alias: ctx.word !== cleanEdited ? ctx.word : "" });
-  }
-
-  function scheduleCrossSyncFromEditor(el) {
-    clearTimeout(crossSyncDebounce);
-    crossSyncDebounce = setTimeout(() => {
-      const ctx = getWordAtCursor(el);
-      if (ctx) {
-        crossSyncWordEdit(ctx, ctx.word);
-      }
-    }, 320);
+    if (ctx.el && typeof window.triggerBidirectionalScriptSync === "function") {
+      window.triggerBidirectionalScriptSync(ctx.el);
+    }
   }
 
   // =========================================================================
@@ -2385,9 +2354,13 @@
   // =========================================================================
   // 7. Single-Row Script Switcher Controller (Hindi | Urdu | Hinglish)
   // =========================================================================
-  function handleScriptModeClick(mode) {
+  async function handleScriptModeClick(mode) {
     const rawEl = $("rawInput");
-    const rawVal = rawEl ? rawEl.value.trim() : "";
+    const rawVal = rawEl ? rawEl.value : "";
+    const rawTrim = rawVal.trim();
+    const rawScript = typeof window.detectScriptOfText === "function"
+      ? window.detectScriptOfText(rawTrim)
+      : detectEditorLang(rawEl);
 
     if (typeof window.setHinglishReciteTarget === "function") {
       window.setHinglishReciteTarget(mode);
@@ -2396,34 +2369,52 @@
     if (mode === "urdu") renderVirtualKeyboard("urdu");
     else if (mode === "hindi") renderVirtualKeyboard("hindi");
 
-    if (mode === "hinglish" && rawEl) {
-      rawEl.dir = "ltr";
-      rawEl.classList.remove("poetry-editor-urdu");
-      activeEditorEl = rawEl;
-      rawEl.focus();
-      refreshPredictionsForEditor(rawEl);
-      announceStatus("Hinglish mode active");
+    if (!rawTrim) {
+      if (typeof window.setSplitColumnsVisible === "function") window.setSplitColumnsVisible(false);
+      if (rawEl) {
+        rawEl.dir = mode === "urdu" ? "rtl" : (mode === "hinglish" ? "ltr" : "auto");
+        rawEl.classList.toggle("poetry-editor-urdu", mode === "urdu");
+        activeEditorEl = rawEl;
+        rawEl.focus();
+        refreshPredictionsForEditor(rawEl);
+      }
+      announceStatus(`${mode === "urdu" ? "Urdu" : (mode === "hinglish" ? "Hinglish" : "Hindi")} mode active`);
       return;
     }
 
-    if (rawVal && typeof window.isHinglishInputText === "function" && window.isHinglishInputText(rawVal)) {
-      if (typeof window.transliterateHinglishNow === "function") {
-        window.transliterateHinglishNow(rawVal);
+    // If requested script differs from rawInput's script -> open live bidirectional split & convert!
+    if (mode !== rawScript) {
+      if (typeof window.syncSourcePaneHeaderLabel === "function") {
+        window.syncSourcePaneHeaderLabel(rawScript);
       }
-      const targetBox = mode === "urdu" ? $("convertedUrduText") : $("convertedHindiText");
+      if (typeof window.setSplitColumnsVisible === "function") {
+        window.setSplitColumnsVisible(true);
+      }
+      if (typeof window.syncScriptsFromSource === "function") {
+        await window.syncScriptsFromSource(rawVal, rawScript, "rawInput");
+      }
+      const targetBox = mode === "urdu"
+        ? $("convertedUrduText")
+        : (mode === "hinglish" ? $("convertedHinglishText") : $("convertedHindiText"));
       if (targetBox && !targetBox.classList.contains("hidden")) {
         activeEditorEl = targetBox;
         targetBox.focus();
         refreshPredictionsForEditor(targetBox);
       }
-    } else if (rawEl) {
-      rawEl.dir = mode === "urdu" ? "rtl" : "auto";
-      rawEl.classList.toggle("poetry-editor-urdu", mode === "urdu");
-      activeEditorEl = rawEl;
-      rawEl.focus();
-      refreshPredictionsForEditor(rawEl);
+    } else {
+      // Same script as rawInput -> close duplicate split pane and focus rawInput (already synced!)
+      if (typeof window.setSplitColumnsVisible === "function") {
+        window.setSplitColumnsVisible(false);
+      }
+      if (rawEl) {
+        rawEl.dir = mode === "urdu" ? "rtl" : (mode === "hinglish" ? "ltr" : "auto");
+        rawEl.classList.toggle("poetry-editor-urdu", mode === "urdu");
+        activeEditorEl = rawEl;
+        rawEl.focus();
+        refreshPredictionsForEditor(rawEl);
+      }
     }
-    announceStatus(`${mode === "urdu" ? "Urdu" : "Hindi"} script active`);
+    announceStatus(`${mode === "urdu" ? "Urdu" : (mode === "hinglish" ? "Hinglish" : "Hindi")} script active`);
   }
 
   function initToolbarFocusFallback() {
@@ -2474,9 +2465,6 @@
       });
       el.addEventListener("input", () => {
         activeEditorEl = el;
-        if (id === "convertedHindiText" || id === "convertedUrduText" || id === "convertedHinglishText") {
-          scheduleCrossSyncFromEditor(el);
-        }
         refreshPredictionsForEditor(el);
       });
       // IME-safe Alt+1..Alt+5 quick accept for top 5 visible predictive chips

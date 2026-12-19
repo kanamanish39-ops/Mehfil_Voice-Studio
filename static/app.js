@@ -1611,22 +1611,32 @@ let manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
 let splitEditorSyncBound = false;
 let isSyncingSplitScroll = false;
 
+function detectScriptOfText(text) {
+  const s = String(text || "");
+  const lat = (s.match(/[A-Za-z]/g) || []).length;
+  const dev = (s.match(/[\u0900-\u097F]/g) || []).length;
+  const ur = (s.match(/[\u0600-\u06FF]/g) || []).length;
+  if (lat >= 2 && lat >= dev && lat >= ur) return "hinglish";
+  if (ur > 0 && ur >= dev) return "urdu";
+  if (dev > 0) return "hindi";
+  return lat > 0 ? "hinglish" : "hindi";
+}
+
 function isHinglishInputText(text) {
   const s = (text || "").trim();
   if (!s) return false;
-  return /[a-zA-Z]{2,}/.test(s);
+  return detectScriptOfText(s) === "hinglish";
 }
 
 function detectActiveReciteScript() {
   const rawText = (document.getElementById("rawInput")?.value || "").trim();
   if (!rawText) return "all";
-  if (isHinglishInputText(rawText)) {
+  const convertedPane = document.getElementById("hinglishConvertedPane");
+  const isSplitOpen = Boolean(convertedPane && !convertedPane.classList.contains("hidden"));
+  if (isSplitOpen || isHinglishInputText(rawText)) {
     return (hinglishTargetLang === "urdu" || hinglishTargetLang === "hinglish") ? hinglishTargetLang : "hindi";
   }
-  const hasUrdu = /[\u0600-\u06FF]/.test(rawText);
-  const hasDevanagari = /[\u0900-\u097F]/.test(rawText);
-  if (hasUrdu && !hasDevanagari) return "urdu";
-  return "hindi";
+  return detectScriptOfText(rawText);
 }
 
 function ensureSelectedVoiceMatchesLanguage(targetLang) {
@@ -1887,6 +1897,18 @@ function updateHinglishTargetUI() {
   }
 }
 
+function syncSourcePaneHeaderLabel(rawScript) {
+  const labelEl = document.querySelector('#hinglishSourceHeader span[data-i18n="hinglishInputTitle"]');
+  if (!labelEl) return;
+  if (rawScript === "hindi") {
+    labelEl.textContent = "हिंदी (Source)";
+  } else if (rawScript === "urdu") {
+    labelEl.textContent = "اردو (Source)";
+  } else {
+    labelEl.textContent = tUi("hinglishInputTitle");
+  }
+}
+
 function setHinglishReciteTarget(lang) {
   if (lang !== "hindi" && lang !== "urdu" && lang !== "hinglish") return;
   hinglishTargetLang = lang;
@@ -1898,112 +1920,218 @@ function setHinglishReciteTarget(lang) {
 }
 
 function onConvertedScriptEdit(lang) {
-  if (lang === "hindi" || lang === "urdu" || lang === "hinglish") {
-    manualConvertedEdits[lang] = true;
-    setHinglishReciteTarget(lang);
-    syncIlluminatedCoupletCard();
-  }
+  if (lang !== "hindi" && lang !== "urdu" && lang !== "hinglish") return;
+  const originId = lang === "urdu"
+    ? "convertedUrduText"
+    : (lang === "hinglish" ? "convertedHinglishText" : "convertedHindiText");
+  const originEl = document.getElementById(originId);
+  const text = originEl ? originEl.value : "";
+
+  manualConvertedEdits[lang] = false;
+  hinglishTargetLang = lang;
+  syncIlluminatedCoupletCard();
+
+  clearTimeout(transliterateDebounceTimer);
+  transliterateDebounceTimer = setTimeout(() => {
+    syncScriptsFromSource(text, lang, originId);
+  }, 220);
 }
 
 function onRawScriptChanged(text) {
-  if (!isHinglishInputText(text)) {
+  const rawStr = String(text || "");
+  if (!rawStr.trim()) {
     setSplitColumnsVisible(false);
     lastTransliteratedSource = "";
     manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
     clearTimeout(transliterateDebounceTimer);
+    ["convertedHindiText", "convertedUrduText", "convertedHinglishText"].forEach((id) => {
+      const box = document.getElementById(id);
+      if (box) box.value = "";
+    });
     syncVoiceEngineToActiveScript({ render: true });
     syncIlluminatedCoupletCard();
     return;
   }
 
-  setSplitColumnsVisible(true);
-  if (text !== lastTransliteratedSource) {
-    manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
+  const rawScript = detectScriptOfText(rawStr);
+  syncSourcePaneHeaderLabel(rawScript);
+
+  // If user starts typing Hinglish while target was hinglish, auto-open live Hindi split
+  const convertedPane = document.getElementById("hinglishConvertedPane");
+  const wasSplitOpen = Boolean(convertedPane && !convertedPane.classList.contains("hidden"));
+  if (rawScript === "hinglish" && !wasSplitOpen && hinglishTargetLang === "hinglish") {
+    hinglishTargetLang = "hindi";
+    updateHinglishTargetUI();
   }
-  const hgBox = document.getElementById("convertedHinglishText");
-  if (hgBox && !manualConvertedEdits.hinglish) {
-    hgBox.value = sanitizeTextForHinglishBox(text || "");
-  }
+
+  // Show split whenever target script differs from rawInput's script
+  const shouldSplit = (hinglishTargetLang !== rawScript);
+  setSplitColumnsVisible(shouldSplit);
+  manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
+
   syncVoiceEngineToActiveScript({ render: true });
   syncIlluminatedCoupletCard();
 
   clearTimeout(transliterateDebounceTimer);
-  transliterateDebounceTimer = setTimeout(() => {
-    transliterateHinglishNow(text);
-  }, 160);
+  if (shouldSplit) {
+    transliterateDebounceTimer = setTimeout(() => {
+      syncScriptsFromSource(rawStr, rawScript, "rawInput");
+    }, 180);
+  }
 }
 
 function sanitizeTextForHinglishBox(text) {
   const s = String(text || "");
   if (!/[\u0900-\u097F\u0600-\u06FF]/.test(s)) return s;
   if (!window.MehfilCrossSync || typeof window.MehfilCrossSync.ensureStrictScript !== "function") {
-    return s.replace(/[\u0900-\u097F\u0600-\u06FF]+/g, "").replace(/\s{2,}/g, " ");
+    return s.replace(/[\u0900-\u097F\u0600-\u06FF]+/g, "");
   }
   return s.replace(/[\u0900-\u097F\u0600-\u06FF]+/g, (tok) => window.MehfilCrossSync.ensureStrictScript(tok, "hinglish") || "");
 }
 
-async function transliterateHinglishNow(explicitText = null) {
-  const rawEl = document.getElementById("rawInput");
-  const text = explicitText !== null ? explicitText : (rawEl ? rawEl.value : "");
-  if (!isHinglishInputText(text)) return null;
+async function syncScriptsFromSource(sourceText, sourceLang, originBoxId = "rawInput") {
+  const text = String(sourceText ?? "");
+  const srcLang = (sourceLang === "hindi" || sourceLang === "urdu" || sourceLang === "hinglish")
+    ? sourceLang
+    : detectScriptOfText(text);
 
+  const rawEl = document.getElementById("rawInput");
+  const hiBox = document.getElementById("convertedHindiText");
+  const urBox = document.getElementById("convertedUrduText");
   const hgBox = document.getElementById("convertedHinglishText");
-  if (hgBox && !manualConvertedEdits.hinglish) hgBox.value = sanitizeTextForHinglishBox(text);
+
+  if (!text.trim()) {
+    if (originBoxId !== "rawInput" && rawEl) rawEl.value = "";
+    if (originBoxId !== "convertedHindiText" && hiBox) hiBox.value = "";
+    if (originBoxId !== "convertedUrduText" && urBox) urBox.value = "";
+    if (originBoxId !== "convertedHinglishText" && hgBox) hgBox.value = "";
+    lastTransliteratedSource = "";
+    syncIlluminatedCoupletCard();
+    return null;
+  }
 
   const seq = ++transliterateReqSeq;
   try {
     const res = await fetch("/api/transliterate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ script: text })
+      body: JSON.stringify({ script: text, source_script: srcLang })
     });
     if (!res.ok) return null;
     const data = await res.json();
     if (seq !== transliterateReqSeq) return null;
 
-    lastTransliteratedSource = text;
-    const hiBox = document.getElementById("convertedHindiText");
-    const urBox = document.getElementById("convertedUrduText");
-    let hiOut = data.hindi || "";
-    let urOut = data.urdu || "";
+    let hiOut = typeof data.hindi === "string" ? data.hindi : "";
+    let urOut = typeof data.urdu === "string" ? data.urdu : "";
+    let hgOut = typeof data.hinglish === "string" ? data.hinglish : "";
+
+    // Apply only verified single-word learned spellings to converted outputs (NEVER mutate originBoxId!)
     if (window.MehfilCrossSync && typeof window.MehfilCrossSync.applyLearnedToText === "function") {
-      hiOut = window.MehfilCrossSync.applyLearnedToText(text, hiOut, "hindi");
-      urOut = window.MehfilCrossSync.applyLearnedToText(text, urOut, "urdu");
+      if (srcLang === "hinglish") {
+        hiOut = window.MehfilCrossSync.applyLearnedToText(text, hiOut, "hindi");
+        urOut = window.MehfilCrossSync.applyLearnedToText(text, urOut, "urdu");
+      } else if (srcLang === "hindi") {
+        hgOut = window.MehfilCrossSync.applyLearnedToText(text, hgOut, "hinglish");
+        urOut = window.MehfilCrossSync.applyLearnedToText(text, urOut, "urdu");
+      }
     }
-    if (hiBox && !manualConvertedEdits.hindi) hiBox.value = hiOut;
-    if (urBox && !manualConvertedEdits.urdu) urBox.value = urOut;
-    syncSplitEditorTypography(true);
+
+    // Update ONLY the sibling panes — never touch originBoxId so user's cursor & spaces are 100% preserved!
+    if (hiBox && originBoxId !== "convertedHindiText") hiBox.value = hiOut;
+    if (urBox && originBoxId !== "convertedUrduText") urBox.value = urOut;
+    if (hgBox && originBoxId !== "convertedHinglishText") hgBox.value = sanitizeTextForHinglishBox(hgOut);
+
+    if (rawEl && originBoxId !== "rawInput") {
+      const rawExpected = detectScriptOfText(rawEl.value || "");
+      const nextRaw = rawExpected === "hinglish"
+        ? sanitizeTextForHinglishBox(hgOut)
+        : (rawExpected === "urdu" ? urOut : hiOut);
+      if (typeof nextRaw === "string" && rawEl.value !== nextRaw) {
+        rawEl.value = nextRaw;
+        saveRawScriptDraft(nextRaw);
+        updateScriptCounters();
+      }
+    }
+
+    lastTransliteratedSource = rawEl ? rawEl.value : text;
+    manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
+    syncSourcePaneHeaderLabel(detectScriptOfText(rawEl ? rawEl.value : text));
+    syncSplitEditorTypography();
     syncIlluminatedCoupletCard();
     return data;
   } catch (e) {
-    console.warn("Hinglish conversion failed:", e);
+    console.warn("Bidirectional script sync failed:", e);
     return null;
   }
 }
+
+async function transliterateHinglishNow(explicitText = null, explicitSourceLang = null) {
+  const rawEl = document.getElementById("rawInput");
+  const text = explicitText !== null ? explicitText : (rawEl ? rawEl.value : "");
+  if (!String(text || "").trim()) return null;
+  const srcLang = explicitSourceLang || detectScriptOfText(text);
+  return syncScriptsFromSource(text, srcLang, "rawInput");
+}
+
+function triggerBidirectionalScriptSync(originEl) {
+  if (!originEl) return;
+  const id = originEl.id;
+  if (id === "convertedHindiText") {
+    clearTimeout(transliterateDebounceTimer);
+    syncScriptsFromSource(originEl.value, "hindi", id);
+  } else if (id === "convertedUrduText") {
+    clearTimeout(transliterateDebounceTimer);
+    syncScriptsFromSource(originEl.value, "urdu", id);
+  } else if (id === "convertedHinglishText") {
+    clearTimeout(transliterateDebounceTimer);
+    syncScriptsFromSource(originEl.value, "hinglish", id);
+  } else if (id === "rawInput") {
+    const convertedPane = document.getElementById("hinglishConvertedPane");
+    const isSplitOpen = Boolean(convertedPane && !convertedPane.classList.contains("hidden"));
+    if (isSplitOpen) {
+      clearTimeout(transliterateDebounceTimer);
+      syncScriptsFromSource(originEl.value, detectScriptOfText(originEl.value), "rawInput");
+    }
+  }
+}
+
+window.detectScriptOfText = detectScriptOfText;
+window.syncScriptsFromSource = syncScriptsFromSource;
+window.triggerBidirectionalScriptSync = triggerBidirectionalScriptSync;
+window.setSplitColumnsVisible = setSplitColumnsVisible;
+window.syncSourcePaneHeaderLabel = syncSourcePaneHeaderLabel;
 
 async function resolveScriptForRecitation() {
   const rawText = document.getElementById("rawInput")?.value?.trim() || "";
   if (!rawText) return { script: "", sourceScript: null, scriptMode: null };
 
-  if (!isHinglishInputText(rawText)) {
-    const detected = detectActiveReciteScript();
-    return { script: rawText, sourceScript: null, scriptMode: detected !== "all" ? detected : null };
+  const rawScript = detectScriptOfText(rawText);
+  const convertedPane = document.getElementById("hinglishConvertedPane");
+  const isSplitOpen = Boolean(convertedPane && !convertedPane.classList.contains("hidden"));
+
+  if (!isSplitOpen && rawScript !== "hinglish") {
+    return { script: rawText, sourceScript: null, scriptMode: rawScript };
   }
 
-  // Ensure latest Hinglish text has finished converting before reciting
+  // Ensure latest split conversion has settled before reciting
   clearTimeout(transliterateDebounceTimer);
   const fullRaw = document.getElementById("rawInput")?.value || "";
   const hiBox = document.getElementById("convertedHindiText");
   const urBox = document.getElementById("convertedUrduText");
   const hgBox = document.getElementById("convertedHinglishText");
-  if (lastTransliteratedSource !== fullRaw || !hiBox?.value.trim() || !urBox?.value.trim()) {
-    await transliterateHinglishNow(fullRaw);
-  }
-
   const activeTarget = (hinglishTargetLang === "urdu" || hinglishTargetLang === "hindi" || hinglishTargetLang === "hinglish")
     ? hinglishTargetLang
     : "hindi";
   hinglishTargetLang = activeTarget;
+
+  if (activeTarget === rawScript) {
+    return { script: rawText, sourceScript: rawText, scriptMode: activeTarget };
+  }
+
+  const targetBox = activeTarget === "urdu" ? urBox : (activeTarget === "hinglish" ? hgBox : hiBox);
+  if (lastTransliteratedSource !== fullRaw || !targetBox?.value.trim()) {
+    await syncScriptsFromSource(fullRaw, rawScript, "rawInput");
+  }
 
   let chosen = rawText;
   if (activeTarget === "urdu") {
@@ -2208,12 +2336,14 @@ function syncIlluminatedCoupletCard() {
   const statusBadge = document.getElementById("hinglishModeStatusBadge");
 
   const rawText = (document.getElementById("rawInput")?.value || "").trim();
-  const isHg = isHinglishInputText(rawText);
+  const convertedPane = document.getElementById("hinglishConvertedPane");
+  const isSplitOpen = Boolean(convertedPane && !convertedPane.classList.contains("hidden"));
+  const rawScript = detectScriptOfText(rawText);
 
   let activeText = rawText;
   let isUrdu = false;
 
-  if (isHg) {
+  if (isSplitOpen || rawScript === "hinglish") {
     if (hinglishTargetLang === "urdu") {
       activeText = (document.getElementById("convertedUrduText")?.value || "").trim() || rawText;
       isUrdu = true;
@@ -2226,7 +2356,7 @@ function syncIlluminatedCoupletCard() {
       if (statusBadge) statusBadge.textContent = tUi("hinglishHindiActive");
     }
   } else {
-    isUrdu = /[\u0600-\u06FF]/.test(rawText) && !/[\u0900-\u097F]/.test(rawText);
+    isUrdu = rawScript === "urdu";
     if (statusBadge) statusBadge.textContent = tUi("hinglishIdleBadge");
   }
 

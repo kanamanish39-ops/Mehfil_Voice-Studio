@@ -191,6 +191,7 @@ class SynthesizeRequest(BaseModel):
 
 class TransliterateRequest(BaseModel):
     script: str = Field(..., max_length=10000)
+    source_script: Optional[str] = None
 
 class JayFeedbackRequest(BaseModel):
     action: str  # "reinforce" | "retune"
@@ -658,9 +659,9 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
 
 @app.post("/api/transliterate")
 async def api_transliterate(req: TransliterateRequest):
-    """Converts detected Hinglish input into both Hindi (Devanagari) and Urdu (Nastaliq) scripts."""
-    from backend.universal_phonetics import convert_hinglish_to_hindi_and_urdu
-    res = convert_hinglish_to_hindi_and_urdu(req.script or "")
+    """Bidirectionally converts Hindi, Hinglish, or Urdu input across all three scripts preserving exact spacing."""
+    from backend.script_sync import convert_poem_all_scripts
+    res = convert_poem_all_scripts(req.script or "", source_script=req.source_script)
     return {"success": True, **res}
 
 
