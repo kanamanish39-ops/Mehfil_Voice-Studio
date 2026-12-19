@@ -509,9 +509,10 @@ def compute_emotion_prosody(
     combined_pitch = slider_pitch_hz + v_pitch_nudge + e_pitch
     combined_vol = e_vol
 
-    # Strict Human Safe Zone Clamping (zero slow-motion or robotic pitch distortion)
-    final_rate = max(-14, min(18, combined_rate))
-    final_pitch = max(-5, min(5, combined_pitch))
+    # Keep neural prosody safely inside Edge-TTS / Azure bounds without flattening
+    # low-register voices (Jay -7/-4, Meera -6/-3) under Sad/Romantic contours
+    final_rate = max(-22, min(22, combined_rate))
+    final_pitch = max(-10, min(10, combined_pitch))
     final_vol = max(-25, min(15, combined_vol))
 
     rate_str = f"{final_rate:+d}%"
@@ -521,10 +522,10 @@ def compute_emotion_prosody(
     pause_mult = round(1.0 + (prof.get("pause_mult", 1.0) - 1.0) * intensity_scale, 2)
     post_gain = round(prof.get("post_gain", 0.0) * intensity_scale, 2)
 
-    # XTTS-v2 parameters (clamped safely: speed [0.94, 1.08], temperature [0.46, 0.66])
+    # XTTS-v2 parameters (supports distinct Mood + Tempo deltas without chipmunk artifacts)
     emo_xtts_speed = float(prof.get("xtts_speed", 1.00))
     voice_speed_factor = 1.0 + (v_rate_nudge * 0.003)
-    xtts_speed = round(max(0.94, min(1.08, emo_xtts_speed * req_speed * voice_speed_factor)), 2)
+    xtts_speed = round(max(0.80, min(1.25, emo_xtts_speed * req_speed * voice_speed_factor)), 2)
     xtts_temp = round(max(0.46, min(0.66, float(prof.get("xtts_temp", 0.54)))), 2)
     eq_profile = prof.get("eq", "none")
     acoustic_profile = prof.get("acoustic", "close_mic_intimate")

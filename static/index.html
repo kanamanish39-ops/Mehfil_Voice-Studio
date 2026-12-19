@@ -597,7 +597,20 @@
             <svg class="acc-chevron w-4 h-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z" clip-rule="evenodd"/></svg>
           </summary>
           <div class="px-3 pb-3 pt-2 space-y-2.5 border-t border-[#C9A370]/45">
-            <div class="flex items-center justify-between gap-2">
+            <!-- Poetic Pauses (Waqfa) Control -->
+            <div class="flex items-center justify-between gap-2 bg-[#F4E6CC] p-1 rounded-lg border border-[#C9A370] text-[10px] font-mono">
+              <span data-i18n="pauseLabel" class="text-[#785D46] px-1.5 font-semibold uppercase shrink-0">Pauses:</span>
+              <div class="flex items-center gap-0.5 flex-1 justify-end" role="group" aria-label="Poetic Pause Length">
+                <button type="button" onclick="setPauseScale('tight')" id="pause-tight" data-i18n="pauseTight" aria-pressed="false"
+                  class="emotion-intensity-pill min-h-[36px] px-2 py-1 rounded font-medium cursor-pointer">Tight</button>
+                <button type="button" onclick="setPauseScale('normal')" id="pause-normal" data-i18n="pauseNormal" aria-pressed="true"
+                  class="emotion-intensity-pill min-h-[36px] px-2 py-1 rounded font-medium cursor-pointer is-active">Normal</button>
+                <button type="button" onclick="setPauseScale('deep')" id="pause-deep" data-i18n="pauseDeep" aria-pressed="false"
+                  class="emotion-intensity-pill min-h-[36px] px-2 py-1 rounded font-medium cursor-pointer">Deep</button>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 pt-1 border-t border-[#C9A370]/40">
               <span data-i18n="bgmSectionLabel" class="text-[11px] font-mono font-semibold text-[#4C3525]">संगीत वातावरण (BGM)</span>
               <button type="button" id="soundscapeFavFilterBtn" onclick="toggleSoundscapeFavFilter()"
                 class="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F4E6CC] border border-[#C9A370] text-[10px] font-mono text-[#785D46] hover:text-[#AE7228] cursor-pointer">
@@ -1229,7 +1242,7 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=16.0"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=16.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
   <script defer src="/static/editor_keyboard_ime.js?v=1.9"></script>

@@ -132,6 +132,10 @@ const UI_COPY = {
     pitchBright: "+5Hz (Bright)",
     talaffuzNote: "Urdu Nuqta & Hindi Talaffuz rules run automatically before recitation. After reciting, open Stage to fine-tune any individual word.",
     accPauseBgmTitle: "Pauses & Soundscape",
+    pauseLabel: "Waqfa:",
+    pauseTight: "Tight",
+    pauseNormal: "Normal",
+    pauseDeep: "Deep",
     bgmSectionLabel: "Ambient Soundscape (BGM)",
     testBgmBtn: "Test BGM",
     autoDuckLabel: "⚡ Duck -4.5dB",
@@ -227,6 +231,10 @@ const UI_COPY = {
     pitchBright: "+5Hz (मधुर)",
     talaffuzNote: "उर्दू नुक़्ता और हिंदी तलफ़्फ़ुज़ नियम स्वतः लागू होते हैं। पाठ के बाद मंच (Stage) खोलकर किसी भी शब्द का उच्चारण सुधार सकते हैं।",
     accPauseBgmTitle: "ठहराव (Pause) व संगीत",
+    pauseLabel: "ठहराव:",
+    pauseTight: "संक्षिप्त",
+    pauseNormal: "संतुलित",
+    pauseDeep: "गहरा",
     bgmSectionLabel: "संगीत वातावरण (BGM)",
     testBgmBtn: "संगीत सुनें",
     autoDuckLabel: "⚡ ऑटो-डक -4.5dB",
@@ -441,9 +449,41 @@ function sanitizeLocalStorage() {
   }
 }
 
-// Expressive 12-Emotion State
+// Expressive 12-Emotion & Pause State
 let currentEmotion = localStorage.getItem("mehfil_emotion") || "neutral";
 let currentEmotionIntensity = localStorage.getItem("mehfil_intensity") || "balanced";
+const PAUSE_SCALE_MAP = { tight: 0.70, normal: 1.00, deep: 1.45 };
+let currentPausePreset = (() => {
+  try {
+    const raw = (localStorage.getItem("mehfil_pause_preset") || "normal").toLowerCase();
+    return Object.prototype.hasOwnProperty.call(PAUSE_SCALE_MAP, raw) ? raw : "normal";
+  } catch (e) {
+    return "normal";
+  }
+})();
+
+function getSelectedPauseScale() {
+  return PAUSE_SCALE_MAP[currentPausePreset] || 1.00;
+}
+
+function updatePausePresetUI() {
+  ["tight", "normal", "deep"].forEach((key) => {
+    const btn = document.getElementById(`pause-${key}`);
+    if (!btn) return;
+    const isAct = (key === currentPausePreset);
+    btn.classList.toggle("is-active", isAct);
+    btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+  });
+}
+
+function setPauseScale(presetKey) {
+  const safeKey = Object.prototype.hasOwnProperty.call(PAUSE_SCALE_MAP, presetKey) ? presetKey : "normal";
+  currentPausePreset = safeKey;
+  try {
+    localStorage.setItem("mehfil_pause_preset", safeKey);
+  } catch (e) {}
+  updatePausePresetUI();
+}
 
 const CRIKK_12_EMOTIONS = {
   neutral: { name: "Neutral", shortLabel: "Neutral", badge: "😐 सामान्य", icon: "😐", title: "Neutral (सामान्य) — Balanced natural studio cadence", methodDesc: "Neutral • Balanced natural meter & clean studio delivery" },
@@ -585,6 +625,7 @@ document.addEventListener("DOMContentLoaded", () => {
   fetchConfig();
   loadVoices(false);
   updateEmotionEngineUI();
+  updatePausePresetUI();
   updateScriptCounters();
   renderSoundscapePills();
 
@@ -1733,6 +1774,7 @@ function ensureSelectedVoiceMatchesLanguage(targetLang) {
 }
 
 function syncVoiceEngineToActiveScript({ render = true } = {}) {
+  const prevVoiceId = selectedVoiceId;
   const activeScript = detectActiveReciteScript();
   voiceLangFilter = activeScript;
 
@@ -1743,6 +1785,9 @@ function syncVoiceEngineToActiveScript({ render = true } = {}) {
     renderVoiceCards();
   } else {
     updateVoiceFilterButtonsUI();
+    if (selectedVoiceId !== prevVoiceId) {
+      syncQuickVoiceDropdown();
+    }
   }
 }
 
@@ -2822,6 +2867,7 @@ async function generateSpeech(bypassCache = true) {
       emotion_intensity: emotionIntensity,
       speed: speed,
       pitch: pitch,
+      pause_scale: getSelectedPauseScale(),
       soundscape_id: soundscape,
       soundscape_volume: soundscapeVolume,
       auto_duck: autoDuck,
@@ -3350,6 +3396,7 @@ async function sampleRecitation() {
       emotion_intensity: emotionIntensity,
       speed: speed,
       pitch: pitch,
+      pause_scale: getSelectedPauseScale(),
       soundscape_id: soundscape,
       soundscape_volume: soundscapeVolume,
       auto_duck: autoDuck,

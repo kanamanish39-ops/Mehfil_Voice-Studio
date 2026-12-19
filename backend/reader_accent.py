@@ -673,20 +673,27 @@ def prepare_professional_reading(
     compiler_key = select_compiler_for_voice(voice_meta)
     allow_dev_shields = compiler_key not in ("en_in_roman", "ur_script")
 
-    # Shield explicit user-taught / syllable-break terms BEFORE RAM/compiler rewrites (Hindi/Indic/XTTS only)
+    def _term_compatible_for_compiler(term_val: str) -> bool:
+        if compiler_key == "ur_script":
+            return bool(re.search(r"[\u0600-\u06FF]", term_val))
+        if compiler_key == "en_in_roman":
+            return bool(re.search(r"[A-Za-z]", term_val)) and not re.search(r"[\u0900-\u097F\u0600-\u06FF]", term_val)
+        return bool(re.search(r"[\u0900-\u097F]", term_val))
+
+    # Shield explicit user-taught / syllable-break terms BEFORE RAM/compiler rewrites (respecting voice script)
     shields: List[Tuple[str, str]] = []
     work_text = unicodedata.normalize("NFC", text)
-    if allow_dev_shields and protected_terms:
+    if protected_terms:
         uniq_terms = sorted(
             {unicodedata.normalize("NFC", str(t).strip()) for t in protected_terms if str(t or "").strip()},
             key=len,
             reverse=True,
         )
         for term in uniq_terms:
-            if not re.search(r"[\u0900-\u097F]", term):
+            if not _term_compatible_for_compiler(term):
                 continue
             token_re = re.compile(
-                r"(?<![\u0900-\u097F\w])" + re.escape(term) + r"(?![\u0900-\u097F\w])"
+                r"(?<![\u0900-\u097F\u0600-\u06FF\w])" + re.escape(term) + r"(?![\u0900-\u097F\u0600-\u06FF\w])"
             )
             if token_re.search(work_text):
                 placeholder = f"\uE0FF{chr(0xE100 + len(shields))}\uE0FE"

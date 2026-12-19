@@ -199,6 +199,7 @@ class SynthesizeRequest(BaseModel):
     reciter_style: Optional[str] = None
     speed: Optional[float] = Field(default=1.00, ge=0.5, le=2.0)
     pitch: Optional[int] = Field(default=0, ge=-12, le=12)
+    pause_scale: Optional[float] = Field(default=1.00, ge=0.55, le=1.80)
     soundscape_id: Optional[str] = "khamoshi"
     soundscape_volume: Optional[float] = Field(default=45.0, ge=0.0, le=100.0)
     auto_duck: Optional[bool] = True
@@ -648,8 +649,8 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
         for r in applied_pron_rules
         if r.get("spoken")
         and (
-            r.get("source") in ("user_per_voice", "user_global")
-            or r.get("mode") in ("syllable_break", "soft_breath")
+            r.get("source") in ("per_voice_override", "learned_global", "user_per_voice", "user_global", "explicit_test")
+            or r.get("mode") in ("syllable_break", "soft_breath", "ipa")
         )
     ]
 
@@ -680,6 +681,7 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
             reciter_style=req.reciter_style,
             speed=req.speed if req.speed is not None else 1.00,
             pitch=req.pitch if req.pitch is not None else 0,
+            pause_scale=req.pause_scale if req.pause_scale is not None else 1.00,
             soundscape_id=req.soundscape_id or "khamoshi",
             soundscape_volume=req.soundscape_volume if req.soundscape_volume is not None else 45.0,
             auto_duck=req.auto_duck if req.auto_duck is not None else True,
@@ -856,8 +858,8 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request)
         for r in applied_pron_rules
         if r.get("spoken")
         and (
-            r.get("source") in ("explicit_test", "user_per_voice", "user_global")
-            or r.get("mode") in ("syllable_break", "soft_breath")
+            r.get("source") in ("explicit_test", "per_voice_override", "learned_global", "user_per_voice", "user_global")
+            or r.get("mode") in ("syllable_break", "soft_breath", "ipa")
         )
     ]
 

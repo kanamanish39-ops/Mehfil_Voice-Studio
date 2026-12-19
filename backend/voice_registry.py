@@ -1272,7 +1272,11 @@ async def generate_voice_preview(
             pass
     protected_prev = [
         r["spoken"] for r in (pron_prev.get("applied_rules") or [])
-        if r.get("spoken") and (r.get("source") in ("user_per_voice", "user_global") or r.get("mode") in ("syllable_break", "soft_breath"))
+        if r.get("spoken")
+        and (
+            r.get("source") in ("per_voice_override", "learned_global", "user_per_voice", "user_global", "explicit_test")
+            or r.get("mode") in ("syllable_break", "soft_breath", "ipa")
+        )
     ]
 
     prosody = compute_emotion_prosody(

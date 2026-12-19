@@ -341,8 +341,8 @@ def _numpy_24k_to_audiosegment(audio_np: np.ndarray) -> AudioSegment:
 
 
 def apply_clean_atempo(segment: AudioSegment, speed_factor: float) -> AudioSegment:
-    """Pitch-preserving FFmpeg atempo adjustment when user Speed slider deviates from 1.00x."""
-    if len(segment) < 120 or abs(speed_factor - 1.0) < 0.03:
+    """Pitch-preserving FFmpeg atempo adjustment when user Speed or Mood tempo deviates from 1.00x."""
+    if len(segment) < 120 or abs(speed_factor - 1.0) < 0.015:
         return segment
     safe_tempo = max(0.75, min(1.35, float(speed_factor)))
     from backend.config import FFMPEG_PATH

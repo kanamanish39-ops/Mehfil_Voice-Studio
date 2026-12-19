@@ -265,6 +265,8 @@ def mix_voice_with_soundscape(
     }
 
     if canonical_id == "none" or bgm_volume_pct <= 0:
+        if len(voice_audio) > 0 and voice_audio.max_dBFS > -0.6:
+            voice_audio = voice_audio - (voice_audio.max_dBFS - (-0.8))
         return voice_audio, metadata
 
     # Find matching soundscape entry
@@ -395,34 +397,36 @@ def mix_voice_with_soundscape(
 
     gain_envelope = np.full(actual_samples, base_gain, dtype=np.float32)
 
-    # Detect speech intervals in padded voice
+    # 10ms control-rate asymmetric envelope smoothing (zero amplitude jumps across short pauses)
     speech_ranges = detect_nonsilent(padded_voice, min_silence_len=180, silence_thresh=-48)
-
-    attack_samples = int(sr * (150 / 1000.0))   # 150ms smooth attack ramp down into ducking
-    release_samples = int(sr * (650 / 1000.0))  # 650ms warm musical swell back up into waqfa pause
-
     if auto_duck and speech_ranges:
         metadata["auto_ducking_applied"] = True
         metadata["speech_windows_count"] = len(speech_ranges)
 
+        frame_ms = 10
+        num_frames = max(2, int(math.ceil(total_ms / frame_ms)) + 1)
+        target_env = np.full(num_frames, base_gain, dtype=np.float32)
+
         for st_ms, end_ms in speech_ranges:
-            duck_st = max(0, int(((st_ms - 60) / 1000.0) * sr))
-            duck_end = min(actual_samples, int(((end_ms + 140) / 1000.0) * sr))
-            if duck_end <= duck_st:
-                continue
+            f_start = max(0, int((st_ms - 55) // frame_ms))
+            f_end = min(num_frames, int(math.ceil((end_ms + 90) / frame_ms)) + 1)
+            if f_end > f_start:
+                target_env[f_start:f_end] = ducked_gain
 
-            # Ramp down into ducking (attack)
-            ramp_down_st = max(0, duck_st - attack_samples)
-            if duck_st > ramp_down_st:
-                gain_envelope[ramp_down_st:duck_st] = np.linspace(base_gain, ducked_gain, duck_st - ramp_down_st)
+        # Asymmetric attack (90ms dip under speech) & release (240ms warm swell in pauses)
+        alpha_atk = 1.0 - math.exp(-0.01 / 0.09)
+        alpha_rel = 1.0 - math.exp(-0.01 / 0.24)
+        smoothed = np.empty_like(target_env)
+        cur = float(target_env[0])
+        for idx in range(num_frames):
+            tgt = float(target_env[idx])
+            coeff = alpha_atk if tgt < cur else alpha_rel
+            cur = cur + coeff * (tgt - cur)
+            smoothed[idx] = cur
 
-            # Ducked region during speech
-            gain_envelope[duck_st:duck_end] = ducked_gain
-
-            # Ramp up back to full volume after line finishes (release swell)
-            ramp_up_end = min(actual_samples, duck_end + release_samples)
-            if ramp_up_end > duck_end:
-                gain_envelope[duck_end:ramp_up_end] = np.linspace(ducked_gain, base_gain, ramp_up_end - duck_end)
+        frame_x = np.arange(num_frames, dtype=np.float32) * (frame_ms * sr / 1000.0)
+        sample_x = np.arange(actual_samples, dtype=np.float32)
+        gain_envelope = np.interp(sample_x, frame_x, smoothed).astype(np.float32)
 
     # 3. Intro fade-in (gentle swell at start)
     in_fade_samples = int((intro_fade_ms / 1000.0) * sr)

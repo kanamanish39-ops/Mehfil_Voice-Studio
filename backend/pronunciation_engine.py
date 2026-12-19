@@ -213,6 +213,17 @@ def _build_rule_table(
                         ipa=ipa_str,
                         soft_breath_after=soft_breath,
                     )
+                if eff_mode == "ipa" and ipa_str and sp and sp not in keys:
+                    register(
+                        sp,
+                        sp,
+                        "per_voice_override",
+                        1,
+                        mode="ipa",
+                        syllable_fallback=syl_fb,
+                        ipa=ipa_str,
+                        soft_breath_after=soft_breath,
+                    )
             elif global_spoken and is_user_taught:
                 for k in keys:
                     if urdu_voice and _is_urdu_script(k) and _is_devanagari(global_spoken) and not raw_entry.get("pronunciationTaught"):
@@ -227,6 +238,18 @@ def _build_rule_table(
                         ipa=ipa_str,
                         soft_breath_after=soft_breath,
                     )
+                if eff_mode == "ipa" and ipa_str and global_spoken not in keys:
+                    if not (urdu_voice and _is_devanagari(global_spoken) and not raw_entry.get("pronunciationTaught")):
+                        register(
+                            global_spoken,
+                            global_spoken,
+                            "learned_global",
+                            2,
+                            mode="ipa",
+                            syllable_fallback=syl_fb,
+                            ipa=ipa_str,
+                            soft_breath_after=soft_breath,
+                        )
 
     # 3: Built-in POETIC_PRONUNCIATION_SEED + Smooth Izafat rules
     if include_curated_defaults and not urdu_voice:
