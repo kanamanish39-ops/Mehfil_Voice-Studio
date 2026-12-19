@@ -78,6 +78,19 @@ class InstagramPublishRequest(BaseModel):
     scheduled_for: Optional[str] = ""
     show_brand_badge: Optional[bool] = True
     clean_export: Optional[bool] = False
+    user_tags: Optional[List[str]] = None
+
+
+class SeoGenerateRequest(BaseModel):
+    script: str = ""
+    emotion: Optional[str] = "neutral"
+    top_handles: Optional[List[str]] = None
+    include_live_trends: Optional[bool] = True
+    hook_override: Optional[str] = ""
+
+
+class SeoSyncInsightsRequest(BaseModel):
+    saved_handles: Optional[List[str]] = None
 
 
 class YouTubePublishRequest(BaseModel):
@@ -968,6 +981,7 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
             scheduled_for=req.scheduled_for or None,
             bucket=req.bucket or "",
             challenge_meta=challenge_meta,
+            user_tags=req.user_tags,
         )
         pub_res["media_url"] = media_url
         if clean_type == "REELS":
@@ -1524,5 +1538,105 @@ async def api_facebook_publish(req: FacebookPublishRequest, request: Request):
         raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Facebook Page publish failed: {redact_sensitive_text(exc)}", headers=NO_STORE_HEADERS)
+
+
+# ==============================================================================
+# Self-Learning Viral Reels & Multi-Platform SEO Engine (2026 Algorithm)
+# ==============================================================================
+
+@router.post("/api/seo/generate")
+async def api_seo_generate(req: SeoGenerateRequest, request: Request):
+    """
+    Generates a 2026-algorithm-aligned, self-adapted SEO package for Instagram Reels,
+    YouTube Shorts, WhatsApp Channel, and Facebook Page using live search trends
+    and the creator's learned engagement profile.
+    """
+    assert_same_origin(request)
+    from backend.services.seo_trend_engine import generate_viral_seo_pack
+
+    sess = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=False)
+    uid = sess.get("profile_id") if sess else None
+    try:
+        pack = await asyncio.to_thread(
+            generate_viral_seo_pack,
+            script_text=req.script or "",
+            emotion=req.emotion or "neutral",
+            user_id=uid,
+            top_handles=req.top_handles,
+            include_live_trends=True if req.include_live_trends is None else bool(req.include_live_trends),
+            hook_override=req.hook_override or None,
+        )
+        return JSONResponse(pack, headers=NO_STORE_HEADERS)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"SEO generation failed: {redact_sensitive_text(exc)}", headers=NO_STORE_HEADERS)
+
+
+@router.get("/api/seo/learning-profile")
+async def api_seo_learning_profile(request: Request):
+    """Returns caller's adaptive SEO learning weights, live trends, and saved top-3 handles."""
+    from backend.services.seo_trend_engine import get_learning_summary
+
+    sess = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=False)
+    uid = sess.get("profile_id") if sess else None
+    summary = await asyncio.to_thread(get_learning_summary, uid)
+    return JSONResponse(summary, headers=NO_STORE_HEADERS)
+
+
+@router.post("/api/seo/sync-insights")
+async def api_seo_sync_insights(req: SeoSyncInsightsRequest, request: Request):
+    """
+    Pulls real performance metrics from connected Instagram & YouTube accounts +
+    live Google/YouTube search trends and adapts hook, CTA, hashtag, IST posting-time,
+    and top-3 tagged handle weights automatically.
+    """
+    assert_same_origin(request)
+    sess = await asyncio.to_thread(require_auth, request, allow_yt_session=True)
+    from backend.services.seo_trend_engine import sync_platform_insights_and_learn
+    from backend.services.supabase_service import get_creator_profile
+    from backend.services.youtube_service import (
+        YT_TOKEN_COOKIE_NAME,
+        ensure_fresh_youtube_token,
+        resolve_youtube_connection,
+    )
+
+    uid = sess["profile_id"]
+    ig_token = None
+    ig_user_id = None
+    yt_token = None
+
+    # Fetch caller's encrypted IG token (server-side only, never returned)
+    if not str(uid).startswith("yt_"):
+        prof = await asyncio.to_thread(get_creator_profile, uid, include_secrets=True)
+        if prof and prof.get("ig_access_token") and prof.get("ig_user_id"):
+            ig_token = str(prof["ig_access_token"])
+            ig_user_id = str(prof["ig_user_id"])
+
+    # Fetch caller's YouTube access token (auto-refreshes if near expiry)
+    yt_pid = None if str(uid).startswith("yt_") else uid
+    yt_conn = await asyncio.to_thread(
+        resolve_youtube_connection,
+        cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
+        profile_id=yt_pid,
+    )
+    if yt_conn and yt_conn.get("connected"):
+        try:
+            refreshed = await asyncio.to_thread(ensure_fresh_youtube_token, yt_conn, profile_id=yt_pid)
+            yt_token = str(refreshed.get("access_token") or "")
+        except Exception:
+            yt_token = str(yt_conn.get("access_token") or "")
+
+    try:
+        res = await asyncio.to_thread(
+            sync_platform_insights_and_learn,
+            user_id=uid,
+            ig_access_token=ig_token,
+            ig_user_id=ig_user_id,
+            yt_access_token=yt_token,
+            saved_handles=req.saved_handles,
+        )
+        return JSONResponse(res, headers=NO_STORE_HEADERS)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Insights sync failed: {redact_sensitive_text(exc)}", headers=NO_STORE_HEADERS)
+
 
 

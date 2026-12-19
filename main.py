@@ -126,6 +126,7 @@ _USER_SCOPED_API_PREFIXES = (
     "/api/r2/",
     "/api/media/",
     "/api/posts",
+    "/api/seo/",
 )
 
 @app.middleware("http")

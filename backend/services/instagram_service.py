@@ -647,13 +647,20 @@ async def publish_to_instagram(
     scheduled_for: Optional[str] = None,
     bucket: str = "",
     challenge_meta: Optional[Dict[str, Any]] = None,
+    user_tags: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Publishes a staged public HTTPS image (.jpg), 2+ slide Carousel, or Reel (.mp4) directly
     to the logged-in creator's Instagram account using their server-side `access_token`
     (auto-refreshing if <10 days remain).
     """
+    from backend.services.seo_trend_engine import sanitize_ig_handles
+
+    clean_user_tags = sanitize_ig_handles(user_tags, max_count=3)
     full_caption = caption.strip()
+    missing_mentions = [f"@{h}" for h in clean_user_tags if f"@{h}" not in full_caption.lower()]
+    if missing_mentions:
+        full_caption = f"{full_caption}\n\n{' '.join(missing_mentions)}".strip()
     if hashtags.strip() and hashtags.strip() not in full_caption:
         full_caption = f"{full_caption}\n\n{hashtags.strip()}".strip()
 
@@ -758,11 +765,18 @@ async def publish_to_instagram(
             else:
                 create_params["thumb_offset"] = "2000"
                 print("[IG-PUBLISH] REELS container fallback thumb_offset=2000")
+            if clean_user_tags:
+                tag_coords = [(0.25, 0.85), (0.50, 0.85), (0.75, 0.85)]
+                create_params["user_tags"] = json.dumps([
+                    {"username": h, "x": tag_coords[idx][0], "y": tag_coords[idx][1]}
+                    for idx, h in enumerate(clean_user_tags[:3])
+                ])
         else:
             create_params.update({
                 "image_url": primary_media_url,
             })
 
+    user_tags_fallback = False
     create_resp = await asyncio.to_thread(
         requests.post,
         f"{publish_base}/{ig_user_id}/media",
@@ -772,6 +786,23 @@ async def publish_to_instagram(
     )
     create_data = create_resp.json() if create_resp.content else {}
     creation_id = create_data.get("id")
+    if (create_resp.status_code >= 400 or not creation_id) and "user_tags" in create_params:
+        retry_params = {k: v for k, v in create_params.items() if k != "user_tags"}
+        retry_resp = await asyncio.to_thread(
+            requests.post,
+            f"{publish_base}/{ig_user_id}/media",
+            data=retry_params,
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=20,
+        )
+        retry_data = retry_resp.json() if retry_resp.content else {}
+        if retry_resp.status_code < 400 and retry_data.get("id"):
+            create_resp = retry_resp
+            create_data = retry_data
+            creation_id = retry_data.get("id")
+            user_tags_fallback = True
+            print("[IG-PUBLISH] Meta rejected user_tags on container; published cleanly with @mentions in caption")
+
     if create_resp.status_code >= 400 or not creation_id:
         err_msg = (create_data.get("error") or {}).get("message") or "Instagram /media container creation failed."
         raise RuntimeError(redact_sensitive_text(err_msg))
@@ -827,6 +858,8 @@ async def publish_to_instagram(
         "ig_username": ig_username,
         "ig_media_id": str(ig_media_id),
         "permalink": permalink,
+        "tagged_users": clean_user_tags,
+        "user_tags_fallback": user_tags_fallback,
         "post": post,
         **final_share,
     }

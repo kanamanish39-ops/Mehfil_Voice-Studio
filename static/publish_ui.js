@@ -1,6 +1,8 @@
-/* Mehfil Voice Studio — Illuminated Parchment Sign-In & 4-Platform Publish Controller */
+/* Mehfil Voice Studio — Illuminated Parchment Sign-In, Self-Learning Viral SEO & 4-Platform Publish Controller */
 (function () {
   "use strict";
+
+  const TOP_TAGS_STORAGE_KEY = "mehfil_top3_reel_tags_v1";
 
   let authState = {
     authenticated: false,
@@ -11,12 +13,20 @@
     facebook: { connected: false, page_name: "" },
   };
   let customBgDataUrl = "";
+  let currentSeoPack = null;
+  let currentYtTags = [];
 
   const $ = (id) => document.getElementById(id);
 
   function getActivePoemText() {
     const el = $("rawInput") || $("scriptInput") || $("shayariInput") || $("poetryInput");
     return el ? String(el.value || "").trim() : "";
+  }
+
+  function getActiveEmotion() {
+    if (typeof window.currentEmotion === "string" && window.currentEmotion) return window.currentEmotion;
+    const sel = $("emotionSelect");
+    return sel && sel.value ? sel.value : "neutral";
   }
 
   function getActiveAudioUrl() {
@@ -39,6 +49,95 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function cleanHandle(raw) {
+    return String(raw || "").trim().replace(/^@+/, "").replace(/[^A-Za-z0-9._]/g, "").slice(0, 30).toLowerCase();
+  }
+
+  function getTop3Handles() {
+    const out = [];
+    const seen = new Set();
+    ["pubTag1", "pubTag2", "pubTag3"].forEach((id) => {
+      const h = cleanHandle($(id)?.value || "");
+      if (h && !seen.has(h)) {
+        seen.add(h);
+        out.push(h);
+      }
+    });
+    return out.slice(0, 3);
+  }
+
+  function setTop3Handles(handles) {
+    const list = Array.isArray(handles) ? handles.map(cleanHandle).filter(Boolean).slice(0, 3) : [];
+    ["pubTag1", "pubTag2", "pubTag3"].forEach((id, idx) => {
+      const el = $(id);
+      if (el) el.value = list[idx] ? `@${list[idx]}` : "";
+    });
+    try {
+      localStorage.setItem(TOP_TAGS_STORAGE_KEY, JSON.stringify(list));
+    } catch {}
+  }
+
+  function loadSavedTop3Handles() {
+    try {
+      const raw = localStorage.getItem(TOP_TAGS_STORAGE_KEY);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr) && arr.length) setTop3Handles(arr);
+      }
+    } catch {}
+  }
+
+  function persistHandlesFromInputs() {
+    try {
+      localStorage.setItem(TOP_TAGS_STORAGE_KEY, JSON.stringify(getTop3Handles()));
+    } catch {}
+  }
+
+  function renderSuggestedHandles(list) {
+    const wrap = $("pubSuggestedHandles");
+    if (!wrap || !Array.isArray(list)) return;
+    wrap.innerHTML = "";
+    list.forEach((item) => {
+      const handle = cleanHandle(item.handle || item);
+      if (!handle) return;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "px-2 py-0.5 rounded-md bg-[#FFFDF8] hover:bg-[#8C3515] hover:text-[#FFFDF8] border border-[#C9A370] text-[10px] font-mono text-[#6D260C] cursor-pointer transition";
+      btn.textContent = `+ @${handle}`;
+      btn.title = item.label || `Tag @${handle}`;
+      btn.addEventListener("click", () => {
+        const cur = getTop3Handles();
+        if (cur.includes(handle)) return;
+        if (cur.length < 3) cur.push(handle);
+        else cur[2] = handle;
+        setTop3Handles(cur);
+      });
+      wrap.appendChild(btn);
+    });
+  }
+
+  function renderLearningInsights(info) {
+    const box = $("pubLearningInsights");
+    if (!box || !info) return;
+    const parts = [];
+    if (info.winning_hook || info.winning_cta) {
+      parts.push(`<div><strong>🧠 Learned Winners:</strong> ${escapeHtml(info.winning_hook || "")}${info.winning_cta ? ` · ${escapeHtml(info.winning_cta)}` : ""}</div>`);
+    }
+    if (Array.isArray(info.top_learned_hashtags) && info.top_learned_hashtags.length) {
+      parts.push(`<div><strong>🏷️ Top Tags:</strong> ${escapeHtml(info.top_learned_hashtags.slice(0, 5).join(" "))}</div>`);
+    }
+    if (Array.isArray(info.live_trends) && info.live_trends.length) {
+      parts.push(`<div><strong>🔥 Live Search Trends:</strong> ${escapeHtml(info.live_trends.slice(0, 5).join(" · "))}</div>`);
+    }
+    if (typeof info.synced_ig_posts === "number" || typeof info.synced_yt_videos === "number") {
+      parts.push(`<div class="text-[#785D46]">Synced: ${info.synced_ig_posts || 0} IG posts · ${info.synced_yt_videos || 0} YT Shorts${info.best_ist_window ? ` · Peak: ${escapeHtml(info.best_ist_window)}` : ""}</div>`);
+    }
+    if (parts.length) {
+      box.innerHTML = parts.join("");
+      box.classList.remove("hidden");
+    }
   }
 
   function updateYtTitleCount() {
@@ -197,11 +296,123 @@
     }
   }
 
+  async function loadSeoLearningProfile() {
+    try {
+      const res = await fetch("/api/seo/learning-profile", { credentials: "same-origin", cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.suggested_handles)) renderSuggestedHandles(data.suggested_handles);
+      if (Array.isArray(data.saved_top_handles) && data.saved_top_handles.length && getTop3Handles().length === 0) {
+        setTop3Handles(data.saved_top_handles);
+      }
+      renderLearningInsights(data);
+    } catch {}
+  }
+
+  async function generateViralSeo() {
+    const btn = $("pubGenSeoBtn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "⏳ Optimizing…";
+    }
+    try {
+      persistHandlesFromInputs();
+      const res = await fetch("/api/seo/generate", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          script: getActivePoemText(),
+          emotion: getActiveEmotion(),
+          top_handles: getTop3Handles(),
+          include_live_trends: true,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.detail || `SEO generation failed (HTTP ${res.status})`);
+      }
+      currentSeoPack = data;
+      currentYtTags = Array.isArray(data.youtube?.tags) ? data.youtube.tags : [];
+
+      if ($("pubHookInput") && data.on_screen_hook) $("pubHookInput").value = data.on_screen_hook;
+      if ($("pubCaption") && data.instagram?.caption) $("pubCaption").value = data.instagram.caption;
+      if ($("pubYtTitle") && data.youtube?.title) {
+        $("pubYtTitle").value = data.youtube.title;
+        updateYtTitleCount();
+      }
+      if ($("pubBestTimeBadge") && data.best_ist_window) {
+        $("pubBestTimeBadge").textContent = `⏰ Best: ${data.best_ist_window}`;
+      }
+      const scoreBadge = $("pubViralScoreBadge");
+      if (scoreBadge) {
+        scoreBadge.textContent = `Score ${data.viral_score || 0}/100`;
+        scoreBadge.classList.remove("hidden");
+      }
+      const metaLine = $("pubSeoMetaLine");
+      if (metaLine) {
+        metaLine.textContent = `${data.theme_label || "Shayari SEO"} · ${(data.instagram?.hashtags || []).length} Niche Tags · ${currentYtTags.length} YT Tags`;
+      }
+      if (Array.isArray(data.suggested_handles)) renderSuggestedHandles(data.suggested_handles);
+      renderLearningInsights({
+        winning_hook: data.selected_strategy?.hook_label,
+        winning_cta: data.selected_strategy?.cta_label,
+        top_learned_hashtags: data.instagram?.hashtags || [],
+        live_trends: data.live_trends || [],
+        synced_ig_posts: data.selected_strategy?.synced_ig_posts,
+        synced_yt_videos: data.selected_strategy?.synced_yt_videos,
+        best_ist_window: data.best_ist_window,
+      });
+    } catch (err) {
+      appendStatus("Viral SEO", false, err?.message || String(err));
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "⚡ Auto SEO";
+      }
+    }
+  }
+
+  async function syncAndLearnTrends() {
+    const btn = $("pubSyncLearnBtn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "⏳ Learning…";
+    }
+    try {
+      persistHandlesFromInputs();
+      const res = await fetch("/api/seo/sync-insights", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ saved_handles: getTop3Handles() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.detail || `Sync failed (HTTP ${res.status}) — sign in first`);
+      }
+      renderLearningInsights(data);
+      appendStatus(
+        "Self-Learning SEO",
+        true,
+        `Adapted from ${data.synced_ig_posts || 0} IG + ${data.synced_yt_videos || 0} YT posts & ${data.live_trends_count || 0} live trends`,
+        ""
+      );
+    } catch (err) {
+      appendStatus("Self-Learning SEO", false, err?.message || String(err));
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "🧠 Sync & Learn";
+      }
+    }
+  }
+
   function prefillFromPoem() {
     const poem = getActivePoemText();
     const captionEl = $("pubCaption");
     if (captionEl && !captionEl.value.trim() && poem) {
-      captionEl.value = `${poem}\n\n#shayari #urdupoetry #hindipoetry #mehfilvoicestudio`;
+      captionEl.value = `${poem}\n\nSend this to someone who needs these words 🤍\n\n#urdushayari #hindishayari #ghazalreels #mehfilvoicestudio`;
     }
     const ytTitleEl = $("pubYtTitle");
     if (ytTitleEl && !ytTitleEl.value.trim() && poem) {
@@ -245,18 +456,41 @@
       const dw = img.width * scale;
       const dh = img.height * scale;
       ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
-      // Soft readability veil
       ctx.fillStyle = "rgba(25, 16, 11, 0.42)";
       ctx.fillRect(0, 0, W, H);
       hasDarkBg = true;
     } else {
-      // Ornamental double gold border inside safe zone
       ctx.strokeStyle = "rgba(174, 114, 40, 0.52)";
       ctx.lineWidth = 4;
       ctx.strokeRect(86, 140, W - 172, H - 280);
       ctx.strokeStyle = "rgba(140, 53, 21, 0.28)";
       ctx.lineWidth = 2;
       ctx.strokeRect(102, 156, W - 204, H - 312);
+    }
+
+    // Optional 0-3s On-Screen OCR Hook pill inside top safe zone
+    const hookText = ($("pubHookInput")?.value || "").trim();
+    if (hookText) {
+      ctx.font = `600 28px Georgia, serif`;
+      const hookMaxW = W * 0.72;
+      const hookDisplay = hookText.length > 68 ? `${hookText.slice(0, 65)}…` : hookText;
+      const tw = Math.min(hookMaxW, ctx.measureText(hookDisplay).width);
+      const pillW = tw + 56;
+      const pillH = 62;
+      const px = (W - pillW) / 2;
+      const py = 320;
+      ctx.fillStyle = hasDarkBg ? "rgba(250, 241, 223, 0.18)" : "rgba(140, 53, 21, 0.11)";
+      ctx.strokeStyle = hasDarkBg ? "rgba(250, 241, 223, 0.45)" : "rgba(174, 114, 40, 0.55)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") ctx.roundRect(px, py, pillW, pillH, 31);
+      else ctx.rect(px, py, pillW, pillH);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = hasDarkBg ? "#FFFDF8" : "#6D260C";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(hookDisplay, W / 2, py + pillH / 2, hookMaxW);
     }
 
     // Poem text centered inside IG 3:4 & Story safe margins (12% sides, 18% top/bottom)
@@ -288,7 +522,7 @@
     }
 
     const totalH = wrapped.length * lineHeight;
-    let y = (H / 2) - (totalH / 2) + (lineHeight / 2) - 40;
+    let y = (H / 2) - (totalH / 2) + (lineHeight / 2) - 30;
     for (const line of wrapped) {
       ctx.fillText(line, W / 2, y, maxW);
       y += lineHeight;
@@ -331,6 +565,8 @@
     btn.disabled = true;
 
     try {
+      persistHandlesFromInputs();
+      const topHandles = getTop3Handles();
       const caption = ($("pubCaption")?.value || "").trim();
       const poem = getActivePoemText();
       const audioUrl = getActiveAudioUrl();
@@ -398,11 +634,13 @@
               cover_url: coverUrl,
               caption,
               script_text: poem,
+              user_tags: topHandles,
             }),
           }).then(async (r) => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) })),
         });
       }
       if (yt) {
+        const ytDesc = currentSeoPack?.youtube?.description || caption;
         tasks.push({
           label: "YouTube Shorts",
           promise: fetch("/api/youtube/publish", {
@@ -412,7 +650,8 @@
             body: JSON.stringify({
               videoUrl,
               title: ($("pubYtTitle")?.value || "Mehfil Shayari #Shorts").trim(),
-              description: caption,
+              description: ytDesc,
+              tags: currentYtTags.length ? currentYtTags : undefined,
               privacyStatus: $("pubYtPrivacy")?.value || "public",
               format: "shorts",
               script_text: poem,
@@ -422,6 +661,7 @@
       }
       if (wa) {
         const waFmt = $("pubWaFormat")?.value || "status_image_and_text";
+        const waStatusText = currentSeoPack?.whatsapp?.status_text || poem;
         tasks.push({
           label: "WhatsApp Channel",
           promise: fetch("/api/whatsapp/publish", {
@@ -433,13 +673,14 @@
               imageUrl: coverUrl,
               broadcast_format: waFmt,
               caption,
-              statusText: poem,
+              statusText: waStatusText,
               script_text: poem,
             }),
           }).then(async (r) => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) })),
         });
       }
       if (fb) {
+        const fbCaption = currentSeoPack?.facebook?.caption || caption;
         tasks.push({
           label: "Facebook Page",
           promise: fetch("/api/facebook/publish", {
@@ -449,7 +690,7 @@
             body: JSON.stringify({
               media_type: "REELS",
               media_url: videoUrl,
-              caption,
+              caption: fbCaption,
               script_text: poem,
             }),
           }).then(async (r) => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) })),
@@ -462,7 +703,10 @@
         if (res.status === "fulfilled" && res.value.ok) {
           const d = res.value.data || {};
           const link = d.permalink || d.shortsUrl || d.post_url || d.url || "";
-          appendStatus(label, true, "Published!", link);
+          const tagNote = Array.isArray(d.tagged_users) && d.tagged_users.length
+            ? ` (tagged ${d.tagged_users.map((u) => `@${u}`).join(", ")})`
+            : "";
+          appendStatus(label, true, `Published!${tagNote}`, link);
         } else if (res.status === "fulfilled") {
           const d = res.value.data || {};
           appendStatus(label, false, d.detail || d.error || `HTTP ${res.value.status}`);
@@ -482,10 +726,12 @@
   function openPublishDialog() {
     const dlg = $("publishDialog");
     if (!dlg) return;
+    loadSavedTop3Handles();
     prefillFromPoem();
     if (typeof dlg.showModal === "function") dlg.showModal();
     else dlg.setAttribute("open", "");
     refreshAuthStatus();
+    loadSeoLearningProfile();
   }
 
   function bindEvents() {
@@ -501,8 +747,13 @@
     ["pubDestIg", "pubDestYt", "pubDestWa", "pubDestFb"].forEach((id) => {
       $(id)?.addEventListener("change", updateSubmitButtonLabel);
     });
+    ["pubTag1", "pubTag2", "pubTag3"].forEach((id) => {
+      $(id)?.addEventListener("change", persistHandlesFromInputs);
+    });
     $("pubYtTitle")?.addEventListener("input", updateYtTitleCount);
     $("pubSubmitBtn")?.addEventListener("click", handlePublish);
+    $("pubGenSeoBtn")?.addEventListener("click", generateViralSeo);
+    $("pubSyncLearnBtn")?.addEventListener("click", syncAndLearnTrends);
 
     $("pubDownloadCardBtn")?.addEventListener("click", async () => {
       const url = await renderBrightCardFrame916();
@@ -517,7 +768,6 @@
       if (!file) return;
       const reader = new FileReader();
       reader.onload = async () => {
-        // Re-encode via canvas to strip EXIF/GPS metadata immediately in the browser
         try {
           const img = new Image();
           img.src = String(reader.result);
@@ -552,7 +802,6 @@
       refreshAuthStatus();
     });
 
-    // Auto-open dialog after OAuth redirect back from Instagram/YouTube
     const params = new URLSearchParams(window.location.search);
     if (params.has("ig_connected") || params.has("yt_connected") || params.has("ig_error") || params.has("yt_error")) {
       openPublishDialog();

@@ -1031,10 +1031,57 @@
         </select>
       </div>
 
+      <!-- Viral SEO + Adaptive Trend Engine (2026 Algorithm) -->
+      <div class="p-3 rounded-xl bg-[#F4E6CC]/80 border border-[#C9A370] space-y-2.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="min-w-0">
+            <div class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C] flex items-center gap-1.5">
+              <span>⚡ Viral SEO &amp; Self-Learning Trends</span>
+              <span id="pubViralScoreBadge" class="hidden px-1.5 py-0.5 rounded bg-[#8C3515] text-[#FFFDF8] text-[10px]">0/100</span>
+            </div>
+            <div id="pubSeoMetaLine" class="text-[10px] font-mono text-[#785D46] truncate">2026 Signals: DM Shares · 0–3s Hook · 3–5 Niche Tags · YT Search</div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" id="pubGenSeoBtn" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] text-[11px] font-mono font-bold cursor-pointer">⚡ Auto SEO</button>
+            <button type="button" id="pubSyncLearnBtn" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#FFFDF8] hover:bg-[#FAF1DF] border border-[#C49B63] text-[#6D260C] text-[11px] font-mono font-bold cursor-pointer" title="Sync real Instagram & YouTube stats + live trends to adapt automatically">🧠 Sync &amp; Learn</button>
+          </div>
+        </div>
+
+        <!-- 0-3s On-Screen OCR Hook (baked cleanly on Frame 0) -->
+        <div class="space-y-1">
+          <label for="pubHookInput" class="block text-[10px] font-mono font-bold text-[#4C3525]">0–3s On-Screen Hook (Optional — stops swipe &amp; boosts SEO OCR)</label>
+          <input type="text" id="pubHookInput" maxlength="90" placeholder="e.g. Headphones lagakar sunna — aakhiri misra dil chhoo lega 🎧"
+            class="w-full px-3 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-base focus:border-[#8C3515] outline-none">
+        </div>
+
+        <!-- Tag Top 3 People (@handle) on Reel -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[10px] font-mono font-bold text-[#4C3525]">Tag Top 3 People on Reel (max 3 @handles)</span>
+            <span class="text-[9px] font-mono text-[#785D46]">Reel user_tags + @mentions</span>
+          </div>
+          <div class="grid grid-cols-3 gap-1.5">
+            <input type="text" id="pubTag1" maxlength="31" placeholder="@handle1" aria-label="Tag person 1"
+              class="w-full px-2 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-base sm:text-xs font-mono focus:border-[#8C3515] outline-none">
+            <input type="text" id="pubTag2" maxlength="31" placeholder="@handle2" aria-label="Tag person 2"
+              class="w-full px-2 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-base sm:text-xs font-mono focus:border-[#8C3515] outline-none">
+            <input type="text" id="pubTag3" maxlength="31" placeholder="@handle3" aria-label="Tag person 3"
+              class="w-full px-2 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-base sm:text-xs font-mono focus:border-[#8C3515] outline-none">
+          </div>
+          <div id="pubSuggestedHandles" class="flex flex-wrap gap-1"></div>
+        </div>
+
+        <!-- Live Trends & Learned Insights Summary -->
+        <div id="pubLearningInsights" class="hidden text-[10px] font-mono text-[#4C3525] bg-[#FFFDF8]/90 border border-[#C9A370] rounded-lg px-2.5 py-2 space-y-1"></div>
+      </div>
+
       <!-- Caption -->
       <div class="space-y-1">
-        <label for="pubCaption" class="block text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">Caption / Description</label>
-        <textarea id="pubCaption" rows="3" placeholder="Shayari caption & hashtags..."
+        <div class="flex items-center justify-between gap-2">
+          <label for="pubCaption" class="block text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">Caption / Description</label>
+          <span id="pubBestTimeBadge" class="text-[10px] font-mono text-[#785D46]"></span>
+        </div>
+        <textarea id="pubCaption" rows="4" placeholder="Shayari caption & hashtags..."
           class="w-full px-3 py-2 rounded-xl bg-[#FFFDF8] border border-[#C9A370] text-base leading-relaxed focus:border-[#8C3515] outline-none poetry-font"></textarea>
       </div>
 
@@ -1060,6 +1107,6 @@
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
   <script src="/static/app.js?v=15.1"></script>
-  <script src="/static/publish_ui.js?v=1.2"></script>
+  <script src="/static/publish_ui.js?v=2.0"></script>
 </body>
 </html>
