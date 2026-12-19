@@ -79,10 +79,15 @@
     "मचलना": "मचल्ना",
   };
 
+  const AUDITION_MODE_KEY = "mehfil_audition_mode_v1";
   let teachActiveWord = "";
   let teachActiveCtx = null;
   let teachScope = "all"; // "all" | "voice"
+  let auditionMode = "line"; // "word" | "line" (In Line default for poetic flow comparison)
   let auditionAudio = null;
+  let activeAuditionReqSeq = 0;
+  let activeAuditionAbort = null;
+  let activeAuditionChipEl = null;
   let activeSpeechRec = null;
   let isListeningMic = false;
   let confirmHideTimer = null;
@@ -513,9 +518,91 @@
   }
 
   // =========================================================================
-  // 3. Single-Word Audition ("Listen" & "Test Word")
+  // 3. Single-Word & In-Line Audition ("Listen", Per-Chip 🔊, & "Test Word")
   // =========================================================================
-  async function auditionWord({ displayWord, spokenOverride = "", voiceId = "", buttonEl = null }) {
+  function clearAuditionHighlight() {
+    if (activeAuditionChipEl) {
+      activeAuditionChipEl.classList.remove("is-auditioning");
+      activeAuditionChipEl = null;
+    }
+  }
+
+  function cancelActiveAudition() {
+    activeAuditionReqSeq++;
+    if (activeAuditionAbort) {
+      try { activeAuditionAbort.abort(); } catch {}
+      activeAuditionAbort = null;
+    }
+    if (auditionAudio) {
+      try {
+        auditionAudio.onended = null;
+        auditionAudio.onerror = null;
+        auditionAudio.pause();
+      } catch {}
+    }
+    clearAuditionHighlight();
+  }
+
+  function setAuditionMode(mode) {
+    auditionMode = mode === "word" ? "word" : "line";
+    const wordBtn = $("auditionModeWordBtn");
+    const lineBtn = $("auditionModeLineBtn");
+    if (wordBtn) wordBtn.setAttribute("aria-pressed", auditionMode === "word" ? "true" : "false");
+    if (lineBtn) lineBtn.setAttribute("aria-pressed", auditionMode === "line" ? "true" : "false");
+    try { localStorage.setItem(AUDITION_MODE_KEY, auditionMode); } catch {}
+  }
+
+  function resolveCandidateSpoken(candidate, voiceId) {
+    const vid = voiceId || getSelectedVoiceId();
+    const candText = nfc(typeof candidate === "string" ? candidate : candidate?.text);
+    if (!candText) return "";
+    // 1. Check user's taught lexicon (per-voice override -> global spokenHindi)
+    if (window.MehfilCrossSync && typeof window.MehfilCrossSync.resolveSpokenForWord === "function") {
+      const res = window.MehfilCrossSync.resolveSpokenForWord(candText, vid);
+      if (res && (res.source === "per_voice_override" || res.source === "learned_global") && res.spoken) {
+        return res.spoken;
+      }
+    }
+    // 2. For Urdu voices on Urdu chip text, speak Urdu directly unless overridden
+    if (isUrduVoice(vid) && isUrduScript(candText)) return candText;
+    // 3. Otherwise use accurate phonetic spokenHindi attached to the candidate
+    if (candidate && typeof candidate === "object" && candidate.spokenHindi) {
+      return nfc(candidate.spokenHindi);
+    }
+    // 4. Fallback through pre-synthesis pronunciation rules
+    const rulesRes = applyPronunciationRules(candText, vid, getActivePronunciationLexicon(), { provider: "plain" });
+    return rulesRes.plainText || candText;
+  }
+
+  function buildInLineAuditionText(candidate, ctx, voiceId) {
+    const vid = voiceId || getSelectedVoiceId();
+    const candSpoken = resolveCandidateSpoken(candidate, vid);
+    const candText = nfc(typeof candidate === "string" ? candidate : candidate?.text);
+    if (!ctx || !ctx.lineText) return candSpoken || candText;
+
+    // If editing Hinglish while synced Hindi pane has the matching line, substitute into Hindi line for cleanest Hindi voice flow
+    if (ctx.lang === "hinglish" && !isUrduVoice(vid)) {
+      const hiEl = $("convertedHindiText");
+      const hiLines = hiEl && hiEl.value ? hiEl.value.split(/\r?\n/) : [];
+      if (ctx.lineIdx >= 0 && ctx.lineIdx < hiLines.length) {
+        const hiWords = hiLines[ctx.lineIdx].trim().split(/\s+/).filter(Boolean);
+        if (ctx.wordIdx >= 0 && ctx.wordIdx < hiWords.length && candSpoken) {
+          const punctTrail = hiWords[ctx.wordIdx].match(/[।॥,.?!،؛۔؟]+$/)?.[0] || "";
+          hiWords[ctx.wordIdx] = candSpoken.endsWith(punctTrail) ? candSpoken : `${candSpoken}${punctTrail}`;
+          const joined = hiWords.join(" ");
+          return applyPronunciationRules(joined, vid, getActivePronunciationLexicon(), { provider: "plain" }).plainText || joined;
+        }
+      }
+    }
+
+    const relStart = Math.max(0, (ctx.start || 0) - (ctx.lineStart || 0));
+    const relEnd = Math.max(relStart, (ctx.end || relStart) - (ctx.lineStart || 0));
+    const replacementForVoice = (isUrduVoice(vid) && isUrduScript(candText)) ? candText : (candSpoken || candText);
+    const substitutedLine = ctx.lineText.slice(0, relStart) + replacementForVoice + ctx.lineText.slice(relEnd);
+    return applyPronunciationRules(substitutedLine, vid, getActivePronunciationLexicon(), { provider: "plain" }).plainText || substitutedLine;
+  }
+
+  async function auditionWord({ displayWord, spokenOverride = "", voiceId = "", buttonEl = null, chipEl = null, toastLabel = "" }) {
     const word = nfc(displayWord);
     const vid = voiceId || getSelectedVoiceId();
     const voiceLabel = getSelectedVoiceLabel();
@@ -523,13 +610,23 @@
     const { speed, pitch } = getSelectedSpeedPitch();
     if (!word && !spokenOverride) return null;
 
+    // Immediately cancel any previous audition so rapid chip comparisons stay snappy
+    cancelActiveAudition();
+    const reqSeq = activeAuditionReqSeq;
+    const abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
+    activeAuditionAbort = abortCtrl;
+
+    if (chipEl) {
+      activeAuditionChipEl = chipEl;
+      chipEl.classList.add("is-auditioning");
+    }
+
     // Unlock audio element synchronously inside user tap gesture before awaiting network fetch
     const player = ensureUnlockedAuditionAudio();
 
     let spokenToTest = nfc(spokenOverride);
     if (!spokenToTest) {
-      const resolved = applyPronunciationRules(word, vid, getActivePronunciationLexicon(), { provider: "plain" });
-      spokenToTest = resolved.plainText || word;
+      spokenToTest = resolveCandidateSpoken(word, vid) || word;
     }
 
     if (buttonEl) {
@@ -538,7 +635,7 @@
     }
 
     try {
-      const res = await fetch("/api/voice/preview-word", {
+      const fetchOpts = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -551,28 +648,42 @@
           pitch,
           pronunciation_lexicon: getActivePronunciationLexicon(),
         }),
-      });
+      };
+      if (abortCtrl) fetchOpts.signal = abortCtrl.signal;
+
+      const res = await fetch("/api/voice/preview-word", fetchOpts);
+      if (reqSeq !== activeAuditionReqSeq) return null;
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.detail || `Audio preview failed (HTTP ${res.status})`);
       }
       const data = await res.json();
+      if (reqSeq !== activeAuditionReqSeq) return null;
       const src = data.audio_data_url || (data.audio_url ? `${data.audio_url}?t=${Date.now()}` : "");
       if (!src) throw new Error("No audio returned from voice preview");
 
       player.pause();
       player.currentTime = 0;
       player.src = src;
+      player.onended = () => {
+        if (reqSeq === activeAuditionReqSeq) clearAuditionHighlight();
+      };
+      player.onerror = () => {
+        if (reqSeq === activeAuditionReqSeq) clearAuditionHighlight();
+      };
       if (typeof player.load === "function") player.load();
       await player.play();
 
+      const labelText = toastLabel || spokenToTest;
       const live = $("editorImeLiveStatus");
-      if (live) live.textContent = `Playing ${spokenToTest} in ${voiceLabel}`;
+      if (live) live.textContent = `Playing ${labelText} in ${voiceLabel}`;
       if (typeof window.showFavToast === "function") {
-        window.showFavToast(`🔊 ${voiceLabel}: ${spokenToTest}`, true);
+        window.showFavToast(`🔊 ${voiceLabel}: ${labelText}`, true);
       }
       return data;
     } catch (err) {
+      if (err && err.name === "AbortError") return null;
+      if (reqSeq === activeAuditionReqSeq) clearAuditionHighlight();
       const msg = `Preview unavailable: ${err.message || err}`;
       setTeachStatus(msg, true);
       if (typeof window.showErrorToast === "function") {
@@ -585,6 +696,35 @@
         buttonEl.classList.remove("is-loading");
       }
     }
+  }
+
+  function auditionCandidate({ candidate, ctx, chipEl = null, buttonEl = null }) {
+    if (!candidate) return null;
+    const vid = getSelectedVoiceId();
+    const candText = nfc(typeof candidate === "string" ? candidate : candidate.text);
+    if (!candText) return null;
+
+    if (auditionMode === "line" && ctx && ctx.lineText) {
+      const spokenLine = buildInLineAuditionText(candidate, ctx, vid);
+      return auditionWord({
+        displayWord: candText,
+        spokenOverride: spokenLine,
+        voiceId: vid,
+        chipEl,
+        buttonEl,
+        toastLabel: `${candText} (In Line)`,
+      });
+    }
+
+    const spokenSingle = resolveCandidateSpoken(candidate, vid);
+    return auditionWord({
+      displayWord: candText,
+      spokenOverride: spokenSingle,
+      voiceId: vid,
+      chipEl,
+      buttonEl,
+      toastLabel: candText,
+    });
   }
 
   // =========================================================================
@@ -1032,6 +1172,18 @@
       });
     }
 
+    // Predictive Bar: "Word" vs "In Line" audition toggle (mousedown preventDefault keeps textarea focus)
+    const modeWordBtn = $("auditionModeWordBtn");
+    const modeLineBtn = $("auditionModeLineBtn");
+    if (modeWordBtn) {
+      modeWordBtn.addEventListener("mousedown", (e) => e.preventDefault());
+      modeWordBtn.addEventListener("click", () => setAuditionMode("word"));
+    }
+    if (modeLineBtn) {
+      modeLineBtn.addEventListener("mousedown", (e) => e.preventDefault());
+      modeLineBtn.addEventListener("click", () => setAuditionMode("line"));
+    }
+
     // Predictive Bar: "Teach Pronunciation"
     const teachBtn = $("predictTeachBtn");
     if (teachBtn) {
@@ -1133,11 +1285,22 @@
     closeTeachDrawer,
     openPronunciationBank,
     auditionWord,
+    auditionCandidate,
+    cancelActiveAudition,
+    setAuditionMode,
+    getAuditionMode: () => auditionMode,
     startSpeakToTeach,
     stopSpeakToTeach,
   };
 
   document.addEventListener("DOMContentLoaded", () => {
+    try {
+      const savedMode = localStorage.getItem(AUDITION_MODE_KEY);
+      auditionMode = savedMode === "word" ? "word" : "line";
+    } catch {
+      auditionMode = "line";
+    }
+    setAuditionMode(auditionMode);
     bindTrainerEvents();
     renderPronunciationBankList();
   });

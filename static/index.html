@@ -36,7 +36,7 @@
       }
     }
   </script>
-  <link rel="stylesheet" href="/static/style.css?v=15.4">
+  <link rel="stylesheet" href="/static/style.css?v=15.5">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -231,23 +231,35 @@
 
         <!-- PANEL 1: EXPANDED POEM EDITOR + PREDICTIVE SUGGESTIONS + TEACH DRAWER + COLLAPSIBLE VIRTUAL KEYBOARD -->
         <div id="composerTextPanel" class="flex flex-col gap-2.5 flex-1">
-          <!-- Cursor-Based Predictive Words Bar (Always visible when toggled ON — zero layout jump) -->
-          <div id="predictiveSuggestionBar" class="predict-bar" role="region" aria-label="Predictive Words and Spelling Suggestions">
-            <div class="predict-scroll-track">
-              <span id="predictActiveWordBadge" class="predict-word-badge hidden">Word</span>
-              <div id="predictWordActions" class="predict-word-actions hidden" role="group" aria-label="Word pronunciation actions">
-                <button type="button" id="predictListenBtn" class="predict-act-btn" title="Hear how the active voice agent pronounces this word">
+          <!-- Cursor-Based Predictive Words Bar: Permanently Pinned Controls + Horizontally Scrollable Multi-Option Audition Rail -->
+          <div id="predictiveSuggestionBar" class="predict-bar" role="region" aria-label="Predictive Words and Pronunciation Audition Bar">
+            <!-- Pinned Non-Scrolling Active-Word Control Strip (Never scrolls away or jumps vertically) -->
+            <div id="predictPinnedStrip" class="predict-pinned-strip">
+              <span id="predictActiveWordBadge" class="predict-word-badge is-idle">Word: —</span>
+              <div id="predictWordActions" class="predict-word-actions is-idle" role="group" aria-label="Active word pronunciation controls">
+                <button type="button" id="predictListenBtn" class="predict-act-btn" title="Hear how the active voice agent pronounces the selected word">
                   <span aria-hidden="true">🔊</span><span>Listen</span>
                 </button>
                 <button type="button" id="predictTeachBtn" aria-expanded="false" aria-controls="teachPronunciationDrawer"
-                  class="predict-act-btn predict-act-btn--teach" title="Teach voice agents how to pronounce this word without changing the poem spelling">
+                  class="predict-act-btn predict-act-btn--teach" title="Teach voice agents how to pronounce this word without changing poem spelling">
                   <span aria-hidden="true">🎓</span><span>Teach</span>
                 </button>
               </div>
-              <span id="predictEmptyHint" class="predict-empty-hint">Place cursor on or select any word for spelling suggestions</span>
-              <div id="predictChipList" class="predict-chip-list" role="group" aria-label="Suggested word replacements"></div>
+              <div class="predict-audition-mode" role="group" aria-label="Option audition mode" title="Audition options as a single word or inside your current poem line">
+                <button type="button" id="auditionModeWordBtn" aria-pressed="false" class="predict-mode-pill">Word</button>
+                <button type="button" id="auditionModeLineBtn" aria-pressed="true" class="predict-mode-pill">In Line</button>
+              </div>
             </div>
-            <span class="text-[10px] font-mono text-[#785D46] hidden md:inline shrink-0 pl-1.5 border-l border-[#C9A370]/60" title="Keyboard shortcuts for top 5 suggestions">Alt+1–5</span>
+
+            <!-- Dedicated Single-Row Horizontally Scrollable Multi-Option Rail -->
+            <div id="predictScrollShell" class="predict-scroll-shell">
+              <button type="button" id="predictScrollLeftBtn" aria-label="Scroll options left" class="predict-scroll-arrow hidden">‹</button>
+              <div id="predictScrollRail" class="predict-scroll-rail">
+                <span id="predictEmptyHint" class="predict-empty-hint">Place cursor on or select any word for language-matched options</span>
+                <div id="predictChipList" class="predict-chip-list" role="group" aria-label="Scrollable word and cadence options"></div>
+              </div>
+              <button type="button" id="predictScrollRightBtn" aria-label="Scroll options right" class="predict-scroll-arrow hidden">›</button>
+            </div>
           </div>
 
           <!-- Inline "Teach Pronunciation" Drawer (compact, never blocks poem textarea) -->
@@ -1196,9 +1208,9 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script src="/static/app.js?v=15.6"></script>
-  <script src="/static/editor_keyboard_ime.js?v=1.3"></script>
-  <script src="/static/pronunciation_trainer.js?v=1.1"></script>
+  <script src="/static/app.js?v=15.7"></script>
+  <script src="/static/editor_keyboard_ime.js?v=1.4"></script>
+  <script src="/static/pronunciation_trainer.js?v=1.2"></script>
   <script src="/static/publish_ui.js?v=2.2"></script>
 </body>
 </html>

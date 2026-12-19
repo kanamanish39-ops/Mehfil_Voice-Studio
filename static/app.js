@@ -1917,7 +1917,7 @@ function onRawScriptChanged(text) {
   }
   const hgBox = document.getElementById("convertedHinglishText");
   if (hgBox && !manualConvertedEdits.hinglish) {
-    hgBox.value = text || "";
+    hgBox.value = sanitizeTextForHinglishBox(text || "");
   }
   syncVoiceEngineToActiveScript({ render: true });
   syncIlluminatedCoupletCard();
@@ -1928,13 +1928,22 @@ function onRawScriptChanged(text) {
   }, 160);
 }
 
+function sanitizeTextForHinglishBox(text) {
+  const s = String(text || "");
+  if (!/[\u0900-\u097F\u0600-\u06FF]/.test(s)) return s;
+  if (!window.MehfilCrossSync || typeof window.MehfilCrossSync.ensureStrictScript !== "function") {
+    return s.replace(/[\u0900-\u097F\u0600-\u06FF]+/g, "").replace(/\s{2,}/g, " ");
+  }
+  return s.replace(/[\u0900-\u097F\u0600-\u06FF]+/g, (tok) => window.MehfilCrossSync.ensureStrictScript(tok, "hinglish") || "");
+}
+
 async function transliterateHinglishNow(explicitText = null) {
   const rawEl = document.getElementById("rawInput");
   const text = explicitText !== null ? explicitText : (rawEl ? rawEl.value : "");
   if (!isHinglishInputText(text)) return null;
 
   const hgBox = document.getElementById("convertedHinglishText");
-  if (hgBox && !manualConvertedEdits.hinglish) hgBox.value = text;
+  if (hgBox && !manualConvertedEdits.hinglish) hgBox.value = sanitizeTextForHinglishBox(text);
 
   const seq = ++transliterateReqSeq;
   try {
