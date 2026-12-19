@@ -17,7 +17,7 @@ Replaces artificial formant-warping / EQ accent fakery with authentic:
 
 import re
 import unicodedata
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from backend.hinglish_master_vocab import convert_hinglish_to_devanagari
 from backend.processor import (
@@ -654,6 +654,7 @@ def prepare_professional_reading(
     text: str,
     voice_meta: Dict[str, Any],
     is_misra_e_sani: bool = False,
+    protected_terms: Optional[List[str]] = None,
 ) -> Tuple[str, List[Dict[str, str]]]:
     """
     Master Professional Hindi/Urdu/Hinglish Reader Engine (< 2ms RAM latency).
@@ -669,11 +670,43 @@ def prepare_professional_reading(
     from backend.phonetic_trainer import compile_phonetics_for_model, select_compiler_for_voice
     from backend.universal_phonetics import apply_universal_word_fixes
 
-    ram_line, ram_phonetics, _ = apply_zero_latency_phonetics(text, voice_meta)
+    compiler_key = select_compiler_for_voice(voice_meta)
+    allow_dev_shields = compiler_key not in ("en_in_roman", "ur_script")
+
+    # Shield explicit user-taught / syllable-break terms BEFORE RAM/compiler rewrites (Hindi/Indic/XTTS only)
+    shields: List[Tuple[str, str]] = []
+    work_text = unicodedata.normalize("NFC", text)
+    if allow_dev_shields and protected_terms:
+        uniq_terms = sorted(
+            {unicodedata.normalize("NFC", str(t).strip()) for t in protected_terms if str(t or "").strip()},
+            key=len,
+            reverse=True,
+        )
+        for term in uniq_terms:
+            if not re.search(r"[\u0900-\u097F]", term):
+                continue
+            token_re = re.compile(
+                r"(?<![\u0900-\u097F\w])" + re.escape(term) + r"(?![\u0900-\u097F\w])"
+            )
+            if token_re.search(work_text):
+                placeholder = f"\uE0FF{chr(0xE100 + len(shields))}\uE0FE"
+                shields.append((placeholder, term))
+                work_text = token_re.sub(lambda _m, ph=placeholder: ph, work_text)
+
+    ram_line, ram_phonetics, _ = apply_zero_latency_phonetics(work_text, voice_meta)
     fixed_line, user_phonetics = apply_universal_word_fixes(ram_line)
     applied_phonetics = list(ram_phonetics) + list(user_phonetics)
 
-    compiler_key = select_compiler_for_voice(voice_meta)
+    # Also shield any newly injected user_phonetics Devanagari forms from compiler overwrites
+    if allow_dev_shields and user_phonetics:
+        for uf in user_phonetics:
+            u_pron = unicodedata.normalize("NFC", str(uf.get("pronunciation") or "").strip())
+            if u_pron and re.search(r"[\u0900-\u097F]", u_pron):
+                token_re = re.compile(r"(?<![\u0900-\u097F\w])" + re.escape(u_pron) + r"(?![\u0900-\u097F\w])")
+                if token_re.search(fixed_line):
+                    placeholder = f"\uE0FF{chr(0xE100 + len(shields))}\uE0FE"
+                    shields.append((placeholder, u_pron))
+                    fixed_line = token_re.sub(lambda _m, ph=placeholder: ph, fixed_line)
 
     if compiler_key == "en_in_roman":
         script_type = "hinglish"
@@ -691,8 +724,7 @@ def prepare_professional_reading(
     elif compiler_key == "xtts_v2":
         script_type = "hindi"
         hindi_buf, _ = compile_phonetics_for_model(fixed_line, voice_meta, effective_engine="XTTS-v2-Clone", is_misra_e_sani=is_misra_e_sani)
-        hindi_buf = apply_hindi_broadcast_talaffuz(hindi_buf, for_xtts=True)
-        spoken, _ = compile_phonetics_for_model(hindi_buf, voice_meta, effective_engine="XTTS-v2-Clone", is_misra_e_sani=is_misra_e_sani)
+        spoken = apply_hindi_broadcast_talaffuz(hindi_buf, for_xtts=True)
     elif compiler_key == "hi_in_jay":
         script_type = "hindi"
         hindi_buf, _ = compile_phonetics_for_model(fixed_line, {"id": "hi-IN-MadhurNeural"}, is_misra_e_sani=is_misra_e_sani)
@@ -702,6 +734,10 @@ def prepare_professional_reading(
         script_type = "hindi"
         hindi_buf, _ = compile_phonetics_for_model(fixed_line, voice_meta, is_misra_e_sani=is_misra_e_sani)
         spoken = apply_hindi_broadcast_talaffuz(hindi_buf, for_xtts=False)
+
+    # Restore shielded taught pronunciations / syllable-break tokens verbatim
+    for placeholder, orig_term in shields:
+        spoken = spoken.replace(placeholder, orig_term)
 
     spoken = apply_breath_phrasing_and_closure(
         spoken,

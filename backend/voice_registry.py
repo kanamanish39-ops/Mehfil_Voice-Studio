@@ -37,6 +37,8 @@ _LOCAL_INDIC_CLOUD_FALLBACKS: Dict[str, Dict[str, str]] = {
     "veena-agastya": {"synthesis_voice_id": "hi-IN-MadhurNeural", "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_sahityik"},
     "svara-hi-male": {"synthesis_voice_id": "hi-IN-MadhurNeural", "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_sahityik"},
     "svara-hi-female": {"synthesis_voice_id": "hi-IN-SwaraNeural", "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_sahityik"},
+    "svara-en-in-male": {"synthesis_voice_id": "en-IN-PrabhatNeural", "locale": "en-IN", "language": "Hinglish", "compiler": "en_in_roman"},
+    "svara-en-in-female": {"synthesis_voice_id": "en-IN-NeerjaNeural", "locale": "en-IN", "language": "Hinglish", "compiler": "en_in_roman"},
     "svara-en-male": {"synthesis_voice_id": "en-IN-PrabhatNeural", "locale": "en-IN", "language": "Hinglish", "compiler": "en_in_roman"},
     "svara-en-female": {"synthesis_voice_id": "en-IN-NeerjaNeural", "locale": "en-IN", "language": "Hinglish", "compiler": "en_in_roman"},
 }
@@ -984,17 +986,24 @@ def is_cache_stale(cache_data: Dict[str, Any], max_age_hours: int = 24) -> bool:
         return True
 
 def save_voices_to_cache(data: Dict[str, Any]):
-    """Persists Indian voice catalog to data/voices_cache.json."""
+    """Persists Indian voice catalog to data/voices_cache.json atomically."""
+    tmp_file = CACHE_FILE.with_name(f".{CACHE_FILE.name}.{os.getpid()}.tmp")
     try:
+        CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
         serializable = {
             "last_updated": data["last_updated"],
             "total_count": data["total_count"],
             "voices": data["voices"]
         }
-        with open(CACHE_FILE, "w", encoding="utf-8") as f:
+        with open(tmp_file, "w", encoding="utf-8") as f:
             json.dump(serializable, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_file, CACHE_FILE)
     except Exception as e:
         print(f"⚠️ Error writing voice cache: {e}")
+        try:
+            tmp_file.unlink(missing_ok=True)
+        except Exception:
+            pass
 
 # Global memory cache
 _VOICE_REGISTRY_STATE: Optional[Dict[str, Any]] = None
@@ -1012,9 +1021,14 @@ async def get_all_voices(force_refresh: bool = False) -> Dict[str, Any]:
     cached = load_voices_from_cache()
     if not force_refresh and cached and not is_cache_stale(cached) and len(cached.get("voices", [])) > 5:
         voices_list = [v for v in cached.get("voices", []) if v.get("id") not in REMOVED_TWIN_IDS]
+        cached_jay = next((v for v in voices_list if v.get("id") == "jay-poetic-ai"), None)
         jay_entry = CURATED_POETIC_METADATA["jay-poetic-ai"].copy()
         jay_entry["id"] = "jay-poetic-ai"
-        jay_entry["synthesis_voice_id"] = "jay-poetic-ai"
+        cached_synth = str((cached_jay or {}).get("synthesis_voice_id") or "").strip()
+        if cached_synth and cached_synth != "jay-poetic-ai":
+            jay_entry["synthesis_voice_id"] = cached_synth
+        else:
+            jay_entry["synthesis_voice_id"] = CURATED_POETIC_METADATA["jay-poetic-ai"]["synthesis_voice_id"]
         normalize_voice_metadata(jay_entry)
 
         found = False
@@ -1213,13 +1227,62 @@ async def generate_voice_preview(
     rate_offset = int(vp_sig.get("rate_offset", voice_meta.get("rate_offset", voice_meta.get("base_rate", 0))) or 0)
     pitch_offset = int(vp_sig.get("pitch_offset", voice_meta.get("pitch_offset", voice_meta.get("base_pitch", 0))) or 0)
 
+    # Incorporate active self-learning deltas from rhythmic_learner / jay_learner when tuned
+    manual_speed_adj = 1.00
+    manual_pitch_adj = 0
+    if (voice_meta.get("id") == "jay-poetic-ai") or (actual_voice == "jay-poetic-ai"):
+        try:
+            from backend.jay_learner import DEFAULT_STYLE_PROFILES, jay_instance
+
+            _j_rate, _j_pitch, _, _, _, _ = jay_instance.get_style_prosody(safe_emotion, is_misra_e_sani=False, intensity_key=safe_intensity)
+            _d_prof = DEFAULT_STYLE_PROFILES.get(safe_emotion, DEFAULT_STYLE_PROFILES["neutral"])
+            rate_offset += (_j_rate - int(_d_prof.get("line1_rate", -1)))
+            pitch_offset += (_j_pitch - int(_d_prof.get("line1_pitch", 1)))
+        except Exception:
+            pass
+    else:
+        try:
+            from backend.rhythmic_learner import DEFAULT_VOICE_PROFILE, get_voice_learned_profile
+
+            r_prof = get_voice_learned_profile(voice_id)
+            if int(r_prof.get("sample_count", 0) or 0) > 0:
+                sp_bias = max(-0.08, min(0.08, float(r_prof.get("speed_bias", 0.0) or 0.0)))
+                manual_speed_adj = max(0.85, min(1.15, 1.00 + sp_bias))
+                m1_delta = round(float(r_prof.get("m1_pitch_bias", DEFAULT_VOICE_PROFILE["m1_pitch_bias"])) - DEFAULT_VOICE_PROFILE["m1_pitch_bias"])
+                manual_pitch_adj = max(-2, min(2, int(m1_delta)))
+        except Exception:
+            pass
+
     sample_text = get_emotion_sample_line(safe_emotion)
+    from backend.pronunciation_engine import apply_pronunciation_rules
+
+    pron_prev = apply_pronunciation_rules(
+        display_text=sample_text,
+        voice_id=voice_id,
+        lexicon_entries=None,
+        provider="plain",
+        include_curated_defaults=True,
+    )
+    sample_spoken_in = pron_prev["plain_text"] or sample_text
+    if voice_meta.get("id") == "jay-poetic-ai":
+        try:
+            from backend.jay_learner import jay_instance
+            sample_spoken_in = jay_instance.apply_talaffuz(sample_spoken_in)
+        except Exception:
+            pass
+    protected_prev = [
+        r["spoken"] for r in (pron_prev.get("applied_rules") or [])
+        if r.get("spoken") and (r.get("source") in ("user_per_voice", "user_global") or r.get("mode") in ("syllable_break", "soft_breath"))
+    ]
+
     prosody = compute_emotion_prosody(
         emotion_key=safe_emotion,
         intensity_key=safe_intensity,
         is_misra_e_sani=False,
         base_rate=rate_offset,
-        base_pitch=pitch_offset
+        base_pitch=pitch_offset,
+        manual_speed=manual_speed_adj,
+        manual_pitch=manual_pitch_adj,
     )
     final_pitch = prosody.final_pitch
     rate_str = prosody.rate_str
@@ -1238,10 +1301,11 @@ async def generate_voice_preview(
             raise ValueError("XTTS-v2 not installed in active venv")
         using_xtts = True
         prepare_meta["use_xtts"] = True
-        text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)
+        text_to_speak, _ = prepare_professional_reading(sample_spoken_in, prepare_meta, protected_terms=protected_prev)
         text_to_speak = _prepare_xtts_terminal_text(text_to_speak)
         slug = prepare_meta.get("slug", "dhruv")
-        raw_seg = synthesize_with_xtts_clone(
+        raw_seg = await asyncio.to_thread(
+            synthesize_with_xtts_clone,
             text=text_to_speak,
             latent_slug=slug,
             wav_path=get_conditioned_voice_path(prepare_meta.get("id", slug)),
@@ -1260,7 +1324,7 @@ async def generate_voice_preview(
             logger.info("Local Indic GGUF unavailable for preview '%s'; routing -> %s", voice_id, actual_voice)
         else:
             family = "veena" if engine == "local_veena" else "svara"
-            text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)
+            text_to_speak, _ = prepare_professional_reading(sample_spoken_in, prepare_meta, protected_terms=protected_prev)
             raw_seg = await asyncio.to_thread(
                 synthesize_with_local_indic_llm,
                 family=family,
@@ -1270,20 +1334,23 @@ async def generate_voice_preview(
             )
     elif engine == "azure_speech":
         from backend.tts_engine import synthesize_phrase_azure_tts
-        text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)
-        raw_seg = synthesize_phrase_azure_tts(
+        text_to_speak, _ = prepare_professional_reading(sample_spoken_in, prepare_meta, protected_terms=protected_prev)
+        ssml_prev_res = apply_pronunciation_rules(text_to_speak, voice_id=voice_id, provider="ssml", include_curated_defaults=True)
+        raw_seg = await asyncio.to_thread(
+            synthesize_phrase_azure_tts,
             text=text_to_speak,
             voice=actual_voice,
             rate_str=rate_str,
             pitch_str=pitch_str,
             volume_str=vol_str,
+            ssml_body=ssml_prev_res.get("ssml_text"),
         )
 
     if raw_seg is None:
         if prepare_meta.get("id") == "jay-poetic-ai" and actual_voice == "jay-poetic-ai":
             actual_voice = "hi-IN-MadhurNeural"
             prepare_meta["synthesis_voice_id"] = actual_voice
-        text_to_speak, _ = prepare_professional_reading(sample_text, prepare_meta)
+        text_to_speak, _ = prepare_professional_reading(sample_spoken_in, prepare_meta, protected_terms=protected_prev)
 
         audio_bytes = bytearray()
         try:
@@ -1309,7 +1376,9 @@ async def generate_voice_preview(
         if not audio_bytes:
             raise RuntimeError(f"Edge-TTS preview returned empty audio for {actual_voice}")
 
-        raw_seg = AudioSegment.from_file(io.BytesIO(audio_bytes), format="mp3")
+        from backend.tts_engine import standardize_pcm_44100_mono
+
+        raw_seg = standardize_pcm_44100_mono(audio_bytes, input_format="mp3")
 
     from backend.emotion_engine import apply_emotion_dsp
     processed = raw_seg.set_frame_rate(44100).set_channels(1)

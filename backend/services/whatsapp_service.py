@@ -14,6 +14,7 @@ Security & Guardrails:
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import time
@@ -26,6 +27,7 @@ from backend.services.security_logger import redact_sensitive_text
 from backend.services.supabase_service import save_post_record
 
 DEFAULT_WHATSAPP_GATEWAY_URL = "https://gate.whapi.cloud"
+_log = logging.getLogger("mehfil.whatsapp_service")
 MAX_WHATSAPP_CHANNEL_VIDEO_BYTES = 16 * 1024 * 1024  # 16 MB WhatsApp Channel video limit
 _NEWSLETTER_JID_RE = re.compile(r"^[A-Za-z0-9._-]{4,64}@newsletter$")
 
@@ -63,10 +65,6 @@ def _whatsapp_base_url() -> str:
 
 def _whatsapp_token() -> str:
     return _env("WHATSAPP_GATEWAY_TOKEN")
-
-
-def _whatsapp_instance_id() -> str:
-    return _env("WHATSAPP_INSTANCE_ID")
 
 
 def _default_channel_jid() -> str:
@@ -199,6 +197,7 @@ def publish_whatsapp_channel_video(
     profile_id: Optional[str] = None,
     script_text: str = "",
     title: str = "",
+    _skip_post_record: bool = False,
 ) -> Dict[str, Any]:
     """
     Validates a caller-owned Cloudflare R2 9:16 MP4 (`< 16 MB`) and broadcasts it
@@ -325,7 +324,7 @@ def publish_whatsapp_channel_video(
 
     message_id = _extract_message_id(resp_data)
 
-    if profile_id:
+    if profile_id and not _skip_post_record:
         try:
             save_post_record(
                 user_id=profile_id,
@@ -339,8 +338,8 @@ def publish_whatsapp_channel_video(
                 ig_media_id=f"wa:{message_id or 'broadcast'}",
                 permalink=None,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            _log.warning("WhatsApp video post history save skipped: %s", redact_sensitive_text(str(exc)))
 
     return {
         "ok": True,
@@ -437,6 +436,11 @@ def publish_whatsapp_channel_growth(
     All media URLs must belong strictly to caller-owned Cloudflare R2 prefix.
     """
     fmt = (broadcast_format or "video_only").strip().lower()
+    format_aliases = {
+        "status_image_and_text": "status_image_text",
+        "video_and_text": "video_text",
+    }
+    fmt = format_aliases.get(fmt, fmt)
     if fmt == "video_only":
         return publish_whatsapp_channel_video(
             video_url=video_url,
@@ -490,9 +494,10 @@ def publish_whatsapp_channel_growth(
         vid_res = publish_whatsapp_channel_video(
             video_url=video_url,
             caption=caption,
-            profile_id=None,
+            profile_id=profile_id,
             script_text=script_text,
             title=title,
+            _skip_post_record=True,
         )
         primary_msg_id = str(vid_res.get("messageId") or "")
         used_media_url = (video_url or "").strip()
@@ -515,7 +520,7 @@ def publish_whatsapp_channel_growth(
             )
             text_msg_id = _extract_message_id(txt_resp)
 
-    if profile_id:
+    if profile_id and not _skip_post_record:
         try:
             save_post_record(
                 user_id=profile_id,
@@ -531,8 +536,8 @@ def publish_whatsapp_channel_growth(
                 bucket=bucket,
                 challenge_meta=challenge_meta,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            _log.warning("WhatsApp broadcast post history save skipped: %s", redact_sensitive_text(str(exc)))
 
     return {
         "ok": True,

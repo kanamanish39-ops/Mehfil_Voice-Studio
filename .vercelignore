@@ -1,0 +1,36 @@
+# Local virtual environments
+.venv/
+venv/
+env/
+
+# Local ML / RVC models, weights, latents & local-only runtime state
+tools/
+data/rvc_models/
+data/saas_local_store.json
+data/agent_style_memory.json
+data/voice_latents/
+data/conditioned_voices/
+data/previews/
+
+# Backups, tests, logs, scratch & bytecode
+backups/
+tests/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+exports/
+static/output/
+scratch/
+.system_generated/
+*.log
+
+# Local secrets & dev tooling config
+.env
+.env.*
+!.env.example
+run_server.bat
+pyrefly.toml
+README.md
+.DS_Store
+Thumbs.db

@@ -373,16 +373,6 @@ def is_latin_or_hinglish(text: str) -> bool:
     """Returns True if the text contains Latin/Roman alphabet characters."""
     return bool(LATIN_REGEX.search(text))
 
-def pre_process_hinglish_poetics(text: str) -> str:
-    """
-    Substitutes high-frequency poetic Hinglish words with authentic Devanagari
-    before calling general transliteration so meter and nuqtas are preserved.
-    """
-    processed = text
-    for pattern, replacement in COMPILED_HINGLISH_PATTERNS:
-        processed = pattern.sub(replacement, processed)
-    return processed
-
 def apply_urdu_talaffuz_dictionary(text: str) -> str:
     """
     Applies authentic Urdu/Hindi talaffuz and nuqta corrections.
@@ -407,38 +397,6 @@ def transliterate_to_devanagari(text: str) -> str:
     from backend.hinglish_master_vocab import convert_hinglish_to_devanagari
     converted = convert_hinglish_to_devanagari(text)
     return normalize_nuqtas(apply_urdu_talaffuz_dictionary(converted))
-
-# Crikk-Style 12-Emotion Profiles & Poet Reciter Styles (अंदाज़-ए-बयाँ)
-from backend.emotion_engine import EMOTION_PROFILES as POET_RECITER_STYLES, compute_emotion_prosody
-
-def compute_line_prosody(
-    style_key: str,
-    is_misra_e_sani: bool,
-    manual_speed: Optional[float] = None,
-    manual_pitch: Optional[int] = None,
-    intensity_key: str = "balanced"
-) -> tuple[int, int, str, str]:
-    """
-    Combines reciter style/emotion preset with intensity scaling and manual speed/pitch offsets,
-    strictly clamped within the neural safe-zone (rate: [-18%, +15%], pitch: [-6Hz, +6Hz]).
-    Formats edge-tts parameters with explicit leading signs: f"{rate:+d}%" and f"{pitch:+d}Hz".
-    """
-    final_rate, final_pitch, rate_str, pitch_str, _, _ = compute_emotion_prosody(
-        emotion_key=style_key,
-        intensity_key=intensity_key,
-        is_misra_e_sani=is_misra_e_sani,
-        manual_speed=manual_speed,
-        manual_pitch=manual_pitch
-    )
-    return final_rate, final_pitch, rate_str, pitch_str
-
-def apply_dsp_time_stretch(segment: AudioSegment, stretch_ratio: float) -> AudioSegment:
-    """Clean transparent pass-through: avoids artificial time-stretch artifacts."""
-    return segment
-
-def apply_studio_vocal_mastering(segment: AudioSegment) -> AudioSegment:
-    """Clean transparent pass-through: removes aggressive EQ and dynamic compression."""
-    return segment
 
 def parse_into_recitation_units(formatted_text: str, is_auto_format: bool = True) -> list[dict]:
     """

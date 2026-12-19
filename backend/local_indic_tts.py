@@ -153,12 +153,15 @@ def get_locked_veena_speakers() -> tuple[str, ...]:
 
 
 def is_local_indic_tts_available() -> bool:
-    """Checks whether torch, llama_cpp and snac are installed in the active Python environment."""
+    """Checks whether torch, llama_cpp, snac, soundfile, transformers, and huggingface_hub are installed."""
     if torch is None:
         return False
     try:
         import llama_cpp  # noqa: F401
         import snac  # noqa: F401
+        import soundfile  # noqa: F401
+        import transformers  # noqa: F401
+        import huggingface_hub  # noqa: F401
         return True
     except Exception:
         return False

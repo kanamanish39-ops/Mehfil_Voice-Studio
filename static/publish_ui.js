@@ -263,7 +263,7 @@
     const fbStatus = $("pubFbStatus");
     const fbChk = $("pubDestFb");
     if (fbCard) fbCard.classList.toggle("hidden", !fbReady);
-    if (fbStatus && fbReady) fbStatus.textContent = authState.facebook.page_name || "Connected Page";
+    if (fbStatus && fbReady) fbStatus.textContent = authState.facebook.pageName || authState.facebook.page_name || "Connected Page";
     if (fbChk && !fbReady) fbChk.checked = false;
 
     updateSubmitButtonLabel();
@@ -832,7 +832,14 @@
     });
 
     const params = new URLSearchParams(window.location.search);
-    if (params.has("ig_connected") || params.has("yt_connected") || params.has("ig_error") || params.has("yt_error")) {
+    if (
+      params.has("ig_connected") ||
+      params.has("ig_login") ||
+      params.has("yt_connected") ||
+      params.has("ig_error") ||
+      params.has("ig_auth_error") ||
+      params.has("yt_error")
+    ) {
       openPublishDialog();
     }
   }

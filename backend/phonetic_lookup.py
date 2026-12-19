@@ -5,7 +5,9 @@ with local disk caching in data/phonetics_cache.json, and compiles IPA into TTS-
 """
 
 import json
+import os
 import re
+import threading
 import urllib.parse
 import unicodedata
 from pathlib import Path
@@ -21,46 +23,57 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 # In-memory and disk cache
 _PHONETICS_CACHE: Dict[str, Dict[str, Any]] = {}
+_CACHE_LOCK = threading.RLock()
 
 def load_phonetics_cache() -> Dict[str, Dict[str, Any]]:
     global _PHONETICS_CACHE
-    if _PHONETICS_CACHE:
+    with _CACHE_LOCK:
+        if _PHONETICS_CACHE:
+            return _PHONETICS_CACHE
+        if CACHE_FILE.exists():
+            try:
+                with open(CACHE_FILE, "r", encoding="utf-8") as f:
+                    _PHONETICS_CACHE = json.load(f)
+                    return _PHONETICS_CACHE
+            except Exception as e:
+                print(f"⚠️ Phonetics cache load error: {e}")
+                _PHONETICS_CACHE = {}
         return _PHONETICS_CACHE
-    if CACHE_FILE.exists():
-        try:
-            with open(CACHE_FILE, "r", encoding="utf-8") as f:
-                _PHONETICS_CACHE = json.load(f)
-                return _PHONETICS_CACHE
-        except Exception:
-            _PHONETICS_CACHE = {}
-    return _PHONETICS_CACHE
 
 def save_phonetics_cache():
-    try:
-        with open(CACHE_FILE, "w", encoding="utf-8") as f:
-            json.dump(_PHONETICS_CACHE, f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        print(f"⚠️ Phonetics cache save error: {e}")
+    with _CACHE_LOCK:
+        CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp_file = CACHE_FILE.with_name(f".{CACHE_FILE.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                json.dump(_PHONETICS_CACHE, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_file, CACHE_FILE)
+        except Exception as e:
+            print(f"⚠️ Phonetics cache save error: {e}")
+            try:
+                tmp_file.unlink(missing_ok=True)
+            except Exception:
+                pass
 
 # Pre-seeded common poetic words IPA dictionary
 BUILTIN_POETIC_IPA: Dict[str, Tuple[str, str]] = {
     "raaz": ("/raːz/", "राज़"),
     "राज़": ("/raːz/", "राज़"),
     "راز": ("/raːz/", "राज़"),
-    "waqt": ("/ʋəqt̪/", "वक़्त्"),
-    "वक़्त": ("/ʋəqt̪/", "वक़्त्"),
-    "وقت": ("/ʋəqt̪/", "वक़्त्"),
-    "ishq": ("/ɪʃq/", "इश्क़्"),
-    "इश्क़": ("/ɪʃq/", "इश्क़्"),
-    "عشق": ("/ɪʃq/", "इश्क़्"),
+    "waqt": ("/ʋəqt̪/", "वक़्त"),
+    "वक़्त": ("/ʋəqt̪/", "वक़्त"),
+    "وقت": ("/ʋəqt̪/", "वक़्त"),
+    "ishq": ("/ɪʃq/", "इश्क़"),
+    "इश्क़": ("/ɪʃq/", "इश्क़"),
+    "عشق": ("/ɪʃq/", "इश्क़"),
     "khamoshi": ("/xaːmoːʃiː/", "ख़ामोशी"),
     "ख़ामोशी": ("/xaːmoːʃiː/", "ख़ामोशी"),
     "خاموشی": ("/xaːmoːʃiː/", "ख़ामोशी"),
     "khuli": ("/kʰʊliː/", "खुली"),
     "खुली": ("/kʰʊliː/", "खुली"),
-    "mehfil": ("/mɛɦfɪl/", "मेह्फ़िल"),
-    "महफ़िल": ("/mɛɦfɪl/", "मेह्फ़िल"),
-    "محفل": ("/mɛɦfɪl/", "मेह्फ़िल"),
+    "mehfil": ("/mɛɦfɪl/", "महफ़िल"),
+    "महफ़िल": ("/mɛɦfɪl/", "महफ़िल"),
+    "محفل": ("/mɛɦfɪl/", "महफ़िल"),
     "zindagi": ("/zɪnd̪əɡiː/", "ज़िंदगी"),
     "ज़िंदगी": ("/zɪnd̪əɡiː/", "ज़िंदगी"),
     "زندگی": ("/zɪnd̪əɡiː/", "ज़िंदगी"),
@@ -74,12 +87,12 @@ BUILTIN_POETIC_IPA: Dict[str, Tuple[str, str]] = {
     "सुकून": ("/sʊkuːn/", "सुकून"),
     "mohabbat": ("/mʊɦəbbət̪/", "मोहब्बत"),
     "मोहब्बत": ("/mʊɦəbbət̪/", "मोहब्बत"),
-    "lafz": ("/ləfz/", "लफ़्ज़्"),
-    "लफ़्ज़": ("/ləfz/", "लफ़्ज़्"),
-    "zakhm": ("/zəxm/", "ज़ख़्म्"),
-    "ज़ख़्म": ("/zəxm/", "ज़ख़्म्"),
-    "khatm": ("/xət̪m/", "ख़त्म्"),
-    "ख़त्म": ("/xət̪m/", "ख़त्म्"),
+    "lafz": ("/ləfz/", "लफ़्ज़"),
+    "लफ़्ज़": ("/ləfz/", "लफ़्ज़"),
+    "zakhm": ("/zəxm/", "ज़ख़्म"),
+    "ज़ख़्म": ("/zəxm/", "ज़ख़्म"),
+    "khatm": ("/xət̪m/", "ख़त्म"),
+    "ख़त्म": ("/xət̪m/", "ख़त्म"),
     "qismat": ("/qɪsmət̪/", "क़िस्मत"),
     "क़िस्मत": ("/qɪsmət̪/", "क़िस्मत"),
     "tareef": ("/t̪aːriːf/", "तारीफ़"),

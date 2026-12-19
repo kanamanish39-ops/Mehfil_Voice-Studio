@@ -30,9 +30,11 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
+import tempfile
 import threading
 import time
 import uuid
@@ -56,6 +58,8 @@ from backend.services.supabase_service import (
     is_supabase_configured,
     save_post_record,
 )
+
+_log = logging.getLogger("mehfil.youtube_service")
 
 GOOGLE_OAUTH_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -115,10 +119,6 @@ def get_youtube_public_config() -> Dict[str, Any]:
         "redirect_uri": _yt_redirect_uri(),
         "scopes": YT_SCOPES.split(" "),
     }
-
-
-def validate_safe_next_path(next_path: Optional[str]) -> str:
-    return sanitize_redirect_path(next_path)
 
 
 def generate_pkce_pair() -> Tuple[str, str]:
@@ -223,8 +223,8 @@ def _save_connection_store(conn: Dict[str, Any], profile_id: Optional[str] = Non
             json=payload,
             timeout=8,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        _log.warning("YouTube connection save failed: %s", redact_sensitive_text(str(exc)))
 
 
 def _decrypt_yt_row(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -294,7 +294,8 @@ def _load_connection_store(channel_id: Optional[str] = None, profile_id: Optiona
         if not row:
             return None
         return _decrypt_yt_row(row)
-    except Exception:
+    except Exception as exc:
+        _log.warning("YouTube connection load failed: %s", redact_sensitive_text(str(exc)))
         return None
 
 
@@ -326,8 +327,8 @@ def _delete_connection_store(channel_id: Optional[str] = None, profile_id: Optio
             params=params,
             timeout=8,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        _log.warning("YouTube connection delete failed: %s", redact_sensitive_text(str(exc)))
 
 
 def resolve_youtube_connection(
@@ -573,6 +574,18 @@ def get_valid_youtube_access_token(
     return new_access, updated, True
 
 
+def ensure_fresh_youtube_token(
+    connection: Optional[Dict[str, Any]],
+    *,
+    profile_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Returns a YouTube connection dict with a guaranteed fresh `access_token`."""
+    token, updated, _ = get_valid_youtube_access_token(connection, profile_id=profile_id)
+    if not updated.get("access_token") and token:
+        updated = {**updated, "access_token": token}
+    return updated
+
+
 def disconnect_youtube_connection(
     connection: Optional[Dict[str, Any]],
     *,
@@ -588,8 +601,8 @@ def disconnect_youtube_connection(
                     headers={"Content-Type": "application/x-www-form-urlencoded"},
                     timeout=5,
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                _log.warning("Google OAuth token revoke warning: %s", redact_sensitive_text(str(exc)))
         _delete_connection_store(channel_id=connection.get("channelId"), profile_id=profile_id)
     elif profile_id:
         _delete_connection_store(profile_id=profile_id)
@@ -599,8 +612,6 @@ def disconnect_youtube_connection(
 # SSRF-Safe MP4 Retrieval + YouTube Resumable Shorts Upload
 # ---------------------------------------------------------------------------
 
-def _sanitize_youtube_title(raw_title: str, fallback_text: str = "") -> str:
-    src = (raw_title or "").strip()
 def _sanitize_youtube_title(raw_title: Optional[str], fallback_text: str = "", *, video_format: str = "shorts") -> str:
     src = (raw_title or "").strip()
     is_long = str(video_format or "shorts").strip().lower() == "long_form"
@@ -667,26 +678,45 @@ def _validate_video_url_access(
     return clean_url
 
 
-def _resolve_and_fetch_video_bytes(
+def _stage_video_file_for_upload(
     video_url: str,
     *,
     owner_user_id: Optional[str] = None,
-) -> bytes:
+) -> Tuple[Path, bool, int]:
     """
-    Reads the rendered 9:16 MP4 strictly from caller's own Cloudflare R2
-    `users/<opaque_user_hash>/` directory (anti-SSRF + anti-IDOR), or from validated
-    local studio exports when running offline without R2.
+    Streams the rendered 9:16 MP4 strictly from caller's own Cloudflare R2
+    `users/<opaque_user_hash>/` directory to a bounded temp file (avoiding
+    holding up to 250 MB in RAM), or resolves a validated local studio export.
+    Returns `(file_path, is_temp_download, byte_length)`.
     """
     clean_url = _validate_video_url_access(video_url, owner_user_id=owner_user_id)
 
     if clean_url.lower().startswith(("http://", "https://")):
-        dl_resp = requests.get(clean_url, timeout=90)
-        if dl_resp.status_code >= 400:
-            raise RuntimeError(f"Could not download staged MP4 from Cloudflare R2 (HTTP {dl_resp.status_code}).")
-        data = dl_resp.content or b""
-        if not data or len(data) > MAX_SHORTS_UPLOAD_BYTES:
-            raise ValueError("Staged MP4 video is empty or exceeds 250 MB upload limit.")
-        return data
+        tmp_fd, tmp_name = tempfile.mkstemp(prefix="yt_up_", suffix=".mp4")
+        os.close(tmp_fd)
+        tmp_path = Path(tmp_name)
+        total = 0
+        try:
+            with requests.get(clean_url, stream=True, timeout=90) as dl_resp:
+                if dl_resp.status_code >= 400:
+                    raise RuntimeError(f"Could not download staged MP4 from Cloudflare R2 (HTTP {dl_resp.status_code}).")
+                cl_header = dl_resp.headers.get("Content-Length")
+                if cl_header and int(cl_header) > MAX_SHORTS_UPLOAD_BYTES:
+                    raise ValueError("Staged MP4 video exceeds 250 MB upload limit.")
+                with open(tmp_path, "wb") as out_f:
+                    for chunk in dl_resp.iter_content(chunk_size=1024 * 1024):
+                        if not chunk:
+                            continue
+                        total += len(chunk)
+                        if total > MAX_SHORTS_UPLOAD_BYTES:
+                            raise ValueError("Staged MP4 video exceeds 250 MB upload limit.")
+                        out_f.write(chunk)
+            if total <= 0:
+                raise ValueError("Staged MP4 video is empty.")
+            return tmp_path, True, total
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
 
     # Local offline development fallback (/static/output/<name> or /exports/<name>)
     rel = clean_url.split("?", 1)[0].split("#", 1)[0]
@@ -703,12 +733,26 @@ def _resolve_and_fetch_video_bytes(
             candidate = None
 
     if candidate and candidate.is_file():
-        data = candidate.read_bytes()
-        if data and len(data) <= MAX_SHORTS_UPLOAD_BYTES:
-            return data
+        size = candidate.stat().st_size
+        if 0 < size <= MAX_SHORTS_UPLOAD_BYTES:
+            return candidate, False, size
         raise ValueError("Local MP4 video is empty or exceeds 250 MB upload limit.")
 
     raise ValueError("videoUrl must be a trusted Cloudflare R2 HTTPS URL or valid staged local MP4.")
+
+
+def _resolve_and_fetch_video_bytes(
+    video_url: str,
+    *,
+    owner_user_id: Optional[str] = None,
+) -> bytes:
+    """Compatibility helper backed by `_stage_video_file_for_upload`."""
+    video_path, is_temp, _ = _stage_video_file_for_upload(video_url, owner_user_id=owner_user_id)
+    try:
+        return video_path.read_bytes()
+    finally:
+        if is_temp:
+            video_path.unlink(missing_ok=True)
 
 
 def publish_youtube_short(
@@ -737,134 +781,139 @@ def publish_youtube_short(
     access_token, updated_conn, was_refreshed = get_valid_youtube_access_token(
         connection, profile_id=profile_id
     )
-    video_bytes = _resolve_and_fetch_video_bytes(video_url, owner_user_id=effective_uid)
-    byte_length = len(video_bytes)
+    video_path, is_temp_download, byte_length = _stage_video_file_for_upload(
+        video_url, owner_user_id=effective_uid
+    )
+    try:
+        clean_title = _sanitize_youtube_title(title, fallback_text=script_text or description, video_format=fmt)
+        clean_privacy = str(privacy_status or "public").strip().lower()
+        if clean_privacy not in ("public", "unlisted", "private"):
+            clean_privacy = "public"
+        clean_tags = _sanitize_youtube_tags(tags, video_format=fmt)
 
-    clean_title = _sanitize_youtube_title(title, fallback_text=script_text or description, video_format=fmt)
-    clean_privacy = str(privacy_status or "public").strip().lower()
-    if clean_privacy not in ("public", "unlisted", "private"):
-        clean_privacy = "public"
-    clean_tags = _sanitize_youtube_tags(tags, video_format=fmt)
+        desc_body = (description or script_text or clean_title).strip()
+        if fmt == "long_form":
+            from backend.services.growth_engine import format_youtube_chapters
+            desc_body = re.sub(r"#shorts\b", "", desc_body, flags=re.IGNORECASE).strip()
+            chapter_block = format_youtube_chapters(chapters)
+            if chapter_block and "00:00" not in desc_body:
+                desc_body = f"{desc_body}\n\nChapters:\n{chapter_block}".strip()
+        else:
+            if "#shorts" not in desc_body.lower():
+                desc_body = f"{desc_body}\n\n#Shorts".strip()
+        clean_desc = desc_body[:5000]
 
-    desc_body = (description or script_text or clean_title).strip()
-    if fmt == "long_form":
-        from backend.services.growth_engine import format_youtube_chapters
-        desc_body = re.sub(r"#shorts\b", "", desc_body, flags=re.IGNORECASE).strip()
-        chapter_block = format_youtube_chapters(chapters)
-        if chapter_block and "00:00" not in desc_body:
-            desc_body = f"{desc_body}\n\nChapters:\n{chapter_block}".strip()
-    else:
-        if "#shorts" not in desc_body.lower():
-            desc_body = f"{desc_body}\n\n#Shorts".strip()
-    clean_desc = desc_body[:5000]
+        metadata_body = {
+            "snippet": {
+                "title": clean_title,
+                "description": clean_desc,
+                "tags": clean_tags,
+                "categoryId": "22",
+            },
+            "status": {
+                "privacyStatus": clean_privacy,
+                "selfDeclaredMadeForKids": False,
+            },
+        }
 
-    metadata_body = {
-        "snippet": {
+        init_resp = requests.post(
+            f"{YT_RESUMABLE_UPLOAD_URL}?uploadType=resumable&part=snippet,status",
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json; charset=UTF-8",
+                "X-Upload-Content-Type": "video/mp4",
+                "X-Upload-Content-Length": str(byte_length),
+            },
+            json=metadata_body,
+            timeout=30,
+        )
+        if init_resp.status_code == 401:
+            raise YouTubeAuthError("REAUTH_REQUIRED", "YouTube session unauthorized. Please reconnect YouTube.")
+        if init_resp.status_code >= 400:
+            err_json = init_resp.json() if init_resp.content else {}
+            err_msg = ((err_json.get("error") or {}).get("message")) or init_resp.text[:250] or "Resumable upload init failed."
+            raise RuntimeError(f"YouTube upload session failed (HTTP {init_resp.status_code}): {err_msg}")
+
+        upload_location = init_resp.headers.get("Location") or init_resp.headers.get("location") or ""
+        if not upload_location:
+            raise RuntimeError("YouTube resumable upload response omitted Location URI header.")
+
+        put_resp = None
+        last_exc: Optional[Exception] = None
+        for attempt in range(3):
+            try:
+                with open(video_path, "rb") as vf:
+                    put_resp = requests.put(
+                        upload_location,
+                        headers={
+                            "Content-Type": "video/mp4",
+                            "Content-Length": str(byte_length),
+                        },
+                        data=vf,
+                        timeout=180,
+                    )
+                if put_resp.status_code < 500:
+                    break
+            except requests.RequestException as exc:
+                last_exc = exc
+            if attempt < 2:
+                time.sleep(1.0 * (attempt + 1))
+
+        if put_resp is None:
+            raise RuntimeError(f"YouTube MP4 upload failed: {last_exc}")
+        if put_resp.status_code == 401:
+            raise YouTubeAuthError("REAUTH_REQUIRED", "YouTube upload session expired. Please reconnect YouTube.")
+        if put_resp.status_code >= 400:
+            err_json = put_resp.json() if put_resp.content else {}
+            err_msg = ((err_json.get("error") or {}).get("message")) or put_resp.text[:250] or "MP4 byte upload failed."
+            raise RuntimeError(f"YouTube video upload failed (HTTP {put_resp.status_code}): {err_msg}")
+
+        up_data = put_resp.json() if put_resp.content else {}
+        video_id = str(up_data.get("id") or "").strip()
+        if not video_id:
+            raise RuntimeError("YouTube upload completed without returning a videoId.")
+
+        shorts_url = (
+            f"https://www.youtube.com/watch?v={video_id}"
+            if fmt == "long_form"
+            else f"https://youtube.com/shorts/{video_id}"
+        )
+
+        # Best-effort publish log if user also has a creator profile UUID
+        if profile_id:
+            try:
+                save_post_record(
+                    user_id=profile_id,
+                    title=clean_title,
+                    script_text=script_text or clean_desc,
+                    caption=clean_desc,
+                    hashtags=" ".join(f"#{t}" for t in clean_tags),
+                    media_type="REELS",
+                    media_url=video_url,
+                    status="published",
+                    ig_media_id=f"yt:{video_id}",
+                    permalink=shorts_url,
+                    bucket=bucket,
+                    challenge_meta=challenge_meta,
+                )
+            except Exception as exc:
+                _log.warning("YouTube post history save skipped: %s", redact_sensitive_text(str(exc)))
+
+        return {
+            "ok": True,
+            "success": True,
+            "videoId": video_id,
+            "shortsUrl": shorts_url,
+            "watchUrl": f"https://www.youtube.com/watch?v={video_id}",
+            "videoFormat": fmt,
             "title": clean_title,
-            "description": clean_desc,
-            "tags": clean_tags,
-            "categoryId": "22",
-        },
-        "status": {
             "privacyStatus": clean_privacy,
-            "selfDeclaredMadeForKids": False,
-        },
-    }
-
-    init_resp = requests.post(
-        f"{YT_RESUMABLE_UPLOAD_URL}?uploadType=resumable&part=snippet,status",
-        headers={
-            "Authorization": f"Bearer {access_token}",
-            "Content-Type": "application/json; charset=UTF-8",
-            "X-Upload-Content-Type": "video/mp4",
-            "X-Upload-Content-Length": str(byte_length),
-        },
-        json=metadata_body,
-        timeout=30,
-    )
-    if init_resp.status_code == 401:
-        raise YouTubeAuthError("REAUTH_REQUIRED", "YouTube session unauthorized. Please reconnect YouTube.")
-    if init_resp.status_code >= 400:
-        err_json = init_resp.json() if init_resp.content else {}
-        err_msg = ((err_json.get("error") or {}).get("message")) or init_resp.text[:250] or "Resumable upload init failed."
-        raise RuntimeError(f"YouTube upload session failed (HTTP {init_resp.status_code}): {err_msg}")
-
-    upload_location = init_resp.headers.get("Location") or init_resp.headers.get("location") or ""
-    if not upload_location:
-        raise RuntimeError("YouTube resumable upload response omitted Location URI header.")
-
-    put_resp = None
-    last_exc: Optional[Exception] = None
-    for attempt in range(3):
-        try:
-            put_resp = requests.put(
-                upload_location,
-                headers={
-                    "Content-Type": "video/mp4",
-                    "Content-Length": str(byte_length),
-                },
-                data=video_bytes,
-                timeout=180,
-            )
-            if put_resp.status_code < 500:
-                break
-        except requests.RequestException as exc:
-            last_exc = exc
-        if attempt < 2:
-            time.sleep(1.0 * (attempt + 1))
-
-    if put_resp is None:
-        raise RuntimeError(f"YouTube MP4 upload failed: {last_exc}")
-    if put_resp.status_code == 401:
-        raise YouTubeAuthError("REAUTH_REQUIRED", "YouTube upload session expired. Please reconnect YouTube.")
-    if put_resp.status_code >= 400:
-        err_json = put_resp.json() if put_resp.content else {}
-        err_msg = ((err_json.get("error") or {}).get("message")) or put_resp.text[:250] or "MP4 byte upload failed."
-        raise RuntimeError(f"YouTube video upload failed (HTTP {put_resp.status_code}): {err_msg}")
-
-    up_data = put_resp.json() if put_resp.content else {}
-    video_id = str(up_data.get("id") or "").strip()
-    if not video_id:
-        raise RuntimeError("YouTube upload completed without returning a videoId.")
-
-    shorts_url = (
-        f"https://www.youtube.com/watch?v={video_id}"
-        if fmt == "long_form"
-        else f"https://youtube.com/shorts/{video_id}"
-    )
-
-    # Best-effort publish log if user also has a creator profile UUID
-    if profile_id:
-        try:
-            save_post_record(
-                user_id=profile_id,
-                title=clean_title,
-                script_text=script_text or clean_desc,
-                caption=clean_desc,
-                hashtags=" ".join(f"#{t}" for t in clean_tags),
-                media_type="REELS",
-                media_url=video_url,
-                status="published",
-                ig_media_id=f"yt:{video_id}",
-                permalink=shorts_url,
-                bucket=bucket,
-                challenge_meta=challenge_meta,
-            )
-        except Exception:
-            pass
-
-    return {
-        "ok": True,
-        "success": True,
-        "videoId": video_id,
-        "shortsUrl": shorts_url,
-        "watchUrl": f"https://www.youtube.com/watch?v={video_id}",
-        "videoFormat": fmt,
-        "title": clean_title,
-        "privacyStatus": clean_privacy,
-        "byteLength": byte_length,
-        "channelId": updated_conn.get("channelId"),
-        "channelTitle": updated_conn.get("channelTitle"),
-        "updated_connection": updated_conn,
-        "token_refreshed": was_refreshed,
-    }
+            "byteLength": byte_length,
+            "channelId": updated_conn.get("channelId"),
+            "channelTitle": updated_conn.get("channelTitle"),
+            "updated_connection": updated_conn,
+            "token_refreshed": was_refreshed,
+        }
+    finally:
+        if is_temp_download:
+            video_path.unlink(missing_ok=True)

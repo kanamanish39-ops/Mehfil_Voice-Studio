@@ -1,6 +1,7 @@
 import os
 import re
 import time
+import asyncio
 from email.parser import BytesParser
 from email.policy import default as email_default_policy
 from pathlib import Path
@@ -39,6 +40,26 @@ from backend.rhythmic_learner import (
     apply_user_cadence_feedback,
     load_all_profiles
 )
+from backend.services.auth_guard import (
+    NO_STORE_HEADERS,
+    assert_same_origin,
+    get_session,
+    is_production_auth_enforced,
+    require_auth,
+    require_kavya_access,
+    require_owner,
+)
+from backend.services.rate_limit import (
+    check_and_consume_daily_quota,
+    refund_daily_quota,
+)
+
+_LOCKED_KAVYA_VOICES = {"veena-kavya", "kavya-mehfil-poetess"}
+
+
+def _is_locked_kavya_voice(voice_id: Optional[str]) -> bool:
+    raw = str(voice_id or "").strip().lower()
+    return raw in _LOCKED_KAVYA_VOICES
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -271,10 +292,12 @@ async def serve_favicon():
 async def api_health():
     """Lightweight health check for uptime probes and edge verification."""
     from backend.services.r2_storage import is_r2_configured
+    from backend.services.supabase_service import get_persistence_health
 
     soundscapes = get_available_soundscapes()
     ready_bgm = sum(1 for s in soundscapes if s.get("id") != "none" and s.get("exists"))
     r2_ok = is_r2_configured()
+    persist_health = get_persistence_health()
     return {
         "ok": True,
         "status": "ok",
@@ -286,6 +309,9 @@ async def api_health():
         "soundscapes_ready": ready_bgm,
         "soundscapes_catalog": max(0, len(SOUNDSCAPE_CATALOG) - 1),
         "serverless": IS_READONLY_FS,
+        "persistence_mode": persist_health["mode"],
+        "persistence_degraded": persist_health["degraded"],
+        "persistence_warnings": persist_health["reasons"],
     }
 
 
@@ -377,8 +403,11 @@ async def api_audit_pronunciation():
 
 
 @app.post("/api/voices/refresh")
-async def api_refresh_voices():
+async def api_refresh_voices(request: Request):
     """Forces an immediate Edge-TTS Indian voice discovery and Crikk-style personas refresh."""
+    assert_same_origin(request)
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     try:
         catalog = await refresh_voices_cache()
         return {
@@ -419,6 +448,10 @@ async def api_upload_custom_voice(request: Request):
     conditions it to canonical 24kHz mono PCM via voice_cloner (Gentle Master),
     registers it in manifest + voice registry, and returns the updated catalog.
     """
+    assert_same_origin(request)
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
+
     from backend.voice_cloner import (
         VOICES_DIR,
         AUDIO_EXTENSIONS,
@@ -517,6 +550,7 @@ async def api_upload_custom_voice(request: Request):
 
 @app.get("/api/voices/preview")
 async def api_preview_voice(
+    request: Request,
     voice_id: str = Query("hi-IN-MadhurNeural", description="Voice ID to preview"),
     emotion: Optional[str] = Query("neutral", description="Emotion to audition"),
     emotion_intensity: Optional[str] = Query("balanced", description="Emotion intensity")
@@ -526,6 +560,8 @@ async def api_preview_voice(
     For cloned reference voices, serves the conditioned audio.
     For neural voices, returns an expressive emotion audition.
     """
+    if _is_locked_kavya_voice(voice_id):
+        await asyncio.to_thread(require_kavya_access, request)
     try:
         preview_path = await generate_voice_preview(
             voice_id,
@@ -545,6 +581,7 @@ async def api_preview_voice(
 
 @app.post("/api/voices/preview")
 async def api_preview_voice_post(
+    request: Request,
     req: Optional[VoicePreviewRequest] = None,
     voice_id: Optional[str] = Query(None),
     emotion: Optional[str] = Query(None),
@@ -554,7 +591,10 @@ async def api_preview_voice_post(
     POST endpoint for previewing voices with emotion selection.
     Accepts JSON body {"voice_id": "dhruv", "emotion": "sad", "emotion_intensity": "expressive"}
     """
+    assert_same_origin(request)
     target_voice = (req.voice_id if req and req.voice_id else None) or voice_id or "hi-IN-MadhurNeural"
+    if _is_locked_kavya_voice(target_voice):
+        await asyncio.to_thread(require_kavya_access, request)
     target_emotion = (req.emotion if req and req.emotion else None) or emotion or "neutral"
     target_intensity = (req.emotion_intensity if req and req.emotion_intensity else None) or emotion_intensity or "balanced"
     try:
@@ -574,16 +614,23 @@ async def api_preview_voice_post(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Audition generation failed: {str(e)}")
 
-async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -> dict:
+async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sample: bool = False) -> dict:
     """Shared synthesis handler for both Sample (First 2 Lines) and Master MP3 generation."""
+    assert_same_origin(request)
+
     raw_script = (req.script or "").strip()
     if not raw_script:
         detail = "Please paste your shayari first to preview a sample." if is_sample else "Script text cannot be empty."
         raise HTTPException(status_code=400, detail=detail)
 
-    couplet_lines = None
-    if not raw_script:
-        raise HTTPException(status_code=400, detail="Please paste your shayari first to preview a sample.")
+    prod_enforced = is_production_auth_enforced()
+    if prod_enforced:
+        creator = await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
+    else:
+        creator = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=True)
+
+    if _is_locked_kavya_voice(req.voice):
+        await asyncio.to_thread(require_kavya_access, request, creator=creator)
 
     # Pre-synthesis pronunciation correction layer (never mutates visible poem, subtitles, or Reel text)
     from backend.pronunciation_engine import apply_pronunciation_rules
@@ -596,10 +643,27 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
     )
     effective_script = pron_res["plain_text"] or raw_script
     applied_pron_rules = pron_res["applied_rules"]
+    protected_pron_terms = [
+        r["spoken"]
+        for r in applied_pron_rules
+        if r.get("spoken")
+        and (
+            r.get("source") in ("user_per_voice", "user_global")
+            or r.get("mode") in ("syllable_break", "soft_breath")
+        )
+    ]
 
     units = parse_into_recitation_units(effective_script, is_auto_format=False)
     if not units or not any(u["type"] == "phrase" for u in units):
         raise HTTPException(status_code=400, detail="No readable poetic lines found in script.")
+
+    quota_info: Optional[Dict[str, Any]] = None
+    consumed_tts_quota = False
+    if prod_enforced and creator:
+        allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "tts")
+        if not allowed:
+            raise HTTPException(status_code=429, detail=quota_info["message"], headers=NO_STORE_HEADERS)
+        consumed_tts_quota = True
 
     mode_label = "SAMPLE" if is_sample else "SYNTHESIS"
     print(f"🎙️ [{mode_label}]: Voice={req.voice} | Reciting Method={req.emotion} ({req.emotion_intensity}) | Speed={req.speed} | Pitch={req.pitch} | Soundscape={req.soundscape_id} ({req.soundscape_volume}%)")
@@ -625,7 +689,9 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
             bypass_cache=bool(req.bypass_cache),
             is_sample=is_sample,
             source_script=effective_source_script,
-            script_mode=req.script_mode
+            script_mode=req.script_mode,
+            protected_terms=protected_pron_terms,
+            pronunciation_lexicon=req.pronunciation_lexicon,
         )
 
         filename = output_path.name
@@ -641,16 +707,22 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
             "units_processed": len(units),
             "playback_meta": playback_meta,
             "metadata": playback_meta,
+            "rhythm_critique": playback_meta.get("rhythm_critique"),
             "pronunciation_applied": applied_pron_rules,
         }
+        if quota_info and quota_info.get("quota"):
+            payload["daily_usage"] = quota_info["quota"]
         if is_sample:
             payload["sample_url"] = cache_busted_url
-            payload["lines"] = couplet_lines
         return payload
     except ValueError as ve:
+        if consumed_tts_quota and creator:
+            await asyncio.to_thread(refund_daily_quota, creator["profile_id"], "tts")
         print(f"[TTS-ERROR] Validation/Voice error in _execute_recitation: {ve}")
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
+        if consumed_tts_quota and creator:
+            await asyncio.to_thread(refund_daily_quota, creator["profile_id"], "tts")
         import traceback
         traceback.print_exc()
         print(f"[TTS-ERROR] Synthesis failed in _execute_recitation: {e}")
@@ -658,23 +730,24 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
 
 
 @app.post("/api/transliterate")
-async def api_transliterate(req: TransliterateRequest):
+async def api_transliterate(req: TransliterateRequest, request: Request):
     """Bidirectionally converts Hindi, Hinglish, or Urdu input across all three scripts preserving exact spacing."""
+    assert_same_origin(request)
     from backend.script_sync import convert_poem_all_scripts
     res = convert_poem_all_scripts(req.script or "", source_script=req.source_script)
     return {"success": True, **res}
 
 
 @app.post("/api/synthesize")
-async def api_synthesize(req: SynthesizeRequest):
+async def api_synthesize(req: SynthesizeRequest, request: Request):
     """Synthesizes full Shayari master MP3 with selected voice, emotion, style, and soundscape."""
-    return await _execute_recitation(req, is_sample=False)
+    return await _execute_recitation(req, request, is_sample=False)
 
 
 @app.post("/api/sample")
-async def api_sample(req: SynthesizeRequest):
+async def api_sample(req: SynthesizeRequest, request: Request):
     """Sample Recitation (First 2 Lines / Opening Couplet) reading live from Paste Shayari."""
-    return await _execute_recitation(req, is_sample=True)
+    return await _execute_recitation(req, request, is_sample=True)
 
 # --- Universal Pronunciation & Voice Word Fixer Endpoints ---
 
@@ -686,27 +759,40 @@ async def api_get_voice_fixes():
     return {"success": True, "fixes": fixes, "count": len(fixes)}
 
 @app.post("/api/voice/teach-word")
-async def api_voice_teach_word(req: VoiceTeachWordRequest):
+async def api_voice_teach_word(req: VoiceTeachWordRequest, request: Request):
     """Saves a pronunciation correction rule applied across all voice models."""
+    assert_same_origin(request)
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     from backend.universal_phonetics import save_pronunciation_fix
     res = save_pronunciation_fix(req.word, req.pronunciation)
     return res
 
 @app.delete("/api/voice/teach-word")
-async def api_voice_delete_word(word: str = Query(...)):
+async def api_voice_delete_word(request: Request, word: str = Query(...)):
     """Deletes a pronunciation correction rule."""
+    assert_same_origin(request)
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     from backend.universal_phonetics import delete_pronunciation_fix
     ok = delete_pronunciation_fix(word)
     return {"success": ok, "word": word}
 
 @app.post("/api/voice/preview-word")
-async def api_voice_preview_word(req: VoiceWordPreviewRequest):
+async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request):
     """
     Auditions a word or corrected pronunciation in the currently selected voice, active emotion,
     emotion intensity, pitch, and full user Tempo slider (0.80x-1.25x, unclamped).
     When literal_spelling=True (spelling comparison mode), preserves exact native-script spelling
     so the user can hear genuine pronunciation differences between competing spellings.
     """
+    assert_same_origin(request)
+    v_id = req.voice_id or req.voice or "hi-IN-MadhurNeural"
+    if _is_locked_kavya_voice(v_id):
+        await asyncio.to_thread(require_kavya_access, request)
+    elif is_production_auth_enforced():
+        await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
+
     from backend.voice_registry import resolve_voice_info, resolve_local_indic_cloud_fallback
     from backend.voice_profiles import apply_voice_profile_acoustic_signature, get_voice_acoustic_profile
     from backend.reader_accent import prepare_professional_reading
@@ -719,7 +805,6 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
     import io
     import unicodedata
 
-    v_id = req.voice_id or req.voice or "hi-IN-MadhurNeural"
     v_info = resolve_voice_info(v_id)
     actual_voice = v_info.get("synthesis_voice_id", v_id)
 
@@ -746,10 +831,10 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
         text_to_speak = unicodedata.normalize("NFC", explicit_pron or display_word).strip()
         ssml_preview = text_to_speak
         applied_pron_rules = [{"display": display_word or text_to_speak, "spoken": text_to_speak, "source": "literal_spelling"}]
-    elif explicit_pron and not forced_mode:
-        text_to_speak = explicit_pron
-        ssml_preview = explicit_pron
-        applied_pron_rules = [{"display": display_word or explicit_pron, "spoken": explicit_pron, "source": "explicit_test"}]
+    elif explicit_pron and explicit_pron != display_word and not forced_mode:
+        text_to_speak = unicodedata.normalize("NFC", explicit_pron).strip()
+        ssml_preview = text_to_speak
+        applied_pron_rules = [{"display": display_word or explicit_pron, "spoken": text_to_speak, "source": "explicit_test"}]
     else:
         source_for_rules = display_word or explicit_pron
         pron_res = apply_pronunciation_rules(
@@ -765,6 +850,16 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
         applied_pron_rules = pron_res["applied_rules"]
     if not text_to_speak:
         raise HTTPException(status_code=400, detail="Word text is required.")
+
+    protected_word_terms = [
+        r["spoken"]
+        for r in applied_pron_rules
+        if r.get("spoken")
+        and (
+            r.get("source") in ("explicit_test", "user_per_voice", "user_global")
+            or r.get("mode") in ("syllable_break", "soft_breath")
+        )
+    ]
 
     def _prepare_text_for_target_voice(raw_txt: str, target_info: Dict[str, Any]) -> str:
         norm_txt = unicodedata.normalize("NFC", raw_txt or "").strip()
@@ -790,7 +885,10 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
                 return norm_txt
             prep, _ = prepare_professional_reading(norm_txt, target_info)
             return prep
-        prep, _ = prepare_professional_reading(norm_txt, target_info)
+        prep_in = norm_txt
+        if (target_info.get("id") == "jay-poetic-ai" or v_id == "jay-poetic-ai") and not protected_word_terms:
+            prep_in = jay_instance.apply_talaffuz(prep_in)
+        prep, _ = prepare_professional_reading(prep_in, target_info, protected_terms=protected_word_terms)
         if target_loc.startswith("en-IN") and re.search(r"[\u0900-\u097F\u0600-\u06FF]", prep):
             from backend.phonetic_trainer import compile_en_in_indian_romanizer
             prep = compile_en_in_indian_romanizer(prep)
@@ -834,8 +932,39 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
 
     try:
         v_eng = str(v_info.get("engine") or "")
-        if v_eng in ("local_veena", "local_svara"):
-            import asyncio
+        is_xtts_preview = bool(v_info.get("is_cloned") or v_info.get("use_xtts") or v_eng in ("cloned", "XTTS-v2-Clone"))
+        if is_xtts_preview:
+            from backend.crikk_voices import find_local_clone_reference
+            from backend.voice_cloner import (
+                _prepare_xtts_terminal_text,
+                get_conditioned_voice_path,
+                is_coqui_xtts_available,
+                synthesize_with_xtts_clone,
+            )
+
+            if not is_coqui_xtts_available():
+                raise HTTPException(status_code=400, detail="XTTS-v2 not installed in active venv for cloned word preview.")
+            x_meta = {**v_info, "use_xtts": True, "engine": "XTTS-v2-Clone", "compiler": "xtts_v2"}
+            prepared_text = _prepare_text_for_target_voice(text_to_speak, x_meta)
+            xtts_text = _prepare_xtts_terminal_text(prepared_text)
+            slug = str(v_info.get("slug") or v_info.get("id") or "custom").strip()
+            ref_clip = get_conditioned_voice_path(slug) or find_local_clone_reference(slug)
+            decode_cfg = v_info.get("xtts_decode_config") or {}
+            phrase_seg = await asyncio.to_thread(
+                synthesize_with_xtts_clone,
+                text=xtts_text,
+                latent_slug=slug,
+                wav_path=ref_clip,
+                temperature=base_prosody.xtts_temp,
+                top_k=int(decode_cfg.get("top_k", 45)),
+                top_p=float(decode_cfg.get("top_p", 0.82)),
+                repetition_penalty=float(decode_cfg.get("repetition_penalty", 8.0)),
+                length_penalty=float(decode_cfg.get("length_penalty", 1.0)),
+                speed=max(0.75, min(1.35, base_prosody.xtts_speed * effective_speed)),
+                language=str(decode_cfg.get("language", "hi")),
+            )
+            phrase_seg = phrase_seg.set_frame_rate(44100).set_channels(1)
+        elif v_eng in ("local_veena", "local_svara"):
             from backend.local_indic_tts import is_local_indic_tts_available, synthesize_with_local_indic_llm
             if is_local_indic_tts_available():
                 family = "veena" if v_eng == "local_veena" else "svara"
@@ -863,6 +992,35 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
                 if abs(residual_atempo - 1.0) >= 0.03:
                     phrase_seg = apply_clean_atempo(phrase_seg, residual_atempo)
                     applied_atempo = residual_atempo
+        elif v_eng == "azure_speech":
+            from backend.tts_engine import synthesize_phrase_azure_tts
+
+            azure_ssml = (
+                None
+                if (is_raw_baseline or literal_spelling)
+                else (
+                    apply_pronunciation_rules(
+                        display_text=prepared_text,
+                        voice_id=v_id,
+                        lexicon_entries=req.pronunciation_lexicon,
+                        provider="ssml",
+                        include_curated_defaults=True,
+                        forced_mode=forced_mode,
+                    ).get("ssml_text")
+                )
+            )
+            phrase_seg = await asyncio.to_thread(
+                synthesize_phrase_azure_tts,
+                text=prepared_text,
+                voice=str(actual_voice),
+                rate_str=rate_str,
+                pitch_str=pitch_str,
+                volume_str=vol_str,
+                ssml_body=azure_ssml,
+            )
+            if abs(residual_atempo - 1.0) >= 0.03:
+                phrase_seg = apply_clean_atempo(phrase_seg, residual_atempo)
+                applied_atempo = residual_atempo
         else:
             synth_voice = "hi-IN-MadhurNeural" if actual_voice == "jay-poetic-ai" else actual_voice
             phrase_seg = await synthesize_phrase_edge_tts(
@@ -871,12 +1029,13 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
                 rate_str=rate_str,
                 pitch_str=pitch_str,
                 volume_str=vol_str,
+                source_text=display_word or text_to_speak,
             )
             if abs(residual_atempo - 1.0) >= 0.03:
                 phrase_seg = apply_clean_atempo(phrase_seg, residual_atempo)
                 applied_atempo = residual_atempo
 
-        phrase_seg = apply_voice_profile_acoustic_signature(phrase_seg, v_info)
+        phrase_seg = apply_voice_profile_acoustic_signature(phrase_seg, v_info, using_xtts=is_xtts_preview)
         if not is_raw_baseline and resolved_emo != "neutral":
             phrase_seg = apply_emotion_dsp(
                 phrase_seg,
@@ -894,6 +1053,10 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
         phrase_seg.export(mp3_buf, format="mp3", bitrate="192k")
         mp3_bytes = mp3_buf.getvalue()
         try:
+            from backend.tts_engine import cleanup_stale_exports
+
+            cleanup_stale_exports(OUTPUT_STATIC_DIR, max_age_seconds=3600)
+            cleanup_stale_exports(EXPORTS_DIR, max_age_seconds=3600)
             out_file.write_bytes(mp3_bytes)
         except Exception:
             pass
@@ -928,7 +1091,6 @@ async def api_pronunciation_reference(request: Request, word: str = Query(..., m
     community clips strictly to Poetry / Storyteller context keywords, and degrades
     gracefully with a direct reference link + 4 built-in Poetry/Storyteller audition modes.
     """
-    import asyncio
     import html as html_lib
     import unicodedata
     import urllib.request
@@ -1044,12 +1206,15 @@ async def api_get_jay_profile():
     }
 
 @app.post("/api/jay/feedback")
-async def api_jay_feedback(req: JayFeedbackRequest):
+async def api_jay_feedback(req: JayFeedbackRequest, request: Request):
     """
     Explicit Reinforcement for Jay:
     - 'reinforce': Locks winning speed/pitch parameters, boosts confidence, increments level.
     - 'retune': Generates a distinct alternate poetic cadence candidate.
     """
+    assert_same_origin(request)
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     try:
         result = jay_instance.process_feedback(
             action=req.action,
@@ -1063,8 +1228,11 @@ async def api_jay_feedback(req: JayFeedbackRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/jay/teach-word")
-async def api_jay_teach_word(req: JayTeachWordRequest):
+async def api_jay_teach_word(req: JayTeachWordRequest, request: Request):
     """Adds or updates a custom Hindi/Urdu talaffuz pronunciation rule for Jay."""
+    assert_same_origin(request)
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     try:
         taught = jay_instance.teach_word(req.word, req.pronunciation)
         return {
@@ -1079,8 +1247,11 @@ async def api_jay_teach_word(req: JayTeachWordRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.delete("/api/jay/teach-word")
-async def api_jay_delete_word(word: str = Query(..., description="Word to delete from Jay's talaffuz memory")):
+async def api_jay_delete_word(request: Request, word: str = Query(..., description="Word to delete from Jay's talaffuz memory")):
     """Deletes a taught word from Jay's custom vocabulary."""
+    assert_same_origin(request)
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     try:
         deleted = jay_instance.remove_taught_word(word)
         return {
@@ -1092,8 +1263,11 @@ async def api_jay_delete_word(word: str = Query(..., description="Word to delete
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/jay/set-register")
-async def api_jay_set_register(req: JayRegisterRequest):
+async def api_jay_set_register(req: JayRegisterRequest, request: Request):
     """Sets Jay's preferred poetic register: 'auto' | 'hindi' | 'urdu'."""
+    assert_same_origin(request)
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     try:
         reg = jay_instance.set_register(req.register_mode)
         return {
@@ -1105,8 +1279,11 @@ async def api_jay_set_register(req: JayRegisterRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/jay/reset")
-async def api_jay_reset():
+async def api_jay_reset(request: Request):
     """Resets Jay's learned memory to factory fresh defaults."""
+    assert_same_origin(request)
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     try:
         prof = jay_instance.reset()
         return {
@@ -1118,12 +1295,15 @@ async def api_jay_reset():
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/rhythm/feedback")
-async def api_rhythm_feedback(req: RhythmFeedbackRequest):
+async def api_rhythm_feedback(req: RhythmFeedbackRequest, request: Request):
     """
     User reinforcement endpoint:
     - 'perfect': Reinforces the current cadence profile parameters.
     - 'retune': Nudges profile parameters towards deeper poetic dramatic cadence.
     """
+    assert_same_origin(request)
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_owner, request)
     try:
         updated = apply_user_cadence_feedback(req.voice_id, req.action)
         return {
@@ -1135,24 +1315,49 @@ async def api_rhythm_feedback(req: RhythmFeedbackRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/export/reel")
-async def api_export_reel(req: ReelExportRequest):
-    """Exports a 1080x1920 30fps H.264/AAC MP4 Reel with optional live audio waveform."""
-    import asyncio
+async def api_export_reel(req: ReelExportRequest, request: Request):
+    """Exports a 1080x1920 24fps H.264/AAC MP4 Reel staged under caller's R2 user prefix."""
     from backend.reel_exporter import export_reel_mp4
 
+    assert_same_origin(request)
+    prod_enforced = is_production_auth_enforced()
+    if prod_enforced:
+        creator = await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
+    else:
+        creator = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=True)
+
+    owner_uid = (creator or {}).get("profile_id") or None
+    consumed_render_quota = False
+    quota_info: Optional[Dict[str, Any]] = None
+    if prod_enforced and owner_uid:
+        allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, owner_uid, "render")
+        if not allowed:
+            raise HTTPException(status_code=429, detail=quota_info["message"], headers=NO_STORE_HEADERS)
+        consumed_render_quota = True
+
     try:
-        return await asyncio.to_thread(
+        res = await asyncio.to_thread(
             export_reel_mp4,
             frame_data_url=req.frame_data_url,
             audio_url=req.audio_url,
             accent_color=req.accent_color or "#9A3412",
             include_waveform=True if req.include_waveform is None else bool(req.include_waveform),
+            owner_user_id=owner_uid,
         )
+        if quota_info and quota_info.get("quota") and isinstance(res, dict):
+            res["daily_usage"] = quota_info["quota"]
+        return res
     except ValueError as ve:
+        if consumed_render_quota and owner_uid:
+            await asyncio.to_thread(refund_daily_quota, owner_uid, "render")
         raise HTTPException(status_code=400, detail=str(ve))
     except FileNotFoundError as fnf:
+        if consumed_render_quota and owner_uid:
+            await asyncio.to_thread(refund_daily_quota, owner_uid, "render")
         raise HTTPException(status_code=404, detail=str(fnf))
     except Exception as e:
+        if consumed_render_quota and owner_uid:
+            await asyncio.to_thread(refund_daily_quota, owner_uid, "render")
         raise HTTPException(status_code=500, detail=f"Reel export failed: {str(e)}")
 
 

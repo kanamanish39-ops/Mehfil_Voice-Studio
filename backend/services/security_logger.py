@@ -67,9 +67,3 @@ def redact_sensitive_text(value: Any, *, max_len: int = 800) -> str:
     if max_len > 0 and len(text) > max_len:
         text = text[:max_len] + "..."
     return text
-
-
-def log_security_event(tag: str, message: str) -> None:
-    """Writes a redacted single-line diagnostic event to server logs."""
-    clean_tag = re.sub(r"[^A-Z0-9_-]", "", (tag or "SEC").upper())[:32] or "SEC"
-    print(f"[{clean_tag}] {redact_sensitive_text(message)}")

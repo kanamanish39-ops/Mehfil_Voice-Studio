@@ -8,19 +8,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 from typing import Any, Dict, Optional
 
 import requests
 
-from backend.services.crypto_service import decrypt_secret, encrypt_secret
+from backend.services.crypto_service import decrypt_secret, encrypt_secret, seal_json_gcm, unseal_json_gcm
 from backend.services.r2_storage import validate_user_owned_r2_url
 from backend.services.security_logger import redact_sensitive_text
 from backend.services.supabase_service import get_creator_profile, save_post_record
 
 FB_CONN_COOKIE = "mehfil_fb_conn"
 FB_GRAPH_BASE = "https://graph.facebook.com"
+_log = logging.getLogger("mehfil.facebook_service")
 
 
 def _fb_graph_version() -> str:
@@ -45,18 +47,19 @@ def seal_facebook_cookie(
         "page_name": page_name.strip(),
         "page_token": page_access_token.strip(),
     }
-    return encrypt_secret(json.dumps(payload, separators=(",", ":"), ensure_ascii=True))
+    return seal_json_gcm(payload, purpose="fb_conn", ttl_seconds=30 * 86400)
 
 
 def read_facebook_cookie(cookie_val: Optional[str], *, expected_profile_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     raw = (cookie_val or "").strip()
     if not raw:
         return None
-    try:
-        dec = decrypt_secret(raw)
-        data = json.loads(dec)
-    except Exception:
-        return None
+    data = unseal_json_gcm(raw, expected_purpose="fb_conn", check_exp=True)
+    if data is None and raw.startswith("enc:gcm:v1:"):
+        try:
+            data = json.loads(decrypt_secret(raw))
+        except Exception:
+            data = None
     if not isinstance(data, dict):
         return None
     if expected_profile_id and data.get("pid") and data.get("pid") != expected_profile_id:
@@ -107,11 +110,15 @@ def resolve_facebook_page_connection(
 
 
 def sanitize_facebook_status(conn: Dict[str, Any]) -> Dict[str, Any]:
+    page_id = str(conn.get("pageId") or "")
+    page_name = str(conn.get("pageName") or "")
     return {
         "configured": bool(os.environ.get("META_UNIFIED_CONFIG_ID") or conn.get("connected")),
         "connected": bool(conn.get("connected")),
-        "pageId": str(conn.get("pageId") or ""),
-        "pageName": str(conn.get("pageName") or ""),
+        "pageId": page_id,
+        "pageName": page_name,
+        "page_id": page_id,
+        "page_name": page_name,
     }
 
 
@@ -239,8 +246,8 @@ async def publish_to_facebook_page(
             bucket=bucket,
             challenge_meta=challenge_meta,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        _log.warning("Facebook post history save skipped: %s", redact_sensitive_text(str(exc)))
 
     return {
         "ok": True,

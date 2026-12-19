@@ -37,8 +37,10 @@ from backend.processor import format_edge_prosody
 from backend.voice_registry import resolve_voice_info
 from backend.poetic_prosody import clamp_neural_safe_zone
 from backend.rhythmic_learner import (
+    DEFAULT_VOICE_PROFILE,
     get_voice_learned_profile,
-    analyze_poetic_rhythm
+    analyze_poetic_rhythm,
+    update_learned_profile_success,
 )
 
 RECITER_STYLE_ACOUSTIC_MAP = {
@@ -71,6 +73,7 @@ def synthesize_phrase_azure_tts(
     rate_str: str = "+0%",
     pitch_str: str = "+0Hz",
     volume_str: str = "+0%",
+    ssml_body: Optional[str] = None,
 ) -> AudioSegment:
     """
     Synthesizes a phrase using official Azure AI Speech REST TTS (e.g. Clipchamp Arjun
@@ -81,7 +84,7 @@ def synthesize_phrase_azure_tts(
         raise ValueError("Azure Speech credentials (AZURE_SPEECH_KEY + AZURE_SPEECH_REGION) are not configured.")
 
     xml_lang = "en-IN" if str(voice).startswith("en-IN") else "hi-IN"
-    escaped = html.escape(text or "")
+    escaped = ssml_body if ssml_body else html.escape(text or "")
     ssml = (
         f"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='{xml_lang}'>"
         f"<voice name='{voice}'>"
@@ -608,7 +611,9 @@ async def synthesize_single_pass(
     source_script: Optional[str] = None,
     eq_voice_info: Optional[dict] = None,
     script_mode: Optional[str] = None,
-    requested_voice_key: Optional[str] = None
+    requested_voice_key: Optional[str] = None,
+    protected_terms: Optional[List[str]] = None,
+    pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[AudioSegment, List[AudioSegment], List[AudioSegment], List[Dict[str, str]], float]:
     """
     Renders one full recitation pass using the hard-wired voice profile & compiler,
@@ -633,6 +638,57 @@ async def synthesize_single_pass(
     acoustic_voice_info = eq_voice_info or voice_info
     voice_prof_sig = get_voice_acoustic_profile(acoustic_voice_info.get("id") or actual_voice)
     voice_waqfa_scale = float(voice_prof_sig.get("waqfa_scale", 1.0) or 1.0)
+
+    is_jay_voice = (
+        synth_profile_info.get("id") == "jay-poetic-ai"
+        or requested_voice_key == "jay-poetic-ai"
+        or synth_profile_info.get("compiler") == "hi_in_jay"
+    )
+    learned_prof = profile or {}
+    has_learned_rhythm = (
+        not is_jay_voice
+        and (
+            int(learned_prof.get("sample_count", 0) or 0) > 0
+            or abs(float(learned_prof.get("waqfa_scale", 1.0) or 1.0) - 1.0) > 0.005
+            or abs(float(learned_prof.get("speed_bias", 0.0) or 0.0)) > 0.002
+        )
+    )
+    learned_waqfa = (
+        max(0.80, min(1.30, float(learned_prof.get("waqfa_scale", 1.0) or 1.0)))
+        if has_learned_rhythm
+        else 1.0
+    )
+    learned_speed_delta = (
+        max(-0.08, min(0.08, float(learned_prof.get("speed_bias", 0.0) or 0.0)))
+        if has_learned_rhythm
+        else 0.0
+    )
+    learned_m1_pitch = (
+        max(-2, min(2, int(round(float(learned_prof.get("m1_pitch_bias", DEFAULT_VOICE_PROFILE["m1_pitch_bias"])) - DEFAULT_VOICE_PROFILE["m1_pitch_bias"]))))
+        if has_learned_rhythm
+        else 0
+    )
+    learned_m2_pitch = (
+        max(-2, min(2, int(round(float(learned_prof.get("m2_pitch_bias", DEFAULT_VOICE_PROFILE["m2_pitch_bias"])) - DEFAULT_VOICE_PROFILE["m2_pitch_bias"]))))
+        if has_learned_rhythm
+        else 0
+    )
+
+    jay_learner_ref = None
+    jay_default_style = None
+    jay_learned_style = None
+    if is_jay_voice:
+        try:
+            from backend.jay_learner import DEFAULT_STYLE_PROFILES, jay_instance as _jay_inst
+
+            jay_learner_ref = _jay_inst
+            norm_j_emo = resolve_emotion_key(emotion_key)
+            jay_default_style = DEFAULT_STYLE_PROFILES.get(norm_j_emo, DEFAULT_STYLE_PROFILES["neutral"])
+            j_profiles = _jay_inst.state.get("style_profiles", DEFAULT_STYLE_PROFILES)
+            jay_learned_style = j_profiles.get(norm_j_emo, jay_default_style)
+        except Exception:
+            jay_learner_ref = None
+
     src_lines = [l.strip() for l in (source_script or "").splitlines() if l.strip()]
     phrase_units_total = sum(1 for u in units if u.get("type") == "phrase" and u.get("text", "").strip())
     use_paired_src = bool(src_lines) and (len(src_lines) == phrase_units_total)
@@ -652,8 +708,28 @@ async def synthesize_single_pass(
             is_misra_e_sani = unit.get("is_misra_e_sani", False)
 
             t_ph0 = time.perf_counter()
+            unit_input_text = text
+            if jay_learner_ref is not None:
+                # Shield explicit pronunciation_engine overrides before applying Jay's talaffuz
+                if protected_terms:
+                    _j_shields: List[Tuple[str, str]] = []
+                    for _term in sorted({str(t).strip() for t in protected_terms if str(t or "").strip()}, key=len, reverse=True):
+                        _tok_re = re.compile(r"(?<![\u0900-\u097F\w])" + re.escape(_term) + r"(?![\u0900-\u097F\w])")
+                        if _tok_re.search(unit_input_text):
+                            _ph = f"\uE0F0{chr(0xE150 + len(_j_shields))}\uE0F1"
+                            _j_shields.append((_ph, _term))
+                            unit_input_text = _tok_re.sub(lambda _m, s=_ph: s, unit_input_text)
+                    unit_input_text = jay_learner_ref.apply_talaffuz(unit_input_text)
+                    for _ph, _term in _j_shields:
+                        unit_input_text = unit_input_text.replace(_ph, _term)
+                else:
+                    unit_input_text = jay_learner_ref.apply_talaffuz(unit_input_text)
+
             prepared_text, applied_fixes = prepare_professional_reading(
-                text, synth_profile_info, is_misra_e_sani=is_misra_e_sani
+                unit_input_text,
+                synth_profile_info,
+                is_misra_e_sani=is_misra_e_sani,
+                protected_terms=protected_terms,
             )
             if synth_profile_info.get("engine") not in ("local_veena", "local_svara") and not (
                 bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"
@@ -670,13 +746,35 @@ async def synthesize_single_pass(
 
             v_rate = int(voice_prof_sig.get("rate_offset", acoustic_voice_info.get("rate_offset", acoustic_voice_info.get("base_rate", 0))) or 0)
             v_pitch = int(voice_prof_sig.get("pitch_offset", acoustic_voice_info.get("pitch_offset", acoustic_voice_info.get("base_pitch", 0))) or 0)
+            line_effective_speed = effective_speed
+            if is_jay_voice and jay_learner_ref is not None and jay_default_style is not None:
+                try:
+                    jr, jp, _, _, _, _ = jay_learner_ref.get_style_prosody(
+                        emotion_key,
+                        is_misra_e_sani=is_misra_e_sani,
+                        intensity_key=emotion_intensity,
+                    )
+                    rk = "line2_rate" if is_misra_e_sani else "line1_rate"
+                    pk = "line2_pitch" if is_misra_e_sani else "line1_pitch"
+                    from backend.emotion_engine import EMOTION_INTENSITY_SCALES as _EIS
+                    _sc = _EIS.get((emotion_intensity or "balanced").lower(), 1.0)
+                    _d_base_r = int(round(jay_default_style.get(rk, 0) * _sc))
+                    _d_base_p = int(round(jay_default_style.get(pk, 0) * _sc))
+                    v_rate += max(-6, min(6, jr - _d_base_r))
+                    v_pitch += max(-3, min(3, jp - _d_base_p))
+                except Exception:
+                    pass
+            elif has_learned_rhythm:
+                line_effective_speed = max(0.80, min(1.25, effective_speed + learned_speed_delta))
+                v_pitch += (learned_m2_pitch if is_misra_e_sani else learned_m1_pitch)
+
             prosody_res = compute_emotion_prosody(
                 emotion_key=emotion_key,
                 intensity_key=emotion_intensity,
                 is_misra_e_sani=is_misra_e_sani,
                 base_rate=v_rate,
                 base_pitch=v_pitch,
-                manual_speed=effective_speed,
+                manual_speed=line_effective_speed,
                 manual_pitch=effective_pitch
             )
             rate_str = prosody_res.rate_str
@@ -703,7 +801,8 @@ async def synthesize_single_pass(
                         f"text_sent={xtts_text[:60]} | rate=speed:{prosody_res.xtts_speed} | pitch={pitch_str} | vol={vol_str}"
                     )
                     render_proof_logged = True
-                phrase_audio = synthesize_with_xtts_clone(
+                phrase_audio = await asyncio.to_thread(
+                    synthesize_with_xtts_clone,
                     text=xtts_text,
                     latent_slug=slug,
                     wav_path=ref_clip,
@@ -745,6 +844,15 @@ async def synthesize_single_pass(
                 phrase_audio = apply_clean_atempo(phrase_audio, effective_speed)
                 phrase_audio = strip_dead_air_silence(phrase_audio, keep_tail_ms=90, silence_thresh=-48)
             elif synth_profile_info.get("engine") == "azure_speech":
+                from backend.pronunciation_engine import apply_pronunciation_rules as _apply_ssml_rules
+
+                ssml_line_res = _apply_ssml_rules(
+                    display_text=prepared_text,
+                    voice_id=str(requested_voice_key or acoustic_voice_info.get("id") or actual_voice),
+                    lexicon_entries=pronunciation_lexicon,
+                    provider="ssml",
+                    include_curated_defaults=True,
+                )
                 if not render_proof_logged:
                     print(
                         f"[RENDER-PROOF] voice_id={requested_voice_key or acoustic_voice_info.get('id')} -> "
@@ -752,12 +860,14 @@ async def synthesize_single_pass(
                         f"text_sent={prepared_text[:60]} | rate={rate_str} | pitch={pitch_str} | vol={vol_str}"
                     )
                     render_proof_logged = True
-                phrase_audio = synthesize_phrase_azure_tts(
+                phrase_audio = await asyncio.to_thread(
+                    synthesize_phrase_azure_tts,
                     text=prepared_text,
                     voice=actual_voice,
                     rate_str=rate_str,
                     pitch_str=pitch_str,
                     volume_str=vol_str,
+                    ssml_body=ssml_line_res.get("ssml_text"),
                 )
             else:
                 if actual_voice in ("XTTS-v2-Clone", "jay-poetic-ai"):
@@ -799,10 +909,14 @@ async def synthesize_single_pass(
             pause_type = unit.get("pause_type", "misra")
             if pause_type == "misra":
                 dur = int(voice_prof_sig.get("misra_pause_override") or preset.get("misra_pause_ms", 550))
+                if is_jay_voice and jay_learned_style and jay_default_style:
+                    dur += int(jay_learned_style.get("line_pause_ms", 550) - jay_default_style.get("line_pause_ms", 550))
             else:
                 dur = int(voice_prof_sig.get("sher_pause_override") or preset.get("sher_pause_ms", 1250))
+                if is_jay_voice and jay_learned_style and jay_default_style:
+                    dur += int(jay_learned_style.get("sher_pause_ms", 1250) - jay_default_style.get("sher_pause_ms", 1250))
 
-            dur = max(180, min(2900, int(dur * last_pause_mult * voice_waqfa_scale)))
+            dur = max(180, min(2900, int(dur * last_pause_mult * voice_waqfa_scale * learned_waqfa)))
             pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
             assembled_audio = assembled_audio + pause_seg
 
@@ -830,7 +944,9 @@ async def synthesize_shayari_pipeline(
     bypass_cache: bool = False,
     is_sample: bool = False,
     source_script: Optional[str] = None,
-    script_mode: Optional[str] = None
+    script_mode: Optional[str] = None,
+    protected_terms: Optional[List[str]] = None,
+    pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Pure Neural Shayari Recitation Pipeline:
@@ -1119,7 +1235,9 @@ async def synthesize_shayari_pipeline(
         source_script=source_script,
         eq_voice_info=eq_voice_info,
         script_mode=norm_script_mode,
-        requested_voice_key=voice_key
+        requested_voice_key=voice_key,
+        protected_terms=protected_terms,
+        pronunciation_lexicon=pronunciation_lexicon,
     )
 
     # De-duplicate applied phonetics
@@ -1168,6 +1286,11 @@ async def synthesize_shayari_pipeline(
             "detected_scripts": detected_scripts,
             "confidence_score": learned_score
         }
+    elif not is_sample and float(critique.get("score", 0.0) or 0.0) >= 86.0:
+        try:
+            update_learned_profile_success(voice_key, current_profile, float(critique["score"]))
+        except Exception:
+            pass
 
     playback_meta["rhythm_critique"] = critique
 

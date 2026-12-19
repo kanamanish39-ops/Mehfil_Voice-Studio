@@ -117,11 +117,18 @@ def is_owner_session(session: Optional[Dict[str, Any]]) -> bool:
         return False
 
     email = str(session.get("email") or "").strip().lower()
-    if email and email in allowed_emails:
-        return True
-
     ig_user = str(session.get("ig_username") or "").strip().lstrip("@").lower()
     if ig_user and ig_user in allowed_ig:
+        return True
+
+    if not email and allowed_emails and session.get("auth_type") == "instagram":
+        pid = str(session.get("profile_id") or "").strip()
+        if pid:
+            from backend.services.supabase_service import get_creator_owner_email
+
+            email = get_creator_owner_email(pid)
+
+    if email and email in allowed_emails:
         return True
 
     return False

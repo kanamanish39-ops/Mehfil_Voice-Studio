@@ -21,6 +21,7 @@ exports/*.png
 exports/*.jpg
 data/saas_local_store.json
 data/agent_style_memory.json
+data/phonetics_cache.json
 static/output/*.mp3
 static/output/*.mp4
 data/previews/*.mp3
@@ -37,6 +38,7 @@ outputs/
 !assets/**
 !backend/voices/
 !backend/voices/**
+backend/voices/manifest.json
 
 # Scratch, backups & logs
 scratch/

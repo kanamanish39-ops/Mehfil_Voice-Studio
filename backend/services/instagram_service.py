@@ -22,6 +22,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import time
@@ -31,7 +32,7 @@ from urllib.parse import quote, urlencode
 
 import requests
 
-from backend.services.auth_guard import sanitize_redirect_path
+from backend.services.auth_guard import is_production_auth_enforced, sanitize_redirect_path
 from backend.services.crypto_service import seal_json_gcm, unseal_json_gcm
 from backend.services.facebook_service import seal_facebook_cookie
 from backend.services.security_logger import redact_sensitive_text
@@ -51,6 +52,7 @@ IG_GRAPH_V21_BASE = "https://graph.instagram.com/v21.0"
 FB_OAUTH_DIALOG_BASE = "https://www.facebook.com"
 FB_GRAPH_BASE = "https://graph.facebook.com"
 IG_SCOPES = "instagram_business_basic,instagram_business_content_publish"
+_log = logging.getLogger("mehfil.instagram_service")
 
 SESSION_COOKIE_NAME = "mehfil_session"
 OAUTH_STATE_COOKIE_NAME = "mehfil_ig_oauth_state"
@@ -132,12 +134,19 @@ def get_instagram_public_config() -> Dict[str, Any]:
 
 
 def _session_secret() -> str:
-    return (
+    sec = (
         _env("SESSION_SECRET")
+        or _env("TOKEN_ENCRYPTION_KEY")
         or _ig_app_secret()
         or _env("SUPABASE_SERVICE_ROLE_KEY")
-        or _DEV_FALLBACK_SESSION_SECRET
     )
+    if sec:
+        return sec
+    if is_production_auth_enforced():
+        raise RuntimeError(
+            "SESSION_SECRET (or TOKEN_ENCRYPTION_KEY / App Secret) must be configured in hosted production."
+        )
+    return _DEV_FALLBACK_SESSION_SECRET
 
 
 def _b64u_encode(raw: bytes) -> str:
@@ -182,7 +191,11 @@ def verify_session_token(token: str) -> Optional[Dict[str, Any]]:
     if len(parts) != 2:
         return None
     body_b64, sig_b64 = parts
-    expected_sig = hmac.new(_session_secret().encode("utf-8"), body_b64.encode("ascii"), hashlib.sha256).digest()
+    try:
+        secret = _session_secret()
+    except RuntimeError:
+        return None
+    expected_sig = hmac.new(secret.encode("utf-8"), body_b64.encode("ascii"), hashlib.sha256).digest()
     try:
         actual_sig = _b64u_decode(sig_b64)
     except Exception:
@@ -305,8 +318,8 @@ def maybe_refresh_instagram_token(profile: Dict[str, Any]) -> Dict[str, Any]:
                 return updated
             profile["access_token"] = new_tok
             profile["token_expires_at"] = new_exp_iso
-    except Exception:
-        pass
+    except Exception as exc:
+        _log.warning("Instagram token refresh failed: %s", redact_sensitive_text(str(exc)))
     return profile
 
 
@@ -393,8 +406,8 @@ def _complete_meta_unified_login(*, code: str, redirect_uri: str, app_id: str, a
                 avatar_url = str(ig_biz.get("profile_picture_url") or "").strip()
             if fb_page_id and ig_user_id:
                 break
-    except Exception:
-        pass
+    except Exception as exc:
+        _log.warning("Unified Login /me/accounts fallback failed: %s", redact_sensitive_text(str(exc)))
 
     if not ig_user_id:
         raise RuntimeError(
@@ -435,8 +448,8 @@ def _complete_meta_unified_login(*, code: str, redirect_uri: str, app_id: str, a
             )
             if updated_fb:
                 saved = updated_fb
-        except Exception:
-            pass
+        except Exception as exc:
+            _log.warning("Failed persisting FB Page metadata for IG profile: %s", redact_sensitive_text(str(exc)))
         fb_cookie_value = seal_facebook_cookie(
             profile_id=profile_id,
             page_id=fb_page_id,

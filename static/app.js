@@ -109,7 +109,9 @@ const UI_COPY = {
     openReelStageBtn: "🎬 Open Reel & Stage",
     historyPrompt: "Tap any saved draft below to restore it into the editor immediately:",
     sampleBtn: "Give Voice to Verse",
+    samplingBtn: "Reciting Sample...",
     reciteMasterBtn: "🎙️ Recite & Master MP3",
+    generatingMasterBtn: "Mastering Broadcast MP3...",
     rightPanelTitle: "Voice & Emotion",
     voiceLabel: "Voice",
     exploreAllVoices: "Explore all voices →",
@@ -202,7 +204,9 @@ const UI_COPY = {
     openReelStageBtn: "🎬 रील व मंच खोलें",
     historyPrompt: "संपादक में खोलने के लिए नीचे किसी भी सहेजे ड्राफ्ट पर टैप करें:",
     sampleBtn: "शायरी को आवाज़ दें",
+    samplingBtn: "शायरी तैयार हो रही है...",
     reciteMasterBtn: "🎙️ सस्वर पाठ व MP3 बनाएँ",
+    generatingMasterBtn: "मास्टर MP3 तैयार हो रहा है...",
     rightPanelTitle: "आवाज़ और एहसास",
     voiceLabel: "आवाज़",
     exploreAllVoices: "सभी आवाज़ें देखें →",
@@ -628,6 +632,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (pitchSlider) pitchSlider.value = "0";
   updateSpeedPitchBadges();
   updateSoundscapeVolumeBadge();
+  document.querySelectorAll('input[type="range"]').forEach((el) => syncSliderVisual(el));
   let savedRawScript = null;
   try {
     savedRawScript = localStorage.getItem("mehfil_raw_script");
@@ -1369,11 +1374,54 @@ function syncSliderVisual(slider, valueText) {
   if (!slider) return;
   const minVal = slider.min !== "" ? slider.min : "0";
   const maxVal = slider.max !== "" ? slider.max : "100";
+  const numMin = parseFloat(minVal);
+  const numMax = parseFloat(maxVal);
+  const numVal = parseFloat(slider.value);
+  const ratio = (!Number.isNaN(numMin) && !Number.isNaN(numMax) && !Number.isNaN(numVal) && numMax > numMin)
+    ? Math.max(0, Math.min(1, (numVal - numMin) / (numMax - numMin)))
+    : 0.5;
   slider.style.setProperty("--attr-min", minVal);
   slider.style.setProperty("--attr-max", maxVal);
   slider.style.setProperty("--control-value", slider.value);
+  slider.style.setProperty("--slider-progress", `calc(var(--slider-thumb-size) / 2 + (100% - var(--slider-thumb-size)) * ${ratio.toFixed(4)})`);
   if (valueText) slider.setAttribute("aria-valuetext", valueText);
 }
+
+// Unified Global Audio Coordinator (prevents overlapping playback across players)
+window.MehfilAudioBus = window.MehfilAudioBus || {
+  stopAll(exceptKey = "") {
+    if (exceptKey !== "main") {
+      const mainEl = document.getElementById("audioPlayer");
+      if (mainEl && !mainEl.paused) {
+        try { mainEl.pause(); } catch {}
+      }
+    }
+    if (exceptKey !== "sample") {
+      const sampleEl = (typeof quickSampleAudioObj !== "undefined" && quickSampleAudioObj) || document.getElementById("quickSampleAudio");
+      if (sampleEl && !sampleEl.paused) {
+        try { sampleEl.pause(); } catch {}
+      }
+    }
+    if (exceptKey !== "bgm") {
+      if (soundscapePreviewTimer) {
+        clearTimeout(soundscapePreviewTimer);
+        soundscapePreviewTimer = null;
+      }
+      const bgmEl = document.getElementById("soundscapePreviewPlayer");
+      if (bgmEl && !bgmEl.paused) {
+        try { bgmEl.pause(); } catch {}
+      }
+      isSoundscapeTesting = false;
+      const icon = document.getElementById("bgmTestIcon");
+      const btn = document.getElementById("testBgmBtn");
+      if (icon) icon.innerText = "▶";
+      if (btn) btn.classList.remove("border-[#9A3412]");
+    }
+    if (exceptKey !== "audition" && window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.cancelActiveAudition === "function") {
+      try { window.MehfilPronunciationEngine.cancelActiveAudition(); } catch {}
+    }
+  }
+};
 
 function updateSpeedPitchBadges() {
   const speedSlider = document.getElementById("speedSlider");
@@ -1446,7 +1494,7 @@ function renderSoundscapePills() {
     container.innerHTML = `
       <div class="col-span-2 text-center py-4 text-[#7A6858] text-[11px] font-mono">
         <p class="text-[#B45309]">★ No favorite soundscapes</p>
-        <button onclick="toggleSoundscapeFavFilter()" class="mt-1 text-[#9A3412] underline text-[10px]">Show all tracks</button>
+        <button type="button" onclick="toggleSoundscapeFavFilter()" class="mt-1 text-[#9A3412] underline text-[10px]">Show all tracks</button>
       </div>
     `;
     return;
@@ -1556,6 +1604,7 @@ function previewSoundscape() {
   }
 
   if (!isSoundscapeTesting) {
+    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("bgm");
     player.src = `/api/soundscapes/preview?soundscape_id=${encodeURIComponent(soundscapeId)}&t=${Date.now()}`;
     player.load();
     player.play().then(() => {
@@ -1607,7 +1656,7 @@ let hinglishTargetLang = "hindi";
 let lastTransliteratedSource = "";
 let transliterateDebounceTimer = null;
 let transliterateReqSeq = 0;
-let manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
+let transliterateAbortController = null;
 let splitEditorSyncBound = false;
 let isSyncingSplitScroll = false;
 
@@ -1927,9 +1976,12 @@ function onConvertedScriptEdit(lang) {
   const originEl = document.getElementById(originId);
   const text = originEl ? originEl.value : "";
 
-  manualConvertedEdits[lang] = false;
-  hinglishTargetLang = lang;
-  syncIlluminatedCoupletCard();
+  if (hinglishTargetLang !== lang) {
+    hinglishTargetLang = lang;
+    updateHinglishTargetUI();
+  } else {
+    syncIlluminatedCoupletCard();
+  }
 
   clearTimeout(transliterateDebounceTimer);
   transliterateDebounceTimer = setTimeout(() => {
@@ -1942,7 +1994,6 @@ function onRawScriptChanged(text) {
   if (!rawStr.trim()) {
     setSplitColumnsVisible(false);
     lastTransliteratedSource = "";
-    manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
     clearTimeout(transliterateDebounceTimer);
     ["convertedHindiText", "convertedUrduText", "convertedHinglishText"].forEach((id) => {
       const box = document.getElementById(id);
@@ -1967,7 +2018,6 @@ function onRawScriptChanged(text) {
   // Show split whenever target script differs from rawInput's script
   const shouldSplit = (hinglishTargetLang !== rawScript);
   setSplitColumnsVisible(shouldSplit);
-  manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
 
   syncVoiceEngineToActiveScript({ render: true });
   syncIlluminatedCoupletCard();
@@ -2011,11 +2061,17 @@ async function syncScriptsFromSource(sourceText, sourceLang, originBoxId = "rawI
   }
 
   const seq = ++transliterateReqSeq;
+  if (transliterateAbortController) {
+    try { transliterateAbortController.abort(); } catch (e) {}
+  }
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  transliterateAbortController = controller;
   try {
     const res = await fetch("/api/transliterate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ script: text, source_script: srcLang })
+      body: JSON.stringify({ script: text, source_script: srcLang }),
+      signal: controller ? controller.signal : undefined,
     });
     if (!res.ok) return null;
     const data = await res.json();
@@ -2054,14 +2110,18 @@ async function syncScriptsFromSource(sourceText, sourceLang, originBoxId = "rawI
     }
 
     lastTransliteratedSource = rawEl ? rawEl.value : text;
-    manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
     syncSourcePaneHeaderLabel(detectScriptOfText(rawEl ? rawEl.value : text));
     syncSplitEditorTypography();
     syncIlluminatedCoupletCard();
     return data;
   } catch (e) {
+    if (e && e.name === "AbortError") return null;
     console.warn("Bidirectional script sync failed:", e);
     return null;
+  } finally {
+    if (transliterateAbortController === controller) {
+      transliterateAbortController = null;
+    }
   }
 }
 
@@ -2451,7 +2511,6 @@ function clearInput() {
   if (urBox) urBox.value = "";
   if (hgBox) hgBox.value = "";
   lastTransliteratedSource = "";
-  manualConvertedEdits = { hindi: false, urdu: false, hinglish: false };
   clearTimeout(transliterateDebounceTimer);
   setSplitColumnsVisible(false);
   syncVoiceEngineToActiveScript({ render: true });
@@ -2662,6 +2721,7 @@ function togglePlayPause() {
   const audio = document.getElementById("audioPlayer");
   if (!audio || !audio.src) return;
   if (audio.paused) {
+    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("main");
     audio.play().catch(e => console.log("Play failed:", e));
   } else {
     audio.pause();
@@ -2747,7 +2807,7 @@ async function generateSpeech(bypassCache = true) {
 
   generateBtn.disabled = true;
   spinner.classList.remove("hidden");
-  btnText.innerText = "Mastering Broadcast MP3...";
+  btnText.innerText = tUi("generatingMasterBtn");
   statusMsg.classList.remove("hidden");
   statusMsg.innerText = "⏳ Synthesizing voice with neural vocoder & mastering soundscape...";
 
@@ -2840,8 +2900,8 @@ async function generateSpeech(bypassCache = true) {
       modalLyricsBox.dir = resolved.scriptMode === "urdu" ? "rtl" : "ltr";
     }
 
-    // Populate Rhythmic Cadence Telemetry
-    const critique = data.rhythm_critique || {
+    // Populate Rhythmic Cadence Telemetry (prefer explicit top-level or nested metadata path)
+    const critique = data.rhythm_critique || data.metadata?.rhythm_critique || data.playback_meta?.rhythm_critique || {
       score: 94,
       flaws: ["Couplet rhythm locked"],
       diagnostics: { tempo_sps: 2.4, waqfa_ratio_pct: 28, pitch_delta_hz: 2.8 },
@@ -2937,6 +2997,7 @@ async function generateSpeech(bypassCache = true) {
     statusMsg.innerText = "✨ Master audio rendition synthesized successfully!";
 
     // Playback
+    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("main");
     audioPlayer.play().catch(e => console.log("Auto-play prevented by browser policy:", e));
 
   } catch (err) {
@@ -2945,7 +3006,7 @@ async function generateSpeech(bypassCache = true) {
   } finally {
     generateBtn.disabled = false;
     spinner.classList.add("hidden");
-    btnText.innerText = "🎙️ Recite & Generate Master MP3";
+    btnText.innerText = tUi("reciteMasterBtn");
   }
 }
 
@@ -2963,17 +3024,24 @@ async function submitRhythmFeedback(action) {
   try {
     let res;
     if (isJay) {
+      const curSpeed = parseFloat(document.getElementById("speedSlider")?.value || "1.0");
+      const curPitch = parseInt(document.getElementById("pitchSlider")?.value || "0", 10);
+      const badgeTxt = document.getElementById("rhythmScoreBadge")?.innerText || "";
+      const parsedScore = parseFloat(badgeTxt);
       res = await fetch("/api/jay/feedback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: (action === "perfect" ? "reinforce" : "retune"),
-          style: currentEmotion || "neutral"
+          style: currentEmotion || "neutral",
+          speed: Number.isFinite(curSpeed) ? curSpeed : 1.0,
+          pitch: Number.isFinite(curPitch) ? curPitch : 0,
+          score: Number.isFinite(parsedScore) ? parsedScore : undefined
         })
       });
       if (res.ok) {
         const data = await res.json();
-        if (data.profile) {
+        if (data.profile && (data.profile.style_profiles || data.profile.talaffuz_words || typeof data.profile.level === "number")) {
           jayProfileCache = data.profile;
         }
       }
@@ -3271,7 +3339,7 @@ async function sampleRecitation() {
   if (sampleBtn) sampleBtn.disabled = true;
   if (sampleSpinner) sampleSpinner.classList.remove("hidden");
   if (sampleIcon) sampleIcon.classList.add("hidden");
-  if (sampleText) sampleText.innerText = "Reciting Sample...";
+  if (sampleText) sampleText.innerText = tUi("samplingBtn");
 
   try {
     const resolved = await resolveScriptForRecitation();
@@ -3351,6 +3419,7 @@ async function sampleRecitation() {
     };
 
     try {
+      if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("sample");
       await audio.play();
       if (playIcon) playIcon.innerText = "⏸";
       showFavToast(`Reciting full poem with ${cleanVoiceName}!`, true);
@@ -3375,6 +3444,7 @@ function toggleQuickSample() {
   if (!audio || !audio.src) return;
 
   if (audio.paused) {
+    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("sample");
     audio.play();
     if (playIcon) playIcon.innerText = "⏸";
   } else {
@@ -4290,7 +4360,7 @@ async function downloadInstagramPostPng() {
         if (blob) {
           const blobUrl = URL.createObjectURL(blob);
           _triggerBrowserDownload(blobUrl, filename);
-          setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
         } else {
           _triggerBrowserDownload(offscreen.toDataURL("image/png"), filename);
         }

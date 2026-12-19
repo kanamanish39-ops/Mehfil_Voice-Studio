@@ -1,5 +1,7 @@
 import json
+import os
 import re
+import threading
 from typing import Dict, Any, List, Optional
 import numpy as np
 from pydub import AudioSegment
@@ -8,6 +10,7 @@ from backend.config import BASE_DIR, DATA_DIR
 
 PROFILES_FILE = DATA_DIR / "learned_voice_profiles.json"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+_PROFILES_LOCK = threading.RLock()
 
 DEFAULT_VOICE_PROFILE = {
     "waqfa_scale": 1.0,          # Multiplier for breath pauses
@@ -21,22 +24,31 @@ DEFAULT_VOICE_PROFILE = {
 
 def load_all_profiles() -> Dict[str, Dict[str, Any]]:
     """Loads all learned voice cadence profiles from disk."""
-    if not PROFILES_FILE.exists():
-        return {}
-    try:
-        with open(PROFILES_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception as e:
-        print(f"⚠️ Error reading voice profiles: {e}")
-        return {}
+    with _PROFILES_LOCK:
+        if not PROFILES_FILE.exists():
+            return {}
+        try:
+            with open(PROFILES_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"⚠️ Error reading voice profiles: {e}")
+            return {}
 
 def save_all_profiles(profiles: Dict[str, Dict[str, Any]]):
-    """Saves learned voice cadence profiles to disk."""
-    try:
-        with open(PROFILES_FILE, "w", encoding="utf-8") as f:
-            json.dump(profiles, f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        print(f"⚠️ Error writing voice profiles: {e}")
+    """Saves learned voice cadence profiles to disk atomically."""
+    with _PROFILES_LOCK:
+        PROFILES_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp_file = PROFILES_FILE.with_name(f".{PROFILES_FILE.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                json.dump(profiles, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_file, PROFILES_FILE)
+        except Exception as e:
+            print(f"⚠️ Error writing voice profiles: {e}")
+            try:
+                tmp_file.unlink(missing_ok=True)
+            except Exception:
+                pass
 
 def get_voice_learned_profile(voice_id: str) -> Dict[str, Any]:
     """Retrieves or creates the learned cadence profile for a specific voice."""
@@ -267,43 +279,6 @@ def analyze_poetic_rhythm(
         }
     }
 
-def mutate_profile_for_retry(
-    current_profile: Dict[str, Any],
-    critique: Dict[str, Any],
-    pass_number: int
-) -> Dict[str, Any]:
-    """
-    Self-Tuning Engine: Mutates prosody parameters based on diagnosed acoustic flaws
-    to steer the next synthesis pass towards optimal poetic cadence.
-    """
-    mutated = current_profile.copy()
-    flaws = critique.get("flaws", [])
-    diag = critique.get("diagnostics", {})
-    
-    waqfa_pct = diag.get("waqfa_ratio_pct", 25.0)
-    tempo_sps = diag.get("tempo_sps", 2.4)
-    pitch_delta = diag.get("pitch_delta_hz", 2.5)
-    
-    # 1. Waqfa Pause Tuning
-    if waqfa_pct < 22.0:
-        mutated["waqfa_scale"] = round(mutated.get("waqfa_scale", 1.0) * 1.15, 2)
-    elif waqfa_pct > 34.0:
-        mutated["waqfa_scale"] = round(mutated.get("waqfa_scale", 1.0) * 0.88, 2)
-        
-    # 2. Speed / Tempo Tuning
-    if tempo_sps > 2.8:
-        mutated["speed_bias"] = round(mutated.get("speed_bias", 0.0) - 0.04, 3)
-    elif tempo_sps < 2.0:
-        mutated["speed_bias"] = round(mutated.get("speed_bias", 0.0) + 0.03, 3)
-        
-    # 3. Couplet Pitch Lift & Landing Tuning (Strictly bounded in Hz)
-    if pitch_delta < 2.0:
-        mutated["m1_pitch_bias"] = round(min(3.0, mutated.get("m1_pitch_bias", 1.5) + 0.4), 1)
-        mutated["m2_pitch_bias"] = round(max(-3.5, mutated.get("m2_pitch_bias", -2.0) - 0.4), 1)
-        mutated["ritardando_factor"] = round(max(0.90, mutated.get("ritardando_factor", 0.95) - 0.02), 2)
-        
-    return mutated
-
 def update_learned_profile_success(
     voice_id: str,
     winning_profile: Dict[str, Any],
@@ -313,25 +288,26 @@ def update_learned_profile_success(
     Persists successful parameters via Exponential Moving Average (EMA).
     Reinforces settings that produced a high poetic rhythm score (>= 86).
     """
-    profiles = load_all_profiles()
-    existing = profiles.get(voice_id, DEFAULT_VOICE_PROFILE.copy())
-    
-    # Confidence weight
-    count = existing.get("sample_count", 0) + 1
-    alpha = 0.25 if count > 5 else 0.40
-    
-    updated = {
-        "waqfa_scale": round(max(0.80, min(1.30, (1 - alpha) * existing.get("waqfa_scale", 1.0) + alpha * winning_profile.get("waqfa_scale", 1.0))), 2),
-        "m1_pitch_bias": round(max(0.0, min(3.0, (1 - alpha) * existing.get("m1_pitch_bias", 1.5) + alpha * winning_profile.get("m1_pitch_bias", 1.5))), 1),
-        "m2_pitch_bias": round(max(-3.5, min(0.0, (1 - alpha) * existing.get("m2_pitch_bias", -2.0) + alpha * winning_profile.get("m2_pitch_bias", -2.0))), 1),
-        "ritardando_factor": round(max(0.90, min(1.0, (1 - alpha) * existing.get("ritardando_factor", 0.95) + alpha * winning_profile.get("ritardando_factor", 0.95))), 2),
-        "speed_bias": round(max(-0.06, min(0.06, (1 - alpha) * existing.get("speed_bias", 0.0) + alpha * winning_profile.get("speed_bias", 0.0))), 3),
-        "learned_score": round(max(70.0, min(99.0, (1 - alpha) * existing.get("learned_score", 88.0) + alpha * score)), 1),
-        "sample_count": count
-    }
-    
-    profiles[voice_id] = updated
-    save_all_profiles(profiles)
+    with _PROFILES_LOCK:
+        profiles = load_all_profiles()
+        existing = profiles.get(voice_id, DEFAULT_VOICE_PROFILE.copy())
+
+        # Confidence weight
+        count = existing.get("sample_count", 0) + 1
+        alpha = 0.25 if count > 5 else 0.40
+
+        updated = {
+            "waqfa_scale": round(max(0.80, min(1.30, (1 - alpha) * existing.get("waqfa_scale", 1.0) + alpha * winning_profile.get("waqfa_scale", 1.0))), 2),
+            "m1_pitch_bias": round(max(0.0, min(3.0, (1 - alpha) * existing.get("m1_pitch_bias", 1.5) + alpha * winning_profile.get("m1_pitch_bias", 1.5))), 1),
+            "m2_pitch_bias": round(max(-3.5, min(0.0, (1 - alpha) * existing.get("m2_pitch_bias", -2.0) + alpha * winning_profile.get("m2_pitch_bias", -2.0))), 1),
+            "ritardando_factor": round(max(0.90, min(1.0, (1 - alpha) * existing.get("ritardando_factor", 0.95) + alpha * winning_profile.get("ritardando_factor", 0.95))), 2),
+            "speed_bias": round(max(-0.06, min(0.06, (1 - alpha) * existing.get("speed_bias", 0.0) + alpha * winning_profile.get("speed_bias", 0.0))), 3),
+            "learned_score": round(max(70.0, min(99.0, (1 - alpha) * existing.get("learned_score", 88.0) + alpha * score)), 1),
+            "sample_count": count
+        }
+
+        profiles[voice_id] = updated
+        save_all_profiles(profiles)
 
 def apply_user_cadence_feedback(
     voice_id: str,
@@ -342,21 +318,23 @@ def apply_user_cadence_feedback(
     - 'perfect': Strengthens current cadence profile parameters.
     - 'retune': Deepens poetic dramatic cadence (increases waqfa & pitch landing).
     """
-    profiles = load_all_profiles()
-    prof = profiles.get(voice_id, get_voice_learned_profile(voice_id)).copy()
-    
-    if action == "perfect":
-        prof["learned_score"] = min(99.0, prof.get("learned_score", 88.0) + 2.0)
-        prof["sample_count"] = prof.get("sample_count", 0) + 2
-    elif action == "retune":
-        # Deepen poetic characteristics safely bounded
-        prof["waqfa_scale"] = round(min(1.25, prof.get("waqfa_scale", 1.0) * 1.08), 2)
-        prof["m1_pitch_bias"] = round(min(2.5, prof.get("m1_pitch_bias", 1.5) + 0.3), 1)
-        prof["m2_pitch_bias"] = round(max(-3.0, prof.get("m2_pitch_bias", -2.0) - 0.3), 1)
-        prof["ritardando_factor"] = round(max(0.90, prof.get("ritardando_factor", 0.95) - 0.02), 2)
-        prof["speed_bias"] = round(max(-0.05, min(0.05, prof.get("speed_bias", 0.0) - 0.02)), 3)
-        prof["learned_score"] = 85.0
-        
-    profiles[voice_id] = prof
-    save_all_profiles(profiles)
-    return prof
+    with _PROFILES_LOCK:
+        profiles = load_all_profiles()
+        prof = profiles.get(voice_id, get_voice_learned_profile(voice_id)).copy()
+
+        if action == "perfect":
+            prof["learned_score"] = min(99.0, prof.get("learned_score", 88.0) + 2.0)
+            prof["sample_count"] = prof.get("sample_count", 0) + 2
+        elif action == "retune":
+            # Deepen poetic characteristics safely bounded
+            prof["waqfa_scale"] = round(min(1.25, prof.get("waqfa_scale", 1.0) * 1.08), 2)
+            prof["m1_pitch_bias"] = round(min(2.5, prof.get("m1_pitch_bias", 1.5) + 0.3), 1)
+            prof["m2_pitch_bias"] = round(max(-3.0, prof.get("m2_pitch_bias", -2.0) - 0.3), 1)
+            prof["ritardando_factor"] = round(max(0.90, prof.get("ritardando_factor", 0.95) - 0.02), 2)
+            prof["speed_bias"] = round(max(-0.05, min(0.05, prof.get("speed_bias", 0.0) - 0.02)), 3)
+            prof["learned_score"] = 85.0
+            prof["sample_count"] = prof.get("sample_count", 0) + 1
+
+        profiles[voice_id] = prof
+        save_all_profiles(profiles)
+        return prof

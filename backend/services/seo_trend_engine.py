@@ -27,6 +27,7 @@ Instagram Reels, YouTube Shorts, WhatsApp Channels, and Facebook Pages:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
@@ -41,9 +42,10 @@ import requests
 from backend.config import DATA_DIR
 from backend.services.security_logger import redact_sensitive_text
 
+_log = logging.getLogger("mehfil.seo_trend_engine")
 _IST = timezone(timedelta(hours=5, minutes=30))
 _STATE_FILE = DATA_DIR / "seo_learning_state.json"
-_STATE_LOCK = threading.Lock()
+_STATE_LOCK = threading.RLock()
 _TREND_CACHE_TTL_SEC = 1800  # 30 minutes
 _TREND_CACHE: Dict[str, Tuple[float, List[str]]] = {}
 
@@ -291,7 +293,8 @@ def load_learning_state(user_id: Optional[str] = None) -> Dict[str, Any]:
                 parsed = json.loads(raw_text)
                 if isinstance(parsed, dict):
                     loaded = parsed
-        except Exception:
+        except Exception as exc:
+            _log.warning("Failed loading Supabase SEO state: %s", redact_sensitive_text(str(exc)))
             loaded = None
 
     # 2. Fallback to local/tmp JSON file
@@ -305,7 +308,8 @@ def load_learning_state(user_id: Optional[str] = None) -> Dict[str, Any]:
                         cand = raw.get(key) if isinstance(raw.get(key), dict) else raw
                         if "hook_weights" in cand:
                             loaded = cand
-                except Exception:
+                except Exception as exc:
+                    _log.warning("Failed reading local SEO state %s: %s", _STATE_FILE.name, redact_sensitive_text(str(exc)))
                     loaded = None
 
     if isinstance(loaded, dict):
@@ -338,11 +342,12 @@ def save_learning_state(state: Dict[str, Any], user_id: Optional[str] = None) ->
                 script_text=payload_str,
                 bucket=_SEO_STATE_BUCKET,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            _log.warning("Failed persisting SEO learning state to Supabase: %s", redact_sensitive_text(str(exc)))
 
-    # 2. Persist to local/tmp JSON cache
+    # 2. Persist atomically to local/tmp JSON cache
     with _STATE_LOCK:
+        tmp_file = _STATE_FILE.with_name(f".{_STATE_FILE.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
             store: Dict[str, Any] = {}
             if _STATE_FILE.is_file():
@@ -351,9 +356,14 @@ def save_learning_state(state: Dict[str, Any], user_id: Optional[str] = None) ->
                     store = existing_file
             store[str(user_id or "default")] = state
             _STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-            _STATE_FILE.write_text(json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8")
-        except Exception:
-            pass
+            tmp_file.write_text(json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp_file, _STATE_FILE)
+        except Exception as exc:
+            _log.warning("Failed persisting local SEO learning state: %s", redact_sensitive_text(str(exc)))
+            try:
+                tmp_file.unlink(missing_ok=True)
+            except Exception:
+                pass
     return state
 
 
@@ -447,8 +457,8 @@ def _best_ist_window_from_state(theme_id: str, state: Dict[str, Any]) -> str:
                 next_hr = (hr + 2) % 24
                 fmt = lambda h: f"{12 if h % 12 == 0 else h % 12}:00 {'AM' if h < 12 else 'PM'}"
                 return f"{fmt(hr)} – {fmt(next_hr)} IST (Learned Peak)"
-        except ValueError:
-            pass
+        except ValueError as exc:
+            _log.debug("Invalid hour key %r in SEO state: %s", hr_key, exc)
     return THEME_KEYWORDS.get(theme_id, THEME_KEYWORDS["raat_ke_alfaaz"])["best_ist_window"]
 
 
@@ -683,7 +693,7 @@ def _fetch_instagram_recent_metrics(access_token: str, ig_user_id: str) -> List[
     insights (gracefully falling back to `like_count` & `comments_count` when insights
     scope is unavailable).
     """
-    graph_ver = (os.environ.get("META_GRAPH_VERSION") or "v27.0").strip() or "v27.0"
+    graph_ver = (os.environ.get("META_GRAPH_VERSION") or "v21.0").strip() or "v21.0"
     # Try Instagram Login host first, then Facebook Graph host
     hosts = [f"https://graph.instagram.com/{graph_ver}", f"https://graph.facebook.com/{graph_ver}"]
     media_items: List[Dict[str, Any]] = []
@@ -743,8 +753,8 @@ def _fetch_instagram_recent_metrics(access_token: str, ig_user_id: str) -> List[
                         val = int(vals[0].get("value") or 0)
                         if name in metrics:
                             metrics[name] = val
-        except Exception:
-            pass
+        except Exception as exc:
+            _log.debug("IG media insights fetch skipped for %s: %s", mid, redact_sensitive_text(str(exc)))
         metrics["viral_score"] = _compute_viral_signal_score(metrics)
         results.append(metrics)
     return results
@@ -784,7 +794,8 @@ def _fetch_youtube_recent_metrics(access_token: str, video_ids: List[str]) -> Li
             m["viral_score"] = _compute_viral_signal_score(m)
             out.append(m)
         return out
-    except Exception:
+    except Exception as exc:
+        _log.warning("YouTube metrics fetch failed: %s", redact_sensitive_text(str(exc)))
         return []
 
 
@@ -857,8 +868,8 @@ def _apply_performance_learning(state: Dict[str, Any], posts: List[Dict[str, Any
                 hr_key = str(dt.hour)
                 cur = float(state["hour_scores"].get(hr_key, 1.0))
                 state["hour_scores"][hr_key] = round(min(5.0, cur + delta), 4)
-            except Exception:
-                pass
+            except Exception as exc:
+                _log.debug("Skipping invalid post timestamp %r: %s", ts_str, exc)
 
     # Keep top 5 posts snapshot (sanitized — no secrets)
     ranked_posts = sorted(posts, key=lambda p: float(p.get("viral_score") or 0), reverse=True)[:5]

@@ -13,6 +13,7 @@ local synthesis, studio UI, and tests run with zero friction.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import uuid
@@ -25,10 +26,49 @@ from backend.config import DATA_DIR
 from backend.services.crypto_service import decrypt_secret, encrypt_secret
 from backend.services.security_logger import redact_sensitive_text
 
+_log = logging.getLogger("mehfil.supabase_service")
 _LOCAL_STORE_LOCK = threading.RLock()
 _LOCAL_STORE_PATH = DATA_DIR / "saas_local_store.json"
 _DEFAULT_LOCAL_USER_ID = "00000000-0000-4000-8000-000000000001"
 _DEFAULT_LOCAL_IG_USER_ID = "local_mehfil_creator"
+_DEGRADED_LOCK = threading.Lock()
+_DEGRADED_PERSISTENCE_REASONS: set[str] = set()
+
+
+def _mark_degraded_persistence(reason: str) -> None:
+    clean = str(reason or "").strip()
+    if not clean:
+        return
+    with _DEGRADED_LOCK:
+        _DEGRADED_PERSISTENCE_REASONS.add(clean)
+
+
+def get_persistence_health() -> Dict[str, Any]:
+    configured = is_supabase_configured()
+    with _DEGRADED_LOCK:
+        reasons = sorted(_DEGRADED_PERSISTENCE_REASONS)
+    degraded = bool(reasons)
+    mode = "supabase_degraded_fallback" if (configured and degraded) else ("supabase" if configured else "local_hybrid")
+    return {
+        "supabaseConfigured": configured,
+        "degraded": degraded,
+        "reasons": reasons,
+        "mode": mode,
+    }
+
+
+def _atomic_write_text(path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp_path.write_text(content, encoding="utf-8")
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
 
 
 def _env(name: str, default: str = "") -> str:
@@ -84,8 +124,9 @@ def _load_local_store() -> Dict[str, Any]:
                     data.setdefault("posts", [])
                     data.setdefault("scripts", [])
                     return data
-            except Exception:
-                pass
+            except Exception as exc:
+                _log.warning("Failed reading local store %s: %s", _LOCAL_STORE_PATH.name, redact_sensitive_text(str(exc)))
+                _mark_degraded_persistence("local_store_read_error")
         now = _now_iso()
         default_store = {
             "profiles": {
@@ -109,15 +150,13 @@ def _load_local_store() -> Dict[str, Any]:
             "posts": [],
             "scripts": [],
         }
-        _LOCAL_STORE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        _LOCAL_STORE_PATH.write_text(json.dumps(default_store, indent=2, ensure_ascii=False), encoding="utf-8")
+        _atomic_write_text(_LOCAL_STORE_PATH, json.dumps(default_store, indent=2, ensure_ascii=False))
         return default_store
 
 
 def _save_local_store(store: Dict[str, Any]) -> None:
     with _LOCAL_STORE_LOCK:
-        _LOCAL_STORE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        _LOCAL_STORE_PATH.write_text(json.dumps(store, indent=2, ensure_ascii=False), encoding="utf-8")
+        _atomic_write_text(_LOCAL_STORE_PATH, json.dumps(store, indent=2, ensure_ascii=False))
 
 
 def sanitize_public_profile(profile: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -166,12 +205,14 @@ def upsert_instagram_creator(
     account_type: str = "",
     access_token: str,
     token_expires_at: Optional[str] = None,
+    email: str = "",
 ) -> Dict[str, Any]:
     """Upserts an Instagram creator profile cleanly by unique `ig_user_id`."""
     clean_ig_id = str(ig_user_id or "").strip()
     if not clean_ig_id:
         raise ValueError("ig_user_id is required.")
     clean_username = str(ig_username or clean_ig_id).strip().lstrip("@")
+    clean_email = str(email or "").strip().lower()
     sealed_token = encrypt_secret(access_token) if access_token else ""
     now = _now_iso()
 
@@ -202,6 +243,8 @@ def upsert_instagram_creator(
                 "updated_at": now,
                 "mode": "local_hybrid",
             }
+            if clean_email or prev.get("email"):
+                record["email"] = clean_email or str(prev.get("email") or "").strip().lower()
             store.setdefault("profiles", {})[pid] = record
             _save_local_store(store)
             return _decrypt_profile_secrets(record)
@@ -221,6 +264,8 @@ def upsert_instagram_creator(
         "token_expires_at": token_expires_at,
         "last_login_at": now,
     }
+    if clean_email:
+        payload["email"] = clean_email
     resp = requests.post(
         f"{base}/rest/v1/profiles",
         headers=_service_headers({"Prefer": "return=representation,resolution=merge-duplicates"}),
@@ -244,16 +289,17 @@ def update_creator_token(
     now = _now_iso()
     sealed_token = encrypt_secret(access_token) if access_token else ""
     if not is_supabase_configured():
-        store = _load_local_store()
-        prof = store["profiles"].get(profile_id)
-        if not prof:
-            return None
-        prof["access_token"] = sealed_token
-        prof["token_expires_at"] = token_expires_at
-        prof["updated_at"] = now
-        store["profiles"][profile_id] = prof
-        _save_local_store(store)
-        return _decrypt_profile_secrets(prof)
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            prof = store["profiles"].get(profile_id)
+            if not prof:
+                return None
+            prof["access_token"] = sealed_token
+            prof["token_expires_at"] = token_expires_at
+            prof["updated_at"] = now
+            store["profiles"][profile_id] = prof
+            _save_local_store(store)
+            return _decrypt_profile_secrets(prof)
 
     base = _supabase_base_url()
     resp = requests.patch(
@@ -274,8 +320,10 @@ def get_creator_profile(profile_id: str, *, include_secrets: bool = False) -> Op
         return None
     prof: Optional[Dict[str, Any]] = None
     if not is_supabase_configured():
-        store = _load_local_store()
-        prof = store["profiles"].get(profile_id)
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            row = store["profiles"].get(profile_id)
+            prof = dict(row) if row else None
     else:
         base = _supabase_base_url()
         resp = requests.get(
@@ -293,17 +341,46 @@ def get_creator_profile(profile_id: str, *, include_secrets: bool = False) -> Op
     return sanitize_public_profile(prof)
 
 
+def get_creator_owner_email(profile_id: str) -> str:
+    """
+    Server-internal lookup returning a profile's email ONLY for `is_owner_session()` matching.
+    Must never be copied into public session/API payloads.
+    """
+    if not profile_id:
+        return ""
+    if not is_supabase_configured():
+        store = _load_local_store()
+        row = (store.get("profiles") or {}).get(profile_id)
+        return str((row or {}).get("email") or "").strip().lower()
+    base = _supabase_base_url()
+    try:
+        resp = requests.get(
+            f"{base}/rest/v1/profiles",
+            headers=_service_headers(),
+            params={"id": f"eq.{profile_id}", "select": "id,email"},
+            timeout=8,
+        )
+        if resp.status_code == 200 and resp.content:
+            rows = resp.json()
+            if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+                return str(rows[0].get("email") or "").strip().lower()
+    except Exception as exc:
+        _log.warning("Profile email lookup failed: %s", redact_sensitive_text(str(exc)))
+    return ""
+
+
 def get_creator_by_ig_user_id(ig_user_id: str, *, include_secrets: bool = False) -> Optional[Dict[str, Any]]:
     clean = str(ig_user_id or "").strip()
     if not clean:
         return None
     prof: Optional[Dict[str, Any]] = None
     if not is_supabase_configured():
-        store = _load_local_store()
-        for row in store["profiles"].values():
-            if str(row.get("ig_user_id") or "") == clean:
-                prof = row
-                break
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            for row in store["profiles"].values():
+                if str(row.get("ig_user_id") or "") == clean:
+                    prof = dict(row)
+                    break
     else:
         base = _supabase_base_url()
         resp = requests.get(
@@ -321,32 +398,62 @@ def get_creator_by_ig_user_id(ig_user_id: str, *, include_secrets: bool = False)
     return sanitize_public_profile(prof)
 
 
+def get_creator_owner_email(profile_id: str) -> str:
+    """
+    Server-internal lookup returning a profile's email ONLY for `is_owner_session()` matching.
+    Must never be copied into public session/API payloads.
+    """
+    if not profile_id:
+        return ""
+    if not is_supabase_configured():
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            row = (store.get("profiles") or {}).get(profile_id)
+            return str((row or {}).get("email") or "").strip().lower()
+    base = _supabase_base_url()
+    try:
+        resp = requests.get(
+            f"{base}/rest/v1/profiles",
+            headers=_service_headers(),
+            params={"id": f"eq.{profile_id}", "select": "id,email"},
+            timeout=8,
+        )
+        if resp.status_code == 200 and resp.content:
+            rows = resp.json()
+            if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+                return str(rows[0].get("email") or "").strip().lower()
+    except Exception as exc:
+        _log.warning("Owner email lookup failed: %s", redact_sensitive_text(str(exc)))
+    return ""
+
+
 def get_or_create_local_creator() -> Dict[str, Any]:
     """Returns default local creator profile when running in offline/local-dev mode."""
-    store = _load_local_store()
-    prof = store["profiles"].get(_DEFAULT_LOCAL_USER_ID)
-    if prof:
+    with _LOCAL_STORE_LOCK:
+        store = _load_local_store()
+        prof = store["profiles"].get(_DEFAULT_LOCAL_USER_ID)
+        if prof:
+            return prof
+        now = _now_iso()
+        prof = {
+            "id": _DEFAULT_LOCAL_USER_ID,
+            "ig_user_id": _DEFAULT_LOCAL_IG_USER_ID,
+            "ig_username": "mehfil_creator",
+            "full_name": "Mehfil Creator (Local Studio)",
+            "avatar_url": "",
+            "account_type": "CREATOR",
+            "access_token": "",
+            "token_expires_at": None,
+            "last_login_at": now,
+            "daily_tts_count": 0,
+            "daily_render_count": 0,
+            "daily_usage_reset_at": now,
+            "created_at": now,
+            "mode": "local_hybrid",
+        }
+        store["profiles"][_DEFAULT_LOCAL_USER_ID] = prof
+        _save_local_store(store)
         return prof
-    now = _now_iso()
-    prof = {
-        "id": _DEFAULT_LOCAL_USER_ID,
-        "ig_user_id": _DEFAULT_LOCAL_IG_USER_ID,
-        "ig_username": "mehfil_creator",
-        "full_name": "Mehfil Creator (Local Studio)",
-        "avatar_url": "",
-        "account_type": "CREATOR",
-        "access_token": "",
-        "token_expires_at": None,
-        "last_login_at": now,
-        "daily_tts_count": 0,
-        "daily_render_count": 0,
-        "daily_usage_reset_at": now,
-        "created_at": now,
-        "mode": "local_hybrid",
-    }
-    store["profiles"][_DEFAULT_LOCAL_USER_ID] = prof
-    _save_local_store(store)
-    return prof
 
 
 def revoke_creator_token_by_ig_user_id(ig_user_id: str) -> bool:
@@ -355,18 +462,19 @@ def revoke_creator_token_by_ig_user_id(ig_user_id: str) -> bool:
     if not clean:
         return False
     if not is_supabase_configured():
-        store = _load_local_store()
-        updated = False
-        for pid, row in store["profiles"].items():
-            if str(row.get("ig_user_id") or "") == clean:
-                row["access_token"] = ""
-                row["token_expires_at"] = None
-                row["updated_at"] = _now_iso()
-                store["profiles"][pid] = row
-                updated = True
-        if updated:
-            _save_local_store(store)
-        return updated
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            updated = False
+            for pid, row in store["profiles"].items():
+                if str(row.get("ig_user_id") or "") == clean:
+                    row["access_token"] = ""
+                    row["token_expires_at"] = None
+                    row["updated_at"] = _now_iso()
+                    store["profiles"][pid] = row
+                    updated = True
+            if updated:
+                _save_local_store(store)
+            return updated
 
     base = _supabase_base_url()
     resp = requests.patch(
@@ -393,20 +501,21 @@ def delete_creator_by_ig_user_id(ig_user_id: str) -> bool:
         delete_user_r2_objects(target_pid)
 
     if not is_supabase_configured():
-        store = _load_local_store()
-        removed_ids = [
-            pid for pid, row in store["profiles"].items()
-            if str(row.get("ig_user_id") or "") == clean
-        ]
-        for pid in removed_ids:
-            store["profiles"].pop(pid, None)
-            yt_map = store.get("youtube_connections") or {}
-            for k in [k for k, v in yt_map.items() if v.get("profile_id") == pid]:
-                yt_map.pop(k, None)
-        if removed_ids:
-            store["posts"] = [p for p in store.get("posts", []) if p.get("user_id") not in removed_ids]
-            _save_local_store(store)
-        return bool(removed_ids)
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            removed_ids = [
+                pid for pid, row in store["profiles"].items()
+                if str(row.get("ig_user_id") or "") == clean
+            ]
+            for pid in removed_ids:
+                store["profiles"].pop(pid, None)
+                yt_map = store.get("youtube_connections") or {}
+                for k in [k for k, v in yt_map.items() if v.get("profile_id") == pid]:
+                    yt_map.pop(k, None)
+            if removed_ids:
+                store["posts"] = [p for p in store.get("posts", []) if p.get("user_id") not in removed_ids]
+                _save_local_store(store)
+            return bool(removed_ids)
 
     base = _supabase_base_url()
     if target_pid:
@@ -417,8 +526,8 @@ def delete_creator_by_ig_user_id(ig_user_id: str) -> bool:
                 params={"profile_id": f"eq.{target_pid}"},
                 timeout=10,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            _log.warning("YouTube connection cascade delete warning: %s", redact_sensitive_text(str(exc)))
     # Posts cascade cleanly via ON DELETE CASCADE on profiles(id)
     resp = requests.delete(
         f"{base}/rest/v1/profiles",
@@ -439,18 +548,19 @@ def update_creator_facebook_page(
     now = _now_iso()
     sealed_fb = encrypt_secret(page_access_token) if page_access_token else ""
     if not is_supabase_configured():
-        store = _load_local_store()
-        prof = store["profiles"].get(profile_id)
-        if not prof:
-            return None
-        prof["fb_page_id"] = page_id.strip()
-        prof["fb_page_name"] = page_name.strip()
-        prof["fb_page_access_token"] = sealed_fb
-        prof["fb_connected_at"] = now if sealed_fb else None
-        prof["updated_at"] = now
-        store["profiles"][profile_id] = prof
-        _save_local_store(store)
-        return _decrypt_profile_secrets(prof)
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            prof = store["profiles"].get(profile_id)
+            if not prof:
+                return None
+            prof["fb_page_id"] = page_id.strip()
+            prof["fb_page_name"] = page_name.strip()
+            prof["fb_page_access_token"] = sealed_fb
+            prof["fb_connected_at"] = now if sealed_fb else None
+            prof["updated_at"] = now
+            store["profiles"][profile_id] = prof
+            _save_local_store(store)
+            return _decrypt_profile_secrets(prof)
 
     base = _supabase_base_url()
     resp = requests.patch(
@@ -486,18 +596,19 @@ def delete_creator_by_profile_id(profile_id: str) -> Dict[str, Any]:
     r2_deleted = delete_user_r2_objects(pid)
 
     if not is_supabase_configured():
-        store = _load_local_store()
-        existed = pid in (store.get("profiles") or {})
-        (store.get("profiles") or {}).pop(pid, None)
-        yt_map = store.get("youtube_connections") or {}
-        if pid.startswith("yt_"):
-            yt_map.pop(pid[3:], None)
-        for k in [k for k, v in yt_map.items() if v.get("profile_id") == pid]:
-            yt_map.pop(k, None)
-        store["posts"] = [p for p in store.get("posts", []) if p.get("user_id") != pid]
-        store["scripts"] = [s for s in store.get("scripts", []) if s.get("user_id") != pid]
-        _save_local_store(store)
-        return {"deleted": bool(existed or pid.startswith("yt_")), "r2_deleted": r2_deleted}
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            existed = pid in (store.get("profiles") or {})
+            (store.get("profiles") or {}).pop(pid, None)
+            yt_map = store.get("youtube_connections") or {}
+            if pid.startswith("yt_"):
+                yt_map.pop(pid[3:], None)
+            for k in [k for k, v in yt_map.items() if v.get("profile_id") == pid]:
+                yt_map.pop(k, None)
+            store["posts"] = [p for p in store.get("posts", []) if p.get("user_id") != pid]
+            store["scripts"] = [s for s in store.get("scripts", []) if s.get("user_id") != pid]
+            _save_local_store(store)
+            return {"deleted": bool(existed or pid.startswith("yt_")), "r2_deleted": r2_deleted}
 
     base = _supabase_base_url()
     if pid.startswith("yt_"):
@@ -557,12 +668,13 @@ def save_post_record(
         "challenge_meta": challenge_meta or {},
     }
     if not is_supabase_configured():
-        store = _load_local_store()
-        local_rec = {**record, "id": str(uuid.uuid4()), "created_at": _now_iso()}
-        store["posts"].insert(0, local_rec)
-        store["posts"] = store["posts"][:100]
-        _save_local_store(store)
-        return local_rec
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            local_rec = {**record, "id": str(uuid.uuid4()), "created_at": _now_iso()}
+            store["posts"].insert(0, local_rec)
+            store["posts"] = store["posts"][:100]
+            _save_local_store(store)
+            return local_rec
 
     url = f"{_supabase_base_url()}/rest/v1/posts"
     resp = requests.post(
@@ -589,8 +701,9 @@ def list_posts(user_id: str, limit: int = 20) -> List[Dict[str, Any]]:
     if not user_id:
         return []
     if not is_supabase_configured():
-        store = _load_local_store()
-        return [p for p in store["posts"] if p.get("user_id") == user_id][:limit]
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            return [p for p in store["posts"] if p.get("user_id") == user_id][:limit]
 
     url = f"{_supabase_base_url()}/rest/v1/posts"
     resp = requests.get(
@@ -640,18 +753,19 @@ def save_script_record(
         "updated_at": now,
     }
     if not is_supabase_configured():
-        store = _load_local_store()
-        scripts = store.setdefault("scripts", [])
-        idx = next((i for i, s in enumerate(scripts) if s.get("id") == sid and s.get("user_id") == user_id), None)
-        if idx is not None:
-            record["created_at"] = scripts[idx].get("created_at") or now
-            scripts[idx] = record
-        else:
-            record["created_at"] = now
-            scripts.insert(0, record)
-        store["scripts"] = scripts[:250]
-        _save_local_store(store)
-        return record
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            scripts = store.setdefault("scripts", [])
+            idx = next((i for i, s in enumerate(scripts) if s.get("id") == sid and s.get("user_id") == user_id), None)
+            if idx is not None:
+                record["created_at"] = scripts[idx].get("created_at") or now
+                scripts[idx] = record
+            else:
+                record["created_at"] = now
+                scripts.insert(0, record)
+            store["scripts"] = scripts[:250]
+            _save_local_store(store)
+            return record
 
     url = f"{_supabase_base_url()}/rest/v1/saved_scripts"
     resp = requests.post(
@@ -664,13 +778,16 @@ def save_script_record(
     if resp.status_code >= 400:
         # Graceful local hybrid fallback if table hasn't been migrated in Supabase SQL Editor yet
         if "saved_scripts" in resp.text or "42P01" in resp.text or "PGRST205" in resp.text:
-            store = _load_local_store()
-            scripts = store.setdefault("scripts", [])
-            record["created_at"] = now
-            scripts = [s for s in scripts if s.get("id") != sid]
-            scripts.insert(0, record)
-            store["scripts"] = scripts[:250]
-            _save_local_store(store)
+            _mark_degraded_persistence("saved_scripts_table_missing")
+            _log.warning("Supabase saved_scripts unavailable (%s); using local fallback.", resp.status_code)
+            with _LOCAL_STORE_LOCK:
+                store = _load_local_store()
+                scripts = store.setdefault("scripts", [])
+                record["created_at"] = now
+                scripts = [s for s in scripts if s.get("id") != sid]
+                scripts.insert(0, record)
+                store["scripts"] = scripts[:250]
+                _save_local_store(store)
             return {**record, "storage": "local_fallback"}
         raise RuntimeError(f"Failed saving script record: {redact_sensitive_text(resp.text[:250])}")
     rows = resp.json() or []
@@ -682,11 +799,12 @@ def list_saved_scripts(user_id: str, bucket: Optional[str] = None, limit: int = 
         return []
     clean_bucket = (bucket or "").strip()
     if not is_supabase_configured():
-        store = _load_local_store()
-        rows = [s for s in store.get("scripts", []) if s.get("user_id") == user_id]
-        if clean_bucket and clean_bucket != "all":
-            rows = [s for s in rows if s.get("bucket") == clean_bucket]
-        return rows[:limit]
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            rows = [s for s in store.get("scripts", []) if s.get("user_id") == user_id]
+            if clean_bucket and clean_bucket != "all":
+                rows = [s for s in rows if s.get("bucket") == clean_bucket]
+            return rows[:limit]
 
     url = f"{_supabase_base_url()}/rest/v1/saved_scripts"
     params: Dict[str, str] = {
@@ -699,11 +817,14 @@ def list_saved_scripts(user_id: str, bucket: Optional[str] = None, limit: int = 
         params["bucket"] = f"eq.{clean_bucket}"
     resp = requests.get(url, headers=_service_headers(), params=params, timeout=10)
     if resp.status_code >= 400 and ("saved_scripts" in resp.text or "42P01" in resp.text or "PGRST205" in resp.text):
-        store = _load_local_store()
-        rows = [s for s in store.get("scripts", []) if s.get("user_id") == user_id]
-        if clean_bucket and clean_bucket != "all":
-            rows = [s for s in rows if s.get("bucket") == clean_bucket]
-        return rows[:limit]
+        _mark_degraded_persistence("saved_scripts_table_missing")
+        _log.warning("Supabase list_saved_scripts fallback (%s); reading local store.", resp.status_code)
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            rows = [s for s in store.get("scripts", []) if s.get("user_id") == user_id]
+            if clean_bucket and clean_bucket != "all":
+                rows = [s for s in rows if s.get("bucket") == clean_bucket]
+            return rows[:limit]
     return resp.json() if resp.status_code == 200 and resp.content else []
 
 
@@ -711,13 +832,14 @@ def delete_script_record(user_id: str, script_id: str) -> bool:
     if not user_id or not script_id:
         return False
     if not is_supabase_configured():
-        store = _load_local_store()
-        before = len(store.get("scripts", []))
-        store["scripts"] = [
-            s for s in store.get("scripts", []) if not (s.get("id") == script_id and s.get("user_id") == user_id)
-        ]
-        _save_local_store(store)
-        return len(store["scripts"]) < before
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            before = len(store.get("scripts", []))
+            store["scripts"] = [
+                s for s in store.get("scripts", []) if not (s.get("id") == script_id and s.get("user_id") == user_id)
+            ]
+            _save_local_store(store)
+            return len(store["scripts"]) < before
 
     url = f"{_supabase_base_url()}/rest/v1/saved_scripts"
     resp = requests.delete(
@@ -727,11 +849,14 @@ def delete_script_record(user_id: str, script_id: str) -> bool:
         timeout=10,
     )
     if resp.status_code >= 400 and ("saved_scripts" in resp.text or "42P01" in resp.text or "PGRST205" in resp.text):
-        store = _load_local_store()
-        before = len(store.get("scripts", []))
-        store["scripts"] = [
-            s for s in store.get("scripts", []) if not (s.get("id") == script_id and s.get("user_id") == user_id)
-        ]
-        _save_local_store(store)
-        return len(store["scripts"]) < before
+        _mark_degraded_persistence("saved_scripts_table_missing")
+        _log.warning("Supabase delete_script_record fallback (%s); updating local store.", resp.status_code)
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            before = len(store.get("scripts", []))
+            store["scripts"] = [
+                s for s in store.get("scripts", []) if not (s.get("id") == script_id and s.get("user_id") == user_id)
+            ]
+            _save_local_store(store)
+            return len(store["scripts"]) < before
     return resp.status_code in (200, 204)

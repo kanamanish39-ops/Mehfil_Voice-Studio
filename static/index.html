@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" href="/static/images/apple-touch-icon.png">
 
   <!-- Preload Key Painted Artwork for Zero Flash -->
-  <link rel="preload" as="image" href="/static/images/mehfil-parchment-bg.webp" type="image/webp">
+  <link rel="preload" as="image" href="/static/images/mehfil-parchment-bg.webp" fetchpriority="high" type="image/webp">
   <link rel="preload" as="image" href="/static/images/couplet-frame-bg.webp" type="image/webp">
 
   <!-- Google Fonts: Playfair Display (Regular & Italic), Tiro Devanagari Hindi, Noto Serif Devanagari, Noto Nastaliq Urdu, Inter, JetBrains Mono -->
@@ -17,26 +17,9 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
 
-  <!-- Tailwind CSS -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            canvas: '#EFE0C2',
-            creamcard: '#FAF1DF',
-            inputwell: '#F4E6CC',
-            bordercolor: '#C9A370',
-            sepia: { DEFAULT: '#8C3515', dark: '#6D260C', light: '#AB441D' },
-            ochre: '#AE7228',
-            ink: { DEFAULT: '#2B1B11', espresso: '#4C3525', muted: '#785D46' }
-          }
-        }
-      }
-    }
-  </script>
-  <link rel="stylesheet" href="/static/style.css?v=15.7">
+  <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
+  <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
+  <link rel="stylesheet" href="/static/style.css?v=15.8">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -102,18 +85,18 @@
         </div>
 
         <button type="button" id="quickFavMenuBtn" onclick="openFavoritesDialog()" title="Saved Favorites (Alt+F)"
-          class="min-h-[34px] px-1.5 sm:px-2.5 py-1 rounded-xl bg-transparent hover:bg-[#FAF1DF]/70 text-[#2B1B11] hover:text-[#8C3515] font-serif-brand font-semibold transition text-sm sm:text-base flex items-center gap-1 cursor-pointer shrink-0">
+          class="min-h-[36px] px-2 sm:px-2.5 py-1 rounded-xl bg-transparent hover:bg-[#FAF1DF]/70 text-[#2B1B11] hover:text-[#8C3515] font-serif-brand font-semibold transition text-sm sm:text-base flex items-center gap-1 cursor-pointer shrink-0">
           <span class="text-[#8C3515] text-lg leading-none">☆</span>
           <span data-i18n="navSaved" class="hidden md:inline">Saved</span>
         </button>
 
         <a id="headerAuthBtn" href="/api/auth/instagram/login" title="Sign in with Instagram"
-          class="hidden sm:inline-flex items-center gap-1.5 min-h-[34px] px-2.5 py-1 rounded-xl border border-[#C49B63] bg-[#FFFDF8]/85 hover:bg-[#FAF1DF] text-[#2B1B11] font-mono text-[11px] font-semibold transition whitespace-nowrap shrink-0">
+          class="hidden sm:inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-xl border border-[#C49B63] bg-[#FFFDF8]/85 hover:bg-[#FAF1DF] text-[#2B1B11] font-mono text-[11px] font-semibold transition whitespace-nowrap shrink-0">
           <span id="headerAuthLabel">Sign in</span>
         </a>
 
         <button type="button" id="headerPublishBtn" title="Publish Reel / Short / Channel"
-          class="min-h-[34px] px-2.5 sm:px-3 py-1 rounded-xl bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] font-serif-brand font-bold text-xs sm:text-sm flex items-center gap-1 shadow-sm cursor-pointer whitespace-nowrap shrink-0">
+          class="min-h-[36px] px-2.5 sm:px-3 py-1 rounded-xl bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] font-serif-brand font-bold text-xs sm:text-sm flex items-center gap-1 shadow-sm cursor-pointer whitespace-nowrap shrink-0">
           <span aria-hidden="true">↗</span>
           <span>Publish</span>
         </button>
@@ -151,7 +134,7 @@
         <div class="flex items-center justify-between gap-2">
           <h2 data-i18n="recentDraftsTitle" class="font-serif-brand font-bold text-lg text-[#2B1B11] tracking-tight">Recent Drafts</h2>
           <button type="button" onclick="startFreshDraft()" data-i18n="newDraftBtn" title="New blank draft"
-            class="min-h-[26px] px-2 py-0.5 rounded-md bg-[#FAF1DF]/70 hover:bg-[#FFFDF8] border border-[#C9A370]/75 text-[#8C3515] text-[11px] font-mono font-semibold cursor-pointer transition">
+            class="min-h-[36px] px-2.5 py-1 rounded-md bg-[#FAF1DF]/70 hover:bg-[#FFFDF8] border border-[#C9A370]/75 text-[#8C3515] text-[11px] font-mono font-semibold cursor-pointer transition">
             + New
           </button>
         </div>
@@ -181,7 +164,7 @@
             <span id="syncIndicator" data-i18n="syncingLabel" class="hidden text-[11px] text-[#8C3515] font-mono animate-pulse font-semibold">⚡ Syncing...</span>
             <button type="button" id="pasteFavBtn" onclick="openFavoritesDialog()" class="hidden" aria-hidden="true"><span data-i18n="favShort">★ Fav</span></button>
             <button type="button" onclick="clearInput()" data-i18n="clearBtn" title="Clear text"
-              class="text-xs text-[#785D46] hover:text-red-700 px-1.5 py-0.5 rounded hover:bg-[#FAF1DF]/70 transition cursor-pointer font-mono">
+              class="min-h-[36px] px-2.5 py-1 text-xs text-[#785D46] hover:text-red-700 rounded hover:bg-[#FAF1DF]/70 transition cursor-pointer font-mono">
               Clear
             </button>
           </div>
@@ -261,29 +244,14 @@
           <!-- Inline "Teach Pronunciation" Drawer (compact, never blocks poem textarea) -->
           <div id="teachPronunciationDrawer" class="teach-drawer hidden" role="region" aria-label="Teach Voice Agent Pronunciation">
             <div class="teach-drawer-header">
-              <!-- Voice Calibration Test Card (Trained vs Raw A/B Comparison) -->
-      <div id="pronCalibrationCard" class="cal-card">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">🎙️ Voice Calibration Test (Master Check)</span>
-          <span class="text-[10px] font-mono text-[#785D46]">Auditions active voice agent</span>
-        </div>
-        <p id="calParagraphText" class="poetry-font text-sm leading-relaxed text-[#2B1B11] bg-[#FFFDF8] border border-[#C9A370]/75 rounded-lg px-2.5 py-2 m-0"></p>
-        <div class="flex items-center gap-2 flex-wrap">
-          <button type="button" id="calPlayTrainedBtn" class="cal-play-btn cal-play-btn--trained">▶ Play Trained (Nuqta + IPA + Soft Pauses)</button>
-          <button type="button" id="calPlayRawBtn" class="cal-play-btn cal-play-btn--raw">▶ Play Raw (Un-trained Baseline)</button>
-        </div>
-        <p id="calStatusText" class="hidden text-[11px] font-mono text-[#6D260C] m-0" role="status" aria-live="polite"></p>
-        <div id="calPhonemePills" class="flex items-center gap-1.5 flex-wrap" aria-label="Detected phonemes tested in calibration paragraph"></div>
-      </div>
-
-      <div class="flex items-center gap-2 flex-wrap">
+              <div class="flex items-center gap-2 flex-wrap">
                 <span class="text-[11px] font-mono font-bold uppercase tracking-wide text-[#6D260C]">🎓 Teach Pronunciation</span>
                 <span class="text-[11px] font-mono text-[#785D46]">Display word:</span>
                 <span id="teachDisplayWord" class="teach-display-pill poetry-font">—</span>
                 <span class="text-[10px] font-mono text-[#785D46]">(poem &amp; Reel spelling stays unchanged)</span>
               </div>
               <button type="button" id="teachCloseBtn" aria-label="Close Teach Pronunciation"
-                class="min-h-[30px] px-2 py-0.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-xs font-mono text-[#6D260C] cursor-pointer">✕</button>
+                class="min-h-[36px] min-w-[36px] px-2 py-1 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-xs font-mono text-[#6D260C] cursor-pointer">✕</button>
             </div>
 
             <div class="teach-input-row">
@@ -336,22 +304,7 @@
                 <button type="button" id="teachScopeAllBtn" aria-pressed="true" class="teach-scope-btn">Teach All Voice Agents</button>
                 <button type="button" id="teachScopeVoiceBtn" aria-pressed="false" class="teach-scope-btn">Only Current Voice</button>
               </div>
-              <!-- Voice Calibration Test Card (Trained vs Raw A/B Comparison) -->
-      <div id="pronCalibrationCard" class="cal-card">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">🎙️ Voice Calibration Test (Master Check)</span>
-          <span class="text-[10px] font-mono text-[#785D46]">Auditions active voice agent</span>
-        </div>
-        <p id="calParagraphText" class="poetry-font text-sm leading-relaxed text-[#2B1B11] bg-[#FFFDF8] border border-[#C9A370]/75 rounded-lg px-2.5 py-2 m-0"></p>
-        <div class="flex items-center gap-2 flex-wrap">
-          <button type="button" id="calPlayTrainedBtn" class="cal-play-btn cal-play-btn--trained">▶ Play Trained (Nuqta + IPA + Soft Pauses)</button>
-          <button type="button" id="calPlayRawBtn" class="cal-play-btn cal-play-btn--raw">▶ Play Raw (Un-trained Baseline)</button>
-        </div>
-        <p id="calStatusText" class="hidden text-[11px] font-mono text-[#6D260C] m-0" role="status" aria-live="polite"></p>
-        <div id="calPhonemePills" class="flex items-center gap-1.5 flex-wrap" aria-label="Detected phonemes tested in calibration paragraph"></div>
-      </div>
-
-      <div class="flex items-center gap-2 flex-wrap">
+              <div class="flex items-center gap-2 flex-wrap">
                 <button type="button" id="teachTestWordBtn" class="teach-test-btn">🔊 Test Word</button>
                 <button type="button" id="teachSaveBtn" class="teach-save-btn">✓ Save &amp; Teach</button>
               </div>
@@ -410,7 +363,7 @@
               </div>
               <div class="flex items-center gap-2">
                 <span id="vkbLexiconCount" class="text-[10px] font-mono text-[#785D46]" title="Learned Hinglish ↔ Hindi ↔ Urdu words">0 learned</span>
-                <button type="button" id="vkbCloseBtn" aria-label="Close Virtual Keyboard" class="min-h-[26px] px-2 py-0.5 rounded bg-[#FFFDF8] border border-[#C9A370] text-[11px] font-mono text-[#6D260C] cursor-pointer">✕</button>
+                <button type="button" id="vkbCloseBtn" aria-label="Close Virtual Keyboard" class="min-h-[36px] min-w-[36px] px-2 py-1 rounded bg-[#FFFDF8] border border-[#C9A370] text-[11px] font-mono text-[#6D260C] cursor-pointer">✕</button>
               </div>
             </div>
             <div id="vkbKeysContainer" class="vkb-body"></div>
@@ -418,28 +371,28 @@
         </div>
 
         <!-- PANEL 2: PREVIEW & CARD BG / REEL / IG POST STUDIO -->
-        <div id="composerPreviewPanel" class="hidden flex-col gap-3">
+        <div id="composerPreviewPanel" class="hidden flex flex-col gap-3">
           <div class="bg-[#FAF1DF]/75 border border-[#C9A370] rounded-xl p-3 space-y-2.5">
             <div class="flex items-center justify-between gap-2 flex-wrap" role="group" aria-label="Post &amp; Reel Background Theme">
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span data-i18n="cardBgLabel" class="text-[11px] font-mono text-[#785D46] font-semibold uppercase tracking-wide">Card BG:</span>
                 <button type="button" id="bgPreset-parchment" onclick="setPostBackgroundTheme('parchment')" aria-pressed="true"
-                  class="post-bg-swatch is-active min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-mono cursor-pointer">📜 Purana Kagaz</button>
+                  class="post-bg-swatch is-active min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-mono cursor-pointer">📜 Purana Kagaz</button>
                 <button type="button" id="bgPreset-midnight" onclick="setPostBackgroundTheme('midnight')" aria-pressed="false"
-                  class="post-bg-swatch min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-mono cursor-pointer">🌧️ Midnight Rain</button>
+                  class="post-bg-swatch min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-mono cursor-pointer">🌧️ Midnight Rain</button>
                 <button type="button" id="bgPreset-mehfil" onclick="setPostBackgroundTheme('mehfil')" aria-pressed="false"
-                  class="post-bg-swatch min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-mono cursor-pointer">🕯️ Mehfil-e-Shab</button>
+                  class="post-bg-swatch min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-mono cursor-pointer">🕯️ Mehfil-e-Shab</button>
                 <label for="postBgUploadInput" id="bgPreset-custom"
-                  class="post-bg-swatch inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-mono cursor-pointer">
+                  class="post-bg-swatch inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-mono cursor-pointer">
                   <span data-i18n="uploadBgBtn">🖼️ + Upload BG</span>
                   <input type="file" id="postBgUploadInput" accept="image/jpeg,image/png,image/webp" class="sr-only" onchange="onPostBgFileSelected(event)">
                 </label>
               </div>
               <div id="customBgControlsWrap" class="hidden flex items-center gap-1.5">
                 <button type="button" id="postCustomOverlayToggle" onclick="toggleCustomOverlayMode()"
-                  class="min-h-[28px] px-2 py-0.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-[11px] font-mono font-semibold text-[#6D260C] cursor-pointer">🌓 Veil: Dark Vignette</button>
+                  class="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-[11px] font-mono font-semibold text-[#6D260C] cursor-pointer">🌓 Veil: Dark Vignette</button>
                 <button type="button" onclick="clearCustomPostBg()" aria-label="Clear uploaded background image"
-                  class="min-h-[28px] px-2 py-0.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-[11px] font-mono text-[#785D46] hover:text-red-700 cursor-pointer">✕</button>
+                  class="min-h-[36px] min-w-[36px] px-2 py-1 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-[11px] font-mono text-[#785D46] hover:text-red-700 cursor-pointer">✕</button>
               </div>
             </div>
             <div class="flex items-center gap-2 pt-1 border-t border-[#C9A370]/45">
@@ -467,7 +420,7 @@
         </div>
 
         <!-- PANEL 3: HISTORY (All Saved Drafts) -->
-        <div id="composerHistoryPanel" class="hidden flex-col gap-2">
+        <div id="composerHistoryPanel" class="hidden flex flex-col gap-2">
           <p data-i18n="historyPrompt" class="text-xs text-[#785D46] font-mono">Tap any saved draft below to restore it into the editor immediately:</p>
           <div id="composerHistoryList" class="space-y-2 max-h-[280px] overflow-y-auto custom-scrollbar pr-1"></div>
         </div>
@@ -498,14 +451,14 @@
         <div id="quickSampleBar" class="hidden bg-[#FFFDF8]/90 border border-[#8C3515]/45 rounded-xl px-3 py-1.5 flex items-center justify-between gap-2">
           <div class="flex items-center gap-2 min-w-0">
             <button type="button" id="quickSamplePlayBtn" onclick="toggleQuickSample()"
-              class="w-7 h-7 rounded-full bg-[#8C3515] text-[#FFFDF8] flex items-center justify-center text-[10px] font-bold shrink-0 cursor-pointer">
+              class="w-9 h-9 rounded-full bg-[#8C3515] text-[#FFFDF8] flex items-center justify-center text-xs font-bold shrink-0 cursor-pointer">
               <span id="quickSampleIcon">▶</span>
             </button>
             <span id="quickSampleLabel" class="text-xs font-medium text-[#2B1B11] truncate">🎧 Sample</span>
           </div>
           <div class="flex items-center gap-2 shrink-0">
             <span id="quickSampleTime" class="text-[11px] font-mono text-[#785D46]">00:00 / 00:08</span>
-            <button type="button" onclick="closeQuickSample()" aria-label="Close sample player" class="text-[#785D46] hover:text-[#8C3515] text-xs font-bold px-1 cursor-pointer">✕</button>
+            <button type="button" onclick="closeQuickSample()" aria-label="Close sample player" class="min-h-[36px] min-w-[36px] text-[#785D46] hover:text-[#8C3515] text-xs font-bold px-2 cursor-pointer">✕</button>
           </div>
         </div>
 
@@ -615,9 +568,9 @@
               <div class="flex items-center justify-between bg-[#F4E6CC] p-0.5 rounded-lg border border-[#C9A370] text-[10px] font-mono">
                 <span data-i18n="intensityLabel" class="text-[#785D46] px-1.5 font-semibold uppercase">Intensity:</span>
                 <div class="flex items-center gap-0.5">
-                  <button type="button" onclick="setEmotionIntensity('subtle')" id="intensity-subtle" data-i18n="intensitySubtle" class="emotion-intensity-pill min-h-[24px] px-1.5 py-0.5 rounded font-medium cursor-pointer">Subtle</button>
-                  <button type="button" onclick="setEmotionIntensity('balanced')" id="intensity-balanced" data-i18n="intensityBalanced" class="emotion-intensity-pill min-h-[24px] px-1.5 py-0.5 rounded font-medium cursor-pointer is-active">Balanced</button>
-                  <button type="button" onclick="setEmotionIntensity('expressive')" id="intensity-expressive" data-i18n="intensityExpressive" class="emotion-intensity-pill min-h-[24px] px-1.5 py-0.5 rounded font-medium cursor-pointer">Expressive</button>
+                  <button type="button" onclick="setEmotionIntensity('subtle')" id="intensity-subtle" data-i18n="intensitySubtle" class="emotion-intensity-pill min-h-[36px] px-2 py-1 rounded font-medium cursor-pointer">Subtle</button>
+                  <button type="button" onclick="setEmotionIntensity('balanced')" id="intensity-balanced" data-i18n="intensityBalanced" class="emotion-intensity-pill min-h-[36px] px-2 py-1 rounded font-medium cursor-pointer is-active">Balanced</button>
+                  <button type="button" onclick="setEmotionIntensity('expressive')" id="intensity-expressive" data-i18n="intensityExpressive" class="emotion-intensity-pill min-h-[36px] px-2 py-1 rounded font-medium cursor-pointer">Expressive</button>
                 </div>
               </div>
               <p id="activeEmotionMethodHint" class="text-[10px] text-[#785D46] font-mono truncate">Neutral • Balanced clean studio delivery</p>
@@ -700,22 +653,7 @@
           <h2 data-i18n="voicesGalleryTitle" class="font-serif-brand font-bold text-xl text-[#2B1B11]">🎙️ Studio Voices Roster</h2>
           <span id="voiceAutoScriptBadge" class="hidden text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-[#8C3515]/10 border border-[#8C3515]/30 text-[#6D260C]"></span>
         </div>
-        <!-- Voice Calibration Test Card (Trained vs Raw A/B Comparison) -->
-      <div id="pronCalibrationCard" class="cal-card">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">🎙️ Voice Calibration Test (Master Check)</span>
-          <span class="text-[10px] font-mono text-[#785D46]">Auditions active voice agent</span>
-        </div>
-        <p id="calParagraphText" class="poetry-font text-sm leading-relaxed text-[#2B1B11] bg-[#FFFDF8] border border-[#C9A370]/75 rounded-lg px-2.5 py-2 m-0"></p>
         <div class="flex items-center gap-2 flex-wrap">
-          <button type="button" id="calPlayTrainedBtn" class="cal-play-btn cal-play-btn--trained">▶ Play Trained (Nuqta + IPA + Soft Pauses)</button>
-          <button type="button" id="calPlayRawBtn" class="cal-play-btn cal-play-btn--raw">▶ Play Raw (Un-trained Baseline)</button>
-        </div>
-        <p id="calStatusText" class="hidden text-[11px] font-mono text-[#6D260C] m-0" role="status" aria-live="polite"></p>
-        <div id="calPhonemePills" class="flex items-center gap-1.5 flex-wrap" aria-label="Detected phonemes tested in calibration paragraph"></div>
-      </div>
-
-      <div class="flex items-center gap-2 flex-wrap">
           <button type="button" id="openAddVoiceBtn" onclick="openAddVoiceDialog()" data-i18n="addYourVoiceBtn"
             class="min-h-[36px] px-3 py-1 rounded-xl bg-[#FFFDF8]/85 border border-[#8C3515]/45 hover:border-[#8C3515] text-[#8C3515] text-xs font-mono font-semibold transition cursor-pointer">
             + Add Your Voice
@@ -744,39 +682,24 @@
             class="hidden absolute inset-y-0 right-0 pr-3 flex items-center text-[#785D46] hover:text-[#2B1B11] text-xs cursor-pointer">✕</button>
         </div>
 
-        <!-- Voice Calibration Test Card (Trained vs Raw A/B Comparison) -->
-      <div id="pronCalibrationCard" class="cal-card">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">🎙️ Voice Calibration Test (Master Check)</span>
-          <span class="text-[10px] font-mono text-[#785D46]">Auditions active voice agent</span>
-        </div>
-        <p id="calParagraphText" class="poetry-font text-sm leading-relaxed text-[#2B1B11] bg-[#FFFDF8] border border-[#C9A370]/75 rounded-lg px-2.5 py-2 m-0"></p>
         <div class="flex items-center gap-2 flex-wrap">
-          <button type="button" id="calPlayTrainedBtn" class="cal-play-btn cal-play-btn--trained">▶ Play Trained (Nuqta + IPA + Soft Pauses)</button>
-          <button type="button" id="calPlayRawBtn" class="cal-play-btn cal-play-btn--raw">▶ Play Raw (Un-trained Baseline)</button>
-        </div>
-        <p id="calStatusText" class="hidden text-[11px] font-mono text-[#6D260C] m-0" role="status" aria-live="polite"></p>
-        <div id="calPhonemePills" class="flex items-center gap-1.5 flex-wrap" aria-label="Detected phonemes tested in calibration paragraph"></div>
-      </div>
-
-      <div class="flex items-center gap-2 flex-wrap">
           <div class="flex items-center bg-[#F4E6CC]/85 p-0.5 rounded-xl border border-[#C9A370] text-[11px] font-mono">
             <span data-i18n="filterGenderLabel" class="text-[#785D46] text-[10px] px-1.5 font-semibold uppercase">Gender:</span>
-            <button type="button" onclick="setVoiceGenderFilter('all')" id="v-gender-all" data-i18n="filterAll" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer is-active">All</button>
-            <button type="button" onclick="setVoiceGenderFilter('male')" id="v-gender-male" data-i18n="filterMale" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer">Male</button>
-            <button type="button" onclick="setVoiceGenderFilter('female')" id="v-gender-female" data-i18n="filterFemale" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer">Female</button>
+            <button type="button" onclick="setVoiceGenderFilter('all')" id="v-gender-all" data-i18n="filterAll" class="voice-step-pill min-h-[36px] px-2.5 py-1 rounded-lg cursor-pointer is-active">All</button>
+            <button type="button" onclick="setVoiceGenderFilter('male')" id="v-gender-male" data-i18n="filterMale" class="voice-step-pill min-h-[36px] px-2.5 py-1 rounded-lg cursor-pointer">Male</button>
+            <button type="button" onclick="setVoiceGenderFilter('female')" id="v-gender-female" data-i18n="filterFemale" class="voice-step-pill min-h-[36px] px-2.5 py-1 rounded-lg cursor-pointer">Female</button>
           </div>
 
           <div class="flex items-center bg-[#F4E6CC]/85 p-0.5 rounded-xl border border-[#C9A370] text-[11px] font-mono">
             <span data-i18n="filterLangLabel" class="text-[#785D46] text-[10px] px-1.5 font-semibold uppercase">Lang:</span>
-            <button type="button" onclick="setVoiceLangFilter('all')" id="v-lang-all" data-i18n="filterAll" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer is-active">All</button>
-            <button type="button" onclick="setVoiceLangFilter('hindi')" id="v-lang-hindi" data-i18n="filterHindi" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer">Hindi</button>
-            <button type="button" onclick="setVoiceLangFilter('urdu')" id="v-lang-urdu" data-i18n="filterUrdu" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer">Urdu</button>
-            <button type="button" onclick="setVoiceLangFilter('hinglish')" id="v-lang-hinglish" data-i18n="filterHinglish" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer">Hinglish</button>
+            <button type="button" onclick="setVoiceLangFilter('all')" id="v-lang-all" data-i18n="filterAll" class="voice-step-pill min-h-[36px] px-2.5 py-1 rounded-lg cursor-pointer is-active">All</button>
+            <button type="button" onclick="setVoiceLangFilter('hindi')" id="v-lang-hindi" data-i18n="filterHindi" class="voice-step-pill min-h-[36px] px-2.5 py-1 rounded-lg cursor-pointer">Hindi</button>
+            <button type="button" onclick="setVoiceLangFilter('urdu')" id="v-lang-urdu" data-i18n="filterUrdu" class="voice-step-pill min-h-[36px] px-2.5 py-1 rounded-lg cursor-pointer">Urdu</button>
+            <button type="button" onclick="setVoiceLangFilter('hinglish')" id="v-lang-hinglish" data-i18n="filterHinglish" class="voice-step-pill min-h-[36px] px-2.5 py-1 rounded-lg cursor-pointer">Hinglish</button>
           </div>
 
           <button type="button" onclick="toggleVoiceMyPicksFilter()" id="voiceMyPicksBtn"
-            class="min-h-[34px] flex items-center gap-1 px-3 py-1 rounded-xl border text-[11px] font-mono font-semibold transition cursor-pointer bg-[#F4E6CC]/85 text-[#4C3525] border-[#C9A370]">
+            class="min-h-[36px] flex items-center gap-1 px-3 py-1 rounded-xl border text-[11px] font-mono font-semibold transition cursor-pointer bg-[#F4E6CC]/85 text-[#4C3525] border-[#C9A370]">
             <span id="voiceMyPicksIcon" class="text-[#AE7228]">★</span>
             <span id="voiceMyPicksLabel">My Picks (0)</span>
           </button>
@@ -1194,8 +1117,8 @@
             <div id="pubSeoMetaLine" class="text-[10px] font-mono text-[#785D46] truncate">2026 Signals: DM Shares · 0–3s Hook · 3–5 Niche Tags · YT Search</div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <button type="button" id="pubGenSeoBtn" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] text-[11px] font-mono font-bold cursor-pointer">⚡ Auto SEO</button>
-            <button type="button" id="pubSyncLearnBtn" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#FFFDF8] hover:bg-[#FAF1DF] border border-[#C49B63] text-[#6D260C] text-[11px] font-mono font-bold cursor-pointer" title="Sync real Instagram & YouTube stats + live trends to adapt automatically">🧠 Sync &amp; Learn</button>
+            <button type="button" id="pubGenSeoBtn" class="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] text-[11px] font-mono font-bold cursor-pointer">⚡ Auto SEO</button>
+            <button type="button" id="pubSyncLearnBtn" class="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#FFFDF8] hover:bg-[#FAF1DF] border border-[#C49B63] text-[#6D260C] text-[11px] font-mono font-bold cursor-pointer" title="Sync real Instagram & YouTube stats + live trends to adapt automatically">🧠 Sync &amp; Learn</button>
           </div>
         </div>
 
@@ -1304,11 +1227,11 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script src="/static/app.js?v=15.9"></script>
-  <script src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
-  <script src="/static/hindustani_spell_dict.js?v=1.0"></script>
-  <script src="/static/editor_keyboard_ime.js?v=1.8"></script>
-  <script src="/static/pronunciation_trainer.js?v=1.5"></script>
-  <script src="/static/publish_ui.js?v=2.2"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=16.0"></script>
+  <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
+  <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
+  <script defer src="/static/editor_keyboard_ime.js?v=1.9"></script>
+  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=1.6"></script>
+  <script defer fetchpriority="low" src="/static/publish_ui.js?v=2.2"></script>
 </body>
 </html>

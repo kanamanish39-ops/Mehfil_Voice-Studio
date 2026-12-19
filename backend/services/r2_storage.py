@@ -16,8 +16,8 @@ import binascii
 import hashlib
 import hmac
 import io
+import logging
 import os
-import subprocess
 import time
 import uuid
 from datetime import datetime, timezone
@@ -29,7 +29,10 @@ import xml.etree.ElementTree as ET
 import requests
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from backend.config import EXPORTS_DIR, FFMPEG_PATH
+from backend.config import EXPORTS_DIR
+from backend.services.security_logger import redact_sensitive_text
+
+_log = logging.getLogger("mehfil.r2_storage")
 
 WATERMARK_TEXT = "Made at mehfilvoicestudio.com"
 
@@ -226,34 +229,6 @@ def prepare_branded_card_image(
             save_kwargs.update({"quality": 92, "optimize": True, "progressive": True})
         img.save(out, **save_kwargs)
         return out.getvalue(), target_w, target_h
-
-
-def apply_brand_watermark_video(mp4_path: Path, apply_watermark: bool = True) -> Path:
-    """Adds subtle 'Made at mehfilvoicestudio.com' text overlay on free-tier MP4 Reels if FFmpeg drawtext exists."""
-    if not apply_watermark or not mp4_path.exists():
-        return mp4_path
-    ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
-    stamped_path = mp4_path.with_name(f"{mp4_path.stem}_free.mp4")
-    cmd = [
-        ffmpeg_bin,
-        "-y",
-        "-i", str(mp4_path),
-        "-vf",
-        f"drawtext=text='{WATERMARK_TEXT}':fontcolor=white@0.85:fontsize=24:box=1:boxcolor=black@0.42:boxborderw=10:x=(w-text_w)/2:y=h-70",
-        "-c:v", "libx264",
-        "-preset", "veryfast",
-        "-crf", "19",
-        "-c:a", "copy",
-        "-movflags", "+faststart",
-        str(stamped_path),
-    ]
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
-        if proc.returncode == 0 and stamped_path.is_file() and stamped_path.stat().st_size > 1000:
-            stamped_path.replace(mp4_path)
-    except Exception:
-        stamped_path.unlink(missing_ok=True)
-    return mp4_path
 
 
 def _sign(key: bytes, msg: str) -> bytes:
@@ -453,48 +428,77 @@ def delete_user_r2_objects(user_id: Optional[str]) -> int:
 
     try:
         canonical_uri = f"/{quote(bucket, safe='~._-')}"
-        canonical_qs = f"list-type=2&prefix={quote(prefix, safe='~._-')}"
-        list_headers = _sigv4_headers_with_query(
-            method="GET",
-            host=host,
-            canonical_uri=canonical_uri,
-            canonical_querystring=canonical_qs,
-            payload_hash=empty_hash,
-            access_key=access_key,
-            secret_key=secret_key,
-        )
-        list_resp = requests.get(
-            f"https://{host}{canonical_uri}?{canonical_qs}",
-            headers=list_headers,
-            timeout=15,
-        )
-        if list_resp.status_code != 200 or not list_resp.content:
-            return 0
+        continuation_token: Optional[str] = None
+        seen_tokens: set[str] = set()
+        max_pages = 50
 
-        root = ET.fromstring(list_resp.content)
-        keys: List[str] = []
-        for elem in root.iter():
-            if elem.tag.endswith("Key") and elem.text:
-                cand_key = elem.text.strip()
-                if cand_key.startswith(prefix):
-                    keys.append(cand_key)
-
-        for key in keys[:250]:
-            enc_obj = "/".join(quote(part, safe="~._-") for part in f"{bucket}/{key}".split("/"))
-            del_uri = f"/{enc_obj}"
-            del_headers = _sigv4_headers_with_query(
-                method="DELETE",
+        for _ in range(max_pages):
+            qs_params: Dict[str, str] = {
+                "list-type": "2",
+                "prefix": prefix,
+            }
+            if continuation_token:
+                qs_params["continuation-token"] = continuation_token
+            # AWS SigV4 requires canonical query parameters sorted lexicographically
+            canonical_qs = "&".join(
+                f"{quote(k, safe='~._-')}={quote(v, safe='~._-')}"
+                for k, v in sorted(qs_params.items())
+            )
+            list_headers = _sigv4_headers_with_query(
+                method="GET",
                 host=host,
-                canonical_uri=del_uri,
-                canonical_querystring="",
+                canonical_uri=canonical_uri,
+                canonical_querystring=canonical_qs,
                 payload_hash=empty_hash,
                 access_key=access_key,
                 secret_key=secret_key,
             )
-            del_resp = requests.delete(f"https://{host}{del_uri}", headers=del_headers, timeout=10)
-            if del_resp.status_code in (200, 204):
-                deleted_count += 1
-    except Exception:
+            list_resp = requests.get(
+                f"https://{host}{canonical_uri}?{canonical_qs}",
+                headers=list_headers,
+                timeout=15,
+            )
+            if list_resp.status_code != 200 or not list_resp.content:
+                _log.warning("R2 list objects failed (status=%s) for prefix deletion.", list_resp.status_code)
+                break
+
+            root = ET.fromstring(list_resp.content)
+            keys: List[str] = []
+            next_token: Optional[str] = None
+            is_truncated = False
+            for elem in root.iter():
+                tag = elem.tag.rsplit("}", 1)[-1]
+                if tag == "Key" and elem.text:
+                    cand_key = elem.text.strip()
+                    if cand_key.startswith(prefix):
+                        keys.append(cand_key)
+                elif tag == "IsTruncated" and elem.text:
+                    is_truncated = elem.text.strip().lower() == "true"
+                elif tag == "NextContinuationToken" and elem.text:
+                    next_token = elem.text.strip()
+
+            for key in keys:
+                enc_obj = "/".join(quote(part, safe="~._-") for part in f"{bucket}/{key}".split("/"))
+                del_uri = f"/{enc_obj}"
+                del_headers = _sigv4_headers_with_query(
+                    method="DELETE",
+                    host=host,
+                    canonical_uri=del_uri,
+                    canonical_querystring="",
+                    payload_hash=empty_hash,
+                    access_key=access_key,
+                    secret_key=secret_key,
+                )
+                del_resp = requests.delete(f"https://{host}{del_uri}", headers=del_headers, timeout=10)
+                if del_resp.status_code in (200, 204):
+                    deleted_count += 1
+
+            if not is_truncated or not next_token or next_token in seen_tokens:
+                break
+            seen_tokens.add(next_token)
+            continuation_token = next_token
+    except Exception as exc:
+        _log.warning("R2 prefix cleanup failed: %s", redact_sensitive_text(str(exc)))
         return deleted_count
 
     return deleted_count

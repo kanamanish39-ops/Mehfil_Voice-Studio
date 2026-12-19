@@ -851,6 +851,9 @@
         if (reqSeq === activeAuditionReqSeq) clearAuditionHighlight();
       };
       if (typeof player.load === "function") player.load();
+      if (window.MehfilAudioBus && typeof window.MehfilAudioBus.stopAll === "function") {
+        window.MehfilAudioBus.stopAll("audition");
+      }
       await player.play();
 
       const labelText = toastLabel || word || spokenToTest;
@@ -1506,7 +1509,7 @@
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
   function handleImportFile(file) {

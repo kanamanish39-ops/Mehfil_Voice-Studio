@@ -688,21 +688,3 @@ def hinglish_to_jay_spoken(text: str, **kwargs) -> str:
         processed = re.sub(pattern, dev_word, processed, flags=re.IGNORECASE)
 
     return convert_hinglish_to_devanagari(processed)
-
-def prepare_jay_spoken_text(raw_text: str, **kwargs) -> Tuple[str, List[str]]:
-    """
-    Unified Tri-Script Normalizer for Jay:
-    1. Detects all scripts present across tokens.
-    2. Bridges Perso-Arabic Urdu -> Nuqta-exact Devanagari.
-    3. Bridges Roman Hinglish -> Nuqta-exact Devanagari.
-    4. Applies broadcast Hindi talaffuz (nuqtas, schwa deletion, izafat flow).
-    """
-    if not raw_text or not raw_text.strip():
-        return raw_text, ["Hindi"]
-
-    detected_scripts = detect_scripts(raw_text)
-    step1 = urdu_to_jay_devanagari(raw_text) if "Urdu" in detected_scripts else raw_text
-    step2 = hinglish_to_jay_spoken(step1) if "Hinglish" in detected_scripts else step1
-    spoken_text = apply_jay_accent_phonetics(step2)
-
-    return unicodedata.normalize("NFC", spoken_text), detected_scripts

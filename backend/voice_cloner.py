@@ -22,6 +22,7 @@ import hashlib
 import importlib.util
 import logging
 import subprocess
+import threading
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Tuple
@@ -49,6 +50,7 @@ DHRUV_XTTS_DECODE_DEFAULTS = {
 
 _XTTS_MODEL_SINGLETON = None
 _XTTS_LOAD_FAILED = False
+_MANIFEST_LOCK = threading.RLock()
 
 
 def is_coqui_xtts_available() -> bool:
@@ -510,23 +512,31 @@ def condition_reference_audio(
 
 def load_manifest() -> Dict[str, Any]:
     """Loads backend/voices/manifest.json if it exists."""
-    ensure_directories()
-    if MANIFEST_PATH.exists():
-        try:
-            with open(MANIFEST_PATH, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception as e:
-            logger.warning(f"⚠️ [voice_cloner] Error reading manifest.json: {e}")
-    return {}
+    with _MANIFEST_LOCK:
+        ensure_directories()
+        if MANIFEST_PATH.exists():
+            try:
+                with open(MANIFEST_PATH, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception as e:
+                logger.warning(f"⚠️ [voice_cloner] Error reading manifest.json: {e}")
+        return {}
 
 def save_manifest(manifest: Dict[str, Any]):
-    """Persists voice manifest to backend/voices/manifest.json."""
-    ensure_directories()
-    try:
-        with open(MANIFEST_PATH, "w", encoding="utf-8") as f:
-            json.dump(manifest, f, indent=2, ensure_ascii=False)
-    except Exception as e:
-        logger.error(f"❌ [voice_cloner] Failed to save manifest.json: {e}")
+    """Persists voice manifest to backend/voices/manifest.json atomically."""
+    with _MANIFEST_LOCK:
+        ensure_directories()
+        tmp_file = MANIFEST_PATH.with_name(f".{MANIFEST_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                json.dump(manifest, f, indent=2, ensure_ascii=False)
+            os.replace(tmp_file, MANIFEST_PATH)
+        except Exception as e:
+            logger.error(f"❌ [voice_cloner] Failed to save manifest.json: {e}")
+            try:
+                tmp_file.unlink(missing_ok=True)
+            except Exception:
+                pass
 
 def create_preview_audio(conditioned_path: Path, voice_id: str) -> Path:
     """

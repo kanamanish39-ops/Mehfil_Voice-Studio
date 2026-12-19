@@ -64,10 +64,10 @@ CORE_POETIC_LEXICON: Dict[str, Dict[str, str]] = {
     "महफ़िल": {"ipa": "/mɛɦfɪl/", "dev": "महफ़िल", "ur": "محفل", "en": "mehfil", "xtts": "मेहफिल"},
     "महफिल": {"ipa": "/mɛɦfɪl/", "dev": "महफ़िल", "ur": "محفل", "en": "mehfil", "xtts": "मेहफिल"},
     "محفل": {"ipa": "/mɛɦfɪl/", "dev": "महफ़िल", "ur": "محفل", "en": "mehfil", "xtts": "मेहफिल"},
-    "waqt": {"ipa": "/ʋəqt̪/", "dev": "वक़्त्", "ur": "وقت", "en": "waqt", "xtts": "वक्त"},
-    "वक़्त": {"ipa": "/ʋəqt̪/", "dev": "वक़्त्", "ur": "وقت", "en": "waqt", "xtts": "वक्त"},
-    "वक्त": {"ipa": "/ʋəqt̪/", "dev": "वक़्त्", "ur": "وقت", "en": "waqt", "xtts": "वक्त"},
-    "وقت": {"ipa": "/ʋəqt̪/", "dev": "वक़्त्", "ur": "وقت", "en": "waqt", "xtts": "वक्त"},
+    "waqt": {"ipa": "/ʋəqt̪/", "dev": "वक़्त", "ur": "وقت", "en": "waqt", "xtts": "वक्त"},
+    "वक़्त": {"ipa": "/ʋəqt̪/", "dev": "वक़्त", "ur": "وقت", "en": "waqt", "xtts": "वक्त"},
+    "वक्त": {"ipa": "/ʋəqt̪/", "dev": "वक़्त", "ur": "وقت", "en": "waqt", "xtts": "वक्त"},
+    "وقت": {"ipa": "/ʋəqt̪/", "dev": "वक़्त", "ur": "وقت", "en": "waqt", "xtts": "वक्त"},
     "ishq": {"ipa": "/ɪʃq/", "dev": "इश्क़", "ur": "عشق", "en": "ishq", "xtts": "इश्क"},
     "इश्क़": {"ipa": "/ɪʃq/", "dev": "इश्क़", "ur": "عشق", "en": "ishq", "xtts": "इश्क"},
     "इश्क": {"ipa": "/ɪʃq/", "dev": "इश्क़", "ur": "عشق", "en": "ishq", "xtts": "इश्क"},
@@ -156,10 +156,10 @@ CORE_POETIC_LEXICON: Dict[str, Dict[str, str]] = {
     "एह्सास": {"ipa": "/ɛɦ.saːs/", "dev": "एहसास", "ur": "احساس", "en": "ehsaas", "xtts": "एहसास"},
     "احساس": {"ipa": "/ɛɦ.saːs/", "dev": "एहसास", "ur": "احساس", "en": "ehsaas", "xtts": "एहसास"},
     "एहसासों": {"ipa": "/ɛɦ.saːsõː/", "dev": "एहसासों", "ur": "احساسوں", "en": "ehsaason", "xtts": "एहसासों"},
-    "nabz": {"ipa": "/nəbz/", "dev": "नब्ज़्", "ur": "نبض", "en": "nabz", "xtts": "नब्ज़"},
-    "नब्ज़": {"ipa": "/nəbz/", "dev": "नब्ज़्", "ur": "نبض", "en": "nabz", "xtts": "नब्ज़"},
-    "नब्ज": {"ipa": "/nəbdʒ/", "dev": "नब्ज्", "ur": "نبج", "en": "nabj", "xtts": "नब्ज"},
-    "نبض": {"ipa": "/nəbz/", "dev": "नब्ज़्", "ur": "نبض", "en": "nabz", "xtts": "नब्ज़"},
+    "nabz": {"ipa": "/nəbz/", "dev": "नब्ज़", "ur": "نبض", "en": "nabz", "xtts": "नब्ज़"},
+    "नब्ज़": {"ipa": "/nəbz/", "dev": "नब्ज़", "ur": "نبض", "en": "nabz", "xtts": "नब्ज़"},
+    "नब्ज": {"ipa": "/nəbdʒ/", "dev": "नब्ज", "ur": "نبج", "en": "nabj", "xtts": "नब्ज"},
+    "نبض": {"ipa": "/nəbz/", "dev": "नब्ज़", "ur": "نبض", "en": "nabz", "xtts": "नब्ज़"},
     "nazar": {"ipa": "/nəzər/", "dev": "नज़र", "ur": "نظر", "en": "nazar", "xtts": "नज़र"},
     "नज़र": {"ipa": "/nəzər/", "dev": "नज़र", "ur": "نظر", "en": "nazar", "xtts": "नज़र"},
     "नजर": {"ipa": "/nədʒər/", "dev": "नजर", "ur": "نجر", "en": "najar", "xtts": "नजर"},
@@ -331,6 +331,11 @@ def init_phonetic_ram_cache() -> int:
 init_phonetic_ram_cache()
 
 
+def refresh_phonetic_ram_cache() -> int:
+    """Rebuilds the in-memory phonetic cache & regex matcher after lexicon edits."""
+    return init_phonetic_ram_cache()
+
+
 # ---------------------------------------------------------------------------
 # Model-Accent-Aware Pronunciation Compilation
 # ---------------------------------------------------------------------------
@@ -456,18 +461,3 @@ def apply_zero_latency_phonetics(
                 unseen_candidates.append(clean_tok)
 
     return norm_text, applied_phonetics, unseen_candidates
-
-
-# ---------------------------------------------------------------------------
-# Asynchronous Background Web Enrichment (Non-blocking asyncio.create_task)
-# ---------------------------------------------------------------------------
-
-async def _enrich_word_task(word: str):
-    """Disabled: deterministic local lexicons handle all Hindi/Urdu/Hinglish conversions without external scraping."""
-    _PENDING_ENRICHMENT_WORDS.discard(word)
-    return
-
-
-def schedule_background_phonetic_enrichment(unseen_words: List[str]):
-    """No-op: avoids external Wiktionary/offline-rule cache poisoning on unseen words."""
-    return

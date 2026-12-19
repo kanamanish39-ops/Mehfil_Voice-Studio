@@ -5,7 +5,9 @@ Urdu, Hinglish, Jay, Dhruv, and all local cloned voices) with engine-aware acous
 """
 
 import json
+import os
 import re
+import threading
 import unicodedata
 from pathlib import Path
 from typing import Dict, List, Tuple, Any, Optional
@@ -22,8 +24,61 @@ PRONUNCIATION_FIXES_FILE = DATA_DIR / "pronunciation_fixes.json"
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-# Cache in-memory
+# Cache in-memory + per-path file IO locks
 _PRONUNCIATION_CACHE: Optional[Dict[str, str]] = None
+_PHONETICS_IO_LOCK = threading.RLock()
+_PATH_LOCKS_GUARD = threading.Lock()
+_PATH_LOCKS: Dict[str, threading.RLock] = {}
+
+
+def get_path_lock(path: Path) -> threading.RLock:
+    """Returns a process-wide re-entrant lock shared across modules writing the same JSON file."""
+    key = str(path.resolve())
+    with _PATH_LOCKS_GUARD:
+        lock = _PATH_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _PATH_LOCKS[key] = lock
+        return lock
+
+
+def _atomic_write_json(path: Path, payload: Any) -> None:
+    import time as _time
+
+    lock = get_path_lock(path)
+    with lock:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+            for attempt in range(4):
+                try:
+                    os.replace(tmp_path, path)
+                    return
+                except PermissionError:
+                    if attempt == 3:
+                        raise
+                    _time.sleep(0.015 * (attempt + 1))
+        except Exception:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            raise
+
+
+def invalidate_phonetic_caches() -> None:
+    """Synchronizes in-memory pronunciation caches and cached previews after rules change."""
+    global _PRONUNCIATION_CACHE
+    with _PHONETICS_IO_LOCK:
+        _PRONUNCIATION_CACHE = None
+    try:
+        from backend.phonetic_background import refresh_phonetic_ram_cache
+
+        refresh_phonetic_ram_cache()
+    except Exception as exc:
+        print(f"⚠️ Phonetic RAM cache refresh note: {exc}")
 
 
 def load_all_pronunciation_fixes() -> Dict[str, str]:
@@ -32,36 +87,37 @@ def load_all_pronunciation_fixes() -> Dict[str, str]:
     Merges talaffuz_dictionary from data/jay_memory.json and data/pronunciation_fixes.json.
     """
     global _PRONUNCIATION_CACHE
-    if _PRONUNCIATION_CACHE is not None:
+    with _PHONETICS_IO_LOCK:
+        if _PRONUNCIATION_CACHE is not None:
+            return _PRONUNCIATION_CACHE
+
+        fixes: Dict[str, str] = {}
+
+        # 1. Load from jay_memory.json
+        if JAY_MEMORY_FILE.exists():
+            try:
+                with open(JAY_MEMORY_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    dict_in_mem = data.get("talaffuz_dictionary", {})
+                    if isinstance(dict_in_mem, dict):
+                        for k, v in dict_in_mem.items():
+                            fixes[unicodedata.normalize("NFC", str(k).strip())] = unicodedata.normalize("NFC", str(v).strip())
+            except Exception as e:
+                print(f"⚠️ Warning loading jay_memory.json: {e}")
+
+        # 2. Load from standalone pronunciation_fixes.json if exists
+        if PRONUNCIATION_FIXES_FILE.exists():
+            try:
+                with open(PRONUNCIATION_FIXES_FILE, "r", encoding="utf-8") as f:
+                    standalone = json.load(f)
+                    if isinstance(standalone, dict):
+                        for k, v in standalone.items():
+                            fixes[unicodedata.normalize("NFC", str(k).strip())] = unicodedata.normalize("NFC", str(v).strip())
+            except Exception as e:
+                print(f"⚠️ Warning loading pronunciation_fixes.json: {e}")
+
+        _PRONUNCIATION_CACHE = fixes
         return _PRONUNCIATION_CACHE
-
-    fixes: Dict[str, str] = {}
-
-    # 1. Load from jay_memory.json
-    if JAY_MEMORY_FILE.exists():
-        try:
-            with open(JAY_MEMORY_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                dict_in_mem = data.get("talaffuz_dictionary", {})
-                if isinstance(dict_in_mem, dict):
-                    for k, v in dict_in_mem.items():
-                        fixes[unicodedata.normalize("NFC", str(k).strip())] = unicodedata.normalize("NFC", str(v).strip())
-        except Exception as e:
-            print(f"⚠️ Warning loading jay_memory.json: {e}")
-
-    # 2. Load from standalone pronunciation_fixes.json if exists
-    if PRONUNCIATION_FIXES_FILE.exists():
-        try:
-            with open(PRONUNCIATION_FIXES_FILE, "r", encoding="utf-8") as f:
-                standalone = json.load(f)
-                if isinstance(standalone, dict):
-                    for k, v in standalone.items():
-                        fixes[unicodedata.normalize("NFC", str(k).strip())] = unicodedata.normalize("NFC", str(v).strip())
-        except Exception as e:
-            print(f"⚠️ Warning loading pronunciation_fixes.json: {e}")
-
-    _PRONUNCIATION_CACHE = fixes
-    return _PRONUNCIATION_CACHE
 
 
 def save_pronunciation_fix(word: str, pronunciation: str) -> Dict[str, Any]:
@@ -76,37 +132,43 @@ def save_pronunciation_fix(word: str, pronunciation: str) -> Dict[str, Any]:
     if not clean_word or not clean_pron:
         return {"success": False, "error": "Word and pronunciation cannot be empty"}
 
-    fixes = load_all_pronunciation_fixes()
-    fixes[clean_word] = clean_pron
-    # Also save lowercase alias for Latin/Hinglish keys
-    if re.search(r'[a-zA-Z]', clean_word):
-        fixes[clean_word.lower()] = clean_pron
-
-    _PRONUNCIATION_CACHE = fixes
-
-    # 1. Update jay_memory.json
-    try:
-        mem_data = {}
-        if JAY_MEMORY_FILE.exists():
-            with open(JAY_MEMORY_FILE, "r", encoding="utf-8") as f:
-                mem_data = json.load(f)
-        if "talaffuz_dictionary" not in mem_data:
-            mem_data["talaffuz_dictionary"] = {}
-        mem_data["talaffuz_dictionary"][clean_word] = clean_pron
+    with _PHONETICS_IO_LOCK, get_path_lock(JAY_MEMORY_FILE):
+        fixes = load_all_pronunciation_fixes()
+        fixes[clean_word] = clean_pron
+        # Also save lowercase alias for Latin/Hinglish keys
         if re.search(r'[a-zA-Z]', clean_word):
-            mem_data["talaffuz_dictionary"][clean_word.lower()] = clean_pron
+            fixes[clean_word.lower()] = clean_pron
 
-        with open(JAY_MEMORY_FILE, "w", encoding="utf-8") as f:
-            json.dump(mem_data, f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        print(f"⚠️ Could not update jay_memory.json: {e}")
+        _PRONUNCIATION_CACHE = fixes
 
-    # 2. Update standalone pronunciation_fixes.json
+        # 1. Update jay_memory.json atomically
+        try:
+            mem_data = {}
+            if JAY_MEMORY_FILE.exists():
+                with open(JAY_MEMORY_FILE, "r", encoding="utf-8") as f:
+                    mem_data = json.load(f)
+            if "talaffuz_dictionary" not in mem_data:
+                mem_data["talaffuz_dictionary"] = {}
+            mem_data["talaffuz_dictionary"][clean_word] = clean_pron
+            if re.search(r'[a-zA-Z]', clean_word):
+                mem_data["talaffuz_dictionary"][clean_word.lower()] = clean_pron
+
+            _atomic_write_json(JAY_MEMORY_FILE, mem_data)
+        except Exception as e:
+            print(f"⚠️ Could not update jay_memory.json: {e}")
+
+        # 2. Update standalone pronunciation_fixes.json atomically
+        try:
+            _atomic_write_json(PRONUNCIATION_FIXES_FILE, fixes)
+        except Exception as e:
+            print(f"⚠️ Could not update pronunciation_fixes.json: {e}")
+
     try:
-        with open(PRONUNCIATION_FIXES_FILE, "w", encoding="utf-8") as f:
-            json.dump(fixes, f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        print(f"⚠️ Could not update pronunciation_fixes.json: {e}")
+        from backend.phonetic_background import refresh_phonetic_ram_cache
+
+        refresh_phonetic_ram_cache()
+    except Exception as exc:
+        print(f"⚠️ Phonetic RAM cache refresh note: {exc}")
 
     return {
         "success": True,
@@ -120,36 +182,42 @@ def delete_pronunciation_fix(word: str) -> bool:
     """Removes a pronunciation rule from all storage."""
     global _PRONUNCIATION_CACHE
     clean_word = unicodedata.normalize("NFC", word.strip())
-    fixes = load_all_pronunciation_fixes()
+    with _PHONETICS_IO_LOCK, get_path_lock(JAY_MEMORY_FILE):
+        fixes = load_all_pronunciation_fixes()
 
-    removed = False
-    for k in [clean_word, clean_word.lower()]:
-        if k in fixes:
-            del fixes[k]
-            removed = True
+        removed = False
+        for k in [clean_word, clean_word.lower()]:
+            if k in fixes:
+                del fixes[k]
+                removed = True
 
-    _PRONUNCIATION_CACHE = fixes
+        _PRONUNCIATION_CACHE = fixes
 
-    # Update jay_memory.json
-    if JAY_MEMORY_FILE.exists():
+        # Update jay_memory.json atomically
+        if JAY_MEMORY_FILE.exists():
+            try:
+                with open(JAY_MEMORY_FILE, "r", encoding="utf-8") as f:
+                    mem_data = json.load(f)
+                t_dict = mem_data.get("talaffuz_dictionary", {})
+                for k in [clean_word, clean_word.lower()]:
+                    if k in t_dict:
+                        del t_dict[k]
+                _atomic_write_json(JAY_MEMORY_FILE, mem_data)
+            except Exception as e:
+                print(f"⚠️ Could not remove pronunciation from jay_memory.json: {e}")
+
+        # Update pronunciation_fixes.json atomically
         try:
-            with open(JAY_MEMORY_FILE, "r", encoding="utf-8") as f:
-                mem_data = json.load(f)
-            t_dict = mem_data.get("talaffuz_dictionary", {})
-            for k in [clean_word, clean_word.lower()]:
-                if k in t_dict:
-                    del t_dict[k]
-            with open(JAY_MEMORY_FILE, "w", encoding="utf-8") as f:
-                json.dump(mem_data, f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
+            _atomic_write_json(PRONUNCIATION_FIXES_FILE, fixes)
+        except Exception as e:
+            print(f"⚠️ Could not remove pronunciation from pronunciation_fixes.json: {e}")
 
-    # Update pronunciation_fixes.json
     try:
-        with open(PRONUNCIATION_FIXES_FILE, "w", encoding="utf-8") as f:
-            json.dump(fixes, f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
+        from backend.phonetic_background import refresh_phonetic_ram_cache
+
+        refresh_phonetic_ram_cache()
+    except Exception as exc:
+        print(f"⚠️ Phonetic RAM cache refresh note: {exc}")
 
     return removed
 
@@ -192,92 +260,3 @@ def apply_universal_word_fixes(text: str) -> Tuple[str, List[Dict[str, str]]]:
             })
 
     return normalized, applied_phonetics
-
-
-# =====================================================================
-# Stage B: Unified Reader Engine Delegation
-# =====================================================================
-
-def retune_for_cloned_xtts(text: str) -> str:
-    """Retunes text for local cloned XTTS-v2 runtimes (delegates to backend.reader_accent)."""
-    if not text:
-        return text
-    from backend.hinglish_master_vocab import convert_hinglish_to_devanagari
-    from backend.reader_accent import apply_hindi_broadcast_talaffuz
-    if is_latin_or_hinglish(text):
-        text = convert_hinglish_to_devanagari(text)
-    if re.search(r"[\u0600-\u06FF]", text):
-        from backend.jay_scripts import urdu_to_jay_devanagari
-        text = urdu_to_jay_devanagari(text)
-    return apply_hindi_broadcast_talaffuz(text, for_xtts=True)
-
-
-def retune_for_hindi_neural(text: str, **kwargs) -> str:
-    """Retunes text into nuqta-exact Devanagari for Hindi neural voices (delegates to backend.reader_accent)."""
-    if not text:
-        return text
-    from backend.hinglish_master_vocab import convert_hinglish_to_devanagari
-    from backend.reader_accent import apply_hindi_broadcast_talaffuz
-    if is_latin_or_hinglish(text):
-        text = convert_hinglish_to_devanagari(text)
-    if re.search(r"[\u0600-\u06FF]", text):
-        from backend.jay_scripts import urdu_to_jay_devanagari
-        text = urdu_to_jay_devanagari(text)
-    return apply_hindi_broadcast_talaffuz(text, for_xtts=False)
-
-
-def retune_for_urdu_neural(text: str) -> str:
-    """Retunes text into fluent Perso-Arabic Urdu for Urdu neural voices (delegates to backend.reader_accent)."""
-    from backend.reader_accent import normalize_urdu_for_neural
-    return normalize_urdu_for_neural(text)
-
-
-def retune_for_hinglish_multilingual(text: str) -> str:
-    """Retunes text into Indian-phonetic Roman for Hinglish en-IN voices (delegates to backend.reader_accent)."""
-    from backend.reader_accent import calibrate_hinglish_for_indian_english
-    return calibrate_hinglish_for_indian_english(text)
-
-
-def prepare_spoken_line_for_voice(
-    line: str,
-    voice_meta: Dict[str, Any],
-    is_misra_e_sani: bool = False,
-    **kwargs
-) -> Tuple[str, List[Dict[str, str]]]:
-    """Master line preparation delegating to backend.reader_accent.prepare_professional_reading."""
-    from backend.reader_accent import prepare_professional_reading
-    return prepare_professional_reading(line, voice_meta, is_misra_e_sani=is_misra_e_sani)
-
-
-def convert_hinglish_to_hindi_and_urdu(text: str) -> Dict[str, Any]:
-    """
-    Detects Hinglish (Latin script) in user input and converts it line-by-line into both:
-    - 'hindi': pure nuqta-exact Devanagari (with single trailing '.' normalized to '।')
-    - 'urdu': pure Nastaliq Urdu script
-    Uses deterministic transliteration & curated dictionaries directly (never stale web cache).
-    """
-    if not text or not text.strip():
-        return {"is_hinglish": False, "hindi": "", "urdu": ""}
-
-    hinglish_detected = is_latin_or_hinglish(text)
-    hindi_lines: List[str] = []
-    urdu_lines: List[str] = []
-
-    for raw_line in text.splitlines():
-        stripped = raw_line.strip()
-        if not stripped:
-            hindi_lines.append("")
-            urdu_lines.append("")
-            continue
-        hi_clean = transliterate_to_devanagari(stripped) if is_latin_or_hinglish(stripped) else stripped
-        hi_clean = unicodedata.normalize("NFC", apply_universal_word_fixes(hi_clean)[0])
-        hi_display = re.sub(r"(?<!\.)\.(?!\.)", "।", hi_clean)
-        ur_display = devanagari_to_urdu_script(hi_clean)
-        hindi_lines.append(hi_display)
-        urdu_lines.append(ur_display)
-
-    return {
-        "is_hinglish": hinglish_detected,
-        "hindi": "\n".join(hindi_lines),
-        "urdu": "\n".join(urdu_lines),
-    }

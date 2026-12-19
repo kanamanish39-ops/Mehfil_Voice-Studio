@@ -110,13 +110,15 @@ def _resolve_audio_path(audio_url: str) -> tuple[Path, bool]:
 
 def _cleanup_old_reels(max_age_seconds: int = 3600) -> None:
     now = time.time()
-    for p in OUTPUT_STATIC_DIR.glob("reel_*.mp4"):
-        if p.is_file():
-            try:
-                if (now - p.stat().st_mtime) > max_age_seconds:
-                    p.unlink(missing_ok=True)
-            except Exception:
-                pass
+    for directory in (OUTPUT_STATIC_DIR, EXPORTS_DIR):
+        for pat in ("reel_*.mp4", "*.mp3", "*.mp4"):
+            for p in directory.glob(pat):
+                if p.is_file():
+                    try:
+                        if (now - p.stat().st_mtime) > max_age_seconds:
+                            p.unlink(missing_ok=True)
+                    except Exception:
+                        pass
 
 
 def export_reel_mp4(

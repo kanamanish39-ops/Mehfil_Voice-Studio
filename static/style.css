@@ -52,6 +52,7 @@ html {
   color: var(--ink-primary);
   max-width: 100%;
   overflow-x: clip;
+  scroll-padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
   -webkit-text-size-adjust: 100%;
 }
 
@@ -86,7 +87,7 @@ canvas {
 }
 
 /* Typography Hierarchy */
-.font-serif-brand, .font-console-header {
+.font-serif-brand {
   font-family: 'Playfair Display', 'Tiro Devanagari Hindi', Georgia, serif;
 }
 
@@ -98,7 +99,7 @@ canvas {
   font-family: 'Noto Nastaliq Urdu', 'Urdu Typesetting', 'Noto Naskh Arabic', Georgia, serif;
 }
 
-.mono-font, .font-mono {
+.font-mono {
   font-family: 'JetBrains Mono', monospace;
 }
 
@@ -415,7 +416,6 @@ canvas {
   }
 }
 
-.shayari-quick-shift:not(.hidden) { display: inline-flex; }
 .shayari-pane-header:not(.hidden) { display: flex; }
 #hinglishConvertedPane:not(.hidden) { display: flex; flex-direction: column; }
 
@@ -522,8 +522,11 @@ canvas {
 @media (pointer: coarse) {
   .script-mode-btn,
   .script-kb-toggle-btn,
-  .predict-chip {
-    min-block-size: 38px;
+  .predict-chip,
+  .predict-act-btn,
+  .voice-step-pill,
+  .emotion-intensity-pill {
+    min-block-size: 40px;
   }
 }
 
@@ -1436,104 +1439,6 @@ canvas {
 }
 
 /* ==========================================================================
-   Hand-Painted Golden Mughal Filigree Couplet Plaque (Centerpiece Artwork!)
-   ========================================================================== */
-.illuminated-couplet-card {
-  position: relative;
-  width: 100%;
-  max-inline-size: 100%;
-  min-inline-size: 0;
-  border-radius: 0.75rem;
-  padding: clamp(1.15rem, 2.8vw, 2.1rem) clamp(1.25rem, 4.2vw, 3.25rem);
-  background-color: #EED5A3;
-  background-image: url('/static/images/couplet-frame-bg.jpg');
-  background-image: image-set(
-    url('/static/images/couplet-frame-bg.webp') type('image/webp'),
-    url('/static/images/couplet-frame-bg.jpg') type('image/jpeg')
-  );
-  background-size: 100% 100%;
-  background-position: center;
-  background-repeat: no-repeat;
-  border: 1px solid rgba(188, 140, 74, 0.75);
-  box-shadow: 0 6px 20px rgba(78, 48, 18, 0.13);
-  color: #2B1B11;
-  text-align: center;
-  min-block-size: clamp(120px, 18vw, 178px);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  transition: background 0.25s ease, color 0.2s ease;
-}
-
-.illuminated-couplet-card[data-post-theme="midnight"] {
-  background-image:
-    radial-gradient(circle at 25% 20%, rgba(56, 189, 248, 0.10), transparent 55%),
-    linear-gradient(155deg, #161A25 0%, #0D0F16 100%);
-  border-color: rgba(148, 163, 184, 0.48);
-  box-shadow: inset 0 0 0 6px rgba(147, 197, 253, 0.14), 0 6px 20px rgba(0, 0, 0, 0.26);
-  color: #F5EFE6;
-}
-
-.illuminated-couplet-card[data-post-theme="mehfil"] {
-  background-image:
-    radial-gradient(circle at 50% 25%, rgba(217, 119, 6, 0.22), transparent 62%),
-    linear-gradient(155deg, #27160E 0%, #120A07 100%);
-  border-color: rgba(217, 119, 6, 0.56);
-  box-shadow: inset 0 0 0 6px rgba(217, 119, 6, 0.16), 0 6px 20px rgba(0, 0, 0, 0.26);
-  color: #FBF3E4;
-}
-
-.illuminated-couplet-card[data-post-theme="custom"] {
-  background-size: cover;
-  background-position: center;
-}
-
-.illuminated-couplet-card[data-post-theme="custom"]::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-}
-
-.illuminated-couplet-card[data-post-theme="custom"][data-custom-overlay="dark"] {
-  color: #FAF6EE;
-}
-
-.illuminated-couplet-card[data-post-theme="custom"][data-custom-overlay="dark"]::before {
-  background: radial-gradient(circle at 50% 45%, rgba(12, 9, 8, 0.48) 0%, rgba(10, 7, 6, 0.72) 100%);
-}
-
-.illuminated-couplet-card[data-post-theme="custom"][data-custom-overlay="parchment"] {
-  color: #2B1B11;
-}
-
-.illuminated-couplet-card[data-post-theme="custom"][data-custom-overlay="parchment"]::before {
-  background: radial-gradient(circle at 50% 45%, rgba(250, 242, 224, 0.78) 0%, rgba(238, 221, 192, 0.88) 100%);
-}
-
-.illuminated-couplet-text {
-  position: relative;
-  z-index: 2;
-  width: 100%;
-  font-family: 'Tiro Devanagari Hindi', 'Noto Serif Devanagari', Georgia, serif;
-  font-size: clamp(0.98rem, 0.88rem + 0.65vw, 1.42rem);
-  line-height: 1.78;
-  font-weight: 600;
-  white-space: pre-line;
-  max-inline-size: 42ch;
-  overflow-wrap: anywhere;
-}
-
-.illuminated-couplet-text.is-urdu {
-  font-family: 'Noto Nastaliq Urdu', 'Urdu Typesetting', Georgia, serif;
-  font-size: clamp(1.25rem, 1.1rem + 0.7vw, 1.62rem);
-  line-height: 2.25;
-}
-
-/* ==========================================================================
    Right Column: आवाज़ और एहसास (Compact, Calm, Matching Reference Proportions)
    ========================================================================== */
 .parchment-select {
@@ -1665,21 +1570,21 @@ details.parchment-accordion[open] > summary .acc-chevron { transform: rotate(180
 /* ==========================================================================
    Buttons, Pills, Sliders & Interactive Controls
    ========================================================================== */
-.btn-vu-hero, .btn-amber-hero, .btn-sepia-hero, .btn-emerald-hero {
+.btn-amber-hero {
   background: linear-gradient(180deg, #9C3C19 0%, #7B2B10 100%);
   color: #FFFDF8 !important;
   box-shadow: 0 3px 12px rgba(126, 45, 16, 0.26);
   transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
 }
 
-.btn-vu-hero:hover, .btn-amber-hero:hover, .btn-sepia-hero:hover, .btn-emerald-hero:hover {
+.btn-amber-hero:hover {
   transform: translateY(-1px);
   box-shadow: 0 6px 18px rgba(126, 45, 16, 0.36);
   background: linear-gradient(180deg, #B04720 0%, #8C3515 100%);
   color: #FFFFFF !important;
 }
 
-.btn-vu-hero:active, .btn-amber-hero:active, .btn-sepia-hero:active, .btn-emerald-hero:active {
+.btn-amber-hero:active {
   transform: translateY(0);
 }
 
@@ -1753,11 +1658,21 @@ details.parchment-accordion[open] > summary .acc-chevron { transform: rotate(180
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 1.5rem;
-  min-height: 1.5rem;
+  min-inline-size: 36px;
+  min-block-size: 36px;
   border-radius: 0.375rem;
   transition: transform 0.15s ease, color 0.15s ease;
   user-select: none;
+}
+
+@media (pointer: coarse) {
+  .fav-star-btn {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+  input[type="range"] {
+    block-size: 2.5rem;
+  }
 }
 
 .fav-star-btn:hover { transform: scale(1.2); }
@@ -1769,7 +1684,7 @@ details.parchment-accordion[open] > summary .acc-chevron { transform: rotate(180
   outline-offset: 2px;
 }
 
-/* Custom Range Sliders (Warm Ivory Ring Thumb on Terracotta Track) */
+/* Custom Range Sliders (Warm Ivory Ring Thumb on Terracotta Track; synced via JS + CSS fallback) */
 input[type="range"] {
   --slider-track-size: 0.375rem;
   --slider-thumb-size: 1.15rem;
@@ -1779,16 +1694,16 @@ input[type="range"] {
   --slider-fill-color: var(--studio-accent);
   --slider-thumb-color: #FFFDF8;
   --slider-direction: to right;
-  --attr-min: attr(min type(<number>), 0);
-  --attr-max: attr(max type(<number>), 100);
-  --control-value: attr(value type(<number>), 50);
-  --slider-ratio: progress(var(--control-value), var(--attr-min), var(--attr-max));
+  --attr-min: 0;
+  --attr-max: 100;
+  --control-value: 50;
+  --slider-ratio: clamp(0, calc((var(--control-value) - var(--attr-min)) / max(0.0001, (var(--attr-max) - var(--attr-min)))), 1);
   --slider-progress: calc(var(--slider-thumb-size) / 2 + (100% - var(--slider-thumb-size)) * var(--slider-ratio));
 
   accent-color: var(--studio-accent);
   appearance: none;
   inline-size: 100%;
-  block-size: 1.35rem;
+  block-size: 2rem;
   background: transparent;
   cursor: pointer;
   margin: 0;
@@ -1796,10 +1711,14 @@ input[type="range"] {
   border: 0;
 }
 
-@supports not (opacity: progress(1, 0, 100)) {
-  input[type="range"] {
-    --slider-ratio: clamp(0, calc((var(--control-value) - var(--attr-min)) / max(0.0001, (var(--attr-max) - var(--attr-min)))), 1);
-  }
+[dir="rtl"] input[type="range"],
+input[type="range"]:dir(rtl) {
+  --slider-direction: to left;
+}
+
+input[type="range"]:focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 3px;
 }
 
 input[type="range"]::-webkit-slider-runnable-track {

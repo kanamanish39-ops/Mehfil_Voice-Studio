@@ -6,6 +6,7 @@
   "use strict";
 
   const LEXICON_STORAGE_KEY = "mehfil_cross_sync_lexicon_v1";
+  const LEXICON_MIGRATED_KEY = "mehfil_cross_sync_lexicon_v1_clean3";
   const PREDICT_TOGGLE_KEY = "mehfil_predictive_bar_open_v1";
   const $ = (id) => document.getElementById(id);
 
@@ -868,9 +869,105 @@
   // =========================================================================
   // 2. Persistent Cross-Sync Triplet Lexicon ({ hinglish, hindi, urdu })
   // =========================================================================
+  function cleanLexToken(val) {
+    return String(val || "")
+      .replace(/[\u200B-\u200D\uFEFF\x00-\x1F\x7F]/g, "")
+      .trim()
+      .normalize("NFC");
+  }
+
+  function sanitizeLexicon(entries) {
+    const src = Array.isArray(entries) ? entries : [];
+    const out = [];
+    let changed = false;
+    const findSeedByAny = (hg, hi, ur) => {
+      const hiS = stripNuqta(hi);
+      return SEED_TRIPLETS.find(
+        (s) =>
+          (hg && s.hinglish === hg) ||
+          (hi && (s.hindi === hi || s.writtenHindi === hi || (hiS && stripNuqta(s.hindi) === hiS))) ||
+          (ur && s.urdu === ur)
+      ) || null;
+    };
+
+    for (const rawEntry of src) {
+      if (!rawEntry || typeof rawEntry !== "object") {
+        changed = true;
+        continue;
+      }
+      const rawHg = String(rawEntry.hinglish || "");
+      const rawHi = String(rawEntry.hindi || "");
+      const rawUr = String(rawEntry.urdu || "");
+      let hg = cleanLexToken(rawHg).toLowerCase();
+      let hi = cleanLexToken(rawHi);
+      let ur = cleanLexToken(rawUr);
+      const writtenHi = cleanLexToken(rawEntry.writtenHindi || "");
+      const spokenHi = cleanLexToken(rawEntry.spokenHindi || hi || "");
+
+      const hasTaughtMeta = Boolean(
+        rawEntry.pronunciationTaught ||
+        (rawEntry.perVoiceOverrides && Object.keys(rawEntry.perVoiceOverrides).length > 0) ||
+        (rawEntry.perVoiceModes && Object.keys(rawEntry.perVoiceModes).length > 0) ||
+        (rawEntry.pronunciationMode && rawEntry.pronunciationMode !== "nuqta")
+      );
+      if (!hasTaughtMeta && (/\s/.test(hg) || /\s/.test(hi) || (hg.length <= 1 && hi.length > 2))) {
+        changed = true;
+        continue;
+      }
+      const seed = findSeedByAny(isStrictHinglish(hg) ? hg : "", isStrictHindi(hi) ? hi : "", isStrictUrdu(ur) ? ur : "");
+      if (hg && !isStrictHinglish(hg)) {
+        changed = true;
+        hg = (seed && isStrictHinglish(seed.hinglish))
+          ? seed.hinglish
+          : (hasDevanagari(hg) ? devanagariToRomanApprox(hg) : (hasUrdu(hg) ? urduToRomanApprox(hg) : ""));
+      }
+      if (!hg && (hi || ur)) {
+        changed = true;
+        hg = (seed && isStrictHinglish(seed.hinglish))
+          ? seed.hinglish
+          : (isStrictHindi(hi) ? devanagariToRomanApprox(hi) : (isStrictUrdu(ur) ? urduToRomanApprox(ur) : ""));
+      }
+      if (hi && !isStrictHindi(hi)) {
+        changed = true;
+        hi = (seed && isStrictHindi(seed.hindi))
+          ? seed.hindi
+          : (isStrictHinglish(hi) ? hinglishToDevanagariApprox(hi) : (hasUrdu(hi) ? urduToDevanagariApprox(hi) : ""));
+      }
+      if (ur && !isStrictUrdu(ur)) {
+        changed = true;
+        ur = (seed && isStrictUrdu(seed.urdu))
+          ? seed.urdu
+          : (isStrictHindi(hi) ? devanagariToUrduApprox(hi) : "");
+      }
+      if (hg !== rawHg.trim().toLowerCase() || hi !== rawHi.trim() || ur !== rawUr.trim()) {
+        changed = true;
+      }
+      if (!hg && !hi && !ur) {
+        changed = true;
+        continue;
+      }
+      const hiS = stripNuqta(hi);
+      if (out.some((m) => (hg && m.hinglish === hg) || (hi && (m.hindi === hi || (hiS && stripNuqta(m.hindi) === hiS))))) {
+        changed = true;
+        continue;
+      }
+      out.push({
+        ...rawEntry,
+        hinglish: hg,
+        hindi: hi,
+        urdu: ur,
+        writtenHindi: writtenHi,
+        spokenHindi: spokenHi || hi,
+      });
+    }
+    return { entries: out, changed };
+  }
+
   function loadLexicon() {
     let saved = [];
+    let needsMigration = false;
     try {
+      needsMigration = localStorage.getItem(LEXICON_MIGRATED_KEY) !== "1";
       const raw = localStorage.getItem(LEXICON_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
@@ -878,8 +975,10 @@
       }
     } catch {}
 
+    const sanitized = sanitizeLexicon(saved);
+    saved = sanitized.entries;
     const merged = [];
-    let repairedSavedEntry = false;
+    let repairedSavedEntry = sanitized.changed;
     const findSeedByAny = (hg, hi, ur) => {
       const hiS = stripNuqta(hi);
       return SEED_TRIPLETS.find(
@@ -891,12 +990,12 @@
     };
 
     const pushEntry = (e, isLearned) => {
-      let hg = String(e.hinglish || "").trim().toLowerCase();
-      let hi = String(e.hindi || "").trim();
-      let ur = String(e.urdu || "").trim();
-      const writtenHi = String(e.writtenHindi || "").trim();
-      const spokenHi = String(e.spokenHindi || hi || "").trim();
-      const category = String(e.category || "").trim();
+      let hg = cleanLexToken(e.hinglish || "").toLowerCase();
+      let hi = cleanLexToken(e.hindi || "");
+      let ur = cleanLexToken(e.urdu || "");
+      const writtenHi = cleanLexToken(e.writtenHindi || "");
+      const spokenHi = cleanLexToken(e.spokenHindi || hi || "");
+      const category = cleanLexToken(e.category || "");
 
       // Sanitize corrupted stored entries so old bad records can NEVER re-inject Hindi/Urdu or extra words/spaces!
       if (isLearned) {
@@ -1034,8 +1133,13 @@
     saved.forEach((e) => pushEntry(e, true));
     SEED_TRIPLETS.forEach((e) => pushEntry(e, false));
     userLexicon = merged;
-    if (repairedSavedEntry) saveUserLexicon();
+    if (repairedSavedEntry || needsMigration) saveUserLexicon();
     else updateLexiconBadges();
+    if (needsMigration) {
+      try {
+        localStorage.setItem(LEXICON_MIGRATED_KEY, "1");
+      } catch {}
+    }
   }
 
   function emitLexiconChange() {
@@ -2544,6 +2648,7 @@
 
   window.MehfilCrossSync = {
     applyLearnedToText,
+    sanitizeLexicon,
     learnTriplet,
     teachPronunciation,
     deletePronunciation,

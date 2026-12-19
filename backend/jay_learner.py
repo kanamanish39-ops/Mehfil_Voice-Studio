@@ -1,6 +1,8 @@
 import json
 import hashlib
+import os
 import re
+import threading
 import time
 import io
 import unicodedata
@@ -242,53 +244,81 @@ class JayLearner:
 
     def __init__(self, memory_file: Path = JAY_MEMORY_FILE):
         self.memory_file = memory_file
+        try:
+            from backend.universal_phonetics import get_path_lock
+            self._io_lock = get_path_lock(memory_file)
+        except Exception:
+            self._io_lock = threading.RLock()
         self.state: Dict[str, Any] = self._load()
 
     def _load(self) -> Dict[str, Any]:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        if self.memory_file.exists():
-            try:
-                with open(self.memory_file, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    defaults = get_default_jay_state()
-                    for k, v in defaults.items():
-                        if k not in data:
-                            data[k] = v
-                    data.pop("active_accent", None)
-                    # Upgrade pre-2.2 style_profiles into safe zone [-12%, +16%] / [-4Hz, +4Hz]
-                    if str(data.get("version", "2.0")) < "2.2":
-                        data["version"] = "2.2"
-                        for sk, sv in defaults["style_profiles"].items():
-                            data["style_profiles"][sk] = sv.copy()
-                        self._save_state(data)
-                    else:
-                        for sk, sv in defaults["style_profiles"].items():
-                            if sk not in data["style_profiles"]:
+        with self._io_lock:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            if self.memory_file.exists():
+                try:
+                    with open(self.memory_file, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                        defaults = get_default_jay_state()
+                        for k, v in defaults.items():
+                            if k not in data:
+                                data[k] = v
+                        data.pop("active_accent", None)
+                        # Upgrade pre-2.2 style_profiles into safe zone [-12%, +16%] / [-4Hz, +4Hz]
+                        if str(data.get("version", "2.0")) < "2.2":
+                            data["version"] = "2.2"
+                            for sk, sv in defaults["style_profiles"].items():
                                 data["style_profiles"][sk] = sv.copy()
-                    return data
-            except Exception as e:
-                print(f"⚠️ Jay memory load warning: {e}. Reverting to defaults.")
+                            self._save_state(data)
+                        else:
+                            for sk, sv in defaults["style_profiles"].items():
+                                if sk not in data["style_profiles"]:
+                                    data["style_profiles"][sk] = sv.copy()
+                        return data
+                except Exception as e:
+                    print(f"⚠️ Jay memory load warning: {e}. Reverting to defaults.")
 
-        default_state = get_default_jay_state()
-        self._save_state(default_state)
-        return default_state
+            default_state = get_default_jay_state()
+            self._save_state(default_state)
+            return default_state
 
     def _save_state(self, state: Dict[str, Any]):
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        state["last_updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
-        try:
-            with open(self.memory_file, "w", encoding="utf-8") as f:
-                json.dump(state, f, ensure_ascii=False, indent=2)
-        except Exception as e:
-            print(f"⚠️ Jay memory save error: {e}")
+        with self._io_lock:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            state["last_updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            tmp_file = self.memory_file.with_name(f".{self.memory_file.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            try:
+                with open(tmp_file, "w", encoding="utf-8") as f:
+                    json.dump(state, f, ensure_ascii=False, indent=2)
+                for attempt in range(4):
+                    try:
+                        os.replace(tmp_file, self.memory_file)
+                        return
+                    except PermissionError:
+                        if attempt == 3:
+                            raise
+                        time.sleep(0.015 * (attempt + 1))
+            except Exception as e:
+                print(f"⚠️ Jay memory save error: {e}")
+                try:
+                    tmp_file.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
     def save(self):
-        self._save_state(self.state)
+        with self._io_lock:
+            self._save_state(self.state)
 
     def reset(self) -> Dict[str, Any]:
         """Resets Jay's learned memory to factory fresh poetic defaults."""
-        self.state = get_default_jay_state()
-        self.save()
+        with self._io_lock:
+            self.state = get_default_jay_state()
+            self.save()
+        try:
+            from backend.universal_phonetics import invalidate_phonetic_caches
+
+            invalidate_phonetic_caches()
+        except Exception as exc:
+            print(f"⚠️ Jay memory cache invalidation note: {exc}")
         return self.get_profile()
 
     def get_profile(self) -> Dict[str, Any]:
@@ -316,7 +346,7 @@ class JayLearner:
         return hashlib.md5(json.dumps(rules, sort_keys=True).encode("utf-8")).hexdigest()[:8]
 
     def teach_word(self, word: str, pronunciation: str) -> Dict[str, str]:
-        """Adds or updates a custom talaffuz pronunciation rule."""
+        """Adds or updates a custom talaffuz pronunciation rule for Jay (without mutating Hindi->Urdu dict)."""
         w = word.strip()
         p = pronunciation.strip()
         if not w or not p:
@@ -330,9 +360,9 @@ class JayLearner:
         self.save()
 
         try:
-            from backend.processor import URDU_POETIC_DICTIONARY
-            URDU_POETIC_DICTIONARY[w_norm] = p_norm
-            URDU_POETIC_DICTIONARY[w_norm.lower()] = p_norm
+            from backend.universal_phonetics import invalidate_phonetic_caches
+
+            invalidate_phonetic_caches()
         except Exception:
             pass
 
@@ -349,6 +379,12 @@ class JayLearner:
                 removed = True
         if removed:
             self.save()
+            try:
+                from backend.universal_phonetics import invalidate_phonetic_caches
+
+                invalidate_phonetic_caches()
+            except Exception:
+                pass
             return True
         return False
 
@@ -432,7 +468,9 @@ class JayLearner:
             if not buf:
                 raise RuntimeError("Edge-TTS returned empty audio for word preview.")
 
-            seg = AudioSegment.from_file(io.BytesIO(buf), format="mp3").set_frame_rate(44100).set_channels(1)
+            from backend.tts_engine import standardize_pcm_44100_mono
+
+            seg = standardize_pcm_44100_mono(buf, input_format="mp3")
             if len(seg) > 1500:
                 seg = seg[:1500].fade_out(60)
             seg.export(str(out_path), format="mp3")
@@ -519,11 +557,14 @@ class JayLearner:
         pace = syllable_count / speech_duration_sec
         silence_ratio = silence_duration_sec / total_dur
 
-        profiles = self.state.get("style_profiles", DEFAULT_STYLE_PROFILES)
-        if style_key not in profiles:
-            profiles[style_key] = DEFAULT_STYLE_PROFILES.get(style_key, DEFAULT_STYLE_PROFILES["late_night_mehfil"]).copy()
+        from backend.emotion_engine import resolve_emotion_key
 
-        p = profiles[style_key]
+        norm_key = resolve_emotion_key(style_key)
+        profiles = self.state.get("style_profiles", DEFAULT_STYLE_PROFILES)
+        if norm_key not in profiles:
+            profiles[norm_key] = DEFAULT_STYLE_PROFILES.get(norm_key, DEFAULT_STYLE_PROFILES["neutral"]).copy()
+
+        p = profiles[norm_key]
 
         # Passive calibration adjustments
         adjusted = False
@@ -567,16 +608,19 @@ class JayLearner:
           Marks current take as sub-optimal, generates a distinct poetic candidate
           (wider waqfa + clearer Line 1 lift vs Line 2 landing within safe bounds).
         """
-        profiles = self.state.get("style_profiles", DEFAULT_STYLE_PROFILES)
-        if style_key not in profiles:
-            profiles[style_key] = DEFAULT_STYLE_PROFILES.get(style_key, DEFAULT_STYLE_PROFILES["late_night_mehfil"]).copy()
+        from backend.emotion_engine import resolve_emotion_key
 
-        p = profiles[style_key]
+        norm_key = resolve_emotion_key(style_key)
+        profiles = self.state.get("style_profiles", DEFAULT_STYLE_PROFILES)
+        if norm_key not in profiles:
+            profiles[norm_key] = DEFAULT_STYLE_PROFILES.get(norm_key, DEFAULT_STYLE_PROFILES["neutral"]).copy()
+
+        p = profiles[norm_key]
 
         history_item = {
             "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
             "action": action,
-            "style": style_key,
+            "style": norm_key,
             "manual_speed": manual_speed,
             "manual_pitch": manual_pitch,
             "score": score
@@ -585,41 +629,35 @@ class JayLearner:
         if action == "reinforce":
             self.state["total_reinforcements"] = self.state.get("total_reinforcements", 0) + 1
 
-            # Incorporate user manual speed & pitch into learned profile
             if manual_speed is not None:
-                speed_diff = int(round((manual_speed - 0.85) * 100))
-                p["line1_rate"] = max(-18, min(10, int(p["line1_rate"] * 0.7 + (p["line1_rate"] + speed_diff) * 0.3)))
-                p["line2_rate"] = max(-18, min(8, int(p["line2_rate"] * 0.7 + (p["line2_rate"] + speed_diff) * 0.3)))
+                speed_diff = int(round((float(manual_speed) - 1.00) * 100))
+                p["line1_rate"] = max(-18, min(10, int(round(p["line1_rate"] * 0.7 + (p["line1_rate"] + speed_diff) * 0.3))))
+                p["line2_rate"] = max(-18, min(8, int(round(p["line2_rate"] * 0.7 + (p["line2_rate"] + speed_diff) * 0.3))))
 
             if manual_pitch is not None:
-                pitch_diff = int(manual_pitch - (-4))
-                p["line1_pitch"] = max(-5, min(5, int(p["line1_pitch"] * 0.7 + (p["line1_pitch"] + pitch_diff) * 0.3)))
-                p["line2_pitch"] = max(-6, min(4, int(p["line2_pitch"] * 0.7 + (p["line2_pitch"] + pitch_diff) * 0.3)))
+                pitch_diff = int(round(float(manual_pitch)))
+                p["line1_pitch"] = max(-5, min(5, int(round(p["line1_pitch"] * 0.7 + (p["line1_pitch"] + pitch_diff) * 0.3))))
+                p["line2_pitch"] = max(-6, min(4, int(round(p["line2_pitch"] * 0.7 + (p["line2_pitch"] + pitch_diff) * 0.3))))
 
-            # Boost confidence
             p["confidence_score"] = min(99.0, round(p.get("confidence_score", 92.0) + 1.5, 1))
             self._update_level()
-            msg = f"✨ Perfect take recorded! Jay's {style_key} cadence reinforced (Lvl {self.state['level']})."
+            msg = f"✨ Perfect take recorded! Jay's {norm_key} cadence reinforced (Lvl {self.state['level']})."
 
         elif action == "retune":
-            # Generate distinct alternate poetic candidate
-            # 1. Expand Waqfa pauses by +15%
             p["line_pause_ms"] = min(1200, int(p.get("line_pause_ms", 650) * 1.15))
             p["sher_pause_ms"] = min(2200, int(p.get("sher_pause_ms", 1500) * 1.15))
 
-            # 2. Emphasize contrast between Line 1 (lift) and Line 2 (landing)
             p["line1_rate"] = max(-16, min(4, p.get("line1_rate", -10) + 2))
             p["line2_rate"] = max(-18, min(2, p.get("line2_rate", -12) - 2))
             p["line1_pitch"] = max(-4, min(4, p.get("line1_pitch", 0) + 1))
             p["line2_pitch"] = max(-6, min(2, p.get("line2_pitch", -3) - 1))
 
             p["confidence_score"] = max(80.0, round(p.get("confidence_score", 90.0) - 1.0, 1))
-            msg = f"🎛️ Retuned {style_key} delivery: wider waqfa pauses and deeper landing applied."
+            msg = f"🎛️ Retuned {norm_key} delivery: wider waqfa pauses and deeper landing applied."
 
         else:
             msg = f"Unknown action: {action}"
 
-        # Maintain last 30 feedback items
         feedback_list = self.state.get("feedback_history", [])
         feedback_list.append(history_item)
         self.state["feedback_history"] = feedback_list[-30:]
@@ -629,9 +667,11 @@ class JayLearner:
         return {
             "success": True,
             "action": action,
+            "style": norm_key,
             "message": msg,
             "level": self.state["level"],
-            "profile": p
+            "style_profile": p,
+            "profile": self.get_profile(),
         }
 
     def _update_level(self):

@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, NamedTuple, List
 from pydub import AudioSegment
 
-from backend.config import BASE_DIR, VOICES_DIR
 AUDIO_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"}
 
 EMOTION_INTENSITY_SCALES: Dict[str, float] = {
@@ -549,6 +548,8 @@ def compute_emotion_prosody(
 
 def find_emotion_clone_clip(slug: str, emotion: str) -> Optional[Path]:
     """Locates an emotion-specific reference audio clip in backend/voices/."""
+    from backend.config import VOICES_DIR
+
     safe_slug = slug.strip().lower()
     safe_emo = resolve_emotion_key(emotion)
 
