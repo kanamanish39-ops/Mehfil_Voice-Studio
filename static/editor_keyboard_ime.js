@@ -153,58 +153,52 @@
     {
       keys: ["meri", "meree", "मेरी", "میری"],
       hinglish: [
-        { text: "meri", tag: "Standard", spoken: "मेरी" },
-        { text: "meree", tag: "Soft Flow", spoken: "मेरी" },
-        { text: "mere", tag: "Cadence", spoken: "मेरे" },
-        { text: "mori", tag: "Poetic", spoken: "मोरी" },
-        { text: "mera", tag: "Variant", spoken: "मेरा" },
-        { text: "apni", tag: "Synonym", spoken: "अपनी" },
-        { text: "humari", tag: "Mehfil", spoken: "हमारी" },
+        { text: "mere", tag: "Inflection", spoken: "मेरे" },
+        { text: "mera", tag: "Inflection", spoken: "मेरा" },
+        { text: "apni", tag: "Poetic", spoken: "अपनी" },
+        { text: "hamari", tag: "Mehfil", spoken: "हमारी" },
+        { text: "mori", tag: "Classic", spoken: "मोरी" },
+        { text: "teri", tag: "Contrast", spoken: "तेरी" },
       ],
       hindi: [
-        { text: "मेरी", tag: "Standard", spoken: "मेरी" },
-        { text: "मेरे", tag: "Cadence", spoken: "मेरे" },
-        { text: "मोरी", tag: "Poetic", spoken: "मोरी" },
-        { text: "मेरा", tag: "Variant", spoken: "मेरा" },
-        { text: "अपनी", tag: "Synonym", spoken: "अपनी" },
+        { text: "मेरे", tag: "Inflection", spoken: "मेरे" },
+        { text: "मेरा", tag: "Inflection", spoken: "मेरा" },
+        { text: "अपनी", tag: "Poetic", spoken: "अपनी" },
         { text: "हमारी", tag: "Mehfil", spoken: "हमारी" },
-        { text: "ख़ुद की", tag: "Poetic", spoken: "ख़ुद की" },
+        { text: "मोरी", tag: "Classic", spoken: "मोरी" },
+        { text: "तेरी", tag: "Contrast", spoken: "तेरी" },
       ],
       urdu: [
-        { text: "میری", tag: "Standard", spoken: "मेरी" },
-        { text: "میرے", tag: "Cadence", spoken: "मेरे" },
-        { text: "موری", tag: "Poetic", spoken: "मोरी" },
-        { text: "میرا", tag: "Variant", spoken: "मेरा" },
-        { text: "اپنی", tag: "Synonym", spoken: "अपनी" },
+        { text: "میرے", tag: "Inflection", spoken: "मेरे" },
+        { text: "میرا", tag: "Inflection", spoken: "मेरा" },
+        { text: "اپنی", tag: "Poetic", spoken: "अपनी" },
         { text: "ہماری", tag: "Mehfil", spoken: "हमारी" },
+        { text: "موری", tag: "Classic", spoken: "मोरी" },
+        { text: "تیری", tag: "Contrast", spoken: "तेरी" },
       ],
     },
     {
       keys: ["teri", "teree", "तेरी", "تیری"],
       hinglish: [
-        { text: "teri", tag: "Standard", spoken: "तेरी" },
-        { text: "teree", tag: "Soft Flow", spoken: "तेरी" },
-        { text: "tere", tag: "Cadence", spoken: "तेरे" },
-        { text: "tori", tag: "Poetic", spoken: "तोरी" },
-        { text: "tera", tag: "Variant", spoken: "तेरा" },
+        { text: "tere", tag: "Inflection", spoken: "तेरे" },
+        { text: "tera", tag: "Inflection", spoken: "तेरा" },
         { text: "tumhari", tag: "Mehfil", spoken: "तुम्हारी" },
         { text: "aapki", tag: "Adab", spoken: "आपकी" },
+        { text: "meri", tag: "Contrast", spoken: "मेरी" },
       ],
       hindi: [
-        { text: "तेरी", tag: "Standard", spoken: "तेरी" },
-        { text: "तेरे", tag: "Cadence", spoken: "तेरे" },
-        { text: "तोरी", tag: "Poetic", spoken: "तोरी" },
-        { text: "तेरा", tag: "Variant", spoken: "तेरा" },
+        { text: "तेरे", tag: "Inflection", spoken: "तेरे" },
+        { text: "तेरा", tag: "Inflection", spoken: "तेरा" },
         { text: "तुम्हारी", tag: "Mehfil", spoken: "तुम्हारी" },
         { text: "आपकी", tag: "Adab", spoken: "आपकी" },
+        { text: "मेरी", tag: "Contrast", spoken: "मेरी" },
       ],
       urdu: [
-        { text: "تیری", tag: "Standard", spoken: "तेरी" },
-        { text: "تیرے", tag: "Cadence", spoken: "तेरे" },
-        { text: "توری", tag: "Poetic", spoken: "तोरी" },
-        { text: "تیرا", tag: "Variant", spoken: "तेरा" },
+        { text: "تیرے", tag: "Inflection", spoken: "तेरे" },
+        { text: "تیرا", tag: "Inflection", spoken: "तेरा" },
         { text: "تمہاری", tag: "Mehfil", spoken: "तुम्हारी" },
         { text: "آپ کی", tag: "Adab", spoken: "आपकी" },
+        { text: "میری", tag: "Contrast", spoken: "मेरी" },
       ],
     },
     {
@@ -1358,7 +1352,7 @@
       if (a.learned !== b.learned) return a.learned ? -1 : 1;
       return (b.count || 0) - (a.count || 0);
     });
-    return (
+    const lexHit =
       sorted.find(
         (e) =>
           e.hinglish === low ||
@@ -1369,6 +1363,16 @@
           (Array.isArray(e.aliases) && (e.aliases.includes(low) || e.aliases.includes(strippedLow)))
       ) ||
       sorted.find((e) => stripped && e.hindi && stripNuqta(e.hindi) === stripped) ||
+      null;
+    if (lexHit) return lexHit;
+
+    initSpellDictionary();
+    return (
+      spellIndex.entries.find(
+        (e) => e.hinglish === low || e.hindi === raw || e.urdu === raw || (stripped && e.hiStripped === stripped)
+      ) ||
+      (spellIndex.hiTypoMap.get(raw) || [])[0] ||
+      (spellIndex.hgTypoMap.get(low) || [])[0] ||
       null
     );
   }
@@ -1700,107 +1704,289 @@
   }
 
   // =========================================================================
-  // 5. Strict-Language Multi-Option Predictions (6-10+ Scrollable Candidates)
+  // 5. Real Hindustani Dictionary Spell-Checker (Hindi / Urdu / Hinglish)
   // =========================================================================
-  function generateHindiVariants(word) {
-    const out = [];
-    const seen = new Set([word]);
-    const push = (w, tag) => {
-      if (w && isStrictHindi(w) && !seen.has(w)) {
-        seen.add(w);
-        out.push({ text: w, tag, learned: false, spokenHindi: w });
-      }
-    };
+  const spellIndex = {
+    ready: false,
+    entries: [],
+    exactHi: new Set(),
+    exactHg: new Set(),
+    exactUr: new Set(),
+    hiTypoMap: new Map(),
+    hiStrippedMap: new Map(),
+    hiPhonMap: new Map(),
+    hgTypoMap: new Map(),
+    hgPhonMap: new Map(),
+    urPhonMap: new Map(),
+  };
 
-    const nuqtaPairs = [
-      ["क", "क़"], ["ख", "ख़"], ["ग", "ग़"], ["ज", "ज़"], ["फ", "फ़"], ["ड", "ड़"], ["ढ", "ढ़"],
-    ];
-    for (const [plain, nuqta] of nuqtaPairs) {
-      if (word.includes(nuqta)) push(word.replace(nuqta, plain), "Plain");
-      else if (word.includes(plain)) push(word.replace(plain, nuqta), "Nuqta");
+  function hindiPhoneticKey(word) {
+    return stripNuqta(String(word || "").normalize("NFC"))
+      .replace(/ी/g, "ि")
+      .replace(/ू/g, "ु")
+      .replace(/ै/g, "े")
+      .replace(/ौ/g, "ो")
+      .replace(/ँ/g, "ं")
+      .replace(/[शष]/g, "स")
+      .replace(/व/g, "ब")
+      .replace(/छ/g, "च")
+      .replace(/ण/g, "न")
+      .replace(/्/g, "")
+      .replace(/(.)\1+/g, "$1")
+      .trim();
+  }
+
+  function hinglishPhoneticKey(word) {
+    return String(word || "")
+      .toLowerCase()
+      .replace(/[^a-z-]/g, "")
+      .replace(/chh/g, "ch")
+      .replace(/ph/g, "f")
+      .replace(/sh/g, "s")
+      .replace(/kh/g, "k")
+      .replace(/gh/g, "g")
+      .replace(/q/g, "k")
+      .replace(/z/g, "j")
+      .replace(/v/g, "w")
+      .replace(/ee|ea|ey|y/g, "i")
+      .replace(/oo|ou/g, "u")
+      .replace(/aa/g, "a")
+      .replace(/ei|ai/g, "e")
+      .replace(/([a-z])\1+/g, "$1")
+      .trim();
+  }
+
+  function urduPhoneticKey(word) {
+    return String(word || "")
+      .normalize("NFC")
+      .replace(/[صث]/g, "س")
+      .replace(/[ذضظ]/g, "ز")
+      .replace(/ط/g, "ت")
+      .replace(/ح/g, "ہ")
+      .replace(/ق/g, "ک")
+      .replace(/ي/g, "ی")
+      .replace(/ة/g, "ہ")
+      .replace(/آ/g, "ا")
+      .trim();
+  }
+
+  function pushMapArr(map, key, val) {
+    if (!key) return;
+    let arr = map.get(key);
+    if (!arr) {
+      arr = [];
+      map.set(key, arr);
     }
+    if (!arr.includes(val)) arr.push(val);
+  }
 
-    if (word.startsWith("चु")) push("छु" + word.slice(2), "Spelling");
-    if (word.startsWith("छु")) push("चु" + word.slice(2), "Spelling");
-    if (word.includes("ं")) push(word.replace("ं", "ँ"), "Bindu");
-    else if (word.includes("ँ")) push(word.replace("ँ", "ं"), "Bindu");
-    if (word.includes("ि")) push(word.replace("ि", "ी"), "Matra");
-    else if (word.includes("ी")) push(word.replace("ी", "ि"), "Matra");
-    if (word.includes("ु")) push(word.replace("ु", "ू"), "Matra");
-    else if (word.includes("ू")) push(word.replace("ू", "ु"), "Matra");
-    if (word.includes("े")) push(word.replace("े", "ै"), "Matra");
-    else if (word.includes("ै")) push(word.replace("ै", "े"), "Matra");
-    if (word.includes("स")) push(word.replace("स", "श"), "Phonetic");
-    else if (word.includes("श")) push(word.replace("श", "स"), "Phonetic");
-    if (/-ए-/.test(word)) push(word.replace(/-ए-/g, "े "), "Izafat");
+  function initSpellDictionary() {
+    if (spellIndex.ready) return;
+    spellIndex.ready = true;
+    const rawRows = Array.isArray(window.MEHFIL_SPELL_DICT) ? window.MEHFIL_SPELL_DICT : [];
+    const seenHi = new Set();
 
-    // Schwa-deletion variant when applicable
-    if (window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.generateSmartPhoneticChips === "function") {
-      window.MehfilPronunciationEngine.generateSmartPhoneticChips(word).forEach((ch) => {
-        if (isStrictHindi(ch.text)) push(ch.text, ch.label);
+    const addDictRow = (hi, hg, ur, vhgList = [], whiList = []) => {
+      const cleanHi = String(hi || "").normalize("NFC").trim();
+      const cleanHg = String(hg || "").trim().toLowerCase();
+      const cleanUr = String(ur || "").normalize("NFC").trim();
+      if (!cleanHi && !cleanHg && !cleanUr) return;
+      if (cleanHi && seenHi.has(cleanHi)) return;
+      if (cleanHi) seenHi.add(cleanHi);
+
+      const rec = {
+        hindi: cleanHi,
+        hinglish: isStrictHinglish(cleanHg) ? cleanHg : "",
+        urdu: isStrictUrdu(cleanUr) ? cleanUr : "",
+        spokenHindi: cleanHi,
+        hiStripped: cleanHi ? stripNuqta(cleanHi) : "",
+        hiPhon: cleanHi ? hindiPhoneticKey(cleanHi) : "",
+        hgPhon: isStrictHinglish(cleanHg) ? hinglishPhoneticKey(cleanHg) : "",
+        urPhon: isStrictUrdu(cleanUr) ? urduPhoneticKey(cleanUr) : "",
+      };
+      spellIndex.entries.push(rec);
+
+      if (rec.hindi && isStrictHindi(rec.hindi)) {
+        spellIndex.exactHi.add(rec.hindi);
+        pushMapArr(spellIndex.hiStrippedMap, rec.hiStripped, rec);
+        pushMapArr(spellIndex.hiPhonMap, rec.hiPhon, rec);
+      }
+      if (rec.hinglish) {
+        spellIndex.exactHg.add(rec.hinglish);
+        pushMapArr(spellIndex.hgPhonMap, rec.hgPhon, rec);
+      }
+      if (rec.urdu) {
+        spellIndex.exactUr.add(rec.urdu);
+        pushMapArr(spellIndex.urPhonMap, rec.urPhon, rec);
+      }
+
+      vhgList.forEach((v) => {
+        const cv = String(v || "").trim().toLowerCase();
+        if (cv && isStrictHinglish(cv) && cv !== rec.hinglish) {
+          pushMapArr(spellIndex.hgTypoMap, cv, rec);
+          pushMapArr(spellIndex.hgPhonMap, hinglishPhoneticKey(cv), rec);
+        }
       });
-    }
+      whiList.forEach((w) => {
+        const cw = String(w || "").normalize("NFC").trim();
+        if (cw && isStrictHindi(cw) && cw !== rec.hindi) {
+          pushMapArr(spellIndex.hiTypoMap, cw, rec);
+          pushMapArr(spellIndex.hiPhonMap, hindiPhoneticKey(cw), rec);
+        }
+      });
+    };
 
-    return out;
+    rawRows.forEach((row) => {
+      if (!Array.isArray(row)) return;
+      const [hi, hg, ur, vhgCsv, whiCsv] = row;
+      const vhg = vhgCsv ? String(vhgCsv).split(",").filter(Boolean) : [];
+      const whi = whiCsv ? String(whiCsv).split(",").filter(Boolean) : [];
+      addDictRow(hi, hg, ur, vhg, whi);
+    });
+
+    // Also index curated seeds in case hindustani_spell_dict.js isn't loaded in unit harness
+    SEED_TRIPLETS.forEach((s) => {
+      addDictRow(s.hindi, s.hinglish, s.urdu, s.aliases || [], s.writtenHindi && s.writtenHindi !== s.hindi ? [s.writtenHindi] : []);
+    });
   }
 
-  function generateUrduVariants(word) {
+  function isKnownCorrectDictionaryWord(word, targetScript) {
+    initSpellDictionary();
+    const raw = String(word || "").normalize("NFC").trim();
+    if (!raw) return false;
+    if (targetScript === "hinglish") {
+      const low = raw.toLowerCase();
+      if (spellIndex.hgTypoMap.has(low) && !spellIndex.exactHg.has(low)) return false;
+      return spellIndex.exactHg.has(low) || userLexicon.some((e) => e.learned && e.hinglish === low);
+    }
+    if (targetScript === "urdu") {
+      return spellIndex.exactUr.has(raw) || userLexicon.some((e) => e.learned && e.urdu === raw);
+    }
+    if (spellIndex.hiTypoMap.has(raw) && !spellIndex.exactHi.has(raw)) return false;
+    return spellIndex.exactHi.has(raw) || userLexicon.some((e) => e.learned && e.hindi === raw);
+  }
+
+  function lookupDictionaryCorrections(word, targetScript, limit = 8) {
+    initSpellDictionary();
+    const raw = String(word || "").normalize("NFC").trim();
+    const low = raw.toLowerCase();
+    const stripped = stripNuqta(raw);
     const out = [];
-    const seen = new Set([word]);
+    const seen = new Set([targetScript === "hinglish" ? low : raw]);
+
+    const pushRec = (rec, tag) => {
+      if (!rec) return;
+      const txt = targetScript === "hinglish" ? rec.hinglish : (targetScript === "urdu" ? rec.urdu : rec.hindi);
+      if (!txt || !matchesStrictScript(txt, targetScript)) return;
+      const dk = targetScript === "hinglish" ? txt.toLowerCase() : txt;
+      if (seen.has(dk)) return;
+      seen.add(dk);
+      out.push({
+        text: targetScript === "hinglish" ? matchCaseLike(raw, txt) : txt,
+        tag,
+        triplet: rec,
+        spokenHindi: rec.spokenHindi || rec.hindi || txt,
+      });
+    };
+
+    if (targetScript === "hindi") {
+      // 1. Exact known typo / nuqta / vowel trap correction (e.g. जमाना->ज़माना, चुपना->छुपना, सुकुन->सुकून)
+      (spellIndex.hiTypoMap.get(raw) || []).forEach((r) => pushRec(r, "✓ Correct"));
+      (spellIndex.hiStrippedMap.get(stripped) || []).forEach((r) => pushRec(r, "Nuqta"));
+      // 2. Phonetic-key real dictionary matches (matra/nuqta/consonant confusion fixes)
+      const pk = hindiPhoneticKey(raw);
+      (spellIndex.hiPhonMap.get(pk) || []).forEach((r) => pushRec(r, "✓ Spelling"));
+      // 3. Weighted edit distance across entire 944-word dictionary
+      if (out.length < limit && stripped.length >= 2) {
+        const scored = [];
+        const maxDist = stripped.length <= 3 ? 1 : 2;
+        for (const r of spellIndex.entries) {
+          if (!r.hindi || r.hindi === raw) continue;
+          if (Math.abs(r.hiStripped.length - stripped.length) > maxDist) continue;
+          const d = levenshtein(stripped, r.hiStripped);
+          if (d <= maxDist) {
+            const sameStart = r.hiStripped[0] === stripped[0] ? 0 : 0.4;
+            const prefixBonus = r.hiStripped.startsWith(stripped) || stripped.startsWith(r.hiStripped) ? -0.35 : 0;
+            scored.push({ r, score: d + sameStart + prefixBonus });
+          }
+        }
+        scored.sort((a, b) => a.score - b.score);
+        scored.slice(0, limit).forEach(({ r }) => pushRec(r, "Dictionary"));
+      }
+    } else if (targetScript === "hinglish") {
+      // 1. Exact typo / non-standard Hinglish variant -> canonical Hinglish (e.g. intzar->intezaar, khamosi->khamoshi, mohabat->mohabbat)
+      (spellIndex.hgTypoMap.get(low) || []).forEach((r) => pushRec(r, "✓ Correct"));
+      // 2. Phonetic-key real dictionary matches (handles missing/extra vowels, double letters, z/j, ph/f, sh/s)
+      const pk = hinglishPhoneticKey(low);
+      (spellIndex.hgPhonMap.get(pk) || []).forEach((r) => pushRec(r, "✓ Spelling"));
+      // 3. Weighted edit distance across entire 944-word dictionary
+      if (out.length < limit && low.length >= 2) {
+        const scored = [];
+        const maxDist = low.length <= 3 ? 1 : 2;
+        for (const r of spellIndex.entries) {
+          if (!r.hinglish || r.hinglish === low) continue;
+          if (Math.abs(r.hinglish.length - low.length) > maxDist + 1) continue;
+          const d = levenshtein(low, r.hinglish);
+          const pd = pk && r.hgPhon ? levenshtein(pk, r.hgPhon) : d;
+          const bestD = Math.min(d, pd + 0.3);
+          if (bestD <= maxDist) {
+            const sameStart = r.hinglish[0] === low[0] ? 0 : 0.45;
+            const prefixBonus = r.hinglish.startsWith(low) ? -0.35 : 0;
+            scored.push({ r, score: bestD + sameStart + prefixBonus });
+          }
+        }
+        scored.sort((a, b) => a.score - b.score);
+        scored.slice(0, limit).forEach(({ r }) => pushRec(r, "Dictionary"));
+      }
+    } else if (targetScript === "urdu") {
+      // 1. Urdu homophone phonetic-key dictionary matches (س/ص/ث, ز/ذ/ض/ظ, ت/ط, ک/ق, ہ/ح)
+      const pk = urduPhoneticKey(raw);
+      (spellIndex.urPhonMap.get(pk) || []).forEach((r) => pushRec(r, "✓ Correct"));
+      // 2. Edit-distance matches across Urdu dictionary entries
+      if (out.length < limit && raw.length >= 2) {
+        const scored = [];
+        const maxDist = raw.length <= 3 ? 1 : 2;
+        for (const r of spellIndex.entries) {
+          if (!r.urdu || r.urdu === raw) continue;
+          if (Math.abs(r.urdu.length - raw.length) > maxDist) continue;
+          const d = levenshtein(raw, r.urdu);
+          if (d <= maxDist) {
+            const sameStart = r.urdu[0] === raw[0] ? 0 : 0.4;
+            scored.push({ r, score: d + sameStart });
+          }
+        }
+        scored.sort((a, b) => a.score - b.score);
+        scored.slice(0, limit).forEach(({ r }) => pushRec(r, "Dictionary"));
+      }
+    }
+
+    return out.slice(0, limit);
+  }
+
+  function generateConservativeOrthographyFallback(word, targetScript) {
+    // Only used when a brand-new unseen word has zero hits in the 944-word dictionary
+    const out = [];
+    const seen = new Set([word, word.toLowerCase()]);
     const push = (w, tag) => {
-      if (w && isStrictUrdu(w) && !seen.has(w)) {
+      if (w && matchesStrictScript(w, targetScript) && !seen.has(w)) {
         seen.add(w);
-        out.push({ text: w, tag, learned: false, spokenHindi: ensureStrictScript(w, "hindi") || w });
+        out.push({ text: w, tag, learned: false, spokenHindi: targetScript === "hindi" ? w : (ensureStrictScript(w, "hindi") || w) });
       }
     };
-    const swaps = [
-      ["س", "ص"], ["ص", "س"], ["ز", "ذ"], ["ز", "ض"], ["ز", "ظ"],
-      ["ت", "ط"], ["ط", "ت"], ["ہ", "ح"], ["ح", "ہ"], ["ک", "ق"], ["ق", "ک"],
-      ["ی", "ے"], ["ے", "ی"], ["ن", "ں"], ["ں", "ن"], ["ا", "آ"], ["آ", "ا"],
-    ];
-    for (const [a, b] of swaps) {
-      if (word.includes(a)) push(word.replace(a, b), "Urdu");
-    }
-    return out;
-  }
-
-  function generateHinglishVariants(word) {
-    const low = word.toLowerCase();
-    const out = [];
-    const seen = new Set([low]);
-    const push = (w, tag, spoken = "") => {
-      const clean = String(w || "").trim().toLowerCase();
-      if (clean && isStrictHinglish(clean) && !seen.has(clean)) {
-        seen.add(clean);
-        out.push({
-          text: matchCaseLike(word, clean),
-          tag,
-          learned: false,
-          spokenHindi: spoken || ensureStrictScript(clean, "hindi") || clean,
-        });
+    if (targetScript === "hindi") {
+      const nuqtaPairs = [["क", "क़"], ["ख", "ख़"], ["ग", "ग़"], ["ज", "ज़"], ["फ", "फ़"]];
+      for (const [plain, nuqta] of nuqtaPairs) {
+        if (word.includes(plain) && !word.includes(nuqta)) push(word.replace(plain, nuqta), "Nuqta");
+        if (out.length >= 3) break;
       }
-    };
-    const romSwaps = [
-      ["aa", "a", "Short Flow"], ["a", "aa", "Long Flow"],
-      ["ee", "i", "Soft"], ["i", "ee", "Long ई"],
-      ["oo", "u", "Short"], ["u", "oo", "Long ऊ"],
-      ["kh", "k", "Soft"], ["gh", "g", "Soft"],
-      ["z", "j", "Variant"], ["j", "z", "Nuqta"],
-      ["f", "ph", "Variant"], ["ph", "f", "Nuqta"],
-      ["q", "k", "Plain"], ["k", "q", "Nuqta"],
-      ["w", "v", "Phonetic"], ["v", "w", "Phonetic"],
-    ];
-    for (const [a, b, tag] of romSwaps) {
-      if (low.includes(a)) push(low.replace(a, b), tag);
-      if (out.length >= 8) break;
-    }
-    if (low.endsWith("i")) {
-      push(low.slice(0, -1) + "ee", "Soft Flow");
-      push(low.slice(0, -1) + "e", "Cadence");
-      push(low.slice(0, -1) + "a", "Variant");
-    } else if (low.endsWith("a")) {
-      push(low.slice(0, -1) + "e", "Cadence");
-      push(low.slice(0, -1) + "i", "Variant");
+      if (/-ए-/.test(word)) push(word.replace(/-ए-/g, "े "), "Izafat");
+      if (word.includes("ं")) push(word.replace("ं", "ँ"), "Bindu");
+    } else if (targetScript === "urdu") {
+      const swaps = [["س", "ص"], ["ز", "ذ"], ["ت", "ط"], ["ک", "ق"], ["ہ", "ح"]];
+      for (const [a, b] of swaps) {
+        if (word.includes(a)) push(word.replace(a, b), "Urdu");
+        if (out.length >= 3) break;
+      }
     }
     return out;
   }
@@ -1819,7 +2005,6 @@
       if (ctx.el.id === "convertedHindiText") return "hindi";
       if (ctx.el.id === "convertedUrduText") return "urdu";
     }
-    // Inside #rawInput: strictly match the script of the text being edited (never mix Devanagari into Hinglish!)
     if (ctx.lang === "hinglish") return "hinglish";
     if (ctx.lang === "urdu") return "urdu";
     if (ctx.lang === "hindi") return "hindi";
@@ -1828,21 +2013,31 @@
 
   function buildPredictionsForContext(ctx) {
     if (!ctx || !ctx.word) return [];
-    const MAX_OPTIONS = 10;
+    initSpellDictionary();
+    const MAX_OPTIONS = 8;
     const word = ctx.word;
     const low = word.toLowerCase();
     const stripped = stripNuqta(word);
     const strippedLow = stripped.toLowerCase();
     const targetScript = resolvePredictionTargetScript(ctx);
+    const wordIsCorrect = isKnownCorrectDictionaryWord(word, targetScript);
+    ctx.isSpellingCorrect = wordIsCorrect;
+
     const candidates = [];
     const seen = new Set();
 
     const add = (text, tag, learned, triplet = null, spokenOverride = "") => {
       let clean = String(text || "").trim();
       if (!clean) return;
-      // STRICT SCRIPT LOCK: never allow mixed-script chips in the selected language bar
+      // STRICT SCRIPT LOCK: never allow mixed-script chips
       if (!matchesStrictScript(clean, targetScript)) return;
       if (targetScript === "hinglish") clean = matchCaseLike(word, clean);
+      // NEVER repeat the exact word the user already typed!
+      const isSameAsTyped = targetScript === "hinglish"
+        ? clean.toLowerCase() === low
+        : clean === word;
+      if (isSameAsTyped) return;
+
       const dedupeKey = targetScript === "hinglish" ? clean.toLowerCase() : clean;
       if (seen.has(dedupeKey)) return;
       seen.add(dedupeKey);
@@ -1870,128 +2065,65 @@
       return (b.count || 0) - (a.count || 0);
     });
 
-    const categorySpokenTag = (cat) => {
-      if (cat === "schwa") return "Spoken";
-      if (cat === "izafat") return "Izafat";
-      if (cat === "vowel_flow") return "Flow";
-      if (cat === "nuqta") return "Nuqta";
-      return "Spoken";
-    };
-
-    const addTripletForTargetScript = (e) => {
-      if (targetScript === "hinglish") {
-        if (e.hinglish && isStrictHinglish(e.hinglish)) {
-          add(e.hinglish, e.learned ? "★ Learned" : "Standard", e.learned, e, e.spokenHindi || e.hindi);
-        }
-        if (Array.isArray(e.aliases)) {
-          e.aliases.forEach((al) => {
-            if (isStrictHinglish(al) && al.toLowerCase() !== low) {
-              add(al, "Variant", false, e, e.spokenHindi || e.hindi);
-            }
-          });
-        }
-      } else if (targetScript === "urdu") {
-        if (e.urdu && isStrictUrdu(e.urdu) && e.urdu !== word) {
-          add(e.urdu, e.learned ? "★ Learned" : "اردو", e.learned, e, e.spokenHindi || e.hindi);
-        }
-      } else {
-        const spokenTag = categorySpokenTag(e.category);
-        const altWritten = e.writtenHindi && e.writtenHindi !== e.hindi ? e.writtenHindi : "";
-        const altSpoken = e.spokenHindi && e.spokenHindi !== e.hindi ? e.spokenHindi : "";
-        if (e.hindi && e.hindi !== word) {
-          const primaryTag = e.learned ? "★ Learned" : (e.category === "nuqta" ? "Nuqta" : "Written");
-          add(e.hindi, primaryTag, e.learned, e, e.spokenHindi || e.hindi);
-        }
-        if (altSpoken && altSpoken !== word) add(altSpoken, spokenTag, false, e, altSpoken);
-        if (altWritten && altWritten !== word && altWritten !== e.hindi) add(altWritten, "Plain", false, e, e.spokenHindi || altWritten);
+    const addLearnedTriplet = (e) => {
+      if (targetScript === "hinglish" && e.hinglish) {
+        add(e.hinglish, "★ Learned", true, e, e.spokenHindi || e.hindi);
+      } else if (targetScript === "urdu" && e.urdu) {
+        add(e.urdu, "★ Learned", true, e, e.spokenHindi || e.hindi);
+      } else if (targetScript === "hindi" && e.hindi) {
+        add(e.hindi, "★ Learned", true, e, e.spokenHindi || e.hindi);
       }
     };
 
-    const matchesPrefixOrFuzzy = (e) => {
-      if (targetScript === "hinglish") {
-        const prefixHit = low.length >= 2 && e.hinglish && e.hinglish.startsWith(low);
-        const fuzzyHit = low.length >= 3 && e.hinglish && levenshtein(low, e.hinglish) <= 2;
-        return prefixHit || fuzzyHit;
-      }
-      if (targetScript === "urdu") {
-        const prefixHit = word.length >= 2 && e.urdu && e.urdu.startsWith(word);
-        const fuzzyHit = word.length >= 3 && e.urdu && levenshtein(word, e.urdu) <= 1;
-        return prefixHit || fuzzyHit;
-      }
-      const prefixHit = word.length >= 2 && e.hindi && stripNuqta(e.hindi).startsWith(stripped);
-      const fuzzyHit = stripped.length >= 3 && e.hindi && levenshtein(stripped, stripNuqta(e.hindi)) <= 1;
-      return prefixHit || fuzzyHit;
-    };
-
-    // Priority 1a: Exact, nuqta-loose, spoken/written form & alias matches (learned first!)
+    // Priority 1: User's own learned spelling corrections (exact, nuqta-loose, alias, or fuzzy <= 1)
     for (const e of sortedLex) {
-      const isExact =
-        (e.hinglish && e.hinglish === low) ||
-        (e.hindi && e.hindi === word) ||
-        (e.writtenHindi && e.writtenHindi === word) ||
-        (e.spokenHindi && e.spokenHindi === word) ||
-        (e.urdu && e.urdu === word);
-      const isNuqtaLoose =
-        targetScript === "hindi" &&
-        ((e.hindi && stripNuqta(e.hindi) === stripped) ||
-          (e.writtenHindi && stripNuqta(e.writtenHindi) === stripped));
-      const isAliasHit =
-        Array.isArray(e.aliases) && (e.aliases.includes(low) || e.aliases.includes(strippedLow));
-      if (isExact || isNuqtaLoose || isAliasHit) {
-        addTripletForTargetScript(e);
-      }
+      if (!e.learned) break;
+      const isHit =
+        (targetScript === "hinglish" && (e.hinglish === low || (e.aliases || []).includes(low) || (low.length >= 3 && e.hinglish && levenshtein(low, e.hinglish) <= 1))) ||
+        (targetScript === "hindi" && (e.hindi === word || stripNuqta(e.hindi) === stripped || (e.aliases || []).includes(strippedLow) || (stripped.length >= 3 && e.hindi && levenshtein(stripped, stripNuqta(e.hindi)) <= 1))) ||
+        (targetScript === "urdu" && (e.urdu === word || (e.aliases || []).includes(word) || (word.length >= 3 && e.urdu && levenshtein(word, e.urdu) <= 1)));
+      if (isHit) addLearnedTriplet(e);
       if (candidates.length >= MAX_OPTIONS) break;
     }
 
-    // Priority 1b: Learned prefix & fuzzy matches (strictly same script)
+    // Priority 2: Real 944-Word Hindustani Dictionary Spell-Check Corrections!
+    // (When misspelled/missing nuqta, shows verified correct spellings FIRST!)
+    const dictHits = lookupDictionaryCorrections(word, targetScript, MAX_OPTIONS);
+    for (const dh of dictHits) {
+      add(dh.text, dh.tag, false, dh.triplet, dh.spokenHindi);
+      if (candidates.length >= MAX_OPTIONS) break;
+    }
+
+    // Priority 3: Curated Poetic Dictionary Inflections / Spoken Forms / Synonyms (NEVER repeating typed word!)
     if (candidates.length < MAX_OPTIONS) {
-      for (const e of sortedLex) {
-        if (!e.learned) break;
-        if (matchesPrefixOrFuzzy(e)) addTripletForTargetScript(e);
-        if (candidates.length >= MAX_OPTIONS) break;
+      const seedMatch = SEED_TRIPLETS.find(
+        (s) =>
+          (targetScript === "hindi" && (s.hindi === word || s.writtenHindi === word || stripNuqta(s.hindi) === stripped)) ||
+          (targetScript === "hinglish" && (s.hinglish === low || (s.aliases || []).includes(low))) ||
+          (targetScript === "urdu" && s.urdu === word)
+      );
+      if (seedMatch && targetScript === "hindi") {
+        if (seedMatch.hindi && seedMatch.hindi !== word) add(seedMatch.hindi, "✓ Correct", false, seedMatch, seedMatch.spokenHindi);
+        if (seedMatch.spokenHindi && seedMatch.spokenHindi !== word) {
+          const spTag = seedMatch.category === "izafat" ? "Izafat" : (seedMatch.category === "vowel_flow" ? "Flow" : (seedMatch.category === "schwa" ? "Spoken" : "Nuqta"));
+          add(seedMatch.spokenHindi, spTag, false, seedMatch, seedMatch.spokenHindi);
+        }
+      }
+      const family = POETIC_CADENCE_FAMILIES.find(
+        (f) => f.keys.includes(low) || f.keys.includes(word) || f.keys.includes(stripped)
+      );
+      if (family && Array.isArray(family[targetScript])) {
+        for (const item of family[targetScript]) {
+          add(item.text, item.tag, false, findTripletByWord(item.text), item.spoken);
+          if (candidates.length >= MAX_OPTIONS) break;
+        }
       }
     }
 
-    // Priority 2a: Curated same-script Poetic Cadence & Synonym Families (6-10+ rich options)
-    const family = POETIC_CADENCE_FAMILIES.find(
-      (f) => f.keys.includes(low) || f.keys.includes(word) || f.keys.includes(stripped)
-    );
-    if (family && Array.isArray(family[targetScript])) {
-      for (const item of family[targetScript]) {
-        const isSameWord = targetScript === "hinglish"
-          ? item.text.toLowerCase() === low
-          : item.text === word;
-        // Include same word only if we want to allow auditioning it or skip duplicates cleanly
-        if (isSameWord && candidates.length > 0) continue;
-        add(item.text, item.tag, false, findTripletByWord(item.text), item.spoken);
-        if (candidates.length >= MAX_OPTIONS) break;
-      }
-    }
-
-    // Priority 2b: Same-script static spelling hints + baseline seed prefix/fuzzy
-    if (candidates.length < MAX_OPTIONS && POETIC_SPELLING_HINTS[word]) {
-      for (const h of POETIC_SPELLING_HINTS[word]) {
-        if (h === word || !matchesStrictScript(h, targetScript)) continue;
-        add(h, "Poetic", false, findTripletByWord(h));
-        if (candidates.length >= MAX_OPTIONS) break;
-      }
-    }
-
-    if (candidates.length < MAX_OPTIONS) {
-      for (const e of sortedLex) {
-        if (e.learned) continue;
-        if (matchesPrefixOrFuzzy(e)) addTripletForTargetScript(e);
-        if (candidates.length >= MAX_OPTIONS) break;
-      }
-    }
-
-    // Priority 3: Same-script phonetic / orthography variants (fills out 6-10 scrollable options)
-    if (candidates.length < MAX_OPTIONS) {
-      const fallbacks =
-        targetScript === "urdu"
-          ? generateUrduVariants(word)
-          : (targetScript === "hinglish" ? generateHinglishVariants(word) : generateHindiVariants(word));
-      for (const v of fallbacks) {
+    // Priority 4: Conservative orthography fallback ONLY if an unseen word had < 2 dictionary matches
+    if (candidates.length < 2) {
+      const fallback = generateConservativeOrthographyFallback(word, targetScript);
+      for (const v of fallback) {
         add(v.text, v.tag, false, null, v.spokenHindi || "");
         if (candidates.length >= MAX_OPTIONS) break;
       }
@@ -2070,9 +2202,13 @@
       if (badge) {
         badge.textContent = "Word: —";
         badge.classList.add("is-idle");
+        badge.classList.remove("is-correct");
       }
       if (actions) actions.classList.add("is-idle");
-      if (hint) hint.classList.remove("hidden");
+      if (hint) {
+        hint.textContent = "Place cursor on or select any word for dictionary spelling corrections";
+        hint.classList.remove("hidden");
+      }
       clearList();
       currentPredictions = [];
       currentWordCtx = null;
@@ -2083,10 +2219,18 @@
 
     currentWordCtx = ctx;
     currentPredictions = predictions || [];
-    if (hint) hint.classList.toggle("hidden", currentPredictions.length > 0);
+    if (hint) {
+      if (currentPredictions.length === 0) {
+        hint.textContent = ctx.isSpellingCorrect ? "✓ Spelling looks correct" : "No dictionary spelling fixes needed";
+        hint.classList.remove("hidden");
+      } else {
+        hint.classList.add("hidden");
+      }
+    }
     if (badge) {
-      badge.textContent = `Word: ${ctx.word}`;
+      badge.textContent = ctx.isSpellingCorrect ? `Word: ${ctx.word} ✓` : `Word: ${ctx.word}`;
       badge.classList.remove("hidden", "is-idle");
+      badge.classList.toggle("is-correct", Boolean(ctx.isSpellingCorrect));
     }
     if (actions) actions.classList.remove("hidden", "is-idle");
     clearList();
@@ -2443,6 +2587,7 @@
   };
 
   document.addEventListener("DOMContentLoaded", () => {
+    initSpellDictionary();
     loadLexicon();
     try {
       const savedToggle = localStorage.getItem(PREDICT_TOGGLE_KEY);
