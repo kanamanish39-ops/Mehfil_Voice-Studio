@@ -4,7 +4,7 @@ import time
 from email.parser import BytesParser
 from email.policy import default as email_default_policy
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, List, Optional
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, Query
 from fastapi.responses import FileResponse, HTMLResponse, Response
@@ -186,6 +186,7 @@ class SynthesizeRequest(BaseModel):
     bypass_cache: Optional[bool] = False
     source_script: Optional[str] = Field(default=None, max_length=10000)
     script_mode: Optional[str] = None
+    pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None
 
 
 class TransliterateRequest(BaseModel):
@@ -213,6 +214,7 @@ class VoiceWordPreviewRequest(BaseModel):
     voice: Optional[str] = "hi-IN-MadhurNeural"
     voice_id: Optional[str] = None
     emotion: Optional[str] = "neutral"
+    pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None
 
 class VoiceTeachWordRequest(BaseModel):
     word: str
@@ -575,7 +577,18 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
     couplet_lines = None
     if not raw_script:
         raise HTTPException(status_code=400, detail="Please paste your shayari first to preview a sample.")
-    effective_script = raw_script
+
+    # Pre-synthesis pronunciation correction layer (never mutates visible poem, subtitles, or Reel text)
+    from backend.pronunciation_engine import apply_pronunciation_rules
+    pron_res = apply_pronunciation_rules(
+        display_text=raw_script,
+        voice_id=req.voice or "hi-IN-MadhurNeural",
+        lexicon_entries=req.pronunciation_lexicon,
+        provider="plain",
+        include_curated_defaults=True,
+    )
+    effective_script = pron_res["plain_text"] or raw_script
+    applied_pron_rules = pron_res["applied_rules"]
 
     units = parse_into_recitation_units(effective_script, is_auto_format=False)
     if not units or not any(u["type"] == "phrase" for u in units):
@@ -620,7 +633,8 @@ async def _execute_recitation(req: SynthesizeRequest, is_sample: bool = False) -
             "file_size_bytes": file_size,
             "units_processed": len(units),
             "playback_meta": playback_meta,
-            "metadata": playback_meta
+            "metadata": playback_meta,
+            "pronunciation_applied": applied_pron_rules,
         }
         if is_sample:
             payload["sample_url"] = cache_busted_url
@@ -687,13 +701,30 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
     from backend.reader_accent import prepare_professional_reading
     from backend.tts_engine import synthesize_phrase_edge_tts
     from backend.emotion_engine import compute_emotion_prosody
+    from backend.pronunciation_engine import apply_pronunciation_rules
+    import base64
     import hashlib
+    import io
 
     v_id = req.voice_id or req.voice or "hi-IN-MadhurNeural"
     v_info = resolve_voice_info(v_id)
     actual_voice = v_info.get("synthesis_voice_id", v_id)
 
-    text_to_speak = (req.pronunciation or req.word).strip()
+    explicit_pron = (req.pronunciation or "").strip()
+    display_word = (req.word or "").strip()
+    if explicit_pron:
+        text_to_speak = explicit_pron
+        applied_pron_rules = [{"display": display_word or explicit_pron, "spoken": explicit_pron, "source": "explicit_test"}]
+    else:
+        pron_res = apply_pronunciation_rules(
+            display_text=display_word,
+            voice_id=v_id,
+            lexicon_entries=req.pronunciation_lexicon,
+            provider="plain",
+            include_curated_defaults=True,
+        )
+        text_to_speak = (pron_res["plain_text"] or display_word).strip()
+        applied_pron_rules = pron_res["applied_rules"]
     if not text_to_speak:
         raise HTTPException(status_code=400, detail="Word text is required.")
 
@@ -746,15 +777,24 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
 
         safe_hash = hashlib.sha256(f"{v_id}_{req.emotion}_{prepared_text}".encode("utf-8")).hexdigest()[:12]
         out_file = EXPORTS_DIR / f"word_preview_{safe_hash}.mp3"
-        phrase_seg.export(str(out_file), format="mp3", bitrate="192k")
+        mp3_buf = io.BytesIO()
+        phrase_seg.export(mp3_buf, format="mp3", bitrate="192k")
+        mp3_bytes = mp3_buf.getvalue()
+        try:
+            out_file.write_bytes(mp3_bytes)
+        except Exception:
+            pass
+        audio_data_url = f"data:audio/mpeg;base64,{base64.b64encode(mp3_bytes).decode('ascii')}"
 
         return {
             "success": True,
             "word": req.word,
-            "pronunciation": req.pronunciation,
+            "pronunciation": text_to_speak,
             "spoken": prepared_text,
             "voice": v_id,
-            "audio_url": f"/exports/{out_file.name}"
+            "audio_url": f"/exports/{out_file.name}",
+            "audio_data_url": audio_data_url,
+            "pronunciation_applied": applied_pron_rules,
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Word preview failed: {str(e)}")

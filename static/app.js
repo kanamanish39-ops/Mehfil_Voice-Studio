@@ -2595,7 +2595,10 @@ async function generateSpeech(bypassCache = true) {
       auto_duck: autoDuck,
       bypass_cache: bypassCache,
       source_script: resolved.sourceScript,
-      script_mode: resolved.scriptMode
+      script_mode: resolved.scriptMode,
+      pronunciation_lexicon: (window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.getActivePronunciationLexicon === "function")
+        ? window.MehfilPronunciationEngine.getActivePronunciationLexicon()
+        : []
     };
 
     const res = await fetch("/api/synthesize", {
@@ -3112,7 +3115,10 @@ async function sampleRecitation() {
       auto_duck: autoDuck,
       bypass_cache: true,
       source_script: resolved.sourceScript,
-      script_mode: resolved.scriptMode
+      script_mode: resolved.scriptMode,
+      pronunciation_lexicon: (window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.getActivePronunciationLexicon === "function")
+        ? window.MehfilPronunciationEngine.getActivePronunciationLexicon()
+        : []
     };
 
     const res = await fetch("/api/sample", {

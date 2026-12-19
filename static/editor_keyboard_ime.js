@@ -220,11 +220,12 @@
   const WORD_CHAR_RE = /[\u0900-\u0963\u0966-\u097F\u0610-\u061A\u0620-\u065F\u066E-\u06D3\u06D5-\u06FF\u0750-\u077F\u08A0-\u08FF\u200C\u200DA-Za-z0-9'-]/;
 
   let activeEditorEl = null;
+  let keyboardTargetEl = null;
   let activeVkbLang = "hindi";
   let predictiveEnabled = true;
-  let userLexicon = []; // [{ hinglish, hindi, urdu, count, learned, updatedAt }]
+  let userLexicon = []; // [{ id, category, hinglish, hindi, writtenHindi, urdu, spokenHindi, perVoiceOverrides, pronunciationTaught, aliases, count, learned, updatedAt }]
   let currentPredictions = [];
-  let currentWordCtx = null; // { el, start, end, word, lineIdx, wordIdx, lang }
+  let currentWordCtx = null; // { el, start, end, word, contextSnippet, lineIdx, wordIdx, lang }
   let crossSyncDebounce = null;
 
   // =========================================================================
@@ -405,8 +406,21 @@
       const hi = String(e.hindi || "").trim();
       const ur = String(e.urdu || "").trim();
       const writtenHi = String(e.writtenHindi || "").trim();
-      const spokenHi = String(e.spokenHindi || "").trim();
+      const spokenHi = String(e.spokenHindi || hi || "").trim();
       const category = String(e.category || "").trim();
+      const rawPerVoice = (e.perVoiceOverrides && typeof e.perVoiceOverrides === "object" && !Array.isArray(e.perVoiceOverrides))
+        ? Object.fromEntries(
+            Object.entries(e.perVoiceOverrides)
+              .map(([vk, vv]) => [String(vk || "").trim(), String(vv || "").trim()])
+              .filter(([vk, vv]) => vk && vv)
+          )
+        : {};
+      const hasPerVoice = Object.keys(rawPerVoice).length > 0;
+      const pronTaught = Boolean(
+        e.pronunciationTaught ||
+        hasPerVoice ||
+        (isLearned && spokenHi && hi && spokenHi !== hi)
+      );
       if (!hg && !hi && !ur) return;
       const incomingAliases = Array.isArray(e.aliases)
         ? e.aliases.map((a) => stripNuqta(String(a || "").trim()).toLowerCase()).filter(Boolean)
@@ -423,10 +437,17 @@
         if (!existing.id && e.id) existing.id = e.id;
         if (!existing.category && category) existing.category = category;
         if (!existing.writtenHindi && writtenHi) existing.writtenHindi = writtenHi;
-        if (!existing.spokenHindi && spokenHi) existing.spokenHindi = spokenHi;
+        if (!existing.pronunciationTaught && (!existing.spokenHindi || existing.spokenHindi === existing.hindi) && spokenHi) {
+          existing.spokenHindi = spokenHi;
+        }
         if (!existing.hinglish && hg) existing.hinglish = hg;
         if (!existing.hindi && hi) existing.hindi = hi;
         if (!existing.urdu && ur) existing.urdu = ur;
+        if (!existing.perVoiceOverrides || typeof existing.perVoiceOverrides !== "object") existing.perVoiceOverrides = {};
+        Object.entries(rawPerVoice).forEach(([vk, vv]) => {
+          if (!existing.perVoiceOverrides[vk]) existing.perVoiceOverrides[vk] = vv;
+        });
+        if (pronTaught) existing.pronunciationTaught = true;
         incomingAliases.forEach((a) => {
           if (a && !existing.aliases.includes(a)) existing.aliases.push(a);
         });
@@ -435,16 +456,18 @@
         return;
       }
       const rec = {
-        id: e.id || "",
+        id: String(e.id || `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`),
         category,
         hinglish: hg,
         hindi: hi,
         writtenHindi: writtenHi,
-        spokenHindi: spokenHi,
+        spokenHindi: spokenHi || hi,
         urdu: ur,
+        perVoiceOverrides: rawPerVoice,
+        pronunciationTaught: pronTaught,
         aliases: Array.from(new Set(incomingAliases)).slice(0, 10),
         count: Number(e.count || (isLearned ? 3 : 1)),
-        learned: Boolean(e.learned || isLearned),
+        learned: Boolean(e.learned || isLearned || pronTaught),
         updatedAt: Number(e.updatedAt || Date.now()),
       };
       merged.push(rec);
@@ -456,25 +479,218 @@
     updateLexiconBadges();
   }
 
+  function emitLexiconChange() {
+    try {
+      document.dispatchEvent(new CustomEvent("mehfil:lexiconchange", {
+        detail: {
+          totalLearned: userLexicon.filter((e) => e.learned).length,
+          totalPronunciations: getTaughtPronunciations().length,
+        },
+      }));
+    } catch {}
+  }
+
   function saveUserLexicon() {
     const learnedOnly = userLexicon
-      .filter((e) => e.learned)
+      .filter((e) => e.learned || e.pronunciationTaught || (e.perVoiceOverrides && Object.keys(e.perVoiceOverrides).length > 0))
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
       .slice(0, 400);
     try {
       localStorage.setItem(LEXICON_STORAGE_KEY, JSON.stringify(learnedOnly));
     } catch {}
     updateLexiconBadges();
+    emitLexiconChange();
+  }
+
+  function getTaughtPronunciations() {
+    return userLexicon
+      .filter((e) => e.pronunciationTaught || (e.perVoiceOverrides && Object.keys(e.perVoiceOverrides).length > 0))
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   }
 
   function updateLexiconBadges() {
     const learnedCount = userLexicon.filter((e) => e.learned).length;
+    const pronCount = getTaughtPronunciations().length;
     const kbBadge = $("vkbLexiconCount");
     if (kbBadge) kbBadge.textContent = `${learnedCount} learned`;
     const syncBadge = $("crossSyncLearnedBadge");
     if (syncBadge) {
       syncBadge.textContent = learnedCount > 0 ? `Cross-Sync • ${learnedCount} learned` : "Cross-Sync Active";
     }
+    const pronBadge = $("pronBankCountBadge");
+    if (pronBadge) pronBadge.textContent = String(pronCount);
+  }
+
+  function teachPronunciation({ displayWord = "", spokenHindi = "", voiceId = "", scope = "all", hinglish = "", urdu = "" }) {
+    const disp = String(displayWord || "").trim().normalize("NFC");
+    const spoken = String(spokenHindi || "").trim().normalize("NFC");
+    const vid = String(voiceId || "").trim();
+    if (!disp || !spoken) return null;
+
+    const dispLang = detectWordScript(disp, activeEditorEl);
+    const hgIn = String(hinglish || "").trim().toLowerCase();
+    const urIn = String(urdu || "").trim();
+    const dispLow = disp.toLowerCase();
+    const dispStripped = stripNuqta(disp);
+
+    let entry = userLexicon.find(
+      (e) =>
+        (e.hindi && e.hindi === disp) ||
+        (e.writtenHindi && e.writtenHindi === disp) ||
+        (e.urdu && e.urdu === disp) ||
+        (e.hinglish && e.hinglish === dispLow) ||
+        (dispLang === "hindi" && e.hindi && stripNuqta(e.hindi) === dispStripped)
+    );
+
+    if (!entry) {
+      const autoHi = dispLang === "hindi" ? disp : (dispLang === "hinglish" ? hinglishToDevanagariApprox(dispLow) : "");
+      const autoHg = hgIn || (dispLang === "hinglish" ? dispLow : (autoHi ? devanagariToRomanApprox(autoHi) : ""));
+      const autoUr = urIn || (dispLang === "urdu" ? disp : (autoHi ? devanagariToUrduApprox(autoHi) : ""));
+      entry = {
+        id: `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        category: "taught",
+        hinglish: autoHg,
+        hindi: dispLang === "hindi" ? disp : (autoHi || disp),
+        writtenHindi: dispLang === "hindi" ? disp : "",
+        urdu: autoUr,
+        spokenHindi: scope === "voice" && vid ? (autoHi || disp) : spoken,
+        perVoiceOverrides: {},
+        pronunciationTaught: true,
+        aliases: [],
+        count: 4,
+        learned: true,
+        updatedAt: Date.now(),
+      };
+      userLexicon.unshift(entry);
+    } else {
+      if (!entry.perVoiceOverrides || typeof entry.perVoiceOverrides !== "object") entry.perVoiceOverrides = {};
+      if (!Array.isArray(entry.aliases)) entry.aliases = [];
+      if (hgIn && !entry.hinglish) entry.hinglish = hgIn;
+      if (urIn && !entry.urdu) entry.urdu = urIn;
+      if (dispLang === "hindi" && entry.hindi !== disp && !entry.writtenHindi) entry.writtenHindi = disp;
+      const aliasNorm = stripNuqta(disp).toLowerCase();
+      if (aliasNorm && aliasNorm !== entry.hinglish && aliasNorm !== stripNuqta(entry.hindi).toLowerCase() && !entry.aliases.includes(aliasNorm)) {
+        entry.aliases.unshift(aliasNorm);
+        entry.aliases = entry.aliases.slice(0, 10);
+      }
+      entry.count = (entry.count || 1) + 2;
+      entry.learned = true;
+      entry.pronunciationTaught = true;
+      entry.updatedAt = Date.now();
+    }
+
+    if (scope === "voice" && vid) {
+      entry.perVoiceOverrides[vid] = spoken;
+    } else {
+      entry.spokenHindi = spoken;
+      // Clear stale identical per-voice override for current voice if user switched to global
+      if (vid && entry.perVoiceOverrides && entry.perVoiceOverrides[vid]) {
+        delete entry.perVoiceOverrides[vid];
+      }
+    }
+
+    saveUserLexicon();
+    return entry;
+  }
+
+  function deletePronunciation(idOrWord, voiceId = "") {
+    const key = String(idOrWord || "").trim();
+    if (!key) return false;
+    const entry = userLexicon.find((e) => e.id === key || e.hindi === key || e.writtenHindi === key || e.hinglish === key || e.urdu === key);
+    if (!entry) return false;
+
+    if (voiceId && entry.perVoiceOverrides && entry.perVoiceOverrides[voiceId]) {
+      delete entry.perVoiceOverrides[voiceId];
+      const stillHasOverrides = Object.keys(entry.perVoiceOverrides).length > 0;
+      const seedMatch = SEED_TRIPLETS.find((s) => (s.id && s.id === entry.id) || (s.hinglish && s.hinglish === entry.hinglish));
+      if (!stillHasOverrides && (!entry.spokenHindi || entry.spokenHindi === entry.hindi || (seedMatch && entry.spokenHindi === seedMatch.spokenHindi))) {
+        entry.pronunciationTaught = false;
+      }
+      entry.updatedAt = Date.now();
+      saveUserLexicon();
+      return true;
+    }
+
+    const seedMatch = SEED_TRIPLETS.find((s) => (s.id && s.id === entry.id) || (s.hinglish && s.hinglish === entry.hinglish));
+    if (seedMatch) {
+      entry.spokenHindi = seedMatch.spokenHindi || seedMatch.hindi;
+      entry.perVoiceOverrides = {};
+      entry.pronunciationTaught = false;
+      entry.learned = false;
+      entry.updatedAt = Date.now();
+    } else {
+      userLexicon = userLexicon.filter((e) => e !== entry);
+    }
+    saveUserLexicon();
+    return true;
+  }
+
+  function resolveSpokenForWord(word, voiceId = "") {
+    const raw = String(word || "").trim().normalize("NFC");
+    if (!raw) return { spoken: "", source: "none", entry: null };
+    const vid = String(voiceId || "").trim();
+    const entry = findTripletByWord(raw);
+    if (entry) {
+      if (vid && entry.perVoiceOverrides && entry.perVoiceOverrides[vid]) {
+        return { spoken: entry.perVoiceOverrides[vid], source: "per_voice_override", entry };
+      }
+      if (entry.pronunciationTaught && entry.spokenHindi) {
+        return { spoken: entry.spokenHindi, source: "learned_global", entry };
+      }
+      if (entry.spokenHindi) {
+        return { spoken: entry.spokenHindi, source: `curated_${entry.category || "seed"}`, entry };
+      }
+    }
+    return { spoken: raw, source: "display", entry: entry || null };
+  }
+
+  function exportPronunciationsJson() {
+    const items = getTaughtPronunciations().map((e) => ({
+      id: e.id,
+      hinglish: e.hinglish || "",
+      hindi: e.writtenHindi || e.hindi || "",
+      urdu: e.urdu || "",
+      spokenHindi: e.spokenHindi || e.hindi || "",
+      perVoiceOverrides: e.perVoiceOverrides || {},
+      updatedAt: e.updatedAt || Date.now(),
+    }));
+    return JSON.stringify(items, null, 2);
+  }
+
+  function importPronunciationsJson(rawJson) {
+    const parsed = JSON.parse(String(rawJson || "[]"));
+    const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.entries) ? parsed.entries : []);
+    let imported = 0;
+    arr.forEach((item) => {
+      if (!item || typeof item !== "object") return;
+      const disp = String(item.hindi || item.word || item.hinglish || "").trim();
+      const sp = String(item.spokenHindi || item.pronunciation || "").trim();
+      const pv = item.perVoiceOverrides && typeof item.perVoiceOverrides === "object" ? item.perVoiceOverrides : {};
+      if (disp && sp) {
+        teachPronunciation({
+          displayWord: disp,
+          spokenHindi: sp,
+          scope: "all",
+          hinglish: item.hinglish || "",
+          urdu: item.urdu || "",
+        });
+        imported++;
+      }
+      Object.entries(pv).forEach(([vid, vSpoken]) => {
+        if (disp && vid && vSpoken) {
+          teachPronunciation({
+            displayWord: disp,
+            spokenHindi: String(vSpoken),
+            voiceId: vid,
+            scope: "voice",
+            hinglish: item.hinglish || "",
+            urdu: item.urdu || "",
+          });
+          if (!sp) imported++;
+        }
+      });
+    });
+    return imported;
   }
 
   function learnTriplet({ hinglish = "", hindi = "", urdu = "", alias = "" }) {
@@ -646,19 +862,34 @@
     const linePrefix = linesBefore[lineIdx] || "";
     const wordIdx = linePrefix.trim() ? linePrefix.trim().split(/\s+/).length : 0;
 
+    // Extract a short up-to-3-word context snippet around the active word on the same line
+    const allLines = text.split(/\r?\n/);
+    const currentLineWords = (allLines[lineIdx] || "").trim().split(/\s+/).filter(Boolean);
+    const snippetStart = Math.max(0, wordIdx - 1);
+    const snippetEnd = Math.min(currentLineWords.length, wordIdx + 2);
+    const contextSnippet = currentLineWords.slice(snippetStart, snippetEnd).join(" ").trim() || word;
+
     return {
       el,
       start,
       end,
       word,
+      contextSnippet,
       lineIdx,
       wordIdx,
       lang: detectWordScript(word, el),
     };
   }
 
+  function getKeyboardInsertTarget() {
+    if (keyboardTargetEl && !keyboardTargetEl.classList.contains("hidden") && keyboardTargetEl.offsetParent !== null) {
+      return keyboardTargetEl;
+    }
+    return getActiveEditor();
+  }
+
   function insertTextAtCursor(textToInsert) {
-    const el = getActiveEditor();
+    const el = getKeyboardInsertTarget();
     if (!el) return;
     el.focus();
     const start = el.selectionStart ?? el.value.length;
@@ -668,27 +899,33 @@
     } else {
       el.value = el.value.slice(0, start) + textToInsert + el.value.slice(end);
       const nextPos = start + textToInsert.length;
-      el.setSelectionRange(nextPos, nextPos);
+      if (typeof el.setSelectionRange === "function") el.setSelectionRange(nextPos, nextPos);
     }
     el.dispatchEvent(new Event("input", { bubbles: true }));
-    scheduleCrossSyncFromEditor(el);
-    refreshPredictionsForEditor(el);
+    if (EDITOR_IDS.includes(el.id)) {
+      scheduleCrossSyncFromEditor(el);
+      refreshPredictionsForEditor(el);
+    }
   }
 
   function backspaceAtCursor() {
-    const el = getActiveEditor();
+    const el = getKeyboardInsertTarget();
     if (!el) return;
     el.focus();
     const start = el.selectionStart ?? el.value.length;
     const end = el.selectionEnd ?? start;
     if (start !== end) {
-      el.setRangeText("", start, end, "end");
+      if (typeof el.setRangeText === "function") el.setRangeText("", start, end, "end");
+      else el.value = el.value.slice(0, start) + el.value.slice(end);
     } else if (start > 0) {
-      el.setRangeText("", start - 1, start, "end");
+      if (typeof el.setRangeText === "function") el.setRangeText("", start - 1, start, "end");
+      else el.value = el.value.slice(0, start - 1) + el.value.slice(start);
     }
     el.dispatchEvent(new Event("input", { bubbles: true }));
-    scheduleCrossSyncFromEditor(el);
-    refreshPredictionsForEditor(el);
+    if (EDITOR_IDS.includes(el.id)) {
+      scheduleCrossSyncFromEditor(el);
+      refreshPredictionsForEditor(el);
+    }
   }
 
   function announceStatus(msg) {
@@ -1059,6 +1296,7 @@
   function renderPredictionBar(ctx, predictions) {
     const bar = $("predictiveSuggestionBar");
     const badge = $("predictActiveWordBadge");
+    const actions = $("predictWordActions");
     const hint = $("predictEmptyHint");
     const list = $("predictChipList");
     if (!bar || !list) return;
@@ -1071,25 +1309,28 @@
       else list.innerHTML = "";
     };
 
-    if (!ctx || !predictions.length) {
+    if (!ctx) {
       if (badge) badge.classList.add("hidden");
+      if (actions) actions.classList.add("hidden");
       if (hint) hint.classList.remove("hidden");
       clearList();
       currentPredictions = [];
       currentWordCtx = null;
+      try { document.dispatchEvent(new CustomEvent("mehfil:activeword", { detail: null })); } catch {}
       return;
     }
 
     currentWordCtx = ctx;
-    currentPredictions = predictions;
+    currentPredictions = predictions || [];
     if (hint) hint.classList.add("hidden");
     if (badge) {
       badge.textContent = `Word: ${ctx.word}`;
       badge.classList.remove("hidden");
     }
+    if (actions) actions.classList.remove("hidden");
     clearList();
 
-    predictions.forEach((cand, idx) => {
+    currentPredictions.forEach((cand, idx) => {
       const btn = document.createElement("button");
       btn.type = "button";
       const isUrdu = /[\u0600-\u06FF]/.test(cand.text);
@@ -1106,6 +1347,7 @@
       btn.addEventListener("click", () => applyPrediction(idx));
       list.appendChild(btn);
     });
+    try { document.dispatchEvent(new CustomEvent("mehfil:activeword", { detail: ctx })); } catch {}
   }
 
   function refreshPredictionsForEditor(el) {
@@ -1285,6 +1527,7 @@
       ["focus", "click", "mouseup", "select"].forEach((evName) => {
         el.addEventListener(evName, () => {
           activeEditorEl = el;
+          keyboardTargetEl = el;
           refreshPredictionsForEditor(el);
         });
       });
@@ -1345,8 +1588,22 @@
   window.MehfilCrossSync = {
     applyLearnedToText,
     learnTriplet,
+    teachPronunciation,
+    deletePronunciation,
+    resolveSpokenForWord,
+    getTaughtPronunciations,
+    exportPronunciationsJson,
+    importPronunciationsJson,
+    getActiveWordContext: () => currentWordCtx,
     getLexicon: () => [...userLexicon],
     getCuratedLexicon: () => CURATED_POETIC_LEXICON.map((e) => ({ ...e })),
+    setKeyboardTargetEl: (el) => { keyboardTargetEl = el || activeEditorEl; },
+    openVirtualKeyboardFor: (el, lang = "hindi") => {
+      keyboardTargetEl = el || activeEditorEl;
+      activeVkbLang = lang === "urdu" ? "urdu" : "hindi";
+      setVirtualKeyboardOpen(true);
+      if (el && typeof el.focus === "function") el.focus();
+    },
     onScriptModeChanged: (mode) => {
       if (mode === "urdu" || mode === "hindi") {
         activeVkbLang = mode;

@@ -36,7 +36,7 @@
       }
     }
   </script>
-  <link rel="stylesheet" href="/static/style.css?v=15.3">
+  <link rel="stylesheet" href="/static/style.css?v=15.4">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -222,19 +222,79 @@
               <span aria-hidden="true">⌨️</span>
               <span>Keyboard</span>
             </button>
+            <button type="button" id="pronBankOpenBtn" title="Open Voice Pronunciation Bank" class="script-kb-toggle-btn">
+              <span aria-hidden="true">🎓</span>
+              <span>Pronunciations: <strong id="pronBankCountBadge">0</strong></span>
+            </button>
           </div>
         </div>
 
-        <!-- PANEL 1: EXPANDED POEM EDITOR + PREDICTIVE SUGGESTIONS + COLLAPSIBLE VIRTUAL KEYBOARD -->
+        <!-- PANEL 1: EXPANDED POEM EDITOR + PREDICTIVE SUGGESTIONS + TEACH DRAWER + COLLAPSIBLE VIRTUAL KEYBOARD -->
         <div id="composerTextPanel" class="flex flex-col gap-2.5 flex-1">
           <!-- Cursor-Based Predictive Words Bar (Always visible when toggled ON — zero layout jump) -->
           <div id="predictiveSuggestionBar" class="predict-bar" role="region" aria-label="Predictive Words and Spelling Suggestions">
             <div class="predict-scroll-track">
               <span id="predictActiveWordBadge" class="predict-word-badge hidden">Word</span>
+              <div id="predictWordActions" class="predict-word-actions hidden" role="group" aria-label="Word pronunciation actions">
+                <button type="button" id="predictListenBtn" class="predict-act-btn" title="Hear how the active voice agent pronounces this word">
+                  <span aria-hidden="true">🔊</span><span>Listen</span>
+                </button>
+                <button type="button" id="predictTeachBtn" aria-expanded="false" aria-controls="teachPronunciationDrawer"
+                  class="predict-act-btn predict-act-btn--teach" title="Teach voice agents how to pronounce this word without changing the poem spelling">
+                  <span aria-hidden="true">🎓</span><span>Teach</span>
+                </button>
+              </div>
               <span id="predictEmptyHint" class="predict-empty-hint">Place cursor on or select any word for spelling suggestions</span>
               <div id="predictChipList" class="predict-chip-list" role="group" aria-label="Suggested word replacements"></div>
             </div>
             <span class="text-[10px] font-mono text-[#785D46] hidden md:inline shrink-0 pl-1.5 border-l border-[#C9A370]/60" title="Keyboard shortcuts for top 5 suggestions">Alt+1–5</span>
+          </div>
+
+          <!-- Inline "Teach Pronunciation" Drawer (compact, never blocks poem textarea) -->
+          <div id="teachPronunciationDrawer" class="teach-drawer hidden" role="region" aria-label="Teach Voice Agent Pronunciation">
+            <div class="teach-drawer-header">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-[11px] font-mono font-bold uppercase tracking-wide text-[#6D260C]">🎓 Teach Pronunciation</span>
+                <span class="text-[11px] font-mono text-[#785D46]">Display word:</span>
+                <span id="teachDisplayWord" class="teach-display-pill poetry-font">—</span>
+                <span class="text-[10px] font-mono text-[#785D46]">(poem &amp; Reel spelling stays unchanged)</span>
+              </div>
+              <button type="button" id="teachCloseBtn" aria-label="Close Teach Pronunciation"
+                class="min-h-[30px] px-2 py-0.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-xs font-mono text-[#6D260C] cursor-pointer">✕</button>
+            </div>
+
+            <div class="teach-input-row">
+              <label for="teachSpokenInput" class="text-[11px] font-mono font-semibold text-[#4C3525] shrink-0">How Voice Agent Should Say It:</label>
+              <div class="flex items-center gap-1.5 flex-1 min-w-0 flex-wrap sm:flex-nowrap">
+                <input type="text" id="teachSpokenInput" lang="hi" autocomplete="off"
+                  placeholder="Phonetic Devanagari (e.g. रच्ना, वक़्त, दर्दे दिल)..."
+                  class="teach-spoken-input poetry-font">
+                <button type="button" id="teachOpenVkbBtn" title="Use Hindi Virtual Keyboard" class="teach-sub-btn">
+                  <span aria-hidden="true">⌨️</span><span>Hindi Keys</span>
+                </button>
+                <button type="button" id="teachMicBtn" aria-pressed="false" title="Speak the Hindi word into your microphone" class="teach-sub-btn teach-mic-btn">
+                  <span aria-hidden="true">🎙️</span><span id="teachMicBtnLabel">Speak to Teach</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="space-y-1">
+              <div class="text-[10px] font-mono uppercase tracking-wider text-[#785D46]">1-Click Smart Hindi Phonetic Fixes</div>
+              <div id="teachPhoneticChips" class="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Smart phonetic fix chips"></div>
+            </div>
+
+            <div class="teach-footer-row">
+              <div class="teach-scope-group" role="group" aria-label="Pronunciation teaching scope">
+                <button type="button" id="teachScopeAllBtn" aria-pressed="true" class="teach-scope-btn">Teach All Voice Agents</button>
+                <button type="button" id="teachScopeVoiceBtn" aria-pressed="false" class="teach-scope-btn">Only Current Voice</button>
+              </div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <button type="button" id="teachTestWordBtn" class="teach-test-btn">🔊 Test Word</button>
+                <button type="button" id="teachSaveBtn" class="teach-save-btn">✓ Save &amp; Teach</button>
+              </div>
+            </div>
+
+            <p id="teachPronStatus" class="teach-status hidden" role="status" aria-live="polite"></p>
           </div>
           <p id="editorImeLiveStatus" role="status" aria-live="polite" class="sr-only"></p>
 
@@ -1103,10 +1163,42 @@
     </div>
   </dialog>
 
+  <!-- Native Modal Dialog: Voice Pronunciation Bank (Modern Web Guidance: closedby="any", no manual role/aria-modal) -->
+  <dialog id="pronunciationBankDialog" closedby="any" aria-labelledby="pronBankTitle" class="pron-bank-dialog">
+    <div class="pron-bank-shell">
+      <div class="pron-bank-header">
+        <div>
+          <h2 id="pronBankTitle" class="font-serif-brand text-lg font-bold text-[#2B1B11]">🎓 Voice Pronunciation Bank</h2>
+          <p class="text-[11px] font-mono text-[#785D46]">Spoken overrides sent only to voice agents — poem &amp; Reel spelling stays unchanged.</p>
+        </div>
+        <button type="button" id="pronBankCloseBtn" aria-label="Close Voice Pronunciation Bank"
+          class="min-h-[36px] min-w-[36px] rounded-xl bg-[#FFFDF8] border border-[#C9A370] text-sm font-mono font-bold text-[#6D260C] cursor-pointer">✕</button>
+      </div>
+
+      <div class="flex items-center gap-2 flex-wrap">
+        <label for="pronBankSearchInput" class="sr-only">Search taught pronunciations</label>
+        <input type="search" id="pronBankSearchInput" autofocus placeholder="Search Hindi, Urdu, Hinglish, or spoken override..."
+          class="flex-1 min-w-[180px] min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FFFDF8] border border-[#C9A370] text-base sm:text-sm outline-none focus:border-[#8C3515]">
+        <button type="button" id="pronBankExportBtn" class="pron-bank-act-btn min-h-[40px] px-3">⬇ Export JSON</button>
+        <button type="button" id="pronBankImportBtn" class="pron-bank-act-btn min-h-[40px] px-3">⬆ Import JSON</button>
+        <input type="file" id="pronBankImportInput" accept="application/json,.json" class="hidden">
+      </div>
+
+      <p id="pronBankStatus" class="hidden text-xs font-mono text-[#6D260C] bg-[#F4E6CC] border border-[#C9A370] px-2.5 py-1.5 rounded-lg" role="status" aria-live="polite"></p>
+
+      <div id="pronBankEmpty" class="hidden text-center py-6 px-3 rounded-xl bg-[#FFFDF8]/80 border border-dashed border-[#C9A370] text-xs font-mono text-[#785D46]">
+        No custom pronunciations taught yet. Click any word in the poem editor and tap <strong>🎓 Teach</strong> to train your voice agents.
+      </div>
+
+      <div id="pronBankList" class="pron-bank-list custom-scrollbar"></div>
+    </div>
+  </dialog>
+
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script src="/static/app.js?v=15.4"></script>
-  <script src="/static/editor_keyboard_ime.js?v=1.2"></script>
+  <script src="/static/app.js?v=15.5"></script>
+  <script src="/static/editor_keyboard_ime.js?v=1.3"></script>
+  <script src="/static/pronunciation_trainer.js?v=1.0"></script>
   <script src="/static/publish_ui.js?v=2.2"></script>
 </body>
 </html>
