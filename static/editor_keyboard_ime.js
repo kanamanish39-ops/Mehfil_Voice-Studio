@@ -9,33 +9,72 @@
   const PREDICT_TOGGLE_KEY = "mehfil_predictive_bar_open_v1";
   const $ = (id) => document.getElementById(id);
 
-  // Curated baseline poetic/nuqta/izafat triplets (merged with user-learned entries)
-  const SEED_TRIPLETS = [
-    { hinglish: "waqt", hindi: "वक़्त", urdu: "وقت" },
-    { hinglish: "khamoshi", hindi: "ख़ामोशी", urdu: "خاموشی" },
-    { hinglish: "intezaar", hindi: "इंतज़ार", urdu: "انتظار" },
-    { hinglish: "zindagi", hindi: "ज़िंदगी", urdu: "زندگی" },
-    { hinglish: "gham", hindi: "ग़म", urdu: "غم" },
-    { hinglish: "zikr", hindi: "ज़िक्र", urdu: "ذکر" },
-    { hinglish: "khwab", hindi: "ख़्वाब", urdu: "خواب" },
-    { hinglish: "nazm", hindi: "नज़्म", urdu: "نظم" },
-    { hinglish: "qareeb", hindi: "क़रीब", urdu: "قریب" },
-    { hinglish: "lafz", hindi: "लफ़्ज़", urdu: "لفظ" },
-    { hinglish: "guzarish", hindi: "गुज़ारिश", urdu: "گزارش" },
-    { hinglish: "ghazal", hindi: "ग़ज़ल", urdu: "غزل" },
-    { hinglish: "ishq", hindi: "इश्क़", urdu: "عشق" },
-    { hinglish: "mehfil", hindi: "महफ़िल", urdu: "محفل" },
-    { hinglish: "khuda", hindi: "ख़ुदा", urdu: "خدا" },
-    { hinglish: "dard-e-dil", hindi: "दर्द-ए-दिल", urdu: "دردِ دل" },
-    { hinglish: "shab-e-gham", hindi: "शब-ए-ग़म", urdu: "شبِ غم" },
-    { hinglish: "dil-e-nadaan", hindi: "दिल-ए-नादाँ", urdu: "دلِ ناداں" },
+  // Curated 50-word Poetic Pronunciation & Cross-Sync Lexicon
+  // Categories: nuqta (p01-p20), schwa (p21-p34), izafat (p35-p44), vowel_flow (p45-p50)
+  const CURATED_POETIC_LEXICON = [
+    { id: "p01", category: "nuqta", hinglish: "waqt", hindi: "वक्त", urdu: "وقت", spokenHindi: "वक़्त", aliases: ["vakt"] },
+    { id: "p02", category: "nuqta", hinglish: "khamoshi", hindi: "खामोशी", urdu: "خاموشی", spokenHindi: "ख़ामोशी", aliases: ["khaamoshi"] },
+    { id: "p03", category: "nuqta", hinglish: "intezaar", hindi: "इंतजार", urdu: "انتظار", spokenHindi: "इंतज़ार", aliases: ["intezar", "intizar", "intazaar"] },
+    { id: "p04", category: "nuqta", hinglish: "zindagi", hindi: "जिंदगी", urdu: "زندگی", spokenHindi: "ज़िंदगी", aliases: ["jindagi", "zindgi"] },
+    { id: "p05", category: "nuqta", hinglish: "gham", hindi: "गम", urdu: "غم", spokenHindi: "ग़म", aliases: ["gam"] },
+    { id: "p06", category: "nuqta", hinglish: "zikr", hindi: "जिक्र", urdu: "ذکر", spokenHindi: "ज़िक्र", aliases: ["jikr"] },
+    { id: "p07", category: "nuqta", hinglish: "khwaab", hindi: "ख्वाब", urdu: "خواب", spokenHindi: "ख़्वाब", aliases: ["khwab", "khaab"] },
+    { id: "p08", category: "nuqta", hinglish: "nazm", hindi: "नज्म", urdu: "نظم", spokenHindi: "नज़्म", aliases: ["najm"] },
+    { id: "p09", category: "nuqta", hinglish: "ghazal", hindi: "गजल", urdu: "غزل", spokenHindi: "ग़ज़ल", aliases: ["gajal", "gazal"] },
+    { id: "p10", category: "nuqta", hinglish: "ishq", hindi: "इश्क", urdu: "عشق", spokenHindi: "इश्क़", aliases: ["ishk"] },
+    { id: "p11", category: "nuqta", hinglish: "lafz", hindi: "लफ्ज", urdu: "لفظ", spokenHindi: "लफ़्ज़", aliases: ["lafj", "laphz"] },
+    { id: "p12", category: "nuqta", hinglish: "mehfil", hindi: "महफिल", urdu: "محفل", spokenHindi: "महफ़िल", aliases: ["mahfil"] },
+    { id: "p13", category: "nuqta", hinglish: "qareeb", hindi: "करीब", urdu: "قریب", spokenHindi: "क़रीब", aliases: ["kareeb", "qarib"] },
+    { id: "p14", category: "nuqta", hinglish: "khuda", hindi: "खुदा", urdu: "خدا", spokenHindi: "ख़ुदा", aliases: ["khudaa"] },
+    { id: "p15", category: "nuqta", hinglish: "guzaarish", hindi: "गुजारिश", urdu: "گزارش", spokenHindi: "गुज़ारिश", aliases: ["guzarish", "gujarish"] },
+    { id: "p16", category: "nuqta", hinglish: "faqat", hindi: "फकत", urdu: "فقط", spokenHindi: "फ़क़त", aliases: ["fakat"] },
+    { id: "p17", category: "nuqta", hinglish: "aashiq", hindi: "आशिक", urdu: "عاشق", spokenHindi: "आशिक़", aliases: ["ashik", "ashiq"] },
+    { id: "p18", category: "nuqta", hinglish: "shakhs", hindi: "शख्स", urdu: "شخص", spokenHindi: "शख़्स", aliases: ["shaks"] },
+    { id: "p19", category: "nuqta", hinglish: "zakhm", hindi: "जख्म", urdu: "زخم", spokenHindi: "ज़ख़्म", aliases: ["jakhm", "zakhma"] },
+    { id: "p20", category: "nuqta", hinglish: "zaroorat", hindi: "जरूरत", urdu: "ضرورت", spokenHindi: "ज़रूरत", aliases: ["jaroorat", "zarurat"] },
+
+    { id: "p21", category: "schwa", hinglish: "rachna", hindi: "रचना", urdu: "رچنا", spokenHindi: "रच्ना" },
+    { id: "p22", category: "schwa", hinglish: "apna", hindi: "अपना", urdu: "اپنا", spokenHindi: "अप्ना" },
+    { id: "p23", category: "schwa", hinglish: "sapna", hindi: "सपना", urdu: "سپنا", spokenHindi: "सप्ना" },
+    { id: "p24", category: "schwa", hinglish: "dhadkan", hindi: "धड़कन", urdu: "دھڑکن", spokenHindi: "धड़्कन" },
+    { id: "p25", category: "schwa", hinglish: "dhadkanein", hindi: "धड़कनें", urdu: "دھڑکنیں", spokenHindi: "धड़्कनें", aliases: ["dhadkanen", "dhadkane"] },
+    { id: "p26", category: "schwa", hinglish: "samjha", hindi: "समझा", urdu: "سمجھا", spokenHindi: "सम्झा" },
+    { id: "p27", category: "schwa", hinglish: "uljhan", hindi: "उलझन", urdu: "الجھن", spokenHindi: "उल्झन" },
+    { id: "p28", category: "schwa", hinglish: "chamkila", hindi: "चमकीला", urdu: "چمکیلا", spokenHindi: "चम्कीला", aliases: ["chamkeela"] },
+    { id: "p29", category: "schwa", hinglish: "laptein", hindi: "लपटें", urdu: "لپٹیں", spokenHindi: "लप्टें", aliases: ["lapten", "lapte"] },
+    { id: "p30", category: "schwa", hinglish: "mazboot", hindi: "मजबूत", urdu: "مضبوط", spokenHindi: "मज़्बूत", aliases: ["majboot", "mazbut"] },
+    { id: "p31", category: "schwa", hinglish: "samjhauta", hindi: "समझौता", urdu: "سمجھوتہ", spokenHindi: "सम्झौता" },
+    { id: "p32", category: "schwa", hinglish: "tadapna", hindi: "तड़पना", urdu: "تڑپنا", spokenHindi: "तड़प्ना" },
+    { id: "p33", category: "schwa", hinglish: "bhatakna", hindi: "भटकना", urdu: "بھٹکنا", spokenHindi: "भटक्ना" },
+    { id: "p34", category: "schwa", hinglish: "nikalna", hindi: "निकलना", urdu: "نکلنا", spokenHindi: "निकल्ना" },
+
+    { id: "p35", category: "izafat", hinglish: "dard-e-dil", hindi: "दर्द-ए-दिल", urdu: "دردِ دل", spokenHindi: "दर्दे दिल", aliases: ["darde-dil"] },
+    { id: "p36", category: "izafat", hinglish: "shab-e-gham", hindi: "शब-ए-ग़म", urdu: "شبِ غم", spokenHindi: "शबे ग़म", aliases: ["shabe-gham", "shab-e-gam"] },
+    { id: "p37", category: "izafat", hinglish: "dil-e-naadaan", hindi: "दिल-ए-नादाँ", urdu: "دلِ ناداں", spokenHindi: "दिले नादाँ", aliases: ["dil-e-nadaan", "dile-nadaan", "दिल-ए-नादान"] },
+    { id: "p38", category: "izafat", hinglish: "haal-e-dil", hindi: "हाल-ए-दिल", urdu: "حالِ دل", spokenHindi: "हाले दिल", aliases: ["hal-e-dil", "haale-dil"] },
+    { id: "p39", category: "izafat", hinglish: "gham-e-duniya", hindi: "ग़म-ए-दुनिया", urdu: "غمِ دنیا", spokenHindi: "ग़मे दुनिया", aliases: ["gam-e-duniya", "ghame-duniya"] },
+    { id: "p40", category: "izafat", hinglish: "safar-e-zindagi", hindi: "सफ़र-ए-ज़िंदगी", urdu: "سفرِ زندگی", spokenHindi: "सफ़रे ज़िंदगी", aliases: ["safare-zindagi"] },
+    { id: "p41", category: "izafat", hinglish: "ishq-e-haqeeqi", hindi: "इश्क़-ए-हक़ीक़ी", urdu: "عشقِ حقیقی", spokenHindi: "इश्क़े हक़ीक़ी", aliases: ["ishq-e-haqiqi"] },
+    { id: "p42", category: "izafat", hinglish: "yaad-e-maazi", hindi: "याद-ए-माज़ी", urdu: "یادِ ماضی", spokenHindi: "यादे माज़ी", aliases: ["yaad-e-mazi", "yad-e-mazi"] },
+    { id: "p43", category: "izafat", hinglish: "teh-e-dil", hindi: "तह-ए-दिल", urdu: "تہِ دل", spokenHindi: "तहे दिल", aliases: ["tahe-dil", "tah-e-dil"] },
+    { id: "p44", category: "izafat", hinglish: "sukoon-e-qalb", hindi: "सुकून-ए-क़ल्ब", urdu: "سکونِ قلب", spokenHindi: "सुकूने क़ल्ब", aliases: ["sukun-e-qalb", "sukoon-e-kalb"] },
+
+    { id: "p45", category: "vowel_flow", hinglish: "mohabbat", hindi: "मोहब्बत", urdu: "محبت", spokenHindi: "मुहब्बत", aliases: ["muhabbat"] },
+    { id: "p46", category: "vowel_flow", hinglish: "bahut", hindi: "बहुत", urdu: "بہت", spokenHindi: "बहोत", aliases: ["bahot"] },
+    { id: "p47", category: "vowel_flow", hinglish: "aaina", hindi: "आइना", urdu: "آئینہ", spokenHindi: "आईना", aliases: ["aina", "aayina", "आएना"] },
+    { id: "p48", category: "vowel_flow", hinglish: "hansna", hindi: "हंसना", urdu: "ہنسنا", spokenHindi: "हँस्ना", aliases: ["hasna"] },
+    { id: "p49", category: "vowel_flow", hinglish: "aankhein", hindi: "आंखें", urdu: "آنکھیں", spokenHindi: "आँखें", aliases: ["aankhen", "ankhein"] },
+    { id: "p50", category: "vowel_flow", hinglish: "raushni", hindi: "रोशनी", urdu: "روشنی", spokenHindi: "रौश्नी", aliases: ["roshni", "roshani"] },
+  ];
+
+  // Additional baseline poetic triplets merged after CURATED_POETIC_LEXICON
+  const EXTRA_SEED_TRIPLETS = [
     { hinglish: "wafa", hindi: "वफ़ा", urdu: "وفا" },
     { hinglish: "khud", hindi: "ख़ुद", urdu: "خود" },
     { hinglish: "khaas", hindi: "ख़ास", urdu: "خاص" },
     { hinglish: "aaine", hindi: "आइने", urdu: "آئینے" },
     { hinglish: "chhupna", hindi: "छुपना", urdu: "چھپنا" },
     { hinglish: "chhupi", hindi: "छुपी", urdu: "چھپی" },
-    { hinglish: "mohabbat", hindi: "मोहब्बत", urdu: "محبت" },
     { hinglish: "dard", hindi: "दर्द", urdu: "درد" },
     { hinglish: "raaz", hindi: "राज़", urdu: "راز" },
     { hinglish: "nazar", hindi: "नज़र", urdu: "نظر" },
@@ -53,8 +92,6 @@
     { hinglish: "zidd", hindi: "ज़िद्द", urdu: "ضد" },
     { hinglish: "jigar", hindi: "जिगर", urdu: "جگر" },
     { hinglish: "tanhai", hindi: "तन्हाई", urdu: "تنہائی" },
-    { hinglish: "faqat", hindi: "फ़क़त", urdu: "فقط" },
-    { hinglish: "aashiq", hindi: "आशिक़", urdu: "عاشق" },
     { hinglish: "taareekh", hindi: "तारीख़", urdu: "تاریخ" },
     { hinglish: "khidmat", hindi: "ख़िदमत", urdu: "خدمت" },
     { hinglish: "nabz", hindi: "नब्ज़", urdu: "نبض" },
@@ -62,6 +99,24 @@
     { hinglish: "ehsaas", hindi: "एहसास", urdu: "احساس" },
     { hinglish: "saji", hindi: "सजी", urdu: "سجی" },
     { hinglish: "hausla", hindi: "हौसला", urdu: "حوصلہ" },
+  ];
+
+  // Normalize curated 50 entries + extra seeds into unified lexicon records
+  const SEED_TRIPLETS = [
+    ...CURATED_POETIC_LEXICON.map((e) => ({
+      id: e.id,
+      category: e.category,
+      hinglish: e.hinglish,
+      // For nuqta category, promote nuqta-accurate Devanagari (spokenHindi) as primary Hindi spelling
+      // while preserving plain written form as writtenHindi; for schwa/izafat/vowel_flow keep standard
+      // written Hindi primary and offer spokenHindi as a dedicated Spoken/Izafat/Flow suggestion chip.
+      hindi: e.category === "nuqta" ? e.spokenHindi : e.hindi,
+      writtenHindi: e.hindi,
+      spokenHindi: e.spokenHindi,
+      urdu: e.urdu,
+      aliases: e.aliases || [],
+    })),
+    ...EXTRA_SEED_TRIPLETS,
   ];
 
   // Common Hindi/Urdu/Hinglish spelling & nuqta correction hints
@@ -73,23 +128,30 @@
     "जिंदगी": ["ज़िंदगी", "ज़िन्दगी", "زندگی", "zindagi"],
     "गम": ["ग़म", "غم", "gham"],
     "जिक्र": ["ज़िक्र", "ذکر", "zikr"],
-    "ख्वाब": ["ख़्वाब", "خواب", "khwab"],
+    "ख्वाब": ["ख़्वाब", "خواب", "khwaab"],
     "नज्म": ["नज़्म", "نظم", "nazm"],
     "करीब": ["क़रीब", "قریب", "qareeb"],
     "लफ्ज": ["लफ़्ज़", "لفظ", "lafz"],
-    "गुजारिश": ["गुज़ारिश", "گزارش", "guzarish"],
+    "गुजारिश": ["गुज़ारिश", "گزارش", "guzaarish"],
     "गजल": ["ग़ज़ल", "غزل", "ghazal"],
     "इश्क": ["इश्क़", "عشق", "ishq"],
     "महफिल": ["महफ़िल", "محفل", "mehfil"],
     "खुदा": ["ख़ुदा", "خدا", "khuda"],
-    "दर्दे-दिल": ["दर्द-ए-दिल", "دردِ دل", "dard-e-dil"],
-    "दर्द-ए-दिल": ["दर्द-ए-दिल", "دردِ دل", "dard-e-dil"],
-    "शबे-गम": ["शब-ए-ग़म", "شبِ غم", "shab-e-gham"],
-    "शब-ए-गम": ["शब-ए-ग़म", "شبِ غم", "shab-e-gham"],
-    "दिल-ए-नादान": ["दिल-ए-नादाँ", "دلِ ناداں", "dil-e-nadaan"],
+    "फकत": ["फ़क़त", "فقط", "faqat"],
+    "आशिक": ["आशिक़", "عاشق", "aashiq"],
+    "शख्स": ["शख़्स", "شخص", "shakhs"],
+    "जख्म": ["ज़ख़्म", "زخم", "zakhm"],
+    "जरूरत": ["ज़रूरत", "ضرورت", "zaroorat"],
+    "मजबूत": ["मज़्बूत", "मज़बूत", "مضبوط", "mazboot"],
+    "दर्दे-दिल": ["दर्द-ए-दिल", "दर्दे दिल", "دردِ دل", "dard-e-dil"],
+    "दर्द-ए-दिल": ["दर्दे दिल", "دردِ دل", "dard-e-dil"],
+    "शबे-गम": ["शब-ए-ग़म", "शबे ग़म", "شبِ غم", "shab-e-gham"],
+    "शब-ए-गम": ["शब-ए-ग़म", "शबे ग़म", "شبِ غم", "shab-e-gham"],
+    "दिल-ए-नादान": ["दिल-ए-नादाँ", "दिले नादाँ", "دلِ ناداں", "dil-e-naadaan"],
     "चुपना": ["छुपना", "छिपना", "چھپنا", "chhupna"],
     "आयिने": ["आइने", "आईने", "آئینے", "aaine"],
     "आइने": ["आईने", "آئینے", "aaine"],
+    "आइना": ["आईना", "آئینہ", "aaina"],
     "वफा": ["वफ़ा", "وفا", "wafa"],
     "खुद": ["ख़ुद", "خود", "khud"],
     "खास": ["ख़ास", "خاص", "khaas"],
@@ -99,9 +161,11 @@
     "फुर्सत": ["फ़ुर्सत", "فرصت", "fursat"],
     "जरूर": ["ज़रूर", "ضرور", "zaroor"],
     "गुरूर": ["ग़ुरूर", "غرور", "ghuroor"],
-    "फकत": ["फ़क़त", "فقط", "faqat"],
-    "आशिक": ["आशिक़", "عاشق", "aashiq"],
     "मोहब्बत": ["मुहब्बत", "محبت", "mohabbat"],
+    "बहुत": ["बहोत", "بہت", "bahut"],
+    "हंसना": ["हँस्ना", "ہنسنا", "hansna"],
+    "आंखें": ["आँखें", "آنکھیں", "aankhein"],
+    "रोशनी": ["रौश्नी", "روشنی", "raushni"],
     "मैं": ["में", "मैं", "میں", "main"],
     "में": ["मैं", "में", "میں", "mein"],
     "है": ["हैं", "है", "ہے", "hai"],
@@ -336,27 +400,53 @@
     } catch {}
 
     const merged = [];
-    const byKey = new Map();
     const pushEntry = (e, isLearned) => {
       const hg = String(e.hinglish || "").trim().toLowerCase();
       const hi = String(e.hindi || "").trim();
       const ur = String(e.urdu || "").trim();
+      const writtenHi = String(e.writtenHindi || "").trim();
+      const spokenHi = String(e.spokenHindi || "").trim();
+      const category = String(e.category || "").trim();
       if (!hg && !hi && !ur) return;
-      const key = `${hg}|${hi}|${ur}`;
-      if (byKey.has(key)) return;
-      const aliases = Array.isArray(e.aliases)
-        ? Array.from(new Set(e.aliases.map((a) => String(a || "").trim().toLowerCase()).filter(Boolean))).slice(0, 6)
+      const incomingAliases = Array.isArray(e.aliases)
+        ? e.aliases.map((a) => stripNuqta(String(a || "").trim()).toLowerCase()).filter(Boolean)
         : [];
+      const hiStripped = stripNuqta(hi);
+      const existing = merged.find(
+        (m) =>
+          (hg && (m.hinglish === hg || m.aliases.includes(hg))) ||
+          (hi && (m.hindi === hi || (hiStripped && stripNuqta(m.hindi) === hiStripped))) ||
+          (ur && m.urdu === ur)
+      );
+      if (existing) {
+        // Enrich saved learned entry with curated spokenHindi / writtenHindi / category / aliases
+        if (!existing.id && e.id) existing.id = e.id;
+        if (!existing.category && category) existing.category = category;
+        if (!existing.writtenHindi && writtenHi) existing.writtenHindi = writtenHi;
+        if (!existing.spokenHindi && spokenHi) existing.spokenHindi = spokenHi;
+        if (!existing.hinglish && hg) existing.hinglish = hg;
+        if (!existing.hindi && hi) existing.hindi = hi;
+        if (!existing.urdu && ur) existing.urdu = ur;
+        incomingAliases.forEach((a) => {
+          if (a && !existing.aliases.includes(a)) existing.aliases.push(a);
+        });
+        if (hg && existing.hinglish !== hg && !existing.aliases.includes(hg)) existing.aliases.push(hg);
+        existing.aliases = existing.aliases.slice(0, 10);
+        return;
+      }
       const rec = {
+        id: e.id || "",
+        category,
         hinglish: hg,
         hindi: hi,
+        writtenHindi: writtenHi,
+        spokenHindi: spokenHi,
         urdu: ur,
-        aliases,
+        aliases: Array.from(new Set(incomingAliases)).slice(0, 10),
         count: Number(e.count || (isLearned ? 3 : 1)),
         learned: Boolean(e.learned || isLearned),
         updatedAt: Number(e.updatedAt || Date.now()),
       };
-      byKey.set(key, rec);
       merged.push(rec);
     };
 
@@ -429,12 +519,21 @@
     if (!raw) return null;
     const low = raw.toLowerCase();
     const stripped = stripNuqta(raw);
+    const strippedLow = stripped.toLowerCase();
     const sorted = [...userLexicon].sort((a, b) => {
       if (a.learned !== b.learned) return a.learned ? -1 : 1;
       return (b.count || 0) - (a.count || 0);
     });
     return (
-      sorted.find((e) => e.hinglish === low || e.hindi === raw || e.urdu === raw) ||
+      sorted.find(
+        (e) =>
+          e.hinglish === low ||
+          e.hindi === raw ||
+          e.writtenHindi === raw ||
+          e.spokenHindi === raw ||
+          e.urdu === raw ||
+          (Array.isArray(e.aliases) && (e.aliases.includes(low) || e.aliases.includes(strippedLow)))
+      ) ||
       sorted.find((e) => stripped && e.hindi && stripNuqta(e.hindi) === stripped) ||
       null
     );
@@ -796,28 +895,49 @@
       return (b.count || 0) - (a.count || 0);
     });
 
+    const categorySpokenTag = (cat) => {
+      if (cat === "schwa") return "Spoken";
+      if (cat === "izafat") return "Izafat";
+      if (cat === "vowel_flow") return "Flow";
+      if (cat === "nuqta") return "Nuqta";
+      return "Spoken";
+    };
+
     const addTripletCandidates = (e) => {
       const tagPrefix = e.learned ? "★ " : "";
+      const spokenTag = categorySpokenTag(e.category);
+      const altWritten = e.writtenHindi && e.writtenHindi !== e.hindi ? e.writtenHindi : "";
+      const altSpoken = e.spokenHindi && e.spokenHindi !== e.hindi ? e.spokenHindi : "";
       if (wordLang === "urdu") {
         if (e.urdu && e.urdu !== word) add(e.urdu, e.learned ? "★ Learned" : "اردو", e.learned, e);
         if (e.hindi) add(e.hindi, `${tagPrefix}हिंदी`, e.learned, e);
+        if (altSpoken) add(altSpoken, spokenTag, false, e);
         if (e.hinglish) add(e.hinglish, `${tagPrefix}Hinglish`, e.learned, e);
       } else if (wordLang === "hinglish") {
         if (activeMode === "urdu") {
           if (e.urdu) add(e.urdu, e.learned ? "★ Learned" : "اردو", e.learned, e);
           if (e.hindi) add(e.hindi, `${tagPrefix}हिंदी`, e.learned, e);
+          if (altSpoken) add(altSpoken, spokenTag, false, e);
           if (e.hinglish && e.hinglish !== low) add(e.hinglish, `${tagPrefix}Hinglish`, e.learned, e);
         } else if (activeMode === "hinglish") {
           if (e.hinglish && e.hinglish !== low) add(e.hinglish, e.learned ? "★ Learned" : "Hinglish", e.learned, e);
           if (e.hindi) add(e.hindi, `${tagPrefix}हिंदी`, e.learned, e);
+          if (altSpoken) add(altSpoken, spokenTag, false, e);
           if (e.urdu) add(e.urdu, `${tagPrefix}اردو`, e.learned, e);
         } else {
-          if (e.hindi) add(e.hindi, e.learned ? "★ Learned" : "हिंदी", e.learned, e);
+          if (e.hindi) add(e.hindi, e.learned ? "★ Learned" : (e.category === "nuqta" ? "Nuqta" : "हिंदी"), e.learned, e);
+          if (altSpoken) add(altSpoken, spokenTag, false, e);
+          if (altWritten && e.category === "nuqta") add(altWritten, "Plain", false, e);
           if (e.urdu) add(e.urdu, `${tagPrefix}اردو`, e.learned, e);
           if (e.hinglish && e.hinglish !== low) add(e.hinglish, `${tagPrefix}Hinglish`, e.learned, e);
         }
       } else {
-        if (e.hindi && e.hindi !== word) add(e.hindi, e.learned ? "★ Learned" : "Nuqta", e.learned, e);
+        if (e.hindi && e.hindi !== word) {
+          const primaryTag = e.learned ? "★ Learned" : (e.category === "nuqta" ? "Nuqta" : "Written");
+          add(e.hindi, primaryTag, e.learned, e);
+        }
+        if (altSpoken && altSpoken !== word) add(altSpoken, spokenTag, false, e);
+        if (altWritten && altWritten !== word && altWritten !== e.hindi) add(altWritten, "Plain", false, e);
         if (e.urdu) add(e.urdu, `${tagPrefix}اردو`, e.learned, e);
         if (e.hinglish) add(e.hinglish, `${tagPrefix}Hinglish`, e.learned, e);
       }
@@ -835,15 +955,21 @@
       return prefixHit || fuzzyHit;
     };
 
-    // Priority 1a: Exact, nuqta-loose & learned-alias matches (learned first!)
+    // Priority 1a: Exact, nuqta-loose, spoken/written form & alias matches (learned first!)
     for (const e of sortedLex) {
       const isExact =
         (e.hinglish && e.hinglish === low) ||
         (e.hindi && e.hindi === word) ||
+        (e.writtenHindi && e.writtenHindi === word) ||
+        (e.spokenHindi && e.spokenHindi === word) ||
         (e.urdu && e.urdu === word);
-      const isNuqtaLoose = wordLang === "hindi" && e.hindi && stripNuqta(e.hindi) === stripped;
-      const isLearnedAlias = e.learned && Array.isArray(e.aliases) && e.aliases.includes(strippedLow);
-      if (isExact || isNuqtaLoose || isLearnedAlias) {
+      const isNuqtaLoose =
+        wordLang === "hindi" &&
+        ((e.hindi && stripNuqta(e.hindi) === stripped) ||
+          (e.writtenHindi && stripNuqta(e.writtenHindi) === stripped));
+      const isAliasHit =
+        Array.isArray(e.aliases) && (e.aliases.includes(low) || e.aliases.includes(strippedLow));
+      if (isExact || isNuqtaLoose || isAliasHit) {
         addTripletCandidates(e);
       }
       if (candidates.length >= 6) break;
@@ -1220,6 +1346,7 @@
     applyLearnedToText,
     learnTriplet,
     getLexicon: () => [...userLexicon],
+    getCuratedLexicon: () => CURATED_POETIC_LEXICON.map((e) => ({ ...e })),
     onScriptModeChanged: (mode) => {
       if (mode === "urdu" || mode === "hindi") {
         activeVkbLang = mode;
