@@ -36,7 +36,7 @@
       }
     }
   </script>
-  <link rel="stylesheet" href="/static/style.css?v=15.2">
+  <link rel="stylesheet" href="/static/style.css?v=15.3">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -212,6 +212,11 @@
               <button type="button" id="scriptModeBtnHinglish" data-script-mode="hinglish" aria-pressed="false" class="script-mode-btn font-mono">Hinglish</button>
             </div>
             <span role="separator" aria-orientation="vertical" class="script-toolbar-sep" aria-hidden="true"></span>
+            <button type="button" id="predictiveToggleBtn" aria-pressed="true" aria-controls="predictiveSuggestionBar"
+              title="Toggle Predictive Words &amp; Spelling Suggestions" class="script-kb-toggle-btn">
+              <span aria-hidden="true">✨</span>
+              <span>Predictive Words</span>
+            </button>
             <button type="button" id="virtualKbToggleBtn" aria-pressed="false" aria-controls="virtualKeyboardDock"
               title="Toggle Hindi / Urdu Virtual Keyboard" class="script-kb-toggle-btn">
               <span aria-hidden="true">⌨️</span>
@@ -222,13 +227,14 @@
 
         <!-- PANEL 1: EXPANDED POEM EDITOR + PREDICTIVE SUGGESTIONS + COLLAPSIBLE VIRTUAL KEYBOARD -->
         <div id="composerTextPanel" class="flex flex-col gap-2.5 flex-1">
-          <!-- Cursor-Based Predictive Word & Spelling Suggestion Bar -->
-          <div id="predictiveSuggestionBar" class="predict-bar hidden" role="region" aria-label="Spelling and transliteration suggestions">
-            <div class="flex items-center gap-1.5 min-w-0 flex-wrap flex-1">
-              <span id="predictActiveWordBadge" class="predict-word-badge">Word</span>
-              <div id="predictChipList" class="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Suggested replacements"></div>
+          <!-- Cursor-Based Predictive Words Bar (Always visible when toggled ON — zero layout jump) -->
+          <div id="predictiveSuggestionBar" class="predict-bar" role="region" aria-label="Predictive Words and Spelling Suggestions">
+            <div class="predict-scroll-track">
+              <span id="predictActiveWordBadge" class="predict-word-badge hidden">Word</span>
+              <span id="predictEmptyHint" class="predict-empty-hint">Place cursor on or select any word for spelling suggestions</span>
+              <div id="predictChipList" class="predict-chip-list" role="group" aria-label="Suggested word replacements"></div>
             </div>
-            <span class="text-[10px] font-mono text-[#785D46] hidden sm:inline shrink-0" title="Keyboard shortcuts">Alt+1–5</span>
+            <span class="text-[10px] font-mono text-[#785D46] hidden md:inline shrink-0 pl-1.5 border-l border-[#C9A370]/60" title="Keyboard shortcuts for top 5 suggestions">Alt+1–5</span>
           </div>
           <p id="editorImeLiveStatus" role="status" aria-live="polite" class="sr-only"></p>
 
@@ -1100,7 +1106,7 @@
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
   <script src="/static/app.js?v=15.4"></script>
-  <script src="/static/editor_keyboard_ime.js?v=1.0"></script>
+  <script src="/static/editor_keyboard_ime.js?v=1.1"></script>
   <script src="/static/publish_ui.js?v=2.2"></script>
 </body>
 </html>

@@ -6,31 +6,39 @@
   "use strict";
 
   const LEXICON_STORAGE_KEY = "mehfil_cross_sync_lexicon_v1";
+  const PREDICT_TOGGLE_KEY = "mehfil_predictive_bar_open_v1";
   const $ = (id) => document.getElementById(id);
 
-  // Curated baseline poetic/nuqta triplets (always merged with user-learned entries)
+  // Curated baseline poetic/nuqta/izafat triplets (merged with user-learned entries)
   const SEED_TRIPLETS = [
-    { hinglish: "khamoshi", hindi: "ख़ामोशी", urdu: "خاموشی" },
-    { hinglish: "ghazal", hindi: "ग़ज़ल", urdu: "غزل" },
     { hinglish: "waqt", hindi: "वक़्त", urdu: "وقت" },
-    { hinglish: "zindagi", hindi: "ज़िंदगी", urdu: "زندگی" },
+    { hinglish: "khamoshi", hindi: "ख़ामोशी", urdu: "خاموشی" },
     { hinglish: "intezaar", hindi: "इंतज़ार", urdu: "انتظار" },
+    { hinglish: "zindagi", hindi: "ज़िंदगी", urdu: "زندگی" },
+    { hinglish: "gham", hindi: "ग़म", urdu: "غم" },
+    { hinglish: "zikr", hindi: "ज़िक्र", urdu: "ذکر" },
+    { hinglish: "khwab", hindi: "ख़्वाब", urdu: "خواب" },
+    { hinglish: "nazm", hindi: "नज़्म", urdu: "نظم" },
+    { hinglish: "qareeb", hindi: "क़रीब", urdu: "قریب" },
+    { hinglish: "lafz", hindi: "लफ़्ज़", urdu: "لفظ" },
+    { hinglish: "guzarish", hindi: "गुज़ारिश", urdu: "گزارش" },
+    { hinglish: "ghazal", hindi: "ग़ज़ल", urdu: "غزل" },
+    { hinglish: "ishq", hindi: "इश्क़", urdu: "عشق" },
+    { hinglish: "mehfil", hindi: "महफ़िल", urdu: "محفل" },
+    { hinglish: "khuda", hindi: "ख़ुदा", urdu: "خدا" },
+    { hinglish: "dard-e-dil", hindi: "दर्द-ए-दिल", urdu: "دردِ دل" },
+    { hinglish: "shab-e-gham", hindi: "शब-ए-ग़म", urdu: "شبِ غم" },
+    { hinglish: "dil-e-nadaan", hindi: "दिल-ए-नादाँ", urdu: "دلِ ناداں" },
     { hinglish: "wafa", hindi: "वफ़ा", urdu: "وفا" },
     { hinglish: "khud", hindi: "ख़ुद", urdu: "خود" },
     { hinglish: "khaas", hindi: "ख़ास", urdu: "خاص" },
     { hinglish: "aaine", hindi: "आइने", urdu: "آئینے" },
-    { hinglish: "aayine", hindi: "आइने", urdu: "آئینے" },
     { hinglish: "chhupna", hindi: "छुपना", urdu: "چھپنا" },
-    { hinglish: "chupna", hindi: "छुपना", urdu: "چھپنا" },
     { hinglish: "chhupi", hindi: "छुपी", urdu: "چھپی" },
     { hinglish: "mohabbat", hindi: "मोहब्बत", urdu: "محبت" },
-    { hinglish: "ishq", hindi: "इश्क़", urdu: "عشق" },
     { hinglish: "dard", hindi: "दर्द", urdu: "درد" },
-    { hinglish: "gham", hindi: "ग़म", urdu: "غم" },
     { hinglish: "raaz", hindi: "राज़", urdu: "راز" },
-    { hinglish: "mehfil", hindi: "महफ़िल", urdu: "محفل" },
     { hinglish: "nazar", hindi: "नज़र", urdu: "نظر" },
-    { hinglish: "khwab", hindi: "ख़्वाब", urdu: "خواب" },
     { hinglish: "sukoon", hindi: "सुकून", urdu: "سکون" },
     { hinglish: "yaad", hindi: "याद", urdu: "یاد" },
     { hinglish: "dil", hindi: "दिल", urdu: "دل" },
@@ -39,18 +47,13 @@
     { hinglish: "husn", hindi: "हुस्न", urdu: "حسن" },
     { hinglish: "alfaaz", hindi: "अल्फ़ाज़", urdu: "الفاظ" },
     { hinglish: "fursat", hindi: "फ़ुर्सत", urdu: "فرصت" },
-    { hinglish: "qareeb", hindi: "क़रीब", urdu: "قریب" },
-    { hinglish: "khuda", hindi: "ख़ुदा", urdu: "خدا" },
-    { hinglish: "zikr", hindi: "ज़िक्र", urdu: "ذکر" },
     { hinglish: "zaroor", hindi: "ज़रूर", urdu: "ضرور" },
     { hinglish: "dastoor", hindi: "दस्तूर", urdu: "دستور" },
     { hinglish: "ghuroor", hindi: "ग़ुरूर", urdu: "غرور" },
     { hinglish: "zidd", hindi: "ज़िद्द", urdu: "ضد" },
     { hinglish: "jigar", hindi: "जिगर", urdu: "جگر" },
     { hinglish: "tanhai", hindi: "तन्हाई", urdu: "تنہائی" },
-    { hinglish: "guzarish", hindi: "गुज़ारिश", urdu: "گزارش" },
     { hinglish: "faqat", hindi: "फ़क़त", urdu: "فقط" },
-    { hinglish: "nazm", hindi: "नज़्म", urdu: "نظم" },
     { hinglish: "aashiq", hindi: "आशिक़", urdu: "عاشق" },
     { hinglish: "taareekh", hindi: "तारीख़", urdu: "تاریخ" },
     { hinglish: "khidmat", hindi: "ख़िदमत", urdu: "خدمت" },
@@ -61,43 +64,48 @@
     { hinglish: "hausla", hindi: "हौसला", urdu: "حوصلہ" },
   ];
 
-  // Common poetic Hindi misspellings / nuqta-stripped variants -> preferred canonical form
+  // Common Hindi/Urdu/Hinglish spelling & nuqta correction hints
   const POETIC_SPELLING_HINTS = {
-    "चुपना": ["छुपना", "छिपना"],
-    "आयिने": ["आइने", "आईने"],
-    "आइने": ["आईने", "आयिने"],
-    "वक्त": ["वक़्त"],
-    "खामोशी": ["ख़ामोशी"],
-    "गजल": ["ग़ज़ल"],
-    "जिंदगी": ["ज़िंदगी", "ज़िन्दगी"],
-    "इंतजार": ["इंतज़ार", "इन्तिज़ार"],
-    "वफा": ["वफ़ा"],
-    "खुद": ["ख़ुद"],
-    "खास": ["ख़ास"],
-    "इश्क": ["इश्क़"],
-    "गम": ["ग़म"],
-    "राज": ["राज़"],
-    "महफिल": ["महफ़िल"],
-    "नजर": ["नज़र"],
-    "ख्वाब": ["ख़्वाब"],
-    "अल्फाज": ["अल्फ़ाज़"],
-    "फुर्सत": ["फ़ुर्सत"],
-    "करीब": ["क़रीब"],
-    "खुदा": ["ख़ुदा"],
-    "जिक्र": ["ज़िक्र"],
-    "जरूर": ["ज़रूर"],
-    "गुरूर": ["ग़ुरूर"],
-    "फकत": ["फ़क़त"],
-    "नज्म": ["नज़्म"],
-    "आशिक": ["आशिक़"],
-    "गुजारिश": ["गुज़ारिश"],
-    "हुस्न": ["हुस्न", "हुस्न-ए-यार"],
-    "मोहब्बत": ["मोहब्बत", "मुहब्बत"],
-    "मैं": ["में", "मैं"],
-    "में": ["मैं", "में"],
-    "है": ["हैं", "है"],
-    "हैं": ["है", "हैं"],
-    "तुम्हारे": ["तुम्हारे", "तुम्हारी"],
+    "वक्त": ["वक़्त", "वक्त", "وقت", "waqt"],
+    "वक़्त": ["वक्त", "وقت", "waqt"],
+    "खामोशी": ["ख़ामोशी", "खामोशी", "خاموشی", "khamoshi"],
+    "इंतजार": ["इंतज़ार", "इन्तिज़ार", "انتظار", "intezaar"],
+    "जिंदगी": ["ज़िंदगी", "ज़िन्दगी", "زندگی", "zindagi"],
+    "गम": ["ग़म", "غم", "gham"],
+    "जिक्र": ["ज़िक्र", "ذکر", "zikr"],
+    "ख्वाब": ["ख़्वाब", "خواب", "khwab"],
+    "नज्म": ["नज़्म", "نظم", "nazm"],
+    "करीब": ["क़रीब", "قریب", "qareeb"],
+    "लफ्ज": ["लफ़्ज़", "لفظ", "lafz"],
+    "गुजारिश": ["गुज़ारिश", "گزارش", "guzarish"],
+    "गजल": ["ग़ज़ल", "غزل", "ghazal"],
+    "इश्क": ["इश्क़", "عشق", "ishq"],
+    "महफिल": ["महफ़िल", "محفل", "mehfil"],
+    "खुदा": ["ख़ुदा", "خدا", "khuda"],
+    "दर्दे-दिल": ["दर्द-ए-दिल", "دردِ دل", "dard-e-dil"],
+    "दर्द-ए-दिल": ["दर्द-ए-दिल", "دردِ دل", "dard-e-dil"],
+    "शबे-गम": ["शब-ए-ग़म", "شبِ غم", "shab-e-gham"],
+    "शब-ए-गम": ["शब-ए-ग़म", "شبِ غم", "shab-e-gham"],
+    "दिल-ए-नादान": ["दिल-ए-नादाँ", "دلِ ناداں", "dil-e-nadaan"],
+    "चुपना": ["छुपना", "छिपना", "چھپنا", "chhupna"],
+    "आयिने": ["आइने", "आईने", "آئینے", "aaine"],
+    "आइने": ["आईने", "آئینے", "aaine"],
+    "वफा": ["वफ़ा", "وفا", "wafa"],
+    "खुद": ["ख़ुद", "خود", "khud"],
+    "खास": ["ख़ास", "خاص", "khaas"],
+    "राज": ["राज़", "راز", "raaz"],
+    "नजर": ["नज़र", "نظر", "nazar"],
+    "अल्फाज": ["अल्फ़ाज़", "الفاظ", "alfaaz"],
+    "फुर्सत": ["फ़ुर्सत", "فرصت", "fursat"],
+    "जरूर": ["ज़रूर", "ضرور", "zaroor"],
+    "गुरूर": ["ग़ुरूर", "غرور", "ghuroor"],
+    "फकत": ["फ़क़त", "فقط", "faqat"],
+    "आशिक": ["आशिक़", "عاشق", "aashiq"],
+    "मोहब्बत": ["मुहब्बत", "محبت", "mohabbat"],
+    "मैं": ["में", "मैं", "میں", "main"],
+    "में": ["मैं", "में", "میں", "mein"],
+    "है": ["हैं", "है", "ہے", "hai"],
+    "हैं": ["है", "हैं", "ہیں", "hain"],
   };
 
   // Virtual Keyboard Layouts
@@ -142,17 +150,180 @@
   ];
 
   const EDITOR_IDS = ["rawInput", "convertedHindiText", "convertedUrduText", "convertedHinglishText"];
-  const WORD_CHAR_RE = /[\u0900-\u097F\u0600-\u06FFA-Za-z0-9'-]/;
+  // Unicode-safe word character matcher:
+  // Includes Devanagari letters + all combining matras/halant/nuqta/anusvara/chandrabindu (\u0900-\u0963, \u0966-\u097F),
+  // Urdu/Arabic letters & diacritics (excluding Urdu punctuation ،؛؟۔), ZWJ/ZWNJ (\u200C-\u200D), Latin/digits/hyphen/apostrophe.
+  const WORD_CHAR_RE = /[\u0900-\u0963\u0966-\u097F\u0610-\u061A\u0620-\u065F\u066E-\u06D3\u06D5-\u06FF\u0750-\u077F\u08A0-\u08FF\u200C\u200DA-Za-z0-9'-]/;
 
   let activeEditorEl = null;
   let activeVkbLang = "hindi";
+  let predictiveEnabled = true;
   let userLexicon = []; // [{ hinglish, hindi, urdu, count, learned, updatedAt }]
   let currentPredictions = [];
-  let currentWordCtx = null; // { el, start, end, word, lang }
+  let currentWordCtx = null; // { el, start, end, word, lineIdx, wordIdx, lang }
   let crossSyncDebounce = null;
 
   // =========================================================================
-  // 1. Persistent Cross-Sync Triplet Lexicon ({ hinglish, hindi, urdu })
+  // 1. Lightweight Client-Side Phonetic & Edit-Distance Helpers (Zero Lag)
+  // =========================================================================
+  function levenshtein(a, b) {
+    const s = String(a || "");
+    const t = String(b || "");
+    const m = s.length;
+    const n = t.length;
+    if (!m) return n;
+    if (!n) return m;
+    if (Math.abs(m - n) > 3) return 4;
+    let prev = new Array(n + 1);
+    let curr = new Array(n + 1);
+    for (let j = 0; j <= n; j++) prev[j] = j;
+    for (let i = 1; i <= m; i++) {
+      curr[0] = i;
+      for (let j = 1; j <= n; j++) {
+        const cost = s[i - 1] === t[j - 1] ? 0 : 1;
+        curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      }
+      const tmp = prev;
+      prev = curr;
+      curr = tmp;
+    }
+    return prev[n];
+  }
+
+  function stripNuqta(s) {
+    // NFD decomposes precomposed Devanagari nuqta letters (क़=U+0958..फ़=U+095E) into base + U+093C
+    return String(s || "").normalize("NFD").replace(/\u093C/g, "").normalize("NFC");
+  }
+
+  // Fast fallback Devanagari -> Roman Hinglish transliterator for unseen words
+  function devanagariToRomanApprox(word) {
+    const cons = {
+      "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "ng",
+      "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "n",
+      "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+      "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+      "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
+      "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh",
+      "ष": "sh", "स": "s", "ह": "h",
+    };
+    const nuqtaCons = { "क": "q", "ख": "kh", "ग": "gh", "ज": "z", "फ": "f", "ड": "r", "ढ": "rh" };
+    const vowels = { "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au" };
+    const matras = { "ा": "a", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo", "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au", "ँ": "n", "ं": "n", "ः": "h" };
+    const chars = Array.from(String(word || "").normalize("NFD"));
+    let out = "";
+    for (let i = 0; i < chars.length; i++) {
+      const ch = chars[i];
+      if (ch === "-") { out += "-"; continue; }
+      if (vowels[ch]) { out += vowels[ch]; continue; }
+      if (cons[ch]) {
+        let base = cons[ch];
+        if (chars[i + 1] === "\u093C") {
+          base = nuqtaCons[ch] || base;
+          i++;
+        }
+        const next = chars[i + 1];
+        if (next === "\u094D") {
+          out += base;
+          i++;
+        } else if (matras[next]) {
+          out += base + matras[next];
+          i++;
+        } else {
+          const isLast = i === chars.length - 1;
+          out += isLast ? base : base + "a";
+        }
+      } else if (matras[ch]) {
+        out += matras[ch];
+      }
+    }
+    return out.trim();
+  }
+
+  // Fast fallback Devanagari -> Urdu script approximation for unseen words
+  function devanagariToUrduApprox(word) {
+    const map = {
+      "क़": "ق", "ख़": "خ", "ग़": "غ", "ज़": "ز", "फ़": "ف", "ड़": "ڑ", "ढ़": "ڑھ",
+      "अ": "ا", "आ": "آ", "इ": "اِ", "ई": "ای", "उ": "اُ", "ऊ": "او", "ए": "اے", "ऐ": "اے", "ओ": "او", "औ": "او",
+      "क": "ک", "ख": "کھ", "ग": "گ", "घ": "گھ", "च": "چ", "छ": "چھ", "ज": "ج", "झ": "جھ",
+      "ट": "ٹ", "ठ": "ٹھ", "ड": "ڈ", "ढ": "ڈھ", "ण": "ن", "त": "ت", "थ": "تھ", "द": "د", "ध": "دھ", "न": "ن",
+      "प": "پ", "फ": "پھ", "ब": "ب", "भ": "بھ", "म": "م", "य": "ی", "र": "ر", "ल": "ل", "व": "و",
+      "श": "ش", "ष": "ش", "स": "س", "ह": "ہ",
+      "ा": "ا", "ि": "", "ी": "ی", "ु": "", "ू": "و", "े": "ے", "ै": "ے", "ो": "و", "ौ": "و", "ं": "ن", "ँ": "ں", "्": "", "-": "ِ ",
+    };
+    const nfc = String(word || "").normalize("NFC");
+    let out = "";
+    for (let i = 0; i < nfc.length; i++) {
+      const pair = nfc.slice(i, i + 2);
+      if (map[pair] !== undefined) {
+        out += map[pair];
+        i++;
+      } else if (map[nfc[i]] !== undefined) {
+        out += map[nfc[i]];
+      }
+    }
+    return out.trim();
+  }
+
+  // Fast fallback Hinglish -> Devanagari syllabic approximation for unseen Roman words
+  function hinglishToDevanagariApprox(word) {
+    const w = String(word || "").toLowerCase().replace(/[^a-z-]/g, "");
+    if (!w) return "";
+    const digraphs = [
+      ["chh", "छ"], ["kh", "ख़"], ["gh", "ग़"], ["sh", "श"], ["ch", "च"],
+      ["th", "थ"], ["dh", "ध"], ["ph", "फ़"], ["bh", "भ"], ["jh", "झ"],
+      ["aa", "आ"], ["ee", "ई"], ["oo", "ऊ"], ["ai", "ऐ"], ["au", "औ"],
+    ];
+    const singles = {
+      a: "अ", i: "इ", u: "उ", e: "ए", o: "ओ",
+      k: "क", q: "क़", g: "ग", c: "क", j: "ज", z: "ज़", t: "त", d: "द",
+      n: "न", p: "प", f: "फ़", b: "ब", m: "म", y: "य", r: "र", l: "ल",
+      v: "व", w: "व", s: "स", h: "ह",
+    };
+    const matraMap = { aa: "ा", a: "", ee: "ी", i: "ि", oo: "ू", u: "ु", ai: "ै", e: "े", au: "ौ", o: "ो" };
+    let out = "";
+    let i = 0;
+    let prevWasCons = false;
+    while (i < w.length) {
+      if (w[i] === "-") { out += "-"; i++; prevWasCons = false; continue; }
+      // Check vowel matra when following a consonant
+      if (prevWasCons) {
+        const v2 = w.slice(i, i + 2);
+        if (matraMap[v2] !== undefined) {
+          out += matraMap[v2];
+          i += 2;
+          prevWasCons = false;
+          continue;
+        }
+        if (matraMap[w[i]] !== undefined) {
+          out += matraMap[w[i]];
+          i += 1;
+          prevWasCons = false;
+          continue;
+        }
+      }
+      let matched = false;
+      for (const [pat, dev] of digraphs) {
+        if (w.startsWith(pat, i)) {
+          out += dev;
+          i += pat.length;
+          prevWasCons = !["aa", "ee", "oo", "ai", "au"].includes(pat);
+          matched = true;
+          break;
+        }
+      }
+      if (matched) continue;
+      const ch = w[i];
+      if (singles[ch]) {
+        out += singles[ch];
+        prevWasCons = !"aiueo".includes(ch);
+      }
+      i++;
+    }
+    return out.trim();
+  }
+
+  // =========================================================================
+  // 2. Persistent Cross-Sync Triplet Lexicon ({ hinglish, hindi, urdu })
   // =========================================================================
   function loadLexicon() {
     let saved = [];
@@ -173,11 +344,15 @@
       if (!hg && !hi && !ur) return;
       const key = `${hg}|${hi}|${ur}`;
       if (byKey.has(key)) return;
+      const aliases = Array.isArray(e.aliases)
+        ? Array.from(new Set(e.aliases.map((a) => String(a || "").trim().toLowerCase()).filter(Boolean))).slice(0, 6)
+        : [];
       const rec = {
         hinglish: hg,
         hindi: hi,
         urdu: ur,
-        count: Number(e.count || (isLearned ? 2 : 1)),
+        aliases,
+        count: Number(e.count || (isLearned ? 3 : 1)),
         learned: Boolean(e.learned || isLearned),
         updatedAt: Number(e.updatedAt || Date.now()),
       };
@@ -212,25 +387,37 @@
     }
   }
 
-  function learnTriplet({ hinglish = "", hindi = "", urdu = "" }) {
+  function learnTriplet({ hinglish = "", hindi = "", urdu = "", alias = "" }) {
     const hg = String(hinglish || "").trim().toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9'-]+$/gi, "");
     const hi = String(hindi || "").trim();
     const ur = String(urdu || "").trim();
+    const rawAlias = String(alias || "").trim();
+    const normAlias = rawAlias ? stripNuqta(rawAlias).toLowerCase() : "";
     if (!hg && !hi && !ur) return null;
 
-    // Update existing matching entry if any field aligns cleanly
+    const hiStripped = stripNuqta(hi);
     let entry = userLexicon.find(
-      (e) => (hg && e.hinglish === hg) || (hi && e.hindi === hi) || (ur && e.urdu === ur)
+      (e) =>
+        (hg && e.hinglish === hg) ||
+        (hi && (e.hindi === hi || (hiStripped && stripNuqta(e.hindi) === hiStripped))) ||
+        (ur && e.urdu === ur) ||
+        (normAlias && Array.isArray(e.aliases) && e.aliases.includes(normAlias))
     );
     if (entry) {
       if (hg) entry.hinglish = hg;
       if (hi) entry.hindi = hi;
       if (ur) entry.urdu = ur;
-      entry.count = (entry.count || 1) + 1;
+      if (!Array.isArray(entry.aliases)) entry.aliases = [];
+      if (normAlias && normAlias !== hg && normAlias !== hiStripped.toLowerCase() && normAlias !== ur && !entry.aliases.includes(normAlias)) {
+        entry.aliases.unshift(normAlias);
+        entry.aliases = entry.aliases.slice(0, 6);
+      }
+      entry.count = (entry.count || 1) + 2;
       entry.learned = true;
       entry.updatedAt = Date.now();
     } else {
-      entry = { hinglish: hg, hindi: hi, urdu: ur, count: 2, learned: true, updatedAt: Date.now() };
+      const aliases = normAlias && normAlias !== hg && normAlias !== hiStripped.toLowerCase() && normAlias !== ur ? [normAlias] : [];
+      entry = { hinglish: hg, hindi: hi, urdu: ur, aliases, count: 3, learned: true, updatedAt: Date.now() };
       userLexicon.unshift(entry);
     }
     saveUserLexicon();
@@ -241,12 +428,16 @@
     const raw = String(word || "").trim();
     if (!raw) return null;
     const low = raw.toLowerCase();
-    // Prioritize user-learned entries first
+    const stripped = stripNuqta(raw);
     const sorted = [...userLexicon].sort((a, b) => {
       if (a.learned !== b.learned) return a.learned ? -1 : 1;
       return (b.count || 0) - (a.count || 0);
     });
-    return sorted.find((e) => e.hinglish === low || e.hindi === raw || e.urdu === raw) || null;
+    return (
+      sorted.find((e) => e.hinglish === low || e.hindi === raw || e.urdu === raw) ||
+      sorted.find((e) => stripped && e.hindi && stripNuqta(e.hindi) === stripped) ||
+      null
+    );
   }
 
   // Called automatically by app.js after /api/transliterate so learned spellings persist!
@@ -268,7 +459,7 @@
       for (let wi = 0; wi < srcWords.length; wi++) {
         const cleanSrc = srcWords[wi].toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9'-]+$/gi, "");
         if (cleanSrc && mapByHg.has(cleanSrc)) {
-          const punctTrail = outWords[wi].match(/[।,.?!،۔؟]+$/)?.[0] || "";
+          const punctTrail = outWords[wi].match(/[।॥,.?!،؛۔؟]+$/)?.[0] || "";
           const learnedWord = mapByHg.get(cleanSrc);
           outWords[wi] = learnedWord.endsWith(punctTrail) ? learnedWord : `${learnedWord}${punctTrail}`;
           changed = true;
@@ -280,8 +471,16 @@
   }
 
   // =========================================================================
-  // 2. Editor Helpers, Cursor Word Extraction & Exact Cursor Insertion
+  // 3. Accurate Unicode Active-Word Detection & Exact Cursor Insertion
   // =========================================================================
+  function detectWordScript(word, fallbackEl) {
+    const s = String(word || "");
+    if (/[\u0600-\u06FF]/.test(s) && !/[\u0900-\u097F]/.test(s)) return "urdu";
+    if (/[\u0900-\u097F]/.test(s)) return "hindi";
+    if (/[A-Za-z]/.test(s)) return "hinglish";
+    return detectEditorLang(fallbackEl);
+  }
+
   function detectEditorLang(el) {
     if (!el) return "hindi";
     if (el.id === "convertedUrduText") return "urdu";
@@ -298,7 +497,6 @@
     if (activeEditorEl && !activeEditorEl.classList.contains("hidden") && activeEditorEl.offsetParent !== null) {
       return activeEditorEl;
     }
-    // Fall back to visible converted textarea if split, else rawInput
     const convertedPane = $("hinglishConvertedPane");
     if (convertedPane && !convertedPane.classList.contains("hidden")) {
       for (const id of ["convertedHindiText", "convertedUrduText", "convertedHinglishText"]) {
@@ -312,32 +510,52 @@
   function getWordAtCursor(el) {
     if (!el) return null;
     const text = el.value || "";
-    const selStart = el.selectionStart ?? text.length;
-    const selEnd = el.selectionEnd ?? selStart;
+    if (!text) return null;
+    const selStart = Math.max(0, Math.min(text.length, el.selectionStart ?? 0));
+    const selEnd = Math.max(selStart, Math.min(text.length, el.selectionEnd ?? selStart));
 
     let start = selStart;
     let end = selEnd;
 
-    // If user selected a span explicitly (single word), use that; otherwise expand around caret
-    if (selStart === selEnd) {
-      while (start > 0 && WORD_CHAR_RE.test(text[start - 1])) start--;
-      while (end < text.length && WORD_CHAR_RE.test(text[end])) end++;
+    if (selStart !== selEnd) {
+      // User highlighted text: trim leading/trailing whitespace & punctuation cleanly
+      while (start < end && !WORD_CHAR_RE.test(text[start])) start++;
+      while (end > start && !WORD_CHAR_RE.test(text[end - 1])) end--;
+      if (start >= end) return null;
+      const selected = text.slice(start, end);
+      if (/\s/.test(selected)) return null;
     } else {
-      const sel = text.slice(selStart, selEnd).trim();
-      if (!sel || /\s/.test(sel)) return null;
+      // Caret inside or right at the boundary of a word: expand to full Unicode word edges
+      if (start > 0 && !WORD_CHAR_RE.test(text[start] || "") && WORD_CHAR_RE.test(text[start - 1])) {
+        // Caret sits right after a word (common right after typing or clicking word end)
+        end = start;
+        while (start > 0 && WORD_CHAR_RE.test(text[start - 1])) start--;
+      } else if (WORD_CHAR_RE.test(text[start] || "")) {
+        while (start > 0 && WORD_CHAR_RE.test(text[start - 1])) start--;
+        while (end < text.length && WORD_CHAR_RE.test(text[end])) end++;
+      } else {
+        return null;
+      }
     }
 
     const word = text.slice(start, end).trim();
     if (!word) return null;
 
-    // Compute line index and word index on that line for cross-sync alignment
     const before = text.slice(0, start);
     const linesBefore = before.split(/\r?\n/);
     const lineIdx = linesBefore.length - 1;
     const linePrefix = linesBefore[lineIdx] || "";
     const wordIdx = linePrefix.trim() ? linePrefix.trim().split(/\s+/).length : 0;
 
-    return { el, start, end, word, lineIdx, wordIdx, lang: detectEditorLang(el) };
+    return {
+      el,
+      start,
+      end,
+      word,
+      lineIdx,
+      wordIdx,
+      lang: detectWordScript(word, el),
+    };
   }
 
   function insertTextAtCursor(textToInsert) {
@@ -367,7 +585,6 @@
     if (start !== end) {
       el.setRangeText("", start, end, "end");
     } else if (start > 0) {
-      // Handle combining nuqta / matra deletion cleanly
       el.setRangeText("", start - 1, start, "end");
     }
     el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -381,7 +598,7 @@
   }
 
   // =========================================================================
-  // 3. Auto Cross-Sync Across Hinglish <-> Hindi <-> Urdu
+  // 4. Auto Cross-Sync Across Hinglish <-> Hindi <-> Urdu
   // =========================================================================
   function replaceWordAtPosition(textarea, lineIdx, wordIdx, newWord) {
     if (!textarea || !newWord) return false;
@@ -389,7 +606,7 @@
     if (lineIdx < 0 || lineIdx >= lines.length) return false;
     const words = lines[lineIdx].trim().split(/\s+/).filter(Boolean);
     if (wordIdx < 0 || wordIdx >= words.length) return false;
-    const punctTrail = words[wordIdx].match(/[।,.?!،۔؟]+$/)?.[0] || "";
+    const punctTrail = words[wordIdx].match(/[।॥,.?!،؛۔؟]+$/)?.[0] || "";
     const cleanNew = newWord.endsWith(punctTrail) ? newWord : `${newWord}${punctTrail}`;
     if (words[wordIdx] === cleanNew) return false;
     words[wordIdx] = cleanNew;
@@ -404,7 +621,7 @@
     if (lineIdx < 0 || lineIdx >= lines.length) return "";
     const words = lines[lineIdx].trim().split(/\s+/).filter(Boolean);
     if (wordIdx < 0 || wordIdx >= words.length) return "";
-    return words[wordIdx].replace(/[।,.?!،۔؟]+$/g, "").trim();
+    return words[wordIdx].replace(/[।॥,.?!،؛۔؟]+$/g, "").trim();
   }
 
   function crossSyncWordEdit(ctx, editedWord) {
@@ -413,38 +630,38 @@
     const hiEl = $("convertedHindiText");
     const urEl = $("convertedUrduText");
 
-    const cleanEdited = editedWord.replace(/[।,.?!،۔؟]+$/g, "").trim();
+    const cleanEdited = editedWord.replace(/[।॥,.?!،؛۔؟]+$/g, "").trim();
     if (!cleanEdited) return;
 
-    const existing = findTripletByWord(cleanEdited);
-    let hgWord = ctx.lang === "hinglish" ? cleanEdited : getWordAtLineIndex(rawEl, ctx.lineIdx, ctx.wordIdx);
-    let hiWord = ctx.lang === "hindi" ? cleanEdited : getWordAtLineIndex(hiEl, ctx.lineIdx, ctx.wordIdx);
-    let urWord = ctx.lang === "urdu" ? cleanEdited : getWordAtLineIndex(urEl, ctx.lineIdx, ctx.wordIdx);
+    const existing = findTripletByWord(cleanEdited) || findTripletByWord(ctx.word);
+    const editedLang = detectWordScript(cleanEdited, ctx.el);
 
-    // Only keep hgWord if it's actually Roman/Hinglish
+    let hgWord = editedLang === "hinglish"
+      ? cleanEdited
+      : (ctx.lang === "hinglish" ? ctx.word : getWordAtLineIndex(rawEl, ctx.lineIdx, ctx.wordIdx));
+    let hiWord = editedLang === "hindi" ? cleanEdited : getWordAtLineIndex(hiEl, ctx.lineIdx, ctx.wordIdx);
+    let urWord = editedLang === "urdu" ? cleanEdited : getWordAtLineIndex(urEl, ctx.lineIdx, ctx.wordIdx);
+
     if (hgWord && !/[A-Za-z]/.test(hgWord)) hgWord = existing?.hinglish || "";
+    if (!hgWord && existing?.hinglish) hgWord = existing.hinglish;
     if (!hiWord && existing?.hindi) hiWord = existing.hindi;
     if (!urWord && existing?.urdu) urWord = existing.urdu;
+    if (!hgWord && hiWord) hgWord = devanagariToRomanApprox(hiWord);
+    if (!urWord && hiWord) urWord = devanagariToUrduApprox(hiWord);
 
-    // Cross-sync sibling panes when split view is active
     const splitOpen = $("hinglishConvertedPane") && !$("hinglishConvertedPane").classList.contains("hidden");
     if (splitOpen) {
-      if (ctx.lang === "hindi" && urEl && existing?.urdu) {
-        replaceWordAtPosition(urEl, ctx.lineIdx, ctx.wordIdx, existing.urdu);
-        urWord = existing.urdu;
-      } else if (ctx.lang === "urdu" && hiEl && existing?.hindi) {
-        replaceWordAtPosition(hiEl, ctx.lineIdx, ctx.wordIdx, existing.hindi);
-        hiWord = existing.hindi;
-      } else if (ctx.lang === "hinglish") {
-        if (hiEl && existing?.hindi) replaceWordAtPosition(hiEl, ctx.lineIdx, ctx.wordIdx, existing.hindi);
-        if (urEl && existing?.urdu) replaceWordAtPosition(urEl, ctx.lineIdx, ctx.wordIdx, existing.urdu);
+      if (editedLang === "hindi" && urEl && urWord) {
+        replaceWordAtPosition(urEl, ctx.lineIdx, ctx.wordIdx, urWord);
+      } else if (editedLang === "urdu" && hiEl && hiWord) {
+        replaceWordAtPosition(hiEl, ctx.lineIdx, ctx.wordIdx, hiWord);
+      } else if (editedLang === "hinglish") {
+        if (hiEl && hiWord) replaceWordAtPosition(hiEl, ctx.lineIdx, ctx.wordIdx, hiWord);
+        if (urEl && urWord) replaceWordAtPosition(urEl, ctx.lineIdx, ctx.wordIdx, urWord);
       }
     }
 
-    // Learn & persist the updated triplet
-    if (hgWord || (hiWord && urWord) || (ctx.lang !== "hinglish" && cleanEdited)) {
-      learnTriplet({ hinglish: hgWord, hindi: hiWord, urdu: urWord });
-    }
+    learnTriplet({ hinglish: hgWord, hindi: hiWord, urdu: urWord, alias: ctx.word !== cleanEdited ? ctx.word : "" });
   }
 
   function scheduleCrossSyncFromEditor(el) {
@@ -458,9 +675,9 @@
   }
 
   // =========================================================================
-  // 4. Cursor-Based Predictive Word & Spelling Suggestions
+  // 5. Instant 3-Tier Predictive Words Engine (4–6 Ranked Candidates)
   // =========================================================================
-  function generateNuqtaAndMatraVariants(word) {
+  function generateHindiVariants(word) {
     const out = [];
     const seen = new Set([word]);
     const push = (w, tag) => {
@@ -470,86 +687,206 @@
       }
     };
 
-    // Curated poetic hints first
-    if (POETIC_SPELLING_HINTS[word]) {
-      POETIC_SPELLING_HINTS[word].forEach((v) => push(v, "Poetic"));
-    }
-
-    // Single-character Hindi nuqta toggles (क↔क़, ख↔ख़, ग↔ग़, ज↔ज़, फ↔फ़, ड↔ड़, ढ↔ढ़)
     const nuqtaPairs = [
       ["क", "क़"], ["ख", "ख़"], ["ग", "ग़"], ["ज", "ज़"], ["फ", "फ़"], ["ड", "ड़"], ["ढ", "ढ़"],
     ];
     for (const [plain, nuqta] of nuqtaPairs) {
-      if (word.includes(nuqta)) {
-        push(word.replace(nuqta, plain), "Nuqta");
-      } else if (word.includes(plain)) {
-        push(word.replace(plain, nuqta), "Nuqta");
-      }
+      if (word.includes(nuqta)) push(word.replace(nuqta, plain), "Nuqta");
+      else if (word.includes(plain)) push(word.replace(plain, nuqta), "Nuqta");
     }
 
-    // Common matra & ch/chh swaps
     if (word.startsWith("चु")) push("छु" + word.slice(2), "Spelling");
     if (word.startsWith("छु")) push("चु" + word.slice(2), "Spelling");
+    if (word.includes("ं")) push(word.replace("ं", "ँ"), "Bindu");
+    else if (word.includes("ँ")) push(word.replace("ँ", "ं"), "Bindu");
     if (word.includes("ि")) push(word.replace("ि", "ी"), "Matra");
     else if (word.includes("ी")) push(word.replace("ी", "ि"), "Matra");
     if (word.includes("ु")) push(word.replace("ु", "ू"), "Matra");
     else if (word.includes("ू")) push(word.replace("ू", "ु"), "Matra");
+    if (word.includes("े")) push(word.replace("े", "ै"), "Matra");
+    else if (word.includes("ै")) push(word.replace("ै", "े"), "Matra");
+    if (word.includes("स")) push(word.replace("स", "श"), "Phonetic");
+    else if (word.includes("श")) push(word.replace("श", "स"), "Phonetic");
+
+    const urApprox = devanagariToUrduApprox(word);
+    if (urApprox) push(urApprox, "اردو");
+    const romApprox = devanagariToRomanApprox(word);
+    if (romApprox) push(romApprox, "Hinglish");
 
     return out;
+  }
+
+  function generateUrduVariants(word) {
+    const out = [];
+    const seen = new Set([word]);
+    const push = (w, tag) => {
+      if (w && !seen.has(w)) {
+        seen.add(w);
+        out.push({ text: w, tag, learned: false });
+      }
+    };
+    const swaps = [
+      ["س", "ص"], ["ص", "س"], ["ز", "ذ"], ["ز", "ض"], ["ز", "ظ"],
+      ["ت", "ط"], ["ط", "ت"], ["ہ", "ح"], ["ح", "ہ"], ["ک", "ق"], ["ق", "ک"],
+      ["ی", "ے"], ["ے", "ی"], ["ن", "ں"], ["ں", "ن"],
+    ];
+    for (const [a, b] of swaps) {
+      if (word.includes(a)) push(word.replace(a, b), "Urdu");
+    }
+    return out;
+  }
+
+  function generateHinglishVariants(word) {
+    const low = word.toLowerCase();
+    const out = [];
+    const seen = new Set([word, low]);
+    const push = (w, tag) => {
+      if (w && !seen.has(w)) {
+        seen.add(w);
+        out.push({ text: w, tag, learned: false });
+      }
+    };
+    const dev = hinglishToDevanagariApprox(low);
+    if (dev) {
+      push(dev, "हिंदी");
+      const ur = devanagariToUrduApprox(dev);
+      if (ur) push(ur, "اردو");
+    }
+    const romSwaps = [
+      ["aa", "a"], ["ee", "i"], ["oo", "u"], ["kh", "k"], ["gh", "g"],
+      ["z", "j"], ["j", "z"], ["f", "ph"], ["q", "k"], ["k", "q"],
+    ];
+    for (const [a, b] of romSwaps) {
+      if (low.includes(a)) push(low.replace(a, b), "Hinglish");
+    }
+    return out;
+  }
+
+  function getActiveScriptMode(fallbackLang) {
+    if ($("scriptModeBtnUrdu")?.getAttribute("aria-pressed") === "true") return "urdu";
+    if ($("scriptModeBtnHinglish")?.getAttribute("aria-pressed") === "true") return "hinglish";
+    if ($("scriptModeBtnHindi")?.getAttribute("aria-pressed") === "true") return "hindi";
+    return fallbackLang || "hindi";
   }
 
   function buildPredictionsForContext(ctx) {
     if (!ctx || !ctx.word) return [];
     const word = ctx.word;
     const low = word.toLowerCase();
-    const targetLang = ctx.lang; // "hindi" | "urdu" | "hinglish"
+    const stripped = stripNuqta(word);
+    const strippedLow = stripped.toLowerCase();
+    const wordLang = ctx.lang; // "hindi" | "urdu" | "hinglish"
+    const activeMode = getActiveScriptMode(wordLang);
     const candidates = [];
     const seen = new Set();
 
     const add = (text, tag, learned, triplet = null) => {
       const clean = String(text || "").trim();
-      if (!clean || clean === word || seen.has(clean)) return;
+      if (!clean || seen.has(clean)) return;
       seen.add(clean);
       candidates.push({ text: clean, tag, learned: Boolean(learned), triplet });
     };
 
-    // Priority 1: Exact & prefix/fuzzy matches from learned & seeded cross-sync lexicon
+    // Priority 1: Learned Cross-Sync Lexicon (sorted: learned first, newest & most-used first)
     const sortedLex = [...userLexicon].sort((a, b) => {
       if (a.learned !== b.learned) return a.learned ? -1 : 1;
+      if (a.learned && b.learned && (b.updatedAt || 0) !== (a.updatedAt || 0)) {
+        return (b.updatedAt || 0) - (a.updatedAt || 0);
+      }
       return (b.count || 0) - (a.count || 0);
     });
 
+    const addTripletCandidates = (e) => {
+      const tagPrefix = e.learned ? "★ " : "";
+      if (wordLang === "urdu") {
+        if (e.urdu && e.urdu !== word) add(e.urdu, e.learned ? "★ Learned" : "اردو", e.learned, e);
+        if (e.hindi) add(e.hindi, `${tagPrefix}हिंदी`, e.learned, e);
+        if (e.hinglish) add(e.hinglish, `${tagPrefix}Hinglish`, e.learned, e);
+      } else if (wordLang === "hinglish") {
+        if (activeMode === "urdu") {
+          if (e.urdu) add(e.urdu, e.learned ? "★ Learned" : "اردو", e.learned, e);
+          if (e.hindi) add(e.hindi, `${tagPrefix}हिंदी`, e.learned, e);
+          if (e.hinglish && e.hinglish !== low) add(e.hinglish, `${tagPrefix}Hinglish`, e.learned, e);
+        } else if (activeMode === "hinglish") {
+          if (e.hinglish && e.hinglish !== low) add(e.hinglish, e.learned ? "★ Learned" : "Hinglish", e.learned, e);
+          if (e.hindi) add(e.hindi, `${tagPrefix}हिंदी`, e.learned, e);
+          if (e.urdu) add(e.urdu, `${tagPrefix}اردو`, e.learned, e);
+        } else {
+          if (e.hindi) add(e.hindi, e.learned ? "★ Learned" : "हिंदी", e.learned, e);
+          if (e.urdu) add(e.urdu, `${tagPrefix}اردو`, e.learned, e);
+          if (e.hinglish && e.hinglish !== low) add(e.hinglish, `${tagPrefix}Hinglish`, e.learned, e);
+        }
+      } else {
+        if (e.hindi && e.hindi !== word) add(e.hindi, e.learned ? "★ Learned" : "Nuqta", e.learned, e);
+        if (e.urdu) add(e.urdu, `${tagPrefix}اردو`, e.learned, e);
+        if (e.hinglish) add(e.hinglish, `${tagPrefix}Hinglish`, e.learned, e);
+      }
+    };
+
+    const matchesPrefixOrFuzzy = (e) => {
+      const prefixHit =
+        (low.length >= 2 && e.hinglish && e.hinglish.startsWith(low)) ||
+        (word.length >= 2 && e.hindi && stripNuqta(e.hindi).startsWith(stripped)) ||
+        (word.length >= 2 && e.urdu && e.urdu.startsWith(word));
+      const fuzzyHit =
+        (wordLang === "hinglish" && low.length >= 3 && e.hinglish && levenshtein(low, e.hinglish) <= 2) ||
+        (wordLang === "hindi" && stripped.length >= 3 && e.hindi && levenshtein(stripped, stripNuqta(e.hindi)) <= 1) ||
+        (wordLang === "urdu" && word.length >= 3 && e.urdu && levenshtein(word, e.urdu) <= 1);
+      return prefixHit || fuzzyHit;
+    };
+
+    // Priority 1a: Exact, nuqta-loose & learned-alias matches (learned first!)
     for (const e of sortedLex) {
-      const exactMatch =
+      const isExact =
         (e.hinglish && e.hinglish === low) ||
         (e.hindi && e.hindi === word) ||
         (e.urdu && e.urdu === word);
-      const strippedHi = e.hindi ? e.hindi.replace(/\u093C/g, "") : "";
-      const nuqtaLooseMatch = targetLang === "hindi" && strippedHi && strippedHi === word.replace(/\u093C/g, "");
-      const prefixMatch =
-        (low.length >= 2 && e.hinglish && e.hinglish.startsWith(low)) ||
-        (word.length >= 2 && e.hindi && e.hindi.startsWith(word)) ||
-        (word.length >= 2 && e.urdu && e.urdu.startsWith(word));
-
-      if (exactMatch || nuqtaLooseMatch || prefixMatch) {
-        const preferred =
-          targetLang === "urdu"
-            ? (e.urdu || e.hindi)
-            : targetLang === "hinglish"
-              ? (e.hindi || e.urdu || e.hinglish)
-              : (e.hindi || e.urdu);
-        const tag = e.learned ? "★ Learned" : (targetLang === "hinglish" ? "हिंदी" : "Nuqta");
-        add(preferred, tag, e.learned, e);
-        if (targetLang === "hinglish" && e.urdu) {
-          add(e.urdu, e.learned ? "★ اردو" : "اردو", e.learned, e);
-        }
+      const isNuqtaLoose = wordLang === "hindi" && e.hindi && stripNuqta(e.hindi) === stripped;
+      const isLearnedAlias = e.learned && Array.isArray(e.aliases) && e.aliases.includes(strippedLow);
+      if (isExact || isNuqtaLoose || isLearnedAlias) {
+        addTripletCandidates(e);
       }
       if (candidates.length >= 6) break;
     }
 
-    // Priority 2: Poetic nuqta & matra variants for Hindi words
-    if (targetLang === "hindi" && candidates.length < 6) {
-      for (const v of generateNuqtaAndMatraVariants(word)) {
+    // Priority 1b: Learned prefix & fuzzy matches (ALWAYS ahead of static hints!)
+    if (candidates.length < 6) {
+      for (const e of sortedLex) {
+        if (!e.learned) break;
+        if (matchesPrefixOrFuzzy(e)) {
+          addTripletCandidates(e);
+        }
+        if (candidates.length >= 6) break;
+      }
+    }
+
+    // Priority 2: Built-in poetic spelling & nuqta hints + baseline seed prefix/fuzzy
+    if (candidates.length < 6 && POETIC_SPELLING_HINTS[word]) {
+      for (const h of POETIC_SPELLING_HINTS[word]) {
+        if (h === word) continue;
+        const t = /[\u0600-\u06FF]/.test(h) ? "اردو" : (/[A-Za-z]/.test(h) ? "Hinglish" : "Poetic");
+        add(h, t, false, findTripletByWord(h));
+        if (candidates.length >= 6) break;
+      }
+    }
+
+    if (candidates.length < 6) {
+      for (const e of sortedLex) {
+        if (e.learned) continue;
+        if (matchesPrefixOrFuzzy(e)) {
+          addTripletCandidates(e);
+        }
+        if (candidates.length >= 6) break;
+      }
+    }
+
+    // Priority 3: Phonetic / orthography / transliteration candidates (works on ANY word!)
+    if (candidates.length < 6) {
+      const fallbacks =
+        wordLang === "urdu"
+          ? generateUrduVariants(word)
+          : (wordLang === "hinglish" ? generateHinglishVariants(word) : generateHindiVariants(word));
+      for (const v of fallbacks) {
         add(v.text, v.tag, false, null);
         if (candidates.length >= 6) break;
       }
@@ -566,19 +903,27 @@
     const el = ctx.el;
     el.focus();
     const replacement = pick.text;
+    const expectedCaret = ctx.start + replacement.length;
+
     if (typeof el.setRangeText === "function") {
       el.setRangeText(replacement, ctx.start, ctx.end, "end");
     } else {
       el.value = el.value.slice(0, ctx.start) + replacement + el.value.slice(ctx.end);
-      const nextPos = ctx.start + replacement.length;
-      el.setSelectionRange(nextPos, nextPos);
+    }
+    if (typeof el.setSelectionRange === "function") {
+      el.setSelectionRange(expectedCaret, expectedCaret);
     }
 
     el.dispatchEvent(new Event("input", { bubbles: true }));
 
-    // Learn & cross-sync the chosen correction
+    // Record chosen spelling into persistent cross-sync lexicon so it appears #1 next time!
     if (pick.triplet) {
-      learnTriplet(pick.triplet);
+      const updated = { ...pick.triplet, alias: ctx.word !== replacement ? ctx.word : "" };
+      const repLang = detectWordScript(replacement, el);
+      if (repLang === "hindi") updated.hindi = replacement;
+      else if (repLang === "urdu") updated.urdu = replacement;
+      else updated.hinglish = replacement;
+      learnTriplet(updated);
     }
     crossSyncWordEdit(ctx, replacement);
     announceStatus(`Replaced ${ctx.word} with ${replacement}`);
@@ -588,11 +933,22 @@
   function renderPredictionBar(ctx, predictions) {
     const bar = $("predictiveSuggestionBar");
     const badge = $("predictActiveWordBadge");
+    const hint = $("predictEmptyHint");
     const list = $("predictChipList");
     if (!bar || !list) return;
 
+    bar.classList.toggle("hidden", !predictiveEnabled);
+    if (!predictiveEnabled) return;
+
+    const clearList = () => {
+      if (typeof list.replaceChildren === "function") list.replaceChildren();
+      else list.innerHTML = "";
+    };
+
     if (!ctx || !predictions.length) {
-      bar.classList.add("hidden");
+      if (badge) badge.classList.add("hidden");
+      if (hint) hint.classList.remove("hidden");
+      clearList();
       currentPredictions = [];
       currentWordCtx = null;
       return;
@@ -600,26 +956,39 @@
 
     currentWordCtx = ctx;
     currentPredictions = predictions;
-    if (badge) badge.textContent = ctx.word;
-    list.innerHTML = "";
+    if (hint) hint.classList.add("hidden");
+    if (badge) {
+      badge.textContent = `Word: ${ctx.word}`;
+      badge.classList.remove("hidden");
+    }
+    clearList();
 
     predictions.forEach((cand, idx) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `predict-chip ${cand.learned ? "predict-chip--learned" : ""} ${/[\u0600-\u06FF]/.test(cand.text) ? "urdu-font" : "poetry-font"}`;
-      btn.title = `Replace "${ctx.word}" with "${cand.text}" (Alt+${idx + 1})`;
-      btn.innerHTML = `<span>${cand.text}</span><span class="predict-chip-tag">${cand.tag}</span>`;
+      const isUrdu = /[\u0600-\u06FF]/.test(cand.text);
+      btn.className = `predict-chip ${cand.learned ? "predict-chip--learned" : ""} ${isUrdu ? "urdu-font" : "poetry-font"}`;
+      btn.title = `Replace "${ctx.word}" with "${cand.text}"${idx < 5 ? ` (Alt+${idx + 1})` : ""}`;
+      const wordSpan = document.createElement("span");
+      wordSpan.textContent = cand.text;
+      const tagSpan = document.createElement("span");
+      tagSpan.className = "predict-chip-tag";
+      tagSpan.textContent = cand.tag;
+      btn.appendChild(wordSpan);
+      btn.appendChild(tagSpan);
       btn.addEventListener("mousedown", (e) => e.preventDefault());
       btn.addEventListener("click", () => applyPrediction(idx));
       list.appendChild(btn);
     });
-
-    bar.classList.remove("hidden");
   }
 
   function refreshPredictionsForEditor(el) {
+    if (!predictiveEnabled) return;
     const target = el || getActiveEditor();
-    if (!target) return;
+    if (!target) {
+      renderPredictionBar(null, []);
+      return;
+    }
     const ctx = getWordAtCursor(target);
     if (!ctx) {
       renderPredictionBar(null, []);
@@ -629,8 +998,20 @@
     renderPredictionBar(ctx, preds);
   }
 
+  function setPredictiveEnabled(isOn) {
+    predictiveEnabled = Boolean(isOn);
+    const btn = $("predictiveToggleBtn");
+    const bar = $("predictiveSuggestionBar");
+    if (btn) btn.setAttribute("aria-pressed", predictiveEnabled ? "true" : "false");
+    if (bar) bar.classList.toggle("hidden", !predictiveEnabled);
+    try {
+      localStorage.setItem(PREDICT_TOGGLE_KEY, predictiveEnabled ? "1" : "0");
+    } catch {}
+    if (predictiveEnabled) refreshPredictionsForEditor(getActiveEditor());
+  }
+
   // =========================================================================
-  // 5. Collapsible Hindi & Urdu Virtual Keyboard Renderer
+  // 6. Collapsible Hindi & Urdu Virtual Keyboard Renderer
   // =========================================================================
   function renderVirtualKeyboard(lang) {
     activeVkbLang = lang === "urdu" ? "urdu" : "hindi";
@@ -659,7 +1040,6 @@
         k.className = `vkb-key ${row.cls}`;
         k.textContent = ch;
         k.setAttribute("aria-label", `Insert ${ch}`);
-        // Prevent focus theft so textarea caret never moves
         k.addEventListener("mousedown", (e) => e.preventDefault());
         k.addEventListener("click", () => insertTextAtCursor(ch));
         grid.appendChild(k);
@@ -668,7 +1048,6 @@
       container.appendChild(sec);
     });
 
-    // Bottom Action Row (Space, Backspace, New Line)
     const actRow = document.createElement("div");
     actRow.className = "vkb-keys-grid pt-1";
     const actions = [
@@ -700,34 +1079,29 @@
   }
 
   // =========================================================================
-  // 6. Single-Row Script Switcher Controller (Hindi | Urdu | Hinglish)
+  // 7. Single-Row Script Switcher Controller (Hindi | Urdu | Hinglish)
   // =========================================================================
   function handleScriptModeClick(mode) {
     const rawEl = $("rawInput");
     const rawVal = rawEl ? rawEl.value.trim() : "";
 
-    // Always sync active target mode in app.js
     if (typeof window.setHinglishReciteTarget === "function") {
       window.setHinglishReciteTarget(mode);
     }
 
-    // Auto-match virtual keyboard layout to selected script
-    if (mode === "urdu") {
-      renderVirtualKeyboard("urdu");
-    } else if (mode === "hindi") {
-      renderVirtualKeyboard("hindi");
-    }
+    if (mode === "urdu") renderVirtualKeyboard("urdu");
+    else if (mode === "hindi") renderVirtualKeyboard("hindi");
 
-    // If user clicked Hinglish on empty/non-Hinglish text, focus rawInput cleanly so they can type Roman Hinglish
     if (mode === "hinglish" && rawEl) {
       rawEl.dir = "ltr";
       rawEl.classList.remove("poetry-editor-urdu");
+      activeEditorEl = rawEl;
       rawEl.focus();
+      refreshPredictionsForEditor(rawEl);
       announceStatus("Hinglish mode active");
       return;
     }
 
-    // If raw text is Roman Hinglish, ensure live conversion is up to date & focus the converted editor
     if (rawVal && typeof window.isHinglishInputText === "function" && window.isHinglishInputText(rawVal)) {
       if (typeof window.transliterateHinglishNow === "function") {
         window.transliterateHinglishNow(rawVal);
@@ -736,17 +1110,18 @@
       if (targetBox && !targetBox.classList.contains("hidden")) {
         activeEditorEl = targetBox;
         targetBox.focus();
+        refreshPredictionsForEditor(targetBox);
       }
     } else if (rawEl) {
       rawEl.dir = mode === "urdu" ? "rtl" : "auto";
       rawEl.classList.toggle("poetry-editor-urdu", mode === "urdu");
       activeEditorEl = rawEl;
       rawEl.focus();
+      refreshPredictionsForEditor(rawEl);
     }
     announceStatus(`${mode === "urdu" ? "Urdu" : "Hindi"} script active`);
   }
 
-  // Toolbar roving-tabindex fallback when native `focusgroup` is unsupported (Modern Web Guidance)
   function initToolbarFocusFallback() {
     const bar = $("scriptModeToolbar");
     if (!bar || "focusGroup" in HTMLElement.prototype) return;
@@ -775,26 +1150,20 @@
   }
 
   // =========================================================================
-  // 7. Wire Events & Public Cross-Sync API
+  // 8. Wire Events & Public Cross-Sync API
   // =========================================================================
   function bindEditorEvents() {
     EDITOR_IDS.forEach((id) => {
       const el = $(id);
       if (!el) return;
-      el.addEventListener("focus", () => {
-        activeEditorEl = el;
-        refreshPredictionsForEditor(el);
-      });
-      el.addEventListener("click", () => {
-        activeEditorEl = el;
-        refreshPredictionsForEditor(el);
+      ["focus", "click", "mouseup", "select"].forEach((evName) => {
+        el.addEventListener(evName, () => {
+          activeEditorEl = el;
+          refreshPredictionsForEditor(el);
+        });
       });
       el.addEventListener("keyup", (e) => {
         if (e.isComposing || e.keyCode === 229) return;
-        activeEditorEl = el;
-        refreshPredictionsForEditor(el);
-      });
-      el.addEventListener("select", () => {
         activeEditorEl = el;
         refreshPredictionsForEditor(el);
       });
@@ -805,7 +1174,7 @@
         }
         refreshPredictionsForEditor(el);
       });
-      // IME-safe Alt+1..Alt+5 quick accept for predictive chips
+      // IME-safe Alt+1..Alt+5 quick accept for top 5 visible predictive chips
       el.addEventListener("keydown", (e) => {
         if (e.isComposing || e.keyCode === 229) return;
         if (e.altKey && !e.ctrlKey && !e.metaKey && e.key >= "1" && e.key <= "5") {
@@ -818,14 +1187,25 @@
       });
     });
 
-    // Single unified script switcher buttons
+    // Catch mobile touch / keyboard selection changes immediately
+    document.addEventListener("selectionchange", () => {
+      const ae = document.activeElement;
+      if (ae && EDITOR_IDS.includes(ae.id)) {
+        activeEditorEl = ae;
+        refreshPredictionsForEditor(ae);
+      }
+    });
+
     ["scriptModeBtnHindi", "scriptModeBtnUrdu", "scriptModeBtnHinglish"].forEach((id) => {
       const btn = $(id);
       if (!btn) return;
       btn.addEventListener("click", () => handleScriptModeClick(btn.dataset.scriptMode || "hindi"));
     });
 
-    // Virtual Keyboard toggle & tabs
+    $("predictiveToggleBtn")?.addEventListener("click", () => {
+      setPredictiveEnabled(!predictiveEnabled);
+    });
+
     $("virtualKbToggleBtn")?.addEventListener("click", () => {
       const dock = $("virtualKeyboardDock");
       const openNow = dock ? dock.classList.contains("hidden") : false;
@@ -851,8 +1231,15 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     loadLexicon();
+    try {
+      const savedToggle = localStorage.getItem(PREDICT_TOGGLE_KEY);
+      predictiveEnabled = savedToggle === null ? true : savedToggle === "1";
+    } catch {
+      predictiveEnabled = true;
+    }
     bindEditorEvents();
     initToolbarFocusFallback();
     renderVirtualKeyboard("hindi");
+    setPredictiveEnabled(predictiveEnabled);
   });
 })();
