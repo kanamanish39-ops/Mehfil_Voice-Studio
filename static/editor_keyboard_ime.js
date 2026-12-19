@@ -938,10 +938,27 @@
               .filter(([vk, vv]) => vk && vv)
           )
         : {};
-      const hasPerVoice = Object.keys(rawPerVoice).length > 0;
+      const rawPerVoiceModes = (e.perVoiceModes && typeof e.perVoiceModes === "object" && !Array.isArray(e.perVoiceModes))
+        ? Object.fromEntries(
+            Object.entries(e.perVoiceModes)
+              .map(([vk, vv]) => [String(vk || "").trim(), String(vv || "").trim()])
+              .filter(([vk, vv]) => vk && ["nuqta", "syllable_break", "ipa", "soft_breath"].includes(vv))
+          )
+        : {};
+      const pronMode = ["nuqta", "syllable_break", "ipa", "soft_breath"].includes(String(e.pronunciationMode || ""))
+        ? String(e.pronunciationMode)
+        : "nuqta";
+      const seedMeta = typeof window.findPoeticPronunciationSeed === "function"
+        ? window.findPoeticPronunciationSeed(hi || hg)
+        : null;
+      const sylFallback = String(e.syllableBreakFallback || (seedMeta && seedMeta.syllableBreakFallback) || "").trim();
+      const ipaVal = String(e.ipa || (seedMeta && seedMeta.ipa) || "").trim();
+      const softBreath = Boolean(e.softBreathAfter || pronMode === "soft_breath" || (seedMeta && seedMeta.softBreathAfter));
+      const hasPerVoice = Object.keys(rawPerVoice).length > 0 || Object.keys(rawPerVoiceModes).length > 0;
       const pronTaught = Boolean(
         e.pronunciationTaught ||
         hasPerVoice ||
+        pronMode !== "nuqta" ||
         (isLearned && spokenHi && hi && spokenHi !== hi)
       );
       if (!hg && !hi && !ur) return;
@@ -967,9 +984,17 @@
         if (!existing.hindi && hi) existing.hindi = hi;
         if (!existing.urdu && ur) existing.urdu = ur;
         if (!existing.perVoiceOverrides || typeof existing.perVoiceOverrides !== "object") existing.perVoiceOverrides = {};
+        if (!existing.perVoiceModes || typeof existing.perVoiceModes !== "object") existing.perVoiceModes = {};
         Object.entries(rawPerVoice).forEach(([vk, vv]) => {
           if (!existing.perVoiceOverrides[vk]) existing.perVoiceOverrides[vk] = vv;
         });
+        Object.entries(rawPerVoiceModes).forEach(([vk, vv]) => {
+          if (!existing.perVoiceModes[vk]) existing.perVoiceModes[vk] = vv;
+        });
+        if (!existing.syllableBreakFallback && sylFallback) existing.syllableBreakFallback = sylFallback;
+        if (!existing.ipa && ipaVal) existing.ipa = ipaVal;
+        if (!existing.pronunciationMode && pronMode) existing.pronunciationMode = pronMode;
+        if (softBreath && !existing.softBreathAfter) existing.softBreathAfter = true;
         if (pronTaught) existing.pronunciationTaught = true;
         incomingAliases.forEach((a) => {
           if (a && !existing.aliases.includes(a)) existing.aliases.push(a);
@@ -985,8 +1010,13 @@
         hindi: hi,
         writtenHindi: writtenHi,
         spokenHindi: spokenHi || hi,
+        syllableBreakFallback: sylFallback,
+        ipa: ipaVal,
+        softBreathAfter: softBreath,
+        pronunciationMode: pronMode,
         urdu: ur,
         perVoiceOverrides: rawPerVoice,
+        perVoiceModes: rawPerVoiceModes,
         pronunciationTaught: pronTaught,
         aliases: Array.from(new Set(incomingAliases)).slice(0, 10),
         count: Number(e.count || (isLearned ? 3 : 1)),
@@ -1045,10 +1075,24 @@
     if (pronBadge) pronBadge.textContent = String(pronCount);
   }
 
-  function teachPronunciation({ displayWord = "", spokenHindi = "", voiceId = "", scope = "all", hinglish = "", urdu = "" }) {
+  function teachPronunciation({
+    displayWord = "",
+    spokenHindi = "",
+    voiceId = "",
+    scope = "all",
+    hinglish = "",
+    urdu = "",
+    mode = "nuqta",
+    syllableBreakFallback = "",
+    ipa = "",
+    softBreathAfter = false,
+  }) {
     const disp = String(displayWord || "").trim().normalize("NFC");
     const spoken = String(spokenHindi || "").trim().normalize("NFC");
     const vid = String(voiceId || "").trim();
+    const safeMode = ["nuqta", "syllable_break", "ipa", "soft_breath"].includes(String(mode || ""))
+      ? String(mode)
+      : "nuqta";
     if (!disp || !spoken) return null;
 
     const dispLang = detectWordScript(disp, activeEditorEl);
@@ -1056,6 +1100,9 @@
     const urIn = String(urdu || "").trim();
     const dispLow = disp.toLowerCase();
     const dispStripped = stripNuqta(disp);
+    const seedMeta = typeof window.findPoeticPronunciationSeed === "function"
+      ? window.findPoeticPronunciationSeed(disp)
+      : null;
 
     let entry = userLexicon.find(
       (e) =>
@@ -1066,19 +1113,28 @@
         (dispLang === "hindi" && e.hindi && stripNuqta(e.hindi) === dispStripped)
     );
 
+    const effSyl = String(syllableBreakFallback || (seedMeta && seedMeta.syllableBreakFallback) || (safeMode === "syllable_break" ? spoken : "")).trim();
+    const effIpa = String(ipa || (seedMeta && seedMeta.ipa) || "").trim();
+    const effBreath = Boolean(softBreathAfter || safeMode === "soft_breath");
+
     if (!entry) {
       const autoHi = dispLang === "hindi" ? disp : (dispLang === "hinglish" ? hinglishToDevanagariApprox(dispLow) : "");
       const autoHg = hgIn || (dispLang === "hinglish" ? dispLow : (autoHi ? devanagariToRomanApprox(autoHi) : ""));
       const autoUr = urIn || (dispLang === "urdu" ? disp : (autoHi ? devanagariToUrduApprox(autoHi) : ""));
       entry = {
         id: `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-        category: "taught",
+        category: (seedMeta && seedMeta.category) || "taught",
         hinglish: autoHg,
         hindi: dispLang === "hindi" ? disp : (autoHi || disp),
         writtenHindi: dispLang === "hindi" ? disp : "",
         urdu: autoUr,
         spokenHindi: scope === "voice" && vid ? (autoHi || disp) : spoken,
+        syllableBreakFallback: effSyl,
+        ipa: effIpa,
+        softBreathAfter: effBreath,
+        pronunciationMode: scope === "voice" && vid ? "nuqta" : safeMode,
         perVoiceOverrides: {},
+        perVoiceModes: {},
         pronunciationTaught: true,
         aliases: [],
         count: 4,
@@ -1088,9 +1144,12 @@
       userLexicon.unshift(entry);
     } else {
       if (!entry.perVoiceOverrides || typeof entry.perVoiceOverrides !== "object") entry.perVoiceOverrides = {};
+      if (!entry.perVoiceModes || typeof entry.perVoiceModes !== "object") entry.perVoiceModes = {};
       if (!Array.isArray(entry.aliases)) entry.aliases = [];
       if (hgIn && !entry.hinglish) entry.hinglish = hgIn;
       if (urIn && !entry.urdu) entry.urdu = urIn;
+      if (effSyl) entry.syllableBreakFallback = effSyl;
+      if (effIpa) entry.ipa = effIpa;
       if (dispLang === "hindi" && entry.hindi !== disp && !entry.writtenHindi) entry.writtenHindi = disp;
       const aliasNorm = stripNuqta(disp).toLowerCase();
       if (aliasNorm && aliasNorm !== entry.hinglish && aliasNorm !== stripNuqta(entry.hindi).toLowerCase() && !entry.aliases.includes(aliasNorm)) {
@@ -1105,11 +1164,17 @@
 
     if (scope === "voice" && vid) {
       entry.perVoiceOverrides[vid] = spoken;
+      entry.perVoiceModes[vid] = safeMode;
     } else {
       entry.spokenHindi = spoken;
-      // Clear stale identical per-voice override for current voice if user switched to global
+      entry.pronunciationMode = safeMode;
+      entry.softBreathAfter = effBreath;
+      if (safeMode === "syllable_break") entry.syllableBreakFallback = spoken;
       if (vid && entry.perVoiceOverrides && entry.perVoiceOverrides[vid]) {
         delete entry.perVoiceOverrides[vid];
+      }
+      if (vid && entry.perVoiceModes && entry.perVoiceModes[vid]) {
+        delete entry.perVoiceModes[vid];
       }
     }
 
@@ -1151,21 +1216,39 @@
 
   function resolveSpokenForWord(word, voiceId = "") {
     const raw = String(word || "").trim().normalize("NFC");
-    if (!raw) return { spoken: "", source: "none", entry: null };
+    if (!raw) return { spoken: "", mode: "nuqta", ipa: "", source: "none", entry: null };
     const vid = String(voiceId || "").trim();
     const entry = findTripletByWord(raw);
+    const seedMeta = typeof window.findPoeticPronunciationSeed === "function"
+      ? window.findPoeticPronunciationSeed(raw)
+      : null;
     if (entry) {
+      const pvMode = (vid && entry.perVoiceModes && entry.perVoiceModes[vid]) || "";
+      const effMode = pvMode || entry.pronunciationMode || (seedMeta && seedMeta.softBreathAfter ? "soft_breath" : "nuqta");
+      const effIpa = entry.ipa || (seedMeta && seedMeta.ipa) || "";
       if (vid && entry.perVoiceOverrides && entry.perVoiceOverrides[vid]) {
-        return { spoken: entry.perVoiceOverrides[vid], source: "per_voice_override", entry };
+        return { spoken: entry.perVoiceOverrides[vid], mode: effMode, ipa: effIpa, source: "per_voice_override", entry };
       }
       if (entry.pronunciationTaught && entry.spokenHindi) {
-        return { spoken: entry.spokenHindi, source: "learned_global", entry };
+        const outSp = effMode === "syllable_break"
+          ? (entry.syllableBreakFallback || entry.spokenHindi)
+          : entry.spokenHindi;
+        return { spoken: outSp, mode: effMode, ipa: effIpa, source: "learned_global", entry };
       }
       if (entry.spokenHindi) {
-        return { spoken: entry.spokenHindi, source: `curated_${entry.category || "seed"}`, entry };
+        return { spoken: entry.spokenHindi, mode: effMode, ipa: effIpa, source: `curated_${entry.category || "seed"}`, entry };
       }
     }
-    return { spoken: raw, source: "display", entry: entry || null };
+    if (seedMeta) {
+      return {
+        spoken: seedMeta.spokenHindi,
+        mode: seedMeta.softBreathAfter ? "soft_breath" : "nuqta",
+        ipa: seedMeta.ipa || "",
+        source: `seed_${seedMeta.category}`,
+        entry: seedMeta,
+      };
+    }
+    return { spoken: raw, mode: "nuqta", ipa: "", source: "display", entry: entry || null };
   }
 
   function exportPronunciationsJson() {
@@ -1175,7 +1258,12 @@
       hindi: e.writtenHindi || e.hindi || "",
       urdu: e.urdu || "",
       spokenHindi: e.spokenHindi || e.hindi || "",
+      syllableBreakFallback: e.syllableBreakFallback || "",
+      ipa: e.ipa || "",
+      softBreathAfter: Boolean(e.softBreathAfter),
+      pronunciationMode: e.pronunciationMode || "nuqta",
       perVoiceOverrides: e.perVoiceOverrides || {},
+      perVoiceModes: e.perVoiceModes || {},
       updatedAt: e.updatedAt || Date.now(),
     }));
     return JSON.stringify(items, null, 2);

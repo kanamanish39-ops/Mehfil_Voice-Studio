@@ -80,14 +80,18 @@
   };
 
   const AUDITION_MODE_KEY = "mehfil_audition_mode_v1";
+  const VALID_TTS_MODES = ["nuqta", "syllable_break", "ipa", "soft_breath"];
+  const TRAILING_PUNCT_RE = /^\s*[।॥,.?!;:—–\-،؛۔؟]/;
   let teachActiveWord = "";
   let teachActiveCtx = null;
   let teachScope = "all"; // "all" | "voice"
+  let teachMode = "nuqta"; // "nuqta" | "syllable_break" | "ipa" | "soft_breath"
   let auditionMode = "line"; // "word" | "line" (In Line default for poetic flow comparison)
   let auditionAudio = null;
   let activeAuditionReqSeq = 0;
   let activeAuditionAbort = null;
   let activeAuditionChipEl = null;
+  let activeRefReqSeq = 0;
   let activeSpeechRec = null;
   let isListeningMic = false;
   let confirmHideTimer = null;
@@ -212,15 +216,34 @@
       writtenHindi: e.writtenHindi || "",
       urdu: e.urdu || "",
       spokenHindi: e.spokenHindi || e.hindi || "",
+      syllableBreakFallback: e.syllableBreakFallback || "",
+      ipa: e.ipa || "",
+      softBreathAfter: Boolean(e.softBreathAfter),
+      pronunciationMode: e.pronunciationMode || "nuqta",
       perVoiceOverrides: e.perVoiceOverrides || {},
+      perVoiceModes: e.perVoiceModes || {},
       pronunciationTaught: Boolean(e.pronunciationTaught),
       aliases: Array.isArray(e.aliases) ? e.aliases : [],
       updatedAt: e.updatedAt || Date.now(),
     }));
   }
 
+  function autoSyllableBreak(word) {
+    const w = nfc(word);
+    if (!w || w.includes("-") || w.includes(" ") || w.length < 4) return w;
+    let mid = Math.max(2, Math.floor(w.length / 2));
+    while (mid < w.length && w[mid] >= "\u0901" && w[mid] <= "\u0963" && !(w[mid] >= "\u0904" && w[mid] <= "\u0939")) {
+      mid++;
+    }
+    return mid >= w.length ? w : `${w.slice(0, mid)}-${w.slice(mid)}`;
+  }
+
+  function stripNuqtaSimple(s) {
+    return String(s || "").normalize("NFD").replace(/\u093C/g, "").normalize("NFC");
+  }
+
   // =========================================================================
-  // 1. Pre-Synthesis Pronunciation Engine (Display-Preserving, Longest-First)
+  // 1. Pre-Synthesis 3-Mode Pronunciation Engine (Nuqta / Syllable / IPA / Breath)
   // =========================================================================
   function applyPronunciationRules(displayText, voiceId = "", lexiconEntries = null, options = {}) {
     const original = String(displayText || "");
@@ -236,64 +259,120 @@
 
     const provider = options.provider || "plain"; // "plain" | "ssml"
     const includeCurated = options.includeCuratedDefaults !== false;
+    const forcedMode = VALID_TTS_MODES.includes(options.forcedMode) ? options.forcedMode : null;
+    if (options.rawBaseline) {
+      const flat = stripNuqtaSimple(original);
+      return {
+        displayText: original,
+        spokenText: provider === "ssml" ? escapeXml(flat) : flat,
+        plainText: flat,
+        ssmlText: escapeXml(flat),
+        appliedRules: [{ display: "raw_baseline", spoken: "nuqta_stripped", source: "calibration_raw" }],
+      };
+    }
+
     const vid = String(voiceId || "").trim();
     const urduVoice = isUrduVoice(vid);
     const entries = Array.isArray(lexiconEntries) ? lexiconEntries : getActivePronunciationLexicon();
 
     const bestByKey = new Map();
-    const register = (key, spoken, source, priority) => {
+    const register = (key, spoken, source, priority, meta = {}) => {
       const k = nfc(key);
       const sp = nfc(spoken);
       if (!k || !sp) return;
       const lookup = isLatinOnly(k) ? k.toLowerCase() : k;
       const prev = bestByKey.get(lookup);
       if (!prev || priority < prev.priority) {
-        bestByKey.set(lookup, { key: k, spoken: sp, source, priority });
+        const mode = forcedMode || (VALID_TTS_MODES.includes(meta.mode) ? meta.mode : "nuqta");
+        bestByKey.set(lookup, {
+          key: k,
+          spoken: sp,
+          source,
+          priority,
+          mode,
+          syllableFallback: nfc(meta.syllableFallback || ""),
+          ipa: nfc(meta.ipa || ""),
+          softBreathAfter: Boolean(meta.softBreathAfter) || mode === "soft_breath",
+        });
       }
     };
 
     const extractKeys = (e) => {
       const out = [];
-      ["hindi", "writtenHindi", "urdu", "hinglish", "word", "match"].forEach((f) => {
+      ["hindi", "displayHindi", "writtenHindi", "urdu", "hinglish", "word", "match"].forEach((f) => {
         const v = nfc(e[f]);
         if (v && !out.includes(v)) out.push(v);
       });
-      if (Array.isArray(e.aliases)) {
-        e.aliases.forEach((a) => {
-          const v = nfc(a);
-          if (v && !out.includes(v)) out.push(v);
-        });
-      }
+      ["aliases", "wrongHindi", "hinglishVariants"].forEach((lf) => {
+        if (Array.isArray(e[lf])) {
+          e[lf].forEach((a) => {
+            const v = nfc(a);
+            if (v && !out.includes(v)) out.push(v);
+          });
+        }
+      });
       return out;
     };
 
-    // Priority 1 (perVoiceOverrides[voiceId]) & Priority 2 (global spokenHindi)
+    // Priority 1 (perVoiceOverrides / perVoiceModes) & Priority 2 (global taught spokenHindi / mode)
     entries.forEach((e) => {
       if (!e || typeof e !== "object") return;
       const keys = extractKeys(e);
       if (!keys.length) return;
+      const seedRef = typeof window.findPoeticPronunciationSeed === "function"
+        ? window.findPoeticPronunciationSeed(e.hindi || e.hinglish || keys[0])
+        : null;
       const pv = (e.perVoiceOverrides && typeof e.perVoiceOverrides === "object") ? e.perVoiceOverrides : {};
+      const pvModes = (e.perVoiceModes && typeof e.perVoiceModes === "object") ? e.perVoiceModes : {};
       const voiceOverride = vid && pv[vid] ? nfc(pv[vid]) : "";
+      const voiceMode = vid && VALID_TTS_MODES.includes(pvModes[vid]) ? pvModes[vid] : "";
+      const effMode = voiceMode || (VALID_TTS_MODES.includes(e.pronunciationMode) ? e.pronunciationMode : "nuqta");
       const globalSpoken = nfc(e.spokenHindi || e.pronunciation || "");
+      const meta = {
+        mode: effMode,
+        syllableFallback: e.syllableBreakFallback || (seedRef && seedRef.syllableBreakFallback) || "",
+        ipa: e.ipa || (seedRef && seedRef.ipa) || "",
+        softBreathAfter: Boolean(e.softBreathAfter || effMode === "soft_breath" || (seedRef && seedRef.softBreathAfter)),
+      };
       const isUserTaught = Boolean(
         voiceOverride ||
+        voiceMode ||
         e.pronunciationTaught ||
         e.learned ||
+        effMode !== "nuqta" ||
         (globalSpoken && globalSpoken !== nfc(e.hindi || ""))
       );
-      if (voiceOverride) {
-        keys.forEach((k) => register(k, voiceOverride, "per_voice_override", 1));
+      if (voiceOverride || voiceMode) {
+        const sp = voiceOverride || globalSpoken || nfc(e.hindi || "");
+        keys.forEach((k) => register(k, sp, "per_voice_override", 1, meta));
       } else if (globalSpoken && isUserTaught) {
         keys.forEach((k) => {
           if (urduVoice && isUrduScript(k) && isDevanagari(globalSpoken) && !e.pronunciationTaught) return;
-          register(k, globalSpoken, "learned_global", 2);
+          register(k, globalSpoken, "learned_global", 2, meta);
         });
       }
     });
 
-    // Priority 3: Built-in curated nuqta + smooth izafat rules
+    // Priority 3: Built-in POETIC_PRONUNCIATION_SEED + Smooth Izafat rules
     if (includeCurated && !urduVoice) {
-      CURATED_RULES.forEach((r) => register(r.match, r.spokenHindi, `curated_${r.category}`, 3));
+      CURATED_RULES.forEach((r) => register(r.match, r.spokenHindi, `curated_${r.category}`, 3, { mode: "nuqta" }));
+      const seedList = Array.isArray(window.MEHFIL_POETIC_PRONUNCIATION_SEED) ? window.MEHFIL_POETIC_PRONUNCIATION_SEED : [];
+      seedList.forEach((seed) => {
+        const allKeys = [
+          seed.displayHindi,
+          seed.hinglish,
+          ...(Array.isArray(seed.wrongHindi) ? seed.wrongHindi : []),
+          ...(Array.isArray(seed.hinglishVariants) ? seed.hinglishVariants : []),
+        ].filter(Boolean);
+        allKeys.forEach((k) => {
+          register(k, seed.spokenHindi, `seed_${seed.category}`, 3, {
+            mode: seed.softBreathAfter ? "soft_breath" : "nuqta",
+            syllableFallback: seed.syllableBreakFallback || "",
+            ipa: seed.ipa || "",
+            softBreathAfter: Boolean(seed.softBreathAfter),
+          });
+        });
+      });
     }
 
     const rules = Array.from(bestByKey.values()).sort((a, b) => (b.key.length - a.key.length) || (a.priority - b.priority));
@@ -301,7 +380,7 @@
     if (!rules.length) {
       return {
         displayText: original,
-        spokenText: normalized,
+        spokenText: provider === "ssml" ? escapeXml(normalized) : normalized,
         plainText: normalized,
         ssmlText: escapeXml(normalized),
         appliedRules: [],
@@ -320,7 +399,6 @@
       parts.push(escapeRegex(r.key));
     });
 
-    // Single-pass longest-first match with explicit Unicode word-boundary validation
     const wordCharRe = new RegExp(`[${WORD_CHAR_CLASS}]`);
     const matchRe = new RegExp(`(?:${parts.join("|")})`, "gi");
 
@@ -345,13 +423,42 @@
       plainOut += normalized.slice(lastIdx, start);
       ssmlOut += escapeXml(normalized.slice(lastIdx, start));
 
-      if (hit && hit.spoken !== matched) {
-        plainOut += hit.spoken;
-        ssmlOut += `<sub alias="${escapeXml(hit.spoken)}">${escapeXml(matched)}</sub>`;
-        const dk = `${matched}|${hit.spoken}|${hit.source}`;
-        if (!seenApplied.has(dk)) {
-          seenApplied.add(dk);
-          appliedRules.push({ display: matched, spoken: hit.spoken, source: hit.source });
+      if (hit) {
+        const mode = hit.mode;
+        const spokenNuqta = hit.spoken;
+        const sylFb = hit.syllableFallback || autoSyllableBreak(spokenNuqta);
+        const ipaStr = hit.ipa;
+        const hasTrailingPunct = TRAILING_PUNCT_RE.test(normalized.slice(end));
+        const addBreath = Boolean(hit.softBreathAfter) && !hasTrailingPunct;
+
+        let plainWord = spokenNuqta;
+        let ssmlWord = spokenNuqta !== matched
+          ? `<sub alias="${escapeXml(spokenNuqta)}">${escapeXml(matched)}</sub>`
+          : escapeXml(matched);
+
+        if (mode === "syllable_break") {
+          plainWord = sylFb;
+          ssmlWord = `<sub alias="${escapeXml(sylFb)}">${escapeXml(matched)}</sub>`;
+        } else if (mode === "ipa" && ipaStr) {
+          // Safe non-SSML fallback in plainText; true SSML <phoneme> in ssmlText
+          plainWord = spokenNuqta;
+          ssmlWord = `<phoneme alphabet="ipa" ph="${escapeXml(ipaStr)}">${escapeXml(spokenNuqta)}</phoneme>`;
+        }
+
+        if (addBreath) {
+          plainWord = `${plainWord},`;
+          ssmlWord = `${ssmlWord}<break time="160ms"/>`;
+        }
+
+        plainOut += plainWord;
+        ssmlOut += ssmlWord;
+
+        if (plainWord !== matched || ssmlWord !== escapeXml(matched)) {
+          const dk = `${matched}|${plainWord}|${mode}|${hit.source}`;
+          if (!seenApplied.has(dk)) {
+            seenApplied.add(dk);
+            appliedRules.push({ display: matched, spoken: plainWord, mode, ipa: ipaStr, source: hit.source });
+          }
         }
       } else {
         plainOut += matched;
@@ -370,6 +477,41 @@
       ssmlText: ssmlOut,
       appliedRules,
     };
+  }
+
+  function buildBuiltInReferenceModes(word) {
+    const clean = nfc(word);
+    if (!clean) return [];
+    const seed = typeof window.findPoeticPronunciationSeed === "function"
+      ? window.findPoeticPronunciationSeed(clean)
+      : null;
+    const spoken = (seed && seed.spokenHindi) || clean;
+    const syl = (seed && seed.syllableBreakFallback) || autoSyllableBreak(spoken);
+    const ipa = (seed && seed.ipa) || "";
+    const modes = [
+      { mode: "nuqta", label: "Poetry (Nuqta)", spokenHindi: spoken, previewText: spoken, ipa, description: "Nuqta-accurate poetic Devanagari" },
+      { mode: "syllable_break", label: "Syllable-Break", spokenHindi: syl, previewText: syl, ipa, description: "Separates syllables when voices flatten nuqta" },
+    ];
+    if (ipa) {
+      modes.push({
+        mode: "ipa",
+        label: "IPA Lock (SSML)",
+        spokenHindi: spoken,
+        previewText: spoken,
+        ipa,
+        description: `IPA /${ipa}/ (safe fallback on non-SSML voices)`,
+      });
+    }
+    modes.push({
+      mode: "soft_breath",
+      label: "Storyteller (Soft Breath)",
+      spokenHindi: spoken,
+      previewText: `${spoken},`,
+      ipa,
+      softBreathAfter: true,
+      description: "Gentle trailing breath pause for soft endings",
+    });
+    return modes;
   }
 
   // =========================================================================
@@ -602,7 +744,16 @@
     return applyPronunciationRules(substitutedLine, vid, getActivePronunciationLexicon(), { provider: "plain" }).plainText || substitutedLine;
   }
 
-  async function auditionWord({ displayWord, spokenOverride = "", voiceId = "", buttonEl = null, chipEl = null, toastLabel = "" }) {
+  async function auditionWord({
+    displayWord,
+    spokenOverride = "",
+    voiceId = "",
+    buttonEl = null,
+    chipEl = null,
+    toastLabel = "",
+    pronunciationMode = null,
+    rawBaseline = false,
+  }) {
     const word = nfc(displayWord);
     const vid = voiceId || getSelectedVoiceId();
     const voiceLabel = getSelectedVoiceLabel();
@@ -625,7 +776,7 @@
     const player = ensureUnlockedAuditionAudio();
 
     let spokenToTest = nfc(spokenOverride);
-    if (!spokenToTest) {
+    if (!spokenToTest && !rawBaseline && !pronunciationMode) {
       spokenToTest = resolveCandidateSpoken(word, vid) || word;
     }
 
@@ -640,13 +791,15 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           word: word || spokenToTest,
-          pronunciation: spokenToTest,
+          pronunciation: rawBaseline ? "" : spokenToTest,
           voice: vid,
           voice_id: vid,
           emotion: emo,
           speed,
           pitch,
-          pronunciation_lexicon: getActivePronunciationLexicon(),
+          pronunciation_mode: pronunciationMode || undefined,
+          raw_baseline: Boolean(rawBaseline),
+          pronunciation_lexicon: rawBaseline ? [] : getActivePronunciationLexicon(),
         }),
       };
       if (abortCtrl) fetchOpts.signal = abortCtrl.signal;
@@ -795,6 +948,143 @@
     });
   }
 
+  function updateTeachModeUI() {
+    const map = [
+      ["teachModeNuqtaBtn", "nuqta"],
+      ["teachModeSyllableBtn", "syllable_break"],
+      ["teachModeIpaBtn", "ipa"],
+      ["teachModeBreathBtn", "soft_breath"],
+    ];
+    map.forEach(([id, modeVal]) => {
+      const btn = $(id);
+      if (btn) btn.setAttribute("aria-pressed", teachMode === modeVal ? "true" : "false");
+    });
+  }
+
+  function renderPoetryStorytellerReference(word) {
+    const linkEl = $("teachHowToPronounceLink");
+    const metaEl = $("teachRefMeta");
+    const remoteListEl = $("teachRefRemoteList");
+    const modesWrap = $("teachRefModeCards");
+
+    const seed = typeof window.findPoeticPronunciationSeed === "function"
+      ? window.findPoeticPronunciationSeed(word)
+      : null;
+    const lookupWord = (seed && seed.displayHindi) || word;
+    const refUrl = `https://www.howtopronounce.com/hindi/${encodeURIComponent(lookupWord)}`;
+
+    if (linkEl) {
+      linkEl.href = refUrl;
+      linkEl.textContent = "↗ Open in HowToPronounce (Hindi)";
+    }
+    if (metaEl) {
+      metaEl.textContent = "Poetry / Storyteller styles only";
+    }
+    if (remoteListEl) {
+      if (typeof remoteListEl.replaceChildren === "function") remoteListEl.replaceChildren();
+      else remoteListEl.innerHTML = "";
+      remoteListEl.classList.add("hidden");
+    }
+
+    const renderModeCards = (modes) => {
+      if (!modesWrap) return;
+      if (typeof modesWrap.replaceChildren === "function") modesWrap.replaceChildren();
+      else modesWrap.innerHTML = "";
+      modes.forEach((m) => {
+        const card = document.createElement("div");
+        card.className = `teach-ref-mode-card ${teachMode === m.mode ? "is-selected" : ""}`;
+
+        const top = document.createElement("div");
+        top.className = "flex items-center justify-between gap-1.5";
+        const lbl = document.createElement("span");
+        lbl.className = "text-[10px] font-mono font-bold text-[#6D260C]";
+        lbl.textContent = m.label;
+        const val = document.createElement("span");
+        val.className = "poetry-font font-bold text-sm text-[#2B1B11]";
+        val.textContent = m.mode === "ipa" && m.ipa ? `/${m.ipa}/` : (m.previewText || m.spokenHindi);
+        top.appendChild(lbl);
+        top.appendChild(val);
+
+        const acts = document.createElement("div");
+        acts.className = "flex items-center gap-1 mt-1";
+
+        const playBtn = document.createElement("button");
+        playBtn.type = "button";
+        playBtn.className = "teach-ref-btn";
+        playBtn.textContent = "🔊 Play";
+        playBtn.addEventListener("click", () => {
+          auditionWord({
+            displayWord: word,
+            spokenOverride: m.previewText || m.spokenHindi,
+            pronunciationMode: m.mode,
+            voiceId: getSelectedVoiceId(),
+            buttonEl: playBtn,
+            chipEl: card,
+            toastLabel: `${m.label}: ${m.previewText || m.spokenHindi}`,
+          });
+        });
+
+        const useBtn = document.createElement("button");
+        useBtn.type = "button";
+        useBtn.className = "teach-ref-btn teach-ref-btn--use";
+        useBtn.textContent = "✓ Use This Mode";
+        useBtn.addEventListener("click", () => {
+          teachMode = m.mode;
+          updateTeachModeUI();
+          const inp = $("teachSpokenInput");
+          if (inp) inp.value = m.spokenHindi;
+          saveTaughtPronunciation({
+            modeOverride: m.mode,
+            spokenOverride: m.spokenHindi,
+            syllableBreakFallback: m.mode === "syllable_break" ? m.spokenHindi : ((seed && seed.syllableBreakFallback) || ""),
+            ipa: m.ipa || ((seed && seed.ipa) || ""),
+            softBreathAfter: Boolean(m.softBreathAfter || m.mode === "soft_breath"),
+          });
+          renderModeCards(modes);
+        });
+
+        acts.appendChild(playBtn);
+        acts.appendChild(useBtn);
+        card.appendChild(top);
+        card.appendChild(acts);
+        modesWrap.appendChild(card);
+      });
+    };
+
+    const builtInModes = buildBuiltInReferenceModes(word);
+    renderModeCards(builtInModes);
+
+    // Non-blocking lookup against owner-protected /api/pronunciation/reference (graceful fallback if 401/403/Cloudflare)
+    const reqSeq = ++activeRefReqSeq;
+    fetch(`/api/pronunciation/reference?word=${encodeURIComponent(lookupWord)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data || reqSeq !== activeRefReqSeq) return;
+        if (linkEl && data.referenceUrl) linkEl.href = data.referenceUrl;
+        if (Array.isArray(data.auditionModes) && data.auditionModes.length) {
+          renderModeCards(data.auditionModes);
+        }
+        if (remoteListEl && Array.isArray(data.curatedEntries) && data.curatedEntries.length) {
+          if (typeof remoteListEl.replaceChildren === "function") remoteListEl.replaceChildren();
+          else remoteListEl.innerHTML = "";
+          data.curatedEntries.slice(0, 4).forEach((clip, idx) => {
+            const cBtn = document.createElement("a");
+            cBtn.href = clip.audioUrl;
+            cBtn.target = "_blank";
+            cBtn.rel = "noopener noreferrer";
+            cBtn.className = "teach-ref-btn";
+            cBtn.textContent = `🎧 ${clip.style} #${idx + 1}`;
+            remoteListEl.appendChild(cBtn);
+          });
+          remoteListEl.classList.remove("hidden");
+          if (metaEl) metaEl.textContent = `${data.curatedEntries.length} Poetry/Storyteller clip(s) found`;
+        } else if (metaEl) {
+          metaEl.textContent = "Poetry / Storyteller modes ready (or open HowToPronounce)";
+        }
+      })
+      .catch(() => {});
+  }
+
   function openTeachDrawer(wordOverride = "", ctxOverride = null) {
     const drawer = $("teachPronunciationDrawer");
     if (!drawer) return;
@@ -811,11 +1101,13 @@
     const vid = getSelectedVoiceId();
     const resolved = window.MehfilCrossSync && typeof window.MehfilCrossSync.resolveSpokenForWord === "function"
       ? window.MehfilCrossSync.resolveSpokenForWord(word, vid)
-      : { spoken: word, source: "display", entry: null };
+      : { spoken: word, mode: "nuqta", source: "display", entry: null };
 
     // Default to voice-specific scope if this voice already has an explicit per-voice override
     teachScope = resolved.source === "per_voice_override" ? "voice" : "all";
+    teachMode = VALID_TTS_MODES.includes(resolved.mode) ? resolved.mode : "nuqta";
     updateScopeUI();
+    updateTeachModeUI();
 
     const dispEl = $("teachDisplayWord");
     if (dispEl) dispEl.textContent = word;
@@ -826,6 +1118,7 @@
     }
 
     renderSmartChips(word);
+    renderPoetryStorytellerReference(word);
     setTeachStatus("");
     drawer.classList.remove("hidden");
     const teachToggle = $("predictTeachBtn");
@@ -919,21 +1212,30 @@
     }
   }
 
-  async function saveTaughtPronunciation() {
+  async function saveTaughtPronunciation(opts = {}) {
     const disp = nfc(teachActiveWord || ($("teachDisplayWord") ? $("teachDisplayWord").textContent : ""));
     const inp = $("teachSpokenInput");
-    const spoken = nfc(inp ? inp.value : "");
+    const spoken = nfc(opts.spokenOverride || (inp ? inp.value : ""));
+    const modeToSave = VALID_TTS_MODES.includes(opts.modeOverride) ? opts.modeOverride : teachMode;
     if (!disp || !spoken) {
       setTeachStatus("Enter how the voice agent should pronounce this word.", true);
       return;
     }
     const vid = getSelectedVoiceId();
+    const seed = typeof window.findPoeticPronunciationSeed === "function"
+      ? window.findPoeticPronunciationSeed(disp)
+      : null;
+
     if (window.MehfilCrossSync && typeof window.MehfilCrossSync.teachPronunciation === "function") {
       window.MehfilCrossSync.teachPronunciation({
         displayWord: disp,
         spokenHindi: spoken,
         voiceId: vid,
         scope: teachScope,
+        mode: modeToSave,
+        syllableBreakFallback: opts.syllableBreakFallback || (modeToSave === "syllable_break" ? spoken : (seed && seed.syllableBreakFallback) || ""),
+        ipa: opts.ipa || (seed && seed.ipa) || "",
+        softBreathAfter: Boolean(opts.softBreathAfter || modeToSave === "soft_breath"),
       });
     }
 
@@ -946,15 +1248,65 @@
       }).catch(() => {});
     }
 
+    const modeLabel = modeToSave === "syllable_break"
+      ? "Syllable-Break"
+      : (modeToSave === "ipa" ? "IPA Lock" : (modeToSave === "soft_breath" ? "Soft Breath" : "Nuqta"));
     const scopeMsg = teachScope === "voice"
-      ? `${getSelectedVoiceLabel()} learned: ${disp} → ${spoken}`
-      : `Voice agents learned: ${disp} → ${spoken}`;
+      ? `${getSelectedVoiceLabel()} learned (${modeLabel}): ${disp} → ${spoken}`
+      : `Voice agents learned (${modeLabel}): ${disp} → ${spoken}`;
     setTeachStatus(scopeMsg, false);
 
     if (typeof window.showFavToast === "function") {
       window.showFavToast(scopeMsg, true);
     }
     renderPronunciationBankList();
+  }
+
+  function renderCalibrationCard() {
+    const paraEl = $("calParagraphText");
+    const pillsWrap = $("calPhonemePills");
+    const calText = window.MEHFIL_MASTER_CALIBRATION_TEXT || "";
+    if (paraEl && calText) paraEl.textContent = calText;
+    if (pillsWrap && Array.isArray(window.MEHFIL_CALIBRATION_PHONEMES)) {
+      if (typeof pillsWrap.replaceChildren === "function") pillsWrap.replaceChildren();
+      else pillsWrap.innerHTML = "";
+      window.MEHFIL_CALIBRATION_PHONEMES.forEach((ph) => {
+        const pill = document.createElement("span");
+        pill.className = "cal-phoneme-pill";
+        pill.title = ph.hint || ph.label;
+        pill.textContent = `✓ ${ph.label}`;
+        pillsWrap.appendChild(pill);
+      });
+    }
+  }
+
+  async function playCalibrationTest(isRawBaseline, buttonEl) {
+    const calText = window.MEHFIL_MASTER_CALIBRATION_TEXT || "";
+    if (!calText) return null;
+    const statusEl = $("calStatusText");
+    const vName = getSelectedVoiceLabel();
+    if (statusEl) {
+      statusEl.textContent = isRawBaseline
+        ? `Synthesizing Raw un-trained baseline in ${vName}...`
+        : `Synthesizing Trained (Nuqta + IPA + Soft Pauses) in ${vName}...`;
+      statusEl.classList.remove("hidden");
+    }
+    const res = await auditionWord({
+      displayWord: calText,
+      spokenOverride: "",
+      voiceId: getSelectedVoiceId(),
+      buttonEl,
+      rawBaseline: Boolean(isRawBaseline),
+      toastLabel: isRawBaseline ? "Calibration Raw Baseline" : "Calibration Trained",
+    });
+    if (statusEl) {
+      statusEl.textContent = res
+        ? (isRawBaseline
+            ? `▶ Playing Raw (Un-trained Baseline) in ${vName}`
+            : `▶ Playing Trained (Nuqta + IPA + Soft Pauses) in ${vName}`)
+        : "Calibration preview unavailable right now.";
+    }
+    return res;
   }
 
   // =========================================================================
@@ -1030,6 +1382,13 @@
         ? `Voice Overrides: ${pvKeys.join(", ")}`
         : "All Voice Agents";
       metaLine.appendChild(scopeBadge);
+      const itemMode = item.pronunciationMode || "nuqta";
+      const modeBadge = document.createElement("span");
+      modeBadge.className = "pron-mode-badge";
+      modeBadge.textContent = itemMode === "syllable_break"
+        ? "Syllable-Break"
+        : (itemMode === "ipa" ? `IPA${item.ipa ? ` /${item.ipa}/` : ""}` : (itemMode === "soft_breath" ? "Soft Breath" : "Nuqta"));
+      metaLine.appendChild(modeBadge);
       if (item.hinglish) {
         const hgSpan = document.createElement("span");
         hgSpan.textContent = item.hinglish;
@@ -1202,6 +1561,28 @@
     // Teach Drawer controls
     $("teachCloseBtn")?.addEventListener("click", closeTeachDrawer);
     $("teachMicBtn")?.addEventListener("click", startSpeakToTeach);
+    [
+      ["teachModeNuqtaBtn", "nuqta"],
+      ["teachModeSyllableBtn", "syllable_break"],
+      ["teachModeIpaBtn", "ipa"],
+      ["teachModeBreathBtn", "soft_breath"],
+    ].forEach(([btnId, mVal]) => {
+      $(btnId)?.addEventListener("click", () => {
+        teachMode = mVal;
+        updateTeachModeUI();
+        const seed = typeof window.findPoeticPronunciationSeed === "function"
+          ? window.findPoeticPronunciationSeed(teachActiveWord)
+          : null;
+        const inp = $("teachSpokenInput");
+        if (inp) {
+          if (mVal === "syllable_break") {
+            inp.value = (seed && seed.syllableBreakFallback) || autoSyllableBreak(inp.value || teachActiveWord);
+          } else if (seed && seed.spokenHindi) {
+            inp.value = seed.spokenHindi;
+          }
+        }
+      });
+    });
     $("teachTestWordBtn")?.addEventListener("click", () => {
       const inp = $("teachSpokenInput");
       const proposed = nfc(inp ? inp.value : "");
@@ -1211,12 +1592,17 @@
       }
       auditionWord({
         displayWord: teachActiveWord || proposed,
-        spokenOverride: proposed,
+        spokenOverride: teachMode === "soft_breath" && !TRAILING_PUNCT_RE.test(proposed.slice(-1)) ? `${proposed},` : proposed,
+        pronunciationMode: teachMode,
         voiceId: getSelectedVoiceId(),
         buttonEl: $("teachTestWordBtn"),
       });
     });
-    $("teachSaveBtn")?.addEventListener("click", saveTaughtPronunciation);
+    $("teachSaveBtn")?.addEventListener("click", () => saveTaughtPronunciation());
+
+    // Master Calibration Test buttons inside Pronunciation Bank
+    $("calPlayTrainedBtn")?.addEventListener("click", (e) => playCalibrationTest(false, e.currentTarget));
+    $("calPlayRawBtn")?.addEventListener("click", (e) => playCalibrationTest(true, e.currentTarget));
 
     $("teachScopeAllBtn")?.addEventListener("click", () => {
       teachScope = "all";
@@ -1280,12 +1666,14 @@
   window.MehfilPronunciationEngine = {
     applyPronunciationRules,
     generateSmartPhoneticChips,
+    buildBuiltInReferenceModes,
     getActivePronunciationLexicon,
     openTeachDrawer,
     closeTeachDrawer,
     openPronunciationBank,
     auditionWord,
     auditionCandidate,
+    playCalibrationTest,
     cancelActiveAudition,
     setAuditionMode,
     getAuditionMode: () => auditionMode,
@@ -1301,6 +1689,7 @@
       auditionMode = "line";
     }
     setAuditionMode(auditionMode);
+    renderCalibrationCard();
     bindTrainerEvents();
     renderPronunciationBankList();
   });

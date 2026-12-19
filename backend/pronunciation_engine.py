@@ -1,15 +1,25 @@
 """
-Pre-Synthesis Pronunciation Engine for Mehfil Voice Studio.
+Pre-Synthesis 3-Mode Pronunciation Engine for Mehfil Voice Studio.
 
-Provides a deterministic, display-preserving pre-synthesis pronunciation layer
-(`apply_pronunciation_rules`) that runs right before any voice agent generates speech
-(single-word audition, sample preview, or full recitation) without ever mutating
-the visible poem text, saved scripts, subtitles, or Reel/Card visuals.
+Deterministic, display-preserving pre-TTS pronunciation layer that runs right
+before any voice agent generates speech (single-word audition, calibration test,
+sample preview, or full recitation) without ever mutating visible poem text,
+subtitles, or Reel/Card visuals.
 
-Resolution priority (longest-first, Unicode-safe whole-word/phrase matching):
-  1. Matching perVoiceOverrides[voice_id] from user's learned lexicon
-  2. Matching global spokenHindi from user's learned lexicon
-  3. Built-in curated Hindi/Urdu poetic pronunciation rules (nuqta + smooth izafat)
+Supported Per-Word TTS Modes:
+  - "nuqta" (Mode A, Default): Nuqta-accurate Devanagari (`ज़माना`, `लफ़्ज़`, `सुकून`).
+  - "syllable_break" (Mode B): Explicit syllable break (`ज़-माना`, `हम-सफ़र`, `मह-फ़िल`).
+  - "ipa" (Mode C): XML-escaped SSML `<phoneme alphabet="ipa" ph="...">...</phoneme>`
+    for SSML-capable engines, automatically falling back cleanly to Mode A/B in
+    `plain_text` so non-SSML engines never read raw XML tags aloud.
+  - "soft_breath": Adds gentle breath cue (`,` in plain text, `<break time="160ms"/>`
+    in SSML) when `softBreathAfter` is set (e.g., `बेपनाह`, `निगाह`, `तबाह`) and the
+    word is not already followed by punctuation.
+
+Resolution Priority (longest-first Unicode whole-word matching):
+  1. Matching perVoiceOverrides[voice_id] / perVoiceModes[voice_id] from user's learned lexicon
+  2. Matching global spokenHindi / pronunciationMode from user's learned lexicon
+  3. Built-in POETIC_PRONUNCIATION_SEED (nuqta, vowel/ending traps, IPA, soft breath) + smooth izafat
 """
 
 from __future__ import annotations
@@ -17,10 +27,16 @@ from __future__ import annotations
 import re
 import unicodedata
 from html import escape as xml_escape
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence
 
-# Unicode-safe word-character class matching Devanagari (letters + combining matras/nuqta/halant/anusvara/chandrabindu),
-# Urdu/Arabic letters & diacritics (excluding Urdu punctuation ،؛؟۔), ZWJ/ZWNJ, and Latin/digits.
+from backend.poetic_pronunciation_seed import (
+    POETIC_PRONUNCIATION_SEED,
+    build_raw_baseline_text,
+    find_seed_entry,
+)
+
+# Unicode-safe whole-word character class: Devanagari letters + combining marks,
+# Urdu/Arabic letters & diacritics (excluding punctuation ،؛؟۔), ZWJ/ZWNJ, Latin/digits.
 _WORD_CHAR_CLASS = (
     r"\u0900-\u0963\u0966-\u097F"
     r"\u0610-\u061A\u0620-\u065F\u066E-\u06D3\u06D5-\u06FF\u0750-\u077F\u08A0-\u08FF"
@@ -28,11 +44,10 @@ _WORD_CHAR_CLASS = (
 )
 _BOUNDARY_LEFT = rf"(?<![{_WORD_CHAR_CLASS}])"
 _BOUNDARY_RIGHT = rf"(?![{_WORD_CHAR_CLASS}])"
+_TRAILING_PUNCT_RE = re.compile(r"^\s*[।॥,.?!;:—–\-،؛۔؟]")
 
-# Built-in curated Hindi/Urdu poetic rules (Priority 3: nuqta + smooth izafat linking).
-# Only applied when no higher-priority user override exists.
-CURATED_POETIC_PRONUNCIATION_RULES: List[Dict[str, str]] = [
-    # Izafat smooth linking (removes awkward robotic pause on hyphenated -ए-)
+# Curated smooth izafat linking defaults (Priority 3 alongside POETIC_PRONUNCIATION_SEED)
+CURATED_IZAFAT_RULES: List[Dict[str, str]] = [
     {"match": "दर्द-ए-दिल", "spokenHindi": "दर्दे दिल", "category": "izafat"},
     {"match": "शब-ए-ग़म", "spokenHindi": "शबे ग़म", "category": "izafat"},
     {"match": "शब-ए-गम", "spokenHindi": "शबे ग़म", "category": "izafat"},
@@ -50,28 +65,9 @@ CURATED_POETIC_PRONUNCIATION_RULES: List[Dict[str, str]] = [
     {"match": "तह-ए-दिल", "spokenHindi": "तहे दिल", "category": "izafat"},
     {"match": "सुकून-ए-क़ल्ब", "spokenHindi": "सुकूने क़ल्ब", "category": "izafat"},
     {"match": "सुकून-ए-कल्ब", "spokenHindi": "सुकूने क़ल्ब", "category": "izafat"},
-    # Core nuqta restoration (non-ambiguous poetic forms)
-    {"match": "वक्त", "spokenHindi": "वक़्त", "category": "nuqta"},
-    {"match": "खामोशी", "spokenHindi": "ख़ामोशी", "category": "nuqta"},
-    {"match": "इंतजार", "spokenHindi": "इंतज़ार", "category": "nuqta"},
-    {"match": "जिंदगी", "spokenHindi": "ज़िंदगी", "category": "nuqta"},
-    {"match": "गम", "spokenHindi": "ग़म", "category": "nuqta"},
-    {"match": "जिक्र", "spokenHindi": "ज़िक्र", "category": "nuqta"},
-    {"match": "ख्वाब", "spokenHindi": "ख़्वाब", "category": "nuqta"},
-    {"match": "नज्म", "spokenHindi": "नज़्म", "category": "nuqta"},
-    {"match": "गजल", "spokenHindi": "ग़ज़ल", "category": "nuqta"},
-    {"match": "इश्क", "spokenHindi": "इश्क़", "category": "nuqta"},
-    {"match": "लफ्ज", "spokenHindi": "लफ़्ज़", "category": "nuqta"},
-    {"match": "महफिल", "spokenHindi": "महफ़िल", "category": "nuqta"},
-    {"match": "करीब", "spokenHindi": "क़रीब", "category": "nuqta"},
-    {"match": "खुदा", "spokenHindi": "ख़ुदा", "category": "nuqta"},
-    {"match": "गुजारिश", "spokenHindi": "गुज़ारिश", "category": "nuqta"},
-    {"match": "फकत", "spokenHindi": "फ़क़त", "category": "nuqta"},
-    {"match": "आशिक", "spokenHindi": "आशिक़", "category": "nuqta"},
-    {"match": "शख्स", "spokenHindi": "शख़्स", "category": "nuqta"},
-    {"match": "जख्म", "spokenHindi": "ज़ख़्म", "category": "nuqta"},
-    {"match": "जरूरत", "spokenHindi": "ज़रूरत", "category": "nuqta"},
 ]
+
+VALID_MODES = {"nuqta", "syllable_break", "ipa", "soft_breath"}
 
 
 def _nfc(text: Any) -> str:
@@ -95,19 +91,33 @@ def _is_latin_only(text: str) -> bool:
     return bool(re.search(r"[A-Za-z]", text or "")) and not _is_devanagari(text) and not _is_urdu_script(text)
 
 
+def _auto_syllable_break(word: str) -> str:
+    """Generates a gentle hyphen syllable break if a custom word has no explicit fallback."""
+    w = _nfc(word)
+    if not w or "-" in w or " " in w or len(w) < 4:
+        return w
+    mid = max(2, len(w) // 2)
+    # Avoid splitting right before a Devanagari combining matra/halant/nuqta/bindu
+    while mid < len(w) and "\u0901" <= w[mid] <= "\u0963" and not ("\u0904" <= w[mid] <= "\u0939"):
+        mid += 1
+    if mid >= len(w):
+        return w
+    return f"{w[:mid]}-{w[mid:]}"
+
+
 def _extract_keys_from_entry(entry: Dict[str, Any]) -> List[str]:
-    """Collects all whole-word display keys an entry should match."""
     keys: List[str] = []
-    for field in ("hindi", "writtenHindi", "urdu", "hinglish", "word", "match"):
+    for field in ("hindi", "displayHindi", "writtenHindi", "urdu", "hinglish", "word", "match"):
         val = _nfc(entry.get(field, ""))
         if val and val not in keys:
             keys.append(val)
-    aliases = entry.get("aliases")
-    if isinstance(aliases, list):
-        for a in aliases:
-            val = _nfc(a)
-            if val and val not in keys:
-                keys.append(val)
+    for list_field in ("aliases", "wrongHindi", "hinglishVariants"):
+        vals = entry.get(list_field)
+        if isinstance(vals, list):
+            for a in vals:
+                val = _nfc(a)
+                if val and val not in keys:
+                    keys.append(val)
     return keys
 
 
@@ -115,32 +125,44 @@ def _build_rule_table(
     voice_id: str,
     lexicon_entries: Optional[Sequence[Dict[str, Any]]] = None,
     include_curated_defaults: bool = True,
-) -> List[Tuple[str, str, str, int]]:
-    """
-    Returns sorted rules as tuples: (match_key, spoken_form, source_tag, priority_rank).
-    Priority:
-      1 = perVoiceOverrides[voice_id]
-      2 = global spokenHindi from user's learned lexicon
-      3 = built-in curated Hindi/Urdu poetic rules (nuqta + smooth izafat)
-    Longest match_key wins on equal or higher priority; explicit user rules override curated rules.
-    """
+    forced_mode: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     vid = str(voice_id or "").strip()
     urdu_voice = _is_urdu_voice(vid)
+    norm_forced_mode = forced_mode if forced_mode in VALID_MODES else None
 
-    # Map normalized match_key (lowercased for Latin) -> (orig_key, spoken, source, priority)
-    best_by_key: Dict[str, Tuple[str, str, str, int]] = {}
+    best_by_key: Dict[str, Dict[str, Any]] = {}
 
-    def register(key: str, spoken: str, source: str, priority: int) -> None:
+    def register(
+        key: str,
+        spoken: str,
+        source: str,
+        priority: int,
+        *,
+        mode: str = "nuqta",
+        syllable_fallback: str = "",
+        ipa: str = "",
+        soft_breath_after: bool = False,
+    ) -> None:
         k = _nfc(key)
         sp = _nfc(spoken)
         if not k or not sp:
             return
         lookup = k.lower() if _is_latin_only(k) else k
         prev = best_by_key.get(lookup)
-        if prev is None or priority < prev[3]:
-            best_by_key[lookup] = (k, sp, source, priority)
+        if prev is None or priority < prev["priority"]:
+            best_by_key[lookup] = {
+                "key": k,
+                "spoken": sp,
+                "source": source,
+                "priority": priority,
+                "mode": norm_forced_mode or (mode if mode in VALID_MODES else "nuqta"),
+                "syllable_fallback": _nfc(syllable_fallback),
+                "ipa": _nfc(ipa),
+                "soft_breath_after": bool(soft_breath_after) or (norm_forced_mode == "soft_breath") or (mode == "soft_breath"),
+            }
 
-    # 1 & 2: User lexicon entries
+    # 1 & 2: User lexicon entries (always higher priority than built-in seed defaults)
     if lexicon_entries:
         for raw_entry in lexicon_entries:
             if not isinstance(raw_entry, dict):
@@ -149,38 +171,92 @@ def _build_rule_table(
             if not keys:
                 continue
 
+            seed_ref = find_seed_entry(raw_entry.get("hindi") or raw_entry.get("hinglish") or keys[0])
             per_voice = raw_entry.get("perVoiceOverrides")
-            voice_override = ""
-            if isinstance(per_voice, dict) and vid:
-                voice_override = _nfc(per_voice.get(vid, ""))
+            voice_override = _nfc(per_voice.get(vid, "")) if (isinstance(per_voice, dict) and vid) else ""
+            per_voice_modes = raw_entry.get("perVoiceModes")
+            voice_mode = _nfc(per_voice_modes.get(vid, "")) if (isinstance(per_voice_modes, dict) and vid) else ""
+
+            global_mode = _nfc(raw_entry.get("pronunciationMode") or raw_entry.get("mode") or "")
+            eff_mode = voice_mode or global_mode or "nuqta"
+            if eff_mode not in VALID_MODES:
+                eff_mode = "nuqta"
 
             global_spoken = _nfc(raw_entry.get("spokenHindi") or raw_entry.get("pronunciation") or "")
+            syl_fb = _nfc(raw_entry.get("syllableBreakFallback") or (seed_ref or {}).get("syllableBreakFallback") or "")
+            ipa_str = _nfc(raw_entry.get("ipa") or (seed_ref or {}).get("ipa") or "")
+            soft_breath = bool(
+                raw_entry.get("softBreathAfter")
+                or eff_mode == "soft_breath"
+                or ((seed_ref or {}).get("softBreathAfter") and not raw_entry.get("disableSoftBreath"))
+            )
+
             is_user_taught = bool(
                 voice_override
+                or voice_mode
                 or raw_entry.get("pronunciationTaught")
                 or raw_entry.get("learned")
+                or (global_mode and global_mode != "nuqta")
                 or (global_spoken and global_spoken != _nfc(raw_entry.get("hindi", "")))
             )
 
-            if voice_override:
+            if voice_override or voice_mode:
+                sp = voice_override or global_spoken or _nfc(raw_entry.get("hindi", ""))
                 for k in keys:
-                    register(k, voice_override, "per_voice_override", 1)
+                    register(
+                        k,
+                        sp,
+                        "per_voice_override",
+                        1,
+                        mode=eff_mode,
+                        syllable_fallback=syl_fb,
+                        ipa=ipa_str,
+                        soft_breath_after=soft_breath,
+                    )
             elif global_spoken and is_user_taught:
                 for k in keys:
-                    # Do not force Devanagari global override onto Urdu script for Urdu voices
-                    # unless the user explicitly taught an Urdu-key rule or per-voice override.
                     if urdu_voice and _is_urdu_script(k) and _is_devanagari(global_spoken) and not raw_entry.get("pronunciationTaught"):
                         continue
-                    register(k, global_spoken, "learned_global", 2)
+                    register(
+                        k,
+                        global_spoken,
+                        "learned_global",
+                        2,
+                        mode=eff_mode,
+                        syllable_fallback=syl_fb,
+                        ipa=ipa_str,
+                        soft_breath_after=soft_breath,
+                    )
 
-    # 3: Built-in curated Hindi/Urdu poetic rules (nuqta + izafat)
+    # 3: Built-in POETIC_PRONUNCIATION_SEED + Smooth Izafat rules
     if include_curated_defaults and not urdu_voice:
-        for rule in CURATED_POETIC_PRONUNCIATION_RULES:
-            register(rule["match"], rule["spokenHindi"], f"curated_{rule['category']}", 3)
+        for rule in CURATED_IZAFAT_RULES:
+            register(rule["match"], rule["spokenHindi"], "curated_izafat", 3, mode="nuqta")
 
-    # Sort longest match key first so compound phrases ("दर्द-ए-दिल") always beat single words ("दिल")
+        for seed in POETIC_PRONUNCIATION_SEED:
+            seed_keys: List[str] = []
+            for k in (
+                [seed.get("displayHindi", ""), seed.get("hinglish", "")]
+                + list(seed.get("wrongHindi", []))
+                + list(seed.get("hinglishVariants", []))
+            ):
+                ck = _nfc(k)
+                if ck and ck not in seed_keys:
+                    seed_keys.append(ck)
+            for k in seed_keys:
+                register(
+                    k,
+                    seed["spokenHindi"],
+                    f"seed_{seed['category']}",
+                    3,
+                    mode="soft_breath" if seed.get("softBreathAfter") else "nuqta",
+                    syllable_fallback=seed.get("syllableBreakFallback", ""),
+                    ipa=seed.get("ipa", ""),
+                    soft_breath_after=bool(seed.get("softBreathAfter")),
+                )
+
     rules = list(best_by_key.values())
-    rules.sort(key=lambda item: (-len(item[0]), item[3]))
+    rules.sort(key=lambda item: (-len(item["key"]), item["priority"]))
     return rules
 
 
@@ -191,33 +267,39 @@ def apply_pronunciation_rules(
     *,
     provider: str = "plain",
     include_curated_defaults: bool = True,
+    forced_mode: Optional[str] = None,
+    raw_baseline: bool = False,
 ) -> Dict[str, Any]:
     """
-    Applies pre-synthesis pronunciation overrides cleanly without mutating display_text.
+    Applies 3-mode pre-synthesis pronunciation overrides cleanly without mutating display_text.
 
     Args:
         display_text: Visible poem text shown in editor / Reel / subtitles.
-        voice_id: Target voice agent ID (used to resolve perVoiceOverrides[voice_id]).
-        lexicon_entries: User's persistent lexicon entries ({ hinglish, hindi, urdu, spokenHindi, perVoiceOverrides }).
-        provider: "plain" (clean phonetic Devanagari for edge-tts/local/neural engines) or
-                  "ssml" (XML-escaped `<sub alias="SPOKEN">DISPLAY</sub>` for raw Azure SSML).
-        include_curated_defaults: Whether to apply Priority 3 built-in poetic nuqta + izafat defaults.
-
-    Returns:
-        {
-          "display_text": original unchanged display text,
-          "spoken_text": pre-processed clean phonetic text ready for synthesis,
-          "ssml_text": SSML-escaped text with `<sub alias="...">` tags for SSML-capable engines,
-          "applied_rules": [{ "display": ..., "spoken": ..., "source": ... }]
-        }
+        voice_id: Target voice agent ID (resolves perVoiceOverrides[voice_id] & perVoiceModes[voice_id]).
+        lexicon_entries: User's persistent lexicon entries.
+        provider: "plain" (safe non-SSML / Python edge-tts) or "ssml" (raw Azure Speech SSML).
+        include_curated_defaults: Apply built-in POETIC_PRONUNCIATION_SEED + izafat defaults.
+        forced_mode: Optional explicit mode ("nuqta" | "syllable_break" | "ipa" | "soft_breath") for auditioning.
+        raw_baseline: When True, strips nuqtas and skips all trained overrides for A/B calibration testing.
     """
     original = str(display_text or "")
     if not original.strip():
         return {
             "display_text": original,
             "spoken_text": original,
+            "plain_text": original,
             "ssml_text": xml_escape(original),
             "applied_rules": [],
+        }
+
+    if raw_baseline:
+        flat = build_raw_baseline_text(original)
+        return {
+            "display_text": original,
+            "spoken_text": xml_escape(flat) if provider == "ssml" else flat,
+            "plain_text": flat,
+            "ssml_text": xml_escape(flat),
+            "applied_rules": [{"display": "raw_baseline", "spoken": "nuqta_stripped", "source": "calibration_raw"}],
         }
 
     normalized = unicodedata.normalize("NFC", original)
@@ -225,28 +307,29 @@ def apply_pronunciation_rules(
         voice_id=voice_id,
         lexicon_entries=lexicon_entries,
         include_curated_defaults=include_curated_defaults,
+        forced_mode=forced_mode,
     )
     if not rules:
         return {
             "display_text": original,
-            "spoken_text": normalized,
+            "spoken_text": xml_escape(normalized) if provider == "ssml" else normalized,
+            "plain_text": normalized,
             "ssml_text": xml_escape(normalized),
             "applied_rules": [],
         }
 
-    # Build a single-pass longest-first regex so replacements never cascade into each other
-    # and partial substrings inside longer words are never corrupted.
     pattern_parts: List[str] = []
-    exact_map: Dict[str, Tuple[str, str]] = {}
-    lower_map: Dict[str, Tuple[str, str]] = {}
+    exact_map: Dict[str, Dict[str, Any]] = {}
+    lower_map: Dict[str, Dict[str, Any]] = {}
 
-    for match_key, spoken_form, source_tag, _prio in rules:
-        if _is_latin_only(match_key):
-            lower_map[match_key.lower()] = (spoken_form, source_tag)
-            pattern_parts.append(f"(?i:{re.escape(match_key)})")
+    for rule in rules:
+        mk = rule["key"]
+        if _is_latin_only(mk):
+            lower_map[mk.lower()] = rule
+            pattern_parts.append(f"(?i:{re.escape(mk)})")
         else:
-            exact_map[match_key] = (spoken_form, source_tag)
-            pattern_parts.append(re.escape(match_key))
+            exact_map[mk] = rule
+            pattern_parts.append(re.escape(mk))
 
     combined_re = re.compile(rf"{_BOUNDARY_LEFT}(?:{'|'.join(pattern_parts)}){_BOUNDARY_RIGHT}")
 
@@ -264,20 +347,47 @@ def apply_pronunciation_rules(
         ssml_chunks.append(xml_escape(normalized[last_idx:start]))
 
         hit = exact_map.get(matched_display) or lower_map.get(matched_display.lower())
-        if hit and hit[0] != matched_display:
-            spoken_form, source_tag = hit
-            plain_chunks.append(spoken_form)
-            ssml_chunks.append(
-                f'<sub alias="{xml_escape(spoken_form, quote=True)}">{xml_escape(matched_display)}</sub>'
-            )
-            dedupe_key = (matched_display, spoken_form, source_tag)
-            if dedupe_key not in seen_applied:
-                seen_applied.add(dedupe_key)
-                applied.append({
-                    "display": matched_display,
-                    "spoken": spoken_form,
-                    "source": source_tag,
-                })
+        if hit:
+            mode = hit["mode"]
+            spoken_nuqta = hit["spoken"]
+            syl_fb = hit["syllable_fallback"] or _auto_syllable_break(spoken_nuqta)
+            ipa_str = hit["ipa"]
+            has_trailing_punct = bool(_TRAILING_PUNCT_RE.match(normalized[end:]))
+            add_breath = bool(hit["soft_breath_after"]) and not has_trailing_punct
+
+            # Mode A/B/C selection (non-SSML plain_text NEVER emits raw XML tags)
+            if mode == "syllable_break":
+                plain_word = syl_fb
+                ssml_word = f'<sub alias="{xml_escape(syl_fb, quote=True)}">{xml_escape(matched_display)}</sub>'
+            elif mode == "ipa" and ipa_str:
+                # Safe non-SSML fallback in plain_text; true SSML <phoneme> in ssml_text
+                plain_word = spoken_nuqta
+                ssml_word = f'<phoneme alphabet="ipa" ph="{xml_escape(ipa_str, quote=True)}">{xml_escape(spoken_nuqta)}</phoneme>'
+            else:
+                plain_word = spoken_nuqta
+                if spoken_nuqta != matched_display:
+                    ssml_word = f'<sub alias="{xml_escape(spoken_nuqta, quote=True)}">{xml_escape(matched_display)}</sub>'
+                else:
+                    ssml_word = xml_escape(matched_display)
+
+            if add_breath:
+                plain_word = f"{plain_word},"
+                ssml_word = f'{ssml_word}<break time="160ms"/>'
+
+            plain_chunks.append(plain_word)
+            ssml_chunks.append(ssml_word)
+
+            if plain_word != matched_display or ssml_word != xml_escape(matched_display):
+                dedupe_key = (matched_display, plain_word, mode, hit["source"])
+                if dedupe_key not in seen_applied:
+                    seen_applied.add(dedupe_key)
+                    applied.append({
+                        "display": matched_display,
+                        "spoken": plain_word,
+                        "mode": mode,
+                        "ipa": ipa_str,
+                        "source": hit["source"],
+                    })
         else:
             plain_chunks.append(matched_display)
             ssml_chunks.append(xml_escape(matched_display))
@@ -286,13 +396,69 @@ def apply_pronunciation_rules(
     plain_chunks.append(normalized[last_idx:])
     ssml_chunks.append(xml_escape(normalized[last_idx:]))
 
-    spoken_text = "".join(plain_chunks)
+    plain_text = "".join(plain_chunks)
     ssml_text = "".join(ssml_chunks)
 
     return {
         "display_text": original,
-        "spoken_text": ssml_text if provider == "ssml" else spoken_text,
-        "plain_text": spoken_text,
+        "spoken_text": ssml_text if provider == "ssml" else plain_text,
+        "plain_text": plain_text,
         "ssml_text": ssml_text,
         "applied_rules": applied,
     }
+
+
+def build_poetry_storyteller_modes(word: str) -> List[Dict[str, Any]]:
+    """
+    Returns up to 4 built-in Poetry / Storyteller audition modes for any word:
+      1. Poetry (Nuqta)
+      2. Syllable-Break
+      3. IPA Lock (SSML)
+      4. Storyteller (Soft Breath)
+    """
+    clean = _nfc(word)
+    if not clean:
+        return []
+    seed = find_seed_entry(clean)
+    spoken = seed["spokenHindi"] if seed else clean
+    syl = (seed.get("syllableBreakFallback") if seed else "") or _auto_syllable_break(spoken)
+    ipa = (seed.get("ipa") if seed else "") or ""
+
+    modes: List[Dict[str, Any]] = [
+        {
+            "mode": "nuqta",
+            "label": "Poetry (Nuqta)",
+            "spokenHindi": spoken,
+            "previewText": spoken,
+            "ipa": ipa,
+            "description": "Nuqta-accurate poetic Devanagari",
+        },
+        {
+            "mode": "syllable_break",
+            "label": "Syllable-Break",
+            "spokenHindi": syl,
+            "previewText": syl,
+            "ipa": ipa,
+            "description": "Forces clean syllable & nuqta separation",
+        },
+    ]
+    if ipa:
+        modes.append({
+            "mode": "ipa",
+            "label": "IPA Lock (SSML)",
+            "spokenHindi": spoken,
+            "previewText": spoken,
+            "ipa": ipa,
+            "ssmlPreview": f'<phoneme alphabet="ipa" ph="{xml_escape(ipa, quote=True)}">{xml_escape(spoken)}</phoneme>',
+            "description": f"SSML IPA /{ipa}/ (auto-falls back safely on non-SSML voices)",
+        })
+    modes.append({
+        "mode": "soft_breath",
+        "label": "Storyteller (Soft Breath)",
+        "spokenHindi": spoken,
+        "previewText": f"{spoken},",
+        "ipa": ipa,
+        "softBreathAfter": True,
+        "description": "Gentle trailing poetic breath pause",
+    })
+    return modes

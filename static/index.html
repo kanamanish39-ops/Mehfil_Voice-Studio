@@ -36,7 +36,7 @@
       }
     }
   </script>
-  <link rel="stylesheet" href="/static/style.css?v=15.5">
+  <link rel="stylesheet" href="/static/style.css?v=15.6">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -265,7 +265,22 @@
           <!-- Inline "Teach Pronunciation" Drawer (compact, never blocks poem textarea) -->
           <div id="teachPronunciationDrawer" class="teach-drawer hidden" role="region" aria-label="Teach Voice Agent Pronunciation">
             <div class="teach-drawer-header">
-              <div class="flex items-center gap-2 flex-wrap">
+              <!-- Voice Calibration Test Card (Trained vs Raw A/B Comparison) -->
+      <div id="pronCalibrationCard" class="cal-card">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">🎙️ Voice Calibration Test (Master Check)</span>
+          <span class="text-[10px] font-mono text-[#785D46]">Auditions active voice agent</span>
+        </div>
+        <p id="calParagraphText" class="poetry-font text-sm leading-relaxed text-[#2B1B11] bg-[#FFFDF8] border border-[#C9A370]/75 rounded-lg px-2.5 py-2 m-0"></p>
+        <div class="flex items-center gap-2 flex-wrap">
+          <button type="button" id="calPlayTrainedBtn" class="cal-play-btn cal-play-btn--trained">▶ Play Trained (Nuqta + IPA + Soft Pauses)</button>
+          <button type="button" id="calPlayRawBtn" class="cal-play-btn cal-play-btn--raw">▶ Play Raw (Un-trained Baseline)</button>
+        </div>
+        <p id="calStatusText" class="hidden text-[11px] font-mono text-[#6D260C] m-0" role="status" aria-live="polite"></p>
+        <div id="calPhonemePills" class="flex items-center gap-1.5 flex-wrap" aria-label="Detected phonemes tested in calibration paragraph"></div>
+      </div>
+
+      <div class="flex items-center gap-2 flex-wrap">
                 <span class="text-[11px] font-mono font-bold uppercase tracking-wide text-[#6D260C]">🎓 Teach Pronunciation</span>
                 <span class="text-[11px] font-mono text-[#785D46]">Display word:</span>
                 <span id="teachDisplayWord" class="teach-display-pill poetry-font">—</span>
@@ -291,8 +306,33 @@
             </div>
 
             <div class="space-y-1">
+              <div class="text-[10px] font-mono uppercase tracking-wider text-[#785D46]">TTS Pronunciation Mode</div>
+              <div class="teach-mode-strip" role="group" aria-label="TTS pronunciation mode">
+                <button type="button" id="teachModeNuqtaBtn" aria-pressed="true" class="teach-scope-btn">Nuqta Devanagari</button>
+                <button type="button" id="teachModeSyllableBtn" aria-pressed="false" class="teach-scope-btn">Syllable-Break</button>
+                <button type="button" id="teachModeIpaBtn" aria-pressed="false" class="teach-scope-btn">IPA Lock (SSML)</button>
+                <button type="button" id="teachModeBreathBtn" aria-pressed="false" class="teach-scope-btn">Soft Breath</button>
+              </div>
+            </div>
+
+            <div class="space-y-1">
               <div class="text-[10px] font-mono uppercase tracking-wider text-[#785D46]">1-Click Smart Hindi Phonetic Fixes</div>
               <div id="teachPhoneticChips" class="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Smart phonetic fix chips"></div>
+            </div>
+
+            <!-- Pronunciation Reference (Strictly Poetry / Storyteller Versions Only) -->
+            <div id="teachRefSection" class="teach-ref-box">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">📖 Pronunciation Reference (Poetry / Storyteller)</span>
+                  <span id="teachRefMeta" class="text-[10px] font-mono text-[#785D46]">Poetry / Storyteller styles only</span>
+                </div>
+                <a id="teachHowToPronounceLink" href="https://www.howtopronounce.com/hindi/" target="_blank" rel="noopener noreferrer" class="teach-ref-link">
+                  ↗ Open in HowToPronounce (Hindi)
+                </a>
+              </div>
+              <div id="teachRefRemoteList" class="hidden flex items-center gap-1.5 flex-wrap"></div>
+              <div id="teachRefModeCards" class="teach-ref-modes-grid"></div>
             </div>
 
             <div class="teach-footer-row">
@@ -300,7 +340,22 @@
                 <button type="button" id="teachScopeAllBtn" aria-pressed="true" class="teach-scope-btn">Teach All Voice Agents</button>
                 <button type="button" id="teachScopeVoiceBtn" aria-pressed="false" class="teach-scope-btn">Only Current Voice</button>
               </div>
-              <div class="flex items-center gap-2 flex-wrap">
+              <!-- Voice Calibration Test Card (Trained vs Raw A/B Comparison) -->
+      <div id="pronCalibrationCard" class="cal-card">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">🎙️ Voice Calibration Test (Master Check)</span>
+          <span class="text-[10px] font-mono text-[#785D46]">Auditions active voice agent</span>
+        </div>
+        <p id="calParagraphText" class="poetry-font text-sm leading-relaxed text-[#2B1B11] bg-[#FFFDF8] border border-[#C9A370]/75 rounded-lg px-2.5 py-2 m-0"></p>
+        <div class="flex items-center gap-2 flex-wrap">
+          <button type="button" id="calPlayTrainedBtn" class="cal-play-btn cal-play-btn--trained">▶ Play Trained (Nuqta + IPA + Soft Pauses)</button>
+          <button type="button" id="calPlayRawBtn" class="cal-play-btn cal-play-btn--raw">▶ Play Raw (Un-trained Baseline)</button>
+        </div>
+        <p id="calStatusText" class="hidden text-[11px] font-mono text-[#6D260C] m-0" role="status" aria-live="polite"></p>
+        <div id="calPhonemePills" class="flex items-center gap-1.5 flex-wrap" aria-label="Detected phonemes tested in calibration paragraph"></div>
+      </div>
+
+      <div class="flex items-center gap-2 flex-wrap">
                 <button type="button" id="teachTestWordBtn" class="teach-test-btn">🔊 Test Word</button>
                 <button type="button" id="teachSaveBtn" class="teach-save-btn">✓ Save &amp; Teach</button>
               </div>
@@ -649,7 +704,22 @@
           <h2 data-i18n="voicesGalleryTitle" class="font-serif-brand font-bold text-xl text-[#2B1B11]">🎙️ Studio Voices Roster</h2>
           <span id="voiceAutoScriptBadge" class="hidden text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-[#8C3515]/10 border border-[#8C3515]/30 text-[#6D260C]"></span>
         </div>
+        <!-- Voice Calibration Test Card (Trained vs Raw A/B Comparison) -->
+      <div id="pronCalibrationCard" class="cal-card">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">🎙️ Voice Calibration Test (Master Check)</span>
+          <span class="text-[10px] font-mono text-[#785D46]">Auditions active voice agent</span>
+        </div>
+        <p id="calParagraphText" class="poetry-font text-sm leading-relaxed text-[#2B1B11] bg-[#FFFDF8] border border-[#C9A370]/75 rounded-lg px-2.5 py-2 m-0"></p>
         <div class="flex items-center gap-2 flex-wrap">
+          <button type="button" id="calPlayTrainedBtn" class="cal-play-btn cal-play-btn--trained">▶ Play Trained (Nuqta + IPA + Soft Pauses)</button>
+          <button type="button" id="calPlayRawBtn" class="cal-play-btn cal-play-btn--raw">▶ Play Raw (Un-trained Baseline)</button>
+        </div>
+        <p id="calStatusText" class="hidden text-[11px] font-mono text-[#6D260C] m-0" role="status" aria-live="polite"></p>
+        <div id="calPhonemePills" class="flex items-center gap-1.5 flex-wrap" aria-label="Detected phonemes tested in calibration paragraph"></div>
+      </div>
+
+      <div class="flex items-center gap-2 flex-wrap">
           <button type="button" id="openAddVoiceBtn" onclick="openAddVoiceDialog()" data-i18n="addYourVoiceBtn"
             class="min-h-[36px] px-3 py-1 rounded-xl bg-[#FFFDF8]/85 border border-[#8C3515]/45 hover:border-[#8C3515] text-[#8C3515] text-xs font-mono font-semibold transition cursor-pointer">
             + Add Your Voice
@@ -678,7 +748,22 @@
             class="hidden absolute inset-y-0 right-0 pr-3 flex items-center text-[#785D46] hover:text-[#2B1B11] text-xs cursor-pointer">✕</button>
         </div>
 
+        <!-- Voice Calibration Test Card (Trained vs Raw A/B Comparison) -->
+      <div id="pronCalibrationCard" class="cal-card">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">🎙️ Voice Calibration Test (Master Check)</span>
+          <span class="text-[10px] font-mono text-[#785D46]">Auditions active voice agent</span>
+        </div>
+        <p id="calParagraphText" class="poetry-font text-sm leading-relaxed text-[#2B1B11] bg-[#FFFDF8] border border-[#C9A370]/75 rounded-lg px-2.5 py-2 m-0"></p>
         <div class="flex items-center gap-2 flex-wrap">
+          <button type="button" id="calPlayTrainedBtn" class="cal-play-btn cal-play-btn--trained">▶ Play Trained (Nuqta + IPA + Soft Pauses)</button>
+          <button type="button" id="calPlayRawBtn" class="cal-play-btn cal-play-btn--raw">▶ Play Raw (Un-trained Baseline)</button>
+        </div>
+        <p id="calStatusText" class="hidden text-[11px] font-mono text-[#6D260C] m-0" role="status" aria-live="polite"></p>
+        <div id="calPhonemePills" class="flex items-center gap-1.5 flex-wrap" aria-label="Detected phonemes tested in calibration paragraph"></div>
+      </div>
+
+      <div class="flex items-center gap-2 flex-wrap">
           <div class="flex items-center bg-[#F4E6CC]/85 p-0.5 rounded-xl border border-[#C9A370] text-[11px] font-mono">
             <span data-i18n="filterGenderLabel" class="text-[#785D46] text-[10px] px-1.5 font-semibold uppercase">Gender:</span>
             <button type="button" onclick="setVoiceGenderFilter('all')" id="v-gender-all" data-i18n="filterAll" class="voice-step-pill min-h-[30px] px-2.5 py-0.5 rounded-lg cursor-pointer is-active">All</button>
@@ -1187,6 +1272,21 @@
           class="min-h-[36px] min-w-[36px] rounded-xl bg-[#FFFDF8] border border-[#C9A370] text-sm font-mono font-bold text-[#6D260C] cursor-pointer">✕</button>
       </div>
 
+      <!-- Voice Calibration Test Card (Trained vs Raw A/B Comparison) -->
+      <div id="pronCalibrationCard" class="cal-card">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">🎙️ Voice Calibration Test (Master Check)</span>
+          <span class="text-[10px] font-mono text-[#785D46]">Auditions active voice agent</span>
+        </div>
+        <p id="calParagraphText" class="poetry-font text-sm leading-relaxed text-[#2B1B11] bg-[#FFFDF8] border border-[#C9A370]/75 rounded-lg px-2.5 py-2 m-0"></p>
+        <div class="flex items-center gap-2 flex-wrap">
+          <button type="button" id="calPlayTrainedBtn" class="cal-play-btn cal-play-btn--trained">▶ Play Trained (Nuqta + IPA + Soft Pauses)</button>
+          <button type="button" id="calPlayRawBtn" class="cal-play-btn cal-play-btn--raw">▶ Play Raw (Un-trained Baseline)</button>
+        </div>
+        <p id="calStatusText" class="hidden text-[11px] font-mono text-[#6D260C] m-0" role="status" aria-live="polite"></p>
+        <div id="calPhonemePills" class="flex items-center gap-1.5 flex-wrap" aria-label="Detected phonemes tested in calibration paragraph"></div>
+      </div>
+
       <div class="flex items-center gap-2 flex-wrap">
         <label for="pronBankSearchInput" class="sr-only">Search taught pronunciations</label>
         <input type="search" id="pronBankSearchInput" autofocus placeholder="Search Hindi, Urdu, Hinglish, or spoken override..."
@@ -1209,8 +1309,9 @@
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
   <script src="/static/app.js?v=15.7"></script>
-  <script src="/static/editor_keyboard_ime.js?v=1.4"></script>
-  <script src="/static/pronunciation_trainer.js?v=1.2"></script>
+  <script src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
+  <script src="/static/editor_keyboard_ime.js?v=1.5"></script>
+  <script src="/static/pronunciation_trainer.js?v=1.3"></script>
   <script src="/static/publish_ui.js?v=2.2"></script>
 </body>
 </html>

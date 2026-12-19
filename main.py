@@ -4,10 +4,10 @@ import time
 from email.parser import BytesParser
 from email.policy import default as email_default_policy
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, Query
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
 import uvicorn
@@ -216,6 +216,8 @@ class VoiceWordPreviewRequest(BaseModel):
     emotion: Optional[str] = "neutral"
     speed: Optional[float] = Field(default=1.00, ge=0.5, le=2.0)
     pitch: Optional[int] = Field(default=0, ge=-12, le=12)
+    pronunciation_mode: Optional[str] = None
+    raw_baseline: Optional[bool] = False
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None
 
 class VoiceTeachWordRequest(BaseModel):
@@ -714,24 +716,47 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
 
     explicit_pron = (req.pronunciation or "").strip()
     display_word = (req.word or "").strip()
-    if explicit_pron:
+    is_raw_baseline = bool(req.raw_baseline)
+    forced_mode = (req.pronunciation_mode or "").strip() or None
+    ssml_preview = ""
+
+    if is_raw_baseline:
+        pron_res = apply_pronunciation_rules(
+            display_text=explicit_pron or display_word,
+            voice_id=v_id,
+            lexicon_entries=[],
+            provider="plain",
+            include_curated_defaults=False,
+            raw_baseline=True,
+        )
+        text_to_speak = (pron_res["plain_text"] or explicit_pron or display_word).strip()
+        ssml_preview = pron_res["ssml_text"]
+        applied_pron_rules = pron_res["applied_rules"]
+    elif explicit_pron and not forced_mode:
         text_to_speak = explicit_pron
+        ssml_preview = explicit_pron
         applied_pron_rules = [{"display": display_word or explicit_pron, "spoken": explicit_pron, "source": "explicit_test"}]
     else:
+        source_for_rules = display_word or explicit_pron
         pron_res = apply_pronunciation_rules(
-            display_text=display_word,
+            display_text=source_for_rules,
             voice_id=v_id,
             lexicon_entries=req.pronunciation_lexicon,
             provider="plain",
             include_curated_defaults=True,
+            forced_mode=forced_mode,
         )
-        text_to_speak = (pron_res["plain_text"] or display_word).strip()
+        text_to_speak = (pron_res["plain_text"] or explicit_pron or display_word).strip()
+        ssml_preview = pron_res["ssml_text"]
         applied_pron_rules = pron_res["applied_rules"]
     if not text_to_speak:
         raise HTTPException(status_code=400, detail="Word text is required.")
 
-    # Prepare through unified Professional Reader Engine
-    prepared_text, _ = prepare_professional_reading(text_to_speak, v_info)
+    # Prepare through unified Professional Reader Engine (skipped for raw_baseline A/B calibration)
+    if is_raw_baseline:
+        prepared_text = text_to_speak
+    else:
+        prepared_text, _ = prepare_professional_reading(text_to_speak, v_info)
 
     _, _, rate_str, pitch_str, _, _ = compute_emotion_prosody(
         emotion_key=req.emotion or "neutral",
@@ -793,6 +818,8 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
             "word": req.word,
             "pronunciation": text_to_speak,
             "spoken": prepared_text,
+            "ssml_text": ssml_preview,
+            "raw_baseline": is_raw_baseline,
             "voice": v_id,
             "audio_url": f"/exports/{out_file.name}",
             "audio_data_url": audio_data_url,
@@ -800,6 +827,118 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Word preview failed: {str(e)}")
+
+
+@app.get("/api/pronunciation/reference")
+async def api_pronunciation_reference(request: Request, word: str = Query(..., min_length=1, max_length=80)):
+    """
+    Owner-protected Poetry / Storyteller pronunciation reference lookup.
+    Strictly allowlists https://www.howtopronounce.com/hindi/<slug>, filters any returned
+    community clips strictly to Poetry / Storyteller context keywords, and degrades
+    gracefully with a direct reference link + 4 built-in Poetry/Storyteller audition modes.
+    """
+    import asyncio
+    import html as html_lib
+    import unicodedata
+    import urllib.request
+    from urllib.parse import quote, urlparse
+    from backend.services.auth_guard import NO_STORE_HEADERS, require_owner
+    from backend.poetic_pronunciation_seed import find_seed_entry
+    from backend.pronunciation_engine import build_poetry_storyteller_modes
+
+    require_owner(request)
+
+    clean_word = unicodedata.normalize("NFC", str(word or "")).strip()
+    if not clean_word or any(ch in clean_word for ch in ("/", "\\", "..", "?", "#", "@", "\r", "\n")):
+        raise HTTPException(status_code=400, detail="Invalid word parameter.", headers=NO_STORE_HEADERS)
+
+    seed_entry = find_seed_entry(clean_word)
+    lookup_slug = (seed_entry.get("displayHindi") if seed_entry else None) or clean_word
+    encoded_slug = quote(lookup_slug, safe="")
+    ref_url = f"https://www.howtopronounce.com/hindi/{encoded_slug}"
+
+    # Strict SSRF allowlist validation before any outbound request
+    parsed_ref = urlparse(ref_url)
+    if (
+        parsed_ref.scheme != "https"
+        or parsed_ref.netloc != "www.howtopronounce.com"
+        or not parsed_ref.path.startswith("/hindi/")
+    ):
+        raise HTTPException(status_code=400, detail="Reference URL failed allowlist check.", headers=NO_STORE_HEADERS)
+
+    POETRY_STORY_KEYWORDS = (
+        "poetry", "poet", "shayari", "ghazal", "nazm",
+        "story", "storyteller", "literary", "recitation", "narrative",
+    )
+
+    curated_entries: List[Dict[str, str]] = []
+    remote_status = "fallback"
+
+    def _fetch_reference_html() -> Tuple[int, str]:
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        opener = urllib.request.build_opener(_NoRedirect())
+        req_obj = urllib.request.Request(
+            ref_url,
+            headers={
+                "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+                "Accept-Language": "hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7",
+            },
+            method="GET",
+        )
+        try:
+            with opener.open(req_obj, timeout=4.5) as resp:
+                raw_bytes = resp.read(250_000)
+                return int(getattr(resp, "status", 200)), raw_bytes.decode("utf-8", errors="ignore")
+        except urllib.error.HTTPError as he:
+            return int(he.code), ""
+
+    try:
+        status_code, body_text = await asyncio.to_thread(_fetch_reference_html)
+        if status_code == 200 and body_text:
+            # Extract candidate audio snippets with nearby context & STRICTLY filter to poetry/storyteller tags
+            audio_matches = list(re.finditer(r'https://www\.howtopronounce\.com/[^"\'\s<>]+\.(?:mp3|ogg|wav)', body_text, re.I))
+            seen_urls = set()
+            for am in audio_matches[:30]:
+                aurl = am.group(0)
+                if aurl in seen_urls:
+                    continue
+                ctx_slice = body_text[max(0, am.start() - 350): min(len(body_text), am.end() + 350)]
+                plain_ctx = html_lib.unescape(re.sub(r"<[^>]+>", " ", ctx_slice)).lower()
+                matched_tags = [kw for kw in POETRY_STORY_KEYWORDS if kw in plain_ctx]
+                if not matched_tags:
+                    continue
+                seen_urls.add(aurl)
+                curated_entries.append({
+                    "audioUrl": aurl,
+                    "style": "Poetry / Storyteller",
+                    "matchedTags": ", ".join(matched_tags[:3]),
+                    "source": "howtopronounce.com",
+                })
+                if len(curated_entries) >= 4:
+                    break
+            remote_status = "matched" if curated_entries else "no_poetry_tagged_clips"
+        else:
+            remote_status = f"http_{status_code}"
+    except Exception:
+        remote_status = "unreachable_fallback"
+
+    payload = {
+        "success": True,
+        "word": clean_word,
+        "lookupWord": lookup_slug,
+        "referenceUrl": ref_url,
+        "referenceLabel": "Open in HowToPronounce (Hindi)",
+        "filterPolicy": "poetry_storyteller_only",
+        "remoteStatus": remote_status,
+        "fallback": len(curated_entries) == 0,
+        "curatedEntries": curated_entries,
+        "seedEntry": seed_entry,
+        "auditionModes": build_poetry_storyteller_modes(clean_word),
+    }
+    return JSONResponse(content=payload, headers=NO_STORE_HEADERS)
 
 # --- Jay Self-Learning Endpoints ---
 

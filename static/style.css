@@ -1176,6 +1176,133 @@ canvas {
   border-color: rgba(153, 27, 27, 0.4);
 }
 
+/* 3-Mode TTS Selector, Poetry/Storyteller Reference Box & Master Calibration Card */
+.teach-mode-strip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 0.5rem;
+  background: rgba(242, 226, 196, 0.78);
+  border: 1px solid rgba(201, 163, 112, 0.85);
+}
+
+.teach-ref-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 0.6rem;
+  background: rgba(255, 253, 248, 0.9);
+  border: 1px solid rgba(196, 155, 99, 0.75);
+}
+
+.teach-ref-link {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #8C3515;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.teach-ref-modes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0.4rem;
+}
+
+.teach-ref-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.45rem 0.55rem;
+  border-radius: 0.5rem;
+  background: #FAF1DF;
+  border: 1px solid rgba(196, 155, 99, 0.8);
+}
+
+.teach-ref-mode-card.is-selected,
+.teach-ref-mode-card.is-auditioning {
+  border-color: #8C3515;
+  background: #FEF3E2;
+  box-shadow: 0 0 0 2px rgba(140, 53, 21, 0.2);
+}
+
+.teach-ref-btn {
+  min-block-size: 30px;
+  padding: 0.15rem 0.45rem;
+  border-radius: 0.4rem;
+  background: #FFFDF8;
+  border: 1px solid rgba(196, 155, 99, 0.85);
+  color: #4C3525;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.teach-ref-btn--use {
+  background: #6D260C;
+  border-color: #6D260C;
+  color: #FFFDF8;
+}
+
+.pron-mode-badge {
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  background: rgba(201, 163, 112, 0.26);
+  color: #4C3525;
+  font-weight: 700;
+}
+
+.cal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.7rem;
+  border-radius: 0.75rem;
+  background: rgba(244, 230, 204, 0.68);
+  border: 1px solid rgba(174, 114, 40, 0.65);
+}
+
+.cal-play-btn {
+  flex: 1 1 210px;
+  min-block-size: 40px;
+  padding: 0.35rem 0.7rem;
+  border-radius: 0.55rem;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cal-play-btn--trained {
+  background: linear-gradient(180deg, #9B3C19 0%, #7C2C10 100%);
+  border: 1px solid #6D260C;
+  color: #FFFDF8;
+}
+
+.cal-play-btn--raw {
+  background: #FFFDF8;
+  border: 1px solid #C9A370;
+  color: #4C3525;
+}
+
+.cal-phoneme-pill {
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  background: rgba(255, 253, 248, 0.92);
+  border: 1px solid rgba(174, 114, 40, 0.55);
+  color: #6D260C;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
 /* Collapsible Hindi & Urdu Virtual Keyboard */
 .vkb-dock {
   border-radius: 0.75rem;
