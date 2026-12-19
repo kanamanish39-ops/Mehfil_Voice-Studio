@@ -19,7 +19,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=15.8">
+  <link rel="stylesheet" href="/static/style.css?v=15.9">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -174,27 +174,29 @@
           <svg width="18" height="10" viewBox="0 0 18 10" fill="currentColor"><path d="M9 0 L11 4 L18 5 L11 6 L9 10 L7 6 L0 5 L7 4 Z"/></svg>
         </div>
 
-        <!-- Single Calm Row: Text / Preview / History + ONE Unified Script Switcher (Hindi | Urdu | Hinglish) + Keyboard Toggle -->
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div class="manuscript-segmented" role="tablist" aria-label="Composer View">
-            <button type="button" role="tab" id="composerTabText" aria-selected="true" onclick="setComposerTab('text')" data-i18n="tabText" class="manuscript-tab-btn is-active">
-              Text
-            </button>
-            <button type="button" role="tab" id="composerTabPreview" aria-selected="false" onclick="setComposerTab('preview')" data-i18n="tabPreview" class="manuscript-tab-btn">
-              Preview
-            </button>
-            <button type="button" role="tab" id="composerTabHistory" aria-selected="false" onclick="setComposerTab('history')" data-i18n="tabHistory" class="manuscript-tab-btn">
-              History
-            </button>
-          </div>
+        <!-- Balanced Compact Composer Strip: View Tabs + Script Mode (Row 1) & Tools Toolbar (Row 2, 1-Row when wide) -->
+        <div class="composer-controls-strip">
+          <div class="composer-primary-row">
+            <div class="manuscript-segmented" role="tablist" aria-label="Composer View">
+              <button type="button" role="tab" id="composerTabText" aria-selected="true" onclick="setComposerTab('text')" data-i18n="tabText" class="manuscript-tab-btn is-active">
+                Text
+              </button>
+              <button type="button" role="tab" id="composerTabPreview" aria-selected="false" onclick="setComposerTab('preview')" data-i18n="tabPreview" class="manuscript-tab-btn">
+                Preview
+              </button>
+              <button type="button" role="tab" id="composerTabHistory" aria-selected="false" onclick="setComposerTab('history')" data-i18n="tabHistory" class="manuscript-tab-btn">
+                History
+              </button>
+            </div>
 
-          <div id="scriptModeToolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Active Script Mode and Virtual Keyboard" class="flex items-center gap-1.5 flex-wrap">
             <div role="group" aria-label="Active Script Mode" class="script-mode-group">
               <button type="button" id="scriptModeBtnHindi" data-script-mode="hindi" aria-pressed="true" class="script-mode-btn">हिंदी</button>
               <button type="button" id="scriptModeBtnUrdu" data-script-mode="urdu" aria-pressed="false" class="script-mode-btn urdu-font">اردو</button>
               <button type="button" id="scriptModeBtnHinglish" data-script-mode="hinglish" aria-pressed="false" class="script-mode-btn font-mono">Hinglish</button>
             </div>
-            <span role="separator" aria-orientation="vertical" class="script-toolbar-sep" aria-hidden="true"></span>
+          </div>
+
+          <div id="scriptModeToolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Editor Tools and Pronunciation Bank" class="composer-tools-row">
             <button type="button" id="predictiveToggleBtn" aria-pressed="true" aria-controls="predictiveSuggestionBar"
               title="Toggle Predictive Words &amp; Spelling Suggestions" class="script-kb-toggle-btn">
               <span aria-hidden="true">✨</span>

@@ -369,9 +369,9 @@ canvas {
 
 .manuscript-tab-btn {
   min-block-size: 32px;
-  padding: 0.25rem 0.95rem;
+  padding: 0.22rem 0.72rem;
   border-radius: 0.45rem;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 600;
   color: var(--ink-espresso);
   transition: background-color 0.18s ease, color 0.18s ease;
@@ -504,11 +504,114 @@ canvas {
   outline-offset: 2px;
 }
 
-.script-toolbar-sep {
-  display: inline-block;
-  inline-size: 1px;
-  block-size: 20px;
-  border-inline-start: 1px solid rgba(196, 155, 99, 0.65);
+/* Container-Aware Balanced Composer Strip (Zero orphan wrap or wasted whitespace) */
+.composer-controls-strip {
+  container: composer-controls / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 0.38rem;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.composer-primary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.38rem;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.composer-primary-row .manuscript-segmented,
+.composer-primary-row .script-mode-group {
+  flex: 1 1 100%;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.composer-primary-row .manuscript-tab-btn,
+.composer-primary-row .script-mode-btn {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  white-space: nowrap;
+  padding-inline: 0.45rem;
+  text-align: center;
+}
+
+.composer-tools-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.38rem;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.composer-tools-row .script-kb-toggle-btn {
+  inline-size: 100%;
+  white-space: nowrap;
+  padding-inline: 0.5rem;
+}
+
+.composer-tools-row > :last-child {
+  grid-column: 1 / -1;
+}
+
+/* >= 430px container (tablets, laptops & 3-col desktops):
+   Row 1 splits Tabs + Script Switcher side-by-side full width, Row 2 fills 3-up edge-to-edge */
+@container composer-controls (inline-size >= 430px) {
+  .composer-primary-row {
+    flex-wrap: nowrap;
+  }
+  .composer-primary-row .manuscript-segmented {
+    flex: 1.05 1 0;
+    inline-size: auto;
+  }
+  .composer-primary-row .script-mode-group {
+    flex: 1 1 0;
+    inline-size: auto;
+  }
+  .composer-tools-row {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.82fr) minmax(0, 1.22fr);
+  }
+  .composer-tools-row > :last-child {
+    grid-column: auto;
+  }
+}
+
+/* >= 780px wide single-card container: collapse onto one unified single-row bar */
+@container composer-controls (inline-size >= 780px) {
+  .composer-controls-strip {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem;
+  }
+  .composer-primary-row {
+    inline-size: auto;
+    flex: 0 1 auto;
+  }
+  .composer-primary-row .manuscript-segmented,
+  .composer-primary-row .script-mode-group {
+    flex: 0 0 auto;
+    inline-size: auto;
+  }
+  .composer-primary-row .manuscript-tab-btn,
+  .composer-primary-row .script-mode-btn {
+    flex: 0 0 auto;
+    padding-inline: 0.62rem;
+  }
+  .composer-tools-row {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex: 1 1 auto;
+    inline-size: auto;
+  }
+  .composer-tools-row .script-kb-toggle-btn {
+    inline-size: auto;
+    flex: 1 1 auto;
+  }
 }
 
 @media (hover: hover) {
@@ -520,6 +623,7 @@ canvas {
 }
 
 @media (pointer: coarse) {
+  .manuscript-tab-btn,
   .script-mode-btn,
   .script-kb-toggle-btn,
   .predict-chip,
