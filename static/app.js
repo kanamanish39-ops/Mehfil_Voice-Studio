@@ -108,7 +108,7 @@ const UI_COPY = {
     downloadIgPngBtn: "🖼️ Download IG Post (.PNG)",
     openReelStageBtn: "🎬 Open Reel & Stage",
     historyPrompt: "Tap any saved draft below to restore it into the editor immediately:",
-    sampleBtn: "Sample Full Poem",
+    sampleBtn: "Give Voice to Verse",
     reciteMasterBtn: "🎙️ Recite & Master MP3",
     rightPanelTitle: "Voice & Emotion",
     voiceLabel: "Voice",
@@ -201,7 +201,7 @@ const UI_COPY = {
     downloadIgPngBtn: "🖼️ पोस्ट डाउनलोड (.PNG)",
     openReelStageBtn: "🎬 रील व मंच खोलें",
     historyPrompt: "संपादक में खोलने के लिए नीचे किसी भी सहेजे ड्राफ्ट पर टैप करें:",
-    sampleBtn: "पूरी कविता सुनें",
+    sampleBtn: "शायरी को आवाज़ दें",
     reciteMasterBtn: "🎙️ सस्वर पाठ व MP3 बनाएँ",
     rightPanelTitle: "आवाज़ और एहसास",
     voiceLabel: "आवाज़",
@@ -3187,7 +3187,7 @@ async function sampleRecitation() {
     if (sampleBtn) sampleBtn.disabled = false;
     if (sampleSpinner) sampleSpinner.classList.add("hidden");
     if (sampleIcon) sampleIcon.classList.remove("hidden");
-    if (sampleText) sampleText.innerText = typeof tUi === "function" ? tUi("sampleBtn") : "Sample Full Poem";
+    if (sampleText) sampleText.innerText = typeof tUi === "function" ? tUi("sampleBtn") : "Give Voice to Verse";
   }
 }
 
