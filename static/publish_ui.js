@@ -32,9 +32,9 @@
   }
 
   function getActiveAudioUrl() {
-    const audio = $("audioPlayer");
-    if (!audio) return "";
-    const raw = audio.getAttribute("src") || audio.currentSrc || "";
+    const mainAudio = $("audioPlayer");
+    const sampleAudio = $("quickSampleAudio");
+    const raw = (mainAudio?.getAttribute("src") || mainAudio?.currentSrc || sampleAudio?.getAttribute("src") || sampleAudio?.currentSrc || "");
     if (!raw || raw.startsWith("blob:")) return "";
     try {
       const u = new URL(raw, window.location.origin);

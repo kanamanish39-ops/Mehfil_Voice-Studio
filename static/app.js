@@ -108,7 +108,7 @@ const UI_COPY = {
     downloadIgPngBtn: "🖼️ Download IG Post (.PNG)",
     openReelStageBtn: "🎬 Open Reel & Stage",
     historyPrompt: "Tap any saved draft below to restore it into the editor immediately:",
-    sampleBtn: "Sample (2 Lines)",
+    sampleBtn: "Sample Full Poem",
     reciteMasterBtn: "🎙️ Recite & Master MP3",
     rightPanelTitle: "Voice & Emotion",
     voiceLabel: "Voice",
@@ -201,7 +201,7 @@ const UI_COPY = {
     downloadIgPngBtn: "🖼️ पोस्ट डाउनलोड (.PNG)",
     openReelStageBtn: "🎬 रील व मंच खोलें",
     historyPrompt: "संपादक में खोलने के लिए नीचे किसी भी सहेजे ड्राफ्ट पर टैप करें:",
-    sampleBtn: "नमूना (2 पंक्तियाँ)",
+    sampleBtn: "पूरी कविता सुनें",
     reciteMasterBtn: "🎙️ सस्वर पाठ व MP3 बनाएँ",
     rightPanelTitle: "आवाज़ और एहसास",
     voiceLabel: "आवाज़",
@@ -3175,7 +3175,7 @@ async function sampleRecitation() {
     try {
       await audio.play();
       if (playIcon) playIcon.innerText = "⏸";
-      showFavToast(`Reciting opening lines with ${cleanVoiceName}!`, true);
+      showFavToast(`Reciting full poem with ${cleanVoiceName}!`, true);
     } catch (playErr) {
       closeQuickSample();
       throw playErr;
@@ -3187,7 +3187,7 @@ async function sampleRecitation() {
     if (sampleBtn) sampleBtn.disabled = false;
     if (sampleSpinner) sampleSpinner.classList.add("hidden");
     if (sampleIcon) sampleIcon.classList.remove("hidden");
-    if (sampleText) sampleText.innerText = "Sample (First 2 Lines)";
+    if (sampleText) sampleText.innerText = typeof tUi === "function" ? tUi("sampleBtn") : "Sample Full Poem";
   }
 }
 
