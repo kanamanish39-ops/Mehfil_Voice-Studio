@@ -214,10 +214,12 @@ class VoiceWordPreviewRequest(BaseModel):
     voice: Optional[str] = "hi-IN-MadhurNeural"
     voice_id: Optional[str] = None
     emotion: Optional[str] = "neutral"
+    emotion_intensity: Optional[str] = "balanced"
     speed: Optional[float] = Field(default=1.00, ge=0.5, le=2.0)
     pitch: Optional[int] = Field(default=0, ge=-12, le=12)
     pronunciation_mode: Optional[str] = None
     raw_baseline: Optional[bool] = False
+    literal_spelling: Optional[bool] = False
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None
 
 class VoiceTeachWordRequest(BaseModel):
@@ -699,16 +701,22 @@ async def api_voice_delete_word(word: str = Query(...)):
 @app.post("/api/voice/preview-word")
 async def api_voice_preview_word(req: VoiceWordPreviewRequest):
     """
-    Auditions a word or corrected pronunciation in the currently selected voice and active emotion.
+    Auditions a word or corrected pronunciation in the currently selected voice, active emotion,
+    emotion intensity, pitch, and full user Tempo slider (0.80x-1.25x, unclamped).
+    When literal_spelling=True (spelling comparison mode), preserves exact native-script spelling
+    so the user can hear genuine pronunciation differences between competing spellings.
     """
-    from backend.voice_registry import resolve_voice_info
+    from backend.voice_registry import resolve_voice_info, resolve_local_indic_cloud_fallback
+    from backend.voice_profiles import apply_voice_profile_acoustic_signature, get_voice_acoustic_profile
     from backend.reader_accent import prepare_professional_reading
     from backend.tts_engine import synthesize_phrase_edge_tts
-    from backend.emotion_engine import compute_emotion_prosody
+    from backend.emotion_engine import apply_emotion_dsp, compute_emotion_prosody, resolve_emotion_key
     from backend.pronunciation_engine import apply_pronunciation_rules
+    from backend.local_indic_tts import apply_clean_atempo
     import base64
     import hashlib
     import io
+    import unicodedata
 
     v_id = req.voice_id or req.voice or "hi-IN-MadhurNeural"
     v_info = resolve_voice_info(v_id)
@@ -717,6 +725,7 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
     explicit_pron = (req.pronunciation or "").strip()
     display_word = (req.word or "").strip()
     is_raw_baseline = bool(req.raw_baseline)
+    literal_spelling = bool(req.literal_spelling)
     forced_mode = (req.pronunciation_mode or "").strip() or None
     ssml_preview = ""
 
@@ -732,6 +741,10 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
         text_to_speak = (pron_res["plain_text"] or explicit_pron or display_word).strip()
         ssml_preview = pron_res["ssml_text"]
         applied_pron_rules = pron_res["applied_rules"]
+    elif literal_spelling and not forced_mode:
+        text_to_speak = unicodedata.normalize("NFC", explicit_pron or display_word).strip()
+        ssml_preview = text_to_speak
+        applied_pron_rules = [{"display": display_word or text_to_speak, "spoken": text_to_speak, "source": "literal_spelling"}]
     elif explicit_pron and not forced_mode:
         text_to_speak = explicit_pron
         ssml_preview = explicit_pron
@@ -752,23 +765,73 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
     if not text_to_speak:
         raise HTTPException(status_code=400, detail="Word text is required.")
 
-    # Prepare through unified Professional Reader Engine (skipped for raw_baseline A/B calibration)
-    if is_raw_baseline:
-        prepared_text = text_to_speak
-    else:
-        prepared_text, _ = prepare_professional_reading(text_to_speak, v_info)
+    def _prepare_text_for_target_voice(raw_txt: str, target_info: Dict[str, Any]) -> str:
+        norm_txt = unicodedata.normalize("NFC", raw_txt or "").strip()
+        if is_raw_baseline:
+            return norm_txt
+        target_loc = str(target_info.get("locale") or target_info.get("synthesis_voice_id") or "hi-IN")
+        if literal_spelling:
+            has_dev = bool(re.search(r"[\u0900-\u097F]", norm_txt))
+            has_ur = bool(re.search(r"[\u0600-\u06FF]", norm_txt))
+            has_lat = bool(re.search(r"[A-Za-z]", norm_txt))
+            if target_loc.startswith("ur-"):
+                if has_ur:
+                    return norm_txt
+                prep, _ = prepare_professional_reading(norm_txt, target_info)
+                return prep
+            if target_loc.startswith("en-IN"):
+                if has_lat and not has_dev and not has_ur:
+                    return norm_txt
+                from backend.phonetic_trainer import compile_en_in_indian_romanizer
+                return compile_en_in_indian_romanizer(norm_txt)
+            # Hindi voices: keep exact literal Devanagari (never mask spelling/nuqta/matra differences!)
+            if has_dev:
+                return norm_txt
+            prep, _ = prepare_professional_reading(norm_txt, target_info)
+            return prep
+        prep, _ = prepare_professional_reading(norm_txt, target_info)
+        if target_loc.startswith("en-IN") and re.search(r"[\u0900-\u097F\u0600-\u06FF]", prep):
+            from backend.phonetic_trainer import compile_en_in_indian_romanizer
+            prep = compile_en_in_indian_romanizer(prep)
+        return prep
 
-    _, _, rate_str, pitch_str, _, _ = compute_emotion_prosody(
-        emotion_key=req.emotion or "neutral",
-        intensity_key="balanced",
+    # Full fidelity to active Voice profile, Emotion, Intensity, Pitch, and Tempo slider
+    resolved_emo = resolve_emotion_key(req.emotion or "neutral")
+    resolved_int = (req.emotion_intensity or "balanced").strip().lower()
+    if resolved_int not in ("subtle", "balanced", "expressive"):
+        resolved_int = "balanced"
+    effective_speed = max(0.50, min(2.00, round(float(req.speed if req.speed is not None else 1.00), 2)))
+    effective_pitch = max(-12, min(12, int(round(req.pitch if req.pitch is not None else 0))))
+
+    vp_sig = get_voice_acoustic_profile(v_info.get("id") or actual_voice)
+    v_rate = int(vp_sig.get("rate_offset", v_info.get("rate_offset", v_info.get("base_rate", 0))) or 0)
+    v_pitch = int(vp_sig.get("pitch_offset", v_info.get("pitch_offset", v_info.get("base_pitch", 0))) or 0)
+
+    # Compute baseline voice + mood prosody at 1.00x, then scale proportionally by user Tempo slider
+    # so EVERY 0.05x Tempo step (0.80x..1.25x) is distinctly audible even under Sad/Romantic/Meera/Jay
+    base_prosody = compute_emotion_prosody(
+        emotion_key=resolved_emo,
+        intensity_key=resolved_int,
         is_misra_e_sani=False,
-        manual_speed=req.speed if req.speed is not None else 1.00,
-        manual_pitch=req.pitch if req.pitch is not None else 0
+        base_rate=v_rate,
+        base_pitch=v_pitch,
+        manual_speed=1.00,
+        manual_pitch=effective_pitch,
     )
+    base_mult = max(0.75, 1.0 + (base_prosody.final_rate / 100.0))
+    desired_mult = max(0.65, min(1.50, base_mult * effective_speed))
+    desired_rate_pct = int(round((desired_mult - 1.0) * 100))
+    edge_rate_pct = max(-24, min(24, desired_rate_pct))
+    rate_str = f"{edge_rate_pct:+d}%"
+    edge_mult = 1.0 + (edge_rate_pct / 100.0)
+    residual_atempo = round(desired_mult / edge_mult, 4) if edge_mult > 0 else 1.0
+    pitch_str = base_prosody.pitch_str
+    vol_str = getattr(base_prosody, "vol_str", "+0%")
+    applied_atempo = 1.0
+
+    prepared_text = _prepare_text_for_target_voice(text_to_speak, v_info)
 
     try:
-        from backend.voice_profiles import apply_voice_profile_acoustic_signature
-        from backend.voice_registry import resolve_local_indic_cloud_fallback
         v_eng = str(v_info.get("engine") or "")
         if v_eng in ("local_veena", "local_svara"):
             import asyncio
@@ -780,29 +843,51 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
                     family=family,
                     speaker=actual_voice,
                     text=prepared_text,
-                    emotion_key=req.emotion or "neutral",
+                    emotion_key=resolved_emo,
                 )
+                if abs(effective_speed - 1.0) >= 0.03:
+                    phrase_seg = apply_clean_atempo(phrase_seg, effective_speed)
+                    applied_atempo = effective_speed
             else:
                 cloud_info = resolve_local_indic_cloud_fallback(v_info)
                 v_info = cloud_info
-                prepared_text, _ = prepare_professional_reading(text_to_speak, v_info)
+                prepared_text = _prepare_text_for_target_voice(text_to_speak, v_info)
                 phrase_seg = await synthesize_phrase_edge_tts(
                     text=prepared_text,
                     voice=str(cloud_info["synthesis_voice_id"]),
                     rate_str=rate_str,
-                    pitch_str=pitch_str
+                    pitch_str=pitch_str,
+                    volume_str=vol_str,
                 )
+                if abs(residual_atempo - 1.0) >= 0.03:
+                    phrase_seg = apply_clean_atempo(phrase_seg, residual_atempo)
+                    applied_atempo = residual_atempo
         else:
             synth_voice = "hi-IN-MadhurNeural" if actual_voice == "jay-poetic-ai" else actual_voice
             phrase_seg = await synthesize_phrase_edge_tts(
                 text=prepared_text,
                 voice=synth_voice,
                 rate_str=rate_str,
-                pitch_str=pitch_str
+                pitch_str=pitch_str,
+                volume_str=vol_str,
             )
-        phrase_seg = apply_voice_profile_acoustic_signature(phrase_seg, v_info)
+            if abs(residual_atempo - 1.0) >= 0.03:
+                phrase_seg = apply_clean_atempo(phrase_seg, residual_atempo)
+                applied_atempo = residual_atempo
 
-        safe_hash = hashlib.sha256(f"{v_id}_{req.emotion}_{prepared_text}".encode("utf-8")).hexdigest()[:12]
+        phrase_seg = apply_voice_profile_acoustic_signature(phrase_seg, v_info)
+        if not is_raw_baseline and resolved_emo != "neutral":
+            phrase_seg = apply_emotion_dsp(
+                phrase_seg,
+                emotion_key=resolved_emo,
+                intensity_key=resolved_int,
+            )
+
+        hash_key = (
+            f"{v_id}_{resolved_emo}_{resolved_int}_{effective_speed:.2f}_{effective_pitch}_"
+            f"{int(literal_spelling)}_{int(is_raw_baseline)}_{forced_mode or ''}_{prepared_text}"
+        )
+        safe_hash = hashlib.sha256(hash_key.encode("utf-8")).hexdigest()[:12]
         out_file = EXPORTS_DIR / f"word_preview_{safe_hash}.mp3"
         mp3_buf = io.BytesIO()
         phrase_seg.export(mp3_buf, format="mp3", bitrate="192k")
@@ -820,7 +905,12 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
             "spoken": prepared_text,
             "ssml_text": ssml_preview,
             "raw_baseline": is_raw_baseline,
+            "literal_spelling": literal_spelling,
             "voice": v_id,
+            "speed_applied": effective_speed,
+            "rate_applied": rate_str,
+            "pitch_applied": pitch_str,
+            "atempo_applied": applied_atempo,
             "audio_url": f"/exports/{out_file.name}",
             "audio_data_url": audio_data_url,
             "pronunciation_applied": applied_pron_rules,

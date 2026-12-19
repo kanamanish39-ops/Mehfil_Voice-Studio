@@ -1233,9 +1233,10 @@ function getSelectedVoiceState() {
   return {
     id: vid,
     name: cleanLabel || vid,
-    emotion: (emoEl && emoEl.value) ? String(emoEl.value).trim() : "neutral",
-    speed: spdEl ? parseFloat(spdEl.value) || 1.0 : 1.0,
-    pitch: pitEl ? parseInt(pitEl.value, 10) || 0 : 0,
+    emotion: currentEmotion || ((emoEl && emoEl.value) ? String(emoEl.value).trim() : "neutral"),
+    emotionIntensity: currentEmotionIntensity || "balanced",
+    speed: spdEl ? (parseFloat(spdEl.value) || 1.0) : 1.0,
+    pitch: pitEl ? (parseInt(pitEl.value, 10) || 0) : 0,
   };
 }
 window.getSelectedVoiceState = getSelectedVoiceState;
@@ -1392,6 +1393,10 @@ function updateSpeedPitchBadges() {
   const pitchBadge = document.getElementById("pitchBadge");
   if (pitchBadge) pitchBadge.innerText = pitchText;
   syncSliderVisual(pitchSlider, pitchText);
+
+  try {
+    document.dispatchEvent(new CustomEvent("mehfil:tempochange", { detail: { speed, pitch } }));
+  } catch {}
 }
 
 // =============================================================================

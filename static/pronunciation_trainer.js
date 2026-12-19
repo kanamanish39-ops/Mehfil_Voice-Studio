@@ -162,17 +162,28 @@
     return (sel && sel.value) ? String(sel.value).trim() : "neutral";
   }
 
+  function getSelectedEmotionIntensity() {
+    if (typeof window.getSelectedVoiceState === "function") {
+      const st = window.getSelectedVoiceState();
+      if (st && st.emotionIntensity) return String(st.emotionIntensity).trim();
+    }
+    return "balanced";
+  }
+
   function getSelectedSpeedPitch() {
+    const spd = $("speedSlider");
+    const pit = $("pitchSlider");
+    if (spd || pit) {
+      return {
+        speed: spd ? (parseFloat(spd.value) || 1.0) : 1.0,
+        pitch: pit ? (parseInt(pit.value, 10) || 0) : 0,
+      };
+    }
     if (typeof window.getSelectedVoiceState === "function") {
       const st = window.getSelectedVoiceState();
       if (st) return { speed: Number(st.speed) || 1.0, pitch: Number(st.pitch) || 0 };
     }
-    const spd = $("speedSlider");
-    const pit = $("pitchSlider");
-    return {
-      speed: spd ? parseFloat(spd.value) || 1.0 : 1.0,
-      pitch: pit ? parseInt(pit.value, 10) || 0 : 0,
-    };
+    return { speed: 1.0, pitch: 0 };
   }
 
   function ensureUnlockedAuditionAudio() {
@@ -683,26 +694,73 @@
     clearAuditionHighlight();
   }
 
-  function resolveCandidateSpoken(candidate, voiceId) {
+  function isEnglishVoice(voiceId) {
+    const v = String(voiceId || "").trim().toLowerCase();
+    return v.startsWith("en-");
+  }
+
+  function resolveCandidateSpoken(candidate, voiceId, opts = {}) {
     const vid = voiceId || getSelectedVoiceId();
     const candText = nfc(typeof candidate === "string" ? candidate : candidate?.text);
-    if (!candText) return "";
-    // 1. Check user's taught lexicon (per-voice override -> global spokenHindi)
+    const literalForSpelling = Boolean(opts.literalForSpelling);
+    if (!candText) return { spoken: "", literalSpelling: literalForSpelling };
+
+    // 1. Always honor an explicitly user-taught pronunciation override matching this exact word
     if (window.MehfilCrossSync && typeof window.MehfilCrossSync.resolveSpokenForWord === "function") {
       const res = window.MehfilCrossSync.resolveSpokenForWord(candText, vid);
       if (res && (res.source === "per_voice_override" || res.source === "learned_global") && res.spoken) {
-        return res.spoken;
+        const entry = res.entry || null;
+        const candLow = candText.toLowerCase();
+        const isExactEntryMatch = !literalForSpelling || !entry || (
+          nfc(entry.hindi) === candText ||
+          nfc(entry.writtenHindi) === candText ||
+          nfc(entry.urdu) === candText ||
+          String(entry.hinglish || "").toLowerCase() === candLow ||
+          (Array.isArray(entry.aliases) && entry.aliases.includes(candLow))
+        );
+        if (isExactEntryMatch) {
+          return { spoken: res.spoken, literalSpelling: false };
+        }
       }
     }
-    // 2. For Urdu voices on Urdu chip text, speak Urdu directly unless overridden
-    if (isUrduVoice(vid) && isUrduScript(candText)) return candText;
-    // 3. Otherwise use accurate phonetic spokenHindi attached to the candidate
-    if (candidate && typeof candidate === "object" && candidate.spokenHindi) {
-      return nfc(candidate.spokenHindi);
+
+    // 2. Spelling comparison mode (Listen button & prediction chips):
+    //    Speak the exact spelling of THIS word/chip without silently auto-correcting it so the
+    //    user hears the true pronunciation difference between competing spellings at active Tempo.
+    if (literalForSpelling) {
+      if (isUrduVoice(vid) && isUrduScript(candText)) {
+        return { spoken: candText, literalSpelling: true };
+      }
+      if (isDevanagari(candText)) {
+        return { spoken: candText, literalSpelling: true };
+      }
+      if (isLatinOnly(candText)) {
+        if (isEnglishVoice(vid)) {
+          return { spoken: candText, literalSpelling: true };
+        }
+        // Dictionary chip in Hinglish carries its canonical Hindi spelling (e.g. khamoshi -> ख़ामोशी)
+        if (candidate && typeof candidate === "object" && (candidate.triplet?.hindi || candidate.spokenHindi)) {
+          const chipDev = nfc(candidate.triplet?.hindi || candidate.spokenHindi);
+          if (chipDev) return { spoken: chipDev, literalSpelling: true };
+        }
+        // Typed Hinglish word (possibly misspelled like khamosi / mohabat / sukun):
+        // transliterate literally without auto-correcting so typo vs dictionary fix sound distinct!
+        if (window.MehfilCrossSync && typeof window.MehfilCrossSync.hinglishToDevanagariApprox === "function") {
+          const litDev = nfc(window.MehfilCrossSync.hinglishToDevanagariApprox(candText));
+          if (litDev) return { spoken: litDev, literalSpelling: true };
+        }
+        return { spoken: candText, literalSpelling: false };
+      }
+      return { spoken: candText, literalSpelling: false };
     }
-    // 4. Fallback through pre-synthesis pronunciation rules
+
+    // 3. Standard non-comparison mode (Teach / Bank / Calibration)
+    if (isUrduVoice(vid) && isUrduScript(candText)) return { spoken: candText, literalSpelling: false };
+    if (candidate && typeof candidate === "object" && candidate.spokenHindi) {
+      return { spoken: nfc(candidate.spokenHindi), literalSpelling: false };
+    }
     const rulesRes = applyPronunciationRules(candText, vid, getActivePronunciationLexicon(), { provider: "plain" });
-    return rulesRes.plainText || candText;
+    return { spoken: rulesRes.plainText || candText, literalSpelling: false };
   }
 
   async function auditionWord({
@@ -714,11 +772,13 @@
     toastLabel = "",
     pronunciationMode = null,
     rawBaseline = false,
+    literalSpelling = false,
   }) {
     const word = nfc(displayWord);
     const vid = voiceId || getSelectedVoiceId();
     const voiceLabel = getSelectedVoiceLabel();
     const emo = getSelectedEmotion();
+    const emotionIntensity = getSelectedEmotionIntensity();
     const { speed, pitch } = getSelectedSpeedPitch();
     if (!word && !spokenOverride) return null;
 
@@ -737,8 +797,11 @@
     const player = ensureUnlockedAuditionAudio();
 
     let spokenToTest = nfc(spokenOverride);
+    let useLiteral = Boolean(literalSpelling);
     if (!spokenToTest && !rawBaseline && !pronunciationMode) {
-      spokenToTest = resolveCandidateSpoken(word, vid) || word;
+      const resolved = resolveCandidateSpoken(word, vid, { literalForSpelling: useLiteral });
+      spokenToTest = resolved.spoken || word;
+      useLiteral = resolved.literalSpelling;
     }
 
     if (buttonEl) {
@@ -756,10 +819,12 @@
           voice: vid,
           voice_id: vid,
           emotion: emo,
+          emotion_intensity: emotionIntensity,
           speed,
           pitch,
           pronunciation_mode: pronunciationMode || undefined,
           raw_baseline: Boolean(rawBaseline),
+          literal_spelling: Boolean(useLiteral && !rawBaseline && !pronunciationMode),
           pronunciation_lexicon: rawBaseline ? [] : getActivePronunciationLexicon(),
         }),
       };
@@ -788,11 +853,12 @@
       if (typeof player.load === "function") player.load();
       await player.play();
 
-      const labelText = toastLabel || spokenToTest;
+      const labelText = toastLabel || word || spokenToTest;
+      const speedDisp = `${Number(data.speed_applied ?? speed).toFixed(2)}x`;
       const live = $("editorImeLiveStatus");
-      if (live) live.textContent = `Playing ${labelText} in ${voiceLabel}`;
+      if (live) live.textContent = `Playing ${labelText} in ${voiceLabel} at ${speedDisp}`;
       if (typeof window.showFavToast === "function") {
-        window.showFavToast(`🔊 ${voiceLabel}: ${labelText}`, true);
+        window.showFavToast(`🔊 ${voiceLabel} · ${speedDisp}: ${labelText}`, true);
       }
       return data;
     } catch (err) {
@@ -818,10 +884,11 @@
     const candText = nfc(typeof candidate === "string" ? candidate : candidate.text);
     if (!candText) return null;
 
-    const spokenSingle = resolveCandidateSpoken(candidate, vid);
+    const resolved = resolveCandidateSpoken(candidate, vid, { literalForSpelling: true });
     return auditionWord({
       displayWord: candText,
-      spokenOverride: spokenSingle,
+      spokenOverride: resolved.spoken || candText,
+      literalSpelling: resolved.literalSpelling,
       voiceId: vid,
       chipEl,
       buttonEl,
@@ -1469,14 +1536,30 @@
   // 6. Wire UI Events & Export Public API
   // =========================================================================
   function bindTrainerEvents() {
-    // Predictive Bar: "Listen" (keep textarea focus on mousedown)
+    // Predictive Bar: "Listen" (keep textarea focus on mousedown; faithful to literal spelling & active Tempo)
+    const updateListenTooltip = () => {
+      const btn = $("predictListenBtn");
+      if (!btn) return;
+      const { speed } = getSelectedSpeedPitch();
+      btn.title = `Hear active word in ${getSelectedVoiceLabel()} at ${speed.toFixed(2)}x tempo`;
+    };
     const listenBtn = $("predictListenBtn");
     if (listenBtn) {
+      updateListenTooltip();
       listenBtn.addEventListener("mousedown", (e) => e.preventDefault());
       listenBtn.addEventListener("click", () => {
         const ctx = window.MehfilCrossSync ? window.MehfilCrossSync.getActiveWordContext() : null;
         if (!ctx || !ctx.word) return;
-        auditionWord({ displayWord: ctx.word, buttonEl: listenBtn });
+        const vid = getSelectedVoiceId();
+        const resolved = resolveCandidateSpoken(ctx.word, vid, { literalForSpelling: true });
+        auditionWord({
+          displayWord: ctx.word,
+          spokenOverride: resolved.spoken || ctx.word,
+          literalSpelling: resolved.literalSpelling,
+          voiceId: vid,
+          buttonEl: listenBtn,
+          toastLabel: ctx.word,
+        });
       });
     }
 
@@ -1565,15 +1648,21 @@
       }
     });
 
-    // Update voice label in scope toggle whenever voice dropdown OR voice cards change
+    // Update voice label & Listen tooltip whenever voice or tempo changes
     $("voiceQuickSelect")?.addEventListener("change", () => {
       updateScopeUI();
+      updateListenTooltip();
     });
     $("voiceSelect")?.addEventListener("change", () => {
       updateScopeUI();
+      updateListenTooltip();
     });
     document.addEventListener("mehfil:voicechange", () => {
       updateScopeUI();
+      updateListenTooltip();
+    });
+    document.addEventListener("mehfil:tempochange", () => {
+      updateListenTooltip();
     });
 
     // Toolbar "Pronunciations: N" button & native <dialog> Bank

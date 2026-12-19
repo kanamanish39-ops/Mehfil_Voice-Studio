@@ -2561,6 +2561,7 @@
     deletePronunciation,
     resolveSpokenForWord,
     ensureStrictScript,
+    hinglishToDevanagariApprox,
     isStrictHinglish,
     isStrictHindi,
     isStrictUrdu,
