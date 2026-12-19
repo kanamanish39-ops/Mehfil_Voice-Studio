@@ -1213,7 +1213,32 @@ function syncQuickVoiceDropdown() {
   if (prev && Array.from(select.options).some(o => o.value === prev)) {
     select.value = prev;
   }
+  try {
+    document.dispatchEvent(new CustomEvent("mehfil:voicechange", { detail: { voiceId: selectedVoiceId } }));
+  } catch {}
 }
+
+function getSelectedVoiceState() {
+  const quickSel = document.getElementById("voiceQuickSelect");
+  const vid = selectedVoiceId || (quickSel && quickSel.value) || "hi-IN-MadhurNeural";
+  const vObj = Array.isArray(allVoices) ? allVoices.find(v => v.id === vid) : null;
+  let label = (vObj && (vObj.short_name || vObj.name)) || "";
+  if (!label && quickSel && quickSel.selectedIndex >= 0 && quickSel.options[quickSel.selectedIndex]) {
+    label = String(quickSel.options[quickSel.selectedIndex].textContent || "").trim();
+  }
+  const cleanLabel = (label || vid).split("—")[0].split("(")[0].trim();
+  const emoEl = document.getElementById("emotionSelect");
+  const spdEl = document.getElementById("speedSlider");
+  const pitEl = document.getElementById("pitchSlider");
+  return {
+    id: vid,
+    name: cleanLabel || vid,
+    emotion: (emoEl && emoEl.value) ? String(emoEl.value).trim() : "neutral",
+    speed: spdEl ? parseFloat(spdEl.value) || 1.0 : 1.0,
+    pitch: pitEl ? parseInt(pitEl.value, 10) || 0 : 0,
+  };
+}
+window.getSelectedVoiceState = getSelectedVoiceState;
 
 function onQuickVoiceDropdownChange(voiceId) {
   if (!voiceId) return;
@@ -1224,6 +1249,9 @@ function selectVoice(voiceId) {
   selectedVoiceId = voiceId;
   renderVoiceCards();
   syncQuickVoiceDropdown();
+  try {
+    document.dispatchEvent(new CustomEvent("mehfil:voicechange", { detail: { voiceId: selectedVoiceId } }));
+  } catch {}
 }
 
 function toggleFavVoice(voiceId, e) {

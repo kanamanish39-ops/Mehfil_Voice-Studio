@@ -214,6 +214,8 @@ class VoiceWordPreviewRequest(BaseModel):
     voice: Optional[str] = "hi-IN-MadhurNeural"
     voice_id: Optional[str] = None
     emotion: Optional[str] = "neutral"
+    speed: Optional[float] = Field(default=1.00, ge=0.5, le=2.0)
+    pitch: Optional[int] = Field(default=0, ge=-12, le=12)
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None
 
 class VoiceTeachWordRequest(BaseModel):
@@ -735,8 +737,8 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest):
         emotion_key=req.emotion or "neutral",
         intensity_key="balanced",
         is_misra_e_sani=False,
-        manual_speed=0.95,
-        manual_pitch=-1
+        manual_speed=req.speed if req.speed is not None else 1.00,
+        manual_pitch=req.pitch if req.pitch is not None else 0
     )
 
     try:

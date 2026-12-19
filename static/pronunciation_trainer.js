@@ -121,13 +121,24 @@
     return v.startsWith("ur-") || v.includes("urdu");
   }
 
+  // 1-sample silent WAV used to unlock mobile/Safari HTMLAudio synchronously inside the tap gesture
+  const SILENT_UNLOCK_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
   function getSelectedVoiceId() {
-    const sel = $("voiceSelect");
+    if (typeof window.getSelectedVoiceState === "function") {
+      const st = window.getSelectedVoiceState();
+      if (st && st.id) return String(st.id).trim();
+    }
+    const sel = $("voiceQuickSelect") || $("voiceSelect");
     return (sel && sel.value) ? String(sel.value).trim() : "hi-IN-MadhurNeural";
   }
 
   function getSelectedVoiceLabel() {
-    const sel = $("voiceSelect");
+    if (typeof window.getSelectedVoiceState === "function") {
+      const st = window.getSelectedVoiceState();
+      if (st && st.name) return String(st.name).trim();
+    }
+    const sel = $("voiceQuickSelect") || $("voiceSelect");
     if (sel && sel.selectedIndex >= 0 && sel.options && sel.options[sel.selectedIndex]) {
       const txt = String(sel.options[sel.selectedIndex].textContent || "").trim();
       if (txt) return txt.split("—")[0].split("(")[0].trim();
@@ -136,8 +147,53 @@
   }
 
   function getSelectedEmotion() {
+    if (typeof window.getSelectedVoiceState === "function") {
+      const st = window.getSelectedVoiceState();
+      if (st && st.emotion) return String(st.emotion).trim();
+    }
     const sel = $("emotionSelect");
     return (sel && sel.value) ? String(sel.value).trim() : "neutral";
+  }
+
+  function getSelectedSpeedPitch() {
+    if (typeof window.getSelectedVoiceState === "function") {
+      const st = window.getSelectedVoiceState();
+      if (st) return { speed: Number(st.speed) || 1.0, pitch: Number(st.pitch) || 0 };
+    }
+    const spd = $("speedSlider");
+    const pit = $("pitchSlider");
+    return {
+      speed: spd ? parseFloat(spd.value) || 1.0 : 1.0,
+      pitch: pit ? parseInt(pit.value, 10) || 0 : 0,
+    };
+  }
+
+  function ensureUnlockedAuditionAudio() {
+    if (!auditionAudio) {
+      auditionAudio = new Audio();
+      auditionAudio.preload = "auto";
+      auditionAudio.playsInline = true;
+      if (typeof auditionAudio.setAttribute === "function") {
+        auditionAudio.setAttribute("playsinline", "");
+      }
+    }
+    // Synchronously unlock audio element inside the user's tap/click gesture before async fetch
+    try {
+      auditionAudio.pause();
+      if (!auditionAudio._mehfilUnlocked) {
+        auditionAudio.src = SILENT_UNLOCK_WAV;
+        const p = auditionAudio.play();
+        if (p && typeof p.then === "function") {
+          p.then(() => {
+            auditionAudio._mehfilUnlocked = true;
+            try { auditionAudio.pause(); } catch {}
+          }).catch(() => {});
+        } else {
+          auditionAudio._mehfilUnlocked = true;
+        }
+      }
+    } catch {}
+    return auditionAudio;
   }
 
   function getActivePronunciationLexicon() {
@@ -462,8 +518,13 @@
   async function auditionWord({ displayWord, spokenOverride = "", voiceId = "", buttonEl = null }) {
     const word = nfc(displayWord);
     const vid = voiceId || getSelectedVoiceId();
+    const voiceLabel = getSelectedVoiceLabel();
     const emo = getSelectedEmotion();
+    const { speed, pitch } = getSelectedSpeedPitch();
     if (!word && !spokenOverride) return null;
+
+    // Unlock audio element synchronously inside user tap gesture before awaiting network fetch
+    const player = ensureUnlockedAuditionAudio();
 
     let spokenToTest = nfc(spokenOverride);
     if (!spokenToTest) {
@@ -471,7 +532,6 @@
       spokenToTest = resolved.plainText || word;
     }
 
-    const origText = buttonEl ? buttonEl.textContent : "";
     if (buttonEl) {
       buttonEl.disabled = true;
       buttonEl.classList.add("is-loading");
@@ -487,6 +547,8 @@
           voice: vid,
           voice_id: vid,
           emotion: emo,
+          speed,
+          pitch,
           pronunciation_lexicon: getActivePronunciationLexicon(),
         }),
       });
@@ -498,23 +560,29 @@
       const src = data.audio_data_url || (data.audio_url ? `${data.audio_url}?t=${Date.now()}` : "");
       if (!src) throw new Error("No audio returned from voice preview");
 
-      if (!auditionAudio) {
-        auditionAudio = new Audio();
-        auditionAudio.preload = "auto";
+      player.pause();
+      player.currentTime = 0;
+      player.src = src;
+      if (typeof player.load === "function") player.load();
+      await player.play();
+
+      const live = $("editorImeLiveStatus");
+      if (live) live.textContent = `Playing ${spokenToTest} in ${voiceLabel}`;
+      if (typeof window.showFavToast === "function") {
+        window.showFavToast(`🔊 ${voiceLabel}: ${spokenToTest}`, true);
       }
-      auditionAudio.pause();
-      auditionAudio.currentTime = 0;
-      auditionAudio.src = src;
-      await auditionAudio.play().catch(() => {});
       return data;
     } catch (err) {
-      setTeachStatus(`Preview unavailable: ${err.message || err}`, true);
+      const msg = `Preview unavailable: ${err.message || err}`;
+      setTeachStatus(msg, true);
+      if (typeof window.showErrorToast === "function") {
+        window.showErrorToast(msg);
+      }
       return null;
     } finally {
       if (buttonEl) {
         buttonEl.disabled = false;
         buttonEl.classList.remove("is-loading");
-        if (origText && buttonEl.textContent !== origText) buttonEl.textContent = origText;
       }
     }
   }
@@ -1022,8 +1090,14 @@
       }
     });
 
-    // Update voice label in scope toggle whenever voice dropdown changes
+    // Update voice label in scope toggle whenever voice dropdown OR voice cards change
+    $("voiceQuickSelect")?.addEventListener("change", () => {
+      updateScopeUI();
+    });
     $("voiceSelect")?.addEventListener("change", () => {
+      updateScopeUI();
+    });
+    document.addEventListener("mehfil:voicechange", () => {
       updateScopeUI();
     });
 
