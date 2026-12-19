@@ -29,6 +29,8 @@ scratch/
 .env
 .env.*
 !.env.example
+.agent/
+scripts/rollback.ps1
 run_server.bat
 pyrefly.toml
 README.md
