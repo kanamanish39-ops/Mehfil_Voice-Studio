@@ -24,11 +24,8 @@ import numpy as np
 from scipy import signal
 from pydub import AudioSegment
 
-from backend.config import setup_ffmpeg, BASE_DIR
+from backend.config import BGM_DIR, setup_ffmpeg
 
-setup_ffmpeg()
-
-BGM_DIR = BASE_DIR / "assets" / "bgm"
 try:
     BGM_DIR.mkdir(parents=True, exist_ok=True)
 except OSError:
@@ -547,6 +544,7 @@ def generate_all_soundscapes(force: bool = False) -> Dict[str, Path]:
     and saves them in assets/bgm/. If user dropped custom files with same name,
     skips unless force=True.
     """
+    setup_ffmpeg()
     results = {}
     for track_id, gen_func in BGM_GENERATORS.items():
         mp3_path = BGM_DIR / f"{track_id}.mp3"

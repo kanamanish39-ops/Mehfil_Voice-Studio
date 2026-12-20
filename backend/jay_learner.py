@@ -1,22 +1,14 @@
 import json
-import hashlib
 import os
 import re
 import threading
 import time
-import io
 import unicodedata
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
-import edge_tts
-from pydub import AudioSegment
 
-from backend.config import BASE_DIR, DATA_DIR, EXPORTS_DIR
+from backend.config import DATA_DIR
 from backend.hinglish_master_vocab import convert_hinglish_to_devanagari
-from backend.reader_accent import (
-    apply_hindi_broadcast_talaffuz,
-    prepare_professional_reading,
-)
 
 JAY_MEMORY_FILE = DATA_DIR / "jay_memory.json"
 
@@ -340,11 +332,6 @@ class JayLearner:
         self.save()
         return register
 
-    def get_talaffuz_hash(self) -> str:
-        """Returns a stable 8-char MD5 hash of current talaffuz rules to bust cache on updates."""
-        rules = self.state.get("talaffuz_dictionary", {})
-        return hashlib.md5(json.dumps(rules, sort_keys=True).encode("utf-8")).hexdigest()[:8]
-
     def teach_word(self, word: str, pronunciation: str) -> Dict[str, str]:
         """Adds or updates a custom talaffuz pronunciation rule for Jay (without mutating Hindi->Urdu dict)."""
         w = word.strip()
@@ -427,55 +414,6 @@ class JayLearner:
         processed = re.sub(r'(\S+)\s*[-–—]\s*ए\s*[-–—]\s*(\S+)', r'\1-ए-\2', processed)
 
         return unicodedata.normalize("NFC", processed)
-
-    def evaluate_poem_register(self, poem_text: str = "") -> Tuple[str, str, float]:
-        """Evaluates poem register and routes cleanly to Jay's native Hindi neural reader."""
-        return "hindi", "hi-IN-MadhurNeural", 1.0
-
-    async def preview_word_audio(
-        self,
-        word: str,
-        pronunciation: str,
-    ) -> Tuple[Path, str, str]:
-        """Generates a 1.5s broadcast word preview in Jay's natural reader voice."""
-        from backend.phonetic_lookup import lookup_word_phonetics
-        neural_voice = "hi-IN-MadhurNeural"
-
-        phonetics = lookup_word_phonetics(word)
-        ipa = phonetics.get("ipa", "")
-        respelling = pronunciation if pronunciation else phonetics.get("respelling", word)
-
-        spoken, _ = prepare_professional_reading(
-            self.apply_talaffuz(respelling),
-            {"id": "jay-poetic-ai", "synthesis_voice_id": neural_voice, "language": "Hindi"},
-        )
-
-        clean_hash = hashlib.md5(f"{word}_{spoken}_jay".encode("utf-8")).hexdigest()[:10]
-        out_path = EXPORTS_DIR / f"preview_word_{clean_hash}.mp3"
-
-        if not out_path.exists() or out_path.stat().st_size < 500:
-            comm = edge_tts.Communicate(
-                text=spoken,
-                voice=neural_voice,
-                rate="-3%",
-                pitch="+1Hz"
-            )
-            buf = bytearray()
-            async for chunk in comm.stream():
-                if chunk["type"] == "audio":
-                    buf.extend(chunk["data"])
-
-            if not buf:
-                raise RuntimeError("Edge-TTS returned empty audio for word preview.")
-
-            from backend.tts_engine import standardize_pcm_44100_mono
-
-            seg = standardize_pcm_44100_mono(buf, input_format="mp3")
-            if len(seg) > 1500:
-                seg = seg[:1500].fade_out(60)
-            seg.export(str(out_path), format="mp3")
-
-        return out_path, ipa, spoken
 
     def get_style_prosody(
         self,

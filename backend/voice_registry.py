@@ -15,14 +15,9 @@ from pydub import AudioSegment
 
 logger = logging.getLogger(__name__)
 
-from backend.config import BASE_DIR, DATA_DIR, PREVIEWS_DIR, setup_ffmpeg
-from backend.processor import devanagari_to_urdu_script, devanagari_to_roman_hinglish
-from backend.poetic_prosody import clamp_neural_safe_zone
+from backend.config import DATA_DIR, PREVIEWS_DIR
 from backend.crikk_voices import resolve_crikk_personas
 from backend.emotion_engine import get_emotion_sample_line, compute_emotion_prosody, find_emotion_clone_clip
-
-# Ensure ffmpeg
-setup_ffmpeg()
 
 # Storage Paths
 CACHE_FILE = DATA_DIR / "voices_cache.json"
@@ -1215,7 +1210,6 @@ async def generate_voice_preview(
 
     # Standard / Cloned preview via Phonetic Trainer + XTTS-v2 (when available) or non-Madhur fallback
     from backend.voice_cloner import (
-        DHRUV_NON_MADHUR_FALLBACK,
         _prepare_xtts_terminal_text,
         get_conditioned_voice_path,
         is_coqui_xtts_available,

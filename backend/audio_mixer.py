@@ -1,10 +1,6 @@
-import numpy as np
-from scipy import signal
-from pydub import AudioSegment
-from backend.config import setup_ffmpeg
+from __future__ import annotations
 
-# Ensure ffmpeg is configured for pydub
-setup_ffmpeg()
+from pydub import AudioSegment
 
 
 def apply_warm_mehfil_acoustics(
@@ -21,6 +17,9 @@ def apply_warm_mehfil_acoustics(
     """
     if len(audio_segment) < 200 or acoustic_profile == "close_mic_intimate":
         return audio_segment
+
+    import numpy as np
+    from scipy import signal
 
     sr = audio_segment.frame_rate
     samples = np.array(audio_segment.get_array_of_samples(), dtype=np.float32)

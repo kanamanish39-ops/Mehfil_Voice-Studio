@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import os
 import io
 import math
@@ -5,14 +7,10 @@ import random
 import subprocess
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
-import numpy as np
 from pydub import AudioSegment
 from pydub.silence import detect_nonsilent
 
-from backend.config import setup_ffmpeg, BASE_DIR, FFMPEG_PATH, IS_READONLY_FS
-from backend.bgm_generator import BGM_DIR, generate_all_soundscapes, master_to_lufs
-
-setup_ffmpeg()
+from backend.config import BGM_DIR, FFMPEG_PATH, IS_READONLY_FS
 
 # Curated Poetic Background Soundscapes + None
 SOUNDSCAPE_CATALOG: List[Dict[str, Any]] = [
@@ -159,6 +157,7 @@ def calculate_bgm_gain_db(volume_pct: float) -> float:
     """
     if volume_pct <= 0:
         return -80.0
+    import numpy as np
     pcts = [0.0, 5.0, 10.0, 25.0, 45.0, 60.0, 75.0, 90.0, 100.0]
     gains = [-80.0, -25.0, -19.0, -12.5, -7.5, -5.0, -3.2, -1.4, 0.0]
     return float(np.interp(volume_pct, pcts, gains))
@@ -166,6 +165,7 @@ def calculate_bgm_gain_db(volume_pct: float) -> float:
 
 def ensure_default_soundscapes(force: bool = False):
     """Generates and masters all 7 default soundscapes in assets/bgm/ if missing."""
+    from backend.bgm_generator import generate_all_soundscapes
     generate_all_soundscapes(force=force)
 
 
@@ -213,6 +213,7 @@ def get_available_soundscapes() -> List[Dict[str, Any]]:
 
 def _soft_limit_float_array(arr: np.ndarray, threshold: float = 0.90) -> np.ndarray:
     """Applies transparent soft-knee limiting above threshold without reducing overall track loudness."""
+    import numpy as np
     abs_x = np.abs(arr)
     return np.where(
         abs_x > threshold,
@@ -223,6 +224,7 @@ def _soft_limit_float_array(arr: np.ndarray, threshold: float = 0.90) -> np.ndar
 
 def _numpy_to_audiosegment(left: np.ndarray, right: np.ndarray, sr: int = 44100) -> AudioSegment:
     """Safely converts stereo float32 arrays into a 16-bit PCM AudioSegment with soft-knee limiting."""
+    import numpy as np
     left = _soft_limit_float_array(left)
     right = _soft_limit_float_array(right)
 
@@ -356,6 +358,8 @@ def mix_voice_with_soundscape(
 
     sr = 44100
     total_samples = int((total_ms / 1000.0) * sr)
+
+    import numpy as np
 
     # Convert BGM to float32 stereo numpy arrays
     channels = looped_bgm.split_to_mono()

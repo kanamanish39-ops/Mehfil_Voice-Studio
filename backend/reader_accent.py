@@ -19,7 +19,6 @@ import re
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
-from backend.hinglish_master_vocab import convert_hinglish_to_devanagari
 from backend.processor import (
     devanagari_to_roman_hinglish,
     devanagari_to_urdu_script,
@@ -476,14 +475,6 @@ HINGLISH_INDIAN_PHONETIC_MAP: Tuple[Tuple[str, str], ...] = (
     ("jahan", "jahaan"),
 )
 
-_HINGLISH_EN_IN_DICT: Dict[str, str] = dict(HINGLISH_INDIAN_PHONETIC_MAP)
-_HINGLISH_EN_IN_REGEX = re.compile(
-    r"(?<![a-zA-Z0-9_\u0900-\u097F\u0600-\u06FF])("
-    + "|".join(sorted(_HINGLISH_EN_IN_DICT.keys(), key=len, reverse=True))
-    + r")(?![a-zA-Z0-9_\u0900-\u097F\u0600-\u06FF])",
-    re.IGNORECASE,
-)
-
 # Linguistic clause-pivot words for gentle internal breath commas on >= 7-word unbroken lines
 _PIVOT_AFTER = {
     # Hindi
@@ -566,28 +557,6 @@ def normalize_urdu_for_neural(text: str) -> str:
     urdu_text = re.sub(r"([اویہ])\u0650(?=\s+[\u0600-\u06FF])", r"\1 ئے", urdu_text)
     urdu_text = re.sub(r"([\u0620-\u064A\u0679-\u06D2])\u0650(?=\s+[\u0600-\u06FF])", r"\1ے", urdu_text)
     return re.sub(r"[\u064b-\u064d\u064f-\u065f]", "", urdu_text)
-
-
-def calibrate_hinglish_for_indian_english(text: str) -> str:
-    """
-    Bridges Devanagari/Urdu -> Latin Hinglish if needed and calibrates ambiguous tokens
-    with Indian-phonetic vowel anchors so en-IN voices never adopt a stiff Western accent.
-    """
-    if not text:
-        return text
-
-    if re.search(r"[\u0600-\u06FF]", text):
-        from backend.jay_scripts import urdu_to_jay_devanagari
-        text = urdu_to_jay_devanagari(text)
-
-    if re.search(r"[\u0900-\u097F]", text):
-        text = devanagari_to_roman_hinglish(text)
-
-    expanded = re.sub(r"([a-zA-Z])-e-([a-zA-Z])", r"\1 ay \2", text, flags=re.IGNORECASE)
-    return _HINGLISH_EN_IN_REGEX.sub(
-        lambda m: _HINGLISH_EN_IN_DICT.get(m.group(1).lower(), m.group(1)),
-        expanded,
-    )
 
 
 def apply_breath_phrasing_and_closure(

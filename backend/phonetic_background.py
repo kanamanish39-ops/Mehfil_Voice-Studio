@@ -16,22 +16,11 @@ import unicodedata
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, List, Set
 
-from backend.config import BASE_DIR
-from backend.hinglish_master_vocab import convert_hinglish_to_devanagari
 from backend.processor import (
     devanagari_to_urdu_script,
     devanagari_to_roman_hinglish,
-    is_latin_or_hinglish
 )
-from backend.jay_accent import apply_jay_accent_phonetics, IZAFAT_SMOOTHING
-from backend.phonetic_lookup import (
-    BUILTIN_POETIC_IPA,
-    clean_ipa_string,
-    query_wiktionary_api,
-    query_free_dictionary_api,
-    offline_rule_phoneticizer,
-    compile_ipa_to_jay_script
-)
+from backend.phonetic_lookup import BUILTIN_POETIC_IPA
 
 logger = logging.getLogger("mehfil.phonetics")
 

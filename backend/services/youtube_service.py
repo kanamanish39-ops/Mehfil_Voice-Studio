@@ -48,7 +48,7 @@ import requests
 from backend.config import EXPORTS_DIR, OUTPUT_STATIC_DIR
 from backend.services.auth_guard import sanitize_redirect_path
 from backend.services.crypto_service import decrypt_secret, encrypt_secret, seal_json_gcm, unseal_json_gcm
-from backend.services.r2_storage import is_allowed_staged_media_url, validate_user_owned_r2_url
+from backend.services.r2_storage import validate_user_owned_r2_url
 from backend.services.security_logger import redact_sensitive_text
 from backend.services.supabase_service import (
     _load_local_store,
@@ -739,20 +739,6 @@ def _stage_video_file_for_upload(
         raise ValueError("Local MP4 video is empty or exceeds 250 MB upload limit.")
 
     raise ValueError("videoUrl must be a trusted Cloudflare R2 HTTPS URL or valid staged local MP4.")
-
-
-def _resolve_and_fetch_video_bytes(
-    video_url: str,
-    *,
-    owner_user_id: Optional[str] = None,
-) -> bytes:
-    """Compatibility helper backed by `_stage_video_file_for_upload`."""
-    video_path, is_temp, _ = _stage_video_file_for_upload(video_url, owner_user_id=owner_user_id)
-    try:
-        return video_path.read_bytes()
-    finally:
-        if is_temp:
-            video_path.unlink(missing_ok=True)
 
 
 def publish_youtube_short(

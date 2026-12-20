@@ -1,12 +1,13 @@
+from __future__ import annotations
+
 import json
 import os
 import re
 import threading
 from typing import Dict, Any, List, Optional
-import numpy as np
 from pydub import AudioSegment
 
-from backend.config import BASE_DIR, DATA_DIR
+from backend.config import DATA_DIR
 
 PROFILES_FILE = DATA_DIR / "learned_voice_profiles.json"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -87,7 +88,9 @@ def estimate_pitch_f0(samples: np.ndarray, sample_rate: int = 44100) -> float:
     """
     if len(samples) < int(sample_rate * 0.05):
         return 0.0
-        
+
+    import numpy as np
+
     min_lag = int(sample_rate / 350)
     max_lag = int(sample_rate / 75)
     
@@ -125,10 +128,6 @@ def analyze_poetic_rhythm(
     Returns composite score (0-100) and actionable flaw diagnostics.
     """
     sample_rate = audio_segment.frame_rate
-    raw_samples = np.array(audio_segment.get_array_of_samples(), dtype=np.float32)
-    if audio_segment.channels == 2:
-        raw_samples = raw_samples.reshape((-1, 2)).mean(axis=1)
-        
     total_duration_sec = len(audio_segment) / 1000.0
     if total_duration_sec < 0.5:
         return {
@@ -140,7 +139,13 @@ def analyze_poetic_rhythm(
             "flaws": ["Audio too short for full rhythm critique"],
             "diagnostics": {}
         }
-        
+
+    import numpy as np
+
+    raw_samples = np.array(audio_segment.get_array_of_samples(), dtype=np.float32)
+    if audio_segment.channels == 2:
+        raw_samples = raw_samples.reshape((-1, 2)).mean(axis=1)
+
     # 1. Frame-based RMS Energy & Voice Activity Detection (VAD)
     frame_ms = 25
     hop_ms = 10

@@ -20,7 +20,7 @@ from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.hinglish_master_vocab import convert_hinglish_to_devanagari
-from backend.jay_scripts import detect_scripts, urdu_to_jay_devanagari
+from backend.jay_scripts import urdu_to_jay_devanagari
 from backend.processor import (
     URDU_POETIC_DICTIONARY,
     devanagari_to_roman_hinglish,

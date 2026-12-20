@@ -15,7 +15,7 @@ from typing import Any, Dict, Optional
 
 import requests
 
-from backend.services.crypto_service import decrypt_secret, encrypt_secret, seal_json_gcm, unseal_json_gcm
+from backend.services.crypto_service import decrypt_secret, seal_json_gcm, unseal_json_gcm
 from backend.services.r2_storage import validate_user_owned_r2_url
 from backend.services.security_logger import redact_sensitive_text
 from backend.services.supabase_service import get_creator_profile, save_post_record

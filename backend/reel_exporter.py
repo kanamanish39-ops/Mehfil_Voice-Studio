@@ -21,9 +21,7 @@ from urllib.parse import urlparse
 
 from PIL import Image
 
-from backend.config import EXPORTS_DIR, FFMPEG_PATH, OUTPUT_STATIC_DIR, STATIC_DIR, setup_ffmpeg
-
-setup_ffmpeg()
+from backend.config import EXPORTS_DIR, FFMPEG_PATH, OUTPUT_STATIC_DIR, STATIC_DIR
 
 OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
 

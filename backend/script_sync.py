@@ -22,7 +22,6 @@ from backend.hinglish_master_vocab import MASTER_HINGLISH_VOCAB, convert_hinglis
 
 
 def _get_processor_helpers():
-    import backend.config  # noqa: F401 - ensures safe import order
     from backend.processor import devanagari_to_urdu_script, normalize_nuqtas
     return devanagari_to_urdu_script, normalize_nuqtas
 

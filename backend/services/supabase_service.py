@@ -826,37 +826,3 @@ def list_saved_scripts(user_id: str, bucket: Optional[str] = None, limit: int = 
                 rows = [s for s in rows if s.get("bucket") == clean_bucket]
             return rows[:limit]
     return resp.json() if resp.status_code == 200 and resp.content else []
-
-
-def delete_script_record(user_id: str, script_id: str) -> bool:
-    if not user_id or not script_id:
-        return False
-    if not is_supabase_configured():
-        with _LOCAL_STORE_LOCK:
-            store = _load_local_store()
-            before = len(store.get("scripts", []))
-            store["scripts"] = [
-                s for s in store.get("scripts", []) if not (s.get("id") == script_id and s.get("user_id") == user_id)
-            ]
-            _save_local_store(store)
-            return len(store["scripts"]) < before
-
-    url = f"{_supabase_base_url()}/rest/v1/saved_scripts"
-    resp = requests.delete(
-        url,
-        headers=_service_headers(),
-        params={"id": f"eq.{script_id}", "user_id": f"eq.{user_id}"},
-        timeout=10,
-    )
-    if resp.status_code >= 400 and ("saved_scripts" in resp.text or "42P01" in resp.text or "PGRST205" in resp.text):
-        _mark_degraded_persistence("saved_scripts_table_missing")
-        _log.warning("Supabase delete_script_record fallback (%s); updating local store.", resp.status_code)
-        with _LOCAL_STORE_LOCK:
-            store = _load_local_store()
-            before = len(store.get("scripts", []))
-            store["scripts"] = [
-                s for s in store.get("scripts", []) if not (s.get("id") == script_id and s.get("user_id") == user_id)
-            ]
-            _save_local_store(store)
-            return len(store["scripts"]) < before
-    return resp.status_code in (200, 204)

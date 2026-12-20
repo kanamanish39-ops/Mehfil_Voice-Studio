@@ -31,7 +31,6 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from backend.config import EXPORTS_DIR, IS_READONLY_FS, OUTPUT_STATIC_DIR, STATIC_DIR
 from backend.reel_exporter import export_reel_mp4
 from backend.services.auth_guard import (
     NO_STORE_HEADERS,
@@ -1442,7 +1441,7 @@ async def api_whatsapp_publish(req: WhatsAppPublishRequest, request: Request):
 
 @router.get("/api/posts")
 async def api_list_posts(request: Request):
-    from backend.services.auth_guard import NO_STORE_HEADERS, is_production_auth_enforced
+    from backend.services.auth_guard import is_production_auth_enforced
     from backend.services.supabase_service import list_posts
 
     creator = await asyncio.to_thread(

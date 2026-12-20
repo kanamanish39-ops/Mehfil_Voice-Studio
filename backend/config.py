@@ -14,6 +14,7 @@ socket.getaddrinfo = _getaddrinfo_ipv4
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 ASSETS_DIR = BASE_DIR / "assets"
+BGM_DIR = ASSETS_DIR / "bgm"
 IS_READONLY_FS = bool(os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
 
 if IS_READONLY_FS:
@@ -41,14 +42,22 @@ else:
     OUTPUT_STATIC_DIR = STATIC_DIR / "output"
     VOICES_DIR = BASE_DIR / "backend" / "voices"
     PREVIEWS_DIR = DATA_DIR / "previews"
-    for _d in (STATIC_DIR, ASSETS_DIR, EXPORTS_DIR, DATA_DIR, OUTPUT_STATIC_DIR, VOICES_DIR, PREVIEWS_DIR):
+    for _d in (STATIC_DIR, ASSETS_DIR, BGM_DIR, EXPORTS_DIR, DATA_DIR, OUTPUT_STATIC_DIR, VOICES_DIR, PREVIEWS_DIR):
         _d.mkdir(parents=True, exist_ok=True)
 
 # Load environment variables
 load_dotenv(BASE_DIR / ".env")
 
-# Locate FFmpeg
+_FFMPEG_INITIALIZED = False
+_FFMPEG_BIN_CACHE = None
+
+
+# Locate FFmpeg (idempotent after first initialization)
 def setup_ffmpeg():
+    global _FFMPEG_INITIALIZED, _FFMPEG_BIN_CACHE
+    if _FFMPEG_INITIALIZED:
+        return _FFMPEG_BIN_CACHE
+
     ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin:
         try:
@@ -80,8 +89,11 @@ def setup_ffmpeg():
         ffmpeg_dir = str(Path(ffmpeg_bin).parent)
         if ffmpeg_dir not in os.environ.get("PATH", ""):
             os.environ["PATH"] = f"{ffmpeg_dir}{os.pathsep}{os.environ.get('PATH', '')}"
-        return ffmpeg_bin
-    return None
+        _FFMPEG_BIN_CACHE = ffmpeg_bin
+    else:
+        _FFMPEG_BIN_CACHE = None
+    _FFMPEG_INITIALIZED = True
+    return _FFMPEG_BIN_CACHE
 
 FFMPEG_PATH = setup_ffmpeg()
 

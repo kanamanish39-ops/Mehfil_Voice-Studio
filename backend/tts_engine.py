@@ -16,16 +16,14 @@ from pydub.silence import detect_nonsilent
 from pydub.effects import normalize
 
 from backend.config import (
-    setup_ffmpeg,
     FFMPEG_PATH,
     EXPORTS_DIR,
-    STATIC_DIR,
     OUTPUT_STATIC_DIR,
-    EMOTION_PRESETS
 )
 
 OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
 from backend.emotion_engine import (
+    clamp_neural_safe_zone,
     compute_emotion_prosody,
     get_emotion_acoustic_profile,
     resolve_emotion_key,
@@ -35,7 +33,6 @@ from backend.audio_mixer import apply_warm_mehfil_acoustics
 from backend.soundscapes import mix_voice_with_soundscape
 from backend.processor import format_edge_prosody
 from backend.voice_registry import resolve_voice_info
-from backend.poetic_prosody import clamp_neural_safe_zone
 from backend.rhythmic_learner import (
     DEFAULT_VOICE_PROFILE,
     get_voice_learned_profile,
@@ -185,9 +182,6 @@ def cleanup_stale_exports(exports_dir: Path = EXPORTS_DIR, max_age_seconds: int 
                         pass
     except Exception as e:
         print(f"⚠️ Auto-purge note: {e}")
-
-# Ensure ffmpeg
-setup_ffmpeg()
 
 def strip_dead_air_silence(segment: AudioSegment, keep_tail_ms: int = 90, silence_thresh: int = -48) -> AudioSegment:
     """

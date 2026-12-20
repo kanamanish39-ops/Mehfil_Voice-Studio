@@ -6,9 +6,8 @@ in Jay's single consistent North Indian poetic accent without mid-poem speaker s
 
 import re
 import unicodedata
-from typing import List, Tuple, Dict, Set
-from backend.hinglish_master_vocab import convert_hinglish_to_devanagari, MASTER_HINGLISH_VOCAB
-from backend.jay_accent import apply_jay_accent_phonetics
+from typing import List, Tuple, Dict
+from backend.hinglish_master_vocab import convert_hinglish_to_devanagari
 
 # Script Unicode Ranges
 DEVANAGARI_REGEX = re.compile(r'[\u0900-\u097F]')
@@ -632,59 +631,3 @@ def urdu_to_jay_devanagari(text: str) -> str:
     # Connect separated Urdu izafats ('महफ़िल-ए शब' -> 'महफ़िल-ए-शब')
     converted = re.sub(r'(\S+)-ए\s+(\S+)', r'\1-ए-\2', converted)
     return unicodedata.normalize("NFC", converted)
-
-# True English Loanwords commonly found in contemporary poetry/Hinglish
-# (distinguished from Romanized Hindi/Urdu)
-ENGLISH_LOANWORDS_MAP: Dict[str, str] = {
-    "midnight": "मिडनाइट",
-    "coffee": "कॉफ़ी",
-    "story": "स्टोरी",
-    "stories": "स्टोरीज़",
-    "rain": "रेन",
-    "heart": "हार्ट",
-    "hearts": "हार्ट्स",
-    "silence": "साइलेंस",
-    "shadow": "शैडो",
-    "shadows": "शैडोज़",
-    "broken": "ब्रोकन",
-    "room": "रूम",
-    "city": "सिटी",
-    "lights": "लाइट्स",
-    "forever": "फ़ॉरेवर",
-    "window": "विंडो",
-    "tears": "टियर्स",
-    "memories": "मेमोरीज़",
-    "memory": "मेमोरी",
-    "love": "लव",
-    "forever": "फ़ॉरेवर",
-    "darkness": "डार्कनेस",
-    "lonely": "लोनली",
-    "alone": "अलोन",
-    "night": "नाइट",
-    "dream": "ड्रीम",
-    "dreams": "ड्रीम्स",
-    "smile": "स्माइल",
-    "voice": "वॉइस",
-    "echo": "एको",
-    "time": "टाइम",
-    "page": "पेज",
-    "pages": "पेजेज़",
-    "words": "वर्ड्स",
-    "world": "वर्ल्ड",
-    "life": "लाइफ़"
-}
-
-def hinglish_to_jay_spoken(text: str, **kwargs) -> str:
-    """
-    Converts Romanized Hinglish/Hindi/Urdu & English loanwords into pure Devanagari
-    so Hindi agents never drift into an English accent mid-line.
-    """
-    if not text or not LATIN_REGEX.search(text):
-        return text
-
-    processed = text
-    for eng_word, dev_word in ENGLISH_LOANWORDS_MAP.items():
-        pattern = rf'\b{re.escape(eng_word)}\b'
-        processed = re.sub(pattern, dev_word, processed, flags=re.IGNORECASE)
-
-    return convert_hinglish_to_devanagari(processed)
