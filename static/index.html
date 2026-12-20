@@ -19,7 +19,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=16.3">
+  <link rel="stylesheet" href="/static/style.css?v=16.4">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -254,19 +254,19 @@
                   class="w-full px-2.5 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm poetry-font focus:border-[#8C3515] outline-none resize-y"></textarea>
               </div>
 
-              <div class="flex items-end gap-2">
-                <div class="flex-1 min-w-0 space-y-1">
-                  <label for="introVoiceSelect" class="block text-[10px] font-mono font-bold text-[#4C3525]">Voice 1 · Story Narrator</label>
-                  <select id="introVoiceSelect" class="w-full min-h-[34px] px-2.5 py-1 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-xs font-mono">
+              <div class="space-y-1">
+                <label for="introVoiceSelect" class="block text-[10px] font-mono font-bold text-[#4C3525]">Voice 1 · Story Narrator</label>
+                <div class="intro-voice-input-row">
+                  <select id="introVoiceSelect" class="intro-voice-select flex-1 min-w-0">
                     <option value="hi-IN-SwaraNeural">Swara (Hindi Female)</option>
                     <option value="hi-IN-MadhurNeural">Madhur (Hindi Male)</option>
                   </select>
+                  <button type="button" id="previewIntroStoryBtn" onclick="previewIntroStoryVoice1()"
+                    aria-label="Preview 10s Story" title="Preview 10s Story"
+                    class="intro-preview-btn-sm">
+                    Preview
+                  </button>
                 </div>
-                <button type="button" id="previewIntroStoryBtn" onclick="previewIntroStoryVoice1()"
-                  aria-label="Preview 10s Story" title="Preview 10s Story"
-                  class="intro-preview-btn-sm">
-                  Preview
-                </button>
               </div>
               <audio id="introPreviewAudio" controls class="hidden w-full h-8" playsinline preload="none"></audio>
             </div>

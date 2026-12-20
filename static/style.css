@@ -1932,8 +1932,9 @@ dialog::backdrop {
 }
 
 .content-mode-btn:focus-visible,
+.intro-voice-select:focus-visible,
 .intro-preview-btn-sm:focus-visible {
-  outline: 2px solid #8C3515;
+  outline: 2px solid var(--studio-accent, #8C3515);
   outline-offset: 2px;
 }
 
@@ -1961,17 +1962,43 @@ dialog::backdrop {
   }
 }
 
+.intro-voice-input-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.intro-voice-select {
+  box-sizing: border-box;
+  flex: 1 1 0%;
+  min-inline-size: 0;
+  min-block-size: 42px;
+  padding: 0.35rem 0.65rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--studio-border, #C9A370);
+  background: var(--studio-accent-contrast, #FFFDF8);
+  color: var(--studio-text, #2B1B11);
+  font-size: 0.75rem;
+  line-height: 1.25;
+  font-family: "JetBrains Mono", monospace;
+}
+
 .intro-preview-btn-sm {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  min-block-size: 28px;
-  min-inline-size: 28px;
-  padding: 0.25rem 0.6rem;
-  border-radius: 0.45rem;
-  border: 1px solid rgba(140, 53, 21, 0.45);
-  background: #FFFDF8;
-  color: #6D260C;
-  font-size: 11px;
-  line-height: 1.1;
+  min-block-size: 42px;
+  min-inline-size: 42px;
+  padding: 0.35rem 0.8rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--studio-border, #C9A370);
+  background: var(--studio-accent-contrast, #FFFDF8);
+  color: var(--sepia-dark, #6D260C);
+  font-size: 0.75rem;
+  line-height: 1.25;
   font-family: "JetBrains Mono", monospace;
   font-weight: 600;
   cursor: pointer;
@@ -1982,9 +2009,9 @@ dialog::backdrop {
   .content-mode-btn {
     min-block-size: 40px;
   }
+  .intro-voice-select,
   .intro-preview-btn-sm {
-    min-block-size: 32px;
-    padding: 0.3rem 0.7rem;
+    min-block-size: 44px;
   }
 }
 
