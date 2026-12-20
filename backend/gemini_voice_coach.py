@@ -98,13 +98,16 @@ def ensure_persistent_repo_writable() -> None:
 
 
 def get_gemini_model_chain() -> List[str]:
-    """Returns ordered Gemini model chain honoring `GEMINI_COACH_MODEL` with safe fallback."""
+    """Returns ordered Gemini model chain honoring `GEMINI_COACH_MODEL` with fast multimodal fallbacks."""
     primary = (os.environ.get("GEMINI_COACH_MODEL") or "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
-    fallback = (os.environ.get("GEMINI_COACH_FALLBACK_MODEL") or "gemini-3.8-flash").strip() or "gemini-3.8-flash"
-    chain = [primary]
-    if fallback not in chain:
-        chain.append(fallback)
-    return chain
+    env_fallback = (os.environ.get("GEMINI_COACH_FALLBACK_MODEL") or "").strip()
+    candidates = [primary]
+    if env_fallback:
+        candidates.append(env_fallback)
+    for m in ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"):
+        if m not in candidates:
+            candidates.append(m)
+    return candidates
 
 
 def _extract_json_from_gemini_response(resp_json: Dict[str, Any]) -> Any:
@@ -159,6 +162,9 @@ def call_gemini_generate_json(
         for attempt in range(max(1, int(max_retries_per_model))):
             try:
                 resp = requests.post(url, headers=headers, json=body, timeout=timeout_sec)
+            except requests.exceptions.Timeout as exc:
+                last_err = redact_sensitive_text(str(exc), max_len=240)
+                break  # Fail over immediately to next fallback model rather than multi-retrying a hung timeout
             except Exception as exc:
                 last_err = redact_sensitive_text(str(exc), max_len=240)
                 if attempt + 1 < max_retries_per_model:

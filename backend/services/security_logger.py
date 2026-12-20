@@ -38,6 +38,7 @@ _TOKEN_PATTERNS: Tuple[Tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bGOCSPX-[A-Za-z0-9_-]{12,}\b"), "[REDACTED_GOOGLE_SECRET]"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\b"), "[REDACTED_JWT]"),
     (re.compile(r"\bAIza[A-Za-z0-9_-]{20,}\b"), "[REDACTED_GEMINI_KEY]"),
+    (re.compile(r"\bAQ\.[A-Za-z0-9._-]{20,}\b"), "[REDACTED_GEMINI_KEY]"),
     (re.compile(r"\benc:gcm:v1:[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b"), "[REDACTED_CIPHER]"),
     (re.compile(r"\b[A-Za-z0-9._-]{4,64}@newsletter\b", re.IGNORECASE), "[REDACTED_CHANNEL]"),
     (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[REDACTED_EMAIL]"),
