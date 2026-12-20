@@ -69,7 +69,10 @@ let activeVoiceFilter = "all";
 let activeVoiceSearch = "";
 let pinnedVoiceIds = []; // Backward compatible alias for mehfil_fav_voices
 let currentAudioUrl = "";
+let currentAudioR2Url = "";
 let currentRecitedText = "";
+window.getActiveRecitedAudioUrl = () => currentAudioUrl || "";
+window.getActiveRecitedAudioR2Url = () => currentAudioR2Url || "";
 let currentRecitedScriptMode = "hindi";
 let currentUiLang = "hi"; // 'en' | 'hi'
 
@@ -109,17 +112,13 @@ const UI_COPY = {
     openReelStageBtn: "🎬 Open Reel & Stage",
     historyPrompt: "Tap any saved draft below to restore it into the editor immediately:",
     sampleBtn: "Give Voice to Verse",
-    samplingBtn: "Reciting Sample...",
+    samplingBtn: "Combining & Reciting...",
     reciteMasterBtn: "🎙️ Recite & Master MP3",
     generatingMasterBtn: "Mastering Broadcast MP3...",
     rightPanelTitle: "Voice & Emotion",
     voiceLabel: "Voice",
     addMyVoiceShort: "+ Add My Voice",
     contentModeLabel: "Recitation Format",
-    modeAuto: "Auto",
-    modeWord: "Word",
-    modeSentence: "Sentence",
-    modeParagraph: "Para",
     modePoem: "Poem",
     modeStory: "Story",
     exploreAllVoices: "Explore all voices →",
@@ -178,7 +177,7 @@ const UI_COPY = {
     voicesUnit: "Voices",
     myPicksPrefix: "My Picks",
     favsPrefix: "Favs",
-    needGenerateToast: "Please click 'Recite & Master MP3' first to generate your downloadable MP3.",
+    needGenerateToast: "Please click 'Give Voice to Verse' or 'Recite & Master MP3' first to generate your downloadable MP3.",
     hinglishToast: "Hinglish → Hindi & Urdu live conversion active!",
     langSwitchedToast: "Interface switched to English"
   },
@@ -216,17 +215,13 @@ const UI_COPY = {
     openReelStageBtn: "🎬 रील व मंच खोलें",
     historyPrompt: "संपादक में खोलने के लिए नीचे किसी भी सहेजे ड्राफ्ट पर टैप करें:",
     sampleBtn: "शायरी को आवाज़ दें",
-    samplingBtn: "शायरी तैयार हो रही है...",
+    samplingBtn: "कहानी व शायरी तैयार हो रही है...",
     reciteMasterBtn: "🎙️ सस्वर पाठ व MP3 बनाएँ",
     generatingMasterBtn: "मास्टर MP3 तैयार हो रहा है...",
     rightPanelTitle: "आवाज़ और एहसास",
     voiceLabel: "आवाज़",
     addMyVoiceShort: "+ मेरी आवाज़",
     contentModeLabel: "पाठ-प्रकार (Format)",
-    modeAuto: "ऑटो",
-    modeWord: "शब्द",
-    modeSentence: "वाक्य",
-    modeParagraph: "अनुच्छेद",
     modePoem: "शायरी",
     modeStory: "कहानी",
     exploreAllVoices: "सभी आवाज़ें देखें →",
@@ -343,6 +338,7 @@ function setUiLanguage(lang, opts = {}) {
 
   // Sync dynamic counters & badges
   updateScriptCounters();
+  setContentMode(currentContentMode);
   renderRecentDrafts();
   updateHinglishTargetUI();
   syncIlluminatedCoupletCard();
@@ -2873,7 +2869,7 @@ function closeMiniPlayerDock() {
   }
 }
 
-let currentContentMode = "auto";
+let currentContentMode = "poem";
 let introStoryEnabled = false;
 let introStoryAngle = "scene";
 let activeSynthesizeTimeline = null;
@@ -2907,6 +2903,8 @@ function setIntroStoryEnabled(enabled) {
   }
   activeSynthesizeTimeline = null;
   cachedReelExport = { key: "", data: null };
+  if (typeof renderStagePostThumbnail === "function") renderStagePostThumbnail();
+  window.MehfilCoverStudio?.renderCoverAndGridPreviews?.();
 }
 window.setIntroStoryEnabled = setIntroStoryEnabled;
 
@@ -2920,6 +2918,7 @@ function setIntroStoryAngle(angle) {
 }
 window.setIntroStoryAngle = setIntroStoryAngle;
 
+let _introThumbDebounce = null;
 function updateIntroWordMeter() {
   const txt = (document.getElementById("introStoryText")?.value || "").trim();
   const words = txt ? txt.split(/\s+/).filter(Boolean).length : 0;
@@ -2930,14 +2929,21 @@ function updateIntroWordMeter() {
     meter.className = `text-[10px] font-mono ${(words >= 18 && words <= 32) ? "text-emerald-800 font-semibold" : "text-[#785D46]"}`;
   }
   cachedReelExport = { key: "", data: null };
+  clearTimeout(_introThumbDebounce);
+  _introThumbDebounce = setTimeout(() => {
+    if (typeof renderStagePostThumbnail === "function") renderStagePostThumbnail();
+    window.MehfilCoverStudio?.renderCoverAndGridPreviews?.();
+  }, 180);
 }
 window.updateIntroWordMeter = updateIntroWordMeter;
 
-async function autoWriteIntroStory() {
+async function autoWriteIntroStory(opts = {}) {
   const raw = (document.getElementById("rawInput")?.value || "").trim();
   if (raw.length < 6) {
-    showErrorToast("Please write or paste your shayari first so the 10s Intro Story anchors to your poem.");
-    return;
+    if (!opts?.skipErrorToast) {
+      showErrorToast("Please write or paste your shayari first so the 10s Intro Story anchors to your poem.");
+    }
+    return false;
   }
   const btn = document.getElementById("autoWriteIntroStoryBtn");
   const orig = btn ? btn.textContent : "";
@@ -2975,9 +2981,15 @@ async function autoWriteIntroStory() {
       window.MehfilCoverStudio.setAutoHeadlineFromStory(data.cover_headline);
     }
     setIntroStoryEnabled(true);
-    showFavToast(`10s Story ready (${data.word_count || 0} words · ~${data.estimated_seconds || 10}s)`, true);
+    if (!opts?.silent) {
+      showFavToast(`10s Story ready (${data.word_count || 0} words · ~${data.estimated_seconds || 10}s)`, true);
+    }
+    return true;
   } catch (err) {
-    showErrorToast(err.message || "Could not generate intro story.");
+    if (!opts?.skipErrorToast) {
+      showErrorToast(err.message || "Could not generate intro story.");
+    }
+    return false;
   } finally {
     if (btn) {
       btn.disabled = false;
@@ -2996,10 +3008,10 @@ async function previewIntroStoryVoice1() {
   const btn = document.getElementById("previewIntroStoryBtn");
   const audioEl = document.getElementById("introPreviewAudio");
   const voice1 = document.getElementById("introVoiceSelect")?.value || "hi-IN-SwaraNeural";
-  const orig = btn ? btn.textContent : "";
+  const orig = "Preview";
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "⏳ Loading...";
+    btn.textContent = "...";
   }
   try {
     const res = await fetch("/api/sample", {
@@ -3052,26 +3064,230 @@ function getIntroStoryState() {
 window.getIntroStoryState = getIntroStoryState;
 window.getActiveSynthesizeTimeline = () => activeSynthesizeTimeline;
 
+async function ensureIntroStoryReadyBeforeRecite(rawPoemText) {
+  if (!introStoryEnabled) {
+    return getIntroStoryState();
+  }
+  const existing = (document.getElementById("introStoryText")?.value || "").trim();
+  if (!existing && String(rawPoemText || "").trim().length >= 6) {
+    await autoWriteIntroStory({ silent: true, skipErrorToast: true });
+  }
+  return getIntroStoryState();
+}
+window.ensureIntroStoryReadyBeforeRecite = ensureIntroStoryReadyBeforeRecite;
+
 function setContentMode(mode) {
-  const valid = new Set(["auto", "word", "sentence", "paragraph", "poem", "story"]);
-  currentContentMode = valid.has(String(mode || "").toLowerCase()) ? String(mode).toLowerCase() : "auto";
+  const normalized = String(mode || "").toLowerCase();
+  currentContentMode = (normalized === "story") ? "story" : "poem";
   document.querySelectorAll("[data-content-mode]").forEach((btn) => {
     const active = btn.getAttribute("data-content-mode") === currentContentMode;
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-pressed", active ? "true" : "false");
   });
   const hint = document.getElementById("activeContentModeHint");
-  const hintLabels = {
-    auto: "Auto",
-    word: "Isolated Word",
-    sentence: "Clean Sentence",
-    paragraph: "Structured Prose",
-    poem: "Poetic Shayari",
-    story: "Dastaan Story"
-  };
-  if (hint) hint.textContent = hintLabels[currentContentMode] || "Auto";
+  const hintLabels = currentUiLang === "hi"
+    ? { poem: "शायरी", story: "कहानी / दास्तान" }
+    : { poem: "Poetic Shayari", story: "Story / Dastaan" };
+  if (hint) hint.textContent = hintLabels[currentContentMode] || hintLabels.poem;
 }
 window.setContentMode = setContentMode;
+
+function applyRecitationResultToOutputs({
+  data,
+  scriptToRecite,
+  resolved,
+  voice,
+  emotion,
+  emotionIntensity,
+  speed,
+  pitch,
+  soundscape,
+  introState,
+  isSample = false
+}) {
+  const resultUrl = data.audio_url || data.sample_url || "";
+  currentAudioUrl = resultUrl;
+  currentAudioR2Url = data.r2_audio_url || "";
+  currentRecitedText = scriptToRecite;
+  currentRecitedScriptMode = resolved?.scriptMode || detectActiveReciteScript() || "hindi";
+  activeSynthesizeTimeline = data.timeline || data.playback_meta?.timeline || null;
+  cachedReelExport = { key: "", data: null };
+
+  const reelStatus = document.getElementById("reelExportStatus");
+  if (reelStatus) {
+    reelStatus.textContent = "";
+    reelStatus.classList.add("hidden");
+  }
+  const stageReelWrap = document.getElementById("stageReelVideoWrap");
+  const stageVideo = document.getElementById("stageReelVideo");
+  if (stageReelWrap) stageReelWrap.classList.add("hidden");
+  if (stageVideo) stageVideo.removeAttribute("src");
+
+  const audioPlayer = document.getElementById("audioPlayer");
+  if (audioPlayer && resultUrl) {
+    const urlJoin = resultUrl.includes("?") ? "&" : "?";
+    audioPlayer.src = `${resultUrl}${urlJoin}t=${Date.now()}`;
+    audioPlayer.load();
+  }
+
+  const outputCard = document.getElementById("outputCard");
+  const outputDuration = document.getElementById("outputDuration");
+  const metaVoice = document.getElementById("metaVoiceRendered");
+  const metaSpeed = document.getElementById("metaSpeed");
+  const metaPitch = document.getElementById("metaPitch");
+  const metaStyle = document.getElementById("metaStyle");
+  const metaSoundscape = document.getElementById("metaSoundscape");
+  const metaRouting = document.getElementById("metaScriptRouting");
+  const downloadBtn = document.getElementById("downloadBtn");
+  const miniDownloadBtn = document.getElementById("miniDownloadBtn");
+  const mobileMiniDownloadBtn = document.getElementById("mobileMiniDownloadBtn");
+  const modalLyricsBox = document.getElementById("modalLyricsBox");
+
+  const meta = data.metadata || data.playback_meta || {};
+  const isDualVoice = Boolean(activeSynthesizeTimeline?.dual_voice || meta.dual_voice || (introState?.enabled && introState?.text));
+  const durVal = data.duration_sec ?? meta.duration_sec ?? 0;
+  const sizeKb = data.file_size_bytes ? (data.file_size_bytes / 1024).toFixed(1) : (meta.file_size_kb || 0);
+  if (outputDuration) outputDuration.innerText = `${Number(durVal).toFixed(1)}s • ${sizeKb} KB`;
+  if (metaVoice) {
+    if (isDualVoice && meta.intro_voice_rendered) {
+      metaVoice.innerText = `Voice: ${meta.intro_voice_rendered} → ${meta.voice_rendered || voice} (Story + Poem)`;
+    } else {
+      metaVoice.innerText = `Voice: ${meta.voice_rendered || voice}`;
+    }
+  }
+  if (metaSpeed) metaSpeed.innerText = `⏱️ Speed: ${Number(meta.speed ?? speed).toFixed(2)}x`;
+  const actualPitch = Number(meta.pitch ?? pitch);
+  const pSign = actualPitch >= 0 ? `+${actualPitch}` : `${actualPitch}`;
+  if (metaPitch) metaPitch.innerText = `🎵 Pitch: ${pSign}Hz`;
+  const resolvedEmoKey = (meta.emotion || emotion || "neutral").toLowerCase();
+  const emoObj = CRIKK_12_EMOTIONS[resolvedEmoKey] || { icon: "🎭", name: resolvedEmoKey.toUpperCase() };
+  if (metaStyle) metaStyle.innerText = `🎭 ${emoObj.icon} ${emoObj.name} (${meta.emotion_intensity || emotionIntensity})`;
+  const bgmLabel = meta.bgm_mixing?.soundscape_name || SOUNDSCAPES.find(s => s.id === (meta.soundscape_id || soundscape))?.title || soundscape;
+  if (metaSoundscape) metaSoundscape.innerText = `🎼 BGM: ${bgmLabel}`;
+  if (metaRouting) {
+    metaRouting.innerText = isDualVoice
+      ? `Story + Poem • ${meta.script_routing || meta.script_type || "Devanagari Script"}`
+      : (meta.script_routing || meta.script_type || "Devanagari Script");
+  }
+
+  const dlTarget = data.download_url || resultUrl;
+  if (downloadBtn && dlTarget) downloadBtn.href = dlTarget;
+  if (miniDownloadBtn && dlTarget) miniDownloadBtn.href = dlTarget;
+  if (mobileMiniDownloadBtn && dlTarget) mobileMiniDownloadBtn.href = dlTarget;
+
+  if (modalLyricsBox) {
+    modalLyricsBox.replaceChildren();
+    if (isDualVoice && introState?.text) {
+      const storyHeading = document.createElement("div");
+      storyHeading.className = "text-[10px] font-mono font-bold text-[#8C3515] uppercase tracking-wider not-italic mb-1";
+      storyHeading.textContent = "📖 Story (Intro)";
+      const storyBody = document.createElement("div");
+      storyBody.className = "mb-2.5 pb-2 border-b border-[#C9A370]/50";
+      storyBody.textContent = introState.text;
+      const poemHeading = document.createElement("div");
+      poemHeading.className = "text-[10px] font-mono font-bold text-[#6D260C] uppercase tracking-wider not-italic mb-1";
+      poemHeading.textContent = "✍️ Poem (Shayari)";
+      const poemBody = document.createElement("div");
+      poemBody.dir = currentRecitedScriptMode === "urdu" ? "rtl" : "ltr";
+      poemBody.textContent = scriptToRecite;
+      modalLyricsBox.dir = "ltr";
+      modalLyricsBox.append(storyHeading, storyBody, poemHeading, poemBody);
+    } else {
+      modalLyricsBox.dir = currentRecitedScriptMode === "urdu" ? "rtl" : "ltr";
+      modalLyricsBox.innerText = scriptToRecite;
+    }
+  }
+
+  const critique = data.rhythm_critique || data.metadata?.rhythm_critique || data.playback_meta?.rhythm_critique || {
+    score: 94,
+    flaws: ["Couplet rhythm locked"],
+    diagnostics: { tempo_sps: 2.4, waqfa_ratio_pct: 28, pitch_delta_hz: 2.8 },
+    pass_count: 1
+  };
+  const rhythmScoreBadge = document.getElementById("rhythmScoreBadge");
+  const rhythmAssessmentText = document.getElementById("rhythmAssessmentText");
+  const rhythmTempoVal = document.getElementById("rhythmTempoVal");
+  const rhythmTempoStatus = document.getElementById("rhythmTempoStatus");
+  const rhythmWaqfaVal = document.getElementById("rhythmWaqfaVal");
+  const rhythmWaqfaStatus = document.getElementById("rhythmWaqfaStatus");
+  const rhythmPitchVal = document.getElementById("rhythmPitchVal");
+  const rhythmPitchStatus = document.getElementById("rhythmPitchStatus");
+  const rhythmSmoothVal = document.getElementById("rhythmSmoothVal");
+  const rhythmDiagnosticsDetail = document.getElementById("rhythmDiagnosticsDetail");
+  const rhythmQualityIndicator = document.getElementById("rhythmQualityIndicator");
+
+  const finalScore = Math.round(critique.score || critique.rhythm_score || 90);
+  if (rhythmScoreBadge) {
+    rhythmScoreBadge.innerText = `${finalScore}/100`;
+    rhythmScoreBadge.className = (finalScore >= 88)
+      ? "text-sm font-black text-[#B45309] bg-[#F2E8DA] px-2.5 py-1 rounded-lg border border-[#B45309]/40 font-mono shadow-sm"
+      : "text-sm font-black text-[#9A3412] bg-[#F2E8DA] px-2.5 py-1 rounded-lg border border-[#9A3412]/40 font-mono";
+  }
+  if (rhythmAssessmentText) {
+    rhythmAssessmentText.innerText = (critique.flaws && critique.flaws[0]) ? critique.flaws[0] : "Authentic Poetic Flow Achieved";
+  }
+  const diag = critique.diagnostics || {};
+  if (rhythmTempoVal) rhythmTempoVal.innerText = `${diag.tempo_sps || 2.4} syl/s`;
+  if (rhythmTempoStatus) {
+    const sps = diag.tempo_sps || 2.4;
+    rhythmTempoStatus.innerText = (sps >= 2.1 && sps <= 2.8) ? "Optimal" : (sps > 2.8 ? "Rushed" : "Deliberate");
+  }
+  if (rhythmWaqfaVal) rhythmWaqfaVal.innerText = `${diag.waqfa_ratio_pct || 28}%`;
+  if (rhythmWaqfaStatus) {
+    const wq = diag.waqfa_ratio_pct || 28;
+    rhythmWaqfaStatus.innerText = (wq >= 22 && wq <= 34) ? "Balanced" : (wq < 22 ? "Rushed" : "Extended");
+  }
+  if (rhythmPitchVal) rhythmPitchVal.innerText = `+${diag.pitch_delta_hz || 2.8}Hz`;
+  if (rhythmPitchStatus) {
+    const pd = diag.pitch_delta_hz || 2.8;
+    rhythmPitchStatus.innerText = (pd >= 2.0) ? "Couplet Lift" : "Subtle";
+  }
+  if (rhythmSmoothVal) rhythmSmoothVal.innerText = `${Math.round(critique.smoothness_score || 95)}%`;
+  if (rhythmDiagnosticsDetail) {
+    if (meta.jay || voice === "jay-poetic-ai") {
+      rhythmDiagnosticsDetail.innerText = `Jay North Indian Poetic Baritone • Cadence Locked`;
+    } else {
+      const passes = critique.pass_count || 1;
+      rhythmDiagnosticsDetail.innerText = isDualVoice
+        ? `Story + Poem Dual-Voice Master • ${passes} pass${passes > 1 ? "es" : ""} run`
+        : `Self-Tuning: ${passes} pass${passes > 1 ? "es" : ""} run • Couplet rhythm locked`;
+    }
+  }
+  if (rhythmQualityIndicator) {
+    if (meta.jay || voice === "jay-poetic-ai") {
+      rhythmQualityIndicator.innerText = `✨ Taht-ul-Lafz Verified`;
+      rhythmQualityIndicator.className = "text-[#B45309] font-bold";
+    } else {
+      rhythmQualityIndicator.innerText = (finalScore >= 88) ? "✨ Taht-ul-Lafz Verified" : "🎛️ Retune Recommended";
+      rhythmQualityIndicator.className = (finalScore >= 88) ? "text-[#B45309] font-bold" : "text-[#9A3412] font-bold";
+    }
+  }
+
+  const perfectBtn = document.getElementById("reinforcePerfectBtn");
+  const retuneBtnModal = document.getElementById("reinforceRetuneBtn");
+  if (perfectBtn && retuneBtnModal) {
+    if (meta.jay || voice === "jay-poetic-ai") {
+      perfectBtn.innerHTML = `<span>✨ Perfect — Teach Jay</span>`;
+      retuneBtnModal.innerHTML = `<span>🎛️ Retune Jay</span>`;
+    } else {
+      perfectBtn.innerHTML = `<span>✨ Perfect Rhythm</span>`;
+      retuneBtnModal.innerHTML = `<span>🎛️ Retune</span>`;
+    }
+  }
+
+  const miniVoiceBadge = document.getElementById("miniVoiceBadge");
+  if (miniVoiceBadge) {
+    const shortVoice = isDualVoice
+      ? `${(meta.intro_voice_rendered || "Story").split("(")[0].trim()}→${(meta.voice_rendered || voice).split("(")[0].trim()}`
+      : (meta.voice_rendered || voice).split("(")[0].trim();
+    miniVoiceBadge.innerText = `${shortVoice} • ${isSample ? "Ready" : `Score ${finalScore}/100`}`;
+    miniVoiceBadge.className = "hidden sm:inline-block text-[10px] font-mono text-[#9A3412] bg-[#F2E8DA] px-2 py-0.5 rounded border border-[#D6C7B2]";
+  }
+
+  if (outputCard) outputCard.classList.remove("hidden");
+  renderStagePostThumbnail();
+  window.MehfilCoverStudio?.renderCoverAndGridPreviews?.();
+}
 
 // Main Speech Synthesis Action
 async function generateSpeech(bypassCache = true) {
@@ -3106,8 +3322,8 @@ async function generateSpeech(bypassCache = true) {
   try {
     const resolved = await resolveScriptForRecitation();
     const scriptToRecite = resolved.script || rawText;
+    const introState = await ensureIntroStoryReadyBeforeRecite(rawText);
 
-    const introState = getIntroStoryState();
     const payload = {
       script: scriptToRecite,
       voice: voice,
@@ -3122,7 +3338,7 @@ async function generateSpeech(bypassCache = true) {
       bypass_cache: bypassCache,
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
-      content_mode: currentContentMode || "auto",
+      content_mode: currentContentMode || "poem",
       intro_story: introState.enabled ? introState : undefined,
       pronunciation_lexicon: (window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.getActivePronunciationLexicon === "function")
         ? window.MehfilPronunciationEngine.getActivePronunciationLexicon()
@@ -3141,161 +3357,30 @@ async function generateSpeech(bypassCache = true) {
     }
 
     const data = await res.json();
-    currentAudioUrl = data.audio_url;
-    currentRecitedText = scriptToRecite;
-    currentRecitedScriptMode = resolved.scriptMode || detectActiveReciteScript() || "hindi";
-    activeSynthesizeTimeline = data.timeline || data.playback_meta?.timeline || null;
-    cachedReelExport = { key: "", data: null };
-    const reelStatus = document.getElementById("reelExportStatus");
-    if (reelStatus) {
-      reelStatus.textContent = "";
-      reelStatus.classList.add("hidden");
-    }
+    applyRecitationResultToOutputs({
+      data,
+      scriptToRecite,
+      resolved,
+      voice,
+      emotion,
+      emotionIntensity,
+      speed,
+      pitch,
+      soundscape,
+      introState,
+      isSample: false
+    });
 
-    // Load audio cleanly with cache-buster aware query join
-    const audioPlayer = document.getElementById("audioPlayer");
-    const urlJoin = data.audio_url.includes("?") ? "&" : "?";
-    audioPlayer.src = `${data.audio_url}${urlJoin}t=${Date.now()}`;
-    audioPlayer.load();
-
-    // Populate Modal Metadata & Lyrics
-    const outputCard = document.getElementById("outputCard");
-    const outputDuration = document.getElementById("outputDuration");
-    const metaVoice = document.getElementById("metaVoiceRendered");
-    const metaSpeed = document.getElementById("metaSpeed");
-    const metaPitch = document.getElementById("metaPitch");
-    const metaStyle = document.getElementById("metaStyle");
-    const metaSoundscape = document.getElementById("metaSoundscape");
-    const metaRouting = document.getElementById("metaScriptRouting");
-    const downloadBtn = document.getElementById("downloadBtn");
-    const miniDownloadBtn = document.getElementById("miniDownloadBtn");
-    const modalLyricsBox = document.getElementById("modalLyricsBox");
-
-    const meta = data.metadata || data.playback_meta || {};
-    const durVal = data.duration_sec ?? meta.duration_sec ?? 0;
-    const sizeKb = data.file_size_bytes ? (data.file_size_bytes / 1024).toFixed(1) : (meta.file_size_kb || 0);
-    if (outputDuration) outputDuration.innerText = `${Number(durVal).toFixed(1)}s • ${sizeKb} KB`;
-    if (metaVoice) metaVoice.innerText = `Voice: ${meta.voice_rendered || voice}`;
-    if (metaSpeed) metaSpeed.innerText = `⏱️ Speed: ${Number(meta.speed ?? speed).toFixed(2)}x`;
-    const actualPitch = Number(meta.pitch ?? pitch);
-    const pSign = actualPitch >= 0 ? `+${actualPitch}` : `${actualPitch}`;
-    if (metaPitch) metaPitch.innerText = `🎵 Pitch: ${pSign}Hz`;
-    const resolvedEmoKey = (meta.emotion || emotion || "neutral").toLowerCase();
-    const emoObj = CRIKK_12_EMOTIONS[resolvedEmoKey] || { icon: "🎭", name: resolvedEmoKey.toUpperCase() };
-    if (metaStyle) metaStyle.innerText = `🎭 ${emoObj.icon} ${emoObj.name} (${meta.emotion_intensity || emotionIntensity})`;
-    const bgmLabel = meta.bgm_mixing?.soundscape_name || SOUNDSCAPES.find(s => s.id === (meta.soundscape_id || soundscape))?.title || soundscape;
-    if (metaSoundscape) metaSoundscape.innerText = `🎼 BGM: ${bgmLabel}`;
-    if (metaRouting) metaRouting.innerText = meta.script_routing || meta.script_type || "Devanagari Script";
-
-    if (downloadBtn) downloadBtn.href = data.download_url || data.audio_url;
-    if (miniDownloadBtn) miniDownloadBtn.href = data.download_url || data.audio_url;
-    const mobileMiniDownloadBtn = document.getElementById("mobileMiniDownloadBtn");
-    if (mobileMiniDownloadBtn) mobileMiniDownloadBtn.href = data.download_url || data.audio_url;
-
-    if (modalLyricsBox) {
-      modalLyricsBox.innerText = scriptToRecite;
-      modalLyricsBox.dir = resolved.scriptMode === "urdu" ? "rtl" : "ltr";
-    }
-
-    // Populate Rhythmic Cadence Telemetry (prefer explicit top-level or nested metadata path)
-    const critique = data.rhythm_critique || data.metadata?.rhythm_critique || data.playback_meta?.rhythm_critique || {
-      score: 94,
-      flaws: ["Couplet rhythm locked"],
-      diagnostics: { tempo_sps: 2.4, waqfa_ratio_pct: 28, pitch_delta_hz: 2.8 },
-      pass_count: 1
-    };
-
-    const rhythmScoreBadge = document.getElementById("rhythmScoreBadge");
-    const rhythmAssessmentText = document.getElementById("rhythmAssessmentText");
-    const rhythmTempoVal = document.getElementById("rhythmTempoVal");
-    const rhythmTempoStatus = document.getElementById("rhythmTempoStatus");
-    const rhythmWaqfaVal = document.getElementById("rhythmWaqfaVal");
-    const rhythmWaqfaStatus = document.getElementById("rhythmWaqfaStatus");
-    const rhythmPitchVal = document.getElementById("rhythmPitchVal");
-    const rhythmPitchStatus = document.getElementById("rhythmPitchStatus");
-    const rhythmSmoothVal = document.getElementById("rhythmSmoothVal");
-    const rhythmDiagnosticsDetail = document.getElementById("rhythmDiagnosticsDetail");
-    const rhythmQualityIndicator = document.getElementById("rhythmQualityIndicator");
-
-    const finalScore = Math.round(critique.score || critique.rhythm_score || 90);
-    if (rhythmScoreBadge) {
-      rhythmScoreBadge.innerText = `${finalScore}/100`;
-      rhythmScoreBadge.className = (finalScore >= 88)
-        ? "text-sm font-black text-[#B45309] bg-[#F2E8DA] px-2.5 py-1 rounded-lg border border-[#B45309]/40 font-mono shadow-sm"
-        : "text-sm font-black text-[#9A3412] bg-[#F2E8DA] px-2.5 py-1 rounded-lg border border-[#9A3412]/40 font-mono";
-    }
-
-    if (rhythmAssessmentText) {
-      rhythmAssessmentText.innerText = (critique.flaws && critique.flaws[0]) ? critique.flaws[0] : "Authentic Poetic Flow Achieved";
-    }
-
-    const diag = critique.diagnostics || {};
-    if (rhythmTempoVal) rhythmTempoVal.innerText = `${diag.tempo_sps || 2.4} syl/s`;
-    if (rhythmTempoStatus) {
-      const sps = diag.tempo_sps || 2.4;
-      rhythmTempoStatus.innerText = (sps >= 2.1 && sps <= 2.8) ? "Optimal" : (sps > 2.8 ? "Rushed" : "Deliberate");
-    }
-
-    if (rhythmWaqfaVal) rhythmWaqfaVal.innerText = `${diag.waqfa_ratio_pct || 28}%`;
-    if (rhythmWaqfaStatus) {
-      const wq = diag.waqfa_ratio_pct || 28;
-      rhythmWaqfaStatus.innerText = (wq >= 22 && wq <= 34) ? "Balanced" : (wq < 22 ? "Rushed" : "Extended");
-    }
-
-    if (rhythmPitchVal) rhythmPitchVal.innerText = `+${diag.pitch_delta_hz || 2.8}Hz`;
-    if (rhythmPitchStatus) {
-      const pd = diag.pitch_delta_hz || 2.8;
-      rhythmPitchStatus.innerText = (pd >= 2.0) ? "Couplet Lift" : "Subtle";
-    }
-
-    if (rhythmSmoothVal) rhythmSmoothVal.innerText = `${Math.round(critique.smoothness_score || 95)}%`;
-
-    if (rhythmDiagnosticsDetail) {
-      if (meta.jay || voice === "jay-poetic-ai") {
-        rhythmDiagnosticsDetail.innerText = `Jay North Indian Poetic Baritone • Cadence Locked`;
-      } else {
-        const passes = critique.pass_count || 1;
-        rhythmDiagnosticsDetail.innerText = `Self-Tuning: ${passes} pass${passes > 1 ? 'es' : ''} run • Couplet rhythm locked`;
-      }
-    }
-
-    if (rhythmQualityIndicator) {
-      if (meta.jay || voice === "jay-poetic-ai") {
-        rhythmQualityIndicator.innerText = `✨ Taht-ul-Lafz Verified`;
-        rhythmQualityIndicator.className = "text-[#B45309] font-bold";
-      } else {
-        rhythmQualityIndicator.innerText = (finalScore >= 88) ? "✨ Taht-ul-Lafz Verified" : "🎛️ Retune Recommended";
-        rhythmQualityIndicator.className = (finalScore >= 88) ? "text-[#B45309] font-bold" : "text-[#9A3412] font-bold";
-      }
-    }
-
-    const perfectBtn = document.getElementById("reinforcePerfectBtn");
-    const retuneBtnModal = document.getElementById("reinforceRetuneBtn");
-    if (perfectBtn && retuneBtnModal) {
-      if (meta.jay || voice === "jay-poetic-ai") {
-        perfectBtn.innerHTML = `<span>✨ Perfect — Teach Jay</span>`;
-        retuneBtnModal.innerHTML = `<span>🎛️ Retune Jay</span>`;
-      } else {
-        perfectBtn.innerHTML = `<span>✨ Perfect Rhythm</span>`;
-        retuneBtnModal.innerHTML = `<span>🎛️ Retune</span>`;
-      }
-    }
-
-    // Update mini player voice & score badge
-    const miniVoiceBadge = document.getElementById("miniVoiceBadge");
-    if (miniVoiceBadge) {
-      const shortVoice = (meta.voice_rendered || voice).split('(')[0].trim();
-      miniVoiceBadge.innerText = `${shortVoice} • Score ${finalScore}/100`;
-      miniVoiceBadge.className = "hidden sm:inline-block text-[10px] font-mono text-[#9A3412] bg-[#F2E8DA] px-2 py-0.5 rounded border border-[#D6C7B2]";
-    }
-
-    if (outputCard) outputCard.classList.remove("hidden");
     openRecitationModal();
-    statusMsg.innerText = "✨ Master audio rendition synthesized successfully!";
+    statusMsg.innerText = introState.enabled
+      ? "✨ Story + Poem dual-voice master synthesized successfully!"
+      : "✨ Master audio rendition synthesized successfully!";
 
-    // Playback
     if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("main");
-    audioPlayer.play().catch(e => console.log("Auto-play prevented by browser policy:", e));
+    const audioPlayer = document.getElementById("audioPlayer");
+    if (audioPlayer) {
+      audioPlayer.play().catch(e => console.log("Auto-play prevented by browser policy:", e));
+    }
 
   } catch (err) {
     showErrorToast(err.message);
@@ -3640,8 +3725,10 @@ async function sampleRecitation() {
 
   try {
     const resolved = await resolveScriptForRecitation();
+    const scriptToRecite = resolved.script || rawText;
+    const introState = await ensureIntroStoryReadyBeforeRecite(rawText);
     const payload = {
-      script: resolved.script || rawText,
+      script: scriptToRecite,
       voice: voice,
       emotion: emotion,
       emotion_intensity: emotionIntensity,
@@ -3654,7 +3741,8 @@ async function sampleRecitation() {
       bypass_cache: true,
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
-      content_mode: currentContentMode || "auto",
+      content_mode: currentContentMode || "poem",
+      intro_story: introState.enabled ? introState : undefined,
       pronunciation_lexicon: (window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.getActivePronunciationLexicon === "function")
         ? window.MehfilPronunciationEngine.getActivePronunciationLexicon()
         : []
@@ -3674,6 +3762,21 @@ async function sampleRecitation() {
     const data = await res.json();
     const sampleUrl = data.sample_url || data.audio_url;
 
+    // Populate ALL studio outputs (Audio, Download MP3, Stage/Reel Preview, Publish) cleanly
+    applyRecitationResultToOutputs({
+      data,
+      scriptToRecite,
+      resolved,
+      voice,
+      emotion,
+      emotionIntensity,
+      speed,
+      pitch,
+      soundscape,
+      introState,
+      isSample: true
+    });
+
     // Open Quick Sample Bar
     const bar = document.getElementById("quickSampleBar");
     const label = document.getElementById("quickSampleLabel");
@@ -3682,12 +3785,14 @@ async function sampleRecitation() {
 
     const voiceName = (allVoices.find(v => v.id === voice)?.name) || voice;
     const cleanVoiceName = voiceName.split("—")[0].trim();
+    const isDualSample = Boolean(data.timeline?.dual_voice || introState.enabled);
     if (label) {
       const bgmSummary = soundscape === "none" ? "no bgm" : `${soundscape.replace('_', ' ')} ${soundscapeVolume}%`;
       const scriptTag = resolved.scriptMode === "urdu"
         ? "🌙 Urdu • "
         : (resolved.scriptMode === "hinglish" ? "🔤 Hinglish • " : (resolved.scriptMode === "hindi" ? "🇮🇳 Hindi • " : ""));
-      label.innerText = `🎧 Sample: ${scriptTag}${cleanVoiceName} • ${emotion.toUpperCase()} • ${bgmSummary}`;
+      const storyTag = isDualSample ? "📖 Story + Poem • " : "";
+      label.innerText = `🎧 ${storyTag}${scriptTag}${cleanVoiceName} • ${emotion.toUpperCase()} • ${bgmSummary}`;
     }
 
     if (bar) bar.classList.remove("hidden");
@@ -3721,7 +3826,12 @@ async function sampleRecitation() {
       if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("sample");
       await audio.play();
       if (playIcon) playIcon.innerText = "⏸";
-      showFavToast(`Reciting full poem with ${cleanVoiceName}!`, true);
+      showFavToast(
+        isDualSample
+          ? `Reciting combined Story + Poem with ${cleanVoiceName}!`
+          : `Reciting full poem with ${cleanVoiceName}!`,
+        true
+      );
     } catch (playErr) {
       closeQuickSample();
       throw playErr;
@@ -4588,14 +4698,41 @@ async function renderStagePostThumbnail() {
     document.getElementById("stagePostThumbCanvas"),
     document.getElementById("previewTabCardCanvas")
   ].filter(Boolean);
-  if (!targets.length) return;
-  const offscreen = document.createElement("canvas");
-  await renderSocialCardCanvas(offscreen, 1080, 1350, "post");
-  targets.forEach((thumbCanvas) => {
-    const tCtx = thumbCanvas.getContext("2d");
-    tCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
-    tCtx.drawImage(offscreen, 0, 0, thumbCanvas.width, thumbCanvas.height);
-  });
+  if (targets.length) {
+    const offscreen = document.createElement("canvas");
+    await renderSocialCardCanvas(offscreen, 1080, 1350, "post");
+    targets.forEach((thumbCanvas) => {
+      const tCtx = thumbCanvas.getContext("2d");
+      tCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+      tCtx.drawImage(offscreen, 0, 0, thumbCanvas.width, thumbCanvas.height);
+    });
+  }
+
+  const introState = getIntroStoryState();
+  const introWrap = document.getElementById("previewTabIntroWrap");
+  const introCanvas = document.getElementById("previewTabIntroCanvas");
+  const poemBadge = document.getElementById("previewTabPoemBadge");
+  const combinedNotice = document.getElementById("previewTabCombinedNotice");
+  const showIntro = Boolean(introState.enabled && introState.text);
+
+  if (introWrap) {
+    introWrap.classList.toggle("hidden", !showIntro);
+    introWrap.classList.toggle("flex", showIntro);
+  }
+  if (poemBadge) poemBadge.classList.toggle("hidden", !showIntro);
+  if (combinedNotice) combinedNotice.classList.toggle("hidden", !showIntro);
+
+  if (showIntro && introCanvas) {
+    const introUrl = await renderIntroStoryCard1080x1920({ quality: 0.8 });
+    const img = new Image();
+    img.src = introUrl;
+    try { await img.decode(); } catch (e) {}
+    const iCtx = introCanvas.getContext("2d");
+    if (iCtx && (img.naturalWidth || img.width)) {
+      iCtx.clearRect(0, 0, introCanvas.width, introCanvas.height);
+      iCtx.drawImage(img, 0, 0, introCanvas.width, introCanvas.height);
+    }
+  }
 }
 
 function getActiveAccentHex() {
@@ -4747,6 +4884,7 @@ async function _ensureReelExported() {
       intro_card_b64: introCardB64 || undefined,
       timeline: activeSynthesizeTimeline || undefined,
       audio_url: currentAudioUrl,
+      audio_fallback_url: currentAudioR2Url || undefined,
       accent_color: accentColor,
       include_waveform: includeWaveform,
     }),
@@ -4769,6 +4907,40 @@ async function _ensureReelExported() {
 
   return data;
 }
+
+async function previewStageReelVideo() {
+  const btn = document.getElementById("previewStageReelBtn");
+  const statusEl = document.getElementById("reelExportStatus");
+  const orig = btn ? btn.textContent : "🎬 Preview Video Reel";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ Rendering...";
+  }
+  if (statusEl) {
+    statusEl.textContent = "⏳ Building Story + Poem 9:16 video preview...";
+    statusEl.classList.remove("hidden");
+  }
+  try {
+    const data = await _ensureReelExported();
+    if (statusEl) {
+      statusEl.textContent = `✅ Video preview ready (${(data.file_size_bytes / 1024).toFixed(0)} KB · ${data.render_time_sec}s)`;
+    }
+    const stageVideo = document.getElementById("stageReelVideo");
+    if (stageVideo) {
+      if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("stage-video");
+      stageVideo.play().catch(() => {});
+    }
+  } catch (err) {
+    showErrorToast(err.message || "Reel preview failed.");
+    if (statusEl) statusEl.classList.add("hidden");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  }
+}
+window.previewStageReelVideo = previewStageReelVideo;
 
 async function exportAndDownloadReel() {
   const reelBtn = document.getElementById("downloadReelBtn");

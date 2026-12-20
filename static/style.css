@@ -1899,11 +1899,11 @@ dialog::backdrop {
 #studioViewRoot[data-nav-view="voices"] #voicesExplorerView { display: flex; }
 #studioViewRoot:not([data-nav-view="voices"]) #voicesExplorerView { display: none; }
 
-/* Multi-Format Content Mode Pill Strip */
+/* Multi-Format Content Mode Pill Strip (Poem / Story Only) */
 .content-mode-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem;
   padding: 0.25rem;
   border-radius: 0.7rem;
   background: rgba(242, 226, 198, 0.72);
@@ -1911,11 +1911,11 @@ dialog::backdrop {
 }
 
 .content-mode-btn {
-  flex: 1 1 auto;
-  min-height: 36px;
-  padding: 0.25rem 0.5rem;
+  min-block-size: 36px;
+  min-inline-size: 24px;
+  padding: 0.25rem 0.65rem;
   border-radius: 0.5rem;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-family: "JetBrains Mono", monospace;
   font-weight: 600;
   color: #4C3525;
@@ -1923,19 +1923,75 @@ dialog::backdrop {
   border: 1px solid transparent;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
-.content-mode-btn:hover {
-  background: rgba(255, 253, 248, 0.85);
-  color: #6D260C;
+@media (prefers-reduced-motion: no-preference) {
+  .content-mode-btn {
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
 }
 
-.content-mode-btn.is-active {
+.content-mode-btn:focus-visible,
+.intro-preview-btn-sm:focus-visible {
+  outline: 2px solid #8C3515;
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .content-mode-btn:hover {
+    background: rgba(255, 253, 248, 0.85);
+    color: #6D260C;
+  }
+}
+
+.content-mode-btn.is-active,
+.content-mode-btn[aria-pressed="true"] {
   background: #8C3515;
   color: #FFFDF8;
   border-color: #6D260C;
   box-shadow: 0 1px 3px rgba(43, 27, 17, 0.22);
+}
+
+@media (forced-colors: active) {
+  .content-mode-btn.is-active,
+  .content-mode-btn[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+    border-color: ButtonText;
+  }
+}
+
+.intro-preview-btn-sm {
+  flex-shrink: 0;
+  min-block-size: 28px;
+  min-inline-size: 28px;
+  padding: 0.25rem 0.6rem;
+  border-radius: 0.45rem;
+  border: 1px solid rgba(140, 53, 21, 0.45);
+  background: #FFFDF8;
+  color: #6D260C;
+  font-size: 11px;
+  line-height: 1.1;
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .content-mode-btn {
+    min-block-size: 40px;
+  }
+  .intro-preview-btn-sm {
+    min-block-size: 32px;
+    padding: 0.3rem 0.7rem;
+  }
+}
+
+@media (hover: hover) {
+  .intro-preview-btn-sm:hover {
+    background: #F4E6CC;
+  }
 }
 
 /* HD Voice Cloning Studio Dialog & Teleprompter */

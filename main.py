@@ -215,7 +215,7 @@ class SynthesizeRequest(BaseModel):
     bypass_cache: Optional[bool] = False
     source_script: Optional[str] = Field(default=None, max_length=10000)
     script_mode: Optional[str] = None
-    content_mode: Optional[str] = "auto"
+    content_mode: Optional[str] = "poem"
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None
     intro_story: Optional[IntroStoryRequest] = None
 
@@ -271,6 +271,7 @@ class RhythmFeedbackRequest(BaseModel):
 class ReelExportRequest(BaseModel):
     frame_data_url: str
     audio_url: str
+    audio_fallback_url: Optional[str] = None
     accent_color: Optional[str] = "#9A3412"
     include_waveform: Optional[bool] = True
     cover_image_b64: Optional[str] = None
@@ -863,6 +864,25 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
         filename = output_path.name
         ts_ms = int(time.time() * 1000)
         cache_busted_url = f"/static/output/{filename}?v={ts_ms}"
+        r2_audio_url = None
+        r2_audio_key = None
+        try:
+            from backend.services.r2_storage import build_user_r2_key, is_r2_configured, upload_media_bytes
+            uid_for_r2 = (creator or {}).get("profile_id") or ""
+            if is_r2_configured() and uid_for_r2:
+                mp3_key = build_user_r2_key(uid_for_r2, ext="mp3")
+                mp3_up = await asyncio.to_thread(
+                    upload_media_bytes,
+                    output_path.read_bytes(),
+                    key=mp3_key,
+                    content_type="audio/mpeg",
+                )
+                if mp3_up.get("public_https_ready") and mp3_up.get("url"):
+                    r2_audio_url = mp3_up["url"]
+                    r2_audio_key = mp3_up.get("key")
+        except Exception as r2_exc:
+            print(f"[TTS-R2] Audio staging skipped: {r2_exc}")
+
         payload = {
             "success": True,
             "filename": filename,
@@ -876,6 +896,9 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
             "rhythm_critique": playback_meta.get("rhythm_critique"),
             "pronunciation_applied": applied_pron_rules,
         }
+        if r2_audio_url:
+            payload["r2_audio_url"] = r2_audio_url
+            payload["r2_audio_key"] = r2_audio_key
         if playback_meta.get("timeline"):
             payload["timeline"] = playback_meta["timeline"]
         if quota_info and quota_info.get("quota"):
@@ -1490,6 +1513,17 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
         creator = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=True)
 
     owner_uid = (creator or {}).get("profile_id") or None
+    fb_audio_url = (req.audio_fallback_url or "").strip() or None
+    if fb_audio_url:
+        from backend.services.r2_storage import validate_user_owned_r2_url
+        ok_fb, st_fb, reason_fb = validate_user_owned_r2_url(
+            fb_audio_url,
+            user_id=owner_uid or "studio",
+            allow_local_offline=not prod_enforced,
+        )
+        if not ok_fb:
+            raise HTTPException(status_code=st_fb, detail=reason_fb, headers=NO_STORE_HEADERS)
+
     consumed_render_quota = False
     quota_info: Optional[Dict[str, Any]] = None
     if prod_enforced and owner_uid:
@@ -1509,6 +1543,7 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
             cover_image_b64=req.cover_image_b64,
             intro_card_b64=req.intro_card_b64,
             timeline=req.timeline,
+            audio_fallback_url=fb_audio_url,
         )
         if quota_info and quota_info.get("quota") and isinstance(res, dict):
             res["daily_usage"] = quota_info["quota"]

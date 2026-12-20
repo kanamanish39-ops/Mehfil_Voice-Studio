@@ -37,9 +37,10 @@
   }
 
   function getActiveAudioUrl() {
+    const direct = typeof window.getActiveRecitedAudioUrl === "function" ? window.getActiveRecitedAudioUrl() : "";
     const mainAudio = $("audioPlayer");
     const sampleAudio = $("quickSampleAudio");
-    const raw = (mainAudio?.getAttribute("src") || mainAudio?.currentSrc || sampleAudio?.getAttribute("src") || sampleAudio?.currentSrc || "");
+    const raw = (direct || mainAudio?.getAttribute("src") || mainAudio?.currentSrc || sampleAudio?.getAttribute("src") || sampleAudio?.currentSrc || "");
     if (!raw || raw.startsWith("blob:")) return "";
     try {
       const u = new URL(raw, window.location.origin);
@@ -863,7 +864,11 @@
       }
       const topHandles = getTop3Handles();
       const caption = ($("pubCaption")?.value || "").trim();
+      if (typeof window.ensureIntroStoryReadyBeforeRecite === "function" && poem) {
+        await window.ensureIntroStoryReadyBeforeRecite(poem);
+      }
       const audioUrl = getActiveAudioUrl();
+      const audioFallbackUrl = typeof window.getActiveRecitedAudioR2Url === "function" ? window.getActiveRecitedAudioR2Url() : "";
       const needsVideo = ig || yt || fb || (wa && $("pubWaFormat")?.value !== "status_image_and_text");
 
       setProgress("Rendering bright Cover Page & 9:16 Shayari frame on Cloudflare R2…");
@@ -892,6 +897,7 @@
             intro_card_b64: introCardB64 || undefined,
             timeline: timeline || undefined,
             audio_url: audioUrl,
+            audio_fallback_url: audioFallbackUrl || undefined,
             accent_color: "#8C3515",
             include_waveform: true,
           }),

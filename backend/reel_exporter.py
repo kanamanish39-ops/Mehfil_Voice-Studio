@@ -132,27 +132,38 @@ def _decode_frame_data_url(
         raise ValueError(f"Could not decode image frame as PNG/JPEG/WEBP: {exc}") from exc
 
 
-def _resolve_audio_path(audio_url: str, scratch_dir: Path) -> Tuple[Path, bool]:
+def _resolve_audio_path(
+    audio_url: str,
+    scratch_dir: Path,
+    fallback_audio_url: Optional[str] = None,
+) -> Tuple[Path, bool]:
     """
     Safely maps /static/output/..., /exports/..., or trusted Cloudflare R2 HTTPS URL
-    to a local audio file. Any R2 download lands strictly inside `scratch_dir`.
+    to a local audio file, with optional R2 fallback across serverless lambdas.
+    Any R2 download lands strictly inside `scratch_dir`.
     """
     raw = (audio_url or "").strip()
+    fb = (fallback_audio_url or "").strip()
+    if not raw and fb:
+        raw = fb
     if not raw:
         raise ValueError("audio_url is required to render a Reel MP4.")
 
-    parsed = urlparse(raw)
-    if parsed.scheme.lower() in ("http", "https"):
+    def _download_r2_audio(url_str: str) -> Path:
         from backend.services.r2_storage import is_allowed_staged_media_url
-        if not is_allowed_staged_media_url(raw):
+        if not is_allowed_staged_media_url(url_str):
             raise ValueError("External audio_url is not permitted; must use local output or trusted Cloudflare R2 HTTPS domain.")
         import requests
-        resp = requests.get(raw, timeout=30)
+        resp = requests.get(url_str, timeout=30)
         if resp.status_code != 200 or len(resp.content) < 128:
             raise FileNotFoundError("Staged audio file could not be retrieved from Cloudflare R2.")
         tmp_audio = scratch_dir / f"r2_audio_{uuid.uuid4().hex[:10]}.mp3"
         tmp_audio.write_bytes(resp.content)
-        return tmp_audio, True
+        return tmp_audio
+
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() in ("http", "https"):
+        return _download_r2_audio(raw), True
 
     parsed_path = parsed.path
     safe_name = Path(parsed_path).name
@@ -167,6 +178,9 @@ def _resolve_audio_path(audio_url: str, scratch_dir: Path) -> Tuple[Path, bool]:
     for cand in candidates:
         if cand.is_file() and cand.stat().st_size > 128:
             return cand, False
+
+    if fb and urlparse(fb).scheme.lower() in ("http", "https"):
+        return _download_r2_audio(fb), True
 
     raise FileNotFoundError(f"Master audio file '{safe_name}' not found on server. Please recite again.")
 
@@ -277,6 +291,7 @@ def export_reel_mp4(
     cover_image_b64: Optional[str] = None,
     intro_card_b64: Optional[str] = None,
     timeline: Optional[Dict[str, Any]] = None,
+    audio_fallback_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Combines bright 1080x1920 Frame-0 Cover, optional Intro Story Card, and Shayari Card
@@ -291,7 +306,7 @@ def export_reel_mp4(
 
     with tempfile.TemporaryDirectory(prefix="mehfil_reel_") as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
-        audio_path, _ = _resolve_audio_path(audio_url, tmp_dir)
+        audio_path, _ = _resolve_audio_path(audio_url, tmp_dir, fallback_audio_url=audio_fallback_url)
         audio_dur_sec = _measure_audio_duration_pcm(ffmpeg_bin, audio_path)
 
         shayari_path = tmp_dir / "shayari.png"
