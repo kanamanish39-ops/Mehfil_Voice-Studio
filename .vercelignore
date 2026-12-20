@@ -22,6 +22,7 @@ __pycache__/
 exports/
 static/output/
 scratch/
+tmp_coach_demo/
 .system_generated/
 *.log
 
@@ -33,6 +34,7 @@ scratch/
 scripts/rollback.ps1
 scripts/train_agents_with_gemini.py
 data/.coach_cli_checkpoint.json
+data/gemini_coach_pending.json
 run_server.bat
 pyrefly.toml
 README.md

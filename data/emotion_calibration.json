@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "updated_at": 1797794336.816,
+  "calibrations": {
+    "hi-IN": {
+      "whispering": {
+        "rate_delta_pct": -2,
+        "pitch_delta_pct": -0.5,
+        "oola_sani_pause_ms": 600,
+        "couplet_waqfa_ms": 1000,
+        "pre_punchword_pause_ms": 250,
+        "segment_volume_db": -0.5,
+        "dsp_warmth_db": 1.5,
+        "mood_key": "whispering",
+        "engine_group": "hi-IN",
+        "baseline_score": 8.2,
+        "calibrated_score": 8.6,
+        "model_used": "gemini-3.1-flash-lite",
+        "calibrated_at": 1797792420.816
+      },
+      "happy": {
+        "rate_delta_pct": 0,
+        "pitch_delta_pct": 0.0,
+        "oola_sani_pause_ms": 560,
+        "couplet_waqfa_ms": 1150,
+        "pre_punchword_pause_ms": 240,
+        "segment_volume_db": 0.0,
+        "dsp_warmth_db": 0.0,
+        "mood_key": "happy",
+        "engine_group": "hi-IN",
+        "baseline_score": 8.2,
+        "calibrated_score": 9.0,
+        "model_used": "gemini-3.5-flash-lite",
+        "calibrated_at": 1797792552.176
+      },
+      "romantic": {
+        "rate_delta_pct": -4,
+        "pitch_delta_pct": -0.5,
+        "oola_sani_pause_ms": 650,
+        "couplet_waqfa_ms": 1200,
+        "pre_punchword_pause_ms": 260,
+        "segment_volume_db": -0.5,
+        "dsp_warmth_db": 1.5,
+        "mood_key": "romantic",
+        "engine_group": "hi-IN",
+        "baseline_score": 8.2,
+        "calibrated_score": 8.8,
+        "contrast_clarity": 8.0,
+        "voice_identity_preserved": 10.0,
+        "model_used": "gemini-3.1-flash-lite",
+        "calibrated_at": 1797794043.464
+      },
+      "narration": {
+        "rate_delta_pct": -2,
+        "pitch_delta_pct": -0.5,
+        "oola_sani_pause_ms": 600,
+        "couplet_waqfa_ms": 1100,
+        "pre_punchword_pause_ms": 250,
+        "segment_volume_db": -0.5,
+        "dsp_warmth_db": 1.0,
+        "mood_key": "narration",
+        "engine_group": "hi-IN",
+        "baseline_score": 8.2,
+        "calibrated_score": 9.2,
+        "contrast_clarity": 9.0,
+        "voice_identity_preserved": 10.0,
+        "model_used": "gemini-3.1-flash-lite",
+        "calibrated_at": 1797794336.816
+      }
+    }
+  }
+}

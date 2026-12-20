@@ -209,12 +209,18 @@ def run_calibrate_emotions_mode(args: argparse.Namespace) -> int:
             cal_path=cal_path,
             synthesizer_fn=synth_stub,
             dry_run=bool(args.dry_run),
+            contrast_mode=True,
+            skip_if_calibrated=bool(args.skip_existing),
         )
+        if res.get("skipped_existing"):
+            print(f"  [{idx}/{len(target_moods)}] mood={res['mood_key']:10s} | KEPT_EXISTING ({res['calibrated_score']:.2f})")
+            continue
         if res.get("improved"):
             improved_count += 1
         print(
             f"  [{idx}/{len(target_moods)}] mood={res['mood_key']:10s} | "
             f"{res['baseline_score']:.2f} -> {res['calibrated_score']:.2f} | "
+            f"contrast={res.get('contrast_clarity', 0):.1f} id={res.get('voice_identity_preserved', 0):.1f} | "
             f"improved={res['improved']} | model={res['model_used']}"
         )
         if sleep_sec > 0 and idx < len(target_moods):
@@ -237,6 +243,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--rpm", type=float, default=10.0, help="Target Gemini requests per minute throttle")
     parser.add_argument("--dry-run", action="store_true", help="Run full pipeline cleanly without external Gemini API calls")
     parser.add_argument("--force", action="store_true", help="Ignore resume checkpoint for audio-pronunciation")
+    parser.add_argument("--skip-existing", action="store_true", help="Keep already-calibrated moods untouched during contrast sweep")
     parser.add_argument("--pending-file", default=None, help="Optional override path for gemini_coach_pending.json")
     parser.add_argument("--calibration-file", default=None, help="Optional override path for emotion_calibration.json")
     parser.add_argument("--checkpoint-file", default=None, help="Optional override path for resume checkpoint JSON")

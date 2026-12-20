@@ -32,5 +32,145 @@
   "faisla": "फ़ैसला",
   "tareef": "तारीफ़",
   "shayar": "शायर",
-  "shayari": "शायरी"
+  "shayari": "शायरी",
+  "__engine_scoped__": {
+    "hi-IN": {
+      "अक्सर": {
+        "word": "अक्सर",
+        "spoken": "अक्स्‌र",
+        "mode": "syllable_break",
+        "ipa": "",
+        "syllable_break": "अक्स्‌र",
+        "engine_group": "hi-IN",
+        "before_score": 8,
+        "after_score": 9,
+        "needs_human_ear_check": false,
+        "approved_at": 1797796004.125
+      },
+      "मृगतृष्णा": {
+        "word": "मृगतृष्णा",
+        "spoken": "मृग्-तृष्णा",
+        "mode": "syllable_break",
+        "ipa": "",
+        "syllable_break": "मृग्-तृष्णा",
+        "engine_group": "hi-IN",
+        "before_score": 8,
+        "after_score": 9,
+        "needs_human_ear_check": false,
+        "approved_at": 1797796004.168
+      }
+    },
+    "ur-PK": {
+      "غزل": {
+        "word": "غزل",
+        "spoken": "غَزَل",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "ur-PK",
+        "before_score": 8,
+        "after_score": 10,
+        "needs_human_ear_check": true,
+        "approved_at": 1797796004.196
+      },
+      "وقت": {
+        "word": "وقت",
+        "spoken": "وَقْت",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "ur-PK",
+        "before_score": 8,
+        "after_score": 10,
+        "needs_human_ear_check": true,
+        "approved_at": 1797796004.226
+      },
+      "محبت": {
+        "word": "محبت",
+        "spoken": "مُحَبَّت",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "ur-PK",
+        "before_score": 8,
+        "after_score": 9,
+        "needs_human_ear_check": false,
+        "approved_at": 1797796004.252
+      },
+      "منتظر": {
+        "word": "منتظر",
+        "spoken": "مُنْتَظِر",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "ur-PK",
+        "before_score": 8,
+        "after_score": 9,
+        "needs_human_ear_check": true,
+        "approved_at": 1797796004.28
+      },
+      "تعلق": {
+        "word": "تعلق",
+        "spoken": "تَعَلُّق",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "ur-PK",
+        "before_score": 8,
+        "after_score": 9,
+        "needs_human_ear_check": true,
+        "approved_at": 1797796004.306
+      },
+      "خلش": {
+        "word": "خلش",
+        "spoken": "خَلِش",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "ur-PK",
+        "before_score": 8,
+        "after_score": 10,
+        "needs_human_ear_check": true,
+        "approved_at": 1797796004.33
+      }
+    },
+    "en-IN": {
+      "bewafa": {
+        "word": "bewafa",
+        "spoken": "bewa-fa",
+        "mode": "syllable_break",
+        "ipa": "",
+        "syllable_break": "bewa-fa",
+        "engine_group": "en-IN",
+        "before_score": 8,
+        "after_score": 9,
+        "needs_human_ear_check": false,
+        "approved_at": 1797796004.359
+      },
+      "tanhai": {
+        "word": "tanhai",
+        "spoken": "tan-hai",
+        "mode": "syllable_break",
+        "ipa": "",
+        "syllable_break": "tan-hai",
+        "engine_group": "en-IN",
+        "before_score": 8,
+        "after_score": 9,
+        "needs_human_ear_check": false,
+        "approved_at": 1797796004.386
+      },
+      "beqarar": {
+        "word": "beqarar",
+        "spoken": "beqaa-rar",
+        "mode": "syllable_break",
+        "ipa": "",
+        "syllable_break": "beqaa-rar",
+        "engine_group": "en-IN",
+        "before_score": 7,
+        "after_score": 8,
+        "needs_human_ear_check": false,
+        "approved_at": 1797796004.414
+      }
+    }
+  }
 }

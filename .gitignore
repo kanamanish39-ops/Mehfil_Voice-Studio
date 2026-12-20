@@ -22,6 +22,8 @@ exports/*.jpg
 data/saas_local_store.json
 data/agent_style_memory.json
 data/phonetics_cache.json
+data/.coach_cli_checkpoint.json
+data/gemini_coach_pending.json
 static/output/*.mp3
 static/output/*.mp4
 data/previews/*.mp3
@@ -32,6 +34,7 @@ data/rvc_models/
 tools/rvc/
 temp/
 outputs/
+tmp_coach_demo/
 *.mp3
 *.wav
 !assets/

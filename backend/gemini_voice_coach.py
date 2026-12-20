@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
+import io
 import json
 import os
 import random
@@ -72,7 +74,11 @@ _VALID_ERROR_TYPES = {
     "wrong_stress",
     "ok",
 }
-_GUTTURAL_TRIGGER_RE = re.compile(r"[ख़ग़क़خغق]|\b(?:kh|gh|q)[a-z]*", re.IGNORECASE)
+_GUTTURAL_TRIGGER_RE = re.compile(
+    r"(?:[\u0958\u0959\u095aخغق]|(?:[कखग]\u093c))|\b(?:kh|gh|q)[a-z]*",
+    re.IGNORECASE,
+)
+_MODEL_COOLDOWN_UNTIL: Dict[str, float] = {}
 _STOPWORDS_SCAN = {
     "और", "लेकिन", "मगर", "अगर", "जब", "तब", "फिर", "भी", "ही", "तो", "में", "पर",
     "से", "के", "की", "को", "का", "है", "हैं", "था", "थी", "थे", "हो", "नहीं", "क्या",
@@ -142,7 +148,10 @@ def call_gemini_generate_json(
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured in environment.")
 
-    models = [model_override.strip()] if (model_override and model_override.strip()) else get_gemini_model_chain()
+    models_all = [model_override.strip()] if (model_override and model_override.strip()) else get_gemini_model_chain()
+    now_ts = time.time()
+    healthy_models = [m for m in models_all if now_ts >= _MODEL_COOLDOWN_UNTIL.get(m, 0.0)]
+    models = list(healthy_models) + [m for m in models_all if m not in healthy_models] if healthy_models else list(models_all)
     headers = {
         "x-goog-api-key": api_key,
         "Content-Type": "application/json",
@@ -164,15 +173,18 @@ def call_gemini_generate_json(
                 resp = requests.post(url, headers=headers, json=body, timeout=timeout_sec)
             except requests.exceptions.Timeout as exc:
                 last_err = redact_sensitive_text(str(exc), max_len=240)
+                _MODEL_COOLDOWN_UNTIL[model_name] = time.time() + 300.0
                 break  # Fail over immediately to next fallback model rather than multi-retrying a hung timeout
             except Exception as exc:
                 last_err = redact_sensitive_text(str(exc), max_len=240)
                 if attempt + 1 < max_retries_per_model:
                     time.sleep(min(6.0, 0.75 * (2 ** attempt) + random.uniform(0.05, 0.25)))
                     continue
+                _MODEL_COOLDOWN_UNTIL[model_name] = time.time() + 60.0
                 break
 
             if resp.status_code == 200:
+                _MODEL_COOLDOWN_UNTIL.pop(model_name, None)
                 try:
                     parsed = _extract_json_from_gemini_response(resp.json())
                     return parsed, model_name
@@ -191,10 +203,13 @@ def call_gemini_generate_json(
                 if attempt + 1 < max_retries_per_model:
                     time.sleep(wait_s)
                     continue
+                _MODEL_COOLDOWN_UNTIL[model_name] = time.time() + 90.0
                 break
 
             if resp.status_code in (400, 404):
                 last_err = redact_sensitive_text(f"HTTP {resp.status_code} on {model_name}: {resp.text[:160]}", max_len=240)
+                if resp.status_code == 404:
+                    _MODEL_COOLDOWN_UNTIL[model_name] = time.time() + 600.0
                 break  # Try next fallback model immediately
 
             last_err = redact_sensitive_text(f"HTTP {resp.status_code} on {model_name}: {resp.text[:160]}", max_len=240)
@@ -243,7 +258,7 @@ def _save_pending_coach_store(store: Dict[str, Any], pending_path: Optional[Path
 def _needs_human_ear_check(word: str, suggested: str = "", raw_flag: Any = False) -> bool:
     if bool(raw_flag):
         return True
-    combined = f"{word} {suggested}"
+    combined = unicodedata.normalize("NFD", f"{word} {suggested}")
     return bool(_GUTTURAL_TRIGGER_RE.search(combined))
 
 
@@ -333,13 +348,13 @@ def seed_hindustani_vocab_batch(
             '- "izafat_form": smooth izafat form if applicable, else ""\n'
             '- "ipa": crisp Hindustani IPA string\n'
             '- "syllable_break": hyphenated Devanagari fallback if nuqta is rushed\n'
-            '- "difficulty_note": short note on tricky phoneme/vowel\n'
+            '- "difficulty_note": short note (<= 8 words) on tricky phoneme/vowel\n'
         )
         parsed, model_used = call_gemini_generate_json(
             parts=[{"text": prompt}],
             temperature=0.25,
-            max_output_tokens=3072,
-            timeout_sec=24.0,
+            max_output_tokens=4096,
+            timeout_sec=45.0,
         )
         entries_raw = parsed.get("entries", []) if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else [])
 
@@ -408,37 +423,75 @@ async def _default_batch_word_synthesizer(
     from backend.processor import parse_into_recitation_units
     from backend.tts_engine import synthesize_single_pass, resolve_voice_info, loudnorm_speech_to_lufs
     from backend.emotion_engine import get_emotion_profile
-    from backend.voice_profiles import get_voice_profile
+    from backend.rhythmic_learner import get_voice_learned_profile
 
     voice_info = resolve_voice_info(voice_id)
     actual_voice = str(voice_info.get("synthesis_voice_id") or voice_info.get("id") or voice_id)
     engine = str(voice_info.get("engine") or "edge_tts")
     locale = str(voice_info.get("locale") or "hi-IN")
     preset = get_emotion_profile("neutral")
-    profile = get_voice_profile(voice_id)
+    profile = get_voice_learned_profile(voice_id)
 
     gap = AudioSegment.silent(duration=max(300, int(pause_ms)), frame_rate=44100).set_channels(1)
     combined = AudioSegment.silent(duration=180, frame_rate=44100).set_channels(1)
 
-    for w in word_texts:
-        units = parse_into_recitation_units(w, is_auto_format=False, content_mode="word")
-        seg, _, _, _, _ = await synthesize_single_pass(
-            units=units,
-            engine=engine,
-            actual_voice=actual_voice,
-            locale=locale,
-            effective_speed=1.00,
-            effective_pitch=0,
-            preset=preset,
-            profile=profile,
-            voice_info=voice_info,
-            emotion_key="neutral",
-            emotion_intensity="balanced",
-            requested_voice_key=voice_id,
-            pause_scale=1.00,
-            content_mode="word",
-        )
-        combined = combined + seg.set_frame_rate(44100).set_channels(1) + gap
+    if engine == "edge_tts" and len(word_texts) > 1:
+        sep_tok = "۔ " if locale.lower().startswith("ur") else (". " if locale.lower().startswith("en") else "। ")
+        end_tok = sep_tok.strip()
+        joined_phrase = sep_tok.join(str(w or "").strip() for w in word_texts if str(w or "").strip())
+        if joined_phrase and not joined_phrase.endswith(("।", "۔", ".", "?", "!")):
+            joined_phrase += end_tok
+        try:
+            seg, _, _, _, _ = await synthesize_single_pass(
+                units=[{"type": "phrase", "text": joined_phrase, "is_misra_e_sani": False}],
+                engine=engine,
+                actual_voice=actual_voice,
+                locale=locale,
+                effective_speed=1.00,
+                effective_pitch=0,
+                preset=preset,
+                profile=profile,
+                voice_info=voice_info,
+                emotion_key="neutral",
+                emotion_intensity="balanced",
+                requested_voice_key=voice_id,
+                pause_scale=1.00,
+                content_mode="word",
+            )
+            combined = combined + seg.set_frame_rate(44100).set_channels(1) + gap
+            segments_built = True
+        except Exception:
+            segments_built = False
+    else:
+        segments_built = False
+
+    if not segments_built:
+        sem = asyncio.Semaphore(1)
+
+        async def _synth_one(word_text: str):
+            async with sem:
+                units = parse_into_recitation_units(word_text, is_auto_format=False, content_mode="word")
+                seg, _, _, _, _ = await synthesize_single_pass(
+                    units=units,
+                    engine=engine,
+                    actual_voice=actual_voice,
+                    locale=locale,
+                    effective_speed=1.00,
+                    effective_pitch=0,
+                    preset=preset,
+                    profile=profile,
+                    voice_info=voice_info,
+                    emotion_key="neutral",
+                    emotion_intensity="balanced",
+                    requested_voice_key=voice_id,
+                    pause_scale=1.00,
+                    content_mode="word",
+                )
+                return seg.set_frame_rate(44100).set_channels(1)
+
+        segments = await asyncio.gather(*[_synth_one(w) for w in word_texts])
+        for seg in segments:
+            combined = combined + seg + gap
 
     combined = loudnorm_speech_to_lufs(combined + AudioSegment.silent(duration=160, frame_rate=44100).set_channels(1), target_lufs=-16.0)
     combined = combined.set_frame_rate(22050).set_channels(1)
@@ -471,12 +524,131 @@ def _run_batch_synthesizer_sync(
     return asyncio.run(coro)
 
 
+def _is_ssml_supported_for_coach(sample_voice_id: str) -> bool:
+    """Only Azure AI Speech voices with active AZURE_SPEECH_KEY + region support SSML IPA `<phoneme>` tags."""
+    key = (os.environ.get("AZURE_SPEECH_KEY") or os.environ.get("SPEECH_KEY") or "").strip()
+    region = (os.environ.get("AZURE_SPEECH_REGION") or os.environ.get("SPEECH_REGION") or "").strip()
+    if not (key and region):
+        return False
+    vid = str(sample_voice_id or "").strip().lower()
+    return vid in ("arjun-clipchamp", "arjun") or "arjun" in vid
+
+
+def _normalize_compare_token(text: Any, engine_group: str = "hi-IN") -> str:
+    clean = re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(text or ""))).strip()
+    if engine_group == "en-IN" or _is_latin_only(clean):
+        return clean.lower()
+    return clean
+
+
+def _is_noop_override(word: Any, override: Any, engine_group: str = "hi-IN") -> bool:
+    w_n = _normalize_compare_token(word, engine_group)
+    ov_n = _normalize_compare_token(override, engine_group)
+    return (not ov_n) or (ov_n == w_n)
+
+
+def _exceeds_hyphen_limit(override_text: Any, engine_group: str = "hi-IN") -> bool:
+    """
+    Enforces the <= 1 hyphen rule:
+    - Rejects any override with >= 2 hyphens (bans multi-hyphen stutters like इत्-त-फ़ा-क़न, ha-qee-qat).
+    - Rejects >= 1 hyphen for ur-PK, local-veena, and local-clone (zero hyphen hacks).
+    """
+    txt = _nfc(override_text)
+    hyphens = len(re.findall(r"[-‐‑]", txt))
+    if hyphens >= 2:
+        return True
+    if engine_group in ("ur-PK", "local-veena", "local-clone") and hyphens >= 1:
+        return True
+    return False
+
+
+def _strip_ssml_xml(text: Any) -> str:
+    cleaned = re.sub(r"<[^>]+>", "", str(text or ""))
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", cleaned)).strip()
+
+
+def _measure_audio_signature(audio_bytes: bytes, mime_type: str = "audio/mp3") -> Dict[str, Any]:
+    """Computes lightweight acoustic signature `(len_bytes, dur_ms, rms_dbfs, pcm_sha256)` lazily."""
+    raw = bytes(audio_bytes or b"")
+    sig: Dict[str, Any] = {
+        "len_bytes": len(raw),
+        "dur_ms": 0,
+        "rms_dbfs": -99.0,
+        "pcm_sha256": hashlib.sha256(raw).hexdigest()[:20],
+        "decoded": False,
+    }
+    if len(raw) <= 512:
+        return sig
+    try:
+        from pydub import AudioSegment
+
+        fmt = "wav" if "wav" in (mime_type or "").lower() else "mp3"
+        seg = AudioSegment.from_file(io.BytesIO(raw), format=fmt)
+        sig["dur_ms"] = int(len(seg))
+        sig["rms_dbfs"] = round(float(seg.dBFS), 3) if seg.dBFS != float("-inf") else -90.0
+        sig["pcm_sha256"] = hashlib.sha256(seg.raw_data).hexdigest()[:20]
+        sig["decoded"] = True
+    except Exception:
+        pass
+    return sig
+
+
+def _has_real_acoustic_delta(raw_sig: Dict[str, Any], coached_sig: Dict[str, Any]) -> bool:
+    if not raw_sig or not coached_sig:
+        return False
+    if raw_sig.get("decoded") and coached_sig.get("decoded"):
+        dur_diff = abs(int(coached_sig.get("dur_ms", 0)) - int(raw_sig.get("dur_ms", 0)))
+        rms_diff = abs(float(coached_sig.get("rms_dbfs", 0.0)) - float(raw_sig.get("rms_dbfs", 0.0)))
+        return dur_diff >= 12 or rms_diff >= 0.15
+    if raw_sig.get("pcm_sha256") != coached_sig.get("pcm_sha256"):
+        return True
+    return int(coached_sig.get("len_bytes", 0)) != int(raw_sig.get("len_bytes", 0))
+
+
+def _engine_coaching_instructions(engine_group: str, allow_ipa: bool) -> str:
+    if engine_group == "ur-PK":
+        style_hint = (
+            "ENGINE RULES (ur-PK Native Urdu Nastaliq — plain spoken Urdu text, ZERO hyphens, NO Devanagari, NO XML/SSML):\n"
+            "- Insert explicit Urdu diacritics (*zabar/zer/pesh/tashdeed/hamza/izafat*), e.g., مُحَبَّت, وَقْت, غَزَل,\n"
+            "  OR clear compound spacing (بے وفا) so ur-PK voices articulate short vowels cleanly.\n"
+            "- STRICT: ZERO hyphens allowed in ur-PK overrides.\n"
+        )
+    elif engine_group == "en-IN":
+        style_hint = (
+            "ENGINE RULES (en-IN Hinglish Roman — plain spoken Roman spelling, NO Devanagari/Urdu, NO XML/SSML):\n"
+            "- Use smooth phonetic vowel respellings that glide cleanly on Indian-English TTS\n"
+            "  (e.g., hakeekat, guzaarish, mohabbat, tanhaai, intezaar) with AT MOST 1 natural split (-).\n"
+            "- BANNED: Do NOT chop words with 2+ hyphens (NEVER output ha-qee-qat, mo-hab-bat, gu-zaa-rish).\n"
+        )
+    elif engine_group in ("local-veena", "local-clone"):
+        style_hint = (
+            "ENGINE RULES (Local Indic / Clone — pure natural Unicode Hindi/Urdu + punctuation only, ZERO hyphens, ZERO XML/SSML):\n"
+            "- Bypass hyphen hacks completely (0 hyphens). Use clean Devanagari nuqtas (ज़ ख़ ग़ क़ फ़), halant schwa-drops\n"
+            "  where natural, or smooth spacing (दर्दे दिल).\n"
+        )
+    else:
+        style_hint = (
+            "ENGINE RULES (hi-IN Devanagari Edge-TTS — pure spoken Devanagari text, NO XML/SSML):\n"
+            "- Prefer halant schwa-deletion (अक्सर -> अक्स्‌र, रुख़सत -> रुख़्सत, धड़कन -> धड़्कन, रचना -> रच्ना),\n"
+            "  explicit nuqtas (ज़ ख़ ग़ क़ फ़), natural vowel-length / nasalization adjustments, or smooth izafat (दर्दे दिल).\n"
+            "- STRICT <= 1 HYPHEN RULE: At MOST 1 hyphen ONLY on a genuine 2-part compound (e.g., अभि-व्यक्ति, कृत-ज्ञता).\n"
+            "- BANNED: NEVER split a word with 2+ hyphens (NO इत्-त-फ़ा-क़न or की-जी-ए-गा), and NEVER drop the first syllable's vowel illegally.\n"
+        )
+    if not allow_ipa:
+        style_hint += (
+            "- BANNED: Do NOT set suggested_fix_mode='ipa' and NEVER output `<phoneme>` XML tags (free voices ignore IPA).\n"
+            "- Allowed suggested_fix_mode values ONLY: 'nuqta' or 'syllable_break'.\n"
+        )
+    return style_hint
+
+
 def _gemini_grade_word_audio_batch(
     *,
     audio_bytes: bytes,
     mime_type: str,
     ordered_words: Sequence[str],
     engine_group: str,
+    allow_ipa: bool = False,
     judge_fn: Optional[Callable[..., Any]] = None,
 ) -> Tuple[List[Dict[str, Any]], str]:
     if judge_fn is not None:
@@ -491,20 +663,26 @@ def _gemini_grade_word_audio_batch(
 
     b64_audio = base64.b64encode(audio_bytes).decode("ascii")
     word_list_str = "\n".join(f"{idx + 1}. {w}" for idx, w in enumerate(ordered_words))
+    allowed_modes_str = '"nuqta" | "syllable_break" | "ipa"' if allow_ipa else '"nuqta" | "syllable_break"'
+    rules_block = _engine_coaching_instructions(engine_group, allow_ipa=allow_ipa)
     prompt = (
         "You are a strict Hindustani/Hindi/Urdu Ustad (pronunciation judge) inspecting synthesized TTS audio.\n"
-        f"Engine Group: {engine_group}. The audio contains these {len(ordered_words)} words in exact order, separated by 650ms pauses:\n"
+        f"Engine Group: {engine_group}. The audio contains these {len(ordered_words)} words in exact order:\n"
         f"{word_list_str}\n\n"
+        f"{rules_block}\n"
+        "CRITICAL ANTI-NO-OP RULE:\n"
+        "- If score_1_to_10 < 9, suggested_override MUST be audibly & textually DIFFERENT from the original `word`\n"
+        "  (change spelling, halant, diacritic, vowel length, or syllable hyphens). NEVER echo the exact same word!\n\n"
         "Listen carefully to EVERY word and return ONLY strict JSON: {\"results\": [...]}\n"
         "Each element in results MUST include:\n"
         '- "word": exact word from list\n'
         '- "score_1_to_10": integer 1..10 (10 = flawless authentic diction)\n'
         '- "heard_as": phonetic description of how TTS actually sounded\n'
         '- "error_type": one of "nuqta_missing" | "schwa_overpronounced" | "vowel_length" | "clipped_onset" | "wrong_stress" | "ok"\n'
-        '- "suggested_fix_mode": one of "nuqta" | "syllable_break" | "ipa"\n'
-        '- "suggested_override": corrected Devanagari/Urdu/Roman spelling or IPA form (stay in native script of engine_group)\n'
-        '- "ipa": optional clean IPA string\n'
-        '- "needs_human_ear_check": boolean (true for subtle gutturals ख़/ग़/क़ or borderline nuqta nuances)\n'
+        f'- "suggested_fix_mode": strictly one of {allowed_modes_str}\n'
+        '- "suggested_override": concrete spoken-text respelling in the native script of engine_group (must differ from word whenever score < 9)\n'
+        '- "ipa": optional reference IPA metadata string (never used as spoken text)\n'
+        '- "needs_human_ear_check": boolean (true for subtle gutturals ख़/ग़/क़ / خ/غ/ق)\n'
     )
     parsed, model_used = call_gemini_generate_json(
         parts=[
@@ -513,10 +691,98 @@ def _gemini_grade_word_audio_batch(
         ],
         temperature=0.15,
         max_output_tokens=2048,
-        timeout_sec=24.0,
+        timeout_sec=38.0,
     )
     items = parsed.get("results", []) if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else [])
     return items, model_used
+
+
+def _gemini_force_different_respellings(
+    *,
+    noop_words: Sequence[str],
+    engine_group: str,
+    allow_ipa: bool = False,
+) -> Dict[str, Dict[str, str]]:
+    """
+    Targeted second-chance text prompt when Gemini returned `suggested_override == word`
+    for words scoring < 9/10. Demands a real different spoken override per word.
+    """
+    if not noop_words:
+        return {}
+    rules_block = _engine_coaching_instructions(engine_group, allow_ipa=allow_ipa)
+    words_block = "\n".join(f"- {w}" for w in noop_words)
+    prompt = (
+        f"Your previous pronunciation suggestion for Engine Group `{engine_group}` repeated the input or used too many hyphens.\n"
+        "A no-op identical spelling changes ZERO audio, and >= 2 hyphens cause robotic stutters.\n\n"
+        f"{rules_block}\n"
+        "For EACH word below, output a GENUINELY DIFFERENT spoken-text respelling honoring the <= 1 hyphen rule:\n"
+        f"{words_block}\n\n"
+        'Return ONLY strict JSON: {"fixes": [{"word": "...", "suggested_fix_mode": "nuqta|syllable_break", "suggested_override": "..."}]}\n'
+    )
+    try:
+        parsed, _ = call_gemini_generate_json(
+            parts=[{"text": prompt}],
+            temperature=0.25,
+            max_output_tokens=1024,
+            timeout_sec=20.0,
+            max_retries_per_model=2,
+        )
+    except Exception:
+        return {}
+
+    fixes = parsed.get("fixes", []) if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else [])
+    out: Dict[str, Dict[str, str]] = {}
+    for row in fixes:
+        if not isinstance(row, dict):
+            continue
+        w = _nfc(row.get("word") or "")
+        ov = _strip_ssml_xml(row.get("suggested_override") or "")
+        mode = str(row.get("suggested_fix_mode") or "nuqta").strip().lower()
+        if not allow_ipa and mode == "ipa":
+            mode = "syllable_break" if "-" in ov else "nuqta"
+        if w and ov and not _is_noop_override(w, ov, engine_group) and not _exceeds_hyphen_limit(ov, engine_group):
+            out[w] = {"suggested_override": ov, "suggested_fix_mode": mode if mode in ("nuqta", "syllable_break", "ipa") else "nuqta"}
+    return out
+
+
+def purge_noop_pending_fixes(*, pending_path: Optional[Path] = None) -> Dict[str, Any]:
+    """
+    Removes no-op entries (`word == suggested_override`), banned `ipa` modes on non-SSML engines,
+    multi-hyphen stutters (>= 2 hyphens, or any hyphen on ur-PK/local-veena/local-clone),
+    or unimproved entries (`after_score <= before_score` or `after_score < 8`) from pending store.
+    """
+    ensure_persistent_repo_writable()
+    p_path = pending_path or PENDING_COACH_FILE
+    with get_path_lock(p_path):
+        store = load_pending_coach_store(p_path)
+        before_cnt = len(store.get("pending_fixes", []))
+        kept: List[Dict[str, Any]] = []
+        removed = 0
+        for it in store.get("pending_fixes", []):
+            if not isinstance(it, dict):
+                removed += 1
+                continue
+            eg = str(it.get("engine_group") or "hi-IN")
+            sample_vid = str(it.get("sample_voice_id") or "")
+            allow_ipa = _is_ssml_supported_for_coach(sample_vid)
+            mode = str(it.get("suggested_fix_mode") or "nuqta").strip().lower()
+            w = _nfc(it.get("word") or "")
+            sug = _strip_ssml_xml(it.get("suggested_override") or "")
+            b_sc = int(it.get("before_score") or 0)
+            a_sc = int(it.get("after_score") or 0)
+            if (
+                (not allow_ipa and mode == "ipa")
+                or _is_noop_override(w, sug, eg)
+                or _exceeds_hyphen_limit(sug, eg)
+                or a_sc <= b_sc
+                or a_sc < 8
+            ):
+                removed += 1
+                continue
+            kept.append(it)
+        store["pending_fixes"] = kept
+        _save_pending_coach_store(store, p_path)
+    return {"success": True, "before": before_cnt, "kept": len(kept), "removed": removed}
 
 
 def _save_preview_clip(audio_bytes: bytes, mime_type: str, prefix: str, *, save_previews: bool = True) -> str:
@@ -561,6 +827,7 @@ async def async_audit_and_train_word_batch(
         raise ValueError("Provide at least 1 word to audit and train.")
 
     rounds_cap = max(1, min(3, int(max_rounds or 3)))
+    allow_ipa = _is_ssml_supported_for_coach(voice_id)
 
     async def _synth_clip(texts: Sequence[str]) -> Tuple[bytes, str]:
         if synthesizer_fn is not None:
@@ -575,16 +842,19 @@ async def async_audit_and_train_word_batch(
             out: List[Dict[str, Any]] = []
             for idx, w in enumerate(ordered):
                 seed = find_seed_entry(w)
-                sug = overrides.get(w) or (seed.get("spokenHindi") if seed else w)
+                sug = overrides.get(w) or (seed.get("spokenHindi") if seed else "") or w
+                if not allow_ipa:
+                    sug = _strip_ssml_xml(sug)
+                mode = "syllable_break" if "-" in sug else "nuqta"
                 sc = 7 if round_idx == 1 else 9
                 out.append({
                     "word": w,
                     "score_1_to_10": sc,
                     "heard_as": w if round_idx == 1 else sug,
                     "error_type": "nuqta_missing" if (round_idx == 1 and sug != w) else "ok",
-                    "suggested_fix_mode": "nuqta",
+                    "suggested_fix_mode": mode,
                     "suggested_override": sug,
-                    "ipa": (seed.get("ipa") if seed else "") or "",
+                    "ipa": "",
                     "needs_human_ear_check": _needs_human_ear_check(w, sug),
                 })
             return out, "dry-run"
@@ -593,15 +863,28 @@ async def async_audit_and_train_word_batch(
             mime_type=mime,
             ordered_words=ordered,
             engine_group=eg,
+            allow_ipa=allow_ipa,
             judge_fn=judge_fn,
         )
 
     # Track per-word lifecycle across rounds
-    state_by_word: Dict[str, Dict[str, Any]] = {w: {"word": w, "before_score": None, "after_score": 0} for w in clean_words}
+    state_by_word: Dict[str, Dict[str, Any]] = {
+        w: {
+            "word": w,
+            "before_score": None,
+            "after_score": 0,
+            "needs_manual_phonetic": False,
+            "acoustic_noop": False,
+            "audio_delta_ms": 0,
+            "rms_delta_db": 0.0,
+        }
+        for w in clean_words
+    }
     overrides_by_word: Dict[str, Dict[str, Any]] = {}
     remaining = list(clean_words)
     raw_preview_url = ""
     coached_preview_url = ""
+    raw_batch_sig: Dict[str, Any] = {}
     model_used = ""
     rounds_run = 0
 
@@ -614,32 +897,66 @@ async def async_audit_and_train_word_batch(
             ov = overrides_by_word.get(w)
             if ov and ov.get("suggested_override"):
                 # Compile single-word pronunciation using exact suggested override (never mutating stored display text)
+                eff_mode = ov["suggested_fix_mode"]
+                if not allow_ipa and eff_mode == "ipa":
+                    eff_mode = "syllable_break" if "-" in ov["suggested_override"] else "nuqta"
                 temp_entry = {
                     "hindi": w,
                     "word": w,
                     "spokenHindi": ov["suggested_override"],
-                    "pronunciationMode": ov["suggested_fix_mode"],
-                    "syllableBreakFallback": ov["suggested_override"] if ov["suggested_fix_mode"] == "syllable_break" else "",
-                    "ipa": ov.get("ipa", ""),
+                    "pronunciationMode": eff_mode,
+                    "syllableBreakFallback": ov["suggested_override"] if eff_mode == "syllable_break" else "",
+                    "ipa": ov.get("ipa", "") if allow_ipa else "",
                     "pronunciationTaught": True,
                 }
                 compiled = apply_pronunciation_rules(
                     display_text=w,
                     voice_id=voice_id,
                     lexicon_entries=[temp_entry],
-                    provider="plain",
+                    provider="ssml" if allow_ipa else "plain",
                     include_curated_defaults=False,
-                    forced_mode=ov["suggested_fix_mode"],
+                    forced_mode=eff_mode,
                 )
-                synth_texts.append(compiled["plain_text"] or ov["suggested_override"])
+                cand_txt = _strip_ssml_xml(compiled["plain_text"] or ov["suggested_override"]) if not allow_ipa else (compiled["plain_text"] or ov["suggested_override"])
+                synth_texts.append(cand_txt or ov["suggested_override"])
             else:
                 synth_texts.append(w)
 
+        # Gate 2a: Refuse to re-synthesize Round 2+ if compiled text didn't change from raw words
+        if rnd >= 2 and synth_texts == list(remaining):
+            for w in remaining:
+                state_by_word[w]["acoustic_noop"] = True
+                state_by_word[w]["needs_manual_phonetic"] = True
+            break
+
         audio_bytes, mime_type = await _synth_clip(synth_texts)
+        cur_sig = _measure_audio_signature(audio_bytes, mime_type)
+
         if rnd == 1:
+            raw_batch_sig = cur_sig
             raw_preview_url = _save_preview_clip(audio_bytes, mime_type, "raw", save_previews=save_previews)
         else:
+            if len(remaining) < len(clean_words) and not (dry_run and judge_fn is None):
+                raw_sub_bytes, raw_sub_mime = await _synth_clip(remaining)
+                compare_raw_sig = _measure_audio_signature(raw_sub_bytes, raw_sub_mime)
+                raw_preview_url = _save_preview_clip(raw_sub_bytes, raw_sub_mime, "raw", save_previews=save_previews)
+            else:
+                compare_raw_sig = raw_batch_sig
+
+            # Gate 2b: Acoustic-Delta Gate (must produce distinct waveform/bytes in live/injected synth)
+            if not (dry_run and judge_fn is None) and not _has_real_acoustic_delta(compare_raw_sig, cur_sig):
+                for w in remaining:
+                    state_by_word[w]["acoustic_noop"] = True
+                    state_by_word[w]["needs_manual_phonetic"] = True
+                    state_by_word[w]["suggested_override"] = w
+                break
+
             coached_preview_url = _save_preview_clip(audio_bytes, mime_type, "coached", save_previews=save_previews)
+            delta_ms = int(cur_sig.get("dur_ms", 0)) - int(compare_raw_sig.get("dur_ms", 0))
+            delta_rms = round(float(cur_sig.get("rms_dbfs", 0.0)) - float(compare_raw_sig.get("rms_dbfs", 0.0)), 2)
+            for w in remaining:
+                state_by_word[w]["audio_delta_ms"] = delta_ms
+                state_by_word[w]["rms_delta_db"] = delta_rms
 
         grades, model_used = await asyncio.to_thread(
             _grade_clip,
@@ -660,6 +977,7 @@ async def async_audit_and_train_word_batch(
                 grade_map[w_key] = item
 
         next_remaining: List[str] = []
+        noop_words_for_retry: List[str] = []
         for w in remaining:
             g = grade_map.get(w) or {}
             score = max(1, min(10, int(round(float(g.get("score_1_to_10") or 7)))))
@@ -669,7 +987,17 @@ async def async_audit_and_train_word_batch(
             fix_mode = str(g.get("suggested_fix_mode") or "nuqta").strip().lower()
             if fix_mode not in VALID_MODES:
                 fix_mode = "nuqta"
-            suggested_ov = _nfc(g.get("suggested_override") or overrides_by_word.get(w, {}).get("suggested_override") or w)
+            raw_sug = g.get("suggested_override") or overrides_by_word.get(w, {}).get("suggested_override") or w
+            suggested_ov = _strip_ssml_xml(raw_sug) if not allow_ipa else _nfc(raw_sug)
+            if not allow_ipa and fix_mode == "ipa":
+                fix_mode = "syllable_break" if "-" in suggested_ov else "nuqta"
+            # Enforce strict per-engine script purity so Gemini suggestions never cross-bleed scripts
+            if eg == "ur-PK" and re.search(r"[\u0900-\u097F]", suggested_ov):
+                suggested_ov = w
+            elif eg == "en-IN" and re.search(r"[\u0900-\u097F\u0600-\u06FF]", suggested_ov):
+                suggested_ov = w
+            elif eg == "hi-IN" and re.search(r"[\u0600-\u06FF]", suggested_ov) and not re.search(r"[\u0900-\u097F]", suggested_ov):
+                suggested_ov = w
             heard_as = _nfc(g.get("heard_as") or "")
             ipa_val = _nfc(g.get("ipa") or overrides_by_word.get(w, {}).get("ipa") or "")
             ear_flag = _needs_human_ear_check(w, suggested_ov, g.get("needs_human_ear_check"))
@@ -685,25 +1013,85 @@ async def async_audit_and_train_word_batch(
             rec["ipa"] = ipa_val
             rec["needs_human_ear_check"] = ear_flag
 
-            if score < 9 and suggested_ov:
-                overrides_by_word[w] = {
-                    "suggested_fix_mode": fix_mode,
-                    "suggested_override": suggested_ov,
-                    "ipa": ipa_val,
-                }
-                next_remaining.append(w)
+            if score < 9:
+                # Gate 1: Text-Change & Hyphen-Cap Gate (<= 1 hyphen)
+                if _is_noop_override(w, suggested_ov, eg) or _exceeds_hyphen_limit(suggested_ov, eg):
+                    noop_words_for_retry.append(w)
+                else:
+                    overrides_by_word[w] = {
+                        "suggested_fix_mode": fix_mode,
+                        "suggested_override": suggested_ov,
+                        "ipa": ipa_val if allow_ipa else "",
+                    }
+                    next_remaining.append(w)
+
+        if noop_words_for_retry and rnd < rounds_cap:
+            if not (dry_run and judge_fn is None):
+                forced_map = await asyncio.to_thread(
+                    _gemini_force_different_respellings,
+                    noop_words=noop_words_for_retry,
+                    engine_group=eg,
+                    allow_ipa=allow_ipa,
+                )
+            else:
+                forced_map = {}
+            for w in noop_words_for_retry:
+                fixed = forced_map.get(w)
+                if (
+                    fixed
+                    and not _is_noop_override(w, fixed.get("suggested_override"), eg)
+                    and not _exceeds_hyphen_limit(fixed.get("suggested_override"), eg)
+                ):
+                    f_ov = fixed["suggested_override"]
+                    f_mode = fixed["suggested_fix_mode"]
+                    if not allow_ipa and f_mode == "ipa":
+                        f_mode = "syllable_break" if "-" in f_ov else "nuqta"
+                    state_by_word[w]["suggested_override"] = f_ov
+                    state_by_word[w]["suggested_fix_mode"] = f_mode
+                    state_by_word[w]["needs_human_ear_check"] = _needs_human_ear_check(w, f_ov, state_by_word[w].get("needs_human_ear_check"))
+                    overrides_by_word[w] = {"suggested_fix_mode": f_mode, "suggested_override": f_ov, "ipa": ""}
+                    next_remaining.append(w)
+                else:
+                    state_by_word[w]["needs_manual_phonetic"] = True
 
         remaining = next_remaining
 
-    # Stage candidates cleanly into pending store (any improved word or word needing fix)
+    # Gate 3: Strict Improvement + Anti-No-Op + Hyphen-Cap + Isolated Per-Word Delta Gate
     staged_items: List[Dict[str, Any]] = []
     for w in clean_words:
         rec = state_by_word[w]
         b_sc = int(rec.get("before_score") or 0)
         a_sc = int(rec.get("after_score") or b_sc)
-        sug = _nfc(rec.get("suggested_override") or w)
-        if b_sc >= 9 and sug == w and not rec.get("needs_human_ear_check"):
+        sug = _strip_ssml_xml(rec.get("suggested_override") or w) if not allow_ipa else _nfc(rec.get("suggested_override") or w)
+        mode = str(rec.get("suggested_fix_mode") or "nuqta").strip().lower()
+        if not allow_ipa and mode == "ipa":
+            mode = "syllable_break" if "-" in sug else "nuqta"
+        if rec.get("acoustic_noop") or rec.get("needs_manual_phonetic"):
             continue
+        if _is_noop_override(w, sug, eg) or _exceeds_hyphen_limit(sug, eg):
+            continue
+        if (not allow_ipa) and mode == "ipa":
+            continue
+        if a_sc <= b_sc or a_sc < 8:
+            continue
+
+        # Measure true isolated single-word acoustic delta (raw word vs coached override)
+        if not (dry_run and judge_fn is None):
+            try:
+                raw_w_bytes, raw_w_mime = await _synth_clip([w])
+                coach_w_bytes, coach_w_mime = await _synth_clip([sug])
+                raw_w_sig = _measure_audio_signature(raw_w_bytes, raw_w_mime)
+                coach_w_sig = _measure_audio_signature(coach_w_bytes, coach_w_mime)
+                if raw_w_sig.get("decoded") and coach_w_sig.get("decoded"):
+                    if not _has_real_acoustic_delta(raw_w_sig, coach_w_sig):
+                        rec["acoustic_noop"] = True
+                        rec["needs_manual_phonetic"] = True
+                        continue
+                    rec["audio_delta_ms"] = int(coach_w_sig.get("dur_ms", 0)) - int(raw_w_sig.get("dur_ms", 0))
+                    rec["rms_delta_db"] = round(float(coach_w_sig.get("rms_dbfs", 0.0)) - float(raw_w_sig.get("rms_dbfs", 0.0)), 2)
+            except Exception:
+                pass
+
         fix_id = f"fix_{uuid.uuid4().hex[:10]}"
         entry = {
             "fix_id": fix_id,
@@ -714,10 +1102,12 @@ async def async_audit_and_train_word_batch(
             "after_score": a_sc,
             "heard_as": rec.get("heard_as", ""),
             "error_type": rec.get("error_type", "ok"),
-            "suggested_fix_mode": rec.get("suggested_fix_mode", "nuqta"),
+            "suggested_fix_mode": mode,
             "suggested_override": sug,
-            "syllable_break": sug if rec.get("suggested_fix_mode") == "syllable_break" else "",
+            "syllable_break": sug if mode == "syllable_break" else "",
             "ipa": rec.get("ipa", ""),
+            "audio_delta_ms": int(rec.get("audio_delta_ms") or 0),
+            "rms_delta_db": float(rec.get("rms_delta_db") or 0.0),
             "needs_human_ear_check": bool(rec.get("needs_human_ear_check")),
             "raw_preview_url": raw_preview_url,
             "coached_preview_url": coached_preview_url or raw_preview_url,
@@ -799,12 +1189,23 @@ def approve_pending_fix(fix_id: str, *, pending_path: Optional[Path] = None) -> 
             raise KeyError(f"Pending fix '{target_id}' not found.")
 
         item = dict(pending.pop(match_idx))
+        eg_val = str(item.get("engine_group") or "hi-IN")
+        word_val = _nfc(item.get("word") or "")
+        allow_ssml = _is_ssml_supported_for_coach(str(item.get("sample_voice_id") or ""))
+        spoken_val = _strip_ssml_xml(item.get("suggested_override") or word_val) if not allow_ssml else _nfc(item.get("suggested_override") or word_val)
+        mode_val = str(item.get("suggested_fix_mode") or "nuqta").strip().lower()
+        if not allow_ssml and mode_val == "ipa":
+            mode_val = "syllable_break" if "-" in spoken_val else "nuqta"
+        if _is_noop_override(word_val, spoken_val, eg_val):
+            raise ValueError(f"Refusing to lock no-op pronunciation override for '{word_val}'.")
+        if _exceeds_hyphen_limit(spoken_val, eg_val):
+            raise ValueError(f"Refusing to lock multi-hyphen pronunciation override '{spoken_val}' for '{word_val}'.")
         save_res = save_engine_scoped_fix(
-            engine_group=str(item.get("engine_group") or "hi-IN"),
-            word=str(item.get("word") or ""),
-            spoken=str(item.get("suggested_override") or item.get("word") or ""),
-            mode=str(item.get("suggested_fix_mode") or "nuqta"),
-            ipa=str(item.get("ipa") or ""),
+            engine_group=eg_val,
+            word=word_val,
+            spoken=spoken_val,
+            mode=mode_val,
+            ipa=str(item.get("ipa") or "") if allow_ssml else "",
             syllable_fallback=str(item.get("syllable_break") or ""),
             meta={
                 "before_score": item.get("before_score"),

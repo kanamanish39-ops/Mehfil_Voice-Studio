@@ -2,8 +2,11 @@ import os
 import io
 import re
 import html
+import math
 import time
 import uuid
+import array
+import random
 import hashlib
 import asyncio
 import subprocess
@@ -210,6 +213,162 @@ def strip_dead_air_silence(segment: AudioSegment, keep_tail_ms: int = 90, silenc
 
 def _strip_edge_punct(tok: str) -> str:
     return re.sub(r'^[\s\u060c\u061b\u06d4.,!?;:"\'\-()]+|[\s\u060c\u061b\u06d4.,!?;:"\'\-()]+$', '', tok or '')
+
+
+_ROOM_TONE_POOL_CACHE: Dict[Tuple[int, int, float], Tuple[List[float], int]] = {}
+_SPOKEN_PIVOT_RE = re.compile(
+    r"(?<![,،;:\-–—])\s+(पर|लेकिन|मगर|क्योंकि|कि|परंतु|जबकि|Magar|Lekin|Kyunki)(?=\s+)",
+)
+
+
+def _get_room_tone_pool(sample_rate: int = 44100, channels: int = 1, target_dbfs: float = -58.0, seed: int = 786) -> Tuple[List[float], int]:
+    """Builds and caches a 4-second 1-pole low-pass filtered deterministic studio room-tone pool."""
+    q_db = round(float(target_dbfs), 1)
+    key = (int(sample_rate), int(channels), q_db)
+    cached = _ROOM_TONE_POOL_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    pool_frames = max(4096, int(sample_rate) * 4)
+    rng = random.Random(seed + int(sample_rate) + int(round(q_db * 10)))
+    alpha = 0.14
+    lp = 0.0
+    buf: List[float] = []
+    for _ in range(pool_frames):
+        w = rng.uniform(-1.0, 1.0)
+        lp = lp + alpha * (w - lp)
+        buf.append(lp)
+
+    mean_val = sum(buf) / len(buf)
+    buf = [x - mean_val for x in buf]
+    rms = math.sqrt(sum(x * x for x in buf) / len(buf)) or 1e-9
+    target_rms = 32767.0 * (10.0 ** (q_db / 20.0))
+    scale = target_rms / rms
+    norm_buf = [max(-32767.0, min(32767.0, x * scale)) for x in buf]
+    _ROOM_TONE_POOL_CACHE[key] = (norm_buf, pool_frames)
+    return norm_buf, pool_frames
+
+
+def _generate_room_tone_pcm(
+    duration_ms: int,
+    sample_rate: int = 44100,
+    channels: int = 1,
+    target_dbfs: float = -58.0,
+    seed: int = 786,
+) -> bytes:
+    """
+    Pure-Python stdlib generator emitting ~-58 dBFS warm band-smoothed 16-bit PCM room tone
+    to replace digital zero vacuum cuts between spliced speech chunks.
+    """
+    dur = max(0, int(duration_ms or 0))
+    sr = max(8000, int(sample_rate or 44100))
+    ch = max(1, int(channels or 1))
+    frames = int(round(sr * dur / 1000.0))
+    if frames <= 0:
+        return b""
+
+    pool, pool_len = _get_room_tone_pool(sample_rate=sr, channels=1, target_dbfs=target_dbfs, seed=seed)
+    start_off = (dur * 211 + seed * 37) % pool_len
+    arr = array.array("h")
+    for idx in range(frames):
+        sample_val = int(round(pool[(start_off + idx) % pool_len]))
+        if ch == 1:
+            arr.append(sample_val)
+        else:
+            for _ in range(ch):
+                arr.append(sample_val)
+    return arr.tobytes()
+
+
+def _make_room_tone_segment(
+    duration_ms: int,
+    sample_rate: int = 44100,
+    channels: int = 1,
+    target_dbfs: float = -58.0,
+) -> AudioSegment:
+    pcm = _generate_room_tone_pcm(duration_ms, sample_rate=sample_rate, channels=channels, target_dbfs=target_dbfs)
+    if not pcm:
+        return AudioSegment.empty().set_frame_rate(sample_rate).set_channels(channels).set_sample_width(2)
+    return AudioSegment(data=pcm, sample_width=2, frame_rate=sample_rate, channels=channels)
+
+
+def _apply_edge_fades_pcm(
+    pcm_bytes: bytes,
+    sample_rate: int = 44100,
+    channels: int = 1,
+    fade_ms: int = 25,
+) -> bytes:
+    """
+    Pure-Python stdlib raised-cosine edge fades (clamped <= 25% of short chunks)
+    eliminating boundary clicks and pops across spliced speech chunks.
+    """
+    if not pcm_bytes:
+        return b""
+    ch = max(1, int(channels or 1))
+    sr = max(8000, int(sample_rate or 44100))
+    arr = array.array("h")
+    arr.frombytes(pcm_bytes)
+    total_frames = len(arr) // ch
+    if total_frames < 8:
+        return pcm_bytes
+
+    req_frames = max(1, int(round(sr * max(1, int(fade_ms)) / 1000.0)))
+    fade_frames = min(req_frames, max(1, total_frames // 4))
+    inv_f = 1.0 / fade_frames
+
+    for i in range(fade_frames):
+        gain_in = 0.5 * (1.0 - math.cos(math.pi * (i + 0.5) * inv_f))
+        gain_out = 0.5 * (1.0 + math.cos(math.pi * (i + 0.5) * inv_f))
+        out_frame = total_frames - fade_frames + i
+        in_base = i * ch
+        out_base = out_frame * ch
+        for c in range(ch):
+            arr[in_base + c] = int(round(arr[in_base + c] * gain_in))
+            if out_base + c != in_base + c:
+                arr[out_base + c] = int(round(arr[out_base + c] * gain_out))
+    return arr.tobytes()
+
+
+def _apply_edge_fades_segment(seg: AudioSegment, fade_ms: int = 25) -> AudioSegment:
+    if len(seg) < 8:
+        return seg
+    norm_seg = seg.set_frame_rate(44100).set_channels(1).set_sample_width(2)
+    faded_pcm = _apply_edge_fades_pcm(norm_seg.raw_data, sample_rate=44100, channels=1, fade_ms=fade_ms)
+    return norm_seg._spawn(faded_pcm)
+
+
+def _shape_spoken_punctuation(text: str, content_mode: str = "poem") -> str:
+    """
+    Spoken-only TTS punctuation shaper (never alters visible display text or Reel cards):
+    - Normalizes Indic sentence endings (`।`) for crisp falling cadence on declarative lines.
+    - Preserves `?` rising inflection and `!` emphasis.
+    - Inserts subtle clause-breath commas before long-line pivots (> 9 words without commas).
+    """
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not s or str(content_mode or "").strip().lower() == "word":
+        return s
+
+    has_dev = bool(re.search(r"[\u0900-\u097F]", s))
+    has_ur = bool(re.search(r"[\u0600-\u06FF]", s))
+
+    # Collapse doubled Indic danda / purna viram into a single crisp ।
+    s = re.sub(r"॥+", "।", s)
+    s = re.sub(r"।{2,}", "।", s)
+
+    # Normalize declarative ASCII period to Indic danda on pure Devanagari lines (preserving ...)
+    if has_dev and not has_ur:
+        s = re.sub(r"(?<!\.)\.(?!\.)\s*$", "।", s)
+        s = re.sub(r"(?<!\.)\.(?!\.)\s+(?=[\u0900-\u097F])", "। ", s)
+
+    # Subtle clause-breath comma before natural pivot words on long unpunctuated lines (> 9 words)
+    words = s.split()
+    has_mid_pause = bool(re.search(r"[,،;:\-–—]", s))
+    if len(words) > 9 and not has_mid_pause:
+        m_pivot = _SPOKEN_PIVOT_RE.search(s)
+        if m_pivot and len(s[:m_pivot.start()].split()) >= 3 and len(s[m_pivot.end():].split()) >= 2:
+            s = s[:m_pivot.start()] + ", " + m_pivot.group(1) + s[m_pivot.end():]
+
+    return s
 
 
 def _ind_word_re(*words: str) -> re.Pattern:
@@ -615,6 +774,7 @@ async def synthesize_single_pass(
     content_mode: str = "auto",
     flow_plan: Optional[Dict[str, Any]] = None,
     engine_group: Optional[str] = None,
+    telemetry_out: Optional[Dict[str, Any]] = None,
 ) -> Tuple[AudioSegment, List[AudioSegment], List[AudioSegment], List[Dict[str, str]], float]:
     """
     Renders one full recitation pass using the hard-wired voice profile & compiler,
@@ -628,7 +788,7 @@ async def synthesize_single_pass(
             "poem",
         )
     lead_silence_ms = 60 if resolved_content_mode == "word" else 200
-    assembled_audio = AudioSegment.silent(duration=lead_silence_ms, frame_rate=44100).set_channels(1)
+    assembled_audio = _make_room_tone_segment(lead_silence_ms, sample_rate=44100, channels=1)
     odd_segments: List[AudioSegment] = []
     even_segments: List[AudioSegment] = []
     all_applied_phonetics: List[Dict[str, str]] = []
@@ -678,7 +838,8 @@ async def synthesize_single_pass(
         else []
     )
     last_flow_seg: Optional[Dict[str, Any]] = None
-    pre_punch_ms = max(150, min(380, int(round(float(preset.get("pre_punchword_pause_ms", 230) or 230) * user_pause_scale))))
+    pre_punch_ms = max(180, min(320, int(round(float(preset.get("pre_punchword_pause_ms", 240) or 240) * user_pause_scale))))
+    spliced_pauses_log: List[Dict[str, Any]] = []
 
     synth_profile_info = voice_info
     if (
@@ -747,6 +908,8 @@ async def synthesize_single_pass(
     use_paired_src = bool(src_lines) and (len(src_lines) == phrase_units_total)
     phrase_idx = 0
     render_proof_logged = False
+    last_unit_was_pause = False
+    punch_windows_used: set[int] = set()
 
     for unit in units:
         utype = unit.get("type")
@@ -759,12 +922,15 @@ async def synthesize_single_pass(
             hint_line = src_lines[phrase_idx] if use_paired_src else (source_script or "")
             flow_seg = flow_segments[phrase_idx] if phrase_idx < len(flow_segments) else None
             last_flow_seg = flow_seg
+            cur_phrase_idx = phrase_idx
             phrase_idx += 1
             is_misra_e_sani = unit.get("is_misra_e_sani", False)
 
-            if flow_seg and int(flow_seg.get("pre_pause_ms") or 0) > 0:
+            if (not last_unit_was_pause) and flow_seg and int(flow_seg.get("pre_pause_ms") or 0) > 0:
                 pre_gap = max(120, min(950, int(round(int(flow_seg["pre_pause_ms"]) * user_pause_scale))))
-                assembled_audio = assembled_audio + AudioSegment.silent(duration=pre_gap, frame_rate=44100).set_channels(1)
+                assembled_audio = assembled_audio + _make_room_tone_segment(pre_gap, sample_rate=44100, channels=1)
+                spliced_pauses_log.append({"type": "flow_pre", "ms": pre_gap})
+            last_unit_was_pause = False
 
             t_ph0 = time.perf_counter()
             unit_input_text = text
@@ -799,6 +965,8 @@ async def synthesize_single_pass(
                     is_misra_e_sani=is_misra_e_sani,
                     intensity_key=emotion_intensity
                 )
+            if not (bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"):
+                prepared_text = _shape_spoken_punctuation(prepared_text, content_mode=resolved_content_mode)
             phonetic_total_ms += (time.perf_counter() - t_ph0) * 1000.0
             if applied_fixes:
                 all_applied_phonetics.extend(applied_fixes)
@@ -837,13 +1005,18 @@ async def synthesize_single_pass(
                 manual_pitch=effective_pitch,
                 engine_group=engine_group,
             )
-            flow_rate_off = max(-8, min(6, int(flow_seg.get("rate_offset_pct", 0)))) if flow_seg else 0
-            flow_pitch_pct = max(-2.0, min(2.0, float(flow_seg.get("pitch_offset_pct", 0.0)))) if flow_seg else 0.0
-            flow_pitch_hz = max(-1, min(1, int(round(flow_pitch_pct * 0.55)))) if flow_seg else 0
+            flow_rate_off = max(-16, min(6, int(flow_seg.get("rate_offset_pct", 0)))) if flow_seg else 0
+            flow_pitch_pct = max(-3.0, min(2.0, float(flow_seg.get("pitch_offset_pct", 0.0)))) if flow_seg else 0.0
+            flow_pitch_hz = max(-2, min(2, int(round(flow_pitch_pct * 0.67)))) if flow_seg else 0
+            seg_vol_db = (
+                max(-2.5, min(1.0, float(flow_seg.get("segment_volume_db", 0.0))))
+                if flow_seg
+                else max(-2.5, min(1.0, float(preset.get("segment_volume_db", 0.0) or 0.0)))
+            )
 
-            base_rate_mult = max(0.75, 1.0 + ((base_prosody.final_rate + flow_rate_off) / 100.0))
-            desired_rate_mult = max(0.68, min(1.42, base_rate_mult * line_effective_speed))
-            edge_rate_pct = max(-22, min(22, int(round((desired_rate_mult - 1.0) * 100))))
+            base_rate_mult = max(0.72, 1.0 + ((base_prosody.final_rate + flow_rate_off) / 100.0))
+            desired_rate_mult = max(0.66, min(1.42, base_rate_mult * line_effective_speed))
+            edge_rate_pct = max(-26, min(24, int(round((desired_rate_mult - 1.0) * 100))))
             rate_str = f"{edge_rate_pct:+d}%"
             edge_rate_mult = max(0.5, 1.0 + (edge_rate_pct / 100.0))
             residual_atempo = round(desired_rate_mult / edge_rate_mult, 4)
@@ -967,33 +1140,40 @@ async def synthesize_single_pass(
                 return seg
 
             if deep_halves:
-                seg_a = await _synth_clause_audio(deep_halves[0])
+                seg_a = _apply_edge_fades_segment(await _synth_clause_audio(deep_halves[0]), fade_ms=25)
                 render_proof_logged = True
-                seg_b = await _synth_clause_audio(deep_halves[1])
+                seg_b = _apply_edge_fades_segment(await _synth_clause_audio(deep_halves[1]), fade_ms=25)
                 breath_gap_ms = max(140, min(290, int(round(165 * user_pause_scale))))
-                phrase_audio = seg_a + AudioSegment.silent(duration=breath_gap_ms, frame_rate=44100).set_channels(1) + seg_b
+                phrase_audio = seg_a + _make_room_tone_segment(breath_gap_ms, sample_rate=44100, channels=1) + seg_b
+                spliced_pauses_log.append({"type": "deep_clause", "ms": breath_gap_ms})
             else:
-                punch_halves = _split_punch_word_breath(prepared_text, (flow_seg or {}).get("punch_words") or [])
+                couple_win = cur_phrase_idx // 2
+                punch_halves = (
+                    _split_punch_word_breath(prepared_text, (flow_seg or {}).get("punch_words") or [])
+                    if couple_win not in punch_windows_used
+                    else None
+                )
                 if punch_halves:
-                    seg_a = await _synth_clause_audio(punch_halves[0])
+                    punch_windows_used.add(couple_win)
+                    seg_a = _apply_edge_fades_segment(await _synth_clause_audio(punch_halves[0]), fade_ms=25)
                     render_proof_logged = True
-                    seg_b = await _synth_clause_audio(punch_halves[1])
-                    phrase_audio = seg_a + AudioSegment.silent(duration=pre_punch_ms, frame_rate=44100).set_channels(1) + seg_b
+                    seg_b = _apply_edge_fades_segment(await _synth_clause_audio(punch_halves[1]), fade_ms=25)
+                    phrase_audio = seg_a + _make_room_tone_segment(pre_punch_ms, sample_rate=44100, channels=1) + seg_b
+                    spliced_pauses_log.append({"type": "pre_punchword", "ms": pre_punch_ms})
                 else:
-                    phrase_audio = await _synth_clause_audio(prepared_text)
+                    phrase_audio = _apply_edge_fades_segment(await _synth_clause_audio(prepared_text), fade_ms=25)
                     render_proof_logged = True
 
             phrase_audio = phrase_audio.set_frame_rate(44100).set_channels(1)
+            if abs(seg_vol_db) >= 0.05 and len(phrase_audio) > 40:
+                phrase_audio = phrase_audio + seg_vol_db
 
             if is_misra_e_sani:
                 even_segments.append(phrase_audio)
             else:
                 odd_segments.append(phrase_audio)
 
-            if len(assembled_audio) > 250:
-                assembled_audio = assembled_audio.append(phrase_audio, crossfade=15)
-            else:
-                assembled_audio = assembled_audio + phrase_audio
+            assembled_audio = assembled_audio + phrase_audio
 
         elif utype == "pause":
             pause_type = str(unit.get("pause_type", "misra") or "misra").strip().lower()
@@ -1002,13 +1182,13 @@ async def synthesize_single_pass(
             elif pause_type == "comma":
                 dur = 220.0
             elif pause_type == "quote_beat":
-                dur = 270.0
+                dur = 280.0
             elif pause_type == "sentence":
-                dur = 430.0
+                dur = 460.0
             elif pause_type == "suspense":
-                dur = 580.0
+                dur = 540.0
             elif pause_type == "scene_break":
-                dur = 825.0
+                dur = 860.0
             elif pause_type == "misra":
                 preset_ms = float(preset.get("misra_pause_ms", 520))
                 v_ov = voice_prof_sig.get("misra_pause_override")
@@ -1028,17 +1208,29 @@ async def synthesize_single_pass(
             if last_flow_seg and int(last_flow_seg.get("post_pause_ms") or 0) > 0:
                 flow_post = int(round(int(last_flow_seg["post_pause_ms"]) * user_pause_scale))
                 if pause_type in ("sher", "scene_break", "stanza"):
-                    dur = max(dur, min(3600, flow_post))
-                elif pause_type in ("misra", "sentence", "suspense", "quote_beat"):
-                    dur = max(180, min(1450, int(round((dur * 0.45) + (flow_post * 0.55)))))
-            pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
+                    dur = max(900, min(1350, int(round((dur * 0.45) + (flow_post * 0.55)))))
+                elif pause_type == "misra":
+                    dur = max(450, min(850, int(round((dur * 0.45) + (flow_post * 0.55)))))
+                elif pause_type == "quote_beat":
+                    dur = max(240, min(340, flow_post if 240 <= flow_post <= 340 else 285))
+                elif pause_type == "suspense":
+                    dur = max(420, min(650, flow_post if 420 <= flow_post <= 650 else 540))
+                elif pause_type == "sentence":
+                    dur = max(220, min(1350, int(round((dur * 0.45) + (flow_post * 0.55)))))
+            spliced_pauses_log.append({"type": pause_type, "ms": int(dur)})
+            pause_seg = _make_room_tone_segment(dur, sample_rate=44100, channels=1)
             assembled_audio = assembled_audio + pause_seg
+            last_unit_was_pause = True
 
     # Final vocal decay and room settling tail
     if len(assembled_audio) > 100:
         assembled_audio = assembled_audio.fade_out(15 if resolved_content_mode == "word" else 30)
     tail_silence_ms = 120 if resolved_content_mode == "word" else 400
-    assembled_audio = assembled_audio + AudioSegment.silent(duration=tail_silence_ms, frame_rate=44100).set_channels(1)
+    assembled_audio = assembled_audio + _make_room_tone_segment(tail_silence_ms, sample_rate=44100, channels=1)
+    if isinstance(telemetry_out, dict):
+        telemetry_out["spliced_pauses"] = spliced_pauses_log
+        telemetry_out["spliced_pause_count"] = len(spliced_pauses_log)
+        telemetry_out["spliced_pause_total_ms"] = sum(int(p.get("ms", 0)) for p in spliced_pauses_log)
     return assembled_audio, odd_segments, even_segments, all_applied_phonetics, round(phonetic_total_ms, 2)
 
 async def synthesize_shayari_pipeline(
@@ -1393,6 +1585,7 @@ async def synthesize_shayari_pipeline(
     }
 
     # Always render a fresh unique MP3 per request so the browser never plays stale cached audio
+    flow_telemetry: Dict[str, Any] = {}
     assembled_speech, odd_segs, even_segs, applied_phonetics, phonetic_ms = await synthesize_single_pass(
         units=units,
         engine=engine,
@@ -1415,7 +1608,9 @@ async def synthesize_shayari_pipeline(
         content_mode=resolved_content_mode,
         flow_plan=flow_plan,
         engine_group=engine_group,
+        telemetry_out=flow_telemetry,
     )
+    playback_meta["flow_pauses_telemetry"] = flow_telemetry
 
     # De-duplicate applied phonetics
     seen_words = set()

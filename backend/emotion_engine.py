@@ -26,12 +26,13 @@ from backend.config import DATA_DIR
 EMOTION_CALIBRATION_FILE = DATA_DIR / "emotion_calibration.json"
 
 TONE_LOCK_BOUNDS: Dict[str, Tuple[float, float]] = {
-    "rate_delta_pct": (-12.0, 8.0),
-    "pitch_delta_pct": (-2.0, 2.0),
-    "oola_sani_pause_ms": (300.0, 900.0),
-    "couplet_waqfa_ms": (650.0, 1400.0),
-    "pre_punchword_pause_ms": (150.0, 380.0),
-    "dsp_warmth_db": (-2.0, 2.5),
+    "rate_delta_pct": (-16.0, 6.0),
+    "pitch_delta_pct": (-3.0, 2.0),
+    "oola_sani_pause_ms": (450.0, 850.0),
+    "couplet_waqfa_ms": (900.0, 1350.0),
+    "pre_punchword_pause_ms": (180.0, 320.0),
+    "segment_volume_db": (-2.5, 1.0),
+    "dsp_warmth_db": (-2.0, 3.0),
 }
 
 _CAL_CACHE_KEY: Optional[Tuple[str, int, int]] = None
@@ -389,6 +390,7 @@ def clamp_tone_locked_calibration(raw: Optional[Dict[str, Any]]) -> Dict[str, An
         "oola_sani_pause_ms": int(round(_c("oola_sani_pause_ms", 520.0))),
         "couplet_waqfa_ms": int(round(_c("couplet_waqfa_ms", 1150.0))),
         "pre_punchword_pause_ms": int(round(_c("pre_punchword_pause_ms", 230.0))),
+        "segment_volume_db": round(_c("segment_volume_db", 0.0), 2),
         "dsp_warmth_db": round(_c("dsp_warmth_db", 0.0), 2),
     }
 
@@ -441,14 +443,15 @@ def get_emotion_profile(emotion: Optional[str], engine_group: Optional[str] = No
         if isinstance(ov, dict):
             clamped = clamp_tone_locked_calibration(ov)
             prof["rate"] = int(prof.get("rate", 0)) + clamped["rate_delta_pct"]
-            # Map +/-2.0% pitch delta cleanly inside [-2, +2] Hz so voice timbre stays locked
-            pitch_nudge_hz = max(-2, min(2, int(round(clamped["pitch_delta_pct"]))))
+            # Map [-3.0%, +2.0%] pitch delta cleanly inside [-3, +2] Hz so voice timbre stays locked
+            pitch_nudge_hz = max(-3, min(2, int(round(clamped["pitch_delta_pct"]))))
             prof["pitch"] = int(prof.get("pitch", 0)) + pitch_nudge_hz
             prof["misra_pause_ms"] = clamped["oola_sani_pause_ms"]
             prof["sher_pause_ms"] = clamped["couplet_waqfa_ms"]
             prof["pre_punchword_pause_ms"] = clamped["pre_punchword_pause_ms"]
+            prof["segment_volume_db"] = clamped["segment_volume_db"]
             new_gain = round(float(prof.get("post_gain", 0.0)) + clamped["dsp_warmth_db"], 2)
-            prof["post_gain"] = max(-5.5, min(2.5, new_gain))
+            prof["post_gain"] = max(-5.5, min(3.0, new_gain))
             prof["gain_db"] = prof["post_gain"]
             prof["_calibrated_overlay"] = clamped
     return prof
@@ -607,7 +610,7 @@ def compute_emotion_prosody(
 
     # Keep neural prosody safely inside Edge-TTS / Azure bounds without flattening
     # low-register voices (Jay -7/-4, Meera -6/-3) under Sad/Romantic contours
-    final_rate = max(-22, min(22, combined_rate))
+    final_rate = max(-24, min(22, combined_rate))
     final_pitch = max(-10, min(10, combined_pitch))
     final_vol = max(-25, min(15, combined_vol))
 
