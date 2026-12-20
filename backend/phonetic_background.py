@@ -300,7 +300,11 @@ def init_phonetic_ram_cache() -> int:
                 fixes = json.load(f)
                 if isinstance(fixes, dict):
                     for w, pron in fixes.items():
-                        nfc_pron = unicodedata.normalize("NFC", str(pron).strip())
+                        if str(w).startswith("__") or not isinstance(pron, str):
+                            continue
+                        nfc_pron = unicodedata.normalize("NFC", pron.strip())
+                        if not nfc_pron:
+                            continue
                         _upsert_ram_cache(w, {
                             "ipa": "",
                             "dev": nfc_pron,

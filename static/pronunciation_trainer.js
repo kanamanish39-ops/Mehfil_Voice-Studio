@@ -1469,10 +1469,216 @@
     });
   }
 
+  let coachAudioPlayer = null;
+  let coachStateCache = null;
+
+  function setCoachStatus(msg, isErr) {
+    const el = $("coachStatusMsg");
+    if (!el) return;
+    if (!msg) {
+      el.classList.add("hidden");
+      el.textContent = "";
+      return;
+    }
+    el.textContent = String(msg);
+    el.className = `text-[11px] font-mono m-0 ${isErr ? "text-[#9A3412] font-bold" : "text-[#6D260C]"}`;
+    el.classList.remove("hidden");
+  }
+
+  function playCoachPreviewClip(url) {
+    if (!url) return;
+    try {
+      if (coachAudioPlayer) {
+        coachAudioPlayer.pause();
+      } else {
+        coachAudioPlayer = new Audio();
+      }
+      if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("coach-ab");
+      coachAudioPlayer.src = `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
+      coachAudioPlayer.play().catch(() => {});
+    } catch {}
+  }
+
+  function renderGeminiCoachPanel(data) {
+    const drawer = $("geminiCoachDrawer");
+    if (!drawer) return;
+    drawer.classList.remove("hidden");
+    coachStateCache = data;
+
+    const badges = $("coachStatusBadges");
+    if (badges) {
+      const modelTxt = Array.isArray(data.coach_models) && data.coach_models.length ? data.coach_models[0] : "gemini";
+      const lockedTotal = Object.values(data.locked_rules_summary || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+      badges.textContent = `${data.gemini_configured ? "Gemini Ready" : "Offline/Fallback"} · ${modelTxt} · ${lockedTotal} locked`;
+    }
+
+    const roNote = $("coachReadonlyNote");
+    if (roNote) roNote.classList.toggle("hidden", !data.readonly_fs);
+
+    const pendingQueue = $("coachPendingQueue");
+    if (pendingQueue) {
+      pendingQueue.replaceChildren();
+      const items = Array.isArray(data.pending_fixes) ? data.pending_fixes : [];
+      if (!items.length) {
+        const empty = document.createElement("div");
+        empty.className = "text-[11px] font-mono text-[#785D46] italic py-1";
+        empty.textContent = "No pending Gemini pronunciation fixes in queue.";
+        pendingQueue.appendChild(empty);
+      } else {
+        items.forEach((it) => {
+          const card = document.createElement("div");
+          card.className = "coach-pending-item";
+
+          const top = document.createElement("div");
+          top.className = "flex items-center justify-between gap-2 flex-wrap text-xs font-mono";
+          const title = document.createElement("span");
+          title.className = "font-bold text-[#2B1B11]";
+          title.textContent = `${it.word} → ${it.suggested_override || it.word}`;
+          const scoreMeta = document.createElement("span");
+          scoreMeta.className = "text-[10px] text-[#6D260C]";
+          scoreMeta.textContent = `${it.engine_group || "hi-IN"} · ${it.before_score ?? "?"}→${it.after_score ?? "?"}/10 · ${it.suggested_fix_mode || "nuqta"}`;
+          top.append(title, scoreMeta);
+          card.appendChild(top);
+
+          if (it.heard_as || it.needs_human_ear_check) {
+            const sub = document.createElement("div");
+            sub.className = "text-[10px] font-mono text-[#785D46] flex items-center gap-2 flex-wrap";
+            if (it.heard_as) {
+              const hs = document.createElement("span");
+              hs.textContent = `Heard: ${it.heard_as} (${it.error_type || "ok"})`;
+              sub.appendChild(hs);
+            }
+            if (it.needs_human_ear_check) {
+              const warn = document.createElement("span");
+              warn.className = "px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold";
+              warn.textContent = "⚠️ Human Ear Check";
+              sub.appendChild(warn);
+            }
+            card.appendChild(sub);
+          }
+
+          const actions = document.createElement("div");
+          actions.className = "flex items-center gap-1.5 flex-wrap";
+
+          if (it.raw_preview_url) {
+            const rawBtn = document.createElement("button");
+            rawBtn.type = "button";
+            rawBtn.className = "coach-mini-btn";
+            rawBtn.textContent = "▶ Listen Raw";
+            rawBtn.addEventListener("click", () => playCoachPreviewClip(it.raw_preview_url));
+            actions.appendChild(rawBtn);
+          }
+          if (it.coached_preview_url) {
+            const coBtn = document.createElement("button");
+            coBtn.type = "button";
+            coBtn.className = "coach-mini-btn";
+            coBtn.textContent = "▶ Listen Coached";
+            coBtn.addEventListener("click", () => playCoachPreviewClip(it.coached_preview_url));
+            actions.appendChild(coBtn);
+          }
+
+          const appBtn = document.createElement("button");
+          appBtn.type = "button";
+          appBtn.className = "coach-mini-btn coach-mini-btn--lock";
+          appBtn.textContent = "✓ Approve & Lock";
+          appBtn.disabled = Boolean(data.readonly_fs);
+          appBtn.addEventListener("click", async () => {
+            try {
+              setCoachStatus("Locking pronunciation rule...", false);
+              const r = await fetch("/api/coach/pronunciation/approve", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ fix_id: it.fix_id }),
+              });
+              const d = await r.json().catch(() => ({}));
+              if (!r.ok) throw new Error(d.detail || `Approve failed (HTTP ${r.status})`);
+              setCoachStatus(`Locked ${it.word} for ${it.engine_group}.`, false);
+              await refreshGeminiCoachPanel();
+            } catch (err) {
+              setCoachStatus(err.message || "Could not approve fix.", true);
+            }
+          });
+
+          const disBtn = document.createElement("button");
+          disBtn.type = "button";
+          disBtn.className = "coach-mini-btn";
+          disBtn.textContent = "✕ Dismiss";
+          disBtn.disabled = Boolean(data.readonly_fs);
+          disBtn.addEventListener("click", async () => {
+            try {
+              const r = await fetch("/api/coach/pronunciation/dismiss", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ fix_id: it.fix_id }),
+              });
+              const d = await r.json().catch(() => ({}));
+              if (!r.ok) throw new Error(d.detail || `Dismiss failed (HTTP ${r.status})`);
+              await refreshGeminiCoachPanel();
+            } catch (err) {
+              setCoachStatus(err.message || "Could not dismiss fix.", true);
+            }
+          });
+
+          actions.append(appBtn, disBtn);
+          card.appendChild(actions);
+          pendingQueue.appendChild(card);
+        });
+      }
+    }
+
+    const calWrap = $("coachCalibratedBadges");
+    if (calWrap) {
+      calWrap.replaceChildren();
+      const cals = data.emotion_calibrations || {};
+      const pills = [];
+      Object.entries(cals).forEach(([eg, moodMap]) => {
+        Object.entries(moodMap || {}).forEach(([mk, rec]) => {
+          pills.push(`${eg}/${mk} (${rec?.baseline_score ?? "?"}→${rec?.calibrated_score ?? "?"})`);
+        });
+      });
+      if (!pills.length) {
+        const b = document.createElement("span");
+        b.className = "italic text-[#785D46]";
+        b.textContent = "All moods at locked factory baseline (no overlay active).";
+        calWrap.appendChild(b);
+      } else {
+        pills.forEach((pText) => {
+          const badge = document.createElement("span");
+          badge.className = "px-2 py-0.5 rounded bg-[#FFFDF8] border border-[#C9A370]";
+          badge.textContent = pText;
+          calWrap.appendChild(badge);
+        });
+      }
+    }
+  }
+
+  async function refreshGeminiCoachPanel() {
+    const drawer = $("geminiCoachDrawer");
+    if (!drawer) return;
+    try {
+      const res = await fetch("/api/coach/status", { credentials: "same-origin" });
+      if (!res.ok) {
+        drawer.classList.add("hidden");
+        return;
+      }
+      const data = await res.json().catch(() => null);
+      if (data && data.ok) {
+        renderGeminiCoachPanel(data);
+      } else {
+        drawer.classList.add("hidden");
+      }
+    } catch {
+      drawer.classList.add("hidden");
+    }
+  }
+
   function openPronunciationBank() {
     const dlg = $("pronunciationBankDialog");
     if (!dlg) return;
     renderPronunciationBankList();
+    refreshGeminiCoachPanel();
     if (typeof dlg.showModal === "function") {
       if (!dlg.open) dlg.showModal();
     } else {
@@ -1685,6 +1891,87 @@
         }
       });
     }
+
+    // Owner-Only Gemini Coach Actions
+    $("coachScriptBatchBtn")?.addEventListener("click", async () => {
+      const btn = $("coachScriptBatchBtn");
+      const rawText = ($("rawInput")?.value || "").trim();
+      if (!rawText) {
+        setCoachStatus("Write or paste your poem/story first so Gemini Coach can inspect unseen words.", true);
+        return;
+      }
+      const voiceId = getSelectedVoiceId();
+      if (btn) btn.disabled = true;
+      setCoachStatus("Auditing unseen words in active script via Gemini Coach...", false);
+      try {
+        const res = await fetch("/api/coach/pronunciation/batch", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: rawText, voice_id: voiceId, max_rounds: 2 }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.detail || `Coach audit failed (HTTP ${res.status})`);
+        setCoachStatus(`Audited ${d.words_audited || 0} word(s) · staged ${d.staged_count || 0} suggestion(s).`, false);
+        await refreshGeminiCoachPanel();
+      } catch (err) {
+        setCoachStatus(err.message || "Coach batch failed.", true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    $("coachCalibrateMoodBtn")?.addEventListener("click", async () => {
+      const btn = $("coachCalibrateMoodBtn");
+      const moodKey = ($("emotionSelect")?.value || "neutral").trim();
+      const voiceId = getSelectedVoiceId();
+      if (btn) btn.disabled = true;
+      setCoachStatus(`Calibrating '${moodKey}' mood via Gemini Audio Judge...`, false);
+      try {
+        const res = await fetch("/api/coach/emotion/calibrate", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mood_key: moodKey, voice_id: voiceId, max_rounds: 2 }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.detail || `Calibration failed (HTTP ${res.status})`);
+        setCoachStatus(
+          d.improved
+            ? `Calibrated ${d.mood_key} (${d.baseline_score} → ${d.calibrated_score}).`
+            : `Checked ${d.mood_key}: baseline (${d.baseline_score}) already optimal.`,
+          false
+        );
+        await refreshGeminiCoachPanel();
+      } catch (err) {
+        setCoachStatus(err.message || "Calibration failed.", true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    $("coachResetMoodBtn")?.addEventListener("click", async () => {
+      const btn = $("coachResetMoodBtn");
+      const moodKey = ($("emotionSelect")?.value || "neutral").trim();
+      if (btn) btn.disabled = true;
+      setCoachStatus(`Resetting '${moodKey}' mood calibration to factory baseline...`, false);
+      try {
+        const res = await fetch("/api/coach/emotion/reset", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mood_key: moodKey }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.detail || `Reset failed (HTTP ${res.status})`);
+        setCoachStatus(`Reset ${moodKey} to factory baseline (${d.removed || 0} overlay removed).`, false);
+        await refreshGeminiCoachPanel();
+      } catch (err) {
+        setCoachStatus(err.message || "Reset failed.", true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
 
     // Keep Bank count badge & live Teach drawer synced with active word / lexicon changes
     document.addEventListener("mehfil:lexiconchange", () => {

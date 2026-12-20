@@ -216,6 +216,7 @@ class SynthesizeRequest(BaseModel):
     source_script: Optional[str] = Field(default=None, max_length=10000)
     script_mode: Optional[str] = None
     content_mode: Optional[str] = "poem"
+    auto_emotional_flow: Optional[bool] = True
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None
     intro_story: Optional[IntroStoryRequest] = None
 
@@ -834,6 +835,7 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
                 protected_terms=protected_pron_terms,
                 pronunciation_lexicon=req.pronunciation_lexicon,
                 content_mode=req_content_mode,
+                auto_emotional_flow=True if req.auto_emotional_flow is None else bool(req.auto_emotional_flow),
             )
         else:
             output_path, duration_sec, file_size, playback_meta = await synthesize_shayari_pipeline(
@@ -859,6 +861,7 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
                 protected_terms=protected_pron_terms,
                 pronunciation_lexicon=req.pronunciation_lexicon,
                 content_mode=req_content_mode,
+                auto_emotional_flow=True if req.auto_emotional_flow is None else bool(req.auto_emotional_flow),
             )
 
         filename = output_path.name
@@ -901,6 +904,8 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
             payload["r2_audio_key"] = r2_audio_key
         if playback_meta.get("timeline"):
             payload["timeline"] = playback_meta["timeline"]
+        if playback_meta.get("flow_plan_summary") is not None:
+            payload["flow_plan_summary"] = playback_meta["flow_plan_summary"]
         if quota_info and quota_info.get("quota"):
             payload["daily_usage"] = quota_info["quota"]
         if is_sample:
@@ -1599,7 +1604,9 @@ async def download_file(filename: str, name: Optional[str] = Query(None, descrip
     )
 
 from backend.routers.publish_oauth import router as publish_oauth_router
+from backend.routers.coach import router as coach_router
 app.include_router(publish_oauth_router)
+app.include_router(coach_router)
 
 if __name__ == "__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

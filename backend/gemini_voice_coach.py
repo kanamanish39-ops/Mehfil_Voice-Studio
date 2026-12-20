@@ -1,0 +1,907 @@
+"""
+Mehfil Voice Studio - Gemini Voice Agent Trainer (Hindi/Urdu Vocab & Talaffuz Coach)
+===================================================================================
+3-Stage Gemini Coach pipeline scoped cleanly by engine group:
+  ("hi-IN", "ur-PK", "en-IN", "local-veena", "local-clone")
+
+Stage 1: Bulk Hindi/Urdu vocabulary & talaffuz seeder (`seed_hindustani_vocab_batch`)
+Stage 2: Batched Audio Judge loop (`audit_and_train_word_batch`) with up to 3 rounds
+         of listen -> critique -> targeted override -> retry and owner approval queue
+Stage 3: Unseen tricky-word detector (`detect_unseen_tricky_words`) for pasted scripts
+
+All Gemini requests authenticate strictly via the `x-goog-api-key` HTTP header,
+enforce exponential backoff on 429/503 responses, scrub errors via
+`redact_sensitive_text`, and never overwrite locked voice tones or cross-bleed
+Devanagari rules into Urdu voices.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import os
+import random
+import re
+import tempfile
+import time
+import unicodedata
+import uuid
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+import requests
+
+from backend.config import DATA_DIR, IS_READONLY_FS, PREVIEWS_DIR
+from backend.poetic_pronunciation_seed import POETIC_PRONUNCIATION_SEED, find_seed_entry
+from backend.pronunciation_engine import (
+    CURATED_IZAFAT_RULES,
+    VALID_MODES,
+    _is_latin_only,
+    _nfc,
+    apply_pronunciation_rules,
+    resolve_engine_group,
+)
+from backend.services.security_logger import redact_sensitive_text
+from backend.universal_phonetics import (
+    _atomic_write_json,
+    get_path_lock,
+    load_all_pronunciation_fixes,
+    load_engine_scoped_fixes,
+    save_engine_scoped_fix,
+)
+
+ENGINE_GROUPS: Tuple[str, ...] = ("hi-IN", "ur-PK", "en-IN", "local-veena", "local-clone")
+
+REPRESENTATIVE_VOICE_BY_GROUP: Dict[str, str] = {
+    "hi-IN": "hi-IN-MadhurNeural",
+    "ur-PK": "ur-PK-AsadNeural",
+    "en-IN": "en-IN-PrabhatNeural",
+    "local-veena": "veena-kavya",
+    "local-clone": "dhruv-indian-narrator",
+}
+
+PENDING_COACH_FILE = DATA_DIR / "gemini_coach_pending.json"
+COACH_PREVIEWS_DIR = PREVIEWS_DIR / "coach"
+
+_VALID_ERROR_TYPES = {
+    "nuqta_missing",
+    "schwa_overpronounced",
+    "vowel_length",
+    "clipped_onset",
+    "wrong_stress",
+    "ok",
+}
+_GUTTURAL_TRIGGER_RE = re.compile(r"[ख़ग़क़خغق]|\b(?:kh|gh|q)[a-z]*", re.IGNORECASE)
+_STOPWORDS_SCAN = {
+    "और", "लेकिन", "मगर", "अगर", "जब", "तब", "फिर", "भी", "ही", "तो", "में", "पर",
+    "से", "के", "की", "को", "का", "है", "हैं", "था", "थी", "थे", "हो", "नहीं", "क्या",
+    "यह", "वह", "इस", "उस", "हम", "तुम", "मैं", "मेरा", "मेरी", "तेरा", "तेरी", "एक",
+    "और", "اور", "لیکن", "مگر", "اگر", "جب", "تب", "پھر", "بھی", "ہی", "تو", "میں",
+    "پر", "سے", "کے", "کی", "کو", "کا", "ہے", "ہیں", "تھا", "تھی", "تھے", "نہیں",
+    "aur", "lekin", "magar", "agar", "jab", "tab", "phir", "bhi", "toh", "mein",
+    "par", "hai", "hain", "tha", "thi", "the", "nahi", "kya", "yeh", "woh", "hum", "tum",
+}
+
+
+def ensure_persistent_repo_writable() -> None:
+    """
+    Prevents silent ephemeral /tmp writes from masquerading as permanent repo
+    training updates when running on Vercel read-only filesystems.
+    """
+    readonly_env = bool(IS_READONLY_FS or os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
+    if readonly_env:
+        raise PermissionError(
+            "Production serverless filesystem is read-only — run offline training locally via "
+            "'python -B scripts/train_agents_with_gemini.py' (or save via Supabase/R2) and push updates."
+        )
+
+
+def get_gemini_model_chain() -> List[str]:
+    """Returns ordered Gemini model chain honoring `GEMINI_COACH_MODEL` with safe fallback."""
+    primary = (os.environ.get("GEMINI_COACH_MODEL") or "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
+    fallback = (os.environ.get("GEMINI_COACH_FALLBACK_MODEL") or "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+    chain = [primary]
+    if fallback not in chain:
+        chain.append(fallback)
+    return chain
+
+
+def _extract_json_from_gemini_response(resp_json: Dict[str, Any]) -> Any:
+    candidates = resp_json.get("candidates") or []
+    if not candidates:
+        raise ValueError("Gemini returned zero candidates.")
+    parts = ((candidates[0].get("content") or {}).get("parts")) or []
+    raw_text = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
+    if not raw_text:
+        raise ValueError("Gemini returned empty response text.")
+    if raw_text.startswith("```"):
+        raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.DOTALL).strip()
+    return json.loads(raw_text)
+
+
+def call_gemini_generate_json(
+    *,
+    parts: List[Dict[str, Any]],
+    temperature: float = 0.2,
+    max_output_tokens: int = 2048,
+    timeout_sec: float = 20.0,
+    max_retries_per_model: int = 3,
+    model_override: Optional[str] = None,
+) -> Tuple[Any, str]:
+    """
+    Calls Gemini `v1beta/models/{model}:generateContent` strictly using
+    header `x-goog-api-key` (never query parameters), `responseMimeType: application/json`,
+    and clean exponential backoff on HTTP 429/503.
+    Returns `(parsed_json, model_used)`.
+    """
+    api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is not configured in environment.")
+
+    models = [model_override.strip()] if (model_override and model_override.strip()) else get_gemini_model_chain()
+    headers = {
+        "x-goog-api-key": api_key,
+        "Content-Type": "application/json",
+    }
+    body = {
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {
+            "temperature": temperature,
+            "responseMimeType": "application/json",
+            "maxOutputTokens": max_output_tokens,
+        },
+    }
+
+    last_err: Optional[str] = None
+    for model_name in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+        for attempt in range(max(1, int(max_retries_per_model))):
+            try:
+                resp = requests.post(url, headers=headers, json=body, timeout=timeout_sec)
+            except Exception as exc:
+                last_err = redact_sensitive_text(str(exc), max_len=240)
+                if attempt + 1 < max_retries_per_model:
+                    time.sleep(min(6.0, 0.75 * (2 ** attempt) + random.uniform(0.05, 0.25)))
+                    continue
+                break
+
+            if resp.status_code == 200:
+                try:
+                    parsed = _extract_json_from_gemini_response(resp.json())
+                    return parsed, model_name
+                except Exception as parse_exc:
+                    last_err = redact_sensitive_text(f"JSON parse failed: {parse_exc}", max_len=240)
+                    break
+
+            if resp.status_code in (429, 503):
+                retry_hdr = resp.headers.get("Retry-After")
+                try:
+                    wait_s = float(retry_hdr) if retry_hdr else (1.2 * (2 ** attempt) + random.uniform(0.1, 0.4))
+                except ValueError:
+                    wait_s = 1.2 * (2 ** attempt)
+                wait_s = max(0.4, min(12.0, wait_s))
+                last_err = redact_sensitive_text(f"HTTP {resp.status_code} on {model_name}: {resp.text[:160]}", max_len=240)
+                if attempt + 1 < max_retries_per_model:
+                    time.sleep(wait_s)
+                    continue
+                break
+
+            if resp.status_code in (400, 404):
+                last_err = redact_sensitive_text(f"HTTP {resp.status_code} on {model_name}: {resp.text[:160]}", max_len=240)
+                break  # Try next fallback model immediately
+
+            last_err = redact_sensitive_text(f"HTTP {resp.status_code} on {model_name}: {resp.text[:160]}", max_len=240)
+            break
+
+    raise RuntimeError(f"Gemini Coach request failed across models {models}: {last_err or 'unknown error'}")
+
+
+# ---------------------------------------------------------------------------
+# Pending Queue Persistence (data/gemini_coach_pending.json)
+# ---------------------------------------------------------------------------
+
+def _default_pending_store() -> Dict[str, Any]:
+    return {
+        "version": 1,
+        "updated_at": 0.0,
+        "vocab_entries": [],
+        "pending_fixes": [],
+        "approved_history": [],
+    }
+
+
+def load_pending_coach_store(pending_path: Optional[Path] = None) -> Dict[str, Any]:
+    path = pending_path or PENDING_COACH_FILE
+    if path.exists():
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict):
+                data.setdefault("version", 1)
+                data.setdefault("vocab_entries", [])
+                data.setdefault("pending_fixes", [])
+                data.setdefault("approved_history", [])
+                return data
+        except Exception:
+            pass
+    return _default_pending_store()
+
+
+def _save_pending_coach_store(store: Dict[str, Any], pending_path: Optional[Path] = None) -> None:
+    path = pending_path or PENDING_COACH_FILE
+    store["updated_at"] = round(time.time(), 3)
+    _atomic_write_json(path, store)
+
+
+def _needs_human_ear_check(word: str, suggested: str = "", raw_flag: Any = False) -> bool:
+    if bool(raw_flag):
+        return True
+    combined = f"{word} {suggested}"
+    return bool(_GUTTURAL_TRIGGER_RE.search(combined))
+
+
+# ---------------------------------------------------------------------------
+# Stage 1: Bulk Hindi/Urdu Vocabulary & Talaffuz Seeder
+# ---------------------------------------------------------------------------
+
+def _seed_dedup_key_set() -> set[str]:
+    keys: set[str] = set()
+    for row in POETIC_PRONUNCIATION_SEED:
+        for field in ("displayHindi", "spokenHindi", "hinglish"):
+            val = _nfc(row.get(field, ""))
+            if val:
+                keys.add(val.lower() if _is_latin_only(val) else val)
+    for k in load_all_pronunciation_fixes().keys():
+        ck = _nfc(k)
+        if ck:
+            keys.add(ck.lower() if _is_latin_only(ck) else ck)
+    return keys
+
+
+def seed_hindustani_vocab_batch(
+    words_or_theme: Any,
+    target_script: str = "hindi",
+    batch_size: int = 40,
+    *,
+    engine_group: Optional[str] = None,
+    pending_path: Optional[Path] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """
+    Stage 1: Generates & deduplicates literary Hindi/Urdu talaffuz entries into
+    `data/gemini_coach_pending.json` without mutating user-locked rules.
+    """
+    ensure_persistent_repo_writable()
+    safe_batch_size = max(1, min(60, int(batch_size or 40)))
+    script_norm = (target_script or "hindi").strip().lower()
+    if script_norm not in ("hindi", "urdu", "hinglish"):
+        script_norm = "hindi"
+
+    resolved_group = engine_group if engine_group in ENGINE_GROUPS else (
+        "ur-PK" if script_norm == "urdu" else ("en-IN" if script_norm == "hinglish" else "hi-IN")
+    )
+
+    if isinstance(words_or_theme, (list, tuple)):
+        input_words = [_nfc(w) for w in words_or_theme if _nfc(w)][:safe_batch_size]
+        topic_desc = f"exact words: {', '.join(input_words)}"
+    else:
+        raw_theme = _nfc(words_or_theme or "classical ghazal and dastaan storytelling")
+        input_words = []
+        topic_desc = f"theme '{raw_theme}' ({safe_batch_size} rich poetic & storytelling words)"
+
+    existing_keys = _seed_dedup_key_set()
+    store = load_pending_coach_store(pending_path)
+    for existing in store.get("vocab_entries", []):
+        wk = _nfc(existing.get("word", ""))
+        if wk:
+            existing_keys.add(wk.lower() if _is_latin_only(wk) else wk)
+
+    if dry_run:
+        sample_candidates = input_words or ["अफ़साना", "तन्हाई", "मुलाक़ात", "दास्तान", "इबादत"]
+        entries_raw = [
+            {
+                "word": w,
+                "canonical_nuqta_hindi": w,
+                "spoken_devanagari": w,
+                "urdu_nastaliq": "",
+                "izafat_form": "",
+                "ipa": "",
+                "syllable_break": w,
+                "difficulty_note": "dry-run vocabulary sample",
+            }
+            for w in sample_candidates[:safe_batch_size]
+        ]
+        model_used = "dry-run"
+    else:
+        prompt = (
+            "You are a master Hindi & Urdu linguistic coach (Ustad) calibrating TTS phonetics for Mehfil Voice Studio.\n"
+            f"Target Script: {script_norm}. Engine Group: {resolved_group}.\n"
+            f"Generate up to {safe_batch_size} entries for {topic_desc}.\n"
+            "Return ONLY strict JSON object: {\"entries\": [...]}\n"
+            "Each item MUST have keys:\n"
+            '- "word": input or literary word\n'
+            '- "canonical_nuqta_hindi": exact Devanagari literary form with proper nuqtas (क़ ख़ ग़ ज़ फ़)\n'
+            '- "spoken_devanagari": schwa-deletion / halant-tuned Devanagari so Hindi neural TTS does not insert extra robotic "a" sounds\n'
+            '- "urdu_nastaliq": accurate Urdu script word\n'
+            '- "izafat_form": smooth izafat form if applicable, else ""\n'
+            '- "ipa": crisp Hindustani IPA string\n'
+            '- "syllable_break": hyphenated Devanagari fallback if nuqta is rushed\n'
+            '- "difficulty_note": short note on tricky phoneme/vowel\n'
+        )
+        parsed, model_used = call_gemini_generate_json(
+            parts=[{"text": prompt}],
+            temperature=0.25,
+            max_output_tokens=3072,
+            timeout_sec=24.0,
+        )
+        entries_raw = parsed.get("entries", []) if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else [])
+
+    added: List[Dict[str, Any]] = []
+    skipped_dups = 0
+    for raw in entries_raw:
+        if not isinstance(raw, dict):
+            continue
+        word = _nfc(raw.get("word") or raw.get("canonical_nuqta_hindi") or "")
+        if not word:
+            continue
+        dedup_k = word.lower() if _is_latin_only(word) else word
+        if dedup_k in existing_keys:
+            skipped_dups += 1
+            continue
+        existing_keys.add(dedup_k)
+        item = {
+            "id": f"voc_{uuid.uuid4().hex[:10]}",
+            "word": word,
+            "canonical_nuqta_hindi": _nfc(raw.get("canonical_nuqta_hindi") or word),
+            "spoken_devanagari": _nfc(raw.get("spoken_devanagari") or raw.get("canonical_nuqta_hindi") or word),
+            "urdu_nastaliq": _nfc(raw.get("urdu_nastaliq") or ""),
+            "izafat_form": _nfc(raw.get("izafat_form") or ""),
+            "ipa": _nfc(raw.get("ipa") or ""),
+            "syllable_break": _nfc(raw.get("syllable_break") or word),
+            "difficulty_note": _nfc(raw.get("difficulty_note") or ""),
+            "engine_group": resolved_group,
+            "target_script": script_norm,
+            "needs_human_ear_check": _needs_human_ear_check(word, raw.get("spoken_devanagari", "")),
+            "status": "seeded",
+            "created_at": round(time.time(), 3),
+        }
+        added.append(item)
+
+    with get_path_lock(pending_path or PENDING_COACH_FILE):
+        latest = load_pending_coach_store(pending_path)
+        latest["vocab_entries"].extend(added)
+        _save_pending_coach_store(latest, pending_path)
+
+    return {
+        "success": True,
+        "model_used": model_used,
+        "engine_group": resolved_group,
+        "target_script": script_norm,
+        "added_count": len(added),
+        "skipped_duplicates": skipped_dups,
+        "entries": added,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Stage 2: Batched Audio Judge Loop (Listen -> Critique -> Fix -> Retry)
+# ---------------------------------------------------------------------------
+
+async def _default_batch_word_synthesizer(
+    word_texts: Sequence[str],
+    *,
+    voice_id: str,
+    pause_ms: int = 650,
+) -> Tuple[bytes, str]:
+    """
+    Synthesizes 10-15 target words cleanly into ONE compact dry MP3 byte buffer
+    separated by `pause_ms` silence inside an isolated temp directory.
+    """
+    from pydub import AudioSegment
+    from backend.processor import parse_into_recitation_units
+    from backend.tts_engine import synthesize_single_pass, resolve_voice_info, loudnorm_speech_to_lufs
+    from backend.emotion_engine import get_emotion_profile
+    from backend.voice_profiles import get_voice_profile
+
+    voice_info = resolve_voice_info(voice_id)
+    actual_voice = str(voice_info.get("synthesis_voice_id") or voice_info.get("id") or voice_id)
+    engine = str(voice_info.get("engine") or "edge_tts")
+    locale = str(voice_info.get("locale") or "hi-IN")
+    preset = get_emotion_profile("neutral")
+    profile = get_voice_profile(voice_id)
+
+    gap = AudioSegment.silent(duration=max(300, int(pause_ms)), frame_rate=44100).set_channels(1)
+    combined = AudioSegment.silent(duration=180, frame_rate=44100).set_channels(1)
+
+    for w in word_texts:
+        units = parse_into_recitation_units(w, is_auto_format=False, content_mode="word")
+        seg, _, _, _, _ = await synthesize_single_pass(
+            units=units,
+            engine=engine,
+            actual_voice=actual_voice,
+            locale=locale,
+            effective_speed=1.00,
+            effective_pitch=0,
+            preset=preset,
+            profile=profile,
+            voice_info=voice_info,
+            emotion_key="neutral",
+            emotion_intensity="balanced",
+            requested_voice_key=voice_id,
+            pause_scale=1.00,
+            content_mode="word",
+        )
+        combined = combined + seg.set_frame_rate(44100).set_channels(1) + gap
+
+    combined = loudnorm_speech_to_lufs(combined + AudioSegment.silent(duration=160, frame_rate=44100).set_channels(1), target_lufs=-16.0)
+    combined = combined.set_frame_rate(22050).set_channels(1)
+
+    with tempfile.TemporaryDirectory(prefix="mehfil_coach_audio_") as tmp_dir:
+        out_mp3 = Path(tmp_dir) / "batch.mp3"
+        try:
+            combined.export(str(out_mp3), format="mp3", bitrate="64k")
+            return out_mp3.read_bytes(), "audio/mp3"
+        except Exception:
+            out_wav = Path(tmp_dir) / "batch.wav"
+            combined.export(str(out_wav), format="wav")
+            return out_wav.read_bytes(), "audio/wav"
+
+
+def _run_batch_synthesizer_sync(
+    word_texts: Sequence[str],
+    *,
+    voice_id: str,
+    pause_ms: int = 650,
+    synthesizer_fn: Optional[Callable[..., Any]] = None,
+) -> Tuple[bytes, str]:
+    if synthesizer_fn is not None:
+        res = synthesizer_fn(word_texts=word_texts, voice_id=voice_id, pause_ms=pause_ms)
+        if asyncio.iscoroutine(res):
+            raise RuntimeError("Pass sync synthesizer_fn when calling sync audit wrapper, or use async_audit_and_train_word_batch.")
+        return res
+
+    coro = _default_batch_word_synthesizer(word_texts, voice_id=voice_id, pause_ms=pause_ms)
+    return asyncio.run(coro)
+
+
+def _gemini_grade_word_audio_batch(
+    *,
+    audio_bytes: bytes,
+    mime_type: str,
+    ordered_words: Sequence[str],
+    engine_group: str,
+    judge_fn: Optional[Callable[..., Any]] = None,
+) -> Tuple[List[Dict[str, Any]], str]:
+    if judge_fn is not None:
+        res = judge_fn(
+            audio_bytes=audio_bytes,
+            mime_type=mime_type,
+            ordered_words=list(ordered_words),
+            engine_group=engine_group,
+        )
+        items = res.get("results", []) if isinstance(res, dict) else (res if isinstance(res, list) else [])
+        return items, "mock-judge"
+
+    b64_audio = base64.b64encode(audio_bytes).decode("ascii")
+    word_list_str = "\n".join(f"{idx + 1}. {w}" for idx, w in enumerate(ordered_words))
+    prompt = (
+        "You are a strict Hindustani/Hindi/Urdu Ustad (pronunciation judge) inspecting synthesized TTS audio.\n"
+        f"Engine Group: {engine_group}. The audio contains these {len(ordered_words)} words in exact order, separated by 650ms pauses:\n"
+        f"{word_list_str}\n\n"
+        "Listen carefully to EVERY word and return ONLY strict JSON: {\"results\": [...]}\n"
+        "Each element in results MUST include:\n"
+        '- "word": exact word from list\n'
+        '- "score_1_to_10": integer 1..10 (10 = flawless authentic diction)\n'
+        '- "heard_as": phonetic description of how TTS actually sounded\n'
+        '- "error_type": one of "nuqta_missing" | "schwa_overpronounced" | "vowel_length" | "clipped_onset" | "wrong_stress" | "ok"\n'
+        '- "suggested_fix_mode": one of "nuqta" | "syllable_break" | "ipa"\n'
+        '- "suggested_override": corrected Devanagari/Urdu/Roman spelling or IPA form (stay in native script of engine_group)\n'
+        '- "ipa": optional clean IPA string\n'
+        '- "needs_human_ear_check": boolean (true for subtle gutturals ख़/ग़/क़ or borderline nuqta nuances)\n'
+    )
+    parsed, model_used = call_gemini_generate_json(
+        parts=[
+            {"inlineData": {"mimeType": mime_type, "data": b64_audio}},
+            {"text": prompt},
+        ],
+        temperature=0.15,
+        max_output_tokens=2048,
+        timeout_sec=24.0,
+    )
+    items = parsed.get("results", []) if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else [])
+    return items, model_used
+
+
+def _save_preview_clip(audio_bytes: bytes, mime_type: str, prefix: str, *, save_previews: bool = True) -> str:
+    if not save_previews or not audio_bytes:
+        return ""
+    ext = "wav" if "wav" in (mime_type or "").lower() else "mp3"
+    fname = f"{prefix}_{uuid.uuid4().hex[:10]}.{ext}"
+    COACH_PREVIEWS_DIR.mkdir(parents=True, exist_ok=True)
+    target = COACH_PREVIEWS_DIR / fname
+    target.write_bytes(audio_bytes)
+    return f"/api/coach/preview/{fname}"
+
+
+async def async_audit_and_train_word_batch(
+    words: Sequence[str],
+    engine_group: str = "hi-IN",
+    sample_voice_id: Optional[str] = None,
+    max_rounds: int = 3,
+    *,
+    pending_path: Optional[Path] = None,
+    synthesizer_fn: Optional[Callable[..., Any]] = None,
+    judge_fn: Optional[Callable[..., Any]] = None,
+    dry_run: bool = False,
+    save_previews: bool = True,
+) -> Dict[str, Any]:
+    """
+    Stage 2: Batched Audio Judge Loop (10-15 words per clip, 650ms pauses, soundscape=none).
+    Only words scoring < 9/10 are re-synthesized using `suggested_override` up to `max_rounds=3`.
+    """
+    ensure_persistent_repo_writable()
+    eg = engine_group if engine_group in ENGINE_GROUPS else resolve_engine_group(sample_voice_id or "")
+    voice_id = (sample_voice_id or "").strip() or REPRESENTATIVE_VOICE_BY_GROUP.get(eg, "hi-IN-MadhurNeural")
+    clean_words: List[str] = []
+    seen_w = set()
+    for w in words or []:
+        cw = _nfc(w)
+        if cw and cw not in seen_w:
+            seen_w.add(cw)
+            clean_words.append(cw)
+    clean_words = clean_words[:15]
+    if not clean_words:
+        raise ValueError("Provide at least 1 word to audit and train.")
+
+    rounds_cap = max(1, min(3, int(max_rounds or 3)))
+
+    async def _synth_clip(texts: Sequence[str]) -> Tuple[bytes, str]:
+        if synthesizer_fn is not None:
+            res = synthesizer_fn(word_texts=texts, voice_id=voice_id, pause_ms=650)
+            if asyncio.iscoroutine(res):
+                return await res
+            return res
+        return await _default_batch_word_synthesizer(texts, voice_id=voice_id, pause_ms=650)
+
+    def _grade_clip(raw_bytes: bytes, mime: str, ordered: Sequence[str], round_idx: int, overrides: Dict[str, str]) -> Tuple[List[Dict[str, Any]], str]:
+        if dry_run and judge_fn is None:
+            out: List[Dict[str, Any]] = []
+            for idx, w in enumerate(ordered):
+                seed = find_seed_entry(w)
+                sug = overrides.get(w) or (seed.get("spokenHindi") if seed else w)
+                sc = 7 if round_idx == 1 else 9
+                out.append({
+                    "word": w,
+                    "score_1_to_10": sc,
+                    "heard_as": w if round_idx == 1 else sug,
+                    "error_type": "nuqta_missing" if (round_idx == 1 and sug != w) else "ok",
+                    "suggested_fix_mode": "nuqta",
+                    "suggested_override": sug,
+                    "ipa": (seed.get("ipa") if seed else "") or "",
+                    "needs_human_ear_check": _needs_human_ear_check(w, sug),
+                })
+            return out, "dry-run"
+        return _gemini_grade_word_audio_batch(
+            audio_bytes=raw_bytes,
+            mime_type=mime,
+            ordered_words=ordered,
+            engine_group=eg,
+            judge_fn=judge_fn,
+        )
+
+    # Track per-word lifecycle across rounds
+    state_by_word: Dict[str, Dict[str, Any]] = {w: {"word": w, "before_score": None, "after_score": 0} for w in clean_words}
+    overrides_by_word: Dict[str, Dict[str, Any]] = {}
+    remaining = list(clean_words)
+    raw_preview_url = ""
+    coached_preview_url = ""
+    model_used = ""
+    rounds_run = 0
+
+    for rnd in range(1, rounds_cap + 1):
+        if not remaining:
+            break
+        rounds_run = rnd
+        synth_texts: List[str] = []
+        for w in remaining:
+            ov = overrides_by_word.get(w)
+            if ov and ov.get("suggested_override"):
+                # Compile single-word pronunciation using exact suggested override (never mutating stored display text)
+                temp_entry = {
+                    "hindi": w,
+                    "word": w,
+                    "spokenHindi": ov["suggested_override"],
+                    "pronunciationMode": ov["suggested_fix_mode"],
+                    "syllableBreakFallback": ov["suggested_override"] if ov["suggested_fix_mode"] == "syllable_break" else "",
+                    "ipa": ov.get("ipa", ""),
+                    "pronunciationTaught": True,
+                }
+                compiled = apply_pronunciation_rules(
+                    display_text=w,
+                    voice_id=voice_id,
+                    lexicon_entries=[temp_entry],
+                    provider="plain",
+                    include_curated_defaults=False,
+                    forced_mode=ov["suggested_fix_mode"],
+                )
+                synth_texts.append(compiled["plain_text"] or ov["suggested_override"])
+            else:
+                synth_texts.append(w)
+
+        audio_bytes, mime_type = await _synth_clip(synth_texts)
+        if rnd == 1:
+            raw_preview_url = _save_preview_clip(audio_bytes, mime_type, "raw", save_previews=save_previews)
+        else:
+            coached_preview_url = _save_preview_clip(audio_bytes, mime_type, "coached", save_previews=save_previews)
+
+        grades, model_used = await asyncio.to_thread(
+            _grade_clip,
+            audio_bytes,
+            mime_type,
+            remaining,
+            rnd,
+            {k: v.get("suggested_override", "") for k, v in overrides_by_word.items()},
+        )
+
+        # Map grades cleanly back to ordered words
+        grade_map: Dict[str, Dict[str, Any]] = {}
+        for idx, item in enumerate(grades):
+            if not isinstance(item, dict):
+                continue
+            w_key = _nfc(item.get("word") or (remaining[idx] if idx < len(remaining) else ""))
+            if w_key:
+                grade_map[w_key] = item
+
+        next_remaining: List[str] = []
+        for w in remaining:
+            g = grade_map.get(w) or {}
+            score = max(1, min(10, int(round(float(g.get("score_1_to_10") or 7)))))
+            err_type = str(g.get("error_type") or "ok").strip().lower()
+            if err_type not in _VALID_ERROR_TYPES:
+                err_type = "ok" if score >= 9 else "nuqta_missing"
+            fix_mode = str(g.get("suggested_fix_mode") or "nuqta").strip().lower()
+            if fix_mode not in VALID_MODES:
+                fix_mode = "nuqta"
+            suggested_ov = _nfc(g.get("suggested_override") or overrides_by_word.get(w, {}).get("suggested_override") or w)
+            heard_as = _nfc(g.get("heard_as") or "")
+            ipa_val = _nfc(g.get("ipa") or overrides_by_word.get(w, {}).get("ipa") or "")
+            ear_flag = _needs_human_ear_check(w, suggested_ov, g.get("needs_human_ear_check"))
+
+            rec = state_by_word[w]
+            if rec["before_score"] is None:
+                rec["before_score"] = score
+            rec["after_score"] = score
+            rec["heard_as"] = heard_as
+            rec["error_type"] = err_type
+            rec["suggested_fix_mode"] = fix_mode
+            rec["suggested_override"] = suggested_ov
+            rec["ipa"] = ipa_val
+            rec["needs_human_ear_check"] = ear_flag
+
+            if score < 9 and suggested_ov:
+                overrides_by_word[w] = {
+                    "suggested_fix_mode": fix_mode,
+                    "suggested_override": suggested_ov,
+                    "ipa": ipa_val,
+                }
+                next_remaining.append(w)
+
+        remaining = next_remaining
+
+    # Stage candidates cleanly into pending store (any improved word or word needing fix)
+    staged_items: List[Dict[str, Any]] = []
+    for w in clean_words:
+        rec = state_by_word[w]
+        b_sc = int(rec.get("before_score") or 0)
+        a_sc = int(rec.get("after_score") or b_sc)
+        sug = _nfc(rec.get("suggested_override") or w)
+        if b_sc >= 9 and sug == w and not rec.get("needs_human_ear_check"):
+            continue
+        fix_id = f"fix_{uuid.uuid4().hex[:10]}"
+        entry = {
+            "fix_id": fix_id,
+            "engine_group": eg,
+            "sample_voice_id": voice_id,
+            "word": w,
+            "before_score": b_sc,
+            "after_score": a_sc,
+            "heard_as": rec.get("heard_as", ""),
+            "error_type": rec.get("error_type", "ok"),
+            "suggested_fix_mode": rec.get("suggested_fix_mode", "nuqta"),
+            "suggested_override": sug,
+            "syllable_break": sug if rec.get("suggested_fix_mode") == "syllable_break" else "",
+            "ipa": rec.get("ipa", ""),
+            "needs_human_ear_check": bool(rec.get("needs_human_ear_check")),
+            "raw_preview_url": raw_preview_url,
+            "coached_preview_url": coached_preview_url or raw_preview_url,
+            "status": "pending",
+            "created_at": round(time.time(), 3),
+        }
+        staged_items.append(entry)
+
+    with get_path_lock(pending_path or PENDING_COACH_FILE):
+        store = load_pending_coach_store(pending_path)
+        existing_pending = [
+            it for it in store.get("pending_fixes", [])
+            if not (it.get("engine_group") == eg and it.get("word") in {s["word"] for s in staged_items})
+        ]
+        existing_pending.extend(staged_items)
+        store["pending_fixes"] = existing_pending[-250:]
+        _save_pending_coach_store(store, pending_path)
+
+    return {
+        "success": True,
+        "engine_group": eg,
+        "sample_voice_id": voice_id,
+        "model_used": model_used,
+        "rounds_run": rounds_run,
+        "words_audited": len(clean_words),
+        "staged_count": len(staged_items),
+        "raw_preview_url": raw_preview_url,
+        "coached_preview_url": coached_preview_url or raw_preview_url,
+        "word_results": [state_by_word[w] for w in clean_words],
+        "staged_fixes": staged_items,
+    }
+
+
+def audit_and_train_word_batch(
+    words: Sequence[str],
+    engine_group: str = "hi-IN",
+    sample_voice_id: Optional[str] = None,
+    max_rounds: int = 3,
+    *,
+    pending_path: Optional[Path] = None,
+    synthesizer_fn: Optional[Callable[..., Any]] = None,
+    judge_fn: Optional[Callable[..., Any]] = None,
+    dry_run: bool = False,
+    save_previews: bool = True,
+) -> Dict[str, Any]:
+    """Synchronous CLI wrapper around `async_audit_and_train_word_batch`."""
+    return asyncio.run(
+        async_audit_and_train_word_batch(
+            words=words,
+            engine_group=engine_group,
+            sample_voice_id=sample_voice_id,
+            max_rounds=max_rounds,
+            pending_path=pending_path,
+            synthesizer_fn=synthesizer_fn,
+            judge_fn=judge_fn,
+            dry_run=dry_run,
+            save_previews=save_previews,
+        )
+    )
+
+
+def approve_pending_fix(fix_id: str, *, pending_path: Optional[Path] = None) -> Dict[str, Any]:
+    """
+    Commits an owner-approved pending fix permanently into
+    `pronunciation_fixes.json['__engine_scoped__'][engine_group]` so runtime TTS
+    and Reel exports pay zero Gemini API cost for trained words forever.
+    """
+    ensure_persistent_repo_writable()
+    target_id = str(fix_id or "").strip()
+    if not target_id:
+        raise ValueError("fix_id is required.")
+
+    p_path = pending_path or PENDING_COACH_FILE
+    with get_path_lock(p_path):
+        store = load_pending_coach_store(p_path)
+        pending = list(store.get("pending_fixes", []))
+        match_idx = next((i for i, it in enumerate(pending) if str(it.get("fix_id") or "") == target_id), None)
+        if match_idx is None:
+            raise KeyError(f"Pending fix '{target_id}' not found.")
+
+        item = dict(pending.pop(match_idx))
+        save_res = save_engine_scoped_fix(
+            engine_group=str(item.get("engine_group") or "hi-IN"),
+            word=str(item.get("word") or ""),
+            spoken=str(item.get("suggested_override") or item.get("word") or ""),
+            mode=str(item.get("suggested_fix_mode") or "nuqta"),
+            ipa=str(item.get("ipa") or ""),
+            syllable_fallback=str(item.get("syllable_break") or ""),
+            meta={
+                "before_score": item.get("before_score"),
+                "after_score": item.get("after_score"),
+                "needs_human_ear_check": bool(item.get("needs_human_ear_check")),
+                "approved_at": round(time.time(), 3),
+            },
+        )
+        if not save_res.get("success"):
+            raise ValueError(save_res.get("error") or "Failed to lock pronunciation fix.")
+
+        item["status"] = "approved"
+        item["approved_at"] = round(time.time(), 3)
+        history = list(store.get("approved_history", []))
+        history.append(item)
+        store["pending_fixes"] = pending
+        store["approved_history"] = history[-200:]
+        _save_pending_coach_store(store, p_path)
+
+    return {"success": True, "approved": item, "locked_rule": save_res["rule"]}
+
+
+def dismiss_pending_fix(fix_id: str, *, pending_path: Optional[Path] = None) -> Dict[str, Any]:
+    """Removes a pending coach candidate without modifying active pronunciation rules."""
+    ensure_persistent_repo_writable()
+    target_id = str(fix_id or "").strip()
+    if not target_id:
+        raise ValueError("fix_id is required.")
+
+    p_path = pending_path or PENDING_COACH_FILE
+    with get_path_lock(p_path):
+        store = load_pending_coach_store(p_path)
+        pending = list(store.get("pending_fixes", []))
+        kept = [it for it in pending if str(it.get("fix_id") or "") != target_id]
+        if len(kept) == len(pending):
+            raise KeyError(f"Pending fix '{target_id}' not found.")
+        store["pending_fixes"] = kept
+        _save_pending_coach_store(store, p_path)
+
+    return {"success": True, "dismissed_id": target_id}
+
+
+# ---------------------------------------------------------------------------
+# Stage 3: Unseen Tricky-Word Detector
+# ---------------------------------------------------------------------------
+
+def detect_unseen_tricky_words(text: str, engine_group: str = "hi-IN", *, max_words: int = 15) -> Dict[str, Any]:
+    """
+    Scans Hindi/Urdu/Hinglish text for candidate nuqta, tatsam conjunct, or compound
+    words not yet covered in the locked lexicon or curated poetic seed for `engine_group`.
+    """
+    raw = _nfc(text or "")
+    eg = engine_group if engine_group in ENGINE_GROUPS else "hi-IN"
+    if not raw:
+        return {"engine_group": eg, "unseen_words": [], "total_tokens": 0}
+
+    known: set[str] = set()
+    for row in POETIC_PRONUNCIATION_SEED:
+        for f in ("displayHindi", "spokenHindi", "hinglish"):
+            v = _nfc(row.get(f, ""))
+            if v:
+                known.add(v.lower() if _is_latin_only(v) else v)
+        for lst in ("wrongHindi", "hinglishVariants"):
+            for v in row.get(lst, []) or []:
+                cv = _nfc(v)
+                if cv:
+                    known.add(cv.lower() if _is_latin_only(cv) else cv)
+    for r in CURATED_IZAFAT_RULES:
+        m_val = _nfc(r.get("match", ""))
+        if m_val:
+            known.add(m_val)
+    for k in load_all_pronunciation_fixes().keys():
+        ck = _nfc(k)
+        if ck:
+            known.add(ck.lower() if _is_latin_only(ck) else ck)
+    for k in load_engine_scoped_fixes(eg).keys():
+        ck = _nfc(k)
+        if ck:
+            known.add(ck.lower() if _is_latin_only(ck) else ck)
+
+    tokens = re.findall(r"[\u0900-\u097F\u0600-\u06FFa-zA-Z]+(?:-[\u0900-\u097F\u0600-\u06FFa-zA-Z]+)*", raw)
+    unseen: List[str] = []
+    seen_tok = set()
+    for tok in tokens:
+        c = _nfc(tok)
+        low = c.lower()
+        if len(c) < 4 or c in _STOPWORDS_SCAN or low in _STOPWORDS_SCAN:
+            continue
+        k = low if _is_latin_only(c) else c
+        if k in known or k in seen_tok:
+            continue
+        is_tricky = bool(
+            "-" in c
+            or "्" in c
+            or "\u093c" in unicodedata.normalize("NFD", c)
+            or re.search(r"[खगजफकख़ग़ज़फ़क़]", c)
+            or re.search(r"[خغزذضظفق]", c)
+            or (re.search(r"(kh|gh|zh|qa|za|fa)", low) if _is_latin_only(c) else False)
+        )
+        if is_tricky:
+            seen_tok.add(k)
+            unseen.append(c)
+            if len(unseen) >= max_words:
+                break
+
+    return {"engine_group": eg, "unseen_words": unseen, "total_tokens": len(tokens)}

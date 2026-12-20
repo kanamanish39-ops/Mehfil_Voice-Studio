@@ -121,6 +121,7 @@ const UI_COPY = {
     contentModeLabel: "Recitation Format",
     modePoem: "Poem",
     modeStory: "Story",
+    autoEmotionalFlowLabel: "Auto Emotional Flow",
     exploreAllVoices: "Explore all voices →",
     moodLabel: "Mood (Feeling)",
     moodNeutral: "Neutral",
@@ -224,6 +225,7 @@ const UI_COPY = {
     contentModeLabel: "पाठ-प्रकार (Format)",
     modePoem: "शायरी",
     modeStory: "कहानी",
+    autoEmotionalFlowLabel: "स्वतः भाव-प्रवाह (Flow)",
     exploreAllVoices: "सभी आवाज़ें देखें →",
     moodLabel: "मूड (एहसास)",
     moodNeutral: "सादा",
@@ -3284,6 +3286,18 @@ function applyRecitationResultToOutputs({
     miniVoiceBadge.className = "hidden sm:inline-block text-[10px] font-mono text-[#9A3412] bg-[#F2E8DA] px-2 py-0.5 rounded border border-[#D6C7B2]";
   }
 
+  const flowBadge = document.getElementById("flowArcBadge");
+  const flowSummary = data.flow_plan_summary || meta.flow_plan_summary;
+  if (flowBadge) {
+    if (flowSummary && flowSummary.enabled) {
+      const arcPreview = Array.isArray(flowSummary.mood_arc) ? flowSummary.mood_arc.slice(0, 3).join("→") : "";
+      const tierTag = String(flowSummary.tier_used || "det").startsWith("gemini") ? "Gemini" : "Auto";
+      flowBadge.textContent = arcPreview ? `${tierTag}: ${arcPreview}` : `${tierTag}: ON (${flowSummary.segment_count || 1})`;
+    } else {
+      flowBadge.textContent = "Live Arc: OFF";
+    }
+  }
+
   if (outputCard) outputCard.classList.remove("hidden");
   renderStagePostThumbnail();
   window.MehfilCoverStudio?.renderCoverAndGridPreviews?.();
@@ -3339,6 +3353,7 @@ async function generateSpeech(bypassCache = true) {
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
       content_mode: currentContentMode || "poem",
+      auto_emotional_flow: Boolean(document.getElementById("autoEmotionalFlowToggle")?.checked ?? true),
       intro_story: introState.enabled ? introState : undefined,
       pronunciation_lexicon: (window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.getActivePronunciationLexicon === "function")
         ? window.MehfilPronunciationEngine.getActivePronunciationLexicon()
@@ -3742,6 +3757,7 @@ async function sampleRecitation() {
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
       content_mode: currentContentMode || "poem",
+      auto_emotional_flow: Boolean(document.getElementById("autoEmotionalFlowToggle")?.checked ?? true),
       intro_story: introState.enabled ? introState : undefined,
       pronunciation_lexicon: (window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.getActivePronunciationLexicon === "function")
         ? window.MehfilPronunciationEngine.getActivePronunciationLexicon()

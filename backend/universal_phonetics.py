@@ -21,6 +21,7 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 # Cache in-memory + per-path file IO locks
 _PRONUNCIATION_CACHE: Optional[Dict[str, str]] = None
+_ENGINE_SCOPED_CACHE: Optional[Dict[str, Dict[str, Dict[str, Any]]]] = None
 _PHONETICS_IO_LOCK = threading.RLock()
 _PATH_LOCKS_GUARD = threading.Lock()
 _PATH_LOCKS: Dict[str, threading.RLock] = {}
@@ -65,9 +66,10 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
 
 def invalidate_phonetic_caches() -> None:
     """Synchronizes in-memory pronunciation caches and cached previews after rules change."""
-    global _PRONUNCIATION_CACHE
+    global _PRONUNCIATION_CACHE, _ENGINE_SCOPED_CACHE
     with _PHONETICS_IO_LOCK:
         _PRONUNCIATION_CACHE = None
+        _ENGINE_SCOPED_CACHE = None
     try:
         from backend.phonetic_background import refresh_phonetic_ram_cache
 
@@ -100,19 +102,113 @@ def load_all_pronunciation_fixes() -> Dict[str, str]:
             except Exception as e:
                 print(f"⚠️ Warning loading jay_memory.json: {e}")
 
-        # 2. Load from standalone pronunciation_fixes.json if exists
+        # 2. Load from standalone pronunciation_fixes.json if exists (ignore metadata keys like __engine_scoped__)
         if PRONUNCIATION_FIXES_FILE.exists():
             try:
                 with open(PRONUNCIATION_FIXES_FILE, "r", encoding="utf-8") as f:
                     standalone = json.load(f)
                     if isinstance(standalone, dict):
                         for k, v in standalone.items():
-                            fixes[unicodedata.normalize("NFC", str(k).strip())] = unicodedata.normalize("NFC", str(v).strip())
+                            if str(k).startswith("__") or not isinstance(v, str):
+                                continue
+                            fixes[unicodedata.normalize("NFC", str(k).strip())] = unicodedata.normalize("NFC", v.strip())
             except Exception as e:
                 print(f"⚠️ Warning loading pronunciation_fixes.json: {e}")
 
         _PRONUNCIATION_CACHE = fixes
         return _PRONUNCIATION_CACHE
+
+
+def _read_raw_pronunciation_fixes_doc() -> Dict[str, Any]:
+    if PRONUNCIATION_FIXES_FILE.exists():
+        try:
+            with open(PRONUNCIATION_FIXES_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
+    return {}
+
+
+def load_all_engine_scoped_fixes() -> Dict[str, Dict[str, Dict[str, Any]]]:
+    """Loads Gemini Coach & owner-locked pronunciation rules partitioned by engine_group."""
+    global _ENGINE_SCOPED_CACHE
+    with _PHONETICS_IO_LOCK:
+        if _ENGINE_SCOPED_CACHE is not None:
+            return _ENGINE_SCOPED_CACHE
+        raw = _read_raw_pronunciation_fixes_doc()
+        scoped = raw.get("__engine_scoped__")
+        out: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        if isinstance(scoped, dict):
+            for eg, entries in scoped.items():
+                if not isinstance(entries, dict):
+                    continue
+                eg_key = str(eg).strip()
+                clean_entries: Dict[str, Dict[str, Any]] = {}
+                for word_k, rule_v in entries.items():
+                    wk = unicodedata.normalize("NFC", str(word_k or "").strip())
+                    if wk and isinstance(rule_v, dict):
+                        clean_entries[wk] = dict(rule_v)
+                out[eg_key] = clean_entries
+        _ENGINE_SCOPED_CACHE = out
+        return _ENGINE_SCOPED_CACHE
+
+
+def load_engine_scoped_fixes(engine_group: str) -> Dict[str, Dict[str, Any]]:
+    """Returns locked rules strictly for the requested engine_group (`hi-IN`, `ur-PK`, `en-IN`, `local-veena`, `local-clone`)."""
+    all_scoped = load_all_engine_scoped_fixes()
+    return dict(all_scoped.get(str(engine_group or "").strip(), {}))
+
+
+def save_engine_scoped_fix(
+    *,
+    engine_group: str,
+    word: str,
+    spoken: str,
+    mode: str = "nuqta",
+    ipa: str = "",
+    syllable_fallback: str = "",
+    meta: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Atomically locks an approved pronunciation fix strictly under `pronunciation_fixes.json['__engine_scoped__'][engine_group]`."""
+    global _ENGINE_SCOPED_CACHE
+    eg = str(engine_group or "").strip() or "hi-IN"
+    clean_word = unicodedata.normalize("NFC", str(word or "").strip())
+    clean_spoken = unicodedata.normalize("NFC", str(spoken or "").strip())
+    if not clean_word or not clean_spoken:
+        return {"success": False, "error": "Word and spoken pronunciation are required."}
+
+    with _PHONETICS_IO_LOCK, get_path_lock(PRONUNCIATION_FIXES_FILE):
+        raw_doc = _read_raw_pronunciation_fixes_doc()
+        scoped = raw_doc.get("__engine_scoped__")
+        if not isinstance(scoped, dict):
+            scoped = {}
+        eg_map = scoped.get(eg)
+        if not isinstance(eg_map, dict):
+            eg_map = {}
+
+        entry: Dict[str, Any] = {
+            "word": clean_word,
+            "spoken": clean_spoken,
+            "mode": str(mode or "nuqta").strip() or "nuqta",
+            "ipa": unicodedata.normalize("NFC", str(ipa or "").strip()),
+            "syllable_break": unicodedata.normalize("NFC", str(syllable_fallback or "").strip()),
+            "engine_group": eg,
+        }
+        if isinstance(meta, dict):
+            for mk, mv in meta.items():
+                if mk not in entry and mv is not None:
+                    entry[mk] = mv
+
+        eg_map[clean_word] = entry
+        scoped[eg] = eg_map
+        raw_doc["__engine_scoped__"] = scoped
+        _atomic_write_json(PRONUNCIATION_FIXES_FILE, raw_doc)
+        _ENGINE_SCOPED_CACHE = None
+
+    invalidate_phonetic_caches()
+    return {"success": True, "engine_group": eg, "word": clean_word, "rule": entry}
 
 
 def save_pronunciation_fix(word: str, pronunciation: str) -> Dict[str, Any]:
@@ -152,9 +248,13 @@ def save_pronunciation_fix(word: str, pronunciation: str) -> Dict[str, Any]:
         except Exception as e:
             print(f"⚠️ Could not update jay_memory.json: {e}")
 
-        # 2. Update standalone pronunciation_fixes.json atomically
+        # 2. Update standalone pronunciation_fixes.json atomically while preserving __engine_scoped__
         try:
-            _atomic_write_json(PRONUNCIATION_FIXES_FILE, fixes)
+            raw_doc = _read_raw_pronunciation_fixes_doc()
+            merged_doc = dict(fixes)
+            if isinstance(raw_doc.get("__engine_scoped__"), dict):
+                merged_doc["__engine_scoped__"] = raw_doc["__engine_scoped__"]
+            _atomic_write_json(PRONUNCIATION_FIXES_FILE, merged_doc)
         except Exception as e:
             print(f"⚠️ Could not update pronunciation_fixes.json: {e}")
 
@@ -201,9 +301,13 @@ def delete_pronunciation_fix(word: str) -> bool:
             except Exception as e:
                 print(f"⚠️ Could not remove pronunciation from jay_memory.json: {e}")
 
-        # Update pronunciation_fixes.json atomically
+        # Update pronunciation_fixes.json atomically while preserving __engine_scoped__
         try:
-            _atomic_write_json(PRONUNCIATION_FIXES_FILE, fixes)
+            raw_doc = _read_raw_pronunciation_fixes_doc()
+            merged_doc = dict(fixes)
+            if isinstance(raw_doc.get("__engine_scoped__"), dict):
+                merged_doc["__engine_scoped__"] = raw_doc["__engine_scoped__"]
+            _atomic_write_json(PRONUNCIATION_FIXES_FILE, merged_doc)
         except Exception as e:
             print(f"⚠️ Could not remove pronunciation from pronunciation_fixes.json: {e}")
 

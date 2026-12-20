@@ -7,8 +7,9 @@ import uuid
 import hashlib
 import asyncio
 import subprocess
+import unicodedata
 from pathlib import Path
-from typing import Optional, Tuple, Dict, Any, List
+from typing import Optional, Tuple, Dict, Any, List, Sequence
 import requests
 import edge_tts
 from pydub import AudioSegment
@@ -612,6 +613,8 @@ async def synthesize_single_pass(
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None,
     pause_scale: float = 1.00,
     content_mode: str = "auto",
+    flow_plan: Optional[Dict[str, Any]] = None,
+    engine_group: Optional[str] = None,
 ) -> Tuple[AudioSegment, List[AudioSegment], List[AudioSegment], List[Dict[str, str]], float]:
     """
     Renders one full recitation pass using the hard-wired voice profile & compiler,
@@ -630,7 +633,7 @@ async def synthesize_single_pass(
     even_segments: List[AudioSegment] = []
     all_applied_phonetics: List[Dict[str, str]] = []
     phonetic_total_ms = 0.0
-    last_pause_mult = compute_emotion_prosody(emotion_key, emotion_intensity).pause_mult
+    last_pause_mult = compute_emotion_prosody(emotion_key, emotion_intensity, engine_group=engine_group).pause_mult
 
     from backend.reader_accent import prepare_professional_reading
     from backend.voice_profiles import get_voice_acoustic_profile
@@ -652,6 +655,30 @@ async def synthesize_single_pass(
             if len(left_s) >= 18 and len(right_s) >= 14:
                 return left_s, right_s
         return None
+
+    def _split_punch_word_breath(clause_txt: str, punch_words: Sequence[str]) -> Optional[Tuple[str, str]]:
+        if not clause_txt or not punch_words or resolved_content_mode == "word":
+            return None
+        for pw in punch_words:
+            clean_pw = unicodedata.normalize("NFC", str(pw or "").strip())
+            if not clean_pw or "-" in clean_pw:
+                continue
+            pat = re.compile(rf"(?<![\u0900-\u097F\u0600-\u06FF\w\-]){re.escape(clean_pw)}(?![\u0900-\u097F\u0600-\u06FF\w\-])")
+            m = pat.search(clause_txt)
+            if m and m.start() >= 4:
+                left_s = clause_txt[:m.start()].strip()
+                right_s = clause_txt[m.start():].strip()
+                if len(left_s.split()) >= 2 and right_s:
+                    return left_s, right_s
+        return None
+
+    flow_segments: List[Dict[str, Any]] = (
+        list(flow_plan.get("segments") or [])
+        if isinstance(flow_plan, dict) and resolved_content_mode != "word"
+        else []
+    )
+    last_flow_seg: Optional[Dict[str, Any]] = None
+    pre_punch_ms = max(150, min(380, int(round(float(preset.get("pre_punchword_pause_ms", 230) or 230) * user_pause_scale))))
 
     synth_profile_info = voice_info
     if (
@@ -730,8 +757,14 @@ async def synthesize_single_pass(
                 continue
 
             hint_line = src_lines[phrase_idx] if use_paired_src else (source_script or "")
+            flow_seg = flow_segments[phrase_idx] if phrase_idx < len(flow_segments) else None
+            last_flow_seg = flow_seg
             phrase_idx += 1
             is_misra_e_sani = unit.get("is_misra_e_sani", False)
+
+            if flow_seg and int(flow_seg.get("pre_pause_ms") or 0) > 0:
+                pre_gap = max(120, min(950, int(round(int(flow_seg["pre_pause_ms"]) * user_pause_scale))))
+                assembled_audio = assembled_audio + AudioSegment.silent(duration=pre_gap, frame_rate=44100).set_channels(1)
 
             t_ph0 = time.perf_counter()
             unit_input_text = text
@@ -802,14 +835,20 @@ async def synthesize_single_pass(
                 base_pitch=v_pitch,
                 manual_speed=1.00,
                 manual_pitch=effective_pitch,
+                engine_group=engine_group,
             )
-            base_rate_mult = max(0.75, 1.0 + (base_prosody.final_rate / 100.0))
+            flow_rate_off = max(-8, min(6, int(flow_seg.get("rate_offset_pct", 0)))) if flow_seg else 0
+            flow_pitch_pct = max(-2.0, min(2.0, float(flow_seg.get("pitch_offset_pct", 0.0)))) if flow_seg else 0.0
+            flow_pitch_hz = max(-1, min(1, int(round(flow_pitch_pct * 0.55)))) if flow_seg else 0
+
+            base_rate_mult = max(0.75, 1.0 + ((base_prosody.final_rate + flow_rate_off) / 100.0))
             desired_rate_mult = max(0.68, min(1.42, base_rate_mult * line_effective_speed))
             edge_rate_pct = max(-22, min(22, int(round((desired_rate_mult - 1.0) * 100))))
             rate_str = f"{edge_rate_pct:+d}%"
             edge_rate_mult = max(0.5, 1.0 + (edge_rate_pct / 100.0))
             residual_atempo = round(desired_rate_mult / edge_rate_mult, 4)
-            pitch_str = base_prosody.pitch_str
+            clamped_pitch_val = max(-10, min(10, int(base_prosody.final_pitch) + flow_pitch_hz))
+            pitch_str = f"{clamped_pitch_val:+d}Hz"
             vol_str = getattr(base_prosody, "vol_str", "+0%")
             last_pause_mult = base_prosody.pause_mult
 
@@ -934,8 +973,15 @@ async def synthesize_single_pass(
                 breath_gap_ms = max(140, min(290, int(round(165 * user_pause_scale))))
                 phrase_audio = seg_a + AudioSegment.silent(duration=breath_gap_ms, frame_rate=44100).set_channels(1) + seg_b
             else:
-                phrase_audio = await _synth_clause_audio(prepared_text)
-                render_proof_logged = True
+                punch_halves = _split_punch_word_breath(prepared_text, (flow_seg or {}).get("punch_words") or [])
+                if punch_halves:
+                    seg_a = await _synth_clause_audio(punch_halves[0])
+                    render_proof_logged = True
+                    seg_b = await _synth_clause_audio(punch_halves[1])
+                    phrase_audio = seg_a + AudioSegment.silent(duration=pre_punch_ms, frame_rate=44100).set_channels(1) + seg_b
+                else:
+                    phrase_audio = await _synth_clause_audio(prepared_text)
+                    render_proof_logged = True
 
             phrase_audio = phrase_audio.set_frame_rate(44100).set_channels(1)
 
@@ -979,6 +1025,12 @@ async def synthesize_single_pass(
                     dur += float(jay_learned_style.get("sher_pause_ms", 1250) - jay_default_style.get("sher_pause_ms", 1250))
 
             dur = max(140, min(3600, int(round(dur * last_pause_mult * voice_waqfa_scale * learned_waqfa * user_pause_scale))))
+            if last_flow_seg and int(last_flow_seg.get("post_pause_ms") or 0) > 0:
+                flow_post = int(round(int(last_flow_seg["post_pause_ms"]) * user_pause_scale))
+                if pause_type in ("sher", "scene_break", "stanza"):
+                    dur = max(dur, min(3600, flow_post))
+                elif pause_type in ("misra", "sentence", "suspense", "quote_beat"):
+                    dur = max(180, min(1450, int(round((dur * 0.45) + (flow_post * 0.55)))))
             pause_seg = AudioSegment.silent(duration=dur, frame_rate=44100).set_channels(1)
             assembled_audio = assembled_audio + pause_seg
 
@@ -1014,6 +1066,7 @@ async def synthesize_shayari_pipeline(
     content_mode: str = "auto",
     return_dry_master: bool = False,
     skip_self_learning: bool = False,
+    auto_emotional_flow: bool = True,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Pure Neural Shayari Recitation Pipeline:
@@ -1255,6 +1308,11 @@ async def synthesize_shayari_pipeline(
     current_profile = get_voice_learned_profile(voice_key)
 
     resolved_emotion = resolve_emotion_key(emotion_key)
+    from backend.pronunciation_engine import resolve_engine_group
+    from backend.gemini_emotion_director import build_flow_plan_summary, direct_recitation_flow
+
+    engine_group = resolve_engine_group(voice_key, voice_info)
+    preset = get_emotion_profile(resolved_emotion, engine_group=engine_group)
     effective_speed = max(0.80, min(1.25, round(float(speed), 2)))
     effective_pitch = max(-5, min(5, int(round(pitch))))
     effective_pause_scale = max(0.55, min(1.80, round(float(pause_scale if pause_scale is not None else 1.00), 2)))
@@ -1274,6 +1332,7 @@ async def synthesize_shayari_pipeline(
         base_pitch=v_pitch,
         manual_speed=1.00,
         manual_pitch=effective_pitch,
+        engine_group=engine_group,
     )
     overall_desired_mult = max(0.68, min(1.42, max(0.75, 1.0 + (base_overall_prosody.final_rate / 100.0)) * effective_speed))
     overall_rate_pct = int(round((overall_desired_mult - 1.0) * 100))
@@ -1289,11 +1348,32 @@ async def synthesize_shayari_pipeline(
             "poem",
         )
 
+    flow_plan = None
+    flow_source_text = full_script or "\n".join(str(u.get("text") or "") for u in units if u.get("type") == "phrase")
+    if bool(auto_emotional_flow) and resolved_content_mode != "word" and flow_source_text.strip():
+        flow_plan = await asyncio.to_thread(
+            direct_recitation_flow,
+            text=flow_source_text,
+            selected_mood=resolved_emotion,
+            content_mode=resolved_content_mode,
+            voice_id=voice_key,
+        )
+    flow_plan_summary = build_flow_plan_summary(flow_plan) if flow_plan else {
+        "enabled": False,
+        "detected_format": resolved_content_mode,
+        "selected_mood": resolved_emotion,
+        "engine_group": engine_group,
+        "tier_used": "off",
+        "segment_count": sum(1 for u in units if u.get("type") == "phrase"),
+        "mood_arc": [],
+    }
+
     playback_meta = {
         "voice_rendered": f"{voice_info.get('name', actual_voice)}",
         "voice_id": canonical_vid,
         "actual_voice": actual_voice,
         "engine_used": effective_engine_log,
+        "engine_group": engine_group,
         "requested_voice": voice_key,
         "reciter_style": effective_style,
         "speed": effective_speed,
@@ -1304,6 +1384,8 @@ async def synthesize_shayari_pipeline(
         "script_routing": script_routing,
         "script_mode": script_mode,
         "content_mode": resolved_content_mode,
+        "auto_emotional_flow": bool(auto_emotional_flow),
+        "flow_plan_summary": flow_plan_summary,
         "soundscape_id": effective_soundscape or "none",
         "soundscape_volume": effective_volume,
         "auto_duck": effective_duck,
@@ -1331,6 +1413,8 @@ async def synthesize_shayari_pipeline(
         pronunciation_lexicon=pronunciation_lexicon,
         pause_scale=effective_pause_scale,
         content_mode=resolved_content_mode,
+        flow_plan=flow_plan,
+        engine_group=engine_group,
     )
 
     # De-duplicate applied phonetics
@@ -1420,7 +1504,8 @@ async def synthesize_shayari_pipeline(
         emotion_key=emotion_key,
         intensity_key=emotion_intensity,
         is_cloned=is_cloned_voice,
-        pitch_delta_hz=base_overall_prosody.final_pitch
+        pitch_delta_hz=base_overall_prosody.final_pitch,
+        engine_group=engine_group,
     )
 
     if return_dry_master:
@@ -1490,6 +1575,7 @@ async def synthesize_dual_voice_master(
     protected_terms: Optional[List[str]] = None,
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None,
     content_mode: str = "auto",
+    auto_emotional_flow: bool = True,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Dual-Voice Intro Story + Shayari Seamless Audio Master Pipeline:
@@ -1549,6 +1635,7 @@ async def synthesize_dual_voice_master(
         content_mode="story",
         return_dry_master=True,
         skip_self_learning=True,
+        auto_emotional_flow=bool(auto_emotional_flow),
     )
 
     _, _, _, meta_v2 = await synthesize_shayari_pipeline(
@@ -1574,6 +1661,7 @@ async def synthesize_dual_voice_master(
         content_mode=content_mode,
         return_dry_master=True,
         skip_self_learning=False,
+        auto_emotional_flow=bool(auto_emotional_flow),
     )
 
     v1_seg: AudioSegment = meta_v1.pop("_dry_audio_segment").set_frame_rate(44100).set_channels(1)

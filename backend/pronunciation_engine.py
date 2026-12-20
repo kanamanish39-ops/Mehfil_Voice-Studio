@@ -77,7 +77,26 @@ def _nfc(text: Any) -> str:
 
 def _is_urdu_voice(voice_id: str) -> bool:
     vid = str(voice_id or "").strip().lower()
-    return vid.startswith("ur-") or "urdu" in vid
+    return vid.startswith("ur-") or "urdu" in vid or any(k in vid for k in ("kabir", "salman", "gul", "uzma"))
+
+
+def resolve_engine_group(voice_id: str = "", voice_meta: Optional[Dict[str, Any]] = None) -> str:
+    """Maps any Mehfil voice ID or metadata to its isolated phonetic/emotion engine group."""
+    vid = str(voice_id or "").strip().lower()
+    meta = voice_meta if isinstance(voice_meta, dict) else {}
+    eng = str(meta.get("engine") or "").strip().lower()
+
+    if meta.get("use_xtts") or meta.get("is_cloned") or eng in ("xtts-v2-clone", "cloud_clone", "local_indicf5", "local_chatterbox", "elevenlabs", "cartesia", "remote_gpu"):
+        return "local-clone"
+    if eng in ("local_veena", "local_svara") or vid.startswith(("veena-", "svara-")) or vid in ("kavya", "agastya", "maitri", "vinaya"):
+        return "local-veena"
+    if vid.startswith(("custom_", "clone_")) or "arjun" in vid:
+        return "local-clone"
+    if vid.startswith("ur-") or "urdu" in vid or any(k in vid for k in ("kabir", "salman", "gul", "uzma")):
+        return "ur-PK"
+    if vid.startswith("en-in") or any(k in vid for k in ("aarav", "ananya", "neerja", "prabhat")):
+        return "en-IN"
+    return "hi-IN"
 
 
 def _is_devanagari(text: str) -> bool:
@@ -252,10 +271,39 @@ def _build_rule_table(
                             soft_breath_after=soft_breath,
                         )
 
-    # 3: Built-in POETIC_PRONUNCIATION_SEED + Smooth Izafat rules
+    # 3: Engine-scoped approved Gemini Coach rules (strictly isolated by engine_group — zero cross-script bleed)
+    engine_group = resolve_engine_group(vid)
+    try:
+        from backend.universal_phonetics import load_engine_scoped_fixes
+        scoped_rules = load_engine_scoped_fixes(engine_group)
+        for word_key, rule_info in scoped_rules.items():
+            if not isinstance(rule_info, dict):
+                continue
+            sp_val = _nfc(rule_info.get("spoken") or rule_info.get("suggested_override") or "")
+            if not sp_val:
+                continue
+            if urdu_voice and _is_devanagari(sp_val):
+                continue
+            r_mode = _nfc(rule_info.get("mode") or "nuqta")
+            r_syl = _nfc(rule_info.get("syllable_break") or rule_info.get("syllableBreakFallback") or "")
+            r_ipa = _nfc(rule_info.get("ipa") or "")
+            register(
+                word_key,
+                sp_val,
+                f"gemini_locked_{engine_group}",
+                3,
+                mode=r_mode,
+                syllable_fallback=r_syl,
+                ipa=r_ipa,
+                soft_breath_after=(r_mode == "soft_breath"),
+            )
+    except Exception:
+        pass
+
+    # 4: Built-in POETIC_PRONUNCIATION_SEED + Smooth Izafat rules
     if include_curated_defaults and not urdu_voice:
         for rule in CURATED_IZAFAT_RULES:
-            register(rule["match"], rule["spokenHindi"], "curated_izafat", 3, mode="nuqta")
+            register(rule["match"], rule["spokenHindi"], "curated_izafat", 4, mode="nuqta")
 
         for seed in POETIC_PRONUNCIATION_SEED:
             seed_keys: List[str] = []
@@ -272,7 +320,7 @@ def _build_rule_table(
                     k,
                     seed["spokenHindi"],
                     f"seed_{seed['category']}",
-                    3,
+                    4,
                     mode="soft_breath" if seed.get("softBreathAfter") else "nuqta",
                     syllable_fallback=seed.get("syllableBreakFallback", ""),
                     ipa=seed.get("ipa", ""),

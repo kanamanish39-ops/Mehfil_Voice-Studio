@@ -2218,3 +2218,63 @@ dialog::backdrop {
   color: #FFFDF8;
   border-color: #6D260C;
 }
+
+/* Auto Emotional Flow Accessible Switch & Owner Gemini Coach Drawer */
+input[type="checkbox"][switch] {
+  accent-color: #8C3515;
+  margin: 0;
+  cursor: pointer;
+}
+
+input[type="checkbox"][switch]:focus-visible {
+  outline: 3px solid #8C3515;
+  outline-offset: 4px;
+}
+
+.flow-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: 0.65rem;
+  background: rgba(255, 253, 248, 0.72);
+  border: 1px solid #C9A370;
+}
+
+.coach-owner-drawer {
+  background: linear-gradient(180deg, rgba(255, 253, 248, 0.96), rgba(244, 230, 204, 0.92));
+  border: 1.5px solid #B45309;
+  border-radius: 0.9rem;
+  padding: 0.75rem;
+  space-y: 0.55rem;
+}
+
+.coach-pending-item {
+  background: #FFFDF8;
+  border: 1px solid #C9A370;
+  border-radius: 0.7rem;
+  padding: 0.55rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.coach-mini-btn {
+  min-block-size: 32px;
+  padding: 0.2rem 0.55rem;
+  border-radius: 0.5rem;
+  border: 1px solid #C9A370;
+  background: #FFFDF8;
+  color: #4C3525;
+  font-size: 11px;
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.coach-mini-btn--lock {
+  background: #8C3515;
+  color: #FFFDF8;
+  border-color: #6D260C;
+}

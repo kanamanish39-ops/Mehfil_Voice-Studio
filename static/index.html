@@ -19,7 +19,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=16.2">
+  <link rel="stylesheet" href="/static/style.css?v=16.3">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -578,6 +578,13 @@
           <div class="content-mode-bar" role="group" aria-label="Recitation Format Mode">
             <button type="button" id="contentModeBtn-poem" data-content-mode="poem" onclick="setContentMode('poem')" aria-pressed="true" data-i18n="modePoem" class="content-mode-btn is-active">Poem</button>
             <button type="button" id="contentModeBtn-story" data-content-mode="story" onclick="setContentMode('story')" aria-pressed="false" data-i18n="modeStory" class="content-mode-btn">Story</button>
+          </div>
+          <div class="flow-toggle-row mt-1.5">
+            <label for="autoEmotionalFlowToggle" class="flex items-center gap-2 text-[11px] font-mono font-semibold text-[#4C3525] cursor-pointer select-none">
+              <input id="autoEmotionalFlowToggle" type="checkbox" switch checked class="w-4 h-4">
+              <span data-i18n="autoEmotionalFlowLabel">Auto Emotional Flow</span>
+            </label>
+            <span id="flowArcBadge" class="text-[10px] font-mono font-semibold text-[#8C3515] truncate max-w-[140px]">Live Arc: ON</span>
           </div>
         </div>
 
@@ -1493,6 +1500,37 @@
         <div id="calPhonemePills" class="flex items-center gap-1.5 flex-wrap" aria-label="Detected phonemes tested in calibration paragraph"></div>
       </div>
 
+      <!-- Owner-Only Gemini Voice Coach & Emotion Calibration Drawer -->
+      <section id="geminiCoachDrawer" class="hidden coach-owner-drawer space-y-2.5" aria-label="Owner Gemini Voice Coach">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-mono font-bold uppercase tracking-wider text-[#6D260C]">🧠 Gemini Coach (Owner)</span>
+            <span id="coachStatusBadges" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#FFFDF8] border border-[#C9A370] text-[#4C3525]">Loading...</span>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" id="coachScriptBatchBtn" class="coach-mini-btn coach-mini-btn--lock">🎯 Coach Current Script</button>
+          </div>
+        </div>
+        <p id="coachReadonlyNote" class="hidden text-[11px] font-mono text-[#9A3412] bg-[#FFFDF8] border border-[#9A3412]/40 rounded-lg px-2.5 py-1.5 m-0">
+          Serverless Vercel FS is read-only — run bulk updates locally via <code>python -B scripts/train_agents_with_gemini.py</code> and push.
+        </p>
+        <p id="coachStatusMsg" class="hidden text-[11px] font-mono text-[#6D260C] m-0" role="status" aria-live="polite"></p>
+        <div class="space-y-1.5">
+          <div class="text-[10px] font-mono font-bold uppercase tracking-wider text-[#785D46]">Pending Pronunciation Fixes</div>
+          <div id="coachPendingQueue" class="space-y-1.5 max-h-52 overflow-y-auto custom-scrollbar"></div>
+        </div>
+        <div id="coachEmotionPanel" class="pt-2 border-t border-[#C9A370]/65 space-y-1.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-[#785D46]">Emotion Engine Calibration</span>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <button type="button" id="coachCalibrateMoodBtn" class="coach-mini-btn">🎛️ Calibrate Selected Mood</button>
+              <button type="button" id="coachResetMoodBtn" class="coach-mini-btn">↺ Reset Mood to Baseline</button>
+            </div>
+          </div>
+          <div id="coachCalibratedBadges" class="flex items-center gap-1.5 flex-wrap text-[10px] font-mono text-[#4C3525]"></div>
+        </div>
+      </section>
+
       <div class="flex items-center gap-2 flex-wrap">
         <label for="pronBankSearchInput" class="sr-only">Search taught pronunciations</label>
         <input type="search" id="pronBankSearchInput" autofocus placeholder="Search Hindi, Urdu, Hinglish, or spoken override..."
@@ -1514,12 +1552,12 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=16.4"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=16.5"></script>
   <script defer src="/static/voice_clone_studio.js?v=1.0"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
   <script defer src="/static/editor_keyboard_ime.js?v=1.9"></script>
-  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=1.6"></script>
+  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=1.7"></script>
   <script defer fetchpriority="low" src="/static/publish_ui.js?v=2.4"></script>
 </body>
 </html>

@@ -12,12 +12,30 @@ Controls the complete poetic reciting method across 6 modes
 """
 
 import io
+import json
 import math
+import os
 import re
 import subprocess
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, NamedTuple, List
 from pydub import AudioSegment
+
+from backend.config import DATA_DIR
+
+EMOTION_CALIBRATION_FILE = DATA_DIR / "emotion_calibration.json"
+
+TONE_LOCK_BOUNDS: Dict[str, Tuple[float, float]] = {
+    "rate_delta_pct": (-12.0, 8.0),
+    "pitch_delta_pct": (-2.0, 2.0),
+    "oola_sani_pause_ms": (300.0, 900.0),
+    "couplet_waqfa_ms": (650.0, 1400.0),
+    "pre_punchword_pause_ms": (150.0, 380.0),
+    "dsp_warmth_db": (-2.0, 2.5),
+}
+
+_CAL_CACHE_KEY: Optional[Tuple[str, int, int]] = None
+_CAL_CACHE_DATA: Dict[str, Any] = {"version": 1, "updated_at": 0.0, "calibrations": {}}
 
 AUDIO_EXTS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"}
 
@@ -353,10 +371,87 @@ def resolve_emotion_key(emotion: Optional[str]) -> str:
     return "neutral"
 
 
-def get_emotion_profile(emotion: Optional[str]) -> Dict[str, Any]:
-    """Retrieves full profile dictionary for given emotion."""
+def clamp_tone_locked_calibration(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Enforces strict Tone-Lock bounds so calibration never warps or drifts any voice."""
+    src = raw if isinstance(raw, dict) else {}
+
+    def _c(key: str, default: float) -> float:
+        lo, hi = TONE_LOCK_BOUNDS[key]
+        try:
+            val = float(src.get(key, default))
+        except (TypeError, ValueError):
+            val = float(default)
+        return max(lo, min(hi, val))
+
+    return {
+        "rate_delta_pct": int(round(_c("rate_delta_pct", 0.0))),
+        "pitch_delta_pct": round(_c("pitch_delta_pct", 0.0), 2),
+        "oola_sani_pause_ms": int(round(_c("oola_sani_pause_ms", 520.0))),
+        "couplet_waqfa_ms": int(round(_c("couplet_waqfa_ms", 1150.0))),
+        "pre_punchword_pause_ms": int(round(_c("pre_punchword_pause_ms", 230.0))),
+        "dsp_warmth_db": round(_c("dsp_warmth_db", 0.0), 2),
+    }
+
+
+def invalidate_emotion_calibration_cache() -> None:
+    global _CAL_CACHE_KEY
+    _CAL_CACHE_KEY = None
+
+
+def load_emotion_calibrations(cal_path: Optional[Path] = None) -> Dict[str, Any]:
+    """Lazily loads calibrated mood refinements from `data/emotion_calibration.json` by mtime."""
+    global _CAL_CACHE_KEY, _CAL_CACHE_DATA
+    target = cal_path or EMOTION_CALIBRATION_FILE
+    if not target.exists():
+        return {"version": 1, "updated_at": 0.0, "calibrations": {}}
+    try:
+        st = target.stat()
+        key = (str(target.resolve()), int(st.st_mtime_ns), int(st.st_size))
+        if cal_path is None and _CAL_CACHE_KEY == key:
+            return _CAL_CACHE_DATA
+        with open(target, "r", encoding="utf-8") as fh:
+            parsed = json.load(fh)
+        if not isinstance(parsed, dict):
+            parsed = {}
+        cals = parsed.get("calibrations")
+        if not isinstance(cals, dict):
+            cals = {}
+        clean_doc = {
+            "version": int(parsed.get("version", 1) or 1),
+            "updated_at": float(parsed.get("updated_at", 0.0) or 0.0),
+            "calibrations": cals,
+        }
+        if cal_path is None:
+            _CAL_CACHE_KEY = key
+            _CAL_CACHE_DATA = clean_doc
+        return clean_doc
+    except Exception:
+        return {"version": 1, "updated_at": 0.0, "calibrations": {}}
+
+
+def get_emotion_profile(emotion: Optional[str], engine_group: Optional[str] = None) -> Dict[str, Any]:
+    """Retrieves full profile dictionary for given emotion, overlaying calibrated refinements if saved."""
     key = resolve_emotion_key(emotion)
-    return EMOTION_PROFILES.get(key, EMOTION_PROFILES["neutral"]).copy()
+    prof = EMOTION_PROFILES.get(key, EMOTION_PROFILES["neutral"]).copy()
+    if engine_group:
+        doc = load_emotion_calibrations()
+        cals = doc.get("calibrations") or {}
+        eg_map = cals.get(str(engine_group).strip()) or {}
+        ov = eg_map.get(key)
+        if isinstance(ov, dict):
+            clamped = clamp_tone_locked_calibration(ov)
+            prof["rate"] = int(prof.get("rate", 0)) + clamped["rate_delta_pct"]
+            # Map +/-2.0% pitch delta cleanly inside [-2, +2] Hz so voice timbre stays locked
+            pitch_nudge_hz = max(-2, min(2, int(round(clamped["pitch_delta_pct"]))))
+            prof["pitch"] = int(prof.get("pitch", 0)) + pitch_nudge_hz
+            prof["misra_pause_ms"] = clamped["oola_sani_pause_ms"]
+            prof["sher_pause_ms"] = clamped["couplet_waqfa_ms"]
+            prof["pre_punchword_pause_ms"] = clamped["pre_punchword_pause_ms"]
+            new_gain = round(float(prof.get("post_gain", 0.0)) + clamped["dsp_warmth_db"], 2)
+            prof["post_gain"] = max(-5.5, min(2.5, new_gain))
+            prof["gain_db"] = prof["post_gain"]
+            prof["_calibrated_overlay"] = clamped
+    return prof
 
 
 def get_emotion_sample_line(emotion: Optional[str]) -> str:
@@ -473,7 +568,8 @@ def compute_emotion_prosody(
     base_rate: int = 0,
     base_pitch: int = 0,
     manual_speed: Optional[float] = None,
-    manual_pitch: Optional[int] = None
+    manual_pitch: Optional[int] = None,
+    engine_group: Optional[str] = None,
 ) -> EmotionProsodyResult:
     """
     Computes calibrated Edge-TTS & XTTS-v2 prosody with intensity scaling,
@@ -484,7 +580,7 @@ def compute_emotion_prosody(
     - XTTS-v2 speed:   [0.88, 1.18]
     - XTTS-v2 temp:    [0.48, 0.74]
     """
-    prof = get_emotion_profile(emotion_key)
+    prof = get_emotion_profile(emotion_key, engine_group=engine_group)
     intensity_scale = EMOTION_INTENSITY_SCALES.get((intensity_key or "balanced").lower(), 1.0)
 
     # Separate couplet contour: Line 1 (Misra-e-Oola setup) vs Line 2 (Misra-e-Sani landing)
@@ -604,7 +700,8 @@ def apply_emotion_dsp(
     emotion_key: str,
     intensity_key: str = "balanced",
     is_cloned: bool = False,
-    pitch_delta_hz: int = 0
+    pitch_delta_hz: int = 0,
+    engine_group: Optional[str] = None,
 ) -> AudioSegment:
     """
     Applies Per-Emotion Acoustic Coloration + Post-Normalization Relative Gain
@@ -612,7 +709,7 @@ def apply_emotion_dsp(
     Zero phase distortion, zero time-stretching, and zero robotic artifacts
     (pitch is synthesized with 100% neural fidelity by Edge-TTS SSML).
     """
-    prof = get_emotion_profile(emotion_key)
+    prof = get_emotion_profile(emotion_key, engine_group=engine_group)
     eq_name = prof.get("eq", "none")
     intensity_scale = EMOTION_INTENSITY_SCALES.get(intensity_key.lower(), 1.0)
     post_gain = round(prof.get("post_gain", 0.0) * intensity_scale, 2)

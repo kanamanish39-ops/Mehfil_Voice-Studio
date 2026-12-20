@@ -31,6 +31,8 @@ scratch/
 !.env.example
 .agent/
 scripts/rollback.ps1
+scripts/train_agents_with_gemini.py
+data/.coach_cli_checkpoint.json
 run_server.bat
 pyrefly.toml
 README.md
