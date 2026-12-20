@@ -248,7 +248,10 @@ def mix_voice_with_soundscape(
     soundscape_id: Optional[str] = "khamoshi",
     bgm_volume_pct: float = 45.0,
     is_sample: bool = False,
-    auto_duck: bool = True
+    auto_duck: bool = True,
+    custom_intro_ms: Optional[int] = None,
+    custom_outro_ms: Optional[int] = None,
+    custom_intro_fade_ms: Optional[int] = None,
 ) -> Tuple[AudioSegment, Dict[str, Any]]:
     """
     Applies professional dynamic auto-ducking BGM mixing:
@@ -334,8 +337,13 @@ def mix_voice_with_soundscape(
     raw_bgm = raw_bgm.set_frame_rate(44100).set_channels(2)
     voice_audio = voice_audio.set_frame_rate(44100).set_channels(2)
 
-    # 1. Poetic padding: Intro & Outro margins
-    if is_sample:
+    # 1. Poetic padding: Intro & Outro margins (supports exact timeline override for Dual-Voice Master)
+    if custom_intro_ms is not None or custom_outro_ms is not None:
+        intro_ms = max(0, int(custom_intro_ms if custom_intro_ms is not None else 0))
+        outro_ms = max(0, int(custom_outro_ms if custom_outro_ms is not None else 900))
+        intro_fade_ms = max(0, int(custom_intro_fade_ms if custom_intro_fade_ms is not None else 350))
+        outro_fade_ms = min(max(300, outro_ms), 1400)
+    elif is_sample:
         intro_ms = 600
         outro_ms = 1200
         intro_fade_ms = 500

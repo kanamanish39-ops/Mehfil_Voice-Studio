@@ -1,9 +1,13 @@
 """
 Mehfil Voice Studio - Local & Serverless CPU-Fast .MP4 Reel Exporter
 ===================================================================
-Renders 1080x1920 24fps H.264/AAC vertical Reels (superfast + faststart)
-for Instagram Reels, YouTube Shorts, and Facebook Reels using FFmpeg, with
-optional synchronized waveform overlay and Cloudflare R2 media staging.
+Renders 1080x1920 24fps H.264/AAC vertical Reels (Zero-Black Frame 0 + faststart)
+for Instagram Reels, YouTube Shorts, WhatsApp, and Facebook Reels using FFmpeg:
+  - Supports single Shayari Card, Cover -> Shayari (2-card), and
+    Cover -> Intro Story -> Shayari (3-card synchronized Dual-Voice choreography).
+  - Never calls `ffprobe` or `-fps_mode`; stages temporary files in TemporaryDirectory.
+  - Enforces magic-byte validation, EXIF stripping, sRGB 1080x1920 resize, and
+    mean luminance > 15 check on Frame 0 Cover Page.
 """
 
 from __future__ import annotations
@@ -13,20 +17,22 @@ import binascii
 import io
 import re
 import subprocess
+import tempfile
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from backend.config import EXPORTS_DIR, FFMPEG_PATH, OUTPUT_STATIC_DIR, STATIC_DIR
 
 OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
 _HEX_COLOR_RE = re.compile(r"^#([0-9a-fA-F]{6})$")
-_MAX_FRAME_BYTES = 20 * 1024 * 1024  # 20 MB guard
+_MAX_FRAME_BYTES = 16 * 1024 * 1024
+MAX_COVER_IMAGE_BYTES = int(3.5 * 1024 * 1024)  # 3.5 MB Vercel-safe ceiling
 
 
 def _sanitize_ffmpeg_color(accent_color: str | None) -> str:
@@ -38,11 +44,43 @@ def _sanitize_ffmpeg_color(accent_color: str | None) -> str:
     return f"0x{match.group(1).upper()}"
 
 
-def _decode_frame_data_url(frame_data_url: str, target_png: Path) -> None:
-    """Validates and decodes a base64 image data URL into a crisp 1080x1920 RGB PNG file."""
+def _is_valid_image_magic(img_bytes: bytes) -> bool:
+    """Validates JPEG, PNG, or WEBP magic headers before Pillow decoding."""
+    if len(img_bytes) < 12:
+        return False
+    if img_bytes[:3] == b"\xff\xd8\xff":
+        return True
+    if img_bytes[:8] == b"\x89PNG\r\n\x1a\n":
+        return True
+    if img_bytes[:4] == b"RIFF" and img_bytes[8:12] == b"WEBP":
+        return True
+    return False
+
+
+def compute_image_mean_luma(rgb_img: Image.Image) -> float:
+    """Computes fast Pillow histogram mean luma (0-255) with zero NumPy overhead."""
+    gray = rgb_img.convert("L")
+    hist = gray.histogram()
+    total = max(1, rgb_img.width * rgb_img.height)
+    return round(sum(val * cnt for val, cnt in enumerate(hist)) / total, 2)
+
+
+def _decode_frame_data_url(
+    frame_data_url: str,
+    target_path: Path,
+    *,
+    max_bytes: int = _MAX_FRAME_BYTES,
+    min_mean_luma: Optional[float] = None,
+    output_format: str = "PNG",
+) -> Tuple[float, bytes]:
+    """
+    Validates magic bytes & payload cap, strips EXIF/GPS metadata, normalizes to
+    1080x1920 sRGB, verifies brightness threshold (if requested), saves image, and returns
+    (mean_luma, encoded_bytes).
+    """
     raw_url = (frame_data_url or "").strip()
     if not raw_url:
-        raise ValueError("Missing frame_data_url for Reel export.")
+        raise ValueError("Missing image frame payload for Reel export.")
 
     if "," in raw_url and raw_url.lower().startswith("data:image/"):
         _, b64_payload = raw_url.split(",", 1)
@@ -54,23 +92,50 @@ def _decode_frame_data_url(frame_data_url: str, target_png: Path) -> None:
     except (binascii.Error, ValueError) as exc:
         raise ValueError(f"Invalid base64 image frame data: {exc}") from exc
 
-    if not img_bytes or len(img_bytes) > _MAX_FRAME_BYTES:
-        raise ValueError("Decoded image frame is empty or exceeds 20 MB limit.")
+    if not img_bytes:
+        raise ValueError("Decoded image frame is empty.")
+    if len(img_bytes) > max_bytes:
+        mb = round(max_bytes / (1024 * 1024), 1)
+        raise ValueError(f"Image payload exceeds {mb} MB limit.")
+    if not _is_valid_image_magic(img_bytes):
+        raise ValueError("Invalid image file signature (expected JPEG, PNG, or WEBP).")
 
     try:
-        with Image.open(io.BytesIO(img_bytes)) as img:
-            rgb_img = img.convert("RGB")
-            if rgb_img.size != (1080, 1920):
-                rgb_img = rgb_img.resize((1080, 1920), Image.Resampling.LANCZOS)
-            rgb_img.save(str(target_png), format="PNG", optimize=False)
+        with Image.open(io.BytesIO(img_bytes)) as src:
+            transposed = ImageOps.exif_transpose(src)
+            rgb_src = transposed.convert("RGB")
+            # Copy pixel data into fresh sRGB Image to strip EXIF/ICC/GPS metadata completely
+            clean_img = Image.new("RGB", rgb_src.size)
+            clean_img.paste(rgb_src)
+            if clean_img.size != (1080, 1920):
+                clean_img = clean_img.resize((1080, 1920), Image.Resampling.LANCZOS)
+
+            mean_luma = compute_image_mean_luma(clean_img)
+            if min_mean_luma is not None and mean_luma <= float(min_mean_luma):
+                raise ValueError(
+                    f"Cover frame is too dark (mean luma={mean_luma:.1f} <= {min_mean_luma:.1f}); "
+                    "choose a brighter Cover theme or upload a brighter cover image."
+                )
+
+            buf = io.BytesIO()
+            fmt = "JPEG" if output_format.upper() == "JPEG" else "PNG"
+            if fmt == "JPEG":
+                clean_img.save(buf, format="JPEG", quality=92, optimize=True, progressive=True)
+            else:
+                clean_img.save(buf, format="PNG", optimize=False)
+            out_bytes = buf.getvalue()
+            target_path.write_bytes(out_bytes)
+            return mean_luma, out_bytes
+    except ValueError:
+        raise
     except Exception as exc:
         raise ValueError(f"Could not decode image frame as PNG/JPEG/WEBP: {exc}") from exc
 
 
-def _resolve_audio_path(audio_url: str) -> tuple[Path, bool]:
+def _resolve_audio_path(audio_url: str, scratch_dir: Path) -> Tuple[Path, bool]:
     """
     Safely maps /static/output/..., /exports/..., or trusted Cloudflare R2 HTTPS URL
-    to a local audio file on disk. Returns (path, is_temp_download).
+    to a local audio file. Any R2 download lands strictly inside `scratch_dir`.
     """
     raw = (audio_url or "").strip()
     if not raw:
@@ -85,7 +150,7 @@ def _resolve_audio_path(audio_url: str) -> tuple[Path, bool]:
         resp = requests.get(raw, timeout=30)
         if resp.status_code != 200 or len(resp.content) < 128:
             raise FileNotFoundError("Staged audio file could not be retrieved from Cloudflare R2.")
-        tmp_audio = EXPORTS_DIR / f"_tmp_r2_audio_{uuid.uuid4().hex[:10]}.mp3"
+        tmp_audio = scratch_dir / f"r2_audio_{uuid.uuid4().hex[:10]}.mp3"
         tmp_audio.write_bytes(resp.content)
         return tmp_audio, True
 
@@ -106,9 +171,34 @@ def _resolve_audio_path(audio_url: str) -> tuple[Path, bool]:
     raise FileNotFoundError(f"Master audio file '{safe_name}' not found on server. Please recite again.")
 
 
+def _measure_audio_duration_pcm(ffmpeg_bin: str, audio_path: Path) -> float:
+    """Computes exact audio duration from FFmpeg s16le PCM pipe byte length (ZERO ffprobe)."""
+    pcm_proc = subprocess.run(
+        [
+            ffmpeg_bin,
+            "-v", "error",
+            "-i", str(audio_path),
+            "-ar", "22050",
+            "-ac", "1",
+            "-c:a", "pcm_s16le",
+            "-f", "s16le",
+            "pipe:1",
+        ],
+        capture_output=True,
+        timeout=25,
+    )
+    if pcm_proc.returncode == 0 and len(pcm_proc.stdout) >= 4410:
+        return max(0.5, round(len(pcm_proc.stdout) / float(22050 * 1 * 2), 3))
+
+    from pydub import AudioSegment
+    return max(0.5, float(len(AudioSegment.from_file(str(audio_path)))) / 1000.0)
+
+
 def _cleanup_old_reels(max_age_seconds: int = 3600) -> None:
     now = time.time()
     for directory in (OUTPUT_STATIC_DIR, EXPORTS_DIR):
+        if not directory.is_dir():
+            continue
         for pat in ("reel_*.mp4", "*.mp3", "*.mp4"):
             for p in directory.glob(pat):
                 if p.is_file():
@@ -119,6 +209,63 @@ def _cleanup_old_reels(max_age_seconds: int = 3600) -> None:
                         pass
 
 
+def _parse_timeline_bounds(
+    timeline: Optional[Dict[str, Any]],
+    audio_dur_sec: float,
+    has_intro_card: bool,
+) -> Dict[str, float]:
+    """Computes safe bounded card cutpoints anchored strictly within `audio_dur_sec`."""
+    tl = timeline if isinstance(timeline, dict) else {}
+    cover_end = float(tl.get("cover_end_sec") or 0.40)
+    cover_end = max(0.35, min(1.20, min(cover_end, max(0.35, audio_dur_sec * 0.20))))
+
+    if not has_intro_card or audio_dur_sec <= cover_end + 1.80:
+        return {
+            "cover_end_sec": round(cover_end, 3),
+            "intro_end_sec": round(cover_end, 3),
+            "poem_start_sec": round(cover_end, 3),
+        }
+
+    raw_intro_end = float(tl.get("intro_end_sec") or (cover_end + max(2.0, min(10.0, audio_dur_sec * 0.42))))
+    raw_poem_start = float(tl.get("poem_start_sec") or (raw_intro_end + 1.20))
+
+    intro_end = max(cover_end + 0.60, min(audio_dur_sec - 1.00, raw_intro_end))
+    poem_start = max(intro_end + 0.35, min(audio_dur_sec - 0.50, raw_poem_start))
+    return {
+        "cover_end_sec": round(cover_end, 3),
+        "intro_end_sec": round(intro_end, 3),
+        "poem_start_sec": round(poem_start, 3),
+    }
+
+
+def _social_ffmpeg_encoding_args(audio_dur_sec: float) -> List[str]:
+    """Universal Instagram/Facebook/YouTube compliant H.264/AAC flags (ZERO -fps_mode)."""
+    return [
+        "-c:v", "libx264",
+        "-profile:v", "high",
+        "-level", "4.1",
+        "-pix_fmt", "yuv420p",
+        "-r", "24",
+        "-g", "48",
+        "-keyint_min", "48",
+        "-sc_threshold", "0",
+        "-flags", "+cgop",
+        "-force_key_frames", "expr:eq(n,0)",
+        "-preset", "superfast",
+        "-crf", "20",
+        "-maxrate", "10M",
+        "-bufsize", "20M",
+        "-c:a", "aac",
+        "-b:a", "128k",
+        "-ar", "48000",
+        "-ac", "2",
+        "-movflags", "+faststart",
+        "-use_editlist", "0",
+        "-t", f"{audio_dur_sec:.3f}",
+        "-shortest",
+    ]
+
+
 def export_reel_mp4(
     *,
     frame_data_url: str,
@@ -127,76 +274,191 @@ def export_reel_mp4(
     include_waveform: bool = True,
     seamless_loop: bool = False,
     owner_user_id: str | None = None,
+    cover_image_b64: Optional[str] = None,
+    intro_card_b64: Optional[str] = None,
+    timeline: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
-    Combines a 1080x1920 canvas PNG frame with mastered 44.1kHz speech+BGM audio into a
-    30fps H.264/AAC .mp4 Reel suitable for Instagram Reels, YouTube Shorts, and Facebook Reels.
+    Combines bright 1080x1920 Frame-0 Cover, optional Intro Story Card, and Shayari Card
+    with mastered audio into a 24fps H.264/AAC MP4 Reel (+faststart, zero edit-list delay)
+    and stages both MP4 and EXIF-stripped 1080x1920 JPEG cover on Cloudflare R2.
     """
-    from pydub import AudioSegment
-
     ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
-    audio_path, is_temp_audio = _resolve_audio_path(audio_url)
     ff_color = _sanitize_ffmpeg_color(accent_color)
-    # Decode via FFmpeg -> WAV pipe so serverless hosts without `ffprobe` succeed cleanly
-    probe_proc = subprocess.run(
-        [ffmpeg_bin, "-v", "error", "-i", str(audio_path), "-ar", "22050", "-ac", "1", "-f", "wav", "pipe:1"],
-        capture_output=True,
-        timeout=25,
-    )
-    if probe_proc.returncode == 0 and len(probe_proc.stdout) > 200:
-        audio_dur_sec = max(0.5, float(len(AudioSegment.from_wav(io.BytesIO(probe_proc.stdout)))) / 1000.0)
-    else:
-        audio_dur_sec = max(0.5, float(len(AudioSegment.from_file(str(audio_path)))) / 1000.0)
-
     render_id = uuid.uuid4().hex[:10]
-    tmp_frame_path = EXPORTS_DIR / f"_tmp_reel_frame_{render_id}.png"
     out_internal_name = f"reel_{render_id}.mp4"
     out_path = OUTPUT_STATIC_DIR / out_internal_name
 
-    _decode_frame_data_url(frame_data_url, tmp_frame_path)
+    with tempfile.TemporaryDirectory(prefix="mehfil_reel_") as tmp_dir_str:
+        tmp_dir = Path(tmp_dir_str)
+        audio_path, _ = _resolve_audio_path(audio_url, tmp_dir)
+        audio_dur_sec = _measure_audio_duration_pcm(ffmpeg_bin, audio_path)
 
-    try:
-        if include_waveform:
-            filter_complex = (
-                "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
-                "pad=1080:1920:(ow-iw)/2:(oh-ih)/2[bg];"
-                f"[1:a]aformat=channel_layouts=mono,showwaves=s=760x90:mode=cline:rate=24:colors={ff_color}@0.85:draw=full[waves];"
-                "[bg][waves]overlay=x=(W-w)/2:y=1450:shortest=1,format=yuv420p[v]"
-            )
-        else:
-            filter_complex = (
-                "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
-                "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,format=yuv420p[v]"
-            )
+        shayari_path = tmp_dir / "shayari.png"
+        _decode_frame_data_url(frame_data_url, shayari_path, max_bytes=_MAX_FRAME_BYTES, output_format="PNG")
 
-        cmd = [
-            ffmpeg_bin,
-            "-y",
-            "-loop", "1",
-            "-framerate", "24",
-            "-i", str(tmp_frame_path),
-            "-i", str(audio_path),
-            "-filter_complex", filter_complex,
-            "-map", "[v]",
-            "-map", "1:a",
-            "-c:v", "libx264",
-            "-pix_fmt", "yuv420p",
-            "-crf", "21",
-            "-preset", "superfast",
-            "-r", "24",
-            "-c:a", "aac",
-            "-b:a", "192k",
-            "-ar", "44100",
-            "-movflags", "+faststart",
-            "-t", f"{audio_dur_sec:.3f}",
-            "-shortest",
-            str(out_path),
-        ]
+        cover_src = (cover_image_b64 or "").strip() or frame_data_url
+        cover_path = tmp_dir / "cover.png"
+        cover_jpg_path = tmp_dir / "cover.jpg"
+        cover_luma, _ = _decode_frame_data_url(
+            cover_src,
+            cover_path,
+            max_bytes=MAX_COVER_IMAGE_BYTES if cover_image_b64 else _MAX_FRAME_BYTES,
+            min_mean_luma=15.0,
+            output_format="PNG",
+        )
+        # Also write crisp sRGB EXIF-stripped JPEG for R2 cover_url upload
+        with Image.open(str(cover_path)) as c_img:
+            c_buf = io.BytesIO()
+            c_img.convert("RGB").save(c_buf, format="JPEG", quality=92, optimize=True, progressive=True)
+            cover_jpg_bytes = c_buf.getvalue()
+            cover_jpg_path.write_bytes(cover_jpg_bytes)
+
+        has_intro = bool(intro_card_b64 and intro_card_b64.strip())
+        intro_path = tmp_dir / "intro.png"
+        if has_intro:
+            _decode_frame_data_url(intro_card_b64 or "", intro_path, max_bytes=MAX_COVER_IMAGE_BYTES, output_format="PNG")
+
+        has_distinct_cover = bool(cover_image_b64 and cover_image_b64.strip() != frame_data_url.strip())
+        bounds = _parse_timeline_bounds(timeline, audio_dur_sec, has_intro_card=has_intro)
+        cover_end = bounds["cover_end_sec"]
+        intro_end = bounds["intro_end_sec"]
+        poem_start = bounds["poem_start_sec"]
+
+        def _run_ffmpeg_encode(cmd_args: List[str]) -> subprocess.CompletedProcess:
+            return subprocess.run(cmd_args, capture_output=True, text=True, timeout=180)
 
         t0 = time.perf_counter()
-        proc = subprocess.run(cmd, capture_output=True, text=True)
-        elapsed = time.perf_counter() - t0
+        enc_args = _social_ffmpeg_encoding_args(audio_dur_sec)
 
+        if has_intro:
+            # Mode 3-Card Dual-Voice Choreography:
+            # [0..cover_end] Cover (Frame 0 bright) -> [cover_end..poem_start] Intro -> xfade swell -> Shayari
+            handover_dur = max(0.35, poem_start - intro_end)
+            xfade_dur = round(min(0.85, max(0.35, handover_dur * 0.70)), 3)
+            # Offset where Shayari starts crossfading in (centered inside handover swell)
+            xfade_offset = round(max(cover_end + 0.25, intro_end + max(0.05, (handover_dur - xfade_dur) * 0.5)), 3)
+            intro_seg_dur = round((xfade_offset + xfade_dur) - cover_end, 3)
+            shayari_seg_dur = round(max(0.5, audio_dur_sec - xfade_offset + 0.20), 3)
+
+            def _build_3card_cmd(use_xfade: bool) -> List[str]:
+                norm_chain = (
+                    f"[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,"
+                    f"fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v0];"
+                    f"[1:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,"
+                    f"fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v1];"
+                    f"[2:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,"
+                    f"fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v2];"
+                )
+                if use_xfade:
+                    seq_chain = (
+                        f"[v0][v1]concat=n=2:v=1:a=0[v_pre];"
+                        f"[v_pre][v2]xfade=transition=fade:duration={xfade_dur:.3f}:offset={xfade_offset:.3f},"
+                        f"trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS[vbase];"
+                    )
+                    in1_dur = intro_seg_dur
+                    in2_dur = shayari_seg_dur
+                else:
+                    seq_chain = (
+                        f"[v0][v1][v2]concat=n=3:v=1:a=0,trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS[vbase];"
+                    )
+                    in1_dur = round(max(0.4, poem_start - cover_end), 3)
+                    in2_dur = round(max(0.5, audio_dur_sec - poem_start + 0.25), 3)
+
+                if include_waveform:
+                    wave_chain = (
+                        f"[3:a]asetpts=PTS-STARTPTS,asplit=2[a_mix][a_wave];"
+                        f"[a_wave]aformat=channel_layouts=mono,showwaves=s=760x90:mode=cline:rate=24:colors={ff_color}@0.85:draw=full[waves];"
+                        f"[vbase][waves]overlay=x=(W-w)/2:y=1450:enable='gte(t,{cover_end:.3f})':shortest=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
+                    )
+                else:
+                    wave_chain = (
+                        f"[3:a]asetpts=PTS-STARTPTS[a_mix];"
+                        f"[vbase]format=yuv420p,setpts=PTS-STARTPTS[vout]"
+                    )
+
+                return [
+                    ffmpeg_bin, "-y",
+                    "-loop", "1", "-framerate", "24", "-t", f"{cover_end:.3f}", "-i", str(cover_path),
+                    "-loop", "1", "-framerate", "24", "-t", f"{in1_dur:.3f}", "-i", str(intro_path),
+                    "-loop", "1", "-framerate", "24", "-t", f"{in2_dur:.3f}", "-i", str(shayari_path),
+                    "-i", str(audio_path),
+                    "-filter_complex", norm_chain + seq_chain + wave_chain,
+                    "-map", "[vout]",
+                    "-map", "[a_mix]",
+                    *enc_args,
+                    str(out_path),
+                ]
+
+            proc = _run_ffmpeg_encode(_build_3card_cmd(use_xfade=True))
+            if proc.returncode != 0:
+                print(f"[REEL-EXPORT] xfade fallback triggered: {(proc.stderr or '')[-220:]}")
+                proc = _run_ffmpeg_encode(_build_3card_cmd(use_xfade=False))
+
+        elif has_distinct_cover and audio_dur_sec > 1.2:
+            # 2-Card: Bright Cover locked on Frame 0 (0..cover_end) -> clean Shayari card
+            shayari_dur = round(max(0.5, audio_dur_sec - cover_end + 0.25), 3)
+            if include_waveform:
+                fc = (
+                    "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,"
+                    "fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v0];"
+                    "[1:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,"
+                    "fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v1];"
+                    f"[v0][v1]concat=n=2:v=1:a=0,trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS[vbase];"
+                    "[2:a]asetpts=PTS-STARTPTS,asplit=2[a_mix][a_wave];"
+                    f"[a_wave]aformat=channel_layouts=mono,showwaves=s=760x90:mode=cline:rate=24:colors={ff_color}@0.85:draw=full[waves];"
+                    f"[vbase][waves]overlay=x=(W-w)/2:y=1450:enable='gte(t,{cover_end:.3f})':shortest=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
+                )
+            else:
+                fc = (
+                    "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,"
+                    "fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v0];"
+                    "[1:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,"
+                    "fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v1];"
+                    f"[v0][v1]concat=n=2:v=1:a=0,trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS,format=yuv420p[vout];"
+                    "[2:a]asetpts=PTS-STARTPTS[a_mix]"
+                )
+            cmd = [
+                ffmpeg_bin, "-y",
+                "-loop", "1", "-framerate", "24", "-t", f"{cover_end:.3f}", "-i", str(cover_path),
+                "-loop", "1", "-framerate", "24", "-t", f"{shayari_dur:.3f}", "-i", str(shayari_path),
+                "-i", str(audio_path),
+                "-filter_complex", fc,
+                "-map", "[vout]",
+                "-map", "[a_mix]",
+                *enc_args,
+                str(out_path),
+            ]
+            proc = _run_ffmpeg_encode(cmd)
+        else:
+            # 1-Card: Single bright Shayari Card / Cover Frame 0
+            if include_waveform:
+                fc = (
+                    "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
+                    "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,fps=24,setpts=PTS-STARTPTS[bg];"
+                    "[1:a]asetpts=PTS-STARTPTS,asplit=2[a_mix][a_wave];"
+                    f"[a_wave]aformat=channel_layouts=mono,showwaves=s=760x90:mode=cline:rate=24:colors={ff_color}@0.85:draw=full[waves];"
+                    "[bg][waves]overlay=x=(W-w)/2:y=1450:shortest=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
+                )
+            else:
+                fc = (
+                    "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
+                    "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,fps=24,format=yuv420p,setpts=PTS-STARTPTS[vout];"
+                    "[1:a]asetpts=PTS-STARTPTS[a_mix]"
+                )
+            cmd = [
+                ffmpeg_bin, "-y",
+                "-loop", "1", "-framerate", "24", "-t", f"{audio_dur_sec + 0.25:.3f}", "-i", str(cover_path),
+                "-i", str(audio_path),
+                "-filter_complex", fc,
+                "-map", "[vout]",
+                "-map", "[a_mix]",
+                *enc_args,
+                str(out_path),
+            ]
+            proc = _run_ffmpeg_encode(cmd)
+
+        elapsed = time.perf_counter() - t0
         if proc.returncode != 0 or not out_path.is_file() or out_path.stat().st_size < 1000:
             err_tail = (proc.stderr or "").strip()[-400:]
             raise RuntimeError(f"FFmpeg Reel encode failed (rc={proc.returncode}): {err_tail}")
@@ -210,20 +472,27 @@ def export_reel_mp4(
 
         print(
             f"[REEL-EXPORT] rendered={out_internal_name} ({size_bytes / 1024:.1f} KB) "
-            f"waveform={include_waveform} color={ff_color} time={elapsed:.2f}s"
+            f"cover_luma={cover_luma:.1f} intro_card={has_intro} waveform={include_waveform} time={elapsed:.2f}s"
         )
+
+        local_cover_name = f"cover_{render_id}.jpg"
+        local_cover_path = OUTPUT_STATIC_DIR / local_cover_name
+        local_cover_path.write_bytes(cover_jpg_bytes)
 
         result: Dict[str, Any] = {
             "success": True,
             "reel_url": f"/static/output/{out_internal_name}?v={ts_ms}",
+            "local_cover_url": f"/static/output/{local_cover_name}?v={ts_ms}",
             "download_url": f"/api/download/{out_internal_name}?name={friendly_name}",
             "filename": friendly_name,
             "file_size_bytes": size_bytes,
             "render_time_sec": round(elapsed, 2),
             "storage_provider": "local_tmp",
+            "cover_mean_luma": cover_luma,
+            "timeline": bounds,
         }
 
-        # Stage MP4 + EXIF-stripped 1080x1920 JPEG cover on Cloudflare R2 when configured
+        # Stage MP4 + EXIF-stripped 1080x1920 JPEG Cover under user's R2 prefix
         try:
             from backend.services.r2_storage import (
                 build_user_r2_key,
@@ -246,7 +515,7 @@ def export_reel_mp4(
                     result["reel_url"] = mp4_up["url"]
 
                 cover_bytes, _, _ = prepare_branded_card_image(
-                    tmp_frame_path.read_bytes(),
+                    cover_jpg_bytes,
                     aspect_ratio="9:16",
                     output_format="JPEG",
                     apply_watermark=False,
@@ -264,7 +533,3 @@ def export_reel_mp4(
             print(f"[REEL-EXPORT] R2 staging skipped: {r2_exc}")
 
         return result
-    finally:
-        tmp_frame_path.unlink(missing_ok=True)
-        if is_temp_audio:
-            audio_path.unlink(missing_ok=True)

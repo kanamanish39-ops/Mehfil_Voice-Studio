@@ -190,6 +190,13 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.mount("/exports", StaticFiles(directory=str(EXPORTS_DIR)), name="exports")
 
 # Schemas
+class IntroStoryRequest(BaseModel):
+    enabled: bool = False
+    text: str = Field(default="", max_length=400)
+    voice_id: Optional[str] = None
+    handover_pause_ms: int = Field(default=1200, ge=600, le=1600)
+
+
 class SynthesizeRequest(BaseModel):
     script: str = Field(..., max_length=10000)
     voice: Optional[str] = "hi-IN-MadhurNeural"
@@ -210,6 +217,7 @@ class SynthesizeRequest(BaseModel):
     script_mode: Optional[str] = None
     content_mode: Optional[str] = "auto"
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None
+    intro_story: Optional[IntroStoryRequest] = None
 
 
 class TransliterateRequest(BaseModel):
@@ -265,6 +273,9 @@ class ReelExportRequest(BaseModel):
     audio_url: str
     accent_color: Optional[str] = "#9A3412"
     include_waveform: Optional[bool] = True
+    cover_image_b64: Optional[str] = None
+    intro_card_b64: Optional[str] = None
+    timeline: Optional[Dict[str, Any]] = None
 
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def serve_index():
@@ -747,6 +758,14 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
     else:
         _assert_voice_owner_access(req.voice, request, creator=creator)
 
+    intro_cfg = req.intro_story
+    use_dual_intro = bool(intro_cfg and intro_cfg.enabled and (intro_cfg.text or "").strip())
+    if use_dual_intro and intro_cfg and intro_cfg.voice_id:
+        if _is_locked_kavya_voice(intro_cfg.voice_id):
+            await asyncio.to_thread(require_kavya_access, request, creator=creator)
+        else:
+            _assert_voice_owner_access(intro_cfg.voice_id, request, creator=creator)
+
     # Pre-synthesis pronunciation correction layer (never mutates visible poem, subtitles, or Reel text)
     from backend.pronunciation_engine import apply_pronunciation_rules
     pron_res = apply_pronunciation_rules(
@@ -787,30 +806,59 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
     effective_source_script = req.source_script
 
     try:
-        output_path, duration_sec, file_size, playback_meta = await synthesize_shayari_pipeline(
-            units=units,
-            engine=req.engine or "edge_tts",
-            voice_key=req.voice or "hi-IN-MadhurNeural",
-            emotion_key=req.emotion or "neutral",
-            emotion_intensity=req.emotion_intensity or "balanced",
-            reciter_style=req.reciter_style,
-            speed=req.speed if req.speed is not None else 1.00,
-            pitch=req.pitch if req.pitch is not None else 0,
-            pause_scale=req.pause_scale if req.pause_scale is not None else 1.00,
-            soundscape_id=req.soundscape_id or "khamoshi",
-            soundscape_volume=req.soundscape_volume if req.soundscape_volume is not None else 45.0,
-            auto_duck=req.auto_duck if req.auto_duck is not None else True,
-            add_ambient=req.add_ambient if req.add_ambient is not None else True,
-            ambient_volume_db=req.ambient_volume_db if req.ambient_volume_db is not None else -20.0,
-            full_script=effective_script,
-            bypass_cache=bool(req.bypass_cache),
-            is_sample=is_sample,
-            source_script=effective_source_script,
-            script_mode=req.script_mode,
-            protected_terms=protected_pron_terms,
-            pronunciation_lexicon=req.pronunciation_lexicon,
-            content_mode=req_content_mode,
-        )
+        if use_dual_intro and intro_cfg:
+            from backend.tts_engine import synthesize_dual_voice_master
+            output_path, duration_sec, file_size, playback_meta = await synthesize_dual_voice_master(
+                intro_text=(intro_cfg.text or "").strip()[:400],
+                intro_voice_key=intro_cfg.voice_id,
+                handover_pause_ms=int(intro_cfg.handover_pause_ms or 1200),
+                poem_units=units,
+                poem_voice_key=req.voice or "hi-IN-MadhurNeural",
+                emotion_key=req.emotion or "neutral",
+                emotion_intensity=req.emotion_intensity or "balanced",
+                reciter_style=req.reciter_style,
+                speed=req.speed if req.speed is not None else 1.00,
+                pitch=req.pitch if req.pitch is not None else 0,
+                pause_scale=req.pause_scale if req.pause_scale is not None else 1.00,
+                soundscape_id=req.soundscape_id or "khamoshi",
+                soundscape_volume=req.soundscape_volume if req.soundscape_volume is not None else 45.0,
+                auto_duck=req.auto_duck if req.auto_duck is not None else True,
+                add_ambient=req.add_ambient if req.add_ambient is not None else True,
+                ambient_volume_db=req.ambient_volume_db if req.ambient_volume_db is not None else -20.0,
+                full_script=effective_script,
+                bypass_cache=bool(req.bypass_cache),
+                is_sample=is_sample,
+                source_script=effective_source_script,
+                script_mode=req.script_mode,
+                protected_terms=protected_pron_terms,
+                pronunciation_lexicon=req.pronunciation_lexicon,
+                content_mode=req_content_mode,
+            )
+        else:
+            output_path, duration_sec, file_size, playback_meta = await synthesize_shayari_pipeline(
+                units=units,
+                engine=req.engine or "edge_tts",
+                voice_key=req.voice or "hi-IN-MadhurNeural",
+                emotion_key=req.emotion or "neutral",
+                emotion_intensity=req.emotion_intensity or "balanced",
+                reciter_style=req.reciter_style,
+                speed=req.speed if req.speed is not None else 1.00,
+                pitch=req.pitch if req.pitch is not None else 0,
+                pause_scale=req.pause_scale if req.pause_scale is not None else 1.00,
+                soundscape_id=req.soundscape_id or "khamoshi",
+                soundscape_volume=req.soundscape_volume if req.soundscape_volume is not None else 45.0,
+                auto_duck=req.auto_duck if req.auto_duck is not None else True,
+                add_ambient=req.add_ambient if req.add_ambient is not None else True,
+                ambient_volume_db=req.ambient_volume_db if req.ambient_volume_db is not None else -20.0,
+                full_script=effective_script,
+                bypass_cache=bool(req.bypass_cache),
+                is_sample=is_sample,
+                source_script=effective_source_script,
+                script_mode=req.script_mode,
+                protected_terms=protected_pron_terms,
+                pronunciation_lexicon=req.pronunciation_lexicon,
+                content_mode=req_content_mode,
+            )
 
         filename = output_path.name
         ts_ms = int(time.time() * 1000)
@@ -828,6 +876,8 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
             "rhythm_critique": playback_meta.get("rhythm_critique"),
             "pronunciation_applied": applied_pron_rules,
         }
+        if playback_meta.get("timeline"):
+            payload["timeline"] = playback_meta["timeline"]
         if quota_info and quota_info.get("quota"):
             payload["daily_usage"] = quota_info["quota"]
         if is_sample:
@@ -1456,6 +1506,9 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
             accent_color=req.accent_color or "#9A3412",
             include_waveform=True if req.include_waveform is None else bool(req.include_waveform),
             owner_user_id=owner_uid,
+            cover_image_b64=req.cover_image_b64,
+            intro_card_b64=req.intro_card_b64,
+            timeline=req.timeline,
         )
         if quota_info and quota_info.get("quota") and isinstance(res, dict):
             res["daily_usage"] = quota_info["quota"]

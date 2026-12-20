@@ -19,7 +19,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=16.0">
+  <link rel="stylesheet" href="/static/style.css?v=16.1">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -214,8 +214,65 @@
           </div>
         </div>
 
-        <!-- PANEL 1: EXPANDED POEM EDITOR + PREDICTIVE SUGGESTIONS + TEACH DRAWER + COLLAPSIBLE VIRTUAL KEYBOARD -->
+        <!-- PANEL 1: EXPANDED POEM EDITOR + INTRO STORY (10s) + PREDICTIVE SUGGESTIONS + TEACH DRAWER + COLLAPSIBLE VIRTUAL KEYBOARD -->
         <div id="composerTextPanel" class="flex flex-col gap-2.5 flex-1">
+          <!-- Collapsible Intro Story (10s) Dual-Voice Section -->
+          <div id="introStorySection" class="intro-story-card space-y-2">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="text-xs font-mono font-bold text-[#6D260C]">📖 Intro Story (10s)</span>
+                <span id="introMotifsBadge" class="hidden text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#FFFDF8] border border-[#C9A370] text-[#4C3525] truncate max-w-[220px]"></span>
+              </div>
+              <div role="group" aria-label="Intro Story Toggle" class="flex items-center gap-1 bg-[#FFFDF8] p-0.5 rounded-lg border border-[#C9A370]">
+                <button type="button" id="introStoryOffBtn" aria-pressed="true" onclick="setIntroStoryEnabled(false)"
+                  class="min-h-[30px] px-2.5 py-0.5 rounded text-[11px] font-mono font-bold bg-[#8C3515] text-[#FFFDF8] cursor-pointer">Off</button>
+                <button type="button" id="introStoryOnBtn" aria-pressed="false" onclick="setIntroStoryEnabled(true)"
+                  class="min-h-[30px] px-2.5 py-0.5 rounded text-[11px] font-mono font-semibold text-[#4C3525] cursor-pointer">On</button>
+              </div>
+            </div>
+
+            <div id="introStoryBody" class="hidden space-y-2 pt-1 border-t border-[#C9A370]/50">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div class="flex items-center gap-1 flex-wrap" role="group" aria-label="Intro Story Angle">
+                  <button type="button" id="introAngleScene" data-intro-angle="scene" aria-pressed="true" onclick="setIntroStoryAngle('scene')" class="intro-angle-btn is-active">Scene</button>
+                  <button type="button" id="introAngleMeaning" data-intro-angle="meaning" aria-pressed="false" onclick="setIntroStoryAngle('meaning')" class="intro-angle-btn">Meaning</button>
+                  <button type="button" id="introAngleQuestion" data-intro-angle="question" aria-pressed="false" onclick="setIntroStoryAngle('question')" class="intro-angle-btn">Question</button>
+                </div>
+                <button type="button" id="autoWriteIntroStoryBtn" onclick="autoWriteIntroStory()"
+                  class="min-h-[36px] px-3 py-1 rounded-lg bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] text-[11px] font-mono font-bold cursor-pointer">
+                  ✨ Auto-Write 10s Hindi Story
+                </button>
+              </div>
+
+              <div class="space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <label for="introStoryText" class="text-[10px] font-mono font-bold text-[#4C3525]">Hindi Backstory (Voice 1 → 1.2s Musical Swell → Voice 2 Shayari)</label>
+                  <span id="introWordMeter" class="text-[10px] font-mono text-[#785D46]">0 words · ~0.0s (20–28w)</span>
+                </div>
+                <textarea id="introStoryText" rows="2" maxlength="400" oninput="updateIntroWordMeter()"
+                  placeholder="कहानी की शुरुआत (जैसे: जब किसी की ख़ूबसूरती हर महफ़िल में गूँजे... सुनिए।)"
+                  class="w-full px-2.5 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm poetry-font focus:border-[#8C3515] outline-none resize-y"></textarea>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                <div class="sm:col-span-8 space-y-1">
+                  <label for="introVoiceSelect" class="block text-[10px] font-mono font-bold text-[#4C3525]">Voice 1 · Story Narrator</label>
+                  <select id="introVoiceSelect" class="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-xs font-mono">
+                    <option value="hi-IN-SwaraNeural">Swara (Hindi Female)</option>
+                    <option value="hi-IN-MadhurNeural">Madhur (Hindi Male)</option>
+                  </select>
+                </div>
+                <div class="sm:col-span-4">
+                  <button type="button" id="previewIntroStoryBtn" onclick="previewIntroStoryVoice1()"
+                    class="w-full min-h-[36px] px-2.5 py-1 rounded-lg bg-[#FFFDF8] hover:bg-[#F4E6CC] border border-[#8C3515]/50 text-[#6D260C] text-[11px] font-mono font-bold cursor-pointer">
+                    ▶ Preview 10s Story
+                  </button>
+                </div>
+              </div>
+              <audio id="introPreviewAudio" controls class="hidden w-full h-8" playsinline preload="none"></audio>
+            </div>
+          </div>
+
           <!-- Cursor-Based Predictive Words Bar: Permanently Pinned Controls + Horizontally Scrollable Multi-Option Audition Rail -->
           <div id="predictiveSuggestionBar" class="predict-bar" role="region" aria-label="Predictive Words and Pronunciation Audition Bar">
             <!-- Pinned Non-Scrolling Active-Word Control Strip (Never scrolls away or jumps vertically) -->
@@ -482,7 +539,7 @@
         <!-- 1. आवाज़ (Voice Dropdown) + Quick Clone Trigger -->
         <div class="space-y-1.5">
           <div class="flex items-center justify-between gap-2">
-            <label for="voiceQuickSelect" data-i18n="voiceLabel" class="block poetry-font font-semibold text-sm text-[#2B1B11]">आवाज़</label>
+            <label id="voiceLabelEl" for="voiceQuickSelect" data-i18n="voiceLabel" class="block poetry-font font-semibold text-sm text-[#2B1B11]">आवाज़</label>
             <button type="button" id="quickAddMyVoiceBtn" onclick="openAddVoiceDialog()" data-i18n="addMyVoiceShort"
               class="min-h-[30px] px-2 py-0.5 rounded-lg bg-[#FFFDF8]/85 border border-[#8C3515]/45 hover:border-[#8C3515] text-[#8C3515] text-[11px] font-mono font-semibold transition cursor-pointer">
               + मेरी आवाज़
@@ -830,6 +887,10 @@
         <div class="sm:col-span-4 flex flex-col items-center justify-center bg-[#F4E6CC] p-2 rounded-xl border border-[#C9A370]">
           <div class="text-[9px] text-[#785D46] uppercase font-mono tracking-wider mb-1 font-semibold">IG Post / Reel Preview</div>
           <canvas id="stagePostThumbCanvas" width="320" height="400" class="w-full max-w-[144px] aspect-[4/5] rounded-lg border border-[#C49B63] shadow-md bg-[#FAF1DF]"></canvas>
+          <div id="stageReelVideoWrap" class="hidden reel-video-shell mt-1.5" style="max-inline-size:144px;">
+            <video id="stageReelVideo" controls playsinline preload="metadata" width="270" height="480" class="w-full h-full"></video>
+            <img id="stageReelPosterImg" alt="Reel Bright Frame 0 Cover" width="270" height="480" class="reel-video-poster-overlay" src="">
+          </div>
         </div>
         <div class="sm:col-span-8 bg-[#FFFDF8] p-3.5 rounded-xl border border-[#C9A370] text-center flex flex-col justify-center">
           <div class="text-[10px] text-[#8C3515] uppercase font-mono tracking-wider mb-1 font-semibold">Poetic Verses (मिसरे)</div>
@@ -1152,6 +1213,96 @@
           <button type="button" id="pubCardBgClearBtn" class="text-red-800 font-semibold hover:underline cursor-pointer shrink-0">Remove</button>
         </div>
 
+        <!-- Cover Page Studio: 3 Modes + Headline + 9:16 / 3:4 Safe-Zone Preview + Zero-Black Video Player -->
+        <div id="pubCoverStudio" class="cover-studio-panel space-y-2.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">🖼️ Cover Page Studio (Zero-Black Frame 0)</span>
+            <span class="text-[10px] font-mono text-[#785D46]">1080×1920 sRGB · 3:4 Grid Safe</span>
+          </div>
+
+          <div role="group" aria-label="Cover Page Mode" class="grid grid-cols-3 gap-1.5">
+            <button type="button" id="pubCoverModeAuto" data-cover-mode="auto" aria-pressed="true"
+              class="min-h-[36px] px-2 py-1 rounded-lg bg-[#8C3515] text-[#FFFDF8] border border-[#6D260C] text-[11px] font-mono font-bold cursor-pointer">
+              Auto Cover
+            </button>
+            <button type="button" id="pubCoverModeCustom" data-cover-mode="custom" aria-pressed="false"
+              class="min-h-[36px] px-2 py-1 rounded-lg bg-[#FFFDF8] text-[#4C3525] border border-[#C9A370] text-[11px] font-mono font-semibold cursor-pointer">
+              Upload Cover
+            </button>
+            <button type="button" id="pubCoverModeScene" data-cover-mode="scene" aria-pressed="false"
+              class="min-h-[36px] px-2 py-1 rounded-lg bg-[#FFFDF8] text-[#4C3525] border border-[#C9A370] text-[11px] font-mono font-semibold cursor-pointer">
+              Scene Frame
+            </button>
+          </div>
+
+          <div id="pubAutoCoverControls" class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+            <div class="sm:col-span-8 space-y-1">
+              <label for="pubCoverHeadline" class="block text-[10px] font-mono font-bold text-[#4C3525]">Cover Headline / Hook (2–4 words, inside 3:4 safe box)</label>
+              <input type="text" id="pubCoverHeadline" maxlength="44" placeholder="जैसे: ख़ामोशी का सच"
+                class="w-full px-2.5 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm poetry-font focus:border-[#8C3515] outline-none">
+            </div>
+            <label for="pubCoverWatermarkToggle" class="sm:col-span-4 min-h-[36px] px-2.5 py-1 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-[10px] font-mono text-[#4C3525] inline-flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" id="pubCoverWatermarkToggle" checked class="w-3.5 h-3.5 accent-[#8C3515]">
+              <span>Channel Handle</span>
+            </label>
+          </div>
+
+          <div id="pubCustomCoverUploadWrap" class="hidden space-y-1">
+            <label for="pubCustomCoverInput" class="block text-[10px] font-mono font-bold text-[#4C3525]">Upload Custom Cover (.jpg, .jpeg, .png, .webp ≤ 3.5 MB)</label>
+            <div class="flex items-center gap-2">
+              <input type="file" id="pubCustomCoverInput" accept="image/jpeg,image/png,image/webp"
+                class="flex-1 text-xs font-mono text-[#4C3525] bg-[#FFFDF8] border border-[#C9A370] rounded-lg p-1.5">
+              <button type="button" id="pubCustomCoverClearBtn" class="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-[11px] font-mono text-red-800 cursor-pointer">Clear</button>
+            </div>
+            <p id="pubCustomCoverError" class="hidden text-[10px] font-mono text-red-700" role="alert"></p>
+          </div>
+
+          <div class="flex flex-wrap items-start gap-3 pt-1">
+            <!-- 9:16 Preview Stage + Toggled Safe-Zone & IG UI Overlays -->
+            <div class="space-y-1.5">
+              <div class="cover-preview-stage">
+                <canvas id="pubSafePreviewCanvas" width="360" height="640" class="w-full h-full block"></canvas>
+                <div id="pubSafeZoneOverlay" class="cover-safe-overlay">
+                  <div class="cover-safe-box-34"><span class="cover-safe-pill">3:4 GRID</span></div>
+                  <div class="cover-safe-box-feed"><span class="cover-safe-pill" style="top:auto;bottom:3px;background:rgba(6,95,70,0.88);">SAFE TEXT</span></div>
+                </div>
+                <div id="pubIgUiOverlay" class="cover-ig-overlay hidden">
+                  <div class="cover-ig-rail" aria-hidden="true"><span>♡</span><span>💬</span><span>↗</span><span>⋯</span></div>
+                  <div class="cover-ig-bottom" aria-hidden="true">@mehfilvoicestudio · Shayari Reel ♫</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-1 flex-wrap">
+                <button type="button" id="pubToggleSafeZoneBtn" aria-pressed="true"
+                  class="min-h-[32px] px-2 py-0.5 rounded bg-[#8C3515] text-[#FFFDF8] text-[10px] font-mono font-semibold cursor-pointer">3:4 Safe Zone</button>
+                <button type="button" id="pubToggleIgUiBtn" aria-pressed="false"
+                  class="min-h-[32px] px-2 py-0.5 rounded bg-[#FFFDF8] border border-[#C9A370] text-[#4C3525] text-[10px] font-mono font-semibold cursor-pointer">IG UI</button>
+              </div>
+            </div>
+
+            <!-- Live 3:4 Profile Grid Idle Preview + Zero-Black Video Preview -->
+            <div class="flex-1 min-w-[160px] space-y-2">
+              <div class="flex items-start gap-2.5 flex-wrap">
+                <div class="space-y-1">
+                  <div class="text-[10px] font-mono font-bold text-[#6D260C]">3:4 Grid Idle Tile</div>
+                  <div class="grid-idle-preview-tile">
+                    <canvas id="pubGridThumbCanvas" width="240" height="320" class="w-full h-full block"></canvas>
+                  </div>
+                </div>
+                <div id="pubReelVideoContainer" class="hidden space-y-1">
+                  <div class="text-[10px] font-mono font-bold text-[#6D260C]">Rendered Reel Preview</div>
+                  <div class="reel-video-shell" style="max-inline-size:120px;">
+                    <video id="pubReelVideo" controls playsinline preload="metadata" width="240" height="426" class="w-full h-full"></video>
+                    <img id="pubReelPosterOverlay" alt="Reel Bright Cover Frame" width="240" height="426" class="reel-video-poster-overlay" src="">
+                  </div>
+                </div>
+              </div>
+              <p class="text-[10px] font-mono text-[#785D46] leading-snug">
+                Typography stays locked inside <code>y:285–1250px</code> &amp; away from IG buttons. Frame 0 stamps this exact cover with zero dark fade.
+              </p>
+            </div>
+          </div>
+        </div>
+
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <!-- Instagram Reels -->
           <div class="p-2.5 rounded-xl bg-[#FFFDF8] border border-[#C9A370] flex items-center justify-between gap-2 min-h-[52px]">
@@ -1353,12 +1504,12 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=16.2"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=16.3"></script>
   <script defer src="/static/voice_clone_studio.js?v=1.0"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
   <script defer src="/static/editor_keyboard_ime.js?v=1.9"></script>
   <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=1.6"></script>
-  <script defer fetchpriority="low" src="/static/publish_ui.js?v=2.2"></script>
+  <script defer fetchpriority="low" src="/static/publish_ui.js?v=2.3"></script>
 </body>
 </html>

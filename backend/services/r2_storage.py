@@ -157,7 +157,7 @@ def validate_user_owned_r2_url(
     return True, 200, ""
 
 
-def decode_image_data_url(data_url: str) -> bytes:
+def decode_image_data_url(data_url: str, *, max_bytes: int = 25 * 1024 * 1024) -> bytes:
     raw = (data_url or "").strip()
     if not raw:
         raise ValueError("Missing image frame_data_url.")
@@ -166,8 +166,15 @@ def decode_image_data_url(data_url: str) -> bytes:
         decoded = base64.b64decode(payload, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise ValueError(f"Invalid base64 image payload: {exc}") from exc
-    if not decoded or len(decoded) > 25 * 1024 * 1024:
-        raise ValueError("Decoded image is empty or exceeds 25 MB.")
+    if not decoded or len(decoded) > max_bytes:
+        raise ValueError(f"Decoded image is empty or exceeds {round(max_bytes / (1024 * 1024), 1)} MB limit.")
+    is_valid_magic = (
+        decoded[:3] == b"\xff\xd8\xff"
+        or decoded[:8] == b"\x89PNG\r\n\x1a\n"
+        or (len(decoded) >= 12 and decoded[:4] == b"RIFF" and decoded[8:12] == b"WEBP")
+    )
+    if not is_valid_magic:
+        raise ValueError("Invalid image magic bytes (expected JPEG, PNG, or WEBP).")
     return decoded
 
 

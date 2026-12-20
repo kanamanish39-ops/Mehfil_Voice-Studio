@@ -329,6 +329,12 @@ function setUiLanguage(lang, opts = {}) {
     const key = el.getAttribute("data-i18n");
     if (key) el.textContent = tUi(key);
   });
+  if (introStoryEnabled) {
+    const vLabel = document.getElementById("voiceLabelEl");
+    if (vLabel) {
+      vLabel.textContent = currentUiLang === "en" ? "Shayari Reciter (Voice 2)" : "आवाज़ (शायर — Voice 2)";
+    }
+  }
 
   document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
     const key = el.getAttribute("data-i18n-placeholder");
@@ -1280,6 +1286,26 @@ function syncQuickVoiceDropdown() {
   if (prev && Array.from(select.options).some(o => o.value === prev)) {
     select.value = prev;
   }
+
+  // Keep Voice 1 ("Story Narrator") catalog in sync cleanly with all studio voices
+  const introSel = document.getElementById("introVoiceSelect");
+  if (introSel) {
+    const prevIntro = introSel.value || (selectedVoiceId === "hi-IN-SwaraNeural" ? "hi-IN-MadhurNeural" : "hi-IN-SwaraNeural");
+    introSel.replaceChildren();
+    allVoices.forEach(v => {
+      const o = document.createElement("option");
+      o.value = v.id;
+      const baseName = v.short_name || v.name || v.id;
+      const langTag = getVoiceLanguage(v);
+      o.textContent = langTag ? `${baseName} (${langTag})` : baseName;
+      if (v.id === prevIntro) o.selected = true;
+      introSel.appendChild(o);
+    });
+    if (prevIntro && Array.from(introSel.options).some(o => o.value === prevIntro)) {
+      introSel.value = prevIntro;
+    }
+  }
+
   try {
     document.dispatchEvent(new CustomEvent("mehfil:voicechange", { detail: { voiceId: selectedVoiceId } }));
   } catch {}
@@ -2848,6 +2874,183 @@ function closeMiniPlayerDock() {
 }
 
 let currentContentMode = "auto";
+let introStoryEnabled = false;
+let introStoryAngle = "scene";
+let activeSynthesizeTimeline = null;
+
+function setIntroStoryEnabled(enabled) {
+  introStoryEnabled = Boolean(enabled);
+  const offBtn = document.getElementById("introStoryOffBtn");
+  const onBtn = document.getElementById("introStoryOnBtn");
+  const body = document.getElementById("introStoryBody");
+  if (offBtn) {
+    offBtn.setAttribute("aria-pressed", !introStoryEnabled ? "true" : "false");
+    offBtn.className = !introStoryEnabled
+      ? "min-h-[30px] px-2.5 py-0.5 rounded text-[11px] font-mono font-bold bg-[#8C3515] text-[#FFFDF8] cursor-pointer"
+      : "min-h-[30px] px-2.5 py-0.5 rounded text-[11px] font-mono font-semibold text-[#4C3525] cursor-pointer";
+  }
+  if (onBtn) {
+    onBtn.setAttribute("aria-pressed", introStoryEnabled ? "true" : "false");
+    onBtn.className = introStoryEnabled
+      ? "min-h-[30px] px-2.5 py-0.5 rounded text-[11px] font-mono font-bold bg-[#8C3515] text-[#FFFDF8] cursor-pointer"
+      : "min-h-[30px] px-2.5 py-0.5 rounded text-[11px] font-mono font-semibold text-[#4C3525] cursor-pointer";
+  }
+  if (body) body.classList.toggle("hidden", !introStoryEnabled);
+
+  const vLabel = document.getElementById("voiceLabelEl");
+  if (vLabel) {
+    if (introStoryEnabled) {
+      vLabel.textContent = currentUiLang === "en" ? "Shayari Reciter (Voice 2)" : "आवाज़ (शायर — Voice 2)";
+    } else {
+      vLabel.textContent = tUi("voiceLabel");
+    }
+  }
+  activeSynthesizeTimeline = null;
+  cachedReelExport = { key: "", data: null };
+}
+window.setIntroStoryEnabled = setIntroStoryEnabled;
+
+function setIntroStoryAngle(angle) {
+  introStoryAngle = ["scene", "meaning", "question"].includes(angle) ? angle : "scene";
+  document.querySelectorAll("[data-intro-angle]").forEach((btn) => {
+    const active = btn.getAttribute("data-intro-angle") === introStoryAngle;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+}
+window.setIntroStoryAngle = setIntroStoryAngle;
+
+function updateIntroWordMeter() {
+  const txt = (document.getElementById("introStoryText")?.value || "").trim();
+  const words = txt ? txt.split(/\s+/).filter(Boolean).length : 0;
+  const estSec = (words / 2.4).toFixed(1);
+  const meter = document.getElementById("introWordMeter");
+  if (meter) {
+    meter.textContent = `${words} words · ~${estSec}s (20–28w target)`;
+    meter.className = `text-[10px] font-mono ${(words >= 18 && words <= 32) ? "text-emerald-800 font-semibold" : "text-[#785D46]"}`;
+  }
+  cachedReelExport = { key: "", data: null };
+}
+window.updateIntroWordMeter = updateIntroWordMeter;
+
+async function autoWriteIntroStory() {
+  const raw = (document.getElementById("rawInput")?.value || "").trim();
+  if (raw.length < 6) {
+    showErrorToast("Please write or paste your shayari first so the 10s Intro Story anchors to your poem.");
+    return;
+  }
+  const btn = document.getElementById("autoWriteIntroStoryBtn");
+  const orig = btn ? btn.textContent : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ Crafting Story...";
+  }
+  try {
+    const scriptMode = (typeof detectActiveReciteScript === "function" ? detectActiveReciteScript() : "hindi") || "hindi";
+    const res = await fetch("/api/content/generate-intro-story", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        poem_text: raw,
+        script_mode: scriptMode,
+        mood: currentEmotion || "neutral",
+        angle: introStoryAngle || "scene"
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.detail || `Intro story generation failed (HTTP ${res.status})`);
+    }
+    const ta = document.getElementById("introStoryText");
+    if (ta) {
+      ta.value = data.intro_story || "";
+      updateIntroWordMeter();
+    }
+    const motifBadge = document.getElementById("introMotifsBadge");
+    if (motifBadge && Array.isArray(data.grounded_motifs) && data.grounded_motifs.length) {
+      motifBadge.textContent = `Anchored to: ${data.grounded_motifs.join(" · ")}`;
+      motifBadge.classList.remove("hidden");
+    }
+    if (data.cover_headline && window.MehfilCoverStudio?.setAutoHeadlineFromStory) {
+      window.MehfilCoverStudio.setAutoHeadlineFromStory(data.cover_headline);
+    }
+    setIntroStoryEnabled(true);
+    showFavToast(`10s Story ready (${data.word_count || 0} words · ~${data.estimated_seconds || 10}s)`, true);
+  } catch (err) {
+    showErrorToast(err.message || "Could not generate intro story.");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  }
+}
+window.autoWriteIntroStory = autoWriteIntroStory;
+
+async function previewIntroStoryVoice1() {
+  const txt = (document.getElementById("introStoryText")?.value || "").trim();
+  if (!txt) {
+    showErrorToast("Write or Auto-Write a 10s Intro Story first.");
+    return;
+  }
+  const btn = document.getElementById("previewIntroStoryBtn");
+  const audioEl = document.getElementById("introPreviewAudio");
+  const voice1 = document.getElementById("introVoiceSelect")?.value || "hi-IN-SwaraNeural";
+  const orig = btn ? btn.textContent : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ Loading...";
+  }
+  try {
+    const res = await fetch("/api/sample", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        script: txt,
+        voice: voice1,
+        emotion: "narration",
+        emotion_intensity: "balanced",
+        speed: 1.00,
+        pitch: 0,
+        pause_scale: 1.00,
+        soundscape_id: "none",
+        soundscape_volume: 0,
+        auto_duck: false,
+        bypass_cache: true,
+        content_mode: "story"
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Preview failed (HTTP ${res.status})`);
+    const url = data.sample_url || data.audio_url;
+    if (audioEl && url) {
+      audioEl.src = `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
+      audioEl.classList.remove("hidden");
+      await audioEl.play().catch(() => {});
+    }
+  } catch (err) {
+    showErrorToast(err.message || "Intro preview failed.");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  }
+}
+window.previewIntroStoryVoice1 = previewIntroStoryVoice1;
+
+function getIntroStoryState() {
+  const text = (document.getElementById("introStoryText")?.value || "").trim();
+  const voiceId = document.getElementById("introVoiceSelect")?.value || null;
+  return {
+    enabled: Boolean(introStoryEnabled && text.length > 0),
+    text,
+    voice_id: voiceId,
+    handover_pause_ms: 1200
+  };
+}
+window.getIntroStoryState = getIntroStoryState;
+window.getActiveSynthesizeTimeline = () => activeSynthesizeTimeline;
 
 function setContentMode(mode) {
   const valid = new Set(["auto", "word", "sentence", "paragraph", "poem", "story"]);
@@ -2904,6 +3107,7 @@ async function generateSpeech(bypassCache = true) {
     const resolved = await resolveScriptForRecitation();
     const scriptToRecite = resolved.script || rawText;
 
+    const introState = getIntroStoryState();
     const payload = {
       script: scriptToRecite,
       voice: voice,
@@ -2919,6 +3123,7 @@ async function generateSpeech(bypassCache = true) {
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
       content_mode: currentContentMode || "auto",
+      intro_story: introState.enabled ? introState : undefined,
       pronunciation_lexicon: (window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.getActivePronunciationLexicon === "function")
         ? window.MehfilPronunciationEngine.getActivePronunciationLexicon()
         : []
@@ -2939,6 +3144,7 @@ async function generateSpeech(bypassCache = true) {
     currentAudioUrl = data.audio_url;
     currentRecitedText = scriptToRecite;
     currentRecitedScriptMode = resolved.scriptMode || detectActiveReciteScript() || "hindi";
+    activeSynthesizeTimeline = data.timeline || data.playback_meta?.timeline || null;
     cachedReelExport = { key: "", data: null };
     const reelStatus = document.getElementById("reelExportStatus");
     if (reelStatus) {
@@ -3948,7 +4154,15 @@ function onPoetHandleChanged(val) {
   } catch (e) {}
   syncIlluminatedCoupletCard();
   renderStagePostThumbnail();
+  if (window.MehfilCoverStudio?.renderCoverAndGridPreviews) {
+    window.MehfilCoverStudio.renderCoverAndGridPreviews();
+  }
 }
+
+try {
+  Object.defineProperty(window, "postTheme", { get: () => postTheme, configurable: true });
+  Object.defineProperty(window, "postCustomBgDataUrl", { get: () => postCustomBgDataUrl, configurable: true });
+} catch (_) {}
 
 function onPostBgFileSelected(event) {
   const file = event?.target?.files?.[0];
@@ -4035,7 +4249,15 @@ function updatePostCanvasThemeUI() {
   }
 
   renderStagePostThumbnail();
+  if (window.MehfilCoverStudio?.renderCoverAndGridPreviews) {
+    window.MehfilCoverStudio.renderCoverAndGridPreviews();
+  }
 }
+
+try {
+  Object.defineProperty(window, "postTheme", { get: () => postTheme, configurable: true });
+  Object.defineProperty(window, "postCustomBgDataUrl", { get: () => postCustomBgDataUrl, configurable: true });
+} catch (_) {}
 
 function getActivePostPalette() {
   if (postTheme === "custom" && postCustomBgImage) {
@@ -4415,26 +4637,115 @@ async function downloadInstagramPostPng() {
   }
 }
 
+async function renderIntroStoryCard1080x1920({ quality = 0.86 } = {}) {
+  const W = 1080;
+  const H = 1920;
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  if (document.fonts && document.fonts.ready) {
+    try { await document.fonts.ready; } catch (e) {}
+  }
+
+  const ctx = canvas.getContext("2d");
+  const pal = getActivePostPalette();
+  const introText = (document.getElementById("introStoryText")?.value || "").trim();
+
+  if (postTheme === "custom" && postCustomBgImage) {
+    const img = postCustomBgImage;
+    const iw = img.naturalWidth || img.width;
+    const ih = img.naturalHeight || img.height;
+    const sc = Math.max(W / iw, H / ih);
+    ctx.drawImage(img, (W - iw * sc) / 2, (H - ih * sc) / 2, iw * sc, ih * sc);
+    ctx.fillStyle = postCustomOverlay === "parchment" ? "rgba(250, 246, 238, 0.84)" : "rgba(12, 9, 8, 0.62)";
+    ctx.fillRect(0, 0, W, H);
+  } else {
+    const bgGrad = ctx.createLinearGradient(0, 0, W * 0.3, H);
+    bgGrad.addColorStop(0, pal.bgTop);
+    bgGrad.addColorStop(1, pal.bgBottom);
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // Framing cleanly inside 3:4 & Reel safe zone (y = 240..1430, x = 65..960)
+  const safeLeft = 65;
+  const safeRight = W - 120;
+  const centerX = Math.round((safeLeft + safeRight) / 2);
+  const maxSafeW = safeRight - safeLeft - 80;
+
+  ctx.save();
+  ctx.strokeStyle = pal.frameOuter;
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(safeLeft, 240, safeRight - safeLeft, 1180);
+
+  // Subtle top pill: "कहानी • INTRO STORY"
+  const pillW = 360;
+  const pillH = 54;
+  ctx.fillStyle = pal.dark ? "rgba(250, 241, 223, 0.14)" : "rgba(140, 53, 21, 0.11)";
+  ctx.strokeStyle = pal.accent;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  if (typeof ctx.roundRect === "function") ctx.roundRect(centerX - pillW / 2, 315, pillW, pillH, 27);
+  else ctx.rect(centerX - pillW / 2, 315, pillW, pillH);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = pal.accent;
+  ctx.font = '700 24px "JetBrains Mono", Georgia, serif';
+  ctx.fillText("कहानी  •  INTRO STORY", centerX, 342);
+
+  // Readable Hindi backstory strictly inside y = 430..1210
+  ctx.font = '500 46px "Tiro Devanagari Hindi", "Noto Serif Devanagari", Georgia, serif';
+  const lines = _wrapCanvasLines(ctx, introText, maxSafeW);
+  const lh = 76;
+  const totalH = lines.length * lh;
+  let yCur = Math.max(440, 790 - totalH / 2 + lh / 2);
+  ctx.fillStyle = pal.ink;
+  for (const item of lines) {
+    if (!item.blank && yCur <= 1220) {
+      ctx.fillText(item.text, centerX, yCur, maxSafeW);
+    }
+    yCur += lh;
+  }
+  ctx.restore();
+
+  return canvas.toDataURL("image/jpeg", quality);
+}
+window.renderIntroStoryCard1080x1920 = renderIntroStoryCard1080x1920;
+
 async function _ensureReelExported() {
   if (!currentAudioUrl) {
     throw new Error("Please recite your shayari first to export a Reel MP4.");
   }
   const includeWaveform = document.getElementById("reelWaveformToggle")?.checked ?? true;
   const accentColor = getActiveAccentHex();
-  const cacheKey = `${currentAudioUrl}|${getExportShayariText()}|${postTheme}|${postCustomOverlay}|${poetHandle}|${includeWaveform}|${postCustomBgDataUrl.slice(0, 48)}`;
+  const introState = getIntroStoryState();
+  const tlKey = activeSynthesizeTimeline ? `${activeSynthesizeTimeline.intro_end_sec}|${activeSynthesizeTimeline.poem_start_sec}` : "";
+  const coverHead = (document.getElementById("pubCoverHeadline")?.value || "").trim();
+  const cacheKey = `${currentAudioUrl}|${getExportShayariText()}|${postTheme}|${postCustomOverlay}|${poetHandle}|${includeWaveform}|${introState.enabled}|${introState.text}|${coverHead}|${tlKey}|${postCustomBgDataUrl.slice(0, 48)}`;
   if (cachedReelExport.key === cacheKey && cachedReelExport.data) {
     return cachedReelExport.data;
   }
 
   const offscreen = document.createElement("canvas");
   await renderSocialCardCanvas(offscreen, 1080, 1920, "reel");
-  const frameDataUrl = offscreen.toDataURL("image/png");
+  const frameDataUrl = offscreen.toDataURL("image/jpeg", 0.86);
+
+  const coverImageB64 = window.MehfilCoverStudio?.renderCoverCard1080x1920
+    ? await window.MehfilCoverStudio.renderCoverCard1080x1920()
+    : frameDataUrl;
+  const introCardB64 = introState.enabled ? await renderIntroStoryCard1080x1920({ quality: 0.86 }) : "";
 
   const res = await fetch("/api/export/reel", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       frame_data_url: frameDataUrl,
+      cover_image_b64: coverImageB64,
+      intro_card_b64: introCardB64 || undefined,
+      timeline: activeSynthesizeTimeline || undefined,
       audio_url: currentAudioUrl,
       accent_color: accentColor,
       include_waveform: includeWaveform,
@@ -4445,6 +4756,17 @@ async function _ensureReelExported() {
     throw new Error(data.detail || `Reel export failed (HTTP ${res.status})`);
   }
   cachedReelExport = { key: cacheKey, data };
+
+  // Bind bright Zero-Black <video> Stage Preview immediately
+  const stageWrap = document.getElementById("stageReelVideoWrap");
+  const stageVideo = document.getElementById("stageReelVideo");
+  const stagePosterImg = document.getElementById("stageReelPosterImg");
+  const posterSrc = data.cover_url || data.local_cover_url || coverImageB64;
+  const videoSrc = data.r2_url || data.reel_url || "";
+  if (stageWrap && videoSrc) stageWrap.classList.remove("hidden");
+  window.MehfilCoverStudio?.bindZeroBlackVideo(stageVideo, stagePosterImg, videoSrc, posterSrc);
+  window.MehfilCoverStudio?.setRenderedReelPreview(videoSrc, posterSrc);
+
   return data;
 }
 

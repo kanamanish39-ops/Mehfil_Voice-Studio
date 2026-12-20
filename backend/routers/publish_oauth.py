@@ -63,6 +63,9 @@ class InstagramPublishRequest(BaseModel):
     media_url: Optional[str] = ""
     cover_url: Optional[str] = ""
     coverUrl: Optional[str] = ""
+    cover_image_b64: Optional[str] = None
+    intro_card_b64: Optional[str] = None
+    timeline: Optional[Dict[str, Any]] = None
     carousel_urls: Optional[List[str]] = None
     carousel_frames: Optional[List[str]] = None
     frame_data_url: Optional[str] = ""
@@ -136,6 +139,8 @@ class FacebookPublishRequest(BaseModel):
     media_type: str = "PHOTO"
     media_url: Optional[str] = ""
     mediaUrl: Optional[str] = ""
+    cover_url: Optional[str] = ""
+    coverUrl: Optional[str] = ""
     caption: Optional[str] = ""
     title: Optional[str] = ""
     script_text: Optional[str] = ""
@@ -159,6 +164,14 @@ class ContentCaptionRequest(BaseModel):
     title: Optional[str] = ""
     video_format: Optional[str] = "shorts"
     chapters: Optional[List[Dict[str, Any]]] = None
+
+
+class IntroStoryGenerateRequest(BaseModel):
+    poem_text: Optional[str] = ""
+    script: Optional[str] = ""
+    script_mode: Optional[str] = None
+    mood: Optional[str] = "neutral"
+    angle: Optional[str] = "scene"
 
 
 def _is_https_request(request: Request) -> bool:
@@ -196,14 +209,14 @@ def _resolve_creator_session(
     if session:
         return session
 
-    if require_auth_if_oauth_configured and (is_production_auth_enforced() or is_instagram_oauth_configured()):
+    if require_auth_if_oauth_configured and (_is_production_auth_enforced() or is_instagram_oauth_configured()):
         raise HTTPException(
             status_code=401,
             detail="Please sign in with 'Continue with Instagram' to render full audio, export HD Reels/Cards, or publish (100% free).",
             headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
         )
 
-    if allow_local_fallback and not is_production_auth_enforced():
+    if allow_local_fallback and not _is_production_auth_enforced():
         return get_session(request, allow_yt_session=False, allow_local_fallback=True)
     return None
 
@@ -915,6 +928,9 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
                     include_waveform=True if req.include_waveform is None else bool(req.include_waveform),
                     seamless_loop=bool(req.seamless_loop),
                     owner_user_id=creator["profile_id"],
+                    cover_image_b64=req.cover_image_b64,
+                    intro_card_b64=req.intro_card_b64,
+                    timeline=req.timeline,
                 )
                 if (
                     reel_res.get("storage_provider") == "cloudflare_r2"
@@ -956,8 +972,8 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
                 )
                 media_url = staged["url"]
 
-        if clean_type == "REELS" and not cover_url and (req.frame_data_url or "").strip():
-            raw_cover = decode_image_data_url(req.frame_data_url)
+        if clean_type == "REELS" and not cover_url and ((req.cover_image_b64 or "").strip() or (req.frame_data_url or "").strip()):
+            raw_cover = decode_image_data_url((req.cover_image_b64 or "").strip() or req.frame_data_url)
             cover_bytes, _, _ = await asyncio.to_thread(
                 prepare_branded_card_image,
                 raw_cover,
@@ -1498,6 +1514,48 @@ async def api_content_generate_caption(req: ContentCaptionRequest, request: Requ
         raise HTTPException(status_code=500, detail=f"Caption generation failed: {str(e)}")
 
 
+@router.post("/api/content/generate-intro-story")
+async def api_content_generate_intro_story(req: IntroStoryGenerateRequest, request: Request):
+    """
+    Generates a poem-grounded ~10-second Hindi backstory (20-28 words) + matching
+    2-4 word Cover Headline via Tier 1 Gemini (if GEMINI_API_KEY present) or
+    Tier 2 keyless cross-script poetic motif engine.
+    """
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS
+    from backend.services.poetry_studio import generate_poem_intro_story
+
+    assert_same_origin(request)
+    if _is_production_auth_enforced():
+        await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
+    else:
+        await asyncio.to_thread(
+            _resolve_creator_session,
+            request,
+            require_auth_if_oauth_configured=False,
+        )
+
+    poem_text = (req.poem_text or req.script or "").strip()
+    if len(poem_text) < 6:
+        raise HTTPException(
+            status_code=400,
+            detail="Please enter at least 6 characters of poetry before generating an intro story.",
+            headers=NO_STORE_HEADERS,
+        )
+
+    try:
+        res = await asyncio.to_thread(
+            generate_poem_intro_story,
+            poem_text=poem_text,
+            script_mode=req.script_mode,
+            mood=req.mood or "neutral",
+            angle=req.angle or "scene",
+        )
+        return JSONResponse(res, headers=NO_STORE_HEADERS)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve), headers=NO_STORE_HEADERS)
+
+
 @router.get("/api/facebook/status")
 async def api_facebook_status(request: Request):
     """Owner-only Facebook Page status check (`require_owner` + `NO_STORE_HEADERS`)."""
@@ -1540,6 +1598,12 @@ async def api_facebook_publish(req: FacebookPublishRequest, request: Request):
         )
 
     media_url = (req.mediaUrl or req.media_url or "").strip()
+    cover_url = (req.coverUrl or req.cover_url or "").strip()
+    if cover_url:
+        from backend.services.r2_storage import validate_user_owned_r2_url
+        ok_fc, st_fc, reason_fc = validate_user_owned_r2_url(cover_url, user_id=owner["profile_id"], allow_local_offline=False)
+        if not ok_fc:
+            raise HTTPException(status_code=st_fc, detail=reason_fc, headers=NO_STORE_HEADERS)
     challenge_meta = (
         {"follower_handle": (req.follower_handle or "").strip(), "challenge_word": (req.challenge_word or "").strip()}
         if ((req.follower_handle or "").strip() or (req.challenge_word or "").strip())
@@ -1550,6 +1614,7 @@ async def api_facebook_publish(req: FacebookPublishRequest, request: Request):
             profile_id=owner["profile_id"],
             media_type=req.media_type or "PHOTO",
             media_url=media_url,
+            cover_url=cover_url,
             caption=req.caption or "",
             title=req.title or "",
             script_text=req.script_text or "",

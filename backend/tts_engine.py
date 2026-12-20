@@ -1012,6 +1012,8 @@ async def synthesize_shayari_pipeline(
     protected_terms: Optional[List[str]] = None,
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None,
     content_mode: str = "auto",
+    return_dry_master: bool = False,
+    skip_self_learning: bool = False,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Pure Neural Shayari Recitation Pipeline:
@@ -1355,7 +1357,10 @@ async def synthesize_shayari_pipeline(
         and (0.90 <= effective_pause_scale <= 1.10)
         and effective_pitch == 0
     )
-    is_jay_recitation = (voice_key == "jay-poetic-ai" or voice_info.get("id") == "jay-poetic-ai" or actual_voice == "jay-poetic-ai" or engine in ["jay", "Jay Self-Learning"])
+    is_jay_recitation = (
+        not skip_self_learning
+        and (voice_key == "jay-poetic-ai" or voice_info.get("id") == "jay-poetic-ai" or actual_voice == "jay-poetic-ai" or engine in ["jay", "Jay Self-Learning"])
+    )
     if is_jay_recitation:
         from backend.jay_learner import jay_instance, count_syllables_hindi_urdu
         if is_baseline_manual_knobs:
@@ -1384,7 +1389,7 @@ async def synthesize_shayari_pipeline(
             "detected_scripts": detected_scripts,
             "confidence_score": learned_score
         }
-    elif is_baseline_manual_knobs and float(critique.get("score", 0.0) or 0.0) >= 86.0:
+    elif not skip_self_learning and is_baseline_manual_knobs and float(critique.get("score", 0.0) or 0.0) >= 86.0:
         try:
             update_learned_profile_success(voice_key, current_profile, float(critique["score"]))
         except Exception:
@@ -1418,6 +1423,13 @@ async def synthesize_shayari_pipeline(
         pitch_delta_hz=base_overall_prosody.final_pitch
     )
 
+    if return_dry_master:
+        dry_clean = strip_dead_air_silence(assembled_audio, keep_tail_ms=80, silence_thresh=-50)
+        dry_clean = loudnorm_speech_to_lufs(dry_clean, target_lufs=-16.0)
+        playback_meta["_dry_audio_segment"] = dry_clean
+        dry_dur = round(len(dry_clean) / 1000.0, 3)
+        return output_path, dry_dur, 0, playback_meta
+
     # 3. Soundscape Audio Mixing with Interactive Dynamic Envelope Auto-Ducking (-4.5dB)
     final_audio, bgm_mix_meta = mix_voice_with_soundscape(
         voice_audio=assembled_audio,
@@ -1450,3 +1462,186 @@ async def synthesize_shayari_pipeline(
     file_size = output_path.stat().st_size
 
     return output_path, duration_sec, file_size, playback_meta
+
+
+async def synthesize_dual_voice_master(
+    *,
+    intro_text: str,
+    intro_voice_key: Optional[str],
+    handover_pause_ms: int = 1200,
+    poem_units: list[dict],
+    poem_voice_key: str = "hi-IN-MadhurNeural",
+    emotion_key: str = "neutral",
+    emotion_intensity: str = "balanced",
+    reciter_style: Optional[str] = None,
+    speed: float = 1.00,
+    pitch: int = 0,
+    pause_scale: float = 1.00,
+    soundscape_id: Optional[str] = "khamoshi",
+    soundscape_volume: Optional[float] = 45.0,
+    auto_duck: bool = True,
+    add_ambient: bool = True,
+    ambient_volume_db: float = -20.0,
+    full_script: str = "",
+    bypass_cache: bool = False,
+    is_sample: bool = False,
+    source_script: Optional[str] = None,
+    script_mode: Optional[str] = None,
+    protected_terms: Optional[List[str]] = None,
+    pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None,
+    content_mode: str = "auto",
+) -> Tuple[Path, float, int, Dict[str, Any]]:
+    """
+    Dual-Voice Intro Story + Shayari Seamless Audio Master Pipeline:
+      1. Renders Voice 1 dry story track (warm storytelling cadence, soundscape='none', normalized to -16 LUFS).
+      2. Renders Voice 2 dry Shayari track with user Mood/Tempo/Pronunciation/Pauses (soundscape='none', -16 LUFS).
+      3. Stitches [0.40s bright cover lead-in] + Voice 1 + [handover_pause_ms silence] + Voice 2.
+      4. Computes exact millisecond timeline from sample lengths (ZERO ffprobe).
+      5. Mixes ONE continuous Soundscape over the combined master so BGM enters gently on Cover,
+         ducks under Voice 1, naturally swells during handover gap, ducks under Voice 2, and peak-limits at -1 dBFS.
+    """
+    from backend.processor import parse_into_recitation_units
+    from backend.pronunciation_engine import apply_pronunciation_rules
+
+    v1_voice = (intro_voice_key or "").strip() or "hi-IN-SwaraNeural"
+    if v1_voice == poem_voice_key and v1_voice == "hi-IN-SwaraNeural":
+        v1_voice = "hi-IN-MadhurNeural"
+
+    intro_pron = apply_pronunciation_rules(
+        display_text=(intro_text or "").strip(),
+        voice_id=v1_voice,
+        lexicon_entries=pronunciation_lexicon,
+        provider="plain",
+        include_curated_defaults=True,
+    )
+    spoken_intro = intro_pron["plain_text"] or (intro_text or "").strip()
+    intro_protected = [
+        r["spoken"]
+        for r in (intro_pron.get("applied_rules") or [])
+        if r.get("spoken")
+        and (
+            r.get("source") in ("per_voice_override", "learned_global", "user_per_voice", "user_global")
+            or r.get("mode") in ("syllable_break", "soft_breath", "ipa")
+        )
+    ]
+    intro_units = parse_into_recitation_units(spoken_intro, is_auto_format=False, content_mode="story")
+    if not intro_units:
+        raise ValueError("Intro story contains no readable spoken words.")
+
+    # Render Voice 1 & Voice 2 dry normalized stems (soundscape='none')
+    _, _, _, meta_v1 = await synthesize_shayari_pipeline(
+        units=intro_units,
+        voice_key=v1_voice,
+        emotion_key="narration" if resolve_emotion_key(emotion_key) == "neutral" else emotion_key,
+        emotion_intensity="balanced",
+        speed=1.00,
+        pitch=0,
+        pause_scale=1.00,
+        soundscape_id="none",
+        soundscape_volume=0.0,
+        auto_duck=False,
+        add_ambient=False,
+        full_script=spoken_intro,
+        bypass_cache=True,
+        is_sample=is_sample,
+        protected_terms=intro_protected,
+        pronunciation_lexicon=pronunciation_lexicon,
+        content_mode="story",
+        return_dry_master=True,
+        skip_self_learning=True,
+    )
+
+    _, _, _, meta_v2 = await synthesize_shayari_pipeline(
+        units=poem_units,
+        voice_key=poem_voice_key,
+        emotion_key=emotion_key,
+        emotion_intensity=emotion_intensity,
+        reciter_style=reciter_style,
+        speed=speed,
+        pitch=pitch,
+        pause_scale=pause_scale,
+        soundscape_id="none",
+        soundscape_volume=0.0,
+        auto_duck=False,
+        add_ambient=False,
+        full_script=full_script,
+        bypass_cache=bypass_cache,
+        is_sample=is_sample,
+        source_script=source_script,
+        script_mode=script_mode,
+        protected_terms=protected_terms,
+        pronunciation_lexicon=pronunciation_lexicon,
+        content_mode=content_mode,
+        return_dry_master=True,
+        skip_self_learning=False,
+    )
+
+    v1_seg: AudioSegment = meta_v1.pop("_dry_audio_segment").set_frame_rate(44100).set_channels(1)
+    v2_seg: AudioSegment = meta_v2.pop("_dry_audio_segment").set_frame_rate(44100).set_channels(1)
+
+    # Match both voices tightly to -16.0 LUFS so handover transition has zero loudness jump
+    v1_seg = loudnorm_speech_to_lufs(v1_seg, target_lufs=-16.0).set_frame_rate(44100).set_channels(2)
+    v2_seg = loudnorm_speech_to_lufs(v2_seg, target_lufs=-16.0).set_frame_rate(44100).set_channels(2)
+
+    cover_ms = 400
+    handover_ms = max(600, min(1600, int(handover_pause_ms or 1200)))
+
+    cover_pad = AudioSegment.silent(duration=cover_ms, frame_rate=44100).set_channels(2)
+    handover_pad = AudioSegment.silent(duration=handover_ms, frame_rate=44100).set_channels(2)
+    combined_dry = cover_pad + v1_seg + handover_pad + v2_seg
+
+    # Exact timestamps computed from PCM sample counts (zero ffprobe)
+    v1_ms = len(v1_seg)
+    cover_end_sec = round(cover_ms / 1000.0, 3)
+    intro_start_sec = cover_end_sec
+    intro_end_sec = round((cover_ms + v1_ms) / 1000.0, 3)
+    handover_start_sec = intro_end_sec
+    poem_start_sec = round((cover_ms + v1_ms + handover_ms) / 1000.0, 3)
+
+    effective_soundscape = soundscape_id if add_ambient else "none"
+    effective_volume = float(soundscape_volume) if soundscape_volume is not None else 45.0
+
+    final_audio, bgm_mix_meta = mix_voice_with_soundscape(
+        voice_audio=combined_dry,
+        soundscape_id=effective_soundscape,
+        bgm_volume_pct=effective_volume,
+        is_sample=is_sample,
+        auto_duck=bool(auto_duck),
+        custom_intro_ms=0,
+        custom_outro_ms=700,
+        custom_intro_fade_ms=350,
+    )
+
+    total_duration_sec = round(len(final_audio) / 1000.0, 3)
+    render_uuid = uuid.uuid4().hex[:12]
+    output_path = OUTPUT_STATIC_DIR / f"dual_{render_uuid}.mp3"
+    final_audio.export(str(output_path), format="mp3", bitrate="192k")
+    cleanup_stale_exports(OUTPUT_STATIC_DIR, max_age_seconds=3600)
+    cleanup_stale_exports(EXPORTS_DIR, max_age_seconds=3600)
+
+    timeline = {
+        "dual_voice": True,
+        "cover_end_sec": cover_end_sec,
+        "intro_start_sec": intro_start_sec,
+        "intro_end_sec": intro_end_sec,
+        "handover_start_sec": handover_start_sec,
+        "handover_pause_ms": handover_ms,
+        "poem_start_sec": poem_start_sec,
+        "total_duration_sec": total_duration_sec,
+        "intro_voice_id": v1_voice,
+        "poem_voice_id": poem_voice_key,
+    }
+
+    playback_meta = dict(meta_v2)
+    playback_meta["bgm_mixing"] = bgm_mix_meta
+    playback_meta["dual_voice"] = True
+    playback_meta["intro_voice_id"] = v1_voice
+    playback_meta["intro_voice_rendered"] = meta_v1.get("voice_rendered", v1_voice)
+    playback_meta["timeline"] = timeline
+    playback_meta["badge_text"] = (
+        f"🎙️ {meta_v1.get('voice_rendered', v1_voice)} → {meta_v2.get('voice_rendered', poem_voice_key)} | "
+        f"🎭 {emotion_key.capitalize()} | ⏱️ {meta_v2.get('speed', 1.0):.2f}x"
+    )
+
+    file_size = output_path.stat().st_size
+    return output_path, round(total_duration_sec, 2), file_size, playback_meta

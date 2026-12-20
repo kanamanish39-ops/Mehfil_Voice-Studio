@@ -2001,3 +2001,164 @@ dialog::backdrop {
   border: 1px solid rgba(140, 53, 21, 0.3);
   flex-shrink: 0;
 }
+
+/* Cover Page Studio, 9:16 Safe-Zone Overlays & Zero-Black Video Poster Stage */
+.cover-studio-panel {
+  background: rgba(244, 230, 204, 0.72);
+  border: 1px solid #C9A370;
+  border-radius: 0.9rem;
+  padding: 0.75rem;
+}
+
+.cover-preview-stage {
+  position: relative;
+  aspect-ratio: 9 / 16;
+  width: 100%;
+  max-inline-size: 164px;
+  border-radius: 0.75rem;
+  overflow: hidden;
+  border: 1.5px solid #C49B63;
+  background: #FAF1DF;
+  box-shadow: 0 8px 20px rgba(43, 27, 17, 0.18);
+  flex-shrink: 0;
+}
+
+.cover-safe-overlay,
+.cover-ig-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.cover-safe-box-34 {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 12.5%;
+  bottom: 12.5%;
+  border-block: 1.5px dashed rgba(245, 158, 11, 0.95);
+  box-shadow: inset 0 0 0 9999px rgba(18, 10, 7, 0.14);
+}
+
+.cover-safe-box-feed {
+  position: absolute;
+  left: 6%;
+  right: 11.1%;
+  top: 14.84%;
+  bottom: 14.84%;
+  border: 1.5px dotted rgba(16, 185, 129, 0.95);
+  border-radius: 0.3rem;
+}
+
+.cover-safe-pill {
+  position: absolute;
+  top: 3px;
+  left: 4px;
+  font-size: 8px;
+  line-height: 1.1;
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 700;
+  color: #FFFDF8;
+  background: rgba(140, 53, 21, 0.88);
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.cover-ig-rail {
+  position: absolute;
+  right: 5px;
+  bottom: 24%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  font-size: 11px;
+  color: rgba(255, 253, 248, 0.92);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+
+.cover-ig-bottom {
+  position: absolute;
+  left: 6px;
+  right: 30px;
+  bottom: 6px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  background: linear-gradient(to top, rgba(18, 10, 7, 0.72), rgba(18, 10, 7, 0.18));
+  color: rgba(255, 253, 248, 0.94);
+  font-size: 8px;
+  font-family: "JetBrains Mono", monospace;
+}
+
+.grid-idle-preview-tile {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  width: 100%;
+  max-inline-size: 120px;
+  border-radius: 0.65rem;
+  overflow: hidden;
+  border: 1.5px solid #C49B63;
+  background: #FAF1DF;
+}
+
+/* Zero-black <video> stage wrapper */
+.reel-video-shell {
+  position: relative;
+  width: 100%;
+  max-inline-size: 220px;
+  aspect-ratio: 9 / 16;
+  border-radius: 0.75rem;
+  overflow: hidden;
+  border: 1.5px solid #C49B63;
+  background: #FAF1DF;
+}
+
+.reel-video-shell video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #FAF1DF;
+}
+
+.reel-video-poster-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: opacity 0.22s ease;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.reel-video-poster-overlay.is-hidden {
+  opacity: 0;
+}
+
+/* Collapsible Intro Story (10s) Panel */
+.intro-story-card {
+  background: rgba(244, 230, 204, 0.78);
+  border: 1px solid #C9A370;
+  border-radius: 0.85rem;
+  padding: 0.65rem 0.75rem;
+}
+
+.intro-angle-btn {
+  min-height: 36px;
+  padding: 0.2rem 0.55rem;
+  border-radius: 0.5rem;
+  border: 1px solid #C9A370;
+  background: #FFFDF8;
+  color: #4C3525;
+  font-size: 0.7rem;
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.intro-angle-btn.is-active {
+  background: #8C3515;
+  color: #FFFDF8;
+  border-color: #6D260C;
+}

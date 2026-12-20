@@ -127,6 +127,7 @@ async def publish_to_facebook_page(
     profile_id: str,
     media_type: str,
     media_url: str,
+    cover_url: str = "",
     caption: str = "",
     title: str = "",
     script_text: str = "",
@@ -211,6 +212,22 @@ async def publish_to_facebook_page(
         fb_post_id = str(fin_data.get("post_id") or video_id)
         permalink = f"https://www.facebook.com/reel/{video_id}"
         post_kind = "REELS"
+
+        clean_cover = (cover_url or "").strip()
+        if clean_cover:
+            ok_cov, _, _ = validate_user_owned_r2_url(clean_cover, user_id=profile_id, allow_local_offline=False)
+            if ok_cov:
+                try:
+                    thumb_resp = await asyncio.to_thread(
+                        requests.post,
+                        f"{FB_GRAPH_BASE}/{ver}/{video_id}/thumbnails",
+                        data={"source": clean_cover, "is_preferred": "true", "access_token": page_token},
+                        timeout=15,
+                    )
+                    if thumb_resp.status_code >= 400:
+                        _log.warning("Facebook thumbnail attach warning: %s", redact_sensitive_text(thumb_resp.text[:180]))
+                except Exception as thumb_exc:
+                    _log.warning("Facebook thumbnail attach skipped: %s", redact_sensitive_text(str(thumb_exc)))
     else:
         photo_resp = await asyncio.to_thread(
             requests.post,

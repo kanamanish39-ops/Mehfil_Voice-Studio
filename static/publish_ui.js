@@ -13,6 +13,11 @@
     facebook: { connected: false, page_name: "" },
   };
   let customBgDataUrl = "";
+  let customCoverDataUrl = "";
+  let coverMode = "auto"; // "auto" | "custom" | "scene"
+  let coverHeadlineManual = false;
+  let showSafeZoneOverlay = true;
+  let showIgUiOverlay = false;
   let currentSeoPack = null;
   let currentYtTags = [];
   let lastSeoPoem = "";
@@ -441,7 +446,271 @@
     }
     const audioHint = $("pubAudioHint");
     if (audioHint) audioHint.classList.toggle("hidden", Boolean(getActiveAudioUrl()));
+
+    const headEl = $("pubCoverHeadline");
+    if (headEl && !coverHeadlineManual && !headEl.value.trim() && poem) {
+      const firstLine = poem.split(/\r?\n/).find((l) => l.trim()) || "";
+      const words = firstLine.trim().split(/\s+/).slice(0, 4).join(" ").replace(/[,।.?!]+$/, "");
+      if (words) headEl.value = words.slice(0, 44);
+    }
+    renderCoverAndGridPreviews();
   }
+
+  function _wrapTextBlock(ctx, text, maxW, maxLines = 4) {
+    const lines = [];
+    const paras = String(text || "").split(/\r?\n/);
+    for (const para of paras) {
+      const clean = para.trim();
+      if (!clean) continue;
+      const words = clean.split(/\s+/);
+      let cur = "";
+      for (const word of words) {
+        const cand = cur ? `${cur} ${word}` : word;
+        if (ctx.measureText(cand).width > maxW && cur) {
+          lines.push(cur);
+          cur = word;
+          if (lines.length >= maxLines) return lines;
+        } else {
+          cur = cand;
+        }
+      }
+      if (cur && lines.length < maxLines) lines.push(cur);
+    }
+    return lines;
+  }
+
+  async function _drawBaseThemeBackdrop(ctx, W, H, customBgUrl = "") {
+    const activeTheme = (window.postTheme && ["parchment", "midnight", "mehfil", "custom"].includes(window.postTheme))
+      ? window.postTheme
+      : "parchment";
+    const bgSrc = customBgUrl || (activeTheme === "custom" ? (window.postCustomBgDataUrl || "") : "");
+
+    // Bright default parchment base (never transparent/black)
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    if (activeTheme === "midnight") {
+      grad.addColorStop(0, "#1D2434");
+      grad.addColorStop(0.55, "#171D2B");
+      grad.addColorStop(1, "#121722");
+    } else if (activeTheme === "mehfil") {
+      grad.addColorStop(0, "#331C12");
+      grad.addColorStop(0.5, "#26140C");
+      grad.addColorStop(1, "#180D08");
+    } else {
+      grad.addColorStop(0, "#FAF1DF");
+      grad.addColorStop(0.5, "#F2E2C4");
+      grad.addColorStop(1, "#E8D1AB");
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    let hasDarkBg = activeTheme === "midnight" || activeTheme === "mehfil";
+    if (hasDarkBg) {
+      // Soft atmospheric highlight so dark themes maintain healthy Frame 0 luminance (> 20)
+      const glow = ctx.createRadialGradient(W / 2, H * 0.42, 40, W / 2, H * 0.46, W * 0.72);
+      glow.addColorStop(0, activeTheme === "mehfil" ? "rgba(245, 158, 11, 0.24)" : "rgba(147, 197, 253, 0.18)");
+      glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    if (bgSrc) {
+      const img = new Image();
+      img.src = bgSrc;
+      await img.decode();
+      const scale = Math.max(W / img.width, H / img.height);
+      const dw = img.width * scale;
+      const dh = img.height * scale;
+      ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      ctx.fillStyle = "rgba(25, 16, 11, 0.36)";
+      ctx.fillRect(0, 0, W, H);
+      hasDarkBg = true;
+    } else {
+      // Ornamental border cleanly inside safe zone (x>=65, right>=120? Keep symmetric or right-clear frame)
+      ctx.strokeStyle = hasDarkBg ? "rgba(245, 195, 110, 0.48)" : "rgba(174, 114, 40, 0.55)";
+      ctx.lineWidth = 4;
+      ctx.strokeRect(72, 240, W - 184, 1190);
+      ctx.strokeStyle = hasDarkBg ? "rgba(255, 253, 248, 0.22)" : "rgba(140, 53, 21, 0.28)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(86, 254, W - 212, 1162);
+    }
+    return hasDarkBg;
+  }
+
+  async function renderCoverCard1080x1920() {
+    const W = 1080;
+    const H = 1920;
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+
+    if (document.fonts && document.fonts.ready) {
+      try { await document.fonts.ready; } catch {}
+    }
+
+    // Mode 2: Custom Cover upload (center-cropped sRGB 1080x1920)
+    if (coverMode === "custom" && customCoverDataUrl) {
+      const img = new Image();
+      img.src = customCoverDataUrl;
+      await img.decode();
+      ctx.fillStyle = "#FAF1DF";
+      ctx.fillRect(0, 0, W, H);
+      const scale = Math.max(W / img.width, H / img.height);
+      const dw = img.width * scale;
+      const dh = img.height * scale;
+      ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      return canvas.toDataURL("image/jpeg", 0.86);
+    }
+
+    // Mode 3: Scene Frame (Intro Story Card if Dual-Voice Intro active, else main Shayari card)
+    if (coverMode === "scene") {
+      if (typeof window.getIntroStoryState === "function") {
+        const intro = window.getIntroStoryState();
+        if (intro?.enabled && intro?.text && typeof window.renderIntroStoryCard1080x1920 === "function") {
+          return window.renderIntroStoryCard1080x1920({ quality: 0.86 });
+        }
+      }
+      return renderBrightCardFrame916();
+    }
+
+    // Mode 1: Auto Poetic Cover (all text locked strictly inside universal safe band:
+    // y = 285..1250px, x >= 65px left, >= 120px right -> center x = (65 + (1080-120))/2 = 512, maxW = 860px)
+    const hasDarkBg = await _drawBaseThemeBackdrop(ctx, W, H, customBgDataUrl);
+    const safeLeft = 65;
+    const safeRight = W - 120;
+    const safeCenterX = Math.round((safeLeft + safeRight) / 2);
+    const maxSafeW = safeRight - safeLeft - 56; // <= 839px wide inside 65..960
+    const inkColor = hasDarkBg ? "#FFFDF8" : "#2B1B11";
+    const accentColor = hasDarkBg ? "#FBBF24" : "#8C3515";
+
+    // Subtle top editorial tag at y = 340
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = accentColor;
+    ctx.font = '700 28px "JetBrains Mono", Georgia, serif';
+    ctx.fillText("महफ़िल  •  SHAYARI", safeCenterX, 345, maxSafeW);
+
+    // Decorative divider at y = 390
+    ctx.strokeStyle = hasDarkBg ? "rgba(251, 191, 36, 0.55)" : "rgba(140, 53, 21, 0.45)";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(safeCenterX - 150, 392);
+    ctx.lineTo(safeCenterX + 150, 392);
+    ctx.stroke();
+
+    // Cover Headline / Hook strictly inside y = 450..1120
+    const rawHeadline = ($("pubCoverHeadline")?.value || "").trim()
+      || (getActivePoemText().split(/\r?\n/).find((l) => l.trim()) || "ख़ामोशी का सच").trim().split(/\s+/).slice(0, 4).join(" ");
+    const isUrduHead = /[\u0600-\u06FF]/.test(rawHeadline);
+    ctx.direction = isUrduHead ? "rtl" : "ltr";
+    let headSize = rawHeadline.length > 26 ? 72 : 88;
+    ctx.font = `700 ${headSize}px "Tiro Devanagari Hindi", "Noto Serif Devanagari", "Noto Nastaliq Urdu", Georgia, serif`;
+    const headLines = _wrapTextBlock(ctx, rawHeadline, maxSafeW, 4);
+    const lineH = Math.round(headSize * 1.42);
+    const totalH = headLines.length * lineH;
+    let yCursor = Math.max(460, Math.min(920, 740 - totalH / 2 + lineH / 2));
+
+    if (hasDarkBg) {
+      ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+      ctx.shadowBlur = 12;
+      ctx.shadowOffsetY = 3;
+    }
+    ctx.fillStyle = inkColor;
+    for (const line of headLines) {
+      if (yCursor <= 1140) {
+        ctx.fillText(line, safeCenterX, yCursor, maxSafeW);
+      }
+      yCursor += lineH;
+    }
+
+    // Channel Watermark / Handle locked inside safe bottom y <= 1225
+    const showWm = $("pubCoverWatermarkToggle")?.checked ?? true;
+    if (showWm) {
+      ctx.shadowBlur = 0;
+      const customHandle = ($("poetHandleInput")?.value || "").trim();
+      const wmText = customHandle || "@mehfilvoicestudio";
+      ctx.font = '600 28px "JetBrains Mono", Georgia, serif';
+      ctx.fillStyle = accentColor;
+      ctx.fillText(wmText, safeCenterX, 1215, maxSafeW);
+    }
+    ctx.restore();
+
+    return canvas.toDataURL("image/jpeg", 0.86);
+  }
+
+  async function renderCoverAndGridPreviews() {
+    const previewCanvas = $("pubSafePreviewCanvas");
+    const gridCanvas = $("pubGridThumbCanvas");
+    if (!previewCanvas && !gridCanvas) return "";
+    const coverDataUrl = await renderCoverCard1080x1920();
+    const img = new Image();
+    img.src = coverDataUrl;
+    try {
+      await img.decode();
+      if (previewCanvas) {
+        const pCtx = previewCanvas.getContext("2d");
+        pCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+        pCtx.drawImage(img, 0, 0, previewCanvas.width, previewCanvas.height);
+      }
+      if (gridCanvas) {
+        // Centered 3:4 IG Profile Grid crop from 1080x1920 (y = 240..1680 -> height = 1440)
+        const gCtx = gridCanvas.getContext("2d");
+        gCtx.clearRect(0, 0, gridCanvas.width, gridCanvas.height);
+        gCtx.drawImage(img, 0, 240, 1080, 1440, 0, 0, gridCanvas.width, gridCanvas.height);
+      }
+    } catch {}
+    return coverDataUrl;
+  }
+
+  function bindZeroBlackVideo(videoEl, overlayImgEl, videoUrl, coverPosterUrl) {
+    if (!videoEl) return;
+    if (coverPosterUrl) {
+      videoEl.setAttribute("poster", coverPosterUrl);
+      if (overlayImgEl) overlayImgEl.src = coverPosterUrl;
+    }
+    videoEl.setAttribute("playsinline", "");
+    videoEl.setAttribute("preload", "metadata");
+    if (!videoEl.dataset.zeroBlackBound) {
+      videoEl.dataset.zeroBlackBound = "true";
+      const showOverlay = () => overlayImgEl?.classList.remove("is-hidden");
+      const hideOverlay = () => {
+        if (videoEl.getAttribute("src")) overlayImgEl?.classList.add("is-hidden");
+      };
+      videoEl.addEventListener("playing", hideOverlay);
+      videoEl.addEventListener("pause", showOverlay);
+      videoEl.addEventListener("ended", showOverlay);
+      videoEl.addEventListener("error", showOverlay);
+      videoEl.addEventListener("emptied", showOverlay);
+    }
+    if (videoUrl) {
+      videoEl.src = videoUrl;
+      overlayImgEl?.classList.remove("is-hidden");
+    } else {
+      videoEl.removeAttribute("src");
+      overlayImgEl?.classList.remove("is-hidden");
+    }
+  }
+
+  window.MehfilCoverStudio = {
+    renderCoverCard1080x1920,
+    renderCoverAndGridPreviews,
+    bindZeroBlackVideo,
+    setAutoHeadlineFromStory: (headline) => {
+      const headEl = $("pubCoverHeadline");
+      if (headEl && headline && !coverHeadlineManual) {
+        headEl.value = String(headline).trim().slice(0, 44);
+        renderCoverAndGridPreviews();
+      }
+    },
+    setRenderedReelPreview: (videoUrl, coverUrl) => {
+      const cont = $("pubReelVideoContainer");
+      const vid = $("pubReelVideo");
+      const ov = $("pubReelPosterOverlay");
+      if (cont && videoUrl) cont.classList.remove("hidden");
+      bindZeroBlackVideo(vid, ov, videoUrl, coverUrl);
+    }
+  };
 
   async function renderBrightCardFrame916() {
     const W = 1080;
@@ -550,7 +819,7 @@
     ctx.fillStyle = hasDarkBg ? "rgba(255, 253, 248, 0.85)" : "rgba(140, 53, 21, 0.78)";
     ctx.fillText("@mehfilvoicestudio", W / 2, H - 300);
 
-    return canvas.toDataURL("image/jpeg", 0.92);
+    return canvas.toDataURL("image/jpeg", 0.86);
   }
 
   function appendStatus(label, ok, message, url) {
@@ -597,8 +866,15 @@
       const audioUrl = getActiveAudioUrl();
       const needsVideo = ig || yt || fb || (wa && $("pubWaFormat")?.value !== "status_image_and_text");
 
-      setProgress("Rendering bright Frame 0 (9:16) & staging on Cloudflare R2…");
+      setProgress("Rendering bright Cover Page & 9:16 Shayari frame on Cloudflare R2…");
       const frameDataUrl = await renderBrightCardFrame916();
+      const coverImageB64 = await renderCoverCard1080x1920();
+      const introState = typeof window.getIntroStoryState === "function" ? window.getIntroStoryState() : null;
+      let introCardB64 = "";
+      if (introState?.enabled && introState?.text && typeof window.renderIntroStoryCard1080x1920 === "function") {
+        introCardB64 = await window.renderIntroStoryCard1080x1920({ quality: 0.86 });
+      }
+      const timeline = (typeof window.getActiveSynthesizeTimeline === "function" ? window.getActiveSynthesizeTimeline() : null) || null;
 
       let videoUrl = "";
       let coverUrl = "";
@@ -612,6 +888,9 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             frame_data_url: frameDataUrl,
+            cover_image_b64: coverImageB64,
+            intro_card_b64: introCardB64 || undefined,
+            timeline: timeline || undefined,
             audio_url: audioUrl,
             accent_color: "#8C3515",
             include_waveform: true,
@@ -623,6 +902,7 @@
         }
         videoUrl = renderData.r2_url || renderData.reel_url || "";
         coverUrl = renderData.cover_url || "";
+        window.MehfilCoverStudio?.setRenderedReelPreview(videoUrl, coverUrl || coverImageB64);
       }
 
       if (!coverUrl && (wa || !videoUrl)) {
@@ -631,7 +911,7 @@
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            frame_data_url: frameDataUrl,
+            frame_data_url: coverImageB64 || frameDataUrl,
             aspect_ratio: "9:16",
             output_format: "JPEG",
             upload_to_r2: true,
@@ -715,6 +995,7 @@
             body: JSON.stringify({
               media_type: "REELS",
               media_url: videoUrl,
+              cover_url: coverUrl,
               caption: fbCaption,
               script_text: poem,
             }),
@@ -807,6 +1088,7 @@
           c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
           customBgDataUrl = c.toDataURL("image/jpeg", 0.9);
           $("pubCardBgPreviewRow")?.classList.remove("hidden");
+          renderCoverAndGridPreviews();
         } catch {
           customBgDataUrl = "";
         }
@@ -819,6 +1101,119 @@
       const inp = $("pubCardBgInput");
       if (inp) inp.value = "";
       $("pubCardBgPreviewRow")?.classList.add("hidden");
+      renderCoverAndGridPreviews();
+    });
+
+    // Cover Page Studio Controls (Auto / Custom / Scene + Safe Zone & IG UI Toggles)
+    const setCoverModeUi = (mode) => {
+      coverMode = ["auto", "custom", "scene"].includes(mode) ? mode : "auto";
+      [
+        ["pubCoverModeAuto", "auto"],
+        ["pubCoverModeCustom", "custom"],
+        ["pubCoverModeScene", "scene"],
+      ].forEach(([id, key]) => {
+        const el = $(id);
+        if (!el) return;
+        const active = key === coverMode;
+        el.setAttribute("aria-pressed", active ? "true" : "false");
+        el.className = active
+          ? "min-h-[36px] px-2 py-1 rounded-lg bg-[#8C3515] text-[#FFFDF8] border border-[#6D260C] text-[11px] font-mono font-bold cursor-pointer"
+          : "min-h-[36px] px-2 py-1 rounded-lg bg-[#FFFDF8] text-[#4C3525] border border-[#C9A370] text-[11px] font-mono font-semibold cursor-pointer";
+      });
+      $("pubAutoCoverControls")?.classList.toggle("hidden", coverMode !== "auto");
+      $("pubCustomCoverUploadWrap")?.classList.toggle("hidden", coverMode !== "custom");
+      renderCoverAndGridPreviews();
+    };
+    $("pubCoverModeAuto")?.addEventListener("click", () => setCoverModeUi("auto"));
+    $("pubCoverModeCustom")?.addEventListener("click", () => setCoverModeUi("custom"));
+    $("pubCoverModeScene")?.addEventListener("click", () => setCoverModeUi("scene"));
+
+    $("pubCoverHeadline")?.addEventListener("input", () => {
+      coverHeadlineManual = Boolean($("pubCoverHeadline")?.value.trim());
+      renderCoverAndGridPreviews();
+    });
+    $("pubCoverWatermarkToggle")?.addEventListener("change", renderCoverAndGridPreviews);
+
+    $("pubCustomCoverInput")?.addEventListener("change", async (ev) => {
+      const file = ev.target.files?.[0];
+      const errEl = $("pubCustomCoverError");
+      if (errEl) errEl.classList.add("hidden");
+      if (!file) return;
+      const validTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+      if (!validTypes.has(file.type) && !/\.(jpe?g|png|webp)$/i.test(file.name || "")) {
+        if (errEl) {
+          errEl.textContent = "Unsupported format. Choose JPG, PNG, or WEBP.";
+          errEl.classList.remove("hidden");
+        }
+        return;
+      }
+      if (file.size > 3.5 * 1024 * 1024) {
+        if (errEl) {
+          errEl.textContent = "Custom cover exceeds 3.5 MB limit — choose a smaller image.";
+          errEl.classList.remove("hidden");
+        }
+        ev.target.value = "";
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const img = new Image();
+          img.src = String(reader.result);
+          await img.decode();
+          // Center-crop/scale cleanly onto sRGB 1080x1920 JPEG (strips EXIF)
+          const c = document.createElement("canvas");
+          c.width = 1080;
+          c.height = 1920;
+          const ctx = c.getContext("2d");
+          ctx.fillStyle = "#FAF1DF";
+          ctx.fillRect(0, 0, 1080, 1920);
+          const sc = Math.max(1080 / img.width, 1920 / img.height);
+          const dw = img.width * sc;
+          const dh = img.height * sc;
+          ctx.drawImage(img, (1080 - dw) / 2, (1920 - dh) / 2, dw, dh);
+          customCoverDataUrl = c.toDataURL("image/jpeg", 0.86);
+          setCoverModeUi("custom");
+        } catch {
+          if (errEl) {
+            errEl.textContent = "Could not decode uploaded cover image.";
+            errEl.classList.remove("hidden");
+          }
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+
+    $("pubCustomCoverClearBtn")?.addEventListener("click", () => {
+      customCoverDataUrl = "";
+      const inp = $("pubCustomCoverInput");
+      if (inp) inp.value = "";
+      $("pubCustomCoverError")?.classList.add("hidden");
+      setCoverModeUi("auto");
+    });
+
+    $("pubToggleSafeZoneBtn")?.addEventListener("click", () => {
+      showSafeZoneOverlay = !showSafeZoneOverlay;
+      const btn = $("pubToggleSafeZoneBtn");
+      $("pubSafeZoneOverlay")?.classList.toggle("hidden", !showSafeZoneOverlay);
+      if (btn) {
+        btn.setAttribute("aria-pressed", showSafeZoneOverlay ? "true" : "false");
+        btn.className = showSafeZoneOverlay
+          ? "min-h-[32px] px-2 py-0.5 rounded bg-[#8C3515] text-[#FFFDF8] text-[10px] font-mono font-semibold cursor-pointer"
+          : "min-h-[32px] px-2 py-0.5 rounded bg-[#FFFDF8] border border-[#C9A370] text-[#4C3525] text-[10px] font-mono font-semibold cursor-pointer";
+      }
+    });
+
+    $("pubToggleIgUiBtn")?.addEventListener("click", () => {
+      showIgUiOverlay = !showIgUiOverlay;
+      const btn = $("pubToggleIgUiBtn");
+      $("pubIgUiOverlay")?.classList.toggle("hidden", !showIgUiOverlay);
+      if (btn) {
+        btn.setAttribute("aria-pressed", showIgUiOverlay ? "true" : "false");
+        btn.className = showIgUiOverlay
+          ? "min-h-[32px] px-2 py-0.5 rounded bg-[#8C3515] text-[#FFFDF8] text-[10px] font-mono font-semibold cursor-pointer"
+          : "min-h-[32px] px-2 py-0.5 rounded bg-[#FFFDF8] border border-[#C9A370] text-[#4C3525] text-[10px] font-mono font-semibold cursor-pointer";
+      }
     });
 
     $("pubYtDisconnectBtn")?.addEventListener("click", async () => {
