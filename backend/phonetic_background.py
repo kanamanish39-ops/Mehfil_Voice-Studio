@@ -211,17 +211,14 @@ def _upsert_ram_cache(word_key: str, new_entry: Dict[str, Any]) -> None:
         _PHONETIC_RAM_CACHE[nfc_w.lower()] = entry
 
 
-def init_phonetic_ram_cache() -> int:
+def init_phonetic_ram_cache(force: bool = False) -> int:
     """
     Loads all saved & cached phonetic entries directly into RAM on startup.
-    Merges:
-    1. Built-in Core Poetic Lexicon
-    2. BUILTIN_POETIC_IPA from phonetic_lookup.py
-    3. data/phonetics_cache.json
-    4. data/jay_memory.json (talaffuz_dictionary)
-    5. data/pronunciation_fixes.json
+    Idempotent unless `force=True`, preventing duplicate cold-start reloads.
     """
     global _PHONETIC_RAM_CACHE, _CACHE_INITIALIZED
+    if _CACHE_INITIALIZED and not force and _PHONETIC_RAM_CACHE:
+        return len(_PHONETIC_RAM_CACHE)
     _PHONETIC_RAM_CACHE.clear()
 
     # 1. Built-in core poetic lexicon
@@ -326,7 +323,7 @@ init_phonetic_ram_cache()
 
 def refresh_phonetic_ram_cache() -> int:
     """Rebuilds the in-memory phonetic cache & regex matcher after lexicon edits."""
-    return init_phonetic_ram_cache()
+    return init_phonetic_ram_cache(force=True)
 
 
 # ---------------------------------------------------------------------------

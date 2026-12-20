@@ -28,6 +28,7 @@ static/output/*.mp3
 static/output/*.mp4
 data/previews/*.mp3
 data/previews/*.wav
+data/previews/coach/
 data/conditioned_voices/
 data/voice_latents/
 data/rvc_models/

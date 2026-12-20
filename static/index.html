@@ -19,7 +19,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=16.4">
+  <link rel="stylesheet" href="/static/style.css?v=16.5">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -1131,7 +1131,7 @@
               ↺ Retake Card
             </button>
           </div>
-          <audio id="cloneTakePreviewAudio" controls class="hidden w-full h-8"></audio>
+          <audio id="cloneTakePreviewAudio" controls playsinline preload="none" class="hidden w-full h-8"></audio>
         </div>
       </div>
 
@@ -1552,12 +1552,12 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=16.5"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=16.6"></script>
   <script defer src="/static/voice_clone_studio.js?v=1.0"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
   <script defer src="/static/editor_keyboard_ime.js?v=1.9"></script>
-  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=1.7"></script>
+  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=1.8"></script>
   <script defer fetchpriority="low" src="/static/publish_ui.js?v=2.4"></script>
 </body>
 </html>

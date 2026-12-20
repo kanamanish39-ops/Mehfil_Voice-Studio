@@ -136,9 +136,10 @@ def _resolve_audio_path(
     audio_url: str,
     scratch_dir: Path,
     fallback_audio_url: Optional[str] = None,
+    owner_user_id: Optional[str] = None,
 ) -> Tuple[Path, bool]:
     """
-    Safely maps /static/output/..., /exports/..., or trusted Cloudflare R2 HTTPS URL
+    Safely maps /static/output/..., /exports/..., or trusted user-owned Cloudflare R2 HTTPS URL
     to a local audio file, with optional R2 fallback across serverless lambdas.
     Any R2 download lands strictly inside `scratch_dir`.
     """
@@ -150,11 +151,21 @@ def _resolve_audio_path(
         raise ValueError("audio_url is required to render a Reel MP4.")
 
     def _download_r2_audio(url_str: str) -> Path:
-        from backend.services.r2_storage import is_allowed_staged_media_url
-        if not is_allowed_staged_media_url(url_str):
+        from backend.services.r2_storage import is_allowed_staged_media_url, validate_user_owned_r2_url
+        if owner_user_id:
+            ok_own, st_own, reason_own = validate_user_owned_r2_url(
+                url_str,
+                user_id=owner_user_id,
+                allow_local_offline=False,
+            )
+            if not ok_own:
+                if st_own == 403:
+                    raise PermissionError(reason_own)
+                raise ValueError(reason_own)
+        elif not is_allowed_staged_media_url(url_str):
             raise ValueError("External audio_url is not permitted; must use local output or trusted Cloudflare R2 HTTPS domain.")
         import requests
-        resp = requests.get(url_str, timeout=30)
+        resp = requests.get(url_str, timeout=30, allow_redirects=False)
         if resp.status_code != 200 or len(resp.content) < 128:
             raise FileNotFoundError("Staged audio file could not be retrieved from Cloudflare R2.")
         tmp_audio = scratch_dir / f"r2_audio_{uuid.uuid4().hex[:10]}.mp3"
@@ -306,7 +317,12 @@ def export_reel_mp4(
 
     with tempfile.TemporaryDirectory(prefix="mehfil_reel_") as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
-        audio_path, _ = _resolve_audio_path(audio_url, tmp_dir, fallback_audio_url=audio_fallback_url)
+        audio_path, _ = _resolve_audio_path(
+            audio_url,
+            tmp_dir,
+            fallback_audio_url=audio_fallback_url,
+            owner_user_id=owner_user_id,
+        )
         audio_dur_sec = _measure_audio_duration_pcm(ffmpeg_bin, audio_path)
 
         shayari_path = tmp_dir / "shayari.png"

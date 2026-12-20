@@ -1540,6 +1540,11 @@ canvas {
   select {
     font-size: max(16px, var(--editor-font-size, 16px));
   }
+  .intro-voice-input-row .intro-voice-select,
+  .intro-voice-input-row .intro-preview-btn-sm {
+    block-size: 44px;
+    min-block-size: 44px;
+  }
 }
 
 /* ==========================================================================
@@ -1973,8 +1978,10 @@ dialog::backdrop {
   box-sizing: border-box;
   flex: 1 1 0%;
   min-inline-size: 0;
+  block-size: 42px;
   min-block-size: 42px;
-  padding: 0.35rem 0.65rem;
+  margin: 0;
+  padding: 0 0.65rem;
   border-radius: 0.5rem;
   border: 1px solid var(--studio-border, #C9A370);
   background: var(--studio-accent-contrast, #FFFDF8);
@@ -1990,9 +1997,11 @@ dialog::backdrop {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  block-size: 42px;
   min-block-size: 42px;
   min-inline-size: 42px;
-  padding: 0.35rem 0.8rem;
+  margin: 0;
+  padding: 0 0.8rem;
   border-radius: 0.5rem;
   border: 1px solid var(--studio-border, #C9A370);
   background: var(--studio-accent-contrast, #FFFDF8);
@@ -2011,13 +2020,16 @@ dialog::backdrop {
   }
   .intro-voice-select,
   .intro-preview-btn-sm {
+    block-size: 44px;
     min-block-size: 44px;
   }
 }
 
 @media (hover: hover) {
   .intro-preview-btn-sm:hover {
-    background: #F4E6CC;
+    background: var(--studio-well, #F4E6CC);
+    border-color: var(--studio-accent, #8C3515);
+    color: var(--studio-accent, #8C3515);
   }
 }
 

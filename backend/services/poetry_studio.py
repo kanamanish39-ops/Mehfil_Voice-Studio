@@ -511,28 +511,20 @@ def _generate_intro_via_gemini(
         '- "grounded_motifs": Array of 2 or 3 short Hindi imagery motifs drawn directly from the poem.\n\n'
         f"POEM:\n{poem_text}\n"
     )
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-    body = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0.65,
-            "responseMimeType": "application/json",
-            "maxOutputTokens": 260,
-        },
-    }
+    from backend.gemini_voice_coach import call_gemini_generate_json
+
     try:
-        resp = requests.post(url, json=body, timeout=8)
-        if resp.status_code != 200:
-            _intro_log.warning("Gemini intro-story status=%s fallback to motif engine", resp.status_code)
+        parsed, model_used = call_gemini_generate_json(
+            parts=[{"text": prompt}],
+            temperature=0.65,
+            max_output_tokens=260,
+            timeout_sec=8.0,
+            max_retries_per_model=1,
+        )
+        if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
+            parsed = parsed[0]
+        if not isinstance(parsed, dict):
             return None
-        raw_json = resp.json()
-        txt = (
-            (((raw_json.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}])[0].get("text")
-            or ""
-        ).strip()
-        if txt.startswith("```"):
-            txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.DOTALL).strip()
-        parsed = json.loads(txt)
         story = _ensure_story_ending(str(parsed.get("intro_story") or ""))
         headline = re.sub(r"\s+", " ", str(parsed.get("cover_headline") or "").strip())
         motifs = [str(m).strip() for m in (parsed.get("grounded_motifs") or []) if str(m).strip()][:3]
@@ -549,7 +541,7 @@ def _generate_intro_via_gemini(
             "grounded_motifs": motifs,
             "word_count": wc,
             "estimated_seconds": round(wc / 2.4, 1),
-            "tier_used": "gemini",
+            "tier_used": f"gemini:{model_used}",
         }
     except Exception as exc:
         _intro_log.warning("Gemini intro-story skipped: %s", redact_sensitive_text(str(exc)[:180]))

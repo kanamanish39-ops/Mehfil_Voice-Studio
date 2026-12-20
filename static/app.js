@@ -1506,6 +1506,25 @@ window.MehfilAudioBus = window.MehfilAudioBus || {
     if (exceptKey !== "audition" && window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.cancelActiveAudition === "function") {
       try { window.MehfilPronunciationEngine.cancelActiveAudition(); } catch {}
     }
+    if (exceptKey !== "coach-ab" && window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.stopCoachPreview === "function") {
+      try { window.MehfilPronunciationEngine.stopCoachPreview(); } catch {}
+    }
+    if (exceptKey !== "intro") {
+      const introEl = document.getElementById("introPreviewAudio");
+      if (introEl && !introEl.paused) {
+        try { introEl.pause(); } catch {}
+      }
+    }
+    if (exceptKey !== "stage-video") {
+      const stageVid = document.getElementById("stageReelVideo");
+      if (stageVid && !stageVid.paused) {
+        try { stageVid.pause(); } catch {}
+      }
+      const pubVid = document.getElementById("pubReelVideo");
+      if (pubVid && !pubVid.paused) {
+        try { pubVid.pause(); } catch {}
+      }
+    }
   }
 };
 
@@ -3010,7 +3029,9 @@ async function previewIntroStoryVoice1() {
   const btn = document.getElementById("previewIntroStoryBtn");
   const audioEl = document.getElementById("introPreviewAudio");
   const voice1 = document.getElementById("introVoiceSelect")?.value || "hi-IN-SwaraNeural";
+  const activeEmotion = (typeof currentEmotion === "string" && currentEmotion && currentEmotion !== "neutral") ? currentEmotion : "narration";
   const orig = "Preview";
+  if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("intro");
   if (btn) {
     btn.disabled = true;
     btn.textContent = "...";
@@ -3022,7 +3043,7 @@ async function previewIntroStoryVoice1() {
       body: JSON.stringify({
         script: txt,
         voice: voice1,
-        emotion: "narration",
+        emotion: activeEmotion,
         emotion_intensity: "balanced",
         speed: 1.00,
         pitch: 0,
@@ -3038,6 +3059,7 @@ async function previewIntroStoryVoice1() {
     if (!res.ok) throw new Error(data.detail || `Preview failed (HTTP ${res.status})`);
     const url = data.sample_url || data.audio_url;
     if (audioEl && url) {
+      if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("intro");
       audioEl.src = `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
       audioEl.classList.remove("hidden");
       await audioEl.play().catch(() => {});

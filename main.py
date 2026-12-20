@@ -53,6 +53,7 @@ from backend.services.rate_limit import (
     check_and_consume_daily_quota,
     refund_daily_quota,
 )
+from backend.services.security_logger import redact_sensitive_text
 
 _LOCKED_KAVYA_VOICES = {"veena-kavya", "kavya-mehfil-poetess"}
 
@@ -420,8 +421,13 @@ def _assert_voice_owner_access(voice_id: Optional[str], request: Request, creato
             raise HTTPException(status_code=403, detail="Access denied: private cloned voice belongs to another account.", headers=NO_STORE_HEADERS)
     except HTTPException:
         raise
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[AUTH-GUARD] Voice owner check failed closed: {redact_sensitive_text(exc)}")
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied: unable to verify private voice ownership.",
+            headers=NO_STORE_HEADERS,
+        )
 
 
 @app.get("/api/voices")
@@ -484,7 +490,7 @@ async def api_refresh_voices(request: Request):
             "voices": catalog.get("voices", [])
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to refresh voice registry: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to refresh voice registry: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
 
 
 def _parse_multipart_upload(content_type: str, body_bytes: bytes) -> tuple[dict[str, str], Optional[tuple[str, bytes]]]:
@@ -607,20 +613,27 @@ async def api_upload_custom_voice(request: Request):
         r2_conditioned_url = ""
         r2_raw_url = ""
         if is_r2_configured():
-            cond_wav = get_conditioned_voice_path(slug) or get_conditioned_voice_path(resolved_id)
-            if cond_wav and cond_wav.exists():
-                r2_cond_key = f"users/{owner_hash}/voices/{slug}_hd.wav"
-                r2_conditioned_url = upload_media_bytes(
-                    cond_wav.read_bytes(),
-                    object_key=r2_cond_key,
-                    content_type="audio/wav",
-                )
-            raw_mime = {
-                ".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4",
-                ".ogg": "audio/ogg", ".flac": "audio/flac", ".aac": "audio/aac", ".webm": "audio/webm",
-            }.get(ext, "application/octet-stream")
-            r2_raw_key = f"users/{owner_hash}/voices/{slug}_raw{ext}"
-            r2_raw_url = upload_media_bytes(raw_bytes, object_key=r2_raw_key, content_type=raw_mime)
+            try:
+                cond_wav = get_conditioned_voice_path(slug) or get_conditioned_voice_path(resolved_id)
+                if cond_wav and cond_wav.exists():
+                    r2_cond_key = f"users/{owner_hash}/voices/{slug}_hd.wav"
+                    r2_cond_res = upload_media_bytes(
+                        cond_wav.read_bytes(),
+                        key=r2_cond_key,
+                        content_type="audio/wav",
+                    )
+                    if isinstance(r2_cond_res, dict) and r2_cond_res.get("success") and r2_cond_res.get("public_https_ready") and r2_cond_res.get("url"):
+                        r2_conditioned_url = str(r2_cond_res["url"])
+                raw_mime = {
+                    ".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4",
+                    ".ogg": "audio/ogg", ".flac": "audio/flac", ".aac": "audio/aac", ".webm": "audio/webm",
+                }.get(ext, "application/octet-stream")
+                r2_raw_key = f"users/{owner_hash}/voices/{slug}_raw{ext}"
+                r2_raw_res = upload_media_bytes(raw_bytes, key=r2_raw_key, content_type=raw_mime)
+                if isinstance(r2_raw_res, dict) and r2_raw_res.get("success") and r2_raw_res.get("public_https_ready") and r2_raw_res.get("url"):
+                    r2_raw_url = str(r2_raw_res["url"])
+            except Exception as r2_exc:
+                print(f"[VOICE-UPLOAD-R2] Optional R2 staging skipped: {redact_sensitive_text(r2_exc)}")
 
         runtime_status = get_clone_runtime_status()
         manifest = load_manifest()
@@ -668,7 +681,7 @@ async def api_upload_custom_voice(request: Request):
         raise
     except Exception as e:
         target_path.unlink(missing_ok=True)
-        raise HTTPException(status_code=500, detail=f"Voice upload failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Voice upload failed: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
 
 @app.get("/api/voices/preview")
 async def api_preview_voice(
@@ -699,9 +712,9 @@ async def api_preview_voice(
             filename=f"preview_{preview_path.name}"
         )
     except ValueError as ve:
-        raise HTTPException(status_code=400, detail=str(ve))
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Audition generation failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Audition generation failed: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
 
 @app.post("/api/voices/preview")
 async def api_preview_voice_post(
@@ -736,9 +749,9 @@ async def api_preview_voice_post(
             filename=f"preview_{preview_path.name}"
         )
     except ValueError as ve:
-        raise HTTPException(status_code=400, detail=str(ve))
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Audition generation failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Audition generation failed: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
 
 async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sample: bool = False) -> dict:
     """Shared synthesis handler for both Sample (First 2 Lines) and Master MP3 generation."""
@@ -914,15 +927,15 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
     except ValueError as ve:
         if consumed_tts_quota and creator:
             await asyncio.to_thread(refund_daily_quota, creator["profile_id"], "tts")
-        print(f"[TTS-ERROR] Validation/Voice error in _execute_recitation: {ve}")
-        raise HTTPException(status_code=400, detail=str(ve))
+        safe_ve = redact_sensitive_text(ve)
+        print(f"[TTS-ERROR] Validation/Voice error in _execute_recitation: {safe_ve}")
+        raise HTTPException(status_code=400, detail=safe_ve, headers=NO_STORE_HEADERS)
     except Exception as e:
         if consumed_tts_quota and creator:
             await asyncio.to_thread(refund_daily_quota, creator["profile_id"], "tts")
-        import traceback
-        traceback.print_exc()
-        print(f"[TTS-ERROR] Synthesis failed in _execute_recitation: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        safe_e = redact_sensitive_text(e)
+        print(f"[TTS-ERROR] Synthesis failed in _execute_recitation: {safe_e}")
+        raise HTTPException(status_code=500, detail=safe_e, headers=NO_STORE_HEADERS)
 
 
 @app.post("/api/transliterate")
@@ -1271,7 +1284,7 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request)
             "pronunciation_applied": applied_pron_rules,
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Word preview failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Word preview failed: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
 
 
 @app.get("/api/pronunciation/reference")
@@ -1416,7 +1429,7 @@ async def api_jay_feedback(req: JayFeedbackRequest, request: Request):
         )
         return result
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=redact_sensitive_text(e), headers=NO_STORE_HEADERS)
 
 @app.post("/api/jay/teach-word")
 async def api_jay_teach_word(req: JayTeachWordRequest, request: Request):
@@ -1433,9 +1446,9 @@ async def api_jay_teach_word(req: JayTeachWordRequest, request: Request):
             "profile": jay_instance.get_profile()
         }
     except ValueError as ve:
-        raise HTTPException(status_code=400, detail=str(ve))
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=redact_sensitive_text(e), headers=NO_STORE_HEADERS)
 
 @app.delete("/api/jay/teach-word")
 async def api_jay_delete_word(request: Request, word: str = Query(..., description="Word to delete from Jay's talaffuz memory")):
@@ -1451,7 +1464,7 @@ async def api_jay_delete_word(request: Request, word: str = Query(..., descripti
             "profile": jay_instance.get_profile()
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=redact_sensitive_text(e), headers=NO_STORE_HEADERS)
 
 @app.post("/api/jay/set-register")
 async def api_jay_set_register(req: JayRegisterRequest, request: Request):
@@ -1467,7 +1480,7 @@ async def api_jay_set_register(req: JayRegisterRequest, request: Request):
             "profile": jay_instance.get_profile()
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=redact_sensitive_text(e), headers=NO_STORE_HEADERS)
 
 @app.post("/api/jay/reset")
 async def api_jay_reset(request: Request):
@@ -1483,7 +1496,7 @@ async def api_jay_reset(request: Request):
             "profile": prof
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=redact_sensitive_text(e), headers=NO_STORE_HEADERS)
 
 @app.post("/api/rhythm/feedback")
 async def api_rhythm_feedback(req: RhythmFeedbackRequest, request: Request):
@@ -1503,7 +1516,7 @@ async def api_rhythm_feedback(req: RhythmFeedbackRequest, request: Request):
             "profile": updated
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=redact_sensitive_text(e), headers=NO_STORE_HEADERS)
 
 @app.post("/api/export/reel")
 async def api_export_reel(req: ReelExportRequest, request: Request):
@@ -1518,16 +1531,18 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
         creator = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=True)
 
     owner_uid = (creator or {}).get("profile_id") or None
+    raw_audio_url = (req.audio_url or "").strip()
     fb_audio_url = (req.audio_fallback_url or "").strip() or None
-    if fb_audio_url:
-        from backend.services.r2_storage import validate_user_owned_r2_url
-        ok_fb, st_fb, reason_fb = validate_user_owned_r2_url(
-            fb_audio_url,
-            user_id=owner_uid or "studio",
-            allow_local_offline=not prod_enforced,
-        )
-        if not ok_fb:
-            raise HTTPException(status_code=st_fb, detail=reason_fb, headers=NO_STORE_HEADERS)
+    for cand_url in (raw_audio_url, fb_audio_url or ""):
+        if cand_url.lower().startswith(("http://", "https://")):
+            from backend.services.r2_storage import validate_user_owned_r2_url
+            ok_own, st_own, reason_own = validate_user_owned_r2_url(
+                cand_url,
+                user_id=owner_uid or "studio",
+                allow_local_offline=not prod_enforced,
+            )
+            if not ok_own:
+                raise HTTPException(status_code=st_own, detail=reason_own, headers=NO_STORE_HEADERS)
 
     consumed_render_quota = False
     quota_info: Optional[Dict[str, Any]] = None
@@ -1553,18 +1568,22 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
         if quota_info and quota_info.get("quota") and isinstance(res, dict):
             res["daily_usage"] = quota_info["quota"]
         return res
+    except PermissionError as pe:
+        if consumed_render_quota and owner_uid:
+            await asyncio.to_thread(refund_daily_quota, owner_uid, "render")
+        raise HTTPException(status_code=403, detail=redact_sensitive_text(pe), headers=NO_STORE_HEADERS)
     except ValueError as ve:
         if consumed_render_quota and owner_uid:
             await asyncio.to_thread(refund_daily_quota, owner_uid, "render")
-        raise HTTPException(status_code=400, detail=str(ve))
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
     except FileNotFoundError as fnf:
         if consumed_render_quota and owner_uid:
             await asyncio.to_thread(refund_daily_quota, owner_uid, "render")
-        raise HTTPException(status_code=404, detail=str(fnf))
+        raise HTTPException(status_code=404, detail=redact_sensitive_text(fnf), headers=NO_STORE_HEADERS)
     except Exception as e:
         if consumed_render_quota and owner_uid:
             await asyncio.to_thread(refund_daily_quota, owner_uid, "render")
-        raise HTTPException(status_code=500, detail=f"Reel export failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Reel export failed: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
 
 
 @app.get("/api/download/{filename}")

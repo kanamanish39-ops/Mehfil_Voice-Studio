@@ -1785,8 +1785,10 @@ async def synthesize_dual_voice_master(
     from backend.pronunciation_engine import apply_pronunciation_rules
 
     v1_voice = (intro_voice_key or "").strip() or "hi-IN-SwaraNeural"
-    if v1_voice == poem_voice_key and v1_voice == "hi-IN-SwaraNeural":
-        v1_voice = "hi-IN-MadhurNeural"
+    v1_synth = str(resolve_voice_info(v1_voice).get("synthesis_voice_id") or v1_voice).strip()
+    v2_synth = str(resolve_voice_info(poem_voice_key).get("synthesis_voice_id") or poem_voice_key).strip()
+    if v1_voice == poem_voice_key or (v1_synth and v2_synth and v1_synth == v2_synth):
+        v1_voice = "hi-IN-MadhurNeural" if v2_synth == "hi-IN-SwaraNeural" else "hi-IN-SwaraNeural"
 
     intro_pron = apply_pronunciation_rules(
         display_text=(intro_text or "").strip(),

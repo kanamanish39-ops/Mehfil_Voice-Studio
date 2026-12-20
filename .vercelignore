@@ -11,6 +11,7 @@ data/agent_style_memory.json
 data/voice_latents/
 data/conditioned_voices/
 data/previews/
+data/previews/coach/
 
 # Backups, tests, logs, scratch & bytecode
 backups/

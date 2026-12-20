@@ -31,6 +31,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
+from backend.config import OUTPUT_STATIC_DIR
 from backend.reel_exporter import export_reel_mp4
 from backend.services.auth_guard import (
     NO_STORE_HEADERS,
@@ -800,7 +801,6 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
     anti-SSRF & anti-IDOR media URL ownership validation.
     """
     import base64
-    from backend.reel_exporter import export_reel_mp4
     from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_session
     from backend.services.instagram_service import publish_to_instagram
     from backend.services.r2_storage import (
@@ -1509,9 +1509,9 @@ async def api_content_generate_caption(req: ContentCaptionRequest, request: Requ
             chapters=req.chapters,
         )
     except ValueError as ve:
-        raise HTTPException(status_code=400, detail=str(ve))
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Caption generation failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Caption generation failed: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
 
 
 @router.post("/api/content/generate-intro-story")

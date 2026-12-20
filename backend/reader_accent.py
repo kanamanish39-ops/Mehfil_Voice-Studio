@@ -670,7 +670,10 @@ def prepare_professional_reading(
                 work_text = token_re.sub(lambda _m, ph=placeholder: ph, work_text)
 
     ram_line, ram_phonetics, _ = apply_zero_latency_phonetics(work_text, voice_meta)
-    fixed_line, user_phonetics = apply_universal_word_fixes(ram_line)
+    if allow_dev_shields:
+        fixed_line, user_phonetics = apply_universal_word_fixes(ram_line)
+    else:
+        fixed_line, user_phonetics = ram_line, []
     applied_phonetics = list(ram_phonetics) + list(user_phonetics)
 
     # Also shield any newly injected user_phonetics Devanagari forms from compiler overwrites

@@ -981,15 +981,27 @@ def is_cache_stale(cache_data: Dict[str, Any], max_age_hours: int = 24) -> bool:
         return True
 
 def save_voices_to_cache(data: Dict[str, Any]):
-    """Persists Indian voice catalog to data/voices_cache.json atomically."""
+    """Persists Indian voice catalog to data/voices_cache.json atomically only if content changed."""
+    serializable = {
+        "last_updated": data["last_updated"],
+        "total_count": data["total_count"],
+        "voices": data["voices"],
+    }
+    if CACHE_FILE.is_file():
+        try:
+            with open(CACHE_FILE, "r", encoding="utf-8") as f:
+                existing = json.load(f)
+            if (
+                isinstance(existing, dict)
+                and existing.get("total_count") == serializable["total_count"]
+                and existing.get("voices") == serializable["voices"]
+            ):
+                return
+        except Exception:
+            pass
     tmp_file = CACHE_FILE.with_name(f".{CACHE_FILE.name}.{os.getpid()}.tmp")
     try:
         CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        serializable = {
-            "last_updated": data["last_updated"],
-            "total_count": data["total_count"],
-            "voices": data["voices"]
-        }
         with open(tmp_file, "w", encoding="utf-8") as f:
             json.dump(serializable, f, ensure_ascii=False, indent=2)
         os.replace(tmp_file, CACHE_FILE)

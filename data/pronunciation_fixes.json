@@ -12,9 +12,6 @@
   "khuli": "खुली",
   "ishq": "इश्क़",
   "sukoon": "सुकून",
-  "darde-dil": "दर्द-ए-दिल",
-  "mehfile-shab": "महफ़िल-ए-शब",
-  "shabe-gham": "शब-ए-ग़म",
   "gham": "ग़म",
   "ghazal": "ग़ज़ल",
   "zindagi": "ज़िंदगी",
@@ -58,6 +55,30 @@
         "after_score": 9,
         "needs_human_ear_check": false,
         "approved_at": 1797796004.168
+      },
+      "darde-dil": {
+        "word": "darde-dil",
+        "spoken": "दर्दे दिल",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "hi-IN"
+      },
+      "mehfile-shab": {
+        "word": "mehfile-shab",
+        "spoken": "महफ़िले शब",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "hi-IN"
+      },
+      "shabe-gham": {
+        "word": "shabe-gham",
+        "spoken": "शबे ग़म",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "hi-IN"
       }
     },
     "ur-PK": {

@@ -1485,6 +1485,12 @@
     el.classList.remove("hidden");
   }
 
+  function stopCoachPreview() {
+    if (coachAudioPlayer && !coachAudioPlayer.paused) {
+      try { coachAudioPlayer.pause(); } catch {}
+    }
+  }
+
   function playCoachPreviewClip(url) {
     if (!url) return;
     try {
@@ -1492,6 +1498,11 @@
         coachAudioPlayer.pause();
       } else {
         coachAudioPlayer = new Audio();
+        coachAudioPlayer.playsInline = true;
+        if (typeof coachAudioPlayer.setAttribute === "function") {
+          coachAudioPlayer.setAttribute("playsinline", "");
+        }
+        coachAudioPlayer.preload = "auto";
       }
       if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("coach-ab");
       coachAudioPlayer.src = `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
@@ -1991,6 +2002,7 @@
     auditionCandidate,
     playCalibrationTest,
     cancelActiveAudition,
+    stopCoachPreview,
     startSpeakToTeach,
     stopSpeakToTeach,
   };
