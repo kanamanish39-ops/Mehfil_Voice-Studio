@@ -1898,3 +1898,106 @@ dialog::backdrop {
 #studioViewRoot[data-nav-view="voices"] #studioMainGrid { display: none; }
 #studioViewRoot[data-nav-view="voices"] #voicesExplorerView { display: flex; }
 #studioViewRoot:not([data-nav-view="voices"]) #voicesExplorerView { display: none; }
+
+/* Multi-Format Content Mode Pill Strip */
+.content-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  padding: 0.25rem;
+  border-radius: 0.7rem;
+  background: rgba(242, 226, 198, 0.72);
+  border: 1px solid #C9A370;
+}
+
+.content-mode-btn {
+  flex: 1 1 auto;
+  min-height: 36px;
+  padding: 0.25rem 0.5rem;
+  border-radius: 0.5rem;
+  font-size: 0.72rem;
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 600;
+  color: #4C3525;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.content-mode-btn:hover {
+  background: rgba(255, 253, 248, 0.85);
+  color: #6D260C;
+}
+
+.content-mode-btn.is-active {
+  background: #8C3515;
+  color: #FFFDF8;
+  border-color: #6D260C;
+  box-shadow: 0 1px 3px rgba(43, 27, 17, 0.22);
+}
+
+/* HD Voice Cloning Studio Dialog & Teleprompter */
+.clone-studio-dialog {
+  padding: 0;
+  margin: auto;
+  inline-size: min(95vw, 660px);
+  max-block-size: 90dvh;
+  border: 1px solid #C49B63;
+  border-radius: 1rem;
+  background: #FAF1DF;
+  color: #2B1B11;
+  box-shadow: 0 24px 60px rgba(43, 27, 17, 0.36);
+  overflow-y: auto;
+}
+
+.tele-step-pill {
+  min-height: 36px;
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid #C9A370;
+  background: #FFFDF8;
+  color: #4C3525;
+  font-size: 0.7rem;
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tele-step-pill.is-recorded {
+  border-color: #15803D;
+  color: #14532D;
+  background: #ECFDF5;
+}
+
+.tele-step-pill.is-active {
+  background: #8C3515;
+  color: #FFFDF8;
+  border-color: #6D260C;
+}
+
+#addVoiceForm input:user-invalid,
+#addVoiceForm textarea:user-invalid {
+  border-color: #B91C1C;
+  background-color: #FEF2F2;
+}
+
+#addVoiceForm input:user-valid {
+  border-color: #15803D;
+}
+
+.voice-clone-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.35rem;
+  font-size: 0.6rem;
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 700;
+  background: rgba(140, 53, 21, 0.12);
+  color: #6D260C;
+  border: 1px solid rgba(140, 53, 21, 0.3);
+  flex-shrink: 0;
+}

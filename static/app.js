@@ -114,6 +114,14 @@ const UI_COPY = {
     generatingMasterBtn: "Mastering Broadcast MP3...",
     rightPanelTitle: "Voice & Emotion",
     voiceLabel: "Voice",
+    addMyVoiceShort: "+ Add My Voice",
+    contentModeLabel: "Recitation Format",
+    modeAuto: "Auto",
+    modeWord: "Word",
+    modeSentence: "Sentence",
+    modeParagraph: "Para",
+    modePoem: "Poem",
+    modeStory: "Story",
     exploreAllVoices: "Explore all voices →",
     moodLabel: "Mood (Feeling)",
     moodNeutral: "Neutral",
@@ -213,6 +221,14 @@ const UI_COPY = {
     generatingMasterBtn: "मास्टर MP3 तैयार हो रहा है...",
     rightPanelTitle: "आवाज़ और एहसास",
     voiceLabel: "आवाज़",
+    addMyVoiceShort: "+ मेरी आवाज़",
+    contentModeLabel: "पाठ-प्रकार (Format)",
+    modeAuto: "ऑटो",
+    modeWord: "शब्द",
+    modeSentence: "वाक्य",
+    modeParagraph: "अनुच्छेद",
+    modePoem: "शायरी",
+    modeStory: "कहानी",
     exploreAllVoices: "सभी आवाज़ें देखें →",
     moodLabel: "मूड (एहसास)",
     moodNeutral: "सादा",
@@ -1216,6 +1232,9 @@ function renderVoiceCards() {
       voice.persona || ""
     ].filter(Boolean).join(" — ");
 
+    const badgeHtml = (voice.group === "My Cloned Voices" || voice.is_cloned)
+      ? `<span class="voice-clone-badge">My Clone</span>`
+      : "";
     cardsHtml += `
       <div class="voice-grid-card px-2 py-1 rounded-lg transition flex items-center justify-between gap-1 ${
         isSelected ? "is-selected" : ""
@@ -1225,6 +1244,7 @@ function renderVoiceCards() {
           class="flex-1 min-w-0 text-left text-xs truncate cursor-pointer py-0.5 rounded ${isSelected ? "text-[#1F1A17] font-bold" : "text-[#4A3D33] font-medium"}">
           ${escapeHtmlAttr(displayName)}
         </button>
+        ${badgeHtml}
         <button type="button" onclick="toggleFavVoice('${escapeJsArg(voice.id)}', event)" aria-pressed="${isPinned}"
           aria-label="${isPinned ? "Remove" : "Set"} ${escapeHtmlAttr(displayName)} as favorite voice"
           title="${isPinned ? "Unpin favorite voice" : "Set as favorite voice (deselects previous)"}"
@@ -1251,7 +1271,8 @@ function syncQuickVoiceDropdown() {
     opt.value = v.id;
     const baseName = v.short_name || v.name || v.id;
     const langTag = getVoiceLanguage(v);
-    opt.textContent = langTag ? `${baseName} (${langTag})` : baseName;
+    const cloneTag = (v.group === "My Cloned Voices" || v.is_cloned) ? " [My Clone]" : "";
+    opt.textContent = (langTag ? `${baseName} (${langTag})` : baseName) + cloneTag;
     if (v.id === prev) opt.selected = true;
     select.appendChild(opt);
   });
@@ -2826,6 +2847,29 @@ function closeMiniPlayerDock() {
   }
 }
 
+let currentContentMode = "auto";
+
+function setContentMode(mode) {
+  const valid = new Set(["auto", "word", "sentence", "paragraph", "poem", "story"]);
+  currentContentMode = valid.has(String(mode || "").toLowerCase()) ? String(mode).toLowerCase() : "auto";
+  document.querySelectorAll("[data-content-mode]").forEach((btn) => {
+    const active = btn.getAttribute("data-content-mode") === currentContentMode;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  const hint = document.getElementById("activeContentModeHint");
+  const hintLabels = {
+    auto: "Auto",
+    word: "Isolated Word",
+    sentence: "Clean Sentence",
+    paragraph: "Structured Prose",
+    poem: "Poetic Shayari",
+    story: "Dastaan Story"
+  };
+  if (hint) hint.textContent = hintLabels[currentContentMode] || "Auto";
+}
+window.setContentMode = setContentMode;
+
 // Main Speech Synthesis Action
 async function generateSpeech(bypassCache = true) {
   const rawText = document.getElementById("rawInput").value.trim();
@@ -2874,6 +2918,7 @@ async function generateSpeech(bypassCache = true) {
       bypass_cache: bypassCache,
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
+      content_mode: currentContentMode || "auto",
       pronunciation_lexicon: (window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.getActivePronunciationLexicon === "function")
         ? window.MehfilPronunciationEngine.getActivePronunciationLexicon()
         : []
@@ -3403,6 +3448,7 @@ async function sampleRecitation() {
       bypass_cache: true,
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
+      content_mode: currentContentMode || "auto",
       pronunciation_lexicon: (window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.getActivePronunciationLexicon === "function")
         ? window.MehfilPronunciationEngine.getActivePronunciationLexicon()
         : []
@@ -3516,6 +3562,10 @@ function closeQuickSample() {
 // + Add Custom Reference Voice Dialog (Native Top-Layer Modal & Upload)
 // =========================================================================
 function openAddVoiceDialog() {
+  if (window.MehfilVoiceCloneStudio && typeof window.MehfilVoiceCloneStudio.openDialog === "function") {
+    window.MehfilVoiceCloneStudio.openDialog();
+    return;
+  }
   const dlg = document.getElementById("addVoiceDialog");
   const statusEl = document.getElementById("addVoiceStatus");
   if (statusEl) {
@@ -3528,6 +3578,10 @@ function openAddVoiceDialog() {
 }
 
 function closeAddVoiceDialog() {
+  if (window.MehfilVoiceCloneStudio && typeof window.MehfilVoiceCloneStudio.closeDialog === "function") {
+    window.MehfilVoiceCloneStudio.closeDialog();
+    return;
+  }
   const dlg = document.getElementById("addVoiceDialog");
   if (dlg && dlg.open) {
     dlg.close();
@@ -3744,89 +3798,30 @@ function clearAllFavorites() {
   showFavToast("Cleared all saved Favorites.", false);
 }
 
+function onCustomVoiceCloned(data) {
+  if (Array.isArray(data?.voices)) {
+    allVoices = data.voices;
+    voicesList = allVoices;
+  }
+  if (data?.voice_id) {
+    selectedVoiceId = data.voice_id;
+  }
+  const badge = document.getElementById("voiceCountBadge");
+  if (badge && allVoices.length) {
+    badge.innerText = `${tUi("syncedVoicesPrefix")} ${allVoices.length} ${tUi("voicesUnit")}`;
+  }
+  renderVoiceCards();
+  syncQuickVoiceDropdown();
+}
+window.onCustomVoiceCloned = onCustomVoiceCloned;
+
 function initAddVoiceDialog() {
+  if (window.MehfilVoiceCloneStudio && typeof window.MehfilVoiceCloneStudio.init === "function") {
+    window.MehfilVoiceCloneStudio.init();
+    return;
+  }
   const dlg = document.getElementById("addVoiceDialog");
-  const form = document.getElementById("addVoiceForm");
-  if (!dlg || !form) return;
-
-  attachDialogBehavior(dlg);
-
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const nameInput = document.getElementById("addVoiceName");
-    const fileInput = document.getElementById("addVoiceFile");
-    const statusEl = document.getElementById("addVoiceStatus");
-    const submitBtn = document.getElementById("addVoiceSubmitBtn");
-
-    if (!nameInput?.value.trim() || nameInput.value.trim().length < 2) {
-      nameInput?.setCustomValidity("Please enter a voice name (at least 2 characters).");
-      nameInput?.focus();
-      if (statusEl) {
-        statusEl.textContent = "Please enter a voice name (2-40 characters).";
-        statusEl.classList.remove("hidden");
-      }
-      return;
-    }
-    nameInput.setCustomValidity("");
-
-    if (!fileInput?.files?.length) {
-      fileInput?.setCustomValidity("Please choose a reference audio file.");
-      fileInput?.focus();
-      if (statusEl) {
-        statusEl.textContent = "Please choose an audio sample (.mp3, .wav, .m4a, etc.).";
-        statusEl.classList.remove("hidden");
-      }
-      return;
-    }
-    fileInput.setCustomValidity("");
-
-    const formData = new FormData(form);
-    if (submitBtn) {
-      submitBtn.disabled = true;
-      submitBtn.textContent = "Conditioning...";
-    }
-    if (statusEl) {
-      statusEl.textContent = "Conditioning sample to 24kHz Gentle Master...";
-      statusEl.classList.remove("hidden");
-    }
-
-    try {
-      const res = await fetch("/api/voices/upload", {
-        method: "POST",
-        body: formData
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.detail || `Upload failed (HTTP ${res.status})`);
-      }
-
-      if (Array.isArray(data.voices)) {
-        allVoices = data.voices;
-        voicesList = allVoices;
-      }
-      if (data.voice_id) {
-        selectedVoiceId = data.voice_id;
-      }
-      const badge = document.getElementById("voiceCountBadge");
-      if (badge && allVoices.length) {
-        badge.innerText = `Synced • ${allVoices.length} Voices`;
-      }
-      renderVoiceCards();
-      form.reset();
-      closeAddVoiceDialog();
-      showFavToast(data.message || "Custom studio voice added!", true);
-    } catch (err) {
-      if (statusEl) {
-        statusEl.textContent = err.message || "Upload failed.";
-        statusEl.classList.remove("hidden");
-      }
-    } finally {
-      if (submitBtn) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = "Upload & Register";
-      }
-    }
-  });
+  if (dlg) attachDialogBehavior(dlg);
 }
 
 // =========================================================================

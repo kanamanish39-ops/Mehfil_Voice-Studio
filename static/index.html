@@ -19,7 +19,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=15.9">
+  <link rel="stylesheet" href="/static/style.css?v=16.0">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -479,9 +479,15 @@
           </div>
         </div>
 
-        <!-- 1. आवाज़ (Voice Dropdown) -->
+        <!-- 1. आवाज़ (Voice Dropdown) + Quick Clone Trigger -->
         <div class="space-y-1.5">
-          <label for="voiceQuickSelect" data-i18n="voiceLabel" class="block poetry-font font-semibold text-sm text-[#2B1B11]">आवाज़</label>
+          <div class="flex items-center justify-between gap-2">
+            <label for="voiceQuickSelect" data-i18n="voiceLabel" class="block poetry-font font-semibold text-sm text-[#2B1B11]">आवाज़</label>
+            <button type="button" id="quickAddMyVoiceBtn" onclick="openAddVoiceDialog()" data-i18n="addMyVoiceShort"
+              class="min-h-[30px] px-2 py-0.5 rounded-lg bg-[#FFFDF8]/85 border border-[#8C3515]/45 hover:border-[#8C3515] text-[#8C3515] text-[11px] font-mono font-semibold transition cursor-pointer">
+              + मेरी आवाज़
+            </button>
+          </div>
           <div class="relative">
             <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-[#6D260C]" aria-hidden="true">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"/></svg>
@@ -493,6 +499,22 @@
             <span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-[#785D46]" aria-hidden="true">
               <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z" clip-rule="evenodd"/></svg>
             </span>
+          </div>
+        </div>
+
+        <!-- 1b. पाठ-प्रकार (Recitation Content Format) -->
+        <div class="space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span data-i18n="contentModeLabel" class="poetry-font font-semibold text-xs text-[#4C3525]">पाठ-प्रकार (Format)</span>
+            <span id="activeContentModeHint" class="text-[10px] font-mono text-[#785D46]">Auto</span>
+          </div>
+          <div class="content-mode-bar" role="group" aria-label="Recitation Format Mode">
+            <button type="button" id="contentModeBtn-auto" data-content-mode="auto" onclick="setContentMode('auto')" aria-pressed="true" data-i18n="modeAuto" class="content-mode-btn is-active">Auto</button>
+            <button type="button" id="contentModeBtn-word" data-content-mode="word" onclick="setContentMode('word')" aria-pressed="false" data-i18n="modeWord" class="content-mode-btn">Word</button>
+            <button type="button" id="contentModeBtn-sentence" data-content-mode="sentence" onclick="setContentMode('sentence')" aria-pressed="false" data-i18n="modeSentence" class="content-mode-btn">Sentence</button>
+            <button type="button" id="contentModeBtn-paragraph" data-content-mode="paragraph" onclick="setContentMode('paragraph')" aria-pressed="false" data-i18n="modeParagraph" class="content-mode-btn">Para</button>
+            <button type="button" id="contentModeBtn-poem" data-content-mode="poem" onclick="setContentMode('poem')" aria-pressed="false" data-i18n="modePoem" class="content-mode-btn">Poem</button>
+            <button type="button" id="contentModeBtn-story" data-content-mode="story" onclick="setContentMode('story')" aria-pressed="false" data-i18n="modeStory" class="content-mode-btn">Story</button>
           </div>
         </div>
 
@@ -942,42 +964,131 @@
     </div>
   </div>
 
-  <!-- Add Custom Reference Voice Dialog -->
-  <dialog id="addVoiceDialog" closedby="any" aria-labelledby="addVoiceDialogTitle"
-    class="m-auto w-[calc(100%-1.5rem)] max-w-md rounded-2xl border border-[#C49B63] bg-[#FAF1DF] p-0 shadow-2xl">
+  <!-- Add My Voice — HD Voice Cloning Studio Dialog (Modern Web Guidance: closedby="any", native <dialog>) -->
+  <dialog id="addVoiceDialog" closedby="any" aria-labelledby="addVoiceDialogTitle" class="clone-studio-dialog custom-scrollbar">
     <form id="addVoiceForm" method="post" class="p-4 sm:p-5 space-y-3 text-[#2B1B11]" novalidate>
-      <div class="flex items-center justify-between pb-2 border-b border-[#C9A370]">
-        <h2 id="addVoiceDialogTitle" class="text-sm font-bold font-serif-brand flex items-center gap-2"><span>🎙️</span> Add Custom Studio Voice Reference</h2>
-        <button type="button" onclick="closeAddVoiceDialog()" aria-label="Close Add Voice Dialog" class="px-2 py-1 rounded-lg bg-[#F4E6CC] text-[#785D46] text-xs font-mono cursor-pointer">✕</button>
+      <div class="flex items-center justify-between pb-2 border-b border-[#C9A370] gap-2">
+        <div>
+          <h2 id="addVoiceDialogTitle" class="text-sm sm:text-base font-bold font-serif-brand flex items-center gap-2"><span>🎙️</span> Add My Voice — HD Clone Studio</h2>
+          <p class="text-[11px] text-[#785D46] font-mono">Guided Hindi/Urdu teleprompter + 24kHz/44.1kHz Studio HD conditioning</p>
+        </div>
+        <button type="button" onclick="closeAddVoiceDialog()" aria-label="Close Add Voice Dialog"
+          class="min-h-[36px] min-w-[36px] px-2.5 py-1 rounded-lg bg-[#F4E6CC] border border-[#C9A370] text-[#785D46] text-xs font-mono cursor-pointer">✕</button>
       </div>
-      <p class="text-[11px] text-[#785D46] font-mono">Upload a clean 10-30s sample (.mp3 or .wav, max 25 MB) for local XTTS-v2 conditioning.</p>
-      <div class="space-y-1">
-        <label for="addVoiceName" class="block text-xs font-semibold">Voice Name <span aria-hidden="true" class="text-[#8C3515]">*</span></label>
-        <input type="text" id="addVoiceName" name="voice_name" required minlength="2" maxlength="40" placeholder="e.g. Aarohi Studio" autofocus
-          class="w-full px-3 py-2 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm focus:border-[#8C3515] outline-none">
-      </div>
-      <div class="grid grid-cols-2 gap-2.5">
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div class="space-y-1 sm:col-span-1">
+          <label for="addVoiceName" class="block text-xs font-semibold">Voice Name <span aria-hidden="true" class="text-[#8C3515]">*</span></label>
+          <input type="text" id="addVoiceName" name="voice_name" required minlength="2" maxlength="40"
+            aria-describedby="addVoiceNameError" aria-invalid="false" placeholder="e.g. Manish Studio" autofocus
+            class="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm focus:border-[#8C3515] outline-none">
+          <p id="addVoiceNameError" class="hidden text-[11px] font-mono text-red-700" role="alert"></p>
+        </div>
         <div class="space-y-1">
           <label for="addVoiceGender" class="block text-xs font-semibold">Gender</label>
-          <select id="addVoiceGender" name="gender" class="w-full px-2.5 py-2 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm">
+          <select id="addVoiceGender" name="gender" class="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm">
             <option value="Male">Male</option><option value="Female">Female</option>
           </select>
         </div>
         <div class="space-y-1">
           <label for="addVoiceLanguage" class="block text-xs font-semibold">Primary Language</label>
-          <select id="addVoiceLanguage" name="language" class="w-full px-2.5 py-2 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm">
+          <select id="addVoiceLanguage" name="language" class="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm">
             <option value="Hindi">Hindi</option><option value="Urdu">Urdu</option><option value="Hinglish">Hinglish</option>
           </select>
         </div>
       </div>
-      <div class="space-y-1">
-        <label for="addVoiceFile" class="block text-xs font-semibold">Reference Audio File <span aria-hidden="true" class="text-[#8C3515]">*</span></label>
-        <input type="file" id="addVoiceFile" name="file" required accept=".mp3,.wav,.flac,.ogg,.m4a,.aac" class="w-full text-xs font-mono text-[#785D46] bg-[#FFFDF8] border border-[#C9A370] rounded-lg p-2">
+
+      <!-- Source Mode Tabs: Record with Teleprompter vs Upload Audio -->
+      <div class="manuscript-segmented w-full" role="tablist" aria-label="Voice Sample Source">
+        <button type="button" role="tab" id="cloneTabRecord" aria-selected="true" class="manuscript-tab-btn flex-1 is-active">
+          🎙️ Record With Teleprompter
+        </button>
+        <button type="button" role="tab" id="cloneTabUpload" aria-selected="false" class="manuscript-tab-btn flex-1">
+          📁 Upload Audio File
+        </button>
       </div>
+
+      <!-- Panel A: 4-Stage Hindi/Urdu Teleprompter + Live MediaRecorder -->
+      <div id="cloneSourceRecordPanel" class="space-y-2.5">
+        <div id="teleprompterCardTabs" class="flex items-center gap-1.5 overflow-x-auto pb-1"></div>
+
+        <div class="rounded-xl bg-[#FFFDF8] border border-[#C9A370] p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2 text-[11px] font-mono">
+            <strong id="teleprompterCardTitle" class="text-[#6D260C]">Card 1/4: Core Tone &amp; Vowels (Hindi)</strong>
+            <span id="teleprompterTargetBadge" class="px-2 py-0.5 rounded bg-[#F4E6CC] border border-[#C9A370] text-[#4C3525]">~12s</span>
+          </div>
+          <p id="teleprompterCardText" class="poetry-font text-base sm:text-lg leading-relaxed text-[#2B1B11] select-all"></p>
+          <details class="text-[11px] font-mono text-[#785D46]">
+            <summary class="cursor-pointer font-semibold text-[#6D260C]">Optional Bonus Precision Strip (Nuqta &amp; Vowels)</summary>
+            <p id="teleprompterBonusText" class="poetry-font text-sm text-[#2B1B11] pt-1"></p>
+          </details>
+          <div class="flex items-center justify-between gap-2 pt-1 border-t border-[#C9A370]/40">
+            <button type="button" id="telePrevCardBtn" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#F4E6CC] border border-[#C9A370] text-[11px] font-mono cursor-pointer disabled:opacity-45">← Prev Card</button>
+            <span id="teleprompterTakeStatus" class="text-[10px] font-mono text-[#785D46] text-center truncate flex-1">Tap Record &amp; read clearly</span>
+            <button type="button" id="teleNextCardBtn" class="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#F4E6CC] border border-[#C9A370] text-[11px] font-mono cursor-pointer disabled:opacity-45">Next Card →</button>
+          </div>
+        </div>
+
+        <!-- Live Waveform + RMS / Clipping Meter -->
+        <div class="rounded-xl bg-[#F4E6CC]/75 border border-[#C9A370] p-2.5 space-y-2">
+          <canvas id="cloneWaveCanvas" width="560" height="54" class="w-full h-[54px] rounded-lg border border-[#C9A370]/70 bg-[#FFFDF8]"></canvas>
+          <div class="flex items-center gap-2">
+            <div class="flex-1 h-2 rounded-full bg-[#FFFDF8] border border-[#C9A370]/70 overflow-hidden">
+              <div id="cloneMicLevelFill" class="h-full rounded-full bg-emerald-600 transition-all duration-75" style="width:0%"></div>
+            </div>
+            <span id="cloneRecTimer" class="font-mono text-xs font-bold text-[#6D260C] w-12 text-right">00:00</span>
+          </div>
+          <p id="cloneMicLevelHint" class="text-[11px] font-mono text-[#4C3525]">Speak 15–20 cm from mic in a quiet room (aim for 20–60s across cards).</p>
+          <div class="flex items-center gap-2 flex-wrap">
+            <button type="button" id="cloneRecBtn" aria-pressed="false"
+              class="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer">
+              <span id="cloneRecIcon">🎙️</span><span id="cloneRecText">Record Active Card</span>
+            </button>
+            <button type="button" id="clonePlayTakeBtn" disabled
+              class="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FFFDF8] border border-[#C9A370] text-xs font-mono text-[#2B1B11] cursor-pointer disabled:opacity-45">
+              ▶ Play Take
+            </button>
+            <button type="button" id="cloneRetakeBtn" disabled
+              class="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FFFDF8] border border-[#C9A370] text-xs font-mono text-[#785D46] hover:text-red-700 cursor-pointer disabled:opacity-45">
+              ↺ Retake Card
+            </button>
+          </div>
+          <audio id="cloneTakePreviewAudio" controls class="hidden w-full h-8"></audio>
+        </div>
+      </div>
+
+      <!-- Panel B: Upload Existing Audio Sample -->
+      <div id="cloneSourceUploadPanel" class="hidden space-y-2">
+        <div class="space-y-1">
+          <label for="addVoiceFile" class="block text-xs font-semibold">Reference Audio File (.wav, .mp3, .m4a, .ogg, .flac, .webm — max 25 MB) <span aria-hidden="true" class="text-[#8C3515]">*</span></label>
+          <input type="file" id="addVoiceFile" name="file" aria-describedby="addVoiceSourceError"
+            accept=".mp3,.wav,.flac,.ogg,.m4a,.aac,.webm" class="w-full text-xs font-mono text-[#785D46] bg-[#FFFDF8] border border-[#C9A370] rounded-lg p-2">
+        </div>
+      </div>
+
+      <p id="addVoiceSourceError" class="hidden text-[11px] font-mono text-red-700" role="alert"></p>
+
+      <div class="space-y-1">
+        <label for="cloneRefTranscript" class="block text-xs font-semibold">Reference Transcript (Optional — auto-filled from teleprompter for IndicF5 / accuracy)</label>
+        <textarea id="cloneRefTranscript" name="reference_transcript" rows="2"
+          class="w-full px-2.5 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-xs poetry-font focus:border-[#8C3515] outline-none"></textarea>
+      </div>
+
+      <!-- Mandatory Speaker Consent Gate -->
+      <div class="rounded-xl bg-[#F4E6CC]/70 border border-[#C9A370] p-2.5 space-y-1">
+        <label for="addVoiceConsent" class="flex items-start gap-2 text-xs text-[#2B1B11] cursor-pointer">
+          <input type="checkbox" id="addVoiceConsent" name="confirm_consent" required aria-describedby="addVoiceConsentError" class="mt-0.5 w-4 h-4 accent-[#8C3515] shrink-0">
+          <span>I confirm this is my own voice or I have explicit permission from the speaker. <span aria-hidden="true" class="text-[#8C3515]">*</span></span>
+        </label>
+        <p id="addVoiceConsentError" class="hidden text-[11px] font-mono text-red-700" role="alert"></p>
+      </div>
+
+      <div id="addVoiceQualityBox" class="hidden rounded-xl bg-[#FFFDF8] border border-[#C9A370] p-2.5 space-y-1"></div>
       <p id="addVoiceStatus" role="status" aria-live="polite" class="hidden text-xs font-mono text-[#8C3515]"></p>
+
       <div class="flex items-center justify-end gap-2 pt-2 border-t border-[#C9A370]">
-        <button type="button" onclick="closeAddVoiceDialog()" class="px-3 py-1.5 rounded-lg bg-[#F4E6CC] border border-[#C9A370] text-xs font-mono cursor-pointer">Cancel</button>
-        <button type="submit" id="addVoiceSubmitBtn" class="btn-amber-hero px-4 py-1.5 rounded-lg text-xs font-bold font-serif-brand cursor-pointer">Upload &amp; Register</button>
+        <button type="button" onclick="closeAddVoiceDialog()" class="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#F4E6CC] border border-[#C9A370] text-xs font-mono cursor-pointer">Close</button>
+        <button type="submit" id="addVoiceSubmitBtn" class="min-h-[38px] btn-amber-hero px-4 py-1.5 rounded-lg text-xs font-bold font-serif-brand cursor-pointer">Condition &amp; Save HD Voice</button>
       </div>
     </form>
   </dialog>
@@ -1242,7 +1353,8 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=16.1"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=16.2"></script>
+  <script defer src="/static/voice_clone_studio.js?v=1.0"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
   <script defer src="/static/editor_keyboard_ime.js?v=1.9"></script>

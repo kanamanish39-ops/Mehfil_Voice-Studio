@@ -611,13 +611,21 @@ async def synthesize_single_pass(
     protected_terms: Optional[List[str]] = None,
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None,
     pause_scale: float = 1.00,
+    content_mode: str = "auto",
 ) -> Tuple[AudioSegment, List[AudioSegment], List[AudioSegment], List[Dict[str, str]], float]:
     """
     Renders one full recitation pass using the hard-wired voice profile & compiler,
     emitting a mandatory [RENDER-PROOF] log on every request.
     Returns (assembled_speech, odd_segments, even_segments, all_applied_phonetics, phonetic_ms).
     """
-    assembled_audio = AudioSegment.silent(duration=200, frame_rate=44100).set_channels(1)
+    resolved_content_mode = str(content_mode or "auto").strip().lower()
+    if resolved_content_mode == "auto":
+        resolved_content_mode = next(
+            (str(u.get("content_mode")) for u in units if u.get("content_mode")),
+            "poem",
+        )
+    lead_silence_ms = 60 if resolved_content_mode == "word" else 200
+    assembled_audio = AudioSegment.silent(duration=lead_silence_ms, frame_rate=44100).set_channels(1)
     odd_segments: List[AudioSegment] = []
     even_segments: List[AudioSegment] = []
     all_applied_phonetics: List[Dict[str, str]] = []
@@ -629,7 +637,11 @@ async def synthesize_single_pass(
     from backend.local_indic_tts import apply_clean_atempo
 
     user_pause_scale = max(0.55, min(1.80, float(pause_scale if pause_scale is not None else 1.00)))
-    phrase_keep_tail_ms = max(65, min(145, int(round(90 * user_pause_scale))))
+    phrase_keep_tail_ms = (
+        max(55, min(110, int(round(75 * user_pause_scale))))
+        if resolved_content_mode == "word"
+        else max(65, min(145, int(round(90 * user_pause_scale))))
+    )
 
     def _split_deep_clause_breath(clause_txt: str) -> Optional[Tuple[str, str]]:
         if user_pause_scale < 1.25:
@@ -643,7 +655,8 @@ async def synthesize_single_pass(
 
     synth_profile_info = voice_info
     if (
-        abs(user_pause_scale - 1.0) < 0.05
+        resolved_content_mode == "poem"
+        and abs(user_pause_scale - 1.0) < 0.05
         and synth_profile_info.get("engine") in ("local_veena", "local_svara")
         and not (bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone")
     ):
@@ -800,40 +813,31 @@ async def synthesize_single_pass(
             vol_str = getattr(base_prosody, "vol_str", "+0%")
             last_pause_mult = base_prosody.pause_mult
 
-            use_xtts_runtime = bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"
+            use_clone_runtime = bool(
+                synth_profile_info.get("use_xtts")
+                or synth_profile_info.get("is_cloned")
+                or actual_voice in ("XTTS-v2-Clone", "local_indicf5", "local_chatterbox", "cloud_clone", "elevenlabs", "cartesia", "remote_gpu")
+            )
             deep_halves = _split_deep_clause_breath(prepared_text)
 
             async def _synth_clause_audio(clause_txt: str) -> AudioSegment:
-                if use_xtts_runtime:
-                    from backend.crikk_voices import find_local_clone_reference
-                    from backend.voice_cloner import (
-                        _prepare_xtts_terminal_text,
-                        get_conditioned_voice_path,
-                        synthesize_with_xtts_clone,
-                    )
-                    slug = synth_profile_info.get("slug", "dhruv")
-                    ref_clip = get_conditioned_voice_path(slug) or find_local_clone_reference(slug)
-                    decode_cfg = synth_profile_info.get("xtts_decode_config") or {}
-                    xtts_text = _prepare_xtts_terminal_text(clause_txt)
-                    xtts_eff_spd = round(max(0.75, min(1.35, base_prosody.xtts_speed * line_effective_speed)), 2)
+                if use_clone_runtime:
+                    from backend.voice_cloner import synthesize_with_clone_router
+
+                    clone_meta = {**synth_profile_info, "use_xtts": True}
+                    clone_eff_spd = round(max(0.75, min(1.35, base_prosody.xtts_speed * line_effective_speed)), 2)
                     if not render_proof_logged:
                         print(
                             f"[RENDER-PROOF] voice_id={requested_voice_key or acoustic_voice_info.get('id')} -> "
-                            f"actual_engine=XTTS-v2 | actual_actor={ref_clip.name if ref_clip else slug} | "
-                            f"text_sent={xtts_text[:60]} | rate=speed:{xtts_eff_spd} | pitch={pitch_str} | vol={vol_str}"
+                            f"actual_engine={clone_meta.get('engine', 'clone')} | actual_actor={clone_meta.get('slug', actual_voice)} | "
+                            f"text_sent={clause_txt[:60]} | rate=speed:{clone_eff_spd} | pitch={pitch_str} | vol={vol_str}"
                         )
                     seg = await asyncio.to_thread(
-                        synthesize_with_xtts_clone,
-                        text=xtts_text,
-                        latent_slug=slug,
-                        wav_path=ref_clip,
+                        synthesize_with_clone_router,
+                        text=clause_txt,
+                        voice_meta=clone_meta,
                         temperature=base_prosody.xtts_temp,
-                        top_k=int(decode_cfg.get("top_k", 45)),
-                        top_p=float(decode_cfg.get("top_p", 0.82)),
-                        repetition_penalty=float(decode_cfg.get("repetition_penalty", 8.0)),
-                        length_penalty=float(decode_cfg.get("length_penalty", 1.0)),
-                        speed=xtts_eff_spd,
-                        language=str(decode_cfg.get("language", "hi")),
+                        speed=clone_eff_spd,
                     )
                     seg = standardize_pcm_44100_mono(seg, input_format="wav")
                     return strip_dead_air_silence(seg, keep_tail_ms=phrase_keep_tail_ms, silence_thresh=-48)
@@ -946,8 +950,20 @@ async def synthesize_single_pass(
                 assembled_audio = assembled_audio + phrase_audio
 
         elif utype == "pause":
-            pause_type = unit.get("pause_type", "misra")
-            if pause_type == "misra":
+            pause_type = str(unit.get("pause_type", "misra") or "misra").strip().lower()
+            if pause_type == "word":
+                dur = 180.0
+            elif pause_type == "comma":
+                dur = 220.0
+            elif pause_type == "quote_beat":
+                dur = 270.0
+            elif pause_type == "sentence":
+                dur = 430.0
+            elif pause_type == "suspense":
+                dur = 580.0
+            elif pause_type == "scene_break":
+                dur = 825.0
+            elif pause_type == "misra":
                 preset_ms = float(preset.get("misra_pause_ms", 520))
                 v_ov = voice_prof_sig.get("misra_pause_override")
                 v_ratio = (float(v_ov) / 520.0) if v_ov else 1.0
@@ -968,8 +984,9 @@ async def synthesize_single_pass(
 
     # Final vocal decay and room settling tail
     if len(assembled_audio) > 100:
-        assembled_audio = assembled_audio.fade_out(30)
-    assembled_audio = assembled_audio + AudioSegment.silent(duration=400, frame_rate=44100).set_channels(1)
+        assembled_audio = assembled_audio.fade_out(15 if resolved_content_mode == "word" else 30)
+    tail_silence_ms = 120 if resolved_content_mode == "word" else 400
+    assembled_audio = assembled_audio + AudioSegment.silent(duration=tail_silence_ms, frame_rate=44100).set_channels(1)
     return assembled_audio, odd_segments, even_segments, all_applied_phonetics, round(phonetic_total_ms, 2)
 
 async def synthesize_shayari_pipeline(
@@ -994,6 +1011,7 @@ async def synthesize_shayari_pipeline(
     script_mode: Optional[str] = None,
     protected_terms: Optional[List[str]] = None,
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None,
+    content_mode: str = "auto",
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Pure Neural Shayari Recitation Pipeline:
@@ -1005,7 +1023,7 @@ async def synthesize_shayari_pipeline(
     """
     from backend.emotion_engine import get_emotion_profile
     from backend.crikk_voices import find_local_clone_reference
-    from backend.voice_cloner import is_coqui_xtts_available
+    from backend.voice_cloner import get_clone_runtime_status, is_coqui_xtts_available
 
     preset = get_emotion_profile(emotion_key)
     voice_info = resolve_voice_info(voice_key)
@@ -1193,16 +1211,27 @@ async def synthesize_shayari_pipeline(
             label = "Veena 24kHz" if local_eng == "local_veena" else "Svara RASA"
             script_routing = f"Compiler E • Local GPU {label} ({actual_voice})"
     else:
-        is_cloned_req = bool(voice_info.get("is_cloned")) or voice_info.get("engine") in ("cloned", "XTTS-v2-Clone")
+        is_cloned_req = bool(voice_info.get("is_cloned")) or voice_info.get("engine") in (
+            "cloned", "XTTS-v2-Clone", "local_indicf5", "local_chatterbox", "cloud_clone", "elevenlabs", "cartesia", "remote_gpu"
+        )
         if is_cloned_req:
-            if not is_coqui_xtts_available():
-                raise ValueError("XTTS-v2 not installed in active venv")
+            clone_rt = get_clone_runtime_status()
+            if not clone_rt.get("can_synthesize_clones"):
+                raise ValueError(
+                    "Voice profile & HD sample are saved, but live clone synthesis requires local GPU mode "
+                    "(XTTS-v2 / IndicF5 / Chatterbox) or CLONE_PROVIDER (elevenlabs | cartesia | remote_gpu) configured."
+                )
             using_xtts = True
-            actual_voice = "XTTS-v2-Clone"
-            effective_engine_log = "XTTS-v2"
+            clone_eng = (
+                "XTTS-v2-Clone"
+                if clone_rt.get("local_xtts")
+                else (clone_rt.get("local_fallback_engine") or clone_rt.get("cloud_provider") or "cloud_clone")
+            )
+            actual_voice = clone_eng
+            effective_engine_log = clone_eng
             locale = voice_info.get("locale", "hi-IN")
-            synth_voice_info.update({"use_xtts": True, "engine": "XTTS-v2-Clone", "compiler": "xtts_v2"})
-            script_routing = "Compiler A • XTTS-v2 Phonetics"
+            synth_voice_info.update({"use_xtts": True, "engine": clone_eng, "compiler": "xtts_v2"})
+            script_routing = f"Compiler A • HD Voice Clone ({clone_eng})"
         else:
             actual_voice = str(voice_info.get("synthesis_voice_id") or canonical_vid)
             locale = voice_info.get("locale", "hi-IN")
@@ -1251,6 +1280,13 @@ async def synthesize_shayari_pipeline(
     render_uuid = uuid.uuid4().hex[:12]
     output_path = OUTPUT_STATIC_DIR / f"{render_uuid}.mp3"
 
+    resolved_content_mode = str(content_mode or "auto").strip().lower()
+    if resolved_content_mode == "auto":
+        resolved_content_mode = next(
+            (str(u.get("content_mode")) for u in units if u.get("content_mode")),
+            "poem",
+        )
+
     playback_meta = {
         "voice_rendered": f"{voice_info.get('name', actual_voice)}",
         "voice_id": canonical_vid,
@@ -1265,6 +1301,7 @@ async def synthesize_shayari_pipeline(
         "emotion_intensity": emotion_intensity,
         "script_routing": script_routing,
         "script_mode": script_mode,
+        "content_mode": resolved_content_mode,
         "soundscape_id": effective_soundscape or "none",
         "soundscape_volume": effective_volume,
         "auto_duck": effective_duck,
@@ -1291,6 +1328,7 @@ async def synthesize_shayari_pipeline(
         protected_terms=protected_terms,
         pronunciation_lexicon=pronunciation_lexicon,
         pause_scale=effective_pause_scale,
+        content_mode=resolved_content_mode,
     )
 
     # De-duplicate applied phonetics
@@ -1398,7 +1436,10 @@ async def synthesize_shayari_pipeline(
     )
 
     # Ensure clean intro/outro room silence on final exported track
-    final_audio = AudioSegment.silent(duration=100, frame_rate=44100) + final_audio + AudioSegment.silent(duration=250, frame_rate=44100)
+    if resolved_content_mode == "word":
+        final_audio = AudioSegment.silent(duration=50, frame_rate=44100) + final_audio + AudioSegment.silent(duration=100, frame_rate=44100)
+    else:
+        final_audio = AudioSegment.silent(duration=100, frame_rate=44100) + final_audio + AudioSegment.silent(duration=250, frame_rate=44100)
 
     # Export MP3 to unique /static/output/<uuid>.mp3 and purge stale renders (> 60 minutes)
     final_audio.export(str(output_path), format="mp3", bitrate="192k")

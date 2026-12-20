@@ -398,16 +398,251 @@ def transliterate_to_devanagari(text: str) -> str:
     converted = convert_hinglish_to_devanagari(text)
     return normalize_nuqtas(apply_urdu_talaffuz_dictionary(converted))
 
-def parse_into_recitation_units(formatted_text: str, is_auto_format: bool = True) -> list[dict]:
-    """
-    Whole-Misra Poetic FlowEngine Parser:
-    Parses poetry into full-line recitation units (whole misras), preserving internal
-    commas (,) and ellipses (...) so that the neural TTS engine breathes naturally
-    across the entire line without choppy fragmentation.
+VALID_CONTENT_MODES = ("auto", "word", "sentence", "paragraph", "poem", "story")
 
-    When is_auto_format is False, lines are kept verbatim from user text without altering words.
+
+def resolve_content_mode(text: str, content_mode: Optional[str] = "auto") -> str:
     """
-    units = []
+    Resolves explicit or 'auto' content_mode cleanly without altering text content.
+    Guarantees multi-line couplets/shayari resolve to 'poem'.
+    """
+    requested = str(content_mode or "auto").strip().lower()
+    if requested in ("word", "sentence", "paragraph", "poem", "story"):
+        return requested
+
+    raw = str(text or "").strip()
+    if not raw:
+        return "poem"
+
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", raw) if p.strip()]
+    words = raw.split()
+
+    # Isolated word or short 1-4 word phrase without sentence terminators
+    if len(lines) <= 1 and len(words) <= 4:
+        has_internal_stop = bool(re.search(r'[।\.?!\u06D4]', raw[:-1] if len(raw) > 1 else ""))
+        if not has_internal_stop:
+            return "word"
+
+    has_dialogue_quotes = bool(re.search(r'["“”]', raw)) or bool(re.search(r"(?:^|\s)'[^']{6,}'", raw))
+    has_narrative_cue = bool(re.search(r'(?:कहा|बोला|बोली|कहने|सुनो|कहानी|दास्तान|کہا|بولا|بولی)', raw))
+    if has_dialogue_quotes and (len(paragraphs) >= 2 or len(words) >= 32 or has_narrative_cue):
+        return "story"
+
+    if len(paragraphs) >= 2 and any(len(p.split()) > 24 for p in paragraphs):
+        return "story" if ("..." in raw or "…" in raw or len(paragraphs) >= 3 or has_narrative_cue) else "paragraph"
+
+    if len(lines) == 1:
+        sentence_terminators = re.findall(r'[।\.?!\u06D4]+(?:\s|$)', raw)
+        if len(sentence_terminators) >= 2 or len(words) > 22:
+            return "paragraph"
+        return "sentence"
+
+    avg_words = sum(len(ln.split()) for ln in lines) / max(1, len(lines))
+    if avg_words > 18:
+        return "story" if (has_dialogue_quotes or len(paragraphs) >= 2) else "paragraph"
+
+    return "poem"
+
+
+def _split_sentences_preserve_punct(block: str) -> list[str]:
+    """Splits prose block along Hindi/Urdu/English sentence enders while preserving punctuation."""
+    clean = re.sub(r"\s+", " ", str(block or "")).strip()
+    if not clean:
+        return []
+    parts = re.split(r'(?<=[।\.?!\u06D4…])\s+', clean)
+    out = [p.strip() for p in parts if p.strip()]
+    return out or [clean]
+
+
+def _chunk_long_sentence(sentence: str, max_chars: int = 175) -> list[str]:
+    """Breaks extra-long prose sentences gently on commas/semicolons so neural TTS never drifts."""
+    s = sentence.strip()
+    if len(s) <= max_chars:
+        return [s]
+    clauses = re.split(r'(?<=[,،;:])\s+', s)
+    if len(clauses) <= 1:
+        return [s]
+    chunks: list[str] = []
+    cur = ""
+    for cl in clauses:
+        cand = f"{cur} {cl}".strip() if cur else cl
+        if len(cand) <= max_chars or not cur:
+            cur = cand
+        else:
+            chunks.append(cur)
+            cur = cl
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def _tokenize_story_paragraph(paragraph: str) -> list[tuple[str, bool]]:
+    """Splits a story paragraph into ordered (text_segment, is_dialogue) tuples."""
+    clean = re.sub(r"\s+", " ", str(paragraph or "")).strip()
+    if not clean:
+        return []
+    tokens: list[tuple[str, bool]] = []
+    quote_re = re.compile(r'(["“][^"”]{6,}["”])')
+    cursor = 0
+    for m in quote_re.finditer(clean):
+        before = clean[cursor:m.start()].strip()
+        if before:
+            for sent in _split_sentences_preserve_punct(before):
+                for ch in _chunk_long_sentence(sent):
+                    tokens.append((ch, False))
+        q_text = m.group(1).strip()
+        for ch in _chunk_long_sentence(q_text):
+            tokens.append((ch, True))
+        cursor = m.end()
+    tail = clean[cursor:].strip()
+    if tail:
+        for sent in _split_sentences_preserve_punct(tail):
+            for ch in _chunk_long_sentence(sent):
+                tokens.append((ch, False))
+    return tokens or [(clean, False)]
+
+
+def parse_into_recitation_units(
+    formatted_text: str,
+    is_auto_format: bool = True,
+    content_mode: str = "auto",
+) -> list[dict]:
+    """
+    Multi-Format Poetic & Narrative FlowEngine Parser:
+      - word: isolated word/short phrase (zero trailing fade/ellipsis bloat)
+      - sentence: clean conversational grammar pauses
+      - paragraph: structured prose narration (380-480ms inter-sentence breaths)
+      - poem: whole-misra shayari/ghazal cadence + sher waqfa pauses
+      - story: expressive Dastaan cadence (quote dialogue beats, suspense beats, 750-900ms scene breaks)
+    """
+    resolved_mode = resolve_content_mode(formatted_text, content_mode)
+    units: list[dict] = []
+
+    if resolved_mode == "word":
+        clean_word = re.sub(r"\s+", " ", str(formatted_text or "")).strip()
+        if clean_word:
+            units.append({
+                "type": "phrase",
+                "text": clean_word,
+                "misra_num": 1,
+                "line_index": 0,
+                "stanza_index": 0,
+                "is_odd_misra": False,
+                "is_misra_e_sani": False,
+                "is_last_line_in_stanza": True,
+                "content_mode": "word",
+            })
+        return units
+
+    if resolved_mode in ("sentence", "paragraph"):
+        raw_paras = [p.strip() for p in re.split(r"\n\s*\n+", formatted_text) if p.strip()]
+        if not raw_paras:
+            lines = [ln.strip() for ln in formatted_text.splitlines() if ln.strip()]
+            raw_paras = [" ".join(lines)] if lines else []
+        phrase_num = 1
+        for p_idx, para in enumerate(raw_paras):
+            joined = " ".join(ln.strip() for ln in para.splitlines() if ln.strip())
+            sents = _split_sentences_preserve_punct(joined)
+            para_chunks: list[tuple[str, bool]] = []
+            for s_idx_inner, sent in enumerate(sents):
+                cl_parts = _chunk_long_sentence(sent)
+                for c_idx, ch in enumerate(cl_parts):
+                    is_clause_split = c_idx < len(cl_parts) - 1
+                    para_chunks.append((ch, is_clause_split))
+            for k_idx, (chunk_txt, is_clause_split) in enumerate(para_chunks):
+                is_last_in_para = k_idx == len(para_chunks) - 1
+                units.append({
+                    "type": "phrase",
+                    "text": chunk_txt,
+                    "misra_num": phrase_num,
+                    "line_index": k_idx,
+                    "stanza_index": p_idx,
+                    "is_odd_misra": False,
+                    "is_misra_e_sani": False,
+                    "is_last_line_in_stanza": is_last_in_para,
+                    "content_mode": resolved_mode,
+                })
+                phrase_num += 1
+                if not is_last_in_para:
+                    units.append({
+                        "type": "pause",
+                        "pause_type": "comma" if is_clause_split else "sentence",
+                        "content_mode": resolved_mode,
+                        "description": "अल्प विराम (Clause Breath)" if is_clause_split else "वाक्य विराम (Inter-Sentence Breath)",
+                    })
+            if p_idx < len(raw_paras) - 1:
+                units.append({
+                    "type": "pause",
+                    "pause_type": "scene_break",
+                    "content_mode": resolved_mode,
+                    "description": "अनुच्छेद विराम (Paragraph Break)",
+                })
+        return units
+
+    if resolved_mode == "story":
+        raw_paras = [p.strip() for p in re.split(r"\n\s*\n+", formatted_text) if p.strip()]
+        if not raw_paras:
+            lines = [ln.strip() for ln in formatted_text.splitlines() if ln.strip()]
+            raw_paras = [" ".join(lines)] if lines else []
+        phrase_num = 1
+        for p_idx, para in enumerate(raw_paras):
+            joined = " ".join(ln.strip() for ln in para.splitlines() if ln.strip())
+            seg_tuples = _tokenize_story_paragraph(joined)
+            for k_idx, (seg_txt, is_dlg) in enumerate(seg_tuples):
+                if is_dlg and (not units or units[-1].get("type") != "pause"):
+                    units.append({
+                        "type": "pause",
+                        "pause_type": "quote_beat",
+                        "content_mode": "story",
+                        "description": "संवाद संकेत विराम (Dialogue Lead-In Beat)",
+                    })
+                is_last_in_para = k_idx == len(seg_tuples) - 1
+                units.append({
+                    "type": "phrase",
+                    "text": seg_txt,
+                    "misra_num": phrase_num,
+                    "line_index": k_idx,
+                    "stanza_index": p_idx,
+                    "is_odd_misra": False,
+                    "is_misra_e_sani": False,
+                    "is_last_line_in_stanza": is_last_in_para,
+                    "is_dialogue": is_dlg,
+                    "content_mode": "story",
+                })
+                phrase_num += 1
+                if not is_last_in_para:
+                    if seg_txt.endswith("...") or seg_txt.endswith("…"):
+                        units.append({
+                            "type": "pause",
+                            "pause_type": "suspense",
+                            "content_mode": "story",
+                            "description": "सस्पेंस विराम (Narrative Suspense Beat)",
+                        })
+                    elif is_dlg:
+                        units.append({
+                            "type": "pause",
+                            "pause_type": "quote_beat",
+                            "content_mode": "story",
+                            "description": "संवाद विराम (Dialogue Release Beat)",
+                        })
+                    else:
+                        units.append({
+                            "type": "pause",
+                            "pause_type": "sentence",
+                            "content_mode": "story",
+                            "description": "कथा वाक्य विराम (Narrative Sentence Pause)",
+                        })
+            if p_idx < len(raw_paras) - 1:
+                units.append({
+                    "type": "pause",
+                    "pause_type": "scene_break",
+                    "content_mode": "story",
+                    "description": "कथा दृश्य विराम (Story Scene Break)",
+                })
+        return units
+
+    # Default 'poem' mode (100% preserved whole-misra poetic flow)
     stanzas = [s.strip() for s in formatted_text.split("\n\n") if s.strip()]
     if not stanzas:
         lines = [l.strip() for l in formatted_text.splitlines() if l.strip()]
@@ -449,7 +684,8 @@ def parse_into_recitation_units(formatted_text: str, is_auto_format: bool = True
                 "stanza_index": s_idx,
                 "is_odd_misra": is_odd_misra,
                 "is_misra_e_sani": is_misra_e_sani,
-                "is_last_line_in_stanza": is_last_line_in_stanza
+                "is_last_line_in_stanza": is_last_line_in_stanza,
+                "content_mode": "poem",
             })
             misra_counter += 1
 
@@ -459,6 +695,7 @@ def parse_into_recitation_units(formatted_text: str, is_auto_format: bool = True
                 units.append({
                     "type": "pause",
                     "pause_type": "misra",
+                    "content_mode": "poem",
                     "description": "मिसरा ठहराव (Inter-Misra Suspense Waqfa)"
                 })
 
@@ -467,6 +704,7 @@ def parse_into_recitation_units(formatted_text: str, is_auto_format: bool = True
             units.append({
                 "type": "pause",
                 "pause_type": "sher",
+                "content_mode": "poem",
                 "description": "शेर वक़्फ़ा (Sher Deep Contemplation Waqfa)"
             })
 

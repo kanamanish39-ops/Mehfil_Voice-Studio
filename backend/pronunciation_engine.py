@@ -34,6 +34,7 @@ from backend.poetic_pronunciation_seed import (
     build_raw_baseline_text,
     find_seed_entry,
 )
+from backend.hindustani_vocab_normalizer import normalize_numbers_and_symbols
 
 # Unicode-safe whole-word character class: Devanagari letters + combining marks,
 # Urdu/Arabic letters & diacritics (excluding punctuation ،؛؟۔), ZWJ/ZWNJ, Latin/digits.
@@ -325,7 +326,14 @@ def apply_pronunciation_rules(
             "applied_rules": [{"display": "raw_baseline", "spoken": "nuqta_stripped", "source": "calibration_raw"}],
         }
 
-    normalized = unicodedata.normalize("NFC", original)
+    raw_nfc = unicodedata.normalize("NFC", original)
+    urdu_voice = _is_urdu_voice(voice_id)
+    normalized = (
+        normalize_numbers_and_symbols(raw_nfc, urdu_style=urdu_voice)
+        if include_curated_defaults
+        else raw_nfc
+    )
+    number_norm_applied = normalized != raw_nfc
     rules = _build_rule_table(
         voice_id=voice_id,
         lexicon_entries=lexicon_entries,
@@ -333,12 +341,17 @@ def apply_pronunciation_rules(
         forced_mode=forced_mode,
     )
     if not rules:
+        base_rules = (
+            [{"display": "numbers", "spoken": normalized, "mode": "number_normalizer", "ipa": "", "source": "number_normalizer"}]
+            if number_norm_applied
+            else []
+        )
         return {
             "display_text": original,
             "spoken_text": xml_escape(normalized) if provider == "ssml" else normalized,
             "plain_text": normalized,
             "ssml_text": xml_escape(normalized),
-            "applied_rules": [],
+            "applied_rules": base_rules,
         }
 
     pattern_parts: List[str] = []
@@ -357,6 +370,14 @@ def apply_pronunciation_rules(
     combined_re = re.compile(rf"{_BOUNDARY_LEFT}(?:{'|'.join(pattern_parts)}){_BOUNDARY_RIGHT}")
 
     applied: List[Dict[str, str]] = []
+    if number_norm_applied:
+        applied.append({
+            "display": raw_nfc,
+            "spoken": normalized,
+            "mode": "number_normalizer",
+            "ipa": "",
+            "source": "number_normalizer",
+        })
     seen_applied = set()
 
     plain_chunks: List[str] = []

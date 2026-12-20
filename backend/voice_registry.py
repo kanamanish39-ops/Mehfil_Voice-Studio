@@ -1210,10 +1210,8 @@ async def generate_voice_preview(
 
     # Standard / Cloned preview via Phonetic Trainer + XTTS-v2 (when available) or non-Madhur fallback
     from backend.voice_cloner import (
-        _prepare_xtts_terminal_text,
-        get_conditioned_voice_path,
-        is_coqui_xtts_available,
-        synthesize_with_xtts_clone,
+        get_clone_runtime_status,
+        synthesize_with_clone_router,
     )
     from backend.voice_profiles import apply_voice_profile_acoustic_signature, get_voice_acoustic_profile
 
@@ -1289,27 +1287,28 @@ async def generate_voice_preview(
 
     from backend.reader_accent import prepare_professional_reading
 
-    is_cloned_voice = bool(voice_meta.get("is_cloned")) or voice_meta.get("engine") in ("cloned", "XTTS-v2-Clone")
+    is_cloned_voice = bool(voice_meta.get("is_cloned")) or voice_meta.get("engine") in (
+        "cloned", "XTTS-v2-Clone", "local_indicf5", "local_chatterbox", "cloud_clone", "elevenlabs", "cartesia", "remote_gpu"
+    )
     using_xtts = False
     raw_seg = None
 
     prepare_meta = dict(voice_meta)
     if is_cloned_voice:
-        if not is_coqui_xtts_available():
-            raise ValueError("XTTS-v2 not installed in active venv")
+        clone_rt = get_clone_runtime_status()
+        if not clone_rt.get("can_synthesize_clones"):
+            raise ValueError(
+                "HD reference clip saved; configure local XTTS-v2/IndicF5 or CLONE_PROVIDER on Vercel to synthesize new text."
+            )
         using_xtts = True
         prepare_meta["use_xtts"] = True
         text_to_speak, _ = prepare_professional_reading(sample_spoken_in, prepare_meta, protected_terms=protected_prev)
-        text_to_speak = _prepare_xtts_terminal_text(text_to_speak)
-        slug = prepare_meta.get("slug", "dhruv")
         raw_seg = await asyncio.to_thread(
-            synthesize_with_xtts_clone,
+            synthesize_with_clone_router,
             text=text_to_speak,
-            latent_slug=slug,
-            wav_path=get_conditioned_voice_path(prepare_meta.get("id", slug)),
+            voice_meta=prepare_meta,
             temperature=prosody.xtts_temp,
             speed=prosody.xtts_speed,
-            language="hi",
         )
     elif engine in ("local_veena", "local_svara"):
         from backend.local_indic_tts import is_local_indic_tts_available, synthesize_with_local_indic_llm

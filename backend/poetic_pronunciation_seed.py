@@ -445,6 +445,19 @@ POETIC_PRONUNCIATION_SEED: List[Dict[str, Any]] = [
     },
 ]
 
+from backend.hindustani_vocab_normalizer import LITERARY_HINDUSTANI_VOCAB
+
+_existing_seed_displays = {
+    unicodedata.normalize("NFC", item["displayHindi"])
+    for item in POETIC_PRONUNCIATION_SEED
+    if item.get("displayHindi")
+}
+for _lit_entry in LITERARY_HINDUSTANI_VOCAB:
+    _lit_display = unicodedata.normalize("NFC", str(_lit_entry.get("displayHindi", "")))
+    if _lit_display and _lit_display not in _existing_seed_displays:
+        POETIC_PRONUNCIATION_SEED.append(_lit_entry)
+        _existing_seed_displays.add(_lit_display)
+
 
 def _strip_nuqta(s: str) -> str:
     return unicodedata.normalize("NFC", unicodedata.normalize("NFD", str(s or "")).replace("\u093C", ""))
