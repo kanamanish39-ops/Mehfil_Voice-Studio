@@ -2076,23 +2076,20 @@ async def synthesize_dual_voice_master(
     voice_role: Optional[str] = None,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
-    Dual-Voice Intro Story + Shayari Seamless Audio Master Pipeline:
-      1. Renders Voice 1 dry story track (warm storytelling cadence, soundscape='none', normalized to -16 LUFS).
-      2. Renders Voice 2 dry Shayari track with user Mood/Tempo/Pronunciation/Pauses (soundscape='none', -16 LUFS).
-      3. Stitches [0.40s bright cover lead-in] + Voice 1 + [handover_pause_ms silence] + Voice 2.
-      4. Computes exact millisecond timeline from sample lengths (ZERO ffprobe).
-      5. Mixes ONE continuous Soundscape over the combined master so BGM enters gently on Cover,
-         ducks under Voice 1, naturally swells during handover gap, ducks under Voice 2, and peak-limits at -1 dBFS.
+    Unified Intro Story + Shayari Seamless Audio Master Pipeline:
+      1. Renders dry Intro Story track (storyteller cadence, soundscape='none', normalized to -16 LUFS).
+      2. Renders dry Poem track with user Mood/Tempo/Pronunciation/Pauses (soundscape='none', -16 LUFS).
+      3. Uses the single selected voice consistently across both Intro Story and Poem.
+      4. Stitches [0.40s bright cover lead-in] + Intro Story + [handover_pause_ms silence] + Poem.
+      5. Computes exact millisecond timeline from sample lengths (ZERO ffprobe) and mixes
+         ONE continuous Soundscape across the combined master ending cleanly at -1.5 dBFS ceiling.
     """
-    from backend.emotion_engine import load_best_human_voice_pairs
     from backend.processor import parse_into_recitation_units
     from backend.pronunciation_engine import apply_pronunciation_rules
 
-    best_pairs = load_best_human_voice_pairs()
-    pair_rec = best_pairs.get(str(poem_voice_key or "").strip()) or {}
-    default_v1 = str(pair_rec.get("recommended_voice1") or "").strip() or "hi-IN-SwaraNeural"
-    # Respect explicit Voice 1 strictly — never auto-swap even when Voice 1 == Voice 2
-    v1_voice = (intro_voice_key or "").strip() or default_v1
+    unified_voice = str(poem_voice_key or "").strip() or str(intro_voice_key or "").strip() or "hi-IN-MadhurNeural"
+    v1_voice = unified_voice
+    poem_voice_key = unified_voice
 
     intro_pron = apply_pronunciation_rules(
         display_text=(intro_text or "").strip(),

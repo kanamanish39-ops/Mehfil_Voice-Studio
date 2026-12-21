@@ -1903,9 +1903,6 @@ canvas {
   .poetry-editor[lang="hi"] {
     font-size: max(17.5px, var(--editor-hindi-font-size, 17.5px));
   }
-  .intro-voice-input-row {
-    --intro-control-block-size: 44px;
-  }
 }
 
 /* ==========================================================================
@@ -2601,9 +2598,7 @@ dialog::backdrop {
   }
 }
 
-.content-mode-btn:focus-visible,
-.intro-voice-select:focus-visible,
-.intro-preview-btn-sm:focus-visible {
+.content-mode-btn:focus-visible {
   outline: 2px solid var(--accent-solid);
   outline-offset: 2px;
 }
@@ -2640,74 +2635,12 @@ dialog::backdrop {
   }
 }
 
-.intro-voice-input-row {
-  --intro-control-block-size: 42px;
-  display: flex;
-  align-items: stretch;
-  gap: 0.5rem;
-  min-inline-size: 0;
-}
-
-.intro-voice-select {
-  box-sizing: border-box;
-  flex: 1 1 0%;
-  min-inline-size: 0;
-  appearance: none;
-  block-size: var(--intro-control-block-size);
-  min-block-size: var(--intro-control-block-size);
-  max-block-size: var(--intro-control-block-size);
-  margin: 0;
-  padding: 0 0.65rem;
-  border-radius: 0.5rem;
-  border: 1px solid var(--border-control);
-  background: var(--surface-control);
-  color: var(--ink-primary);
-  font-size: 0.75rem;
-  line-height: 1.2;
-  font-family: "JetBrains Mono", monospace;
-}
-
-.intro-preview-btn-sm {
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  block-size: var(--intro-control-block-size);
-  min-block-size: var(--intro-control-block-size);
-  max-block-size: var(--intro-control-block-size);
-  min-inline-size: 42px;
-  margin: 0;
-  padding: 0 0.8rem;
-  border-radius: 0.5rem;
-  border: 1px solid var(--border-control);
-  background: var(--surface-control);
-  color: var(--accent-tint-text);
-  font-size: 0.75rem;
-  line-height: 1.2;
-  font-family: "JetBrains Mono", monospace;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
 @media (pointer: coarse) {
   .content-mode-btn {
     min-block-size: 40px;
   }
-  .intro-voice-input-row {
-    --intro-control-block-size: 44px;
-  }
   #rightControlsAside input[type="range"] {
     block-size: 2.25rem;
-  }
-}
-
-@media (hover: hover) {
-  .intro-preview-btn-sm:hover {
-    background: var(--surface-hover-tint);
-    border-color: var(--accent-tint-border);
-    color: var(--accent-tint-text);
   }
 }
 

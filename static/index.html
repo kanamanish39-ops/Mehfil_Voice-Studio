@@ -19,7 +19,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=16.9">
+  <link rel="stylesheet" href="/static/style.css?v=17.0">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -205,7 +205,7 @@
 
         <!-- PANEL 1: EXPANDED POEM EDITOR + INTRO STORY (30s) + PREDICTIVE SUGGESTIONS + TEACH DRAWER + COLLAPSIBLE VIRTUAL KEYBOARD -->
         <div id="composerTextPanel" class="flex flex-col gap-2.5 flex-1">
-          <!-- Collapsible Intro Story (30s) Dual-Voice Section -->
+          <!-- Collapsible Intro Story (30s) Section -->
           <div id="introStorySection" class="intro-story-card space-y-2">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <div class="flex items-center gap-2 min-w-0">
@@ -235,29 +235,13 @@
 
               <div class="space-y-1">
                 <div class="flex items-center justify-between gap-2">
-                  <label for="introStoryText" class="text-[10px] font-mono font-bold text-[#4C3525]">Hindi/Urdu Backstory (Voice 1 → 1.2s Swell → Voice 2 Shayari)</label>
+                  <label for="introStoryText" class="text-[10px] font-mono font-bold text-[#4C3525]">Hindi/Urdu Backstory (Intro Story → 1.2s Swell → Poem)</label>
                   <span id="introWordMeter" class="text-[10px] font-mono text-[#785D46]">0 words · ~0.0s (58–72w)</span>
                 </div>
                 <textarea id="introStoryText" rows="3" maxlength="1200" oninput="updateIntroWordMeter()"
                   placeholder="कहानी की शुरुआत (जैसे: शाम ढलने पर जब दिल सबसे ईमानदार हो जाता है... यह कलाम सुनिए।)"
                   class="w-full px-2.5 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm poetry-font focus:border-[#8C3515] outline-none resize-y"></textarea>
               </div>
-
-              <div class="space-y-1">
-                <label for="introVoiceSelect" class="block text-[10px] font-mono font-bold text-[#4C3525]">Voice 1 · Story Narrator</label>
-                <div class="intro-voice-input-row">
-                  <select id="introVoiceSelect" class="intro-voice-select flex-1 min-w-0">
-                    <option value="hi-IN-SwaraNeural">Swara (Hindi Female)</option>
-                    <option value="hi-IN-MadhurNeural">Madhur (Hindi Male)</option>
-                  </select>
-                  <button type="button" id="previewIntroStoryBtn" onclick="previewIntroStoryVoice1()"
-                    aria-label="Preview 30s Story" title="Preview 30s Story"
-                    class="intro-preview-btn-sm">
-                    Preview
-                  </button>
-                </div>
-              </div>
-              <audio id="introPreviewAudio" controls class="hidden w-full h-8" playsinline preload="none"></audio>
             </div>
           </div>
 
@@ -551,7 +535,7 @@
         <!-- 1. आवाज़ (Voice Dropdown) + Quick Clone Trigger -->
         <div class="space-y-1.5">
           <div class="flex items-center justify-between gap-2">
-            <label id="voiceLabelEl" for="voiceQuickSelect" data-i18n="voiceLabel" class="block poetry-font font-semibold text-sm text-[#2B1B11]">आवाज़</label>
+            <label id="voiceLabelEl" for="voiceQuickSelect" data-i18n="voiceLabel" class="block poetry-font font-semibold text-sm text-[#2B1B11]">Voice</label>
             <button type="button" id="quickAddMyVoiceBtn" onclick="openAddVoiceDialog()" data-i18n="addMyVoiceShort"
               class="min-h-[30px] px-2 py-0.5 rounded-lg bg-[#FFFDF8]/85 border border-[#8C3515]/45 hover:border-[#8C3515] text-[#8C3515] text-[11px] font-mono font-semibold transition cursor-pointer">
               + मेरी आवाज़
@@ -1498,12 +1482,12 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=17.5"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=17.6"></script>
   <script defer src="/static/voice_clone_studio.js?v=1.0"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
   <script defer src="/static/editor_keyboard_ime.js?v=2.0"></script>
   <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=1.9"></script>
-  <script defer fetchpriority="low" src="/static/publish_ui.js?v=2.8"></script>
+  <script defer fetchpriority="low" src="/static/publish_ui.js?v=2.9"></script>
 </body>
 </html>

@@ -889,11 +889,7 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
 
     intro_cfg = req.intro_story
     use_dual_intro = bool(intro_cfg and intro_cfg.enabled and (intro_cfg.text or "").strip())
-    if use_dual_intro and intro_cfg and intro_cfg.voice_id:
-        if _is_locked_kavya_voice(intro_cfg.voice_id):
-            await asyncio.to_thread(require_kavya_access, request, creator=creator)
-        else:
-            _assert_voice_owner_access(intro_cfg.voice_id, request, creator=creator)
+    unified_voice = (req.voice or "hi-IN-MadhurNeural").strip() or "hi-IN-MadhurNeural"
 
     # Pre-synthesis pronunciation correction layer (never mutates visible poem, subtitles, or Reel text)
     from backend.pronunciation_engine import apply_pronunciation_rules
@@ -939,10 +935,10 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
             from backend.tts_engine import synthesize_dual_voice_master
             output_path, duration_sec, file_size, playback_meta = await synthesize_dual_voice_master(
                 intro_text=(intro_cfg.text or "").strip()[:1500],
-                intro_voice_key=intro_cfg.voice_id,
+                intro_voice_key=unified_voice,
                 handover_pause_ms=int(intro_cfg.handover_pause_ms or 1200),
                 poem_units=units,
-                poem_voice_key=req.voice or "hi-IN-MadhurNeural",
+                poem_voice_key=unified_voice,
                 emotion_key=req.emotion or "neutral",
                 emotion_intensity=req.emotion_intensity or "balanced",
                 reciter_style=req.reciter_style,

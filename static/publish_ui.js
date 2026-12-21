@@ -568,7 +568,7 @@
       return canvas.toDataURL("image/jpeg", 0.86);
     }
 
-    // Mode 3: Scene Frame (Intro Story Card if Dual-Voice Intro active, else main Shayari card)
+    // Mode 3: Scene Frame (Intro Story Card if active, else main Shayari card)
     if (coverMode === "scene") {
       if (typeof window.getIntroStoryState === "function") {
         const intro = window.getIntroStoryState();

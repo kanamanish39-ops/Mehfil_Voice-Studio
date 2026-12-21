@@ -65,19 +65,10 @@ const SOUNDSCAPES = [
 let allVoices = [];
 let voicesList = allVoices; // Global alias
 let selectedVoiceId = "hi-IN-MadhurNeural"; // Default to Madhur
-let bestHumanPairs = {};
-let introVoiceUserPicked = false;
-let _introPreviewAbort = null;
 let _sampleSynthesisAbort = null;
 let _mainSynthesisAbort = null;
 
 function abortPendingAudioFetches(scope = "all") {
-  if (scope === "all" || scope === "intro") {
-    if (_introPreviewAbort) {
-      try { _introPreviewAbort.abort(); } catch {}
-      _introPreviewAbort = null;
-    }
-  }
   if (scope === "all" || scope === "sample") {
     if (_sampleSynthesisAbort) {
       try { _sampleSynthesisAbort.abort(); } catch {}
@@ -250,7 +241,7 @@ const UI_COPY = {
     reciteMasterBtn: "🎙️ सस्वर पाठ व MP3 बनाएँ",
     generatingMasterBtn: "मास्टर MP3 तैयार हो रहा है...",
     rightPanelTitle: "आवाज़ और एहसास",
-    voiceLabel: "आवाज़",
+    voiceLabel: "Voice",
     addMyVoiceShort: "+ मेरी आवाज़",
     contentModeLabel: "पाठ-प्रकार (Format)",
     modePoem: "शायरी",
@@ -359,11 +350,9 @@ function setUiLanguage(lang, opts = {}) {
     const key = el.getAttribute("data-i18n");
     if (key) el.textContent = tUi(key);
   });
-  if (introStoryEnabled) {
-    const vLabel = document.getElementById("voiceLabelEl");
-    if (vLabel) {
-      vLabel.textContent = currentUiLang === "en" ? "Shayari Reciter (Voice 2)" : "आवाज़ (शायर — Voice 2)";
-    }
+  const vLabel = document.getElementById("voiceLabelEl");
+  if (vLabel) {
+    vLabel.textContent = "Voice";
   }
 
   document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
@@ -1071,11 +1060,7 @@ async function fetchConfig() {
   try {
     const res = await fetch("/api/config");
     if (res.ok) {
-      const data = await res.json();
-      if (data && data.best_human_pairs && typeof data.best_human_pairs === "object") {
-        bestHumanPairs = data.best_human_pairs;
-        syncQuickVoiceDropdown();
-      }
+      await res.json().catch(() => ({}));
     }
   } catch (err) {
     console.error("Config fetch error:", err);
@@ -1356,40 +1341,6 @@ function renderVoiceCards() {
   syncQuickVoiceDropdown();
 }
 
-function _voiceBaseActor(vObjOrId) {
-  if (!vObjOrId) return "";
-  if (typeof vObjOrId === "string") {
-    const found = Array.isArray(allVoices) ? allVoices.find(x => x.id === vObjOrId) : null;
-    return String((found && (found.synthesis_voice_id || found.id)) || vObjOrId).trim();
-  }
-  return String(vObjOrId.synthesis_voice_id || vObjOrId.id || "").trim();
-}
-
-function pickBestDistinctStoryteller(poemVoiceId) {
-  if (!Array.isArray(allVoices) || allVoices.length === 0) return "hi-IN-SwaraNeural";
-  const v2Obj = allVoices.find(v => v.id === poemVoiceId) || null;
-  const v2Actor = _voiceBaseActor(v2Obj || poemVoiceId);
-  const v2Gender = String((v2Obj && v2Obj.gender) || "").toLowerCase();
-  const v2Lang = getVoiceLanguage(v2Obj || {});
-
-  const recId = bestHumanPairs && bestHumanPairs[poemVoiceId] && bestHumanPairs[poemVoiceId].recommended_voice1;
-  if (recId) {
-    const recObj = allVoices.find(v => v.id === recId);
-    if (recObj && _voiceBaseActor(recObj) !== v2Actor) return recObj.id;
-  }
-
-  const distinct = allVoices.filter(v => v.id !== poemVoiceId && _voiceBaseActor(v) !== v2Actor);
-  if (distinct.length > 0) {
-    distinct.sort((a, b) => {
-      const aScore = ((String(a.gender || "").toLowerCase() !== v2Gender) ? 2 : 0) + ((getVoiceLanguage(a) === v2Lang) ? 1.5 : 0);
-      const bScore = ((String(b.gender || "").toLowerCase() !== v2Gender) ? 2 : 0) + ((getVoiceLanguage(b) === v2Lang) ? 1.5 : 0);
-      return bScore - aScore;
-    });
-    return distinct[0].id;
-  }
-  return v2Actor === "hi-IN-SwaraNeural" ? "hi-IN-MadhurNeural" : "hi-IN-SwaraNeural";
-}
-
 function syncQuickVoiceDropdown() {
   const select = document.getElementById("voiceQuickSelect");
   if (!select || !Array.isArray(allVoices) || allVoices.length === 0) return;
@@ -1410,74 +1361,6 @@ function syncQuickVoiceDropdown() {
 
   if (prev && Array.from(select.options).some(o => o.value === prev)) {
     select.value = prev;
-  }
-
-  // Keep Voice 1 ("Story Narrator") organized without ever auto-swapping away from user's pick (even if Voice 1 == Voice 2)
-  const introSel = document.getElementById("introVoiceSelect");
-  if (introSel) {
-    if (!introSel.dataset.roleBound) {
-      introSel.dataset.roleBound = "1";
-      introSel.addEventListener("change", () => {
-        introVoiceUserPicked = true;
-        abortPendingAudioFetches("intro");
-        if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
-      });
-    }
-    const v2Actor = _voiceBaseActor(selectedVoiceId);
-    const recId = pickBestDistinctStoryteller(selectedVoiceId);
-    const prevIntro = introSel.value;
-    const shouldKeepPrev = Boolean(
-      introVoiceUserPicked
-      && prevIntro
-      && allVoices.some(v => v.id === prevIntro)
-    );
-    const chosenIntro = shouldKeepPrev ? prevIntro : recId;
-
-    const buildOpt = (v, suffix = "") => {
-      const o = document.createElement("option");
-      o.value = v.id;
-      const baseName = v.short_name || v.name || v.id;
-      const langTag = getVoiceLanguage(v);
-      const cloneTag = (v.group === "My Cloned Voices" || v.is_cloned) ? " [My Clone]" : "";
-      o.textContent = (langTag ? `${baseName} (${langTag})` : baseName) + cloneTag + suffix;
-      if (v.id === chosenIntro) o.selected = true;
-      return o;
-    };
-
-    const recVoice = allVoices.find(v => v.id === recId);
-    const distinctVoices = allVoices.filter(v => v.id !== recId && _voiceBaseActor(v) !== v2Actor);
-    const sameActorVoices = allVoices.filter(v => v.id !== recId && _voiceBaseActor(v) === v2Actor);
-
-    introSel.replaceChildren();
-    if (recVoice) {
-      const grpRec = document.createElement("optgroup");
-      grpRec.label = "✨ Recommended Contrast Storyteller";
-      grpRec.appendChild(buildOpt(recVoice, " ★ Recommended"));
-      introSel.appendChild(grpRec);
-    }
-    if (distinctVoices.length > 0) {
-      const grpDistinct = document.createElement("optgroup");
-      grpDistinct.label = "🎙️ Distinct Real Speakers (Different Actor)";
-      distinctVoices.forEach(v => grpDistinct.appendChild(buildOpt(v)));
-      introSel.appendChild(grpDistinct);
-    }
-    if (sameActorVoices.length > 0) {
-      const grpSame = document.createElement("optgroup");
-      grpSame.label = "🎭 Same Voice / Same Base Actor (Story Tone)";
-      sameActorVoices.forEach(v => {
-        const tag = v.id === selectedVoiceId ? " · Same Voice (Story Tone)" : " · Same Base Actor";
-        grpSame.appendChild(buildOpt(v, tag));
-      });
-      introSel.appendChild(grpSame);
-    }
-
-    if (chosenIntro && Array.from(introSel.options).some(o => o.value === chosenIntro)) {
-      introSel.value = chosenIntro;
-    }
-    const pairMeta = bestHumanPairs && bestHumanPairs[selectedVoiceId];
-    if (pairMeta && pairMeta.reason) {
-      introSel.title = `Recommended Storyteller pair: ${pairMeta.reason}`;
-    }
   }
 
   try {
@@ -1687,12 +1570,6 @@ window.MehfilAudioBus = window.MehfilAudioBus || {
     }
     if (exceptKey !== "coach-ab" && window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.stopCoachPreview === "function") {
       try { window.MehfilPronunciationEngine.stopCoachPreview(); } catch {}
-    }
-    if (exceptKey !== "intro") {
-      const introEl = document.getElementById("introPreviewAudio");
-      if (introEl && !introEl.paused) {
-        try { introEl.pause(); } catch {}
-      }
     }
     if (exceptKey !== "stage-video") {
       const stageVid = document.getElementById("stageReelVideo");
@@ -3257,11 +3134,7 @@ function setIntroStoryEnabled(enabled) {
 
   const vLabel = document.getElementById("voiceLabelEl");
   if (vLabel) {
-    if (introStoryEnabled) {
-      vLabel.textContent = currentUiLang === "en" ? "Shayari Reciter (Voice 2)" : "आवाज़ (शायर — Voice 2)";
-    } else {
-      vLabel.textContent = tUi("voiceLabel");
-    }
+    vLabel.textContent = "Voice";
   }
   activeSynthesizeTimeline = null;
   cachedReelExport = { key: "", data: null };
@@ -3361,78 +3234,12 @@ async function autoWriteIntroStory(opts = {}) {
 }
 window.autoWriteIntroStory = autoWriteIntroStory;
 
-async function previewIntroStoryVoice1() {
-  const txt = (document.getElementById("introStoryText")?.value || "").trim();
-  if (!txt) {
-    showErrorToast("Write or Auto-Write a 30s Intro Story first.");
-    return;
-  }
-  const btn = document.getElementById("previewIntroStoryBtn");
-  const audioEl = document.getElementById("introPreviewAudio");
-  const voice1 = document.getElementById("introVoiceSelect")?.value || "hi-IN-SwaraNeural";
-  const resolvedPoemEmo = (typeof currentEmotion === "string" && currentEmotion) ? currentEmotion : "neutral";
-  const activeEmotion = ["happy", "excited", "friendly"].includes(resolvedPoemEmo) ? "friendly" : "narration";
-  const scriptMode = (typeof detectActiveReciteScript === "function" ? detectActiveReciteScript() : "hindi") || "hindi";
-  const orig = "Preview";
-  abortPendingAudioFetches("intro");
-  const controller = typeof AbortController === "function" ? new AbortController() : null;
-  _introPreviewAbort = controller;
-  if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("intro");
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = "...";
-  }
-  try {
-    const res = await fetch("/api/sample", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller ? controller.signal : undefined,
-      body: JSON.stringify({
-        script: txt,
-        voice: voice1,
-        voice_role: "voice1_narrator",
-        script_mode: scriptMode,
-        emotion: activeEmotion,
-        emotion_intensity: "balanced",
-        speed: 1.00,
-        pitch: 0,
-        pause_scale: 1.00,
-        soundscape_id: "none",
-        soundscape_volume: 0,
-        auto_duck: false,
-        bypass_cache: true,
-        content_mode: "story"
-      })
-    });
-    if (controller && _introPreviewAbort !== controller) return;
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || `Preview failed (HTTP ${res.status})`);
-    const url = _resolvePlayableAudioSrc(data, "intro");
-    const fallbackUrl = data.r2_audio_url || data.sample_url || data.audio_url || "";
-    if (audioEl && url) {
-      if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("intro");
-      _setAudioSrcSafe(audioEl, url);
-      audioEl.classList.remove("hidden");
-      await _playAudioWithFallback(audioEl, fallbackUrl).catch(() => {});
-    }
-  } catch (err) {
-    if (err && err.name === "AbortError") return;
-    showErrorToast(err.message || "Intro preview failed.");
-  } finally {
-    if (!controller || _introPreviewAbort === controller) {
-      if (controller) _introPreviewAbort = null;
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = orig;
-      }
-    }
-  }
-}
-window.previewIntroStoryVoice1 = previewIntroStoryVoice1;
-
 function getIntroStoryState() {
   const text = (document.getElementById("introStoryText")?.value || "").trim();
-  const voiceId = document.getElementById("introVoiceSelect")?.value || null;
+  const voiceId = (typeof getSelectedVoiceState === "function" ? getSelectedVoiceState().id : null)
+    || selectedVoiceId
+    || document.getElementById("voiceQuickSelect")?.value
+    || "hi-IN-MadhurNeural";
   return {
     enabled: Boolean(introStoryEnabled && text.length > 0),
     text,
@@ -3579,7 +3386,7 @@ function applyRecitationResultToOutputs({
   const modalLyricsBox = document.getElementById("modalLyricsBox");
 
   const meta = data.metadata || data.playback_meta || {};
-  const isDualVoice = Boolean(activeSynthesizeTimeline?.dual_voice || meta.dual_voice || (introState?.enabled && introState?.text));
+  const isStoryPoem = Boolean(activeSynthesizeTimeline?.dual_voice || meta.dual_voice || (introState?.enabled && introState?.text));
   const durVal = data.duration_sec ?? meta.duration_sec ?? 0;
   currentAudioExpectedDuration = Number(durVal) > 0 ? Number(durVal) : 0;
   if (Number(durVal) > 0) {
@@ -3589,11 +3396,9 @@ function applyRecitationResultToOutputs({
   const sizeKb = data.file_size_bytes ? (data.file_size_bytes / 1024).toFixed(1) : (meta.file_size_kb || 0);
   if (outputDuration) outputDuration.innerText = `${Number(durVal).toFixed(1)}s • ${sizeKb} KB`;
   if (metaVoice) {
-    if (isDualVoice && meta.intro_voice_rendered) {
-      metaVoice.innerText = `Voice: ${meta.intro_voice_rendered} → ${meta.voice_rendered || voice} (Story + Poem)`;
-    } else {
-      metaVoice.innerText = `Voice: ${meta.voice_rendered || voice}`;
-    }
+    metaVoice.innerText = isStoryPoem
+      ? `Voice: ${meta.voice_rendered || voice} (Intro Story + Poem)`
+      : `Voice: ${meta.voice_rendered || voice}`;
   }
   if (metaSpeed) metaSpeed.innerText = `⏱️ Speed: ${Number(meta.speed ?? speed).toFixed(2)}x`;
   const actualPitch = Number(meta.pitch ?? pitch);
@@ -3605,8 +3410,8 @@ function applyRecitationResultToOutputs({
   const bgmLabel = meta.bgm_mixing?.soundscape_name || SOUNDSCAPES.find(s => s.id === (meta.soundscape_id || soundscape))?.title || soundscape;
   if (metaSoundscape) metaSoundscape.innerText = `🎼 BGM: ${bgmLabel}`;
   if (metaRouting) {
-    metaRouting.innerText = isDualVoice
-      ? `Story + Poem • ${meta.script_routing || meta.script_type || "Devanagari Script"}`
+    metaRouting.innerText = isStoryPoem
+      ? `Intro Story + Poem • ${meta.script_routing || meta.script_type || "Devanagari Script"}`
       : (meta.script_routing || meta.script_type || "Devanagari Script");
   }
 
@@ -3617,7 +3422,7 @@ function applyRecitationResultToOutputs({
 
   if (modalLyricsBox) {
     modalLyricsBox.replaceChildren();
-    if (isDualVoice && introState?.text) {
+    if (isStoryPoem && introState?.text) {
       const storyHeading = document.createElement("div");
       storyHeading.className = "text-[10px] font-mono font-bold text-[#8C3515] uppercase tracking-wider not-italic mb-1";
       storyHeading.textContent = "📖 Story (Intro)";
@@ -3688,8 +3493,8 @@ function applyRecitationResultToOutputs({
       rhythmDiagnosticsDetail.innerText = `Jay North Indian Poetic Baritone • Cadence Locked`;
     } else {
       const passes = critique.pass_count || 1;
-      rhythmDiagnosticsDetail.innerText = isDualVoice
-        ? `Story + Poem Dual-Voice Master • ${passes} pass${passes > 1 ? "es" : ""} run`
+      rhythmDiagnosticsDetail.innerText = isStoryPoem
+        ? `Intro Story + Poem Master • ${passes} pass${passes > 1 ? "es" : ""} run`
         : `Self-Tuning: ${passes} pass${passes > 1 ? "es" : ""} run • Couplet rhythm locked`;
     }
   }
@@ -3717,9 +3522,7 @@ function applyRecitationResultToOutputs({
 
   const miniVoiceBadge = document.getElementById("miniVoiceBadge");
   if (miniVoiceBadge) {
-    const shortVoice = isDualVoice
-      ? `${(meta.intro_voice_rendered || "Story").split("(")[0].trim()}→${(meta.voice_rendered || voice).split("(")[0].trim()}`
-      : (meta.voice_rendered || voice).split("(")[0].trim();
+    const shortVoice = (meta.voice_rendered || voice).split("(")[0].trim();
     miniVoiceBadge.innerText = `${shortVoice} • ${isSample ? "Ready" : `Score ${finalScore}/100`}`;
     miniVoiceBadge.className = "hidden sm:inline-block text-[10px] font-mono text-[#9A3412] bg-[#F2E8DA] px-2 py-0.5 rounded border border-[#D6C7B2]";
   }
@@ -3835,7 +3638,7 @@ async function generateSpeech(bypassCache = true) {
 
     openRecitationModal();
     statusMsg.innerText = introState.enabled
-      ? "✨ Story + Poem dual-voice master synthesized successfully!"
+      ? "✨ Intro Story + Poem master synthesized successfully!"
       : "✨ Master audio rendition synthesized successfully!";
 
     if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("main");
