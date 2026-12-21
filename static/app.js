@@ -3181,7 +3181,7 @@ function openRecitationModal() {
   const modal = document.getElementById("recitationModal");
   if (modal) {
     modal.classList.remove("hidden");
-    populatePoemWordChips();
+    if (typeof populatePoemWordChips === "function") populatePoemWordChips();
     renderStagePostThumbnail();
   }
 }
@@ -3993,7 +3993,8 @@ function selectPoemWordToFix(word) {
 async function copyStageCorrectedWord() {
   const pronInput = document.getElementById("stageFixPronInput");
   const wordInput = document.getElementById("stageFixWordInput");
-  const textToCopy = (pronInput?.value.trim()) || (wordInput?.value.trim());
+  if (!pronInput && !wordInput) return;
+  const textToCopy = (pronInput?.value?.trim()) || (wordInput?.value?.trim());
 
   if (!textToCopy) {
     showErrorToast("Please select or enter a word first to copy.");
@@ -4101,6 +4102,7 @@ async function replaceInPoemAndRecite() {
 function quickFillStageFix(word, pron) {
   const wordInput = document.getElementById("stageFixWordInput");
   const pronInput = document.getElementById("stageFixPronInput");
+  if (!wordInput && !pronInput) return;
   if (wordInput) wordInput.value = word;
   if (pronInput) pronInput.value = pron;
 

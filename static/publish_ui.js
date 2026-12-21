@@ -1058,6 +1058,7 @@
 
   function bindEvents() {
     $("headerPublishBtn")?.addEventListener("click", openPublishDialog);
+    $("masterPublishBtn")?.addEventListener("click", openPublishDialog);
     $("publishCloseBtn")?.addEventListener("click", () => $("publishDialog")?.close());
     $("headerAuthBtn")?.addEventListener("click", (ev) => {
       if (authState.authenticated) {

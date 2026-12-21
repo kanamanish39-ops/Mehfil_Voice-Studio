@@ -2311,6 +2311,63 @@ details.parchment-accordion[open] > summary .acc-chevron { transform: rotate(180
   border-color: var(--accent-solid);
 }
 
+/* Post-Recite Stage Action Bar & Publish CTA (Theme-Safe Solid Accent) */
+.stage-action-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.stage-action-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-block-size: 40px;
+  padding: 0.5rem 0.625rem;
+  border-radius: 0.75rem;
+}
+
+.stage-action-bar .stage-publish-cta {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 640px) {
+  .stage-action-bar {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .stage-action-bar .stage-publish-cta {
+    grid-column: auto;
+  }
+}
+
+.stage-publish-cta {
+  background: linear-gradient(180deg, var(--accent-solid) 0%, var(--accent-solid-end) 100%);
+  color: var(--accent-contrast);
+  border: 1px solid var(--accent-solid-end);
+  box-shadow: var(--shadow-cta);
+  transition: transform 0.15s ease, box-shadow 0.18s ease, background 0.18s ease;
+}
+
+@media (hover: hover) {
+  .stage-publish-cta:hover {
+    transform: translateY(-1px);
+    background: linear-gradient(180deg, var(--accent-solid-hover) 0%, var(--accent-solid) 100%);
+    box-shadow: 0 6px 18px color-mix(in oklab, var(--accent-solid-end) 38%, transparent);
+  }
+}
+
+.stage-publish-cta:active {
+  transform: translateY(0);
+}
+
+.header-publish-cta:focus-visible,
+.stage-publish-cta:focus-visible,
+.stage-action-btn:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 2px;
+}
+
 .voice-grid-card {
   background: var(--surface-control);
   border: 1px solid var(--border-control);

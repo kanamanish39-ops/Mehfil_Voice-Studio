@@ -19,7 +19,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=16.7">
+  <link rel="stylesheet" href="/static/style.css?v=16.8">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -854,7 +854,7 @@
 
         <!-- Right: Stage/Reel Icon + Primary MP3 डाउनलोड CTA -->
         <div class="hidden sm:flex items-center gap-2 shrink-0">
-          <button type="button" onclick="openRecitationModal()" title="Open Stage, IG Post PNG, MP4 Reel &amp; Pronunciation Fixer"
+          <button type="button" onclick="openRecitationModal()" title="Open Stage, IG Post PNG, MP4 Reel &amp; Publish"
             class="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-[#FFFDF8]/75 hover:bg-[#FFFDF8] text-[#6D260C] border border-[#C9A370] hover:border-[#8C3515] text-xs font-mono font-semibold flex items-center gap-1 transition cursor-pointer">
             <span data-i18n="stageReelBtn">🎬 Stage / Reel</span>
           </button>
@@ -871,7 +871,7 @@
   </main>
 
   <!-- ========================================================================= -->
-  <!-- FLOATING MEHFIL STAGE MODAL (Telemetry, IG Post PNG, MP4 Reel & Talaffuz) -->
+  <!-- FLOATING MEHFIL STAGE MODAL (IG Post PNG, MP4 Reel, Master MP3 & Publish) -->
   <!-- ========================================================================= -->
   <div id="recitationModal" onclick="onModalBackdropClick(event)"
     class="hidden fixed inset-0 z-50 flex items-center justify-center bg-[#2B1B11]/60 backdrop-blur-sm p-3 sm:p-4 transition-all duration-200">
@@ -937,90 +937,6 @@
         <audio id="audioPlayer" class="hidden" playsinline preload="none"></audio>
       </div>
 
-      <div id="rhythmCadenceMeter" class="bg-[#FFFDF8] rounded-xl p-3 border border-[#C9A370] space-y-2 shrink-0">
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2 min-w-0">
-            <span class="text-sm">🎼</span>
-            <div class="min-w-0">
-              <h3 class="text-xs font-bold text-[#2B1B11] uppercase tracking-wider font-serif-brand">Rhythmic Cadence Telemetry</h3>
-              <p id="rhythmAssessmentText" class="text-[11px] text-[#8C3515] font-mono truncate">Authentic Poetic Flow Achieved</p>
-            </div>
-          </div>
-          <span id="rhythmScoreBadge" class="text-sm font-black text-[#AE7228] bg-[#F4E6CC] px-2.5 py-1 rounded-lg border border-[#AE7228]/40 font-mono shrink-0">94/100</span>
-        </div>
-
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px] font-mono">
-          <div class="bg-[#F4E6CC] p-1.5 rounded-lg border border-[#C9A370] text-center">
-            <div class="text-[#785D46] text-[9px]">⏱️ PACE</div>
-            <div id="rhythmTempoVal" class="text-[#8C3515] font-bold text-xs mt-0.5">2.4 syl/s</div>
-            <div id="rhythmTempoStatus" class="text-[9px] text-[#AE7228] font-semibold">Optimal</div>
-          </div>
-          <div class="bg-[#F4E6CC] p-1.5 rounded-lg border border-[#C9A370] text-center">
-            <div class="text-[#785D46] text-[9px]">🌬️ WAQFA</div>
-            <div id="rhythmWaqfaVal" class="text-[#8C3515] font-bold text-xs mt-0.5">28%</div>
-            <div id="rhythmWaqfaStatus" class="text-[9px] text-[#AE7228] font-semibold">Balanced</div>
-          </div>
-          <div class="bg-[#F4E6CC] p-1.5 rounded-lg border border-[#C9A370] text-center">
-            <div class="text-[#785D46] text-[9px]">🎵 PITCH Δ</div>
-            <div id="rhythmPitchVal" class="text-[#8C3515] font-bold text-xs mt-0.5">+2.8Hz</div>
-            <div id="rhythmPitchStatus" class="text-[9px] text-[#AE7228] font-semibold">Couplet Lift</div>
-          </div>
-          <div class="bg-[#F4E6CC] p-1.5 rounded-lg border border-[#C9A370] text-center">
-            <div class="text-[#785D46] text-[9px]">✨ SMOOTH</div>
-            <div id="rhythmSmoothVal" class="text-[#8C3515] font-bold text-xs mt-0.5">96%</div>
-            <div id="rhythmSmoothStatus" class="text-[9px] text-[#AE7228] font-semibold">Velvet</div>
-          </div>
-        </div>
-
-        <div class="text-[11px] text-[#785D46] bg-[#F4E6CC] px-2.5 py-1 rounded-lg border border-[#C9A370] flex items-center justify-between flex-wrap gap-1 font-mono">
-          <span id="rhythmDiagnosticsDetail">Self-Tuning: 1 pass run • Couplet rhythm locked</span>
-          <span id="rhythmQualityIndicator" class="text-[#AE7228] font-bold">✨ Taht-ul-Lafz Verified</span>
-        </div>
-
-        <div class="flex items-center gap-2 pt-0.5">
-          <button type="button" id="reinforcePerfectBtn" onclick="submitRhythmFeedback('perfect')"
-            class="flex-1 min-h-[36px] py-1.5 px-3 rounded-lg bg-[#F4E6CC] hover:bg-[#FAF1DF] text-[#6D260C] border border-[#8C3515]/30 font-semibold text-xs cursor-pointer font-serif-brand">✨ Perfect Rhythm</button>
-          <button type="button" id="reinforceRetuneBtn" onclick="submitRhythmFeedback('retune')"
-            class="flex-1 min-h-[36px] py-1.5 px-3 rounded-lg bg-[#F4E6CC] hover:bg-[#FAF1DF] text-[#AE7228] border border-[#AE7228]/35 font-semibold text-xs cursor-pointer font-serif-brand">🎛️ Retune</button>
-        </div>
-        <div id="feedbackNotice" class="hidden text-center text-[10px] text-[#8C3515] font-mono py-0.5 font-semibold"></div>
-
-        <div id="stageTalaffuzFixer" class="mt-2 pt-2 border-t border-[#C9A370]/80 space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] font-bold text-[#8C3515] font-mono">🗣️ Pronunciation Fix (तलफ़्फ़ुज़ सुधार)</span>
-            <span id="poemWordChipsCount" class="font-mono text-[10px] text-[#785D46]"></span>
-          </div>
-          <div id="poemWordChipsContainer" class="flex flex-wrap gap-1 max-h-16 overflow-y-auto custom-scrollbar p-1.5 bg-[#FAF1DF] rounded-lg border border-[#C9A370]"></div>
-          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 bg-[#FAF1DF] p-2 rounded-lg border border-[#C9A370]">
-            <div class="flex-1">
-              <label for="stageFixWordInput" class="block text-[10px] font-mono text-[#785D46] mb-0.5">Mispronounced Word:</label>
-              <input type="text" id="stageFixWordInput" placeholder="e.g. khuli or खुली"
-                class="w-full bg-[#FFFDF8] border border-[#C9A370] rounded px-2 py-1 text-xs text-[#2B1B11] font-mono outline-none focus:border-[#8C3515]">
-            </div>
-            <div class="flex-1">
-              <label for="stageFixPronInput" class="block text-[10px] font-mono text-[#785D46] mb-0.5">Correct Phonetic:</label>
-              <input type="text" id="stageFixPronInput" placeholder="e.g. खुली / राज़ / वक़्त"
-                class="w-full bg-[#FFFDF8] border border-[#C9A370] rounded px-2 py-1 text-xs text-[#2B1B11] poetry-font outline-none focus:border-[#8C3515]">
-            </div>
-            <div class="flex items-center gap-1 sm:self-end pt-1 sm:pt-0 flex-wrap">
-              <button type="button" onclick="copyStageCorrectedWord()" class="px-2.5 py-1.5 rounded bg-[#F4E6CC] border border-[#C9A370] text-[#6D260C] text-xs font-mono font-semibold cursor-pointer">📋 Copy</button>
-              <button type="button" onclick="teachStageWordRule()" class="px-2.5 py-1.5 rounded bg-[#8C3515] text-[#FFFDF8] text-xs font-mono font-semibold cursor-pointer">💾 Save</button>
-              <button type="button" onclick="replaceInPoemAndRecite()" class="px-2.5 py-1.5 rounded bg-[#AE7228] text-[#FFFDF8] text-xs font-mono font-semibold cursor-pointer">✨ Replace</button>
-            </div>
-          </div>
-          <div class="flex items-center gap-1 flex-wrap text-[10px]">
-            <span class="text-[#785D46] font-mono">Quick:</span>
-            <button type="button" onclick="quickFillStageFix('खुली', 'खुली')" class="px-1.5 py-0.5 rounded bg-[#FAF1DF] border border-[#C9A370] text-[#8C3515] font-mono cursor-pointer">खुली</button>
-            <button type="button" onclick="quickFillStageFix('राज़', 'राज़')" class="px-1.5 py-0.5 rounded bg-[#FAF1DF] border border-[#C9A370] text-[#8C3515] font-mono cursor-pointer">राज़</button>
-            <button type="button" onclick="quickFillStageFix('वक़्त', 'वक़्त')" class="px-1.5 py-0.5 rounded bg-[#FAF1DF] border border-[#C9A370] text-[#8C3515] font-mono cursor-pointer">वक़्त</button>
-            <button type="button" onclick="quickFillStageFix('ख़्वाब', 'ख़्वाब')" class="px-1.5 py-0.5 rounded bg-[#FAF1DF] border border-[#C9A370] text-[#8C3515] font-mono cursor-pointer">ख़्वाब</button>
-            <button type="button" onclick="quickFillStageFix('सुकून', 'सुकून')" class="px-1.5 py-0.5 rounded bg-[#FAF1DF] border border-[#C9A370] text-[#8C3515] font-mono cursor-pointer">सुकून</button>
-            <button type="button" onclick="quickFillStageFix('मोहब्बत', 'मोहब्बत')" class="px-1.5 py-0.5 rounded bg-[#FAF1DF] border border-[#C9A370] text-[#8C3515] font-mono cursor-pointer">मोहब्बत</button>
-          </div>
-          <div id="stageFixNotice" class="hidden text-center text-[10px] text-[#8C3515] font-mono py-0.5 font-semibold"></div>
-        </div>
-      </div>
-
       <div class="pt-2 border-t border-[#C9A370] space-y-2 shrink-0">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <label for="reelWaveformToggle" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F4E6CC] border border-[#C9A370] text-[11px] font-mono text-[#4C3525] cursor-pointer">
@@ -1030,18 +946,21 @@
           <span id="reelExportStatus" class="hidden text-[11px] font-mono font-semibold text-[#8C3515]" role="status" aria-live="polite"></span>
           <button type="button" onclick="closeRecitationModal()" class="px-3 py-1 rounded-lg bg-[#F4E6CC] hover:bg-[#FFFDF8] text-[#4C3525] text-xs font-semibold cursor-pointer border border-[#C9A370] font-mono ml-auto">Close Stage</button>
         </div>
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <button type="button" id="downloadReelBtn" onclick="exportAndDownloadReel()" class="btn-amber-hero min-h-[40px] py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer font-serif-brand">
+        <div class="stage-action-bar">
+          <button type="button" id="downloadReelBtn" onclick="exportAndDownloadReel()" class="btn-amber-hero stage-action-btn font-bold text-xs cursor-pointer font-serif-brand">
             <span id="downloadReelIcon">🎬</span><span id="downloadReelText" class="truncate">Reel (.MP4)</span>
           </button>
-          <button type="button" id="downloadPostPngBtn" onclick="downloadInstagramPostPng()" class="min-h-[40px] py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer border border-[#8C3515]/50 bg-[#FFFDF8] hover:bg-[#F4E6CC] text-[#6D260C] font-serif-brand">
+          <button type="button" id="downloadPostPngBtn" onclick="downloadInstagramPostPng()" class="stage-action-btn font-bold text-xs cursor-pointer border border-[#8C3515]/50 bg-[#FFFDF8] hover:bg-[#F4E6CC] text-[#6D260C] font-serif-brand">
             <span>🖼️</span><span class="truncate">IG Post (.PNG)</span>
           </button>
-          <a id="downloadBtn" href="#" download="shayari_voiceover.mp3" class="min-h-[40px] py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer border border-[#C9A370] bg-[#F4E6CC] hover:bg-[#FFFDF8] text-[#2B1B11] font-serif-brand">
+          <a id="downloadBtn" href="#" download="shayari_voiceover.mp3" class="stage-action-btn font-bold text-xs cursor-pointer border border-[#C9A370] bg-[#F4E6CC] hover:bg-[#FFFDF8] text-[#2B1B11] font-serif-brand">
             <span>🎵</span><span class="truncate">Master MP3</span>
           </a>
-          <button type="button" id="downloadAllBtn" onclick="downloadAllSocialAssets()" class="min-h-[40px] py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer border border-[#AE7228] bg-[#AE7228]/15 hover:bg-[#AE7228] text-[#6D260C] hover:text-[#FFFDF8] font-serif-brand">
+          <button type="button" id="downloadAllBtn" onclick="downloadAllSocialAssets()" class="stage-action-btn font-bold text-xs cursor-pointer border border-[#AE7228] bg-[#AE7228]/15 hover:bg-[#AE7228] text-[#6D260C] hover:text-[#FFFDF8] font-serif-brand">
             <span id="downloadAllIcon">📦</span><span id="downloadAllText" class="truncate">Download All</span>
+          </button>
+          <button type="button" id="masterPublishBtn" title="Publish Reel / Short / Channel" class="stage-publish-cta stage-action-btn font-bold text-xs cursor-pointer font-serif-brand">
+            <span aria-hidden="true">↗</span><span class="truncate">Publish</span>
           </button>
         </div>
       </div>
@@ -1575,12 +1494,12 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=17.1"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=17.2"></script>
   <script defer src="/static/voice_clone_studio.js?v=1.0"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
   <script defer src="/static/editor_keyboard_ime.js?v=2.0"></script>
   <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=1.8"></script>
-  <script defer fetchpriority="low" src="/static/publish_ui.js?v=2.7"></script>
+  <script defer fetchpriority="low" src="/static/publish_ui.js?v=2.8"></script>
 </body>
 </html>
