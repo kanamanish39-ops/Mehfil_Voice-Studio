@@ -19,7 +19,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=16.6">
+  <link rel="stylesheet" href="/static/style.css?v=16.7">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -104,7 +104,7 @@
             Clear
           </button>
           <button type="button" id="headerPublishBtn" title="Publish Reel / Short / Channel"
-            class="min-h-[36px] px-2.5 sm:px-3 py-1 rounded-xl bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] font-serif-brand font-bold text-xs sm:text-sm flex items-center gap-1 shadow-sm cursor-pointer whitespace-nowrap shrink-0">
+            class="header-publish-cta min-h-[36px] px-2.5 sm:px-3 py-1 rounded-xl font-serif-brand font-bold text-xs sm:text-sm flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0">
             <span aria-hidden="true">↗</span>
             <span>Publish</span>
           </button>
@@ -115,15 +115,15 @@
     <!-- Mobile 3-Tab Switcher (< 640px) -->
     <nav aria-label="Mobile Studio Navigation" class="sm:hidden grid grid-cols-3 gap-1.5 mt-2 pt-2 border-t border-[#C9A370]/45">
       <button type="button" id="mobileNavStudio" onclick="setStudioNavView('studio')" data-i18n="mobileNavStudio"
-        class="min-h-[38px] rounded-lg text-xs font-serif-brand font-bold transition cursor-pointer bg-[#8C3515] text-[#FFFDF8]">
+        class="mobile-nav-tab is-active">
         ✍️ Studio
       </button>
       <button type="button" id="mobileNavVoices" onclick="setStudioNavView('voices')" data-i18n="mobileNavVoices"
-        class="min-h-[38px] rounded-lg text-xs font-serif-brand font-semibold transition cursor-pointer bg-[#FAF1DF]/80 text-[#4C3525] border border-[#C9A370]">
+        class="mobile-nav-tab">
         🎙️ Voices
       </button>
       <button type="button" id="mobileNavDrafts" onclick="setStudioNavView('drafts')" data-i18n="mobileNavDrafts"
-        class="min-h-[38px] rounded-lg text-xs font-serif-brand font-semibold transition cursor-pointer bg-[#FAF1DF]/80 text-[#4C3525] border border-[#C9A370]">
+        class="mobile-nav-tab">
         📜 Drafts
       </button>
     </nav>
@@ -212,11 +212,11 @@
                 <span class="text-xs font-mono font-bold text-[#6D260C]">📖 Intro Story (10s)</span>
                 <span id="introMotifsBadge" class="hidden text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#FFFDF8] border border-[#C9A370] text-[#4C3525] truncate max-w-[220px]"></span>
               </div>
-              <div role="group" aria-label="Intro Story Toggle" class="flex items-center gap-1 bg-[#FFFDF8] p-0.5 rounded-lg border border-[#C9A370]">
+              <div role="group" aria-label="Intro Story Toggle" class="intro-toggle-group">
                 <button type="button" id="introStoryOffBtn" aria-pressed="true" onclick="setIntroStoryEnabled(false)"
-                  class="min-h-[30px] px-2.5 py-0.5 rounded text-[11px] font-mono font-bold bg-[#8C3515] text-[#FFFDF8] cursor-pointer">Off</button>
+                  class="intro-toggle-btn is-active">Off</button>
                 <button type="button" id="introStoryOnBtn" aria-pressed="false" onclick="setIntroStoryEnabled(true)"
-                  class="min-h-[30px] px-2.5 py-0.5 rounded text-[11px] font-mono font-semibold text-[#4C3525] cursor-pointer">On</button>
+                  class="intro-toggle-btn">On</button>
               </div>
             </div>
 
@@ -228,7 +228,7 @@
                   <button type="button" id="introAngleQuestion" data-intro-angle="question" aria-pressed="false" onclick="setIntroStoryAngle('question')" class="intro-angle-btn">Question</button>
                 </div>
                 <button type="button" id="autoWriteIntroStoryBtn" onclick="autoWriteIntroStory()"
-                  class="min-h-[36px] px-3 py-1 rounded-lg bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] text-[11px] font-mono font-bold cursor-pointer">
+                  class="btn-secondary-outline min-h-[36px] px-3 py-1 rounded-lg text-[11px] font-mono font-bold cursor-pointer">
                   ✨ Auto-Write 10s Hindi Story
                 </button>
               </div>
@@ -281,7 +281,7 @@
             <div id="predictScrollShell" class="predict-scroll-shell">
               <button type="button" id="predictScrollLeftBtn" aria-label="Scroll options left" class="predict-scroll-arrow hidden">‹</button>
               <div id="predictScrollRail" class="predict-scroll-rail">
-                <span id="predictEmptyHint" class="predict-empty-hint">Place cursor on or select any word for language-matched options</span>
+                <span id="predictEmptyHint" class="predict-empty-hint">Select any word to hear or teach</span>
                 <div id="predictChipList" class="predict-chip-list" role="group" aria-label="Scrollable word and cadence options"></div>
               </div>
               <button type="button" id="predictScrollRightBtn" aria-label="Scroll options right" class="predict-scroll-arrow hidden">›</button>
@@ -387,7 +387,7 @@
               <label for="convertedHindiText" class="sr-only">Converted Hindi Shayari</label>
               <textarea id="convertedHindiText" rows="9" lang="hi" oninput="onConvertedScriptEdit('hindi')"
                 placeholder="हिन्दी रूपान्तरण यहाँ दिखेगा..."
-                class="shayari-textarea poetry-editor w-full resize-y custom-scrollbar rounded-t-none outline-none flex-1"></textarea>
+                class="shayari-textarea poetry-editor poetry-editor-hindi w-full resize-y custom-scrollbar rounded-t-none outline-none flex-1"></textarea>
 
               <label for="convertedUrduText" class="sr-only">Converted Urdu Shayari</label>
               <textarea id="convertedUrduText" rows="9" dir="rtl" lang="ur" oninput="onConvertedScriptEdit('urdu')"
@@ -471,7 +471,7 @@
                 <button type="button" onclick="downloadInstagramPostPng()" data-i18n="downloadIgPngBtn"
                   class="min-h-[36px] px-3 py-1 rounded-xl bg-[#FFFDF8] hover:bg-[#F4E6CC] border border-[#8C3515]/50 text-[#6D260C] font-serif-brand font-bold text-xs cursor-pointer">🖼️ Download IG Post (.PNG)</button>
                 <button type="button" onclick="openRecitationModal()" data-i18n="openReelStageBtn"
-                  class="min-h-[36px] px-3 py-1 rounded-xl btn-amber-hero font-serif-brand font-bold text-xs cursor-pointer">🎬 Open Reel &amp; Stage</button>
+                  class="min-h-[36px] px-3 py-1 rounded-xl btn-secondary-outline font-serif-brand font-bold text-xs cursor-pointer">🎬 Open Reel &amp; Stage</button>
               </div>
             </div>
           </div>
@@ -503,6 +503,19 @@
             </svg>
             <span id="generateBtnText" data-i18n="reciteMasterBtn" class="truncate">🎙️ Recite &amp; Master MP3</span>
           </button>
+        </div>
+
+        <!-- Slim Docked Master Mini Audio Playback Strip -->
+        <div id="composerMiniPlayer" class="composer-mini-player is-empty" role="region" aria-label="Master audio playback strip">
+          <button type="button" id="composerMiniPlayBtn" onclick="onComposerMiniPlayClick()" aria-label="Play or pause master recitation" aria-disabled="true" class="composer-mini-play-btn">
+            <span id="composerMiniPlayIcon" aria-hidden="true">▶</span>
+          </button>
+          <span id="composerMiniTime" class="composer-mini-time">0:00 / --:--</span>
+          <div class="composer-mini-track-wrap">
+            <input type="range" id="composerMiniSeek" min="0" max="100" value="0" step="0.1" disabled
+              oninput="onSeekComposerMiniAudio()" aria-label="Seek master recitation" class="composer-mini-seek">
+          </div>
+          <span id="composerMiniStateLabel" data-i18n="readyToRecite" class="composer-mini-status">Ready to recite</span>
         </div>
 
         <!-- Inline Quick Sample Player Bar (Hidden until sample runs) -->
@@ -568,28 +581,33 @@
             <button type="button" id="contentModeBtn-poem" data-content-mode="poem" onclick="setContentMode('poem')" aria-pressed="true" data-i18n="modePoem" class="content-mode-btn is-active">Poem</button>
             <button type="button" id="contentModeBtn-story" data-content-mode="story" onclick="setContentMode('story')" aria-pressed="false" data-i18n="modeStory" class="content-mode-btn">Story</button>
           </div>
-          <div class="flow-toggle-row mt-1.5">
-            <label for="autoEmotionalFlowToggle" class="flex items-center gap-2 text-[11px] font-mono font-semibold text-[#4C3525] cursor-pointer select-none">
-              <input id="autoEmotionalFlowToggle" type="checkbox" switch checked class="w-4 h-4">
+          <div class="flow-toggle-row mt-1" title="Auto Emotional Flow adapts mood and vocal cadence stanza-by-stanza for poems and stories">
+            <label for="autoEmotionalFlowToggle" class="flex items-center gap-1.5 text-[11px] font-mono font-semibold text-[#4C3525] cursor-pointer select-none whitespace-nowrap">
+              <input id="autoEmotionalFlowToggle" type="checkbox" switch checked class="w-4 h-4 shrink-0">
               <span data-i18n="autoEmotionalFlowLabel">Auto Emotional Flow</span>
             </label>
-            <span id="flowArcBadge" class="text-[10px] font-mono font-semibold text-[#8C3515] truncate max-w-[140px]">Live Arc: ON</span>
+            <span id="flowArcBadge" class="text-[10px] font-mono font-semibold text-[#8C3515] truncate max-w-[125px] whitespace-nowrap">Live Arc: ON</span>
           </div>
         </div>
 
-        <!-- 2. मूड (एहसास) — Exact 4 Classic Mehfil Segmented Pills -->
-        <div class="space-y-1.5">
+        <!-- 2. मूड (एहसास) — 4 Quick Segmented Pills + Compact "+ More" Expander -->
+        <div class="space-y-1">
           <div class="flex items-center justify-between gap-2">
             <span data-i18n="moodLabel" class="poetry-font font-semibold text-sm text-[#2B1B11]">मूड (एहसास)</span>
             <span id="activeEmotionBadge" class="sr-only">Neutral</span>
           </div>
 
-          <div class="mood-segmented-bar" role="group" aria-label="Quick Mood Selector">
-            <button type="button" id="quickMood-neutral" onclick="selectEmotion('neutral')" data-i18n="moodNeutral" class="mood-seg-btn is-active">सादा</button>
-            <button type="button" id="quickMood-sad" onclick="selectEmotion('sad')" data-i18n="moodSad" class="mood-seg-btn">दर्दभरा</button>
-            <button type="button" id="quickMood-romantic" onclick="selectEmotion('romantic')" data-i18n="moodRomantic" class="mood-seg-btn">रोमांटिक</button>
-            <button type="button" id="quickMood-calm" onclick="selectEmotion('calm')" data-i18n="moodCalm" class="mood-seg-btn">सूफ़ियाना</button>
+          <div class="mood-quick-row">
+            <div class="mood-segmented-bar" role="group" aria-label="Quick Mood Selector">
+              <button type="button" id="quickMood-neutral" onclick="selectEmotion('neutral')" aria-pressed="true" data-i18n="moodNeutral" class="mood-seg-btn is-active">सादा</button>
+              <button type="button" id="quickMood-sad" onclick="selectEmotion('sad')" aria-pressed="false" data-i18n="moodSad" class="mood-seg-btn">दर्दभरा</button>
+              <button type="button" id="quickMood-romantic" onclick="selectEmotion('romantic')" aria-pressed="false" data-i18n="moodRomantic" class="mood-seg-btn">रोमांटिक</button>
+              <button type="button" id="quickMood-calm" onclick="selectEmotion('calm')" aria-pressed="false" data-i18n="moodCalm" class="mood-seg-btn">सूफ़ियाना</button>
+            </div>
+            <button type="button" id="moodMoreToggleBtn" onclick="toggleMoreMoods()" aria-expanded="false" aria-controls="quickMoreMoodsTray" class="mood-more-chip" title="Show additional calibrated moods">+ More</button>
           </div>
+
+          <div id="quickMoreMoodsTray" class="quick-more-moods-tray hidden" role="group" aria-label="Additional Moods"></div>
 
           <select id="emotionSelect" class="hidden">
             <option value="neutral" selected>Neutral</option>
@@ -759,7 +777,7 @@
             <span id="refreshSpinIcon" class="inline-block">🔄</span> <span data-i18n="syncBtn">Sync</span>
           </button>
           <button type="button" onclick="setStudioNavView('studio')" data-i18n="backToStudioBtn"
-            class="min-h-[36px] px-3.5 py-1 rounded-xl btn-amber-hero text-xs font-serif-brand font-bold cursor-pointer">
+            class="min-h-[36px] px-3.5 py-1 rounded-xl btn-secondary-outline text-xs font-serif-brand font-bold cursor-pointer">
             ← Back to Studio
           </button>
         </div>
@@ -823,7 +841,7 @@
           </div>
 
           <a id="mobileMiniDownloadBtn" href="#" download="shayari_voiceover.mp3" onclick="return onDownloadClickGuard(event)"
-            class="sm:hidden btn-amber-hero min-h-[38px] px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 poetry-font shrink-0">
+            class="sm:hidden btn-secondary-outline min-h-[38px] px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 poetry-font shrink-0">
             <span>⬇ MP3</span>
           </a>
         </div>
@@ -841,7 +859,7 @@
             <span data-i18n="stageReelBtn">🎬 Stage / Reel</span>
           </button>
           <a id="miniDownloadBtn" href="#" download="shayari_voiceover.mp3" onclick="return onDownloadClickGuard(event)"
-            class="btn-amber-hero min-h-[40px] px-4 py-1.5 rounded-xl font-bold text-sm flex items-center gap-2 transition cursor-pointer poetry-font">
+            class="btn-secondary-outline min-h-[40px] px-4 py-1.5 rounded-xl font-bold text-sm flex items-center gap-2 transition cursor-pointer poetry-font">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span data-i18n="downloadMp3Btn">MP3 डाउनलोड</span>
           </a>
@@ -1541,11 +1559,11 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=17.0"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=17.1"></script>
   <script defer src="/static/voice_clone_studio.js?v=1.0"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
-  <script defer src="/static/editor_keyboard_ime.js?v=1.9"></script>
+  <script defer src="/static/editor_keyboard_ime.js?v=2.0"></script>
   <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=1.8"></script>
   <script defer fetchpriority="low" src="/static/publish_ui.js?v=2.4"></script>
 </body>

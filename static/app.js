@@ -72,6 +72,7 @@ let activeVoiceSearch = "";
 let pinnedVoiceIds = []; // Backward compatible alias for mehfil_fav_voices
 let currentAudioUrl = "";
 let currentAudioR2Url = "";
+let currentAudioExpectedDuration = 0;
 let currentRecitedText = "";
 window.getActiveRecitedAudioUrl = () => currentAudioUrl || "";
 window.getActiveRecitedAudioR2Url = () => currentAudioR2Url || "";
@@ -130,6 +131,9 @@ const UI_COPY = {
     moodSad: "Sad",
     moodRomantic: "Romantic",
     moodCalm: "Sufi",
+    moreMoodsBtn: "+ More",
+    lessMoodsBtn: "− Less",
+    readyToRecite: "Ready to recite",
     allEmotionsSummary: "🎭 All 12 Emotions & Intensity",
     intensityLabel: "Intensity:",
     intensitySubtle: "Subtle",
@@ -234,6 +238,9 @@ const UI_COPY = {
     moodSad: "दर्दभरा",
     moodRomantic: "रोमांटिक",
     moodCalm: "सूफ़ियाना",
+    moreMoodsBtn: "+ और",
+    lessMoodsBtn: "− कम",
+    readyToRecite: "पाठ के लिए तैयार",
     allEmotionsSummary: "🎭 सभी 12 भाव व तीव्रता",
     intensityLabel: "तीव्रता:",
     intensitySubtle: "कोमल",
@@ -363,6 +370,9 @@ function setUiLanguage(lang, opts = {}) {
   if (miniBadge && !currentAudioUrl) {
     miniBadge.innerText = tUi("readyBadge");
   }
+
+  if (typeof renderQuickMoreMoods === "function") renderQuickMoreMoods();
+  if (typeof _syncComposerMiniPlayer === "function") _syncComposerMiniPlayer();
 
   if (!opts.silent) {
     showFavToast(tUi("langSwitchedToast"), true);
@@ -533,7 +543,7 @@ function renderEmotionPills() {
     return `
       <div id="emo-pill-${key}" class="emotion-pill ${isSelected ? "is-active" : ""} px-1.5 py-0.5 rounded-md border flex items-center justify-between gap-1" title="${escapeHtmlAttr(info.title || info.name)}">
         <button type="button" onclick="setEmotion('${key}')" aria-pressed="${isSelected}"
-          class="flex-1 min-w-0 flex items-center gap-1 text-left text-[10px] py-0.5 cursor-pointer truncate rounded ${isSelected ? "font-bold text-[#7C2D12]" : "font-medium text-[#4A3D33]"}">
+          class="flex-1 min-w-0 flex items-center gap-1 text-left text-[10px] py-0.5 cursor-pointer truncate rounded ${isSelected ? "font-bold" : "font-medium"}">
           <span class="shrink-0">${info.icon}</span>
           <span class="truncate">${escapeHtmlAttr(info.shortLabel || info.name)}</span>
         </button>
@@ -546,6 +556,52 @@ function renderEmotionPills() {
       </div>
     `;
   }).join("");
+}
+
+const QUICK_PRIMARY_MOODS = ["neutral", "sad", "romantic", "calm"];
+const QUICK_MORE_MOOD_ORDER = ["narration", "whispering", "happy", "serious", "excited", "friendly", "angry", "fearful"];
+let isQuickMoreMoodsExpanded = false;
+
+function renderQuickMoreMoods() {
+  const tray = document.getElementById("quickMoreMoodsTray");
+  const toggleBtn = document.getElementById("moodMoreToggleBtn");
+  const isOverflowActive = QUICK_MORE_MOOD_ORDER.includes(currentEmotion);
+
+  if (toggleBtn) {
+    toggleBtn.setAttribute("aria-expanded", isQuickMoreMoodsExpanded ? "true" : "false");
+    toggleBtn.classList.toggle("is-active", isQuickMoreMoodsExpanded || isOverflowActive);
+    if (isOverflowActive && !isQuickMoreMoodsExpanded) {
+      const activeInfo = CRIKK_12_EMOTIONS[currentEmotion];
+      toggleBtn.textContent = `+ ${activeInfo?.shortLabel || activeInfo?.name || currentEmotion}`;
+    } else {
+      toggleBtn.textContent = isQuickMoreMoodsExpanded
+        ? (typeof tUi === "function" ? tUi("lessMoodsBtn") : "− Less")
+        : (typeof tUi === "function" ? tUi("moreMoodsBtn") : "+ More");
+    }
+  }
+
+  if (!tray) return;
+  tray.classList.toggle("hidden", !isQuickMoreMoodsExpanded);
+  tray.replaceChildren();
+  QUICK_MORE_MOOD_ORDER.forEach((key) => {
+    const info = CRIKK_12_EMOTIONS[key];
+    if (!info) return;
+    const isAct = currentEmotion === key;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = `quickMoreMood-${key}`;
+    btn.className = `quick-more-mood-btn ${isAct ? "is-active" : ""}`;
+    btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+    btn.title = info.title || info.name;
+    btn.innerHTML = `<span aria-hidden="true">${info.icon}</span><span>${escapeHtmlAttr(info.shortLabel || info.name)}</span>`;
+    btn.addEventListener("click", () => selectEmotion(key));
+    tray.append(btn);
+  });
+}
+
+function toggleMoreMoods() {
+  isQuickMoreMoodsExpanded = !isQuickMoreMoodsExpanded;
+  renderQuickMoreMoods();
 }
 
 function selectEmotion(emotionKey) {
@@ -595,10 +651,15 @@ function updateEmotionEngineUI() {
   const activeIntBtn = document.getElementById(`intensity-${currentEmotionIntensity}`);
   if (activeIntBtn) activeIntBtn.classList.add("is-active");
 
-  ["neutral", "sad", "romantic", "calm"].forEach(m => {
+  QUICK_PRIMARY_MOODS.forEach(m => {
     const btn = document.getElementById(`quickMood-${m}`);
-    if (btn) btn.classList.toggle("is-active", currentEmotion === m);
+    if (btn) {
+      const isAct = (currentEmotion === m);
+      btn.classList.toggle("is-active", isAct);
+      btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+    }
   });
+  renderQuickMoreMoods();
 
   const scrollBox = document.getElementById("emotionScrollContainer");
   const activePill = document.getElementById(`emo-pill-${currentEmotion}`);
@@ -1703,7 +1764,7 @@ function renderSoundscapePills() {
       <div id="soundscape-pill-${s.id}"
         class="soundscape-pill ${isSelected ? 'is-active' : ''} flex items-center justify-between gap-1 py-1 px-2 rounded-lg border text-left transition">
         <button type="button" onclick="selectSoundscape('${s.id}')" aria-pressed="${isSelected}"
-          class="flex-1 min-w-0 flex items-center gap-1.5 text-left truncate cursor-pointer py-0.5 rounded ${isSelected ? 'font-semibold text-[#7C2D12]' : ''}">
+          class="flex-1 min-w-0 flex items-center gap-1.5 text-left truncate cursor-pointer py-0.5 rounded ${isSelected ? 'font-semibold' : ''}">
           <span class="text-sm shrink-0">${s.icon}</span>
           <span class="truncate text-xs">${s.title}</span>
         </button>
@@ -2048,15 +2109,19 @@ function syncSplitEditorTypography(forceSplitState = null) {
   if (!isSplit) {
     if (longestLine > 64 || totalLines > 14) {
       grid.style.setProperty("--editor-font-size", "14.5px");
-      grid.style.setProperty("--editor-urdu-font-size", "15.5px");
+      grid.style.setProperty("--editor-hindi-font-size", "16.25px");
+      grid.style.setProperty("--editor-urdu-font-size", "16px");
       grid.style.setProperty("--editor-line-height", "26px");
+      grid.style.setProperty("--editor-hindi-line-height", "1.78");
       grid.style.setProperty("--editor-pad-y", "9px");
       grid.dataset.editorFontPx = "14.5";
       grid.dataset.editorLinePx = "26";
     } else {
       grid.style.removeProperty("--editor-font-size");
+      grid.style.removeProperty("--editor-hindi-font-size");
       grid.style.removeProperty("--editor-urdu-font-size");
       grid.style.removeProperty("--editor-line-height");
+      grid.style.removeProperty("--editor-hindi-line-height");
       grid.style.removeProperty("--editor-pad-y");
       grid.dataset.editorFontPx = "auto";
       grid.dataset.editorLinePx = "30";
@@ -2096,11 +2161,15 @@ function syncSplitEditorTypography(forceSplitState = null) {
     }
   }
 
+  const hindiPx = fontPx + 1.75;
   grid.style.setProperty("--editor-font-size", `${fontPx}px`);
+  grid.style.setProperty("--editor-hindi-font-size", `${hindiPx}px`);
   grid.style.setProperty("--editor-urdu-font-size", `${urduPx}px`);
   grid.style.setProperty("--editor-line-height", `${linePx}px`);
+  grid.style.setProperty("--editor-hindi-line-height", "1.78");
   grid.style.setProperty("--editor-pad-y", "8px");
   grid.dataset.editorFontPx = String(fontPx);
+  grid.dataset.editorHindiFontPx = String(hindiPx);
   grid.dataset.editorUrduFontPx = String(urduPx);
   grid.dataset.editorLinePx = String(linePx);
 }
@@ -2407,6 +2476,15 @@ async function resolveScriptForRecitation() {
   };
 }
 
+function _formatCompactDuration(sec) {
+  const num = Number(sec);
+  if (!Number.isFinite(num) || num <= 0) return "";
+  const totalSec = Math.round(num);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}:${s < 10 ? "0" : ""}${s}`;
+}
+
 function saveRawScriptDraft(text) {
   try {
     const value = String(text ?? "");
@@ -2414,10 +2492,40 @@ function saveRawScriptDraft(text) {
     if (value.trim()) {
       const drafts = JSON.parse(localStorage.getItem("mehfil_recent_drafts") || "[]");
       const title = value.trim().split(/\r?\n/)[0].slice(0, 42) || "Untitled draft";
-      const existing = drafts.findIndex((draft) => draft.id === "current");
+      const existingIdx = drafts.findIndex((draft) => draft.id === "current");
+      const prev = existingIdx >= 0 ? drafts[existingIdx] : null;
+      const sameText = prev && String(prev.text || "").trim() === value.trim();
       const current = { id: "current", title, text: value, updatedAt: Date.now() };
-      if (existing >= 0) drafts.splice(existing, 1);
+      if (sameText && Number.isFinite(Number(prev.durationSec)) && Number(prev.durationSec) > 0) {
+        current.durationSec = Number(prev.durationSec);
+        if (prev.audioUrl) current.audioUrl = prev.audioUrl;
+      }
+      if (existingIdx >= 0) drafts.splice(existingIdx, 1);
       drafts.unshift(current);
+      localStorage.setItem("mehfil_recent_drafts", JSON.stringify(drafts.slice(0, 8)));
+      renderRecentDrafts();
+    }
+  } catch (e) {}
+}
+
+function _recordDraftAudioMetadata(sourceText, durationSec, audioUrl) {
+  const dur = Number(durationSec);
+  const cleanSrc = String(sourceText || "").trim();
+  if (!cleanSrc || !Number.isFinite(dur) || dur <= 0) return;
+  try {
+    const drafts = JSON.parse(localStorage.getItem("mehfil_recent_drafts") || "[]");
+    if (!Array.isArray(drafts)) return;
+    let updated = false;
+    drafts.forEach((d) => {
+      if (d && String(d.text || "").trim() === cleanSrc) {
+        d.durationSec = Math.round(dur * 10) / 10;
+        if (audioUrl && !String(audioUrl).startsWith("data:")) {
+          d.audioUrl = String(audioUrl);
+        }
+        updated = true;
+      }
+    });
+    if (updated) {
       localStorage.setItem("mehfil_recent_drafts", JSON.stringify(drafts.slice(0, 8)));
       renderRecentDrafts();
     }
@@ -2471,42 +2579,77 @@ function renderRecentDrafts() {
     list.replaceChildren();
     const visibleDrafts = (list.id === "recentDraftsList") ? drafts.slice(0, 4) : drafts;
     visibleDrafts.forEach((draft) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      const isCurrent = activeRaw && (draft.text || "").trim() === activeRaw;
-      button.className = `recent-draft-item ${isCurrent ? "is-active" : ""}`;
-      button.title = "Open this draft in Studio";
+      const draftText = draft.text || "";
+      const isCurrent = Boolean(activeRaw && draftText.trim() === activeRaw);
+      const row = document.createElement("div");
+      row.className = `recent-draft-item ${isCurrent ? "is-active" : ""}`;
 
-      const disc = document.createElement("span");
-      disc.className = "draft-play-disc";
-      disc.setAttribute("aria-hidden", "true");
-      disc.textContent = "▶";
-
-      const body = document.createElement("span");
-      body.className = "flex-1 min-w-0 flex items-center justify-between gap-2";
-
-      const title = document.createElement("span");
-      title.className = "poetry-font text-xs sm:text-[13px] font-semibold text-[#2A1B12] truncate";
-      title.textContent = draft.title || "नई ग़ज़ल";
-
-      const meta = document.createElement("span");
-      meta.className = "text-[10px] font-mono text-[#765B46] shrink-0 whitespace-nowrap";
-      meta.textContent = _formatHindiRelativeTime(draft.updatedAt);
-
-      body.append(title, meta);
-      button.append(disc, body);
-
-      button.addEventListener("click", () => {
+      const loadDraftIntoComposer = () => {
         const input = document.getElementById("rawInput");
         if (!input) return;
-        input.value = draft.text || "";
+        input.value = draftText;
         saveRawScriptDraft(input.value);
         updateScriptCounters();
         onRawScriptChanged(input.value);
         setStudioNavView("studio");
         setComposerTab("text");
+      };
+
+      const disc = document.createElement("button");
+      disc.type = "button";
+      disc.className = "draft-play-disc";
+      disc.title = draft.audioUrl ? "Load & play draft audio" : "Load draft in Studio";
+      disc.setAttribute("aria-label", `${draft.audioUrl ? "Play" : "Open"} ${draft.title || "draft"}`);
+      disc.textContent = "▶";
+      disc.addEventListener("click", () => {
+        loadDraftIntoComposer();
+        const audio = document.getElementById("audioPlayer");
+        const candidateUrl = draft.audioUrl || (isCurrent && currentAudioUrl ? currentAudioUrl : "");
+        if (audio && candidateUrl) {
+          if (audio.src && (audio.src.includes(candidateUrl) || currentAudioUrl === candidateUrl)) {
+            togglePlayPause();
+          } else {
+            currentAudioUrl = candidateUrl;
+            currentAudioExpectedDuration = Number(draft.durationSec || 0);
+            _setAudioSrcSafe(audio, candidateUrl);
+            _syncComposerMiniPlayer();
+            if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("main");
+            audio.play().catch(() => {});
+          }
+        }
       });
-      list.append(button);
+
+      const mainBtn = document.createElement("button");
+      mainBtn.type = "button";
+      mainBtn.className = "draft-main-btn";
+      mainBtn.title = "Open this draft in Studio";
+
+      const title = document.createElement("span");
+      title.className = "draft-title-text";
+      title.textContent = draft.title || "नई ग़ज़ल";
+
+      const metaGroup = document.createElement("span");
+      metaGroup.className = "draft-meta-group";
+
+      const timeEl = document.createElement("span");
+      timeEl.className = "draft-time-text";
+      timeEl.textContent = _formatHindiRelativeTime(draft.updatedAt);
+      metaGroup.append(timeEl);
+
+      const formattedDur = _formatCompactDuration(draft.durationSec);
+      if (formattedDur) {
+        const durBadge = document.createElement("span");
+        durBadge.className = "draft-duration-badge";
+        durBadge.textContent = formattedDur;
+        durBadge.title = `Clip length ${formattedDur}`;
+        metaGroup.append(durBadge);
+      }
+
+      mainBtn.append(title, metaGroup);
+      mainBtn.addEventListener("click", loadDraftIntoComposer);
+
+      row.append(disc, mainBtn);
+      list.append(row);
     });
   });
 }
@@ -2529,11 +2672,7 @@ function setStudioNavView(view) {
   Object.entries(mobileMap).forEach(([key, id]) => {
     const el = document.getElementById(id);
     if (!el) return;
-    if (key === safeView) {
-      el.className = "min-h-[38px] rounded-lg text-xs font-serif-brand font-bold transition cursor-pointer bg-[#8C3515] text-[#FFFDF8] shadow-xs";
-    } else {
-      el.className = "min-h-[38px] rounded-lg text-xs font-serif-brand font-semibold transition cursor-pointer bg-[#FAF3E5] text-[#4C3526] border border-[#CFB186]";
-    }
+    el.className = (key === safeView) ? "mobile-nav-tab is-active" : "mobile-nav-tab";
   });
 
   if (safeView === "voices") renderVoiceCards();
@@ -2864,6 +3003,62 @@ function setupWaveformCanvas() {
   audio.addEventListener("ended", stopWaveformLoop);
 }
 
+function _formatCompactMinSec(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return "0:00";
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${s < 10 ? "0" : ""}${s}`;
+}
+
+function _syncComposerMiniPlayer() {
+  const audio = document.getElementById("audioPlayer");
+  const container = document.getElementById("composerMiniPlayer");
+  const playBtn = document.getElementById("composerMiniPlayBtn");
+  const playIcon = document.getElementById("composerMiniPlayIcon");
+  const timeEl = document.getElementById("composerMiniTime");
+  const seekEl = document.getElementById("composerMiniSeek");
+  const statusEl = document.getElementById("composerMiniStateLabel");
+  if (!container) return;
+
+  const hasAudio = Boolean(audio && (audio.currentSrc || audio.getAttribute("src")) && currentAudioUrl);
+  const rawMetaDur = (audio && Number.isFinite(audio.duration) && audio.duration > 0) ? audio.duration : 0;
+  const dur = rawMetaDur > 0 ? rawMetaDur : (hasAudio && currentAudioExpectedDuration > 0 ? currentAudioExpectedDuration : 0);
+  const cur = (audio && Number.isFinite(audio.currentTime) && audio.currentTime >= 0) ? audio.currentTime : 0;
+
+  container.classList.toggle("is-empty", !hasAudio);
+  if (playBtn) playBtn.setAttribute("aria-disabled", hasAudio ? "false" : "true");
+  if (seekEl) {
+    seekEl.disabled = !(hasAudio && rawMetaDur > 0);
+    if (hasAudio && dur > 0) {
+      const pct = Math.min(100, Math.max(0, (cur / dur) * 100));
+      seekEl.value = pct;
+      syncSliderVisual(seekEl, `${Math.round(pct)}%`);
+    } else {
+      seekEl.value = "0";
+      syncSliderVisual(seekEl, "0%");
+    }
+  }
+  if (playIcon) {
+    playIcon.textContent = (hasAudio && audio && !audio.paused && !audio.ended) ? "⏸" : "▶";
+  }
+  if (timeEl) {
+    if (!hasAudio) {
+      timeEl.textContent = "0:00 / --:--";
+    } else if (dur > 0) {
+      timeEl.textContent = `${_formatCompactMinSec(cur)} / ${_formatCompactMinSec(dur)}`;
+    } else {
+      timeEl.textContent = `${_formatCompactMinSec(cur)} / 0:00`;
+    }
+  }
+  if (statusEl) {
+    if (!hasAudio) {
+      statusEl.textContent = typeof tUi === "function" ? tUi("readyToRecite") : "Ready to recite";
+    } else {
+      statusEl.textContent = (audio && !audio.paused) ? "Playing" : "Master ready";
+    }
+  }
+}
+
 // Custom Player Controls & Mehfil Stage Sync
 function setupCustomAudioPlayer() {
   const audio = document.getElementById("audioPlayer");
@@ -2874,8 +3069,10 @@ function setupCustomAudioPlayer() {
   if (!audio) return;
   syncSliderVisual(seekBar, "0%");
   syncSliderVisual(document.getElementById("miniAudioSeekBar"), "0%");
+  _syncComposerMiniPlayer();
 
-  audio.addEventListener("timeupdate", () => {
+  const updateProgressDisplays = () => {
+    _syncComposerMiniPlayer();
     if (audio.duration && !isNaN(audio.duration)) {
       const pct = (audio.currentTime / audio.duration) * 100;
       const pctText = `${Math.round(pct)}%`;
@@ -2886,7 +3083,7 @@ function setupCustomAudioPlayer() {
       const formatted = `${formatSeconds(audio.currentTime)} / ${formatSeconds(audio.duration)}`;
       if (timecode) timecode.innerText = formatted;
 
-      // Sync mini player
+      // Sync bottom dock mini player
       const miniSeek = document.getElementById("miniAudioSeekBar");
       const miniTime = document.getElementById("miniAudioTimecode");
       if (miniSeek) {
@@ -2895,25 +3092,54 @@ function setupCustomAudioPlayer() {
       }
       if (miniTime) miniTime.innerText = formatted;
     }
+  };
+
+  audio.addEventListener("loadedmetadata", () => {
+    updateProgressDisplays();
+    if (audio.duration && Number.isFinite(audio.duration) && audio.duration > 0) {
+      const activeRaw = (document.getElementById("rawInput")?.value || "").trim();
+      if (activeRaw) _recordDraftAudioMetadata(activeRaw, audio.duration, currentAudioR2Url || currentAudioUrl);
+    }
   });
+  audio.addEventListener("durationchange", updateProgressDisplays);
+  audio.addEventListener("timeupdate", updateProgressDisplays);
 
   audio.addEventListener("play", () => {
     if (icon) icon.innerText = "⏸";
     const miniIcon = document.getElementById("miniPlayPauseIcon");
     if (miniIcon) miniIcon.innerText = "⏸";
+    _syncComposerMiniPlayer();
   });
 
   audio.addEventListener("pause", () => {
     if (icon) icon.innerText = "▶";
     const miniIcon = document.getElementById("miniPlayPauseIcon");
     if (miniIcon) miniIcon.innerText = "▶";
+    _syncComposerMiniPlayer();
   });
 
   audio.addEventListener("ended", () => {
     if (icon) icon.innerText = "▶";
     const miniIcon = document.getElementById("miniPlayPauseIcon");
     if (miniIcon) miniIcon.innerText = "▶";
+    _syncComposerMiniPlayer();
   });
+}
+
+function onComposerMiniPlayClick() {
+  const audio = document.getElementById("audioPlayer");
+  if (!audio || !(audio.currentSrc || audio.getAttribute("src")) || !currentAudioUrl) return;
+  togglePlayPause();
+}
+
+function onSeekComposerMiniAudio() {
+  const audio = document.getElementById("audioPlayer");
+  const seekEl = document.getElementById("composerMiniSeek");
+  if (!audio || !seekEl) return;
+  syncSliderVisual(seekEl, `${Math.round(parseFloat(seekEl.value || "0"))}%`);
+  if (!isNaN(audio.duration) && audio.duration > 0) {
+    audio.currentTime = (parseFloat(seekEl.value || "0") / 100) * audio.duration;
+  }
 }
 
 function togglePlayPause() {
@@ -2992,15 +3218,11 @@ function setIntroStoryEnabled(enabled) {
   const body = document.getElementById("introStoryBody");
   if (offBtn) {
     offBtn.setAttribute("aria-pressed", !introStoryEnabled ? "true" : "false");
-    offBtn.className = !introStoryEnabled
-      ? "min-h-[30px] px-2.5 py-0.5 rounded text-[11px] font-mono font-bold bg-[#8C3515] text-[#FFFDF8] cursor-pointer"
-      : "min-h-[30px] px-2.5 py-0.5 rounded text-[11px] font-mono font-semibold text-[#4C3525] cursor-pointer";
+    offBtn.className = !introStoryEnabled ? "intro-toggle-btn is-active" : "intro-toggle-btn";
   }
   if (onBtn) {
     onBtn.setAttribute("aria-pressed", introStoryEnabled ? "true" : "false");
-    onBtn.className = introStoryEnabled
-      ? "min-h-[30px] px-2.5 py-0.5 rounded text-[11px] font-mono font-bold bg-[#8C3515] text-[#FFFDF8] cursor-pointer"
-      : "min-h-[30px] px-2.5 py-0.5 rounded text-[11px] font-mono font-semibold text-[#4C3525] cursor-pointer";
+    onBtn.className = introStoryEnabled ? "intro-toggle-btn is-active" : "intro-toggle-btn";
   }
   if (body) body.classList.toggle("hidden", !introStoryEnabled);
 
@@ -3301,6 +3523,7 @@ function applyRecitationResultToOutputs({
   if (audioPlayer && playableSrc) {
     _setAudioSrcSafe(audioPlayer, playableSrc);
   }
+  _syncComposerMiniPlayer();
 
   const outputCard = document.getElementById("outputCard");
   const outputDuration = document.getElementById("outputDuration");
@@ -3318,6 +3541,11 @@ function applyRecitationResultToOutputs({
   const meta = data.metadata || data.playback_meta || {};
   const isDualVoice = Boolean(activeSynthesizeTimeline?.dual_voice || meta.dual_voice || (introState?.enabled && introState?.text));
   const durVal = data.duration_sec ?? meta.duration_sec ?? 0;
+  currentAudioExpectedDuration = Number(durVal) > 0 ? Number(durVal) : 0;
+  if (Number(durVal) > 0) {
+    _recordDraftAudioMetadata(resolved?.sourceScript || document.getElementById("rawInput")?.value || scriptToRecite, Number(durVal), currentAudioR2Url || resultUrl);
+  }
+  _syncComposerMiniPlayer();
   const sizeKb = data.file_size_bytes ? (data.file_size_bytes / 1024).toFixed(1) : (meta.file_size_kb || 0);
   if (outputDuration) outputDuration.innerText = `${Number(durVal).toFixed(1)}s • ${sizeKb} KB`;
   if (metaVoice) {
@@ -3994,6 +4222,8 @@ async function sampleRecitation() {
     if (!audio) {
       audio = new Audio();
       audio.id = "quickSampleAudio";
+      audio.playsInline = true;
+      audio.setAttribute("playsinline", "");
       document.body.appendChild(audio);
     }
     quickSampleAudioObj = audio;

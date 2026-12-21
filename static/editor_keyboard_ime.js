@@ -2279,7 +2279,7 @@
       }
       if (actions) actions.classList.add("is-idle");
       if (hint) {
-        hint.textContent = "Place cursor on or select any word for dictionary spelling corrections";
+        hint.textContent = "Select any word to hear or teach";
         hint.classList.remove("hidden");
       }
       clearList();
