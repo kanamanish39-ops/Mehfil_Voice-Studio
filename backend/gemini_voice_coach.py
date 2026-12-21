@@ -335,13 +335,19 @@ def seed_hindustani_vocab_batch(
         ]
         model_used = "dry-run"
     else:
+        script_req = (
+            '- For Target Script="hinglish": "word" MUST strictly be Romanized Hinglish letters (ASCII, zero Devanagari/Urdu chars).\n'
+            '- For Target Script="urdu": "word" MUST match "urdu_nastaliq" strictly in Perso-Arabic Urdu script.\n'
+            '- For Target Script="hindi": "word" MUST be pure Devanagari script (do NOT invent ज़ where standard Hindi uses hard ज unless loanword genuinely requires ज़).\n'
+        )
         prompt = (
             "You are a master Hindi & Urdu linguistic coach (Ustad) calibrating TTS phonetics for Mehfil Voice Studio.\n"
             f"Target Script: {script_norm}. Engine Group: {resolved_group}.\n"
-            f"Generate up to {safe_batch_size} entries for {topic_desc}.\n"
+            f"Generate up to {safe_batch_size} DISTINCT entries (beyond basics like waqt/khamoshi/ishq/ghazal/zindagi/nazar) for {topic_desc}.\n"
             "Return ONLY strict JSON object: {\"entries\": [...]}\n"
+            f"{script_req}"
             "Each item MUST have keys:\n"
-            '- "word": input or literary word\n'
+            '- "word": input or literary word in exact Target Script\n'
             '- "canonical_nuqta_hindi": exact Devanagari literary form with proper nuqtas (क़ ख़ ग़ ज़ फ़)\n'
             '- "spoken_devanagari": schwa-deletion / halant-tuned Devanagari so Hindi neural TTS does not insert extra robotic "a" sounds\n'
             '- "urdu_nastaliq": accurate Urdu script word\n'
@@ -354,7 +360,7 @@ def seed_hindustani_vocab_batch(
             parts=[{"text": prompt}],
             temperature=0.25,
             max_output_tokens=4096,
-            timeout_sec=45.0,
+            timeout_sec=75.0,
         )
         entries_raw = parsed.get("entries", []) if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else [])
 
@@ -547,18 +553,66 @@ def _is_noop_override(word: Any, override: Any, engine_group: str = "hi-IN") -> 
     return (not ov_n) or (ov_n == w_n)
 
 
-def _exceeds_hyphen_limit(override_text: Any, engine_group: str = "hi-IN") -> bool:
+def _exceeds_hyphen_limit(override_text: Any, engine_group: str = "hi-IN", original_word: Any = "") -> bool:
     """
-    Enforces the <= 1 hyphen rule:
-    - Rejects any override with >= 2 hyphens (bans multi-hyphen stutters like इत्-त-फ़ा-क़न, ha-qee-qat).
-    - Rejects >= 1 hyphen for ur-PK, local-veena, and local-clone (zero hyphen hacks).
+    Enforces strict zero-stutter hyphen limits:
+    - Rejects any override with >= 2 hyphens anywhere.
+    - Rejects >= 1 hyphen for ur-PK, local-veena, and local-clone.
+    - Rejects introducing hyphens into un-hyphenated en-IN Hinglish words (never h-ijr, zau-q, ka-fan).
+    - For hi-IN compounds with 1 hyphen, rejects tiny 1-letter splits like त-बाह or ज़-ख़्म.
     """
     txt = _nfc(override_text)
+    orig = _nfc(original_word)
     hyphens = len(re.findall(r"[-‐‑]", txt))
     if hyphens >= 2:
         return True
     if engine_group in ("ur-PK", "local-veena", "local-clone") and hyphens >= 1:
         return True
+    if engine_group == "en-IN" and hyphens >= 1 and "-" not in orig:
+        return True
+    if engine_group == "hi-IN" and hyphens == 1:
+        parts = [p.strip() for p in re.split(r"[-‐‑]", txt) if p.strip()]
+        if len(parts) != 2:
+            return True
+        for part in parts:
+            base_chars = re.sub(r"[\u0901-\u0903\u093c\u093e-\u094d\u0951-\u0954]", "", part)
+            if len(base_chars) < 2:
+                return True
+    return False
+
+
+_VALID_HI_NUQTA_SEQ = ("क़", "ख़", "ग़", "ज़", "फ़")
+
+
+def _drops_valid_nuqta(word: Any, override: Any, engine_group: str = "hi-IN") -> bool:
+    """Prevents coaching overrides from accidentally stripping valid क़/ख़/ग़/ज़/फ़ nuqtas present in input."""
+    if engine_group != "hi-IN":
+        return False
+    w = _nfc(word)
+    ov = _nfc(override)
+    for tok in _VALID_HI_NUQTA_SEQ:
+        if w.count(tok) > ov.count(tok):
+            return True
+    return False
+
+
+def _has_devanagari_z(text: str) -> bool:
+    n = unicodedata.normalize("NFC", str(text or ""))
+    return ("\u095b" in n) or ("\u091c\u093c" in unicodedata.normalize("NFD", str(text or "")))
+
+
+def _invents_z_from_j(word: Any, override: Any, engine_group: str = "hi-IN") -> bool:
+    """Rejects coaching rewrites that turn plain hard-J (`ज`/`j`) into `ज़`/`z` when input lacks explicit Z."""
+    w = _nfc(word)
+    ov = _nfc(override)
+    if not w or not ov:
+        return False
+    if engine_group == "en-IN" or _is_latin_only(w):
+        if "z" not in w.lower() and "z" in ov.lower():
+            return True
+    elif any("\u0900" <= c <= "\u097f" for c in w):
+        if not _has_devanagari_z(w) and _has_devanagari_z(ov):
+            return True
     return False
 
 
@@ -615,10 +669,11 @@ def _engine_coaching_instructions(engine_group: str, allow_ipa: bool) -> str:
         )
     elif engine_group == "en-IN":
         style_hint = (
-            "ENGINE RULES (en-IN Hinglish Roman — plain spoken Roman spelling, NO Devanagari/Urdu, NO XML/SSML):\n"
-            "- Use smooth phonetic vowel respellings that glide cleanly on Indian-English TTS\n"
-            "  (e.g., hakeekat, guzaarish, mohabbat, tanhaai, intezaar) with AT MOST 1 natural split (-).\n"
-            "- BANNED: Do NOT chop words with 2+ hyphens (NEVER output ha-qee-qat, mo-hab-bat, gu-zaa-rish).\n"
+            "ENGINE RULES (en-IN Hinglish Roman — plain spoken Roman spelling, NO Devanagari/Urdu, ZERO XML/SSML):\n"
+            "- Use smooth phonetic English vowel respellings that glide cleanly on Indian-English TTS\n"
+            "  (e.g., hakeekat, guzaarish, mohabbat, tanhaai, intezaar, maykhaana, maqaam, taareef, firaaq).\n"
+            "- STRICT ZERO-HYPHEN RULE FOR SINGLE WORDS: Do NOT insert `-` inside single Hinglish words\n"
+            "  (NEVER output h-ijr, zau-q, zik-r, ka-fan, qa-dam, a-zaad, ha-qee-qat).\n"
         )
     elif engine_group in ("local-veena", "local-clone"):
         style_hint = (
@@ -649,6 +704,7 @@ def _gemini_grade_word_audio_batch(
     ordered_words: Sequence[str],
     engine_group: str,
     allow_ipa: bool = False,
+    prior_attempts: Optional[Dict[str, Dict[str, Any]]] = None,
     judge_fn: Optional[Callable[..., Any]] = None,
 ) -> Tuple[List[Dict[str, Any]], str]:
     if judge_fn is not None:
@@ -665,11 +721,27 @@ def _gemini_grade_word_audio_batch(
     word_list_str = "\n".join(f"{idx + 1}. {w}" for idx, w in enumerate(ordered_words))
     allowed_modes_str = '"nuqta" | "syllable_break" | "ipa"' if allow_ipa else '"nuqta" | "syllable_break"'
     rules_block = _engine_coaching_instructions(engine_group, allow_ipa=allow_ipa)
+    history_block = ""
+    if prior_attempts:
+        hist_lines = []
+        for w in ordered_words:
+            pa = prior_attempts.get(w)
+            if isinstance(pa, dict):
+                hist_lines.append(
+                    f"- {w}: previously tested `{pa.get('spoken')}` -> score={pa.get('score')}, "
+                    f"heard_as={pa.get('heard_as')}, error={pa.get('error_type')}; rejected={pa.get('rejected', [])}"
+                )
+        if hist_lines:
+            history_block = (
+                "\nITERATIVE REFINEMENT HISTORY (DO NOT repeat previously rejected overrides!):\n"
+                + "\n".join(hist_lines)
+                + "\nIf the spoken audio NOW sounds clean and natural, score >= 9; if still < 9, propose a DIFFERENT valid fix.\n"
+            )
     prompt = (
         "You are a strict Hindustani/Hindi/Urdu Ustad (pronunciation judge) inspecting synthesized TTS audio.\n"
         f"Engine Group: {engine_group}. The audio contains these {len(ordered_words)} words in exact order:\n"
         f"{word_list_str}\n\n"
-        f"{rules_block}\n"
+        f"{rules_block}{history_block}\n"
         "CRITICAL ANTI-NO-OP RULE:\n"
         "- If score_1_to_10 < 9, suggested_override MUST be audibly & textually DIFFERENT from the original `word`\n"
         "  (change spelling, halant, diacritic, vowel length, or syllable hyphens). NEVER echo the exact same word!\n\n"
@@ -740,7 +812,7 @@ def _gemini_force_different_respellings(
         mode = str(row.get("suggested_fix_mode") or "nuqta").strip().lower()
         if not allow_ipa and mode == "ipa":
             mode = "syllable_break" if "-" in ov else "nuqta"
-        if w and ov and not _is_noop_override(w, ov, engine_group) and not _exceeds_hyphen_limit(ov, engine_group):
+        if w and ov and not _is_noop_override(w, ov, engine_group) and not _exceeds_hyphen_limit(ov, engine_group, w) and not _invents_z_from_j(w, ov, engine_group) and not _drops_valid_nuqta(w, ov, engine_group):
             out[w] = {"suggested_override": ov, "suggested_fix_mode": mode if mode in ("nuqta", "syllable_break", "ipa") else "nuqta"}
     return out
 
@@ -773,7 +845,9 @@ def purge_noop_pending_fixes(*, pending_path: Optional[Path] = None) -> Dict[str
             if (
                 (not allow_ipa and mode == "ipa")
                 or _is_noop_override(w, sug, eg)
-                or _exceeds_hyphen_limit(sug, eg)
+                or _exceeds_hyphen_limit(sug, eg, w)
+                or _invents_z_from_j(w, sug, eg)
+                or _drops_valid_nuqta(w, sug, eg)
                 or a_sc <= b_sc
                 or a_sc < 8
             ):
@@ -826,7 +900,7 @@ async def async_audit_and_train_word_batch(
     if not clean_words:
         raise ValueError("Provide at least 1 word to audit and train.")
 
-    rounds_cap = max(1, min(3, int(max_rounds or 3)))
+    rounds_cap = max(1, min(5, int(max_rounds or 3)))
     allow_ipa = _is_ssml_supported_for_coach(voice_id)
 
     async def _synth_clip(texts: Sequence[str]) -> Tuple[bytes, str]:
@@ -837,7 +911,14 @@ async def async_audit_and_train_word_batch(
             return res
         return await _default_batch_word_synthesizer(texts, voice_id=voice_id, pause_ms=650)
 
-    def _grade_clip(raw_bytes: bytes, mime: str, ordered: Sequence[str], round_idx: int, overrides: Dict[str, str]) -> Tuple[List[Dict[str, Any]], str]:
+    def _grade_clip(
+        raw_bytes: bytes,
+        mime: str,
+        ordered: Sequence[str],
+        round_idx: int,
+        overrides: Dict[str, str],
+        prior: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> Tuple[List[Dict[str, Any]], str]:
         if dry_run and judge_fn is None:
             out: List[Dict[str, Any]] = []
             for idx, w in enumerate(ordered):
@@ -864,6 +945,7 @@ async def async_audit_and_train_word_batch(
             ordered_words=ordered,
             engine_group=eg,
             allow_ipa=allow_ipa,
+            prior_attempts=prior,
             judge_fn=judge_fn,
         )
 
@@ -881,6 +963,8 @@ async def async_audit_and_train_word_batch(
         for w in clean_words
     }
     overrides_by_word: Dict[str, Dict[str, Any]] = {}
+    tried_overrides_by_word: Dict[str, List[str]] = {w: [] for w in clean_words}
+    prior_attempts: Dict[str, Dict[str, Any]] = {}
     remaining = list(clean_words)
     raw_preview_url = ""
     coached_preview_url = ""
@@ -965,6 +1049,7 @@ async def async_audit_and_train_word_batch(
             remaining,
             rnd,
             {k: v.get("suggested_override", "") for k, v in overrides_by_word.items()},
+            prior_attempts if rnd >= 2 else None,
         )
 
         # Map grades cleanly back to ordered words
@@ -978,7 +1063,8 @@ async def async_audit_and_train_word_batch(
 
         next_remaining: List[str] = []
         noop_words_for_retry: List[str] = []
-        for w in remaining:
+        for idx_w, w in enumerate(remaining):
+            spoken_now = synth_texts[idx_w] if idx_w < len(synth_texts) else w
             g = grade_map.get(w) or {}
             score = max(1, min(10, int(round(float(g.get("score_1_to_10") or 7)))))
             err_type = str(g.get("error_type") or "ok").strip().lower()
@@ -1005,17 +1091,31 @@ async def async_audit_and_train_word_batch(
             rec = state_by_word[w]
             if rec["before_score"] is None:
                 rec["before_score"] = score
-            rec["after_score"] = score
-            rec["heard_as"] = heard_as
-            rec["error_type"] = err_type
-            rec["suggested_fix_mode"] = fix_mode
-            rec["suggested_override"] = suggested_ov
-            rec["ipa"] = ipa_val
-            rec["needs_human_ear_check"] = ear_flag
+            prev_best = int(rec.get("_best_after", 0) or 0)
+            if score >= prev_best:
+                rec["_best_after"] = score
+                rec["after_score"] = score
+                rec["heard_as"] = heard_as
+                rec["error_type"] = err_type
+                if rnd == 1 or score >= prev_best:
+                    rec["suggested_fix_mode"] = fix_mode
+                    rec["suggested_override"] = spoken_now if score >= 9 else suggested_ov
+                    rec["ipa"] = ipa_val
+                    rec["needs_human_ear_check"] = ear_flag
 
             if score < 9:
-                # Gate 1: Text-Change & Hyphen-Cap Gate (<= 1 hyphen)
-                if _is_noop_override(w, suggested_ov, eg) or _exceeds_hyphen_limit(suggested_ov, eg):
+                if spoken_now != w and spoken_now not in tried_overrides_by_word[w]:
+                    tried_overrides_by_word[w].append(spoken_now)
+                prior_attempts[w] = {
+                    "spoken": spoken_now,
+                    "score": score,
+                    "heard_as": heard_as,
+                    "error_type": err_type,
+                    "rejected": list(tried_overrides_by_word[w]),
+                }
+                # Gate 1: Text-Change & Hyphen-Cap Gate (<= 1 hyphen) & no-repeat guard
+                already_tried = suggested_ov in tried_overrides_by_word[w]
+                if _is_noop_override(w, suggested_ov, eg) or _exceeds_hyphen_limit(suggested_ov, eg, w) or _invents_z_from_j(w, suggested_ov, eg) or _drops_valid_nuqta(w, suggested_ov, eg) or already_tried:
                     noop_words_for_retry.append(w)
                 else:
                     overrides_by_word[w] = {
@@ -1024,6 +1124,14 @@ async def async_audit_and_train_word_batch(
                         "ipa": ipa_val if allow_ipa else "",
                     }
                     next_remaining.append(w)
+            elif spoken_now != w:
+                # Word hit >= 9 using `spoken_now`; lock exact verified form
+                rec["after_score"] = score
+                rec["suggested_override"] = spoken_now
+                rec["suggested_fix_mode"] = "syllable_break" if "-" in spoken_now else fix_mode
+
+        for rec in state_by_word.values():
+            rec.pop("_best_after", None)
 
         if noop_words_for_retry and rnd < rounds_cap:
             if not (dry_run and judge_fn is None):
@@ -1040,7 +1148,9 @@ async def async_audit_and_train_word_batch(
                 if (
                     fixed
                     and not _is_noop_override(w, fixed.get("suggested_override"), eg)
-                    and not _exceeds_hyphen_limit(fixed.get("suggested_override"), eg)
+                    and not _exceeds_hyphen_limit(fixed.get("suggested_override"), eg, w)
+                    and not _invents_z_from_j(w, fixed.get("suggested_override"), eg)
+                    and not _drops_valid_nuqta(w, fixed.get("suggested_override"), eg)
                 ):
                     f_ov = fixed["suggested_override"]
                     f_mode = fixed["suggested_fix_mode"]
@@ -1068,7 +1178,7 @@ async def async_audit_and_train_word_batch(
             mode = "syllable_break" if "-" in sug else "nuqta"
         if rec.get("acoustic_noop") or rec.get("needs_manual_phonetic"):
             continue
-        if _is_noop_override(w, sug, eg) or _exceeds_hyphen_limit(sug, eg):
+        if _is_noop_override(w, sug, eg) or _exceeds_hyphen_limit(sug, eg, w) or _invents_z_from_j(w, sug, eg) or _drops_valid_nuqta(w, sug, eg):
             continue
         if (not allow_ipa) and mode == "ipa":
             continue
@@ -1198,8 +1308,12 @@ def approve_pending_fix(fix_id: str, *, pending_path: Optional[Path] = None) -> 
             mode_val = "syllable_break" if "-" in spoken_val else "nuqta"
         if _is_noop_override(word_val, spoken_val, eg_val):
             raise ValueError(f"Refusing to lock no-op pronunciation override for '{word_val}'.")
-        if _exceeds_hyphen_limit(spoken_val, eg_val):
-            raise ValueError(f"Refusing to lock multi-hyphen pronunciation override '{spoken_val}' for '{word_val}'.")
+        if _exceeds_hyphen_limit(spoken_val, eg_val, word_val):
+            raise ValueError(f"Refusing to lock multi-hyphen/stutter pronunciation override '{spoken_val}' for '{word_val}'.")
+        if _drops_valid_nuqta(word_val, spoken_val, eg_val):
+            raise ValueError(f"Refusing to lock nuqta-dropping override '{spoken_val}' for '{word_val}'.")
+        if _invents_z_from_j(word_val, spoken_val, eg_val):
+            raise ValueError(f"Refusing to invent Z/ज़ from hard J for '{word_val}' -> '{spoken_val}'.")
         save_res = save_engine_scoped_fix(
             engine_group=eg_val,
             word=word_val,
@@ -1246,6 +1360,52 @@ def dismiss_pending_fix(fix_id: str, *, pending_path: Optional[Path] = None) -> 
         _save_pending_coach_store(store, p_path)
 
     return {"success": True, "dismissed_id": target_id}
+
+
+def approve_clean_pending_fixes(
+    *,
+    pending_path: Optional[Path] = None,
+    min_after_score: int = 9,
+    allow_ear_check: bool = False,
+) -> Dict[str, Any]:
+    """
+    Safely locks pending pronunciation overrides verified at `after_score >= min_after_score`
+    (with genuine acoustic delta, zero no-ops, and <= 1 hyphen). Skips `needs_human_ear_check`
+    guttural items unless `allow_ear_check=True`.
+    """
+    ensure_persistent_repo_writable()
+    purge_noop_pending_fixes(pending_path=pending_path)
+    p_path = pending_path or PENDING_COACH_FILE
+    store = load_pending_coach_store(p_path)
+    candidates = list(store.get("pending_fixes", []))
+    approved_words: List[str] = []
+    skipped_ear = 0
+    skipped_low = 0
+    for item in candidates:
+        fid = str(item.get("fix_id") or "")
+        a_sc = int(item.get("after_score") or 0)
+        b_sc = int(item.get("before_score") or 0)
+        if a_sc < int(min_after_score) or a_sc <= b_sc:
+            skipped_low += 1
+            continue
+        if bool(item.get("needs_human_ear_check")) and not allow_ear_check:
+            skipped_ear += 1
+            continue
+        try:
+            res = approve_pending_fix(fid, pending_path=p_path)
+            if res.get("success"):
+                approved_words.append(f"{item.get('engine_group')}:{item.get('word')}->{item.get('suggested_override')}")
+        except Exception:
+            pass
+    after_store = load_pending_coach_store(p_path)
+    return {
+        "success": True,
+        "approved_count": len(approved_words),
+        "skipped_ear_check": skipped_ear,
+        "skipped_low_score": skipped_low,
+        "remaining_pending": len(after_store.get("pending_fixes", [])),
+        "approved_words": approved_words,
+    }
 
 
 # ---------------------------------------------------------------------------

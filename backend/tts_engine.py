@@ -774,6 +774,7 @@ async def synthesize_single_pass(
     content_mode: str = "auto",
     flow_plan: Optional[Dict[str, Any]] = None,
     engine_group: Optional[str] = None,
+    voice_role: Optional[str] = None,
     telemetry_out: Optional[Dict[str, Any]] = None,
 ) -> Tuple[AudioSegment, List[AudioSegment], List[AudioSegment], List[Dict[str, str]], float]:
     """
@@ -850,7 +851,12 @@ async def synthesize_single_pass(
     ):
         units = _coalesce_local_enjambed_couplets(units, source_script=source_script)
     acoustic_voice_info = eq_voice_info or voice_info
-    voice_prof_sig = get_voice_acoustic_profile(acoustic_voice_info.get("id") or actual_voice)
+    voice_prof_sig = (
+        dict(voice_info)
+        if (voice_info or {}).get("_override_voice_tone")
+        else get_voice_acoustic_profile(acoustic_voice_info.get("id") or actual_voice)
+    )
+    voice_accent_style = str(voice_prof_sig.get("accent_style") or "standard").strip().lower()
     voice_waqfa_scale = float(voice_prof_sig.get("waqfa_scale", 1.0) or 1.0)
 
     is_jay_voice = (
@@ -967,6 +973,14 @@ async def synthesize_single_pass(
                 )
             if not (bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"):
                 prepared_text = _shape_spoken_punctuation(prepared_text, content_mode=resolved_content_mode)
+                if resolved_content_mode != "word" and voice_accent_style != "standard":
+                    from backend.voice_profiles import shape_accent_delivery
+                    prepared_text = shape_accent_delivery(
+                        prepared_text,
+                        voice_accent_style,
+                        is_misra_e_sani=is_misra_e_sani,
+                        content_mode=resolved_content_mode,
+                    )
             phonetic_total_ms += (time.perf_counter() - t_ph0) * 1000.0
             if applied_fixes:
                 all_applied_phonetics.extend(applied_fixes)
@@ -995,6 +1009,12 @@ async def synthesize_single_pass(
                 line_effective_speed = max(0.80, min(1.25, effective_speed + learned_speed_delta))
                 v_pitch += (learned_m2_pitch if is_misra_e_sani else learned_m1_pitch)
 
+            canonical_vid = str(
+                (voice_info or {}).get("id")
+                or requested_voice_key
+                or actual_voice
+                or ""
+            ).strip()
             base_prosody = compute_emotion_prosody(
                 emotion_key=emotion_key,
                 intensity_key=emotion_intensity,
@@ -1004,6 +1024,8 @@ async def synthesize_single_pass(
                 manual_speed=1.00,
                 manual_pitch=effective_pitch,
                 engine_group=engine_group,
+                voice_id=canonical_vid,
+                voice_role=voice_role,
             )
             flow_rate_off = max(-16, min(6, int(flow_seg.get("rate_offset_pct", 0)))) if flow_seg else 0
             flow_pitch_pct = max(-3.0, min(2.0, float(flow_seg.get("pitch_offset_pct", 0.0)))) if flow_seg else 0.0
@@ -1204,7 +1226,9 @@ async def synthesize_single_pass(
                 if is_jay_voice and jay_learned_style and jay_default_style:
                     dur += float(jay_learned_style.get("sher_pause_ms", 1250) - jay_default_style.get("sher_pause_ms", 1250))
 
-            dur = max(140, min(3600, int(round(dur * last_pause_mult * voice_waqfa_scale * learned_waqfa * user_pause_scale))))
+            from backend.voice_profiles import get_accent_pause_multiplier
+            accent_p_mult = get_accent_pause_multiplier(voice_accent_style, pause_type) if resolved_content_mode != "word" else 1.0
+            dur = max(140, min(3600, int(round(dur * last_pause_mult * voice_waqfa_scale * learned_waqfa * user_pause_scale * accent_p_mult))))
             if last_flow_seg and int(last_flow_seg.get("post_pause_ms") or 0) > 0:
                 flow_post = int(round(int(last_flow_seg["post_pause_ms"]) * user_pause_scale))
                 if pause_type in ("sher", "scene_break", "stanza"):
@@ -1259,6 +1283,7 @@ async def synthesize_shayari_pipeline(
     return_dry_master: bool = False,
     skip_self_learning: bool = False,
     auto_emotional_flow: bool = True,
+    voice_role: Optional[str] = None,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Pure Neural Shayari Recitation Pipeline:
@@ -1504,7 +1529,13 @@ async def synthesize_shayari_pipeline(
     from backend.gemini_emotion_director import build_flow_plan_summary, direct_recitation_flow
 
     engine_group = resolve_engine_group(voice_key, voice_info)
-    preset = get_emotion_profile(resolved_emotion, engine_group=engine_group)
+    canonical_vid = str(voice_info.get("id") or voice_key or "").strip()
+    preset = get_emotion_profile(
+        resolved_emotion,
+        engine_group=engine_group,
+        voice_id=canonical_vid,
+        voice_role=voice_role,
+    )
     effective_speed = max(0.80, min(1.25, round(float(speed), 2)))
     effective_pitch = max(-5, min(5, int(round(pitch))))
     effective_pause_scale = max(0.55, min(1.80, round(float(pause_scale if pause_scale is not None else 1.00), 2)))
@@ -1525,6 +1556,8 @@ async def synthesize_shayari_pipeline(
         manual_speed=1.00,
         manual_pitch=effective_pitch,
         engine_group=engine_group,
+        voice_id=canonical_vid,
+        voice_role=voice_role,
     )
     overall_desired_mult = max(0.68, min(1.42, max(0.75, 1.0 + (base_overall_prosody.final_rate / 100.0)) * effective_speed))
     overall_rate_pct = int(round((overall_desired_mult - 1.0) * 100))
@@ -1608,6 +1641,7 @@ async def synthesize_shayari_pipeline(
         content_mode=resolved_content_mode,
         flow_plan=flow_plan,
         engine_group=engine_group,
+        voice_role=voice_role,
         telemetry_out=flow_telemetry,
     )
     playback_meta["flow_pauses_telemetry"] = flow_telemetry
@@ -1701,6 +1735,8 @@ async def synthesize_shayari_pipeline(
         is_cloned=is_cloned_voice,
         pitch_delta_hz=base_overall_prosody.final_pitch,
         engine_group=engine_group,
+        voice_id=canonical_vid,
+        voice_role=voice_role,
     )
 
     if return_dry_master:
@@ -1781,14 +1817,23 @@ async def synthesize_dual_voice_master(
       5. Mixes ONE continuous Soundscape over the combined master so BGM enters gently on Cover,
          ducks under Voice 1, naturally swells during handover gap, ducks under Voice 2, and peak-limits at -1 dBFS.
     """
+    from backend.emotion_engine import load_best_human_voice_pairs
     from backend.processor import parse_into_recitation_units
     from backend.pronunciation_engine import apply_pronunciation_rules
 
-    v1_voice = (intro_voice_key or "").strip() or "hi-IN-SwaraNeural"
+    best_pairs = load_best_human_voice_pairs()
+    pair_rec = best_pairs.get(str(poem_voice_key or "").strip()) or {}
+    default_v1 = str(pair_rec.get("recommended_voice1") or "").strip() or "hi-IN-SwaraNeural"
+    v1_voice = (intro_voice_key or "").strip() or default_v1
     v1_synth = str(resolve_voice_info(v1_voice).get("synthesis_voice_id") or v1_voice).strip()
     v2_synth = str(resolve_voice_info(poem_voice_key).get("synthesis_voice_id") or poem_voice_key).strip()
     if v1_voice == poem_voice_key or (v1_synth and v2_synth and v1_synth == v2_synth):
-        v1_voice = "hi-IN-MadhurNeural" if v2_synth == "hi-IN-SwaraNeural" else "hi-IN-SwaraNeural"
+        if default_v1 and default_v1 != poem_voice_key:
+            alt_synth = str(resolve_voice_info(default_v1).get("synthesis_voice_id") or default_v1).strip()
+            if alt_synth != v2_synth:
+                v1_voice = default_v1
+        if v1_voice == poem_voice_key or str(resolve_voice_info(v1_voice).get("synthesis_voice_id") or v1_voice).strip() == v2_synth:
+            v1_voice = "hi-IN-MadhurNeural" if v2_synth == "hi-IN-SwaraNeural" else "hi-IN-SwaraNeural"
 
     intro_pron = apply_pronunciation_rules(
         display_text=(intro_text or "").strip(),
@@ -1811,11 +1856,14 @@ async def synthesize_dual_voice_master(
     if not intro_units:
         raise ValueError("Intro story contains no readable spoken words.")
 
+    resolved_poem_emo = resolve_emotion_key(emotion_key)
+    v1_story_emotion = "friendly" if resolved_poem_emo in ("happy", "excited", "friendly") else "narration"
+
     # Render Voice 1 & Voice 2 dry normalized stems (soundscape='none')
     _, _, _, meta_v1 = await synthesize_shayari_pipeline(
         units=intro_units,
         voice_key=v1_voice,
-        emotion_key="narration" if resolve_emotion_key(emotion_key) == "neutral" else emotion_key,
+        emotion_key=v1_story_emotion,
         emotion_intensity="balanced",
         speed=1.00,
         pitch=0,
@@ -1833,6 +1881,7 @@ async def synthesize_dual_voice_master(
         return_dry_master=True,
         skip_self_learning=True,
         auto_emotional_flow=bool(auto_emotional_flow),
+        voice_role="voice1_narrator",
     )
 
     _, _, _, meta_v2 = await synthesize_shayari_pipeline(
@@ -1859,6 +1908,7 @@ async def synthesize_dual_voice_master(
         return_dry_master=True,
         skip_self_learning=False,
         auto_emotional_flow=bool(auto_emotional_flow),
+        voice_role="voice2_poet",
     )
 
     v1_seg: AudioSegment = meta_v1.pop("_dry_audio_segment").set_frame_rate(44100).set_channels(1)

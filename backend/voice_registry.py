@@ -1225,9 +1225,10 @@ async def generate_voice_preview(
         get_clone_runtime_status,
         synthesize_with_clone_router,
     )
-    from backend.voice_profiles import apply_voice_profile_acoustic_signature, get_voice_acoustic_profile
+    from backend.voice_profiles import apply_voice_profile_acoustic_signature, get_voice_acoustic_profile, shape_accent_delivery
 
     vp_sig = get_voice_acoustic_profile(voice_meta.get("id") or actual_voice)
+    accent_style = str(vp_sig.get("accent_style") or "standard").strip().lower()
     rate_offset = int(vp_sig.get("rate_offset", voice_meta.get("rate_offset", voice_meta.get("base_rate", 0))) or 0)
     pitch_offset = int(vp_sig.get("pitch_offset", voice_meta.get("pitch_offset", voice_meta.get("base_pitch", 0))) or 0)
 
@@ -1360,6 +1361,8 @@ async def generate_voice_preview(
             actual_voice = "hi-IN-MadhurNeural"
             prepare_meta["synthesis_voice_id"] = actual_voice
         text_to_speak, _ = prepare_professional_reading(sample_spoken_in, prepare_meta, protected_terms=protected_prev)
+        if accent_style != "standard":
+            text_to_speak = shape_accent_delivery(text_to_speak, accent_style, content_mode="poem")
 
         audio_bytes = bytearray()
         try:

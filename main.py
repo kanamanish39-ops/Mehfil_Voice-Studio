@@ -218,6 +218,7 @@ class SynthesizeRequest(BaseModel):
     script_mode: Optional[str] = None
     content_mode: Optional[str] = "poem"
     auto_emotional_flow: Optional[bool] = True
+    voice_role: Optional[str] = None
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None
     intro_story: Optional[IntroStoryRequest] = None
 
@@ -334,12 +335,15 @@ async def api_health():
 @app.get("/api/config")
 async def get_config():
     """Returns available voice options, emotion presets, soundscapes, and system capabilities."""
+    from backend.emotion_engine import load_best_human_voice_pairs
+
     catalog = await get_all_voices(force_refresh=False)
     return {
         "ffmpeg_installed": bool(FFMPEG_PATH),
         "emotions": EMOTION_PRESETS,
         "voices": catalog.get("voices", []),
         "soundscapes": get_available_soundscapes(),
+        "best_human_pairs": load_best_human_voice_pairs(),
         "jay": jay_instance.get_profile(),
         "last_updated": catalog.get("last_updated")
     }
@@ -849,6 +853,7 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
                 pronunciation_lexicon=req.pronunciation_lexicon,
                 content_mode=req_content_mode,
                 auto_emotional_flow=True if req.auto_emotional_flow is None else bool(req.auto_emotional_flow),
+                voice_role=(str(req.voice_role).strip() if req.voice_role else None),
             )
         else:
             output_path, duration_sec, file_size, playback_meta = await synthesize_shayari_pipeline(
@@ -875,6 +880,7 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
                 pronunciation_lexicon=req.pronunciation_lexicon,
                 content_mode=req_content_mode,
                 auto_emotional_flow=True if req.auto_emotional_flow is None else bool(req.auto_emotional_flow),
+                voice_role=(str(req.voice_role).strip() if req.voice_role else None),
             )
 
         filename = output_path.name

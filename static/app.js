@@ -65,6 +65,8 @@ const SOUNDSCAPES = [
 let allVoices = [];
 let voicesList = allVoices; // Global alias
 let selectedVoiceId = "hi-IN-MadhurNeural"; // Default to Madhur
+let bestHumanPairs = {};
+let introVoiceUserPicked = false;
 let activeVoiceFilter = "all";
 let activeVoiceSearch = "";
 let pinnedVoiceIds = []; // Backward compatible alias for mehfil_fav_voices
@@ -982,7 +984,10 @@ async function fetchConfig() {
     const res = await fetch("/api/config");
     if (res.ok) {
       const data = await res.json();
-      // Config loaded
+      if (data && data.best_human_pairs && typeof data.best_human_pairs === "object") {
+        bestHumanPairs = data.best_human_pairs;
+        syncQuickVoiceDropdown();
+      }
     }
   } catch (err) {
     console.error("Config fetch error:", err);
@@ -1263,6 +1268,40 @@ function renderVoiceCards() {
   syncQuickVoiceDropdown();
 }
 
+function _voiceBaseActor(vObjOrId) {
+  if (!vObjOrId) return "";
+  if (typeof vObjOrId === "string") {
+    const found = Array.isArray(allVoices) ? allVoices.find(x => x.id === vObjOrId) : null;
+    return String((found && (found.synthesis_voice_id || found.id)) || vObjOrId).trim();
+  }
+  return String(vObjOrId.synthesis_voice_id || vObjOrId.id || "").trim();
+}
+
+function pickBestDistinctStoryteller(poemVoiceId) {
+  if (!Array.isArray(allVoices) || allVoices.length === 0) return "hi-IN-SwaraNeural";
+  const v2Obj = allVoices.find(v => v.id === poemVoiceId) || null;
+  const v2Actor = _voiceBaseActor(v2Obj || poemVoiceId);
+  const v2Gender = String((v2Obj && v2Obj.gender) || "").toLowerCase();
+  const v2Lang = getVoiceLanguage(v2Obj || {});
+
+  const recId = bestHumanPairs && bestHumanPairs[poemVoiceId] && bestHumanPairs[poemVoiceId].recommended_voice1;
+  if (recId) {
+    const recObj = allVoices.find(v => v.id === recId);
+    if (recObj && _voiceBaseActor(recObj) !== v2Actor) return recObj.id;
+  }
+
+  const distinct = allVoices.filter(v => v.id !== poemVoiceId && _voiceBaseActor(v) !== v2Actor);
+  if (distinct.length > 0) {
+    distinct.sort((a, b) => {
+      const aScore = ((String(a.gender || "").toLowerCase() !== v2Gender) ? 2 : 0) + ((getVoiceLanguage(a) === v2Lang) ? 1.5 : 0);
+      const bScore = ((String(b.gender || "").toLowerCase() !== v2Gender) ? 2 : 0) + ((getVoiceLanguage(b) === v2Lang) ? 1.5 : 0);
+      return bScore - aScore;
+    });
+    return distinct[0].id;
+  }
+  return v2Actor === "hi-IN-SwaraNeural" ? "hi-IN-MadhurNeural" : "hi-IN-SwaraNeural";
+}
+
 function syncQuickVoiceDropdown() {
   const select = document.getElementById("voiceQuickSelect");
   if (!select || !Array.isArray(allVoices) || allVoices.length === 0) return;
@@ -1285,22 +1324,69 @@ function syncQuickVoiceDropdown() {
     select.value = prev;
   }
 
-  // Keep Voice 1 ("Story Narrator") catalog in sync cleanly with all studio voices
+  // Keep Voice 1 ("Story Narrator") organized around distinct real-human Storyteller pairings
   const introSel = document.getElementById("introVoiceSelect");
   if (introSel) {
-    const prevIntro = introSel.value || (selectedVoiceId === "hi-IN-SwaraNeural" ? "hi-IN-MadhurNeural" : "hi-IN-SwaraNeural");
-    introSel.replaceChildren();
-    allVoices.forEach(v => {
+    if (!introSel.dataset.roleBound) {
+      introSel.dataset.roleBound = "1";
+      introSel.addEventListener("change", () => {
+        introVoiceUserPicked = true;
+      });
+    }
+    const v2Actor = _voiceBaseActor(selectedVoiceId);
+    const recId = pickBestDistinctStoryteller(selectedVoiceId);
+    const prevIntro = introSel.value;
+    const prevIntroActor = _voiceBaseActor(prevIntro);
+    const shouldKeepPrev = Boolean(
+      introVoiceUserPicked
+      && prevIntro
+      && allVoices.some(v => v.id === prevIntro)
+      && prevIntro !== selectedVoiceId
+      && prevIntroActor !== v2Actor
+    );
+    const chosenIntro = shouldKeepPrev ? prevIntro : recId;
+
+    const buildOpt = (v, suffix = "") => {
       const o = document.createElement("option");
       o.value = v.id;
       const baseName = v.short_name || v.name || v.id;
       const langTag = getVoiceLanguage(v);
-      o.textContent = langTag ? `${baseName} (${langTag})` : baseName;
-      if (v.id === prevIntro) o.selected = true;
-      introSel.appendChild(o);
-    });
-    if (prevIntro && Array.from(introSel.options).some(o => o.value === prevIntro)) {
-      introSel.value = prevIntro;
+      const cloneTag = (v.group === "My Cloned Voices" || v.is_cloned) ? " [My Clone]" : "";
+      o.textContent = (langTag ? `${baseName} (${langTag})` : baseName) + cloneTag + suffix;
+      if (v.id === chosenIntro) o.selected = true;
+      return o;
+    };
+
+    const recVoice = allVoices.find(v => v.id === recId);
+    const distinctVoices = allVoices.filter(v => v.id !== recId && _voiceBaseActor(v) !== v2Actor);
+    const sameActorVoices = allVoices.filter(v => v.id !== recId && _voiceBaseActor(v) === v2Actor);
+
+    introSel.replaceChildren();
+    if (recVoice) {
+      const grpRec = document.createElement("optgroup");
+      grpRec.label = "✨ Recommended Real-Human Storyteller";
+      grpRec.appendChild(buildOpt(recVoice, " ★ Best Contrast"));
+      introSel.appendChild(grpRec);
+    }
+    if (distinctVoices.length > 0) {
+      const grpDistinct = document.createElement("optgroup");
+      grpDistinct.label = "🎙️ Distinct Real Speakers (Different Actor)";
+      distinctVoices.forEach(v => grpDistinct.appendChild(buildOpt(v)));
+      introSel.appendChild(grpDistinct);
+    }
+    if (sameActorVoices.length > 0) {
+      const grpSame = document.createElement("optgroup");
+      grpSame.label = "🎭 Tuned Personas (Same Base Actor · Story Tone)";
+      sameActorVoices.forEach(v => grpSame.appendChild(buildOpt(v, " · Same Actor")));
+      introSel.appendChild(grpSame);
+    }
+
+    if (chosenIntro && Array.from(introSel.options).some(o => o.value === chosenIntro)) {
+      introSel.value = chosenIntro;
+    }
+    const pairMeta = bestHumanPairs && bestHumanPairs[selectedVoiceId];
+    if (pairMeta && pairMeta.reason) {
+      introSel.title = `Recommended Storyteller pair: ${pairMeta.reason}`;
     }
   }
 
@@ -3029,7 +3115,8 @@ async function previewIntroStoryVoice1() {
   const btn = document.getElementById("previewIntroStoryBtn");
   const audioEl = document.getElementById("introPreviewAudio");
   const voice1 = document.getElementById("introVoiceSelect")?.value || "hi-IN-SwaraNeural";
-  const activeEmotion = (typeof currentEmotion === "string" && currentEmotion && currentEmotion !== "neutral") ? currentEmotion : "narration";
+  const resolvedPoemEmo = (typeof currentEmotion === "string" && currentEmotion) ? currentEmotion : "neutral";
+  const activeEmotion = ["happy", "excited", "friendly"].includes(resolvedPoemEmo) ? "friendly" : "narration";
   const orig = "Preview";
   if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("intro");
   if (btn) {
@@ -3043,6 +3130,7 @@ async function previewIntroStoryVoice1() {
       body: JSON.stringify({
         script: txt,
         voice: voice1,
+        voice_role: "voice1_narrator",
         emotion: activeEmotion,
         emotion_intensity: "balanced",
         speed: 1.00,
@@ -3375,6 +3463,7 @@ async function generateSpeech(bypassCache = true) {
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
       content_mode: currentContentMode || "poem",
+      voice_role: "voice2_poet",
       auto_emotional_flow: Boolean(document.getElementById("autoEmotionalFlowToggle")?.checked ?? true),
       intro_story: introState.enabled ? introState : undefined,
       pronunciation_lexicon: (window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.getActivePronunciationLexicon === "function")
@@ -3779,6 +3868,7 @@ async function sampleRecitation() {
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
       content_mode: currentContentMode || "poem",
+      voice_role: "voice2_poet",
       auto_emotional_flow: Boolean(document.getElementById("autoEmotionalFlowToggle")?.checked ?? true),
       intro_story: introState.enabled ? introState : undefined,
       pronunciation_lexicon: (window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.getActivePronunciationLexicon === "function")

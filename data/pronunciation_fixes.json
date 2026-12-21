@@ -79,6 +79,54 @@
         "ipa": "",
         "syllable_break": "",
         "engine_group": "hi-IN"
+      },
+      "नफ़रत": {
+        "word": "नफ़रत",
+        "spoken": "नफ़्रत",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "hi-IN",
+        "before_score": 8,
+        "after_score": 10,
+        "needs_human_ear_check": false,
+        "approved_at": 1797839674.211
+      },
+      "कलंदर": {
+        "word": "कलंदर",
+        "spoken": "क़लंदर",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "hi-IN",
+        "before_score": 8,
+        "after_score": 10,
+        "needs_human_ear_check": false,
+        "approved_at": 1797839674.232
+      },
+      "फसाना": {
+        "word": "फसाना",
+        "spoken": "फ़साना",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "hi-IN",
+        "before_score": 8,
+        "after_score": 10,
+        "needs_human_ear_check": false,
+        "approved_at": 1797839674.255
+      },
+      "फरियाद": {
+        "word": "फरियाद",
+        "spoken": "फ़रियाद",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "hi-IN",
+        "before_score": 8,
+        "after_score": 10,
+        "needs_human_ear_check": false,
+        "approved_at": 1797839674.286
       }
     },
     "ur-PK": {
@@ -153,6 +201,42 @@
         "after_score": 10,
         "needs_human_ear_check": true,
         "approved_at": 1797796004.33
+      },
+      "زرورت": {
+        "word": "زرورت",
+        "spoken": "ضرورت",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "ur-PK",
+        "before_score": 6,
+        "after_score": 9,
+        "needs_human_ear_check": false,
+        "approved_at": 1797839674.088
+      },
+      "مئیخانہ": {
+        "word": "مئیخانہ",
+        "spoken": "مے خانہ",
+        "mode": "syllable_break",
+        "ipa": "",
+        "syllable_break": "مے خانہ",
+        "engine_group": "ur-PK",
+        "before_score": 8,
+        "after_score": 9,
+        "needs_human_ear_check": true,
+        "approved_at": 1797839674.315
+      },
+      "شمع": {
+        "word": "شمع",
+        "spoken": "شَمَع",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "ur-PK",
+        "before_score": 8,
+        "after_score": 9,
+        "needs_human_ear_check": true,
+        "approved_at": 1797839674.344
       }
     },
     "en-IN": {
@@ -191,6 +275,54 @@
         "after_score": 8,
         "needs_human_ear_check": false,
         "approved_at": 1797796004.414
+      },
+      "maikhana": {
+        "word": "maikhana",
+        "spoken": "maykhaana",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "en-IN",
+        "before_score": 8,
+        "after_score": 9,
+        "needs_human_ear_check": false,
+        "approved_at": 1797839674.134
+      },
+      "wazood": {
+        "word": "wazood",
+        "spoken": "wajood",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "en-IN",
+        "before_score": 7,
+        "after_score": 9,
+        "needs_human_ear_check": false,
+        "approved_at": 1797839674.158
+      },
+      "tareef": {
+        "word": "tareef",
+        "spoken": "taareef",
+        "mode": "syllable_break",
+        "ipa": "",
+        "syllable_break": "taareef",
+        "engine_group": "en-IN",
+        "before_score": 8,
+        "after_score": 9,
+        "needs_human_ear_check": false,
+        "approved_at": 1797839674.183
+      },
+      "maqam": {
+        "word": "maqam",
+        "spoken": "maqaam",
+        "mode": "nuqta",
+        "ipa": "",
+        "syllable_break": "",
+        "engine_group": "en-IN",
+        "before_score": 8,
+        "after_score": 9,
+        "needs_human_ear_check": true,
+        "approved_at": 1797839674.373
       }
     }
   }

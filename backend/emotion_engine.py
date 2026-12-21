@@ -405,7 +405,7 @@ def load_emotion_calibrations(cal_path: Optional[Path] = None) -> Dict[str, Any]
     global _CAL_CACHE_KEY, _CAL_CACHE_DATA
     target = cal_path or EMOTION_CALIBRATION_FILE
     if not target.exists():
-        return {"version": 1, "updated_at": 0.0, "calibrations": {}}
+        return {"version": 1, "updated_at": 0.0, "calibrations": {}, "role_calibrations": {}, "voice_calibrations": {}, "best_human_pairs": {}, "voice_tone_profiles": {}}
     try:
         st = target.stat()
         key = (str(target.resolve()), int(st.st_mtime_ns), int(st.st_size))
@@ -418,42 +418,138 @@ def load_emotion_calibrations(cal_path: Optional[Path] = None) -> Dict[str, Any]
         cals = parsed.get("calibrations")
         if not isinstance(cals, dict):
             cals = {}
+        role_cals = parsed.get("role_calibrations")
+        if not isinstance(role_cals, dict):
+            role_cals = {}
+        voice_cals = parsed.get("voice_calibrations")
+        if not isinstance(voice_cals, dict):
+            voice_cals = {}
+        best_pairs = parsed.get("best_human_pairs")
+        if not isinstance(best_pairs, dict):
+            best_pairs = {}
+        voice_tone_profiles = parsed.get("voice_tone_profiles")
+        if not isinstance(voice_tone_profiles, dict):
+            voice_tone_profiles = {}
         clean_doc = {
+            **{k: v for k, v in parsed.items() if k not in ("version", "updated_at", "calibrations", "role_calibrations", "voice_calibrations", "best_human_pairs", "voice_tone_profiles")},
             "version": int(parsed.get("version", 1) or 1),
             "updated_at": float(parsed.get("updated_at", 0.0) or 0.0),
             "calibrations": cals,
+            "role_calibrations": role_cals,
+            "voice_calibrations": voice_cals,
+            "best_human_pairs": best_pairs,
+            "voice_tone_profiles": voice_tone_profiles,
         }
         if cal_path is None:
             _CAL_CACHE_KEY = key
             _CAL_CACHE_DATA = clean_doc
         return clean_doc
     except Exception:
-        return {"version": 1, "updated_at": 0.0, "calibrations": {}}
+        return {"version": 1, "updated_at": 0.0, "calibrations": {}, "role_calibrations": {}, "voice_calibrations": {}, "best_human_pairs": {}, "voice_tone_profiles": {}}
 
 
-def get_emotion_profile(emotion: Optional[str], engine_group: Optional[str] = None) -> Dict[str, Any]:
-    """Retrieves full profile dictionary for given emotion, overlaying calibrated refinements if saved."""
+def _apply_tone_locked_overlay(prof: Dict[str, Any], ov: Optional[Dict[str, Any]], *, override_only: bool = False) -> None:
+    if not isinstance(ov, dict):
+        return
+    clamped = clamp_tone_locked_calibration(ov)
+    if override_only:
+        prof["_role_overlay"] = clamped
+        prof["rate"] = int(max(-24, min(22, int(prof.get("rate", 0)) + int(round(clamped["rate_delta_pct"] * 0.65)))))
+        p_nudge = max(-2, min(2, int(round(clamped["pitch_delta_pct"] * 0.7))))
+        prof["pitch"] = int(max(-10, min(10, int(prof.get("pitch", 0)) + p_nudge)))
+        if clamped["oola_sani_pause_ms"]:
+            prof["misra_pause_ms"] = int(round((int(prof.get("misra_pause_ms", 520)) + clamped["oola_sani_pause_ms"]) / 2))
+        if clamped["couplet_waqfa_ms"]:
+            prof["sher_pause_ms"] = int(round((int(prof.get("sher_pause_ms", 1150)) + clamped["couplet_waqfa_ms"]) / 2))
+        prof["pre_punchword_pause_ms"] = clamped["pre_punchword_pause_ms"]
+        prof["segment_volume_db"] = max(-2.5, min(1.0, round(float(prof.get("segment_volume_db", 0.0) or 0.0) + clamped["segment_volume_db"] * 0.5, 2)))
+        new_gain = round(float(prof.get("post_gain", 0.0)) + clamped["dsp_warmth_db"] * 0.6, 2)
+        prof["post_gain"] = max(-5.5, min(3.0, new_gain))
+        prof["gain_db"] = prof["post_gain"]
+        return
+
+    prof["rate"] = int(prof.get("rate", 0)) + clamped["rate_delta_pct"]
+    # Map [-3.0%, +2.0%] pitch delta cleanly inside [-3, +2] Hz so voice timbre stays locked
+    pitch_nudge_hz = max(-3, min(2, int(round(clamped["pitch_delta_pct"]))))
+    prof["pitch"] = int(prof.get("pitch", 0)) + pitch_nudge_hz
+    prof["misra_pause_ms"] = clamped["oola_sani_pause_ms"]
+    prof["sher_pause_ms"] = clamped["couplet_waqfa_ms"]
+    prof["pre_punchword_pause_ms"] = clamped["pre_punchword_pause_ms"]
+    prof["segment_volume_db"] = clamped["segment_volume_db"]
+    new_gain = round(float(prof.get("post_gain", 0.0)) + clamped["dsp_warmth_db"], 2)
+    prof["post_gain"] = max(-5.5, min(3.0, new_gain))
+    prof["gain_db"] = prof["post_gain"]
+    prof["_calibrated_overlay"] = clamped
+
+
+_DEFAULT_BEST_HUMAN_PAIRS: Dict[str, Dict[str, Any]] = {
+    "hi-IN-MadhurNeural": {"recommended_voice1": "hi-IN-SwaraNeural", "label": "Swara (Hindi Female · Warm Conversational Lead)", "reason": "Distinct female Hindi narrator contrasts naturally with Madhur's deep baritone."},
+    "jay-poetic-ai": {"recommended_voice1": "hi-IN-SwaraNeural", "label": "Swara (Hindi Female · Crisp Storyteller Lead)", "reason": "Clear female storytelling warmth sets up Jay's Dilli-Awadhi shayari entrance."},
+    "dhruv-indian-narrator": {"recommended_voice1": "hi-IN-SwaraNeural", "label": "Swara (Hindi Female · Conversational Setup)", "reason": "Natural female storyteller before Dhruv's close-mic recitation."},
+    "hi-IN-SwaraNeural": {"recommended_voice1": "dhruv-indian-narrator", "label": "Dhruv (Hindi Male · Intimate Storyteller)", "reason": "Male close-mic storyteller hands smoothly to Swara's lyrical kavita voice."},
+    "meera-classical": {"recommended_voice1": "dhruv-indian-narrator", "label": "Dhruv (Hindi Male · Warm Storyteller)", "reason": "Male conversational host sets contrast before Meera's velvet poetess delivery."},
+    "kabir-dramatic-narrator": {"recommended_voice1": "ur-IN-GulNeural", "label": "Gul (Urdu Female · Classical Storyteller)", "reason": "Graceful Fasih female Urdu lead contrasts with Kabir's deep mushaira baritone."},
+    "ur-IN-SalmanNeural": {"recommended_voice1": "ur-IN-GulNeural", "label": "Gul (Urdu Female · Conversational Adab)", "reason": "Crisp Lucknowi female narration before Salman's lively ghazal meter."},
+    "ur-IN-GulNeural": {"recommended_voice1": "kabir-dramatic-narrator", "label": "Kabir (Urdu Male · Resonant Mushaira Host)", "reason": "Deep male baritone lead highlights Gul's classical poise."},
+    "ur-PK-UzmaNeural": {"recommended_voice1": "ur-IN-SalmanNeural", "label": "Salman (Urdu Male · Crisp Narrative Lead)", "reason": "Light male Urdu narrator sets the scene for Uzma's contemplative midnight contralto."},
+    "en-IN-PrabhatNeural": {"recommended_voice1": "en-IN-AnanyaNeural", "label": "Ananya (Hinglish Female · Expressive Lead)", "reason": "Expressive female Hinglish voice contrasts cleanly with Rohan's steady tenor."},
+    "en-IN-AaravNeural": {"recommended_voice1": "en-IN-NeerjaNeural", "label": "Neerja (Hinglish Female · Warm Storyteller)", "reason": "Warm reflective narrator balances Aarav's bright urban cadence."},
+    "en-IN-AnanyaNeural": {"recommended_voice1": "en-IN-PrabhatNeural", "label": "Rohan (Hinglish Male · Natural Host)", "reason": "Clean conversational male Hinglish lead pairs with Ananya's brighter lift."},
+    "en-IN-NeerjaNeural": {"recommended_voice1": "en-IN-PrabhatNeural", "label": "Rohan (Hinglish Male · Conversational Host)", "reason": "Balanced male Hinglish storyteller sets up Neerja's reflective recitation."},
+    "veena-agastya": {"recommended_voice1": "hi-IN-SwaraNeural", "label": "Swara / Kavya (Distinct Female Storyteller)", "reason": "Distinct female storyteller avoids falling back to Madhur on cloud deploys."},
+    "veena-kavya": {"recommended_voice1": "dhruv-indian-narrator", "label": "Dhruv / Agastya (Distinct Male Storyteller)", "reason": "Distinct male storyteller avoids falling back to Swara on cloud deploys."},
+}
+
+
+def load_best_human_voice_pairs() -> Dict[str, Any]:
+    """Returns Gemini-ranked Voice 2 -> Best Real-Human Voice 1 pairings (with distinct actor defaults)."""
+    merged: Dict[str, Any] = {k: dict(v) for k, v in _DEFAULT_BEST_HUMAN_PAIRS.items()}
+    doc = load_emotion_calibrations()
+    saved = doc.get("best_human_pairs")
+    if isinstance(saved, dict):
+        for vid, rec in saved.items():
+            if isinstance(rec, dict) and rec.get("recommended_voice1"):
+                merged[str(vid)] = {**merged.get(str(vid), {}), **rec}
+    return merged
+
+
+def get_emotion_profile(
+    emotion: Optional[str],
+    engine_group: Optional[str] = None,
+    voice_id: Optional[str] = None,
+    voice_role: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Retrieves full profile dictionary for given emotion, layering Gemini-trained:
+      1. Engine-group mood calibration (`calibrations[engine_group][mood]`)
+      2. Role differentiation (`role_calibrations[voice_role][engine_group]`)
+      3. Per-voice role calibration (`voice_calibrations[voice_id][voice_role]`)
+    strictly inside Tone-Lock bounds.
+    """
     key = resolve_emotion_key(emotion)
     prof = EMOTION_PROFILES.get(key, EMOTION_PROFILES["neutral"]).copy()
-    if engine_group:
-        doc = load_emotion_calibrations()
+    doc = load_emotion_calibrations() if (engine_group or voice_role or voice_id) else None
+    if doc and engine_group:
         cals = doc.get("calibrations") or {}
         eg_map = cals.get(str(engine_group).strip()) or {}
         ov = eg_map.get(key)
         if isinstance(ov, dict):
-            clamped = clamp_tone_locked_calibration(ov)
-            prof["rate"] = int(prof.get("rate", 0)) + clamped["rate_delta_pct"]
-            # Map [-3.0%, +2.0%] pitch delta cleanly inside [-3, +2] Hz so voice timbre stays locked
-            pitch_nudge_hz = max(-3, min(2, int(round(clamped["pitch_delta_pct"]))))
-            prof["pitch"] = int(prof.get("pitch", 0)) + pitch_nudge_hz
-            prof["misra_pause_ms"] = clamped["oola_sani_pause_ms"]
-            prof["sher_pause_ms"] = clamped["couplet_waqfa_ms"]
-            prof["pre_punchword_pause_ms"] = clamped["pre_punchword_pause_ms"]
-            prof["segment_volume_db"] = clamped["segment_volume_db"]
-            new_gain = round(float(prof.get("post_gain", 0.0)) + clamped["dsp_warmth_db"], 2)
-            prof["post_gain"] = max(-5.5, min(3.0, new_gain))
-            prof["gain_db"] = prof["post_gain"]
-            prof["_calibrated_overlay"] = clamped
+            _apply_tone_locked_overlay(prof, ov, override_only=False)
+
+    clean_role = str(voice_role or "").strip()
+    clean_vid = str(voice_id or "").strip()
+    is_protected_voice = clean_vid in {"hi-IN-MadhurNeural", "madhur", "veena-kavya"}
+    if doc and clean_role in ("voice1_narrator", "voice2_poet") and not is_protected_voice:
+        v_role_ov = None
+        if clean_vid:
+            v_map = (doc.get("voice_calibrations") or {}).get(clean_vid) or {}
+            if isinstance(v_map, dict) and isinstance(v_map.get(clean_role), dict):
+                v_role_ov = v_map.get(clean_role)
+        role_cals = (doc.get("role_calibrations") or {}).get(clean_role) or {}
+        eg_role_ov = role_cals.get(str(engine_group or "hi-IN").strip()) if isinstance(role_cals, dict) else None
+        selected_role_ov = v_role_ov if isinstance(v_role_ov, dict) else (eg_role_ov if isinstance(eg_role_ov, dict) else None)
+        if isinstance(selected_role_ov, dict):
+            _apply_tone_locked_overlay(prof, selected_role_ov, override_only=True)
     return prof
 
 
@@ -573,6 +669,8 @@ def compute_emotion_prosody(
     manual_speed: Optional[float] = None,
     manual_pitch: Optional[int] = None,
     engine_group: Optional[str] = None,
+    voice_id: Optional[str] = None,
+    voice_role: Optional[str] = None,
 ) -> EmotionProsodyResult:
     """
     Computes calibrated Edge-TTS & XTTS-v2 prosody with intensity scaling,
@@ -583,7 +681,7 @@ def compute_emotion_prosody(
     - XTTS-v2 speed:   [0.88, 1.18]
     - XTTS-v2 temp:    [0.48, 0.74]
     """
-    prof = get_emotion_profile(emotion_key, engine_group=engine_group)
+    prof = get_emotion_profile(emotion_key, engine_group=engine_group, voice_id=voice_id, voice_role=voice_role)
     intensity_scale = EMOTION_INTENSITY_SCALES.get((intensity_key or "balanced").lower(), 1.0)
 
     # Separate couplet contour: Line 1 (Misra-e-Oola setup) vs Line 2 (Misra-e-Sani landing)
@@ -705,6 +803,8 @@ def apply_emotion_dsp(
     is_cloned: bool = False,
     pitch_delta_hz: int = 0,
     engine_group: Optional[str] = None,
+    voice_id: Optional[str] = None,
+    voice_role: Optional[str] = None,
 ) -> AudioSegment:
     """
     Applies Per-Emotion Acoustic Coloration + Post-Normalization Relative Gain
@@ -712,7 +812,7 @@ def apply_emotion_dsp(
     Zero phase distortion, zero time-stretching, and zero robotic artifacts
     (pitch is synthesized with 100% neural fidelity by Edge-TTS SSML).
     """
-    prof = get_emotion_profile(emotion_key, engine_group=engine_group)
+    prof = get_emotion_profile(emotion_key, engine_group=engine_group, voice_id=voice_id, voice_role=voice_role)
     eq_name = prof.get("eq", "none")
     intensity_scale = EMOTION_INTENSITY_SCALES.get(intensity_key.lower(), 1.0)
     post_gain = round(prof.get("post_gain", 0.0) * intensity_scale, 2)
