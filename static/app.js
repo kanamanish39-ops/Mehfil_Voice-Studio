@@ -3687,15 +3687,13 @@ function applyRecitationResultToOutputs({
   }
 
   const flowBadge = document.getElementById("flowArcBadge");
-  const flowSummary = data.flow_plan_summary || meta.flow_plan_summary;
   if (flowBadge) {
-    if (flowSummary && flowSummary.enabled) {
-      const arcPreview = Array.isArray(flowSummary.mood_arc) ? flowSummary.mood_arc.slice(0, 3).join("→") : "";
-      const tierTag = String(flowSummary.tier_used || "det").startsWith("gemini") ? "Gemini" : "Auto";
-      flowBadge.textContent = arcPreview ? `${tierTag}: ${arcPreview}` : `${tierTag}: ON (${flowSummary.segment_count || 1})`;
-    } else {
-      flowBadge.textContent = "Live Arc: OFF";
-    }
+    flowBadge.textContent = "";
+    flowBadge.classList.add("hidden");
+  }
+  const flowSummary = data.flow_plan_summary || meta.flow_plan_summary;
+  if (flowSummary) {
+    console.debug("Auto Emotional Flow:", flowSummary);
   }
 
   if (outputCard) outputCard.classList.remove("hidden");

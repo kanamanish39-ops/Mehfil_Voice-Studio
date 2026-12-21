@@ -19,7 +19,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=16.8">
+  <link rel="stylesheet" href="/static/style.css?v=16.9">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -581,12 +581,11 @@
             <button type="button" id="contentModeBtn-poem" data-content-mode="poem" onclick="setContentMode('poem')" aria-pressed="true" data-i18n="modePoem" class="content-mode-btn is-active">Poem</button>
             <button type="button" id="contentModeBtn-story" data-content-mode="story" onclick="setContentMode('story')" aria-pressed="false" data-i18n="modeStory" class="content-mode-btn">Story</button>
           </div>
-          <div class="flow-toggle-row mt-1" title="Auto Emotional Flow adapts mood and vocal cadence stanza-by-stanza for poems and stories">
-            <label for="autoEmotionalFlowToggle" class="flex items-center gap-1.5 text-[11px] font-mono font-semibold text-[#4C3525] cursor-pointer select-none whitespace-nowrap">
+          <div class="flow-toggle-row mt-1" title="Automatically shapes line-by-line pauses, pacing &amp; warmth for poems and stories">
+            <label for="autoEmotionalFlowToggle" class="flex items-center gap-1.5 w-full text-[11px] font-mono font-semibold text-[#4C3525] cursor-pointer select-none whitespace-nowrap">
               <input id="autoEmotionalFlowToggle" type="checkbox" switch checked class="w-4 h-4 shrink-0">
               <span data-i18n="autoEmotionalFlowLabel">Auto Emotional Flow</span>
             </label>
-            <span id="flowArcBadge" class="text-[10px] font-mono font-semibold text-[#8C3515] truncate max-w-[125px] whitespace-nowrap">Live Arc: ON</span>
           </div>
         </div>
 
@@ -1499,7 +1498,7 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=17.3"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=17.4"></script>
   <script defer src="/static/voice_clone_studio.js?v=1.0"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>

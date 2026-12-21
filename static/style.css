@@ -2983,10 +2983,10 @@ input[type="checkbox"][switch]:focus-visible {
 .flow-toggle-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   flex-wrap: nowrap;
   gap: 0.45rem;
-  padding: 0.3rem 0.52rem;
+  padding: 0.34rem 0.56rem;
   border-radius: 0.65rem;
   background: var(--surface-control);
   border: 1px solid var(--border-control);
