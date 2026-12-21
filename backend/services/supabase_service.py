@@ -715,6 +715,111 @@ def list_posts(user_id: str, limit: int = 20) -> List[Dict[str, Any]]:
     return resp.json() if resp.status_code == 200 and resp.content else []
 
 
+def _resolve_owner_profile_ids(allowed_emails: set[str], allowed_ig: set[str]) -> List[str]:
+    if not allowed_emails and not allowed_ig:
+        return []
+    if not is_supabase_configured():
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            ids: List[str] = []
+            for pid, prof in (store.get("profiles") or {}).items():
+                if not isinstance(prof, dict):
+                    continue
+                em = str(prof.get("email") or "").strip().lower()
+                ig = str(prof.get("ig_username") or "").strip().lstrip("@").lower()
+                if (em and em in allowed_emails) or (ig and ig in allowed_ig):
+                    ids.append(str(prof.get("id") or pid))
+            return ids
+
+    base = _supabase_base_url()
+    matched: List[str] = []
+    seen: set[str] = set()
+    if allowed_ig:
+        ig_list = ",".join(sorted(allowed_ig))
+        resp = requests.get(
+            f"{base}/rest/v1/profiles",
+            headers=_service_headers(),
+            params={"ig_username": f"in.({ig_list})", "select": "id"},
+            timeout=10,
+        )
+        if resp.status_code == 200 and resp.content:
+            for row in resp.json() or []:
+                pid = str((row or {}).get("id") or "").strip()
+                if pid and pid not in seen:
+                    seen.add(pid)
+                    matched.append(pid)
+    if allowed_emails:
+        em_list = ",".join(sorted(allowed_emails))
+        resp = requests.get(
+            f"{base}/rest/v1/profiles",
+            headers=_service_headers(),
+            params={"email": f"in.({em_list})", "select": "id"},
+            timeout=10,
+        )
+        if resp.status_code == 200 and resp.content:
+            for row in resp.json() or []:
+                pid = str((row or {}).get("id") or "").strip()
+                if pid and pid not in seen:
+                    seen.add(pid)
+                    matched.append(pid)
+    return matched
+
+
+def list_webhook_feed_posts(
+    *,
+    allowed_emails: Optional[set[str]] = None,
+    allowed_ig: Optional[set[str]] = None,
+    limit: int = 10,
+    since: str = "",
+    allow_all_local: bool = False,
+) -> List[Dict[str, Any]]:
+    """
+    Returns sanitized published owner posts strictly for the `/api/webhook/content`
+    endpoint. Strips internal `user_id` and credentials, never leaking PII.
+    """
+    safe_limit = max(1, min(25, int(limit or 10)))
+    clean_since = (since or "").strip()
+    emails = allowed_emails or set()
+    igs = allowed_ig or set()
+
+    if not is_supabase_configured():
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            rows = list(store.get("posts") or [])
+            if not allow_all_local:
+                owner_ids = set(_resolve_owner_profile_ids(emails, igs))
+                if owner_ids:
+                    rows = [r for r in rows if str(r.get("user_id") or "") in owner_ids]
+                elif emails or igs:
+                    rows = []
+    else:
+        owner_ids = _resolve_owner_profile_ids(emails, igs)
+        if not owner_ids:
+            return []
+        url = f"{_supabase_base_url()}/rest/v1/posts"
+        id_csv = ",".join(owner_ids)
+        select_cols = "id,title,script_text,caption,hashtags,media_type,media_url,status,ig_media_id,permalink,published_at,created_at,bucket,challenge_meta"
+        params = {
+            "user_id": f"in.({id_csv})",
+            "select": select_cols,
+            "order": "created_at.desc",
+            "limit": str(safe_limit),
+        }
+        resp = requests.get(url, headers=_service_headers(), params=params, timeout=10)
+        if resp.status_code >= 400 and ("bucket" in resp.text or "challenge_meta" in resp.text or "PGRST204" in resp.text):
+            params["select"] = "id,title,script_text,caption,hashtags,media_type,media_url,status,ig_media_id,permalink,published_at,created_at"
+            resp = requests.get(url, headers=_service_headers(), params=params, timeout=10)
+        rows = resp.json() if (resp.status_code == 200 and resp.content and isinstance(resp.json(), list)) else []
+
+    if clean_since:
+        rows = [
+            r for r in rows
+            if str(r.get("published_at") or r.get("created_at") or "") > clean_since
+        ]
+
+    return [r for r in rows[:safe_limit] if isinstance(r, dict)]
+
+
 def save_script_record(
     *,
     user_id: str,

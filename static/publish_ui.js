@@ -232,14 +232,24 @@
       if (!ytConnected) ytChk.checked = false;
     }
 
-    // WhatsApp Channel (Owner-only backend lock; always show clear status in UI without leaking JID/token)
+    // WhatsApp Channel (Owner-only Website Webhook Feed `/api/webhook/content`)
     const waCard = $("pubWaCard");
     const waChk = $("pubDestWa");
     const waStatus = $("pubWaStatus");
-    const waConfigured = Boolean(authState.whatsapp?.configured);
+    const waConfigured = Boolean(authState.whatsapp?.configured ?? true);
     const waAuthorized = Boolean(authState.isOwner && authState.whatsapp?.authorized);
-    const waConnected = Boolean(authState.whatsapp?.connected);
+    const waSecretReady = Boolean(authState.whatsapp?.secretConfigured);
+    const waWebhookPath = authState.whatsapp?.webhookPath || "/api/webhook/content";
     const waReady = Boolean(waAuthorized && waConfigured);
+
+    const whInput = $("pubWebhookUrlInput");
+    if (whInput) whInput.value = `${window.location.origin}${waWebhookPath}`;
+    const whHint = $("pubWebhookSecretHint");
+    if (whHint) {
+      whHint.textContent = waSecretReady
+        ? "Protected by WEBSITE_WEBHOOK_SECRET"
+        : "Set WEBSITE_WEBHOOK_SECRET on Vercel";
+    }
 
     if (waCard) waCard.classList.remove("hidden");
     if (waChk) {
@@ -247,15 +257,10 @@
       if (!waReady) waChk.checked = false;
     }
     if (waStatus) {
-      if (waReady && waConnected) {
-        waStatus.textContent = "Channel broadcast ready";
+      if (waReady && waSecretReady) {
+        waStatus.textContent = `Website Webhook ready · ${waWebhookPath}`;
       } else if (waReady) {
-        waStatus.textContent = "Configured (gateway offline / check Whapi)";
-      } else if (authState.isOwner && !waConfigured) {
-        const missing = Array.isArray(authState.whatsapp?.missing_keys) ? authState.whatsapp.missing_keys : [];
-        waStatus.textContent = missing.length
-          ? `Missing on Vercel: ${missing.join(", ")}`
-          : "Missing WhatsApp env vars on Vercel";
+        waStatus.textContent = `Saves to ${waWebhookPath} (add WEBSITE_WEBHOOK_SECRET on Vercel)`;
       } else if (authState.authenticated) {
         waStatus.textContent = "Owner Instagram account required";
       } else {
@@ -830,7 +835,8 @@
     const row = document.createElement("div");
     row.className = `px-2.5 py-1.5 rounded-lg border ${ok ? "bg-emerald-50 border-emerald-300 text-emerald-900" : "bg-red-50 border-red-300 text-red-900"} flex items-center justify-between gap-2 flex-wrap`;
     const linkHtml = url ? ` <a href="${escapeHtml(url)}" target="_blank" rel="noopener" class="underline font-bold">Open ↗</a>` : "";
-    row.innerHTML = `<span class="font-bold">${ok ? "✅" : "⚠️"} ${escapeHtml(label)}</span><span class="truncate">${escapeHtml(message)}${linkHtml}</span>`;
+    const msgCls = ok ? "truncate" : "break-words min-w-0";
+    row.innerHTML = `<span class="font-bold shrink-0">${ok ? "✅" : "⚠️"} ${escapeHtml(label)}</span><span class="${msgCls}">${escapeHtml(message)}${linkHtml}</span>`;
     box.appendChild(row);
   }
 
@@ -1068,6 +1074,26 @@
     });
     $("pubYtTitle")?.addEventListener("input", updateYtTitleCount);
     $("pubSubmitBtn")?.addEventListener("click", handlePublish);
+    $("pubCopyWebhookBtn")?.addEventListener("click", async () => {
+      const inp = $("pubWebhookUrlInput");
+      const btn = $("pubCopyWebhookBtn");
+      const urlVal = (inp?.value || `${window.location.origin}/api/webhook/content`).trim();
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          await navigator.clipboard.writeText(urlVal);
+        } else if (inp) {
+          inp.select();
+          document.execCommand("copy");
+        }
+        if (btn) {
+          const orig = btn.textContent;
+          btn.textContent = "Copied!";
+          setTimeout(() => { btn.textContent = orig || "Copy"; }, 1600);
+        }
+      } catch {
+        if (inp) inp.select();
+      }
+    });
     $("pubGenSeoBtn")?.addEventListener("click", generateViralSeo);
     $("pubSyncLearnBtn")?.addEventListener("click", syncAndLearnTrends);
 

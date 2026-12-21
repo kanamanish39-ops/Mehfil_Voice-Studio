@@ -1397,14 +1397,30 @@
         </div>
       </div>
 
-      <!-- WhatsApp Broadcast Format -->
-      <div id="pubWaOptions" class="hidden p-3 rounded-xl bg-[#F4E6CC]/75 border border-[#C9A370] flex items-center justify-between gap-2">
-        <label for="pubWaFormat" class="text-[11px] font-mono font-bold text-[#4C3525]">WhatsApp Format</label>
-        <select id="pubWaFormat" class="px-2.5 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm font-mono">
-          <option value="status_image_and_text">HD Status Image + Text</option>
-          <option value="video_and_text">9:16 Video + Text</option>
-          <option value="video_only">9:16 Video Only</option>
-        </select>
+      <!-- WhatsApp Channel Website Webhook & Format -->
+      <div id="pubWaOptions" class="hidden p-3 rounded-xl bg-[#F4E6CC]/75 border border-[#C9A370] space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <label for="pubWaFormat" class="text-[11px] font-mono font-bold text-[#4C3525]">WhatsApp Format</label>
+          <select id="pubWaFormat" class="px-2.5 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm font-mono">
+            <option value="status_image_and_text">HD Status Image + Text</option>
+            <option value="video_and_text">9:16 Video + Text</option>
+            <option value="video_only">9:16 Video Only</option>
+          </select>
+        </div>
+        <div class="space-y-1 pt-1 border-t border-[#C9A370]/50">
+          <div class="flex items-center justify-between gap-2">
+            <label for="pubWebhookUrlInput" class="text-[10px] font-mono font-bold text-[#6D260C]">Your Website Webhook URL (for Make.com)</label>
+            <span id="pubWebhookSecretHint" class="text-[9px] font-mono text-[#785D46]">Header: x-webhook-secret</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <input type="text" id="pubWebhookUrlInput" readonly value="/api/webhook/content"
+              class="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-[11px] font-mono text-[#2B1B11] outline-none select-all">
+            <button type="button" id="pubCopyWebhookBtn"
+              class="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#FFFDF8] hover:bg-[#FAF1DF] border border-[#C9A370] text-[11px] font-mono font-bold text-[#6D260C] cursor-pointer shrink-0">
+              Copy
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- Viral SEO + Adaptive Trend Engine (2026 Algorithm) -->
@@ -1565,6 +1581,6 @@
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
   <script defer src="/static/editor_keyboard_ime.js?v=2.0"></script>
   <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=1.8"></script>
-  <script defer fetchpriority="low" src="/static/publish_ui.js?v=2.4"></script>
+  <script defer fetchpriority="low" src="/static/publish_ui.js?v=2.7"></script>
 </body>
 </html>

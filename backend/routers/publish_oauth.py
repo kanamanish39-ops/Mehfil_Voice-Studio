@@ -1331,8 +1331,100 @@ async def api_youtube_publish(req: YouTubePublishRequest, request: Request):
 
 
 # ==============================================================================
-# Owner-Only WhatsApp Channel Auto-Publishing Routes (Whapi.Cloud @newsletter)
+# Owner-Only WhatsApp Channel & Website Webhook Feed (`/api/webhook/content`)
 # ==============================================================================
+
+@router.api_route("/api/webhook/content", methods=["GET", "HEAD", "POST"])
+async def api_website_webhook_content(request: Request):
+    """
+    Website-hosted JSON Webhook endpoint (`https://mehfilvoicestudio.com/api/webhook/content`)
+    for Make.com / external automations to fetch latest Shayari, Reel MP4 URLs,
+    HD Cover images, and WhatsApp captions without storing external Make URLs in backend.
+    Protected by `WEBSITE_WEBHOOK_SECRET` (Bearer / `x-webhook-secret` / `?token=`)
+    or verified Owner session on production (`NO_STORE_HEADERS`).
+    """
+    from fastapi.responses import JSONResponse, Response
+    from backend.services.auth_guard import (
+        NO_STORE_HEADERS,
+        get_session,
+        is_owner_session,
+        is_production_auth_enforced,
+    )
+    from backend.services.rate_limit import check_ip_user_rate_limit
+    from backend.services.whatsapp_service import (
+        build_website_webhook_response,
+        is_website_webhook_secret_configured,
+        verify_website_webhook_secret,
+    )
+
+    ip_ok, retry_after = check_ip_user_rate_limit(request, "website_webhook", max_requests=60, window_seconds=60)
+    if not ip_ok:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many webhook requests.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
+    auth_hdr = (request.headers.get("authorization") or "").strip()
+    bearer = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+    candidate_secret = (
+        bearer
+        or (request.headers.get("x-webhook-secret") or "").strip()
+        or (request.headers.get("x-api-key") or "").strip()
+        or (request.query_params.get("token") or "").strip()
+        or (request.query_params.get("secret") or "").strip()
+    )
+
+    secret_configured = is_website_webhook_secret_configured()
+    secret_valid = verify_website_webhook_secret(candidate_secret) if secret_configured else False
+
+    owner_sess_ok = False
+    if not secret_valid:
+        sess = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
+        owner_sess_ok = is_owner_session(sess)
+
+    if secret_configured:
+        if not (secret_valid or owner_sess_ok):
+            return JSONResponse(
+                status_code=401,
+                content={"ok": False, "detail": "Invalid or missing website webhook secret."},
+                headers=NO_STORE_HEADERS,
+            )
+    elif is_production_auth_enforced():
+        if not owner_sess_ok:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "ok": False,
+                    "detail": "WEBSITE_WEBHOOK_SECRET is not configured on Vercel for external webhook calls.",
+                },
+                headers=NO_STORE_HEADERS,
+            )
+
+    if request.method == "HEAD":
+        return Response(status_code=200, headers=NO_STORE_HEADERS)
+
+    raw_limit = request.query_params.get("limit") or "10"
+    since = (request.query_params.get("since") or "").strip()
+    if request.method == "POST":
+        try:
+            body_obj = await request.json()
+            if isinstance(body_obj, dict):
+                if body_obj.get("limit") is not None:
+                    raw_limit = str(body_obj.get("limit"))
+                if body_obj.get("since"):
+                    since = str(body_obj.get("since")).strip()
+        except Exception:
+            pass
+
+    try:
+        parsed_limit = max(1, min(25, int(raw_limit)))
+    except ValueError:
+        parsed_limit = 10
+
+    payload = await asyncio.to_thread(build_website_webhook_response, limit=parsed_limit, since=since)
+    return JSONResponse(payload, headers=NO_STORE_HEADERS)
+
 
 @router.api_route("/api/whatsapp/status", methods=["GET", "HEAD"])
 async def api_whatsapp_status(request: Request):

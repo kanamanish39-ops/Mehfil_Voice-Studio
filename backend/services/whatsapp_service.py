@@ -1,43 +1,49 @@
 """
-Mehfil Voice Studio - Direct WhatsApp Channel Auto-Publishing Service (Whapi.Cloud)
-===================================================================================
-Publishes 9:16 1080x1920 poetry MP4 Reels directly from Cloudflare R2 to a
-configured WhatsApp Channel (`@newsletter`) via Whapi.Cloud REST API.
+Mehfil Voice Studio - Website Webhook Feed & WhatsApp Share Publisher
+=====================================================================
+Publishes owner-approved Shayari text, captions, cover image URLs, and 9:16
+1080x1920 MP4 Reel URLs directly onto your website's own webhook feed endpoint
+(`https://mehfilvoicestudio.com/api/webhook/content`), ready for Make.com or any
+automation tool to fetch/poll without storing external Make.com URLs or Whapi
+tokens in the backend.
 
 Security & Guardrails:
-1. Never exposes `WHATSAPP_GATEWAY_TOKEN` to client bundles, responses, or logs.
-2. Enforces SSRF protection via `is_allowed_staged_media_url(video_url)` (trusted R2 HTTPS only).
-3. Validates MP4 `Content-Length < 16 MB` (16 * 1024 * 1024 bytes) via HEAD before posting.
-4. Restricts optional `channelJid` override strictly to valid `@newsletter` JIDs.
-5. Retries transient HTTP 429 cleanly once with bounded delay, or surfaces structured 429 errors.
+1. Protects `/api/webhook/content` with constant-time `WEBSITE_WEBHOOK_SECRET`
+   verification (or verified owner session) and `NO_STORE_HEADERS`.
+2. Never exposes `WEBSITE_WEBHOOK_SECRET`, OAuth tokens, emails, or internal
+   profile IDs in responses or logs.
+3. Enforces caller-owned R2 HTTPS URL validation (`validate_user_owned_r2_url`)
+   and `< 16 MB` MP4 size checks when staging Reels for the webhook feed.
 """
 
 from __future__ import annotations
 
+import hmac
 import logging
 import os
-import re
-import time
-from typing import Any, Dict, Optional
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 import requests
 
+from backend.services.auth_guard import is_production_auth_enforced, parse_owner_allowlists
 from backend.services.r2_storage import validate_user_owned_r2_url
 from backend.services.security_logger import redact_sensitive_text
-from backend.services.supabase_service import save_post_record
+from backend.services.supabase_service import list_webhook_feed_posts, save_post_record
 
-DEFAULT_WHATSAPP_GATEWAY_URL = "https://gate.whapi.cloud"
-_log = logging.getLogger("mehfil.whatsapp_service")
+WEBSITE_WEBHOOK_PATH = "/api/webhook/content"
 MAX_WHATSAPP_CHANNEL_VIDEO_BYTES = 16 * 1024 * 1024  # 16 MB WhatsApp Channel video limit
-_NEWSLETTER_JID_RE = re.compile(r"^[A-Za-z0-9._-]{4,64}@newsletter$")
+_log = logging.getLogger("mehfil.whatsapp_service")
 
 
 class WhatsAppConfigError(RuntimeError):
-    """Raised when required WhatsApp gateway environment variables are missing."""
+    """Raised when website webhook configuration requirements are unmet."""
 
 
 class WhatsAppRateLimitError(RuntimeError):
-    """Raised when the upstream WhatsApp gateway responds with HTTP 429."""
+    """Raised when rate limits apply."""
 
     def __init__(self, message: str, retry_after: Optional[int] = None):
         super().__init__(message)
@@ -45,7 +51,7 @@ class WhatsAppRateLimitError(RuntimeError):
 
 
 class WhatsAppGatewayError(RuntimeError):
-    """Raised when the upstream WhatsApp gateway rejects or fails a broadcast."""
+    """Raised when staging media for the webhook feed fails."""
 
     def __init__(self, message: str, status_code: int = 502):
         super().__init__(message)
@@ -56,165 +62,55 @@ def _env(name: str, default: str = "") -> str:
     return (os.environ.get(name) or default).strip()
 
 
-def _whatsapp_base_url() -> str:
-    raw = _env("WHATSAPP_GATEWAY_URL", DEFAULT_WHATSAPP_GATEWAY_URL).rstrip("/")
-    if not raw.lower().startswith(("https://", "http://")):
-        return DEFAULT_WHATSAPP_GATEWAY_URL
-    return raw
+def _website_webhook_secret() -> str:
+    return _env("WEBSITE_WEBHOOK_SECRET") or _env("WHATSAPP_WEBHOOK_SECRET")
 
 
-def _whatsapp_token() -> str:
-    return _env("WHATSAPP_GATEWAY_TOKEN")
+def is_website_webhook_secret_configured() -> bool:
+    return bool(_website_webhook_secret())
 
 
-def _default_channel_jid() -> str:
-    return _env("WHATSAPP_CHANNEL_JID")
+def verify_website_webhook_secret(candidate: str) -> bool:
+    expected = _website_webhook_secret()
+    given = (candidate or "").strip()
+    if not expected or not given:
+        return False
+    return hmac.compare_digest(expected.encode("utf-8"), given.encode("utf-8"))
 
 
 def is_whatsapp_configured() -> bool:
-    return bool(_whatsapp_token() and _default_channel_jid())
+    """Website webhook feed is built into Mehfil Voice Studio."""
+    return True
 
 
 def get_whatsapp_public_config() -> Dict[str, Any]:
-    """Returns minimal WhatsApp broadcast flag for owner UI without exposing JID/instanceId/token."""
+    """Minimal safe flag for owner UI without leaking webhook secrets."""
     return {
-        "configured": is_whatsapp_configured(),
+        "configured": True,
+        "provider": "website_webhook",
+        "webhookPath": WEBSITE_WEBHOOK_PATH,
+        "secretConfigured": is_website_webhook_secret_configured(),
     }
-
-
-def resolve_target_channel_jid() -> str:
-    """Strictly resolves WhatsApp broadcast channel ONLY from server env WHATSAPP_CHANNEL_JID."""
-    return _default_channel_jid()
-
-
-def _redact_secret(text: str, secret: str) -> str:
-    cleaned = text.replace(secret, "[REDACTED]") if (secret and secret in text) else text
-    return redact_sensitive_text(cleaned)
 
 
 def check_whatsapp_status() -> Dict[str, Any]:
-    """
-    Checks configuration completeness and queries `GET {base_url}/health`
-    without leaking `WHATSAPP_GATEWAY_TOKEN`, `WHATSAPP_INSTANCE_ID`, or `WHATSAPP_CHANNEL_JID`.
-    """
-    token = _whatsapp_token()
-    channel_jid = _default_channel_jid()
-    configured = bool(token and channel_jid)
-
-    if not configured:
-        missing = []
-        if not token:
-            missing.append("WHATSAPP_GATEWAY_TOKEN")
-        if not channel_jid:
-            missing.append("WHATSAPP_CHANNEL_JID")
-        return {
-            "configured": False,
-            "authorized": True,
-            "connected": False,
-            "missing_keys": missing,
-        }
-
-    base_url = _whatsapp_base_url()
-    connected = False
-    try:
-        resp = requests.get(
-            f"{base_url}/health",
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/json",
-            },
-            timeout=10,
-        )
-        if 200 <= resp.status_code < 300:
-            try:
-                data = resp.json() if resp.content else {}
-            except ValueError:
-                data = {}
-            if isinstance(data, dict):
-                st = data.get("status")
-                if isinstance(st, dict):
-                    st_text = str(st.get("text") or "").strip().upper()
-                    st_code = st.get("code")
-                    if st_text:
-                        connected = st_text not in (
-                            "INIT", "QR", "LOGOUT", "STOP", "ERROR", "DISCONNECTED", "SYNC_ERROR"
-                        )
-                    elif st_code is not None:
-                        connected = str(st_code) in ("4", "AUTH", "READY")
-                    else:
-                        connected = True
-                elif isinstance(st, str):
-                    connected = st.strip().upper() not in (
-                        "INIT", "QR", "LOGOUT", "STOP", "ERROR", "DISCONNECTED"
-                    )
-                elif "connected" in data:
-                    connected = bool(data.get("connected"))
-                else:
-                    connected = True
-            else:
-                connected = True
-    except requests.RequestException:
-        connected = False
-
+    """Returns ready state for saving posts onto `/api/webhook/content`."""
     return {
         "configured": True,
         "authorized": True,
-        "connected": connected,
+        "connected": True,
+        "provider": "website_webhook",
+        "channelState": "WEBHOOK_READY",
+        "webhookPath": WEBSITE_WEBHOOK_PATH,
+        "secretConfigured": is_website_webhook_secret_configured(),
     }
 
 
-def _extract_message_id(resp_data: Any) -> str:
-    if not isinstance(resp_data, dict):
-        return ""
-    sent_msg = resp_data.get("sent_message")
-    msg_obj = resp_data.get("message")
-    if isinstance(sent_msg, dict) and sent_msg.get("id"):
-        return str(sent_msg["id"]).strip()
-    if isinstance(msg_obj, dict) and msg_obj.get("id"):
-        return str(msg_obj["id"]).strip()
-    if resp_data.get("id"):
-        return str(resp_data["id"]).strip()
-    return ""
-
-
-def _parse_retry_after(resp: requests.Response, default_sec: float = 1.0) -> float:
-    raw = (resp.headers or {}).get("Retry-After") or (resp.headers or {}).get("retry-after") or ""
-    try:
-        val = float(str(raw).strip())
-        if 0.1 <= val <= 2.0:
-            return val
-        if val > 2.0:
-            return 2.0
-    except (TypeError, ValueError):
-        pass
-    return default_sec
-
-
-def publish_whatsapp_channel_video(
-    *,
-    video_url: str,
-    caption: str = "",
-    profile_id: Optional[str] = None,
-    script_text: str = "",
-    title: str = "",
-    _skip_post_record: bool = False,
-) -> Dict[str, Any]:
-    """
-    Validates a caller-owned Cloudflare R2 9:16 MP4 (`< 16 MB`) and broadcasts it
-    strictly to server-configured WHATSAPP_CHANNEL_JID (`@newsletter`) via Whapi.Cloud.
-    NEVER exposes WHATSAPP_GATEWAY_TOKEN, WHATSAPP_INSTANCE_ID, or WHATSAPP_CHANNEL_JID.
-    """
-    token = _whatsapp_token()
-    target_jid = resolve_target_channel_jid()
-    if not token or not target_jid:
-        raise WhatsAppConfigError(
-            "WhatsApp Channel publishing is not configured on this server."
-        )
-
-    if not _NEWSLETTER_JID_RE.fullmatch(target_jid):
-        raise WhatsAppConfigError("Server WhatsApp channel configuration is invalid.")
-
+def _validate_video_r2_asset(video_url: str, profile_id: Optional[str]) -> str:
     clean_video_url = (video_url or "").strip()
+    if not clean_video_url:
+        raise ValueError("videoUrl is required for WhatsApp video publishing.")
+
     ok, status_code, reason = validate_user_owned_r2_url(
         clean_video_url,
         user_id=profile_id,
@@ -229,7 +125,7 @@ def publish_whatsapp_channel_video(
         head_resp = requests.head(clean_video_url, timeout=12, allow_redirects=False)
     except requests.RequestException as exc:
         raise WhatsAppGatewayError(
-            f"Could not verify staged R2 MP4 before WhatsApp broadcast: {_redact_secret(str(exc), token)}",
+            f"Could not verify staged R2 MP4 before saving to Website Webhook: {redact_sensitive_text(str(exc))}",
             status_code=502,
         ) from exc
 
@@ -250,168 +146,28 @@ def publish_whatsapp_channel_video(
                 f"Video size ({size_mb:.1f} MB) exceeds WhatsApp Channel's 16 MB limit."
             )
 
-    clean_caption = (caption or "").strip()[:4096]
-    base_url = _whatsapp_base_url()
-    endpoint = f"{base_url}/messages/video"
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
-    body = {
-        "to": target_jid,
-        "media": clean_video_url,
-        "mime_type": "video/mp4",
-        "width": 1080,
-        "height": 1920,
-        "caption": clean_caption,
-    }
-
-    resp: Optional[requests.Response] = None
-    for attempt in range(2):
-        try:
-            resp = requests.post(endpoint, headers=headers, json=body, timeout=30)
-        except requests.RequestException as exc:
-            if attempt == 0:
-                time.sleep(0.5)
-                continue
-            raise WhatsAppGatewayError(
-                f"WhatsApp gateway request failed: {_redact_secret(str(exc), token)}",
-                status_code=502,
-            ) from exc
-
-        if resp.status_code == 429 and attempt == 0:
-            time.sleep(_parse_retry_after(resp, default_sec=1.0))
-            continue
-        break
-
-    assert resp is not None
-    if resp.status_code == 429:
-        retry_hdr = (resp.headers or {}).get("Retry-After") or (resp.headers or {}).get("retry-after")
-        retry_sec: Optional[int] = None
-        try:
-            retry_sec = int(float(str(retry_hdr).strip())) if retry_hdr else None
-        except (TypeError, ValueError):
-            retry_sec = None
-        raise WhatsAppRateLimitError(
-            "WhatsApp gateway rate-limited (HTTP 429). Please retry in a few seconds.",
-            retry_after=retry_sec,
-        )
-
-    if resp.status_code >= 400:
-        err_msg = ""
-        try:
-            err_json = resp.json() if resp.content else {}
-            if isinstance(err_json, dict):
-                err_obj = err_json.get("error")
-                if isinstance(err_obj, dict) and err_obj.get("message"):
-                    err_msg = str(err_obj["message"])
-                elif err_json.get("message"):
-                    err_msg = str(err_json["message"])
-        except ValueError:
-            err_msg = ""
-        if not err_msg:
-            err_msg = (resp.text or "").strip()[:200] or f"Gateway returned HTTP {resp.status_code}."
-        raise WhatsAppGatewayError(
-            f"WhatsApp gateway error (HTTP {resp.status_code}): {_redact_secret(err_msg, token)}",
-            status_code=502,
-        )
-
-    try:
-        resp_data = resp.json() if resp.content else {}
-    except ValueError:
-        resp_data = {}
-
-    message_id = _extract_message_id(resp_data)
-
-    if profile_id and not _skip_post_record:
-        try:
-            save_post_record(
-                user_id=profile_id,
-                title=(title or "Mehfil WhatsApp Broadcast")[:80],
-                script_text=script_text or clean_caption,
-                caption=clean_caption,
-                hashtags="",
-                media_type="REELS",
-                media_url=clean_video_url,
-                status="published",
-                ig_media_id=f"wa:{message_id or 'broadcast'}",
-                permalink=None,
-            )
-        except Exception as exc:
-            _log.warning("WhatsApp video post history save skipped: %s", redact_sensitive_text(str(exc)))
-
-    return {
-        "ok": True,
-        "success": True,
-        "broadcastTarget": "WhatsApp Channel",
-        "messageId": message_id,
-    }
+    return clean_video_url
 
 
-def _whapi_post_with_retry(
+def publish_whatsapp_channel_video(
     *,
-    endpoint: str,
-    headers: Dict[str, str],
-    body: Dict[str, Any],
-    token: str,
-    max_attempts: int = 3,
+    video_url: str,
+    caption: str = "",
+    profile_id: Optional[str] = None,
+    script_text: str = "",
+    title: str = "",
+    _skip_post_record: bool = False,
 ) -> Dict[str, Any]:
-    resp: Optional[requests.Response] = None
-    for attempt in range(max_attempts):
-        try:
-            resp = requests.post(endpoint, headers=headers, json=body, timeout=30)
-        except requests.RequestException as exc:
-            if attempt < max_attempts - 1:
-                time.sleep(0.5 * (2 ** attempt))
-                continue
-            raise WhatsAppGatewayError(
-                f"WhatsApp gateway request failed: {_redact_secret(str(exc), token)}",
-                status_code=502,
-            ) from exc
-
-        if resp.status_code == 429 and attempt < max_attempts - 1:
-            default_wait = 1.0 * (2 ** attempt)
-            time.sleep(_parse_retry_after(resp, default_sec=default_wait))
-            continue
-        break
-
-    assert resp is not None
-    if resp.status_code == 429:
-        retry_hdr = (resp.headers or {}).get("Retry-After") or (resp.headers or {}).get("retry-after")
-        retry_sec: Optional[int] = None
-        try:
-            retry_sec = int(float(str(retry_hdr).strip())) if retry_hdr else None
-        except (TypeError, ValueError):
-            retry_sec = None
-        raise WhatsAppRateLimitError(
-            "WhatsApp gateway rate-limited (HTTP 429). Please retry in a few seconds.",
-            retry_after=retry_sec,
-        )
-
-    if resp.status_code >= 400:
-        err_msg = ""
-        try:
-            err_json = resp.json() if resp.content else {}
-            if isinstance(err_json, dict):
-                err_obj = err_json.get("error")
-                if isinstance(err_obj, dict) and err_obj.get("message"):
-                    err_msg = str(err_obj["message"])
-                elif err_json.get("message"):
-                    err_msg = str(err_json["message"])
-        except ValueError:
-            err_msg = ""
-        if not err_msg:
-            err_msg = (resp.text or "").strip()[:200] or f"Gateway returned HTTP {resp.status_code}."
-        raise WhatsAppGatewayError(
-            f"WhatsApp gateway error (HTTP {resp.status_code}): {_redact_secret(err_msg, token)}",
-            status_code=502,
-        )
-
-    try:
-        return resp.json() if resp.content else {}
-    except ValueError:
-        return {}
+    """Saves a verified R2 9:16 MP4 Reel onto the `/api/webhook/content` feed."""
+    return publish_whatsapp_channel_growth(
+        broadcast_format="video_only",
+        video_url=video_url,
+        caption=caption,
+        profile_id=profile_id,
+        script_text=script_text,
+        title=title,
+        _skip_post_record=_skip_post_record,
+    )
 
 
 def publish_whatsapp_channel_growth(
@@ -429,12 +185,8 @@ def publish_whatsapp_channel_growth(
     _skip_post_record: bool = False,
 ) -> Dict[str, Any]:
     """
-    Broadcasts WhatsApp Channel content in the chosen Growth Engine format:
-      - 'status_image_text': 1080x1920 JPEG via /messages/image + copy-paste poem via /messages/text
-      - 'video_text': <16MB MP4 via /messages/video + copy-paste poem via /messages/text
-      - 'image_only': 1080x1920 JPEG via /messages/image
-      - 'video_only': <16MB MP4 via /messages/video
-    All media URLs must belong strictly to caller-owned Cloudflare R2 prefix.
+    Validates owner R2 media & publishes the item into the website's
+    `/api/webhook/content` feed so Make.com can pull/use it directly.
     """
     fmt = (broadcast_format or "video_only").strip().lower()
     format_aliases = {
@@ -442,109 +194,144 @@ def publish_whatsapp_channel_growth(
         "video_and_text": "video_text",
     }
     fmt = format_aliases.get(fmt, fmt)
-    if fmt == "video_only":
-        return publish_whatsapp_channel_video(
-            video_url=video_url,
-            caption=caption,
-            profile_id=profile_id,
-            script_text=script_text,
-            title=title,
-        )
+    if fmt not in ("status_image_text", "video_text", "image_only", "video_only"):
+        raise ValueError(f"Unsupported WhatsApp broadcast_format '{fmt}'.")
 
-    token = _whatsapp_token()
-    target_jid = resolve_target_channel_jid()
-    if not token or not target_jid:
-        raise WhatsAppConfigError("WhatsApp Channel publishing is not configured on this server.")
-    if not _NEWSLETTER_JID_RE.fullmatch(target_jid):
-        raise WhatsAppConfigError("Server WhatsApp channel configuration is invalid.")
-
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
-    base_url = _whatsapp_base_url()
-
-    primary_msg_id = ""
-    text_msg_id = ""
-    used_media_url = ""
+    clean_video_url = ""
+    clean_img_url = ""
+    primary_media_url = ""
+    media_type = "video"
 
     if fmt in ("status_image_text", "image_only"):
-        clean_img = (image_url or "").strip()
-        if not clean_img:
+        clean_img_url = (image_url or "").strip()
+        if not clean_img_url:
             raise ValueError("imageUrl is required for HD Status Image broadcast.")
-        ok, sc, reason = validate_user_owned_r2_url(clean_img, user_id=profile_id, allow_local_offline=False)
+        ok, sc, reason = validate_user_owned_r2_url(clean_img_url, user_id=profile_id, allow_local_offline=False)
         if not ok:
             if sc == 403:
                 raise PermissionError(reason)
             raise ValueError(reason)
-        img_resp = _whapi_post_with_retry(
-            endpoint=f"{base_url}/messages/image",
-            headers=headers,
-            body={
-                "to": target_jid,
-                "media": clean_img,
-                "mime_type": "image/jpeg",
-                "caption": (caption or "").strip()[:1024],
-            },
-            token=token,
-        )
-        primary_msg_id = _extract_message_id(img_resp)
-        used_media_url = clean_img
-    elif fmt == "video_text":
-        vid_res = publish_whatsapp_channel_video(
-            video_url=video_url,
-            caption=caption,
-            profile_id=profile_id,
-            script_text=script_text,
-            title=title,
-            _skip_post_record=True,
-        )
-        primary_msg_id = str(vid_res.get("messageId") or "")
-        used_media_url = (video_url or "").strip()
+        primary_media_url = clean_img_url
+        media_type = "image"
+        if (video_url or "").strip():
+            ok_v, _, _ = validate_user_owned_r2_url(video_url.strip(), user_id=profile_id, allow_local_offline=False)
+            if ok_v:
+                clean_video_url = video_url.strip()
     else:
-        raise ValueError(f"Unsupported WhatsApp broadcast_format '{fmt}'.")
+        clean_video_url = _validate_video_r2_asset(video_url, profile_id)
+        primary_media_url = clean_video_url
+        media_type = "video"
+        if (image_url or "").strip():
+            ok_i, _, _ = validate_user_owned_r2_url(image_url.strip(), user_id=profile_id, allow_local_offline=False)
+            if ok_i:
+                clean_img_url = image_url.strip()
 
-    if fmt in ("status_image_text", "video_text"):
-        copy_body = (status_text or script_text or caption or "").strip()
-        if copy_body:
-            if "Mehfil Voice Studio" not in copy_body:
-                copy_body = f"{copy_body}\n\n— Mehfil Voice Studio"
-            txt_resp = _whapi_post_with_retry(
-                endpoint=f"{base_url}/messages/text",
-                headers=headers,
-                body={
-                    "to": target_jid,
-                    "body": copy_body[:4096],
-                },
-                token=token,
-            )
-            text_msg_id = _extract_message_id(txt_resp)
+    clean_caption = (caption or "").strip()[:4096]
+    copy_body = (status_text or script_text or clean_caption or "").strip()
+    if fmt in ("status_image_text", "video_text") and copy_body and "Mehfil Voice Studio" not in copy_body:
+        copy_body = f"{copy_body}\n\n— Mehfil Voice Studio"
 
+    wa_share_url = f"https://wa.me/?text={quote(copy_body[:2048])}" if copy_body else ""
+    entry_id = f"wa-webhook:{uuid.uuid4().hex[:12]}"
+
+    merged_meta = dict(challenge_meta or {})
+    merged_meta["webhook_payload"] = {
+        "broadcast_format": fmt,
+        "video_url": clean_video_url,
+        "image_url": clean_img_url,
+        "media_type": media_type,
+        "status_text": copy_body[:4096],
+        "whatsapp_share_url": wa_share_url,
+    }
+
+    saved_id = entry_id
     if profile_id and not _skip_post_record:
-        try:
-            save_post_record(
-                user_id=profile_id,
-                title=(title or "Mehfil WhatsApp Broadcast")[:80],
-                script_text=script_text or status_text or caption,
-                caption=caption or status_text,
-                hashtags="",
-                media_type="CARD" if "image" in fmt else "REELS",
-                media_url=used_media_url,
-                status="published",
-                ig_media_id=f"wa:{primary_msg_id or text_msg_id or 'broadcast'}",
-                permalink=None,
-                bucket=bucket,
-                challenge_meta=challenge_meta,
-            )
-        except Exception as exc:
-            _log.warning("WhatsApp broadcast post history save skipped: %s", redact_sensitive_text(str(exc)))
+        saved = save_post_record(
+            user_id=profile_id,
+            title=(title or "Mehfil Shayari Broadcast")[:80],
+            script_text=script_text or copy_body or clean_caption,
+            caption=clean_caption or copy_body,
+            hashtags="",
+            media_type="CARD" if media_type == "image" else "REELS",
+            media_url=primary_media_url,
+            status="published",
+            ig_media_id=entry_id,
+            permalink=None,
+            bucket=bucket,
+            challenge_meta=merged_meta,
+        )
+        saved_id = str(saved.get("id") or entry_id)
 
     return {
         "ok": True,
         "success": True,
-        "broadcastTarget": "WhatsApp Channel",
+        "provider": "website_webhook",
+        "broadcastTarget": "Website Webhook",
         "broadcastFormat": fmt,
-        "messageId": primary_msg_id,
-        "textMessageId": text_msg_id,
+        "webhookPath": WEBSITE_WEBHOOK_PATH,
+        "messageId": saved_id,
+        "shareUrl": wa_share_url,
+    }
+
+
+def _normalize_webhook_item(row: Dict[str, Any]) -> Dict[str, Any]:
+    meta = row.get("challenge_meta") if isinstance(row.get("challenge_meta"), dict) else {}
+    wp = meta.get("webhook_payload") if isinstance(meta.get("webhook_payload"), dict) else {}
+
+    media_url = str(row.get("media_url") or "").strip()
+    raw_type = str(row.get("media_type") or "").strip().upper()
+    resolved_type = str(wp.get("media_type") or ("image" if raw_type in ("CARD", "IMAGE", "PHOTO") else "video")).lower()
+
+    video_url = str(wp.get("video_url") or (media_url if resolved_type == "video" else "")).strip()
+    image_url = str(wp.get("image_url") or (media_url if resolved_type == "image" else "")).strip()
+    script_text = str(row.get("script_text") or "").strip()
+    caption = str(row.get("caption") or "").strip()
+    status_text = str(wp.get("status_text") or script_text or caption).strip()
+    if status_text and "Mehfil Voice Studio" not in status_text:
+        status_text = f"{status_text}\n\n— Mehfil Voice Studio"
+    wa_share_url = str(wp.get("whatsapp_share_url") or (f"https://wa.me/?text={quote(status_text[:2048])}" if status_text else "")).strip()
+
+    return {
+        "id": str(row.get("id") or ""),
+        "event": "mehfil.whatsapp.publish",
+        "title": str(row.get("title") or "Mehfil Shayari"),
+        "broadcast_format": str(wp.get("broadcast_format") or ("status_image_text" if resolved_type == "image" else "video_text")),
+        "script_text": script_text,
+        "caption": caption,
+        "hashtags": str(row.get("hashtags") or ""),
+        "status_text": status_text,
+        "whatsapp_share_url": wa_share_url,
+        "media_type": resolved_type,
+        "media_url": media_url or video_url or image_url,
+        "video_url": video_url,
+        "image_url": image_url,
+        "bucket": str(row.get("bucket") or ""),
+        "follower_handle": str(meta.get("follower_handle") or ""),
+        "challenge_word": str(meta.get("challenge_word") or ""),
+        "permalink": str(row.get("permalink") or ""),
+        "published_at": str(row.get("published_at") or row.get("created_at") or ""),
+        "created_at": str(row.get("created_at") or ""),
+    }
+
+
+def build_website_webhook_response(*, limit: int = 10, since: str = "") -> Dict[str, Any]:
+    """Builds the clean JSON feed payload served at `/api/webhook/content`."""
+    allowed_emails, allowed_ig = parse_owner_allowlists()
+    allow_all_local = not is_production_auth_enforced() and not (allowed_emails or allowed_ig)
+    rows = list_webhook_feed_posts(
+        allowed_emails=allowed_emails,
+        allowed_ig=allowed_ig,
+        limit=limit,
+        since=since,
+        allow_all_local=allow_all_local,
+    )
+    items: List[Dict[str, Any]] = [_normalize_webhook_item(r) for r in rows]
+    return {
+        "ok": True,
+        "source": "Mehfil Voice Studio",
+        "webhook": WEBSITE_WEBHOOK_PATH,
+        "count": len(items),
+        "latest": items[0] if items else None,
+        "items": items,
+        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }

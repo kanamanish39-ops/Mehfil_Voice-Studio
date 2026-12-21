@@ -39,6 +39,7 @@ EXPECTED_PATHS = {
     "/api/youtube/publish",
     "/api/whatsapp/status",
     "/api/whatsapp/publish",
+    "/api/webhook/content",
     "/api/facebook/status",
     "/api/facebook/publish",
     "/api/media/stage-card",
@@ -72,9 +73,7 @@ def test_auth_owner_csrf_and_headers():
         "VERCEL_REGION": "bom1",
         "OWNER_ALLOWED_IG_USERNAMES": "mehfilvoicestudio",
         "TOKEN_ENCRYPTION_KEY": "a" * 64,
-        "WHATSAPP_GATEWAY_TOKEN": "super-secret-wa-token",
-        "WHATSAPP_INSTANCE_ID": "INST-12345",
-        "WHATSAPP_CHANNEL_JID": "120363411180493636@newsletter",
+        "WEBSITE_WEBHOOK_SECRET": "super-secret-website-webhook-token",
     }
     with patch.dict(os.environ, prod_env, clear=False):
         with TestClient(app_main.app) as client:
@@ -96,7 +95,7 @@ def test_auth_owner_csrf_and_headers():
             # /api/whatsapp/status (unauth -> zero JID / token / instance leak)
             wa = client.get("/api/whatsapp/status")
             assert wa.status_code in (200, 401, 403)
-            for secret in ("super-secret-wa-token", "INST-12345", "120363411180493636@newsletter"):
+            for secret in ("super-secret-website-webhook-token",):
                 assert secret not in wa.text, f"Secret leaked in /api/whatsapp/status: {secret}"
             assert "no-store" in wa.headers.get("cache-control", "")
 
@@ -132,12 +131,112 @@ def test_auth_owner_csrf_and_headers():
             assert client.get("/terms").status_code == 200
 
 
+def test_website_webhook_content_endpoint_and_publish():
+    from backend.services import whatsapp_service as ws
+
+    # 1. Fail-closed on hosted Vercel when WEBSITE_WEBHOOK_SECRET is missing
+    no_secret_env = {
+        "VERCEL": "1",
+        "VERCEL_REGION": "bom1",
+        "OWNER_ALLOWED_IG_USERNAMES": "mehfilvoicestudio",
+        "WEBSITE_WEBHOOK_SECRET": "",
+        "WHATSAPP_WEBHOOK_SECRET": "",
+    }
+    with patch.dict(os.environ, no_secret_env, clear=False):
+        with TestClient(app_main.app) as client:
+            r_unconf = client.get("/api/webhook/content")
+            assert r_unconf.status_code == 503
+            assert "no-store" in r_unconf.headers.get("cache-control", "")
+
+    # 2. Enforce constant-time WEBSITE_WEBHOOK_SECRET + serve normalized feed without leaking secrets or user_id
+    prod_wh_env = {
+        "VERCEL": "1",
+        "VERCEL_REGION": "bom1",
+        "OWNER_ALLOWED_IG_USERNAMES": "mehfilvoicestudio",
+        "WEBSITE_WEBHOOK_SECRET": "wh-live-secret-9988",
+        "R2_PUBLIC_BASE_URL": "https://media.mehfilvoicestudio.com",
+    }
+    sample_row = {
+        "id": "post-101",
+        "user_id": "secret-internal-uuid",
+        "title": "Khamoshi",
+        "script_text": "Khamoshi mein bhi ek ghazal",
+        "caption": "Khamoshi mein bhi ek ghazal #shayari",
+        "hashtags": "#shayari",
+        "media_type": "CARD",
+        "media_url": "https://media.mehfilvoicestudio.com/users/owner/card.jpg",
+        "published_at": "2026-12-21T14:30:00Z",
+        "created_at": "2026-12-21T14:30:00Z",
+        "bucket": "raat_ke_alfaaz",
+        "challenge_meta": {
+            "webhook_payload": {
+                "broadcast_format": "status_image_text",
+                "image_url": "https://media.mehfilvoicestudio.com/users/owner/card.jpg",
+                "media_type": "image",
+                "status_text": "Khamoshi mein bhi ek ghazal\n\n— Mehfil Voice Studio",
+                "whatsapp_share_url": "https://wa.me/?text=Khamoshi",
+            }
+        },
+    }
+    with patch.dict(os.environ, prod_wh_env, clear=False):
+        with TestClient(app_main.app) as client:
+            r_no = client.get("/api/webhook/content")
+            assert r_no.status_code == 401
+            r_bad = client.get("/api/webhook/content", headers={"x-webhook-secret": "wrong"})
+            assert r_bad.status_code == 401
+
+            with patch("backend.services.whatsapp_service.list_webhook_feed_posts", return_value=[sample_row]):
+                r_ok = client.get(
+                    "/api/webhook/content",
+                    headers={"Authorization": "Bearer wh-live-secret-9988"},
+                )
+                assert r_ok.status_code == 200
+                assert "no-store" in r_ok.headers.get("cache-control", "")
+                body = r_ok.json()
+                assert body["ok"] is True
+                assert body["count"] == 1
+                assert body["latest"]["title"] == "Khamoshi"
+                assert body["latest"]["image_url"].endswith("card.jpg")
+                assert "secret-internal-uuid" not in r_ok.text
+                assert "wh-live-secret-9988" not in r_ok.text
+
+                r_post = client.post(
+                    "/api/webhook/content",
+                    headers={"x-webhook-secret": "wh-live-secret-9988"},
+                    json={"limit": 5},
+                )
+                assert r_post.status_code == 200
+                assert r_post.json()["count"] == 1
+
+    # 3. Direct website-webhook queueing saves post record with zero external Make/Whapi calls
+    with (
+        patch("backend.services.whatsapp_service.validate_user_owned_r2_url", return_value=(True, 200, "ok")),
+        patch("backend.services.whatsapp_service.save_post_record", return_value={"id": "saved-wa-1"}) as mock_save,
+    ):
+        pub = ws.publish_whatsapp_channel_growth(
+            broadcast_format="status_image_and_text",
+            image_url="https://media.mehfilvoicestudio.com/users/owner/card.jpg",
+            caption="Mehfil Shayeri",
+            status_text="Khamoshi mein ek ghazal",
+            profile_id="owner-test",
+            script_text="Khamoshi mein ek ghazal",
+            title="Khamoshi",
+        )
+        assert pub["ok"] is True
+        assert pub["provider"] == "website_webhook"
+        assert pub["webhookPath"] == "/api/webhook/content"
+        assert pub["messageId"] == "saved-wa-1"
+        assert mock_save.called
+
+
 def run_all():
     test_all_routes_mounted()
     print("PASS test_all_routes_mounted")
     test_auth_owner_csrf_and_headers()
     print("PASS test_auth_owner_csrf_and_headers")
-    print("\nALL 2/2 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
+    test_website_webhook_content_endpoint_and_publish()
+    print("PASS test_website_webhook_content_endpoint_and_publish")
+    print("\nALL 3/3 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
 
 
 if __name__ == "__main__":
