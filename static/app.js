@@ -3145,12 +3145,13 @@ async function previewIntroStoryVoice1() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || `Preview failed (HTTP ${res.status})`);
-    const url = data.sample_url || data.audio_url;
+    const url = _resolvePlayableAudioSrc(data, "intro");
+    const fallbackUrl = data.r2_audio_url || data.sample_url || data.audio_url || "";
     if (audioEl && url) {
       if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("intro");
-      audioEl.src = `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
+      _setAudioSrcSafe(audioEl, url);
       audioEl.classList.remove("hidden");
-      await audioEl.play().catch(() => {});
+      await _playAudioWithFallback(audioEl, fallbackUrl).catch(() => {});
     }
   } catch (err) {
     showErrorToast(err.message || "Intro preview failed.");
@@ -3204,6 +3205,62 @@ function setContentMode(mode) {
 }
 window.setContentMode = setContentMode;
 
+const _mehfilBlobUrlSlots = Object.create(null);
+
+function _resolvePlayableAudioSrc(data, slot = "main") {
+  if (!data || typeof data !== "object") return "";
+  if (_mehfilBlobUrlSlots[slot]) {
+    try { URL.revokeObjectURL(_mehfilBlobUrlSlots[slot]); } catch {}
+    delete _mehfilBlobUrlSlots[slot];
+  }
+  const dataUrl = String(data.audio_data_url || "").trim();
+  if (dataUrl.startsWith("data:audio/")) {
+    const commaIdx = dataUrl.indexOf(",");
+    if (commaIdx > 0) {
+      try {
+        const mimeMatch = dataUrl.slice(5, commaIdx).split(";")[0] || "audio/mpeg";
+        const bin = atob(dataUrl.slice(commaIdx + 1));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+        const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mimeMatch }));
+        _mehfilBlobUrlSlots[slot] = blobUrl;
+        return blobUrl;
+      } catch {
+        return dataUrl;
+      }
+    }
+    return dataUrl;
+  }
+  return String(data.sample_url || data.audio_url || data.r2_audio_url || "").trim();
+}
+
+function _setAudioSrcSafe(audioEl, rawUrl) {
+  if (!audioEl || !rawUrl) return;
+  const s = String(rawUrl).trim();
+  if (s.startsWith("blob:") || s.startsWith("data:")) {
+    audioEl.src = s;
+  } else {
+    const joiner = s.includes("?") ? "&" : "?";
+    audioEl.src = `${s}${joiner}t=${Date.now()}`;
+  }
+  if (typeof audioEl.load === "function") audioEl.load();
+}
+
+async function _playAudioWithFallback(audioEl, fallbackUrl) {
+  if (!audioEl) return;
+  try {
+    await audioEl.play();
+  } catch (err) {
+    const fb = String(fallbackUrl || "").trim();
+    if (fb && audioEl.src !== fb && !String(audioEl.src || "").startsWith(fb)) {
+      _setAudioSrcSafe(audioEl, fb);
+      await audioEl.play();
+      return;
+    }
+    throw err;
+  }
+}
+
 function applyRecitationResultToOutputs({
   data,
   scriptToRecite,
@@ -3217,7 +3274,8 @@ function applyRecitationResultToOutputs({
   introState,
   isSample = false
 }) {
-  const resultUrl = data.audio_url || data.sample_url || "";
+  const resultUrl = data.audio_url || data.sample_url || data.r2_audio_url || "";
+  const playableSrc = _resolvePlayableAudioSrc(data, "main") || resultUrl;
   currentAudioUrl = resultUrl;
   currentAudioR2Url = data.r2_audio_url || "";
   currentRecitedText = scriptToRecite;
@@ -3236,10 +3294,8 @@ function applyRecitationResultToOutputs({
   if (stageVideo) stageVideo.removeAttribute("src");
 
   const audioPlayer = document.getElementById("audioPlayer");
-  if (audioPlayer && resultUrl) {
-    const urlJoin = resultUrl.includes("?") ? "&" : "?";
-    audioPlayer.src = `${resultUrl}${urlJoin}t=${Date.now()}`;
-    audioPlayer.load();
+  if (audioPlayer && playableSrc) {
+    _setAudioSrcSafe(audioPlayer, playableSrc);
   }
 
   const outputCard = document.getElementById("outputCard");
@@ -3505,7 +3561,7 @@ async function generateSpeech(bypassCache = true) {
     if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("main");
     const audioPlayer = document.getElementById("audioPlayer");
     if (audioPlayer) {
-      audioPlayer.play().catch(e => console.log("Auto-play prevented by browser policy:", e));
+      _playAudioWithFallback(audioPlayer, data.r2_audio_url || data.audio_url || "").catch(e => console.log("Auto-play prevented by browser policy:", e));
     }
 
   } catch (err) {
@@ -3888,7 +3944,8 @@ async function sampleRecitation() {
     }
 
     const data = await res.json();
-    const sampleUrl = data.sample_url || data.audio_url;
+    const samplePlayableSrc = _resolvePlayableAudioSrc(data, "sample") || data.sample_url || data.audio_url || data.r2_audio_url || "";
+    const sampleFallbackUrl = data.r2_audio_url || data.sample_url || data.audio_url || "";
 
     // Populate ALL studio outputs (Audio, Download MP3, Stage/Reel Preview, Publish) cleanly
     applyRecitationResultToOutputs({
@@ -3933,8 +3990,7 @@ async function sampleRecitation() {
     }
     quickSampleAudioObj = audio;
 
-    const urlJoin = sampleUrl.includes("?") ? "&" : "?";
-    audio.src = `${sampleUrl}${urlJoin}t=${Date.now()}`;
+    _setAudioSrcSafe(audio, samplePlayableSrc);
     audio.ontimeupdate = () => {
       if (timeEl && audio.duration) {
         timeEl.innerText = `${formatSeconds(audio.currentTime)} / ${formatSeconds(audio.duration)}`;
@@ -3952,7 +4008,7 @@ async function sampleRecitation() {
 
     try {
       if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("sample");
-      await audio.play();
+      await _playAudioWithFallback(audio, sampleFallbackUrl);
       if (playIcon) playIcon.innerText = "⏸";
       showFavToast(
         isDualSample

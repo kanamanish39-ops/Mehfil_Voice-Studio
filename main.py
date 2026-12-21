@@ -2,10 +2,12 @@ import os
 import re
 import time
 import asyncio
+import base64
 from email.parser import BytesParser
 from email.policy import default as email_default_policy
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, Query
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
@@ -174,16 +176,124 @@ async def apply_cache_and_security_headers(request: Request, call_next):
         response.headers["Cache-Control"] = "public, max-age=3600, stale-while-revalidate=86400"
     return response
 
-# Serve dynamically generated audio/video outputs from OUTPUT_STATIC_DIR (/tmp on Vercel, static/output locally)
-@app.get("/static/output/{filename}")
-async def serve_generated_output(filename: str):
+def _build_ranged_media_response(
+    raw_bytes: bytes,
+    *,
+    media_type: str,
+    range_header: Optional[str] = None,
+    download_filename: Optional[str] = None,
+) -> Response:
+    total = len(raw_bytes)
+    headers: Dict[str, str] = {"Accept-Ranges": "bytes"}
+    if download_filename:
+        headers["Content-Disposition"] = f'attachment; filename="{download_filename}"'
+
+    rng = (range_header or "").strip()
+    if rng.lower().startswith("bytes=") and total > 0:
+        spec = rng[6:].split(",", 1)[0].strip()
+        if "-" in spec:
+            s_part, e_part = spec.split("-", 1)
+            try:
+                if not s_part and e_part:
+                    suffix = int(e_part)
+                    if suffix <= 0:
+                        return Response(status_code=416, headers={"Content-Range": f"bytes */{total}"})
+                    start = max(0, total - suffix)
+                    end = total - 1
+                else:
+                    start = int(s_part)
+                    end = int(e_part) if e_part else total - 1
+                    if end >= total:
+                        end = total - 1
+                if start < 0 or start > end or start >= total:
+                    return Response(status_code=416, headers={"Content-Range": f"bytes */{total}"})
+                chunk = raw_bytes[start:end + 1]
+                headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+                headers["Content-Length"] = str(len(chunk))
+                return Response(content=chunk, status_code=206, media_type=media_type, headers=headers)
+            except ValueError:
+                pass
+
+    headers["Content-Length"] = str(total)
+    return Response(content=raw_bytes, status_code=200, media_type=media_type, headers=headers)
+
+
+async def _serve_local_or_r2_media(
+    filename: str,
+    *,
+    request: Request,
+    local_candidates: List[Path],
+    rt: Optional[str],
+    as_attachment: bool = False,
+    out_filename: Optional[str] = None,
+    not_found_detail: str = "Generated media not found",
+) -> Response:
     if not re.match(r"^[A-Za-z0-9_.\-]+$", filename) or ".." in filename:
         raise HTTPException(status_code=400, detail="Invalid filename")
-    target = OUTPUT_STATIC_DIR / filename
-    if not target.is_file():
-        raise HTTPException(status_code=404, detail="Generated media not found")
-    media_type = "video/mp4" if filename.lower().endswith(".mp4") else "audio/mpeg"
-    return FileResponse(str(target), media_type=media_type)
+
+    safe_filename = Path(filename).name
+    target = next((c for c in local_candidates if c.is_file()), None)
+    ext = Path(safe_filename).suffix.lower()
+    if ext == ".mp4":
+        media_type = "video/mp4"
+    elif ext == ".png":
+        media_type = "image/png"
+    elif ext in (".jpg", ".jpeg"):
+        media_type = "image/jpeg"
+    else:
+        media_type = "audio/mpeg"
+
+    if target is not None:
+        if as_attachment and out_filename:
+            return FileResponse(path=str(target), media_type=media_type, filename=out_filename)
+        return FileResponse(str(target), media_type=media_type)
+
+    # Cross-container serverless fallback: resolve sealed R2 object via rt token or caller session
+    from backend.services.r2_storage import download_media_bytes_by_key, is_r2_configured, opaque_user_hash
+    if is_r2_configured():
+        r2_key: Optional[str] = None
+        if rt:
+            from backend.services.crypto_service import unseal_json_gcm
+            tok = unseal_json_gcm(rt, expected_purpose="media_stream", check_exp=True)
+            if isinstance(tok, dict) and tok.get("f") == safe_filename:
+                cand_key = str(tok.get("k") or "").strip().lstrip("/")
+                if cand_key.startswith("users/") and ".." not in cand_key:
+                    r2_key = cand_key
+        if not r2_key:
+            sess = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=False)
+            sess_uid = str((sess or {}).get("profile_id") or "").strip()
+            if sess_uid:
+                r2_key = f"users/{opaque_user_hash(sess_uid)}/{safe_filename}"
+
+        if r2_key:
+            try:
+                raw_bytes = await asyncio.to_thread(download_media_bytes_by_key, r2_key)
+                if raw_bytes:
+                    return _build_ranged_media_response(
+                        raw_bytes,
+                        media_type=media_type,
+                        range_header=request.headers.get("range"),
+                        download_filename=(out_filename if as_attachment else None),
+                    )
+            except FileNotFoundError:
+                pass
+            except Exception as r2_err:
+                print(f"[MEDIA-PROXY] R2 fallback read skipped for {safe_filename}: {redact_sensitive_text(r2_err)}")
+
+    raise HTTPException(status_code=404, detail=not_found_detail)
+
+
+# Serve dynamically generated audio/video outputs from OUTPUT_STATIC_DIR (/tmp on Vercel, static/output locally)
+@app.get("/static/output/{filename}")
+async def serve_generated_output(filename: str, request: Request, rt: Optional[str] = Query(None)):
+    return await _serve_local_or_r2_media(
+        filename,
+        request=request,
+        local_candidates=[OUTPUT_STATIC_DIR / Path(filename).name],
+        rt=rt,
+        as_attachment=False,
+        not_found_detail="Generated media not found",
+    )
 
 
 # Mount static files and exports
@@ -885,31 +995,42 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
 
         filename = output_path.name
         ts_ms = int(time.time() * 1000)
-        cache_busted_url = f"/static/output/{filename}?v={ts_ms}"
+        audio_bytes = output_path.read_bytes()
         r2_audio_url = None
         r2_audio_key = None
+        rt_token = ""
         try:
             from backend.services.r2_storage import build_user_r2_key, is_r2_configured, upload_media_bytes
-            uid_for_r2 = (creator or {}).get("profile_id") or ""
+            uid_for_r2 = (creator or {}).get("profile_id") or ("anonymous" if not prod_enforced else "")
             if is_r2_configured() and uid_for_r2:
-                mp3_key = build_user_r2_key(uid_for_r2, ext="mp3")
+                mp3_key = build_user_r2_key(uid_for_r2, ext="mp3", filename=filename)
                 mp3_up = await asyncio.to_thread(
                     upload_media_bytes,
-                    output_path.read_bytes(),
+                    audio_bytes,
                     key=mp3_key,
                     content_type="audio/mpeg",
                 )
-                if mp3_up.get("public_https_ready") and mp3_up.get("url"):
+                if mp3_up.get("key") and mp3_up.get("public_https_ready") and mp3_up.get("url"):
                     r2_audio_url = mp3_up["url"]
-                    r2_audio_key = mp3_up.get("key")
+                    r2_audio_key = mp3_up["key"]
+                    from backend.services.crypto_service import seal_json_gcm
+                    rt_token = seal_json_gcm(
+                        {"f": filename, "k": r2_audio_key},
+                        purpose="media_stream",
+                        ttl_seconds=7200,
+                    )
         except Exception as r2_exc:
-            print(f"[TTS-R2] Audio staging skipped: {r2_exc}")
+            print(f"[TTS-R2] Audio staging skipped: {redact_sensitive_text(r2_exc)}")
+
+        rt_suffix = f"&rt={quote(rt_token, safe='')}" if rt_token else ""
+        cache_busted_url = f"/static/output/{filename}?v={ts_ms}{rt_suffix}"
+        download_url = f"/api/download/{filename}" + (f"?rt={quote(rt_token, safe='')}" if rt_token else "")
 
         payload = {
             "success": True,
             "filename": filename,
             "audio_url": cache_busted_url,
-            "download_url": f"/api/download/{filename}",
+            "download_url": download_url,
             "duration_sec": duration_sec,
             "file_size_bytes": file_size,
             "units_processed": len(units),
@@ -918,6 +1039,9 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
             "rhythm_critique": playback_meta.get("rhythm_critique"),
             "pronunciation_applied": applied_pron_rules,
         }
+        # Inline audio bytes for clips <= 1.5 MB (~62s MP3) so browser playback needs zero cross-instance fetch
+        if len(audio_bytes) <= 1_500_000:
+            payload["audio_data_url"] = "data:audio/mpeg;base64," + base64.b64encode(audio_bytes).decode("ascii")
         if r2_audio_url:
             payload["r2_audio_url"] = r2_audio_url
             payload["r2_audio_key"] = r2_audio_key
@@ -1593,39 +1717,40 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
 
 
 @app.get("/api/download/{filename}")
-async def download_file(filename: str, name: Optional[str] = Query(None, description="Optional clean download filename")):
+async def download_file(
+    filename: str,
+    request: Request,
+    name: Optional[str] = Query(None, description="Optional clean download filename"),
+    rt: Optional[str] = Query(None),
+):
     """Provides a one-click download with proper attachment headers for MP3/MP4/PNG Reels & Audio."""
     if not re.match(r"^[A-Za-z0-9_.\-]+$", filename) or ".." in filename:
         raise HTTPException(status_code=400, detail="Invalid filename.")
 
     safe_filename = Path(filename).name
-    candidates = [
-        OUTPUT_STATIC_DIR / safe_filename,
-        STATIC_DIR / "output" / safe_filename,
-        EXPORTS_DIR / safe_filename,
-    ]
-    file_path = next((c for c in candidates if c.is_file()), None)
-    if file_path is None:
-        raise HTTPException(status_code=404, detail="Requested media file not found.")
-
-    ext = file_path.suffix.lower()
+    ext = Path(safe_filename).suffix.lower()
     if ext == ".mp4":
-        media_type = "video/mp4"
         default_name = "mehfil_reel.mp4"
     elif ext == ".png":
-        media_type = "image/png"
         default_name = "mehfil_post.png"
     else:
-        media_type = "audio/mpeg"
         default_name = "shayari_voiceover.mp3"
 
     out_name = Path(name).name if name else default_name
     out_name = re.sub(r"[^a-zA-Z0-9._\-]", "_", out_name) or default_name
 
-    return FileResponse(
-        path=str(file_path),
-        media_type=media_type,
-        filename=out_name
+    return await _serve_local_or_r2_media(
+        safe_filename,
+        request=request,
+        local_candidates=[
+            OUTPUT_STATIC_DIR / safe_filename,
+            STATIC_DIR / "output" / safe_filename,
+            EXPORTS_DIR / safe_filename,
+        ],
+        rt=rt,
+        as_attachment=True,
+        out_filename=out_name,
+        not_found_detail="Requested media file not found.",
     )
 
 from backend.routers.publish_oauth import router as publish_oauth_router

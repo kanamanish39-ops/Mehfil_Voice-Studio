@@ -362,6 +362,40 @@ def upload_media_bytes(
     }
 
 
+def download_media_bytes_by_key(key: str) -> bytes:
+    """Downloads staged object bytes from Cloudflare R2 by key using SigV4 GET."""
+    clean_key = str(key or "").strip().lstrip("/")
+    if not clean_key or ".." in clean_key or "\\" in clean_key:
+        raise ValueError("Invalid R2 object key.")
+    if not is_r2_configured():
+        raise FileNotFoundError("Cloudflare R2 is not configured.")
+
+    account_id = _env("R2_ACCOUNT_ID")
+    access_key = _env("R2_ACCESS_KEY_ID")
+    secret_key = _env("R2_SECRET_ACCESS_KEY")
+    bucket = _env("R2_BUCKET_NAME")
+
+    host = f"{account_id}.r2.cloudflarestorage.com"
+    encoded_path = "/".join(quote(part, safe="~._-") for part in f"{bucket}/{clean_key}".split("/"))
+    canonical_uri = f"/{encoded_path}"
+    empty_hash = hashlib.sha256(b"").hexdigest()
+    headers = _sigv4_headers_with_query(
+        method="GET",
+        host=host,
+        canonical_uri=canonical_uri,
+        canonical_querystring="",
+        payload_hash=empty_hash,
+        access_key=access_key,
+        secret_key=secret_key,
+    )
+    resp = requests.get(f"https://{host}{canonical_uri}", headers=headers, timeout=30)
+    if resp.status_code == 404:
+        raise FileNotFoundError(f"R2 media object not found: {clean_key}")
+    if resp.status_code != 200:
+        raise RuntimeError(f"Cloudflare R2 download failed ({resp.status_code}).")
+    return resp.content
+
+
 def _sigv4_headers_with_query(
     *,
     method: str,

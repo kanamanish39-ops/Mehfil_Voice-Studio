@@ -542,6 +542,18 @@ def export_reel_mp4(
                 result["storage_provider"] = mp4_up.get("storage_provider", "cloudflare_r2")
                 result["r2_key"] = mp4_up.get("key")
                 result["r2_url"] = mp4_up.get("url")
+                if mp4_up.get("key") and mp4_up.get("public_https_ready"):
+                    try:
+                        from urllib.parse import quote as _url_quote
+                        from backend.services.crypto_service import seal_json_gcm
+                        rt_mp4 = seal_json_gcm(
+                            {"f": out_internal_name, "k": mp4_up["key"]},
+                            purpose="media_stream",
+                            ttl_seconds=7200,
+                        )
+                        result["download_url"] = f"/api/download/{out_internal_name}?name={friendly_name}&rt={_url_quote(rt_mp4, safe='')}"
+                    except Exception:
+                        pass
                 if mp4_up.get("public_https_ready") and mp4_up.get("url"):
                     result["reel_url"] = mp4_up["url"]
 
