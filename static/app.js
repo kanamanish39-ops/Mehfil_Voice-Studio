@@ -67,6 +67,30 @@ let voicesList = allVoices; // Global alias
 let selectedVoiceId = "hi-IN-MadhurNeural"; // Default to Madhur
 let bestHumanPairs = {};
 let introVoiceUserPicked = false;
+let _introPreviewAbort = null;
+let _sampleSynthesisAbort = null;
+let _mainSynthesisAbort = null;
+
+function abortPendingAudioFetches(scope = "all") {
+  if (scope === "all" || scope === "intro") {
+    if (_introPreviewAbort) {
+      try { _introPreviewAbort.abort(); } catch {}
+      _introPreviewAbort = null;
+    }
+  }
+  if (scope === "all" || scope === "sample") {
+    if (_sampleSynthesisAbort) {
+      try { _sampleSynthesisAbort.abort(); } catch {}
+      _sampleSynthesisAbort = null;
+    }
+  }
+  if (scope === "all" || scope === "main") {
+    if (_mainSynthesisAbort) {
+      try { _mainSynthesisAbort.abort(); } catch {}
+      _mainSynthesisAbort = null;
+    }
+  }
+}
 let activeVoiceFilter = "all";
 let activeVoiceSearch = "";
 let pinnedVoiceIds = []; // Backward compatible alias for mehfil_fav_voices
@@ -1388,25 +1412,24 @@ function syncQuickVoiceDropdown() {
     select.value = prev;
   }
 
-  // Keep Voice 1 ("Story Narrator") organized around distinct real-human Storyteller pairings
+  // Keep Voice 1 ("Story Narrator") organized without ever auto-swapping away from user's pick (even if Voice 1 == Voice 2)
   const introSel = document.getElementById("introVoiceSelect");
   if (introSel) {
     if (!introSel.dataset.roleBound) {
       introSel.dataset.roleBound = "1";
       introSel.addEventListener("change", () => {
         introVoiceUserPicked = true;
+        abortPendingAudioFetches("intro");
+        if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
       });
     }
     const v2Actor = _voiceBaseActor(selectedVoiceId);
     const recId = pickBestDistinctStoryteller(selectedVoiceId);
     const prevIntro = introSel.value;
-    const prevIntroActor = _voiceBaseActor(prevIntro);
     const shouldKeepPrev = Boolean(
       introVoiceUserPicked
       && prevIntro
       && allVoices.some(v => v.id === prevIntro)
-      && prevIntro !== selectedVoiceId
-      && prevIntroActor !== v2Actor
     );
     const chosenIntro = shouldKeepPrev ? prevIntro : recId;
 
@@ -1428,8 +1451,8 @@ function syncQuickVoiceDropdown() {
     introSel.replaceChildren();
     if (recVoice) {
       const grpRec = document.createElement("optgroup");
-      grpRec.label = "✨ Recommended Real-Human Storyteller";
-      grpRec.appendChild(buildOpt(recVoice, " ★ Best Contrast"));
+      grpRec.label = "✨ Recommended Contrast Storyteller";
+      grpRec.appendChild(buildOpt(recVoice, " ★ Recommended"));
       introSel.appendChild(grpRec);
     }
     if (distinctVoices.length > 0) {
@@ -1440,8 +1463,11 @@ function syncQuickVoiceDropdown() {
     }
     if (sameActorVoices.length > 0) {
       const grpSame = document.createElement("optgroup");
-      grpSame.label = "🎭 Tuned Personas (Same Base Actor · Story Tone)";
-      sameActorVoices.forEach(v => grpSame.appendChild(buildOpt(v, " · Same Actor")));
+      grpSame.label = "🎭 Same Voice / Same Base Actor (Story Tone)";
+      sameActorVoices.forEach(v => {
+        const tag = v.id === selectedVoiceId ? " · Same Voice (Story Tone)" : " · Same Base Actor";
+        grpSame.appendChild(buildOpt(v, tag));
+      });
       introSel.appendChild(grpSame);
     }
 
@@ -1489,6 +1515,9 @@ function onQuickVoiceDropdownChange(voiceId) {
 
 function selectVoice(voiceId) {
   selectedVoiceId = voiceId;
+  abortPendingAudioFetches("sample");
+  abortPendingAudioFetches("main");
+  if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
   renderVoiceCards();
   syncQuickVoiceDropdown();
   try {
@@ -3345,6 +3374,9 @@ async function previewIntroStoryVoice1() {
   const activeEmotion = ["happy", "excited", "friendly"].includes(resolvedPoemEmo) ? "friendly" : "narration";
   const scriptMode = (typeof detectActiveReciteScript === "function" ? detectActiveReciteScript() : "hindi") || "hindi";
   const orig = "Preview";
+  abortPendingAudioFetches("intro");
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  _introPreviewAbort = controller;
   if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("intro");
   if (btn) {
     btn.disabled = true;
@@ -3354,6 +3386,7 @@ async function previewIntroStoryVoice1() {
     const res = await fetch("/api/sample", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: controller ? controller.signal : undefined,
       body: JSON.stringify({
         script: txt,
         voice: voice1,
@@ -3371,6 +3404,7 @@ async function previewIntroStoryVoice1() {
         content_mode: "story"
       })
     });
+    if (controller && _introPreviewAbort !== controller) return;
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || `Preview failed (HTTP ${res.status})`);
     const url = _resolvePlayableAudioSrc(data, "intro");
@@ -3382,11 +3416,15 @@ async function previewIntroStoryVoice1() {
       await _playAudioWithFallback(audioEl, fallbackUrl).catch(() => {});
     }
   } catch (err) {
+    if (err && err.name === "AbortError") return;
     showErrorToast(err.message || "Intro preview failed.");
   } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = orig;
+    if (!controller || _introPreviewAbort === controller) {
+      if (controller) _introPreviewAbort = null;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
     }
   }
 }
@@ -3725,6 +3763,11 @@ async function generateSpeech(bypassCache = true) {
   const btnText = document.getElementById("generateBtnText");
   const statusMsg = document.getElementById("statusMessage");
 
+  abortPendingAudioFetches("main");
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  _mainSynthesisAbort = controller;
+  if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("main");
+
   generateBtn.disabled = true;
   spinner.classList.remove("hidden");
   btnText.innerText = tUi("generatingMasterBtn");
@@ -3733,8 +3776,10 @@ async function generateSpeech(bypassCache = true) {
 
   try {
     const resolved = await resolveScriptForRecitation();
+    if (controller && _mainSynthesisAbort !== controller) return;
     const scriptToRecite = resolved.script || rawText;
     const introState = await ensureIntroStoryReadyBeforeRecite(rawText);
+    if (controller && _mainSynthesisAbort !== controller) return;
 
     const payload = {
       script: scriptToRecite,
@@ -3762,8 +3807,10 @@ async function generateSpeech(bypassCache = true) {
     const res = await fetch("/api/synthesize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: controller ? controller.signal : undefined,
       body: JSON.stringify(payload)
     });
+    if (controller && _mainSynthesisAbort !== controller) return;
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
@@ -3771,6 +3818,7 @@ async function generateSpeech(bypassCache = true) {
     }
 
     const data = await res.json();
+    if (controller && _mainSynthesisAbort !== controller) return;
     applyRecitationResultToOutputs({
       data,
       scriptToRecite,
@@ -3797,6 +3845,7 @@ async function generateSpeech(bypassCache = true) {
     }
 
   } catch (err) {
+    if (err && err.name === "AbortError") return;
     const rawMsg = String(err && err.message ? err.message : "");
     const friendly = /failed to fetch|networkerror|load failed/i.test(rawMsg)
       ? "Network timeout or connection reset while generating audio — please try again."
@@ -3804,9 +3853,12 @@ async function generateSpeech(bypassCache = true) {
     showErrorToast(friendly);
     statusMsg.innerText = "❌ Synthesis failed. Check the error message above.";
   } finally {
-    generateBtn.disabled = false;
-    spinner.classList.add("hidden");
-    btnText.innerText = tUi("reciteMasterBtn");
+    if (!controller || _mainSynthesisAbort === controller) {
+      if (controller) _mainSynthesisAbort = null;
+      generateBtn.disabled = false;
+      spinner.classList.add("hidden");
+      btnText.innerText = tUi("reciteMasterBtn");
+    }
   }
 }
 
@@ -4138,6 +4190,11 @@ async function sampleRecitation() {
   const sampleIcon = document.getElementById("sampleBtnIcon");
   const sampleText = document.getElementById("sampleBtnText");
 
+  abortPendingAudioFetches("sample");
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  _sampleSynthesisAbort = controller;
+  if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("sample");
+
   if (sampleBtn) sampleBtn.disabled = true;
   if (sampleSpinner) sampleSpinner.classList.remove("hidden");
   if (sampleIcon) sampleIcon.classList.add("hidden");
@@ -4145,8 +4202,10 @@ async function sampleRecitation() {
 
   try {
     const resolved = await resolveScriptForRecitation();
+    if (controller && _sampleSynthesisAbort !== controller) return;
     const scriptToRecite = resolved.script || rawText;
     const introState = await ensureIntroStoryReadyBeforeRecite(rawText);
+    if (controller && _sampleSynthesisAbort !== controller) return;
     const payload = {
       script: scriptToRecite,
       voice: voice,
@@ -4173,8 +4232,10 @@ async function sampleRecitation() {
     const res = await fetch("/api/sample", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: controller ? controller.signal : undefined,
       body: JSON.stringify(payload)
     });
+    if (controller && _sampleSynthesisAbort !== controller) return;
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -4182,6 +4243,7 @@ async function sampleRecitation() {
     }
 
     const data = await res.json();
+    if (controller && _sampleSynthesisAbort !== controller) return;
     const samplePlayableSrc = _resolvePlayableAudioSrc(data, "sample") || data.sample_url || data.audio_url || data.r2_audio_url || "";
     const sampleFallbackUrl = data.r2_audio_url || data.sample_url || data.audio_url || "";
 
@@ -4262,16 +4324,20 @@ async function sampleRecitation() {
     }
 
   } catch (err) {
+    if (err && err.name === "AbortError") return;
     const rawMsg = String(err && err.message ? err.message : "");
     const friendly = /failed to fetch|networkerror|load failed/i.test(rawMsg)
       ? "Network timeout or connection reset while reciting — please try again."
       : (rawMsg || "Failed to generate sample.");
     showErrorToast(friendly);
   } finally {
-    if (sampleBtn) sampleBtn.disabled = false;
-    if (sampleSpinner) sampleSpinner.classList.add("hidden");
-    if (sampleIcon) sampleIcon.classList.remove("hidden");
-    if (sampleText) sampleText.innerText = typeof tUi === "function" ? tUi("sampleBtn") : "Give Voice to Verse";
+    if (!controller || _sampleSynthesisAbort === controller) {
+      if (controller) _sampleSynthesisAbort = null;
+      if (sampleBtn) sampleBtn.disabled = false;
+      if (sampleSpinner) sampleSpinner.classList.add("hidden");
+      if (sampleIcon) sampleIcon.classList.remove("hidden");
+      if (sampleText) sampleText.innerText = typeof tUi === "function" ? tUi("sampleBtn") : "Give Voice to Verse";
+    }
   }
 }
 

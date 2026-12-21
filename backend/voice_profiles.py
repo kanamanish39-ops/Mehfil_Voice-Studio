@@ -17,6 +17,25 @@ from pydub import AudioSegment
 from backend.config import DATA_DIR, FFMPEG_PATH
 
 PROTECTED_LOCKED_VOICES = frozenset({"hi-IN-MadhurNeural", "madhur", "veena-kavya"})
+VEENA_KAVYA_CLOUD_FALLBACK_PROFILE: Dict[str, Any] = {
+    "synthesis_voice_id": "hi-IN-SwaraNeural",
+    "rate_offset": -2,
+    "pitch_offset": 2,
+    "waqfa_scale": 1.08,
+    "formant_scale": 1.04,
+    "pitch_mult": 1.03,
+    "mic_style": "airy_condenser",
+    "accent_style": "lucknowi_adab",
+    "highpass_hz": 95,
+    "low_hz": 190,
+    "low_db": 1.6,
+    "mid_hz": 1250,
+    "mid_db": 0.6,
+    "high_hz": 3100,
+    "high_db": 1.4,
+    "treble_db": 0.8,
+    "compiler": "hi_in_sahityik",
+}
 _CALIBRATION_PATH = DATA_DIR / "emotion_calibration.json"
 _VOICE_TONE_CACHE_KEY: Optional[tuple] = None
 _VOICE_TONE_CACHE_DATA: Dict[str, Dict[str, Any]] = {}
@@ -434,10 +453,22 @@ _VOICE_TONE_ID_ALIASES: Dict[str, str] = {
 }
 
 
-def get_voice_acoustic_profile(voice_id: str) -> Dict[str, Any]:
-    """Retrieves distinct actor, cadence, and EQ calibration for a studio voice (protecting Madhur & Kavya)."""
+def get_voice_acoustic_profile(voice_id: str, *, is_cloud_fallback: bool = False) -> Dict[str, Any]:
+    """Retrieves distinct actor, cadence, and EQ calibration for a studio voice (protecting local GPU Madhur & Kavya)."""
     clean_id = str(voice_id or "").strip()
     canonical_id = _VOICE_TONE_ID_ALIASES.get(clean_id, clean_id)
+    if (clean_id == "veena-kavya" or canonical_id == "veena-kavya") and is_cloud_fallback:
+        clamped = clamp_voice_tone_profile(VEENA_KAVYA_CLOUD_FALLBACK_PROFILE)
+        prof = dict(VEENA_KAVYA_CLOUD_FALLBACK_PROFILE)
+        prof.update(clamped)
+        prof["is_cloud_fallback"] = True
+        eq = compile_voice_tone_eq(clamped)
+        fchain = compile_voice_tone_filter_chain(clamped)
+        if eq:
+            prof["eq_filter"] = eq
+        if fchain:
+            prof["filter_chain"] = fchain
+        return prof
     prof = dict(
         DISTINCT_VOICE_ACOUSTIC_PROFILES.get(
             canonical_id,
@@ -522,16 +553,18 @@ def apply_voice_profile_acoustic_signature(
     **kwargs
 ) -> AudioSegment:
     """
-    Applies per-voice vocal-tract formant, 44.1kHz EQ, and mic staging (leaving Madhur & Kavya untouched).
+    Applies per-voice vocal-tract formant, 44.1kHz EQ, and mic staging
+    (leaving local GPU Kavya & Madhur untouched; shaping Kavya only on serverless cloud fallback).
     """
     v_id = str((voice_meta or {}).get("id") or "").strip()
-    if v_id in PROTECTED_LOCKED_VOICES:
+    is_cloud_fb = bool((voice_meta or {}).get("is_cloud_fallback"))
+    if v_id in PROTECTED_LOCKED_VOICES and not (v_id == "veena-kavya" and is_cloud_fb):
         return segment
     synth_id = str((voice_meta or {}).get("synthesis_voice_id") or "")
-    prof = get_voice_acoustic_profile(v_id)
+    prof = get_voice_acoustic_profile(v_id, is_cloud_fallback=is_cloud_fb)
 
     # Skip legacy actor-differentiation EQ when a truly distinct secondary actor is live in Edge-TTS
-    if not prof.get("_gemini_tone_trained"):
+    if not prof.get("_gemini_tone_trained") and not (v_id == "veena-kavya" and is_cloud_fb):
         if v_id == "jay-poetic-ai" and synth_id in ("hi-IN-ArjunNeural", "hi-IN-KunalNeural"):
             return segment
         if v_id == "meera-classical" and synth_id in ("hi-IN-KavyaNeural", "hi-IN-AartiNeural"):

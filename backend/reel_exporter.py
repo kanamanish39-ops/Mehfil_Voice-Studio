@@ -281,7 +281,7 @@ def _social_ffmpeg_encoding_args(audio_dur_sec: float) -> List[str]:
         "-maxrate", "10M",
         "-bufsize", "20M",
         "-c:a", "aac",
-        "-b:a", "128k",
+        "-b:a", "192k",
         "-ar", "48000",
         "-ac", "2",
         "-movflags", "+faststart",

@@ -824,10 +824,10 @@ def apply_emotion_dsp(
     if eq_filter:
         filters.append(eq_filter)
 
-    # 2. Post-Gain + True-Peak Limiter
+    # 2. Post-Gain + True-Peak Limiter (level=0 disables auto-boost back to 0 dBFS)
     if abs(post_gain) > 0.05:
         filters.append(f"volume={post_gain:+.2f}dB")
-    filters.append("alimiter=limit=0.92:attack=5:release=50:asc=1")
+    filters.append("alimiter=limit=0.92:attack=5:release=50:asc=1:level=0")
 
     filter_chain = ",".join(filters)
 

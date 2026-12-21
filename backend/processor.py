@@ -1212,3 +1212,59 @@ def devanagari_to_roman_hinglish(text: str) -> str:
     return ''.join(result)
 
 
+# Config-Driven Broadcast Crispness & Soundscape De-Mask Preset (Single Source of Truth)
+VOCAL_CRISPNESS_PROFILE = {
+    "female_soprano": {
+        "highpass_hz": 100,
+        "mud_hz": 320,
+        "mud_q": 1.1,
+        "mud_db": -2.8,
+        "body_hz": 185,
+        "body_q": 1.2,
+        "body_db": 0.5,
+        "presence_hz": 3200,
+        "presence_q": 0.9,
+        "presence_db": 3.2,
+        "air_hz": 9000,
+        "air_db": 2.2,
+    },
+    "male_baritone": {
+        "highpass_hz": 85,
+        "mud_hz": 300,
+        "mud_q": 1.1,
+        "mud_db": -2.6,
+        "body_hz": 170,
+        "body_q": 1.2,
+        "body_db": 0.9,
+        "presence_hz": 2850,
+        "presence_q": 0.9,
+        "presence_db": 3.0,
+        "air_hz": 8800,
+        "air_db": 2.0,
+    },
+    "sibilance": {
+        "deesser_filter": "deesser=i=0.30:m=0.45:f=0.52:s=o",
+        "fallback_notch_filter": "equalizer=f=6400:t=q:w=3.2:g=-2.0",
+    },
+    "dynamics": {
+        "comp_threshold_db": -16,
+        "comp_ratio": 1.8,
+        "comp_attack_ms": 14,
+        "comp_release_ms": 95,
+        "comp_makeup_db": 0.5,
+        "limiter_limit_linear": 0.841,  # -1.5 dBTP ceiling (universal FFmpeg syntax)
+        "limiter_attack_ms": 5,
+        "limiter_release_ms": 50,
+    },
+    "soundscape_pocket": {
+        "highpass_hz": 70,
+        "pocket_hz": 2600,
+        "pocket_q": 0.9,
+        "pocket_db": -2.8,
+        "air_roll_hz": 7500,
+        "air_roll_db": -1.8,
+    },
+}
+
+
+

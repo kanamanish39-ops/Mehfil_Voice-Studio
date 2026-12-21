@@ -6,6 +6,7 @@ import base64
 import shutil
 import logging
 import asyncio
+import importlib.util
 from pathlib import Path
 from typing import Dict, List, Any, Optional
 from datetime import datetime, timezone, timedelta
@@ -27,8 +28,8 @@ PREVIEWS_DIR.mkdir(parents=True, exist_ok=True)
 
 _LOCAL_INDIC_CLOUD_FALLBACKS: Dict[str, Dict[str, str]] = {
     "veena-kavya": {"synthesis_voice_id": "hi-IN-SwaraNeural", "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_sahityik"},
-    "veena-maitri": {"synthesis_voice_id": "ur-IN-GulNeural", "locale": "ur-IN", "language": "Urdu", "compiler": "ur_script"},
-    "veena-vinaya": {"synthesis_voice_id": "ur-PK-UzmaNeural", "locale": "ur-PK", "language": "Urdu", "compiler": "ur_script"},
+    "veena-maitri": {"synthesis_voice_id": "hi-IN-SwaraNeural", "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_sahityik"},
+    "veena-vinaya": {"synthesis_voice_id": "hi-IN-SwaraNeural", "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_sahityik"},
     "veena-agastya": {"synthesis_voice_id": "hi-IN-MadhurNeural", "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_sahityik"},
     "svara-hi-male": {"synthesis_voice_id": "hi-IN-MadhurNeural", "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_sahityik"},
     "svara-hi-female": {"synthesis_voice_id": "hi-IN-SwaraNeural", "locale": "hi-IN", "language": "Hindi", "compiler": "hi_in_sahityik"},
@@ -37,6 +38,14 @@ _LOCAL_INDIC_CLOUD_FALLBACKS: Dict[str, Dict[str, str]] = {
     "svara-en-male": {"synthesis_voice_id": "en-IN-PrabhatNeural", "locale": "en-IN", "language": "Hinglish", "compiler": "en_in_roman"},
     "svara-en-female": {"synthesis_voice_id": "en-IN-NeerjaNeural", "locale": "en-IN", "language": "Hinglish", "compiler": "en_in_roman"},
 }
+
+
+def _has_local_indic_runtime() -> bool:
+    """Zero-import check for whether heavy local GPU Veena/Svara runtimes exist (never loads torch)."""
+    return all(
+        importlib.util.find_spec(mod) is not None
+        for mod in ("torch", "llama_cpp", "snac", "soundfile", "transformers", "huggingface_hub")
+    )
 
 
 def resolve_local_indic_cloud_fallback(voice_info: Dict[str, Any]) -> Dict[str, Any]:
@@ -53,6 +62,7 @@ def resolve_local_indic_cloud_fallback(voice_info: Dict[str, Any]) -> Dict[str, 
     out.update({
         "use_xtts": False,
         "engine": "edge_tts",
+        "is_cloud_fallback": True,
         "synthesis_voice_id": fb["synthesis_voice_id"],
         "locale": fb["locale"],
         "language": fb["language"],
@@ -815,6 +825,7 @@ async def fetch_and_merge_voices() -> Dict[str, Any]:
         print(f"⚠️ [VOICE REGISTRY] Cloned voices scan notice: {e}")
 
     # 2. Add Native Poetic Voices Lineup (auto-prefer distinct live Edge-TTS actors when exposed upstream)
+    local_indic_ok = _has_local_indic_runtime()
     for v_id, meta in CURATED_POETIC_METADATA.items():
         entry = meta.copy()
         entry["id"] = v_id
@@ -823,9 +834,19 @@ async def fetch_and_merge_voices() -> Dict[str, Any]:
         preferred = [a for a in (meta.get("preferred_actors") or []) if a in live_edge_dict]
         if meta.get("engine") in ("local_veena", "local_svara"):
             entry["engine"] = meta["engine"]
-            entry["is_live_edge"] = False
+            entry["is_live_edge"] = not local_indic_ok
             entry["synthesis_voice_id"] = meta["synthesis_voice_id"]
-            entry["badge"] = meta.get("badge", "LOCAL GPU")
+            if local_indic_ok:
+                entry["badge"] = meta.get("badge", "LOCAL GPU")
+            else:
+                entry["badge"] = "CLOUD NEURAL • 12 EMOTIONS"
+                raw_persona = str(entry.get("persona") or "")
+                entry["persona"] = re.sub(
+                    r"^Local GPU (?:Veena 24kHz|Svara-TTS v1)\s+",
+                    "Cloud Neural ",
+                    raw_persona,
+                )
+                entry["tags"] = [t for t in (entry.get("tags") or []) if t != "local"]
         elif preferred:
             chosen_actor = preferred[0]
             entry["engine"] = "Jay Self-Learning" if v_id == "jay-poetic-ai" else "edge_tts"
@@ -1217,6 +1238,9 @@ async def generate_voice_preview(
 
     voice_meta = resolve_voice_info(voice_id)
     engine = voice_meta.get("engine", "edge_tts")
+    if engine in ("local_veena", "local_svara") and not _has_local_indic_runtime():
+        voice_meta = resolve_local_indic_cloud_fallback(voice_meta)
+        engine = "edge_tts"
     locale = voice_meta.get("locale", "hi-IN")
     actual_voice = voice_meta.get("synthesis_voice_id", voice_meta.get("id", "hi-IN-MadhurNeural"))
 
@@ -1227,7 +1251,10 @@ async def generate_voice_preview(
     )
     from backend.voice_profiles import apply_voice_profile_acoustic_signature, get_voice_acoustic_profile, shape_accent_delivery
 
-    vp_sig = get_voice_acoustic_profile(voice_meta.get("id") or actual_voice)
+    vp_sig = get_voice_acoustic_profile(
+        voice_meta.get("id") or actual_voice,
+        is_cloud_fallback=bool(voice_meta.get("is_cloud_fallback")),
+    )
     accent_style = str(vp_sig.get("accent_style") or "standard").strip().lower()
     rate_offset = int(vp_sig.get("rate_offset", voice_meta.get("rate_offset", voice_meta.get("base_rate", 0))) or 0)
     pitch_offset = int(vp_sig.get("pitch_offset", voice_meta.get("pitch_offset", voice_meta.get("base_pitch", 0))) or 0)
@@ -1261,9 +1288,10 @@ async def generate_voice_preview(
     sample_text = get_emotion_sample_line(safe_emotion)
     from backend.pronunciation_engine import apply_pronunciation_rules
 
+    pron_vid = str(voice_meta.get("synthesis_voice_id") or voice_id) if voice_meta.get("is_cloud_fallback") else voice_id
     pron_prev = apply_pronunciation_rules(
         display_text=sample_text,
-        voice_id=voice_id,
+        voice_id=pron_vid,
         lexicon_entries=None,
         provider="plain",
         include_curated_defaults=True,
@@ -1393,8 +1421,11 @@ async def generate_voice_preview(
         raw_seg = standardize_pcm_44100_mono(audio_bytes, input_format="mp3")
 
     from backend.emotion_engine import apply_emotion_dsp
+    from backend.tts_engine import apply_universal_crisp_warmth_dsp, loudnorm_speech_to_lufs
     processed = raw_seg.set_frame_rate(44100).set_channels(1)
     processed = apply_voice_profile_acoustic_signature(processed, prepare_meta, using_xtts=using_xtts)
+    processed, _, _ = apply_universal_crisp_warmth_dsp(processed, voice_meta=prepare_meta, is_voice1=False)
+    processed = loudnorm_speech_to_lufs(processed, target_lufs=-16.0)
     mastered = apply_emotion_dsp(
         segment=processed,
         emotion_key=safe_emotion,

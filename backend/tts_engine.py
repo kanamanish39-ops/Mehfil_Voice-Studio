@@ -228,7 +228,6 @@ def _strip_edge_punct(tok: str) -> str:
     return re.sub(r'^[\s\u060c\u061b\u06d4.,!?;:"\'\-()]+|[\s\u060c\u061b\u06d4.,!?;:"\'\-()]+$', '', tok or '')
 
 
-_ROOM_TONE_POOL_CACHE: Dict[Tuple[int, int, float], Tuple[List[float], int]] = {}
 _SPOKEN_PIVOT_RE = re.compile(
     r"(?<![,،;:\-–—])\s+(पर|लेकिन|मगर|क्योंकि|कि|परंतु|जबकि|Magar|Lekin|Kyunki)(?=\s+)",
 )
@@ -263,15 +262,71 @@ def _is_intro_closing_cue(clause_txt: str) -> bool:
     return bool(_INTRO_CLOSER_EXACT_RE.match(unicodedata.normalize("NFC", str(clause_txt or "").strip())))
 
 
-def apply_voice1_storyteller_dsp(segment: AudioSegment) -> AudioSegment:
+_FFMPEG_DEESSER_CACHE: Optional[bool] = None
+
+
+def _ffmpeg_supports_deesser() -> bool:
+    global _FFMPEG_DEESSER_CACHE
+    if _FFMPEG_DEESSER_CACHE is not None:
+        return _FFMPEG_DEESSER_CACHE
+    ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
+    try:
+        out = subprocess.check_output([ffmpeg_bin, "-hide_banner", "-filters"], text=True, errors="ignore", timeout=6)
+        _FFMPEG_DEESSER_CACHE = " deesser " in out
+    except Exception:
+        _FFMPEG_DEESSER_CACHE = False
+    return _FFMPEG_DEESSER_CACHE
+
+
+def build_crisp_warmth_dsp_chain(
+    voice_meta: Optional[Dict[str, Any]] = None,
+    *,
+    is_voice1: bool = False,
+) -> Tuple[str, str]:
     """
-    Applies a Crisp Broadcast Storyteller DSP chain strictly to Voice 1 (`voice1_narrator`)
-    BEFORE -16.0 LUFS loudness matching, clearing boxiness/boom while keeping speech
-    intimate and razor-articulate through the closing invitation cue.
+    Compiles the single-pass broadcast crispness, intimate warmth, sibilance guard,
+    and transient leveling FFmpeg chain from `backend.processor.VOCAL_CRISPNESS_PROFILE`.
+    Returns `(voice_family, ffmpeg_filter_chain)`.
     """
+    from backend.processor import VOCAL_CRISPNESS_PROFILE
+
+    gender = str((voice_meta or {}).get("gender") or "").strip().lower()
+    is_female = gender == "female" or (
+        gender != "male"
+        and any(k in str((voice_meta or {}).get("id") or "").lower() for k in ("swara", "meera", "gul", "uzma", "ananya", "neerja", "kavya", "maitri", "vinaya", "female"))
+    )
+    family = "female_soprano" if is_female else "male_baritone"
+    vp = VOCAL_CRISPNESS_PROFILE[family]
+    sib = VOCAL_CRISPNESS_PROFILE["sibilance"]
+    dyn = VOCAL_CRISPNESS_PROFILE["dynamics"]
+    sibilance_filter = sib["deesser_filter"] if _ffmpeg_supports_deesser() else sib["fallback_notch_filter"]
+
+    chain = (
+        f"highpass=f={vp['highpass_hz']},"
+        f"equalizer=f={vp['mud_hz']}:t=q:w={vp['mud_q']}:g={vp['mud_db']},"
+        f"equalizer=f={vp['body_hz']}:t=q:w={vp['body_q']}:g={vp['body_db']},"
+        f"equalizer=f={vp['presence_hz']}:t=q:w={vp['presence_q']}:g={vp['presence_db']},"
+        f"treble=g={vp['air_db']}:f={vp['air_hz']},"
+        f"{sibilance_filter},"
+        f"acompressor=threshold={dyn['comp_threshold_db']}dB:ratio={dyn['comp_ratio']}:attack={dyn['comp_attack_ms']}:release={dyn['comp_release_ms']}:makeup={dyn['comp_makeup_db']}dB,"
+        f"alimiter=limit={dyn['limiter_limit_linear']}:attack={dyn['limiter_attack_ms']}:release={dyn['limiter_release_ms']}:level=0"
+    )
+    return family, chain
+
+
+def apply_universal_crisp_warmth_dsp(
+    segment: AudioSegment,
+    *,
+    voice_meta: Optional[Dict[str, Any]] = None,
+    is_voice1: bool = False,
+) -> Tuple[AudioSegment, str, str]:
+    """
+    Applies a single-pass studio crispness, warmth, and velvet dynamic-leveling chain
+    BEFORE -16.0 LUFS normalization. Returns `(processed_segment, voice_family, filter_chain)`.
+    """
+    family, filter_chain = build_crisp_warmth_dsp_chain(voice_meta, is_voice1=is_voice1)
     if len(segment) < 120:
-        return segment
-    from backend.config import VOICE1_STORYTELLER_DSP_FILTER
+        return segment, family, filter_chain
 
     ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
     try:
@@ -283,7 +338,7 @@ def apply_voice1_storyteller_dsp(segment: AudioSegment) -> AudioSegment:
             "-y",
             "-f", "wav",
             "-i", "pipe:0",
-            "-af", VOICE1_STORYTELLER_DSP_FILTER,
+            "-af", filter_chain,
             "-ar", "44100",
             "-ac", "1",
             "-c:a", "pcm_s16le",
@@ -296,42 +351,20 @@ def apply_voice1_storyteller_dsp(segment: AudioSegment) -> AudioSegment:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.communicate()
-            print("[TTS-WARN] Voice1 Storyteller DSP timed out after 25s; returning dry segment.")
-            return segment
+            print("[TTS-WARN] Crisp/warmth DSP timed out after 25s; returning dry segment.")
+            return segment, family, filter_chain
         if proc.returncode == 0 and len(out_bytes) > 200:
-            return AudioSegment.from_file(io.BytesIO(out_bytes), format="wav")
-        print(f"[TTS-WARN] Voice1 Storyteller DSP returned rc={proc.returncode}: {err.decode('utf-8', errors='ignore')[:180]}")
+            return AudioSegment.from_file(io.BytesIO(out_bytes), format="wav"), family, filter_chain
+        print(f"[TTS-WARN] Crisp/warmth DSP returned rc={proc.returncode}: {err.decode('utf-8', errors='ignore')[:180]}")
     except Exception as exc:
-        print(f"[TTS-WARN] Voice1 Storyteller DSP skipped: {exc}")
-    return segment
+        print(f"[TTS-WARN] Crisp/warmth DSP skipped: {exc}")
+    return segment, family, filter_chain
 
 
-def _get_room_tone_pool(sample_rate: int = 44100, channels: int = 1, target_dbfs: float = -58.0, seed: int = 786) -> Tuple[List[float], int]:
-    """Builds and caches a 4-second 1-pole low-pass filtered deterministic studio room-tone pool."""
-    q_db = round(float(target_dbfs), 1)
-    key = (int(sample_rate), int(channels), q_db)
-    cached = _ROOM_TONE_POOL_CACHE.get(key)
-    if cached is not None:
-        return cached
-
-    pool_frames = max(4096, int(sample_rate) * 4)
-    rng = random.Random(seed + int(sample_rate) + int(round(q_db * 10)))
-    alpha = 0.14
-    lp = 0.0
-    buf: List[float] = []
-    for _ in range(pool_frames):
-        w = rng.uniform(-1.0, 1.0)
-        lp = lp + alpha * (w - lp)
-        buf.append(lp)
-
-    mean_val = sum(buf) / len(buf)
-    buf = [x - mean_val for x in buf]
-    rms = math.sqrt(sum(x * x for x in buf) / len(buf)) or 1e-9
-    target_rms = 32767.0 * (10.0 ** (q_db / 20.0))
-    scale = target_rms / rms
-    norm_buf = [max(-32767.0, min(32767.0, x * scale)) for x in buf]
-    _ROOM_TONE_POOL_CACHE[key] = (norm_buf, pool_frames)
-    return norm_buf, pool_frames
+def apply_voice1_storyteller_dsp(segment: AudioSegment, voice_meta: Optional[Dict[str, Any]] = None) -> AudioSegment:
+    """Compatibility wrapper running the single-pass Voice 1 crisp storyteller chain once."""
+    processed, _, _ = apply_universal_crisp_warmth_dsp(segment, voice_meta=voice_meta, is_voice1=True)
+    return processed
 
 
 def _generate_room_tone_pcm(
@@ -342,8 +375,9 @@ def _generate_room_tone_pcm(
     seed: int = 786,
 ) -> bytes:
     """
-    Pure-Python stdlib generator emitting ~-58 dBFS warm band-smoothed 16-bit PCM room tone
-    to replace digital zero vacuum cuts between spliced speech chunks.
+    Emits clean zero-filled 16-bit PCM silence for pause gaps.
+    Combined with 25 ms raised-cosine chunk fades, joins stay 100% click-free
+    with a pure -inf dBFS background (zero synthetic hiss or compressor pumping).
     """
     dur = max(0, int(duration_ms or 0))
     sr = max(8000, int(sample_rate or 44100))
@@ -351,18 +385,7 @@ def _generate_room_tone_pcm(
     frames = int(round(sr * dur / 1000.0))
     if frames <= 0:
         return b""
-
-    pool, pool_len = _get_room_tone_pool(sample_rate=sr, channels=1, target_dbfs=target_dbfs, seed=seed)
-    start_off = (dur * 211 + seed * 37) % pool_len
-    arr = array.array("h")
-    for idx in range(frames):
-        sample_val = int(round(pool[(start_off + idx) % pool_len]))
-        if ch == 1:
-            arr.append(sample_val)
-        else:
-            for _ in range(ch):
-                arr.append(sample_val)
-    return arr.tobytes()
+    return b"\x00" * (frames * ch * 2)
 
 
 def _make_room_tone_segment(
@@ -371,10 +394,12 @@ def _make_room_tone_segment(
     channels: int = 1,
     target_dbfs: float = -58.0,
 ) -> AudioSegment:
-    pcm = _generate_room_tone_pcm(duration_ms, sample_rate=sample_rate, channels=channels, target_dbfs=target_dbfs)
-    if not pcm:
-        return AudioSegment.empty().set_frame_rate(sample_rate).set_channels(channels).set_sample_width(2)
-    return AudioSegment(data=pcm, sample_width=2, frame_rate=sample_rate, channels=channels)
+    dur = max(0, int(duration_ms or 0))
+    sr = max(8000, int(sample_rate or 44100))
+    ch = max(1, int(channels or 1))
+    if dur <= 0:
+        return AudioSegment.empty().set_frame_rate(sr).set_channels(ch).set_sample_width(2)
+    return AudioSegment.silent(duration=dur, frame_rate=sr).set_channels(ch).set_sample_width(2)
 
 
 def _apply_edge_fades_pcm(
@@ -957,7 +982,10 @@ async def synthesize_single_pass(
     voice_prof_sig = (
         dict(voice_info)
         if (voice_info or {}).get("_override_voice_tone")
-        else get_voice_acoustic_profile(acoustic_voice_info.get("id") or actual_voice)
+        else get_voice_acoustic_profile(
+            acoustic_voice_info.get("id") or actual_voice,
+            is_cloud_fallback=bool((eq_voice_info or voice_info or {}).get("is_cloud_fallback")),
+        )
     )
     voice_accent_style = str(voice_prof_sig.get("accent_style") or "standard").strip().lower()
     voice_waqfa_scale = float(voice_prof_sig.get("waqfa_scale", 1.0) or 1.0)
@@ -1643,11 +1671,13 @@ async def synthesize_shayari_pipeline(
                 "id": canonical_vid,
                 "use_xtts": False,
                 "engine": "edge_tts",
+                "is_cloud_fallback": True,
                 "synthesis_voice_id": actual_voice,
                 "locale": locale,
                 "language": cloud_fb["language"],
                 "compiler": cloud_fb["compiler"],
             })
+            eq_voice_info["is_cloud_fallback"] = True
             script_routing = f"Cloud Neural Fallback • {canonical_vid} ({actual_voice})"
             print(f"[TTS-CLOUD-FALLBACK] Local Indic GGUF unavailable; routing {canonical_vid} -> {actual_voice}")
         else:
@@ -1715,7 +1745,7 @@ async def synthesize_shayari_pipeline(
     from backend.pronunciation_engine import resolve_engine_group
     from backend.gemini_emotion_director import build_flow_plan_summary, direct_recitation_flow
 
-    engine_group = resolve_engine_group(voice_key, voice_info)
+    engine_group = resolve_engine_group(voice_key, synth_voice_info)
     canonical_vid = str(voice_info.get("id") or voice_key or "").strip()
     preset = get_emotion_profile(
         resolved_emotion,
@@ -1732,7 +1762,10 @@ async def synthesize_shayari_pipeline(
 
     from backend.emotion_engine import apply_emotion_dsp
     from backend.voice_profiles import get_voice_acoustic_profile
-    vp_sig = get_voice_acoustic_profile(eq_voice_info.get("id") or actual_voice)
+    vp_sig = get_voice_acoustic_profile(
+        eq_voice_info.get("id") or actual_voice,
+        is_cloud_fallback=bool(eq_voice_info.get("is_cloud_fallback")),
+    )
     v_rate = int(vp_sig.get("rate_offset", voice_info.get("rate_offset", 0)) or 0)
     v_pitch = int(vp_sig.get("pitch_offset", voice_info.get("pitch_offset", 0)) or 0)
     base_overall_prosody = compute_emotion_prosody(
@@ -1906,9 +1939,7 @@ async def synthesize_shayari_pipeline(
     from backend.voice_profiles import apply_voice_profile_acoustic_signature
     is_cloned_voice = bool(is_cloned_req or using_local_indic)
 
-    def _run_speech_mastering_sync(speech_seg: AudioSegment) -> Tuple[AudioSegment, Optional[Dict[str, Any]]]:
-        from backend.config import VOICE1_STORYTELLER_DSP_FILTER
-
+    def _run_speech_mastering_sync(speech_seg: AudioSegment) -> Tuple[AudioSegment, Dict[str, Any], Optional[Dict[str, Any]]]:
         is_v1 = str(voice_role or "").strip() == "voice1_narrator"
         shaped = apply_voice_profile_acoustic_signature(
             speech_seg,
@@ -1921,21 +1952,31 @@ async def synthesize_shayari_pipeline(
                 acoustic_profile=acoustic_profile,
                 pitch_hz=effective_pitch,
             )
-        v1_dsp_meta: Optional[Dict[str, Any]] = None
-        if is_v1:
-            shaped = apply_voice1_storyteller_dsp(shaped)
+        # Single-pass identity-safe studio crispness & intimate warmth across ALL voices (zero double-EQ)
+        shaped, voice_family, crisp_chain = apply_universal_crisp_warmth_dsp(
+            shaped,
+            voice_meta=synth_voice_info,
+            is_voice1=is_v1,
+        )
         if return_dry_master:
             shaped = strip_dead_air_silence(shaped, keep_tail_ms=80, silence_thresh=-50)
         normed = loudnorm_speech_to_lufs(shaped, target_lufs=-16.0)
+        dbfs_val = round(float(normed.dBFS), 2) if normed.dBFS != float("-inf") else -60.0
+        max_dbfs_val = round(float(normed.max_dBFS), 2) if normed.max_dBFS != float("-inf") else -60.0
+        vocal_master_meta = {
+            "enabled": True,
+            "voice_family": voice_family,
+            "deesser_mode": "native_deesser" if _ffmpeg_supports_deesser() else "eq_notch_fallback",
+            "filter_chain": crisp_chain,
+            "target_lufs": -16.0,
+            "measured_rms_dbfs": dbfs_val,
+            "measured_peak_dbfs": max_dbfs_val,
+            "double_eq_prevented": True,
+        }
+        v1_dsp_meta: Optional[Dict[str, Any]] = None
         if is_v1:
-            dbfs_val = round(float(normed.dBFS), 2) if normed.dBFS != float("-inf") else -60.0
-            max_dbfs_val = round(float(normed.max_dBFS), 2) if normed.max_dBFS != float("-inf") else -60.0
             v1_dsp_meta = {
-                "enabled": True,
-                "filter_chain": VOICE1_STORYTELLER_DSP_FILTER,
-                "target_lufs": -16.0,
-                "measured_rms_dbfs": dbfs_val,
-                "measured_peak_dbfs": max_dbfs_val,
+                **vocal_master_meta,
                 "pre_closer_pause_ms": flow_telemetry.get("pre_closer_pause_ms", 700),
             }
         mastered = apply_emotion_dsp(
@@ -1948,9 +1989,10 @@ async def synthesize_shayari_pipeline(
             voice_id=canonical_vid,
             voice_role=voice_role,
         )
-        return mastered, v1_dsp_meta
+        return mastered, vocal_master_meta, v1_dsp_meta
 
-    assembled_audio, v1_dsp_meta = await asyncio.to_thread(_run_speech_mastering_sync, assembled_speech)
+    assembled_audio, vocal_master_meta, v1_dsp_meta = await asyncio.to_thread(_run_speech_mastering_sync, assembled_speech)
+    playback_meta["vocal_mastering"] = vocal_master_meta
     if v1_dsp_meta is not None:
         playback_meta["voice1_storyteller_dsp"] = v1_dsp_meta
 
@@ -1959,7 +2001,15 @@ async def synthesize_shayari_pipeline(
         dry_dur = round(len(assembled_audio) / 1000.0, 3)
         return output_path, dry_dur, 0, playback_meta
 
-    # 3. Soundscape Audio Mixing with Interactive Dynamic Envelope Auto-Ducking (-4.5dB)
+    # 3. Soundscape Audio Mixing with Continuous Envelope Auto-Ducking (-4.5dB)
+    has_active_bgm = (effective_soundscape and effective_soundscape != "none" and float(effective_volume or 0) > 0)
+    mix_kwargs: Dict[str, Any] = {}
+    if has_active_bgm:
+        mix_kwargs = {
+            "custom_intro_ms": 60 if resolved_content_mode == "word" else 220,
+            "custom_outro_ms": 700 if resolved_content_mode == "word" else (1100 if is_sample else 1350),
+            "custom_intro_fade_ms": 60 if resolved_content_mode == "word" else 160,
+        }
     final_audio, bgm_mix_meta = await asyncio.to_thread(
         mix_voice_with_soundscape,
         voice_audio=assembled_audio,
@@ -1967,6 +2017,7 @@ async def synthesize_shayari_pipeline(
         bgm_volume_pct=effective_volume,
         is_sample=is_sample,
         auto_duck=effective_duck,
+        **mix_kwargs,
     )
     playback_meta["bgm_mixing"] = bgm_mix_meta
 
@@ -1977,11 +2028,12 @@ async def synthesize_shayari_pipeline(
         f"bgm={effective_soundscape or 'none'}@{effective_volume:.0f}% | sr=44100Hz | phonetic_ms={phonetic_ms:.2f}"
     )
 
-    # Ensure clean intro/outro room silence on final exported track
-    if resolved_content_mode == "word":
-        final_audio = AudioSegment.silent(duration=50, frame_rate=44100) + final_audio + AudioSegment.silent(duration=100, frame_rate=44100)
-    else:
-        final_audio = AudioSegment.silent(duration=100, frame_rate=44100) + final_audio + AudioSegment.silent(duration=250, frame_rate=44100)
+    # Pad a cappella renders gently without wrapping active soundscapes in trailing zero silence
+    if not has_active_bgm:
+        if resolved_content_mode == "word":
+            final_audio = AudioSegment.silent(duration=50, frame_rate=44100) + final_audio + AudioSegment.silent(duration=100, frame_rate=44100)
+        else:
+            final_audio = AudioSegment.silent(duration=100, frame_rate=44100) + final_audio + AudioSegment.silent(duration=250, frame_rate=44100)
 
     # Export MP3 to unique /static/output/<uuid>.mp3 and purge stale renders (> 60 minutes)
     await asyncio.to_thread(final_audio.export, str(output_path), format="mp3", bitrate="192k")
@@ -2039,16 +2091,8 @@ async def synthesize_dual_voice_master(
     best_pairs = load_best_human_voice_pairs()
     pair_rec = best_pairs.get(str(poem_voice_key or "").strip()) or {}
     default_v1 = str(pair_rec.get("recommended_voice1") or "").strip() or "hi-IN-SwaraNeural"
+    # Respect explicit Voice 1 strictly — never auto-swap even when Voice 1 == Voice 2
     v1_voice = (intro_voice_key or "").strip() or default_v1
-    v1_synth = str(resolve_voice_info(v1_voice).get("synthesis_voice_id") or v1_voice).strip()
-    v2_synth = str(resolve_voice_info(poem_voice_key).get("synthesis_voice_id") or poem_voice_key).strip()
-    if v1_voice == poem_voice_key or (v1_synth and v2_synth and v1_synth == v2_synth):
-        if default_v1 and default_v1 != poem_voice_key:
-            alt_synth = str(resolve_voice_info(default_v1).get("synthesis_voice_id") or default_v1).strip()
-            if alt_synth != v2_synth:
-                v1_voice = default_v1
-        if v1_voice == poem_voice_key or str(resolve_voice_info(v1_voice).get("synthesis_voice_id") or v1_voice).strip() == v2_synth:
-            v1_voice = "hi-IN-MadhurNeural" if v2_synth == "hi-IN-SwaraNeural" else "hi-IN-SwaraNeural"
 
     intro_pron = apply_pronunciation_rules(
         display_text=(intro_text or "").strip(),
@@ -2178,8 +2222,8 @@ async def synthesize_dual_voice_master(
         is_sample=is_sample,
         auto_duck=bool(auto_duck),
         custom_intro_ms=0,
-        custom_outro_ms=700,
-        custom_intro_fade_ms=350,
+        custom_outro_ms=1350,
+        custom_intro_fade_ms=150,
     )
 
     total_duration_sec = round(len(final_audio) / 1000.0, 3)
@@ -2191,6 +2235,7 @@ async def synthesize_dual_voice_master(
 
     timeline = {
         "dual_voice": True,
+        "same_voice_dual": bool(v1_voice == poem_voice_key),
         "cover_end_sec": cover_end_sec,
         "intro_start_sec": intro_start_sec,
         "intro_end_sec": intro_end_sec,
@@ -2205,8 +2250,13 @@ async def synthesize_dual_voice_master(
     playback_meta = dict(meta_v2)
     playback_meta["bgm_mixing"] = bgm_mix_meta
     playback_meta["dual_voice"] = True
+    playback_meta["same_voice_dual"] = bool(v1_voice == poem_voice_key)
+    playback_meta["voice1_resolved"] = v1_voice
+    playback_meta["voice2_resolved"] = poem_voice_key
     playback_meta["intro_voice_id"] = v1_voice
     playback_meta["intro_voice_rendered"] = meta_v1.get("voice_rendered", v1_voice)
+    if meta_v1.get("vocal_mastering"):
+        playback_meta["voice1_vocal_mastering"] = meta_v1["vocal_mastering"]
     if meta_v1.get("voice1_storyteller_dsp"):
         playback_meta["voice1_storyteller_dsp"] = meta_v1["voice1_storyteller_dsp"]
     playback_meta["timeline"] = timeline

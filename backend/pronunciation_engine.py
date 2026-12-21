@@ -85,16 +85,20 @@ def resolve_engine_group(voice_id: str = "", voice_meta: Optional[Dict[str, Any]
     vid = str(voice_id or "").strip().lower()
     meta = voice_meta if isinstance(voice_meta, dict) else {}
     eng = str(meta.get("engine") or "").strip().lower()
+    loc = str(meta.get("locale") or "").strip().lower()
+    is_cloud_fb = bool(meta.get("is_cloud_fallback"))
 
     if meta.get("use_xtts") or meta.get("is_cloned") or eng in ("xtts-v2-clone", "cloud_clone", "local_indicf5", "local_chatterbox", "elevenlabs", "cartesia", "remote_gpu"):
         return "local-clone"
-    if eng in ("local_veena", "local_svara") or vid.startswith(("veena-", "svara-")) or vid in ("kavya", "agastya", "maitri", "vinaya"):
+    if eng in ("local_veena", "local_svara") or (
+        not is_cloud_fb and eng != "edge_tts" and (vid.startswith(("veena-", "svara-")) or vid in ("kavya", "agastya", "maitri", "vinaya"))
+    ):
         return "local-veena"
     if vid.startswith(("custom_", "clone_")) or "arjun" in vid:
         return "local-clone"
-    if vid.startswith("ur-") or "urdu" in vid or any(k in vid for k in ("kabir", "salman", "gul", "uzma")):
+    if loc.startswith("ur-") or (not is_cloud_fb and (vid.startswith("ur-") or "urdu" in vid or any(k in vid for k in ("kabir", "salman", "gul", "uzma")))):
         return "ur-PK"
-    if vid.startswith("en-in") or any(k in vid for k in ("aarav", "ananya", "neerja", "prabhat")):
+    if loc.startswith("en-in") or (not is_cloud_fb and (vid.startswith("en-in") or any(k in vid for k in ("aarav", "ananya", "neerja", "prabhat")))):
         return "en-IN"
     return "hi-IN"
 

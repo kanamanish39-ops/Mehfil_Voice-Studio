@@ -306,15 +306,25 @@ def mix_voice_with_soundscape(
     if not bgm_path.is_file():
         return voice_audio, metadata
 
+    from backend.processor import VOCAL_CRISPNESS_PROFILE
+    pocket = VOCAL_CRISPNESS_PROFILE["soundscape_pocket"]
+    demask_filter = (
+        f"highpass=f={pocket['highpass_hz']},"
+        f"equalizer=f={pocket['pocket_hz']}:t=q:w={pocket['pocket_q']}:g={pocket['pocket_db']},"
+        f"treble=g={pocket['air_roll_db']}:f={pocket['air_roll_hz']}"
+    )
+    metadata["demask_filter"] = demask_filter
+
     try:
-        # Decode directly via FFmpeg -> 44.1kHz stereo PCM WAV so serverless hosts
-        # without `ffprobe` (e.g., Vercel + imageio-ffmpeg) always mix BGM cleanly.
+        # Decode directly via FFmpeg -> 44.1kHz stereo PCM WAV with subtle vocal-pocket de-masking
+        # (serverless hosts without `ffprobe`, e.g. Vercel + imageio-ffmpeg, mix BGM cleanly in 1 pass).
         ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
         proc = subprocess.run(
             [
                 ffmpeg_bin,
                 "-v", "error",
                 "-i", str(bgm_path),
+                "-af", demask_filter,
                 "-ar", "44100",
                 "-ac", "2",
                 "-c:a", "pcm_s16le",
@@ -333,36 +343,60 @@ def mix_voice_with_soundscape(
         metadata["load_error"] = str(e)[:180]
         return voice_audio, metadata
 
-    # Ensure 44100Hz Stereo
+    # Preserve exact EBU R128 perceived loudness (-3.01dB equal-power pan law) when centering mono speech into stereo
+    was_mono_voice = (voice_audio.channels == 1)
     raw_bgm = raw_bgm.set_frame_rate(44100).set_channels(2)
     voice_audio = voice_audio.set_frame_rate(44100).set_channels(2)
+    if was_mono_voice:
+        voice_audio = voice_audio - 3.01
 
     # 1. Poetic padding: Intro & Outro margins (supports exact timeline override for Dual-Voice Master)
     if custom_intro_ms is not None or custom_outro_ms is not None:
         intro_ms = max(0, int(custom_intro_ms if custom_intro_ms is not None else 0))
-        outro_ms = max(0, int(custom_outro_ms if custom_outro_ms is not None else 900))
-        intro_fade_ms = max(0, int(custom_intro_fade_ms if custom_intro_fade_ms is not None else 350))
-        outro_fade_ms = min(max(300, outro_ms), 1400)
+        outro_ms = max(0, int(custom_outro_ms if custom_outro_ms is not None else 1350))
+        intro_fade_ms = max(0, int(custom_intro_fade_ms if custom_intro_fade_ms is not None else 160))
+        outro_fade_ms = min(max(300, int(round(outro_ms * 0.92))), 1350) if outro_ms >= 300 else outro_ms
     elif is_sample:
-        intro_ms = 600
-        outro_ms = 1200
-        intro_fade_ms = 500
-        outro_fade_ms = 1000
+        intro_ms = 350
+        outro_ms = 1150
+        intro_fade_ms = 180
+        outro_fade_ms = 1050
     else:
-        intro_ms = 1200
-        outro_ms = 2200
-        intro_fade_ms = 1000
-        outro_fade_ms = 1800
+        intro_ms = 750
+        outro_ms = 1400
+        intro_fade_ms = 220
+        outro_fade_ms = 1300
 
     padded_voice = AudioSegment.silent(duration=intro_ms, frame_rate=44100) + voice_audio + AudioSegment.silent(duration=outro_ms, frame_rate=44100)
     total_ms = len(padded_voice)
 
-    # 2. Loop BGM to match total duration seamlessly
-    if len(raw_bgm) < total_ms:
-        loops_needed = math.ceil(total_ms / len(raw_bgm)) + 1
-        looped_bgm = (raw_bgm * loops_needed)[:total_ms]
-    else:
-        looped_bgm = raw_bgm[:total_ms]
+    # 2. Trim dead head/tail encoder silence & loop seamlessly with overlap crossfade (ZERO gaps or clicks)
+    trimmed_bgm = raw_bgm
+    try:
+        ns_ranges = detect_nonsilent(raw_bgm, min_silence_len=40, silence_thresh=-52)
+        if ns_ranges:
+            head_ms = max(0, int(ns_ranges[0][0]))
+            tail_ms = min(len(raw_bgm), int(ns_ranges[-1][1]))
+            if (tail_ms - head_ms) >= 600:
+                trimmed_bgm = raw_bgm[head_ms:tail_ms]
+    except Exception:
+        trimmed_bgm = raw_bgm
+
+    if len(trimmed_bgm) >= 240:
+        trimmed_bgm = trimmed_bgm.fade_in(20).fade_out(25)
+
+    looped_bgm = trimmed_bgm
+    if len(trimmed_bgm) > 0 and len(looped_bgm) < total_ms:
+        xfade_ms = min(1400, max(80, len(trimmed_bgm) // 5))
+        while len(looped_bgm) < total_ms:
+            cur_xf = min(xfade_ms, len(looped_bgm) - 10, len(trimmed_bgm) - 10)
+            if cur_xf >= 40:
+                looped_bgm = looped_bgm.append(trimmed_bgm, crossfade=cur_xf)
+            else:
+                looped_bgm = looped_bgm + trimmed_bgm
+    looped_bgm = looped_bgm[:total_ms]
+    metadata["bgm_trimmed_ms"] = len(trimmed_bgm)
+    metadata["bgm_total_ms"] = len(looped_bgm)
 
     sr = 44100
     total_samples = int((total_ms / 1000.0) * sr)
@@ -461,15 +495,15 @@ def mix_voice_with_soundscape(
     # Overlay padded voice over ducked soundscape
     mixed_audio = padded_voice.overlay(ducked_bgm_segment)
 
-    # Transparent peak ceiling protection (-1.0 dBFS) via alimiter so strong BGM never attenuates the voice
-    if mixed_audio.max_dBFS > -1.0:
+    # Transparent peak ceiling protection (-1.5 dBFS) via alimiter (level=0 preserves exact loudnorm gain)
+    if mixed_audio.max_dBFS > -1.5:
         ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
         try:
             buf = io.BytesIO()
             mixed_audio.export(buf, format="wav")
             proc = subprocess.Popen(
                 [ffmpeg_bin, "-y", "-f", "wav", "-i", "pipe:0",
-                 "-af", "alimiter=limit=0.89:attack=3:release=40:asc=1",
+                 "-af", "alimiter=limit=0.841:attack=5:release=50:asc=1:level=0",
                  "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", "-f", "wav", "pipe:1"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
             )
@@ -477,8 +511,8 @@ def mix_voice_with_soundscape(
             if proc.returncode == 0 and len(out_bytes) > 200:
                 mixed_audio = AudioSegment.from_file(io.BytesIO(out_bytes), format="wav")
             else:
-                mixed_audio = mixed_audio - (mixed_audio.max_dBFS - (-1.0))
+                mixed_audio = mixed_audio - (mixed_audio.max_dBFS - (-1.5))
         except Exception:
-            mixed_audio = mixed_audio - (mixed_audio.max_dBFS - (-1.0))
+            mixed_audio = mixed_audio - (mixed_audio.max_dBFS - (-1.5))
 
     return mixed_audio, metadata
