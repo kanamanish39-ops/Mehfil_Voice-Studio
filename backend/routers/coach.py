@@ -36,6 +36,11 @@ from backend.gemini_voice_coach import (
     seed_hindustani_vocab_batch,
 )
 from backend.pronunciation_engine import resolve_engine_group
+from backend.recitor_style_router import (
+    get_owner_recitor_style_override,
+    list_recitor_coaching_profiles,
+    set_owner_recitor_style_override,
+)
 from backend.services.auth_guard import (
     NO_STORE_HEADERS,
     assert_same_origin,
@@ -43,6 +48,7 @@ from backend.services.auth_guard import (
     require_owner,
 )
 from backend.services.security_logger import redact_sensitive_text
+from backend.services.skill_knowledge import get_daily_skill_summary
 from backend.universal_phonetics import load_all_engine_scoped_fixes
 
 router = APIRouter()
@@ -58,6 +64,7 @@ class CoachPronBatchRequest(BaseModel):
     text: Optional[str] = Field(default=None, max_length=12000)
     voice_id: Optional[str] = "hi-IN-MadhurNeural"
     engine_group: Optional[str] = None
+    reciter_style: Optional[str] = None
     max_rounds: int = Field(default=2, ge=1, le=3)
     dry_run: bool = False
 
@@ -78,6 +85,7 @@ class CoachMoodCalibrateRequest(BaseModel):
     mood_key: str = "neutral"
     voice_id: Optional[str] = "hi-IN-MadhurNeural"
     engine_group: Optional[str] = None
+    reciter_style: Optional[str] = None
     max_rounds: int = Field(default=2, ge=1, le=3)
     dry_run: bool = False
 
@@ -85,6 +93,10 @@ class CoachMoodCalibrateRequest(BaseModel):
 class CoachMoodResetRequest(BaseModel):
     mood_key: Optional[str] = None
     engine_group: Optional[str] = None
+
+
+class CoachStyleSelectRequest(BaseModel):
+    reciter_style: str = "auto"
 
 
 def _guard_coach_owner(request: Request, *, enforce_origin: bool = True) -> Dict[str, Any]:
@@ -127,9 +139,22 @@ async def api_coach_status(request: Request):
             "approved_history_count": len(store.get("approved_history", [])),
             "locked_rules_summary": locked_counts,
             "emotion_calibrations": cals.get("calibrations", {}),
+            "daily_skills": get_daily_skill_summary(),
+            "active_recitor_style": get_owner_recitor_style_override(),
+            "recitor_profiles": [
+                {"profile_id": p.get("profile_id"), "display_name": p.get("display_name")}
+                for p in list_recitor_coaching_profiles()
+            ],
         },
         headers=NO_STORE_HEADERS,
     )
+
+
+@router.post("/api/coach/style")
+async def api_coach_set_style(req: CoachStyleSelectRequest, request: Request):
+    await asyncio.to_thread(_guard_coach_owner, request, enforce_origin=True)
+    updated = set_owner_recitor_style_override(req.reciter_style)
+    return JSONResponse({"ok": True, "active_recitor_style": updated}, headers=NO_STORE_HEADERS)
 
 
 @router.post("/api/coach/pronunciation/detect")
@@ -182,6 +207,8 @@ async def api_coach_pronunciation_batch(req: CoachPronBatchRequest, request: Req
             sample_voice_id=req.voice_id,
             max_rounds=min(3, max(1, int(req.max_rounds or 2))),
             dry_run=bool(req.dry_run),
+            reciter_style_override=req.reciter_style,
+            context_text=req.text or "",
         )
         return JSONResponse(res, headers=NO_STORE_HEADERS)
     except PermissionError as pe:
@@ -232,6 +259,7 @@ async def api_coach_emotion_calibrate(req: CoachMoodCalibrateRequest, request: R
             sample_voice_id=req.voice_id,
             max_rounds=min(3, max(1, int(req.max_rounds or 2))),
             dry_run=bool(req.dry_run),
+            reciter_style=req.reciter_style,
         )
         return JSONResponse(res, headers=NO_STORE_HEADERS)
     except PermissionError as pe:

@@ -303,7 +303,7 @@ app.mount("/exports", StaticFiles(directory=str(EXPORTS_DIR)), name="exports")
 # Schemas
 class IntroStoryRequest(BaseModel):
     enabled: bool = False
-    text: str = Field(default="", max_length=400)
+    text: str = Field(default="", max_length=1500)
     voice_id: Optional[str] = None
     handover_pause_ms: int = Field(default=1200, ge=600, le=1600)
 
@@ -938,7 +938,7 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
         if use_dual_intro and intro_cfg:
             from backend.tts_engine import synthesize_dual_voice_master
             output_path, duration_sec, file_size, playback_meta = await synthesize_dual_voice_master(
-                intro_text=(intro_cfg.text or "").strip()[:400],
+                intro_text=(intro_cfg.text or "").strip()[:1500],
                 intro_voice_key=intro_cfg.voice_id,
                 handover_pause_ms=int(intro_cfg.handover_pause_ms or 1200),
                 poem_units=units,
@@ -1049,6 +1049,8 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
             payload["timeline"] = playback_meta["timeline"]
         if playback_meta.get("flow_plan_summary") is not None:
             payload["flow_plan_summary"] = playback_meta["flow_plan_summary"]
+        if playback_meta.get("voice1_storyteller_dsp") is not None:
+            payload["voice1_storyteller_dsp"] = playback_meta["voice1_storyteller_dsp"]
         if quota_info and quota_info.get("quota"):
             payload["daily_usage"] = quota_info["quota"]
         if is_sample:

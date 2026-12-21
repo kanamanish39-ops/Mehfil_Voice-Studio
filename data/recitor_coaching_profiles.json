@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "profiles": [
+    {
+      "profile_id": "classical_ghazal_mehfil",
+      "display_name": "Classical Ghazal Mehfil",
+      "tradition": "Classical Urdu sher-khwani & Lucknowi/Delhi mehfil tehzeeb",
+      "lehja_targets": [
+        "Crisp Urdu/Persian nuqtas (क़, ख़, ग़, ज़, फ़) with soft un-forced fricatives",
+        "Smooth izafat glide (दर्दे दिल, शबे ग़म, तहे दिल) without staccato hyphen pauses",
+        "Delicate radif and qaafiya landing with poised matla/maqta gravity",
+        "Restrained contemplative waqfa between Misra-e-Oola lift and Misra-e-Sani resolve"
+      ],
+      "talaffuz_focus": [
+        "Strict nuqta retention on क़, ख़, ग़, ज़, फ़ (never drop ज़ to ज unless Hindi native)",
+        "Halant schwa-drop on Persian/Urdu consonantal codas (वक़्त्, लफ़्ज़, ज़ख़्म, रुख़्सत)",
+        "Preserve long aa/oo/ee vowels inside qaafiya syllables"
+      ],
+      "waqfa_guidance": "560-720ms Misra pause; 1100-1320ms couplet pause; poise before final radif",
+      "avoid_mistakes": [
+        "Dropping nuqtas or pronouncing क़/ख़/ग़ identically to क/ख/ग",
+        "Rushing Misra-e-Sani or clipping the final consonant of the radif",
+        "Treating izafat hyphens like hard staccato word stops"
+      ],
+      "rate_bias": -2,
+      "preferred_emotion_hint": "romantic"
+    },
+    {
+      "profile_id": "modern_intimate_nazm",
+      "display_name": "Modern Intimate Nazm",
+      "tradition": "Contemporary stage nazm & intimate late-night spoken word",
+      "lehja_targets": [
+        "Warm conversational proximity as if confiding to one listener",
+        "Subtle quiet breath beat before the emotional turn word",
+        "Zero theatrical shouting; allow fragile vulnerability on soft endings"
+      ],
+      "talaffuz_focus": [
+        "Natural modern Hindustani pronunciation without stiff textbook pedantry",
+        "Soft medial consonants and unhurried chandrabindu nasalization (हूँ, आँखें, साँसें, मैं)",
+        "Clean breath before pivot conjunctions (मगर, लेकिन, पर)"
+      ],
+      "waqfa_guidance": "480-660ms phrase breathing; 950-1180ms stanza settle; gentle suspense ellipses",
+      "avoid_mistakes": [
+        "Over-dramatic mushaira vibrato on quiet conversational free verse",
+        "Uniform flat pitch across setup vs vulnerability lines",
+        "Inserting awkward mid-word hyphens inside smooth modern words"
+      ],
+      "rate_bias": -1,
+      "preferred_emotion_hint": "calm"
+    },
+    {
+      "profile_id": "sufi_spiritual_kalam",
+      "display_name": "Sufi Spiritual Kalam",
+      "tradition": "Unhurried mystical Sufi kalam & qawwali-inspired taht-ul-lafz",
+      "lehja_targets": [
+        "Resonant unhurried vowel sustain with reverent stillness",
+        "Grounded lower chest gravity and serene contemplative waqfa",
+        "Meditative cadence letting imagery echo softly between stanzas"
+      ],
+      "talaffuz_focus": [
+        "Pure rounded vowels and respectful articulation of spiritual terms (ख़ुदा, रूह, इश्क़, सफ़र, सुकून)",
+        "Gentle final 'h' breath release (निगाह, पनाह, गुनाह, अता)",
+        "Long serene pauses after spiritual realization phrases"
+      ],
+      "waqfa_guidance": "640-820ms reflective pause; 1180-1350ms stanza stillness",
+      "avoid_mistakes": [
+        "Crisp hurried newsreader pacing on spiritual verse",
+        "Harsh treble aggression or snappy staccato delivery",
+        "Dropping soft breath endings cleanly"
+      ],
+      "rate_bias": -4,
+      "preferred_emotion_hint": "calm"
+    },
+    {
+      "profile_id": "shuddh_hindi_kavita",
+      "display_name": "Shuddh Hindi Kavita",
+      "tradition": "Literary Hindi kavita, Chhayavad sensibility & Navras craft",
+      "lehja_targets": [
+        "Crystal-clear Tatsam conjuncts (क्ष, त्र, ज्ञ, श्र, संवेदना, प्रार्थना)",
+        "Balanced yati (caesura) breathing aligned to chhand/matra rhythm",
+        "Respect genuine Hindi hard ज/फ where words are pure Tatsam/Tadbhav (never fake ज़)"
+      ],
+      "talaffuz_focus": [
+        "Never corrupt native Hindi hard ज (जीवन, जगत, जल, जन्म, फूल) into ज़",
+        "Articulate sanyuktakshar conjuncts and visarga/anusvara accurately",
+        "Protect halant-free final vowels on feminine/plural agreements"
+      ],
+      "waqfa_guidance": "480-640ms yati caesura; 1050-1240ms stanza boundary",
+      "avoid_mistakes": [
+        "Over-correcting pure Hindi ज words into Urdu ज़",
+        "Slurring Tatsam clusters (प्रतीक्षा, आकांक्षा, अभिव्यक्ति)",
+        "Dropping final anusvara nasalization on हैं, में, नहीं"
+      ],
+      "rate_bias": -1,
+      "preferred_emotion_hint": "serious"
+    },
+    {
+      "profile_id": "dastangoi_storyteller",
+      "display_name": "Dastangoi Storyteller",
+      "tradition": "Hindustani Dastangoi & Qissa-goi narrative stage craft",
+      "lehja_targets": [
+        "Crisp forward opening hook energy that commands attention immediately",
+        "Natural conversational scene painting with subtle dialogue warmth shifts",
+        "Articulate consonant crispness leading to a poised pre-poem invitation"
+      ],
+      "talaffuz_focus": [
+        "Mixed everyday Hindustani register keeping essential ज़/फ़/ख़/क़ clarity",
+        "Deliberate 650-750ms beat right before invitation closers (यह कलाम सुनिए।)",
+        "Zero sleepy drag; maintain lively conversational forward momentum"
+      ],
+      "waqfa_guidance": "280-460ms sentence turns; 650-750ms pre-closer beat; crisp zero-bloat openings",
+      "avoid_mistakes": [
+        "Slow drowsy funeral pacing during narrative setup",
+        "Swallowing last words of sentences before transitioning to the poem",
+        "Treating prose sentences as slow ghazal couplets"
+      ],
+      "rate_bias": 2,
+      "preferred_emotion_hint": "narration"
+    },
+    {
+      "profile_id": "hinglish_modern_reel",
+      "display_name": "Hinglish Modern Reel",
+      "tradition": "Contemporary urban Romanized Hinglish poetry & short-form storytelling",
+      "lehja_targets": [
+        "Smooth code-switched rhythm blending natural Indian-English cadence with warm Urdu/Hindi heart",
+        "Crisp 3-second hook with zero robotic hyphenated spelling stutters",
+        "Warm rounded vowels (zamaana, khaamoshi, intezaar, mohabbat) instead of stiff Anglican stress"
+      ],
+      "talaffuz_focus": [
+        "Single-word phonetic vowel clarity (double-aa/ee/oo) with ZERO mid-word hyphens",
+        "Never replace plain English/Hindi j-words with false 'z'",
+        "Clean breathing across code-switched clauses"
+      ],
+      "waqfa_guidance": "340-480ms brisk turn pauses; 880-1080ms couplet settle",
+      "avoid_mistakes": [
+        "Inserting stuttering hyphens into single Hinglish words (h-ijr, zau-q)",
+        "Anglicizing Urdu words with British/US stress shifts",
+        "Stiff textbook slowness on modern urban reels"
+      ],
+      "rate_bias": 1,
+      "preferred_emotion_hint": "friendly"
+    }
+  ]
+}

@@ -234,6 +234,78 @@ _SPOKEN_PIVOT_RE = re.compile(
 )
 
 
+_INTRO_CLOSER_SUFFIX_RE = re.compile(
+    r"(?P<body>.+?)(?:[।\.\!\?…\s]+)?(?P<cue>(?:यह\s+कलाम\s+सुनिए|ये\s+कलाम\s+सुनिए|یہ\s+کلام\s+سنیے|Yeh\s+kalam\s+suniye)[।\.\!\?\s]*)$",
+    re.IGNORECASE,
+)
+_INTRO_CLOSER_EXACT_RE = re.compile(
+    r"^\s*(?:यह\s+कलाम\s+सुनिए|ये\s+कलाम\s+सुनिए|یہ\s+کلام\s+سنیے|Yeh\s+kalam\s+suniye)[।\.\!\?\s]*$",
+    re.IGNORECASE,
+)
+
+
+def _split_intro_closing_cue(clause_txt: str) -> Optional[Tuple[str, str]]:
+    s = unicodedata.normalize("NFC", str(clause_txt or "").strip())
+    m = _INTRO_CLOSER_SUFFIX_RE.match(s)
+    if not m:
+        return None
+    body = m.group("body").strip()
+    cue = m.group("cue").strip()
+    if len(body.split()) < 3 or not cue:
+        return None
+    if not body.endswith(("।", "۔", ".", "!", "?", "…")):
+        sep = "۔" if re.search(r"[\u0600-\u06FF]", body) else ("।" if re.search(r"[\u0900-\u097F]", body) else ".")
+        body = body.rstrip(",،;:-— ") + sep
+    return body, cue
+
+
+def _is_intro_closing_cue(clause_txt: str) -> bool:
+    return bool(_INTRO_CLOSER_EXACT_RE.match(unicodedata.normalize("NFC", str(clause_txt or "").strip())))
+
+
+def apply_voice1_storyteller_dsp(segment: AudioSegment) -> AudioSegment:
+    """
+    Applies a Crisp Broadcast Storyteller DSP chain strictly to Voice 1 (`voice1_narrator`)
+    BEFORE -16.0 LUFS loudness matching, clearing boxiness/boom while keeping speech
+    intimate and razor-articulate through the closing invitation cue.
+    """
+    if len(segment) < 120:
+        return segment
+    from backend.config import VOICE1_STORYTELLER_DSP_FILTER
+
+    ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
+    try:
+        in_seg = segment.set_frame_rate(44100).set_channels(1).set_sample_width(2)
+        in_buf = io.BytesIO()
+        in_seg.export(in_buf, format="wav")
+        cmd = [
+            ffmpeg_bin,
+            "-y",
+            "-f", "wav",
+            "-i", "pipe:0",
+            "-af", VOICE1_STORYTELLER_DSP_FILTER,
+            "-ar", "44100",
+            "-ac", "1",
+            "-c:a", "pcm_s16le",
+            "-f", "wav",
+            "pipe:1",
+        ]
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            out_bytes, err = proc.communicate(input=in_buf.getvalue(), timeout=25)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            print("[TTS-WARN] Voice1 Storyteller DSP timed out after 25s; returning dry segment.")
+            return segment
+        if proc.returncode == 0 and len(out_bytes) > 200:
+            return AudioSegment.from_file(io.BytesIO(out_bytes), format="wav")
+        print(f"[TTS-WARN] Voice1 Storyteller DSP returned rc={proc.returncode}: {err.decode('utf-8', errors='ignore')[:180]}")
+    except Exception as exc:
+        print(f"[TTS-WARN] Voice1 Storyteller DSP skipped: {exc}")
+    return segment
+
+
 def _get_room_tone_pool(sample_rate: int = 44100, channels: int = 1, target_dbfs: float = -58.0, seed: int = 786) -> Tuple[List[float], int]:
     """Builds and caches a 4-second 1-pole low-pass filtered deterministic studio room-tone pool."""
     q_db = round(float(target_dbfs), 1)
@@ -1080,8 +1152,10 @@ async def synthesize_single_pass(
 
     clause_jobs: List[Dict[str, Any]] = []
     assembly_ops: List[Tuple[Any, ...]] = []
+    is_voice1_storyteller = str(voice_role or "").strip() == "voice1_narrator"
+    pre_closer_ms = max(600, min(800, int(round(700 * user_pause_scale))))
 
-    for unit in units:
+    for u_idx, unit in enumerate(units):
         utype = unit.get("type")
 
         if utype == "phrase":
@@ -1201,6 +1275,10 @@ async def synthesize_single_pass(
             base_rate_mult = max(0.72, 1.0 + ((base_prosody.final_rate + flow_rate_off) / 100.0))
             desired_rate_mult = max(0.66, min(1.42, base_rate_mult * line_effective_speed))
             edge_rate_pct = max(-26, min(24, int(round((desired_rate_mult - 1.0) * 100))))
+            if is_voice1_storyteller and effective_speed >= 0.95:
+                # Prevent Voice 1 Storyteller from dragging like a sleepy slow monologue
+                desired_rate_mult = max(0.95, desired_rate_mult)
+                edge_rate_pct = max(-5, edge_rate_pct)
             rate_str = f"{edge_rate_pct:+d}%"
             edge_rate_mult = max(0.5, 1.0 + (edge_rate_pct / 100.0))
             residual_atempo = round(desired_rate_mult / edge_rate_mult, 4)
@@ -1222,8 +1300,19 @@ async def synthesize_single_pass(
                 job_base_rate=base_prosody.final_rate,
             )
 
-            deep_halves = _split_deep_clause_breath(prepared_text)
-            if deep_halves:
+            closer_halves = _split_intro_closing_cue(prepared_text) if is_voice1_storyteller else None
+            deep_halves = None if closer_halves else _split_deep_clause_breath(prepared_text)
+            if closer_halves:
+                idx_a = len(clause_jobs)
+                clause_jobs.append({"clause_txt": closer_halves[0], "job_log_proof": not render_proof_logged, **common_kw})
+                render_proof_logged = True
+                idx_b = len(clause_jobs)
+                closer_kw = dict(common_kw)
+                closer_kw["job_rate_str"] = "-2%"
+                closer_kw["job_pitch_str"] = "-1Hz"
+                clause_jobs.append({"clause_txt": closer_halves[1], "job_log_proof": False, **closer_kw})
+                assembly_ops.append(("phrase_split", idx_a, idx_b, "pre_closer", pre_closer_ms, seg_vol_db, is_misra_e_sani))
+            elif deep_halves:
                 idx_a = len(clause_jobs)
                 clause_jobs.append({"clause_txt": deep_halves[0], "job_log_proof": not render_proof_logged, **common_kw})
                 render_proof_logged = True
@@ -1295,6 +1384,11 @@ async def synthesize_single_pass(
                     dur = max(420, min(650, flow_post if 420 <= flow_post <= 650 else 540))
                 elif pause_type == "sentence":
                     dur = max(220, min(1350, int(round((dur * 0.45) + (flow_post * 0.55)))))
+            if is_voice1_storyteller and u_idx + 1 < len(units):
+                nxt_u = units[u_idx + 1]
+                if nxt_u.get("type") == "phrase" and _is_intro_closing_cue(str(nxt_u.get("text") or "")):
+                    pause_type = "pre_closer"
+                    dur = pre_closer_ms
             assembly_ops.append(("gap", pause_type, int(dur)))
             last_unit_was_pause = True
 
@@ -1345,6 +1439,9 @@ async def synthesize_single_pass(
         telemetry_out["spliced_pauses"] = spliced_pauses_log
         telemetry_out["spliced_pause_count"] = len(spliced_pauses_log)
         telemetry_out["spliced_pause_total_ms"] = sum(int(p.get("ms", 0)) for p in spliced_pauses_log)
+        pre_closer_hits = [int(p.get("ms", 0)) for p in spliced_pauses_log if p.get("type") == "pre_closer"]
+        if pre_closer_hits:
+            telemetry_out["pre_closer_pause_ms"] = pre_closer_hits[-1]
     return assembled_audio, odd_segments, even_segments, all_applied_phonetics, round(phonetic_total_ms, 2)
 
 async def synthesize_shayari_pipeline(
@@ -1672,6 +1769,9 @@ async def synthesize_shayari_pipeline(
             selected_mood=resolved_emotion,
             content_mode=resolved_content_mode,
             voice_id=voice_key,
+            script_mode=norm_script_mode or script_mode,
+            voice_role=voice_role,
+            reciter_style=reciter_style,
         )
     flow_plan_summary = build_flow_plan_summary(flow_plan) if flow_plan else {
         "enabled": False,
@@ -1806,22 +1906,39 @@ async def synthesize_shayari_pipeline(
     from backend.voice_profiles import apply_voice_profile_acoustic_signature
     is_cloned_voice = bool(is_cloned_req or using_local_indic)
 
-    def _run_speech_mastering_sync(speech_seg: AudioSegment) -> AudioSegment:
+    def _run_speech_mastering_sync(speech_seg: AudioSegment) -> Tuple[AudioSegment, Optional[Dict[str, Any]]]:
+        from backend.config import VOICE1_STORYTELLER_DSP_FILTER
+
+        is_v1 = str(voice_role or "").strip() == "voice1_narrator"
         shaped = apply_voice_profile_acoustic_signature(
             speech_seg,
             synth_voice_info,
             using_xtts=using_xtts,
         )
-        if acoustic_profile != "close_mic_intimate" and not is_cloned_req:
+        if not is_v1 and acoustic_profile != "close_mic_intimate" and not is_cloned_req:
             shaped = apply_warm_mehfil_acoustics(
                 shaped,
                 acoustic_profile=acoustic_profile,
                 pitch_hz=effective_pitch,
             )
+        v1_dsp_meta: Optional[Dict[str, Any]] = None
+        if is_v1:
+            shaped = apply_voice1_storyteller_dsp(shaped)
         if return_dry_master:
             shaped = strip_dead_air_silence(shaped, keep_tail_ms=80, silence_thresh=-50)
         normed = loudnorm_speech_to_lufs(shaped, target_lufs=-16.0)
-        return apply_emotion_dsp(
+        if is_v1:
+            dbfs_val = round(float(normed.dBFS), 2) if normed.dBFS != float("-inf") else -60.0
+            max_dbfs_val = round(float(normed.max_dBFS), 2) if normed.max_dBFS != float("-inf") else -60.0
+            v1_dsp_meta = {
+                "enabled": True,
+                "filter_chain": VOICE1_STORYTELLER_DSP_FILTER,
+                "target_lufs": -16.0,
+                "measured_rms_dbfs": dbfs_val,
+                "measured_peak_dbfs": max_dbfs_val,
+                "pre_closer_pause_ms": flow_telemetry.get("pre_closer_pause_ms", 700),
+            }
+        mastered = apply_emotion_dsp(
             segment=normed,
             emotion_key=emotion_key,
             intensity_key=emotion_intensity,
@@ -1831,8 +1948,11 @@ async def synthesize_shayari_pipeline(
             voice_id=canonical_vid,
             voice_role=voice_role,
         )
+        return mastered, v1_dsp_meta
 
-    assembled_audio = await asyncio.to_thread(_run_speech_mastering_sync, assembled_speech)
+    assembled_audio, v1_dsp_meta = await asyncio.to_thread(_run_speech_mastering_sync, assembled_speech)
+    if v1_dsp_meta is not None:
+        playback_meta["voice1_storyteller_dsp"] = v1_dsp_meta
 
     if return_dry_master:
         playback_meta["_dry_audio_segment"] = assembled_audio
@@ -1985,6 +2105,7 @@ async def synthesize_dual_voice_master(
         full_script=spoken_intro,
         bypass_cache=True,
         is_sample=is_sample,
+        script_mode=script_mode,
         protected_terms=intro_protected,
         pronunciation_lexicon=pronunciation_lexicon,
         content_mode="story",
@@ -2086,6 +2207,8 @@ async def synthesize_dual_voice_master(
     playback_meta["dual_voice"] = True
     playback_meta["intro_voice_id"] = v1_voice
     playback_meta["intro_voice_rendered"] = meta_v1.get("voice_rendered", v1_voice)
+    if meta_v1.get("voice1_storyteller_dsp"):
+        playback_meta["voice1_storyteller_dsp"] = meta_v1["voice1_storyteller_dsp"]
     playback_meta["timeline"] = timeline
     playback_meta["badge_text"] = (
         f"🎙️ {meta_v1.get('voice_rendered', v1_voice)} → {meta_v2.get('voice_rendered', poem_voice_key)} | "

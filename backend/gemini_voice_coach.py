@@ -738,6 +738,8 @@ def _gemini_grade_word_audio_batch(
     engine_group: str,
     allow_ipa: bool = False,
     prior_attempts: Optional[Dict[str, Dict[str, Any]]] = None,
+    recitor_profile: Optional[Dict[str, Any]] = None,
+    learned_skills: Optional[Sequence[Dict[str, Any]]] = None,
     judge_fn: Optional[Callable[..., Any]] = None,
 ) -> Tuple[List[Dict[str, Any]], str]:
     if judge_fn is not None:
@@ -754,6 +756,22 @@ def _gemini_grade_word_audio_batch(
     word_list_str = "\n".join(f"{idx + 1}. {w}" for idx, w in enumerate(ordered_words))
     allowed_modes_str = '"nuqta" | "syllable_break" | "ipa"' if allow_ipa else '"nuqta" | "syllable_break"'
     rules_block = _engine_coaching_instructions(engine_group, allow_ipa=allow_ipa)
+    recitor_block = ""
+    if isinstance(recitor_profile, dict) and recitor_profile.get("profile_id"):
+        t_focus = "; ".join(str(x) for x in (recitor_profile.get("talaffuz_focus") or [])[:3])
+        l_targets = "; ".join(str(x) for x in (recitor_profile.get("lehja_targets") or [])[:2])
+        avoid_txt = "; ".join(str(x) for x in (recitor_profile.get("avoid_mistakes") or [])[:2])
+        recitor_block = (
+            f"\nRECITOR TRADITION RUBRIC: {recitor_profile.get('display_name')} ({recitor_profile.get('profile_id')})\n"
+            + (f"- Lehja Targets: {l_targets}\n" if l_targets else "")
+            + (f"- Talaffuz Focus: {t_focus}\n" if t_focus else "")
+            + (f"- Avoid Mistakes: {avoid_txt}\n" if avoid_txt else "")
+        )
+    skills_block = ""
+    if learned_skills:
+        s_lines = [f"- [{s.get('category', 'tip')}] {s.get('tip', '')}" for s in learned_skills[:3] if isinstance(s, dict) and s.get("tip")]
+        if s_lines:
+            skills_block = "\nACTIVE LEARNED SKILLS:\n" + "\n".join(s_lines) + "\n"
     history_block = ""
     if prior_attempts:
         hist_lines = []
@@ -774,7 +792,7 @@ def _gemini_grade_word_audio_batch(
         "You are a strict Hindustani/Hindi/Urdu Ustad (pronunciation judge) inspecting synthesized TTS audio.\n"
         f"Engine Group: {engine_group}. The audio contains these {len(ordered_words)} words in exact order:\n"
         f"{word_list_str}\n\n"
-        f"{rules_block}{history_block}\n"
+        f"{rules_block}{recitor_block}{skills_block}{history_block}\n"
         "CRITICAL ANTI-NO-OP RULE:\n"
         "- If score_1_to_10 < 9, suggested_override MUST be audibly & textually DIFFERENT from the original `word`\n"
         "  (change spelling, halant, diacritic, vowel length, or syllable hyphens). NEVER echo the exact same word!\n\n"
@@ -914,6 +932,8 @@ async def async_audit_and_train_word_batch(
     judge_fn: Optional[Callable[..., Any]] = None,
     dry_run: bool = False,
     save_previews: bool = True,
+    reciter_style_override: Optional[str] = None,
+    context_text: str = "",
 ) -> Dict[str, Any]:
     """
     Stage 2: Batched Audio Judge Loop (10-15 words per clip, 650ms pauses, soundscape=none).
@@ -932,6 +952,20 @@ async def async_audit_and_train_word_batch(
     clean_words = clean_words[:15]
     if not clean_words:
         raise ValueError("Provide at least 1 word to audit and train.")
+
+    from backend.recitor_style_router import select_recitor_coach_profile
+    from backend.services.skill_knowledge import get_relevant_skills
+
+    recitor_prof = select_recitor_coach_profile(
+        text=context_text or " ".join(clean_words),
+        engine_group=eg,
+        override_profile=reciter_style_override or "auto",
+    )
+    active_skills = get_relevant_skills(
+        categories=("lehja_heuristic", "tts_punctuation"),
+        applies_to=recitor_prof.get("profile_id"),
+        limit=2,
+    )
 
     rounds_cap = max(1, min(5, int(max_rounds or 3)))
     allow_ipa = _is_ssml_supported_for_coach(voice_id)
@@ -979,6 +1013,8 @@ async def async_audit_and_train_word_batch(
             engine_group=eg,
             allow_ipa=allow_ipa,
             prior_attempts=prior,
+            recitor_profile=recitor_prof,
+            learned_skills=active_skills,
             judge_fn=judge_fn,
         )
 
@@ -1273,6 +1309,12 @@ async def async_audit_and_train_word_batch(
         "success": True,
         "engine_group": eg,
         "sample_voice_id": voice_id,
+        "recitor_profile": {
+            "profile_id": recitor_prof.get("profile_id"),
+            "display_name": recitor_prof.get("display_name"),
+            "reason": recitor_prof.get("reason"),
+            "selection_mode": recitor_prof.get("selection_mode"),
+        },
         "model_used": model_used,
         "rounds_run": rounds_run,
         "words_audited": len(clean_words),
@@ -1295,6 +1337,8 @@ def audit_and_train_word_batch(
     judge_fn: Optional[Callable[..., Any]] = None,
     dry_run: bool = False,
     save_previews: bool = True,
+    reciter_style_override: Optional[str] = None,
+    context_text: str = "",
 ) -> Dict[str, Any]:
     """Synchronous CLI wrapper around `async_audit_and_train_word_batch`."""
     return asyncio.run(
@@ -1308,6 +1352,8 @@ def audit_and_train_word_batch(
             judge_fn=judge_fn,
             dry_run=dry_run,
             save_previews=save_previews,
+            reciter_style_override=reciter_style_override,
+            context_text=context_text,
         )
     )
 

@@ -1523,6 +1523,33 @@
       badges.textContent = `${data.gemini_configured ? "Gemini Ready" : "Offline/Fallback"} · ${modelTxt} · ${lockedTotal} locked`;
     }
 
+    const dailyEl = $("coachDailySkillsStatus");
+    if (dailyEl) {
+      const ds = data.daily_skills || {};
+      const synced = ds.last_updated_ist || "Not synced yet";
+      const sCount = Number(ds.skills_count || 0);
+      const pCount = Number(ds.pending_count || 0);
+      dailyEl.textContent = `Daily Skills · Last synced: ${synced} · ${sCount} active skill${sCount === 1 ? "" : "s"} · ${pCount} pending candidate${pCount === 1 ? "" : "s"}`;
+    }
+
+    const styleSel = $("coachRecitorStyleSelect");
+    if (styleSel && Array.isArray(data.recitor_profiles)) {
+      const prevStyle = data.active_recitor_style || styleSel.value || "auto";
+      styleSel.replaceChildren();
+      const autoOpt = document.createElement("option");
+      autoOpt.value = "auto";
+      autoOpt.textContent = "Auto (Best-Fit)";
+      styleSel.appendChild(autoOpt);
+      data.recitor_profiles.forEach((p) => {
+        if (!p || !p.profile_id) return;
+        const opt = document.createElement("option");
+        opt.value = p.profile_id;
+        opt.textContent = p.display_name || p.profile_id;
+        styleSel.appendChild(opt);
+      });
+      styleSel.value = Array.from(styleSel.options).some((o) => o.value === prevStyle) ? prevStyle : "auto";
+    }
+
     const roNote = $("coachReadonlyNote");
     if (roNote) roNote.classList.toggle("hidden", !data.readonly_fs);
 
@@ -1904,6 +1931,22 @@
     }
 
     // Owner-Only Gemini Coach Actions
+    $("coachRecitorStyleSelect")?.addEventListener("change", async (ev) => {
+      const val = String(ev?.target?.value || "auto").trim() || "auto";
+      try {
+        const res = await fetch("/api/coach/style", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reciter_style: val }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (res.ok && d.ok) {
+          setCoachStatus(`Recitor Style set to: ${d.active_recitor_style || val}`, false);
+        }
+      } catch {}
+    });
+
     $("coachScriptBatchBtn")?.addEventListener("click", async () => {
       const btn = $("coachScriptBatchBtn");
       const rawText = ($("rawInput")?.value || "").trim();
@@ -1912,6 +1955,7 @@
         return;
       }
       const voiceId = getSelectedVoiceId();
+      const reciterStyle = String($("coachRecitorStyleSelect")?.value || "auto").trim() || "auto";
       if (btn) btn.disabled = true;
       setCoachStatus("Auditing unseen words in active script via Gemini Coach...", false);
       try {
@@ -1919,11 +1963,12 @@
           method: "POST",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: rawText, voice_id: voiceId, max_rounds: 2 }),
+          body: JSON.stringify({ text: rawText, voice_id: voiceId, reciter_style: reciterStyle, max_rounds: 2 }),
         });
         const d = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(d.detail || `Coach audit failed (HTTP ${res.status})`);
-        setCoachStatus(`Audited ${d.words_audited || 0} word(s) · staged ${d.staged_count || 0} suggestion(s).`, false);
+        const rName = d.recitor_profile?.display_name ? ` (${d.recitor_profile.display_name})` : "";
+        setCoachStatus(`Audited ${d.words_audited || 0} word(s)${rName} · staged ${d.staged_count || 0} suggestion(s).`, false);
         await refreshGeminiCoachPanel();
       } catch (err) {
         setCoachStatus(err.message || "Coach batch failed.", true);
@@ -1936,6 +1981,7 @@
       const btn = $("coachCalibrateMoodBtn");
       const moodKey = ($("emotionSelect")?.value || "neutral").trim();
       const voiceId = getSelectedVoiceId();
+      const reciterStyle = String($("coachRecitorStyleSelect")?.value || "auto").trim() || "auto";
       if (btn) btn.disabled = true;
       setCoachStatus(`Calibrating '${moodKey}' mood via Gemini Audio Judge...`, false);
       try {
@@ -1943,7 +1989,7 @@
           method: "POST",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mood_key: moodKey, voice_id: voiceId, max_rounds: 2 }),
+          body: JSON.stringify({ mood_key: moodKey, voice_id: voiceId, reciter_style: reciterStyle, max_rounds: 2 }),
         });
         const d = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(d.detail || `Calibration failed (HTTP ${res.status})`);

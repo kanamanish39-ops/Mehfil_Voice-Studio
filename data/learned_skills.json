@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "last_updated_ist": "2026-12-21 06:00 IST",
+  "sources_checked": [
+    "seed:mehfil-curated-craft"
+  ],
+  "skills": [
+    {
+      "id": "hook_dastangoi_30s",
+      "category": "storytelling_hook",
+      "tip": "Open 30s spoken intros with an immediate sensory scene or intimate question in 8-14 words, save the turn for sentence 3, pause ~700ms cleanly before the closing cue.",
+      "applies_to": "dastangoi_storyteller",
+      "source": "seed:mehfil-curated-craft",
+      "added_ist": "2026-12-21 06:00 IST"
+    },
+    {
+      "id": "lehja_ghazal_radif",
+      "category": "lehja_heuristic",
+      "tip": "Preserve unhurried clarity on Misra-e-Oola imagery while landing Misra-e-Sani radif/qaafiya gently downward without clipping final nasals or aspirated consonants.",
+      "applies_to": "classical_ghazal_mehfil",
+      "source": "seed:mehfil-curated-craft",
+      "added_ist": "2026-12-21 06:00 IST"
+    },
+    {
+      "id": "tts_punct_pivots",
+      "category": "tts_punctuation",
+      "tip": "Never place spoken halants or mid-word syllable hyphens in visible display/Reel captions; apply phonetic schwa-drops only inside pre-TTS compilation.",
+      "applies_to": "all",
+      "source": "seed:mehfil-curated-craft",
+      "added_ist": "2026-12-21 06:00 IST"
+    },
+    {
+      "id": "model_coach_chain_note",
+      "category": "model_advisory",
+      "tip": "Keep neural voice rate adjustments subtle within Tone-Lock bounds and pair crisp storyteller mid-cut/presence clarity on Voice 1 only.",
+      "applies_to": "all",
+      "source": "seed:mehfil-curated-craft",
+      "added_ist": "2026-12-21 06:00 IST"
+    }
+  ]
+}

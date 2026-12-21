@@ -3255,11 +3255,11 @@ let _introThumbDebounce = null;
 function updateIntroWordMeter() {
   const txt = (document.getElementById("introStoryText")?.value || "").trim();
   const words = txt ? txt.split(/\s+/).filter(Boolean).length : 0;
-  const estSec = (words / 2.4).toFixed(1);
+  const estSec = words ? ((words / 2.45) + 2.2).toFixed(1) : "0.0";
   const meter = document.getElementById("introWordMeter");
   if (meter) {
-    meter.textContent = `${words} words · ~${estSec}s (20–28w target)`;
-    meter.className = `text-[10px] font-mono ${(words >= 18 && words <= 32) ? "text-emerald-800 font-semibold" : "text-[#785D46]"}`;
+    meter.textContent = `${words} words · ~${estSec}s (58–72w target)`;
+    meter.className = `text-[10px] font-mono ${(words >= 55 && words <= 82) ? "text-emerald-800 font-semibold" : "text-[#785D46]"}`;
   }
   cachedReelExport = { key: "", data: null };
   clearTimeout(_introThumbDebounce);
@@ -3274,7 +3274,7 @@ async function autoWriteIntroStory(opts = {}) {
   const raw = (document.getElementById("rawInput")?.value || "").trim();
   if (raw.length < 6) {
     if (!opts?.skipErrorToast) {
-      showErrorToast("Please write or paste your shayari first so the 10s Intro Story anchors to your poem.");
+      showErrorToast("Please write or paste your shayari first so the 30s Intro Story anchors to your poem.");
     }
     return false;
   }
@@ -3282,7 +3282,7 @@ async function autoWriteIntroStory(opts = {}) {
   const orig = btn ? btn.textContent : "";
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "⏳ Crafting Story...";
+    btn.textContent = "⏳ Crafting 30s Story...";
   }
   try {
     const scriptMode = (typeof detectActiveReciteScript === "function" ? detectActiveReciteScript() : "hindi") || "hindi";
@@ -3315,7 +3315,7 @@ async function autoWriteIntroStory(opts = {}) {
     }
     setIntroStoryEnabled(true);
     if (!opts?.silent) {
-      showFavToast(`10s Story ready (${data.word_count || 0} words · ~${data.estimated_seconds || 10}s)`, true);
+      showFavToast(`30s Story ready (${data.body_word_count || data.word_count || 0} words · ~${data.estimated_seconds || 30}s)`, true);
     }
     return true;
   } catch (err) {
@@ -3335,7 +3335,7 @@ window.autoWriteIntroStory = autoWriteIntroStory;
 async function previewIntroStoryVoice1() {
   const txt = (document.getElementById("introStoryText")?.value || "").trim();
   if (!txt) {
-    showErrorToast("Write or Auto-Write a 10s Intro Story first.");
+    showErrorToast("Write or Auto-Write a 30s Intro Story first.");
     return;
   }
   const btn = document.getElementById("previewIntroStoryBtn");
@@ -3343,6 +3343,7 @@ async function previewIntroStoryVoice1() {
   const voice1 = document.getElementById("introVoiceSelect")?.value || "hi-IN-SwaraNeural";
   const resolvedPoemEmo = (typeof currentEmotion === "string" && currentEmotion) ? currentEmotion : "neutral";
   const activeEmotion = ["happy", "excited", "friendly"].includes(resolvedPoemEmo) ? "friendly" : "narration";
+  const scriptMode = (typeof detectActiveReciteScript === "function" ? detectActiveReciteScript() : "hindi") || "hindi";
   const orig = "Preview";
   if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("intro");
   if (btn) {
@@ -3357,6 +3358,7 @@ async function previewIntroStoryVoice1() {
         script: txt,
         voice: voice1,
         voice_role: "voice1_narrator",
+        script_mode: scriptMode,
         emotion: activeEmotion,
         emotion_intensity: "balanced",
         speed: 1.00,
@@ -5261,15 +5263,19 @@ async function renderIntroStoryCard1080x1920({ quality = 0.86 } = {}) {
   ctx.font = '700 24px "JetBrains Mono", Georgia, serif';
   ctx.fillText("कहानी  •  INTRO STORY", centerX, 342);
 
-  // Readable Hindi backstory strictly inside y = 430..1210
-  ctx.font = '500 46px "Tiro Devanagari Hindi", "Noto Serif Devanagari", Georgia, serif';
+  // Readable backstory strictly inside y = 415..1225 (scales cleanly for 30s stories)
+  const wc = introText.split(/\s+/).filter(Boolean).length;
+  const isUrduStory = /[\u0600-\u06FF]/.test(introText);
+  ctx.direction = isUrduStory ? "rtl" : "ltr";
+  const fontSize = wc > 52 ? 34 : (wc > 34 ? 39 : 46);
+  const lh = wc > 52 ? 52 : (wc > 34 ? 62 : 76);
+  ctx.font = `500 ${fontSize}px "Tiro Devanagari Hindi", "Noto Serif Devanagari", "Noto Nastaliq Urdu", Georgia, serif`;
   const lines = _wrapCanvasLines(ctx, introText, maxSafeW);
-  const lh = 76;
   const totalH = lines.length * lh;
-  let yCur = Math.max(440, 790 - totalH / 2 + lh / 2);
+  let yCur = Math.max(418, 790 - totalH / 2 + lh / 2);
   ctx.fillStyle = pal.ink;
   for (const item of lines) {
-    if (!item.blank && yCur <= 1220) {
+    if (!item.blank && yCur <= 1225) {
       ctx.fillText(item.text, centerX, yCur, maxSafeW);
     }
     yCur += lh;

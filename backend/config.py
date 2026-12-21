@@ -98,6 +98,16 @@ def setup_ffmpeg():
 
 FFMPEG_PATH = setup_ffmpeg()
 
+# Default sharp Storyteller voice recommendation & crisp broadcast Voice 1 DSP
+DEFAULT_VOICE1_STORYTELLER = "hi-IN-SwaraNeural"
+VOICE1_STORYTELLER_DSP_FILTER = (
+    "highpass=f=90,"
+    "equalizer=f=310:t=q:w=1.2:g=-1.5,"
+    "equalizer=f=3400:t=q:w=1.0:g=2.2,"
+    "treble=g=1.2:f=8500,"
+    "acompressor=threshold=-20dB:ratio=2.3:attack=12:release=110:makeup=1.5dB"
+)
+
 # 12-Emotion Profiles & Poet Reciter Styles (अंदाज़-ए-बयाँ)
 from backend.emotion_engine import EMOTION_PROFILES as EMOTION_PRESETS
 

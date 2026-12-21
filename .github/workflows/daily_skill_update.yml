@@ -1,0 +1,94 @@
+name: Daily Skill Update (06:00 AM IST)
+
+on:
+  schedule:
+    # 00:30 UTC == 06:00 AM IST daily
+    - cron: '30 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  daily-skill-learner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Check GEMINI_API_KEY secret
+        id: key_check
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::notice::GEMINI_API_KEY secret is not configured in GitHub Repo Settings -> Secrets -> Actions. Skipping live daily skill synthesis cleanly."
+            echo "has_key=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_key=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run daily self-learning updater (offline fallback when secret absent)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ "${{ steps.key_check.outputs.has_key }}" = "true" ]; then
+            python -B scripts/daily_self_learning_updater.py
+          else
+            python -B scripts/daily_self_learning_updater.py --offline --dry-run
+          fi
+
+      - name: Validate code, locked voice regressions, frontend integrity, and cold start
+        run: |
+          python -B -c "import py_compile, pathlib; files = ['main.py'] + [str(p) for p in pathlib.Path('backend').rglob('*.py')] + [str(p) for p in pathlib.Path('scripts').glob('*.py')]; [py_compile.compile(f, doraise=True) for f in files]; print(f'py_compile OK ({len(files)} files)')"
+          python -B -m unittest tests.test_locked_voice_and_phonetics -v
+          python -B -c "from tests.test_audit_health import test_frontend_static_integrity; test_frontend_static_integrity(); print('test_frontend_static_integrity OK')"
+          python -B -c "import sys, main; heavy = {m: (m in sys.modules) for m in ('scipy','numpy','torch','TTS','transformers','soundfile')}; print('COLD_START_HEAVY:', heavy); assert not any(heavy.values())"
+
+      - name: Verify data-only changes & create/update Pull Request
+        if: steps.key_check.outputs.has_key == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if git diff --quiet -- data/learned_skills.json data/daily_update_pending.json; then
+            echo "NO_CHANGE: No new daily skills or word candidates today."
+            exit 0
+          fi
+
+          # Safety gate: never commit anything outside data/learned_skills.json & data/daily_update_pending.json
+          OTHER_DIFF=$(git status --porcelain | grep -vE '^\s*M\s+data/(learned_skills|daily_update_pending)\.json$' || true)
+          if [ -n "$OTHER_DIFF" ]; then
+            echo "Refusing PR due to unexpected modified files:"
+            echo "$OTHER_DIFF"
+            exit 1
+          fi
+
+          git config user.name "mehfil-skill-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B chore/daily-learned-skills
+          git add data/learned_skills.json data/daily_update_pending.json
+          git commit -m "chore(skills): daily 06:00 IST self-learning data update"
+          git push --force-with-lease origin chore/daily-learned-skills
+
+          EXISTING_PR=$(gh pr list --head chore/daily-learned-skills --state open --json number --jq '.[0].number' || true)
+          BODY="Automated 06:00 AM IST data-only update to \`data/learned_skills.json\` and \`data/daily_update_pending.json\`. Passes \`py_compile\`, \`test_locked_voice_and_phonetics\`, \`test_frontend_static_integrity\`, cold-start import check, script-isolation, and anti-code-injection gates. Locked \`data/pronunciation_fixes.json\` and baseline voice profiles are untouched."
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr edit "$EXISTING_PR" --title "chore(skills): daily self-learning update" --body "$BODY"
+          else
+            gh pr create --base main --head chore/daily-learned-skills --title "chore(skills): daily self-learning update" --body "$BODY"
+          fi

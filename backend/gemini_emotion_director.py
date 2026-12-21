@@ -369,6 +369,7 @@ def _gemini_grade_mood_contrast_pair(
     current_params: Dict[str, Any],
     attempt_history: Optional[Sequence[Dict[str, Any]]] = None,
     target_score: float = 9.0,
+    recitor_profile: Optional[Dict[str, Any]] = None,
     judge_fn: Optional[Callable[..., Any]] = None,
 ) -> Tuple[Dict[str, Any], str]:
     if judge_fn is not None:
@@ -386,6 +387,14 @@ def _gemini_grade_mood_contrast_pair(
     b64_neutral = base64.b64encode(neutral_bytes).decode("ascii")
     b64_cand = base64.b64encode(candidate_bytes).decode("ascii")
     passages_txt = "\n".join(f"- ({p['kind']}): {p['text']}" for p in passages)
+    recitor_rubric = ""
+    if isinstance(recitor_profile, dict) and recitor_profile.get("profile_id"):
+        l_targets = "; ".join(str(x) for x in (recitor_profile.get("lehja_targets") or [])[:2])
+        w_guid = str(recitor_profile.get("waqfa_guidance") or "")
+        recitor_rubric = (
+            f"Recitor Coaching Rubric: {recitor_profile.get('display_name')} ({recitor_profile.get('profile_id')}). "
+            f"Lehja Targets: {l_targets}. Waqfa Guidance: {w_guid}.\n"
+        )
     hist_txt = ""
     if attempt_history:
         hist_lines = [
@@ -400,6 +409,7 @@ def _gemini_grade_mood_contrast_pair(
     prompt = (
         "You are an expert Hindustani voice director performing iterative A/B CONTRAST calibration.\n"
         f"Target Mood for Clip B: '{mood_key}'. Engine Group: {engine_group}. Goal: composite_score >= {target_score:.1f} with natural realism.\n"
+        f"{recitor_rubric}"
         f"Current clamped deltas on Clip B: {current_params}\n"
         f"{hist_txt}"
         f"Exact passages spoken identically in both clips:\n{passages_txt}\n\n"
@@ -409,15 +419,18 @@ def _gemini_grade_mood_contrast_pair(
         "Grade Clip B relative to Neutral Clip A from 1..10 on:\n"
         "- contrast_clarity (10 = Clip B unmistakably embodies the target mood vs Neutral A; 1 = indistinguishable)\n"
         "- emotional_authenticity (10 = natural poetic emotion, never theatrical/robotic)\n"
-        "- pacing_flow (10 = organic cadence)\n"
-        "- pause_naturalness (10 = graceful breathing pauses)\n"
+        "- lehja (10 = authentic literary diction & cultural delivery matching the recitor rubric)\n"
+        "- radif_qaafiya_landing (10 = crisp rhyme/couplet landing without clipping)\n"
+        "- bahr_yati_phrasing (10 = balanced poetic meter & natural caesura breath)\n"
+        "- waqfa_timing (10 = graceful breathing pauses)\n"
+        "- naturalness (10 = warm human presence, zero synthetic artifacts)\n"
         "- voice_identity_preserved (10 = unmistakably the exact same speaker as Neutral A, zero timbre warp)\n\n"
         "If composite_score < 9.0, propose a meaningfully DIFFERENT combination strictly inside safe Tone-Lock bounds:\n"
         "- rate_delta_pct: [-16, +6]\n- pitch_delta_pct: [-3.0, +2.0]\n"
         "- oola_sani_pause_ms: [450, 850]\n- couplet_waqfa_ms: [900, 1350]\n"
         "- pre_punchword_pause_ms: [180, 320]\n- segment_volume_db: [-2.5, +1.0]\n- dsp_warmth_db: [-2.0, +3.0]\n\n"
         "Return ONLY strict JSON:\n"
-        '{"scores":{"contrast_clarity":8,"emotional_authenticity":8,"pacing_flow":8,"pause_naturalness":8,"voice_identity_preserved":9},'
+        '{"scores":{"contrast_clarity":8,"emotional_authenticity":8,"lehja":8,"radif_qaafiya_landing":8,"bahr_yati_phrasing":8,"waqfa_timing":8,"naturalness":8,"voice_identity_preserved":9},'
         '"composite_score":8.2,"critique":"...","proposed_adjustments":{"rate_delta_pct":0,"pitch_delta_pct":0.0,'
         '"oola_sani_pause_ms":560,"couplet_waqfa_ms":1150,"pre_punchword_pause_ms":240,"segment_volume_db":0.0,"dsp_warmth_db":0.0}}'
     )
@@ -438,7 +451,20 @@ def _gemini_grade_mood_contrast_pair(
 
 def _extract_contrast_metrics(grade: Dict[str, Any]) -> Tuple[float, float, float]:
     scores = grade.get("scores") if isinstance(grade.get("scores"), dict) else {}
-    keys = ("contrast_clarity", "emotional_authenticity", "pacing_flow", "pause_naturalness", "voice_identity_preserved", "misra_arc", "robotic_artifacts")
+    keys = (
+        "contrast_clarity",
+        "emotional_authenticity",
+        "lehja",
+        "radif_qaafiya_landing",
+        "bahr_yati_phrasing",
+        "waqfa_timing",
+        "pacing_flow",
+        "pause_naturalness",
+        "naturalness",
+        "voice_identity_preserved",
+        "misra_arc",
+        "robotic_artifacts",
+    )
     vals = []
     for k in keys:
         if k in scores:
@@ -483,6 +509,7 @@ async def async_calibrate_mood_with_gemini(
     skip_if_calibrated: bool = False,
     target_score: float = 9.0,
     refine_existing: bool = True,
+    reciter_style: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Runs up to `max_rounds` (capped at 6) dry-synth + Gemini Audio Judge contrast sweeps per mood
@@ -494,6 +521,15 @@ async def async_calibrate_mood_with_gemini(
     eg = engine_group if engine_group in ENGINE_GROUPS else resolve_engine_group(sample_voice_id or "")
     voice_id = (sample_voice_id or "").strip() or REPRESENTATIVE_VOICE_BY_GROUP.get(eg, "hi-IN-MadhurNeural")
     target_cal_path = cal_path or EMOTION_CALIBRATION_FILE
+
+    from backend.recitor_style_router import select_recitor_coach_profile
+
+    recitor_prof = select_recitor_coach_profile(
+        text="\n".join(p.get("text", "") for p in build_contrast_benchmark_passages(mk, engine_group=eg)),
+        mood=mk,
+        engine_group=eg,
+        override_profile=reciter_style or "auto",
+    )
 
     existing_doc = load_emotion_calibrations(target_cal_path)
     existing_rec = ((existing_doc.get("calibrations") or {}).get(eg) or {}).get(mk)
@@ -602,6 +638,7 @@ async def async_calibrate_mood_with_gemini(
                 current_params=params,
                 attempt_history=history,
                 target_score=goal_score,
+                recitor_profile=recitor_prof,
                 judge_fn=judge_fn,
             )
         return _gemini_grade_mood_audio(
@@ -714,6 +751,12 @@ async def async_calibrate_mood_with_gemini(
         "mood_key": mk,
         "engine_group": eg,
         "sample_voice_id": voice_id,
+        "recitor_profile": {
+            "profile_id": recitor_prof.get("profile_id"),
+            "display_name": recitor_prof.get("display_name"),
+            "reason": recitor_prof.get("reason"),
+            "selection_mode": recitor_prof.get("selection_mode"),
+        },
         "model_used": model_used,
         "rounds_run": rounds_run,
         "baseline_score": baseline_score,
@@ -741,6 +784,7 @@ def calibrate_mood_with_gemini(
     skip_if_calibrated: bool = False,
     target_score: float = 9.0,
     refine_existing: bool = True,
+    reciter_style: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Synchronous CLI wrapper around `async_calibrate_mood_with_gemini`."""
     return asyncio.run(
@@ -757,6 +801,7 @@ def calibrate_mood_with_gemini(
             skip_if_calibrated=skip_if_calibrated,
             target_score=target_score,
             refine_existing=refine_existing,
+            reciter_style=reciter_style,
         )
     )
 
@@ -986,11 +1031,13 @@ def _build_deterministic_flow_score(
     phrase_units: List[Dict[str, Any]],
     detected_format: str,
     selected_mood: str,
+    voice_role: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Tier 2 zero-key deterministic performance score shaped by couplet/dialogue/punctuation cues."""
+    """Tier 2 zero-key deterministic performance score shaped by couplet/dialogue/punctuation & Dastangoi 4-beat arcs."""
     n = len(phrase_units)
     segments: List[Dict[str, Any]] = []
     mood_low = resolve_emotion_key(selected_mood)
+    is_voice1_storyteller = str(voice_role or "").strip() == "voice1_narrator"
 
     for idx, unit in enumerate(phrase_units):
         txt = str(unit.get("text") or "").strip()
@@ -1000,6 +1047,59 @@ def _build_deterministic_flow_score(
         has_q = ("?" in txt or "؟" in txt)
         has_susp = txt.endswith(("...", "…"))
         has_excl = txt.endswith("!")
+        is_closer_cue = any(
+            c in txt.lower()
+            for c in ("यह कलाम सुनिए", "ये कलाम सुनिए", "یہ کلام سنیے", "yeh kalam suniye")
+        )
+
+        if is_voice1_storyteller:
+            # 4-Beat Crisp Dastangoi Storyteller Arc: Hook -> Context -> Turn -> Invitation closer
+            if is_closer_cue:
+                seg = {
+                    "index": idx,
+                    "micro_emotion": "climax_resolve",
+                    "rate_offset_pct": -3,
+                    "pitch_offset_pct": -0.5,
+                    "segment_volume_db": 0.2,
+                    "pre_pause_ms": 0,
+                    "post_pause_ms": 260,
+                    "punch_words": [],
+                }
+            elif idx == 0:
+                seg = {
+                    "index": idx,
+                    "micro_emotion": "curious_ask" if has_q else "warm_narration",
+                    "rate_offset_pct": 3,
+                    "pitch_offset_pct": 1.2 if has_q else 0.8,
+                    "segment_volume_db": 0.5,
+                    "pre_pause_ms": 0,
+                    "post_pause_ms": 340,
+                    "punch_words": _pick_punch_words(txt, max_words=1),
+                }
+            elif idx >= max(1, n - 2):
+                seg = {
+                    "index": idx,
+                    "micro_emotion": "suspense" if has_susp else "cautionary",
+                    "rate_offset_pct": -2,
+                    "pitch_offset_pct": -0.5,
+                    "segment_volume_db": 0.1,
+                    "pre_pause_ms": 180,
+                    "post_pause_ms": 460,
+                    "punch_words": _pick_punch_words(txt, max_words=1),
+                }
+            else:
+                seg = {
+                    "index": idx,
+                    "micro_emotion": "dialogue_expressive" if is_dlg else "warm_narration",
+                    "rate_offset_pct": 1,
+                    "pitch_offset_pct": 0.2,
+                    "segment_volume_db": 0.2,
+                    "pre_pause_ms": 0,
+                    "post_pause_ms": 380,
+                    "punch_words": _pick_punch_words(txt, max_words=1),
+                }
+            segments.append(_sanitize_performance_segment(seg, index=idx, phrase_text=txt))
+            continue
 
         if detected_format == "word":
             seg = {
@@ -1131,25 +1231,48 @@ def direct_recitation_flow(
     content_mode: str = "auto",
     voice_id: str = "",
     *,
+    script_mode: Optional[str] = None,
+    voice_role: Optional[str] = None,
+    reciter_style: Optional[str] = None,
     use_gemini: bool = True,
     gemini_timeout_sec: float = 3.5,
 ) -> Dict[str, Any]:
     """
-    Analyzes the poem, shayari, paragraph, or story and returns a bounded
-    Performance Score matching phrase units strictly within safe voice bounds.
-    SHA-256 cached in RAM (`max 256` entries); falls back instantaneously to
-    the deterministic contour analyzer if `GEMINI_API_KEY` is missing or slow.
+    Analyzes the poem, shayari, paragraph, or story using the auto-selected
+    Master-Recitor coaching rubric + learned skills and returns a bounded
+    Performance Score matching phrase units strictly within Tone-Lock bounds.
     """
+    from backend.recitor_style_router import select_recitor_coach_profile
+    from backend.services.skill_knowledge import get_relevant_skills
+
     raw = unicodedata.normalize("NFC", str(text or "").strip())
     mood_key = resolve_emotion_key(selected_mood)
     mode_req = str(content_mode or "auto").strip().lower()
     detected_format = resolve_content_mode(raw, mode_req)
     eg = resolve_engine_group(voice_id)
 
+    recitor_prof = select_recitor_coach_profile(
+        text=raw,
+        script_mode=script_mode,
+        content_mode=detected_format,
+        mood=mood_key,
+        voice_role=voice_role,
+        engine_group=eg,
+        override_profile=reciter_style or "auto",
+    )
+    recitor_summary = {
+        "profile_id": recitor_prof.get("profile_id"),
+        "display_name": recitor_prof.get("display_name"),
+        "reason": recitor_prof.get("reason"),
+        "selection_mode": recitor_prof.get("selection_mode"),
+    }
+
     units = parse_into_recitation_units(raw, is_auto_format=False, content_mode=detected_format)
     phrase_units = [u for u in units if u.get("type") == "phrase" and str(u.get("text") or "").strip()]
 
-    cache_key = hashlib.sha256(f"{raw}|{mood_key}|{detected_format}|{eg}".encode("utf-8")).hexdigest()
+    cache_key = hashlib.sha256(
+        f"{raw}|{mood_key}|{detected_format}|{eg}|{voice_role or ''}|{recitor_prof.get('profile_id', '')}".encode("utf-8")
+    ).hexdigest()
     cached = _FLOW_LRU_CACHE.get(cache_key)
     if cached is not None:
         _FLOW_LRU_CACHE.move_to_end(cache_key)
@@ -1159,12 +1282,31 @@ def direct_recitation_flow(
     if use_gemini and api_key and phrase_units and detected_format != "word":
         try:
             numbered = "\n".join(f"{i}. {u['text']}" for i, u in enumerate(phrase_units))
+            learned = get_relevant_skills(
+                categories=("storytelling_hook", "lehja_heuristic", "tts_punctuation"),
+                applies_to=recitor_prof.get("profile_id"),
+                limit=2,
+            )
+            skill_txt = "; ".join(str(s.get("tip") or "") for s in learned if s.get("tip"))
+            lehja_txt = "; ".join(str(x) for x in (recitor_prof.get("lehja_targets") or [])[:3])
+            avoid_txt = "; ".join(str(x) for x in (recitor_prof.get("avoid_mistakes") or [])[:2])
+            dastangoi_hint = (
+                "- For Dastangoi Voice 1 Storyteller: sculpt a crisp 4-beat arc (Hook forward pace -> Warm context -> Relatable turn/tension -> Poised invitation closer); NEVER drag sluggishly.\n"
+                if str(voice_role or "").strip() == "voice1_narrator"
+                else ""
+            )
             prompt = (
                 "You are an acclaimed Hindi/Urdu poetry & storytelling director.\n"
                 f"Selected Mood: {mood_key}. Format: {detected_format}. Engine Group: {eg}.\n"
-                "Analyze these segments and sculpt GENUINE audible line-to-line emotional dynamics (vary rate, pitch, volume, and pauses across setup vs climax lines — never output identical flat values on every line):\n"
+                f"Recitor Coaching Rubric: {recitor_prof.get('display_name')} ({recitor_prof.get('profile_id')}).\n"
+                + (f"Lehja Targets: {lehja_txt}\n" if lehja_txt else "")
+                + (f"Waqfa Guidance: {recitor_prof.get('waqfa_guidance')}\n" if recitor_prof.get("waqfa_guidance") else "")
+                + (f"Avoid Mistakes: {avoid_txt}\n" if avoid_txt else "")
+                + (f"Learned Tips: {skill_txt}\n" if skill_txt else "")
+                + "Analyze these segments against lehja, radif/qaafiya landing, bahr/yati phrasing, waqfa timing, and naturalness, and sculpt GENUINE audible line-to-line emotional dynamics:\n"
                 '{"detected_format":"poem|story|paragraph|sentence","segments":[{"index":0,"micro_emotion":"admiring|intimate|longing|cautionary|suspense|warm_narration|dialogue_soft|climax_resolve","rate_offset_pct":-16..6,"pitch_offset_pct":-3.0..2.0,"segment_volume_db":-2.5..1.0,"pre_pause_ms":0..950,"post_pause_ms":180..1350,"punch_words":["word"]}]}\n'
                 "Rules:\n"
+                f"{dastangoi_hint}"
                 "- For cautionary/intense/solemn lines: keep rate_offset_pct <= 0 and segment_volume_db >= -0.5 (strong, clear, never whispered).\n"
                 "- For intimate/whispering lines: keep rate_offset_pct between -12 and -4 and segment_volume_db between -2.0 and -0.5.\n"
                 "- For admiring/warm_narration lines: keep segment_volume_db between -0.5 and +0.5.\n"
@@ -1192,6 +1334,7 @@ def direct_recitation_flow(
                     phrase_units=phrase_units,
                     detected_format=detected_format,
                     selected_mood=mood_key,
+                    voice_role=voice_role,
                 )
                 seg_by_idx = {}
                 for pos_idx, s in enumerate(raw_segs):
@@ -1217,6 +1360,7 @@ def direct_recitation_flow(
                     "detected_format": gem_fmt,
                     "selected_mood": mood_key,
                     "engine_group": eg,
+                    "recitor_profile": recitor_summary,
                     "tier_used": f"gemini:{model_used}",
                     "segments": sanitized_segs,
                     "cached": False,
@@ -1232,8 +1376,10 @@ def direct_recitation_flow(
         phrase_units=phrase_units,
         detected_format=detected_format,
         selected_mood=mood_key,
+        voice_role=voice_role,
     )
     plan["engine_group"] = eg
+    plan["recitor_profile"] = recitor_summary
     plan["cached"] = False
     _FLOW_LRU_CACHE[cache_key] = plan
     while len(_FLOW_LRU_CACHE) > _FLOW_CACHE_MAX:
@@ -1251,6 +1397,7 @@ def build_flow_plan_summary(flow_plan: Optional[Dict[str, Any]]) -> Optional[Dic
         "detected_format": flow_plan.get("detected_format", "poem"),
         "selected_mood": flow_plan.get("selected_mood", "neutral"),
         "engine_group": flow_plan.get("engine_group", "hi-IN"),
+        "recitor_profile": flow_plan.get("recitor_profile"),
         "tier_used": flow_plan.get("tier_used", "deterministic"),
         "segment_count": len(segs),
         "mood_arc": [str(s.get("micro_emotion") or "warm_narration") for s in segs],

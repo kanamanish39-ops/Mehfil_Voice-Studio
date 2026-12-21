@@ -203,13 +203,13 @@
           </div>
         </div>
 
-        <!-- PANEL 1: EXPANDED POEM EDITOR + INTRO STORY (10s) + PREDICTIVE SUGGESTIONS + TEACH DRAWER + COLLAPSIBLE VIRTUAL KEYBOARD -->
+        <!-- PANEL 1: EXPANDED POEM EDITOR + INTRO STORY (30s) + PREDICTIVE SUGGESTIONS + TEACH DRAWER + COLLAPSIBLE VIRTUAL KEYBOARD -->
         <div id="composerTextPanel" class="flex flex-col gap-2.5 flex-1">
-          <!-- Collapsible Intro Story (10s) Dual-Voice Section -->
+          <!-- Collapsible Intro Story (30s) Dual-Voice Section -->
           <div id="introStorySection" class="intro-story-card space-y-2">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="text-xs font-mono font-bold text-[#6D260C]">📖 Intro Story (10s)</span>
+                <span class="text-xs font-mono font-bold text-[#6D260C]">📖 Intro Story (30s)</span>
                 <span id="introMotifsBadge" class="hidden text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#FFFDF8] border border-[#C9A370] text-[#4C3525] truncate max-w-[220px]"></span>
               </div>
               <div role="group" aria-label="Intro Story Toggle" class="intro-toggle-group">
@@ -229,17 +229,17 @@
                 </div>
                 <button type="button" id="autoWriteIntroStoryBtn" onclick="autoWriteIntroStory()"
                   class="btn-secondary-outline min-h-[36px] px-3 py-1 rounded-lg text-[11px] font-mono font-bold cursor-pointer">
-                  ✨ Auto-Write 10s Hindi Story
+                  ✨ Auto-Write 30s Story
                 </button>
               </div>
 
               <div class="space-y-1">
                 <div class="flex items-center justify-between gap-2">
-                  <label for="introStoryText" class="text-[10px] font-mono font-bold text-[#4C3525]">Hindi Backstory (Voice 1 → 1.2s Musical Swell → Voice 2 Shayari)</label>
-                  <span id="introWordMeter" class="text-[10px] font-mono text-[#785D46]">0 words · ~0.0s (20–28w)</span>
+                  <label for="introStoryText" class="text-[10px] font-mono font-bold text-[#4C3525]">Hindi/Urdu Backstory (Voice 1 → 1.2s Swell → Voice 2 Shayari)</label>
+                  <span id="introWordMeter" class="text-[10px] font-mono text-[#785D46]">0 words · ~0.0s (58–72w)</span>
                 </div>
-                <textarea id="introStoryText" rows="2" maxlength="400" oninput="updateIntroWordMeter()"
-                  placeholder="कहानी की शुरुआत (जैसे: जब किसी की ख़ूबसूरती हर महफ़िल में गूँजे... सुनिए।)"
+                <textarea id="introStoryText" rows="3" maxlength="1200" oninput="updateIntroWordMeter()"
+                  placeholder="कहानी की शुरुआत (जैसे: शाम ढलने पर जब दिल सबसे ईमानदार हो जाता है... यह कलाम सुनिए।)"
                   class="w-full px-2.5 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm poetry-font focus:border-[#8C3515] outline-none resize-y"></textarea>
               </div>
 
@@ -251,7 +251,7 @@
                     <option value="hi-IN-MadhurNeural">Madhur (Hindi Male)</option>
                   </select>
                   <button type="button" id="previewIntroStoryBtn" onclick="previewIntroStoryVoice1()"
-                    aria-label="Preview 10s Story" title="Preview 10s Story"
+                    aria-label="Preview 30s Story" title="Preview 30s Story"
                     class="intro-preview-btn-sm">
                     Preview
                   </button>
@@ -1445,14 +1445,19 @@
       <!-- Owner-Only Gemini Voice Coach & Emotion Calibration Drawer -->
       <section id="geminiCoachDrawer" class="hidden coach-owner-drawer space-y-2.5" aria-label="Owner Gemini Voice Coach">
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
             <span class="text-xs font-mono font-bold uppercase tracking-wider text-[#6D260C]">🧠 Gemini Coach (Owner)</span>
             <span id="coachStatusBadges" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#FFFDF8] border border-[#C9A370] text-[#4C3525]">Loading...</span>
           </div>
           <div class="flex items-center gap-1.5 flex-wrap">
+            <label for="coachRecitorStyleSelect" class="text-[10px] font-mono font-semibold text-[#4C3525]">Recitor Style:</label>
+            <select id="coachRecitorStyleSelect" class="min-h-[30px] px-2 py-0.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-[11px] font-mono text-[#2B1B11] outline-none">
+              <option value="auto">Auto (Best-Fit)</option>
+            </select>
             <button type="button" id="coachScriptBatchBtn" class="coach-mini-btn coach-mini-btn--lock">🎯 Coach Current Script</button>
           </div>
         </div>
+        <p id="coachDailySkillsStatus" class="text-[10px] font-mono text-[#4C3525] bg-[#FFFDF8]/80 border border-[#C9A370]/70 rounded-lg px-2 py-1 m-0">Daily Skills · Loading...</p>
         <p id="coachReadonlyNote" class="hidden text-[11px] font-mono text-[#9A3412] bg-[#FFFDF8] border border-[#9A3412]/40 rounded-lg px-2.5 py-1.5 m-0">
           Serverless Vercel FS is read-only — run bulk updates locally via <code>python -B scripts/train_agents_with_gemini.py</code> and push.
         </p>
@@ -1494,12 +1499,12 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=17.2"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=17.3"></script>
   <script defer src="/static/voice_clone_studio.js?v=1.0"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
   <script defer src="/static/editor_keyboard_ime.js?v=2.0"></script>
-  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=1.8"></script>
+  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=1.9"></script>
   <script defer fetchpriority="low" src="/static/publish_ui.js?v=2.8"></script>
 </body>
 </html>
