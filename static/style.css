@@ -111,7 +111,106 @@ canvas {
   z-index: 30;
   background: transparent;
   padding-inline: 1rem;
-  padding-block: clamp(0.55rem, 1.1vw, 0.9rem);
+  padding-block: clamp(0.42rem, 0.9vw, 0.72rem);
+}
+
+.mehfil-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.65rem;
+}
+
+.mehfil-brand-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.mehfil-brand-tagline {
+  display: block;
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: clamp(0.72rem, 0.8vw, 0.76rem);
+  font-style: italic;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--ink-muted, #785D46);
+  line-height: 1.1;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+.mehfil-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.375rem;
+  width: 100%;
+}
+
+.header-publish-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+
+.header-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0.25rem 0.65rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--studio-border, #C9A370);
+  background: rgba(255, 253, 248, 0.85);
+  color: var(--ink-espresso, #4C3525);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: color 0.18s ease, background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.header-clear-btn:hover {
+  color: var(--danger-accent, #B91C1C);
+  border-color: rgba(185, 28, 28, 0.45);
+  background: var(--studio-surface, #FAF1DF);
+}
+
+.header-clear-btn:focus-visible {
+  outline: 2px solid var(--sepia-primary, #8C3515);
+  outline-offset: 2px;
+}
+
+@media (min-width: 640px) {
+  .mehfil-header-actions {
+    width: auto;
+    justify-content: flex-end;
+    margin-inline-start: auto;
+    gap: 0.5rem;
+  }
+  .header-publish-pair {
+    margin-inline-start: 0;
+    gap: 0.5rem;
+  }
+}
+
+@media (min-width: 900px) {
+  .mehfil-header-row {
+    flex-wrap: nowrap;
+    gap: 0.75rem 1rem;
+  }
+  .mehfil-header-actions {
+    flex-wrap: nowrap;
+  }
 }
 
 @media (min-width: 1200px) {
@@ -227,7 +326,7 @@ canvas {
   max-inline-size: 1380px;
   margin-inline: auto;
   padding-inline: clamp(0.625rem, 2.2vw, 2rem);
-  padding-block: 0.35rem clamp(0.75rem, 1.8vw, 1.25rem);
+  padding-block: 0.2rem clamp(0.75rem, 1.8vw, 1.25rem);
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
@@ -239,6 +338,10 @@ canvas {
   .mehfil-workspace-shell {
     justify-content: space-between;
   }
+}
+
+#centerComposerCol {
+  padding-block-start: clamp(0.75rem, 1.15vw, 0.95rem);
 }
 
 .mehfil-studio-grid {

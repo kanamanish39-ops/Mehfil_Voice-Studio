@@ -957,15 +957,18 @@ function loadMyFavorites(notify = true) {
 
 // Couplets & Lines Counter
 function updateScriptCounters() {
-  const text = document.getElementById("rawInput").value.trim();
+  const sherEl = document.getElementById("sherCounter");
+  const misraEl = document.getElementById("misraCounter");
+  if (!sherEl && !misraEl) return;
+
+  const rawEl = document.getElementById("rawInput");
+  const text = rawEl ? rawEl.value.trim() : "";
   const lines = text.split("\n").map(l => l.trim()).filter(Boolean);
   const stanzas = text.split("\n\n").map(s => s.trim()).filter(Boolean);
 
   const lineCount = lines.length;
   const sherCount = stanzas.length > 0 ? stanzas.length : Math.ceil(lineCount / 2);
 
-  const sherEl = document.getElementById("sherCounter");
-  const misraEl = document.getElementById("misraCounter");
   if (sherEl) {
     sherEl.innerText = currentUiLang === "hi"
       ? `${sherCount} शेर`
@@ -2696,7 +2699,8 @@ function onDownloadClickGuard(event) {
 }
 
 function clearInput() {
-  document.getElementById("rawInput").value = "";
+  const rawEl = document.getElementById("rawInput");
+  if (rawEl) rawEl.value = "";
   saveRawScriptDraft("");
   updateScriptCounters();
   const hiBox = document.getElementById("convertedHindiText");

@@ -19,7 +19,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=16.5">
+  <link rel="stylesheet" href="/static/style.css?v=16.6">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -47,15 +47,18 @@
   <!-- TRANSPARENT ILLUMINATED HEADER (Lets Corner Floral Vines Shine Freely!)   -->
   <!-- ========================================================================= -->
   <header class="mehfil-header shrink-0">
-    <div class="max-w-[1140px] mx-auto flex items-center justify-between gap-2 sm:gap-4">
+    <div class="max-w-[1140px] mx-auto mehfil-header-row">
 
-      <!-- Left: Circular Official Mehfil Logo + Italic Serif Brand + Studio / Voices Tabs -->
+      <!-- Left: Circular Official Mehfil Logo + Italic Serif Brand + Tagline + Studio / Voices Tabs -->
       <div class="flex items-center gap-2 sm:gap-3.5 min-w-0">
         <button type="button" onclick="setStudioNavView('studio')" class="flex items-center gap-2 sm:gap-3 text-left cursor-pointer min-w-0" title="Mehfil Voice Studio">
           <img src="/static/images/mehfil-logo.png" alt="Mehfil Voice Studio logo" width="46" height="46" class="mehfil-logo-ring shrink-0">
-          <h1 class="font-serif-brand italic font-bold text-[15px] sm:text-2xl tracking-tight text-[#2B1B11] leading-none truncate">
-            Mehfil Voice Studio
-          </h1>
+          <span class="mehfil-brand-stack min-w-0">
+            <h1 class="font-serif-brand italic font-bold text-[15px] sm:text-2xl tracking-tight text-[#2B1B11] leading-none truncate">
+              Mehfil Voice Studio
+            </h1>
+            <span class="mehfil-brand-tagline">Voice to Pen</span>
+          </span>
         </button>
 
         <nav aria-label="Primary Studio Navigation" class="hidden sm:flex items-center gap-2 md:gap-4 pl-3 md:pl-5 ml-1 border-l border-[#BE9763]/70">
@@ -71,9 +74,9 @@
         </nav>
       </div>
 
-      <!-- Right: Compact EN | हिंदी Toggle + ☆ Saved + Sign in + Publish -->
-      <div class="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-        <span id="voiceCountBadge" class="sr-only">Synced • 21 Voices</span>
+      <!-- Right: Compact EN | हिंदी Toggle + ☆ Saved + Sign in + Clear + Publish -->
+      <span id="voiceCountBadge" class="sr-only">Synced • 21 Voices</span>
+      <div class="mehfil-header-actions shrink-0">
 
         <div class="ui-lang-switch" role="group" aria-label="Choose UI Language">
           <button type="button" id="uiLangBtnEn" onclick="setUiLanguage('en')" aria-pressed="false" title="Switch interface to English" class="ui-lang-btn font-mono">
@@ -95,11 +98,17 @@
           <span id="headerAuthLabel">Sign in</span>
         </a>
 
-        <button type="button" id="headerPublishBtn" title="Publish Reel / Short / Channel"
-          class="min-h-[36px] px-2.5 sm:px-3 py-1 rounded-xl bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] font-serif-brand font-bold text-xs sm:text-sm flex items-center gap-1 shadow-sm cursor-pointer whitespace-nowrap shrink-0">
-          <span aria-hidden="true">↗</span>
-          <span>Publish</span>
-        </button>
+        <div class="header-publish-pair">
+          <button type="button" id="composerClearBtn" onclick="clearInput()" data-i18n="clearBtn" title="Clear text"
+            class="header-clear-btn">
+            Clear
+          </button>
+          <button type="button" id="headerPublishBtn" title="Publish Reel / Short / Channel"
+            class="min-h-[36px] px-2.5 sm:px-3 py-1 rounded-xl bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] font-serif-brand font-bold text-xs sm:text-sm flex items-center gap-1 shadow-sm cursor-pointer whitespace-nowrap shrink-0">
+            <span aria-hidden="true">↗</span>
+            <span>Publish</span>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -150,29 +159,9 @@
       </aside>
 
       <!-- =================================================================== -->
-      <!-- CENTER COLUMN: नई ग़ज़ल — ड्राफ्ट (Editor + Hinglish + Filigree Card)-->
+      <!-- CENTER COLUMN: Compact Poem Composer + Hinglish + Filigree Card     -->
       <!-- =================================================================== -->
       <section id="centerComposerCol" class="studio-card p-4 sm:p-5 flex flex-col gap-3 min-w-0">
-
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <h2 data-i18n="composerTitle" class="poetry-font font-bold text-xl sm:text-2xl text-[#2B1B11] leading-snug">
-            नई ग़ज़ल — ड्राफ्ट
-          </h2>
-          <div class="flex items-center gap-2">
-            <span id="sherCounter" class="font-mono text-[11px] text-[#8C3515] font-semibold">0 शेर</span>
-            <span id="misraCounter" class="font-mono text-[11px] text-[#785D46] hidden sm:inline">0 मिसरे</span>
-            <span id="syncIndicator" data-i18n="syncingLabel" class="hidden text-[11px] text-[#8C3515] font-mono animate-pulse font-semibold">⚡ Syncing...</span>
-            <button type="button" id="pasteFavBtn" onclick="openFavoritesDialog()" class="hidden" aria-hidden="true"><span data-i18n="favShort">★ Fav</span></button>
-            <button type="button" onclick="clearInput()" data-i18n="clearBtn" title="Clear text"
-              class="min-h-[36px] px-2.5 py-1 text-xs text-[#785D46] hover:text-red-700 rounded hover:bg-[#FAF1DF]/70 transition cursor-pointer font-mono">
-              Clear
-            </button>
-          </div>
-        </div>
-
-        <div class="ornate-divider -mt-2" aria-hidden="true">
-          <svg width="18" height="10" viewBox="0 0 18 10" fill="currentColor"><path d="M9 0 L11 4 L18 5 L11 6 L9 10 L7 6 L0 5 L7 4 Z"/></svg>
-        </div>
 
         <!-- Balanced Compact Composer Strip: View Tabs + Script Mode (Row 1) & Tools Toolbar (Row 2, 1-Row when wide) -->
         <div class="composer-controls-strip">
@@ -1552,7 +1541,7 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=16.9"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=17.0"></script>
   <script defer src="/static/voice_clone_studio.js?v=1.0"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
