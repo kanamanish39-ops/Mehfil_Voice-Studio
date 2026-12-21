@@ -1807,6 +1807,7 @@ async def synthesize_dual_voice_master(
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None,
     content_mode: str = "auto",
     auto_emotional_flow: bool = True,
+    voice_role: Optional[str] = None,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Dual-Voice Intro Story + Shayari Seamless Audio Master Pipeline:
@@ -1884,6 +1885,12 @@ async def synthesize_dual_voice_master(
         voice_role="voice1_narrator",
     )
 
+    resolved_poem_role = (
+        str(voice_role).strip()
+        if voice_role and str(voice_role).strip() and str(voice_role).strip() != "voice1_narrator"
+        else "voice2_poet"
+    )
+
     _, _, _, meta_v2 = await synthesize_shayari_pipeline(
         units=poem_units,
         voice_key=poem_voice_key,
@@ -1908,7 +1915,7 @@ async def synthesize_dual_voice_master(
         return_dry_master=True,
         skip_self_learning=False,
         auto_emotional_flow=bool(auto_emotional_flow),
-        voice_role="voice2_poet",
+        voice_role=resolved_poem_role,
     )
 
     v1_seg: AudioSegment = meta_v1.pop("_dry_audio_segment").set_frame_rate(44100).set_channels(1)
