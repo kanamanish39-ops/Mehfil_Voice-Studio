@@ -1175,8 +1175,11 @@ def direct_recitation_flow(
                 parts=[{"text": prompt}],
                 temperature=0.25,
                 max_output_tokens=1024,
-                timeout_sec=min(3.8, float(gemini_timeout_sec or 3.5)),
+                timeout_sec=min(2.4, float(gemini_timeout_sec or 2.4)),
                 max_retries_per_model=1,
+                max_models=2,
+                max_total_sec=2.8,
+                prefer_fast_models=True,
             )
             if isinstance(parsed, list):
                 if len(parsed) == 1 and isinstance(parsed[0], dict) and isinstance(parsed[0].get("segments"), list):

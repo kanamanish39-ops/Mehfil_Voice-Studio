@@ -1039,8 +1039,8 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
             "rhythm_critique": playback_meta.get("rhythm_critique"),
             "pronunciation_applied": applied_pron_rules,
         }
-        # Inline audio bytes for clips <= 1.5 MB (~62s MP3) so browser playback needs zero cross-instance fetch
-        if len(audio_bytes) <= 1_500_000:
+        # Inline audio bytes for clips <= 1.2 MB (~50s MP3) so JSON stays safely below Vercel's 4.5 MB limit
+        if len(audio_bytes) <= 1_200_000:
             payload["audio_data_url"] = "data:audio/mpeg;base64," + base64.b64encode(audio_bytes).decode("ascii")
         if r2_audio_url:
             payload["r2_audio_url"] = r2_audio_url

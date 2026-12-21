@@ -856,7 +856,15 @@ def apply_emotion_dsp(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE
         )
-        out_bytes, err = proc.communicate(input=in_bytes)
+        try:
+            out_bytes, err = proc.communicate(input=in_bytes, timeout=25)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            print("[TTS-ERROR] Emotion DSP FFmpeg timed out after 25s; applying fallback gain.")
+            if abs(post_gain) > 0.05:
+                return segment + post_gain
+            return segment
 
         if proc.returncode == 0 and len(out_bytes) > 200:
             return AudioSegment.from_file(io.BytesIO(out_bytes), format="wav")

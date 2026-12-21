@@ -110,8 +110,23 @@ def get_gemini_model_chain() -> List[str]:
     candidates = [primary]
     if env_fallback:
         candidates.append(env_fallback)
-    for m in ("gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"):
+    for m in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"):
         if m not in candidates:
+            candidates.append(m)
+    return candidates
+
+
+def get_fast_runtime_gemini_chain() -> List[str]:
+    """
+    Latency-first Gemini model ordering for live user synthesis / intro-story endpoints:
+    tries sub-second Flash-Lite models first before heavier reasoning/coach models.
+    """
+    explicit_live = (os.environ.get("GEMINI_LIVE_MODEL") or "").strip()
+    env_fallback = (os.environ.get("GEMINI_COACH_FALLBACK_MODEL") or "").strip()
+    coach_primary = (os.environ.get("GEMINI_COACH_MODEL") or "").strip()
+    candidates: List[str] = []
+    for m in (explicit_live, "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", env_fallback, coach_primary):
+        if m and m not in candidates:
             candidates.append(m)
     return candidates
 
@@ -137,6 +152,9 @@ def call_gemini_generate_json(
     timeout_sec: float = 20.0,
     max_retries_per_model: int = 3,
     model_override: Optional[str] = None,
+    max_models: Optional[int] = None,
+    max_total_sec: Optional[float] = None,
+    prefer_fast_models: bool = False,
 ) -> Tuple[Any, str]:
     """
     Calls Gemini `v1beta/models/{model}:generateContent` strictly using
@@ -148,10 +166,18 @@ def call_gemini_generate_json(
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured in environment.")
 
-    models_all = [model_override.strip()] if (model_override and model_override.strip()) else get_gemini_model_chain()
+    if model_override and model_override.strip():
+        models_all = [model_override.strip()]
+    elif prefer_fast_models:
+        models_all = get_fast_runtime_gemini_chain()
+    else:
+        models_all = get_gemini_model_chain()
     now_ts = time.time()
     healthy_models = [m for m in models_all if now_ts >= _MODEL_COOLDOWN_UNTIL.get(m, 0.0)]
     models = list(healthy_models) + [m for m in models_all if m not in healthy_models] if healthy_models else list(models_all)
+    if max_models is not None and int(max_models) > 0:
+        models = models[:int(max_models)]
+    t_budget_start = time.monotonic()
     headers = {
         "x-goog-api-key": api_key,
         "Content-Type": "application/json",
@@ -167,10 +193,17 @@ def call_gemini_generate_json(
 
     last_err: Optional[str] = None
     for model_name in models:
+        if max_total_sec is not None:
+            remaining = float(max_total_sec) - (time.monotonic() - t_budget_start)
+            if remaining <= 0.35:
+                break
+            req_timeout = max(0.5, min(float(timeout_sec), remaining))
+        else:
+            req_timeout = float(timeout_sec)
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
         for attempt in range(max(1, int(max_retries_per_model))):
             try:
-                resp = requests.post(url, headers=headers, json=body, timeout=timeout_sec)
+                resp = requests.post(url, headers=headers, json=body, timeout=req_timeout)
             except requests.exceptions.Timeout as exc:
                 last_err = redact_sensitive_text(str(exc), max_len=240)
                 _MODEL_COOLDOWN_UNTIL[model_name] = time.time() + 300.0

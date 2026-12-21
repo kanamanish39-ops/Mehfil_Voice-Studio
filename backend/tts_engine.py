@@ -11,6 +11,7 @@ import hashlib
 import asyncio
 import subprocess
 import unicodedata
+import weakref
 from pathlib import Path
 from typing import Optional, Tuple, Dict, Any, List, Sequence
 import requests
@@ -131,7 +132,13 @@ def standardize_pcm_44100_mono(audio_input: Any, input_format: str = "mp3") -> A
             "-f", "wav", "pipe:1"
         ]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        out_bytes, err_bytes = proc.communicate(input=in_bytes)
+        try:
+            out_bytes, err_bytes = proc.communicate(input=in_bytes, timeout=25)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            print("[TTS-ERROR] standardize_pcm_44100_mono ffmpeg timed out after 25s")
+            out_bytes, err_bytes = b"", b"timeout"
         if proc.returncode == 0 and len(out_bytes) > 200:
             return AudioSegment.from_file(io.BytesIO(out_bytes), format="wav")
         print(f"[TTS-ERROR] standardize_pcm_44100_mono ffmpeg failed rc={proc.returncode}: {err_bytes.decode('utf-8', errors='ignore')[:200]}")
@@ -161,7 +168,13 @@ def loudnorm_speech_to_lufs(segment: AudioSegment, target_lufs: float = -16.0) -
             "-f", "wav", "pipe:1"
         ]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        out_bytes, err_bytes = proc.communicate(input=buf.getvalue())
+        try:
+            out_bytes, err_bytes = proc.communicate(input=buf.getvalue(), timeout=25)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            print("[TTS-ERROR] loudnorm ffmpeg timed out after 25s; using headroom normalize fallback")
+            return normalize(segment, headroom=0.8)
         if proc.returncode == 0 and len(out_bytes) > 200:
             return AudioSegment.from_file(io.BytesIO(out_bytes), format="wav")
         print(f"[TTS-ERROR] loudnorm ffmpeg failed rc={proc.returncode}: {err_bytes.decode('utf-8', errors='ignore')[:200]}")
@@ -492,6 +505,18 @@ def _plan_urdu_khul_replacements(
     return donor_text, plan
 
 
+_EDGE_TTS_LOOP_SEMS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = weakref.WeakKeyDictionary()
+
+
+def _get_edge_tts_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _EDGE_TTS_LOOP_SEMS.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(4)
+        _EDGE_TTS_LOOP_SEMS[loop] = sem
+    return sem
+
+
 async def _collect_edge_tts_stream(
     text: str,
     voice: str,
@@ -503,6 +528,7 @@ async def _collect_edge_tts_stream(
 ) -> Tuple[bytearray, List[Dict[str, Any]]]:
     """Fetches MP3 audio bytes (and optional WordBoundary events) from Edge-TTS with resilient fallback."""
     last_err = None
+    sem = _get_edge_tts_semaphore()
 
     async def _run_comm(mode: str = "full") -> Tuple[bytearray, List[Dict[str, Any]]]:
         kwargs: Dict[str, Any] = {"text": text, "voice": voice}
@@ -512,33 +538,34 @@ async def _collect_edge_tts_stream(
             kwargs.update({"rate": rate_str, "pitch": pitch_str})
         if want_wb:
             kwargs["boundary"] = "WordBoundary"
-        comm = edge_tts.Communicate(**kwargs)
-        buf = bytearray()
-        wbs: List[Dict[str, Any]] = []
-        async for chunk in comm.stream():
-            ctype = chunk.get("type")
-            if ctype == "audio":
-                buf.extend(chunk["data"])
-            elif want_wb and ctype == "WordBoundary":
-                wbs.append({
-                    "text": _strip_edge_punct(chunk.get("text", "")),
-                    "offset_ms": chunk.get("offset", 0) / 10000.0,
-                    "duration_ms": chunk.get("duration", 0) / 10000.0,
-                })
-        return buf, wbs
+        async with sem:
+            comm = edge_tts.Communicate(**kwargs)
+            buf = bytearray()
+            wbs: List[Dict[str, Any]] = []
+            async for chunk in comm.stream():
+                ctype = chunk.get("type")
+                if ctype == "audio":
+                    buf.extend(chunk["data"])
+                elif want_wb and ctype == "WordBoundary":
+                    wbs.append({
+                        "text": _strip_edge_punct(chunk.get("text", "")),
+                        "offset_ms": chunk.get("offset", 0) / 10000.0,
+                        "duration_ms": chunk.get("duration", 0) / 10000.0,
+                    })
+            return buf, wbs
 
     for attempt in range(max_retries):
         for mode in ("full", "rate_pitch", "bare"):
             if mode == "bare" and attempt < 1:
                 continue
             try:
-                buf, wbs = await _run_comm(mode=mode)
+                buf, wbs = await asyncio.wait_for(_run_comm(mode=mode), timeout=10.0)
                 if buf:
                     return buf, wbs
             except Exception as e:
                 last_err = e
                 print(f"[TTS-ERROR] edge-tts attempt={attempt+1} mode={mode} voice={voice}: {e}")
-        await asyncio.sleep(0.5 * (attempt + 1))
+        await asyncio.sleep(0.25 * (attempt + 1))
 
     raise RuntimeError(f"Edge-TTS failed to synthesize line '{text[:30]}...' with voice '{voice}': {last_err}")
 
@@ -829,7 +856,11 @@ async def synthesize_single_pass(
             if m and m.start() >= 4:
                 left_s = clause_txt[:m.start()].strip()
                 right_s = clause_txt[m.start():].strip()
-                if len(left_s.split()) >= 2 and right_s:
+                if (
+                    len(left_s.split()) >= 2
+                    and right_s
+                    and re.search(r"[\w\u0900-\u097F\u0600-\u06FF]", right_s)
+                ):
                     return left_s, right_s
         return None
 
@@ -917,6 +948,139 @@ async def synthesize_single_pass(
     last_unit_was_pause = False
     punch_windows_used: set[int] = set()
 
+    from backend.voice_profiles import get_accent_pause_multiplier
+
+    use_clone_runtime = bool(
+        synth_profile_info.get("use_xtts")
+        or synth_profile_info.get("is_cloned")
+        or actual_voice in ("XTTS-v2-Clone", "local_indicf5", "local_chatterbox", "cloud_clone", "elevenlabs", "cartesia", "remote_gpu")
+    )
+    is_local_gpu_synth = use_clone_runtime or (synth_profile_info.get("engine") in ("local_veena", "local_svara"))
+
+    async def _synth_clause_audio(
+        clause_txt: str,
+        *,
+        job_rate_str: str,
+        job_pitch_str: str,
+        job_vol_str: str,
+        job_is_misra: bool,
+        job_hint: str,
+        job_residual_atempo: float,
+        job_xtts_temp: float,
+        job_xtts_speed: float,
+        job_line_eff_speed: float,
+        job_base_rate: float,
+        job_log_proof: bool,
+    ) -> AudioSegment:
+        if use_clone_runtime:
+            from backend.voice_cloner import synthesize_with_clone_router
+
+            clone_meta = {**synth_profile_info, "use_xtts": True}
+            clone_eff_spd = round(max(0.75, min(1.35, job_xtts_speed * job_line_eff_speed)), 2)
+            if job_log_proof:
+                print(
+                    f"[RENDER-PROOF] voice_id={requested_voice_key or acoustic_voice_info.get('id')} -> "
+                    f"actual_engine={clone_meta.get('engine', 'clone')} | actual_actor={clone_meta.get('slug', actual_voice)} | "
+                    f"text_sent={clause_txt[:60]} | rate=speed:{clone_eff_spd} | pitch={job_pitch_str} | vol={job_vol_str}"
+                )
+            seg = await asyncio.to_thread(
+                synthesize_with_clone_router,
+                text=clause_txt,
+                voice_meta=clone_meta,
+                temperature=job_xtts_temp,
+                speed=clone_eff_spd,
+            )
+            seg = await asyncio.to_thread(standardize_pcm_44100_mono, seg, "wav")
+            return strip_dead_air_silence(seg, keep_tail_ms=phrase_keep_tail_ms, silence_thresh=-48)
+        if synth_profile_info.get("engine") in ("local_veena", "local_svara"):
+            from backend.local_indic_tts import (
+                is_local_indic_tts_available,
+                synthesize_with_local_indic_llm,
+            )
+            if not is_local_indic_tts_available():
+                raise ValueError("Local Indic GGUF runtime (llama_cpp + snac) is not installed in active venv.")
+            local_eng = str(synth_profile_info.get("engine"))
+            family = "veena" if local_eng == "local_veena" else "svara"
+            emo_pace = max(0.90, min(1.12, 1.0 + (job_base_rate * 0.55) / 100.0))
+            local_tempo = max(0.75, min(1.35, emo_pace * job_line_eff_speed))
+            if job_log_proof:
+                print(
+                    f"[RENDER-PROOF] voice_id={requested_voice_key or acoustic_voice_info.get('id')} -> "
+                    f"actual_engine={local_eng} | actual_actor={actual_voice} | "
+                    f"text_sent={clause_txt[:60]} | speed={local_tempo:.2f}x | emotion={emotion_key}"
+                )
+            seg = await asyncio.to_thread(
+                synthesize_with_local_indic_llm,
+                family=family,
+                speaker=actual_voice,
+                text=clause_txt,
+                emotion_key=emotion_key,
+            )
+            seg = await asyncio.to_thread(apply_clean_atempo, seg, local_tempo)
+            return strip_dead_air_silence(seg, keep_tail_ms=phrase_keep_tail_ms, silence_thresh=-48)
+        if synth_profile_info.get("engine") == "azure_speech":
+            from backend.pronunciation_engine import apply_pronunciation_rules as _apply_ssml_rules
+
+            ssml_line_res = _apply_ssml_rules(
+                display_text=clause_txt,
+                voice_id=str(requested_voice_key or acoustic_voice_info.get("id") or actual_voice),
+                lexicon_entries=pronunciation_lexicon,
+                provider="ssml",
+                include_curated_defaults=True,
+            )
+            ssml_body = ssml_line_res.get("ssml_text")
+            if ssml_body and abs(user_pause_scale - 1.0) >= 0.05:
+                scaled_ms = max(90, min(320, int(round(160 * user_pause_scale))))
+                ssml_body = ssml_body.replace('time="160ms"', f'time="{scaled_ms}ms"')
+            if job_log_proof:
+                print(
+                    f"[RENDER-PROOF] voice_id={requested_voice_key or acoustic_voice_info.get('id')} -> "
+                    f"actual_engine=azure-tts | actual_actor={actual_voice} | "
+                    f"text_sent={clause_txt[:60]} | rate={job_rate_str} | pitch={job_pitch_str} | vol={job_vol_str}"
+                )
+            seg = await asyncio.to_thread(
+                synthesize_phrase_azure_tts,
+                text=clause_txt,
+                voice=actual_voice,
+                rate_str=job_rate_str,
+                pitch_str=job_pitch_str,
+                volume_str=job_vol_str,
+                ssml_body=ssml_body,
+                keep_tail_ms=phrase_keep_tail_ms,
+            )
+            if abs(job_residual_atempo - 1.0) >= 0.015:
+                seg = await asyncio.to_thread(apply_clean_atempo, seg, job_residual_atempo)
+            return seg
+
+        if actual_voice in ("XTTS-v2-Clone", "jay-poetic-ai"):
+            raise RuntimeError(f"Unresolved symbolic actor '{actual_voice}' — refusing silent substitution")
+        clause_out = clause_txt
+        if actual_voice.startswith("en-IN") and re.search(r"[\u0900-\u097F\u0600-\u06FF]", clause_out):
+            from backend.phonetic_trainer import compile_en_in_indian_romanizer
+            clause_out = compile_en_in_indian_romanizer(clause_out)
+        if job_log_proof:
+            print(
+                f"[RENDER-PROOF] voice_id={requested_voice_key or acoustic_voice_info.get('id')} -> "
+                f"actual_engine=edge-tts | actual_actor={actual_voice} | "
+                f"text_sent={clause_out[:60]} | rate={job_rate_str} | pitch={job_pitch_str} | vol={job_vol_str}"
+            )
+        seg = await synthesize_phrase_edge_tts(
+            text=clause_out,
+            voice=actual_voice,
+            rate_str=job_rate_str,
+            pitch_str=job_pitch_str,
+            volume_str=job_vol_str,
+            is_misra_e_sani=job_is_misra,
+            source_text=job_hint,
+            keep_tail_ms=phrase_keep_tail_ms,
+        )
+        if abs(job_residual_atempo - 1.0) >= 0.015:
+            seg = await asyncio.to_thread(apply_clean_atempo, seg, job_residual_atempo)
+        return seg
+
+    clause_jobs: List[Dict[str, Any]] = []
+    assembly_ops: List[Tuple[Any, ...]] = []
+
     for unit in units:
         utype = unit.get("type")
 
@@ -934,14 +1098,12 @@ async def synthesize_single_pass(
 
             if (not last_unit_was_pause) and flow_seg and int(flow_seg.get("pre_pause_ms") or 0) > 0:
                 pre_gap = max(120, min(950, int(round(int(flow_seg["pre_pause_ms"]) * user_pause_scale))))
-                assembled_audio = assembled_audio + _make_room_tone_segment(pre_gap, sample_rate=44100, channels=1)
-                spliced_pauses_log.append({"type": "flow_pre", "ms": pre_gap})
+                assembly_ops.append(("gap", "flow_pre", pre_gap))
             last_unit_was_pause = False
 
             t_ph0 = time.perf_counter()
             unit_input_text = text
             if jay_learner_ref is not None:
-                # Shield explicit pronunciation_engine overrides before applying Jay's talaffuz
                 if protected_terms:
                     _j_shields: List[Tuple[str, str]] = []
                     for _term in sorted({str(t).strip() for t in protected_terms if str(t or "").strip()}, key=len, reverse=True):
@@ -1047,127 +1209,28 @@ async def synthesize_single_pass(
             vol_str = getattr(base_prosody, "vol_str", "+0%")
             last_pause_mult = base_prosody.pause_mult
 
-            use_clone_runtime = bool(
-                synth_profile_info.get("use_xtts")
-                or synth_profile_info.get("is_cloned")
-                or actual_voice in ("XTTS-v2-Clone", "local_indicf5", "local_chatterbox", "cloud_clone", "elevenlabs", "cartesia", "remote_gpu")
+            common_kw = dict(
+                job_rate_str=rate_str,
+                job_pitch_str=pitch_str,
+                job_vol_str=vol_str,
+                job_is_misra=is_misra_e_sani,
+                job_hint=hint_line or text,
+                job_residual_atempo=residual_atempo,
+                job_xtts_temp=base_prosody.xtts_temp,
+                job_xtts_speed=base_prosody.xtts_speed,
+                job_line_eff_speed=line_effective_speed,
+                job_base_rate=base_prosody.final_rate,
             )
+
             deep_halves = _split_deep_clause_breath(prepared_text)
-
-            async def _synth_clause_audio(clause_txt: str) -> AudioSegment:
-                if use_clone_runtime:
-                    from backend.voice_cloner import synthesize_with_clone_router
-
-                    clone_meta = {**synth_profile_info, "use_xtts": True}
-                    clone_eff_spd = round(max(0.75, min(1.35, base_prosody.xtts_speed * line_effective_speed)), 2)
-                    if not render_proof_logged:
-                        print(
-                            f"[RENDER-PROOF] voice_id={requested_voice_key or acoustic_voice_info.get('id')} -> "
-                            f"actual_engine={clone_meta.get('engine', 'clone')} | actual_actor={clone_meta.get('slug', actual_voice)} | "
-                            f"text_sent={clause_txt[:60]} | rate=speed:{clone_eff_spd} | pitch={pitch_str} | vol={vol_str}"
-                        )
-                    seg = await asyncio.to_thread(
-                        synthesize_with_clone_router,
-                        text=clause_txt,
-                        voice_meta=clone_meta,
-                        temperature=base_prosody.xtts_temp,
-                        speed=clone_eff_spd,
-                    )
-                    seg = standardize_pcm_44100_mono(seg, input_format="wav")
-                    return strip_dead_air_silence(seg, keep_tail_ms=phrase_keep_tail_ms, silence_thresh=-48)
-                if synth_profile_info.get("engine") in ("local_veena", "local_svara"):
-                    from backend.local_indic_tts import (
-                        is_local_indic_tts_available,
-                        synthesize_with_local_indic_llm,
-                    )
-                    if not is_local_indic_tts_available():
-                        raise ValueError("Local Indic GGUF runtime (llama_cpp + snac) is not installed in active venv.")
-                    local_eng = str(synth_profile_info.get("engine"))
-                    family = "veena" if local_eng == "local_veena" else "svara"
-                    emo_pace = max(0.90, min(1.12, 1.0 + (base_prosody.final_rate * 0.55) / 100.0))
-                    local_tempo = max(0.75, min(1.35, emo_pace * line_effective_speed))
-                    if not render_proof_logged:
-                        print(
-                            f"[RENDER-PROOF] voice_id={requested_voice_key or acoustic_voice_info.get('id')} -> "
-                            f"actual_engine={local_eng} | actual_actor={actual_voice} | "
-                            f"text_sent={clause_txt[:60]} | speed={local_tempo:.2f}x | emotion={emotion_key}"
-                        )
-                    seg = await asyncio.to_thread(
-                        synthesize_with_local_indic_llm,
-                        family=family,
-                        speaker=actual_voice,
-                        text=clause_txt,
-                        emotion_key=emotion_key,
-                    )
-                    seg = apply_clean_atempo(seg, local_tempo)
-                    return strip_dead_air_silence(seg, keep_tail_ms=phrase_keep_tail_ms, silence_thresh=-48)
-                if synth_profile_info.get("engine") == "azure_speech":
-                    from backend.pronunciation_engine import apply_pronunciation_rules as _apply_ssml_rules
-
-                    ssml_line_res = _apply_ssml_rules(
-                        display_text=clause_txt,
-                        voice_id=str(requested_voice_key or acoustic_voice_info.get("id") or actual_voice),
-                        lexicon_entries=pronunciation_lexicon,
-                        provider="ssml",
-                        include_curated_defaults=True,
-                    )
-                    ssml_body = ssml_line_res.get("ssml_text")
-                    if ssml_body and abs(user_pause_scale - 1.0) >= 0.05:
-                        scaled_ms = max(90, min(320, int(round(160 * user_pause_scale))))
-                        ssml_body = ssml_body.replace('time="160ms"', f'time="{scaled_ms}ms"')
-                    if not render_proof_logged:
-                        print(
-                            f"[RENDER-PROOF] voice_id={requested_voice_key or acoustic_voice_info.get('id')} -> "
-                            f"actual_engine=azure-tts | actual_actor={actual_voice} | "
-                            f"text_sent={clause_txt[:60]} | rate={rate_str} | pitch={pitch_str} | vol={vol_str}"
-                        )
-                    seg = await asyncio.to_thread(
-                        synthesize_phrase_azure_tts,
-                        text=clause_txt,
-                        voice=actual_voice,
-                        rate_str=rate_str,
-                        pitch_str=pitch_str,
-                        volume_str=vol_str,
-                        ssml_body=ssml_body,
-                        keep_tail_ms=phrase_keep_tail_ms,
-                    )
-                    if abs(residual_atempo - 1.0) >= 0.015:
-                        seg = apply_clean_atempo(seg, residual_atempo)
-                    return seg
-
-                if actual_voice in ("XTTS-v2-Clone", "jay-poetic-ai"):
-                    raise RuntimeError(f"Unresolved symbolic actor '{actual_voice}' — refusing silent substitution")
-                clause_out = clause_txt
-                if actual_voice.startswith("en-IN") and re.search(r"[\u0900-\u097F\u0600-\u06FF]", clause_out):
-                    from backend.phonetic_trainer import compile_en_in_indian_romanizer
-                    clause_out = compile_en_in_indian_romanizer(clause_out)
-                if not render_proof_logged:
-                    print(
-                        f"[RENDER-PROOF] voice_id={requested_voice_key or acoustic_voice_info.get('id')} -> "
-                        f"actual_engine=edge-tts | actual_actor={actual_voice} | "
-                        f"text_sent={clause_out[:60]} | rate={rate_str} | pitch={pitch_str} | vol={vol_str}"
-                    )
-                seg = await synthesize_phrase_edge_tts(
-                    text=clause_out,
-                    voice=actual_voice,
-                    rate_str=rate_str,
-                    pitch_str=pitch_str,
-                    volume_str=vol_str,
-                    is_misra_e_sani=is_misra_e_sani,
-                    source_text=hint_line or text,
-                    keep_tail_ms=phrase_keep_tail_ms,
-                )
-                if abs(residual_atempo - 1.0) >= 0.015:
-                    seg = apply_clean_atempo(seg, residual_atempo)
-                return seg
-
             if deep_halves:
-                seg_a = _apply_edge_fades_segment(await _synth_clause_audio(deep_halves[0]), fade_ms=25)
+                idx_a = len(clause_jobs)
+                clause_jobs.append({"clause_txt": deep_halves[0], "job_log_proof": not render_proof_logged, **common_kw})
                 render_proof_logged = True
-                seg_b = _apply_edge_fades_segment(await _synth_clause_audio(deep_halves[1]), fade_ms=25)
+                idx_b = len(clause_jobs)
+                clause_jobs.append({"clause_txt": deep_halves[1], "job_log_proof": False, **common_kw})
                 breath_gap_ms = max(140, min(290, int(round(165 * user_pause_scale))))
-                phrase_audio = seg_a + _make_room_tone_segment(breath_gap_ms, sample_rate=44100, channels=1) + seg_b
-                spliced_pauses_log.append({"type": "deep_clause", "ms": breath_gap_ms})
+                assembly_ops.append(("phrase_split", idx_a, idx_b, "deep_clause", breath_gap_ms, seg_vol_db, is_misra_e_sani))
             else:
                 couple_win = cur_phrase_idx // 2
                 punch_halves = (
@@ -1177,25 +1240,17 @@ async def synthesize_single_pass(
                 )
                 if punch_halves:
                     punch_windows_used.add(couple_win)
-                    seg_a = _apply_edge_fades_segment(await _synth_clause_audio(punch_halves[0]), fade_ms=25)
+                    idx_a = len(clause_jobs)
+                    clause_jobs.append({"clause_txt": punch_halves[0], "job_log_proof": not render_proof_logged, **common_kw})
                     render_proof_logged = True
-                    seg_b = _apply_edge_fades_segment(await _synth_clause_audio(punch_halves[1]), fade_ms=25)
-                    phrase_audio = seg_a + _make_room_tone_segment(pre_punch_ms, sample_rate=44100, channels=1) + seg_b
-                    spliced_pauses_log.append({"type": "pre_punchword", "ms": pre_punch_ms})
+                    idx_b = len(clause_jobs)
+                    clause_jobs.append({"clause_txt": punch_halves[1], "job_log_proof": False, **common_kw})
+                    assembly_ops.append(("phrase_split", idx_a, idx_b, "pre_punchword", pre_punch_ms, seg_vol_db, is_misra_e_sani))
                 else:
-                    phrase_audio = _apply_edge_fades_segment(await _synth_clause_audio(prepared_text), fade_ms=25)
+                    idx_s = len(clause_jobs)
+                    clause_jobs.append({"clause_txt": prepared_text, "job_log_proof": not render_proof_logged, **common_kw})
                     render_proof_logged = True
-
-            phrase_audio = phrase_audio.set_frame_rate(44100).set_channels(1)
-            if abs(seg_vol_db) >= 0.05 and len(phrase_audio) > 40:
-                phrase_audio = phrase_audio + seg_vol_db
-
-            if is_misra_e_sani:
-                even_segments.append(phrase_audio)
-            else:
-                odd_segments.append(phrase_audio)
-
-            assembled_audio = assembled_audio + phrase_audio
+                    assembly_ops.append(("phrase_single", idx_s, seg_vol_db, is_misra_e_sani))
 
         elif utype == "pause":
             pause_type = str(unit.get("pause_type", "misra") or "misra").strip().lower()
@@ -1226,7 +1281,6 @@ async def synthesize_single_pass(
                 if is_jay_voice and jay_learned_style and jay_default_style:
                     dur += float(jay_learned_style.get("sher_pause_ms", 1250) - jay_default_style.get("sher_pause_ms", 1250))
 
-            from backend.voice_profiles import get_accent_pause_multiplier
             accent_p_mult = get_accent_pause_multiplier(voice_accent_style, pause_type) if resolved_content_mode != "word" else 1.0
             dur = max(140, min(3600, int(round(dur * last_pause_mult * voice_waqfa_scale * learned_waqfa * user_pause_scale * accent_p_mult))))
             if last_flow_seg and int(last_flow_seg.get("post_pause_ms") or 0) > 0:
@@ -1241,10 +1295,46 @@ async def synthesize_single_pass(
                     dur = max(420, min(650, flow_post if 420 <= flow_post <= 650 else 540))
                 elif pause_type == "sentence":
                     dur = max(220, min(1350, int(round((dur * 0.45) + (flow_post * 0.55)))))
-            spliced_pauses_log.append({"type": pause_type, "ms": int(dur)})
-            pause_seg = _make_room_tone_segment(dur, sample_rate=44100, channels=1)
-            assembled_audio = assembled_audio + pause_seg
+            assembly_ops.append(("gap", pause_type, int(dur)))
             last_unit_was_pause = True
+
+    rendered_clauses: List[AudioSegment] = []
+    if clause_jobs:
+        if is_local_gpu_synth or len(clause_jobs) == 1:
+            for job in clause_jobs:
+                rendered_clauses.append(await _synth_clause_audio(**job))
+        else:
+            sem = asyncio.Semaphore(5)
+
+            async def _run_bounded(job: Dict[str, Any]) -> AudioSegment:
+                async with sem:
+                    return await _synth_clause_audio(**job)
+
+            rendered_clauses = list(await asyncio.gather(*(_run_bounded(job) for job in clause_jobs)))
+
+    for op in assembly_ops:
+        kind = op[0]
+        if kind == "gap":
+            _, g_type, g_ms = op
+            spliced_pauses_log.append({"type": g_type, "ms": g_ms})
+            assembled_audio = assembled_audio + _make_room_tone_segment(g_ms, sample_rate=44100, channels=1)
+        elif kind == "phrase_split":
+            _, idx_a, idx_b, g_type, g_ms, p_vol_db, p_misra = op
+            seg_a = _apply_edge_fades_segment(rendered_clauses[idx_a], fade_ms=25)
+            seg_b = _apply_edge_fades_segment(rendered_clauses[idx_b], fade_ms=25)
+            phrase_audio = (seg_a + _make_room_tone_segment(g_ms, sample_rate=44100, channels=1) + seg_b).set_frame_rate(44100).set_channels(1)
+            spliced_pauses_log.append({"type": g_type, "ms": g_ms})
+            if abs(p_vol_db) >= 0.05 and len(phrase_audio) > 40:
+                phrase_audio = phrase_audio + p_vol_db
+            (even_segments if p_misra else odd_segments).append(phrase_audio)
+            assembled_audio = assembled_audio + phrase_audio
+        elif kind == "phrase_single":
+            _, idx_s, p_vol_db, p_misra = op
+            phrase_audio = _apply_edge_fades_segment(rendered_clauses[idx_s], fade_ms=25).set_frame_rate(44100).set_channels(1)
+            if abs(p_vol_db) >= 0.05 and len(phrase_audio) > 40:
+                phrase_audio = phrase_audio + p_vol_db
+            (even_segments if p_misra else odd_segments).append(phrase_audio)
+            assembled_audio = assembled_audio + phrase_audio
 
     # Final vocal decay and room settling tail
     if len(assembled_audio) > 100:
@@ -1656,11 +1746,12 @@ async def synthesize_shayari_pipeline(
             unique_phonetics.append(fix)
     playback_meta["applied_phonetics"] = unique_phonetics
 
-    critique = analyze_poetic_rhythm(
+    critique = await asyncio.to_thread(
+        analyze_poetic_rhythm,
         audio_segment=assembled_speech,
         full_text=full_script,
         odd_segments=odd_segs,
-        even_segments=even_segs
+        even_segments=even_segs,
     )
     critique["pass_count"] = 1
 
@@ -1711,48 +1802,51 @@ async def synthesize_shayari_pipeline(
     playback_meta["rhythm_critique"] = critique
 
     # 1. Apply clean per-voice 44.1kHz vocal warmth EQ (skipped for pure uncolored actors),
-    #    subtle room staging, and normalize speech to -16.0 LUFS FIRST.
+    #    subtle room staging, and normalize speech to -16.0 LUFS FIRST (off event loop).
     from backend.voice_profiles import apply_voice_profile_acoustic_signature
-    assembled_speech = apply_voice_profile_acoustic_signature(
-        assembled_speech,
-        synth_voice_info,
-        using_xtts=using_xtts
-    )
-    if acoustic_profile != "close_mic_intimate" and not is_cloned_req:
-        assembled_speech = apply_warm_mehfil_acoustics(
-            assembled_speech,
-            acoustic_profile=acoustic_profile,
-            pitch_hz=effective_pitch
-        )
-    assembled_audio = loudnorm_speech_to_lufs(assembled_speech, target_lufs=-16.0)
-
-    # 2. Apply Per-Emotion Acoustic Tone Shaping + Post-Normalization Relative Gain + Alimiter AFTER -16 LUFS norm
     is_cloned_voice = bool(is_cloned_req or using_local_indic)
-    assembled_audio = apply_emotion_dsp(
-        segment=assembled_audio,
-        emotion_key=emotion_key,
-        intensity_key=emotion_intensity,
-        is_cloned=is_cloned_voice,
-        pitch_delta_hz=base_overall_prosody.final_pitch,
-        engine_group=engine_group,
-        voice_id=canonical_vid,
-        voice_role=voice_role,
-    )
+
+    def _run_speech_mastering_sync(speech_seg: AudioSegment) -> AudioSegment:
+        shaped = apply_voice_profile_acoustic_signature(
+            speech_seg,
+            synth_voice_info,
+            using_xtts=using_xtts,
+        )
+        if acoustic_profile != "close_mic_intimate" and not is_cloned_req:
+            shaped = apply_warm_mehfil_acoustics(
+                shaped,
+                acoustic_profile=acoustic_profile,
+                pitch_hz=effective_pitch,
+            )
+        if return_dry_master:
+            shaped = strip_dead_air_silence(shaped, keep_tail_ms=80, silence_thresh=-50)
+        normed = loudnorm_speech_to_lufs(shaped, target_lufs=-16.0)
+        return apply_emotion_dsp(
+            segment=normed,
+            emotion_key=emotion_key,
+            intensity_key=emotion_intensity,
+            is_cloned=is_cloned_voice,
+            pitch_delta_hz=base_overall_prosody.final_pitch,
+            engine_group=engine_group,
+            voice_id=canonical_vid,
+            voice_role=voice_role,
+        )
+
+    assembled_audio = await asyncio.to_thread(_run_speech_mastering_sync, assembled_speech)
 
     if return_dry_master:
-        dry_clean = strip_dead_air_silence(assembled_audio, keep_tail_ms=80, silence_thresh=-50)
-        dry_clean = loudnorm_speech_to_lufs(dry_clean, target_lufs=-16.0)
-        playback_meta["_dry_audio_segment"] = dry_clean
-        dry_dur = round(len(dry_clean) / 1000.0, 3)
+        playback_meta["_dry_audio_segment"] = assembled_audio
+        dry_dur = round(len(assembled_audio) / 1000.0, 3)
         return output_path, dry_dur, 0, playback_meta
 
     # 3. Soundscape Audio Mixing with Interactive Dynamic Envelope Auto-Ducking (-4.5dB)
-    final_audio, bgm_mix_meta = mix_voice_with_soundscape(
+    final_audio, bgm_mix_meta = await asyncio.to_thread(
+        mix_voice_with_soundscape,
         voice_audio=assembled_audio,
         soundscape_id=effective_soundscape,
         bgm_volume_pct=effective_volume,
         is_sample=is_sample,
-        auto_duck=effective_duck
+        auto_duck=effective_duck,
     )
     playback_meta["bgm_mixing"] = bgm_mix_meta
 
@@ -1770,7 +1864,7 @@ async def synthesize_shayari_pipeline(
         final_audio = AudioSegment.silent(duration=100, frame_rate=44100) + final_audio + AudioSegment.silent(duration=250, frame_rate=44100)
 
     # Export MP3 to unique /static/output/<uuid>.mp3 and purge stale renders (> 60 minutes)
-    final_audio.export(str(output_path), format="mp3", bitrate="192k")
+    await asyncio.to_thread(final_audio.export, str(output_path), format="mp3", bitrate="192k")
     cleanup_stale_exports(OUTPUT_STATIC_DIR, max_age_seconds=3600)
     cleanup_stale_exports(EXPORTS_DIR, max_age_seconds=3600)
 
@@ -1860,8 +1954,23 @@ async def synthesize_dual_voice_master(
     resolved_poem_emo = resolve_emotion_key(emotion_key)
     v1_story_emotion = "friendly" if resolved_poem_emo in ("happy", "excited", "friendly") else "narration"
 
-    # Render Voice 1 & Voice 2 dry normalized stems (soundscape='none')
-    _, _, _, meta_v1 = await synthesize_shayari_pipeline(
+    v1_info = resolve_voice_info(v1_voice)
+    v2_info = resolve_voice_info(poem_voice_key)
+    _has_local_gpu = False
+    if v1_info.get("engine") in ("local_veena", "local_svara") or v2_info.get("engine") in ("local_veena", "local_svara"):
+        from backend.local_indic_tts import is_local_indic_tts_available
+        _has_local_gpu = is_local_indic_tts_available()
+    local_sync_dual = (
+        _has_local_gpu
+        or bool(v1_info.get("use_xtts") or v1_info.get("is_cloned") or v2_info.get("use_xtts") or v2_info.get("is_cloned"))
+    )
+    resolved_poem_role = (
+        str(voice_role).strip()
+        if voice_role and str(voice_role).strip() and str(voice_role).strip() != "voice1_narrator"
+        else "voice2_poet"
+    )
+
+    v1_coro = synthesize_shayari_pipeline(
         units=intro_units,
         voice_key=v1_voice,
         emotion_key=v1_story_emotion,
@@ -1885,13 +1994,7 @@ async def synthesize_dual_voice_master(
         voice_role="voice1_narrator",
     )
 
-    resolved_poem_role = (
-        str(voice_role).strip()
-        if voice_role and str(voice_role).strip() and str(voice_role).strip() != "voice1_narrator"
-        else "voice2_poet"
-    )
-
-    _, _, _, meta_v2 = await synthesize_shayari_pipeline(
+    v2_coro = synthesize_shayari_pipeline(
         units=poem_units,
         voice_key=poem_voice_key,
         emotion_key=emotion_key,
@@ -1918,12 +2021,15 @@ async def synthesize_dual_voice_master(
         voice_role=resolved_poem_role,
     )
 
-    v1_seg: AudioSegment = meta_v1.pop("_dry_audio_segment").set_frame_rate(44100).set_channels(1)
-    v2_seg: AudioSegment = meta_v2.pop("_dry_audio_segment").set_frame_rate(44100).set_channels(1)
+    if local_sync_dual:
+        _, _, _, meta_v1 = await v1_coro
+        _, _, _, meta_v2 = await v2_coro
+    else:
+        (_, _, _, meta_v1), (_, _, _, meta_v2) = await asyncio.gather(v1_coro, v2_coro)
 
-    # Match both voices tightly to -16.0 LUFS so handover transition has zero loudness jump
-    v1_seg = loudnorm_speech_to_lufs(v1_seg, target_lufs=-16.0).set_frame_rate(44100).set_channels(2)
-    v2_seg = loudnorm_speech_to_lufs(v2_seg, target_lufs=-16.0).set_frame_rate(44100).set_channels(2)
+    # Both dry masters were already normalized to -16.0 LUFS in return_dry_master=True
+    v1_seg: AudioSegment = meta_v1.pop("_dry_audio_segment").set_frame_rate(44100).set_channels(2)
+    v2_seg: AudioSegment = meta_v2.pop("_dry_audio_segment").set_frame_rate(44100).set_channels(2)
 
     cover_ms = 400
     handover_ms = max(600, min(1600, int(handover_pause_ms or 1200)))
@@ -1943,7 +2049,8 @@ async def synthesize_dual_voice_master(
     effective_soundscape = soundscape_id if add_ambient else "none"
     effective_volume = float(soundscape_volume) if soundscape_volume is not None else 45.0
 
-    final_audio, bgm_mix_meta = mix_voice_with_soundscape(
+    final_audio, bgm_mix_meta = await asyncio.to_thread(
+        mix_voice_with_soundscape,
         voice_audio=combined_dry,
         soundscape_id=effective_soundscape,
         bgm_volume_pct=effective_volume,
@@ -1957,7 +2064,7 @@ async def synthesize_dual_voice_master(
     total_duration_sec = round(len(final_audio) / 1000.0, 3)
     render_uuid = uuid.uuid4().hex[:12]
     output_path = OUTPUT_STATIC_DIR / f"dual_{render_uuid}.mp3"
-    final_audio.export(str(output_path), format="mp3", bitrate="192k")
+    await asyncio.to_thread(final_audio.export, str(output_path), format="mp3", bitrate="192k")
     cleanup_stale_exports(OUTPUT_STATIC_DIR, max_age_seconds=3600)
     cleanup_stale_exports(EXPORTS_DIR, max_age_seconds=3600)
 

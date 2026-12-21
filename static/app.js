@@ -3565,7 +3565,11 @@ async function generateSpeech(bypassCache = true) {
     }
 
   } catch (err) {
-    showErrorToast(err.message);
+    const rawMsg = String(err && err.message ? err.message : "");
+    const friendly = /failed to fetch|networkerror|load failed/i.test(rawMsg)
+      ? "Network timeout or connection reset while generating audio — please try again."
+      : (rawMsg || "Generation failed.");
+    showErrorToast(friendly);
     statusMsg.innerText = "❌ Synthesis failed. Check the error message above.";
   } finally {
     generateBtn.disabled = false;
@@ -4022,7 +4026,11 @@ async function sampleRecitation() {
     }
 
   } catch (err) {
-    showErrorToast(err.message || "Failed to generate sample.");
+    const rawMsg = String(err && err.message ? err.message : "");
+    const friendly = /failed to fetch|networkerror|load failed/i.test(rawMsg)
+      ? "Network timeout or connection reset while reciting — please try again."
+      : (rawMsg || "Failed to generate sample.");
+    showErrorToast(friendly);
   } finally {
     if (sampleBtn) sampleBtn.disabled = false;
     if (sampleSpinner) sampleSpinner.classList.add("hidden");

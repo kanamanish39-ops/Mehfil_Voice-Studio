@@ -83,33 +83,51 @@ def count_poetic_syllables(text: str) -> int:
 
 def estimate_pitch_f0(samples: np.ndarray, sample_rate: int = 44100) -> float:
     """
-    Autocorrelation-based fundamental frequency (F0) estimator.
-    Bounds F0 search between 75 Hz (deep baritone) and 350 Hz (female treble).
+    Fast FFT autocorrelation fundamental frequency (F0) estimator (O(N log N)).
+    Bounds F0 search cleanly between 75 Hz (deep baritone) and 350 Hz (female treble).
     """
     if len(samples) < int(sample_rate * 0.05):
         return 0.0
 
     import numpy as np
 
-    min_lag = int(sample_rate / 350)
-    max_lag = int(sample_rate / 75)
-    
-    # Compute auto-correlation
-    corr = np.correlate(samples, samples, mode='full')
-    corr = corr[len(corr) // 2:]
-    
-    if len(corr) <= max_lag:
+    arr = np.asarray(samples, dtype=np.float32)
+    # Decimate high sample rates (~11025 Hz is ample for 75-350 Hz F0) and cap analysis window to 1.6s
+    decim = max(1, int(sample_rate // 11025))
+    if decim > 1:
+        arr = arr[::decim]
+    eff_sr = sample_rate / decim
+
+    max_win = int(eff_sr * 1.6)
+    if len(arr) > max_win:
+        mid = len(arr) // 2
+        half = max_win // 2
+        arr = arr[mid - half:mid + half]
+
+    n = len(arr)
+    if n < int(eff_sr * 0.05):
         return 0.0
-        
+
+    arr = arr - float(np.mean(arr))
+    fft_len = 1 << (2 * n - 1).bit_length()
+    spec = np.fft.rfft(arr, n=fft_len)
+    corr = np.fft.irfft(spec * np.conj(spec), n=fft_len)[:n]
+    if corr[0] <= 0:
+        return 0.0
+
+    min_lag = max(1, int(eff_sr / 350))
+    max_lag = min(n - 1, int(eff_sr / 75))
+    if max_lag <= min_lag:
+        return 0.0
+
     search_corr = corr[min_lag:max_lag]
     if len(search_corr) == 0:
         return 0.0
-        
-    peak_idx = np.argmax(search_corr) + min_lag
+
+    peak_idx = int(np.argmax(search_corr)) + min_lag
     if corr[peak_idx] > 0.25 * corr[0]:
-        f0 = sample_rate / peak_idx
-        return float(f0)
-        
+        return float(eff_sr / peak_idx)
+
     return 0.0
 
 def analyze_poetic_rhythm(
@@ -146,23 +164,26 @@ def analyze_poetic_rhythm(
     if audio_segment.channels == 2:
         raw_samples = raw_samples.reshape((-1, 2)).mean(axis=1)
 
-    # 1. Frame-based RMS Energy & Voice Activity Detection (VAD)
+    # 1. Vectorized Frame-based RMS Energy & Voice Activity Detection (VAD)
     frame_ms = 25
     hop_ms = 10
-    frame_len = int(sample_rate * (frame_ms / 1000.0))
-    hop_len = int(sample_rate * (hop_ms / 1000.0))
-    
+    frame_len = max(1, int(sample_rate * (frame_ms / 1000.0)))
+    hop_len = max(1, int(sample_rate * (hop_ms / 1000.0)))
+
     num_frames = max(1, (len(raw_samples) - frame_len) // hop_len)
-    frame_rms = []
-    
-    for i in range(num_frames):
-        start = i * hop_len
-        chunk = raw_samples[start:start + frame_len]
-        rms = np.sqrt(np.mean(chunk ** 2)) if len(chunk) > 0 else 0
-        frame_rms.append(rms)
-        
-    frame_rms = np.array(frame_rms)
-    max_rms = np.max(frame_rms) if len(frame_rms) > 0 and np.max(frame_rms) > 0 else 1.0
+    if len(raw_samples) >= frame_len:
+        try:
+            frames = np.lib.stride_tricks.sliding_window_view(raw_samples, frame_len)[::hop_len]
+            frame_rms = np.sqrt(np.mean(frames * frames, axis=1))
+        except Exception:
+            frame_rms = np.array(
+                [np.sqrt(np.mean(raw_samples[i * hop_len:i * hop_len + frame_len] ** 2)) for i in range(num_frames)],
+                dtype=np.float32,
+            )
+    else:
+        frame_rms = np.array([np.sqrt(np.mean(raw_samples ** 2)) if len(raw_samples) > 0 else 0.0], dtype=np.float32)
+
+    max_rms = float(np.max(frame_rms)) if len(frame_rms) > 0 and float(np.max(frame_rms)) > 0 else 1.0
     norm_rms = frame_rms / max_rms
     
     # Silence vs Speech threshold: -42dB relative (or ~0.02 normalized)

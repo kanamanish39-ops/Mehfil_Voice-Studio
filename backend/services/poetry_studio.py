@@ -518,8 +518,11 @@ def _generate_intro_via_gemini(
             parts=[{"text": prompt}],
             temperature=0.65,
             max_output_tokens=260,
-            timeout_sec=8.0,
+            timeout_sec=3.5,
             max_retries_per_model=1,
+            max_models=2,
+            max_total_sec=4.2,
+            prefer_fast_models=True,
         )
         if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
             parsed = parsed[0]

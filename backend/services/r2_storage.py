@@ -347,7 +347,7 @@ def upload_media_bytes(
         access_key=access_key,
         secret_key=secret_key,
     )
-    resp = requests.put(endpoint, headers=headers, data=data, timeout=45)
+    resp = requests.put(endpoint, headers=headers, data=data, timeout=(5, 18))
     if resp.status_code not in (200, 201, 204):
         raise RuntimeError(f"Cloudflare R2 upload failed ({resp.status_code}): {resp.text[:250]}")
 
@@ -388,7 +388,7 @@ def download_media_bytes_by_key(key: str) -> bytes:
         access_key=access_key,
         secret_key=secret_key,
     )
-    resp = requests.get(f"https://{host}{canonical_uri}", headers=headers, timeout=30)
+    resp = requests.get(f"https://{host}{canonical_uri}", headers=headers, timeout=(5, 18))
     if resp.status_code == 404:
         raise FileNotFoundError(f"R2 media object not found: {clean_key}")
     if resp.status_code != 200:
