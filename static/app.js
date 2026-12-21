@@ -182,15 +182,12 @@ const UI_COPY = {
     filterHindi: "Hindi",
     filterUrdu: "Urdu",
     filterHinglish: "Hinglish",
-    stageReelBtn: "🎬 Stage / Reel",
-    downloadMp3Btn: "Download MP3",
     stageModalTitle: "🎙️ Master Recitation Stage (Ready)",
     favoritesDialogTitle: "Saved Studio Favorites",
     favoritesDialogDesc: "One ★ Favorite per category (Background Soundscape, Voice & Engine, Mood / Emotion).",
     clearAllBtn: "Clear All",
     applyTopPicksBtn: "Apply Top Picks",
     closeBtn: "Close",
-    readyBadge: "Ready • Tap ▶ or Recite",
     hinglishIdleBadge: "Hinglish → हिंदी / اردو",
     hinglishHindiActive: "Hinglish → Hindi Active",
     hinglishUrduActive: "Hinglish → Urdu Active",
@@ -199,7 +196,6 @@ const UI_COPY = {
     voicesUnit: "Voices",
     myPicksPrefix: "My Picks",
     favsPrefix: "Favs",
-    needGenerateToast: "Please click 'Give Voice to Verse' or 'Recite & Master MP3' first to generate your downloadable MP3.",
     hinglishToast: "Hinglish → Hindi & Urdu live conversion active!",
     langSwitchedToast: "Interface switched to English"
   },
@@ -289,15 +285,12 @@ const UI_COPY = {
     filterHindi: "हिंदी",
     filterUrdu: "उर्दू",
     filterHinglish: "हिंग्लिश",
-    stageReelBtn: "🎬 मंच / रील",
-    downloadMp3Btn: "MP3 डाउनलोड",
     stageModalTitle: "🎙️ सस्वर पाठ मंच (शायरी तैयार है)",
     favoritesDialogTitle: "सहेजे गए पसंदीदा",
     favoritesDialogDesc: "प्रत्येक श्रेणी (संगीत, आवाज़, भाव) में एक ★ पसंदीदा सहेजा जाता है।",
     clearAllBtn: "सभी हटाएँ",
     applyTopPicksBtn: "पसंदीदा लागू करें",
     closeBtn: "बंद करें",
-    readyBadge: "तैयार • ▶ दबाएँ या पाठ करें",
     hinglishIdleBadge: "हिंग्लिश → हिंदी / اردو",
     hinglishHindiActive: "हिंग्लिश → हिंदी सक्रिय",
     hinglishUrduActive: "हिंग्लिश → उर्दू सक्रिय",
@@ -306,7 +299,6 @@ const UI_COPY = {
     voicesUnit: "आवाज़ें",
     myPicksPrefix: "मेरी पसंद",
     favsPrefix: "पसंदीदा",
-    needGenerateToast: "MP3 डाउनलोड करने से पहले कृपया 'सस्वर पाठ व MP3 बनाएँ' पर क्लिक करें।",
     hinglishToast: "हिंग्लिश → हिंदी व उर्दू लाइव रूपांतरण चालू!",
     langSwitchedToast: "इंटरफ़ेस भाषा हिंदी में बदल दी गई"
   }
@@ -377,11 +369,6 @@ function setUiLanguage(lang, opts = {}) {
   const favSoundLabel = document.getElementById("soundscapeFavFilterLabel");
   if (favSoundLabel) {
     favSoundLabel.innerText = `${tUi("favsPrefix")} (${mehfil_fav_bgms.length})`;
-  }
-
-  const miniBadge = document.getElementById("miniVoiceBadge");
-  if (miniBadge && !currentAudioUrl) {
-    miniBadge.innerText = tUi("readyBadge");
   }
 
   if (typeof renderQuickMoreMoods === "function") renderQuickMoreMoods();
@@ -753,7 +740,8 @@ document.addEventListener("DOMContentLoaded", () => {
       if (modal && !modal.classList.contains("hidden")) {
         closeRecitationModal();
       } else {
-        closeMiniPlayerDock();
+        const audio = document.getElementById("audioPlayer");
+        if (audio && !audio.paused) audio.pause();
       }
     }
   });
@@ -784,7 +772,6 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   initUiLanguage();
   syncIlluminatedCoupletCard();
-  drawOrnateWaveform(0, null);
 });
 
 function _getFavoriteStore(category) {
@@ -2675,74 +2662,6 @@ function syncIlluminatedCoupletCard() {
   }
 }
 
-function drawOrnateWaveform(progressRatio = 0, freqData = null) {
-  const canvas = document.getElementById("ornateWaveformCanvas");
-  if (!canvas) return;
-  const ctx = canvas.getContext("2d");
-  const width = canvas.width;
-  const height = canvas.height;
-  ctx.clearRect(0, 0, width, height);
-
-  const barCount = 72;
-  const gap = 3.2;
-  const barWidth = Math.max(2.2, (width - gap * (barCount - 1)) / barCount);
-  const clampedProg = Math.max(0, Math.min(1, progressRatio || 0));
-
-  for (let i = 0; i < barCount; i++) {
-    let normAmp;
-    if (freqData && freqData.length > 0) {
-      const idx = Math.min(freqData.length - 1, Math.floor((i / barCount) * freqData.length));
-      normAmp = 0.16 + (freqData[idx] / 255) * 0.84;
-    } else {
-      const env = Math.sin((i / (barCount - 1)) * Math.PI);
-      const pulse = 0.45 + 0.55 * Math.abs(Math.sin(i * 0.62) * Math.cos(i * 0.27));
-      normAmp = Math.max(0.12, env * pulse);
-    }
-
-    const barH = Math.max(4, normAmp * (height - 4));
-    const x = i * (barWidth + gap);
-    const y = (height - barH) / 2;
-    const isPlayed = (i / barCount) <= clampedProg;
-
-    ctx.fillStyle = isPlayed ? "#8C3515" : "rgba(124, 68, 40, 0.48)";
-    ctx.beginPath();
-    if (ctx.roundRect) {
-      ctx.roundRect(x, y, barWidth, barH, 2);
-    } else {
-      ctx.rect(x, y, barWidth, barH);
-    }
-    ctx.fill();
-  }
-}
-
-function onOrnatePlayClick() {
-  const audio = document.getElementById("audioPlayer");
-  if (audio && audio.src && currentAudioUrl) {
-    togglePlayPause();
-  } else {
-    generateSpeech();
-  }
-}
-
-function onOrnateWaveformSeek(event) {
-  const audio = document.getElementById("audioPlayer");
-  const canvas = document.getElementById("ornateWaveformCanvas");
-  if (!audio || !canvas || !audio.duration || isNaN(audio.duration)) return;
-  const rect = canvas.getBoundingClientRect();
-  const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-  audio.currentTime = ratio * audio.duration;
-  drawOrnateWaveform(ratio, null);
-}
-
-function onDownloadClickGuard(event) {
-  if (!currentAudioUrl) {
-    event.preventDefault();
-    showErrorToast(tUi("needGenerateToast"));
-    return false;
-  }
-  return true;
-}
-
 function clearInput() {
   const rawEl = document.getElementById("rawInput");
   if (rawEl) rawEl.value = "";
@@ -2875,13 +2794,9 @@ function setupWaveformCanvas() {
       }
       ctx.fill();
     }
-
-    const prog = (audio.duration && !isNaN(audio.duration)) ? (audio.currentTime / audio.duration) : 0;
-    drawOrnateWaveform(prog, dataArray);
   }
 
   drawIdleFrame();
-  drawOrnateWaveform(0, null);
 
   audio.addEventListener("play", () => {
     if (!audioCtx) {
@@ -2974,7 +2889,6 @@ function setupCustomAudioPlayer() {
 
   if (!audio) return;
   syncSliderVisual(seekBar, "0%");
-  syncSliderVisual(document.getElementById("miniAudioSeekBar"), "0%");
   _syncComposerMiniPlayer();
 
   const updateProgressDisplays = () => {
@@ -2988,15 +2902,6 @@ function setupCustomAudioPlayer() {
       }
       const formatted = `${formatSeconds(audio.currentTime)} / ${formatSeconds(audio.duration)}`;
       if (timecode) timecode.innerText = formatted;
-
-      // Sync bottom dock mini player
-      const miniSeek = document.getElementById("miniAudioSeekBar");
-      const miniTime = document.getElementById("miniAudioTimecode");
-      if (miniSeek) {
-        miniSeek.value = pct;
-        syncSliderVisual(miniSeek, pctText);
-      }
-      if (miniTime) miniTime.innerText = formatted;
     }
   };
 
@@ -3012,22 +2917,16 @@ function setupCustomAudioPlayer() {
 
   audio.addEventListener("play", () => {
     if (icon) icon.innerText = "⏸";
-    const miniIcon = document.getElementById("miniPlayPauseIcon");
-    if (miniIcon) miniIcon.innerText = "⏸";
     _syncComposerMiniPlayer();
   });
 
   audio.addEventListener("pause", () => {
     if (icon) icon.innerText = "▶";
-    const miniIcon = document.getElementById("miniPlayPauseIcon");
-    if (miniIcon) miniIcon.innerText = "▶";
     _syncComposerMiniPlayer();
   });
 
   audio.addEventListener("ended", () => {
     if (icon) icon.innerText = "▶";
-    const miniIcon = document.getElementById("miniPlayPauseIcon");
-    if (miniIcon) miniIcon.innerText = "▶";
     _syncComposerMiniPlayer();
   });
 }
@@ -3067,14 +2966,6 @@ function onSeekAudio() {
   if (!isNaN(audio.duration)) audio.currentTime = (seekBar.value / 100) * audio.duration;
 }
 
-function onSeekMiniAudio() {
-  const audio = document.getElementById("audioPlayer");
-  const miniSeek = document.getElementById("miniAudioSeekBar");
-  if (!audio || !miniSeek) return;
-  syncSliderVisual(miniSeek, `${Math.round(parseFloat(miniSeek.value || "0"))}%`);
-  if (!isNaN(audio.duration)) audio.currentTime = (miniSeek.value / 100) * audio.duration;
-}
-
 function formatSeconds(sec) {
   if (isNaN(sec)) return "00:00";
   const m = Math.floor(sec / 60);
@@ -3082,7 +2973,7 @@ function formatSeconds(sec) {
   return `${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`;
 }
 
-// Stage Modal Management (Ornate bottom player bar stays visible in layout)
+// Stage Modal Management
 function openRecitationModal() {
   const modal = document.getElementById("recitationModal");
   if (modal) {
@@ -3102,13 +2993,6 @@ function closeRecitationModal() {
 function onModalBackdropClick(e) {
   if (e.target.id === "recitationModal") {
     closeRecitationModal();
-  }
-}
-
-function closeMiniPlayerDock() {
-  const audio = document.getElementById("audioPlayer");
-  if (audio && !audio.paused) {
-    audio.pause();
   }
 }
 
@@ -3381,8 +3265,6 @@ function applyRecitationResultToOutputs({
   const metaSoundscape = document.getElementById("metaSoundscape");
   const metaRouting = document.getElementById("metaScriptRouting");
   const downloadBtn = document.getElementById("downloadBtn");
-  const miniDownloadBtn = document.getElementById("miniDownloadBtn");
-  const mobileMiniDownloadBtn = document.getElementById("mobileMiniDownloadBtn");
   const modalLyricsBox = document.getElementById("modalLyricsBox");
 
   const meta = data.metadata || data.playback_meta || {};
@@ -3417,8 +3299,6 @@ function applyRecitationResultToOutputs({
 
   const dlTarget = data.download_url || resultUrl;
   if (downloadBtn && dlTarget) downloadBtn.href = dlTarget;
-  if (miniDownloadBtn && dlTarget) miniDownloadBtn.href = dlTarget;
-  if (mobileMiniDownloadBtn && dlTarget) mobileMiniDownloadBtn.href = dlTarget;
 
   if (modalLyricsBox) {
     modalLyricsBox.replaceChildren();
@@ -3518,13 +3398,6 @@ function applyRecitationResultToOutputs({
       perfectBtn.innerHTML = `<span>✨ Perfect Rhythm</span>`;
       retuneBtnModal.innerHTML = `<span>🎛️ Retune</span>`;
     }
-  }
-
-  const miniVoiceBadge = document.getElementById("miniVoiceBadge");
-  if (miniVoiceBadge) {
-    const shortVoice = (meta.voice_rendered || voice).split("(")[0].trim();
-    miniVoiceBadge.innerText = `${shortVoice} • ${isSample ? "Ready" : `Score ${finalScore}/100`}`;
-    miniVoiceBadge.className = "hidden sm:inline-block text-[10px] font-mono text-[#9A3412] bg-[#F2E8DA] px-2 py-0.5 rounded border border-[#D6C7B2]";
   }
 
   const flowBadge = document.getElementById("flowArcBadge");

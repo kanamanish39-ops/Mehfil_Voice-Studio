@@ -195,7 +195,7 @@ html {
   color: var(--ink-primary);
   max-width: 100%;
   overflow-x: clip;
-  scroll-padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+  scroll-padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
   -webkit-text-size-adjust: 100%;
 }
 
@@ -515,12 +515,6 @@ canvas {
   justify-content: flex-start;
   gap: clamp(0.75rem, 1.6vw, 1.25rem);
   flex: 1 1 auto;
-}
-
-@media (min-width: 1200px) {
-  .mehfil-workspace-shell {
-    justify-content: space-between;
-  }
 }
 
 #centerComposerCol {
@@ -2232,47 +2226,6 @@ details.parchment-accordion > summary:hover {
 details.parchment-accordion > summary::-webkit-details-marker { display: none; }
 details.parchment-accordion > summary .acc-chevron { transition: transform 0.2s ease, color 0.18s ease; color: var(--ink-espresso); opacity: 0.88; }
 details.parchment-accordion[open] > summary .acc-chevron { transform: rotate(180deg); color: var(--accent-solid); opacity: 1; }
-
-/* ==========================================================================
-   Bottom Ornamental Framed Audio Player Bar (Centered Between Haveli & Books!)
-   ========================================================================== */
-.ornate-audio-bar {
-  position: relative;
-  width: 100%;
-  max-inline-size: 820px;
-  margin-inline: auto;
-  padding: 0.65rem 1.05rem;
-  border-radius: 0.8rem;
-  background: var(--surface-panel-opaque);
-  border: 1.5px solid var(--border-control);
-  box-shadow: var(--shadow-panel);
-  backdrop-filter: blur(6px);
-}
-
-@media (max-width: 639px) {
-  .ornate-audio-bar {
-    padding: 0.65rem 0.75rem calc(0.65rem + env(safe-area-inset-bottom));
-    background: var(--surface-panel-opaque);
-  }
-}
-
-.ornate-play-btn {
-  width: 44px;
-  height: 44px;
-  border-radius: 9999px;
-  background: linear-gradient(180deg, var(--accent-solid) 0%, var(--accent-solid-end) 100%);
-  color: var(--accent-contrast);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: var(--shadow-cta);
-  transition: transform 0.18s ease, box-shadow 0.18s ease;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.ornate-play-btn:hover { transform: scale(1.05); box-shadow: 0 6px 16px rgba(124, 45, 18, 0.36); }
-.ornate-play-btn:active { transform: scale(0.97); }
 
 /* ==========================================================================
    Buttons, Pills, Sliders & Interactive Controls

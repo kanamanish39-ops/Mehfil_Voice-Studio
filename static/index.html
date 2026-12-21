@@ -806,51 +806,6 @@
       <div id="voiceCardsList" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 content-start overflow-y-auto pr-1 custom-scrollbar max-h-[54dvh]"></div>
     </section>
 
-    <!-- ======================================================================= -->
-    <!-- BOTTOM ORNAMENTAL FRAMED AUDIO BAR (Centered Between Haveli & Books!)   -->
-    <!-- ======================================================================= -->
-    <footer id="miniPlayerDock" class="ornate-audio-bar shrink-0">
-      <div class="flex flex-col sm:flex-row items-center gap-2.5 sm:gap-3.5">
-
-        <div class="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-start">
-          <div class="flex items-center gap-3">
-            <button type="button" id="miniPlayPauseBtn" onclick="onOrnatePlayClick()" aria-label="Play or pause recitation" class="ornate-play-btn">
-              <span id="miniPlayPauseIcon" class="text-base ml-0.5">▶</span>
-            </button>
-            <div class="flex flex-col">
-              <span id="miniAudioTimecode" class="text-xs sm:text-sm font-mono font-semibold text-[#2B1B11]">00:00 / 00:00</span>
-              <span id="miniVoiceBadge" class="text-[10px] font-mono text-[#785D46] truncate max-w-[155px]">तैयार • ▶ दबाएँ या पाठ करें</span>
-            </div>
-          </div>
-
-          <a id="mobileMiniDownloadBtn" href="#" download="shayari_voiceover.mp3" onclick="return onDownloadClickGuard(event)"
-            class="sm:hidden btn-secondary-outline min-h-[38px] px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 poetry-font shrink-0">
-            <span>⬇ MP3</span>
-          </a>
-        </div>
-
-        <!-- Sculpted Rust Acoustic Waveform -->
-        <div class="flex-1 w-full flex flex-col justify-center min-w-0">
-          <canvas id="ornateWaveformCanvas" width="480" height="36" class="w-full h-9 block cursor-pointer" onclick="onOrnateWaveformSeek(event)" title="Click waveform to seek"></canvas>
-          <input type="range" id="miniAudioSeekBar" min="0" max="100" value="0" step="0.1" oninput="onSeekMiniAudio()" aria-label="Seek audio" class="sr-only">
-        </div>
-
-        <!-- Right: Stage/Reel Icon + Primary MP3 डाउनलोड CTA -->
-        <div class="hidden sm:flex items-center gap-2 shrink-0">
-          <button type="button" onclick="openRecitationModal()" title="Open Stage, IG Post PNG, MP4 Reel &amp; Publish"
-            class="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-[#FFFDF8]/75 hover:bg-[#FFFDF8] text-[#6D260C] border border-[#C9A370] hover:border-[#8C3515] text-xs font-mono font-semibold flex items-center gap-1 transition cursor-pointer">
-            <span data-i18n="stageReelBtn">🎬 Stage / Reel</span>
-          </button>
-          <a id="miniDownloadBtn" href="#" download="shayari_voiceover.mp3" onclick="return onDownloadClickGuard(event)"
-            class="btn-secondary-outline min-h-[40px] px-4 py-1.5 rounded-xl font-bold text-sm flex items-center gap-2 transition cursor-pointer poetry-font">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span data-i18n="downloadMp3Btn">MP3 डाउनलोड</span>
-          </a>
-        </div>
-
-      </div>
-    </footer>
-
   </main>
 
   <!-- ========================================================================= -->
