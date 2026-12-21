@@ -32,22 +32,41 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from backend.config import DATA_DIR  # noqa: E402
+from backend.config import BASE_DIR, DATA_DIR  # noqa: E402
 from backend.gemini_voice_coach import PENDING_COACH_FILE, call_gemini_generate_json  # noqa: E402
 from backend.services.security_logger import redact_sensitive_text  # noqa: E402
 from backend.services.skill_knowledge import (  # noqa: E402
+    CODE_PROPOSALS_FILE,
     DAILY_PENDING_FILE,
     LEARNED_SKILLS_FILE,
     MAX_LEARNED_SKILLS,
+    RECITOR_PROFILES_FILE,
     load_daily_pending,
     load_learned_skills,
     validate_daily_candidate,
     validate_learned_skill_record,
+    validate_recitor_rubric_addition,
 )
 from backend.universal_phonetics import (  # noqa: E402
     PRONUNCIATION_FIXES_FILE,
     _atomic_write_json,
     load_all_engine_scoped_fixes,
+    load_all_pronunciation_fixes,
+    save_engine_scoped_fix,
+)
+
+LOCKED_BASELINE_FILES = (
+    BASE_DIR / "backend" / "veena_anchors.json",
+    BASE_DIR / "backend" / "voice_profiles.py",
+)
+
+EMOTION_ROTATION_PAIRS = (
+    ("hi-IN", "romantic"),
+    ("hi-IN", "serious"),
+    ("ur-PK", "romantic"),
+    ("en-IN", "romantic"),
+    ("hi-IN", "calm"),
+    ("hi-IN", "whispering"),
 )
 
 IST_TZ = timezone(timedelta(hours=5, minutes=30))
@@ -210,7 +229,7 @@ def _synthesize_daily_updates(
     dry_run: bool,
     offline: bool,
     now_ist: str,
-) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], str]:
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, str]], List[str], str]:
     api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
     if offline or not api_key or (dry_run and not os.environ.get("FORCE_LIVE_GEMINI_DRY_RUN")):
         tag = (online_data.get("edge_tts_release") or {}).get("tag") or "offline"
@@ -223,7 +242,7 @@ def _synthesize_daily_updates(
             "source": "offline-dry-run" if offline else "allowlisted-feed-check",
             "added_ist": now_ist,
         }
-        return [sample_skill], [], "offline-or-dry-run"
+        return [sample_skill], [], [], [], "offline-or-dry-run"
 
     prompt = (
         "You are Mehfil Voice Studio's daily linguistic & TTS craft analyst (data-only JSON).\n"
@@ -235,15 +254,17 @@ def _synthesize_daily_updates(
         f"Existing Locked Pronunciations Counts: {local_ctx.get('locked_counts')}\n"
         "STRICT RULES:\n"
         "- Generate AT MOST 2 concise new skills (`new_skills`) across categories: storytelling_hook | lehja_heuristic | tts_punctuation | model_advisory (tip 20..220 chars, ZERO code, ZERO HTML).\n"
-        "- Generate AT MOST 6 verified pronunciation/orthography candidates (`candidate_words`) strictly matching script purity:\n"
-        "  hi-IN = Devanagari ONLY, ur-PK = Urdu ONLY, en-IN = Roman ASCII ONLY; ZERO IPA on free engines; <= 1 hyphen on hi-IN compounds only; never emit no-ops.\n"
+        "- Generate AT MOST 6 verified NEW pronunciation/orthography candidates (`candidate_words`) strictly matching script purity:\n"
+        "  hi-IN = Devanagari ONLY, ur-PK = Urdu ONLY, en-IN = Roman ASCII ONLY; ZERO IPA on free engines; <= 1 hyphen on hi-IN compounds only; NEVER change hard ज/j to ज़/z; never emit no-ops.\n"
+        "- Optionally generate AT MOST 2 crisp rubric bullets (`rubric_updates`) for `data/recitor_coaching_profiles.json` (`profile_id` in classical_ghazal_mehfil|modern_intimate_nazm|sufi_spiritual_kalam|shuddh_hindi_kavita|dastangoi_storyteller|hinglish_modern_reel, `field` in lehja_targets|talaffuz_focus|avoid_mistakes, `text` 20..120 chars).\n"
+        "- Optionally list 0..2 human-review advisory suggestions (`code_and_baseline_proposals`) if edge-tts or Gemini changelog warrants reviewing code or baseline voice settings manually.\n"
         "- NEVER reference or copy copyrighted poetry websites.\n"
-        'Return ONLY strict JSON: {"new_skills":[{"id":"...","category":"...","tip":"...","applies_to":"all"}],"candidate_words":[{"engine_group":"hi-IN","word":"...","suggested_override":"...","suggested_fix_mode":"nuqta","notes":"..."}]}\n'
+        'Return ONLY strict JSON: {"new_skills":[...],"candidate_words":[...],"rubric_updates":[{"profile_id":"...","field":"lehja_targets","text":"..."}],"code_and_baseline_proposals":["..."]}\n'
     )
     parsed, model_used = call_gemini_generate_json(
         parts=[{"text": prompt}],
         temperature=0.2,
-        max_output_tokens=1500,
+        max_output_tokens=1800,
         timeout_sec=25.0,
         max_retries_per_model=1,
         max_models=2,
@@ -253,7 +274,7 @@ def _synthesize_daily_updates(
     if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
         parsed = parsed[0]
     if not isinstance(parsed, dict):
-        return [], [], f"gemini-empty:{model_used}"
+        return [], [], [], [], f"gemini-empty:{model_used}"
 
     out_skills: List[Dict[str, Any]] = []
     for s in (parsed.get("new_skills") or [])[:3]:
@@ -269,7 +290,60 @@ def _synthesize_daily_updates(
     for c in (parsed.get("candidate_words") or [])[:8]:
         if isinstance(c, dict):
             out_cands.append({**c, "source": f"daily:{model_used}"})
-    return out_skills, out_cands, f"gemini:{model_used}"
+
+    out_rubrics: List[Dict[str, str]] = []
+    for r in (parsed.get("rubric_updates") or [])[:3]:
+        if isinstance(r, dict):
+            out_rubrics.append({
+                "profile_id": str(r.get("profile_id") or ""),
+                "field": str(r.get("field") or ""),
+                "text": str(r.get("text") or ""),
+            })
+
+    out_proposals: List[str] = []
+    for p in (parsed.get("code_and_baseline_proposals") or [])[:3]:
+        txt = re.sub(r"\s+", " ", str(p or "").strip())
+        if len(txt) >= 16:
+            out_proposals.append(redact_sensitive_text(txt, max_len=240))
+
+    return out_skills, out_cands, out_rubrics, out_proposals, f"gemini:{model_used}"
+
+
+def _run_daily_emotion_calibration_step(*, dry_run: bool, offline: bool) -> Dict[str, Any]:
+    """Safely calibrates 1 rotated mood within TONE_LOCK_BOUNDS during live non-dry CI runs."""
+    api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if dry_run or offline or not api_key:
+        return {"ran": False, "reason": "dry_run_or_offline_or_no_key", "improved": False}
+
+    day_idx = datetime.now(IST_TZ).timetuple().tm_yday % len(EMOTION_ROTATION_PAIRS)
+    eg, mood = EMOTION_ROTATION_PAIRS[day_idx]
+    try:
+        from backend.gemini_emotion_director import calibrate_mood_with_gemini
+
+        res = calibrate_mood_with_gemini(
+            mood_key=mood,
+            engine_group=eg,
+            max_rounds=2,
+            contrast_mode=True,
+            target_score=9.1,
+            refine_existing=True,
+        )
+        return {
+            "ran": True,
+            "engine_group": eg,
+            "mood": mood,
+            "improved": bool(res.get("improved")),
+            "calibrated_score": res.get("calibrated_score"),
+            "model_used": res.get("model_used"),
+        }
+    except Exception as exc:
+        return {
+            "ran": True,
+            "engine_group": eg,
+            "mood": mood,
+            "improved": False,
+            "error": redact_sensitive_text(exc, max_len=160),
+        }
 
 
 def run_daily_updater(
@@ -279,15 +353,17 @@ def run_daily_updater(
     report_only: bool = False,
 ) -> Dict[str, Any]:
     now_ist = _now_ist_str()
-    fixes_sha_before = _file_sha256(PRONUNCIATION_FIXES_FILE)
+    baseline_hashes_before = {str(p): _file_sha256(p) for p in LOCKED_BASELINE_FILES}
 
     existing_skills_doc = load_learned_skills(LEARNED_SKILLS_FILE)
     existing_pending_doc = load_daily_pending(DAILY_PENDING_FILE)
+    existing_top_fixes = load_all_pronunciation_fixes()
+    existing_scoped_fixes = load_all_engine_scoped_fixes()
 
     online_data = fetch_allowlisted_sources(offline=offline)
     local_ctx = _collect_local_context()
 
-    new_skills_raw, new_cands_raw, synth_tier = _synthesize_daily_updates(
+    new_skills_raw, new_cands_raw, new_rubrics_raw, code_proposals, synth_tier = _synthesize_daily_updates(
         online_data=online_data,
         local_ctx=local_ctx,
         existing_skills=existing_skills_doc,
@@ -296,7 +372,7 @@ def run_daily_updater(
         now_ist=now_ist,
     )
 
-    # Validation Gate
+    # 1. Validate Learned Skills (max 24 rolling)
     existing_skills = list(existing_skills_doc.get("skills") or [])
     known_skill_ids = {s.get("id") for s in existing_skills}
     known_tips = {s.get("tip") for s in existing_skills}
@@ -316,47 +392,148 @@ def run_daily_updater(
 
     merged_skills = (existing_skills + validated_new_skills)[-MAX_LEARNED_SKILLS:]
 
+    # 2. Validate New Pronunciation Candidates -> Additive Auto-Promotion (NEVER overwrite existing locked rules)
     existing_cands = list(existing_pending_doc.get("candidates") or [])
+    promoted_history = list(existing_pending_doc.get("promoted_history") or [])
     known_cand_keys = {(c.get("engine_group"), c.get("word")) for c in existing_cands}
-    validated_new_cands: List[Dict[str, Any]] = []
+    to_promote_words: List[Dict[str, Any]] = []
+    held_cands: List[Dict[str, Any]] = []
+
     for cd in new_cands_raw:
         ok, why, clean_cd = validate_daily_candidate(cd)
         if not ok or clean_cd is None:
             rejected_items.append(f"cand:{why}")
             continue
-        ck = (clean_cd["engine_group"], clean_cd["word"])
-        if ck in known_cand_keys:
+        eg = clean_cd["engine_group"]
+        w = clean_cd["word"]
+        eg_existing = existing_scoped_fixes.get(eg) or {}
+        if (w in eg_existing) or (w in existing_top_fixes) or (eg == "en-IN" and w.lower() in existing_top_fixes):
+            # Existing locked or manually taught rule already exists -> preserve untouched
+            rejected_items.append(f"cand:locked_existing:{eg}:{w}")
             continue
-        known_cand_keys.add(ck)
-        validated_new_cands.append(clean_cd)
+        to_promote_words.append(clean_cd)
 
-    merged_cands = (existing_cands + validated_new_cands)[-150:]
+    # Also auto-promote any previously validated pending candidates that do not collide with existing rules
+    remaining_existing_cands: List[Dict[str, Any]] = []
+    for cd in existing_cands:
+        eg = str(cd.get("engine_group") or "hi-IN")
+        w = str(cd.get("word") or "")
+        eg_existing = existing_scoped_fixes.get(eg) or {}
+        if w and (w not in eg_existing) and (w not in existing_top_fixes):
+            to_promote_words.append(cd)
+        else:
+            remaining_existing_cands.append(cd)
 
-    has_meaningful_diff = bool(validated_new_skills or validated_new_cands)
+    # 3. Validate Bounded Master-Recitor Rubric Additions
+    validated_rubrics: List[Dict[str, str]] = []
+    for rb in new_rubrics_raw:
+        ok, why, clean_rb = validate_recitor_rubric_addition(rb)
+        if not ok or clean_rb is None:
+            rejected_items.append(f"rubric:{why}")
+            continue
+        validated_rubrics.append(clean_rb)
+
+    # 4. Run 1 Bounded Mood Calibration Sweep (live runs only)
+    emo_res = _run_daily_emotion_calibration_step(dry_run=dry_run or report_only, offline=offline)
+
     wrote_files = False
-    if not dry_run and not report_only and has_meaningful_diff:
-        out_skills_doc = {
-            "version": int(existing_skills_doc.get("version", 1)),
-            "last_updated_ist": now_ist,
-            "sources_checked": list(online_data.get("sources_checked") or existing_skills_doc.get("sources_checked") or []),
-            "skills": merged_skills,
-        }
-        out_pending_doc = {
-            "version": int(existing_pending_doc.get("version", 1)),
-            "last_updated_ist": now_ist,
-            "candidates": merged_cands,
-        }
-        _atomic_write_json(LEARNED_SKILLS_FILE, out_skills_doc)
-        _atomic_write_json(DAILY_PENDING_FILE, out_pending_doc)
-        wrote_files = True
+    promoted_count = 0
+    rubric_applied_count = 0
+    wrote_proposals = False
 
-    fixes_sha_after = _file_sha256(PRONUNCIATION_FIXES_FILE)
-    if fixes_sha_before != fixes_sha_after:
-        raise RuntimeError("SAFETY VIOLATION: data/pronunciation_fixes.json was modified!")
+    if not dry_run and not report_only:
+        if to_promote_words:
+            for item in to_promote_words:
+                save_res = save_engine_scoped_fix(
+                    engine_group=item["engine_group"],
+                    word=item["word"],
+                    spoken=item["suggested_override"],
+                    mode=item.get("suggested_fix_mode", "nuqta"),
+                    meta={
+                        "source": item.get("source", "daily_updater"),
+                        "notes": item.get("notes", ""),
+                        "needs_human_ear_check": bool(item.get("needs_human_ear_check")),
+                        "added_ist": now_ist,
+                        "locked": False,
+                    },
+                )
+                if save_res.get("success"):
+                    promoted_count += 1
+                    existing_scoped_fixes.setdefault(item["engine_group"], {})[item["word"]] = save_res["rule"]
+                    promoted_history.append({
+                        "engine_group": item["engine_group"],
+                        "word": item["word"],
+                        "spoken": item["suggested_override"],
+                        "needs_human_ear_check": bool(item.get("needs_human_ear_check")),
+                        "added_ist": now_ist,
+                        "source": item.get("source", "daily_updater"),
+                    })
+                else:
+                    ck = (item["engine_group"], item["word"])
+                    if ck not in known_cand_keys:
+                        held_cands.append(item)
+
+        if validated_rubrics and RECITOR_PROFILES_FILE.exists():
+            try:
+                prof_doc = json.loads(RECITOR_PROFILES_FILE.read_text(encoding="utf-8"))
+                profs = prof_doc.get("profiles") or []
+                by_id = {p.get("profile_id"): p for p in profs if isinstance(p, dict)}
+                for rb in validated_rubrics:
+                    p = by_id.get(rb["profile_id"])
+                    if not p:
+                        continue
+                    lst = list(p.get(rb["field"]) or [])
+                    if rb["text"] not in lst and len(lst) < 6:
+                        lst.append(rb["text"])
+                        p[rb["field"]] = lst
+                        rubric_applied_count += 1
+                if rubric_applied_count > 0:
+                    _atomic_write_json(RECITOR_PROFILES_FILE, prof_doc)
+                    wrote_files = True
+            except Exception as exc:
+                rejected_items.append(f"rubric_save:{redact_sensitive_text(exc)}")
+
+        if validated_new_skills:
+            out_skills_doc = {
+                "version": int(existing_skills_doc.get("version", 1)),
+                "last_updated_ist": now_ist,
+                "sources_checked": list(online_data.get("sources_checked") or existing_skills_doc.get("sources_checked") or []),
+                "skills": merged_skills,
+            }
+            _atomic_write_json(LEARNED_SKILLS_FILE, out_skills_doc)
+            wrote_files = True
+
+        merged_cands = (remaining_existing_cands + held_cands)[-150:]
+        if promoted_count > 0 or held_cands or len(merged_cands) != len(existing_cands):
+            out_pending_doc = {
+                "version": int(existing_pending_doc.get("version", 1)),
+                "last_updated_ist": now_ist,
+                "candidates": merged_cands,
+                "promoted_history": promoted_history[-120:],
+            }
+            _atomic_write_json(DAILY_PENDING_FILE, out_pending_doc)
+            wrote_files = True
+
+        if emo_res.get("improved"):
+            wrote_files = True
+
+        if code_proposals:
+            md_lines = [
+                f"# Daily Human-Review Advisory Proposals ({now_ist})",
+                "",
+                "> Automated suggestions generated from official `edge-tts` / Gemini advisories. **Requires human PR review — never auto-applied to code or voice baselines.**",
+                "",
+            ] + [f"- {prop}" for prop in code_proposals]
+            CODE_PROPOSALS_FILE.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+            wrote_proposals = True
+
+    baseline_hashes_after = {str(p): _file_sha256(p) for p in LOCKED_BASELINE_FILES}
+    if baseline_hashes_before != baseline_hashes_after:
+        raise RuntimeError("SAFETY VIOLATION: Locked voice baseline file was modified!")
 
     return {
         "ok": True,
-        "status": "UPDATED" if wrote_files else ("DRY_RUN_VALID" if dry_run or report_only else "NO_CHANGE"),
+        "status": "UPDATED" if (wrote_files or promoted_count or wrote_proposals) else ("DRY_RUN_VALID" if dry_run or report_only else "NO_CHANGE"),
         "timestamp_ist": now_ist,
         "synth_tier": synth_tier,
         "dry_run": bool(dry_run),
@@ -366,12 +543,17 @@ def run_daily_updater(
         "source_errors": online_data.get("errors") or [],
         "new_skills_validated": len(validated_new_skills),
         "total_skills": len(merged_skills),
-        "new_candidates_validated": len(validated_new_cands),
-        "total_pending_candidates": len(merged_cands),
+        "new_words_validated": len(to_promote_words),
+        "words_auto_promoted": promoted_count,
+        "rubric_tips_validated": len(validated_rubrics),
+        "rubric_tips_applied": rubric_applied_count,
+        "emotion_calibration": emo_res,
+        "code_proposals_count": len(code_proposals),
+        "wrote_code_proposals": wrote_proposals,
         "rejected_count": len(rejected_items),
         "rejected_reasons": rejected_items[:10],
-        "locked_fixes_untouched": (fixes_sha_before == fixes_sha_after),
-        "wrote_files": wrote_files,
+        "locked_baselines_untouched": (baseline_hashes_before == baseline_hashes_after),
+        "wrote_files": wrote_files or promoted_count > 0,
     }
 
 

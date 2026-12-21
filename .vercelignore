@@ -38,6 +38,7 @@ scripts/train_agents_with_gemini.py
 scripts/daily_self_learning_updater.py
 data/.coach_cli_checkpoint.json
 data/gemini_coach_pending.json
+data/daily_code_proposals.md
 run_server.bat
 pyrefly.toml
 README.md

@@ -19,6 +19,8 @@ from backend.config import DATA_DIR
 
 LEARNED_SKILLS_FILE = DATA_DIR / "learned_skills.json"
 DAILY_PENDING_FILE = DATA_DIR / "daily_update_pending.json"
+RECITOR_PROFILES_FILE = DATA_DIR / "recitor_coaching_profiles.json"
+CODE_PROPOSALS_FILE = DATA_DIR / "daily_code_proposals.md"
 
 MAX_LEARNED_SKILLS = 24
 MAX_TIP_CHARS = 260
@@ -27,6 +29,15 @@ VALID_SKILL_CATEGORIES = frozenset({
     "lehja_heuristic",
     "tts_punctuation",
     "model_advisory",
+})
+VALID_RUBRIC_FIELDS = ("lehja_targets", "talaffuz_focus", "avoid_mistakes")
+VALID_RECITOR_IDS = frozenset({
+    "classical_ghazal_mehfil",
+    "modern_intimate_nazm",
+    "sufi_spiritual_kalam",
+    "shuddh_hindi_kavita",
+    "dastangoi_storyteller",
+    "hinglish_modern_reel",
 })
 
 _SECRET_LEAK_RE = re.compile(
@@ -80,6 +91,24 @@ def validate_learned_skill_record(item: Any) -> Tuple[bool, str, Optional[Dict[s
     }
 
 
+def _has_hi_z(s: str) -> bool:
+    u = unicodedata.normalize("NFC", str(s or ""))
+    return "\u095b" in u or "\u091c\u093c" in u
+
+
+def violates_hard_j_rule(word: str, override: str) -> bool:
+    """Rejects invented `ज़` / `z` / Urdu-Z when source word has hard `ज` / `j` only."""
+    ks = unicodedata.normalize("NFC", str(word or "").strip())
+    vs = unicodedata.normalize("NFC", str(override or "").strip())
+    k_is_latin = bool(re.search(r"[a-zA-Z]", ks)) and not bool(re.search(r"[\u0900-\u097F\u0600-\u06FF]", ks))
+    k_is_dev = bool(re.search(r"[\u0900-\u097F]", ks)) and not k_is_latin
+    if k_is_latin and "z" not in ks.lower():
+        return ("z" in vs.lower()) or _has_hi_z(vs)
+    if k_is_dev and not _has_hi_z(ks):
+        return _has_hi_z(vs) or ("z" in vs.lower()) or any(c in vs for c in ("ز", "ذ", "ض", "ظ"))
+    return False
+
+
 def validate_daily_candidate(item: Any) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
     """Validates a daily candidate word/rubric entry with strict script isolation & hyphen caps."""
     if not isinstance(item, dict):
@@ -117,6 +146,8 @@ def validate_daily_candidate(item: Any) -> Tuple[bool, str, Optional[Dict[str, A
         return False, "ur-PK candidate must be Urdu-only", None
     if eg == "en-IN" and (not has_lat or has_dev or has_ur):
         return False, "en-IN candidate must be Roman-only", None
+    if violates_hard_j_rule(word, override):
+        return False, "invented z/ज़ from hard j/ज rejected", None
 
     guttural = bool(re.search(r"(क़|ख़|ग़|क\u093c|ख\u093c|ग\u093c|[خغق])", unicodedata.normalize("NFD", f"{word} {override}")))
     return True, "ok", {
@@ -185,10 +216,28 @@ def get_relevant_skills(
     return matched
 
 
+def validate_recitor_rubric_addition(item: Any) -> Tuple[bool, str, Optional[Dict[str, str]]]:
+    """Validates a daily coaching rubric enrichment item for `data/recitor_coaching_profiles.json`."""
+    if not isinstance(item, dict):
+        return False, "rubric item must be a dict", None
+    pid = str(item.get("profile_id") or "").strip()
+    if pid not in VALID_RECITOR_IDS:
+        return False, f"invalid profile_id '{pid}'", None
+    fld = str(item.get("field") or "").strip()
+    if fld not in VALID_RUBRIC_FIELDS:
+        return False, f"invalid rubric field '{fld}'", None
+    txt = re.sub(r"\s+", " ", unicodedata.normalize("NFC", str(item.get("text") or "").strip()))
+    if len(txt) < 16 or len(txt) > 130:
+        return False, "rubric tip length out of bounds (16..130)", None
+    if "<" in txt or ">" in txt or not _is_safe_text_value(txt):
+        return False, "unsafe rubric text rejected", None
+    return True, "ok", {"profile_id": pid, "field": fld, "text": txt}
+
+
 def load_daily_pending(path: Optional[Path] = None) -> Dict[str, Any]:
     target = path or DAILY_PENDING_FILE
     if not target.exists():
-        return {"version": 1, "last_updated_ist": "", "candidates": []}
+        return {"version": 1, "last_updated_ist": "", "candidates": [], "promoted_history": []}
     try:
         with open(target, "r", encoding="utf-8") as fh:
             raw = json.load(fh)
@@ -197,13 +246,15 @@ def load_daily_pending(path: Optional[Path] = None) -> Dict[str, Any]:
             ok, _, clean = validate_daily_candidate(entry)
             if ok and clean is not None:
                 cands.append(clean)
+        hist = [h for h in ((raw.get("promoted_history") or []) if isinstance(raw, dict) else []) if isinstance(h, dict)]
         return {
             "version": int(raw.get("version", 1)) if isinstance(raw, dict) else 1,
             "last_updated_ist": str(raw.get("last_updated_ist") or "") if isinstance(raw, dict) else "",
             "candidates": cands,
+            "promoted_history": hist[-120:],
         }
     except Exception:
-        return {"version": 1, "last_updated_ist": "", "candidates": []}
+        return {"version": 1, "last_updated_ist": "", "candidates": [], "promoted_history": []}
 
 
 def get_daily_skill_summary() -> Dict[str, Any]:
@@ -214,5 +265,7 @@ def get_daily_skill_summary() -> Dict[str, Any]:
         "version": doc.get("version", 1),
         "skills_count": len(doc.get("skills") or []),
         "pending_count": len(pending.get("candidates") or []),
+        "promoted_count": len(pending.get("promoted_history") or []),
+        "has_code_proposals": CODE_PROPOSALS_FILE.exists() and CODE_PROPOSALS_FILE.stat().st_size > 20,
         "sources_checked": list(doc.get("sources_checked") or []),
     }

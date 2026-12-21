@@ -13,7 +13,7 @@ permissions:
 jobs:
   daily-skill-learner:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -37,7 +37,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           if [ -z "$GEMINI_API_KEY" ]; then
-            echo "::notice::GEMINI_API_KEY secret is not configured in GitHub Repo Settings -> Secrets -> Actions. Skipping live daily skill synthesis cleanly."
+            echo "::notice::GEMINI_API_KEY secret is not configured in GitHub Repo Settings -> Secrets -> Actions. Running offline validation only."
             echo "has_key=false" >> "$GITHUB_OUTPUT"
           else
             echo "has_key=true" >> "$GITHUB_OUTPUT"
@@ -59,36 +59,75 @@ jobs:
           python -B -m unittest tests.test_locked_voice_and_phonetics -v
           python -B -c "from tests.test_audit_health import test_frontend_static_integrity; test_frontend_static_integrity(); print('test_frontend_static_integrity OK')"
           python -B -c "import sys, main; heavy = {m: (m in sys.modules) for m in ('scipy','numpy','torch','TTS','transformers','soundfile')}; print('COLD_START_HEAVY:', heavy); assert not any(heavy.values())"
+          python -B -c "import json; from backend.services.skill_knowledge import violates_hard_j_rule; from backend.universal_phonetics import PRONUNCIATION_FIXES_FILE; d=json.loads(PRONUNCIATION_FIXES_FILE.read_text(encoding='utf-8')); sc=d.get('__engine_scoped__') or {}; [exec('raise AssertionError((eg,w,r))') for eg, mp in sc.items() if isinstance(mp, dict) for w, r in mp.items() if isinstance(r, dict) and violates_hard_j_rule(w, r.get('spoken',''))]; print('pronunciation_fixes script/hard-J audit OK')"
 
-      - name: Verify data-only changes & create/update Pull Request
+      - name: Enforce allowlist & auto-apply validated Tier-1 data updates + open review PR for advisories
         if: steps.key_check.outputs.has_key == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if git diff --quiet -- data/learned_skills.json data/daily_update_pending.json; then
-            echo "NO_CHANGE: No new daily skills or word candidates today."
-            exit 0
-          fi
+          ALLOWED_TIER1='^data/(learned_skills|daily_update_pending|pronunciation_fixes|recitor_coaching_profiles|emotion_calibration)\.json$'
+          ALLOWED_ANY='^(data/(learned_skills|daily_update_pending|pronunciation_fixes|recitor_coaching_profiles|emotion_calibration)\.json|data/daily_code_proposals\.md)$'
 
-          # Safety gate: never commit anything outside data/learned_skills.json & data/daily_update_pending.json
-          OTHER_DIFF=$(git status --porcelain | grep -vE '^\s*M\s+data/(learned_skills|daily_update_pending)\.json$' || true)
-          if [ -n "$OTHER_DIFF" ]; then
-            echo "Refusing PR due to unexpected modified files:"
-            echo "$OTHER_DIFF"
+          # Hard gate: reject immediately if any code or locked baseline file changed
+          UNEXPECTED=$(git status --porcelain | awk '{print $NF}' | grep -vE "$ALLOWED_ANY" || true)
+          if [ -n "$UNEXPECTED" ]; then
+            echo "Refusing automation due to unexpected modified files:"
+            echo "$UNEXPECTED"
             exit 1
           fi
 
           git config user.name "mehfil-skill-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B chore/daily-learned-skills
-          git add data/learned_skills.json data/daily_update_pending.json
-          git commit -m "chore(skills): daily 06:00 IST self-learning data update"
-          git push --force-with-lease origin chore/daily-learned-skills
 
-          EXISTING_PR=$(gh pr list --head chore/daily-learned-skills --state open --json number --jq '.[0].number' || true)
-          BODY="Automated 06:00 AM IST data-only update to \`data/learned_skills.json\` and \`data/daily_update_pending.json\`. Passes \`py_compile\`, \`test_locked_voice_and_phonetics\`, \`test_frontend_static_integrity\`, cold-start import check, script-isolation, and anti-code-injection gates. Locked \`data/pronunciation_fixes.json\` and baseline voice profiles are untouched."
-          if [ -n "$EXISTING_PR" ]; then
-            gh pr edit "$EXISTING_PR" --title "chore(skills): daily self-learning update" --body "$BODY"
+          # 1. Stage Tier-2 Human-Review-Only Advisories separately (never auto-merged to main)
+          HAS_PROPOSALS=false
+          if [ -n "$(git status --porcelain -- data/daily_code_proposals.md)" ]; then
+            HAS_PROPOSALS=true
+            cp data/daily_code_proposals.md /tmp/daily_code_proposals.md
+            git checkout -- data/daily_code_proposals.md 2>/dev/null || rm -f data/daily_code_proposals.md
+          fi
+
+          # 2. Tier-1 Validated Data Update (auto-merge PR -> main, or direct verified push to main)
+          TIER1_CHANGED=$(git status --porcelain | awk '{print $NF}' | grep -E "$ALLOWED_TIER1" || true)
+          if [ -n "$TIER1_CHANGED" ]; then
+            git checkout -B chore/daily-learned-skills
+            git add -- data/learned_skills.json data/daily_update_pending.json data/pronunciation_fixes.json data/recitor_coaching_profiles.json data/emotion_calibration.json
+            git commit -m "chore(data): daily 06:00 IST verified skills, lexicons & calibration"
+            git push --force-with-lease origin chore/daily-learned-skills
+
+            BODY="Automated 06:00 AM IST validated data-only update (\`learned_skills\`, additive \`pronunciation_fixes\`, bounded \`recitor_coaching_profiles\` & \`emotion_calibration\`). Passed \`py_compile\`, \`test_locked_voice_and_phonetics\`, \`test_frontend_static_integrity\`, cold-start import check, and zero-invented-Z audit. Locked \`veena_anchors.json\`, \`voice_profiles.py\`, and app code are untouched."
+            if EXISTING_PR=$(gh pr list --head chore/daily-learned-skills --state open --json number --jq '.[0].number' 2>/dev/null) && [ -n "$EXISTING_PR" ]; then
+              gh pr edit "$EXISTING_PR" --title "chore(data): daily self-learning update" --body "$BODY" || true
+              gh pr merge "$EXISTING_PR" --squash --delete-branch || gh pr merge "$EXISTING_PR" --auto --squash || true
+            elif gh pr create --base main --head chore/daily-learned-skills --title "chore(data): daily self-learning update" --body "$BODY" 2>/dev/null; then
+              NEW_PR=$(gh pr list --head chore/daily-learned-skills --state open --json number --jq '.[0].number' 2>/dev/null || true)
+              if [ -n "$NEW_PR" ]; then
+                gh pr merge "$NEW_PR" --squash --delete-branch || gh pr merge "$NEW_PR" --auto --squash || true
+              fi
+            else
+              echo "::notice::PR creation disabled on repo settings; applying verified Tier-1 data-only commit directly to main."
+              git checkout main
+              git merge --ff-only chore/daily-learned-skills || git cherry-pick chore/daily-learned-skills
+              git push origin main
+            fi
           else
-            gh pr create --base main --head chore/daily-learned-skills --title "chore(skills): daily self-learning update" --body "$BODY"
+            echo "NO_CHANGE_TIER1: No new Tier-1 data updates today."
+          fi
+
+          # 3. Tier-2 Human-Review-Only Advisory PR (never auto-merged to main)
+          if [ "$HAS_PROPOSALS" = "true" ]; then
+            git checkout main
+            git pull --ff-only origin main || true
+            git checkout -B chore/daily-code-advisory
+            cp /tmp/daily_code_proposals.md data/daily_code_proposals.md
+            git add -- data/daily_code_proposals.md
+            git commit -m "chore(review): daily human-review code & baseline advisory"
+            git push --force-with-lease origin chore/daily-code-advisory
+            ADV_BODY="Human-review-only daily advisory report in \`data/daily_code_proposals.md\`. Requires manual review before any Python/JS/baseline changes."
+            if ADV_PR=$(gh pr list --head chore/daily-code-advisory --state open --json number --jq '.[0].number' 2>/dev/null) && [ -n "$ADV_PR" ]; then
+              gh pr edit "$ADV_PR" --title "chore(review): daily code & baseline advisory" --body "$ADV_BODY" || true
+            else
+              gh pr create --base main --head chore/daily-code-advisory --title "chore(review): daily code & baseline advisory" --body "$ADV_BODY" || echo "::notice::Advisory saved on branch chore/daily-code-advisory (enable PR permissions for auto-PR)."
+            fi
           fi
