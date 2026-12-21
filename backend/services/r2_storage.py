@@ -151,8 +151,8 @@ def validate_user_owned_r2_url(
     parsed = urlparse(clean)
     pub_prefix = urlparse(_env("R2_PUBLIC_URL").rstrip("/")).path.rstrip("/")
     rel_key = parsed.path[len(pub_prefix):].lstrip("/") if pub_prefix else parsed.path.lstrip("/")
-    expected_prefix = f"users/{opaque_user_hash(uid)}/"
-    if not rel_key.startswith(expected_prefix):
+    u_hash = opaque_user_hash(uid)
+    if not (rel_key.startswith(f"users/{u_hash}/") or rel_key.startswith(f"cache/users/{u_hash}/")):
         return False, 403, "Forbidden: you may only publish media belonging to your own session."
     return True, 200, ""
 
@@ -251,6 +251,7 @@ def _sigv4_headers(
     content_type: str,
     access_key: str,
     secret_key: str,
+    cache_control: Optional[str] = None,
     region: str = "auto",
     service: str = "s3",
 ) -> Dict[str, str]:
@@ -258,13 +259,18 @@ def _sigv4_headers(
     amz_date = now.strftime("%Y%m%dT%H%M%SZ")
     date_stamp = now.strftime("%Y%m%d")
 
-    canonical_headers = (
-        f"content-type:{content_type}\n"
-        f"host:{host}\n"
-        f"x-amz-content-sha256:{payload_hash}\n"
-        f"x-amz-date:{amz_date}\n"
-    )
-    signed_headers = "content-type;host;x-amz-content-sha256;x-amz-date"
+    header_pairs: List[Tuple[str, str]] = []
+    clean_cc = (cache_control or "").strip()
+    if clean_cc:
+        header_pairs.append(("cache-control", clean_cc))
+    header_pairs.extend([
+        ("content-type", content_type),
+        ("host", host),
+        ("x-amz-content-sha256", payload_hash),
+        ("x-amz-date", amz_date),
+    ])
+    canonical_headers = "".join(f"{k}:{v}\n" for k, v in header_pairs)
+    signed_headers = ";".join(k for k, _ in header_pairs)
     canonical_request = "\n".join([
         method,
         canonical_uri,
@@ -289,13 +295,16 @@ def _sigv4_headers(
         f"AWS4-HMAC-SHA256 Credential={access_key}/{credential_scope}, "
         f"SignedHeaders={signed_headers}, Signature={signature}"
     )
-    return {
+    out_headers: Dict[str, str] = {
         "Content-Type": content_type,
         "Host": host,
         "x-amz-content-sha256": payload_hash,
         "x-amz-date": amz_date,
         "Authorization": auth_header,
     }
+    if clean_cc:
+        out_headers["Cache-Control"] = clean_cc
+    return out_headers
 
 
 def upload_media_bytes(
@@ -304,9 +313,11 @@ def upload_media_bytes(
     key: str,
     content_type: str,
     public_base_url: Optional[str] = None,
+    cache_control: Optional[str] = None,
+    timeout: Any = (5, 18),
 ) -> Dict[str, Any]:
     """
-    Uploads binary bytes (.jpg / .png / .mp4) to Cloudflare R2 if configured;
+    Uploads binary bytes (.jpg / .png / .mp4 / .mp3 / .flac / .json) to Cloudflare R2 if configured;
     otherwise writes to EXPORTS_DIR and returns local URL + public_https_ready=False.
     """
     clean_key = key.lstrip("/")
@@ -346,8 +357,9 @@ def upload_media_bytes(
         content_type=content_type,
         access_key=access_key,
         secret_key=secret_key,
+        cache_control=cache_control,
     )
-    resp = requests.put(endpoint, headers=headers, data=data, timeout=(5, 18))
+    resp = requests.put(endpoint, headers=headers, data=data, timeout=timeout)
     if resp.status_code not in (200, 201, 204):
         raise RuntimeError(f"Cloudflare R2 upload failed ({resp.status_code}): {resp.text[:250]}")
 
@@ -362,7 +374,7 @@ def upload_media_bytes(
     }
 
 
-def download_media_bytes_by_key(key: str) -> bytes:
+def download_media_bytes_by_key(key: str, *, timeout: Any = (5, 18)) -> bytes:
     """Downloads staged object bytes from Cloudflare R2 by key using SigV4 GET."""
     clean_key = str(key or "").strip().lstrip("/")
     if not clean_key or ".." in clean_key or "\\" in clean_key:
@@ -388,12 +400,38 @@ def download_media_bytes_by_key(key: str) -> bytes:
         access_key=access_key,
         secret_key=secret_key,
     )
-    resp = requests.get(f"https://{host}{canonical_uri}", headers=headers, timeout=(5, 18))
+    resp = requests.get(f"https://{host}{canonical_uri}", headers=headers, timeout=timeout)
     if resp.status_code == 404:
         raise FileNotFoundError(f"R2 media object not found: {clean_key}")
     if resp.status_code != 200:
         raise RuntimeError(f"Cloudflare R2 download failed ({resp.status_code}).")
     return resp.content
+
+
+def head_media_exists_by_key(key: str, *, timeout: Any = (1.5, 2.5)) -> bool:
+    """Checks via SigV4 HEAD whether an object key exists in Cloudflare R2."""
+    clean_key = str(key or "").strip().lstrip("/")
+    if not clean_key or ".." in clean_key or "\\" in clean_key or not is_r2_configured():
+        return False
+    account_id = _env("R2_ACCOUNT_ID")
+    access_key = _env("R2_ACCESS_KEY_ID")
+    secret_key = _env("R2_SECRET_ACCESS_KEY")
+    bucket = _env("R2_BUCKET_NAME")
+    host = f"{account_id}.r2.cloudflarestorage.com"
+    encoded_path = "/".join(quote(part, safe="~._-") for part in f"{bucket}/{clean_key}".split("/"))
+    canonical_uri = f"/{encoded_path}"
+    empty_hash = hashlib.sha256(b"").hexdigest()
+    headers = _sigv4_headers_with_query(
+        method="HEAD",
+        host=host,
+        canonical_uri=canonical_uri,
+        canonical_querystring="",
+        payload_hash=empty_hash,
+        access_key=access_key,
+        secret_key=secret_key,
+    )
+    resp = requests.head(f"https://{host}{canonical_uri}", headers=headers, timeout=timeout)
+    return resp.status_code == 200
 
 
 def _sigv4_headers_with_query(
@@ -452,7 +490,7 @@ def _sigv4_headers_with_query(
 def delete_user_r2_objects(user_id: Optional[str]) -> int:
     """
     Deletes all Cloudflare R2 objects staged under `users/<opaque_user_hash>/`
-    for user account/data deletion requests (best-effort, zero partial errors raised).
+    and `cache/users/<opaque_user_hash>/` for user account/data deletion requests.
     """
     uid = str(user_id or "").strip()
     if not uid or not is_r2_configured():
@@ -463,81 +501,83 @@ def delete_user_r2_objects(user_id: Optional[str]) -> int:
     secret_key = _env("R2_SECRET_ACCESS_KEY")
     bucket = _env("R2_BUCKET_NAME")
     host = f"{account_id}.r2.cloudflarestorage.com"
-    prefix = f"users/{opaque_user_hash(uid)}/"
+    u_hash = opaque_user_hash(uid)
+    prefixes = (f"users/{u_hash}/", f"cache/users/{u_hash}/")
     empty_hash = hashlib.sha256(b"").hexdigest()
     deleted_count = 0
 
     try:
         canonical_uri = f"/{quote(bucket, safe='~._-')}"
-        continuation_token: Optional[str] = None
-        seen_tokens: set[str] = set()
         max_pages = 50
 
-        for _ in range(max_pages):
-            qs_params: Dict[str, str] = {
-                "list-type": "2",
-                "prefix": prefix,
-            }
-            if continuation_token:
-                qs_params["continuation-token"] = continuation_token
-            # AWS SigV4 requires canonical query parameters sorted lexicographically
-            canonical_qs = "&".join(
-                f"{quote(k, safe='~._-')}={quote(v, safe='~._-')}"
-                for k, v in sorted(qs_params.items())
-            )
-            list_headers = _sigv4_headers_with_query(
-                method="GET",
-                host=host,
-                canonical_uri=canonical_uri,
-                canonical_querystring=canonical_qs,
-                payload_hash=empty_hash,
-                access_key=access_key,
-                secret_key=secret_key,
-            )
-            list_resp = requests.get(
-                f"https://{host}{canonical_uri}?{canonical_qs}",
-                headers=list_headers,
-                timeout=15,
-            )
-            if list_resp.status_code != 200 or not list_resp.content:
-                _log.warning("R2 list objects failed (status=%s) for prefix deletion.", list_resp.status_code)
-                break
-
-            root = ET.fromstring(list_resp.content)
-            keys: List[str] = []
-            next_token: Optional[str] = None
-            is_truncated = False
-            for elem in root.iter():
-                tag = elem.tag.rsplit("}", 1)[-1]
-                if tag == "Key" and elem.text:
-                    cand_key = elem.text.strip()
-                    if cand_key.startswith(prefix):
-                        keys.append(cand_key)
-                elif tag == "IsTruncated" and elem.text:
-                    is_truncated = elem.text.strip().lower() == "true"
-                elif tag == "NextContinuationToken" and elem.text:
-                    next_token = elem.text.strip()
-
-            for key in keys:
-                enc_obj = "/".join(quote(part, safe="~._-") for part in f"{bucket}/{key}".split("/"))
-                del_uri = f"/{enc_obj}"
-                del_headers = _sigv4_headers_with_query(
-                    method="DELETE",
+        for prefix in prefixes:
+            continuation_token: Optional[str] = None
+            seen_tokens: set[str] = set()
+            for _ in range(max_pages):
+                qs_params: Dict[str, str] = {
+                    "list-type": "2",
+                    "prefix": prefix,
+                }
+                if continuation_token:
+                    qs_params["continuation-token"] = continuation_token
+                # AWS SigV4 requires canonical query parameters sorted lexicographically
+                canonical_qs = "&".join(
+                    f"{quote(k, safe='~._-')}={quote(v, safe='~._-')}"
+                    for k, v in sorted(qs_params.items())
+                )
+                list_headers = _sigv4_headers_with_query(
+                    method="GET",
                     host=host,
-                    canonical_uri=del_uri,
-                    canonical_querystring="",
+                    canonical_uri=canonical_uri,
+                    canonical_querystring=canonical_qs,
                     payload_hash=empty_hash,
                     access_key=access_key,
                     secret_key=secret_key,
                 )
-                del_resp = requests.delete(f"https://{host}{del_uri}", headers=del_headers, timeout=10)
-                if del_resp.status_code in (200, 204):
-                    deleted_count += 1
+                list_resp = requests.get(
+                    f"https://{host}{canonical_uri}?{canonical_qs}",
+                    headers=list_headers,
+                    timeout=15,
+                )
+                if list_resp.status_code != 200 or not list_resp.content:
+                    _log.warning("R2 list objects failed (status=%s) for prefix deletion.", list_resp.status_code)
+                    break
 
-            if not is_truncated or not next_token or next_token in seen_tokens:
-                break
-            seen_tokens.add(next_token)
-            continuation_token = next_token
+                root = ET.fromstring(list_resp.content)
+                keys: List[str] = []
+                next_token: Optional[str] = None
+                is_truncated = False
+                for elem in root.iter():
+                    tag = elem.tag.rsplit("}", 1)[-1]
+                    if tag == "Key" and elem.text:
+                        cand_key = elem.text.strip()
+                        if cand_key.startswith(prefix):
+                            keys.append(cand_key)
+                    elif tag == "IsTruncated" and elem.text:
+                        is_truncated = elem.text.strip().lower() == "true"
+                    elif tag == "NextContinuationToken" and elem.text:
+                        next_token = elem.text.strip()
+
+                for key in keys:
+                    enc_obj = "/".join(quote(part, safe="~._-") for part in f"{bucket}/{key}".split("/"))
+                    del_uri = f"/{enc_obj}"
+                    del_headers = _sigv4_headers_with_query(
+                        method="DELETE",
+                        host=host,
+                        canonical_uri=del_uri,
+                        canonical_querystring="",
+                        payload_hash=empty_hash,
+                        access_key=access_key,
+                        secret_key=secret_key,
+                    )
+                    del_resp = requests.delete(f"https://{host}{del_uri}", headers=del_headers, timeout=10)
+                    if del_resp.status_code in (200, 204):
+                        deleted_count += 1
+
+                if not is_truncated or not next_token or next_token in seen_tokens:
+                    break
+                seen_tokens.add(next_token)
+                continuation_token = next_token
     except Exception as exc:
         _log.warning("R2 prefix cleanup failed: %s", redact_sensitive_text(str(exc)))
         return deleted_count

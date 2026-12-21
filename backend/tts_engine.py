@@ -1496,6 +1496,7 @@ async def synthesize_shayari_pipeline(
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None,
     content_mode: str = "auto",
     return_dry_master: bool = False,
+    capture_dry_stem: bool = False,
     skip_self_learning: bool = False,
     auto_emotional_flow: bool = True,
     voice_role: Optional[str] = None,
@@ -2001,6 +2002,10 @@ async def synthesize_shayari_pipeline(
         dry_dur = round(len(assembled_audio) / 1000.0, 3)
         return output_path, dry_dur, 0, playback_meta
 
+    if capture_dry_stem:
+        playback_meta["_dry_stem_segment"] = assembled_audio
+        playback_meta["_dry_stem_content_mode"] = resolved_content_mode
+
     # 3. Soundscape Audio Mixing with Continuous Envelope Auto-Ducking (-4.5dB)
     has_active_bgm = (effective_soundscape and effective_soundscape != "none" and float(effective_volume or 0) > 0)
     mix_kwargs: Dict[str, Any] = {}
@@ -2074,6 +2079,7 @@ async def synthesize_dual_voice_master(
     content_mode: str = "auto",
     auto_emotional_flow: bool = True,
     voice_role: Optional[str] = None,
+    capture_dry_stem: bool = False,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Unified Intro Story + Shayari Seamless Audio Master Pipeline:
@@ -2263,4 +2269,91 @@ async def synthesize_dual_voice_master(
     )
 
     file_size = output_path.stat().st_size
+    if capture_dry_stem:
+        playback_meta["_dry_stem_segment"] = combined_dry
+        playback_meta["_dry_stem_content_mode"] = content_mode
     return output_path, round(total_duration_sec, 2), file_size, playback_meta
+
+
+async def master_from_dry_stem_segment(
+    *,
+    dry_segment: AudioSegment,
+    dry_meta: Dict[str, Any],
+    soundscape_id: Optional[str] = "khamoshi",
+    soundscape_volume: Optional[float] = 45.0,
+    auto_duck: bool = True,
+    add_ambient: bool = True,
+    is_sample: bool = False,
+    is_dual_voice: bool = False,
+    content_mode: str = "poem",
+) -> Tuple[Path, float, int, Dict[str, Any]]:
+    """
+    Re-masters an already synthesized & crisp dry vocal stem with a different
+    soundscape or volume setting without re-running TTS or vocal DSP.
+    """
+    effective_soundscape = (soundscape_id or "none") if add_ambient else "none"
+    effective_volume = float(soundscape_volume) if soundscape_volume is not None else 45.0
+    resolved_cm = str(dry_meta.get("_dry_stem_content_mode") or content_mode or "poem").strip().lower()
+    has_active_bgm = bool(
+        effective_soundscape
+        and effective_soundscape != "none"
+        and float(effective_volume or 0) > 0
+    )
+
+    if is_dual_voice:
+        mix_kwargs: Dict[str, Any] = {
+            "custom_intro_ms": 0,
+            "custom_outro_ms": 1350,
+            "custom_intro_fade_ms": 150,
+        }
+    elif has_active_bgm:
+        mix_kwargs = {
+            "custom_intro_ms": 60 if resolved_cm == "word" else 220,
+            "custom_outro_ms": 700 if resolved_cm == "word" else (1100 if is_sample else 1350),
+            "custom_intro_fade_ms": 60 if resolved_cm == "word" else 160,
+        }
+    else:
+        mix_kwargs = {}
+
+    final_audio, bgm_mix_meta = await asyncio.to_thread(
+        mix_voice_with_soundscape,
+        voice_audio=dry_segment,
+        soundscape_id=effective_soundscape,
+        bgm_volume_pct=effective_volume,
+        is_sample=is_sample,
+        auto_duck=bool(auto_duck),
+        **mix_kwargs,
+    )
+
+    if not is_dual_voice and not has_active_bgm:
+        if resolved_cm == "word":
+            final_audio = AudioSegment.silent(duration=50, frame_rate=44100) + final_audio + AudioSegment.silent(duration=100, frame_rate=44100)
+        else:
+            final_audio = AudioSegment.silent(duration=100, frame_rate=44100) + final_audio + AudioSegment.silent(duration=250, frame_rate=44100)
+
+    render_uuid = uuid.uuid4().hex[:12]
+    prefix = "dual_" if is_dual_voice else ""
+    output_path = OUTPUT_STATIC_DIR / f"{prefix}{render_uuid}.mp3"
+    await asyncio.to_thread(final_audio.export, str(output_path), format="mp3", bitrate="192k")
+    cleanup_stale_exports(OUTPUT_STATIC_DIR, max_age_seconds=3600)
+    cleanup_stale_exports(EXPORTS_DIR, max_age_seconds=3600)
+
+    playback_meta = dict(dry_meta)
+    playback_meta.pop("_dry_stem_segment", None)
+    playback_meta["soundscape_id"] = effective_soundscape or "none"
+    playback_meta["soundscape_volume"] = effective_volume
+    playback_meta["auto_duck"] = bool(auto_duck)
+    playback_meta["bgm_mixing"] = bgm_mix_meta
+
+    if is_dual_voice:
+        total_sec = round(len(final_audio) / 1000.0, 3)
+        if isinstance(playback_meta.get("timeline"), dict):
+            tl = dict(playback_meta["timeline"])
+            tl["total_duration_sec"] = total_sec
+            playback_meta["timeline"] = tl
+        dur_out = round(total_sec, 2)
+    else:
+        dur_out = round(len(final_audio) / 1000.0, 2)
+
+    file_size = output_path.stat().st_size
+    return output_path, dur_out, file_size, playback_meta

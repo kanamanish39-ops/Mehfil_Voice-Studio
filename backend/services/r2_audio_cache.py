@@ -1,0 +1,385 @@
+"""
+Mehfil Voice Studio - Deterministic Cloudflare R2 Audio Caching Layer
+=====================================================================
+Content-addressed R2 audio caching across:
+  - Shared Previews:      cache/shared/previews/{voice_id}/{sha256}.mp3
+  - Shared Word Auditions: cache/shared/words/{voice_id}/{sha256}.mp3
+  - User-Scoped Masters:  cache/users/{user_hash}/masters/{sha256}.mp3 + .json
+  - User-Scoped DryStems: cache/users/{user_hash}/dry_stems/{sha256}.flac + .json
+
+Design guarantees:
+  - Zero heavyweight top-level imports (COLD_START_HEAVY safe).
+  - Strict privacy: user-authored recitations/stems and private clones are ALWAYS
+    partitioned by `opaque_user_hash` and never shared across accounts.
+  - Strict non-blocking / zero-crash fallback: short read (2.8s) / write (5.0s)
+    timeouts; any R2 failure logs a redacted warning and falls through cleanly.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import logging
+import re
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from pydub import AudioSegment
+
+from backend.config import DATA_DIR
+from backend.services.r2_storage import (
+    download_media_bytes_by_key,
+    head_media_exists_by_key,
+    is_r2_configured,
+    opaque_user_hash,
+    upload_media_bytes,
+)
+from backend.services.security_logger import redact_sensitive_text
+
+_log = logging.getLogger("mehfil.r2_audio_cache")
+
+# Bump this constant whenever global DSP, normalization, or flow behavior changes
+# intentionally and needs a clean bucket-wide cache invalidation.
+AUDIO_CACHE_VERSION = "v1"
+
+IMMUTABLE_CACHE_CONTROL = "public, max-age=2592000, immutable"
+R2_CACHE_READ_TIMEOUT = (1.5, 2.8)
+R2_CACHE_WRITE_TIMEOUT = (2.0, 5.0)
+
+_DRY_STEM_FORMATS = ("flac", "wav")
+
+
+def _safe_segment_slug(val: Optional[str], fallback: str = "default") -> str:
+    raw = str(val or "").strip()
+    cleaned = re.sub(r"[^A-Za-z0-9_.\-]+", "_", raw).strip("._-")
+    return (cleaned[:64] if cleaned else fallback) or fallback
+
+
+def _canonical_json(payload: Any) -> str:
+    return json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def _sha256_hex(payload: Any) -> str:
+    text = payload if isinstance(payload, str) else _canonical_json(payload)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def get_dsp_version_fingerprint() -> str:
+    """
+    Lightweight deterministic DSP version combining `AUDIO_CACHE_VERSION`,
+    `VOCAL_CRISPNESS_PROFILE`, and any local `emotion_calibration.json` state.
+    """
+    from backend.processor import VOCAL_CRISPNESS_PROFILE
+
+    cal_hash = "none"
+    cal_path = DATA_DIR / "emotion_calibration.json"
+    try:
+        if cal_path.is_file():
+            cal_hash = hashlib.sha256(cal_path.read_bytes()).hexdigest()[:16]
+    except Exception:
+        cal_hash = "err"
+
+    return _sha256_hex({
+        "audio_cache_version": AUDIO_CACHE_VERSION,
+        "vocal_crispness_profile": VOCAL_CRISPNESS_PROFILE,
+        "emotion_calibration_sha16": cal_hash,
+    })[:20]
+
+
+def _normalize_lexicon_entries(entries: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    norm: List[Dict[str, Any]] = []
+    if not isinstance(entries, list):
+        return norm
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        word = str(item.get("word") or item.get("display") or "").strip()
+        spoken = str(item.get("spoken") or item.get("spokenHindi") or item.get("pronunciation") or "").strip()
+        mode = str(item.get("mode") or item.get("pronunciationMode") or "").strip()
+        breath = bool(item.get("softBreathAfter") or item.get("soft_breath_after"))
+        pvo = item.get("perVoiceOverrides") or item.get("per_voice_overrides") or {}
+        pvm = item.get("perVoiceModes") or item.get("per_voice_modes") or {}
+        if not (word or spoken or pvo or pvm):
+            continue
+        norm.append({
+            "word": word,
+            "spoken": spoken,
+            "mode": mode,
+            "softBreathAfter": breath,
+            "perVoiceOverrides": dict(sorted(pvo.items())) if isinstance(pvo, dict) else {},
+            "perVoiceModes": dict(sorted(pvm.items())) if isinstance(pvm, dict) else {},
+        })
+    norm.sort(key=lambda r: (r["word"], r["spoken"], r["mode"]))
+    return norm
+
+
+def compute_lexicon_fingerprint(lexicon_entries: Optional[List[Dict[str, Any]]] = None) -> str:
+    """
+    Computes a deterministic SHA-256 fingerprint across BOTH global
+    (`data/pronunciation_fixes.json`, `data/jay_memory.json`) AND user custom lexicon rules
+    so teaching or removing any pronunciation automatically invalidates stale cached audio.
+    """
+    global_fixes_sha = "none"
+    jay_mem_sha = "none"
+    try:
+        from backend.universal_phonetics import JAY_MEMORY_FILE, PRONUNCIATION_FIXES_FILE, get_path_lock
+
+        if PRONUNCIATION_FIXES_FILE.is_file():
+            with get_path_lock(PRONUNCIATION_FIXES_FILE):
+                global_fixes_sha = hashlib.sha256(PRONUNCIATION_FIXES_FILE.read_bytes()).hexdigest()[:20]
+        if JAY_MEMORY_FILE.is_file():
+            with get_path_lock(JAY_MEMORY_FILE):
+                jay_mem_sha = hashlib.sha256(JAY_MEMORY_FILE.read_bytes()).hexdigest()[:20]
+    except Exception:
+        pass
+
+    return _sha256_hex({
+        "fixes_sha20": global_fixes_sha,
+        "jay_sha20": jay_mem_sha,
+        "user_lexicon": _normalize_lexicon_entries(lexicon_entries),
+    })[:24]
+
+
+def build_audio_cache_key(
+    kind: str,
+    *,
+    voice_id: str,
+    user_id: Optional[str] = None,
+    user_hash: Optional[str] = None,
+    owner_scoped: bool = False,
+    runtime_mode: str = "cloud",
+    preview_text: str = "",
+    word: str = "",
+    spoken_override: str = "",
+    is_raw: bool = False,
+    literal_spelling: bool = False,
+    pronunciation_mode: str = "",
+    text: str = "",
+    script: str = "hindi",
+    content_mode: str = "poem",
+    is_sample: bool = False,
+    mood: str = "neutral",
+    emotion_intensity: str = "balanced",
+    reciter_style: Optional[str] = None,
+    tempo: float = 1.0,
+    pitch: int = 0,
+    pause_scale: float = 1.0,
+    auto_emotional_flow: bool = True,
+    voice_role: Optional[str] = None,
+    intro_story: Optional[Dict[str, Any]] = None,
+    soundscape_id: str = "none",
+    soundscape_volume: float = 0.0,
+    auto_duck: bool = True,
+    add_ambient: bool = True,
+    lexicon_hash: Optional[str] = None,
+    lexicon_entries: Optional[List[Dict[str, Any]]] = None,
+    dsp_version: Optional[str] = None,
+    stem_ext: str = "flac",
+) -> Tuple[str, Optional[str], str]:
+    """
+    Deterministically builds `(primary_object_key, metadata_object_key, sha256_hex)`.
+
+    Supported `kind` values:
+      - `"preview"`  -> `cache/shared/previews/{voice_id}/{sha256}.mp3`
+      - `"word"`     -> `cache/shared/words/{voice_id}/{sha256}.mp3`
+      - `"master"`   -> `cache/users/{user_hash}/masters/{sha256}.mp3` (+ `.json`)
+      - `"dry_stem"` -> `cache/users/{user_hash}/dry_stems/{sha256}.flac` (+ `.json`)
+    Private `owner_scoped` voices are always routed into `cache/users/{user_hash}/...`.
+    """
+    clean_kind = str(kind or "").strip().lower()
+    if clean_kind not in ("preview", "word", "master", "dry_stem"):
+        raise ValueError(f"Unsupported R2 audio cache kind: {kind!r}")
+
+    safe_vid = _safe_segment_slug(voice_id, "default_voice")
+    resolved_u_hash = str(user_hash or "").strip() or (opaque_user_hash(user_id) if user_id else "anonymous")
+    resolved_lex = lexicon_hash or compute_lexicon_fingerprint(lexicon_entries)
+    resolved_dsp = dsp_version or get_dsp_version_fingerprint()
+
+    intro_norm: Optional[Dict[str, Any]] = None
+    if isinstance(intro_story, dict) and intro_story.get("enabled") and str(intro_story.get("text") or "").strip():
+        intro_norm = {
+            "enabled": True,
+            "text": str(intro_story.get("text") or "").strip(),
+            "voice": str(intro_story.get("voice_id") or intro_story.get("voice") or voice_id).strip(),
+            "handover_pause_ms": int(intro_story.get("handover_pause_ms") or 1200),
+        }
+
+    if clean_kind == "preview":
+        payload: Dict[str, Any] = {
+            "v": AUDIO_CACHE_VERSION,
+            "kind": "preview",
+            "voice_id": str(voice_id or "").strip(),
+            "runtime_mode": str(runtime_mode or "cloud").strip(),
+            "preview_text": str(preview_text or "").strip(),
+            "script": str(script or "").strip().lower(),
+            "mood": f"{str(mood or 'neutral').strip().lower()}:{str(emotion_intensity or 'balanced').strip().lower()}",
+            "dsp_version": resolved_dsp,
+            "lexicon_hash": resolved_lex,
+        }
+        if owner_scoped:
+            payload["user_hash"] = resolved_u_hash
+        digest = _sha256_hex(payload)
+        base_dir = f"cache/users/{resolved_u_hash}/previews/{safe_vid}" if owner_scoped else f"cache/shared/previews/{safe_vid}"
+        return f"{base_dir}/{digest}.mp3", None, digest
+
+    if clean_kind == "word":
+        payload = {
+            "v": AUDIO_CACHE_VERSION,
+            "kind": "word",
+            "voice_id": str(voice_id or "").strip(),
+            "runtime_mode": str(runtime_mode or "cloud").strip(),
+            "word": str(word or "").strip(),
+            "spoken_override": str(spoken_override or "").strip(),
+            "is_raw": bool(is_raw),
+            "literal_spelling": bool(literal_spelling),
+            "pronunciation_mode": str(pronunciation_mode or "").strip(),
+            "mood": str(mood or "neutral").strip().lower(),
+            "intensity": str(emotion_intensity or "balanced").strip().lower(),
+            "tempo": round(float(tempo if tempo is not None else 1.0), 2),
+            "pitch": int(round(float(pitch if pitch is not None else 0))),
+            "script": str(script or "").strip().lower(),
+            "dsp_version": resolved_dsp,
+            "lexicon_hash": "" if is_raw else resolved_lex,
+        }
+        if owner_scoped:
+            payload["user_hash"] = resolved_u_hash
+        digest = _sha256_hex(payload)
+        base_dir = f"cache/users/{resolved_u_hash}/words/{safe_vid}" if owner_scoped else f"cache/shared/words/{safe_vid}"
+        return f"{base_dir}/{digest}.mp3", None, digest
+
+    # Shared base payload for User-Scoped Dry Stem & Master Cache (always strictly user-partitioned)
+    base_synthesis_payload: Dict[str, Any] = {
+        "v": AUDIO_CACHE_VERSION,
+        "user_hash": resolved_u_hash,
+        "voice_id": str(voice_id or "").strip(),
+        "runtime_mode": str(runtime_mode or "cloud").strip(),
+        "script": str(script or "").strip().lower(),
+        "content_mode": str(content_mode or "poem").strip().lower(),
+        "is_sample": bool(is_sample),
+        "mood": str(mood or "neutral").strip().lower(),
+        "emotion_intensity": str(emotion_intensity or "balanced").strip().lower(),
+        "reciter_style": str(reciter_style or "").strip(),
+        "tempo": round(float(tempo if tempo is not None else 1.0), 2),
+        "pitch": int(round(float(pitch if pitch is not None else 0))),
+        "pause_settings": round(float(pause_scale if pause_scale is not None else 1.0), 2),
+        "auto_emotional_flow": bool(auto_emotional_flow),
+        "voice_role": str(voice_role or "").strip(),
+        "text": str(text or "").strip(),
+        "intro_story": intro_norm,
+        "lexicon_hash": resolved_lex,
+        "dsp_version": resolved_dsp,
+    }
+
+    if clean_kind == "dry_stem":
+        ext = stem_ext if stem_ext in _DRY_STEM_FORMATS else "flac"
+        stem_payload = {**base_synthesis_payload, "kind": "dry_stem"}
+        digest = _sha256_hex(stem_payload)
+        prefix = f"cache/users/{resolved_u_hash}/dry_stems/{digest}"
+        return f"{prefix}.{ext}", f"{prefix}.json", digest
+
+    # kind == "master"
+    master_payload = {
+        **base_synthesis_payload,
+        "kind": "master",
+        "soundscape_id": str(soundscape_id or "none").strip().lower(),
+        "soundscape_volume": round(float(soundscape_volume if soundscape_volume is not None else 0.0), 2),
+        "auto_duck": bool(auto_duck),
+        "add_ambient": bool(add_ambient),
+    }
+    digest = _sha256_hex(master_payload)
+    prefix = f"cache/users/{resolved_u_hash}/masters/{digest}"
+    return f"{prefix}.mp3", f"{prefix}.json", digest
+
+
+def r2_cache_exists(key: str) -> bool:
+    if not key or not is_r2_configured():
+        return False
+    try:
+        return head_media_exists_by_key(key, timeout=R2_CACHE_READ_TIMEOUT)
+    except Exception as exc:
+        _log.warning("R2 cache HEAD skipped (%s): %s", key[:48], redact_sensitive_text(exc))
+        return False
+
+
+def r2_cache_get_bytes(key: str) -> Optional[bytes]:
+    if not key or not is_r2_configured():
+        return None
+    try:
+        data = download_media_bytes_by_key(key, timeout=R2_CACHE_READ_TIMEOUT)
+        return data if data and len(data) >= 32 else None
+    except FileNotFoundError:
+        return None
+    except Exception as exc:
+        _log.warning("R2 cache GET skipped (%s): %s", key[:48], redact_sensitive_text(exc))
+        return None
+
+
+def r2_cache_get_json(key: str) -> Optional[Dict[str, Any]]:
+    raw = r2_cache_get_bytes(key)
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+        return parsed if isinstance(parsed, dict) else None
+    except Exception as exc:
+        _log.warning("R2 cache JSON decode skipped (%s): %s", key[:48], redact_sensitive_text(exc))
+        return None
+
+
+def r2_cache_put_bytes(key: str, data: bytes, *, content_type: str) -> Optional[Dict[str, Any]]:
+    if not key or not data or not is_r2_configured():
+        return None
+    try:
+        return upload_media_bytes(
+            data,
+            key=key,
+            content_type=content_type,
+            cache_control=IMMUTABLE_CACHE_CONTROL,
+            timeout=R2_CACHE_WRITE_TIMEOUT,
+        )
+    except Exception as exc:
+        _log.warning("R2 cache PUT skipped (%s): %s", key[:48], redact_sensitive_text(exc))
+        return None
+
+
+def r2_cache_put_json(key: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if not key or not isinstance(payload, dict) or not is_r2_configured():
+        return None
+    try:
+        raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        return upload_media_bytes(
+            raw,
+            key=key,
+            content_type="application/json",
+            cache_control=IMMUTABLE_CACHE_CONTROL,
+            timeout=R2_CACHE_WRITE_TIMEOUT,
+        )
+    except Exception as exc:
+        _log.warning("R2 cache JSON PUT skipped (%s): %s", key[:48], redact_sensitive_text(exc))
+        return None
+
+
+def encode_dry_stem_bytes(segment: AudioSegment) -> Tuple[bytes, str, str]:
+    """
+    Encodes a crisp 44.1kHz PCM dry vocal stem losslessly as FLAC (falls back to WAV).
+    Returns `(bytes, format_ext, content_type)`.
+    """
+    canon = segment.set_frame_rate(44100).set_sample_width(2)
+    try:
+        buf = io.BytesIO()
+        canon.export(buf, format="flac")
+        flac_bytes = buf.getvalue()
+        if len(flac_bytes) >= 128:
+            return flac_bytes, "flac", "audio/flac"
+    except Exception as exc:
+        _log.warning("FLAC dry-stem encode fallback to WAV: %s", redact_sensitive_text(exc))
+
+    wav_buf = io.BytesIO()
+    canon.export(wav_buf, format="wav")
+    return wav_buf.getvalue(), "wav", "audio/wav"
+
+
+def decode_dry_stem_bytes(raw_bytes: bytes, fmt_ext: str = "flac") -> AudioSegment:
+    fmt = "wav" if str(fmt_ext or "").lower().endswith("wav") else "flac"
+    return AudioSegment.from_file(io.BytesIO(raw_bytes), format=fmt).set_frame_rate(44100).set_sample_width(2)

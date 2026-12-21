@@ -257,7 +257,7 @@ async def _serve_local_or_r2_media(
             tok = unseal_json_gcm(rt, expected_purpose="media_stream", check_exp=True)
             if isinstance(tok, dict) and tok.get("f") == safe_filename:
                 cand_key = str(tok.get("k") or "").strip().lstrip("/")
-                if cand_key.startswith("users/") and ".." not in cand_key:
+                if cand_key.startswith(("users/", "cache/users/")) and ".." not in cand_key:
                     r2_key = cand_key
         if not r2_key:
             sess = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=False)
@@ -797,6 +797,111 @@ async def api_upload_custom_voice(request: Request):
         target_path.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail=f"Voice upload failed: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
 
+async def _serve_cached_voice_preview(
+    request: Request,
+    *,
+    voice_id: str,
+    emotion: str,
+    emotion_intensity: str,
+) -> Response:
+    is_kavya = _is_locked_kavya_voice(voice_id)
+    if is_kavya:
+        await asyncio.to_thread(require_kavya_access, request)
+    else:
+        _assert_voice_owner_access(voice_id, request)
+
+    from backend.emotion_engine import get_emotion_sample_line
+    from backend.services.r2_audio_cache import (
+        build_audio_cache_key,
+        r2_cache_get_bytes,
+        r2_cache_put_bytes,
+    )
+    from backend.services.r2_storage import is_r2_configured
+    from backend.voice_registry import _has_local_indic_runtime, resolve_voice_info
+
+    safe_emo = re.sub(r"[^a-zA-Z0-9_\-]", "_", (emotion or "neutral").lower())
+    safe_int = re.sub(r"[^a-zA-Z0-9_\-]", "_", (emotion_intensity or "balanced").lower())
+    preview_key: Optional[str] = None
+    is_restricted = is_kavya
+
+    try:
+        v_meta = resolve_voice_info(voice_id)
+        eng = str(v_meta.get("engine") or "")
+        is_owner_scoped = bool(v_meta.get("owner_scoped"))
+        is_restricted = is_kavya or is_owner_scoped
+        if eng in ("local_veena", "local_svara"):
+            runtime_mode = "gpu" if _has_local_indic_runtime() else "cloud_fallback"
+        else:
+            runtime_mode = eng or "edge_tts"
+        preview_key, _, _ = build_audio_cache_key(
+            "preview",
+            voice_id=voice_id,
+            owner_scoped=is_owner_scoped,
+            user_hash=str(v_meta.get("owner_hash") or "") or None,
+            runtime_mode=runtime_mode,
+            preview_text=get_emotion_sample_line(safe_emo),
+            script=str(v_meta.get("locale") or "hi-IN"),
+            mood=safe_emo,
+            emotion_intensity=safe_int,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+    except Exception:
+        preview_key = None
+
+    if preview_key and is_r2_configured():
+        cached_bytes = await asyncio.to_thread(r2_cache_get_bytes, preview_key)
+        if cached_bytes:
+            is_wav = cached_bytes[:4] == b"RIFF"
+            safe_v = re.sub(r"[^A-Za-z0-9_.\-]+", "_", voice_id) or "voice"
+            ext = "wav" if is_wav else "mp3"
+            headers: Dict[str, str] = {
+                "Content-Disposition": f'inline; filename="preview_{safe_v}_{safe_emo}_{safe_int}.{ext}"',
+                "X-Mehfil-Cache": "HIT",
+                "X-Mehfil-Cache-Layer": "r2_preview",
+            }
+            if is_restricted:
+                headers.update(NO_STORE_HEADERS)
+            return Response(
+                content=cached_bytes,
+                media_type="audio/wav" if is_wav else "audio/mpeg",
+                headers=headers,
+            )
+
+    try:
+        preview_path = await generate_voice_preview(
+            voice_id,
+            emotion=safe_emo,
+            emotion_intensity=safe_int,
+        )
+        raw_bytes = preview_path.read_bytes()
+        is_wav = str(preview_path).lower().endswith(".wav") or raw_bytes[:4] == b"RIFF"
+        media_type = "audio/wav" if is_wav else "audio/mpeg"
+        if preview_key and is_r2_configured() and raw_bytes:
+            await asyncio.to_thread(
+                r2_cache_put_bytes,
+                preview_key,
+                raw_bytes,
+                content_type=media_type,
+            )
+        miss_headers: Dict[str, str] = {
+            "X-Mehfil-Cache": "MISS",
+            "X-Mehfil-Cache-Layer": "miss",
+        }
+        if is_restricted:
+            miss_headers.update(NO_STORE_HEADERS)
+        return FileResponse(
+            path=str(preview_path),
+            media_type=media_type,
+            filename=f"preview_{preview_path.name}",
+            headers=miss_headers,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Audition generation failed: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
+
+
 @app.get("/api/voices/preview")
 async def api_preview_voice(
     request: Request,
@@ -809,26 +914,13 @@ async def api_preview_voice(
     For cloned reference voices, serves the conditioned audio.
     For neural voices, returns an expressive emotion audition.
     """
-    if _is_locked_kavya_voice(voice_id):
-        await asyncio.to_thread(require_kavya_access, request)
-    else:
-        _assert_voice_owner_access(voice_id, request)
-    try:
-        preview_path = await generate_voice_preview(
-            voice_id,
-            emotion=emotion or "neutral",
-            emotion_intensity=emotion_intensity or "balanced"
-        )
-        media_type = "audio/wav" if str(preview_path).endswith(".wav") else "audio/mpeg"
-        return FileResponse(
-            path=str(preview_path),
-            media_type=media_type,
-            filename=f"preview_{preview_path.name}"
-        )
-    except ValueError as ve:
-        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Audition generation failed: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
+    return await _serve_cached_voice_preview(
+        request,
+        voice_id=voice_id,
+        emotion=emotion or "neutral",
+        emotion_intensity=emotion_intensity or "balanced",
+    )
+
 
 @app.post("/api/voices/preview")
 async def api_preview_voice_post(
@@ -844,30 +936,83 @@ async def api_preview_voice_post(
     """
     assert_same_origin(request)
     target_voice = (req.voice_id if req and req.voice_id else None) or voice_id or "hi-IN-MadhurNeural"
-    if _is_locked_kavya_voice(target_voice):
-        await asyncio.to_thread(require_kavya_access, request)
-    else:
-        _assert_voice_owner_access(target_voice, request)
     target_emotion = (req.emotion if req and req.emotion else None) or emotion or "neutral"
     target_intensity = (req.emotion_intensity if req and req.emotion_intensity else None) or emotion_intensity or "balanced"
-    try:
-        preview_path = await generate_voice_preview(
-            target_voice,
-            emotion=target_emotion,
-            emotion_intensity=target_intensity
-        )
-        media_type = "audio/wav" if str(preview_path).endswith(".wav") else "audio/mpeg"
-        return FileResponse(
-            path=str(preview_path),
-            media_type=media_type,
-            filename=f"preview_{preview_path.name}"
-        )
-    except ValueError as ve:
-        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Audition generation failed: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
+    return await _serve_cached_voice_preview(
+        request,
+        voice_id=target_voice,
+        emotion=target_emotion,
+        emotion_intensity=target_intensity,
+    )
 
-async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sample: bool = False) -> dict:
+async def _build_recitation_payload(
+    *,
+    filename: str,
+    audio_bytes: bytes,
+    duration_sec: float,
+    file_size: int,
+    units_count: int,
+    playback_meta: Dict[str, Any],
+    applied_pron_rules: List[Dict[str, Any]],
+    r2_audio_url: Optional[str],
+    r2_audio_key: Optional[str],
+    quota_info: Optional[Dict[str, Any]],
+    is_sample: bool,
+    cache_hit: bool,
+    cache_layer: str,
+) -> dict:
+    ts_ms = int(time.time() * 1000)
+    rt_token = ""
+    if r2_audio_key:
+        from backend.services.crypto_service import seal_json_gcm
+        rt_token = seal_json_gcm(
+            {"f": filename, "k": r2_audio_key},
+            purpose="media_stream",
+            ttl_seconds=7200,
+        )
+    rt_suffix = f"&rt={quote(rt_token, safe='')}" if rt_token else ""
+    cache_busted_url = f"/static/output/{filename}?v={ts_ms}{rt_suffix}"
+    download_url = f"/api/download/{filename}" + (f"?rt={quote(rt_token, safe='')}" if rt_token else "")
+
+    payload: Dict[str, Any] = {
+        "success": True,
+        "filename": filename,
+        "audio_url": cache_busted_url,
+        "download_url": download_url,
+        "duration_sec": duration_sec,
+        "file_size_bytes": file_size,
+        "units_processed": units_count,
+        "playback_meta": playback_meta,
+        "metadata": playback_meta,
+        "rhythm_critique": playback_meta.get("rhythm_critique"),
+        "pronunciation_applied": applied_pron_rules,
+        "cache_hit": bool(cache_hit),
+        "cache_layer": cache_layer,
+    }
+    if len(audio_bytes) <= 1_200_000:
+        payload["audio_data_url"] = "data:audio/mpeg;base64," + base64.b64encode(audio_bytes).decode("ascii")
+    if r2_audio_url:
+        payload["r2_audio_url"] = r2_audio_url
+        payload["r2_audio_key"] = r2_audio_key
+    if playback_meta.get("timeline"):
+        payload["timeline"] = playback_meta["timeline"]
+    if playback_meta.get("flow_plan_summary") is not None:
+        payload["flow_plan_summary"] = playback_meta["flow_plan_summary"]
+    if playback_meta.get("voice1_storyteller_dsp") is not None:
+        payload["voice1_storyteller_dsp"] = playback_meta["voice1_storyteller_dsp"]
+    if quota_info and quota_info.get("quota"):
+        payload["daily_usage"] = quota_info["quota"]
+    if is_sample:
+        payload["sample_url"] = cache_busted_url
+    return payload
+
+
+async def _execute_recitation(
+    req: SynthesizeRequest,
+    request: Request,
+    is_sample: bool = False,
+    response: Optional[Response] = None,
+) -> dict:
     """Shared synthesis handler for both Sample (First 2 Lines) and Master MP3 generation."""
     assert_same_origin(request)
 
@@ -895,7 +1040,7 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
     from backend.pronunciation_engine import apply_pronunciation_rules
     pron_res = apply_pronunciation_rules(
         display_text=raw_script,
-        voice_id=req.voice or "hi-IN-MadhurNeural",
+        voice_id=unified_voice,
         lexicon_entries=req.pronunciation_lexicon,
         provider="plain",
         include_curated_defaults=True,
@@ -917,6 +1062,131 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
     if not units or not any(u["type"] == "phrase" for u in units):
         raise HTTPException(status_code=400, detail="No readable poetic lines found in script.")
 
+    from backend.services.rate_limit import get_daily_usage
+    from backend.services.r2_audio_cache import (
+        build_audio_cache_key,
+        compute_lexicon_fingerprint,
+        decode_dry_stem_bytes,
+        encode_dry_stem_bytes,
+        get_dsp_version_fingerprint,
+        r2_cache_get_bytes,
+        r2_cache_get_json,
+        r2_cache_put_bytes,
+        r2_cache_put_json,
+    )
+    from backend.services.r2_storage import build_user_r2_key, is_r2_configured, opaque_user_hash, upload_media_bytes
+    from backend.voice_registry import _has_local_indic_runtime, resolve_voice_info
+
+    uid_for_r2 = (creator or {}).get("profile_id") or ("anonymous" if not prod_enforced else "")
+    r2_ready = bool(is_r2_configured() and uid_for_r2)
+    want_cache = bool(r2_ready and not req.bypass_cache)
+    pre_quota_info: Optional[Dict[str, Any]] = None
+    if prod_enforced and creator:
+        cur_u = await asyncio.to_thread(get_daily_usage, creator["profile_id"])
+        pre_quota_info = {"allowed": int(cur_u.get("tts_remaining", 0)) > 0, "quota": cur_u}
+        if not pre_quota_info["allowed"]:
+            from backend.services.rate_limit import _polite_limit_message
+            raise HTTPException(status_code=429, detail=_polite_limit_message("tts", cur_u), headers=NO_STORE_HEADERS)
+
+    runtime_mode = req.engine or "edge_tts"
+    try:
+        v_meta = resolve_voice_info(unified_voice)
+        v_eng = str(v_meta.get("engine") or "")
+        if v_eng in ("local_veena", "local_svara"):
+            runtime_mode = "gpu" if _has_local_indic_runtime() else "cloud_fallback"
+        elif v_meta.get("is_cloned") or v_meta.get("use_xtts"):
+            runtime_mode = "cloned"
+        else:
+            runtime_mode = v_eng or "edge_tts"
+    except Exception:
+        pass
+
+    eff_emotion = req.emotion or "neutral"
+    eff_intensity = req.emotion_intensity or "balanced"
+    eff_speed = req.speed if req.speed is not None else 1.00
+    eff_pitch = req.pitch if req.pitch is not None else 0
+    eff_pause = req.pause_scale if req.pause_scale is not None else 1.00
+    eff_soundscape = req.soundscape_id or "khamoshi"
+    eff_vol = req.soundscape_volume if req.soundscape_volume is not None else 45.0
+    eff_duck = True if req.auto_duck is None else bool(req.auto_duck)
+    eff_ambient = True if req.add_ambient is None else bool(req.add_ambient)
+    eff_flow = True if req.auto_emotional_flow is None else bool(req.auto_emotional_flow)
+    eff_role = str(req.voice_role).strip() if req.voice_role else None
+    intro_spec = {
+        "enabled": True,
+        "text": (intro_cfg.text or "").strip()[:1500],
+        "voice_id": unified_voice,
+        "handover_pause_ms": int(intro_cfg.handover_pause_ms or 1200),
+    } if (use_dual_intro and intro_cfg) else None
+
+    master_mp3_key = master_meta_key = dry_meta_key = master_sha = dry_sha = ""
+    if want_cache:
+        lex_fp = compute_lexicon_fingerprint(req.pronunciation_lexicon)
+        dsp_fp = get_dsp_version_fingerprint()
+        u_hash = opaque_user_hash(uid_for_r2)
+        cache_common: Dict[str, Any] = {
+            "voice_id": unified_voice,
+            "user_hash": u_hash,
+            "runtime_mode": runtime_mode,
+            "text": raw_script,
+            "script": req.script_mode or "auto",
+            "content_mode": req_content_mode,
+            "is_sample": is_sample,
+            "mood": eff_emotion,
+            "emotion_intensity": eff_intensity,
+            "reciter_style": req.reciter_style,
+            "tempo": eff_speed,
+            "pitch": eff_pitch,
+            "pause_scale": eff_pause,
+            "auto_emotional_flow": eff_flow,
+            "voice_role": eff_role,
+            "intro_story": intro_spec,
+            "lexicon_hash": lex_fp,
+            "dsp_version": dsp_fp,
+        }
+        master_mp3_key, master_meta_key, master_sha = build_audio_cache_key(
+            "master",
+            soundscape_id=eff_soundscape,
+            soundscape_volume=eff_vol,
+            auto_duck=eff_duck,
+            add_ambient=eff_ambient,
+            **cache_common,
+        )
+        _, dry_meta_key, dry_sha = build_audio_cache_key("dry_stem", **cache_common)
+
+        # Tier 1: Master Cache lookup (skips TTS, DSP, FFmpeg, and daily TTS quota consumption)
+        if master_mp3_key and master_meta_key:
+            cached_mp3, cached_meta = await asyncio.gather(
+                asyncio.to_thread(r2_cache_get_bytes, master_mp3_key),
+                asyncio.to_thread(r2_cache_get_json, master_meta_key),
+            )
+            if cached_mp3 and isinstance(cached_meta, dict) and isinstance(cached_meta.get("playback_meta"), dict):
+                cached_filename = f"{'dual_' if use_dual_intro else ''}cached_{master_sha[:12]}.mp3"
+                try:
+                    (OUTPUT_STATIC_DIR / cached_filename).write_bytes(cached_mp3)
+                except Exception:
+                    pass
+                r2_pub = (os.environ.get("R2_PUBLIC_URL") or "").strip().rstrip("/")
+                r2_url = f"{r2_pub}/{master_mp3_key}" if r2_pub else None
+                if response is not None:
+                    response.headers["X-Mehfil-Cache"] = "HIT"
+                    response.headers["X-Mehfil-Cache-Layer"] = "r2_master"
+                return await _build_recitation_payload(
+                    filename=cached_filename,
+                    audio_bytes=cached_mp3,
+                    duration_sec=float(cached_meta.get("duration_sec") or 0.0),
+                    file_size=len(cached_mp3),
+                    units_count=int(cached_meta.get("units_processed") or len(units)),
+                    playback_meta=cached_meta["playback_meta"],
+                    applied_pron_rules=cached_meta.get("pronunciation_applied") or applied_pron_rules,
+                    r2_audio_url=r2_url,
+                    r2_audio_key=master_mp3_key,
+                    quota_info=pre_quota_info,
+                    is_sample=is_sample,
+                    cache_hit=True,
+                    cache_layer="r2_master",
+                )
+
     quota_info: Optional[Dict[str, Any]] = None
     consumed_tts_quota = False
     if prod_enforced and creator:
@@ -931,74 +1201,142 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
     effective_source_script = req.source_script
 
     try:
-        if use_dual_intro and intro_cfg:
-            from backend.tts_engine import synthesize_dual_voice_master
-            output_path, duration_sec, file_size, playback_meta = await synthesize_dual_voice_master(
-                intro_text=(intro_cfg.text or "").strip()[:1500],
-                intro_voice_key=unified_voice,
-                handover_pause_ms=int(intro_cfg.handover_pause_ms or 1200),
-                poem_units=units,
-                poem_voice_key=unified_voice,
-                emotion_key=req.emotion or "neutral",
-                emotion_intensity=req.emotion_intensity or "balanced",
-                reciter_style=req.reciter_style,
-                speed=req.speed if req.speed is not None else 1.00,
-                pitch=req.pitch if req.pitch is not None else 0,
-                pause_scale=req.pause_scale if req.pause_scale is not None else 1.00,
-                soundscape_id=req.soundscape_id or "khamoshi",
-                soundscape_volume=req.soundscape_volume if req.soundscape_volume is not None else 45.0,
-                auto_duck=req.auto_duck if req.auto_duck is not None else True,
-                add_ambient=req.add_ambient if req.add_ambient is not None else True,
-                ambient_volume_db=req.ambient_volume_db if req.ambient_volume_db is not None else -20.0,
-                full_script=effective_script,
-                bypass_cache=bool(req.bypass_cache),
-                is_sample=is_sample,
-                source_script=effective_source_script,
-                script_mode=req.script_mode,
-                protected_terms=protected_pron_terms,
-                pronunciation_lexicon=req.pronunciation_lexicon,
-                content_mode=req_content_mode,
-                auto_emotional_flow=True if req.auto_emotional_flow is None else bool(req.auto_emotional_flow),
-                voice_role=(str(req.voice_role).strip() if req.voice_role else None),
-            )
-        else:
-            output_path, duration_sec, file_size, playback_meta = await synthesize_shayari_pipeline(
-                units=units,
-                engine=req.engine or "edge_tts",
-                voice_key=req.voice or "hi-IN-MadhurNeural",
-                emotion_key=req.emotion or "neutral",
-                emotion_intensity=req.emotion_intensity or "balanced",
-                reciter_style=req.reciter_style,
-                speed=req.speed if req.speed is not None else 1.00,
-                pitch=req.pitch if req.pitch is not None else 0,
-                pause_scale=req.pause_scale if req.pause_scale is not None else 1.00,
-                soundscape_id=req.soundscape_id or "khamoshi",
-                soundscape_volume=req.soundscape_volume if req.soundscape_volume is not None else 45.0,
-                auto_duck=req.auto_duck if req.auto_duck is not None else True,
-                add_ambient=req.add_ambient if req.add_ambient is not None else True,
-                ambient_volume_db=req.ambient_volume_db if req.ambient_volume_db is not None else -20.0,
-                full_script=effective_script,
-                bypass_cache=bool(req.bypass_cache),
-                is_sample=is_sample,
-                source_script=effective_source_script,
-                script_mode=req.script_mode,
-                protected_terms=protected_pron_terms,
-                pronunciation_lexicon=req.pronunciation_lexicon,
-                content_mode=req_content_mode,
-                auto_emotional_flow=True if req.auto_emotional_flow is None else bool(req.auto_emotional_flow),
-                voice_role=(str(req.voice_role).strip() if req.voice_role else None),
-            )
+        cache_hit = False
+        cache_layer = "miss"
+        dry_stem_segment = None
+
+        # Tier 2: Dry-Vocal Stem Cache lookup (skips TTS + vocal DSP; only remixes soundscape)
+        dry_hit_loaded = False
+        if want_cache and dry_meta_key:
+            dry_meta_doc = await asyncio.to_thread(r2_cache_get_json, dry_meta_key)
+            if isinstance(dry_meta_doc, dict) and dry_meta_doc.get("stem_key") and isinstance(dry_meta_doc.get("playback_meta"), dict):
+                stem_bytes = await asyncio.to_thread(r2_cache_get_bytes, str(dry_meta_doc["stem_key"]))
+                if stem_bytes:
+                    try:
+                        from backend.tts_engine import master_from_dry_stem_segment
+                        dry_seg = await asyncio.to_thread(
+                            decode_dry_stem_bytes,
+                            stem_bytes,
+                            str(dry_meta_doc.get("stem_ext") or "flac"),
+                        )
+                        output_path, duration_sec, file_size, playback_meta = await master_from_dry_stem_segment(
+                            dry_segment=dry_seg,
+                            dry_meta=dry_meta_doc["playback_meta"],
+                            soundscape_id=eff_soundscape,
+                            soundscape_volume=eff_vol,
+                            auto_duck=eff_duck,
+                            add_ambient=eff_ambient,
+                            is_sample=is_sample,
+                            is_dual_voice=bool(dry_meta_doc.get("is_dual_voice")),
+                            content_mode=req_content_mode,
+                        )
+                        dry_hit_loaded = True
+                        cache_hit = True
+                        cache_layer = "r2_dry_stem"
+                    except Exception as stem_exc:
+                        print(f"[TTS-R2] Dry-stem reuse skipped: {redact_sensitive_text(stem_exc)}")
+
+        if not dry_hit_loaded:
+            if use_dual_intro and intro_cfg:
+                from backend.tts_engine import synthesize_dual_voice_master
+                output_path, duration_sec, file_size, playback_meta = await synthesize_dual_voice_master(
+                    intro_text=(intro_cfg.text or "").strip()[:1500],
+                    intro_voice_key=unified_voice,
+                    handover_pause_ms=int(intro_cfg.handover_pause_ms or 1200),
+                    poem_units=units,
+                    poem_voice_key=unified_voice,
+                    emotion_key=eff_emotion,
+                    emotion_intensity=eff_intensity,
+                    reciter_style=req.reciter_style,
+                    speed=eff_speed,
+                    pitch=eff_pitch,
+                    pause_scale=eff_pause,
+                    soundscape_id=eff_soundscape,
+                    soundscape_volume=eff_vol,
+                    auto_duck=eff_duck,
+                    add_ambient=eff_ambient,
+                    ambient_volume_db=req.ambient_volume_db if req.ambient_volume_db is not None else -20.0,
+                    full_script=effective_script,
+                    bypass_cache=bool(req.bypass_cache),
+                    is_sample=is_sample,
+                    source_script=effective_source_script,
+                    script_mode=req.script_mode,
+                    protected_terms=protected_pron_terms,
+                    pronunciation_lexicon=req.pronunciation_lexicon,
+                    content_mode=req_content_mode,
+                    auto_emotional_flow=eff_flow,
+                    voice_role=eff_role,
+                    capture_dry_stem=want_cache,
+                )
+            else:
+                output_path, duration_sec, file_size, playback_meta = await synthesize_shayari_pipeline(
+                    units=units,
+                    engine=req.engine or "edge_tts",
+                    voice_key=unified_voice,
+                    emotion_key=eff_emotion,
+                    emotion_intensity=eff_intensity,
+                    reciter_style=req.reciter_style,
+                    speed=eff_speed,
+                    pitch=eff_pitch,
+                    pause_scale=eff_pause,
+                    soundscape_id=eff_soundscape,
+                    soundscape_volume=eff_vol,
+                    auto_duck=eff_duck,
+                    add_ambient=eff_ambient,
+                    ambient_volume_db=req.ambient_volume_db if req.ambient_volume_db is not None else -20.0,
+                    full_script=effective_script,
+                    bypass_cache=bool(req.bypass_cache),
+                    is_sample=is_sample,
+                    source_script=effective_source_script,
+                    script_mode=req.script_mode,
+                    protected_terms=protected_pron_terms,
+                    pronunciation_lexicon=req.pronunciation_lexicon,
+                    content_mode=req_content_mode,
+                    auto_emotional_flow=eff_flow,
+                    voice_role=eff_role,
+                    capture_dry_stem=want_cache,
+                )
+            dry_stem_segment = playback_meta.pop("_dry_stem_segment", None)
 
         filename = output_path.name
-        ts_ms = int(time.time() * 1000)
         audio_bytes = output_path.read_bytes()
         r2_audio_url = None
         r2_audio_key = None
-        rt_token = ""
+
         try:
-            from backend.services.r2_storage import build_user_r2_key, is_r2_configured, upload_media_bytes
-            uid_for_r2 = (creator or {}).get("profile_id") or ("anonymous" if not prod_enforced else "")
-            if is_r2_configured() and uid_for_r2:
+            if want_cache and master_mp3_key and master_meta_key:
+                master_meta_payload = {
+                    "duration_sec": duration_sec,
+                    "units_processed": len(units),
+                    "playback_meta": playback_meta,
+                    "pronunciation_applied": applied_pron_rules,
+                }
+                upload_tasks = [
+                    asyncio.to_thread(r2_cache_put_bytes, master_mp3_key, audio_bytes, content_type="audio/mpeg"),
+                    asyncio.to_thread(r2_cache_put_json, master_meta_key, master_meta_payload),
+                ]
+                has_bgm_now = bool(eff_ambient and eff_soundscape and eff_soundscape != "none" and float(eff_vol or 0) > 0)
+                if not dry_hit_loaded and dry_stem_segment is not None and dry_meta_key and has_bgm_now:
+                    stem_bytes, stem_ext, stem_ct = await asyncio.to_thread(encode_dry_stem_bytes, dry_stem_segment)
+                    stem_key, _, _ = build_audio_cache_key(
+                        "dry_stem",
+                        stem_ext=stem_ext,
+                        **{**cache_common},  # type: ignore[arg-type]
+                    )
+                    dry_meta_payload = {
+                        "stem_key": stem_key,
+                        "stem_ext": stem_ext,
+                        "is_dual_voice": bool(use_dual_intro and intro_cfg),
+                        "playback_meta": playback_meta,
+                    }
+                    upload_tasks.append(asyncio.to_thread(r2_cache_put_bytes, stem_key, stem_bytes, content_type=stem_ct))
+                    upload_tasks.append(asyncio.to_thread(r2_cache_put_json, dry_meta_key, dry_meta_payload))
+                results = await asyncio.gather(*upload_tasks, return_exceptions=True)
+                mp3_up = results[0] if results and isinstance(results[0], dict) else None
+                if mp3_up and mp3_up.get("key") and mp3_up.get("public_https_ready") and mp3_up.get("url"):
+                    r2_audio_url = mp3_up["url"]
+                    r2_audio_key = mp3_up["key"]
+            elif r2_ready:
                 mp3_key = build_user_r2_key(uid_for_r2, ext="mp3", filename=filename)
                 mp3_up = await asyncio.to_thread(
                     upload_media_bytes,
@@ -1009,49 +1347,28 @@ async def _execute_recitation(req: SynthesizeRequest, request: Request, is_sampl
                 if mp3_up.get("key") and mp3_up.get("public_https_ready") and mp3_up.get("url"):
                     r2_audio_url = mp3_up["url"]
                     r2_audio_key = mp3_up["key"]
-                    from backend.services.crypto_service import seal_json_gcm
-                    rt_token = seal_json_gcm(
-                        {"f": filename, "k": r2_audio_key},
-                        purpose="media_stream",
-                        ttl_seconds=7200,
-                    )
         except Exception as r2_exc:
-            print(f"[TTS-R2] Audio staging skipped: {redact_sensitive_text(r2_exc)}")
+            print(f"[TTS-R2] Audio staging/cache skipped: {redact_sensitive_text(r2_exc)}")
 
-        rt_suffix = f"&rt={quote(rt_token, safe='')}" if rt_token else ""
-        cache_busted_url = f"/static/output/{filename}?v={ts_ms}{rt_suffix}"
-        download_url = f"/api/download/{filename}" + (f"?rt={quote(rt_token, safe='')}" if rt_token else "")
+        if response is not None:
+            response.headers["X-Mehfil-Cache"] = "HIT" if cache_hit else "MISS"
+            response.headers["X-Mehfil-Cache-Layer"] = cache_layer
 
-        payload = {
-            "success": True,
-            "filename": filename,
-            "audio_url": cache_busted_url,
-            "download_url": download_url,
-            "duration_sec": duration_sec,
-            "file_size_bytes": file_size,
-            "units_processed": len(units),
-            "playback_meta": playback_meta,
-            "metadata": playback_meta,
-            "rhythm_critique": playback_meta.get("rhythm_critique"),
-            "pronunciation_applied": applied_pron_rules,
-        }
-        # Inline audio bytes for clips <= 1.2 MB (~50s MP3) so JSON stays safely below Vercel's 4.5 MB limit
-        if len(audio_bytes) <= 1_200_000:
-            payload["audio_data_url"] = "data:audio/mpeg;base64," + base64.b64encode(audio_bytes).decode("ascii")
-        if r2_audio_url:
-            payload["r2_audio_url"] = r2_audio_url
-            payload["r2_audio_key"] = r2_audio_key
-        if playback_meta.get("timeline"):
-            payload["timeline"] = playback_meta["timeline"]
-        if playback_meta.get("flow_plan_summary") is not None:
-            payload["flow_plan_summary"] = playback_meta["flow_plan_summary"]
-        if playback_meta.get("voice1_storyteller_dsp") is not None:
-            payload["voice1_storyteller_dsp"] = playback_meta["voice1_storyteller_dsp"]
-        if quota_info and quota_info.get("quota"):
-            payload["daily_usage"] = quota_info["quota"]
-        if is_sample:
-            payload["sample_url"] = cache_busted_url
-        return payload
+        return await _build_recitation_payload(
+            filename=filename,
+            audio_bytes=audio_bytes,
+            duration_sec=duration_sec,
+            file_size=file_size,
+            units_count=len(units),
+            playback_meta=playback_meta,
+            applied_pron_rules=applied_pron_rules,
+            r2_audio_url=r2_audio_url,
+            r2_audio_key=r2_audio_key,
+            quota_info=quota_info,
+            is_sample=is_sample,
+            cache_hit=cache_hit,
+            cache_layer=cache_layer,
+        )
     except ValueError as ve:
         if consumed_tts_quota and creator:
             await asyncio.to_thread(refund_daily_quota, creator["profile_id"], "tts")
@@ -1076,15 +1393,15 @@ async def api_transliterate(req: TransliterateRequest, request: Request):
 
 
 @app.post("/api/synthesize")
-async def api_synthesize(req: SynthesizeRequest, request: Request):
+async def api_synthesize(req: SynthesizeRequest, request: Request, response: Response):
     """Synthesizes full Shayari master MP3 with selected voice, emotion, style, and soundscape."""
-    return await _execute_recitation(req, request, is_sample=False)
+    return await _execute_recitation(req, request, is_sample=False, response=response)
 
 
 @app.post("/api/sample")
-async def api_sample(req: SynthesizeRequest, request: Request):
+async def api_sample(req: SynthesizeRequest, request: Request, response: Response):
     """Sample Recitation (First 2 Lines / Opening Couplet) reading live from Paste Shayari."""
-    return await _execute_recitation(req, request, is_sample=True)
+    return await _execute_recitation(req, request, is_sample=True, response=response)
 
 # --- Universal Pronunciation & Voice Word Fixer Endpoints ---
 
@@ -1116,7 +1433,7 @@ async def api_voice_delete_word(request: Request, word: str = Query(...)):
     return {"success": ok, "word": word}
 
 @app.post("/api/voice/preview-word")
-async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request):
+async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request, response: Response):
     """
     Auditions a word or corrected pronunciation in the currently selected voice, active emotion,
     emotion intensity, pitch, and full user Tempo slider (0.80x-1.25x, unclamped).
@@ -1133,19 +1450,29 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request)
     else:
         _assert_voice_owner_access(v_id, request)
 
-    from backend.voice_registry import resolve_voice_info, resolve_local_indic_cloud_fallback
+    from backend.voice_registry import _has_local_indic_runtime, resolve_voice_info, resolve_local_indic_cloud_fallback
     from backend.voice_profiles import apply_voice_profile_acoustic_signature, get_voice_acoustic_profile
     from backend.reader_accent import prepare_professional_reading
     from backend.tts_engine import synthesize_phrase_edge_tts
     from backend.emotion_engine import apply_emotion_dsp, compute_emotion_prosody, resolve_emotion_key
     from backend.pronunciation_engine import apply_pronunciation_rules
     from backend.local_indic_tts import apply_clean_atempo
+    from backend.services.r2_audio_cache import (
+        build_audio_cache_key,
+        r2_cache_get_bytes,
+        r2_cache_put_bytes,
+    )
+    from backend.services.r2_storage import is_r2_configured
     import base64
     import hashlib
     import io
     import unicodedata
 
     v_info = resolve_voice_info(v_id)
+    v_eng = str(v_info.get("engine") or "")
+    if v_eng in ("local_veena", "local_svara") and not _has_local_indic_runtime():
+        v_info = resolve_local_indic_cloud_fallback(v_info)
+        v_eng = "edge_tts"
     actual_voice = v_info.get("synthesis_voice_id", v_id)
 
     explicit_pron = (req.pronunciation or "").strip()
@@ -1269,9 +1596,66 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request)
     applied_atempo = 1.0
 
     prepared_text = _prepare_text_for_target_voice(text_to_speak, v_info)
+    if v_info.get("is_cloud_fallback"):
+        word_runtime_mode = "cloud_fallback"
+    elif v_eng in ("local_veena", "local_svara"):
+        word_runtime_mode = "gpu"
+    elif v_info.get("is_cloned") or v_info.get("use_xtts"):
+        word_runtime_mode = "cloned"
+    else:
+        word_runtime_mode = v_eng or "edge_tts"
+
+    word_cache_key, _, word_cache_sha = build_audio_cache_key(
+        "word",
+        voice_id=v_id,
+        owner_scoped=bool(v_info.get("owner_scoped")),
+        user_hash=str(v_info.get("owner_hash") or "") or None,
+        runtime_mode=word_runtime_mode,
+        word=display_word or text_to_speak,
+        spoken_override=prepared_text,
+        is_raw=is_raw_baseline,
+        literal_spelling=literal_spelling,
+        pronunciation_mode=forced_mode or "",
+        mood=resolved_emo,
+        emotion_intensity=resolved_int,
+        tempo=effective_speed,
+        pitch=effective_pitch,
+        script=str(v_info.get("locale") or "hi-IN"),
+        lexicon_entries=None if is_raw_baseline else req.pronunciation_lexicon,
+    )
+
+    if is_r2_configured() and word_cache_key:
+        cached_word_bytes = await asyncio.to_thread(r2_cache_get_bytes, word_cache_key)
+        if cached_word_bytes:
+            out_file = EXPORTS_DIR / f"word_preview_{word_cache_sha[:12]}.mp3"
+            try:
+                out_file.write_bytes(cached_word_bytes)
+            except Exception:
+                pass
+            audio_data_url = f"data:audio/mpeg;base64,{base64.b64encode(cached_word_bytes).decode('ascii')}"
+            response.headers["X-Mehfil-Cache"] = "HIT"
+            response.headers["X-Mehfil-Cache-Layer"] = "r2_word"
+            return {
+                "success": True,
+                "word": req.word,
+                "pronunciation": text_to_speak,
+                "spoken": prepared_text,
+                "ssml_text": ssml_preview,
+                "raw_baseline": is_raw_baseline,
+                "literal_spelling": literal_spelling,
+                "voice": v_id,
+                "speed_applied": effective_speed,
+                "rate_applied": rate_str,
+                "pitch_applied": pitch_str,
+                "atempo_applied": applied_atempo,
+                "audio_url": f"/exports/{out_file.name}",
+                "audio_data_url": audio_data_url,
+                "pronunciation_applied": applied_pron_rules,
+                "cache_hit": True,
+                "cache_layer": "r2_word",
+            }
 
     try:
-        v_eng = str(v_info.get("engine") or "")
         is_xtts_preview = bool(
             v_info.get("is_cloned")
             or v_info.get("use_xtts")
@@ -1375,12 +1759,7 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request)
                 intensity_key=resolved_int,
             )
 
-        hash_key = (
-            f"{v_id}_{resolved_emo}_{resolved_int}_{effective_speed:.2f}_{effective_pitch}_"
-            f"{int(literal_spelling)}_{int(is_raw_baseline)}_{forced_mode or ''}_{prepared_text}"
-        )
-        safe_hash = hashlib.sha256(hash_key.encode("utf-8")).hexdigest()[:12]
-        out_file = EXPORTS_DIR / f"word_preview_{safe_hash}.mp3"
+        out_file = EXPORTS_DIR / f"word_preview_{word_cache_sha[:12]}.mp3"
         mp3_buf = io.BytesIO()
         phrase_seg.export(mp3_buf, format="mp3", bitrate="192k")
         mp3_bytes = mp3_buf.getvalue()
@@ -1392,7 +1771,11 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request)
             out_file.write_bytes(mp3_bytes)
         except Exception:
             pass
+        if is_r2_configured() and word_cache_key and mp3_bytes:
+            await asyncio.to_thread(r2_cache_put_bytes, word_cache_key, mp3_bytes, content_type="audio/mpeg")
         audio_data_url = f"data:audio/mpeg;base64,{base64.b64encode(mp3_bytes).decode('ascii')}"
+        response.headers["X-Mehfil-Cache"] = "MISS"
+        response.headers["X-Mehfil-Cache-Layer"] = "miss"
 
         return {
             "success": True,
@@ -1410,6 +1793,8 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request)
             "audio_url": f"/exports/{out_file.name}",
             "audio_data_url": audio_data_url,
             "pronunciation_applied": applied_pron_rules,
+            "cache_hit": False,
+            "cache_layer": "miss",
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Word preview failed: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
