@@ -24,7 +24,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=20.2">
+  <link rel="stylesheet" href="/static/style.css?v=20.3">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -135,7 +135,7 @@
       <!-- =================================================================== -->
       <section id="centerComposerCol" class="studio-card p-4 sm:p-5 flex flex-col gap-3 min-w-0">
 
-        <!-- Balanced Compact Composer Strip: Script Mode + Rewrite / Keyboard / Clear -->
+        <!-- Balanced Compact Composer Strip: Script Mode + Owner Tools (above Rewrite) + Editor Tools -->
         <div class="composer-controls-strip">
           <div class="composer-primary-row">
             <div role="group" aria-label="Active Script Mode" class="script-mode-group">
@@ -145,25 +145,7 @@
             </div>
           </div>
 
-          <div id="scriptModeToolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Editor Tools" class="composer-tools-row">
-            <button type="button" id="rewriteToggleBtn" aria-pressed="false" aria-controls="rewriteSuggestionBar"
-              title="Toggle Rewrite &amp; Spelling Suggestions" class="script-kb-toggle-btn">
-              <span aria-hidden="true">✨</span>
-              <span>Rewrite</span>
-            </button>
-            <button type="button" id="virtualKbToggleBtn" aria-pressed="false" aria-controls="virtualKeyboardDock"
-              title="Toggle Hindi / Urdu Virtual Keyboard" class="script-kb-toggle-btn">
-              <span aria-hidden="true">⌨️</span>
-              <span>Keyboard</span>
-            </button>
-            <button type="button" id="composerClearBtn" onclick="clearInput()" data-i18n="clearBtn" title="Clear composer (with confirmation)"
-              class="script-kb-toggle-btn script-clear-btn">
-              <span aria-hidden="true">🗑️</span>
-              <span>Clear</span>
-            </button>
-          </div>
-
-          <!-- Owner Tools Strip Near Hindi/Urdu/Hinglish Tab Row (Engine, API Key, Fix Word) -->
+          <!-- Owner Tools Strip Near Hindi/Urdu/Hinglish Tab Row & Above Rewrite (Engine, API Key, Fix Word) -->
           <div id="ownerHeaderControls" class="hidden owner-header-controls" role="region" aria-label="Owner Engine, API Keys &amp; Fix Word Controls">
             <div class="relative">
               <button type="button" id="ownerEngineStatusBtn" onclick="toggleOwnerQuotaPopover()" aria-expanded="false" aria-controls="ownerQuotaPopover" title="Live Cloud TTS Engine &amp; Quota Status"
@@ -186,11 +168,29 @@
             </div>
             <button type="button" id="ownerOpenSettingsBtn" onclick="openOwnerSettingsModal()" title="Owner API Keys &amp; Monthly Quota Settings"
               class="owner-trainer-trigger-btn">
-              <span>🔐</span><span> API Key</span>
+              <span>🔐</span><span>API Key</span>
             </button>
             <button type="button" id="ownerOpenTrainerBtn" onclick="openOwnerPronTrainer()" title="Owner Pronunciation Dictionary Trainer"
               class="owner-trainer-trigger-btn">
-              <span>🛠️</span><span> Fix Word</span>
+              <span>🛠️</span><span>Fix Word</span>
+            </button>
+          </div>
+
+          <div id="scriptModeToolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Editor Tools" class="composer-tools-row">
+            <button type="button" id="rewriteToggleBtn" aria-pressed="false" aria-controls="rewriteSuggestionBar"
+              title="Toggle Rewrite &amp; Spelling Suggestions" class="script-kb-toggle-btn">
+              <span aria-hidden="true">✨</span>
+              <span>Rewrite</span>
+            </button>
+            <button type="button" id="virtualKbToggleBtn" aria-pressed="false" aria-controls="virtualKeyboardDock"
+              title="Toggle Hindi / Urdu Virtual Keyboard" class="script-kb-toggle-btn">
+              <span aria-hidden="true">⌨️</span>
+              <span>Keyboard</span>
+            </button>
+            <button type="button" id="composerClearBtn" onclick="clearInput()" data-i18n="clearBtn" title="Clear composer (with confirmation)"
+              class="script-kb-toggle-btn script-clear-btn">
+              <span aria-hidden="true">🗑️</span>
+              <span>Clear</span>
             </button>
           </div>
         </div>

@@ -518,7 +518,12 @@ canvas {
 }
 
 #centerComposerCol {
-  padding-block-start: clamp(0.75rem, 1.15vw, 0.95rem);
+  padding: clamp(0.55rem, 1vw, 0.8rem) clamp(0.75rem, 1.35vw, 1rem);
+  gap: 0.5rem;
+}
+
+#composerTextPanel {
+  gap: 0.5rem;
 }
 
 .mehfil-studio-grid {
@@ -850,12 +855,12 @@ canvas {
   outline-offset: 2px;
 }
 
-/* Container-Aware Balanced Composer Strip (Zero orphan wrap or wasted whitespace) */
+/* Container-Aware Balanced Composer Strip (Places Script, Owner Pills & Tools compactly above Rewrite) */
 .composer-controls-strip {
   container: composer-controls / inline-size;
   display: flex;
   flex-direction: column;
-  gap: 0.38rem;
+  gap: 0.3rem;
   inline-size: 100%;
   min-inline-size: 0;
 }
@@ -864,7 +869,7 @@ canvas {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.38rem;
+  gap: 0.3rem;
   inline-size: 100%;
   min-inline-size: 0;
 }
@@ -880,27 +885,29 @@ canvas {
 .composer-primary-row .script-mode-btn {
   flex: 1 1 0;
   min-inline-size: 0;
+  min-block-size: 28px;
   white-space: nowrap;
-  padding-inline: 0.45rem;
+  padding: 0.14rem 0.48rem;
+  font-size: 0.74rem;
   text-align: center;
 }
 
 .composer-tools-row {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.38rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.3rem;
   inline-size: 100%;
   min-inline-size: 0;
 }
 
 .composer-tools-row .script-kb-toggle-btn {
   inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 30px;
+  padding: 0.14rem 0.46rem;
+  font-size: 0.68rem;
+  gap: 0.22rem;
   white-space: nowrap;
-  padding-inline: 0.5rem;
-}
-
-.composer-tools-row > :last-child {
-  grid-column: 1 / -1;
 }
 
 .script-clear-btn:hover {
@@ -908,54 +915,44 @@ canvas {
   border-color: color-mix(in oklab, var(--danger-accent) 45%, transparent);
 }
 
-/* >= 430px container: Row 1 holds Script Switcher cleanly, Row 2 holds Rewrite, Keyboard & Clear 3-up */
-@container composer-controls (inline-size >= 430px) {
-  .composer-primary-row {
-    flex-wrap: nowrap;
-  }
-  .composer-primary-row .script-mode-group {
-    flex: 1 1 0;
-    inline-size: auto;
-  }
-  .composer-tools-row {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .composer-tools-row > :last-child {
-    grid-column: auto;
-  }
-}
-
-/* >= 720px wide container: collapse Script Switcher + Tools onto one balanced single row */
-@container composer-controls (inline-size >= 720px) {
+/* >= 480px container: pair Script Switcher directly with Owner Controls on top row; Tools share row when room allows */
+@container composer-controls (inline-size >= 480px) {
   .composer-controls-strip {
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 0.42rem 0.45rem;
+    justify-content: flex-start;
+    gap: 0.3rem 0.38rem;
   }
-  .composer-primary-row {
+  .composer-controls-strip > .composer-primary-row {
     inline-size: auto;
+    flex: 0 0 auto;
+  }
+  .composer-controls-strip > .composer-primary-row .script-mode-group {
+    flex: 0 0 auto;
+    inline-size: auto;
+  }
+  .composer-controls-strip > .composer-primary-row .script-mode-btn {
+    flex: 0 0 auto;
+    padding-inline: 0.48rem;
+  }
+  .composer-controls-strip > .owner-header-controls:not(.hidden) {
     flex: 0 1 auto;
-  }
-  .composer-primary-row .script-mode-group {
-    flex: 0 0 auto;
     inline-size: auto;
+    padding-top: 0;
   }
-  .composer-primary-row .script-mode-btn {
-    flex: 0 0 auto;
-    padding-inline: 0.62rem;
-  }
-  .composer-tools-row {
+  .composer-controls-strip > .composer-tools-row {
     display: flex;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: flex-end;
-    flex: 1 1 auto;
+    flex: 1 0 auto;
     inline-size: auto;
   }
-  .composer-tools-row .script-kb-toggle-btn {
+  .composer-controls-strip > .composer-tools-row .script-kb-toggle-btn {
     inline-size: auto;
-    flex: 1 1 auto;
+    flex: 0 0 auto;
+    padding-inline: 0.5rem;
   }
 }
 
@@ -2764,27 +2761,26 @@ input[type="checkbox"][switch]:focus-visible {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem;
-  flex: 1 1 100%;
+  gap: 0.25rem;
   inline-size: 100%;
   min-inline-size: 0;
-  padding-top: 0.15rem;
 }
 
 .owner-engine-pill,
 .owner-trainer-trigger-btn {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  min-height: 30px;
-  padding: 0.18rem 0.52rem;
-  border-radius: 0.6rem;
+  gap: 0.22rem;
+  min-height: 28px;
+  padding: 0.14rem 0.44rem;
+  border-radius: 0.5rem;
   border: 1px solid var(--accent-tint-border);
   background: var(--accent-tint-bg);
   color: var(--accent-tint-text);
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.6875rem;
+  font-size: 0.66rem;
   font-weight: 700;
+  line-height: 1.15;
   white-space: nowrap;
   cursor: pointer;
   transition: border-color 0.15s ease, background-color 0.15s ease;
