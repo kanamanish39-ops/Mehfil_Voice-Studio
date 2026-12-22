@@ -94,6 +94,8 @@ class SeoGenerateRequest(BaseModel):
     top_handles: Optional[List[str]] = None
     include_live_trends: Optional[bool] = True
     hook_override: Optional[str] = ""
+    poet_name: Optional[str] = None
+    websites: Optional[List[Dict[str, str]]] = None
 
 
 class SeoSyncInsightsRequest(BaseModel):
@@ -1780,6 +1782,8 @@ async def api_seo_generate(req: SeoGenerateRequest, request: Request):
             top_handles=req.top_handles,
             include_live_trends=True if req.include_live_trends is None else bool(req.include_live_trends),
             hook_override=req.hook_override or None,
+            poet_name=req.poet_name,
+            websites=req.websites,
         )
         return JSONResponse(pack, headers=NO_STORE_HEADERS)
     except Exception as exc:

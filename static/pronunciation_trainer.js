@@ -214,11 +214,23 @@
     return auditionAudio;
   }
 
-  function getActivePronunciationLexicon() {
-    if (!window.MehfilCrossSync || typeof window.MehfilCrossSync.getTaughtPronunciations !== "function") {
+  const SYNCED_DICT_STORAGE_KEY = "mehfil_dict_synced_entries_v1";
+
+  function _readSyncedDictEntries() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(SYNCED_DICT_STORAGE_KEY) || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
       return [];
     }
-    return window.MehfilCrossSync.getTaughtPronunciations().map((e) => ({
+  }
+
+  function getActivePronunciationLexicon() {
+    const taught = (window.MehfilCrossSync && typeof window.MehfilCrossSync.getTaughtPronunciations === "function")
+      ? window.MehfilCrossSync.getTaughtPronunciations()
+      : [];
+    const synced = _readSyncedDictEntries();
+    const mappedTaught = taught.map((e) => ({
       id: e.id || "",
       hinglish: e.hinglish || "",
       hindi: e.hindi || "",
@@ -231,10 +243,21 @@
       pronunciationMode: e.pronunciationMode || "nuqta",
       perVoiceOverrides: e.perVoiceOverrides || {},
       perVoiceModes: e.perVoiceModes || {},
+      perEngineOverrides: e.perEngineOverrides || {},
       pronunciationTaught: Boolean(e.pronunciationTaught),
       aliases: Array.isArray(e.aliases) ? e.aliases : [],
       updatedAt: e.updatedAt || Date.now(),
     }));
+    const seenWords = new Set(mappedTaught.map((x) => String(x.hindi || x.hinglish || "").trim().toLowerCase()).filter(Boolean));
+    synced.forEach((s) => {
+      if (!s || typeof s !== "object") return;
+      const wKey = String(s.word || s.hindi || s.display || "").trim().toLowerCase();
+      if (wKey && !seenWords.has(wKey)) {
+        mappedTaught.push(s);
+        seenWords.add(wKey);
+      }
+    });
+    return mappedTaught;
   }
 
   function autoSyllableBreak(word) {
@@ -1783,30 +1806,53 @@
   // 6. Wire UI Events & Export Public API
   // =========================================================================
   function bindTrainerEvents() {
-    // Predictive Bar: "Listen" (keep textarea focus on mousedown; faithful to literal spelling & active Tempo)
+    // Predictive Bar: "Listen" -> true standalone neutral dictionary pronunciation (zero poem prosody bleed)
     const updateListenTooltip = () => {
       const btn = $("predictListenBtn");
       if (!btn) return;
-      const { speed } = getSelectedSpeedPitch();
-      btn.title = `Hear active word in ${getSelectedVoiceLabel()} at ${speed.toFixed(2)}x tempo`;
+      btn.title = "Listen to canonical neutral pronunciation (standalone dictionary voice)";
     };
+    let dictAudioPlayer = null;
     const listenBtn = $("predictListenBtn");
     if (listenBtn) {
       updateListenTooltip();
       listenBtn.addEventListener("mousedown", (e) => e.preventDefault());
-      listenBtn.addEventListener("click", () => {
+      listenBtn.addEventListener("click", async () => {
         const ctx = window.MehfilCrossSync ? window.MehfilCrossSync.getActiveWordContext() : null;
         if (!ctx || !ctx.word) return;
-        const vid = getSelectedVoiceId();
-        const resolved = resolveCandidateSpoken(ctx.word, vid, { literalForSpelling: true });
-        auditionWord({
-          displayWord: ctx.word,
-          spokenOverride: resolved.spoken || ctx.word,
-          literalSpelling: resolved.literalSpelling,
-          voiceId: vid,
-          buttonEl: listenBtn,
-          toastLabel: ctx.word,
-        });
+        const scriptMode = (ctx.el && ctx.el.id === "convertedUrduText")
+          ? "urdu"
+          : (ctx.el && ctx.el.id === "convertedHinglishText")
+            ? "hinglish"
+            : (ctx.lang || "auto");
+        listenBtn.disabled = true;
+        try {
+          if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("audition");
+          const res = await fetch("/api/dictionary/listen", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ word: ctx.word, script: scriptMode }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.audio_data_url) {
+            throw new Error(data.detail || "Dictionary listen failed");
+          }
+          if (!dictAudioPlayer) {
+            dictAudioPlayer = new Audio();
+            dictAudioPlayer.playsInline = true;
+            dictAudioPlayer.setAttribute("playsinline", "");
+          }
+          dictAudioPlayer.pause();
+          dictAudioPlayer.src = data.audio_data_url;
+          await dictAudioPlayer.play();
+        } catch (err) {
+          if (typeof window.showErrorToast === "function") {
+            window.showErrorToast(err?.message || "Could not play dictionary pronunciation.");
+          }
+        } finally {
+          listenBtn.disabled = false;
+        }
       });
     }
 
@@ -1843,11 +1889,33 @@
     });
   }
 
+  function mergeSyncedEntries(entries) {
+    if (!Array.isArray(entries) || !entries.length) return;
+    const cur = _readSyncedDictEntries();
+    const byWord = new Map();
+    cur.forEach((item) => {
+      if (item && typeof item === "object") {
+        const k = String(item.word || item.display || item.hindi || "").trim().toLowerCase();
+        if (k) byWord.set(k, item);
+      }
+    });
+    entries.forEach((item) => {
+      if (item && typeof item === "object") {
+        const k = String(item.word || item.display || item.hindi || "").trim().toLowerCase();
+        if (k) byWord.set(k, { ...byWord.get(k), ...item });
+      }
+    });
+    try {
+      localStorage.setItem(SYNCED_DICT_STORAGE_KEY, JSON.stringify(Array.from(byWord.values()).slice(-300)));
+    } catch {}
+  }
+
   window.MehfilPronunciationEngine = {
     applyPronunciationRules,
     generateSmartPhoneticChips,
     buildBuiltInReferenceModes,
     getActivePronunciationLexicon,
+    mergeSyncedEntries,
     openTeachDrawer: () => {},
     closeTeachDrawer: () => {},
     openPronunciationBank: () => {},

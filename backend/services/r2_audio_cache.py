@@ -100,7 +100,8 @@ def _normalize_lexicon_entries(entries: Optional[List[Dict[str, Any]]]) -> List[
         breath = bool(item.get("softBreathAfter") or item.get("soft_breath_after"))
         pvo = item.get("perVoiceOverrides") or item.get("per_voice_overrides") or {}
         pvm = item.get("perVoiceModes") or item.get("per_voice_modes") or {}
-        if not (word or spoken or pvo or pvm):
+        peo = item.get("perEngineOverrides") or item.get("per_engine_overrides") or {}
+        if not (word or spoken or pvo or pvm or peo):
             continue
         norm.append({
             "word": word,
@@ -109,6 +110,7 @@ def _normalize_lexicon_entries(entries: Optional[List[Dict[str, Any]]]) -> List[
             "softBreathAfter": breath,
             "perVoiceOverrides": dict(sorted(pvo.items())) if isinstance(pvo, dict) else {},
             "perVoiceModes": dict(sorted(pvm.items())) if isinstance(pvm, dict) else {},
+            "perEngineOverrides": dict(sorted(peo.items())) if isinstance(peo, dict) else {},
         })
     norm.sort(key=lambda r: (r["word"], r["spoken"], r["mode"]))
     return norm

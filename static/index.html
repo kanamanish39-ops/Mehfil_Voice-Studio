@@ -4,7 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#EFE0C2">
-  <title>Mehfil Voice Studio | महफ़िल • Hindi, Urdu &amp; Hinglish Shayari Studio</title>
+  <title>Mehfil Voice Studio — Voice to Verse (V2V) | महफ़िल • Hindi, Urdu &amp; Hinglish Shayari Studio</title>
+  <meta name="description" content="Mehfil Voice Studio — Voice to Verse (V2V): Compose Hindi, Urdu, and Hinglish shayari with expressive AI voices, studio pronunciation sync, soundscapes, and vertical reels.">
+  <meta property="og:title" content="Mehfil Voice Studio — Voice to Verse (V2V)">
+  <meta property="og:description" content="Voice to Verse (V2V): Expressive Hindi, Urdu &amp; Hinglish poetry recitation, soundscapes, and reel publishing studio.">
+  <meta name="twitter:title" content="Mehfil Voice Studio — Voice to Verse (V2V)">
+  <meta name="twitter:description" content="Voice to Verse (V2V): Compose and recite Hindi, Urdu &amp; Hinglish shayari with natural cadence and studio soundscapes.">
   <link rel="icon" type="image/png" href="/static/images/favicon-64.png">
   <link rel="apple-touch-icon" href="/static/images/apple-touch-icon.png">
 
@@ -19,7 +24,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=17.0">
+  <link rel="stylesheet" href="/static/style.css?v=18.0">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -57,7 +62,7 @@
             <h1 class="font-serif-brand italic font-bold text-[15px] sm:text-2xl tracking-tight text-[#2B1B11] leading-none truncate">
               Mehfil Voice Studio
             </h1>
-            <span class="mehfil-brand-tagline">Voice to Pen</span>
+            <span class="mehfil-brand-tagline">Voice to Verse (V2V)</span>
           </span>
         </button>
 
@@ -67,9 +72,6 @@
           </button>
           <button type="button" id="navTabVoices" onclick="setStudioNavView('voices')" data-i18n="navVoices" class="nav-tab-btn">
             Voices
-          </button>
-          <button type="button" id="navTabDrafts" onclick="setStudioNavView('drafts')" data-i18n="navDrafts" class="nav-tab-btn xl:hidden">
-            Drafts
           </button>
         </nav>
       </div>
@@ -99,10 +101,6 @@
         </a>
 
         <div class="header-publish-pair">
-          <button type="button" id="composerClearBtn" onclick="clearInput()" data-i18n="clearBtn" title="Clear text"
-            class="header-clear-btn">
-            Clear
-          </button>
           <button type="button" id="headerPublishBtn" title="Publish Reel / Short / Channel"
             class="header-publish-cta min-h-[36px] px-2.5 sm:px-3 py-1 rounded-xl font-serif-brand font-bold text-xs sm:text-sm flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0">
             <span aria-hidden="true">↗</span>
@@ -112,8 +110,8 @@
       </div>
     </div>
 
-    <!-- Mobile 3-Tab Switcher (< 640px) -->
-    <nav aria-label="Mobile Studio Navigation" class="sm:hidden grid grid-cols-3 gap-1.5 mt-2 pt-2 border-t border-[#C9A370]/45">
+    <!-- Mobile 2-Tab Switcher (< 640px) -->
+    <nav aria-label="Mobile Studio Navigation" class="sm:hidden grid grid-cols-2 gap-1.5 mt-2 pt-2 border-t border-[#C9A370]/45">
       <button type="button" id="mobileNavStudio" onclick="setStudioNavView('studio')" data-i18n="mobileNavStudio"
         class="mobile-nav-tab is-active">
         ✍️ Studio
@@ -122,59 +120,24 @@
         class="mobile-nav-tab">
         🎙️ Voices
       </button>
-      <button type="button" id="mobileNavDrafts" onclick="setStudioNavView('drafts')" data-i18n="mobileNavDrafts"
-        class="mobile-nav-tab">
-        📜 Drafts
-      </button>
     </nav>
   </header>
 
   <!-- ========================================================================= -->
-  <!-- MAIN WORKSPACE (Airy 3-Col Grid Letting Haveli & Books+Quill Shine!)      -->
+  <!-- MAIN WORKSPACE (Airy 2-Col Grid Letting Haveli & Books+Quill Shine!)      -->
   <!-- ========================================================================= -->
   <main id="studioViewRoot" data-nav-view="studio" class="mehfil-workspace-shell">
 
     <div id="studioMainGrid" class="mehfil-studio-grid">
 
       <!-- =================================================================== -->
-      <!-- LEFT COLUMN: Compact Recent Drafts (Leaves Bottom-Left Haveli OPEN) -->
-      <!-- =================================================================== -->
-      <aside id="recentDraftsAside" class="studio-card p-4 flex flex-col">
-        <div class="flex items-center justify-between gap-2">
-          <h2 data-i18n="recentDraftsTitle" class="font-serif-brand font-bold text-lg text-[#2B1B11] tracking-tight">Recent Drafts</h2>
-          <button type="button" onclick="startFreshDraft()" data-i18n="newDraftBtn" title="New blank draft"
-            class="min-h-[36px] px-2.5 py-1 rounded-md bg-[#FAF1DF]/70 hover:bg-[#FFFDF8] border border-[#C9A370]/75 text-[#8C3515] text-[11px] font-mono font-semibold cursor-pointer transition">
-            + New
-          </button>
-        </div>
-
-        <div class="ornate-divider" aria-hidden="true">
-          <svg width="16" height="10" viewBox="0 0 16 10" fill="currentColor"><path d="M8 0 L10 4 L16 5 L10 6 L8 10 L6 6 L0 5 L6 4 Z"/></svg>
-        </div>
-
-        <!-- Strictly 4 crisp draft rows on desktop so Haveli watermark below is 100% open -->
-        <div id="recentDraftsList" class="space-y-2">
-          <!-- Populated dynamically by renderRecentDrafts() -->
-        </div>
-      </aside>
-
-      <!-- =================================================================== -->
       <!-- CENTER COLUMN: Compact Poem Composer + Hinglish + Filigree Card     -->
       <!-- =================================================================== -->
       <section id="centerComposerCol" class="studio-card p-4 sm:p-5 flex flex-col gap-3 min-w-0">
 
-        <!-- Balanced Compact Composer Strip: View Tabs + Script Mode (Row 1) & Tools Toolbar (Row 2, 1-Row when wide) -->
+        <!-- Balanced Compact Composer Strip: Script Mode + Predictive Words / Keyboard / Clear -->
         <div class="composer-controls-strip">
           <div class="composer-primary-row">
-            <div class="manuscript-segmented" role="tablist" aria-label="Composer View">
-              <button type="button" role="tab" id="composerTabText" aria-selected="true" onclick="setComposerTab('text')" data-i18n="tabText" class="manuscript-tab-btn is-active">
-                Text
-              </button>
-              <button type="button" role="tab" id="composerTabHistory" aria-selected="false" onclick="setComposerTab('history')" data-i18n="tabHistory" class="manuscript-tab-btn">
-                History
-              </button>
-            </div>
-
             <div role="group" aria-label="Active Script Mode" class="script-mode-group">
               <button type="button" id="scriptModeBtnHindi" data-script-mode="hindi" aria-pressed="true" class="script-mode-btn">हिंदी</button>
               <button type="button" id="scriptModeBtnUrdu" data-script-mode="urdu" aria-pressed="false" class="script-mode-btn urdu-font">اردو</button>
@@ -192,6 +155,11 @@
               title="Toggle Hindi / Urdu Virtual Keyboard" class="script-kb-toggle-btn">
               <span aria-hidden="true">⌨️</span>
               <span>Keyboard</span>
+            </button>
+            <button type="button" id="composerClearBtn" onclick="clearInput()" data-i18n="clearBtn" title="Clear composer (with confirmation)"
+              class="script-kb-toggle-btn script-clear-btn">
+              <span aria-hidden="true">🗑️</span>
+              <span>Clear</span>
             </button>
           </div>
         </div>
@@ -213,6 +181,7 @@
               <button type="button" id="predictScrollLeftBtn" aria-label="Scroll options left" class="predict-scroll-arrow hidden">‹</button>
               <div id="predictScrollRail" class="predict-scroll-rail">
                 <span id="predictEmptyHint" class="predict-empty-hint">Click or select a word to listen</span>
+                <span id="predictMeaningNote" class="predict-meaning-note hidden"></span>
                 <div id="predictChipList" class="predict-chip-list" role="group" aria-label="Scrollable word and cadence options"></div>
               </div>
               <button type="button" id="predictScrollRightBtn" aria-label="Scroll options right" class="predict-scroll-arrow hidden">›</button>
@@ -317,12 +286,6 @@
           </div>
         </div>
 
-        <!-- PANEL 2: HISTORY (All Saved Drafts) -->
-        <div id="composerHistoryPanel" class="hidden flex flex-col gap-2">
-          <p data-i18n="historyPrompt" class="text-xs text-[#785D46] font-mono">Tap any saved draft below to restore it into the editor immediately:</p>
-          <div id="composerHistoryList" class="space-y-2 max-h-[280px] overflow-y-auto custom-scrollbar pr-1"></div>
-        </div>
-
         <!-- Slim, Responsive Recite & Sample Action Strip -->
         <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-0.5 w-full">
           <button id="sampleBtn" type="button" onclick="sampleRecitation()"
@@ -381,6 +344,7 @@
               oninput="onSeekComposerMiniAudio()" aria-label="Seek master recitation" class="composer-mini-seek">
           </div>
           <span id="composerMiniStateLabel" data-i18n="readyToRecite" class="composer-mini-status">Ready to recite</span>
+          <button type="button" id="composerMiniCloseBtn" onclick="hideInlineVoicePlayer()" aria-label="Close voice player" class="mehfil-seek-btn" title="Close">✕</button>
         </div>
 
         <audio id="quickSampleAudio" class="hidden" playsinline preload="none"></audio>
@@ -725,8 +689,8 @@
     <form id="addVoiceForm" method="post" class="p-4 sm:p-5 space-y-3 text-[#2B1B11]" novalidate>
       <div class="flex items-center justify-between pb-2 border-b border-[#C9A370] gap-2">
         <div>
-          <h2 id="addVoiceDialogTitle" class="text-sm sm:text-base font-bold font-serif-brand flex items-center gap-2"><span>🎙️</span> Add My Voice — HD Clone Studio</h2>
-          <p class="text-[11px] text-[#785D46] font-mono">Guided Hindi/Urdu teleprompter + 24kHz/44.1kHz Studio HD conditioning</p>
+          <h2 id="addVoiceDialogTitle" class="text-sm sm:text-base font-bold font-serif-brand flex items-center gap-2"><span>🎙️</span> Add My Voice — Dry Studio Setup</h2>
+          <p class="text-[11px] text-[#785D46] font-mono">Record 10–20s close to your mic in a soft room; leave 0.5s silence at start.</p>
         </div>
         <button type="button" onclick="closeAddVoiceDialog()" aria-label="Close Add Voice Dialog"
           class="min-h-[36px] min-w-[36px] px-2.5 py-1 rounded-lg bg-[#F4E6CC] border border-[#C9A370] text-[#785D46] text-xs font-mono cursor-pointer">✕</button>
@@ -794,7 +758,7 @@
             </div>
             <span id="cloneRecTimer" class="font-mono text-xs font-bold text-[#6D260C] w-12 text-right">00:00</span>
           </div>
-          <p id="cloneMicLevelHint" class="text-[11px] font-mono text-[#4C3525]">Speak 15–20 cm from mic in a quiet room (aim for 20–60s across cards).</p>
+          <p id="cloneMicLevelHint" class="text-[11px] font-mono text-[#4C3525]">Record 10–20s close to your mic in a soft room; leave 0.5s silence at start for clean auto-denoising.</p>
           <div class="flex items-center gap-2 flex-wrap">
             <button type="button" id="cloneRecBtn" aria-pressed="false"
               class="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer">
@@ -816,7 +780,7 @@
       <!-- Panel B: Upload Existing Audio Sample -->
       <div id="cloneSourceUploadPanel" class="hidden space-y-2">
         <div class="space-y-1">
-          <label for="addVoiceFile" class="block text-xs font-semibold">Reference Audio File (.wav, .mp3, .m4a, .ogg, .flac, .webm — max 25 MB) <span aria-hidden="true" class="text-[#8C3515]">*</span></label>
+          <label for="addVoiceFile" class="block text-xs font-semibold">Reference Audio File (.wav, .mp3, .m4a, .ogg, .flac, .webm — max 3.5 MB) <span aria-hidden="true" class="text-[#8C3515]">*</span></label>
           <input type="file" id="addVoiceFile" name="file" aria-describedby="addVoiceSourceError"
             accept=".mp3,.wav,.flac,.ogg,.m4a,.aac,.webm" class="w-full text-xs font-mono text-[#785D46] bg-[#FFFDF8] border border-[#C9A370] rounded-lg p-2">
         </div>
@@ -840,11 +804,21 @@
       </div>
 
       <div id="addVoiceQualityBox" class="hidden rounded-xl bg-[#FFFDF8] border border-[#C9A370] p-2.5 space-y-1"></div>
+      <div id="addVoiceAbCompareBox" class="hidden rounded-xl bg-[#F4E6CC]/75 border border-[#C9A370] p-2.5 space-y-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span class="text-[11px] font-mono font-bold text-[#6D260C]">A/B Noise Cleaning Check</span>
+          <div class="clone-ab-toggle-group" role="group" aria-label="Compare Original vs Cleaned Dry Voice">
+            <button type="button" id="cloneAbOrigBtn" class="clone-ab-btn">Listen Original</button>
+            <button type="button" id="cloneAbDryBtn" class="clone-ab-btn is-active">Listen Cleaned Dry</button>
+          </div>
+        </div>
+        <audio id="cloneAbPreviewAudio" controls playsinline preload="none" class="w-full h-8"></audio>
+      </div>
       <p id="addVoiceStatus" role="status" aria-live="polite" class="hidden text-xs font-mono text-[#8C3515]"></p>
 
       <div class="flex items-center justify-end gap-2 pt-2 border-t border-[#C9A370]">
         <button type="button" onclick="closeAddVoiceDialog()" class="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#F4E6CC] border border-[#C9A370] text-xs font-mono cursor-pointer">Close</button>
-        <button type="submit" id="addVoiceSubmitBtn" class="min-h-[38px] btn-amber-hero px-4 py-1.5 rounded-lg text-xs font-bold font-serif-brand cursor-pointer">Condition &amp; Save HD Voice</button>
+        <button type="submit" id="addVoiceSubmitBtn" class="min-h-[38px] btn-amber-hero px-4 py-1.5 rounded-lg text-xs font-bold font-serif-brand cursor-pointer">Clean &amp; Save Voice (24/7)</button>
       </div>
     </form>
   </dialog>
@@ -961,9 +935,9 @@
               <button type="button" id="bgPreset-midnight" onclick="setPostBackgroundTheme('midnight')" aria-pressed="false" class="post-bg-swatch px-2 py-0.5 rounded">🌧️ Midnight</button>
               <button type="button" id="bgPreset-mehfil" onclick="setPostBackgroundTheme('mehfil')" aria-pressed="false" class="post-bg-swatch px-2 py-0.5 rounded">🕯️ Mehfil</button>
             </div>
-            <label for="poetHandleInput" class="inline-flex items-center gap-1 text-[#4C3525]">
-              <span>✒️</span>
-              <input type="text" id="poetHandleInput" maxlength="48" autocomplete="username" placeholder="@handle or pen name" oninput="onPoetHandleChanged(this.value)"
+            <label for="poetHandleInput" class="inline-flex items-center gap-1.5 text-[#4C3525]">
+              <span class="font-bold">Pen Name:</span>
+              <input type="text" id="poetHandleInput" maxlength="40" autocomplete="nickname" placeholder="e.g. M4N15H" oninput="onPoetHandleChanged(this.value)"
                 class="w-32 px-2 py-0.5 rounded bg-[#FFFDF8] border border-[#C9A370] text-[11px] font-mono text-[#2B1B11] outline-none focus:border-[#8C3515]">
             </label>
           </div>
@@ -991,7 +965,7 @@
             </div>
             <label for="pubCoverWatermarkToggle" class="sm:col-span-4 min-h-[36px] px-2.5 py-1 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-[10px] font-mono text-[#4C3525] inline-flex items-center gap-1.5 cursor-pointer">
               <input type="checkbox" id="pubCoverWatermarkToggle" checked class="w-3.5 h-3.5 accent-[#8C3515]">
-              <span>Channel Handle</span>
+              <span>Show Pen Name</span>
             </label>
           </div>
 
@@ -1191,6 +1165,18 @@
         <div id="pubLearningInsights" class="hidden text-[10px] font-mono text-[#4C3525] bg-[#FFFDF8]/90 border border-[#C9A370] rounded-lg px-2.5 py-2 space-y-1"></div>
       </div>
 
+      <!-- Creator Websites (max 5: IG domain-only, full https links on WA/TG/FB/YT) -->
+      <div class="p-3 rounded-xl bg-[#F4E6CC]/65 border border-[#C9A370] space-y-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="min-w-0">
+            <div class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">🌐 Creator Websites (max 5)</div>
+            <div class="text-[9px] font-mono text-[#785D46]">Clean domain on IG · full clickable URL on WA, Telegram, FB &amp; YT (not shown on video)</div>
+          </div>
+          <button type="button" id="pubAddWebsiteBtn" class="pub-website-add-btn">+ Add Website</button>
+        </div>
+        <div id="pubWebsitesList" class="space-y-1.5"></div>
+      </div>
+
       <!-- Caption -->
       <div class="space-y-1">
         <div class="flex items-center justify-between gap-2">
@@ -1222,12 +1208,12 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=18.0"></script>
-  <script defer src="/static/voice_clone_studio.js?v=1.0"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=19.0"></script>
+  <script defer src="/static/voice_clone_studio.js?v=2.0"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
-  <script defer src="/static/editor_keyboard_ime.js?v=2.1"></script>
-  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=2.0"></script>
-  <script defer fetchpriority="low" src="/static/publish_ui.js?v=3.0"></script>
+  <script defer src="/static/editor_keyboard_ime.js?v=3.0"></script>
+  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=3.0"></script>
+  <script defer fetchpriority="low" src="/static/publish_ui.js?v=4.0"></script>
 </body>
 </html>

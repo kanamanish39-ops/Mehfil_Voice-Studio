@@ -133,6 +133,71 @@ def render_bold_cover_overlay(
     return out.getvalue()
 
 
+def get_poet_safe_zone_position(target_w: int, target_h: int, aspect_ratio: str = "9:16") -> Tuple[int, int, int]:
+    """
+    Computes 2026 platform-safe `(cx, y, font_size)` for the `— {poet_name}` watermark:
+      - `9:16` (1080x1920): clears bottom 440–480 px (`y <= H - 510 = 1410`) and right 120 px rail (`x = W // 2`, max width <= `W - 260`).
+      - Proportionally clears UI chrome on `3:4`, `16:9`, and `1:1`.
+    """
+    ratio = normalize_aspect_ratio(aspect_ratio)
+    if ratio == "9:16":
+        y = min(target_h - 510, int(round(target_h * 0.72)))
+        font_sz = max(24, int(round(target_w * 0.025)))
+    elif ratio == "3:4":
+        y = int(round(target_h * 0.80))
+        font_sz = max(22, int(round(target_w * 0.024)))
+    elif ratio == "16:9":
+        y = int(round(target_h * 0.85))
+        font_sz = max(22, int(round(target_h * 0.026)))
+    else:  # 1:1
+        y = int(round(target_h * 0.82))
+        font_sz = max(22, int(round(target_w * 0.024)))
+    return target_w // 2, y, font_sz
+
+
+def _stamp_poet_name_on_frame(
+    frame_path: Path,
+    *,
+    poet_name: str,
+    aspect_ratio: str,
+) -> None:
+    """
+    Subtly renders `— {poet_name}` inside the 2026 platform safe zone on a Cover or Poem PNG frame.
+    Never renders website URLs or descriptions.
+    """
+    clean_poet = re.sub(r"[\r\n\t]+", " ", str(poet_name or "")).strip().lstrip("—- ").strip()[:48]
+    if not clean_poet or not frame_path.is_file():
+        return
+    from PIL import ImageDraw, ImageFont, ImageStat
+
+    sig_text = f"— {clean_poet}"
+    with Image.open(str(frame_path)) as src_im:
+        base = src_im.convert("RGBA")
+        w, h = base.size
+        cx, y, font_sz = get_poet_safe_zone_position(w, h, aspect_ratio)
+
+        sample_box = base.crop((max(0, cx - 180), max(0, y - 28), min(w, cx + 180), min(h, y + 28))).convert("L")
+        mean_luma = float(ImageStat.Stat(sample_box).mean[0]) if sample_box.width > 0 and sample_box.height > 0 else 128.0
+        is_dark = mean_luma < 132.0
+
+        overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay)
+        font = ImageFont.load_default(size=font_sz) if hasattr(ImageFont, "load_default") else ImageFont.load_default()
+        fill_col = (255, 250, 240, 240) if is_dark else (76, 36, 16, 240)
+        stroke_col = (14, 9, 6, 225) if is_dark else (255, 250, 240, 225)
+        draw.text(
+            (cx, y),
+            sig_text,
+            fill=fill_col,
+            font=font,
+            anchor="mm",
+            stroke_width=2,
+            stroke_fill=stroke_col,
+        )
+        composited = Image.alpha_composite(base, overlay).convert("RGB")
+        composited.save(str(frame_path), format="PNG")
+
+
 def _sanitize_ffmpeg_color(accent_color: str | None) -> str:
     """Converts validated #RRGGBB hex into FFmpeg 0xRRGGBB literal (defaults to Sepia Rust)."""
     raw = (accent_color or "#9A3412").strip()
@@ -403,6 +468,7 @@ def export_reel_mp4(
     timeline: Optional[Dict[str, Any]] = None,
     audio_fallback_url: Optional[str] = None,
     aspect_ratio: str = "9:16",
+    poet_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Combines bright Frame-0 Cover, optional Intro Story Card, and Shayari Card
@@ -452,6 +518,13 @@ def export_reel_mp4(
             output_format="PNG",
             target_size=(target_w, target_h),
         )
+
+        clean_poet = re.sub(r"[\r\n\t]+", " ", str(poet_name or "")).strip().lstrip("—- ").strip()[:48]
+        if clean_poet:
+            # Stamp editable pen name strictly in 2026 safe zones on Cover & Poem frames ONLY (never Intro or URLs)
+            _stamp_poet_name_on_frame(shayari_path, poet_name=clean_poet, aspect_ratio=target_ratio)
+            _stamp_poet_name_on_frame(cover_path, poet_name=clean_poet, aspect_ratio=target_ratio)
+
         # Also write crisp sRGB EXIF-stripped JPEG for R2 cover_url upload
         with Image.open(str(cover_path)) as c_img:
             c_buf = io.BytesIO()

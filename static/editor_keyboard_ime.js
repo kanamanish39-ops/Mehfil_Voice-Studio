@@ -2217,6 +2217,81 @@
     return candidates.slice(0, MAX_OPTIONS);
   }
 
+  const dictLookupCache = new Map();
+  let dictLookupTimer = null;
+  let lastDictLookupKey = "";
+
+  function _mergeDictHitIntoPredictions(ctx, dictRes) {
+    if (!ctx || !dictRes || !dictRes.success) return [];
+    const targetScript = resolvePredictionTargetScript(ctx);
+    const base = buildPredictionsForContext(ctx);
+    const seen = new Set(base.map((p) => (targetScript === "hinglish" ? p.text.toLowerCase() : p.text)));
+    const extra = [];
+    const pushExtra = (txt, tag) => {
+      const clean = String(txt || "").trim();
+      if (!clean || clean === ctx.word) return;
+      if (!matchesStrictScript(clean, targetScript)) return;
+      const k = targetScript === "hinglish" ? clean.toLowerCase() : clean;
+      if (seen.has(k)) return;
+      seen.add(k);
+      extra.push({
+        text: clean,
+        tag,
+        learned: false,
+        triplet: {
+          hindi: dictRes.overrides?.["hi-IN"] || dictRes.canonical || clean,
+          spokenHindi: dictRes.overrides?.["hi-IN"] || dictRes.canonical || clean,
+          urdu: dictRes.overrides?.["ur-PK"] || "",
+          hinglish: dictRes.overrides?.["en-IN"] || "",
+        },
+        spokenHindi: dictRes.overrides?.["hi-IN"] || dictRes.canonical || clean,
+        meaning: String(dictRes.meaning || "").trim(),
+        overrides: dictRes.overrides || null,
+        script: targetScript,
+      });
+    };
+    const scriptKey = targetScript === "urdu" ? "ur-PK" : (targetScript === "hinglish" ? "en-IN" : "hi-IN");
+    if (dictRes.overrides && dictRes.overrides[scriptKey]) {
+      pushExtra(dictRes.overrides[scriptKey], dictRes.tier === "tier1_local" ? "✓ Dict" : "✦ Dict");
+    }
+    if (dictRes.canonical) {
+      pushExtra(dictRes.canonical, "✓ Correct");
+    }
+    if (Array.isArray(dictRes.variants)) {
+      dictRes.variants.slice(0, 3).forEach((v) => pushExtra(v, "Variant"));
+    }
+    return [...extra, ...base].slice(0, 8);
+  }
+
+  function _scheduleAsyncDictLookup(ctx, currentPreds) {
+    if (!ctx || !ctx.word || String(ctx.word).trim().length < 2) return;
+    const targetScript = resolvePredictionTargetScript(ctx);
+    const cacheKey = `${ctx.word.trim().toLowerCase()}|${targetScript}`;
+    if (dictLookupCache.has(cacheKey)) {
+      const cached = dictLookupCache.get(cacheKey);
+      ctx.dictMeaning = cached?.meaning || "";
+      return;
+    }
+    if (lastDictLookupKey === cacheKey) return;
+    lastDictLookupKey = cacheKey;
+    clearTimeout(dictLookupTimer);
+    dictLookupTimer = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/dictionary/lookup?word=${encodeURIComponent(ctx.word)}&script=${encodeURIComponent(targetScript)}`,
+          { method: "GET", credentials: "same-origin" }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        dictLookupCache.set(cacheKey, data);
+        if (!currentWordCtx || currentWordCtx.word !== ctx.word) return;
+        ctx.dictMeaning = data?.meaning || "";
+        const merged = _mergeDictHitIntoPredictions(ctx, data);
+        renderPredictionBar(ctx, merged.length ? merged : currentPreds);
+      } catch {}
+    }, 90);
+  }
+
   function applyPrediction(index) {
     const pick = currentPredictions[index];
     const ctx = currentWordCtx;
@@ -2255,6 +2330,44 @@
     } else if (typeof window.updateIntroWordMeter === "function") {
       window.updateIntroWordMeter();
     }
+
+    // Automatic Tri-Engine Cross-Voice Sync (reflected across all 21 voices + invalidates R2 cache)
+    try {
+      const syncPayload = {
+        word: ctx.word,
+        canonical: replacement,
+        script: expectedScript,
+        meaning: pick.meaning || ctx.dictMeaning || "",
+      };
+      if (pick.overrides && typeof pick.overrides === "object") {
+        syncPayload.overrides = pick.overrides;
+      } else if (pick.triplet) {
+        syncPayload.overrides = {
+          "hi-IN": pick.triplet.spokenHindi || pick.triplet.hindi || "",
+          "ur-PK": pick.triplet.urdu || "",
+          "en-IN": pick.triplet.hinglish || "",
+        };
+      }
+      fetch("/api/dictionary/sync-word", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(syncPayload),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data && data.success) {
+            if (Array.isArray(data.lexicon_entries) && window.MehfilPronunciationEngine?.mergeSyncedEntries) {
+              window.MehfilPronunciationEngine.mergeSyncedEntries(data.lexicon_entries);
+            }
+            if (typeof window.showFavToast === "function") {
+              window.showFavToast(data.message || "Synced spelling & pronunciation for all 21 voices", true);
+            }
+          }
+        })
+        .catch(() => {});
+    } catch {}
+
     announceStatus(`Replaced ${ctx.word} with ${replacement}`);
     refreshPredictionsForEditor(el);
   }
@@ -2314,6 +2427,17 @@
 
     currentWordCtx = ctx;
     currentPredictions = predictions || [];
+    const meaningNote = $("predictMeaningNote");
+    if (meaningNote) {
+      const mTxt = String(ctx.dictMeaning || "").trim();
+      if (mTxt) {
+        meaningNote.textContent = mTxt;
+        meaningNote.classList.remove("hidden");
+      } else {
+        meaningNote.textContent = "";
+        meaningNote.classList.add("hidden");
+      }
+    }
     if (hint) {
       if (currentPredictions.length === 0) {
         hint.textContent = ctx.isSpellingCorrect ? "✓ Spelling looks correct" : "No dictionary spelling fixes needed";
@@ -2400,7 +2524,17 @@
         return;
       }
     }
-    const preds = buildPredictionsForContext(ctx);
+    let preds = buildPredictionsForContext(ctx);
+    const targetScript = resolvePredictionTargetScript(ctx);
+    const cacheKey = `${ctx.word.trim().toLowerCase()}|${targetScript}`;
+    if (dictLookupCache.has(cacheKey)) {
+      const cached = dictLookupCache.get(cacheKey);
+      ctx.dictMeaning = cached?.meaning || "";
+      const merged = _mergeDictHitIntoPredictions(ctx, cached);
+      if (merged.length) preds = merged;
+    } else {
+      _scheduleAsyncDictLookup(ctx, preds);
+    }
     renderPredictionBar(ctx, preds);
   }
 

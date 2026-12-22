@@ -1136,7 +1136,11 @@ async def refresh_voices_cache() -> Dict[str, Any]:
     """Forces an immediate background Indian voice discovery and cache update."""
     return await get_all_voices(force_refresh=True)
 
-def resolve_voice_info(voice_id: str, voices_dict: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def resolve_voice_info(
+    voice_id: str,
+    voices_dict: Optional[Dict[str, Any]] = None,
+    extra_voices: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     """
     Resolves any voice ID or legacy alias into its full Indian voice metadata object.
     Defaults to Madhur ONLY when voice_id is empty; raises ValueError on unknown explicit IDs.
@@ -1145,6 +1149,11 @@ def resolve_voice_info(voice_id: str, voices_dict: Optional[Dict[str, Any]] = No
         return normalize_voice_metadata(CURATED_POETIC_METADATA["hi-IN-MadhurNeural"].copy())
 
     actual_id = LEGACY_VOICE_ALIASES.get(voice_id, voice_id)
+
+    if extra_voices:
+        for ev in extra_voices:
+            if isinstance(ev, dict) and str(ev.get("id") or "").strip() in (voice_id, actual_id):
+                return normalize_voice_metadata(ev.copy())
 
     if voices_dict and actual_id in voices_dict:
         return voices_dict[actual_id]
@@ -1197,6 +1206,7 @@ async def generate_voice_preview(
     emotion_intensity: str = "balanced",
     pitch_hz: int = 0,
     tempo: Optional[float] = None,
+    extra_voices: Optional[List[Dict[str, Any]]] = None,
     **kwargs
 ) -> Path:
     """
@@ -1246,7 +1256,7 @@ async def generate_voice_preview(
     except Exception as e:
         logger.debug(f"Clone preview lookup: {e}")
 
-    voice_meta = resolve_voice_info(voice_id)
+    voice_meta = resolve_voice_info(voice_id, extra_voices=extra_voices)
     engine = voice_meta.get("engine", "edge_tts")
     if engine in ("local_veena", "local_svara") and not _has_local_indic_runtime():
         voice_meta = resolve_local_indic_cloud_fallback(voice_meta)
@@ -1348,19 +1358,27 @@ async def generate_voice_preview(
     if is_cloned_voice:
         clone_rt = get_clone_runtime_status()
         if not clone_rt.get("can_synthesize_clones"):
-            raise ValueError(
-                "HD reference clip saved; configure local XTTS-v2/IndicF5 or CLONE_PROVIDER on Vercel to synthesize new text."
+            fb_id = str(prepare_meta.get("fallback_voice_id") or "").strip() or (
+                "hi-IN-SwaraNeural"
+                if str(prepare_meta.get("gender") or "").strip().lower().startswith("f")
+                else "hi-IN-MadhurNeural"
             )
-        using_xtts = True
-        prepare_meta["use_xtts"] = True
-        text_to_speak, _ = prepare_professional_reading(sample_spoken_in, prepare_meta, protected_terms=protected_prev)
-        raw_seg = await asyncio.to_thread(
-            synthesize_with_clone_router,
-            text=text_to_speak,
-            voice_meta=prepare_meta,
-            temperature=prosody.xtts_temp,
-            speed=prosody.xtts_speed,
-        )
+            prepare_meta["is_cloud_fallback"] = True
+            prepare_meta["engine"] = "edge_tts"
+            prepare_meta["synthesis_voice_id"] = fb_id
+            actual_voice = fb_id
+            logger.info("Clone GPU unavailable for preview '%s'; using calibrated 24/7 fallback -> %s", voice_id, fb_id)
+        else:
+            using_xtts = True
+            prepare_meta["use_xtts"] = True
+            text_to_speak, _ = prepare_professional_reading(sample_spoken_in, prepare_meta, protected_terms=protected_prev)
+            raw_seg = await asyncio.to_thread(
+                synthesize_with_clone_router,
+                text=text_to_speak,
+                voice_meta=prepare_meta,
+                temperature=prosody.xtts_temp,
+                speed=prosody.xtts_speed,
+            )
     elif engine in ("local_veena", "local_svara"):
         from backend.local_indic_tts import is_local_indic_tts_available, synthesize_with_local_indic_llm
 

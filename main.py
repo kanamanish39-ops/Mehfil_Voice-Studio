@@ -398,6 +398,7 @@ class ReelExportRequest(BaseModel):
     timeline: Optional[Dict[str, Any]] = None
     aspect_ratio: Optional[str] = "9:16"
     platform: Optional[str] = None
+    poet_name: Optional[str] = None
 
 
 class UserPreferencesRequest(BaseModel):
@@ -408,6 +409,21 @@ class UserPreferencesRequest(BaseModel):
     soundscape_volume: Optional[int] = None
     aspect_ratio: Optional[str] = None
     favorites: Optional[List[Dict[str, Any]]] = None
+    poet_name: Optional[str] = None
+    websites: Optional[List[Dict[str, str]]] = None
+
+
+class DictionaryListenRequest(BaseModel):
+    word: str
+    script: Optional[str] = "auto"
+
+
+class DictionarySyncRequest(BaseModel):
+    word: str
+    canonical: Optional[str] = None
+    script: Optional[str] = "auto"
+    overrides: Optional[Dict[str, str]] = None
+    meaning: Optional[str] = None
 
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def serve_index():
@@ -519,33 +535,99 @@ async def api_preview_soundscape(
         filename=f"preview_{bgm_path.name}"
     )
 
-def _filter_voices_for_request(voices: List[Dict[str, Any]], request: Request) -> List[Dict[str, Any]]:
+def _resolve_caller_uid_sync(request: Request, creator: Optional[Dict[str, Any]] = None) -> str:
+    if creator and creator.get("profile_id"):
+        return str(creator["profile_id"]).strip()
+    try:
+        sess = get_session(
+            request,
+            allow_yt_session=True,
+            allow_local_fallback=not is_production_auth_enforced(),
+        )
+        return str((sess or {}).get("profile_id") or "").strip()
+    except Exception:
+        return ""
+
+
+def _get_caller_custom_voices_sync(request: Request, creator: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    uid = _resolve_caller_uid_sync(request, creator=creator)
+    if not uid:
+        return []
+    try:
+        from backend.services.supabase_service import list_user_custom_voices
+        return list_user_custom_voices(uid) or []
+    except Exception:
+        return []
+
+
+def _get_caller_merged_lexicon_sync(
+    req_lexicon: Optional[List[Dict[str, Any]]],
+    request: Request,
+    creator: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    out = [dict(x) for x in (req_lexicon or []) if isinstance(x, dict)]
+    uid = _resolve_caller_uid_sync(request, creator=creator)
+    if not uid:
+        return out
+    try:
+        from backend.services.supabase_service import get_user_dictionary_syncs
+        sync_map = get_user_dictionary_syncs(uid)
+        seen = {str(x.get("word") or x.get("display") or "").strip().lower() for x in out}
+        for k, entry in sync_map.items():
+            if not isinstance(entry, dict):
+                continue
+            w = str(entry.get("word") or entry.get("display") or k or "").strip()
+            if w and w.lower() not in seen:
+                out.append(entry)
+                seen.add(w.lower())
+    except Exception:
+        pass
+    return out
+
+
+def _filter_voices_for_request(
+    voices: List[Dict[str, Any]],
+    request: Request,
+    extra_voices: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
     """Ensures owner-scoped uploaded voices are only returned to their authenticated owner."""
-    if not is_production_auth_enforced():
-        return voices
+    prod_enforced = is_production_auth_enforced()
     try:
         from backend.services.r2_storage import opaque_user_hash
-        session = get_session(request, allow_yt_session=True, allow_local_fallback=False)
+        session = get_session(request, allow_yt_session=True, allow_local_fallback=not prod_enforced)
         caller_hash = opaque_user_hash(session["profile_id"]) if session and session.get("profile_id") else ""
     except Exception:
         caller_hash = ""
-    filtered: List[Dict[str, Any]] = []
-    for v in voices:
-        v_owner = str(v.get("owner_hash") or "").strip()
-        if v.get("owner_scoped") and v_owner and v_owner != caller_hash:
+    merged: List[Dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for v in list(voices or []) + list(extra_voices or []):
+        if not isinstance(v, dict):
             continue
-        filtered.append(v)
-    return filtered
+        vid = str(v.get("id") or "").strip()
+        if not vid or vid in seen_ids:
+            continue
+        v_owner = str(v.get("owner_hash") or "").strip()
+        if prod_enforced and v.get("owner_scoped") and v_owner and v_owner != caller_hash:
+            continue
+        seen_ids.add(vid)
+        merged.append(v)
+    return merged
 
 
-def _assert_voice_owner_access(voice_id: Optional[str], request: Request, creator: Optional[Dict[str, Any]] = None) -> None:
+def _assert_voice_owner_access(
+    voice_id: Optional[str],
+    request: Request,
+    creator: Optional[Dict[str, Any]] = None,
+    extra_voices: Optional[List[Dict[str, Any]]] = None,
+) -> None:
     """Rejects cross-user access to another user's private uploaded voice clone."""
     if not voice_id or not is_production_auth_enforced():
         return
     try:
         from backend.voice_registry import resolve_voice_info
         from backend.services.r2_storage import opaque_user_hash
-        v_info = resolve_voice_info(voice_id)
+        c_extra = extra_voices if extra_voices is not None else _get_caller_custom_voices_sync(request, creator=creator)
+        v_info = resolve_voice_info(voice_id, extra_voices=c_extra)
         v_owner = str(v_info.get("owner_hash") or "").strip()
         if not v_info.get("owner_scoped") or not v_owner:
             return
@@ -568,7 +650,8 @@ def _assert_voice_owner_access(voice_id: Optional[str], request: Request, creato
 async def api_get_voices(request: Request):
     """Returns the complete searchable catalog of Indian neural voices with poetic metadata."""
     catalog = await get_all_voices(force_refresh=False)
-    voices = _filter_voices_for_request(list(catalog.get("voices", [])), request)
+    extra_custom = await asyncio.to_thread(_get_caller_custom_voices_sync, request)
+    voices = _filter_voices_for_request(list(catalog.get("voices", [])), request, extra_voices=extra_custom)
     return {
         "success": True,
         "last_updated": catalog.get("last_updated"),
@@ -650,17 +733,19 @@ def _parse_multipart_upload(content_type: str, body_bytes: bytes) -> tuple[dict[
 @app.post("/api/voices/upload")
 async def api_upload_custom_voice(request: Request):
     """
-    Uploads or records a user reference audio sample (.mp3/.wav/.flac/.ogg/.m4a/.aac/.webm <= 25 MB),
-    verifies speaker consent + magic bytes, runs Studio HD audio conditioning (24kHz + 44.1kHz WAV, ZERO ffprobe),
-    computes objective Recording Quality Score, stores under user-scoped paths (+ R2 `users/<hash>/voices/`),
-    and returns the updated catalog + quality metrics.
+    Uploads or records a user reference audio sample (<= 3.5 MB Vercel-safe),
+    runs CPU-only dry-vocal denoising (85Hz HPF, 50/100/150Hz hum notch, arnndn/afftdn,
+    48kHz -16 LUFS loudnorm), stores private stems under R2 `users/<hash>/voices/` +
+    Supabase persistence for 24/7 Vercel playback, and returns Original vs Dry A/B preview URLs.
     """
     assert_same_origin(request)
-    if is_production_auth_enforced():
-        creator = await asyncio.to_thread(require_owner, request)
-    else:
-        creator = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=True)
-
+    prod_enforced = is_production_auth_enforced()
+    creator = await asyncio.to_thread(
+        require_auth,
+        request,
+        allow_yt_session=True,
+        allow_local_fallback_in_dev=not prod_enforced,
+    )
     owner_uid = str((creator or {}).get("profile_id") or "local").strip() or "local"
 
     from backend.services.r2_storage import (
@@ -668,20 +753,23 @@ async def api_upload_custom_voice(request: Request):
         opaque_user_hash,
         upload_media_bytes,
     )
+    from backend.services.supabase_service import list_user_custom_voices, save_user_custom_voice
+    from backend.services.voice_sample_cleaner import MAX_VOICE_UPLOAD_BYTES, clean_voice_sample_dry
     from backend.voice_cloner import (
-        VOICES_DIR,
         AUDIO_EXTENSIONS,
         get_clone_runtime_status,
-        get_conditioned_voice_path,
-        scan_and_condition_voices,
-        load_manifest,
-        save_manifest,
         validate_audio_magic_bytes,
     )
+    import base64
+    import time
 
     content_len = request.headers.get("content-length")
-    if content_len and content_len.isdigit() and int(content_len) > 26 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="Audio sample exceeds 25 MB limit.")
+    if content_len and content_len.isdigit() and int(content_len) > MAX_VOICE_UPLOAD_BYTES + 262_144:
+        raise HTTPException(
+            status_code=400,
+            detail="Audio sample exceeds 3.5 MB upload limit for fast cloud cleaning. Keep recording ~10-20s.",
+            headers=NO_STORE_HEADERS,
+        )
 
     body_bytes = await request.body()
     fields, uploaded = _parse_multipart_upload(request.headers.get("content-type", ""), body_bytes)
@@ -702,7 +790,7 @@ async def api_upload_custom_voice(request: Request):
     if len(clean_title) < 2 or len(clean_title) > 40:
         raise HTTPException(status_code=400, detail="Voice name must be between 2 and 40 characters.")
 
-    slug = re.sub(r'[^a-z0-9_]+', '_', clean_title.lower()).strip('_')
+    slug = re.sub(r"[^a-z0-9_]+", "_", clean_title.lower()).strip("_")
     reserved = {"dhruv", "dhruv_indian_narrator", "jay", "jay_poetic_ai", "kabir", "kabir_dramatic_narrator", "madhur", "swara", "meera", "salman", "gul", "asad", "uzma", "prabhat", "rohan", "aarav", "ananya", "neerja"}
     if not slug or slug in reserved:
         raise HTTPException(status_code=400, detail="Please choose a unique custom voice name (cannot overwrite built-in studio actors).")
@@ -713,109 +801,178 @@ async def api_upload_custom_voice(request: Request):
 
     if len(raw_bytes) < 2048:
         raise HTTPException(status_code=400, detail="Uploaded audio file is too short or empty.")
-    if len(raw_bytes) > 25 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="Audio sample exceeds 25 MB limit.")
+    if len(raw_bytes) > MAX_VOICE_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Audio sample exceeds 3.5 MB limit ({len(raw_bytes) / (1024 * 1024):.2f} MB). Keep recording ~10-20s.",
+            headers=NO_STORE_HEADERS,
+        )
 
     magic_ok, magic_reason = validate_audio_magic_bytes(raw_bytes, ext)
     if not magic_ok:
         raise HTTPException(status_code=400, detail=f"Audio container check failed: {magic_reason}")
 
     owner_hash = opaque_user_hash(owner_uid)
-    user_voice_dir = VOICES_DIR / "users" / owner_hash
-    user_voice_dir.mkdir(parents=True, exist_ok=True)
-    target_path = user_voice_dir / f"{slug}{ext}"
-    manifest_id = "arjun-clipchamp" if "arjun" in slug else slug
-    try:
-        with open(target_path, "wb") as f_out:
-            f_out.write(raw_bytes)
+    ts_tag = int(time.time())
+    voice_id = f"custom_{owner_hash[:8]}_{slug}"[:64]
 
-        conditioned = scan_and_condition_voices(force_refresh=True)
-        resolved_id = manifest_id if manifest_id in conditioned else (slug if slug in conditioned else None)
-        if not resolved_id:
-            target_path.unlink(missing_ok=True)
-            raise HTTPException(status_code=400, detail="Could not decode or condition uploaded audio sample.")
+    try:
+        clean_res = await asyncio.to_thread(clean_voice_sample_dry, raw_bytes, ext=ext, filename=orig_filename)
+        dry_mp3_bytes: bytes = clean_res["dry_mp3_bytes"]
+        denoiser_used = str(clean_res.get("denoiser_used") or "afftdn")
+        duration_sec = float(clean_res.get("duration_sec") or 0.0)
+        estimated_pitch_offset = int(clean_res.get("estimated_pitch_offset") or 0)
+        quality_report = dict(clean_res.get("quality_report") or {})
+        quality_score = int(clean_res.get("quality_score") or quality_report.get("score") or 75)
 
         clean_gender = "Female" if str(gender).strip().lower().startswith("f") else "Male"
         lang_low = str(language).strip().lower()
         if "urdu" in lang_low:
             clean_lang, locale = "Urdu", "ur-IN"
+            fb_voice = "ur-PK-UzmaNeural" if clean_gender == "Female" else "ur-IN-SalmanNeural"
         elif "hinglish" in lang_low or "english" in lang_low:
             clean_lang, locale = "Hinglish", "en-IN"
+            fb_voice = "en-IN-NeerjaNeural" if clean_gender == "Female" else "en-IN-PrabhatNeural"
         else:
             clean_lang, locale = "Hindi", "hi-IN"
+            fb_voice = "hi-IN-SwaraNeural" if clean_gender == "Female" else "hi-IN-MadhurNeural"
 
-        r2_conditioned_url = ""
-        r2_raw_url = ""
-        if is_r2_configured():
-            try:
-                cond_wav = get_conditioned_voice_path(slug) or get_conditioned_voice_path(resolved_id)
-                if cond_wav and cond_wav.exists():
-                    r2_cond_key = f"users/{owner_hash}/voices/{slug}_hd.wav"
-                    r2_cond_res = upload_media_bytes(
-                        cond_wav.read_bytes(),
-                        key=r2_cond_key,
-                        content_type="audio/wav",
-                    )
-                    if isinstance(r2_cond_res, dict) and r2_cond_res.get("success") and r2_cond_res.get("public_https_ready") and r2_cond_res.get("url"):
-                        r2_conditioned_url = str(r2_cond_res["url"])
-                raw_mime = {
-                    ".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4",
-                    ".ogg": "audio/ogg", ".flac": "audio/flac", ".aac": "audio/aac", ".webm": "audio/webm",
-                }.get(ext, "application/octet-stream")
-                r2_raw_key = f"users/{owner_hash}/voices/{slug}_raw{ext}"
-                r2_raw_res = upload_media_bytes(raw_bytes, key=r2_raw_key, content_type=raw_mime)
-                if isinstance(r2_raw_res, dict) and r2_raw_res.get("success") and r2_raw_res.get("public_https_ready") and r2_raw_res.get("url"):
-                    r2_raw_url = str(r2_raw_res["url"])
-            except Exception as r2_exc:
-                print(f"[VOICE-UPLOAD-R2] Optional R2 staging skipped: {redact_sensitive_text(r2_exc)}")
+        orig_preview_bytes = clean_res.get("original_preview_bytes") or raw_bytes
+        orig_preview_mime = str(clean_res.get("original_preview_mime") or {
+            ".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4",
+            ".ogg": "audio/ogg", ".flac": "audio/flac", ".aac": "audio/aac", ".webm": "audio/webm",
+        }.get(ext, "audio/mpeg"))
+        r2_orig_ext = ".mp3" if orig_preview_mime == "audio/mpeg" else ext
+        r2_dry_key = f"users/{owner_hash}/voices/{slug}_{ts_tag}_dry.mp3"
+        r2_orig_key = f"users/{owner_hash}/voices/{slug}_{ts_tag}_orig{r2_orig_ext}"
+
+        dry_res = await asyncio.to_thread(
+            upload_media_bytes,
+            dry_mp3_bytes,
+            key=r2_dry_key,
+            content_type="audio/mpeg",
+        )
+        orig_res = await asyncio.to_thread(
+            upload_media_bytes,
+            orig_preview_bytes,
+            key=r2_orig_key,
+            content_type=orig_preview_mime,
+        )
+        cleaned_dry_url = str((dry_res or {}).get("url") or "").strip()
+        original_preview_url = str((orig_res or {}).get("url") or "").strip()
+        if len(dry_mp3_bytes) <= 1_400_000 and (not cleaned_dry_url or cleaned_dry_url.startswith("/exports/")):
+            cleaned_dry_url = f"data:audio/mpeg;base64,{base64.b64encode(dry_mp3_bytes).decode('ascii')}"
+        if len(orig_preview_bytes) <= 1_400_000 and (not original_preview_url or original_preview_url.startswith("/exports/")):
+            original_preview_url = f"data:{orig_preview_mime};base64,{base64.b64encode(orig_preview_bytes).decode('ascii')}"
 
         runtime_status = get_clone_runtime_status()
-        manifest = load_manifest()
-        quality_report: Dict[str, Any] = {}
-        if resolved_id in manifest:
-            is_arjun = (resolved_id == "arjun-clipchamp")
-            quality_report = dict(manifest[resolved_id].get("quality_report") or {})
-            manifest[resolved_id]["name"] = f"Arjun (अर्जुन) — Clipchamp Clone" if is_arjun else f"{clean_title} (My Voice Clone)"
-            manifest[resolved_id]["short_name"] = "Arjun" if is_arjun else clean_title
-            manifest[resolved_id]["display_name"] = f"Arjun (अर्जुन) — Clipchamp Voice Clone" if is_arjun else f"{clean_title} — HD Cloned Voice"
-            manifest[resolved_id]["group"] = "My Cloned Voices"
-            manifest[resolved_id]["gender"] = clean_gender
-            manifest[resolved_id]["language"] = clean_lang
-            manifest[resolved_id]["language_label"] = clean_lang
-            manifest[resolved_id]["languages"] = ["hindi", "hinglish"] if is_arjun else [clean_lang.lower()]
-            manifest[resolved_id]["locale"] = locale
-            manifest[resolved_id]["is_cloned"] = True
-            manifest[resolved_id]["owner_hash"] = owner_hash
-            manifest[resolved_id]["owner_scoped"] = not is_arjun
-            manifest[resolved_id]["consent_confirmed"] = True
-            if reference_transcript:
-                manifest[resolved_id]["reference_transcript"] = reference_transcript
-            if r2_conditioned_url:
-                manifest[resolved_id]["r2_conditioned_url"] = r2_conditioned_url
-            if r2_raw_url:
-                manifest[resolved_id]["r2_raw_url"] = r2_raw_url
-            manifest[resolved_id]["fallback_voice_id"] = "hi-IN-SwaraNeural" if clean_gender == "Female" else "hi-IN-MadhurNeural"
-            save_manifest(manifest)
-
-        catalog = await refresh_voices_cache()
-        created_voice = catalog.get("voices_dict", {}).get(resolved_id) or manifest.get(resolved_id)
-        voices_filtered = _filter_voices_for_request(list(catalog.get("voices", [])), request)
-        return {
-            "success": True,
-            "voice_id": resolved_id,
-            "voice": created_voice,
-            "quality_score": quality_report.get("score", (created_voice or {}).get("quality_score", 0)),
+        pitch_calibrated = max(-4, min(4, estimated_pitch_offset))
+        timbre_prof = "Custom Studio Soft Female" if clean_gender == "Female" else "Custom Studio Rich Baritone"
+        created_voice: Dict[str, Any] = {
+            "id": voice_id,
+            "name": f"{clean_title} (My Voice)",
+            "short_name": clean_title,
+            "display_name": f"{clean_title} — Dry Studio Custom Voice",
+            "group": "My Cloned Voices",
+            "gender": clean_gender,
+            "language": clean_lang,
+            "language_label": clean_lang,
+            "languages": [clean_lang.lower()],
+            "locale": locale,
+            "engine": "edge_tts" if not runtime_status.get("can_synthesize_clones") else "cloned",
+            "synthesis_voice_id": fb_voice,
+            "fallback_voice_id": fb_voice,
+            "is_cloned": True,
+            "is_custom_voice": True,
+            "is_cloud_fallback": not runtime_status.get("can_synthesize_clones"),
+            "pitch_offset": pitch_calibrated,
+            "rate_offset": -2,
+            "timbre_profile": timbre_prof,
+            "owner_hash": owner_hash,
+            "owner_scoped": True,
+            "consent_confirmed": True,
+            "reference_transcript": reference_transcript,
+            "r2_conditioned_url": cleaned_dry_url if cleaned_dry_url.startswith("http") else "",
+            "r2_raw_url": original_preview_url if original_preview_url.startswith("http") else "",
+            "r2_dry_key": r2_dry_key if is_r2_configured() else "",
+            "r2_orig_key": r2_orig_key if is_r2_configured() else "",
+            "cleaned_dry_url": cleaned_dry_url,
+            "original_preview_url": original_preview_url,
+            "denoiser_used": denoiser_used,
+            "duration_sec": duration_sec,
+            "estimated_pitch_offset": estimated_pitch_offset,
+            "quality_score": quality_score,
             "quality_report": quality_report,
-            "r2_conditioned_url": r2_conditioned_url,
-            "clone_runtime": runtime_status,
-            "message": f"HD voice clone '{clean_title}' conditioned and saved!",
-            "voices": voices_filtered,
+            "badge": "STUDIO DRY • 24/7",
         }
+        await asyncio.to_thread(save_user_custom_voice, owner_uid, created_voice)
+
+        catalog = await get_all_voices(force_refresh=False)
+        extra_custom = await asyncio.to_thread(list_user_custom_voices, owner_uid)
+        voices_filtered = _filter_voices_for_request(list(catalog.get("voices", [])), request, extra_voices=extra_custom)
+        return JSONResponse(
+            {
+                "success": True,
+                "voice_id": voice_id,
+                "voice": created_voice,
+                "quality_score": quality_score,
+                "quality_report": quality_report,
+                "denoiser_used": denoiser_used,
+                "duration_sec": duration_sec,
+                "estimated_pitch_offset": estimated_pitch_offset,
+                "r2_conditioned_url": created_voice["r2_conditioned_url"],
+                "cleaned_dry_url": cleaned_dry_url,
+                "original_preview_url": original_preview_url,
+                "clone_runtime": runtime_status,
+                "message": f"Custom voice '{clean_title}' cleaned ({denoiser_used}) and saved for 24/7 recitation!",
+                "voices": voices_filtered,
+            },
+            headers=NO_STORE_HEADERS,
+        )
     except HTTPException:
         raise
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
     except Exception as e:
-        target_path.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail=f"Voice upload failed: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
+
+
+@app.delete("/api/voices/custom/{voice_id}")
+async def api_delete_custom_voice(voice_id: str, request: Request):
+    """Deletes caller's custom voice from Supabase/R2/local store and returns updated catalog."""
+    assert_same_origin(request)
+    prod_enforced = is_production_auth_enforced()
+    creator = await asyncio.to_thread(
+        require_auth,
+        request,
+        allow_yt_session=True,
+        allow_local_fallback_in_dev=not prod_enforced,
+    )
+    owner_uid = str((creator or {}).get("profile_id") or "local").strip() or "local"
+
+    from backend.services.r2_storage import delete_media_by_key
+    from backend.services.supabase_service import delete_user_custom_voice, list_user_custom_voices
+
+    removed = await asyncio.to_thread(delete_user_custom_voice, owner_uid, voice_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Custom voice not found or not owned by caller.", headers=NO_STORE_HEADERS)
+
+    for rk in (removed.get("r2_dry_key"), removed.get("r2_orig_key")):
+        if rk:
+            await asyncio.to_thread(delete_media_by_key, str(rk))
+
+    catalog = await get_all_voices(force_refresh=False)
+    extra_custom = await asyncio.to_thread(list_user_custom_voices, owner_uid)
+    voices_filtered = _filter_voices_for_request(list(catalog.get("voices", [])), request, extra_voices=extra_custom)
+    return JSONResponse(
+        {
+            "success": True,
+            "deleted_voice_id": voice_id,
+            "voices": voices_filtered,
+            "message": "Custom voice deleted.",
+        },
+        headers=NO_STORE_HEADERS,
+    )
 
 async def _serve_cached_voice_preview(
     request: Request,
@@ -826,11 +983,12 @@ async def _serve_cached_voice_preview(
     pitch_hz: int = 0,
     tempo: Optional[float] = None,
 ) -> Response:
+    extra_custom_voices = await asyncio.to_thread(_get_caller_custom_voices_sync, request)
     is_kavya = _is_locked_kavya_voice(voice_id)
     if is_kavya:
         await asyncio.to_thread(require_kavya_access, request)
     else:
-        _assert_voice_owner_access(voice_id, request)
+        _assert_voice_owner_access(voice_id, request, extra_voices=extra_custom_voices)
 
     from backend.emotion_engine import get_emotion_sample_line
     from backend.pitch_delivery import clamp_pitch_hz, clamp_tempo
@@ -850,7 +1008,7 @@ async def _serve_cached_voice_preview(
     is_restricted = is_kavya
 
     try:
-        v_meta = resolve_voice_info(voice_id)
+        v_meta = resolve_voice_info(voice_id, extra_voices=extra_custom_voices)
         eng = str(v_meta.get("engine") or "")
         is_owner_scoped = bool(v_meta.get("owner_scoped"))
         is_restricted = is_kavya or is_owner_scoped
@@ -900,6 +1058,7 @@ async def _serve_cached_voice_preview(
         preview_kwargs: Dict[str, Any] = {
             "emotion": safe_emo,
             "emotion_intensity": safe_int,
+            "extra_voices": extra_custom_voices,
         }
         if safe_pitch_hz != 0:
             preview_kwargs["pitch_hz"] = safe_pitch_hz
@@ -1074,21 +1233,23 @@ async def _execute_recitation(
     else:
         creator = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=True)
 
+    extra_custom_voices = await asyncio.to_thread(_get_caller_custom_voices_sync, request, creator=creator)
     if _is_locked_kavya_voice(req.voice):
         await asyncio.to_thread(require_kavya_access, request, creator=creator)
     else:
-        _assert_voice_owner_access(req.voice, request, creator=creator)
+        _assert_voice_owner_access(req.voice, request, creator=creator, extra_voices=extra_custom_voices)
 
     intro_cfg = req.intro_story
     use_dual_intro = bool(intro_cfg and intro_cfg.enabled and (intro_cfg.text or "").strip())
     unified_voice = (req.voice or "hi-IN-MadhurNeural").strip() or "hi-IN-MadhurNeural"
+    merged_lexicon = await asyncio.to_thread(_get_caller_merged_lexicon_sync, req.pronunciation_lexicon, request, creator=creator)
 
     # Pre-synthesis pronunciation correction layer (never mutates visible poem, subtitles, or Reel text)
     from backend.pronunciation_engine import apply_pronunciation_rules
     pron_res = apply_pronunciation_rules(
         display_text=raw_script,
         voice_id=unified_voice,
-        lexicon_entries=req.pronunciation_lexicon,
+        lexicon_entries=merged_lexicon,
         provider="plain",
         include_curated_defaults=True,
     )
@@ -1137,7 +1298,7 @@ async def _execute_recitation(
 
     runtime_mode = req.engine or "edge_tts"
     try:
-        v_meta = resolve_voice_info(unified_voice)
+        v_meta = resolve_voice_info(unified_voice, extra_voices=extra_custom_voices)
         v_eng = str(v_meta.get("engine") or "")
         if v_eng in ("local_veena", "local_svara"):
             runtime_mode = "gpu" if _has_local_indic_runtime() else "cloud_fallback"
@@ -1169,7 +1330,7 @@ async def _execute_recitation(
 
     master_mp3_key = master_meta_key = dry_meta_key = master_sha = dry_sha = ""
     if want_cache:
-        lex_fp = compute_lexicon_fingerprint(req.pronunciation_lexicon)
+        lex_fp = compute_lexicon_fingerprint(merged_lexicon)
         dsp_fp = get_dsp_version_fingerprint()
         u_hash = opaque_user_hash(uid_for_r2)
         cache_common: Dict[str, Any] = {
@@ -1313,11 +1474,12 @@ async def _execute_recitation(
                     source_script=effective_source_script,
                     script_mode=req.script_mode,
                     protected_terms=protected_pron_terms,
-                    pronunciation_lexicon=req.pronunciation_lexicon,
+                    pronunciation_lexicon=merged_lexicon,
                     content_mode=req_content_mode,
                     auto_emotional_flow=eff_flow,
                     voice_role=eff_role,
                     capture_dry_stem=want_cache,
+                    extra_voices=extra_custom_voices,
                 )
             else:
                 output_path, duration_sec, file_size, playback_meta = await synthesize_shayari_pipeline(
@@ -1343,11 +1505,12 @@ async def _execute_recitation(
                     source_script=effective_source_script,
                     script_mode=req.script_mode,
                     protected_terms=protected_pron_terms,
-                    pronunciation_lexicon=req.pronunciation_lexicon,
+                    pronunciation_lexicon=merged_lexicon,
                     content_mode=req_content_mode,
                     auto_emotional_flow=eff_flow,
                     voice_role=eff_role,
                     capture_dry_stem=want_cache,
+                    extra_voices=extra_custom_voices,
                 )
             dry_stem_segment = playback_meta.pop("_dry_stem_segment", None)
 
@@ -1495,13 +1658,14 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request,
     """
     assert_same_origin(request)
     v_id = req.voice_id or req.voice or "hi-IN-MadhurNeural"
+    extra_custom_voices = await asyncio.to_thread(_get_caller_custom_voices_sync, request)
     if _is_locked_kavya_voice(v_id):
         await asyncio.to_thread(require_kavya_access, request)
     elif is_production_auth_enforced():
         creator_prev = await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
-        _assert_voice_owner_access(v_id, request, creator=creator_prev)
+        _assert_voice_owner_access(v_id, request, creator=creator_prev, extra_voices=extra_custom_voices)
     else:
-        _assert_voice_owner_access(v_id, request)
+        _assert_voice_owner_access(v_id, request, extra_voices=extra_custom_voices)
 
     from backend.voice_registry import _has_local_indic_runtime, resolve_voice_info, resolve_local_indic_cloud_fallback
     from backend.voice_profiles import apply_voice_profile_acoustic_signature, get_voice_acoustic_profile
@@ -1521,7 +1685,8 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request,
     import io
     import unicodedata
 
-    v_info = resolve_voice_info(v_id)
+    merged_word_lexicon = await asyncio.to_thread(_get_caller_merged_lexicon_sync, req.pronunciation_lexicon, request)
+    v_info = resolve_voice_info(v_id, extra_voices=extra_custom_voices)
     v_eng = str(v_info.get("engine") or "")
     if v_eng in ("local_veena", "local_svara") and not _has_local_indic_runtime():
         v_info = resolve_local_indic_cloud_fallback(v_info)
@@ -1560,7 +1725,7 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request,
         pron_res = apply_pronunciation_rules(
             display_text=source_for_rules,
             voice_id=v_id,
-            lexicon_entries=req.pronunciation_lexicon,
+            lexicon_entries=merged_word_lexicon,
             provider="plain",
             include_curated_defaults=True,
             forced_mode=forced_mode,
@@ -1671,7 +1836,7 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request,
         pitch=effective_pitch,
         pitch_hz=effective_pitch,
         script=str(v_info.get("locale") or "hi-IN"),
-        lexicon_entries=None if is_raw_baseline else req.pronunciation_lexicon,
+        lexicon_entries=None if is_raw_baseline else merged_word_lexicon,
     )
 
     if is_r2_configured() and word_cache_key:
@@ -1716,20 +1881,33 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request,
 
             clone_rt = get_clone_runtime_status()
             if not clone_rt.get("can_synthesize_clones"):
-                raise HTTPException(
-                    status_code=400,
-                    detail="HD reference clip saved; live cloned word synthesis requires local GPU mode or CLONE_PROVIDER configured.",
+                fb_voice = str(v_info.get("fallback_voice_id") or "").strip() or (
+                    "hi-IN-SwaraNeural" if str(v_info.get("gender") or "").lower().startswith("f") else "hi-IN-MadhurNeural"
                 )
-            x_meta = {**v_info, "use_xtts": True}
-            prepared_text = _prepare_text_for_target_voice(text_to_speak, x_meta)
-            phrase_seg = await asyncio.to_thread(
-                synthesize_with_clone_router,
-                text=prepared_text,
-                voice_meta=x_meta,
-                temperature=base_prosody.xtts_temp,
-                speed=max(0.75, min(1.35, base_prosody.xtts_speed * effective_speed)),
-            )
-            phrase_seg = phrase_seg.set_frame_rate(44100).set_channels(1)
+                v_info = {**v_info, "is_cloud_fallback": True, "engine": "edge_tts", "synthesis_voice_id": fb_voice}
+                prepared_text = _prepare_text_for_target_voice(text_to_speak, v_info)
+                phrase_seg = await synthesize_phrase_edge_tts(
+                    text=prepared_text,
+                    voice=fb_voice,
+                    rate_str=rate_str,
+                    pitch_str=pitch_str,
+                    volume_str=vol_str,
+                    source_text=display_word or text_to_speak,
+                )
+                if abs(residual_atempo - 1.0) >= 0.03:
+                    phrase_seg = apply_clean_atempo(phrase_seg, residual_atempo)
+                    applied_atempo = residual_atempo
+            else:
+                x_meta = {**v_info, "use_xtts": True}
+                prepared_text = _prepare_text_for_target_voice(text_to_speak, x_meta)
+                phrase_seg = await asyncio.to_thread(
+                    synthesize_with_clone_router,
+                    text=prepared_text,
+                    voice_meta=x_meta,
+                    temperature=base_prosody.xtts_temp,
+                    speed=max(0.75, min(1.35, base_prosody.xtts_speed * effective_speed)),
+                )
+                phrase_seg = phrase_seg.set_frame_rate(44100).set_channels(1)
         elif v_eng in ("local_veena", "local_svara"):
             from backend.local_indic_tts import is_local_indic_tts_available, synthesize_with_local_indic_llm
             if is_local_indic_tts_available():
@@ -1849,6 +2027,148 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request,
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Word preview failed: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
+
+
+@app.get("/api/dictionary/lookup")
+async def api_dictionary_lookup(
+    word: str = Query(..., min_length=1, max_length=120),
+    script: str = Query("auto", max_length=24),
+):
+    """2-tier fast dictionary lookup (<50ms local lexicon -> cached Gemini fallback)."""
+    from backend.services.dictionary_service import lookup_dictionary_word
+
+    res = await asyncio.to_thread(lookup_dictionary_word, word, script=script)
+    return JSONResponse(res, headers=NO_STORE_HEADERS)
+
+
+@app.post("/api/dictionary/listen")
+async def api_dictionary_listen(req: DictionaryListenRequest, request: Request):
+    """Standalone neutral pronunciation preview strictly for canonical dictionary listening."""
+    assert_same_origin(request)
+    if is_production_auth_enforced():
+        await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
+
+    from backend.services.dictionary_service import lookup_dictionary_word
+    from backend.tts_engine import synthesize_phrase_edge_tts, apply_universal_crisp_warmth_dsp
+    from backend.services.r2_audio_cache import (
+        build_audio_cache_key,
+        r2_cache_get_bytes,
+        r2_cache_put_bytes,
+    )
+    from backend.services.r2_storage import is_r2_configured
+    import base64
+    import io
+
+    clean_word = str(req.word or "").strip()[:120]
+    if not clean_word:
+        raise HTTPException(status_code=400, detail="Word is required.", headers=NO_STORE_HEADERS)
+
+    info = await asyncio.to_thread(lookup_dictionary_word, clean_word, script=req.script or "auto")
+    canonical = str(info.get("canonical") or clean_word).strip()
+    sc = str(info.get("script") or "hi-IN")
+    if sc == "ur-PK":
+        neutral_voice = "ur-PK-UzmaNeural"
+    elif sc == "en-IN":
+        neutral_voice = "en-IN-NeerjaNeural"
+    else:
+        neutral_voice = "hi-IN-SwaraNeural"
+
+    cache_key, _, _ = build_audio_cache_key(
+        "word",
+        voice_id=neutral_voice,
+        owner_scoped=False,
+        runtime_mode="edge_tts_dict_neutral",
+        word=clean_word,
+        spoken_override=canonical,
+        is_raw=False,
+        script=sc,
+        tempo=0.92,
+        pitch=0,
+        pitch_hz=0,
+    )
+    if is_r2_configured() and cache_key:
+        cached = await asyncio.to_thread(r2_cache_get_bytes, cache_key)
+        if cached:
+            return JSONResponse(
+                {
+                    "success": True,
+                    "word": clean_word,
+                    "canonical": canonical,
+                    "script": sc,
+                    "voice_used": neutral_voice,
+                    "audio_data_url": f"data:audio/mpeg;base64,{base64.b64encode(cached).decode('ascii')}",
+                    "cache_hit": True,
+                },
+                headers=NO_STORE_HEADERS,
+            )
+
+    seg = await synthesize_phrase_edge_tts(
+        text=canonical,
+        voice=neutral_voice,
+        rate_str="-8%",
+        pitch_str="+0Hz",
+        volume_str="+0%",
+        source_text=canonical,
+    )
+    seg, _, _ = apply_universal_crisp_warmth_dsp(seg, voice_meta={"locale": sc, "gender": "Female"}, pitch_hz=0)
+    buf = io.BytesIO()
+    seg.export(buf, format="mp3", bitrate="192k")
+    mp3_bytes = buf.getvalue()
+    if is_r2_configured() and cache_key and mp3_bytes:
+        await asyncio.to_thread(r2_cache_put_bytes, cache_key, mp3_bytes, content_type="audio/mpeg")
+    return JSONResponse(
+        {
+            "success": True,
+            "word": clean_word,
+            "canonical": canonical,
+            "script": sc,
+            "voice_used": neutral_voice,
+            "audio_data_url": f"data:audio/mpeg;base64,{base64.b64encode(mp3_bytes).decode('ascii')}",
+            "cache_hit": False,
+        },
+        headers=NO_STORE_HEADERS,
+    )
+
+
+@app.post("/api/dictionary/sync-word")
+async def api_dictionary_sync_word(req: DictionarySyncRequest, request: Request):
+    """Commits verified canonical spelling + script-isolated tri-engine overrides for all 21 voices (user-scoped)."""
+    assert_same_origin(request)
+    prod_enforced = is_production_auth_enforced()
+    creator = await asyncio.to_thread(
+        require_auth,
+        request,
+        allow_yt_session=True,
+        allow_local_fallback_in_dev=not prod_enforced,
+    )
+    uid = str((creator or {}).get("profile_id") or "local").strip() or "local"
+
+    from backend.services.dictionary_service import build_tri_engine_sync_entry
+    from backend.services.supabase_service import save_user_dictionary_sync
+
+    clean_word = str(req.word or "").strip()[:120]
+    if not clean_word:
+        raise HTTPException(status_code=400, detail="Word is required.", headers=NO_STORE_HEADERS)
+
+    entry = await asyncio.to_thread(
+        build_tri_engine_sync_entry,
+        word=clean_word,
+        canonical=req.canonical,
+        script=req.script or "auto",
+        overrides=req.overrides,
+        meaning=req.meaning,
+    )
+    sync_map = await asyncio.to_thread(save_user_dictionary_sync, uid, clean_word, entry)
+    return JSONResponse(
+        {
+            "success": True,
+            "word": clean_word,
+            "entry": entry,
+            "lexicon_entries": list(sync_map.values()),
+            "message": "Synced spelling & pronunciation for all 21 voices",
+        },
+        headers=NO_STORE_HEADERS,
+    )
 
 
 @app.get("/api/pronunciation/reference")
@@ -2131,6 +2451,7 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
             timeline=req.timeline,
             audio_fallback_url=fb_audio_url,
             aspect_ratio=resolved_ratio,
+            poet_name=req.poet_name,
         )
         if quota_info and quota_info.get("quota") and isinstance(res, dict):
             res["daily_usage"] = quota_info["quota"]

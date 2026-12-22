@@ -153,6 +153,7 @@ def _build_rule_table(
 ) -> List[Dict[str, Any]]:
     vid = str(voice_id or "").strip()
     urdu_voice = _is_urdu_voice(vid)
+    engine_group = resolve_engine_group(vid)
     norm_forced_mode = forced_mode if forced_mode in VALID_MODES else None
 
     best_by_key: Dict[str, Dict[str, Any]] = {}
@@ -201,6 +202,18 @@ def _build_rule_table(
             per_voice_modes = raw_entry.get("perVoiceModes")
             voice_mode = _nfc(per_voice_modes.get(vid, "")) if (isinstance(per_voice_modes, dict) and vid) else ""
 
+            per_engine = raw_entry.get("perEngineOverrides")
+            engine_override = ""
+            if isinstance(per_engine, dict):
+                eg_key = "hi-IN" if engine_group in ("local-veena", "local-clone") and not urdu_voice else engine_group
+                engine_override = _nfc(per_engine.get(engine_group) or per_engine.get(eg_key) or "")
+                # Strict script isolation: zero Devanagari/Latin bleeding across engine groups
+                if engine_group == "ur-PK" and (_is_devanagari(engine_override) or not _is_urdu_script(engine_override)):
+                    engine_override = _nfc(raw_entry.get("urdu") or "") if _is_urdu_script(str(raw_entry.get("urdu") or "")) else ""
+                elif engine_group == "en-IN" and (_is_devanagari(engine_override) or _is_urdu_script(engine_override)):
+                    cand_en = _nfc(raw_entry.get("hinglish") or "")
+                    engine_override = cand_en if _is_latin_only(cand_en) else ""
+
             global_mode = _nfc(raw_entry.get("pronunciationMode") or raw_entry.get("mode") or "")
             eff_mode = voice_mode or global_mode or "nuqta"
             if eff_mode not in VALID_MODES:
@@ -218,6 +231,7 @@ def _build_rule_table(
             is_user_taught = bool(
                 voice_override
                 or voice_mode
+                or engine_override
                 or raw_entry.get("pronunciationTaught")
                 or raw_entry.get("learned")
                 or (global_mode and global_mode != "nuqta")
@@ -225,7 +239,7 @@ def _build_rule_table(
             )
 
             if voice_override or voice_mode:
-                sp = voice_override or global_spoken or _nfc(raw_entry.get("hindi", ""))
+                sp = voice_override or engine_override or global_spoken or _nfc(raw_entry.get("hindi", ""))
                 for k in keys:
                     register(
                         k,
@@ -248,9 +262,23 @@ def _build_rule_table(
                         ipa=ipa_str,
                         soft_breath_after=soft_breath,
                     )
+            elif engine_override:
+                for k in keys:
+                    register(
+                        k,
+                        engine_override,
+                        f"user_engine_{engine_group}",
+                        2,
+                        mode="nuqta" if eff_mode == "ipa" else eff_mode,
+                        syllable_fallback=syl_fb,
+                        ipa="",
+                        soft_breath_after=soft_breath,
+                    )
             elif global_spoken and is_user_taught:
                 for k in keys:
-                    if urdu_voice and _is_urdu_script(k) and _is_devanagari(global_spoken) and not raw_entry.get("pronunciationTaught"):
+                    if urdu_voice and (_is_devanagari(global_spoken) or _is_latin_only(global_spoken)):
+                        continue
+                    if engine_group == "en-IN" and (_is_devanagari(global_spoken) or _is_urdu_script(global_spoken)):
                         continue
                     register(
                         k,
@@ -276,7 +304,6 @@ def _build_rule_table(
                         )
 
     # 3: Engine-scoped approved Gemini Coach rules (strictly isolated by engine_group — zero cross-script bleed)
-    engine_group = resolve_engine_group(vid)
     try:
         from backend.universal_phonetics import load_engine_scoped_fixes
         scoped_rules = load_engine_scoped_fixes(engine_group)

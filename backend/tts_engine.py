@@ -1541,6 +1541,7 @@ async def synthesize_shayari_pipeline(
     skip_self_learning: bool = False,
     auto_emotional_flow: bool = False,
     voice_role: Optional[str] = None,
+    extra_voices: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Pure Neural Shayari Recitation Pipeline:
@@ -1555,7 +1556,7 @@ async def synthesize_shayari_pipeline(
     from backend.voice_cloner import get_clone_runtime_status, is_coqui_xtts_available
 
     preset = get_emotion_profile(emotion_key)
-    voice_info = resolve_voice_info(voice_key)
+    voice_info = resolve_voice_info(voice_key, extra_voices=extra_voices)
     eq_voice_info = dict(voice_info)
     synth_voice_info = dict(voice_info)
 
@@ -1747,22 +1748,46 @@ async def synthesize_shayari_pipeline(
         )
         if is_cloned_req:
             clone_rt = get_clone_runtime_status()
-            if not clone_rt.get("can_synthesize_clones"):
-                raise ValueError(
-                    "Voice profile & HD sample are saved, but live clone synthesis requires local GPU mode "
-                    "(XTTS-v2 / IndicF5 / Chatterbox) or CLONE_PROVIDER (elevenlabs | cartesia | remote_gpu) configured."
+            if clone_rt.get("can_synthesize_clones"):
+                using_xtts = True
+                clone_eng = (
+                    "XTTS-v2-Clone"
+                    if clone_rt.get("local_xtts")
+                    else (clone_rt.get("local_fallback_engine") or clone_rt.get("cloud_provider") or "cloud_clone")
                 )
-            using_xtts = True
-            clone_eng = (
-                "XTTS-v2-Clone"
-                if clone_rt.get("local_xtts")
-                else (clone_rt.get("local_fallback_engine") or clone_rt.get("cloud_provider") or "cloud_clone")
-            )
-            actual_voice = clone_eng
-            effective_engine_log = clone_eng
-            locale = voice_info.get("locale", "hi-IN")
-            synth_voice_info.update({"use_xtts": True, "engine": clone_eng, "compiler": "xtts_v2"})
-            script_routing = f"Compiler A • HD Voice Clone ({clone_eng})"
+                actual_voice = clone_eng
+                effective_engine_log = clone_eng
+                locale = voice_info.get("locale", "hi-IN")
+                synth_voice_info.update({"use_xtts": True, "engine": clone_eng, "compiler": "xtts_v2"})
+                script_routing = f"Compiler A • HD Voice Clone ({clone_eng})"
+            else:
+                # Calibrated 24/7 Vercel CPU-only fallback: synthesize smoothly using the custom voice's
+                # gender/language-matched neural profile + estimated pitch trim (PC OFF ready).
+                fb_id = str(voice_info.get("fallback_voice_id") or "").strip()
+                if not fb_id or fb_id == canonical_vid:
+                    is_fem = str(voice_info.get("gender") or "").strip().lower().startswith("f")
+                    loc_s = str(voice_info.get("locale") or "hi-IN").lower()
+                    if loc_s.startswith("ur"):
+                        fb_id = "ur-IN-GulNeural" if is_fem else "ur-IN-SalmanNeural"
+                    elif loc_s.startswith("en-in"):
+                        fb_id = "en-IN-AnanyaNeural" if is_fem else "en-IN-PrabhatNeural"
+                    else:
+                        fb_id = "hi-IN-SwaraNeural" if is_fem else "hi-IN-MadhurNeural"
+                fb_info = resolve_voice_info(fb_id)
+                actual_voice = str(fb_info.get("synthesis_voice_id") or fb_id)
+                locale = str(voice_info.get("locale") or fb_info.get("locale") or "hi-IN")
+                effective_engine_log = f"cloud_custom({actual_voice})"
+                synth_voice_info.update({
+                    "use_xtts": False,
+                    "is_cloned": False,
+                    "is_cloud_fallback": True,
+                    "engine": "edge_tts",
+                    "synthesis_voice_id": actual_voice,
+                    "locale": locale,
+                })
+                if "compiler" in fb_info:
+                    synth_voice_info["compiler"] = fb_info["compiler"]
+                script_routing = f"24/7 Custom Voice Cloud Profile ({actual_voice})"
         else:
             actual_voice = str(voice_info.get("synthesis_voice_id") or canonical_vid)
             locale = voice_info.get("locale", "hi-IN")
@@ -2156,6 +2181,7 @@ async def synthesize_dual_voice_master(
     auto_emotional_flow: bool = False,
     voice_role: Optional[str] = None,
     capture_dry_stem: bool = False,
+    extra_voices: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Unified Intro Story + Shayari Seamless Audio Master Pipeline:
@@ -2197,8 +2223,8 @@ async def synthesize_dual_voice_master(
     resolved_poem_emo = resolve_emotion_key(emotion_key)
     v1_story_emotion = "friendly" if resolved_poem_emo in ("happy", "excited", "friendly") else "narration"
 
-    v1_info = resolve_voice_info(v1_voice)
-    v2_info = resolve_voice_info(poem_voice_key)
+    v1_info = resolve_voice_info(v1_voice, extra_voices=extra_voices)
+    v2_info = resolve_voice_info(poem_voice_key, extra_voices=extra_voices)
     _has_local_gpu = False
     if v1_info.get("engine") in ("local_veena", "local_svara") or v2_info.get("engine") in ("local_veena", "local_svara"):
         from backend.local_indic_tts import is_local_indic_tts_available
@@ -2240,6 +2266,7 @@ async def synthesize_dual_voice_master(
         skip_self_learning=True,
         auto_emotional_flow=bool(auto_emotional_flow),
         voice_role="voice1_narrator",
+        extra_voices=extra_voices,
     )
 
     v2_coro = synthesize_shayari_pipeline(
@@ -2269,6 +2296,7 @@ async def synthesize_dual_voice_master(
         skip_self_learning=False,
         auto_emotional_flow=bool(auto_emotional_flow),
         voice_role=resolved_poem_role,
+        extra_voices=extra_voices,
     )
 
     if local_sync_dual:

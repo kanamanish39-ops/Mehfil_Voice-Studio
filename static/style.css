@@ -536,10 +536,10 @@ canvas {
   }
 }
 
-/* Laptop & Desktop (1200px+): Exact 3-Column Manuscript Proportions */
+/* Laptop & Desktop (1200px+): Clean Balanced 2-Column Workspace (Leaves Bottom Haveli & Books+Quill Open) */
 @media (min-width: 1200px) {
   .mehfil-studio-grid {
-    grid-template-columns: minmax(230px, 272px) minmax(0, 1fr) minmax(285px, 336px);
+    grid-template-columns: minmax(0, 1.48fr) minmax(305px, 360px);
     gap: clamp(1rem, 1.8vw, 1.5rem);
     align-items: start;
   }
@@ -903,30 +903,30 @@ canvas {
   grid-column: 1 / -1;
 }
 
-/* >= 430px container (tablets, laptops & 3-col desktops):
-   Row 1 splits Tabs + Script Switcher side-by-side full width, Row 2 fills 3-up edge-to-edge */
+.script-clear-btn:hover {
+  color: var(--danger-accent);
+  border-color: color-mix(in oklab, var(--danger-accent) 45%, transparent);
+}
+
+/* >= 430px container: Row 1 holds Script Switcher cleanly, Row 2 holds Predictive Words, Keyboard & Clear 3-up */
 @container composer-controls (inline-size >= 430px) {
   .composer-primary-row {
     flex-wrap: nowrap;
-  }
-  .composer-primary-row .manuscript-segmented {
-    flex: 1.05 1 0;
-    inline-size: auto;
   }
   .composer-primary-row .script-mode-group {
     flex: 1 1 0;
     inline-size: auto;
   }
   .composer-tools-row {
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.82fr) minmax(0, 1.22fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .composer-tools-row > :last-child {
     grid-column: auto;
   }
 }
 
-/* >= 780px wide single-card container: collapse onto one unified single-row bar */
-@container composer-controls (inline-size >= 780px) {
+/* >= 720px wide container: collapse Script Switcher + Tools onto one balanced single row */
+@container composer-controls (inline-size >= 720px) {
   .composer-controls-strip {
     flex-direction: row;
     align-items: center;
@@ -937,12 +937,10 @@ canvas {
     inline-size: auto;
     flex: 0 1 auto;
   }
-  .composer-primary-row .manuscript-segmented,
   .composer-primary-row .script-mode-group {
     flex: 0 0 auto;
     inline-size: auto;
   }
-  .composer-primary-row .manuscript-tab-btn,
   .composer-primary-row .script-mode-btn {
     flex: 0 0 auto;
     padding-inline: 0.62rem;
@@ -1484,8 +1482,127 @@ canvas {
 }
 
 .composer-mini-player.hidden,
-.mehfil-inline-player.hidden {
+.composer-mini-player[hidden],
+.mehfil-inline-player.hidden,
+.mehfil-inline-player[hidden] {
+  display: none !important;
+}
+
+.predict-meaning-note {
+  font-size: 0.7rem;
+  font-family: "JetBrains Mono", monospace;
+  color: var(--ink-muted);
+  background: var(--surface-control);
+  border: 1px solid var(--border-control);
+  border-radius: 0.4rem;
+  padding: 0.14rem 0.42rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.predict-meaning-note.hidden {
   display: none;
+}
+
+.pub-website-add-btn {
+  min-height: 30px;
+  padding: 0.15rem 0.55rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--accent-tint-border);
+  background: var(--accent-tint-bg);
+  color: var(--accent-tint-text);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pub-website-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) auto;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+@media (max-width: 639px) {
+  .pub-website-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .pub-website-row .pub-website-desc {
+    grid-column: 1 / -1;
+  }
+}
+
+.pub-website-input {
+  width: 100%;
+  min-width: 0;
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.45rem;
+  background: var(--surface-control);
+  border: 1px solid var(--border-control);
+  color: var(--ink-primary);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.7rem;
+  outline: none;
+}
+
+.pub-website-del-btn {
+  min-width: 28px;
+  min-height: 28px;
+  border-radius: 0.45rem;
+  border: 1px solid var(--border-control);
+  background: var(--surface-control);
+  color: var(--danger-accent);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.clone-ab-toggle-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 0.5rem;
+  background: var(--surface-segmented);
+  border: 1px solid var(--border-control);
+}
+
+.clone-ab-btn {
+  min-height: 28px;
+  padding: 0.12rem 0.55rem;
+  border-radius: 0.38rem;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--ink-espresso);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.clone-ab-btn.is-active {
+  background: var(--accent-tint-bg);
+  color: var(--accent-tint-text);
+  border-color: var(--accent-tint-border);
+  font-weight: 700;
+}
+
+.voice-del-btn {
+  padding: 0.1rem 0.28rem;
+  border-radius: 0.32rem;
+  border: 1px solid transparent;
+  color: var(--danger-accent);
+  font-size: 0.7rem;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.voice-del-btn:hover {
+  border-color: color-mix(in oklab, var(--danger-accent) 45%, transparent);
+  background: var(--surface-control);
 }
 
 .mehfil-inline-player {
@@ -2173,13 +2290,6 @@ dialog::backdrop {
 .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #8C3515; }
 
 /* Responsive Panel Visibility Helpers */
-@media (max-width: 1199px) {
-  #studioViewRoot[data-nav-view="studio"] #recentDraftsAside { display: none; }
-  #studioViewRoot[data-nav-view="drafts"] #centerComposerCol,
-  #studioViewRoot[data-nav-view="drafts"] #rightControlsAside { display: none; }
-  #studioViewRoot[data-nav-view="drafts"] #recentDraftsAside { display: flex; grid-column: 1 / -1; }
-}
-
 #studioViewRoot[data-nav-view="voices"] #studioMainGrid { display: none; }
 #studioViewRoot[data-nav-view="voices"] #voicesExplorerView { display: flex; }
 #studioViewRoot:not([data-nav-view="voices"]) #voicesExplorerView { display: none; }

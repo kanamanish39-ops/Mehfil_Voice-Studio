@@ -560,33 +560,33 @@
     if (!box) return;
     const qr = data.quality_report || {};
     const score = Number(data.quality_score ?? qr.score ?? 0);
-    const grade = qr.grade || (score >= 82 ? "Studio HD Ready" : "Conditioned HD");
+    const grade = qr.grade || (score >= 82 ? "Studio Dry Ready" : "Cleaned Dry");
     const warnings = Array.isArray(qr.warnings) ? qr.warnings : [];
-    const runtime = data.clone_runtime || {};
-    const runtimeNote = runtime.can_synthesize_clones
-      ? "Live synthesis ready on this runtime!"
-      : "HD reference saved! Live voice synthesis requires local GPU mode or CLONE_PROVIDER on Vercel.";
+    const denoiser = data.denoiser_used || "afftdn";
+    const durSec = Number(data.duration_sec ?? qr.duration_sec ?? 0).toFixed(1);
+    const pitchOff = Number(data.estimated_pitch_offset ?? 0);
+    const pitchNote = pitchOff >= 0 ? `+${pitchOff} Hz` : `${pitchOff} Hz`;
 
     box.replaceChildren();
     const header = document.createElement("div");
     header.className = "flex items-center justify-between gap-2 flex-wrap";
     const title = document.createElement("strong");
     title.className = "text-xs font-mono text-[#2B1B11]";
-    title.textContent = `🎚️ Quality Score: ${score}/100 • ${grade}`;
+    title.textContent = `🎚️ Dry Studio Score: ${score}/100 • ${grade}`;
     const badge = document.createElement("span");
     badge.className = `px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
       score >= 82 ? "bg-emerald-100 text-emerald-900 border border-emerald-400" : "bg-amber-100 text-amber-900 border border-amber-400"
     }`;
-    badge.textContent = qr.badge || "STUDIO HD";
+    badge.textContent = "24/7 CLOUD READY";
     header.append(title, badge);
 
     const metrics = document.createElement("p");
     metrics.className = "text-[11px] font-mono text-[#4C3525]";
-    metrics.textContent = `Duration: ${qr.duration_sec || 0}s • SNR: ${qr.snr_estimate_db || 0} dB • Peak: ${qr.peak_dbfs || 0} dBFS`;
+    metrics.textContent = `Duration: ${durSec}s • Denoiser: ${denoiser} • Auto Pitch: ${pitchNote} • -16 LUFS / 48 kHz`;
 
     const rtP = document.createElement("p");
     rtP.className = "text-[11px] font-mono text-[#6D260C]";
-    rtP.textContent = runtimeNote;
+    rtP.textContent = "Saved privately to your account (works 24/7 even when PC is off).";
 
     box.append(header, metrics, rtP);
     if (warnings.length) {
@@ -596,6 +596,36 @@
       box.append(warnP);
     }
     box.classList.remove("hidden");
+
+    const abBox = _byId("addVoiceAbCompareBox");
+    const abAudio = _byId("cloneAbPreviewAudio");
+    const origBtn = _byId("cloneAbOrigBtn");
+    const dryBtn = _byId("cloneAbDryBtn");
+    const origUrl = data.original_preview_url || "";
+    const dryUrl = data.cleaned_dry_url || data.r2_conditioned_url || "";
+    if (abBox && abAudio && (origUrl || dryUrl)) {
+      abBox.classList.remove("hidden");
+      const setAbMode = (mode, autoPlay = false) => {
+        const useOrig = mode === "orig" && Boolean(origUrl);
+        if (origBtn) origBtn.classList.toggle("is-active", useOrig);
+        if (dryBtn) dryBtn.classList.toggle("is-active", !useOrig);
+        const src = useOrig ? origUrl : (dryUrl || origUrl);
+        if (src && abAudio.getAttribute("src") !== src) {
+          abAudio.pause();
+          abAudio.setAttribute("src", src);
+          abAudio.currentTime = 0;
+        }
+        if (autoPlay && src) {
+          if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("clone-ab");
+          abAudio.play().catch(() => {});
+        }
+      };
+      if (origBtn) origBtn.onclick = () => setAbMode("orig", true);
+      if (dryBtn) dryBtn.onclick = () => setAbMode("dry", true);
+      setAbMode("dry", false);
+    } else if (abBox) {
+      abBox.classList.add("hidden");
+    }
   }
 
   function _validateForm() {
@@ -620,8 +650,8 @@
       if (!f) {
         _setFieldValidity(fileInput, srcErr, "Please choose an audio sample (.wav, .mp3, .m4a, .webm, etc.).");
         firstInvalid = firstInvalid || fileInput;
-      } else if (f.size > 25 * 1024 * 1024) {
-        _setFieldValidity(fileInput, srcErr, "Selected audio exceeds the 25 MB upload limit.");
+      } else if (f.size > 3.5 * 1024 * 1024) {
+        _setFieldValidity(fileInput, srcErr, "Selected audio exceeds the 3.5 MB upload limit (keep recording ~10–20s).");
         firstInvalid = firstInvalid || fileInput;
       } else {
         _setFieldValidity(fileInput, srcErr, "");
@@ -661,11 +691,18 @@
     const dlg = _byId("addVoiceDialog");
     const statusEl = _byId("addVoiceStatus");
     const qBox = _byId("addVoiceQualityBox");
+    const abBox = _byId("addVoiceAbCompareBox");
+    const abAudio = _byId("cloneAbPreviewAudio");
     if (statusEl) {
       statusEl.classList.add("hidden");
       statusEl.textContent = "";
     }
     if (qBox) qBox.classList.add("hidden");
+    if (abBox) abBox.classList.add("hidden");
+    if (abAudio) {
+      try { abAudio.pause(); } catch {}
+      abAudio.removeAttribute("src");
+    }
     _loadTeleprompter();
     _renderTeleprompter();
     _drawIdleWaveform();
@@ -759,10 +796,10 @@
 
       if (submitBtn) {
         submitBtn.disabled = true;
-        submitBtn.textContent = "Conditioning HD Audio...";
+        submitBtn.textContent = "Cleaning Dry Vocal...";
       }
       if (statusEl) {
-        statusEl.textContent = "Running Studio HD conditioning (24kHz/44.1kHz) & quality analysis...";
+        statusEl.textContent = "Auto-cleaning noise & saving dry studio vocal...";
         statusEl.classList.remove("hidden");
       }
 
@@ -811,7 +848,7 @@
       } finally {
         if (submitBtn) {
           submitBtn.disabled = false;
-          submitBtn.textContent = "Condition & Save HD Voice";
+          submitBtn.textContent = "Clean & Save Voice (24/7)";
         }
       }
     });

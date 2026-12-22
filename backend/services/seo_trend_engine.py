@@ -565,6 +565,55 @@ def _maybe_gemini_brief_seo_hook(theme_label: str, emotion: str, keywords: List[
         return None
 
 
+def _fit_front_loaded_hook(hook_text: str, max_chars: int = 115) -> str:
+    """Keeps the emotional hook front-loaded inside 80-120 chars before IG's caption fold."""
+    clean = re.sub(r"\s+", " ", str(hook_text or "")).strip()
+    if len(clean) <= max_chars:
+        return clean
+    clipped = clean[: max_chars - 1].rsplit(" ", 1)[0].strip()
+    return f"{clipped or clean[:max_chars - 1]}…"
+
+
+def _format_website_lines(websites: Optional[List[Dict[str, str]]], *, platform: str) -> List[str]:
+    """
+    Formats up to 5 website lines before hashtags:
+      - `instagram`: clean human domain (e.g., `dailytithi.com`, omitting raw `https://` clutter).
+      - `whatsapp`, `telegram`, `facebook`, `youtube`: clickable `https://...` URLs.
+      - Omits `— {description}` cleanly whenever description is blank.
+    """
+    if not isinstance(websites, list):
+        return []
+    plat = str(platform or "").strip().lower()
+    use_clickable_url = plat in ("whatsapp", "telegram", "facebook", "youtube")
+    lines: List[str] = []
+    seen = set()
+    for item in websites:
+        if isinstance(item, str):
+            raw_url, raw_desc = item, ""
+        elif isinstance(item, dict):
+            raw_url = str(item.get("url") or item.get("domain") or "").strip()
+            raw_desc = str(item.get("description") or item.get("desc") or "").strip()
+        else:
+            continue
+        clean_url = re.sub(r"[\r\n\t]+", " ", raw_url).strip()
+        if not clean_url or clean_url.lower().startswith(("javascript:", "data:", "vbscript:")):
+            continue
+        clean_desc = re.sub(r"[\r\n\t]+", " ", raw_desc).strip()[:80]
+        if use_clickable_url:
+            formatted = clean_url if clean_url.lower().startswith(("http://", "https://")) else f"https://{clean_url}"
+        else:
+            formatted = re.sub(r"^https?://", "", clean_url, flags=re.IGNORECASE)
+            formatted = re.sub(r"^www\.", "", formatted, flags=re.IGNORECASE).rstrip("/")
+        key_low = formatted.lower()
+        if not formatted or key_low in seen:
+            continue
+        seen.add(key_low)
+        lines.append(f"🌐 {formatted} — {clean_desc}" if clean_desc else f"🌐 {formatted}")
+        if len(lines) >= 5:
+            break
+    return lines
+
+
 def generate_viral_seo_pack(
     *,
     script_text: str,
@@ -573,14 +622,32 @@ def generate_viral_seo_pack(
     top_handles: Optional[List[str]] = None,
     include_live_trends: bool = True,
     hook_override: Optional[str] = None,
+    poet_name: Optional[str] = None,
+    websites: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     """
-    Generates a brief (1-3 punchy lines + 5-8 trend-aware hashtags), zero-poem-leak SEO
-    package for Instagram Reels, YouTube Shorts, WhatsApp Channel, and Facebook Page.
+    Generates a brief, zero-poem-leak SEO package for Instagram Reels, YouTube Shorts,
+    WhatsApp Channel, Telegram Channel, and Facebook Page:
+      - Front-loads emotional hook inside the first 80-120 chars + 1 brief CTA.
+      - Appends `✍️ — {poet_name}` (when non-empty) and per-website `🌐` lines before 5-10 hashtags.
+      - Formats clickable `https://` links for WA/TG/FB/YT and clean domain names for IG.
     """
     clean_poem = str(script_text or "").strip()
     poem_lines = [ln.strip() for ln in clean_poem.splitlines() if ln.strip()]
     poem_all_tokens = _tokenize_overlap_words(clean_poem)
+
+    # Fall back to saved creator preferences for pen name / websites if omitted
+    if (poet_name is None or websites is None) and user_id:
+        try:
+            from backend.services.supabase_service import get_user_preferences
+            saved_prefs = get_user_preferences(user_id)
+            if poet_name is None:
+                poet_name = saved_prefs.get("poet_name") or ""
+            if websites is None:
+                websites = saved_prefs.get("websites") or []
+        except Exception:
+            pass
+    clean_poet = re.sub(r"[\r\n\t]+", " ", str(poet_name or "")).strip().lstrip("—- ").strip()[:48]
 
     state = load_learning_state(user_id)
     theme_id, poem_keywords = classify_poem_theme(clean_poem, emotion=emotion)
@@ -616,7 +683,7 @@ def generate_viral_seo_pack(
 
     daily_hooks = [h for h in (daily_theme.get("hooks") or []) if not _line_overlaps_poem(h, poem_lines, poem_all_tokens)]
     daily_ctas = [c for c in (daily_theme.get("ctas") or []) if not _line_overlaps_poem(c, poem_lines, poem_all_tokens)]
-    default_hook = daily_hooks[0] if daily_hooks else HOOK_TEMPLATES[hook_key]["text"]
+    default_hook = _fit_front_loaded_hook(daily_hooks[0] if daily_hooks else HOOK_TEMPLATES[hook_key]["text"])
     default_cta = daily_ctas[0] if daily_ctas else CTA_TEMPLATES[cta_key]["text"]
 
     manual_hook = (hook_override or "").strip()
@@ -627,10 +694,10 @@ def generate_viral_seo_pack(
         if (manual_hook or not include_live_trends)
         else _maybe_gemini_brief_seo_hook(theme_cfg["label"], emotion, poem_keywords, poem_lines, poem_all_tokens)
     )
-    hook_text = manual_hook or (ai_brief or {}).get("hook") or default_hook
+    hook_text = _fit_front_loaded_hook(manual_hook or (ai_brief or {}).get("hook") or default_hook)
     cta_text = (ai_brief or {}).get("cta") or default_cta
 
-    # Pick STRICTLY 5-8 trend-aware niche hashtags
+    # Pick STRICTLY 5-10 focused trend-aware niche hashtags
     ht_scores = state.get("hashtag_scores") or {}
     candidate_tags: List[str] = []
     for kw in poem_keywords[:2]:
@@ -655,17 +722,17 @@ def generate_viral_seo_pack(
             seen_t.add(tl)
             dedup_tags.append(clean_t)
     dedup_tags.sort(key=lambda t: float(ht_scores.get(t, 1.0)), reverse=True)
-    ig_hashtags = dedup_tags[:7]
+    ig_hashtags = dedup_tags[:8]
     for fallback_tag in ("#mehfilvoicestudio", "#hindishayari", "#urdushayari", "#poetryreels", "#shayari"):
         if len(ig_hashtags) >= 5 and "#mehfilvoicestudio" in ig_hashtags:
             break
         if fallback_tag not in ig_hashtags:
             ig_hashtags.append(fallback_tag)
     ig_hashtags = ig_hashtags[:8]
-    if "#mehfilvoicestudio" not in ig_hashtags:
+    if "#mehfilvoicestudio" not in ig_hashtags and ig_hashtags:
         ig_hashtags[-1] = "#mehfilvoicestudio"
 
-    # Resolve Top 3 Tagged Handles (explicit request -> saved owner handles -> learned top handles)
+    # Resolve Top 3 Tagged Handles
     chosen_handles = sanitize_ig_handles(top_handles, max_count=3)
     if not chosen_handles and state.get("saved_top_handles"):
         chosen_handles = sanitize_ig_handles(state.get("saved_top_handles"), max_count=3)
@@ -680,21 +747,33 @@ def generate_viral_seo_pack(
     mentions_suffix = f" · {' '.join(f'@{h}' for h in chosen_handles)}" if chosen_handles else ""
     theme_short = re.sub(r"\s*\(.*?\)", "", str(theme_cfg["label"] or "Hindi Urdu Shayari")).strip()
     primary_kw = poem_keywords[0] if poem_keywords else "Mehfil"
+    poet_sig_line = f"✍️ — {clean_poet}" if clean_poet else ""
 
-    # 1. Brief Instagram Reels Caption (<= 3 lines, ZERO poem/shayari body)
-    ig_raw = "\n".join([
+    def _assemble_platform_caption(hook: str, cta: str, plat: str, tags_slice: List[str]) -> str:
+        safe_core = _strip_poem_text_leaks(
+            f"{hook}\n{cta}",
+            clean_poem,
+            [default_hook, default_cta],
+            max_lines=2,
+        )
+        parts = [safe_core]
+        if poet_sig_line:
+            parts.append(poet_sig_line)
+        web_lines = _format_website_lines(websites, platform=plat)
+        if web_lines:
+            parts.extend(web_lines)
+        parts.append(" ".join(tags_slice))
+        return "\n".join(p for p in parts if p)
+
+    # 1. Brief Instagram Reels Caption (front-loaded 80-120c hook + CTA + pen name + domain links + 5-10 hashtags)
+    ig_caption = _assemble_platform_caption(
         hook_text,
         f"{cta_text}{mentions_suffix}".strip(),
-        " ".join(ig_hashtags),
-    ])
-    ig_caption = _strip_poem_text_leaks(
-        ig_raw,
-        clean_poem,
-        [default_hook, f"{default_cta}{mentions_suffix}".strip(), " ".join(ig_hashtags)],
-        max_lines=3,
+        "instagram",
+        ig_hashtags,
     )
 
-    # 2. YouTube Shorts Title & Brief Description (ZERO poem/shayari body)
+    # 2. YouTube Shorts Title & Brief Description (clickable https:// URLs)
     yt_title_base = f"{primary_kw} Shayari | {theme_short} Voiceover #Shorts"
     yt_title = _strip_poem_text_leaks(
         yt_title_base,
@@ -717,49 +796,40 @@ def generate_viral_seo_pack(
         if len(yt_tags) >= 15:
             break
 
-    yt_raw = "\n".join([
+    yt_description = _assemble_platform_caption(
         hook_text,
         f"{cta_text} Subscribe for daily Hindi & Urdu poetry.",
-        " ".join(ig_hashtags[:6]),
-    ])
-    yt_description = _strip_poem_text_leaks(
-        yt_raw,
-        clean_poem,
-        [default_hook, f"{default_cta} Subscribe for daily poetry.", " ".join(ig_hashtags[:6])],
-        max_lines=3,
+        "youtube",
+        ig_hashtags[:8],
     )
 
-    # 3. Brief WhatsApp Channel Note (<= 3 lines, ZERO poem/shayari body)
-    wa_raw = "\n".join([
+    # 3. Brief WhatsApp & Telegram Channel Note (clickable https:// URLs)
+    wa_text = _assemble_platform_caption(
         hook_text,
         f"{cta_text} — Mehfil Voice Studio 🎙️",
-        " ".join(ig_hashtags[:5]),
-    ])
-    wa_text = _strip_poem_text_leaks(
-        wa_raw,
-        clean_poem,
-        [default_hook, f"{default_cta} — Mehfil Voice Studio 🎙️", " ".join(ig_hashtags[:5])],
-        max_lines=3,
+        "whatsapp",
+        ig_hashtags[:6],
+    )
+    tg_text = _assemble_platform_caption(
+        hook_text,
+        f"{cta_text} — Mehfil Voice Studio 🎙️",
+        "telegram",
+        ig_hashtags[:6],
     )
 
-    # 4. Brief Facebook Native Caption (<= 3 lines, ZERO poem/shayari body)
-    fb_raw = "\n".join([
+    # 4. Brief Facebook Native Caption (clickable https:// URLs)
+    fb_caption = _assemble_platform_caption(
         hook_text,
         "Which feeling stayed with you the longest? Tell us below 👇",
-        " ".join(ig_hashtags[:6]),
-    ])
-    fb_caption = _strip_poem_text_leaks(
-        fb_raw,
-        clean_poem,
-        [default_hook, default_cta, " ".join(ig_hashtags[:6])],
-        max_lines=3,
+        "facebook",
+        ig_hashtags[:8],
     )
 
     # Viral Readiness Score (0-100)
     viral_checks = [
         {"id": "hook", "label": "0–3s On-Screen OCR Hook", "passed": bool(hook_text)},
         {"id": "dm_cta", "label": "DM-Share / Engagement CTA", "passed": bool(cta_text)},
-        {"id": "niche_tags", "label": "5–8 Targeted Trend Hashtags (Zero Spam)", "passed": 5 <= len(ig_hashtags) <= 8},
+        {"id": "niche_tags", "label": "5–10 Targeted Trend Hashtags (Zero Spam)", "passed": 5 <= len(ig_hashtags) <= 10},
         {"id": "yt_title", "label": "Front-Loaded YouTube Shorts Title", "passed": 10 <= len(yt_title) <= 100},
         {"id": "top3_tags", "label": f"Top {len(chosen_handles)}/3 Community Tags Set", "passed": len(chosen_handles) > 0},
         {"id": "live_trends", "label": "Daily & Live Search Trends Blended", "passed": len(live_trends) > 0},
@@ -785,6 +855,7 @@ def generate_viral_seo_pack(
             "last_sync_at": state.get("last_sync_at"),
         },
         "on_screen_hook": hook_text,
+        "poet_name": clean_poet,
         "instagram": {
             "caption": ig_caption,
             "hashtags": ig_hashtags,
@@ -798,6 +869,9 @@ def generate_viral_seo_pack(
         },
         "whatsapp": {
             "status_text": wa_text,
+        },
+        "telegram": {
+            "status_text": tg_text,
         },
         "facebook": {
             "caption": fb_caption,

@@ -3,6 +3,9 @@
   "use strict";
 
   const TOP_TAGS_STORAGE_KEY = "mehfil_top3_reel_tags_v1";
+  const CREATOR_BRANDING_STORAGE_KEY = "mehfil_creator_branding_v1";
+  const MAX_CREATOR_WEBSITES = 5;
+  let creatorWebsites = [];
 
   let authState = {
     authenticated: false,
@@ -102,6 +105,148 @@
       localStorage.setItem(TOP_TAGS_STORAGE_KEY, JSON.stringify(getTop3Handles()));
     } catch {}
   }
+
+  function _clampWebsites(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const item of raw) {
+      if (!item || typeof item !== "object") continue;
+      const url = String(item.url || "").trim().slice(0, 240);
+      if (!url) continue;
+      const key = url.toLowerCase().replace(/\/+$/, "");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        url,
+        description: String(item.description || "").trim().slice(0, 120),
+      });
+      if (out.length >= MAX_CREATOR_WEBSITES) break;
+    }
+    return out;
+  }
+
+  function getCreatorWebsites() {
+    return _clampWebsites(creatorWebsites);
+  }
+
+  function getPenName() {
+    return String($("poetHandleInput")?.value || "").trim().slice(0, 40);
+  }
+
+  function persistCreatorBranding({ syncRemote = true } = {}) {
+    const cleanSites = _clampWebsites(creatorWebsites);
+    const poetName = getPenName();
+    try {
+      localStorage.setItem(CREATOR_BRANDING_STORAGE_KEY, JSON.stringify({ poet_name: poetName, websites: cleanSites }));
+    } catch {}
+    if (syncRemote && window.MehfilPreferences && typeof window.MehfilPreferences.setBranding === "function") {
+      window.MehfilPreferences.setBranding({ poet_name: poetName, websites: cleanSites }, { save: true });
+    }
+  }
+
+  function renderWebsitesList() {
+    const listEl = $("pubWebsitesList");
+    const addBtn = $("pubAddWebsiteBtn");
+    if (!listEl) return;
+    listEl.replaceChildren();
+
+    creatorWebsites.forEach((site, idx) => {
+      const row = document.createElement("div");
+      row.className = "pub-website-row";
+
+      const urlInp = document.createElement("input");
+      urlInp.type = "url";
+      urlInp.className = "pub-website-input";
+      urlInp.placeholder = "https://yourwebsite.com";
+      urlInp.value = site.url || "";
+      urlInp.maxLength = 240;
+      urlInp.setAttribute("aria-label", `Website URL ${idx + 1}`);
+      urlInp.addEventListener("input", () => {
+        creatorWebsites[idx] = { ...(creatorWebsites[idx] || {}), url: urlInp.value };
+        persistCreatorBranding({ syncRemote: false });
+      });
+      urlInp.addEventListener("change", () => {
+        persistCreatorBranding({ syncRemote: true });
+      });
+
+      const descInp = document.createElement("input");
+      descInp.type = "text";
+      descInp.className = "pub-website-input pub-website-desc";
+      descInp.placeholder = "Short description (optional)";
+      descInp.value = site.description || "";
+      descInp.maxLength = 120;
+      descInp.setAttribute("aria-label", `Website description ${idx + 1}`);
+      descInp.addEventListener("input", () => {
+        creatorWebsites[idx] = { ...(creatorWebsites[idx] || {}), description: descInp.value };
+        persistCreatorBranding({ syncRemote: false });
+      });
+      descInp.addEventListener("change", () => {
+        persistCreatorBranding({ syncRemote: true });
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "pub-website-del-btn";
+      delBtn.setAttribute("aria-label", `Remove website ${idx + 1}`);
+      delBtn.title = "Remove website";
+      delBtn.textContent = "×";
+      delBtn.addEventListener("click", () => {
+        creatorWebsites.splice(idx, 1);
+        renderWebsitesList();
+        persistCreatorBranding({ syncRemote: true });
+      });
+
+      row.append(urlInp, descInp, delBtn);
+      listEl.appendChild(row);
+    });
+
+    if (addBtn) {
+      addBtn.disabled = creatorWebsites.length >= MAX_CREATOR_WEBSITES;
+      addBtn.textContent = creatorWebsites.length >= MAX_CREATOR_WEBSITES ? "Max 5 Added" : "+ Add Website";
+    }
+  }
+
+  function addWebsiteRow() {
+    if (creatorWebsites.length >= MAX_CREATOR_WEBSITES) return;
+    creatorWebsites.push({ url: "", description: "" });
+    renderWebsitesList();
+  }
+
+  function loadCreatorBrandingLocal() {
+    try {
+      const raw = localStorage.getItem(CREATOR_BRANDING_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          if (typeof parsed.poet_name === "string" && $("poetHandleInput") && !$("poetHandleInput").value.trim()) {
+            $("poetHandleInput").value = parsed.poet_name.slice(0, 40);
+            if (typeof window.onPoetHandleChanged === "function") window.onPoetHandleChanged(parsed.poet_name);
+          }
+          if (Array.isArray(parsed.websites)) {
+            creatorWebsites = parsed.websites.slice(0, MAX_CREATOR_WEBSITES);
+          }
+        }
+      }
+    } catch {}
+    renderWebsitesList();
+  }
+
+  window.MehfilPublishBranding = {
+    getPenName,
+    getWebsites: getCreatorWebsites,
+    setFromPreferences: (prefs) => {
+      if (!prefs || typeof prefs !== "object") return;
+      if (typeof prefs.poet_name === "string") {
+        const inp = $("poetHandleInput");
+        if (inp) inp.value = prefs.poet_name.slice(0, 40);
+      }
+      if (Array.isArray(prefs.websites)) {
+        creatorWebsites = prefs.websites.slice(0, MAX_CREATOR_WEBSITES);
+        renderWebsitesList();
+      }
+    },
+  };
 
   function renderSuggestedHandles(list) {
     const wrap = $("pubSuggestedHandles");
@@ -341,6 +486,8 @@
             script: poem,
             emotion: getActiveEmotion(),
             top_handles: getTop3Handles(),
+            poet_name: getPenName() || undefined,
+            websites: getCreatorWebsites(),
             include_live_trends: true,
           }),
         });
@@ -440,7 +587,9 @@
     const poem = getActivePoemText();
     const captionEl = $("pubCaption");
     if (captionEl && !captionEl.value.trim() && poem) {
-      captionEl.value = `${poem}\n\nSend this to someone who needs these words 🤍\n\n#urdushayari #hindishayari #ghazalreels #mehfilvoicestudio`;
+      const pen = getPenName();
+      const signLine = pen ? `\n✍️ — ${pen}` : "";
+      captionEl.value = `Jo lafz dil mein reh jaate hain, wahi raat ko yaad aate hain.\n\nSave & share with someone who needs these words 🤍${signLine}\n\n#hindishayari #urdushayari #ghazal #shayari #mehfilvoicestudio`;
     }
     const ytTitleEl = $("pubYtTitle");
     if (ytTitleEl && !ytTitleEl.value.trim() && poem) {
@@ -581,7 +730,8 @@
     return hasDarkBg;
   }
 
-  async function renderCoverCard1080x1920(ratioOverride = null) {
+  async function renderCoverCard1080x1920(ratioOverride = null, opts = {}) {
+    const stampSignature = opts?.stampSignature !== false;
     const activeRatio = RATIO_DIMENSIONS[ratioOverride] ? ratioOverride : getSelectedAspectRatio();
     const [W, H] = RATIO_DIMENSIONS[activeRatio] || [1080, 1920];
     const isLandscape = W > H;
@@ -616,7 +766,7 @@
           return window.renderIntroStoryCard1080x1920({ quality: 0.86, aspectRatio: activeRatio });
         }
       }
-      return renderBrightCardFrame916(activeRatio);
+      return renderBrightCardFrame916(activeRatio, opts);
     }
 
     // Mode 1: Auto Poetic Cover with bold high-contrast typography across all 4 aspect ratios
@@ -695,14 +845,13 @@
       yCursor += lineH;
     }
 
-    const showWm = $("pubCoverWatermarkToggle")?.checked ?? true;
-    if (showWm) {
+    const showWm = ($("pubCoverWatermarkToggle")?.checked ?? true) && stampSignature;
+    const penName = getPenName();
+    if (showWm && penName) {
       ctx.shadowBlur = 0;
-      const customHandle = ($("poetHandleInput")?.value || "").trim();
-      const wmText = customHandle || "@mehfilvoicestudio";
       ctx.font = '700 28px "JetBrains Mono", Georgia, serif';
       ctx.fillStyle = accentColor;
-      ctx.fillText(wmText, safeCenterX, safeBot - 24, maxSafeW);
+      ctx.fillText(`— ${penName}`, safeCenterX, safeBot - 24, maxSafeW);
     }
     ctx.restore();
 
@@ -787,7 +936,8 @@
     }
   };
 
-  async function renderBrightCardFrame916(ratioOverride = null) {
+  async function renderBrightCardFrame916(ratioOverride = null, opts = {}) {
+    const stampSignature = opts?.stampSignature !== false;
     const activeRatio = RATIO_DIMENSIONS[ratioOverride] ? ratioOverride : getSelectedAspectRatio();
     const [W, H] = RATIO_DIMENSIONS[activeRatio] || [1080, 1920];
     const canvas = document.createElement("canvas");
@@ -865,10 +1015,14 @@
       y += lineHeight;
     }
 
-    // Subtle @mehfilvoicestudio watermark at bottom safe edge
-    ctx.font = `600 30px Georgia, serif`;
-    ctx.fillStyle = hasDarkBg ? "rgba(255, 253, 248, 0.85)" : "rgba(140, 53, 21, 0.78)";
-    ctx.fillText("@mehfilvoicestudio", W / 2, H - 300);
+    const penSig = getPenName();
+    const showSig = ($("pubCoverWatermarkToggle")?.checked ?? true) && stampSignature && penSig;
+    if (showSig) {
+      ctx.font = `600 26px "JetBrains Mono", Georgia, serif`;
+      ctx.fillStyle = hasDarkBg ? "rgba(255, 253, 248, 0.88)" : "rgba(140, 53, 21, 0.82)";
+      const sigYPos = isLandscape ? (H - 96) : (H - 510);
+      ctx.fillText(`— ${penSig}`, W / 2, sigYPos, W * 0.72);
+    }
 
     return canvas.toDataURL("image/jpeg", 0.86);
   }
@@ -929,8 +1083,9 @@
         : selectedRatio;
 
       setProgress(`Rendering bright Cover Page & ${exportRatio} Shayari frame on Cloudflare R2…`);
-      const frameDataUrl = await renderBrightCardFrame916(exportRatio);
-      const coverImageB64 = await renderCoverCard1080x1920(exportRatio);
+      const penNameForExport = ($("pubCoverWatermarkToggle")?.checked ?? true) ? getPenName() : "";
+      const frameDataUrl = await renderBrightCardFrame916(exportRatio, { stampSignature: false });
+      const coverImageB64 = await renderCoverCard1080x1920(exportRatio, { stampSignature: false });
       const introState = typeof window.getIntroStoryState === "function" ? window.getIntroStoryState() : null;
       let introCardB64 = "";
       if (introState?.enabled && introState?.text && typeof window.renderIntroStoryCard1080x1920 === "function") {
@@ -958,6 +1113,7 @@
             accent_color: "#8C3515",
             include_waveform: true,
             aspect_ratio: exportRatio,
+            poet_name: penNameForExport || undefined,
           }),
         });
         const renderData = await renderRes.json().catch(() => ({}));
@@ -1033,7 +1189,7 @@
       }
       if (wa) {
         const waFmt = $("pubWaFormat")?.value || "status_image_and_text";
-        const waStatusText = currentSeoPack?.whatsapp?.status_text || poem;
+        const waStatusText = currentSeoPack?.whatsapp?.status_text || caption || poem;
         tasks.push({
           label: "WhatsApp Channel",
           promise: fetch("/api/whatsapp/publish", {
@@ -1103,6 +1259,7 @@
     const dlg = $("publishDialog");
     if (!dlg) return;
     loadSavedTop3Handles();
+    loadCreatorBrandingLocal();
     prefillFromPoem();
     if (typeof dlg.showModal === "function") dlg.showModal();
     else dlg.setAttribute("open", "");
@@ -1183,6 +1340,8 @@
     });
     $("pubGenSeoBtn")?.addEventListener("click", generateViralSeo);
     $("pubSyncLearnBtn")?.addEventListener("click", syncAndLearnTrends);
+    $("pubAddWebsiteBtn")?.addEventListener("click", addWebsiteRow);
+    loadCreatorBrandingLocal();
 
     $("pubDownloadCardBtn")?.addEventListener("click", async () => {
       const url = await renderBrightCardFrame916();

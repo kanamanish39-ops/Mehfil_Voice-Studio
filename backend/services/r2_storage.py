@@ -584,4 +584,86 @@ def delete_user_r2_objects(user_id: Optional[str]) -> int:
         _log.warning("R2 prefix cleanup failed: %s", redact_sensitive_text(str(exc)))
         return deleted_count
 
+
+def delete_media_by_key(key: Optional[str]) -> bool:
+    """Deletes a single object key from Cloudflare R2 (or local EXPORTS_DIR fallback)."""
+    clean_key = str(key or "").strip().lstrip("/")
+    if not clean_key:
+        return False
+    if not is_r2_configured():
+        local_name = Path(clean_key).name
+        try:
+            target = (EXPORTS_DIR / local_name).resolve()
+            if target.parent == EXPORTS_DIR.resolve() and target.is_file():
+                target.unlink()
+                return True
+        except Exception:
+            pass
+        return False
+
+    account_id = _env("R2_ACCOUNT_ID")
+    access_key = _env("R2_ACCESS_KEY_ID")
+    secret_key = _env("R2_SECRET_ACCESS_KEY")
+    bucket = _env("R2_BUCKET_NAME")
+    host = f"{account_id}.r2.cloudflarestorage.com"
+    empty_hash = hashlib.sha256(b"").hexdigest()
+    try:
+        enc_obj = "/".join(quote(part, safe="~._-") for part in f"{bucket}/{clean_key}".split("/"))
+        del_uri = f"/{enc_obj}"
+        del_headers = _sigv4_headers_with_query(
+            method="DELETE",
+            host=host,
+            canonical_uri=del_uri,
+            canonical_querystring="",
+            payload_hash=empty_hash,
+            access_key=access_key,
+            secret_key=secret_key,
+        )
+        del_resp = requests.delete(f"https://{host}{del_uri}", headers=del_headers, timeout=10)
+        return del_resp.status_code in (200, 204, 404)
+    except Exception as exc:
+        _log.warning("R2 key delete failed: %s", redact_sensitive_text(str(exc)))
+        return False
+
     return deleted_count
+
+
+def delete_media_by_key(key: Optional[str]) -> bool:
+    """Deletes a single object key from Cloudflare R2 (or local EXPORTS_DIR fallback)."""
+    clean_key = str(key or "").strip().lstrip("/")
+    if not clean_key:
+        return False
+    if not is_r2_configured():
+        local_name = Path(clean_key).name
+        try:
+            target = (EXPORTS_DIR / local_name).resolve()
+            if target.parent == EXPORTS_DIR.resolve() and target.is_file():
+                target.unlink()
+                return True
+        except Exception:
+            pass
+        return False
+
+    account_id = _env("R2_ACCOUNT_ID")
+    access_key = _env("R2_ACCESS_KEY_ID")
+    secret_key = _env("R2_SECRET_ACCESS_KEY")
+    bucket = _env("R2_BUCKET_NAME")
+    host = f"{account_id}.r2.cloudflarestorage.com"
+    empty_hash = hashlib.sha256(b"").hexdigest()
+    try:
+        enc_obj = "/".join(quote(part, safe="~._-") for part in f"{bucket}/{clean_key}".split("/"))
+        del_uri = f"/{enc_obj}"
+        del_headers = _sigv4_headers_with_query(
+            method="DELETE",
+            host=host,
+            canonical_uri=del_uri,
+            canonical_querystring="",
+            payload_hash=empty_hash,
+            access_key=access_key,
+            secret_key=secret_key,
+        )
+        del_resp = requests.delete(f"https://{host}{del_uri}", headers=del_headers, timeout=10)
+        return del_resp.status_code in (200, 204, 404)
+    except Exception as exc:
+        _log.warning("R2 key delete failed: %s", redact_sensitive_text(str(exc)))
+        return False

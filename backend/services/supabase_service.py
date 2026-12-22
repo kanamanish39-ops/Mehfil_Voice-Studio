@@ -899,6 +899,45 @@ def save_script_record(
     return rows[0] if rows else record
 
 
+_INTERNAL_SCRIPT_BUCKETS = (
+    "__user_preferences__",
+    "__user_dict_syncs__",
+    "__user_custom_voices__",
+)
+
+
+def delete_saved_script_record(user_id: str, script_id: str) -> bool:
+    """Deletes a script/metadata record scoped strictly to `user_id`."""
+    uid = (user_id or "").strip()
+    sid = (script_id or "").strip()
+    if not uid or not sid:
+        return False
+    deleted_local = False
+    with _LOCAL_STORE_LOCK:
+        store = _load_local_store()
+        scripts = store.get("scripts", [])
+        kept = [s for s in scripts if not (s.get("id") == sid and s.get("user_id") == uid)]
+        if len(kept) != len(scripts):
+            store["scripts"] = kept
+            _save_local_store(store)
+            deleted_local = True
+    if not is_supabase_configured():
+        return deleted_local
+    try:
+        url = f"{_supabase_base_url()}/rest/v1/saved_scripts"
+        resp = requests.delete(
+            url,
+            headers=_service_headers({"Prefer": "return=representation"}),
+            params={"id": f"eq.{sid}", "user_id": f"eq.{uid}"},
+            timeout=8,
+        )
+        if resp.status_code < 400:
+            return True
+    except Exception as exc:
+        _log.warning("Supabase delete_saved_script fallback (%s)", redact_sensitive_text(str(exc)))
+    return deleted_local
+
+
 def list_saved_scripts(user_id: str, bucket: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
     if not user_id:
         return []
@@ -910,7 +949,7 @@ def list_saved_scripts(user_id: str, bucket: Optional[str] = None, limit: int = 
             if clean_bucket and clean_bucket != "all":
                 rows = [s for s in rows if s.get("bucket") == clean_bucket]
             else:
-                rows = [s for s in rows if s.get("bucket") != "__user_preferences__"]
+                rows = [s for s in rows if s.get("bucket") not in _INTERNAL_SCRIPT_BUCKETS]
             return rows[:limit]
 
     url = f"{_supabase_base_url()}/rest/v1/saved_scripts"
@@ -923,7 +962,7 @@ def list_saved_scripts(user_id: str, bucket: Optional[str] = None, limit: int = 
     if clean_bucket and clean_bucket != "all":
         params["bucket"] = f"eq.{clean_bucket}"
     else:
-        params["bucket"] = "neq.__user_preferences__"
+        params["bucket"] = f"not.in.({','.join(_INTERNAL_SCRIPT_BUCKETS)})"
     resp = requests.get(url, headers=_service_headers(), params=params, timeout=10)
     if resp.status_code >= 400 and ("saved_scripts" in resp.text or "42P01" in resp.text or "PGRST205" in resp.text):
         _mark_degraded_persistence("saved_scripts_table_missing")
@@ -934,7 +973,7 @@ def list_saved_scripts(user_id: str, bucket: Optional[str] = None, limit: int = 
             if clean_bucket and clean_bucket != "all":
                 rows = [s for s in rows if s.get("bucket") == clean_bucket]
             else:
-                rows = [s for s in rows if s.get("bucket") != "__user_preferences__"]
+                rows = [s for s in rows if s.get("bucket") not in _INTERNAL_SCRIPT_BUCKETS]
             return rows[:limit]
     return resp.json() if resp.status_code == 200 and resp.content else []
 
@@ -947,10 +986,13 @@ DEFAULT_USER_PREFERENCES: Dict[str, Any] = {
     "soundscape_volume": 45,
     "aspect_ratio": "9:16",
     "favorites": [],
+    "poet_name": "",
+    "websites": [],
 }
 
 _VALID_PREF_RATIOS = frozenset({"9:16", "3:4", "16:9", "1:1"})
 MAX_USER_FAVORITE_SLOTS = 2
+MAX_USER_WEBSITES = 5
 
 
 def _default_user_preferences() -> Dict[str, Any]:
@@ -962,7 +1004,35 @@ def _default_user_preferences() -> Dict[str, Any]:
         "soundscape_volume": DEFAULT_USER_PREFERENCES["soundscape_volume"],
         "aspect_ratio": DEFAULT_USER_PREFERENCES["aspect_ratio"],
         "favorites": [],
+        "poet_name": "",
+        "websites": [],
     }
+
+
+def clamp_user_websites(raw: Any) -> List[Dict[str, str]]:
+    """Normalizes up to MAX_USER_WEBSITES creator websites ({url, description})."""
+    if not isinstance(raw, list):
+        return []
+    out: List[Dict[str, str]] = []
+    seen_urls: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()[:240]
+        if not url:
+            continue
+        low = url.lower()
+        if low.startswith(("javascript:", "data:", "vbscript:", "file:")):
+            continue
+        key = low.rstrip("/")
+        if key in seen_urls:
+            continue
+        seen_urls.add(key)
+        desc = str(item.get("description") or "").strip()[:120]
+        out.append({"url": url, "description": desc})
+        if len(out) >= MAX_USER_WEBSITES:
+            break
+    return out
 
 
 def clamp_user_favorites(raw: Any) -> List[Dict[str, Any]]:
@@ -1035,6 +1105,8 @@ def clamp_user_preferences(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if ratio not in _VALID_PREF_RATIOS:
         ratio = DEFAULT_USER_PREFERENCES["aspect_ratio"]
     favorites = clamp_user_favorites(src.get("favorites"))
+    poet_name = str(src.get("poet_name") or "").strip()[:40]
+    websites = clamp_user_websites(src.get("websites"))
     return {
         "voice_id": voice_id,
         "pitch_hz": pitch_hz,
@@ -1043,6 +1115,8 @@ def clamp_user_preferences(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "soundscape_volume": soundscape_volume,
         "aspect_ratio": ratio,
         "favorites": favorites,
+        "poet_name": poet_name,
+        "websites": websites,
     }
 
 
@@ -1072,7 +1146,13 @@ def get_user_preferences(user_id: str) -> Dict[str, Any]:
         )
         if resp.status_code == 200 and resp.content:
             rows = resp.json() or []
-            if rows and isinstance(rows[0], dict) and "favorites" in rows[0]:
+            if (
+                rows
+                and isinstance(rows[0], dict)
+                and "favorites" in rows[0]
+                and "poet_name" in rows[0]
+                and "websites" in rows[0]
+            ):
                 return clamp_user_preferences(rows[0])
     except Exception:
         pass
@@ -1134,7 +1214,7 @@ def save_user_preferences(user_id: str, prefs: Dict[str, Any]) -> Dict[str, Any]
         if resp.status_code < 400:
             rows = resp.json() or []
             row = rows[0] if rows and isinstance(rows[0], dict) else clean
-            if "favorites" in row:
+            if "favorites" in row and "poet_name" in row and "websites" in row:
                 return {**clamp_user_preferences(row), "updated_at": row.get("updated_at") or now, "storage": "supabase_table"}
     except Exception:
         pass
@@ -1166,3 +1246,166 @@ def save_user_preferences(user_id: str, prefs: Dict[str, Any]) -> Dict[str, Any]
             mp[user_id] = {**clean, "updated_at": now}
             _save_local_store(store)
         return {**clean, "updated_at": now, "storage": "local_fallback"}
+
+
+def _dict_sync_script_id(user_id: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"mehfil:user_dict_syncs:{user_id}"))
+
+
+def get_user_dictionary_syncs(user_id: str) -> Dict[str, Any]:
+    """Loads caller's per-user cross-voice dictionary sync rules (`word -> sync_entry`)."""
+    uid = (user_id or "").strip()
+    if not uid:
+        return {}
+    sid = _dict_sync_script_id(uid)
+    if is_supabase_configured():
+        try:
+            rows = list_saved_scripts(uid, bucket="__user_dict_syncs__", limit=3)
+            for r in rows:
+                if str(r.get("id") or "") == sid and r.get("script_text"):
+                    parsed = json.loads(str(r["script_text"]))
+                    if isinstance(parsed, dict):
+                        return parsed
+        except Exception:
+            pass
+    with _LOCAL_STORE_LOCK:
+        store = _load_local_store()
+        mp = store.get("user_dict_syncs") or {}
+        if isinstance(mp.get(uid), dict):
+            return dict(mp[uid])
+        for r in store.get("scripts", []):
+            if str(r.get("id") or "") == sid and r.get("script_text"):
+                try:
+                    parsed = json.loads(str(r["script_text"]))
+                    if isinstance(parsed, dict):
+                        return parsed
+                except Exception:
+                    pass
+    return {}
+
+
+def save_user_dictionary_sync(user_id: str, word_key: str, entry: Dict[str, Any]) -> Dict[str, Any]:
+    """Persists a verified dictionary word & tri-engine pronunciation overrides for the caller."""
+    uid = (user_id or "").strip()
+    wkey = str(word_key or "").strip().lower()[:120]
+    if not uid or not wkey or not isinstance(entry, dict):
+        return {}
+    existing = get_user_dictionary_syncs(uid)
+    existing[wkey] = entry
+    if len(existing) > 300:
+        keys = list(existing.keys())[-300:]
+        existing = {k: existing[k] for k in keys}
+    payload_str = json.dumps(existing, ensure_ascii=False)
+    sid = _dict_sync_script_id(uid)
+    with _LOCAL_STORE_LOCK:
+        store = _load_local_store()
+        mp = store.setdefault("user_dict_syncs", {})
+        mp[uid] = existing
+        _save_local_store(store)
+    if is_supabase_configured():
+        try:
+            save_script_record(
+                user_id=uid,
+                title="__user_dict_syncs__",
+                script_text=payload_str,
+                bucket="__user_dict_syncs__",
+                script_id=sid,
+            )
+        except Exception as exc:
+            _log.warning("Supabase save_user_dictionary_sync fallback (%s)", redact_sensitive_text(str(exc)))
+    return existing
+
+
+def _custom_voice_script_id(user_id: str, voice_id: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"mehfil:custom_voice:{user_id}:{voice_id}"))
+
+
+def list_user_custom_voices(user_id: str) -> List[Dict[str, Any]]:
+    """Lists owner-scoped custom voices persisted in Supabase/local store across Vercel cold starts."""
+    uid = (user_id or "").strip()
+    if not uid:
+        return []
+    voices: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+    rows: List[Dict[str, Any]] = []
+    try:
+        rows = list_saved_scripts(uid, bucket="__user_custom_voices__", limit=30)
+    except Exception:
+        rows = []
+    for r in rows:
+        raw_txt = r.get("script_text")
+        if not raw_txt:
+            continue
+        try:
+            parsed = json.loads(str(raw_txt))
+        except Exception:
+            continue
+        if isinstance(parsed, dict) and parsed.get("id"):
+            vid = str(parsed["id"]).strip()
+            if vid and vid not in seen:
+                seen.add(vid)
+                voices.append(parsed)
+    with _LOCAL_STORE_LOCK:
+        store = _load_local_store()
+        local_list = (store.get("user_custom_voices") or {}).get(uid) or []
+        if isinstance(local_list, list):
+            for v in local_list:
+                if isinstance(v, dict) and v.get("id"):
+                    vid = str(v["id"]).strip()
+                    if vid and vid not in seen:
+                        seen.add(vid)
+                        voices.append(dict(v))
+    return voices
+
+
+def save_user_custom_voice(user_id: str, voice_meta: Dict[str, Any]) -> Dict[str, Any]:
+    """Persists an owner-scoped custom voice profile cleanly for stateless Vercel deployments."""
+    uid = (user_id or "").strip()
+    vid = str((voice_meta or {}).get("id") or "").strip()[:80]
+    if not uid or not vid:
+        raise ValueError("user_id and voice id are required")
+    clean_meta = dict(voice_meta)
+    clean_meta["owner_scoped"] = True
+    sid = _custom_voice_script_id(uid, vid)
+    with _LOCAL_STORE_LOCK:
+        store = _load_local_store()
+        mp = store.setdefault("user_custom_voices", {})
+        lst = [x for x in (mp.get(uid) or []) if isinstance(x, dict) and str(x.get("id") or "") != vid]
+        lst.insert(0, clean_meta)
+        mp[uid] = lst[:30]
+        _save_local_store(store)
+    if is_supabase_configured():
+        try:
+            save_script_record(
+                user_id=uid,
+                title=f"voice:{vid}"[:150],
+                script_text=json.dumps(clean_meta, ensure_ascii=False),
+                bucket="__user_custom_voices__",
+                voice_id=vid,
+                audio_url=str(clean_meta.get("r2_conditioned_url") or "")[:500],
+                script_id=sid,
+            )
+        except Exception as exc:
+            _log.warning("Supabase save_user_custom_voice fallback (%s)", redact_sensitive_text(str(exc)))
+    return clean_meta
+
+
+def delete_user_custom_voice(user_id: str, voice_id: str) -> Optional[Dict[str, Any]]:
+    """Deletes caller-owned custom voice record and returns removed metadata (or None if not found)."""
+    uid = (user_id or "").strip()
+    vid = (voice_id or "").strip()
+    if not uid or not vid:
+        return None
+    existing = list_user_custom_voices(uid)
+    removed = next((v for v in existing if str(v.get("id") or "") == vid), None)
+    with _LOCAL_STORE_LOCK:
+        store = _load_local_store()
+        mp = store.setdefault("user_custom_voices", {})
+        lst = [x for x in (mp.get(uid) or []) if isinstance(x, dict) and str(x.get("id") or "") != vid]
+        mp[uid] = lst
+        _save_local_store(store)
+    sid = _custom_voice_script_id(uid, vid)
+    deleted_remote = delete_saved_script_record(uid, sid)
+    if removed is not None:
+        return removed
+    return {"id": vid} if deleted_remote else None
