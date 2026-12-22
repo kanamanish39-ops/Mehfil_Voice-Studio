@@ -1504,6 +1504,23 @@ canvas {
   display: none;
 }
 
+.predict-spoken-hint {
+  font-size: 0.68rem;
+  font-family: "JetBrains Mono", "Tiro Devanagari Hindi", sans-serif;
+  font-weight: 600;
+  color: var(--accent-tint-text);
+  background: var(--accent-tint-bg);
+  border: 1px solid var(--accent-tint-border);
+  border-radius: 0.4rem;
+  padding: 0.12rem 0.4rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.predict-spoken-hint.hidden {
+  display: none;
+}
+
 .pub-website-add-btn {
   min-height: 30px;
   padding: 0.15rem 0.55rem;

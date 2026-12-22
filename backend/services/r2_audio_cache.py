@@ -41,7 +41,7 @@ _log = logging.getLogger("mehfil.r2_audio_cache")
 
 # Bump this constant whenever global DSP, normalization, or flow behavior changes
 # intentionally and needs a clean bucket-wide cache invalidation.
-AUDIO_CACHE_VERSION = "v1"
+AUDIO_CACHE_VERSION = "v2"
 
 IMMUTABLE_CACHE_CONTROL = "public, max-age=2592000, immutable"
 R2_CACHE_READ_TIMEOUT = (1.5, 2.8)
@@ -94,18 +94,28 @@ def _normalize_lexicon_entries(entries: Optional[List[Dict[str, Any]]]) -> List[
     for item in entries:
         if not isinstance(item, dict):
             continue
-        word = str(item.get("word") or item.get("display") or "").strip()
-        spoken = str(item.get("spoken") or item.get("spokenHindi") or item.get("pronunciation") or "").strip()
+        word = str(item.get("word") or item.get("display_word") or item.get("display") or "").strip()
+        spoken = str(
+            item.get("spoken_hi")
+            or item.get("spoken")
+            or item.get("spokenHindi")
+            or item.get("pronunciation")
+            or ""
+        ).strip()
+        spoken_ur = str(item.get("spoken_ur") or "").strip()
+        spoken_en = str(item.get("spoken_en") or "").strip()
         mode = str(item.get("mode") or item.get("pronunciationMode") or "").strip()
         breath = bool(item.get("softBreathAfter") or item.get("soft_breath_after"))
         pvo = item.get("perVoiceOverrides") or item.get("per_voice_overrides") or {}
         pvm = item.get("perVoiceModes") or item.get("per_voice_modes") or {}
         peo = item.get("perEngineOverrides") or item.get("per_engine_overrides") or {}
-        if not (word or spoken or pvo or pvm or peo):
+        if not (word or spoken or spoken_ur or spoken_en or pvo or pvm or peo):
             continue
         norm.append({
             "word": word,
             "spoken": spoken,
+            "spoken_ur": spoken_ur,
+            "spoken_en": spoken_en,
             "mode": mode,
             "softBreathAfter": breath,
             "perVoiceOverrides": dict(sorted(pvo.items())) if isinstance(pvo, dict) else {},

@@ -2221,9 +2221,74 @@
   let dictLookupTimer = null;
   let lastDictLookupKey = "";
 
+  function _getActiveStudioVoiceId() {
+    const quick = document.getElementById("voiceQuickSelect")?.value;
+    if (quick) return String(quick).trim();
+    const sel = document.getElementById("voiceSelect")?.value;
+    return String(sel || "").trim();
+  }
+
+  function _pickSpokenForVoiceOrScript(payload, targetScript = "", voiceId = "") {
+    if (!payload || typeof payload !== "object") return "";
+    const vid = String(voiceId || _getActiveStudioVoiceId() || "").toLowerCase();
+    const sc = String(targetScript || "").toLowerCase();
+    const spHi = String(payload.spoken_hi || payload.spokenHindi || payload.overrides?.["hi-IN"] || "").trim();
+    const spUr = String(payload.spoken_ur || payload.urdu || payload.overrides?.["ur-PK"] || "").trim();
+    const spEn = String(payload.spoken_en || payload.hinglish || payload.overrides?.["en-IN"] || "").trim();
+    if (sc === "urdu" || vid.startsWith("ur-") || /\b(kabir|salman|gul|uzma|asad)\b/.test(vid)) {
+      return spUr || spHi || "";
+    }
+    if (sc === "hinglish" || vid.startsWith("en-") || /\b(aarav|ananya|neerja|prabhat)\b/.test(vid)) {
+      return spEn || spHi || "";
+    }
+    return spHi || spUr || spEn || "";
+  }
+
+  function _updateSpokenHintUi(ctx) {
+    const hintBadge = $("predictSpokenHint");
+    if (!hintBadge) return;
+    if (!ctx || !ctx.word) {
+      hintBadge.textContent = "";
+      hintBadge.classList.add("hidden");
+      return;
+    }
+    const targetScript = resolvePredictionTargetScript(ctx);
+    const activeVoice = _getActiveStudioVoiceId();
+    const payload = ctx.dictPayload || (currentPredictions[0] ? {
+      display_word: currentPredictions[0].display_word || currentPredictions[0].text,
+      spoken_hi: currentPredictions[0].spoken_hi || currentPredictions[0].triplet?.spokenHindi || "",
+      spoken_ur: currentPredictions[0].spoken_ur || currentPredictions[0].triplet?.urdu || "",
+      spoken_en: currentPredictions[0].spoken_en || currentPredictions[0].triplet?.hinglish || "",
+    } : null);
+    const spoken = _pickSpokenForVoiceOrScript(payload, targetScript, activeVoice);
+    if (spoken) {
+      hintBadge.textContent = `Spoken as: ${spoken}`;
+      hintBadge.title = `TTS engine reads "${spoken}" (${activeVoice || targetScript})`;
+      hintBadge.classList.remove("hidden");
+    } else {
+      hintBadge.textContent = "";
+      hintBadge.classList.add("hidden");
+    }
+  }
+
   function _mergeDictHitIntoPredictions(ctx, dictRes) {
     if (!ctx || !dictRes || !dictRes.success) return [];
     const targetScript = resolvePredictionTargetScript(ctx);
+    const dispWord = String(dictRes.display_word || dictRes.canonical || dictRes.hindi || "").trim();
+    const meaningCue = String(dictRes.meaning_cue || dictRes.meaning || "").trim();
+    const spokenHi = String(dictRes.spoken_hi || dictRes.overrides?.["hi-IN"] || dictRes.spokenHindi || dispWord).trim();
+    const spokenUr = String(dictRes.spoken_ur || dictRes.overrides?.["ur-PK"] || dictRes.urdu || "").trim();
+    const spokenEn = String(dictRes.spoken_en || dictRes.overrides?.["en-IN"] || dictRes.hinglish || "").trim();
+
+    ctx.dictMeaning = meaningCue;
+    ctx.dictPayload = {
+      display_word: dispWord,
+      meaning_cue: meaningCue,
+      spoken_hi: spokenHi,
+      spoken_ur: spokenUr,
+      spoken_en: spokenEn,
+    };
+
     const base = buildPredictionsForContext(ctx);
     const seen = new Set(base.map((p) => (targetScript === "hinglish" ? p.text.toLowerCase() : p.text)));
     const extra = [];
@@ -2236,31 +2301,43 @@
       seen.add(k);
       extra.push({
         text: clean,
+        display_word: targetScript === "hindi" ? (dispWord || clean) : clean,
+        meaning_cue: meaningCue,
+        spoken_hi: spokenHi,
+        spoken_ur: spokenUr,
+        spoken_en: spokenEn,
         tag,
         learned: false,
         triplet: {
-          hindi: dictRes.overrides?.["hi-IN"] || dictRes.canonical || clean,
-          spokenHindi: dictRes.overrides?.["hi-IN"] || dictRes.canonical || clean,
-          urdu: dictRes.overrides?.["ur-PK"] || "",
-          hinglish: dictRes.overrides?.["en-IN"] || "",
+          hindi: dispWord || spokenHi || clean,
+          spokenHindi: spokenHi || clean,
+          urdu: spokenUr,
+          hinglish: spokenEn,
         },
-        spokenHindi: dictRes.overrides?.["hi-IN"] || dictRes.canonical || clean,
-        meaning: String(dictRes.meaning || "").trim(),
-        overrides: dictRes.overrides || null,
+        spokenHindi: spokenHi || clean,
+        meaning: meaningCue,
+        overrides: { "hi-IN": spokenHi, "ur-PK": spokenUr, "en-IN": spokenEn },
         script: targetScript,
       });
     };
-    const scriptKey = targetScript === "urdu" ? "ur-PK" : (targetScript === "hinglish" ? "en-IN" : "hi-IN");
-    if (dictRes.overrides && dictRes.overrides[scriptKey]) {
-      pushExtra(dictRes.overrides[scriptKey], dictRes.tier === "tier1_local" ? "✓ Dict" : "✦ Dict");
+    const primaryDisplayForScript =
+      targetScript === "urdu"
+        ? (spokenUr.replace(/[\u064B-\u065F\u0670]/g, "") || spokenUr)
+        : targetScript === "hinglish"
+          ? spokenEn
+          : dispWord;
+    if (primaryDisplayForScript) {
+      pushExtra(primaryDisplayForScript, dictRes.tier === "tier1_local" ? "✓ Dict" : "✦ Dict");
     }
-    if (dictRes.canonical) {
-      pushExtra(dictRes.canonical, "✓ Correct");
-    }
-    if (Array.isArray(dictRes.variants)) {
-      dictRes.variants.slice(0, 3).forEach((v) => pushExtra(v, "Variant"));
-    }
-    return [...extra, ...base].slice(0, 8);
+    const baseMerged = base.map((item) => ({
+      ...item,
+      display_word: item.display_word || item.text,
+      meaning_cue: item.meaning_cue || meaningCue,
+      spoken_hi: item.spoken_hi || item.triplet?.spokenHindi || spokenHi || item.text,
+      spoken_ur: item.spoken_ur || item.triplet?.urdu || spokenUr || "",
+      spoken_en: item.spoken_en || item.triplet?.hinglish || spokenEn || "",
+    }));
+    return [...extra, ...baseMerged].slice(0, 8);
   }
 
   function _scheduleAsyncDictLookup(ctx, currentPreds) {
@@ -2269,7 +2346,14 @@
     const cacheKey = `${ctx.word.trim().toLowerCase()}|${targetScript}`;
     if (dictLookupCache.has(cacheKey)) {
       const cached = dictLookupCache.get(cacheKey);
-      ctx.dictMeaning = cached?.meaning || "";
+      ctx.dictMeaning = cached?.meaning_cue || cached?.meaning || "";
+      ctx.dictPayload = {
+        display_word: cached?.display_word || ctx.word,
+        meaning_cue: cached?.meaning_cue || cached?.meaning || "",
+        spoken_hi: cached?.spoken_hi || "",
+        spoken_ur: cached?.spoken_ur || "",
+        spoken_en: cached?.spoken_en || "",
+      };
       return;
     }
     if (lastDictLookupKey === cacheKey) return;
@@ -2285,11 +2369,10 @@
         const data = await res.json();
         dictLookupCache.set(cacheKey, data);
         if (!currentWordCtx || currentWordCtx.word !== ctx.word) return;
-        ctx.dictMeaning = data?.meaning || "";
         const merged = _mergeDictHitIntoPredictions(ctx, data);
         renderPredictionBar(ctx, merged.length ? merged : currentPreds);
       } catch {}
-    }, 90);
+    }, 60);
   }
 
   function applyPrediction(index) {
@@ -2331,23 +2414,42 @@
       window.updateIntroWordMeter();
     }
 
-    // Automatic Tri-Engine Cross-Voice Sync (reflected across all 21 voices + invalidates R2 cache)
+    // Automatic Tri-Engine Cross-Voice Sync (reflected across all 21 voices + persists in Supabase/R2)
+    const syncedHi = String(pick.spoken_hi || pick.overrides?.["hi-IN"] || pick.triplet?.spokenHindi || ctx.dictPayload?.spoken_hi || replacement).trim();
+    const syncedUr = String(pick.spoken_ur || pick.overrides?.["ur-PK"] || pick.triplet?.urdu || ctx.dictPayload?.spoken_ur || "").trim();
+    const syncedEn = String(pick.spoken_en || pick.overrides?.["en-IN"] || pick.triplet?.hinglish || ctx.dictPayload?.spoken_en || "").trim();
+    const syncedCue = String(pick.meaning_cue || pick.meaning || ctx.dictMeaning || "").trim();
+
+    // Pre-seed cache for the newly inserted display spelling so immediate "Listen" plays corrected phonetics
+    const nextCacheKey = `${replacement.trim().toLowerCase()}|${expectedScript}`;
+    dictLookupCache.set(nextCacheKey, {
+      success: true,
+      word: replacement,
+      display_word: replacement,
+      meaning_cue: syncedCue,
+      spoken_hi: syncedHi,
+      spoken_ur: syncedUr,
+      spoken_en: syncedEn,
+      overrides: { "hi-IN": syncedHi, "ur-PK": syncedUr, "en-IN": syncedEn },
+      tier: "synced_user",
+    });
+
     try {
       const syncPayload = {
         word: ctx.word,
+        display_word: replacement,
         canonical: replacement,
         script: expectedScript,
-        meaning: pick.meaning || ctx.dictMeaning || "",
+        spoken_hi: syncedHi,
+        spoken_ur: syncedUr,
+        spoken_en: syncedEn,
+        meaning: syncedCue,
+        overrides: {
+          "hi-IN": syncedHi,
+          "ur-PK": syncedUr,
+          "en-IN": syncedEn,
+        },
       };
-      if (pick.overrides && typeof pick.overrides === "object") {
-        syncPayload.overrides = pick.overrides;
-      } else if (pick.triplet) {
-        syncPayload.overrides = {
-          "hi-IN": pick.triplet.spokenHindi || pick.triplet.hindi || "",
-          "ur-PK": pick.triplet.urdu || "",
-          "en-IN": pick.triplet.hinglish || "",
-        };
-      }
       fetch("/api/dictionary/sync-word", {
         method: "POST",
         credentials: "same-origin",
@@ -2413,6 +2515,7 @@
         badge.classList.remove("is-correct");
       }
       if (actions) actions.classList.add("is-idle");
+      _updateSpokenHintUi(null);
       if (hint) {
         hint.textContent = "Click or select a word to listen";
         hint.classList.remove("hidden");
@@ -2452,6 +2555,7 @@
       badge.classList.toggle("is-correct", Boolean(ctx.isSpellingCorrect));
     }
     if (actions) actions.classList.remove("hidden", "is-idle");
+    _updateSpokenHintUi(ctx);
     clearList();
 
     currentPredictions.forEach((cand, idx) => {
@@ -2822,6 +2926,32 @@
     }
   }
 
+  function getActiveListenPayload() {
+    if (!currentWordCtx || !currentWordCtx.word) return null;
+    const targetScript = resolvePredictionTargetScript(currentWordCtx);
+    const activeVoice = _getActiveStudioVoiceId();
+    const topSug = currentPredictions.find((p) => p.spoken_hi || p.spoken_ur || p.spoken_en) || currentPredictions[0] || null;
+    const payload = currentWordCtx.dictPayload || (topSug ? {
+      display_word: topSug.display_word || topSug.text,
+      meaning_cue: topSug.meaning_cue || "",
+      spoken_hi: topSug.spoken_hi || "",
+      spoken_ur: topSug.spoken_ur || "",
+      spoken_en: topSug.spoken_en || "",
+    } : null);
+    const spoken_override = _pickSpokenForVoiceOrScript(payload, targetScript, activeVoice);
+    return {
+      word: currentWordCtx.word,
+      script: targetScript,
+      voice_id: activeVoice,
+      spoken_override,
+      spoken_hi: payload?.spoken_hi || "",
+      spoken_ur: payload?.spoken_ur || "",
+      spoken_en: payload?.spoken_en || "",
+      display_word: payload?.display_word || currentWordCtx.word,
+      meaning_cue: payload?.meaning_cue || currentWordCtx.dictMeaning || "",
+    };
+  }
+
   window.MehfilCrossSync = {
     applyLearnedToText,
     sanitizeLexicon,
@@ -2838,6 +2968,8 @@
     exportPronunciationsJson,
     importPronunciationsJson,
     getActiveWordContext: () => currentWordCtx,
+    getActiveListenPayload,
+    updateSpokenHint: () => _updateSpokenHintUi(currentWordCtx),
     getLexicon: () => [...userLexicon],
     getCuratedLexicon: () => CURATED_POETIC_LEXICON.map((e) => ({ ...e })),
     setKeyboardTargetEl: (el) => { keyboardTargetEl = el || activeEditorEl; },

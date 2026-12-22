@@ -1315,6 +1315,7 @@ async def generate_voice_preview(
         lexicon_entries=None,
         provider="plain",
         include_curated_defaults=True,
+        voice_meta=voice_meta,
     )
     sample_spoken_in = pron_prev["plain_text"] or sample_text
     if voice_meta.get("id") == "jay-poetic-ai":
@@ -1328,6 +1329,7 @@ async def generate_voice_preview(
         if r.get("spoken")
         and (
             r.get("source") in ("per_voice_override", "learned_global", "user_per_voice", "user_global", "explicit_test")
+            or str(r.get("source") or "").startswith("user_engine_")
             or r.get("mode") in ("syllable_break", "soft_breath", "ipa")
         )
     ]

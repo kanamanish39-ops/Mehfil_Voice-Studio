@@ -86,6 +86,7 @@
   let teachScope = "all"; // "all" | "voice"
   let teachMode = "nuqta"; // "nuqta" | "syllable_break" | "ipa" | "soft_breath"
   let auditionAudio = null;
+  let dictAudioPlayer = null;
   let activeAuditionReqSeq = 0;
   let activeAuditionAbort = null;
   let activeAuditionChipEl = null;
@@ -714,6 +715,13 @@
         auditionAudio.pause();
       } catch {}
     }
+    if (dictAudioPlayer) {
+      try {
+        dictAudioPlayer.onended = null;
+        dictAudioPlayer.onerror = null;
+        dictAudioPlayer.pause();
+      } catch {}
+    }
     clearAuditionHighlight();
   }
 
@@ -909,6 +917,25 @@
     const vid = getSelectedVoiceId();
     const candText = nfc(typeof candidate === "string" ? candidate : candidate.text);
     if (!candText) return null;
+
+    if (candidate && typeof candidate === "object") {
+      const explicitPhonetic = isUrduVoice(vid)
+        ? nfc(candidate.spoken_ur || "")
+        : isEnglishVoice(vid)
+          ? nfc(candidate.spoken_en || "")
+          : nfc(candidate.spoken_hi || "");
+      if (explicitPhonetic) {
+        return auditionWord({
+          displayWord: candText,
+          spokenOverride: explicitPhonetic,
+          literalSpelling: false,
+          voiceId: vid,
+          chipEl,
+          buttonEl,
+          toastLabel: candText,
+        });
+      }
+    }
 
     const resolved = resolveCandidateSpoken(candidate, vid, { literalForSpelling: true });
     return auditionWord({
@@ -1806,13 +1833,17 @@
   // 6. Wire UI Events & Export Public API
   // =========================================================================
   function bindTrainerEvents() {
-    // Predictive Bar: "Listen" -> true standalone neutral dictionary pronunciation (zero poem prosody bleed)
+    // Predictive Bar: "Listen" -> script-specific phonetic dictionary pronunciation
     const updateListenTooltip = () => {
       const btn = $("predictListenBtn");
       if (!btn) return;
-      btn.title = "Listen to canonical neutral pronunciation (standalone dictionary voice)";
+      btn.title = "Listen to spoken phonetic pronunciation for the active voice";
     };
-    let dictAudioPlayer = null;
+    const refreshSpokenHint = () => {
+      if (window.MehfilCrossSync && typeof window.MehfilCrossSync.updateSpokenHint === "function") {
+        window.MehfilCrossSync.updateSpokenHint();
+      }
+    };
     const listenBtn = $("predictListenBtn");
     if (listenBtn) {
       updateListenTooltip();
@@ -1825,23 +1856,44 @@
           : (ctx.el && ctx.el.id === "convertedHinglishText")
             ? "hinglish"
             : (ctx.lang || "auto");
+        const activeVoiceId = getSelectedVoiceId();
+        const lp = (window.MehfilCrossSync && typeof window.MehfilCrossSync.getActiveListenPayload === "function")
+          ? (window.MehfilCrossSync.getActiveListenPayload() || {})
+          : {};
         listenBtn.disabled = true;
         try {
           if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("audition");
+          cancelActiveAudition();
           const res = await fetch("/api/dictionary/listen", {
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ word: ctx.word, script: scriptMode }),
+            body: JSON.stringify({
+              word: lp.word || ctx.word,
+              script: scriptMode,
+              voice_id: activeVoiceId,
+              spoken_override: lp.spoken_override || "",
+              spoken_hi: lp.spoken_hi || "",
+              spoken_ur: lp.spoken_ur || "",
+              spoken_en: lp.spoken_en || "",
+            }),
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok || !data.audio_data_url) {
             throw new Error(data.detail || "Dictionary listen failed");
           }
+          const hintEl = $("predictSpokenHint");
+          if (hintEl && data.spoken_used) {
+            hintEl.textContent = `Spoken as: ${data.spoken_used}`;
+            hintEl.classList.remove("hidden");
+          }
           if (!dictAudioPlayer) {
             dictAudioPlayer = new Audio();
             dictAudioPlayer.playsInline = true;
             dictAudioPlayer.setAttribute("playsinline", "");
+            if (window.MehfilAudioBus && typeof window.MehfilAudioBus.register === "function") {
+              window.MehfilAudioBus.register(dictAudioPlayer, "audition");
+            }
           }
           dictAudioPlayer.pause();
           dictAudioPlayer.src = data.audio_data_url;
@@ -1871,18 +1923,21 @@
       });
     }
 
-    // Update voice label & Listen tooltip whenever voice or tempo changes
+    // Update voice label, spoken hint & Listen tooltip whenever voice or tempo changes
     $("voiceQuickSelect")?.addEventListener("change", () => {
       updateScopeUI();
       updateListenTooltip();
+      refreshSpokenHint();
     });
     $("voiceSelect")?.addEventListener("change", () => {
       updateScopeUI();
       updateListenTooltip();
+      refreshSpokenHint();
     });
     document.addEventListener("mehfil:voicechange", () => {
       updateScopeUI();
       updateListenTooltip();
+      refreshSpokenHint();
     });
     document.addEventListener("mehfil:tempochange", () => {
       updateListenTooltip();

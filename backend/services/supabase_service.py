@@ -1252,12 +1252,41 @@ def _dict_sync_script_id(user_id: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"mehfil:user_dict_syncs:{user_id}"))
 
 
+def _dict_sync_r2_key(user_id: str) -> str:
+    from backend.services.r2_storage import opaque_user_hash
+    return f"users/{opaque_user_hash(user_id)}/pronunciation_overrides.json"
+
+
+def _merge_override_maps(*maps: Dict[str, Any]) -> Dict[str, Any]:
+    merged: Dict[str, Any] = {}
+    for mp in maps:
+        if not isinstance(mp, dict):
+            continue
+        for k, v in mp.items():
+            if not isinstance(v, dict):
+                continue
+            prev = merged.get(k)
+            if not isinstance(prev, dict) or int(v.get("updated_at") or 0) >= int(prev.get("updated_at") or 0):
+                merged[k] = v
+    if len(merged) > 300:
+        keys = sorted(merged.keys(), key=lambda x: int((merged[x] or {}).get("updated_at") or 0))[-300:]
+        merged = {k: merged[k] for k in keys}
+    return merged
+
+
 def get_user_dictionary_syncs(user_id: str) -> Dict[str, Any]:
-    """Loads caller's per-user cross-voice dictionary sync rules (`word -> sync_entry`)."""
+    """
+    Loads caller's per-user cross-voice pronunciation overrides (`word -> entry`),
+    merging Supabase + durable Cloudflare R2 (`users/{user_hash}/pronunciation_overrides.json`) + local store.
+    """
     uid = (user_id or "").strip()
     if not uid:
         return {}
     sid = _dict_sync_script_id(uid)
+    sb_map: Dict[str, Any] = {}
+    r2_map: Dict[str, Any] = {}
+    local_map: Dict[str, Any] = {}
+
     if is_supabase_configured():
         try:
             rows = list_saved_scripts(uid, bucket="__user_dict_syncs__", limit=3)
@@ -1265,27 +1294,47 @@ def get_user_dictionary_syncs(user_id: str) -> Dict[str, Any]:
                 if str(r.get("id") or "") == sid and r.get("script_text"):
                     parsed = json.loads(str(r["script_text"]))
                     if isinstance(parsed, dict):
-                        return parsed
+                        sb_map = parsed
+                        break
         except Exception:
             pass
+
+    try:
+        from backend.services.r2_storage import download_media_bytes_by_key, is_r2_configured
+        if is_r2_configured():
+            raw_r2 = download_media_bytes_by_key(_dict_sync_r2_key(uid), timeout=(1.5, 3.0))
+            if raw_r2:
+                parsed_r2 = json.loads(raw_r2.decode("utf-8"))
+                if isinstance(parsed_r2, dict):
+                    r2_map = parsed_r2
+    except Exception:
+        pass
+
     with _LOCAL_STORE_LOCK:
         store = _load_local_store()
         mp = store.get("user_dict_syncs") or {}
         if isinstance(mp.get(uid), dict):
-            return dict(mp[uid])
-        for r in store.get("scripts", []):
-            if str(r.get("id") or "") == sid and r.get("script_text"):
-                try:
-                    parsed = json.loads(str(r["script_text"]))
-                    if isinstance(parsed, dict):
-                        return parsed
-                except Exception:
-                    pass
-    return {}
+            local_map = dict(mp[uid])
+        else:
+            for r in store.get("scripts", []):
+                if str(r.get("id") or "") == sid and r.get("script_text"):
+                    try:
+                        parsed = json.loads(str(r["script_text"]))
+                        if isinstance(parsed, dict):
+                            local_map = parsed
+                            break
+                    except Exception:
+                        pass
+
+    return _merge_override_maps(local_map, sb_map, r2_map)
 
 
 def save_user_dictionary_sync(user_id: str, word_key: str, entry: Dict[str, Any]) -> Dict[str, Any]:
-    """Persists a verified dictionary word & tri-engine pronunciation overrides for the caller."""
+    """
+    Persists a verified dictionary word & tri-engine pronunciation overrides to BOTH
+    Supabase (`saved_scripts`) AND Cloudflare R2 (`users/{user_hash}/pronunciation_overrides.json`)
+    so overrides survive Vercel cold starts regardless of DB availability.
+    """
     uid = (user_id or "").strip()
     wkey = str(word_key or "").strip().lower()[:120]
     if not uid or not wkey or not isinstance(entry, dict):
@@ -1293,15 +1342,17 @@ def save_user_dictionary_sync(user_id: str, word_key: str, entry: Dict[str, Any]
     existing = get_user_dictionary_syncs(uid)
     existing[wkey] = entry
     if len(existing) > 300:
-        keys = list(existing.keys())[-300:]
+        keys = sorted(existing.keys(), key=lambda x: int((existing[x] or {}).get("updated_at") or 0))[-300:]
         existing = {k: existing[k] for k in keys}
     payload_str = json.dumps(existing, ensure_ascii=False)
     sid = _dict_sync_script_id(uid)
+
     with _LOCAL_STORE_LOCK:
         store = _load_local_store()
         mp = store.setdefault("user_dict_syncs", {})
         mp[uid] = existing
         _save_local_store(store)
+
     if is_supabase_configured():
         try:
             save_script_record(
@@ -1313,6 +1364,19 @@ def save_user_dictionary_sync(user_id: str, word_key: str, entry: Dict[str, Any]
             )
         except Exception as exc:
             _log.warning("Supabase save_user_dictionary_sync fallback (%s)", redact_sensitive_text(str(exc)))
+
+    try:
+        from backend.services.r2_storage import is_r2_configured, upload_media_bytes
+        if is_r2_configured():
+            upload_media_bytes(
+                payload_str.encode("utf-8"),
+                key=_dict_sync_r2_key(uid),
+                content_type="application/json",
+                timeout=(2.0, 5.0),
+            )
+    except Exception as exc:
+        _log.warning("R2 save_user_dictionary_sync fallback (%s)", redact_sensitive_text(str(exc)))
+
     return existing
 
 

@@ -2199,12 +2199,15 @@ async def synthesize_dual_voice_master(
     v1_voice = unified_voice
     poem_voice_key = unified_voice
 
+    v1_info = resolve_voice_info(v1_voice, extra_voices=extra_voices)
+    v2_info = resolve_voice_info(poem_voice_key, extra_voices=extra_voices)
     intro_pron = apply_pronunciation_rules(
         display_text=(intro_text or "").strip(),
         voice_id=v1_voice,
         lexicon_entries=pronunciation_lexicon,
         provider="plain",
         include_curated_defaults=True,
+        voice_meta=v1_info,
     )
     spoken_intro = intro_pron["plain_text"] or (intro_text or "").strip()
     intro_protected = [
@@ -2213,6 +2216,7 @@ async def synthesize_dual_voice_master(
         if r.get("spoken")
         and (
             r.get("source") in ("per_voice_override", "learned_global", "user_per_voice", "user_global")
+            or str(r.get("source") or "").startswith("user_engine_")
             or r.get("mode") in ("syllable_break", "soft_breath", "ipa")
         )
     ]
@@ -2222,9 +2226,6 @@ async def synthesize_dual_voice_master(
 
     resolved_poem_emo = resolve_emotion_key(emotion_key)
     v1_story_emotion = "friendly" if resolved_poem_emo in ("happy", "excited", "friendly") else "narration"
-
-    v1_info = resolve_voice_info(v1_voice, extra_voices=extra_voices)
-    v2_info = resolve_voice_info(poem_voice_key, extra_voices=extra_voices)
     _has_local_gpu = False
     if v1_info.get("engine") in ("local_veena", "local_svara") or v2_info.get("engine") in ("local_veena", "local_svara"):
         from backend.local_indic_tts import is_local_indic_tts_available

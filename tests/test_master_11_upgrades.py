@@ -376,7 +376,7 @@ class TestMaster11Upgrades(unittest.TestCase):
         hi_out = apply_pronunciation_rules("खामोशी अच्छी है", voice_id="hi-IN-SwaraNeural", lexicon_entries=[entry], provider="plain")
         ur_out = apply_pronunciation_rules("خاموشی", voice_id="ur-PK-UzmaNeural", lexicon_entries=[entry], provider="plain")
         en_out = apply_pronunciation_rules("खामोशी", voice_id="en-IN-NeerjaNeural", lexicon_entries=[entry], provider="plain")
-        self.assertIn("ख़ामोशी", hi_out["plain_text"])
+        self.assertIn("ख़ा-मोशी", hi_out["plain_text"])
         self.assertTrue(len(ur_out["plain_text"]) > 0)
         self.assertNotIn("ख़ामोशी", en_out["plain_text"])
         self.assertNotEqual(compute_lexicon_fingerprint([]), compute_lexicon_fingerprint([entry]))

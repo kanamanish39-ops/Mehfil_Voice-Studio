@@ -131,7 +131,16 @@ def _auto_syllable_break(word: str) -> str:
 
 def _extract_keys_from_entry(entry: Dict[str, Any]) -> List[str]:
     keys: List[str] = []
-    for field in ("hindi", "displayHindi", "writtenHindi", "urdu", "hinglish", "word", "match"):
+    for field in (
+        "display_word",
+        "hindi",
+        "displayHindi",
+        "writtenHindi",
+        "urdu",
+        "hinglish",
+        "word",
+        "match",
+    ):
         val = _nfc(entry.get(field, ""))
         if val and val not in keys:
             keys.append(val)
@@ -150,10 +159,22 @@ def _build_rule_table(
     lexicon_entries: Optional[Sequence[Dict[str, Any]]] = None,
     include_curated_defaults: bool = True,
     forced_mode: Optional[str] = None,
+    voice_meta: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     vid = str(voice_id or "").strip()
-    urdu_voice = _is_urdu_voice(vid)
-    engine_group = resolve_engine_group(vid)
+    meta_loc = str((voice_meta or {}).get("locale") or "").strip().lower()
+    urdu_voice = meta_loc.startswith("ur-") or _is_urdu_voice(vid)
+    engine_group = resolve_engine_group(vid, voice_meta=voice_meta)
+    # Cloud fallback & custom voices route cleanly via their resolved script locale
+    if engine_group in ("local-veena", "local-clone") and (
+        meta_loc.startswith("ur-") or meta_loc.startswith("en-in") or meta_loc.startswith("hi-")
+    ):
+        if meta_loc.startswith("ur-"):
+            engine_group = "ur-PK"
+        elif meta_loc.startswith("en-in"):
+            engine_group = "en-IN"
+        else:
+            engine_group = "hi-IN"
     norm_forced_mode = forced_mode if forced_mode in VALID_MODES else None
 
     best_by_key: Dict[str, Dict[str, Any]] = {}
@@ -204,14 +225,24 @@ def _build_rule_table(
 
             per_engine = raw_entry.get("perEngineOverrides")
             engine_override = ""
+            eg_key = "hi-IN" if engine_group in ("local-veena", "local-clone") and not urdu_voice else ("ur-PK" if urdu_voice else engine_group)
             if isinstance(per_engine, dict):
-                eg_key = "hi-IN" if engine_group in ("local-veena", "local-clone") and not urdu_voice else engine_group
                 engine_override = _nfc(per_engine.get(engine_group) or per_engine.get(eg_key) or "")
+            if not engine_override:
+                if eg_key == "ur-PK":
+                    engine_override = _nfc(raw_entry.get("spoken_ur") or raw_entry.get("urdu") or "")
+                elif eg_key == "en-IN":
+                    engine_override = _nfc(raw_entry.get("spoken_en") or raw_entry.get("hinglish") or "")
+                else:
+                    engine_override = _nfc(raw_entry.get("spoken_hi") or "")
+
+            if engine_override:
                 # Strict script isolation: zero Devanagari/Latin bleeding across engine groups
-                if engine_group == "ur-PK" and (_is_devanagari(engine_override) or not _is_urdu_script(engine_override)):
-                    engine_override = _nfc(raw_entry.get("urdu") or "") if _is_urdu_script(str(raw_entry.get("urdu") or "")) else ""
-                elif engine_group == "en-IN" and (_is_devanagari(engine_override) or _is_urdu_script(engine_override)):
-                    cand_en = _nfc(raw_entry.get("hinglish") or "")
+                if eg_key == "ur-PK" and (_is_devanagari(engine_override) or not _is_urdu_script(engine_override)):
+                    cand_ur = _nfc(raw_entry.get("spoken_ur") or raw_entry.get("urdu") or "")
+                    engine_override = cand_ur if _is_urdu_script(cand_ur) else ""
+                elif eg_key == "en-IN" and (_is_devanagari(engine_override) or _is_urdu_script(engine_override)):
+                    cand_en = _nfc(raw_entry.get("spoken_en") or raw_entry.get("hinglish") or "")
                     engine_override = cand_en if _is_latin_only(cand_en) else ""
 
             global_mode = _nfc(raw_entry.get("pronunciationMode") or raw_entry.get("mode") or "")
@@ -372,6 +403,7 @@ def apply_pronunciation_rules(
     include_curated_defaults: bool = True,
     forced_mode: Optional[str] = None,
     raw_baseline: bool = False,
+    voice_meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Applies 3-mode pre-synthesis pronunciation overrides cleanly without mutating display_text.
@@ -406,7 +438,8 @@ def apply_pronunciation_rules(
         }
 
     raw_nfc = unicodedata.normalize("NFC", original)
-    urdu_voice = _is_urdu_voice(voice_id)
+    meta_loc = str((voice_meta or {}).get("locale") or "").strip().lower()
+    urdu_voice = meta_loc.startswith("ur-") or _is_urdu_voice(voice_id)
     normalized = (
         normalize_numbers_and_symbols(raw_nfc, urdu_style=urdu_voice)
         if include_curated_defaults
@@ -418,6 +451,7 @@ def apply_pronunciation_rules(
         lexicon_entries=lexicon_entries,
         include_curated_defaults=include_curated_defaults,
         forced_mode=forced_mode,
+        voice_meta=voice_meta,
     )
     if not rules:
         base_rules = (
