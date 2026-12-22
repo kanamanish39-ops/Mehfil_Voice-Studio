@@ -496,6 +496,7 @@ class TestR2BuilderDryRun(unittest.TestCase):
                 self.assertEqual(rc_ok, 0)
                 printed = buf.getvalue()
                 self.assertIn("R2_ACCOUNT_ID: SET", printed)
+                self.assertIn("R2_ENDPOINT_URL: AUTO (derived from R2_ACCOUNT_ID)", printed)
                 self.assertNotIn("local-acct-override", printed)
                 self.assertNotIn("file-sk-789", printed)
                 self.assertNotIn("shell-explicit-ak", printed)

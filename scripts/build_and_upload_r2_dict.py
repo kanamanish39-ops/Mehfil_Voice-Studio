@@ -110,12 +110,20 @@ def has_required_r2_credentials() -> Tuple[bool, List[str]]:
 
 def check_r2_env_status(env_file: Optional[Path] = None, *, root_dir: Path = ROOT_DIR) -> int:
     """
-    Loads `.env` silently and prints ONLY which R2 variable names are `SET` vs. `MISSING`
-    (never printing any secret values). Exits 0 if all required keys are present, else 2.
+    Loads `.env` silently and prints ONLY which R2 variable names are `SET`, `AUTO`,
+    or `MISSING` (never printing any secret values). Exits 0 if all required keys exist, else 2.
     """
     load_local_env_files(env_file=env_file, root_dir=root_dir)
-    for k in REQUIRED_R2_ENV_KEYS + OPTIONAL_R2_ENV_KEYS:
+    for k in REQUIRED_R2_ENV_KEYS:
         state = "SET" if (os.environ.get(k) or "").strip() else "MISSING"
+        print(f"{k}: {state}")
+    for k in OPTIONAL_R2_ENV_KEYS:
+        if (os.environ.get(k) or "").strip():
+            state = "SET"
+        elif k == "R2_ENDPOINT_URL" and (os.environ.get("R2_ACCOUNT_ID") or "").strip():
+            state = "AUTO (derived from R2_ACCOUNT_ID)"
+        else:
+            state = "OPTIONAL (unset)"
         print(f"{k}: {state}")
     ok, _ = has_required_r2_credentials()
     return 0 if ok else 2
