@@ -34,6 +34,104 @@ _HEX_COLOR_RE = re.compile(r"^#([0-9a-fA-F]{6})$")
 _MAX_FRAME_BYTES = 16 * 1024 * 1024
 MAX_COVER_IMAGE_BYTES = int(3.5 * 1024 * 1024)  # 3.5 MB Vercel-safe ceiling
 
+RATIO_DIMENSIONS: Dict[str, Tuple[int, int]] = {
+    "9:16": (1080, 1920),
+    "3:4": (1080, 1440),
+    "16:9": (1920, 1080),
+    "1:1": (1080, 1080),
+}
+
+PLATFORM_EXPECTED_RATIOS: Dict[str, str] = {
+    "instagram_reels": "9:16",
+    "instagram_reel": "9:16",
+    "instagram": "9:16",
+    "youtube_shorts": "9:16",
+    "whatsapp_status": "9:16",
+    "youtube_video": "16:9",
+    "youtube_long": "16:9",
+    "facebook": "3:4",
+    "facebook_feed": "3:4",
+    "facebook_reels": "9:16",
+    "whatsapp_channel": "3:4",
+    "telegram_channel": "3:4",
+}
+
+
+def normalize_aspect_ratio(aspect_ratio: Optional[str] = None) -> str:
+    clean = str(aspect_ratio or "9:16").strip()
+    return clean if clean in RATIO_DIMENSIONS else "9:16"
+
+
+def resolve_platform_aspect_ratio(
+    platform: Optional[str] = None,
+    requested_ratio: Optional[str] = None,
+) -> str:
+    """
+    Auto-matches published Reel/Card dimensions to platform constraints while
+    honoring user-selected ratios on multi-ratio channels (Facebook/Channel/Telegram).
+    """
+    clean_req = str(requested_ratio or "").strip()
+    has_valid_req = clean_req in RATIO_DIMENSIONS
+    p = str(platform or "").strip().lower()
+    if p in ("instagram_reels", "instagram_reel", "youtube_shorts", "whatsapp_status", "shorts", "reels", "facebook_reels"):
+        return "9:16"
+    if p in ("youtube_video", "youtube_long", "long_form"):
+        return "16:9"
+    if p in ("facebook", "facebook_feed", "whatsapp_channel", "telegram_channel", "instagram_feed", "instagram_post"):
+        return clean_req if has_valid_req else "3:4"
+    return clean_req if has_valid_req else PLATFORM_EXPECTED_RATIOS.get(p, "9:16")
+
+
+def render_bold_cover_overlay(
+    image_bytes: bytes,
+    hook_text: str,
+    *,
+    aspect_ratio: str = "9:16",
+) -> bytes:
+    """
+    Server-side bold cover hook compositor (keeps safe zones clear across all 4 ratios,
+    adds dark center contrast scrim + faux-bold stroke + crisp drop shadow).
+    """
+    from PIL import ImageDraw, ImageFont
+
+    ratio = normalize_aspect_ratio(aspect_ratio)
+    target_w, target_h = RATIO_DIMENSIONS[ratio]
+    clean_hook = re.sub(r"\s+", " ", str(hook_text or "").strip())[:90]
+    with Image.open(io.BytesIO(image_bytes)) as src:
+        img = ImageOps.fit(
+            ImageOps.exif_transpose(src).convert("RGB"),
+            (target_w, target_h),
+            method=Image.Resampling.LANCZOS,
+            centering=(0.5, 0.5),
+        )
+    if clean_hook:
+        overlay = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay)
+        pad_x = int(target_w * 0.10)
+        box_y0 = int(target_h * 0.30)
+        box_y1 = int(target_h * 0.72)
+        draw.rounded_rectangle(
+            [pad_x, box_y0, target_w - pad_x, box_y1],
+            radius=28,
+            fill=(14, 9, 6, 118),
+        )
+        font_size = max(38, int(min(target_w, target_h) * 0.056))
+        font = ImageFont.load_default(size=font_size) if hasattr(ImageFont, "load_default") else ImageFont.load_default()
+        cy = (box_y0 + box_y1) // 2
+        draw.text(
+            (target_w // 2, cy),
+            clean_hook,
+            fill=(255, 250, 240, 255),
+            font=font,
+            anchor="mm",
+            stroke_width=3,
+            stroke_fill=(12, 8, 5, 235),
+        )
+        img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=92, optimize=True, progressive=True)
+    return out.getvalue()
+
 
 def _sanitize_ffmpeg_color(accent_color: str | None) -> str:
     """Converts validated #RRGGBB hex into FFmpeg 0xRRGGBB literal (defaults to Sepia Rust)."""
@@ -72,6 +170,7 @@ def _decode_frame_data_url(
     max_bytes: int = _MAX_FRAME_BYTES,
     min_mean_luma: Optional[float] = None,
     output_format: str = "PNG",
+    target_size: Tuple[int, int] = (1080, 1920),
 ) -> Tuple[float, bytes]:
     """
     Validates magic bytes & payload cap, strips EXIF/GPS metadata, normalizes to
@@ -107,8 +206,8 @@ def _decode_frame_data_url(
             # Copy pixel data into fresh sRGB Image to strip EXIF/ICC/GPS metadata completely
             clean_img = Image.new("RGB", rgb_src.size)
             clean_img.paste(rgb_src)
-            if clean_img.size != (1080, 1920):
-                clean_img = clean_img.resize((1080, 1920), Image.Resampling.LANCZOS)
+            if clean_img.size != target_size:
+                clean_img = ImageOps.fit(clean_img, target_size, method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
 
             mean_luma = compute_image_mean_luma(clean_img)
             if min_mean_luma is not None and mean_luma <= float(min_mean_luma):
@@ -303,14 +402,22 @@ def export_reel_mp4(
     intro_card_b64: Optional[str] = None,
     timeline: Optional[Dict[str, Any]] = None,
     audio_fallback_url: Optional[str] = None,
+    aspect_ratio: str = "9:16",
 ) -> Dict[str, Any]:
     """
-    Combines bright 1080x1920 Frame-0 Cover, optional Intro Story Card, and Shayari Card
+    Combines bright Frame-0 Cover, optional Intro Story Card, and Shayari Card
+    at 9:16 (1080x1920), 3:4 (1080x1440), 16:9 (1920x1080), or 1:1 (1080x1080)
     with mastered audio into a 24fps H.264/AAC MP4 Reel (+faststart, zero edit-list delay)
-    and stages both MP4 and EXIF-stripped 1080x1920 JPEG cover on Cloudflare R2.
+    and stages both MP4 and EXIF-stripped JPEG cover on Cloudflare R2.
     """
     ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
     ff_color = _sanitize_ffmpeg_color(accent_color)
+    target_ratio = normalize_aspect_ratio(aspect_ratio)
+    target_w, target_h = RATIO_DIMENSIONS[target_ratio]
+    wave_w = max(480, int(round(target_w * 0.70)) // 2 * 2)
+    wave_h = max(60, int(round(target_h * 0.047)) // 2 * 2)
+    wave_y = int(round(target_h * 0.755))
+    cover_scale_crop = f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h}"
     render_id = uuid.uuid4().hex[:10]
     out_internal_name = f"reel_{render_id}.mp4"
     out_path = OUTPUT_STATIC_DIR / out_internal_name
@@ -326,7 +433,13 @@ def export_reel_mp4(
         audio_dur_sec = _measure_audio_duration_pcm(ffmpeg_bin, audio_path)
 
         shayari_path = tmp_dir / "shayari.png"
-        _decode_frame_data_url(frame_data_url, shayari_path, max_bytes=_MAX_FRAME_BYTES, output_format="PNG")
+        _decode_frame_data_url(
+            frame_data_url,
+            shayari_path,
+            max_bytes=_MAX_FRAME_BYTES,
+            output_format="PNG",
+            target_size=(target_w, target_h),
+        )
 
         cover_src = (cover_image_b64 or "").strip() or frame_data_url
         cover_path = tmp_dir / "cover.png"
@@ -337,6 +450,7 @@ def export_reel_mp4(
             max_bytes=MAX_COVER_IMAGE_BYTES if cover_image_b64 else _MAX_FRAME_BYTES,
             min_mean_luma=15.0,
             output_format="PNG",
+            target_size=(target_w, target_h),
         )
         # Also write crisp sRGB EXIF-stripped JPEG for R2 cover_url upload
         with Image.open(str(cover_path)) as c_img:
@@ -348,7 +462,13 @@ def export_reel_mp4(
         has_intro = bool(intro_card_b64 and intro_card_b64.strip())
         intro_path = tmp_dir / "intro.png"
         if has_intro:
-            _decode_frame_data_url(intro_card_b64 or "", intro_path, max_bytes=MAX_COVER_IMAGE_BYTES, output_format="PNG")
+            _decode_frame_data_url(
+                intro_card_b64 or "",
+                intro_path,
+                max_bytes=MAX_COVER_IMAGE_BYTES,
+                output_format="PNG",
+                target_size=(target_w, target_h),
+            )
 
         has_distinct_cover = bool(cover_image_b64 and cover_image_b64.strip() != frame_data_url.strip())
         bounds = _parse_timeline_bounds(timeline, audio_dur_sec, has_intro_card=has_intro)
@@ -374,11 +494,11 @@ def export_reel_mp4(
 
             def _build_3card_cmd(use_xfade: bool) -> List[str]:
                 norm_chain = (
-                    f"[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,"
+                    f"[0:v]{cover_scale_crop},"
                     f"fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v0];"
-                    f"[1:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,"
+                    f"[1:v]{cover_scale_crop},"
                     f"fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v1];"
-                    f"[2:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,"
+                    f"[2:v]{cover_scale_crop},"
                     f"fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v2];"
                 )
                 if use_xfade:
@@ -399,8 +519,8 @@ def export_reel_mp4(
                 if include_waveform:
                     wave_chain = (
                         f"[3:a]asetpts=PTS-STARTPTS,asplit=2[a_mix][a_wave];"
-                        f"[a_wave]aformat=channel_layouts=mono,showwaves=s=760x90:mode=cline:rate=24:colors={ff_color}@0.85:draw=full[waves];"
-                        f"[vbase][waves]overlay=x=(W-w)/2:y=1450:enable='gte(t,{cover_end:.3f})':shortest=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
+                        f"[a_wave]aformat=channel_layouts=mono,showwaves=s={wave_w}x{wave_h}:mode=cline:rate=24:colors={ff_color}@0.85:draw=full[waves];"
+                        f"[vbase][waves]overlay=x=(W-w)/2:y={wave_y}:enable='gte(t,{cover_end:.3f})':shortest=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
                     )
                 else:
                     wave_chain = (
@@ -431,20 +551,20 @@ def export_reel_mp4(
             shayari_dur = round(max(0.5, audio_dur_sec - cover_end + 0.25), 3)
             if include_waveform:
                 fc = (
-                    "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,"
+                    f"[0:v]{cover_scale_crop},"
                     "fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v0];"
-                    "[1:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,"
+                    f"[1:v]{cover_scale_crop},"
                     "fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v1];"
                     f"[v0][v1]concat=n=2:v=1:a=0,trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS[vbase];"
                     "[2:a]asetpts=PTS-STARTPTS,asplit=2[a_mix][a_wave];"
-                    f"[a_wave]aformat=channel_layouts=mono,showwaves=s=760x90:mode=cline:rate=24:colors={ff_color}@0.85:draw=full[waves];"
-                    f"[vbase][waves]overlay=x=(W-w)/2:y=1450:enable='gte(t,{cover_end:.3f})':shortest=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
+                    f"[a_wave]aformat=channel_layouts=mono,showwaves=s={wave_w}x{wave_h}:mode=cline:rate=24:colors={ff_color}@0.85:draw=full[waves];"
+                    f"[vbase][waves]overlay=x=(W-w)/2:y={wave_y}:enable='gte(t,{cover_end:.3f})':shortest=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
                 )
             else:
                 fc = (
-                    "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,"
+                    f"[0:v]{cover_scale_crop},"
                     "fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v0];"
-                    "[1:v]scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,"
+                    f"[1:v]{cover_scale_crop},"
                     "fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v1];"
                     f"[v0][v1]concat=n=2:v=1:a=0,trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS,format=yuv420p[vout];"
                     "[2:a]asetpts=PTS-STARTPTS[a_mix]"
@@ -465,16 +585,16 @@ def export_reel_mp4(
             # 1-Card: Single bright Shayari Card / Cover Frame 0
             if include_waveform:
                 fc = (
-                    "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
-                    "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,fps=24,setpts=PTS-STARTPTS[bg];"
+                    f"[0:v]{cover_scale_crop},"
+                    "fps=24,setpts=PTS-STARTPTS[bg];"
                     "[1:a]asetpts=PTS-STARTPTS,asplit=2[a_mix][a_wave];"
-                    f"[a_wave]aformat=channel_layouts=mono,showwaves=s=760x90:mode=cline:rate=24:colors={ff_color}@0.85:draw=full[waves];"
-                    "[bg][waves]overlay=x=(W-w)/2:y=1450:shortest=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
+                    f"[a_wave]aformat=channel_layouts=mono,showwaves=s={wave_w}x{wave_h}:mode=cline:rate=24:colors={ff_color}@0.85:draw=full[waves];"
+                    f"[bg][waves]overlay=x=(W-w)/2:y={wave_y}:shortest=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
                 )
             else:
                 fc = (
-                    "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
-                    "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,fps=24,format=yuv420p,setpts=PTS-STARTPTS[vout];"
+                    f"[0:v]{cover_scale_crop},"
+                    "fps=24,format=yuv420p,setpts=PTS-STARTPTS[vout];"
                     "[1:a]asetpts=PTS-STARTPTS[a_mix]"
                 )
             cmd = [
@@ -520,6 +640,10 @@ def export_reel_mp4(
             "render_time_sec": round(elapsed, 2),
             "storage_provider": "local_tmp",
             "cover_mean_luma": cover_luma,
+            "aspect_ratio": target_ratio,
+            "ratio_used": target_ratio,
+            "width": target_w,
+            "height": target_h,
             "timeline": bounds,
         }
 
@@ -559,7 +683,7 @@ def export_reel_mp4(
 
                 cover_bytes, _, _ = prepare_branded_card_image(
                     cover_jpg_bytes,
-                    aspect_ratio="9:16",
+                    aspect_ratio=target_ratio,
                     output_format="JPEG",
                     apply_watermark=False,
                 )

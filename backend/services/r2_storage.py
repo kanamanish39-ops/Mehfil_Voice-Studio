@@ -186,11 +186,13 @@ def prepare_branded_card_image(
     apply_watermark: bool = True,
 ) -> Tuple[bytes, int, int]:
     """
-    Normalizes an exported poetry card to 1080x1920 (9:16), 1080x1350 (4:5),
-    1080x1080 (1:1), or 1920x1080 (16:9) and strips all EXIF/GPS metadata.
+    Normalizes an exported poetry card to 1080x1920 (9:16), 1080x1440 (3:4),
+    1080x1350 (4:5), 1080x1080 (1:1), or 1920x1080 (16:9) via center-crop
+    cover scaling (zero distortion/black bars) and strips all EXIF/GPS metadata.
     Optionally adds subtle bottom-edge 'Made at mehfilvoicestudio.com' branding.
     """
     ratio_map = {
+        "3:4": (1080, 1440),
         "4:5": (1080, 1350),
         "1:1": (1080, 1080),
         "16:9": (1920, 1080),
@@ -204,7 +206,7 @@ def prepare_branded_card_image(
         img = Image.new("RGB", converted.size)
         img.paste(converted)
         if img.size != (target_w, target_h):
-            img = img.resize((target_w, target_h), Image.Resampling.LANCZOS)
+            img = ImageOps.fit(img, (target_w, target_h), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
 
         if apply_watermark:
             overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))

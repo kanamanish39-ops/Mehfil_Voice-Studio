@@ -170,9 +170,6 @@
               <button type="button" role="tab" id="composerTabText" aria-selected="true" onclick="setComposerTab('text')" data-i18n="tabText" class="manuscript-tab-btn is-active">
                 Text
               </button>
-              <button type="button" role="tab" id="composerTabPreview" aria-selected="false" onclick="setComposerTab('preview')" data-i18n="tabPreview" class="manuscript-tab-btn">
-                Preview
-              </button>
               <button type="button" role="tab" id="composerTabHistory" aria-selected="false" onclick="setComposerTab('history')" data-i18n="tabHistory" class="manuscript-tab-btn">
                 History
               </button>
@@ -185,8 +182,8 @@
             </div>
           </div>
 
-          <div id="scriptModeToolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Editor Tools and Pronunciation Bank" class="composer-tools-row">
-            <button type="button" id="predictiveToggleBtn" aria-pressed="true" aria-controls="predictiveSuggestionBar"
+          <div id="scriptModeToolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Editor Tools" class="composer-tools-row">
+            <button type="button" id="predictiveToggleBtn" aria-pressed="false" aria-controls="predictiveSuggestionBar"
               title="Toggle Predictive Words &amp; Spelling Suggestions" class="script-kb-toggle-btn">
               <span aria-hidden="true">✨</span>
               <span>Predictive Words</span>
@@ -196,15 +193,32 @@
               <span aria-hidden="true">⌨️</span>
               <span>Keyboard</span>
             </button>
-            <button type="button" id="pronBankOpenBtn" title="Open Voice Pronunciation Bank" class="script-kb-toggle-btn">
-              <span aria-hidden="true">🎓</span>
-              <span>Pronunciations: <strong id="pronBankCountBadge">0</strong></span>
-            </button>
           </div>
         </div>
 
-        <!-- PANEL 1: EXPANDED POEM EDITOR + INTRO STORY (30s) + PREDICTIVE SUGGESTIONS + TEACH DRAWER + COLLAPSIBLE VIRTUAL KEYBOARD -->
+        <!-- PANEL 1: EXPANDED POEM EDITOR + PREDICTIVE WORD LISTEN BAR + INTRO STORY (30s) + COLLAPSIBLE VIRTUAL KEYBOARD -->
         <div id="composerTextPanel" class="flex flex-col gap-2.5 flex-1">
+          <!-- Cursor-Based Predictive Words & Word Listen Bar (Placed above Intro Story, hidden unless toggle ON or word selected) -->
+          <div id="predictiveSuggestionBar" class="predict-bar hidden" role="region" aria-label="Predictive Words and Word Listen Bar">
+            <div id="predictPinnedStrip" class="predict-pinned-strip">
+              <span id="predictActiveWordBadge" class="predict-word-badge is-idle">Word: —</span>
+              <div id="predictWordActions" class="predict-word-actions is-idle" role="group" aria-label="Active word listen control">
+                <button type="button" id="predictListenBtn" class="predict-act-btn" title="Hear how the active voice agent pronounces the selected word">
+                  <span aria-hidden="true">🔊</span><span>Listen</span>
+                </button>
+              </div>
+            </div>
+
+            <div id="predictScrollShell" class="predict-scroll-shell">
+              <button type="button" id="predictScrollLeftBtn" aria-label="Scroll options left" class="predict-scroll-arrow hidden">‹</button>
+              <div id="predictScrollRail" class="predict-scroll-rail">
+                <span id="predictEmptyHint" class="predict-empty-hint">Click or select a word to listen</span>
+                <div id="predictChipList" class="predict-chip-list" role="group" aria-label="Scrollable word and cadence options"></div>
+              </div>
+              <button type="button" id="predictScrollRightBtn" aria-label="Scroll options right" class="predict-scroll-arrow hidden">›</button>
+            </div>
+          </div>
+
           <!-- Collapsible Intro Story (30s) Section -->
           <div id="introStorySection" class="intro-story-card space-y-2">
             <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -245,104 +259,6 @@
             </div>
           </div>
 
-          <!-- Cursor-Based Predictive Words Bar: Permanently Pinned Controls + Horizontally Scrollable Multi-Option Audition Rail -->
-          <div id="predictiveSuggestionBar" class="predict-bar" role="region" aria-label="Predictive Words and Pronunciation Audition Bar">
-            <!-- Pinned Non-Scrolling Active-Word Control Strip (Never scrolls away or jumps vertically) -->
-            <div id="predictPinnedStrip" class="predict-pinned-strip">
-              <span id="predictActiveWordBadge" class="predict-word-badge is-idle">Word: —</span>
-              <div id="predictWordActions" class="predict-word-actions is-idle" role="group" aria-label="Active word pronunciation controls">
-                <button type="button" id="predictListenBtn" class="predict-act-btn" title="Hear how the active voice agent pronounces the selected word">
-                  <span aria-hidden="true">🔊</span><span>Listen</span>
-                </button>
-                <button type="button" id="predictTeachBtn" aria-expanded="false" aria-controls="teachPronunciationDrawer"
-                  class="predict-act-btn predict-act-btn--teach" title="Teach voice agents how to pronounce this word without changing poem spelling">
-                  <span aria-hidden="true">🎓</span><span>Teach</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- Dedicated Single-Row Horizontally Scrollable Multi-Option Rail -->
-            <div id="predictScrollShell" class="predict-scroll-shell">
-              <button type="button" id="predictScrollLeftBtn" aria-label="Scroll options left" class="predict-scroll-arrow hidden">‹</button>
-              <div id="predictScrollRail" class="predict-scroll-rail">
-                <span id="predictEmptyHint" class="predict-empty-hint">Select any word to hear or teach</span>
-                <div id="predictChipList" class="predict-chip-list" role="group" aria-label="Scrollable word and cadence options"></div>
-              </div>
-              <button type="button" id="predictScrollRightBtn" aria-label="Scroll options right" class="predict-scroll-arrow hidden">›</button>
-            </div>
-          </div>
-
-          <!-- Inline "Teach Pronunciation" Drawer (compact, never blocks poem textarea) -->
-          <div id="teachPronunciationDrawer" class="teach-drawer hidden" role="region" aria-label="Teach Voice Agent Pronunciation">
-            <div class="teach-drawer-header">
-              <div class="flex items-center gap-2 flex-wrap">
-                <span class="text-[11px] font-mono font-bold uppercase tracking-wide text-[#6D260C]">🎓 Teach Pronunciation</span>
-                <span class="text-[11px] font-mono text-[#785D46]">Display word:</span>
-                <span id="teachDisplayWord" class="teach-display-pill poetry-font">—</span>
-                <span class="text-[10px] font-mono text-[#785D46]">(poem &amp; Reel spelling stays unchanged)</span>
-              </div>
-              <button type="button" id="teachCloseBtn" aria-label="Close Teach Pronunciation"
-                class="min-h-[36px] min-w-[36px] px-2 py-1 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-xs font-mono text-[#6D260C] cursor-pointer">✕</button>
-            </div>
-
-            <div class="teach-input-row">
-              <label for="teachSpokenInput" class="text-[11px] font-mono font-semibold text-[#4C3525] shrink-0">How Voice Agent Should Say It:</label>
-              <div class="flex items-center gap-1.5 flex-1 min-w-0 flex-wrap sm:flex-nowrap">
-                <input type="text" id="teachSpokenInput" lang="hi" autocomplete="off"
-                  placeholder="Phonetic Devanagari (e.g. रच्ना, वक़्त, दर्दे दिल)..."
-                  class="teach-spoken-input poetry-font">
-                <button type="button" id="teachOpenVkbBtn" title="Use Hindi Virtual Keyboard" class="teach-sub-btn">
-                  <span aria-hidden="true">⌨️</span><span>Hindi Keys</span>
-                </button>
-                <button type="button" id="teachMicBtn" aria-pressed="false" title="Speak the Hindi word into your microphone" class="teach-sub-btn teach-mic-btn">
-                  <span aria-hidden="true">🎙️</span><span id="teachMicBtnLabel">Speak to Teach</span>
-                </button>
-              </div>
-            </div>
-
-            <div class="space-y-1">
-              <div class="text-[10px] font-mono uppercase tracking-wider text-[#785D46]">TTS Pronunciation Mode</div>
-              <div class="teach-mode-strip" role="group" aria-label="TTS pronunciation mode">
-                <button type="button" id="teachModeNuqtaBtn" aria-pressed="true" class="teach-scope-btn">Nuqta Devanagari</button>
-                <button type="button" id="teachModeSyllableBtn" aria-pressed="false" class="teach-scope-btn">Syllable-Break</button>
-                <button type="button" id="teachModeIpaBtn" aria-pressed="false" class="teach-scope-btn">IPA Lock (SSML)</button>
-                <button type="button" id="teachModeBreathBtn" aria-pressed="false" class="teach-scope-btn">Soft Breath</button>
-              </div>
-            </div>
-
-            <div class="space-y-1">
-              <div class="text-[10px] font-mono uppercase tracking-wider text-[#785D46]">1-Click Smart Hindi Phonetic Fixes</div>
-              <div id="teachPhoneticChips" class="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Smart phonetic fix chips"></div>
-            </div>
-
-            <!-- Pronunciation Reference (Strictly Poetry / Storyteller Versions Only) -->
-            <div id="teachRefSection" class="teach-ref-box">
-              <div class="flex items-center justify-between gap-2 flex-wrap">
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">📖 Pronunciation Reference (Poetry / Storyteller)</span>
-                  <span id="teachRefMeta" class="text-[10px] font-mono text-[#785D46]">Poetry / Storyteller styles only</span>
-                </div>
-                <a id="teachHowToPronounceLink" href="https://www.howtopronounce.com/hindi/" target="_blank" rel="noopener noreferrer" class="teach-ref-link">
-                  ↗ Open in HowToPronounce (Hindi)
-                </a>
-              </div>
-              <div id="teachRefRemoteList" class="hidden flex items-center gap-1.5 flex-wrap"></div>
-              <div id="teachRefModeCards" class="teach-ref-modes-grid"></div>
-            </div>
-
-            <div class="teach-footer-row">
-              <div class="teach-scope-group" role="group" aria-label="Pronunciation teaching scope">
-                <button type="button" id="teachScopeAllBtn" aria-pressed="true" class="teach-scope-btn">Teach All Voice Agents</button>
-                <button type="button" id="teachScopeVoiceBtn" aria-pressed="false" class="teach-scope-btn">Only Current Voice</button>
-              </div>
-              <div class="flex items-center gap-2 flex-wrap">
-                <button type="button" id="teachTestWordBtn" class="teach-test-btn">🔊 Test Word</button>
-                <button type="button" id="teachSaveBtn" class="teach-save-btn">✓ Save &amp; Teach</button>
-              </div>
-            </div>
-
-            <p id="teachPronStatus" class="teach-status hidden" role="status" aria-live="polite"></p>
-          </div>
           <p id="editorImeLiveStatus" role="status" aria-live="polite" class="sr-only"></p>
 
           <div id="shayariColumnsGrid" class="shayari-columns-grid flex-1">
@@ -401,67 +317,7 @@
           </div>
         </div>
 
-        <!-- PANEL 2: PREVIEW & CARD BG / REEL / IG POST STUDIO -->
-        <div id="composerPreviewPanel" class="hidden flex flex-col gap-3">
-          <div class="bg-[#FAF1DF]/75 border border-[#C9A370] rounded-xl p-3 space-y-2.5">
-            <div class="flex items-center justify-between gap-2 flex-wrap" role="group" aria-label="Post &amp; Reel Background Theme">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <span data-i18n="cardBgLabel" class="text-[11px] font-mono text-[#785D46] font-semibold uppercase tracking-wide">Card BG:</span>
-                <button type="button" id="bgPreset-parchment" onclick="setPostBackgroundTheme('parchment')" aria-pressed="true"
-                  class="post-bg-swatch is-active min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-mono cursor-pointer">📜 Purana Kagaz</button>
-                <button type="button" id="bgPreset-midnight" onclick="setPostBackgroundTheme('midnight')" aria-pressed="false"
-                  class="post-bg-swatch min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-mono cursor-pointer">🌧️ Midnight Rain</button>
-                <button type="button" id="bgPreset-mehfil" onclick="setPostBackgroundTheme('mehfil')" aria-pressed="false"
-                  class="post-bg-swatch min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-mono cursor-pointer">🕯️ Mehfil-e-Shab</button>
-                <label for="postBgUploadInput" id="bgPreset-custom"
-                  class="post-bg-swatch inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-mono cursor-pointer">
-                  <span data-i18n="uploadBgBtn">🖼️ + Upload BG</span>
-                  <input type="file" id="postBgUploadInput" accept="image/jpeg,image/png,image/webp" class="sr-only" onchange="onPostBgFileSelected(event)">
-                </label>
-              </div>
-              <div id="customBgControlsWrap" class="hidden flex items-center gap-1.5">
-                <button type="button" id="postCustomOverlayToggle" onclick="toggleCustomOverlayMode()"
-                  class="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-[11px] font-mono font-semibold text-[#6D260C] cursor-pointer">🌓 Veil: Dark Vignette</button>
-                <button type="button" onclick="clearCustomPostBg()" aria-label="Clear uploaded background image"
-                  class="min-h-[36px] min-w-[36px] px-2 py-1 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-[11px] font-mono text-[#785D46] hover:text-red-700 cursor-pointer">✕</button>
-              </div>
-            </div>
-            <div class="flex items-center gap-2 pt-1 border-t border-[#C9A370]/45">
-              <label for="poetHandleInput" data-i18n="poetHandleLabel" class="text-[11px] font-mono font-semibold text-[#6D260C] shrink-0">✒️ Poet / Handle:</label>
-              <input type="text" id="poetHandleInput" maxlength="48" autocomplete="username" data-i18n-placeholder="poetHandlePlaceholder"
-                placeholder="@handle or pen name" oninput="onPoetHandleChanged(this.value)"
-                class="flex-1 min-w-0 bg-[#FFFDF8] border border-[#C9A370] rounded-lg px-2.5 py-1 text-sm font-mono text-[#2B1B11] outline-none focus:border-[#8C3515]">
-            </div>
-          </div>
-
-          <div class="flex flex-col sm:flex-row items-center gap-4 bg-[#FAF1DF]/75 border border-[#C9A370] rounded-xl p-3.5">
-            <div class="flex items-center gap-2 shrink-0">
-              <div id="previewTabIntroWrap" class="hidden flex-col items-center gap-1">
-                <canvas id="previewTabIntroCanvas" width="216" height="384"
-                  class="w-24 sm:w-28 aspect-[9/16] rounded-xl border border-[#C49B63] shadow-md bg-[#FAF1DF] shrink-0"></canvas>
-                <span class="text-[9px] font-mono font-bold text-[#8C3515] uppercase tracking-wide">1 · Story</span>
-              </div>
-              <div class="flex flex-col items-center gap-1">
-                <canvas id="previewTabCardCanvas" width="320" height="400"
-                  class="w-36 sm:w-40 aspect-[4/5] rounded-xl border border-[#C49B63] shadow-md bg-[#FAF1DF] shrink-0"></canvas>
-                <span id="previewTabPoemBadge" class="hidden text-[9px] font-mono font-bold text-[#6D260C] uppercase tracking-wide">2 · Poem</span>
-              </div>
-            </div>
-            <div class="flex-1 space-y-2 text-center sm:text-left">
-              <h3 data-i18n="previewCardTitle" class="font-serif-brand font-bold text-base text-[#2B1B11]">Instagram Post &amp; 9:16 Reel Preview</h3>
-              <p id="previewTabCombinedNotice" class="hidden text-[11px] font-mono font-semibold text-[#8C3515] bg-[#FFFDF8] border border-[#C9A370] rounded-lg px-2 py-1 inline-block">Story + Poem Combined Ready</p>
-              <p data-i18n="previewCardDesc" class="text-xs text-[#785D46]">Choose a theme or upload your own photo above for crisp PNG posts and 9:16 Reels.</p>
-              <div class="flex flex-wrap gap-2 justify-center sm:justify-start pt-1">
-                <button type="button" onclick="downloadInstagramPostPng()" data-i18n="downloadIgPngBtn"
-                  class="min-h-[36px] px-3 py-1 rounded-xl bg-[#FFFDF8] hover:bg-[#F4E6CC] border border-[#8C3515]/50 text-[#6D260C] font-serif-brand font-bold text-xs cursor-pointer">🖼️ Download IG Post (.PNG)</button>
-                <button type="button" onclick="openRecitationModal()" data-i18n="openReelStageBtn"
-                  class="min-h-[36px] px-3 py-1 rounded-xl btn-secondary-outline font-serif-brand font-bold text-xs cursor-pointer">🎬 Open Reel &amp; Stage</button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- PANEL 3: HISTORY (All Saved Drafts) -->
+        <!-- PANEL 2: HISTORY (All Saved Drafts) -->
         <div id="composerHistoryPanel" class="hidden flex flex-col gap-2">
           <p data-i18n="historyPrompt" class="text-xs text-[#785D46] font-mono">Tap any saved draft below to restore it into the editor immediately:</p>
           <div id="composerHistoryList" class="space-y-2 max-h-[280px] overflow-y-auto custom-scrollbar pr-1"></div>
@@ -489,32 +345,42 @@
           </button>
         </div>
 
-        <!-- Slim Docked Master Mini Audio Playback Strip -->
-        <div id="composerMiniPlayer" class="composer-mini-player is-empty" role="region" aria-label="Master audio playback strip">
+        <!-- Inline Quick Sample Player Bar (Hidden until Give Voice to Verse runs) -->
+        <div id="quickSampleBar" class="hidden mehfil-inline-player">
+          <div class="mehfil-player-head">
+            <span id="quickSampleLabel" class="text-xs font-medium text-[#2B1B11] truncate">🎧 Sample</span>
+            <button type="button" onclick="closeQuickSample()" aria-label="Close sample player" class="mehfil-seek-btn" title="Close">✕</button>
+          </div>
+          <div class="mehfil-transport-row">
+            <button type="button" onclick="seekQuickSampleBy(-5)" aria-label="Rewind 5 seconds" class="mehfil-seek-btn" title="Back 5s">⏪ -5s</button>
+            <button type="button" id="quickSamplePlayBtn" onclick="toggleQuickSample()" aria-label="Play or pause preview"
+              class="composer-mini-play-btn">
+              <span id="quickSampleIcon">▶</span>
+            </button>
+            <button type="button" onclick="stopQuickSample()" aria-label="Stop and reset preview" class="mehfil-seek-btn" title="Stop &amp; reset">⏹</button>
+            <button type="button" onclick="seekQuickSampleBy(5)" aria-label="Forward 5 seconds" class="mehfil-seek-btn" title="Forward 5s">⏩ +5s</button>
+            <div class="composer-mini-track-wrap">
+              <input type="range" id="quickSampleSeek" min="0" max="100" value="0" step="0.1"
+                oninput="onSeekQuickSample()" aria-label="Seek voice preview" class="composer-mini-seek">
+            </div>
+            <span id="quickSampleTime" class="composer-mini-time">00:00 / 00:00</span>
+          </div>
+        </div>
+
+        <!-- Slim Docked Master Audio Playback Strip (Hidden until Master / Sample output exists) -->
+        <div id="composerMiniPlayer" class="composer-mini-player hidden is-empty" role="region" aria-label="Master audio playback strip">
+          <button type="button" onclick="seekMainAudioBy(-5)" aria-label="Rewind master 5 seconds" class="mehfil-seek-btn" title="Back 5s">-5s</button>
           <button type="button" id="composerMiniPlayBtn" onclick="onComposerMiniPlayClick()" aria-label="Play or pause master recitation" aria-disabled="true" class="composer-mini-play-btn">
             <span id="composerMiniPlayIcon" aria-hidden="true">▶</span>
           </button>
-          <span id="composerMiniTime" class="composer-mini-time">0:00 / --:--</span>
+          <button type="button" onclick="stopMainAudio()" aria-label="Stop master audio" class="mehfil-seek-btn" title="Stop &amp; reset">⏹</button>
+          <button type="button" onclick="seekMainAudioBy(5)" aria-label="Forward master 5 seconds" class="mehfil-seek-btn" title="Forward 5s">+5s</button>
+          <span id="composerMiniTime" class="composer-mini-time">00:00 / 00:00</span>
           <div class="composer-mini-track-wrap">
             <input type="range" id="composerMiniSeek" min="0" max="100" value="0" step="0.1" disabled
               oninput="onSeekComposerMiniAudio()" aria-label="Seek master recitation" class="composer-mini-seek">
           </div>
           <span id="composerMiniStateLabel" data-i18n="readyToRecite" class="composer-mini-status">Ready to recite</span>
-        </div>
-
-        <!-- Inline Quick Sample Player Bar (Hidden until sample runs) -->
-        <div id="quickSampleBar" class="hidden bg-[#FFFDF8]/90 border border-[#8C3515]/45 rounded-xl px-3 py-1.5 flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2 min-w-0">
-            <button type="button" id="quickSamplePlayBtn" onclick="toggleQuickSample()"
-              class="w-9 h-9 rounded-full bg-[#8C3515] text-[#FFFDF8] flex items-center justify-center text-xs font-bold shrink-0 cursor-pointer">
-              <span id="quickSampleIcon">▶</span>
-            </button>
-            <span id="quickSampleLabel" class="text-xs font-medium text-[#2B1B11] truncate">🎧 Sample</span>
-          </div>
-          <div class="flex items-center gap-2 shrink-0">
-            <span id="quickSampleTime" class="text-[11px] font-mono text-[#785D46]">00:00 / 00:08</span>
-            <button type="button" onclick="closeQuickSample()" aria-label="Close sample player" class="min-h-[36px] min-w-[36px] text-[#785D46] hover:text-[#8C3515] text-xs font-bold px-2 cursor-pointer">✕</button>
-          </div>
         </div>
 
         <audio id="quickSampleAudio" class="hidden" playsinline preload="none"></audio>
@@ -607,23 +473,7 @@
           </div>
         </div>
 
-        <!-- 4. Accordion 1: अभिवाचन (उच्चारण) — Talaffuz & Nuqta Notice -->
-        <details class="parchment-accordion">
-          <summary>
-            <span class="flex items-center gap-2.5">
-              <span class="font-serif-brand font-bold text-[#8C3515] text-base underline underline-offset-2">A</span>
-              <span data-i18n="accRecitationTitle" class="poetry-font font-semibold text-[#2B1B11]">अभिवाचन (उच्चारण)</span>
-            </span>
-            <svg class="acc-chevron w-4 h-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z" clip-rule="evenodd"/></svg>
-          </summary>
-          <div class="px-3 pb-3 pt-2 space-y-2 border-t border-[#C9A370]/45">
-            <p data-i18n="talaffuzNote" class="text-[11px] text-[#785D46] leading-relaxed">
-              Urdu Nuqta &amp; Hindi Talaffuz rules run automatically before recitation.
-            </p>
-          </div>
-        </details>
-
-        <!-- 5. Accordion 2: ठहराव (Pause) व संगीत — BGM Soundscapes & Ducking -->
+        <!-- 4. Accordion: ठहराव (Pause) व संगीत — BGM Soundscapes & Ducking -->
         <details class="parchment-accordion">
           <summary>
             <span class="flex items-center gap-2.5">
@@ -692,6 +542,13 @@
             </div>
           </div>
         </details>
+
+        <div class="flex items-center justify-end pt-0.5">
+          <button type="button" id="resetStudioDefaultsBtn" onclick="resetStudioDefaults()" data-i18n="resetDefaultsBtn"
+            class="text-[11px] font-mono text-[#785D46] hover:text-[#8C3515] underline underline-offset-2 cursor-pointer">
+            ↺ Reset defaults
+          </button>
+        </div>
       </aside>
     </div>
 
@@ -818,12 +675,15 @@
         <div class="w-full flex items-center justify-center bg-[#FFFDF8] rounded-lg p-1.5 border border-[#C9A370]">
           <canvas id="waveformCanvas" width="460" height="38" class="w-full h-9 block"></canvas>
         </div>
-        <div class="flex items-center gap-3">
+        <div class="flex items-center gap-2 flex-wrap">
+          <button type="button" onclick="seekMainAudioBy(-5)" aria-label="Rewind 5 seconds" class="mehfil-seek-btn" title="Back 5s">⏪ -5s</button>
           <button type="button" id="playPauseBtn" onclick="togglePlayPause()"
             class="w-9 h-9 rounded-full bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] flex items-center justify-center font-bold text-xs shrink-0 transition shadow cursor-pointer">
             <span id="playPauseIcon">▶</span>
           </button>
-          <div class="flex-1"><input type="range" id="audioSeekBar" min="0" max="100" value="0" step="0.1" oninput="onSeekAudio()" class="w-full cursor-pointer"></div>
+          <button type="button" onclick="stopMainAudio()" aria-label="Stop and reset master playback" class="mehfil-seek-btn" title="Stop &amp; reset">⏹</button>
+          <button type="button" onclick="seekMainAudioBy(5)" aria-label="Forward 5 seconds" class="mehfil-seek-btn" title="Forward 5s">⏩ +5s</button>
+          <div class="flex-1 min-w-[100px]"><input type="range" id="audioSeekBar" min="0" max="100" value="0" step="0.1" oninput="onSeekAudio()" class="w-full cursor-pointer"></div>
           <span id="audioTimecode" class="text-xs font-mono text-[#785D46] shrink-0">00:00 / 00:00</span>
         </div>
         <audio id="audioPlayer" class="hidden" playsinline preload="none"></audio>
@@ -1052,7 +912,25 @@
         <div id="pubCoverStudio" class="cover-studio-panel space-y-2.5">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">🖼️ Cover Page Studio (Zero-Black Frame 0)</span>
-            <span class="text-[10px] font-mono text-[#785D46]">1080×1920 sRGB · 3:4 Grid Safe</span>
+            <div id="pubAspectRatioGroup" role="group" aria-label="Reel Aspect Ratio" class="pub-ratio-group">
+              <button type="button" data-ratio="9:16" aria-pressed="true" class="pub-ratio-btn is-active">9:16</button>
+              <button type="button" data-ratio="3:4" aria-pressed="false" class="pub-ratio-btn">3:4</button>
+              <button type="button" data-ratio="16:9" aria-pressed="false" class="pub-ratio-btn">16:9</button>
+              <button type="button" data-ratio="1:1" aria-pressed="false" class="pub-ratio-btn">1:1</button>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 flex-wrap text-[10px] font-mono">
+            <div class="flex items-center gap-1 flex-wrap" role="group" aria-label="Card Background Preset">
+              <button type="button" id="bgPreset-parchment" onclick="setPostBackgroundTheme('parchment')" aria-pressed="true" class="post-bg-swatch is-active px-2 py-0.5 rounded">📜 Parchment</button>
+              <button type="button" id="bgPreset-midnight" onclick="setPostBackgroundTheme('midnight')" aria-pressed="false" class="post-bg-swatch px-2 py-0.5 rounded">🌧️ Midnight</button>
+              <button type="button" id="bgPreset-mehfil" onclick="setPostBackgroundTheme('mehfil')" aria-pressed="false" class="post-bg-swatch px-2 py-0.5 rounded">🕯️ Mehfil</button>
+            </div>
+            <label for="poetHandleInput" class="inline-flex items-center gap-1 text-[#4C3525]">
+              <span>✒️</span>
+              <input type="text" id="poetHandleInput" maxlength="48" autocomplete="username" placeholder="@handle or pen name" oninput="onPoetHandleChanged(this.value)"
+                class="w-32 px-2 py-0.5 rounded bg-[#FFFDF8] border border-[#C9A370] text-[11px] font-mono text-[#2B1B11] outline-none focus:border-[#8C3515]">
+            </label>
           </div>
 
           <div role="group" aria-label="Cover Page Mode" class="grid grid-cols-3 gap-1.5">
@@ -1307,96 +1185,14 @@
     </div>
   </dialog>
 
-  <!-- Native Modal Dialog: Voice Pronunciation Bank (Modern Web Guidance: closedby="any", no manual role/aria-modal) -->
-  <dialog id="pronunciationBankDialog" closedby="any" aria-labelledby="pronBankTitle" class="pron-bank-dialog">
-    <div class="pron-bank-shell">
-      <div class="pron-bank-header">
-        <div>
-          <h2 id="pronBankTitle" class="font-serif-brand text-lg font-bold text-[#2B1B11]">🎓 Voice Pronunciation Bank</h2>
-          <p class="text-[11px] font-mono text-[#785D46]">Spoken overrides sent only to voice agents — poem &amp; Reel spelling stays unchanged.</p>
-        </div>
-        <button type="button" id="pronBankCloseBtn" aria-label="Close Voice Pronunciation Bank"
-          class="min-h-[36px] min-w-[36px] rounded-xl bg-[#FFFDF8] border border-[#C9A370] text-sm font-mono font-bold text-[#6D260C] cursor-pointer">✕</button>
-      </div>
-
-      <!-- Voice Calibration Test Card (Trained vs Raw A/B Comparison) -->
-      <div id="pronCalibrationCard" class="cal-card">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">🎙️ Voice Calibration Test (Master Check)</span>
-          <span class="text-[10px] font-mono text-[#785D46]">Auditions active voice agent</span>
-        </div>
-        <p id="calParagraphText" class="poetry-font text-sm leading-relaxed text-[#2B1B11] bg-[#FFFDF8] border border-[#C9A370]/75 rounded-lg px-2.5 py-2 m-0"></p>
-        <div class="flex items-center gap-2 flex-wrap">
-          <button type="button" id="calPlayTrainedBtn" class="cal-play-btn cal-play-btn--trained">▶ Play Trained (Nuqta + IPA + Soft Pauses)</button>
-          <button type="button" id="calPlayRawBtn" class="cal-play-btn cal-play-btn--raw">▶ Play Raw (Un-trained Baseline)</button>
-        </div>
-        <p id="calStatusText" class="hidden text-[11px] font-mono text-[#6D260C] m-0" role="status" aria-live="polite"></p>
-        <div id="calPhonemePills" class="flex items-center gap-1.5 flex-wrap" aria-label="Detected phonemes tested in calibration paragraph"></div>
-      </div>
-
-      <!-- Owner-Only Gemini Voice Coach & Emotion Calibration Drawer -->
-      <section id="geminiCoachDrawer" class="hidden coach-owner-drawer space-y-2.5" aria-label="Owner Gemini Voice Coach">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div class="flex items-center gap-2 flex-wrap">
-            <span class="text-xs font-mono font-bold uppercase tracking-wider text-[#6D260C]">🧠 Gemini Coach (Owner)</span>
-            <span id="coachStatusBadges" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#FFFDF8] border border-[#C9A370] text-[#4C3525]">Loading...</span>
-          </div>
-          <div class="flex items-center gap-1.5 flex-wrap">
-            <label for="coachRecitorStyleSelect" class="text-[10px] font-mono font-semibold text-[#4C3525]">Recitor Style:</label>
-            <select id="coachRecitorStyleSelect" class="min-h-[30px] px-2 py-0.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-[11px] font-mono text-[#2B1B11] outline-none">
-              <option value="auto">Auto (Best-Fit)</option>
-            </select>
-            <button type="button" id="coachScriptBatchBtn" class="coach-mini-btn coach-mini-btn--lock">🎯 Coach Current Script</button>
-          </div>
-        </div>
-        <p id="coachDailySkillsStatus" class="text-[10px] font-mono text-[#4C3525] bg-[#FFFDF8]/80 border border-[#C9A370]/70 rounded-lg px-2 py-1 m-0">Daily Skills · Loading...</p>
-        <p id="coachReadonlyNote" class="hidden text-[11px] font-mono text-[#9A3412] bg-[#FFFDF8] border border-[#9A3412]/40 rounded-lg px-2.5 py-1.5 m-0">
-          Serverless Vercel FS is read-only — run bulk updates locally via <code>python -B scripts/train_agents_with_gemini.py</code> and push.
-        </p>
-        <p id="coachStatusMsg" class="hidden text-[11px] font-mono text-[#6D260C] m-0" role="status" aria-live="polite"></p>
-        <div class="space-y-1.5">
-          <div class="text-[10px] font-mono font-bold uppercase tracking-wider text-[#785D46]">Pending Pronunciation Fixes</div>
-          <div id="coachPendingQueue" class="space-y-1.5 max-h-52 overflow-y-auto custom-scrollbar"></div>
-        </div>
-        <div id="coachEmotionPanel" class="pt-2 border-t border-[#C9A370]/65 space-y-1.5">
-          <div class="flex items-center justify-between gap-2 flex-wrap">
-            <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-[#785D46]">Emotion Engine Calibration</span>
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <button type="button" id="coachCalibrateMoodBtn" class="coach-mini-btn">🎛️ Calibrate Selected Mood</button>
-              <button type="button" id="coachResetMoodBtn" class="coach-mini-btn">↺ Reset Mood to Baseline</button>
-            </div>
-          </div>
-          <div id="coachCalibratedBadges" class="flex items-center gap-1.5 flex-wrap text-[10px] font-mono text-[#4C3525]"></div>
-        </div>
-      </section>
-
-      <div class="flex items-center gap-2 flex-wrap">
-        <label for="pronBankSearchInput" class="sr-only">Search taught pronunciations</label>
-        <input type="search" id="pronBankSearchInput" autofocus placeholder="Search Hindi, Urdu, Hinglish, or spoken override..."
-          class="flex-1 min-w-[180px] min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FFFDF8] border border-[#C9A370] text-base sm:text-sm outline-none focus:border-[#8C3515]">
-        <button type="button" id="pronBankExportBtn" class="pron-bank-act-btn min-h-[40px] px-3">⬇ Export JSON</button>
-        <button type="button" id="pronBankImportBtn" class="pron-bank-act-btn min-h-[40px] px-3">⬆ Import JSON</button>
-        <input type="file" id="pronBankImportInput" accept="application/json,.json" class="hidden">
-      </div>
-
-      <p id="pronBankStatus" class="hidden text-xs font-mono text-[#6D260C] bg-[#F4E6CC] border border-[#C9A370] px-2.5 py-1.5 rounded-lg" role="status" aria-live="polite"></p>
-
-      <div id="pronBankEmpty" class="hidden text-center py-6 px-3 rounded-xl bg-[#FFFDF8]/80 border border-dashed border-[#C9A370] text-xs font-mono text-[#785D46]">
-        No custom pronunciations taught yet. Click any word in the poem editor and tap <strong>🎓 Teach</strong> to train your voice agents.
-      </div>
-
-      <div id="pronBankList" class="pron-bank-list custom-scrollbar"></div>
-    </div>
-  </dialog>
-
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=17.6"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=18.0"></script>
   <script defer src="/static/voice_clone_studio.js?v=1.0"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
-  <script defer src="/static/editor_keyboard_ime.js?v=2.0"></script>
-  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=1.9"></script>
-  <script defer fetchpriority="low" src="/static/publish_ui.js?v=2.9"></script>
+  <script defer src="/static/editor_keyboard_ime.js?v=2.1"></script>
+  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=2.0"></script>
+  <script defer fetchpriority="low" src="/static/publish_ui.js?v=3.0"></script>
 </body>
 </html>

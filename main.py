@@ -396,6 +396,17 @@ class ReelExportRequest(BaseModel):
     cover_image_b64: Optional[str] = None
     intro_card_b64: Optional[str] = None
     timeline: Optional[Dict[str, Any]] = None
+    aspect_ratio: Optional[str] = "9:16"
+    platform: Optional[str] = None
+
+
+class UserPreferencesRequest(BaseModel):
+    voice_id: Optional[str] = None
+    pitch_hz: Optional[int] = None
+    tempo: Optional[float] = None
+    soundscape_id: Optional[str] = None
+    soundscape_volume: Optional[int] = None
+    aspect_ratio: Optional[str] = None
 
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def serve_index():
@@ -2105,6 +2116,8 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
         consumed_render_quota = True
 
     try:
+        from backend.reel_exporter import resolve_platform_aspect_ratio
+        resolved_ratio = resolve_platform_aspect_ratio(req.platform, req.aspect_ratio)
         res = await asyncio.to_thread(
             export_reel_mp4,
             frame_data_url=req.frame_data_url,
@@ -2116,6 +2129,7 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
             intro_card_b64=req.intro_card_b64,
             timeline=req.timeline,
             audio_fallback_url=fb_audio_url,
+            aspect_ratio=resolved_ratio,
         )
         if quota_info and quota_info.get("quota") and isinstance(res, dict):
             res["daily_usage"] = quota_info["quota"]
@@ -2136,6 +2150,56 @@ async def api_export_reel(req: ReelExportRequest, request: Request):
         if consumed_render_quota and owner_uid:
             await asyncio.to_thread(refund_daily_quota, owner_uid, "render")
         raise HTTPException(status_code=500, detail=f"Reel export failed: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
+
+
+@app.get("/api/user/preferences")
+async def api_get_user_preferences(request: Request):
+    """Loads caller's saved studio voice/pitch/tempo/soundscape/aspect_ratio defaults."""
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_production_auth_enforced, require_auth
+    from backend.services.supabase_service import get_user_preferences
+
+    prod_enforced = is_production_auth_enforced()
+    creator = await asyncio.to_thread(
+        require_auth,
+        request,
+        allow_yt_session=True,
+        allow_local_fallback_in_dev=not prod_enforced,
+    )
+    uid = (creator or {}).get("profile_id") or ""
+    prefs = await asyncio.to_thread(get_user_preferences, uid)
+    return JSONResponse(
+        {"success": True, "preferences": prefs},
+        headers={**NO_STORE_HEADERS, "Vary": "Cookie"},
+    )
+
+
+@app.put("/api/user/preferences")
+async def api_put_user_preferences(req: UserPreferencesRequest, request: Request):
+    """Persists caller's studio preferences across reloads/devices with safe clamping."""
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, assert_same_origin, is_production_auth_enforced, require_auth
+    from backend.services.supabase_service import get_user_preferences, save_user_preferences
+
+    assert_same_origin(request)
+    prod_enforced = is_production_auth_enforced()
+    creator = await asyncio.to_thread(
+        require_auth,
+        request,
+        allow_yt_session=True,
+        allow_local_fallback_in_dev=not prod_enforced,
+    )
+    uid = (creator or {}).get("profile_id") or ""
+    current = await asyncio.to_thread(get_user_preferences, uid)
+    merged = {
+        **current,
+        **{k: v for k, v in req.model_dump(exclude_none=True).items()},
+    }
+    saved = await asyncio.to_thread(save_user_preferences, uid, merged)
+    return JSONResponse(
+        {"success": True, "preferences": saved},
+        headers={**NO_STORE_HEADERS, "Vary": "Cookie"},
+    )
 
 
 @app.get("/api/download/{filename}")

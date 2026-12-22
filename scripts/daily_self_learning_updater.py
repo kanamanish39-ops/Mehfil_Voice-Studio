@@ -41,8 +41,10 @@ from backend.services.skill_knowledge import (  # noqa: E402
     LEARNED_SKILLS_FILE,
     MAX_LEARNED_SKILLS,
     RECITOR_PROFILES_FILE,
+    SEO_TRENDS_FILE,
     load_daily_pending,
     load_learned_skills,
+    load_seo_trends,
     validate_daily_candidate,
     validate_learned_skill_record,
     validate_recitor_rubric_addition,
@@ -77,7 +79,15 @@ ALLOWED_HTTPS_HOSTS = frozenset({
     "aistudio.google.com",
     "generativelanguage.googleapis.com",
     "en.wiktionary.org",
+    "suggestqueries.google.com",
 })
+
+SEO_SEED_QUERIES = (
+    ("raat_ke_alfaaz", "sad urdu khamoshi shayari status"),
+    ("ishq", "mohabbat romantic hindi shayari reels"),
+    ("hausla", "zindagi hausla motivational shayari"),
+    ("sufi", "sufi sukoon kalam hindi urdu"),
+)
 
 WIKTIONARY_CATEGORIES = (
     "Category:Hindi_terms_derived_from_Persian",
@@ -198,11 +208,36 @@ def fetch_allowlisted_sources(*, offline: bool = False) -> Dict[str, Any]:
     else:
         errors.append(f"wiktionary fetch status={st_w}")
 
+    # 4. Daily public YouTube / Google Search poetry trend autocomplete keywords
+    seo_live_by_theme: Dict[str, List[str]] = {}
+    for theme_id, seed_q in SEO_SEED_QUERIES[:3] if len(sources_checked) else SEO_SEED_QUERIES[:2]:
+        sq_url = (
+            "https://suggestqueries.google.com/complete/search"
+            f"?client=firefox&ds=yt&q={urllib.parse.quote(seed_q)}"
+        )
+        try:
+            ok_s, st_s, body_s = _safe_https_get(sq_url, timeout=6.0)
+            if ok_s:
+                arr = json.loads(body_s)
+                if isinstance(arr, list) and len(arr) >= 2 and isinstance(arr[1], list):
+                    cleaned_sugs = [
+                        re.sub(r"\s+", " ", str(x)).strip()[:55]
+                        for x in arr[1][:5]
+                        if isinstance(x, str) and len(str(x).strip()) >= 4 and "<" not in str(x)
+                    ]
+                    if cleaned_sugs:
+                        seo_live_by_theme[theme_id] = cleaned_sugs
+        except Exception as exc:
+            errors.append(f"seo-suggest({theme_id}): {redact_sensitive_text(exc)}")
+    if seo_live_by_theme:
+        sources_checked.append("google:suggestqueries.google.com/youtube-trends")
+
     return {
         "sources_checked": sources_checked,
         "edge_tts_release": edge_info,
         "gemini_changelog": gemini_info,
         "wiktionary_terms": wiki_terms[:12],
+        "seo_live_by_theme": seo_live_by_theme,
         "errors": errors,
     }
 
@@ -253,13 +288,14 @@ def _synthesize_daily_updates(
         f"Open Wiktionary Literary Terms Sample: {online_data.get('wiktionary_terms') or []}\n"
         f"Existing Locked Pronunciations Counts: {local_ctx.get('locked_counts')}\n"
         "STRICT RULES:\n"
-        "- Generate AT MOST 2 concise new skills (`new_skills`) across categories: storytelling_hook | lehja_heuristic | tts_punctuation | model_advisory (tip 20..220 chars, ZERO code, ZERO HTML).\n"
-        "- Generate AT MOST 6 verified NEW pronunciation/orthography candidates (`candidate_words`) strictly matching script purity:\n"
+        "- Generate AT MOST 2 concise new skills (`new_skills`) alternating poetic lehja AND storytelling hook/pronunciation craft across categories: storytelling_hook | lehja_heuristic | tts_punctuation | model_advisory (tip 20..220 chars, ZERO code, ZERO HTML).\n"
+        "- Generate AT MOST 6 verified NEW pronunciation/orthography candidates (`candidate_words`, balanced across classical poetry AND narrative storytelling Hindi/Urdu words) strictly matching script purity:\n"
         "  hi-IN = Devanagari ONLY, ur-PK = Urdu ONLY, en-IN = Roman ASCII ONLY; ZERO IPA on free engines; <= 1 hyphen on hi-IN compounds only; NEVER change hard ज/j to ज़/z; never emit no-ops.\n"
+        "- Optionally refresh 1 brief non-poem SEO teaser hook + CTA + trending hashtags per active theme (`seo_updates`: {\"theme_id\": \"...\", \"hook\": \"<=110 chars\", \"cta\": \"<=110 chars\", \"hashtags\": [\"#tag\"]}). NEVER include copyrighted verse lines.\n"
         "- Optionally generate AT MOST 2 crisp rubric bullets (`rubric_updates`) for `data/recitor_coaching_profiles.json` (`profile_id` in classical_ghazal_mehfil|modern_intimate_nazm|sufi_spiritual_kalam|shuddh_hindi_kavita|dastangoi_storyteller|hinglish_modern_reel, `field` in lehja_targets|talaffuz_focus|avoid_mistakes, `text` 20..120 chars).\n"
         "- Optionally list 0..2 human-review advisory suggestions (`code_and_baseline_proposals`) if edge-tts or Gemini changelog warrants reviewing code or baseline voice settings manually.\n"
         "- NEVER reference or copy copyrighted poetry websites.\n"
-        'Return ONLY strict JSON: {"new_skills":[...],"candidate_words":[...],"rubric_updates":[{"profile_id":"...","field":"lehja_targets","text":"..."}],"code_and_baseline_proposals":["..."]}\n'
+        'Return ONLY strict JSON: {"new_skills":[...],"candidate_words":[...],"rubric_updates":[{"profile_id":"...","field":"lehja_targets","text":"..."}],"seo_updates":[],"code_and_baseline_proposals":["..."]}\n'
     )
     parsed, model_used = call_gemini_generate_json(
         parts=[{"text": prompt}],
@@ -516,6 +552,31 @@ def run_daily_updater(
 
         if emo_res.get("improved"):
             wrote_files = True
+
+        # 5. Update `data/seo_trends.json` with validated daily trend keywords (never touching copyrighted/poem lines)
+        live_seo = online_data.get("seo_live_by_theme") or {}
+        if live_seo and SEO_TRENDS_FILE.exists():
+            try:
+                seo_doc = json.loads(SEO_TRENDS_FILE.read_text(encoding="utf-8"))
+                themes_map = seo_doc.setdefault("themes", {})
+                seo_changed = False
+                for tid, kws in live_seo.items():
+                    if tid in themes_map and isinstance(themes_map[tid], dict):
+                        cur_kws = list(themes_map[tid].get("trending_keywords") or [])
+                        merged_kws = []
+                        for k in list(kws) + cur_kws:
+                            if k not in merged_kws and "<" not in k and len(k) <= 60:
+                                merged_kws.append(k)
+                        merged_kws = merged_kws[:8]
+                        if merged_kws != cur_kws:
+                            themes_map[tid]["trending_keywords"] = merged_kws
+                            seo_changed = True
+                if seo_changed:
+                    seo_doc["last_updated_ist"] = now_ist
+                    _atomic_write_json(SEO_TRENDS_FILE, seo_doc)
+                    wrote_files = True
+            except Exception as exc:
+                rejected_items.append(f"seo_trends:{redact_sensitive_text(exc)}")
 
         if code_proposals:
             md_lines = [

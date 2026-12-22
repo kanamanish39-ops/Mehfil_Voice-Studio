@@ -66,8 +66,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ALLOWED_TIER1='^data/(learned_skills|daily_update_pending|pronunciation_fixes|recitor_coaching_profiles|emotion_calibration)\.json$'
-          ALLOWED_ANY='^(data/(learned_skills|daily_update_pending|pronunciation_fixes|recitor_coaching_profiles|emotion_calibration)\.json|data/daily_code_proposals\.md)$'
+          ALLOWED_TIER1='^data/(learned_skills|daily_update_pending|pronunciation_fixes|recitor_coaching_profiles|emotion_calibration|seo_trends)\.json$'
+          ALLOWED_ANY='^(data/(learned_skills|daily_update_pending|pronunciation_fixes|recitor_coaching_profiles|emotion_calibration|seo_trends)\.json|data/daily_code_proposals\.md)$'
 
           # Hard gate: reject immediately if any code or locked baseline file changed
           UNEXPECTED=$(git status --porcelain | awk '{print $NF}' | grep -vE "$ALLOWED_ANY" || true)
@@ -92,11 +92,11 @@ jobs:
           TIER1_CHANGED=$(git status --porcelain | awk '{print $NF}' | grep -E "$ALLOWED_TIER1" || true)
           if [ -n "$TIER1_CHANGED" ]; then
             git checkout -B chore/daily-learned-skills
-            git add -- data/learned_skills.json data/daily_update_pending.json data/pronunciation_fixes.json data/recitor_coaching_profiles.json data/emotion_calibration.json
-            git commit -m "chore(data): daily 06:00 IST verified skills, lexicons & calibration"
+            git add -- data/learned_skills.json data/daily_update_pending.json data/pronunciation_fixes.json data/recitor_coaching_profiles.json data/emotion_calibration.json data/seo_trends.json
+            git commit -m "chore(data): daily 06:00 IST verified skills, lexicons, seo trends & calibration"
             git push --force-with-lease origin chore/daily-learned-skills
 
-            BODY="Automated 06:00 AM IST validated data-only update (\`learned_skills\`, additive \`pronunciation_fixes\`, bounded \`recitor_coaching_profiles\` & \`emotion_calibration\`). Passed \`py_compile\`, \`test_locked_voice_and_phonetics\`, \`test_frontend_static_integrity\`, cold-start import check, and zero-invented-Z audit. Locked \`veena_anchors.json\`, \`voice_profiles.py\`, and app code are untouched."
+            BODY="Automated 06:00 AM IST validated data-only update (\`learned_skills\`, additive \`pronunciation_fixes\`, daily \`seo_trends\`, bounded \`recitor_coaching_profiles\` & \`emotion_calibration\`). Passed \`py_compile\`, \`test_locked_voice_and_phonetics\`, \`test_frontend_static_integrity\`, cold-start import check, and zero-invented-Z audit. Locked \`veena_anchors.json\`, \`voice_profiles.py\`, and app code are untouched."
             if EXISTING_PR=$(gh pr list --head chore/daily-learned-skills --state open --json number --jq '.[0].number' 2>/dev/null) && [ -n "$EXISTING_PR" ]; then
               gh pr edit "$EXISTING_PR" --title "chore(data): daily self-learning update" --body "$BODY" || true
               gh pr merge "$EXISTING_PR" --squash --delete-branch || gh pr merge "$EXISTING_PR" --auto --squash || true

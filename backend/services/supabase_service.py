@@ -909,6 +909,8 @@ def list_saved_scripts(user_id: str, bucket: Optional[str] = None, limit: int = 
             rows = [s for s in store.get("scripts", []) if s.get("user_id") == user_id]
             if clean_bucket and clean_bucket != "all":
                 rows = [s for s in rows if s.get("bucket") == clean_bucket]
+            else:
+                rows = [s for s in rows if s.get("bucket") != "__user_preferences__"]
             return rows[:limit]
 
     url = f"{_supabase_base_url()}/rest/v1/saved_scripts"
@@ -920,6 +922,8 @@ def list_saved_scripts(user_id: str, bucket: Optional[str] = None, limit: int = 
     }
     if clean_bucket and clean_bucket != "all":
         params["bucket"] = f"eq.{clean_bucket}"
+    else:
+        params["bucket"] = "neq.__user_preferences__"
     resp = requests.get(url, headers=_service_headers(), params=params, timeout=10)
     if resp.status_code >= 400 and ("saved_scripts" in resp.text or "42P01" in resp.text or "PGRST205" in resp.text):
         _mark_degraded_persistence("saved_scripts_table_missing")
@@ -929,5 +933,170 @@ def list_saved_scripts(user_id: str, bucket: Optional[str] = None, limit: int = 
             rows = [s for s in store.get("scripts", []) if s.get("user_id") == user_id]
             if clean_bucket and clean_bucket != "all":
                 rows = [s for s in rows if s.get("bucket") == clean_bucket]
+            else:
+                rows = [s for s in rows if s.get("bucket") != "__user_preferences__"]
             return rows[:limit]
     return resp.json() if resp.status_code == 200 and resp.content else []
+
+
+DEFAULT_USER_PREFERENCES: Dict[str, Any] = {
+    "voice_id": "hi-IN-SwaraNeural",
+    "pitch_hz": 0,
+    "tempo": 0.96,
+    "soundscape_id": "khamoshi",
+    "soundscape_volume": 45,
+    "aspect_ratio": "9:16",
+}
+
+_VALID_PREF_RATIOS = frozenset({"9:16", "3:4", "16:9", "1:1"})
+
+
+def clamp_user_preferences(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    src = raw if isinstance(raw, dict) else {}
+    voice_id = str(src.get("voice_id") or DEFAULT_USER_PREFERENCES["voice_id"]).strip()[:80] or DEFAULT_USER_PREFERENCES["voice_id"]
+    try:
+        pitch_hz = max(-6, min(6, int(round(float(src.get("pitch_hz", DEFAULT_USER_PREFERENCES["pitch_hz"]))))))
+    except Exception:
+        pitch_hz = DEFAULT_USER_PREFERENCES["pitch_hz"]
+    try:
+        tempo = round(max(0.80, min(1.20, float(src.get("tempo", DEFAULT_USER_PREFERENCES["tempo"])))), 2)
+    except Exception:
+        tempo = DEFAULT_USER_PREFERENCES["tempo"]
+    soundscape_id = str(src.get("soundscape_id") or DEFAULT_USER_PREFERENCES["soundscape_id"]).strip()[:64] or DEFAULT_USER_PREFERENCES["soundscape_id"]
+    try:
+        soundscape_volume = max(0, min(100, int(round(float(src.get("soundscape_volume", DEFAULT_USER_PREFERENCES["soundscape_volume"]))))))
+    except Exception:
+        soundscape_volume = DEFAULT_USER_PREFERENCES["soundscape_volume"]
+    ratio = str(src.get("aspect_ratio") or DEFAULT_USER_PREFERENCES["aspect_ratio"]).strip()
+    if ratio not in _VALID_PREF_RATIOS:
+        ratio = DEFAULT_USER_PREFERENCES["aspect_ratio"]
+    return {
+        "voice_id": voice_id,
+        "pitch_hz": pitch_hz,
+        "tempo": tempo,
+        "soundscape_id": soundscape_id,
+        "soundscape_volume": soundscape_volume,
+        "aspect_ratio": ratio,
+    }
+
+
+def _prefs_script_id(user_id: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"mehfil:user_preferences:{user_id}"))
+
+
+def get_user_preferences(user_id: str) -> Dict[str, Any]:
+    """Loads caller preferences from Supabase (`user_preferences` -> `saved_scripts` fallback -> local)."""
+    if not user_id:
+        return dict(DEFAULT_USER_PREFERENCES)
+
+    if not is_supabase_configured():
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            row = (store.get("user_preferences") or {}).get(user_id)
+            return clamp_user_preferences(row)
+
+    # 1. Try dedicated `user_preferences` table if present
+    pref_url = f"{_supabase_base_url()}/rest/v1/user_preferences"
+    try:
+        resp = requests.get(
+            pref_url,
+            headers=_service_headers(),
+            params={"user_id": f"eq.{user_id}", "select": "*", "limit": "1"},
+            timeout=8,
+        )
+        if resp.status_code == 200 and resp.content:
+            rows = resp.json() or []
+            if rows and isinstance(rows[0], dict):
+                return clamp_user_preferences(rows[0])
+            return dict(DEFAULT_USER_PREFERENCES)
+    except Exception:
+        pass
+
+    # 2. Schema-free fallback using existing `saved_scripts` table (`__user_preferences__`)
+    try:
+        sid = _prefs_script_id(user_id)
+        rows = list_saved_scripts(user_id, bucket="__user_preferences__", limit=5)
+        for r in rows:
+            if str(r.get("id") or "") == sid and r.get("script_text"):
+                parsed = json.loads(str(r["script_text"]))
+                if isinstance(parsed, dict):
+                    return clamp_user_preferences(parsed)
+    except Exception:
+        pass
+
+    with _LOCAL_STORE_LOCK:
+        store = _load_local_store()
+        row = (store.get("user_preferences") or {}).get(user_id)
+        if row:
+            return clamp_user_preferences(row)
+        sid = _prefs_script_id(user_id)
+        for r in store.get("scripts", []):
+            if str(r.get("id") or "") == sid and r.get("script_text"):
+                try:
+                    parsed = json.loads(str(r["script_text"]))
+                    if isinstance(parsed, dict):
+                        return clamp_user_preferences(parsed)
+                except Exception:
+                    pass
+        return dict(DEFAULT_USER_PREFERENCES)
+
+
+def save_user_preferences(user_id: str, prefs: Dict[str, Any]) -> Dict[str, Any]:
+    """Saves caller preferences cleanly to Supabase (`user_preferences` or zero-migration fallback)."""
+    if not user_id:
+        raise ValueError("user_id is required")
+    clean = clamp_user_preferences(prefs)
+    now = _now_iso()
+
+    if not is_supabase_configured():
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            mp = store.setdefault("user_preferences", {})
+            mp[user_id] = {**clean, "updated_at": now}
+            _save_local_store(store)
+        return {**clean, "updated_at": now, "storage": "local_hybrid"}
+
+    # 1. Try dedicated `user_preferences` table
+    pref_url = f"{_supabase_base_url()}/rest/v1/user_preferences"
+    try:
+        resp = requests.post(
+            pref_url,
+            headers=_service_headers({"Prefer": "return=representation,resolution=merge-duplicates"}),
+            params={"on_conflict": "user_id"},
+            json={"user_id": user_id, **clean, "updated_at": now},
+            timeout=8,
+        )
+        if resp.status_code < 400:
+            rows = resp.json() or []
+            row = rows[0] if rows and isinstance(rows[0], dict) else clean
+            return {**clamp_user_preferences(row), "updated_at": row.get("updated_at") or now, "storage": "supabase_table"}
+    except Exception:
+        pass
+
+    # 2. Zero-migration fallback via `saved_scripts` (`__user_preferences__`)
+    try:
+        rec = save_script_record(
+            user_id=user_id,
+            title="__user_preferences__",
+            script_text=json.dumps(clean, ensure_ascii=False),
+            bucket="__user_preferences__",
+            voice_id=clean["voice_id"],
+            soundscape_id=clean["soundscape_id"],
+            script_id=_prefs_script_id(user_id),
+        )
+        if isinstance(rec, dict) and rec.get("storage") == "local_fallback":
+            with _LOCAL_STORE_LOCK:
+                store = _load_local_store()
+                mp = store.setdefault("user_preferences", {})
+                mp[user_id] = {**clean, "updated_at": now}
+                _save_local_store(store)
+            return {**clean, "updated_at": now, "storage": "local_fallback"}
+        return {**clean, "updated_at": now, "storage": "supabase_saved_scripts"}
+    except Exception as exc:
+        _log.warning("Supabase save_user_preferences fallback (%s)", redact_sensitive_text(str(exc)))
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            mp = store.setdefault("user_preferences", {})
+            mp[user_id] = {**clean, "updated_at": now}
+            _save_local_store(store)
+        return {**clean, "updated_at": now, "storage": "local_fallback"}

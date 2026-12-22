@@ -111,6 +111,7 @@ class YouTubePublishRequest(BaseModel):
     script_text: Optional[str] = ""
     format: Optional[str] = "shorts"
     video_format: Optional[str] = ""
+    aspect_ratio: Optional[str] = None
     chapters: Optional[List[Dict[str, Any]]] = None
     bucket: Optional[str] = ""
     follower_handle: Optional[str] = ""
@@ -129,6 +130,7 @@ class WhatsAppPublishRequest(BaseModel):
     caption: Optional[str] = ""
     channelJid: Optional[str] = ""
     channel_jid: Optional[str] = ""
+    aspect_ratio: Optional[str] = None
     script_text: Optional[str] = ""
     title: Optional[str] = ""
     bucket: Optional[str] = ""
@@ -142,6 +144,7 @@ class FacebookPublishRequest(BaseModel):
     mediaUrl: Optional[str] = ""
     cover_url: Optional[str] = ""
     coverUrl: Optional[str] = ""
+    aspect_ratio: Optional[str] = None
     caption: Optional[str] = ""
     title: Optional[str] = ""
     script_text: Optional[str] = ""
@@ -904,6 +907,11 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
             slides_urls = staged_slides
             media_url = slides_urls[0]
 
+        from backend.reel_exporter import resolve_platform_aspect_ratio
+        ratio_used = resolve_platform_aspect_ratio(
+            "instagram_reels" if clean_type == "REELS" else "instagram_feed",
+            req.aspect_ratio,
+        )
         if clean_type != "CAROUSEL" and not media_url:
             if not (req.frame_data_url or "").strip():
                 raise ValueError("Provide either media_url or frame_data_url to publish.")
@@ -915,7 +923,7 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
                 branded_png, _, _ = await asyncio.to_thread(
                     prepare_branded_card_image,
                     raw_img,
-                    aspect_ratio="9:16",
+                    aspect_ratio=ratio_used,
                     output_format="PNG",
                     apply_watermark=apply_badge,
                 )
@@ -931,6 +939,7 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
                     cover_image_b64=req.cover_image_b64,
                     intro_card_b64=req.intro_card_b64,
                     timeline=req.timeline,
+                    aspect_ratio=ratio_used,
                 )
                 if (
                     reel_res.get("storage_provider") == "cloudflare_r2"
@@ -956,10 +965,11 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
                         cover_url = cover_cand
             else:
                 raw_img = decode_image_data_url(req.frame_data_url)
+                card_ratio = req.aspect_ratio if (req.aspect_ratio or "").strip() in ("9:16", "3:4", "4:5", "1:1", "16:9") else "4:5"
                 jpg_bytes, w, h = await asyncio.to_thread(
                     prepare_branded_card_image,
                     raw_img,
-                    aspect_ratio=req.aspect_ratio or "4:5",
+                    aspect_ratio=card_ratio,
                     output_format="JPEG",
                     apply_watermark=apply_badge,
                 )
@@ -1011,6 +1021,7 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
             user_tags=req.user_tags,
         )
         pub_res["media_url"] = media_url
+        pub_res["ratio_used"] = ratio_used
         if clean_type == "REELS":
             pub_res["cover_url"] = cover_url
             pub_res["coverUrl"] = cover_url
@@ -1286,6 +1297,11 @@ async def api_youtube_publish(req: YouTubePublishRequest, request: Request):
     )
 
     try:
+        from backend.reel_exporter import resolve_platform_aspect_ratio
+        yt_ratio_used = resolve_platform_aspect_ratio(
+            "youtube_video" if video_fmt == "long_form" else "youtube_shorts",
+            req.aspect_ratio,
+        )
         pub_res = await asyncio.to_thread(
             publish_youtube_short,
             connection=conn,
@@ -1302,6 +1318,8 @@ async def api_youtube_publish(req: YouTubePublishRequest, request: Request):
             bucket=req.bucket or "",
             challenge_meta=challenge_meta,
         )
+        if isinstance(pub_res, dict):
+            pub_res["ratio_used"] = yt_ratio_used
         updated_conn = pub_res.pop("updated_connection", None)
         token_refreshed = bool(pub_res.pop("token_refreshed", False))
         resp = JSONResponse(pub_res, headers=NO_STORE_HEADERS)
@@ -1496,6 +1514,11 @@ async def api_whatsapp_publish(req: WhatsAppPublishRequest, request: Request):
     )
 
     try:
+        from backend.reel_exporter import resolve_platform_aspect_ratio
+        wa_ratio_used = resolve_platform_aspect_ratio(
+            "whatsapp_channel" if image_url or "channel" in b_fmt else "whatsapp_status",
+            req.aspect_ratio,
+        )
         if b_fmt == "video_only" and not s_text:
             pub_res = await asyncio.to_thread(
                 publish_whatsapp_channel_video,
@@ -1519,6 +1542,8 @@ async def api_whatsapp_publish(req: WhatsAppPublishRequest, request: Request):
                 bucket=req.bucket or "",
                 challenge_meta=challenge_meta,
             )
+        if isinstance(pub_res, dict):
+            pub_res["ratio_used"] = wa_ratio_used
         return JSONResponse(pub_res, headers=NO_STORE_HEADERS)
     except WhatsAppConfigError as cfg_err:
         return JSONResponse(
@@ -1702,6 +1727,11 @@ async def api_facebook_publish(req: FacebookPublishRequest, request: Request):
         else {}
     )
     try:
+        from backend.reel_exporter import resolve_platform_aspect_ratio
+        fb_ratio_used = resolve_platform_aspect_ratio(
+            "facebook_reels" if str(req.media_type or "").upper() == "REELS" else "facebook_feed",
+            req.aspect_ratio,
+        )
         res = await publish_to_facebook_page(
             profile_id=owner["profile_id"],
             media_type=req.media_type or "PHOTO",
@@ -1714,6 +1744,8 @@ async def api_facebook_publish(req: FacebookPublishRequest, request: Request):
             bucket=req.bucket or "",
             challenge_meta=challenge_meta,
         )
+        if isinstance(res, dict):
+            res["ratio_used"] = fb_ratio_used
         return JSONResponse(res, headers=NO_STORE_HEADERS)
     except PermissionError as pe:
         raise HTTPException(status_code=403, detail=redact_sensitive_text(pe), headers=NO_STORE_HEADERS)

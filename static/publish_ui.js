@@ -485,11 +485,48 @@
     return lines;
   }
 
+  const RATIO_DIMENSIONS = {
+    "9:16": [1080, 1920],
+    "3:4": [1080, 1440],
+    "16:9": [1920, 1080],
+    "1:1": [1080, 1080],
+  };
+
+  function getSelectedAspectRatio() {
+    if (window.MehfilPreferences && typeof window.MehfilPreferences.getAspectRatio === "function") {
+      return window.MehfilPreferences.getAspectRatio();
+    }
+    return "9:16";
+  }
+
+  function _getLockedUploadedBgUrl() {
+    const shared = typeof window.getActiveUploadedBgDataUrl === "function" ? window.getActiveUploadedBgDataUrl() : "";
+    return (customBgDataUrl || shared || (window.postTheme === "custom" ? (window.postCustomBgDataUrl || "") : "") || "").trim();
+  }
+
+  function syncAspectRatioButtons(ratio) {
+    const clean = RATIO_DIMENSIONS[ratio] ? ratio : "9:16";
+    document.querySelectorAll("#pubAspectRatioGroup .pub-ratio-btn").forEach((btn) => {
+      const act = btn.getAttribute("data-ratio") === clean;
+      btn.classList.toggle("is-active", act);
+      btn.setAttribute("aria-pressed", act ? "true" : "false");
+    });
+    const stage = $("pubSafePreviewCanvas")?.closest(".cover-preview-stage");
+    if (stage) stage.setAttribute("data-ratio", clean);
+    const canvas = $("pubSafePreviewCanvas");
+    if (canvas) {
+      if (clean === "16:9") { canvas.width = 480; canvas.height = 270; }
+      else if (clean === "3:4") { canvas.width = 360; canvas.height = 480; }
+      else if (clean === "1:1") { canvas.width = 360; canvas.height = 360; }
+      else { canvas.width = 360; canvas.height = 640; }
+    }
+  }
+
   async function _drawBaseThemeBackdrop(ctx, W, H, customBgUrl = "") {
     const activeTheme = (window.postTheme && ["parchment", "midnight", "mehfil", "custom"].includes(window.postTheme))
       ? window.postTheme
       : "parchment";
-    const bgSrc = customBgUrl || (activeTheme === "custom" ? (window.postCustomBgDataUrl || "") : "");
+    const bgSrc = customBgUrl || _getLockedUploadedBgUrl();
 
     // Bright default parchment base (never transparent/black)
     const grad = ctx.createLinearGradient(0, 0, 0, H);
@@ -511,7 +548,6 @@
 
     let hasDarkBg = activeTheme === "midnight" || activeTheme === "mehfil";
     if (hasDarkBg) {
-      // Soft atmospheric highlight so dark themes maintain healthy Frame 0 luminance (> 20)
       const glow = ctx.createRadialGradient(W / 2, H * 0.42, 40, W / 2, H * 0.46, W * 0.72);
       glow.addColorStop(0, activeTheme === "mehfil" ? "rgba(245, 158, 11, 0.24)" : "rgba(147, 197, 253, 0.18)");
       glow.addColorStop(1, "rgba(0, 0, 0, 0)");
@@ -527,24 +563,28 @@
       const dw = img.width * scale;
       const dh = img.height * scale;
       ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
-      ctx.fillStyle = "rgba(25, 16, 11, 0.36)";
+      ctx.fillStyle = window.postCustomOverlay === "parchment" ? "rgba(250, 246, 238, 0.74)" : "rgba(20, 13, 9, 0.46)";
       ctx.fillRect(0, 0, W, H);
-      hasDarkBg = true;
+      hasDarkBg = window.postCustomOverlay !== "parchment";
     } else {
-      // Ornamental border cleanly inside safe zone (x>=65, right>=120? Keep symmetric or right-clear frame)
+      const fx = W > H ? 105 : 72;
+      const fy = W > H ? 75 : Math.round(H * 0.125);
+      const fh = W > H ? (H - 150) : Math.round(H * 0.62);
+      const fw = W > H ? (W - 210) : (W - 184);
       ctx.strokeStyle = hasDarkBg ? "rgba(245, 195, 110, 0.48)" : "rgba(174, 114, 40, 0.55)";
       ctx.lineWidth = 4;
-      ctx.strokeRect(72, 240, W - 184, 1190);
+      ctx.strokeRect(fx, fy, fw, fh);
       ctx.strokeStyle = hasDarkBg ? "rgba(255, 253, 248, 0.22)" : "rgba(140, 53, 21, 0.28)";
       ctx.lineWidth = 2;
-      ctx.strokeRect(86, 254, W - 212, 1162);
+      ctx.strokeRect(fx + 14, fy + 14, fw - 28, fh - 28);
     }
     return hasDarkBg;
   }
 
-  async function renderCoverCard1080x1920() {
-    const W = 1080;
-    const H = 1920;
+  async function renderCoverCard1080x1920(ratioOverride = null) {
+    const activeRatio = RATIO_DIMENSIONS[ratioOverride] ? ratioOverride : getSelectedAspectRatio();
+    const [W, H] = RATIO_DIMENSIONS[activeRatio] || [1080, 1920];
+    const isLandscape = W > H;
     const canvas = document.createElement("canvas");
     canvas.width = W;
     canvas.height = H;
@@ -554,7 +594,7 @@
       try { await document.fonts.ready; } catch {}
     }
 
-    // Mode 2: Custom Cover upload (center-cropped sRGB 1080x1920)
+    // Mode 2: Custom Cover upload (center-cropped sRGB)
     if (coverMode === "custom" && customCoverDataUrl) {
       const img = new Image();
       img.src = customCoverDataUrl;
@@ -568,77 +608,101 @@
       return canvas.toDataURL("image/jpeg", 0.86);
     }
 
-    // Mode 3: Scene Frame (Intro Story Card if active, else main Shayari card)
+    // Mode 3: Scene Frame (Intro Story Card if active, else main Shayari card — always locked BG)
     if (coverMode === "scene") {
       if (typeof window.getIntroStoryState === "function") {
         const intro = window.getIntroStoryState();
         if (intro?.enabled && intro?.text && typeof window.renderIntroStoryCard1080x1920 === "function") {
-          return window.renderIntroStoryCard1080x1920({ quality: 0.86 });
+          return window.renderIntroStoryCard1080x1920({ quality: 0.86, aspectRatio: activeRatio });
         }
       }
-      return renderBrightCardFrame916();
+      return renderBrightCardFrame916(activeRatio);
     }
 
-    // Mode 1: Auto Poetic Cover (all text locked strictly inside universal safe band:
-    // y = 285..1250px, x >= 65px left, >= 120px right -> center x = (65 + (1080-120))/2 = 512, maxW = 860px)
-    const hasDarkBg = await _drawBaseThemeBackdrop(ctx, W, H, customBgDataUrl);
-    const safeLeft = 65;
-    const safeRight = W - 120;
+    // Mode 1: Auto Poetic Cover with bold high-contrast typography across all 4 aspect ratios
+    const hasDarkBg = await _drawBaseThemeBackdrop(ctx, W, H, _getLockedUploadedBgUrl());
+    const safeLeft = isLandscape ? 120 : 65;
+    const safeRight = isLandscape ? (W - 120) : (W - 120);
     const safeCenterX = Math.round((safeLeft + safeRight) / 2);
-    const maxSafeW = safeRight - safeLeft - 56; // <= 839px wide inside 65..960
-    const inkColor = hasDarkBg ? "#FFFDF8" : "#2B1B11";
+    const maxSafeW = safeRight - safeLeft - 56;
+    const safeTop = isLandscape ? 95 : Math.round(H * 0.155);
+    const safeBot = isLandscape ? (H - 95) : Math.round(H * 0.65);
+    const inkColor = hasDarkBg ? "#FFFDF8" : "#22140B";
     const accentColor = hasDarkBg ? "#FBBF24" : "#8C3515";
 
-    // Subtle top editorial tag at y = 340
+    // High-contrast scrim plate behind headline for unmistakable legibility
     ctx.save();
+    const scrimGrad = ctx.createRadialGradient(
+      safeCenterX,
+      (safeTop + safeBot) / 2,
+      Math.round(Math.min(W, H) * 0.08),
+      safeCenterX,
+      (safeTop + safeBot) / 2,
+      Math.round(Math.max(W, H) * 0.44)
+    );
+    if (hasDarkBg) {
+      scrimGrad.addColorStop(0, "rgba(10, 6, 4, 0.66)");
+      scrimGrad.addColorStop(1, "rgba(10, 6, 4, 0.14)");
+    } else {
+      scrimGrad.addColorStop(0, "rgba(255, 251, 242, 0.82)");
+      scrimGrad.addColorStop(1, "rgba(250, 241, 223, 0.12)");
+    }
+    ctx.fillStyle = scrimGrad;
+    ctx.fillRect(safeLeft, safeTop, safeRight - safeLeft, safeBot - safeTop);
+
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = accentColor;
-    ctx.font = '700 28px "JetBrains Mono", Georgia, serif';
-    ctx.fillText("महफ़िल  •  SHAYARI", safeCenterX, 345, maxSafeW);
+    ctx.font = '800 30px "JetBrains Mono", Georgia, serif';
+    ctx.fillText("महफ़िल  •  SHAYARI", safeCenterX, safeTop + 56, maxSafeW);
 
-    // Decorative divider at y = 390
-    ctx.strokeStyle = hasDarkBg ? "rgba(251, 191, 36, 0.55)" : "rgba(140, 53, 21, 0.45)";
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = hasDarkBg ? "rgba(251, 191, 36, 0.68)" : "rgba(140, 53, 21, 0.55)";
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(safeCenterX - 150, 392);
-    ctx.lineTo(safeCenterX + 150, 392);
+    ctx.moveTo(safeCenterX - 150, safeTop + 94);
+    ctx.lineTo(safeCenterX + 150, safeTop + 94);
     ctx.stroke();
 
-    // Cover Headline / Hook strictly inside y = 450..1120
     const rawHeadline = ($("pubCoverHeadline")?.value || "").trim()
       || (getActivePoemText().split(/\r?\n/).find((l) => l.trim()) || "ख़ामोशी का सच").trim().split(/\s+/).slice(0, 4).join(" ");
     const isUrduHead = /[\u0600-\u06FF]/.test(rawHeadline);
     ctx.direction = isUrduHead ? "rtl" : "ltr";
-    let headSize = rawHeadline.length > 26 ? 72 : 88;
-    ctx.font = `700 ${headSize}px "Tiro Devanagari Hindi", "Noto Serif Devanagari", "Noto Nastaliq Urdu", Georgia, serif`;
+    let headSize = isLandscape
+      ? (rawHeadline.length > 26 ? 68 : 82)
+      : (activeRatio === "1:1" ? (rawHeadline.length > 26 ? 66 : 80) : (rawHeadline.length > 26 ? 78 : 94));
+    ctx.font = `900 ${headSize}px "Noto Serif Devanagari", "Playfair Display", "Inter", "Noto Nastaliq Urdu", Georgia, serif`;
     const headLines = _wrapTextBlock(ctx, rawHeadline, maxSafeW, 4);
-    const lineH = Math.round(headSize * 1.42);
+    const lineH = Math.round(headSize * 1.38);
     const totalH = headLines.length * lineH;
-    let yCursor = Math.max(460, Math.min(920, 740 - totalH / 2 + lineH / 2));
+    let yCursor = Math.max(safeTop + 145, Math.min(safeBot - totalH - 40, (safeTop + safeBot) / 2 - totalH / 2 + lineH / 2));
 
-    if (hasDarkBg) {
-      ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
-      ctx.shadowBlur = 12;
-      ctx.shadowOffsetY = 3;
-    }
+    ctx.lineJoin = "round";
+    ctx.miterLimit = 2;
+    ctx.lineWidth = Math.max(4, Math.round(headSize * 0.055));
+    ctx.strokeStyle = hasDarkBg ? "rgba(12, 7, 4, 0.90)" : "rgba(255, 252, 245, 0.92)";
+    ctx.shadowColor = hasDarkBg ? "rgba(0, 0, 0, 0.72)" : "rgba(43, 27, 17, 0.28)";
+    ctx.shadowBlur = hasDarkBg ? 18 : 10;
+    ctx.shadowOffsetY = 4;
     ctx.fillStyle = inkColor;
+
     for (const line of headLines) {
-      if (yCursor <= 1140) {
+      if (yCursor <= safeBot - 68) {
+        ctx.strokeText(line, safeCenterX, yCursor, maxSafeW);
         ctx.fillText(line, safeCenterX, yCursor, maxSafeW);
+        // Subtle 0.7px bold pass strengthens Devanagari fonts lacking native 900 weights
+        ctx.fillText(line, safeCenterX + 0.7, yCursor, maxSafeW);
       }
       yCursor += lineH;
     }
 
-    // Channel Watermark / Handle locked inside safe bottom y <= 1225
     const showWm = $("pubCoverWatermarkToggle")?.checked ?? true;
     if (showWm) {
       ctx.shadowBlur = 0;
       const customHandle = ($("poetHandleInput")?.value || "").trim();
       const wmText = customHandle || "@mehfilvoicestudio";
-      ctx.font = '600 28px "JetBrains Mono", Georgia, serif';
+      ctx.font = '700 28px "JetBrains Mono", Georgia, serif';
       ctx.fillStyle = accentColor;
-      ctx.fillText(wmText, safeCenterX, 1215, maxSafeW);
+      ctx.fillText(wmText, safeCenterX, safeBot - 24, maxSafeW);
     }
     ctx.restore();
 
@@ -646,10 +710,12 @@
   }
 
   async function renderCoverAndGridPreviews() {
+    const activeRatio = getSelectedAspectRatio();
+    syncAspectRatioButtons(activeRatio);
     const previewCanvas = $("pubSafePreviewCanvas");
     const gridCanvas = $("pubGridThumbCanvas");
     if (!previewCanvas && !gridCanvas) return "";
-    const coverDataUrl = await renderCoverCard1080x1920();
+    const coverDataUrl = await renderCoverCard1080x1920(activeRatio);
     const img = new Image();
     img.src = coverDataUrl;
     try {
@@ -660,10 +726,13 @@
         pCtx.drawImage(img, 0, 0, previewCanvas.width, previewCanvas.height);
       }
       if (gridCanvas) {
-        // Centered 3:4 IG Profile Grid crop from 1080x1920 (y = 240..1680 -> height = 1440)
         const gCtx = gridCanvas.getContext("2d");
         gCtx.clearRect(0, 0, gridCanvas.width, gridCanvas.height);
-        gCtx.drawImage(img, 0, 240, 1080, 1440, 0, 0, gridCanvas.width, gridCanvas.height);
+        const iw = img.naturalWidth || img.width || 1080;
+        const ih = img.naturalHeight || img.height || 1920;
+        const cropW = Math.min(iw, Math.round(ih * 0.75));
+        const cropH = Math.min(ih, Math.round(cropW / 0.75));
+        gCtx.drawImage(img, (iw - cropW) / 2, (ih - cropH) / 2, cropW, cropH, 0, 0, gridCanvas.width, gridCanvas.height);
       }
     } catch {}
     return coverDataUrl;
@@ -718,9 +787,9 @@
     }
   };
 
-  async function renderBrightCardFrame916() {
-    const W = 1080;
-    const H = 1920;
+  async function renderBrightCardFrame916(ratioOverride = null) {
+    const activeRatio = RATIO_DIMENSIONS[ratioOverride] ? ratioOverride : getSelectedAspectRatio();
+    const [W, H] = RATIO_DIMENSIONS[activeRatio] || [1080, 1920];
     const canvas = document.createElement("canvas");
     canvas.width = W;
     canvas.height = H;
@@ -730,38 +799,12 @@
       try { await document.fonts.ready; } catch {}
     }
 
-    // Solid warm parchment base so Frame 0 is NEVER dark/transparent
-    const grad = ctx.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, "#FAF1DF");
-    grad.addColorStop(0.5, "#F2E2C4");
-    grad.addColorStop(1, "#E8D1AB");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-
-    // Optional uploaded EXIF-stripped background image (cover fill 9:16)
-    let hasDarkBg = false;
-    if (customBgDataUrl) {
-      const img = new Image();
-      img.src = customBgDataUrl;
-      await img.decode();
-      const scale = Math.max(W / img.width, H / img.height);
-      const dw = img.width * scale;
-      const dh = img.height * scale;
-      ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
-      ctx.fillStyle = "rgba(25, 16, 11, 0.42)";
-      ctx.fillRect(0, 0, W, H);
-      hasDarkBg = true;
-    } else {
-      ctx.strokeStyle = "rgba(174, 114, 40, 0.52)";
-      ctx.lineWidth = 4;
-      ctx.strokeRect(86, 140, W - 172, H - 280);
-      ctx.strokeStyle = "rgba(140, 53, 21, 0.28)";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(102, 156, W - 204, H - 312);
-    }
+    // Lock active uploaded background image (or selected dark/parchment theme) across ALL cards
+    const hasDarkBg = await _drawBaseThemeBackdrop(ctx, W, H, _getLockedUploadedBgUrl());
 
     // Optional 0-3s On-Screen OCR Hook pill inside top safe zone
     const hookText = ($("pubHookInput")?.value || "").trim();
+    const isLandscape = W > H;
     if (hookText) {
       ctx.font = `600 28px Georgia, serif`;
       const hookMaxW = W * 0.72;
@@ -770,7 +813,7 @@
       const pillW = tw + 56;
       const pillH = 62;
       const px = (W - pillW) / 2;
-      const py = 320;
+      const py = isLandscape ? 92 : Math.round(H * 0.165);
       ctx.fillStyle = hasDarkBg ? "rgba(250, 241, 223, 0.18)" : "rgba(140, 53, 21, 0.11)";
       ctx.strokeStyle = hasDarkBg ? "rgba(250, 241, 223, 0.45)" : "rgba(174, 114, 40, 0.55)";
       ctx.lineWidth = 2;
@@ -785,12 +828,14 @@
       ctx.fillText(hookDisplay, W / 2, py + pillH / 2, hookMaxW);
     }
 
-    // Poem text centered inside IG 3:4 & Story safe margins (12% sides, 18% top/bottom)
+    // Poem text centered inside safe margins across all ratios
     const poem = getActivePoemText() || "ख़ामोशी में भी इक ग़ज़ल छुपी होती है,\nमगर दर्द-ए-दिल से शब-ए-ग़म सजी होती है।";
     const lines = poem.split(/\r?\n/).filter((l) => l.trim().length > 0);
     const maxW = W * 0.76;
-    const fontSize = lines.length > 6 ? 44 : (lines.length > 4 ? 52 : 60);
-    const lineHeight = Math.round(fontSize * 1.65);
+    const fontSize = isLandscape
+      ? (lines.length > 5 ? 36 : 44)
+      : (lines.length > 6 ? 44 : (lines.length > 4 ? 52 : 60));
+    const lineHeight = Math.round(fontSize * 1.62);
 
     ctx.fillStyle = hasDarkBg ? "#FFFDF8" : "#2B1B11";
     ctx.textAlign = "center";
@@ -877,13 +922,19 @@
       const audioFallbackUrl = typeof window.getActiveRecitedAudioR2Url === "function" ? window.getActiveRecitedAudioR2Url() : "";
       const needsVideo = ig || yt || fb || (wa && $("pubWaFormat")?.value !== "status_image_and_text");
 
-      setProgress("Rendering bright Cover Page & 9:16 Shayari frame on Cloudflare R2…");
-      const frameDataUrl = await renderBrightCardFrame916();
-      const coverImageB64 = await renderCoverCard1080x1920();
+      const selectedRatio = getSelectedAspectRatio();
+      // Auto-match export video ratio when vertical-strict platforms (IG Reels / YT Shorts / WA Status) are chosen
+      const exportRatio = (ig || (yt && selectedRatio !== "16:9") || (wa && $("pubWaFormat")?.value === "video_only"))
+        ? "9:16"
+        : selectedRatio;
+
+      setProgress(`Rendering bright Cover Page & ${exportRatio} Shayari frame on Cloudflare R2…`);
+      const frameDataUrl = await renderBrightCardFrame916(exportRatio);
+      const coverImageB64 = await renderCoverCard1080x1920(exportRatio);
       const introState = typeof window.getIntroStoryState === "function" ? window.getIntroStoryState() : null;
       let introCardB64 = "";
       if (introState?.enabled && introState?.text && typeof window.renderIntroStoryCard1080x1920 === "function") {
-        introCardB64 = await window.renderIntroStoryCard1080x1920({ quality: 0.86 });
+        introCardB64 = await window.renderIntroStoryCard1080x1920({ quality: 0.86, aspectRatio: exportRatio });
       }
       const timeline = (typeof window.getActiveSynthesizeTimeline === "function" ? window.getActiveSynthesizeTimeline() : null) || null;
 
@@ -906,6 +957,7 @@
             audio_fallback_url: audioFallbackUrl || undefined,
             accent_color: "#8C3515",
             include_waveform: true,
+            aspect_ratio: exportRatio,
           }),
         });
         const renderData = await renderRes.json().catch(() => ({}));
@@ -924,7 +976,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             frame_data_url: coverImageB64 || frameDataUrl,
-            aspect_ratio: "9:16",
+            aspect_ratio: exportRatio,
             output_format: "JPEG",
             upload_to_r2: true,
           }),
@@ -952,12 +1004,14 @@
               caption,
               script_text: poem,
               user_tags: topHandles,
+              aspect_ratio: "9:16",
             }),
           }).then(async (r) => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) })),
         });
       }
       if (yt) {
         const ytDesc = currentSeoPack?.youtube?.description || caption;
+        const ytFormat = selectedRatio === "16:9" ? "long_form" : "shorts";
         tasks.push({
           label: "YouTube Shorts",
           promise: fetch("/api/youtube/publish", {
@@ -970,7 +1024,8 @@
               description: ytDesc,
               tags: currentYtTags.length ? currentYtTags : undefined,
               privacyStatus: $("pubYtPrivacy")?.value || "public",
-              format: "shorts",
+              format: ytFormat,
+              aspect_ratio: ytFormat === "long_form" ? "16:9" : "9:16",
               script_text: poem,
             }),
           }).then(async (r) => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) })),
@@ -991,6 +1046,7 @@
               broadcast_format: waFmt,
               caption,
               statusText: waStatusText,
+              aspect_ratio: selectedRatio,
               script_text: poem,
             }),
           }).then(async (r) => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) })),
@@ -1009,6 +1065,7 @@
               media_url: videoUrl,
               cover_url: coverUrl,
               caption: fbCaption,
+              aspect_ratio: selectedRatio,
               script_text: poem,
             }),
           }).then(async (r) => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) })),
@@ -1021,10 +1078,11 @@
         if (res.status === "fulfilled" && res.value.ok) {
           const d = res.value.data || {};
           const link = d.permalink || d.shortsUrl || d.post_url || d.url || "";
+          const ratioNote = d.ratio_used ? ` [${d.ratio_used}]` : "";
           const tagNote = Array.isArray(d.tagged_users) && d.tagged_users.length
             ? ` (tagged ${d.tagged_users.map((u) => `@${u}`).join(", ")})`
             : "";
-          appendStatus(label, true, `Published!${tagNote}`, link);
+          appendStatus(label, true, `Published!${ratioNote}${tagNote}`, link);
         } else if (res.status === "fulfilled") {
           const d = res.value.data || {};
           appendStatus(label, false, d.detail || d.error || `HTTP ${res.value.status}`);
@@ -1056,10 +1114,38 @@
     }
   }
 
+  function _stopPublishMedia() {
+    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
+    const pubVid = $("pubReelVideo");
+    if (pubVid) {
+      try { pubVid.pause(); } catch {}
+      try { pubVid.currentTime = 0; } catch {}
+    }
+  }
+
   function bindEvents() {
     $("headerPublishBtn")?.addEventListener("click", openPublishDialog);
     $("masterPublishBtn")?.addEventListener("click", openPublishDialog);
-    $("publishCloseBtn")?.addEventListener("click", () => $("publishDialog")?.close());
+    $("publishCloseBtn")?.addEventListener("click", () => {
+      _stopPublishMedia();
+      $("publishDialog")?.close();
+    });
+    $("publishDialog")?.addEventListener("close", _stopPublishMedia);
+    document.querySelectorAll("#pubAspectRatioGroup .pub-ratio-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const r = btn.getAttribute("data-ratio") || "9:16";
+        if (window.MehfilPreferences && typeof window.MehfilPreferences.setAspectRatio === "function") {
+          window.MehfilPreferences.setAspectRatio(r, { save: true });
+        }
+        syncAspectRatioButtons(r);
+        renderCoverAndGridPreviews();
+      });
+    });
+    document.addEventListener("mehfil:ratiochange", (ev) => {
+      const r = ev?.detail?.aspect_ratio || getSelectedAspectRatio();
+      syncAspectRatioButtons(r);
+      renderCoverAndGridPreviews();
+    });
     $("headerAuthBtn")?.addEventListener("click", (ev) => {
       if (authState.authenticated) {
         ev.preventDefault();
@@ -1120,6 +1206,7 @@
           c.height = Math.round(img.height * (c.width / img.width));
           c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
           customBgDataUrl = c.toDataURL("image/jpeg", 0.9);
+          window.setSharedUploadedBgDataUrl?.(customBgDataUrl);
           $("pubCardBgPreviewRow")?.classList.remove("hidden");
           renderCoverAndGridPreviews();
         } catch {
@@ -1131,6 +1218,7 @@
 
     $("pubCardBgClearBtn")?.addEventListener("click", () => {
       customBgDataUrl = "";
+      window.setSharedUploadedBgDataUrl?.("");
       const inp = $("pubCardBgInput");
       if (inp) inp.value = "";
       $("pubCardBgPreviewRow")?.classList.add("hidden");

@@ -469,6 +469,102 @@ def _phrase_to_hashtag(phrase: str) -> str:
     return ""
 
 
+def _tokenize_overlap_words(text: str) -> set[str]:
+    """Extracts meaningful word tokens across Latin, Devanagari, and Urdu scripts."""
+    return {
+        tok.lower()
+        for tok in re.findall(r"[A-Za-z\u0900-\u097F\u0600-\u06FF]{2,}", str(text or ""))
+        if len(tok) >= 2
+    }
+
+
+def _line_overlaps_poem(candidate_line: str, poem_lines: List[str], poem_all_tokens: set[str]) -> bool:
+    """Rejects any SEO line that copies a verse or shares >40% token overlap with poem lines."""
+    clean_cand = re.sub(r"\s+", " ", str(candidate_line or "").strip())
+    if not clean_cand or clean_cand.startswith("#"):
+        return False
+    cand_low = clean_cand.lower()
+    cand_tokens = _tokenize_overlap_words(clean_cand)
+    for pline in poem_lines:
+        p_norm = re.sub(r"\s+", " ", str(pline or "").strip()).lower()
+        if not p_norm:
+            continue
+        if len(p_norm) >= 12 and (p_norm in cand_low or (len(cand_low) >= 12 and cand_low in p_norm)):
+            return True
+        p_toks = _tokenize_overlap_words(p_norm)
+        if cand_tokens and p_toks:
+            ratio = len(cand_tokens & p_toks) / float(min(len(cand_tokens), len(p_toks)))
+            if ratio > 0.40 and len(cand_tokens & p_toks) >= 2:
+                return True
+    if cand_tokens and poem_all_tokens and len(cand_tokens) >= 4:
+        overall = len(cand_tokens & poem_all_tokens) / float(len(cand_tokens))
+        if overall > 0.40 and len(cand_tokens & poem_all_tokens) >= 3:
+            return True
+    return False
+
+
+def _strip_poem_text_leaks(text: str, clean_poem: str, fallback_lines: List[str], *, max_lines: int = 3) -> str:
+    """Filters out any line overlapping >40% with the source poem and caps concise lines."""
+    poem_lines = [ln.strip() for ln in str(clean_poem or "").splitlines() if ln.strip()]
+    poem_all_tokens = _tokenize_overlap_words(clean_poem)
+    kept: List[str] = []
+    for raw_ln in str(text or "").splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        if _line_overlaps_poem(ln, poem_lines, poem_all_tokens):
+            continue
+        kept.append(ln)
+    if not kept or all(ln.startswith("#") for ln in kept):
+        safe_fb = [ln.strip() for ln in fallback_lines if ln and ln.strip() and not _line_overlaps_poem(ln, poem_lines, poem_all_tokens)]
+        if kept and kept[-1].startswith("#"):
+            kept = safe_fb[: max(1, max_lines - 1)] + [kept[-1]]
+        else:
+            kept = safe_fb[:max_lines]
+    return "\n".join(kept[:max_lines]).strip()
+
+
+def _maybe_gemini_brief_seo_hook(theme_label: str, emotion: str, keywords: List[str], poem_lines: List[str], poem_all_tokens: set[str]) -> Optional[Dict[str, str]]:
+    """Optional brief 1-line hook/CTA polish via Gemini (header auth, fails silent -> deterministic)."""
+    api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if not api_key or os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
+    try:
+        from backend.gemini_voice_coach import call_gemini_generate_json
+        from backend.services.security_logger import redact_sensitive_text
+    except Exception:
+        return None
+    prompt = (
+        "Generate 1 brief punchy social teaser hook (<=12 words) and 1 short engagement CTA (<=12 words) "
+        f"for an audio poetry reel in mood '{emotion}', theme '{theme_label}', topic words {keywords[:3]}. "
+        "NEVER quote or paraphrase poem lines. Return strict JSON: {\"hook\":\"...\",\"cta\":\"...\"}."
+    )
+    try:
+        parsed, _ = call_gemini_generate_json(
+            parts=[{"text": prompt}],
+            temperature=0.35,
+            max_output_tokens=180,
+            timeout_sec=3.5,
+            max_retries_per_model=0,
+            max_models=1,
+            max_total_sec=4.0,
+            prefer_fast_models=True,
+        )
+        if not isinstance(parsed, dict):
+            return None
+        hook = re.sub(r"\s+", " ", str(parsed.get("hook") or "").strip())[:110]
+        cta = re.sub(r"\s+", " ", str(parsed.get("cta") or "").strip())[:110]
+        out: Dict[str, str] = {}
+        if hook and not _line_overlaps_poem(hook, poem_lines, poem_all_tokens):
+            out["hook"] = hook
+        if cta and not _line_overlaps_poem(cta, poem_lines, poem_all_tokens):
+            out["cta"] = cta
+        return out or None
+    except Exception as exc:
+        print(f"[SEO] Gemini brief hook skipped: {redact_sensitive_text(exc)}")
+        return None
+
+
 def generate_viral_seo_pack(
     *,
     script_text: str,
@@ -479,64 +575,95 @@ def generate_viral_seo_pack(
     hook_override: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Generates a complete 2026-algorithm-aligned, self-adapted SEO package for
-    Instagram Reels, YouTube Shorts, WhatsApp Channel, and Facebook Page.
+    Generates a brief (1-3 punchy lines + 5-8 trend-aware hashtags), zero-poem-leak SEO
+    package for Instagram Reels, YouTube Shorts, WhatsApp Channel, and Facebook Page.
     """
     clean_poem = str(script_text or "").strip()
-    lines = [ln.strip() for ln in clean_poem.splitlines() if ln.strip()]
-    first_line = lines[0] if lines else "ख़ामोशी में भी इक ग़ज़ल छुपी होती है"
+    poem_lines = [ln.strip() for ln in clean_poem.splitlines() if ln.strip()]
+    poem_all_tokens = _tokenize_overlap_words(clean_poem)
 
     state = load_learning_state(user_id)
     theme_id, poem_keywords = classify_poem_theme(clean_poem, emotion=emotion)
     theme_cfg = THEME_KEYWORDS[theme_id]
 
-    # Live YouTube/Google Search trends (cached 30m, offline-safe)
+    try:
+        from backend.services.skill_knowledge import load_seo_trends
+        daily_trends_doc = load_seo_trends()
+    except Exception:
+        daily_trends_doc = {}
+    daily_theme = ((daily_trends_doc.get("themes") or {}).get(theme_id) or {}) if isinstance(daily_trends_doc, dict) else {}
+    daily_global_tags = list((daily_trends_doc.get("global_hashtags") or []) if isinstance(daily_trends_doc, dict) else [])
+
+    # Blend curated daily trend file (refreshed at 06:00 IST) + optional live autocomplete suggestions
     seed_queries = list(theme_cfg["yt_seed_queries"])
     if poem_keywords:
         seed_queries.insert(0, f"{poem_keywords[0].lower()} shayari")
-    live_trends: List[str] = []
+    live_trends: List[str] = list(daily_theme.get("trending_keywords") or [])
     if include_live_trends:
-        live_trends = fetch_live_trend_keywords(seed_queries)
+        fetched = fetch_live_trend_keywords(seed_queries)
+        for tr in fetched:
+            if tr not in live_trends:
+                live_trends.append(tr)
         if live_trends:
             state["live_trends"] = live_trends[:12]
             state["last_trend_refresh"] = datetime.now(timezone.utc).isoformat()
     if not live_trends:
-        live_trends = list(state.get("live_trends") or [])
+        live_trends = list(state.get("live_trends") or theme_cfg.get("search_phrases") or [])
 
-    # Adaptive bandit selection using learned weights
+    # Adaptive bandit selection using learned weights + daily 6 AM IST trend bank
     hook_key = _pick_top_key(state.get("hook_weights") or {}, list(HOOK_TEMPLATES.keys()))
     cta_key = _pick_top_key(state.get("cta_weights") or {}, list(CTA_TEMPLATES.keys()))
 
-    hook_text = (hook_override or "").strip() or HOOK_TEMPLATES[hook_key]["text"]
-    cta_text = CTA_TEMPLATES[cta_key]["text"]
+    daily_hooks = [h for h in (daily_theme.get("hooks") or []) if not _line_overlaps_poem(h, poem_lines, poem_all_tokens)]
+    daily_ctas = [c for c in (daily_theme.get("ctas") or []) if not _line_overlaps_poem(c, poem_lines, poem_all_tokens)]
+    default_hook = daily_hooks[0] if daily_hooks else HOOK_TEMPLATES[hook_key]["text"]
+    default_cta = daily_ctas[0] if daily_ctas else CTA_TEMPLATES[cta_key]["text"]
 
-    # Pick STRICTLY 3-5 niche hashtags (2026 IG guidance: quality over 30-tag spam)
+    manual_hook = (hook_override or "").strip()
+    if manual_hook and _line_overlaps_poem(manual_hook, poem_lines, poem_all_tokens):
+        manual_hook = ""
+    ai_brief = (
+        None
+        if (manual_hook or not include_live_trends)
+        else _maybe_gemini_brief_seo_hook(theme_cfg["label"], emotion, poem_keywords, poem_lines, poem_all_tokens)
+    )
+    hook_text = manual_hook or (ai_brief or {}).get("hook") or default_hook
+    cta_text = (ai_brief or {}).get("cta") or default_cta
+
+    # Pick STRICTLY 5-8 trend-aware niche hashtags
     ht_scores = state.get("hashtag_scores") or {}
     candidate_tags: List[str] = []
     for kw in poem_keywords[:2]:
         kw_tag = _phrase_to_hashtag(f"{kw}shayari")
         if kw_tag:
             candidate_tags.append(kw_tag)
+    candidate_tags.extend(daily_theme.get("hashtags") or [])
     candidate_tags.extend(theme_cfg["niche_hashtags"])
     for tr in live_trends[:3]:
         tr_tag = _phrase_to_hashtag(tr)
         if tr_tag:
             candidate_tags.append(tr_tag)
+    candidate_tags.extend(daily_global_tags)
+    candidate_tags.extend(["#hindishayari", "#urdushayari", "#poetryreels", "#spokenwordindia", "#mehfilvoicestudio"])
 
-    # Deduplicate & rank by learned score, cap strictly at 5
     dedup_tags: List[str] = []
     seen_t = set()
     for t in candidate_tags:
-        tl = t.lower()
-        if tl not in seen_t:
+        clean_t = _phrase_to_hashtag(str(t))
+        tl = clean_t.lower()
+        if clean_t and tl not in seen_t:
             seen_t.add(tl)
-            dedup_tags.append(tl)
+            dedup_tags.append(clean_t)
     dedup_tags.sort(key=lambda t: float(ht_scores.get(t, 1.0)), reverse=True)
-    ig_hashtags = dedup_tags[:5]
-    if "#mehfilvoicestudio" not in ig_hashtags and len(ig_hashtags) >= 5:
+    ig_hashtags = dedup_tags[:7]
+    for fallback_tag in ("#mehfilvoicestudio", "#hindishayari", "#urdushayari", "#poetryreels", "#shayari"):
+        if len(ig_hashtags) >= 5 and "#mehfilvoicestudio" in ig_hashtags:
+            break
+        if fallback_tag not in ig_hashtags:
+            ig_hashtags.append(fallback_tag)
+    ig_hashtags = ig_hashtags[:8]
+    if "#mehfilvoicestudio" not in ig_hashtags:
         ig_hashtags[-1] = "#mehfilvoicestudio"
-    elif "#mehfilvoicestudio" not in ig_hashtags:
-        ig_hashtags.append("#mehfilvoicestudio")
 
     # Resolve Top 3 Tagged Handles (explicit request -> saved owner handles -> learned top handles)
     chosen_handles = sanitize_ig_handles(top_handles, max_count=3)
@@ -550,35 +677,34 @@ def generate_viral_seo_pack(
         )
         chosen_handles = sanitize_ig_handles([h for h, _ in ranked_h], max_count=3)
 
-    # Natural semantic search sentence (Instagram & YouTube LLM index natural text!)
-    kw_lead = " · ".join(poem_keywords[:3]) if poem_keywords else "Hindi Urdu Shayari"
-    search_line = theme_cfg["search_phrases"][0]
-    if poem_keywords:
-        search_line = f"{poem_keywords[0]} Shayari — {search_line}"
+    mentions_suffix = f" · {' '.join(f'@{h}' for h in chosen_handles)}" if chosen_handles else ""
+    theme_short = re.sub(r"\s*\(.*?\)", "", str(theme_cfg["label"] or "Hindi Urdu Shayari")).strip()
+    primary_kw = poem_keywords[0] if poem_keywords else "Mehfil"
 
-    # 1. Instagram Reels Caption (Hook + Poem + DM-Share CTA + Top-3 Mentions + 5 Niche Tags)
-    ig_parts: List[str] = [hook_text]
-    if clean_poem:
-        ig_parts.append(clean_poem)
-    ig_parts.append(cta_text)
-    ig_parts.append(f"🎙️ {search_line}")
-    if chosen_handles:
-        mentions_line = " ".join(f"@{h}" for h in chosen_handles)
-        ig_parts.append(f"✨ For poetry lovers: {mentions_line}")
-    ig_parts.append(" ".join(ig_hashtags))
-    ig_caption = "\n\n".join(ig_parts)
+    # 1. Brief Instagram Reels Caption (<= 3 lines, ZERO poem/shayari body)
+    ig_raw = "\n".join([
+        hook_text,
+        f"{cta_text}{mentions_suffix}".strip(),
+        " ".join(ig_hashtags),
+    ])
+    ig_caption = _strip_poem_text_leaks(
+        ig_raw,
+        clean_poem,
+        [default_hook, f"{default_cta}{mentions_suffix}".strip(), " ".join(ig_hashtags)],
+        max_lines=3,
+    )
 
-    # 2. YouTube Shorts Title (<= 60 chars front-loaded searchable core + #Shorts)
-    primary_kw = poem_keywords[0] if poem_keywords else "Dil Ki Baat"
-    short_first = re.sub(r"\s+", " ", first_line).strip()
-    if len(short_first) <= 46:
-        yt_core = f"{primary_kw} Shayari | {short_first}" if primary_kw.lower() not in short_first.lower() else short_first
-    else:
-        yt_core = f"{primary_kw} Shayari | {short_first[:36].rstrip(' ,।')}…"
-    yt_core = yt_core[:88].strip()
-    yt_title = f"{yt_core} #Shorts"[:100]
+    # 2. YouTube Shorts Title & Brief Description (ZERO poem/shayari body)
+    yt_title_base = f"{primary_kw} Shayari | {theme_short} Voiceover #Shorts"
+    yt_title = _strip_poem_text_leaks(
+        yt_title_base,
+        clean_poem,
+        [f"{theme_short} Shayari Voiceover #Shorts"],
+        max_lines=1,
+    )[:100]
+    if "#Shorts" not in yt_title and len(yt_title) <= 90:
+        yt_title = f"{yt_title} #Shorts"
 
-    # YouTube Tags (10-15 bilingual high-intent tags)
     yt_tags_raw = list(poem_keywords) + [f"{k} shayari" for k in poem_keywords[:3]] + list(live_trends[:6]) + list(theme_cfg["yt_tags"])
     yt_tags: List[str] = []
     seen_yt = set()
@@ -591,41 +717,52 @@ def generate_viral_seo_pack(
         if len(yt_tags) >= 15:
             break
 
-    yt_description = "\n\n".join(
-        p for p in [
-            f"{search_line.capitalize()} | {kw_lead}",
-            clean_poem,
-            f"{cta_text}\nSubscribe for daily Hindi & Urdu shayari recitations 🎙️",
-            " ".join(ig_hashtags[:4] + ["#Shorts"]),
-        ] if p
+    yt_raw = "\n".join([
+        hook_text,
+        f"{cta_text} Subscribe for daily Hindi & Urdu poetry.",
+        " ".join(ig_hashtags[:6]),
+    ])
+    yt_description = _strip_poem_text_leaks(
+        yt_raw,
+        clean_poem,
+        [default_hook, f"{default_cta} Subscribe for daily poetry.", " ".join(ig_hashtags[:6])],
+        max_lines=3,
     )
 
-    # 3. WhatsApp Channel Forwardable Text
-    wa_text = "\n\n".join(
-        p for p in [
-            clean_poem,
-            "— Mehfil Voice Studio 🎙️\nForward to someone who needs these words today 🤍",
-        ] if p
+    # 3. Brief WhatsApp Channel Note (<= 3 lines, ZERO poem/shayari body)
+    wa_raw = "\n".join([
+        hook_text,
+        f"{cta_text} — Mehfil Voice Studio 🎙️",
+        " ".join(ig_hashtags[:5]),
+    ])
+    wa_text = _strip_poem_text_leaks(
+        wa_raw,
+        clean_poem,
+        [default_hook, f"{default_cta} — Mehfil Voice Studio 🎙️", " ".join(ig_hashtags[:5])],
+        max_lines=3,
     )
 
-    # 4. Facebook Link-Free Native Caption
-    fb_caption = "\n\n".join(
-        p for p in [
-            hook_text,
-            clean_poem,
-            "Which line touched your heart the most? Write it in the comments 👇",
-            " ".join(ig_hashtags[:3]),
-        ] if p
+    # 4. Brief Facebook Native Caption (<= 3 lines, ZERO poem/shayari body)
+    fb_raw = "\n".join([
+        hook_text,
+        "Which feeling stayed with you the longest? Tell us below 👇",
+        " ".join(ig_hashtags[:6]),
+    ])
+    fb_caption = _strip_poem_text_leaks(
+        fb_raw,
+        clean_poem,
+        [default_hook, default_cta, " ".join(ig_hashtags[:6])],
+        max_lines=3,
     )
 
     # Viral Readiness Score (0-100)
     viral_checks = [
         {"id": "hook", "label": "0–3s On-Screen OCR Hook", "passed": bool(hook_text)},
         {"id": "dm_cta", "label": "DM-Share / Engagement CTA", "passed": bool(cta_text)},
-        {"id": "niche_tags", "label": "3–5 Targeted Niche Hashtags (Zero Spam)", "passed": 3 <= len(ig_hashtags) <= 5},
+        {"id": "niche_tags", "label": "5–8 Targeted Trend Hashtags (Zero Spam)", "passed": 5 <= len(ig_hashtags) <= 8},
         {"id": "yt_title", "label": "Front-Loaded YouTube Shorts Title", "passed": 10 <= len(yt_title) <= 100},
         {"id": "top3_tags", "label": f"Top {len(chosen_handles)}/3 Community Tags Set", "passed": len(chosen_handles) > 0},
-        {"id": "live_trends", "label": "Live Search Trends Blended", "passed": len(live_trends) > 0},
+        {"id": "live_trends", "label": "Daily & Live Search Trends Blended", "passed": len(live_trends) > 0},
     ]
     viral_score = int(round((sum(1 for c in viral_checks if c["passed"]) / len(viral_checks)) * 100))
 

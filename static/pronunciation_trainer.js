@@ -1825,76 +1825,6 @@
       });
     }
 
-    // Teach Drawer controls
-    $("teachCloseBtn")?.addEventListener("click", closeTeachDrawer);
-    $("teachMicBtn")?.addEventListener("click", startSpeakToTeach);
-    [
-      ["teachModeNuqtaBtn", "nuqta"],
-      ["teachModeSyllableBtn", "syllable_break"],
-      ["teachModeIpaBtn", "ipa"],
-      ["teachModeBreathBtn", "soft_breath"],
-    ].forEach(([btnId, mVal]) => {
-      $(btnId)?.addEventListener("click", () => {
-        teachMode = mVal;
-        updateTeachModeUI();
-        const seed = typeof window.findPoeticPronunciationSeed === "function"
-          ? window.findPoeticPronunciationSeed(teachActiveWord)
-          : null;
-        const inp = $("teachSpokenInput");
-        if (inp) {
-          if (mVal === "syllable_break") {
-            inp.value = (seed && seed.syllableBreakFallback) || autoSyllableBreak(inp.value || teachActiveWord);
-          } else if (seed && seed.spokenHindi) {
-            inp.value = seed.spokenHindi;
-          }
-        }
-      });
-    });
-    $("teachTestWordBtn")?.addEventListener("click", () => {
-      const inp = $("teachSpokenInput");
-      const proposed = nfc(inp ? inp.value : "");
-      if (!proposed) {
-        setTeachStatus("Enter a spoken form to test first.", true);
-        return;
-      }
-      auditionWord({
-        displayWord: teachActiveWord || proposed,
-        spokenOverride: teachMode === "soft_breath" && !TRAILING_PUNCT_RE.test(proposed.slice(-1)) ? `${proposed},` : proposed,
-        pronunciationMode: teachMode,
-        voiceId: getSelectedVoiceId(),
-        buttonEl: $("teachTestWordBtn"),
-      });
-    });
-    $("teachSaveBtn")?.addEventListener("click", () => saveTaughtPronunciation());
-
-    // Master Calibration Test buttons inside Pronunciation Bank
-    $("calPlayTrainedBtn")?.addEventListener("click", (e) => playCalibrationTest(false, e.currentTarget));
-    $("calPlayRawBtn")?.addEventListener("click", (e) => playCalibrationTest(true, e.currentTarget));
-
-    $("teachScopeAllBtn")?.addEventListener("click", () => {
-      teachScope = "all";
-      updateScopeUI();
-    });
-    $("teachScopeVoiceBtn")?.addEventListener("click", () => {
-      teachScope = "voice";
-      updateScopeUI();
-    });
-
-    // Virtual Hindi Keyboard support inside "How Voice Agent Should Say It" input
-    const spokenInp = $("teachSpokenInput");
-    if (spokenInp) {
-      spokenInp.addEventListener("focus", () => {
-        if (window.MehfilCrossSync && typeof window.MehfilCrossSync.setKeyboardTargetEl === "function") {
-          window.MehfilCrossSync.setKeyboardTargetEl(spokenInp);
-        }
-      });
-    }
-    $("teachOpenVkbBtn")?.addEventListener("click", () => {
-      if (window.MehfilCrossSync && typeof window.MehfilCrossSync.openVirtualKeyboardFor === "function") {
-        window.MehfilCrossSync.openVirtualKeyboardFor($("teachSpokenInput"), "hindi");
-      }
-    });
-
     // Update voice label & Listen tooltip whenever voice or tempo changes
     $("voiceQuickSelect")?.addEventListener("change", () => {
       updateScopeUI();
@@ -1911,129 +1841,6 @@
     document.addEventListener("mehfil:tempochange", () => {
       updateListenTooltip();
     });
-
-    // Toolbar "Pronunciations: N" button & native <dialog> Bank
-    $("pronBankOpenBtn")?.addEventListener("click", openPronunciationBank);
-    const bankDlg = $("pronunciationBankDialog");
-    initDialogLightDismissFallback(bankDlg);
-    $("pronBankCloseBtn")?.addEventListener("click", () => bankDlg && bankDlg.close());
-    $("pronBankSearchInput")?.addEventListener("input", renderPronunciationBankList);
-    $("pronBankExportBtn")?.addEventListener("click", handleExportJson);
-    const importInput = $("pronBankImportInput");
-    $("pronBankImportBtn")?.addEventListener("click", () => importInput && importInput.click());
-    if (importInput) {
-      importInput.addEventListener("change", () => {
-        if (importInput.files && importInput.files[0]) {
-          handleImportFile(importInput.files[0]);
-          importInput.value = "";
-        }
-      });
-    }
-
-    // Owner-Only Gemini Coach Actions
-    $("coachRecitorStyleSelect")?.addEventListener("change", async (ev) => {
-      const val = String(ev?.target?.value || "auto").trim() || "auto";
-      try {
-        const res = await fetch("/api/coach/style", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ reciter_style: val }),
-        });
-        const d = await res.json().catch(() => ({}));
-        if (res.ok && d.ok) {
-          setCoachStatus(`Recitor Style set to: ${d.active_recitor_style || val}`, false);
-        }
-      } catch {}
-    });
-
-    $("coachScriptBatchBtn")?.addEventListener("click", async () => {
-      const btn = $("coachScriptBatchBtn");
-      const rawText = ($("rawInput")?.value || "").trim();
-      if (!rawText) {
-        setCoachStatus("Write or paste your poem/story first so Gemini Coach can inspect unseen words.", true);
-        return;
-      }
-      const voiceId = getSelectedVoiceId();
-      const reciterStyle = String($("coachRecitorStyleSelect")?.value || "auto").trim() || "auto";
-      if (btn) btn.disabled = true;
-      setCoachStatus("Auditing unseen words in active script via Gemini Coach...", false);
-      try {
-        const res = await fetch("/api/coach/pronunciation/batch", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: rawText, voice_id: voiceId, reciter_style: reciterStyle, max_rounds: 2 }),
-        });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(d.detail || `Coach audit failed (HTTP ${res.status})`);
-        const rName = d.recitor_profile?.display_name ? ` (${d.recitor_profile.display_name})` : "";
-        setCoachStatus(`Audited ${d.words_audited || 0} word(s)${rName} · staged ${d.staged_count || 0} suggestion(s).`, false);
-        await refreshGeminiCoachPanel();
-      } catch (err) {
-        setCoachStatus(err.message || "Coach batch failed.", true);
-      } finally {
-        if (btn) btn.disabled = false;
-      }
-    });
-
-    $("coachCalibrateMoodBtn")?.addEventListener("click", async () => {
-      const btn = $("coachCalibrateMoodBtn");
-      const moodKey = ($("emotionSelect")?.value || "neutral").trim();
-      const voiceId = getSelectedVoiceId();
-      const reciterStyle = String($("coachRecitorStyleSelect")?.value || "auto").trim() || "auto";
-      if (btn) btn.disabled = true;
-      setCoachStatus(`Calibrating '${moodKey}' mood via Gemini Audio Judge...`, false);
-      try {
-        const res = await fetch("/api/coach/emotion/calibrate", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mood_key: moodKey, voice_id: voiceId, reciter_style: reciterStyle, max_rounds: 2 }),
-        });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(d.detail || `Calibration failed (HTTP ${res.status})`);
-        setCoachStatus(
-          d.improved
-            ? `Calibrated ${d.mood_key} (${d.baseline_score} → ${d.calibrated_score}).`
-            : `Checked ${d.mood_key}: baseline (${d.baseline_score}) already optimal.`,
-          false
-        );
-        await refreshGeminiCoachPanel();
-      } catch (err) {
-        setCoachStatus(err.message || "Calibration failed.", true);
-      } finally {
-        if (btn) btn.disabled = false;
-      }
-    });
-
-    $("coachResetMoodBtn")?.addEventListener("click", async () => {
-      const btn = $("coachResetMoodBtn");
-      const moodKey = ($("emotionSelect")?.value || "neutral").trim();
-      if (btn) btn.disabled = true;
-      setCoachStatus(`Resetting '${moodKey}' mood calibration to factory baseline...`, false);
-      try {
-        const res = await fetch("/api/coach/emotion/reset", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mood_key: moodKey }),
-        });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(d.detail || `Reset failed (HTTP ${res.status})`);
-        setCoachStatus(`Reset ${moodKey} to factory baseline (${d.removed || 0} overlay removed).`, false);
-        await refreshGeminiCoachPanel();
-      } catch (err) {
-        setCoachStatus(err.message || "Reset failed.", true);
-      } finally {
-        if (btn) btn.disabled = false;
-      }
-    });
-
-    // Keep Bank count badge & live Teach drawer synced with active word / lexicon changes
-    document.addEventListener("mehfil:lexiconchange", () => {
-      renderPronunciationBankList();
-    });
   }
 
   window.MehfilPronunciationEngine = {
@@ -2041,21 +1848,19 @@
     generateSmartPhoneticChips,
     buildBuiltInReferenceModes,
     getActivePronunciationLexicon,
-    openTeachDrawer,
-    closeTeachDrawer,
-    openPronunciationBank,
+    openTeachDrawer: () => {},
+    closeTeachDrawer: () => {},
+    openPronunciationBank: () => {},
     auditionWord,
     auditionCandidate,
-    playCalibrationTest,
+    playCalibrationTest: () => {},
     cancelActiveAudition,
     stopCoachPreview,
-    startSpeakToTeach,
-    stopSpeakToTeach,
+    startSpeakToTeach: () => {},
+    stopSpeakToTeach: () => {},
   };
 
   document.addEventListener("DOMContentLoaded", () => {
-    renderCalibrationCard();
     bindTrainerEvents();
-    renderPronunciationBankList();
   });
 })();

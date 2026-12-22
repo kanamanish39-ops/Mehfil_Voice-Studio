@@ -52,10 +52,18 @@ def test_theme_and_2026_seo_pack():
         include_live_trends=False,
     )
     assert pack["success"] is True
-    assert 3 <= len(pack["instagram"]["hashtags"]) <= 5, f"IG hashtags should be 3-5, got {pack['instagram']['hashtags']}"
+    assert 5 <= len(pack["instagram"]["hashtags"]) <= 8, f"IG hashtags should be 5-8, got {pack['instagram']['hashtags']}"
     assert pack["instagram"]["user_tags"] == ["rekhta_foundation", "jashnerekhta", "tapeatale"]
     assert "@rekhta_foundation" in pack["instagram"]["caption"]
     assert "@extra4" not in pack["instagram"]["caption"]
+    assert "ख़ामोशी में भी इक ग़ज़ल" not in pack["instagram"]["caption"]
+    assert "ख़ामोशी में भी इक ग़ज़ल" not in pack["youtube"]["description"]
+    assert "ख़ामोशी में भी इक ग़ज़ल" not in pack["whatsapp"]["status_text"]
+    assert "ख़ामोशी में भी इक ग़ज़ल" not in pack["facebook"]["caption"]
+    assert len(pack["instagram"]["caption"].splitlines()) <= 3
+    assert len(pack["youtube"]["description"].splitlines()) <= 3
+    assert len(pack["whatsapp"]["status_text"].splitlines()) <= 3
+    assert len(pack["facebook"]["caption"].splitlines()) <= 3
     assert len(pack["youtube"]["title"]) <= 100 and "#Shorts" in pack["youtube"]["title"]
     assert len(pack["youtube"]["tags"]) >= 8
     assert "http://" not in pack["facebook"]["caption"] and "https://" not in pack["facebook"]["caption"]

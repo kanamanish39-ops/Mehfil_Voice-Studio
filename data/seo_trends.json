@@ -1,0 +1,106 @@
+{
+  "version": 1,
+  "last_updated_ist": "2026-12-22 06:00 IST",
+  "global_hashtags": [
+    "#hindishayari",
+    "#urdushayari",
+    "#poetryreels",
+    "#mehfilvoicestudio",
+    "#shayarioftheday",
+    "#spokenwordindia"
+  ],
+  "themes": {
+    "raat_ke_alfaaz": {
+      "hooks": [
+        "Pause for 30 seconds — these lines carry midnight truth.",
+        "Read between the pauses — not everything loud is real.",
+        "For nights when silence says what words cannot."
+      ],
+      "ctas": [
+        "Listen with earphones and save your favorite pause.",
+        "Send to someone whose silence you still understand."
+      ],
+      "hashtags": [
+        "#raatkealfaaz",
+        "#khamoshi",
+        "#sadshayari",
+        "#ghazalreels",
+        "#nightpoetry"
+      ],
+      "trending_keywords": [
+        "late night urdu shayari audio",
+        "khamoshi dard shayari status",
+        "deep hindi ghazal reels"
+      ]
+    },
+    "ishq": {
+      "hooks": [
+        "Some feelings never fade, they turn into poetry.",
+        "When the heart whispers louder than the crowd.",
+        "A quiet nazm for everyone carrying unspoken love."
+      ],
+      "ctas": [
+        "Send this reel to the person who crossed your mind first.",
+        "Save this recitation for a late-night listen."
+      ],
+      "hashtags": [
+        "#ishqshayari",
+        "#mohabbatshayari",
+        "#romanticshayari",
+        "#hindipoetry",
+        "#ghazallovers"
+      ],
+      "trending_keywords": [
+        "mohabbat shayari status",
+        "romantic hindi poetry voiceover",
+        "midnight ishq nazm"
+      ]
+    },
+    "hausla": {
+      "hooks": [
+        "Stand up gently — even quiet storms reshape destiny.",
+        "A few fierce lines when self-doubt tries to speak.",
+        "Listen once before you give up on what matters."
+      ],
+      "ctas": [
+        "Save this voice note for heavy mornings ahead.",
+        "Tag someone chasing a quiet, stubborn dream."
+      ],
+      "hashtags": [
+        "#hausla",
+        "#zindagishayari",
+        "#motivationalshayari",
+        "#waqtshayari",
+        "#selfrespectquotes"
+      ],
+      "trending_keywords": [
+        "hausla shayari motivation",
+        "zindagi waqt poetry voiceover",
+        "inspiring urdu couplet"
+      ]
+    },
+    "sufi": {
+      "hooks": [
+        "Slow down your breath and listen with your soul.",
+        "Mystic verse brewed for quiet dawn reflections.",
+        "A timeless Sufi reflection carried on warm voice."
+      ],
+      "ctas": [
+        "Save for your peaceful morning or evening ritual.",
+        "Share this calm sufi note with a kindred soul."
+      ],
+      "hashtags": [
+        "#sufishayari",
+        "#sukoon",
+        "#roohanishayari",
+        "#spiritualpoetry",
+        "#calmingghazal"
+      ],
+      "trending_keywords": [
+        "sufi shayari recitation",
+        "sukoon urdu kalam",
+        "roohani poetry audio"
+      ]
+    }
+  }
+}

@@ -20,7 +20,11 @@ from backend.config import DATA_DIR
 LEARNED_SKILLS_FILE = DATA_DIR / "learned_skills.json"
 DAILY_PENDING_FILE = DATA_DIR / "daily_update_pending.json"
 RECITOR_PROFILES_FILE = DATA_DIR / "recitor_coaching_profiles.json"
+SEO_TRENDS_FILE = DATA_DIR / "seo_trends.json"
 CODE_PROPOSALS_FILE = DATA_DIR / "daily_code_proposals.md"
+
+_SEO_CACHE_KEY: Optional[Tuple[str, int, int]] = None
+_SEO_CACHE_DOC: Dict[str, Any] = {}
 
 MAX_LEARNED_SKILLS = 24
 MAX_TIP_CHARS = 260
@@ -257,15 +261,65 @@ def load_daily_pending(path: Optional[Path] = None) -> Dict[str, Any]:
         return {"version": 1, "last_updated_ist": "", "candidates": [], "promoted_history": []}
 
 
+def load_seo_trends(path: Optional[Path] = None) -> Dict[str, Any]:
+    """Reads `data/seo_trends.json` with lightweight mtime caching (zero network at request time)."""
+    global _SEO_CACHE_KEY, _SEO_CACHE_DOC
+    target = path or SEO_TRENDS_FILE
+    if not target.exists():
+        return {"version": 1, "last_updated_ist": "", "global_hashtags": [], "themes": {}}
+    try:
+        st = target.stat()
+        key = (str(target), st.st_mtime_ns, st.st_size)
+        if _SEO_CACHE_KEY == key and _SEO_CACHE_DOC:
+            return _SEO_CACHE_DOC
+        with open(target, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+        if not isinstance(raw, dict):
+            return {"version": 1, "last_updated_ist": "", "global_hashtags": [], "themes": {}}
+        safe_global = [
+            str(t).strip()
+            for t in (raw.get("global_hashtags") or [])
+            if _is_safe_text_value(str(t)) and str(t).strip().startswith("#")
+        ][:12]
+        safe_themes: Dict[str, Any] = {}
+        for tid, cfg in (raw.get("themes") or {}).items():
+            if not isinstance(cfg, dict) or not _is_safe_text_value(str(tid)):
+                continue
+            hooks = [str(h).strip()[:140] for h in (cfg.get("hooks") or []) if _is_safe_text_value(str(h)) and len(str(h).strip()) >= 8][:8]
+            ctas = [str(c).strip()[:140] for c in (cfg.get("ctas") or []) if _is_safe_text_value(str(c)) and len(str(c).strip()) >= 8][:8]
+            tags = [str(h).strip()[:45] for h in (cfg.get("hashtags") or []) if _is_safe_text_value(str(h)) and str(h).strip().startswith("#")][:12]
+            kws = [str(k).strip()[:60] for k in (cfg.get("trending_keywords") or []) if _is_safe_text_value(str(k)) and str(k).strip()][:12]
+            safe_themes[str(tid)] = {
+                "hooks": hooks,
+                "ctas": ctas,
+                "hashtags": tags,
+                "trending_keywords": kws,
+            }
+        doc = {
+            "version": int(raw.get("version", 1)),
+            "last_updated_ist": str(raw.get("last_updated_ist") or ""),
+            "global_hashtags": safe_global,
+            "themes": safe_themes,
+        }
+        _SEO_CACHE_KEY = key
+        _SEO_CACHE_DOC = doc
+        return doc
+    except Exception:
+        return {"version": 1, "last_updated_ist": "", "global_hashtags": [], "themes": {}}
+
+
 def get_daily_skill_summary() -> Dict[str, Any]:
     doc = load_learned_skills()
     pending = load_daily_pending()
+    seo_doc = load_seo_trends()
     return {
         "last_updated_ist": doc.get("last_updated_ist") or "Not synced yet",
         "version": doc.get("version", 1),
         "skills_count": len(doc.get("skills") or []),
         "pending_count": len(pending.get("candidates") or []),
         "promoted_count": len(pending.get("promoted_history") or []),
+        "seo_trends_updated_ist": seo_doc.get("last_updated_ist") or "Not synced yet",
+        "seo_themes_count": len(seo_doc.get("themes") or {}),
         "has_code_proposals": CODE_PROPOSALS_FILE.exists() and CODE_PROPOSALS_FILE.stat().st_size > 20,
         "sources_checked": list(doc.get("sources_checked") or []),
     }

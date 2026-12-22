@@ -600,7 +600,7 @@
     },
   ];
 
-  const EDITOR_IDS = ["rawInput", "convertedHindiText", "convertedUrduText", "convertedHinglishText"];
+  const EDITOR_IDS = ["rawInput", "convertedHindiText", "convertedUrduText", "convertedHinglishText", "introStoryText"];
   // Unicode-safe word character matcher:
   // Includes Devanagari letters + all combining matras/halant/nuqta/anusvara/chandrabindu (\u0900-\u0963, \u0966-\u097F),
   // Urdu/Arabic letters & diacritics (excluding Urdu punctuation ،؛؟۔), ZWJ/ZWNJ (\u200C-\u200D), Latin/digits/hyphen/apostrophe.
@@ -1574,6 +1574,13 @@
     if (el.id === "convertedUrduText") return "urdu";
     if (el.id === "convertedHindiText") return "hindi";
     if (el.id === "convertedHinglishText") return "hinglish";
+    if (el.id === "introStoryText") {
+      const val = el.value || "";
+      if (/[\u0600-\u06FF]/.test(val) && !/[\u0900-\u097F]/.test(val)) return "urdu";
+      if (/[\u0900-\u097F]/.test(val)) return "hindi";
+      if (/[A-Za-z]/.test(val)) return "hinglish";
+      return getActiveScriptMode(activeVkbLang === "urdu" ? "urdu" : "hindi");
+    }
     const val = el.value || "";
     if (/[\u0600-\u06FF]/.test(val) && !/[\u0900-\u097F]/.test(val)) return "urdu";
     if (/[\u0900-\u097F]/.test(val)) return "hindi";
@@ -1584,6 +1591,11 @@
   function getActiveEditor() {
     if (activeEditorEl && !activeEditorEl.classList.contains("hidden") && activeEditorEl.offsetParent !== null) {
       return activeEditorEl;
+    }
+    const ae = document.activeElement;
+    if (ae && EDITOR_IDS.includes(ae.id) && !ae.classList.contains("hidden") && ae.offsetParent !== null) {
+      activeEditorEl = ae;
+      return ae;
     }
     const convertedPane = $("hinglishConvertedPane");
     if (convertedPane && !convertedPane.classList.contains("hidden")) {
@@ -2238,7 +2250,11 @@
       else updated.hinglish = replacement.toLowerCase();
       learnTriplet(updated);
     }
-    crossSyncWordEdit(ctx, replacement);
+    if (el.id !== "introStoryText") {
+      crossSyncWordEdit(ctx, replacement);
+    } else if (typeof window.updateIntroWordMeter === "function") {
+      window.updateIntroWordMeter();
+    }
     announceStatus(`Replaced ${ctx.word} with ${replacement}`);
     refreshPredictionsForEditor(el);
   }
@@ -2254,6 +2270,10 @@
     rightBtn.classList.toggle("hidden", !hasOverflow || (rail.scrollLeft || 0) >= maxScroll - 2);
   }
 
+  function _hasEditorWordSelected(ctx) {
+    return Boolean(ctx && ctx.word && ctx.el && !ctx.el.classList.contains("hidden"));
+  }
+
   function renderPredictionBar(ctx, predictions) {
     const bar = $("predictiveSuggestionBar");
     const badge = $("predictActiveWordBadge");
@@ -2263,8 +2283,10 @@
     const rail = $("predictScrollRail");
     if (!bar || !list) return;
 
-    bar.classList.toggle("hidden", !predictiveEnabled);
-    if (!predictiveEnabled) return;
+    const showForWord = _hasEditorWordSelected(ctx);
+    const shouldShow = Boolean(predictiveEnabled || showForWord);
+    bar.classList.toggle("hidden", !shouldShow);
+    if (!shouldShow) return;
 
     const clearList = () => {
       if (typeof list.replaceChildren === "function") list.replaceChildren();
@@ -2279,7 +2301,7 @@
       }
       if (actions) actions.classList.add("is-idle");
       if (hint) {
-        hint.textContent = "Select any word to hear or teach";
+        hint.textContent = "Click or select a word to listen";
         hint.classList.remove("hidden");
       }
       clearList();
@@ -2359,8 +2381,7 @@
     try { document.dispatchEvent(new CustomEvent("mehfil:activeword", { detail: ctx })); } catch {}
   }
 
-  function refreshPredictionsForEditor(el) {
-    if (!predictiveEnabled) return;
+  function refreshPredictionsForEditor(el, { explicitSelection = false } = {}) {
     const target = el || getActiveEditor();
     if (!target) {
       renderPredictionBar(null, []);
@@ -2371,6 +2392,14 @@
       renderPredictionBar(null, []);
       return;
     }
+    if (!predictiveEnabled && !explicitSelection) {
+      const selStart = target.selectionStart ?? 0;
+      const selEnd = target.selectionEnd ?? selStart;
+      if (selStart === selEnd) {
+        renderPredictionBar(null, []);
+        return;
+      }
+    }
     const preds = buildPredictionsForContext(ctx);
     renderPredictionBar(ctx, preds);
   }
@@ -2380,11 +2409,15 @@
     const btn = $("predictiveToggleBtn");
     const bar = $("predictiveSuggestionBar");
     if (btn) btn.setAttribute("aria-pressed", predictiveEnabled ? "true" : "false");
-    if (bar) bar.classList.toggle("hidden", !predictiveEnabled);
     try {
       localStorage.setItem(PREDICT_TOGGLE_KEY, predictiveEnabled ? "1" : "0");
     } catch {}
-    if (predictiveEnabled) refreshPredictionsForEditor(getActiveEditor());
+    if (predictiveEnabled) {
+      if (bar) bar.classList.remove("hidden");
+      refreshPredictionsForEditor(getActiveEditor(), { explicitSelection: true });
+    } else {
+      refreshPredictionsForEditor(getActiveEditor(), { explicitSelection: false });
+    }
   }
 
   // =========================================================================
@@ -2555,21 +2588,26 @@
     EDITOR_IDS.forEach((id) => {
       const el = $(id);
       if (!el) return;
-      ["focus", "click", "mouseup", "select"].forEach((evName) => {
+      ["click", "mouseup", "select"].forEach((evName) => {
         el.addEventListener(evName, () => {
           activeEditorEl = el;
           keyboardTargetEl = el;
-          refreshPredictionsForEditor(el);
+          refreshPredictionsForEditor(el, { explicitSelection: true });
         });
+      });
+      el.addEventListener("focus", () => {
+        activeEditorEl = el;
+        keyboardTargetEl = el;
+        if (predictiveEnabled) refreshPredictionsForEditor(el, { explicitSelection: false });
       });
       el.addEventListener("keyup", (e) => {
         if (e.isComposing || e.keyCode === 229) return;
         activeEditorEl = el;
-        refreshPredictionsForEditor(el);
+        refreshPredictionsForEditor(el, { explicitSelection: false });
       });
       el.addEventListener("input", () => {
         activeEditorEl = el;
-        refreshPredictionsForEditor(el);
+        refreshPredictionsForEditor(el, { explicitSelection: false });
       });
       // IME-safe Alt+1..Alt+5 quick accept for top 5 visible predictive chips
       el.addEventListener("keydown", (e) => {
@@ -2618,8 +2656,12 @@
     const rightBtn = $("predictScrollRightBtn");
     if (rail) {
       rail.addEventListener("wheel", (e) => {
-        if (rail.scrollWidth <= rail.clientWidth) return;
+        const maxScroll = Math.max(0, rail.scrollWidth - rail.clientWidth);
+        if (maxScroll <= 4) return;
         if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          const atLeft = rail.scrollLeft <= 1 && e.deltaY < 0;
+          const atRight = rail.scrollLeft >= maxScroll - 1 && e.deltaY > 0;
+          if (atLeft || atRight) return;
           e.preventDefault();
           rail.scrollLeft += e.deltaY;
           updateScrollArrows();
@@ -2685,9 +2727,9 @@
     loadLexicon();
     try {
       const savedToggle = localStorage.getItem(PREDICT_TOGGLE_KEY);
-      predictiveEnabled = savedToggle === null ? true : savedToggle === "1";
+      predictiveEnabled = savedToggle === "1";
     } catch {
-      predictiveEnabled = true;
+      predictiveEnabled = false;
     }
     bindEditorEvents();
     initToolbarFocusFallback();

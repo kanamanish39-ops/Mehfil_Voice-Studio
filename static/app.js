@@ -115,19 +115,10 @@ const UI_COPY = {
     favShort: "★ Fav",
     clearBtn: "Clear",
     tabText: "Text",
-    tabPreview: "Preview",
     tabHistory: "History",
     hinglishInputTitle: "Hinglish Input",
     hinglishAutoConvert: "Auto-Converting Live",
     rawInputPlaceholder: "Write or paste your shayari in Hindi, Urdu, or Roman Hinglish (e.g. khamoshi mein bhi ek ghazal chhupi hoti hai)...",
-    cardBgLabel: "Card BG:",
-    uploadBgBtn: "🖼️ + Upload BG",
-    poetHandleLabel: "✒️ Poet / Handle:",
-    poetHandlePlaceholder: "@handle or pen name",
-    previewCardTitle: "Instagram Post & 9:16 Reel Preview",
-    previewCardDesc: "Choose your background theme or upload your own photo above. Your live Hindi, Urdu, or Hinglish text and poet handle render automatically on exported 1080×1350 PNG cards and 1080×1920 MP4 Reels.",
-    downloadIgPngBtn: "🖼️ Download IG Post (.PNG)",
-    openReelStageBtn: "🎬 Open Reel & Stage",
     historyPrompt: "Tap any saved draft below to restore it into the editor immediately:",
     sampleBtn: "Give Voice to Verse",
     samplingBtn: "Combining & Reciting...",
@@ -140,10 +131,9 @@ const UI_COPY = {
     readyToRecite: "Ready to recite",
     autoMatchTempoLabel: "Auto-match",
     tempoLabel: "Tempo (Speed)",
-    accRecitationTitle: "Recitation (Pronunciation)",
     pitchLabel: "🎵 Pitch (Voice Tone)",
-    talaffuzNote: "Urdu Nuqta & Hindi Talaffuz rules run automatically before recitation. After reciting, open Stage to fine-tune any individual word.",
     accPauseBgmTitle: "Pauses & Soundscape",
+    resetDefaultsBtn: "↺ Reset defaults",
     pauseLabel: "Waqfa:",
     pauseTight: "Tight",
     pauseNormal: "Normal",
@@ -201,19 +191,10 @@ const UI_COPY = {
     favShort: "★ पसंदीदा",
     clearBtn: "साफ़ करें",
     tabText: "लेखन",
-    tabPreview: "पूर्वावलोकन",
     tabHistory: "इतिहास",
     hinglishInputTitle: "हिंग्लिश लेखन",
     hinglishAutoConvert: "लाइव रूपांतरण चालू",
     rawInputPlaceholder: "अपनी शायरी यहाँ लिखें या हिंग्लिश टाइप करें (जैसे: khamoshi mein bhi ek ghazal chhupi hoti hai)...",
-    cardBgLabel: "कार्ड पृष्ठभूमि:",
-    uploadBgBtn: "🖼️ + फोटो लगाएँ",
-    poetHandleLabel: "✒️ शायर / हैंडल:",
-    poetHandlePlaceholder: "@हैंडल या उपनाम",
-    previewCardTitle: "इंस्टाग्राम पोस्ट व 9:16 रील पूर्वावलोकन",
-    previewCardDesc: "ऊपर अपनी पसंद की पृष्ठभूमि चुनें या अपनी फ़ोटो अपलोड करें। आपकी हिंदी, उर्दू या हिंग्लिश शायरी और शायर का नाम 1080×1350 PNG व 1080×1920 MP4 रील पर स्वतः दिखेगा।",
-    downloadIgPngBtn: "🖼️ पोस्ट डाउनलोड (.PNG)",
-    openReelStageBtn: "🎬 रील व मंच खोलें",
     historyPrompt: "संपादक में खोलने के लिए नीचे किसी भी सहेजे ड्राफ्ट पर टैप करें:",
     sampleBtn: "शायरी को आवाज़ दें",
     samplingBtn: "कहानी व शायरी तैयार हो रही है...",
@@ -226,10 +207,9 @@ const UI_COPY = {
     readyToRecite: "पाठ के लिए तैयार",
     autoMatchTempoLabel: "ऑटो-मैच",
     tempoLabel: "गति (Tempo)",
-    accRecitationTitle: "अभिवाचन (उच्चारण)",
     pitchLabel: "🎵 स्वर-पिच (Pitch)",
-    talaffuzNote: "उर्दू नुक़्ता और हिंदी तलफ़्फ़ुज़ नियम स्वतः लागू होते हैं। पाठ के बाद मंच (Stage) खोलकर किसी भी शब्द का उच्चारण सुधार सकते हैं।",
     accPauseBgmTitle: "ठहराव (Pause) व संगीत",
+    resetDefaultsBtn: "↺ डिफ़ॉल्ट रीसेट",
     pauseLabel: "ठहराव:",
     pauseTight: "संक्षिप्त",
     pauseNormal: "संतुलित",
@@ -680,6 +660,7 @@ function onPitchSliderInput() {
 
   updateSpeedPitchBadges();
   saveRawScriptDraft(document.getElementById("rawInput")?.value ?? "");
+  scheduleSaveUserPreferences();
 }
 
 function onSpeedSliderInput() {
@@ -693,6 +674,7 @@ function onSpeedSliderInput() {
 
   updateSpeedPitchBadges();
   saveRawScriptDraft(document.getElementById("rawInput")?.value ?? "");
+  scheduleSaveUserPreferences();
 }
 
 function applyRecommendedTempo() {
@@ -708,6 +690,7 @@ function applyRecommendedTempo() {
   } catch (e) {}
   updateSpeedPitchBadges();
   saveRawScriptDraft(document.getElementById("rawInput")?.value ?? "");
+  scheduleSaveUserPreferences();
 }
 
 function onAutoMatchTempoToggle(checked) {
@@ -752,6 +735,151 @@ let canvasAnimId = null;
 let isSoundscapeTesting = false;
 
 // Initialize
+const STUDIO_PREFS_STORAGE_KEY = "mehfil_user_preferences_v1";
+const DEFAULT_STUDIO_PREFS = Object.freeze({
+  voice_id: "hi-IN-SwaraNeural",
+  pitch_hz: 0,
+  tempo: 0.96,
+  soundscape_id: "khamoshi",
+  soundscape_volume: 45,
+  aspect_ratio: "9:16",
+});
+let _prefsSaveTimer = null;
+let _currentAspectRatio = "9:16";
+
+function getPreferredAspectRatio() {
+  return ["9:16", "3:4", "16:9", "1:1"].includes(_currentAspectRatio) ? _currentAspectRatio : "9:16";
+}
+
+function setPreferredAspectRatio(ratio, { save = true } = {}) {
+  const next = ["9:16", "3:4", "16:9", "1:1"].includes(String(ratio || "").trim())
+    ? String(ratio).trim()
+    : "9:16";
+  _currentAspectRatio = next;
+  if (save) scheduleSaveUserPreferences();
+  try {
+    document.dispatchEvent(new CustomEvent("mehfil:ratiochange", { detail: { aspect_ratio: next } }));
+  } catch {}
+  return next;
+}
+
+function _collectStudioPreferences() {
+  const pit = clampPitchHz(document.getElementById("pitchSlider")?.value ?? 0);
+  const spd = clampTempo(document.getElementById("speedSlider")?.value ?? TEMPO_DEFAULT);
+  const bgm = document.getElementById("soundscapeSelect")?.value || "khamoshi";
+  const vol = getSelectedSoundscapeVolume();
+  return {
+    voice_id: selectedVoiceId || DEFAULT_STUDIO_PREFS.voice_id,
+    pitch_hz: pit,
+    tempo: spd,
+    soundscape_id: bgm,
+    soundscape_volume: vol,
+    aspect_ratio: getPreferredAspectRatio(),
+  };
+}
+
+function _applyStudioPreferences(prefs) {
+  if (!prefs || typeof prefs !== "object") return;
+  const pit = clampPitchHz(prefs.pitch_hz ?? 0);
+  const spd = clampTempo(prefs.tempo ?? TEMPO_DEFAULT);
+  const pitEl = document.getElementById("pitchSlider");
+  const spdEl = document.getElementById("speedSlider");
+  if (pitEl) pitEl.value = String(pit);
+  if (spdEl) spdEl.value = spd.toFixed(2);
+  try {
+    localStorage.setItem("mehfil_pitch_hz", String(pit));
+    localStorage.setItem("mehfil_tempo", spd.toFixed(2));
+  } catch {}
+
+  if (prefs.voice_id && typeof prefs.voice_id === "string") {
+    selectedVoiceId = prefs.voice_id;
+    syncQuickVoiceDropdown();
+    renderVoiceCards();
+  }
+  const bgmSel = document.getElementById("soundscapeSelect");
+  if (bgmSel && prefs.soundscape_id) {
+    bgmSel.value = prefs.soundscape_id;
+    onSoundscapeChange();
+  }
+  const volEl = document.getElementById("soundscapeVolumeSlider");
+  if (volEl && prefs.soundscape_volume !== undefined && prefs.soundscape_volume !== null) {
+    const clampedVol = Math.max(0, Math.min(100, parseInt(prefs.soundscape_volume, 10) || 45));
+    volEl.value = String(clampedVol);
+    updateSoundscapeVolumeBadge();
+  }
+  if (prefs.aspect_ratio) {
+    setPreferredAspectRatio(prefs.aspect_ratio, { save: false });
+  }
+  updateSpeedPitchBadges();
+}
+
+function scheduleSaveUserPreferences() {
+  const snap = _collectStudioPreferences();
+  try {
+    localStorage.setItem(STUDIO_PREFS_STORAGE_KEY, JSON.stringify(snap));
+  } catch {}
+  if (_prefsSaveTimer) clearTimeout(_prefsSaveTimer);
+  _prefsSaveTimer = setTimeout(async () => {
+    try {
+      await fetch("/api/user/preferences", {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(snap),
+      });
+    } catch {}
+  }, 500);
+}
+
+async function loadSavedUserPreferences() {
+  let appliedLocal = false;
+  try {
+    const raw = localStorage.getItem(STUDIO_PREFS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        _applyStudioPreferences(parsed);
+        appliedLocal = true;
+      }
+    }
+  } catch {}
+  try {
+    const res = await fetch("/api/user/preferences", {
+      method: "GET",
+      credentials: "same-origin",
+    });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (data && data.success && data.preferences && !appliedLocal) {
+        _applyStudioPreferences(data.preferences);
+        try {
+          localStorage.setItem(STUDIO_PREFS_STORAGE_KEY, JSON.stringify(data.preferences));
+        } catch {}
+      }
+    }
+  } catch {}
+}
+
+function resetStudioDefaults() {
+  isAutoMatchTempoEnabled = true;
+  try {
+    localStorage.setItem("mehfil_auto_match_tempo", "true");
+    localStorage.removeItem(STUDIO_PREFS_STORAGE_KEY);
+  } catch {}
+  _applyStudioPreferences(DEFAULT_STUDIO_PREFS);
+  scheduleSaveUserPreferences();
+  showFavToast("Studio voice, pitch, tempo & BGM reset to defaults.", true);
+}
+
+window.MehfilPreferences = {
+  get: _collectStudioPreferences,
+  apply: _applyStudioPreferences,
+  scheduleSave: scheduleSaveUserPreferences,
+  getAspectRatio: getPreferredAspectRatio,
+  setAspectRatio: setPreferredAspectRatio,
+  resetDefaults: resetStudioDefaults,
+};
+
 document.addEventListener("DOMContentLoaded", () => {
   sanitizeLocalStorage();
   initPostCanvasStudio();
@@ -777,7 +905,16 @@ document.addEventListener("DOMContentLoaded", () => {
     onRawScriptChanged(rawInput.value);
   });
 
-  // Global shortcuts (Ctrl+Enter to generate, Alt+F for Favorites popup, Esc to close modal)
+  // Global shortcuts + stop active audio cleanly on tab close / hide
+  window.addEventListener("beforeunload", () => {
+    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
+  });
+  window.addEventListener("pagehide", () => {
+    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
+  });
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
@@ -786,6 +923,10 @@ document.addEventListener("DOMContentLoaded", () => {
       e.preventDefault();
       openFavoritesDialog();
     } else if (e.key === "Escape") {
+      const pubDlg = document.getElementById("publishDialog");
+      if (pubDlg && pubDlg.open) {
+        if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
+      }
       const favDlg = document.getElementById("favoritesDialog");
       const addDlg = document.getElementById("addVoiceDialog");
       if ((favDlg && favDlg.open) || (addDlg && addDlg.open)) {
@@ -794,9 +935,8 @@ document.addEventListener("DOMContentLoaded", () => {
       const modal = document.getElementById("recitationModal");
       if (modal && !modal.classList.contains("hidden")) {
         closeRecitationModal();
-      } else {
-        const audio = document.getElementById("audioPlayer");
-        if (audio && !audio.paused) audio.pause();
+      } else if (window.MehfilAudioBus) {
+        window.MehfilAudioBus.stopAll("");
       }
     }
   });
@@ -805,7 +945,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupCustomAudioPlayer();
   setupWaveformCanvas();
 
-  // Sliders, soundscape and default sample
+  // Sliders, soundscape and saved user defaults
   const speedSlider = document.getElementById("speedSlider");
   const pitchSlider = document.getElementById("pitchSlider");
   const autoMatchToggle = document.getElementById("autoMatchTempoToggle");
@@ -816,6 +956,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (autoMatchToggle) autoMatchToggle.checked = isAutoMatchTempoEnabled;
   updateSpeedPitchBadges();
   updateSoundscapeVolumeBadge();
+  loadSavedUserPreferences();
   document.querySelectorAll('input[type="range"]').forEach((el) => syncSliderVisual(el));
   let savedRawScript = null;
   try {
@@ -1428,6 +1569,7 @@ function selectVoice(voiceId) {
   updateSpeedPitchBadges();
   renderVoiceCards();
   syncQuickVoiceDropdown();
+  scheduleSaveUserPreferences();
   try {
     document.dispatchEvent(new CustomEvent("mehfil:voicechange", { detail: { voiceId: selectedVoiceId } }));
   } catch {}
@@ -1729,6 +1871,7 @@ function selectSoundscape(id) {
   }
   renderSoundscapePills();
   onSoundscapeChange();
+  scheduleSaveUserPreferences();
 }
 
 function onSoundscapeChange() {
@@ -1765,6 +1908,7 @@ function updateSoundscapeVolumeBadge() {
   if (previewPlayer && isSoundscapeTesting) {
     previewPlayer.volume = Math.max(0.0, Math.min(1.0, volPct / 100.0));
   }
+  if (typeof scheduleSaveUserPreferences === "function") scheduleSaveUserPreferences();
 }
 
 let soundscapePreviewTimer = null;
@@ -2631,15 +2775,13 @@ function setStudioNavView(view) {
 }
 
 function setComposerTab(tab) {
-  const safeTab = (tab === "preview" || tab === "history") ? tab : "text";
+  const safeTab = tab === "history" ? "history" : "text";
   const panels = {
     text: document.getElementById("composerTextPanel"),
-    preview: document.getElementById("composerPreviewPanel"),
     history: document.getElementById("composerHistoryPanel")
   };
   const tabs = {
     text: document.getElementById("composerTabText"),
-    preview: document.getElementById("composerTabPreview"),
     history: document.getElementById("composerTabHistory")
   };
 
@@ -2655,7 +2797,9 @@ function setComposerTab(tab) {
     btn.setAttribute("aria-selected", k === safeTab ? "true" : "false");
   });
 
-  if (safeTab === "preview") renderStagePostThumbnail();
+  if (safeTab !== "text" && window.MehfilAudioBus) {
+    window.MehfilAudioBus.stopAll("");
+  }
   if (safeTab === "history") renderRecentDrafts();
 }
 
@@ -2735,6 +2879,17 @@ function clearInput() {
   clearTimeout(transliterateDebounceTimer);
   setSplitColumnsVisible(false);
   syncVoiceEngineToActiveScript({ render: true });
+  if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
+  closeQuickSample();
+  currentAudioUrl = "";
+  currentAudioR2Url = "";
+  currentAudioExpectedDuration = 0;
+  const mainAudio = document.getElementById("audioPlayer");
+  if (mainAudio) {
+    try { mainAudio.pause(); } catch {}
+    mainAudio.removeAttribute("src");
+  }
+  _syncComposerMiniPlayer();
 }
 
 // Toast Notification
@@ -2899,11 +3054,14 @@ function _syncComposerMiniPlayer() {
   const statusEl = document.getElementById("composerMiniStateLabel");
   if (!container) return;
 
+  const sampleBar = document.getElementById("quickSampleBar");
+  const isSampleVisible = Boolean(sampleBar && !sampleBar.classList.contains("hidden"));
   const hasAudio = Boolean(audio && (audio.currentSrc || audio.getAttribute("src")) && currentAudioUrl);
   const rawMetaDur = (audio && Number.isFinite(audio.duration) && audio.duration > 0) ? audio.duration : 0;
   const dur = rawMetaDur > 0 ? rawMetaDur : (hasAudio && currentAudioExpectedDuration > 0 ? currentAudioExpectedDuration : 0);
   const cur = (audio && Number.isFinite(audio.currentTime) && audio.currentTime >= 0) ? audio.currentTime : 0;
 
+  container.classList.toggle("hidden", !hasAudio || isSampleVisible);
   container.classList.toggle("is-empty", !hasAudio);
   if (playBtn) playBtn.setAttribute("aria-disabled", hasAudio ? "false" : "true");
   if (seekEl) {
@@ -2922,11 +3080,11 @@ function _syncComposerMiniPlayer() {
   }
   if (timeEl) {
     if (!hasAudio) {
-      timeEl.textContent = "0:00 / --:--";
+      timeEl.textContent = "00:00 / 00:00";
     } else if (dur > 0) {
-      timeEl.textContent = `${_formatCompactMinSec(cur)} / ${_formatCompactMinSec(dur)}`;
+      timeEl.textContent = `${formatSeconds(cur)} / ${formatSeconds(dur)}`;
     } else {
-      timeEl.textContent = `${_formatCompactMinSec(cur)} / 0:00`;
+      timeEl.textContent = `${formatSeconds(cur)} / 00:00`;
     }
   }
   if (statusEl) {
@@ -3045,6 +3203,13 @@ function closeRecitationModal() {
   const modal = document.getElementById("recitationModal");
   if (modal) {
     modal.classList.add("hidden");
+  }
+  if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
+  stopMainAudio();
+  const stageVid = document.getElementById("stageReelVideo");
+  if (stageVid) {
+    try { stageVid.pause(); } catch {}
+    try { stageVid.currentTime = 0; } catch {}
   }
 }
 
@@ -3993,6 +4158,7 @@ async function sampleRecitation() {
     const label = document.getElementById("quickSampleLabel");
     const timeEl = document.getElementById("quickSampleTime");
     const playIcon = document.getElementById("quickSampleIcon");
+    const sampleSeek = document.getElementById("quickSampleSeek");
 
     const voiceName = (allVoices.find(v => v.id === voice)?.name) || voice;
     const cleanVoiceName = voiceName.split("—")[0].trim();
@@ -4003,10 +4169,12 @@ async function sampleRecitation() {
         ? "🌙 Urdu • "
         : (resolved.scriptMode === "hinglish" ? "🔤 Hinglish • " : (resolved.scriptMode === "hindi" ? "🇮🇳 Hindi • " : ""));
       const storyTag = isDualSample ? "📖 Story + Poem • " : "";
-      label.innerText = `🎧 ${storyTag}${scriptTag}${cleanVoiceName} • ${emotion.toUpperCase()} • ${bgmSummary}`;
+      label.innerText = `🎧 ${storyTag}${scriptTag}${cleanVoiceName} • ${bgmSummary}`;
     }
 
     if (bar) bar.classList.remove("hidden");
+    const miniStrip = document.getElementById("composerMiniPlayer");
+    if (miniStrip) miniStrip.classList.add("hidden");
 
     let audio = document.getElementById("quickSampleAudio");
     if (!audio) {
@@ -4019,13 +4187,23 @@ async function sampleRecitation() {
     quickSampleAudioObj = audio;
 
     _setAudioSrcSafe(audio, samplePlayableSrc);
+    if (sampleSeek) {
+      sampleSeek.value = "0";
+      syncSliderVisual(sampleSeek, "0%");
+    }
     audio.ontimeupdate = () => {
-      if (timeEl && audio.duration) {
-        timeEl.innerText = `${formatSeconds(audio.currentTime)} / ${formatSeconds(audio.duration)}`;
+      const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (Number(data.duration_sec) || 0);
+      if (timeEl) {
+        timeEl.innerText = `${formatSeconds(audio.currentTime)} / ${formatSeconds(dur)}`;
+      }
+      if (sampleSeek && dur > 0) {
+        const pct = Math.min(100, Math.max(0, (audio.currentTime / dur) * 100));
+        sampleSeek.value = pct.toFixed(1);
+        syncSliderVisual(sampleSeek, `${Math.round(pct)}%`);
       }
     };
     audio.onended = () => {
-      closeQuickSample();
+      stopQuickSample();
     };
     audio.onpause = () => {
       if (playIcon) playIcon.innerText = "▶";
@@ -4067,6 +4245,69 @@ async function sampleRecitation() {
   }
 }
 
+function seekMainAudioBy(deltaSec) {
+  const audio = document.getElementById("audioPlayer");
+  if (!audio || !(audio.currentSrc || audio.getAttribute("src"))) return;
+  const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (currentAudioExpectedDuration || 0);
+  const next = Math.max(0, Math.min(dur || 99999, (audio.currentTime || 0) + Number(deltaSec || 0)));
+  try { audio.currentTime = next; } catch {}
+  if (typeof _syncComposerMiniPlayer === "function") _syncComposerMiniPlayer();
+}
+
+function stopMainAudio() {
+  const audio = document.getElementById("audioPlayer");
+  if (audio) {
+    try { audio.pause(); } catch {}
+    try { audio.currentTime = 0; } catch {}
+  }
+  const playIcon = document.getElementById("playPauseIcon");
+  if (playIcon) playIcon.innerText = "▶";
+  const seekBar = document.getElementById("audioSeekBar");
+  if (seekBar) {
+    seekBar.value = "0";
+    syncSliderVisual(seekBar, "0%");
+  }
+  if (typeof _syncComposerMiniPlayer === "function") _syncComposerMiniPlayer();
+}
+
+function seekQuickSampleBy(deltaSec) {
+  const audio = quickSampleAudioObj || document.getElementById("quickSampleAudio");
+  if (!audio || !audio.src) return;
+  const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (currentAudioExpectedDuration || 0);
+  const next = Math.max(0, Math.min(dur || 99999, (audio.currentTime || 0) + Number(deltaSec || 0)));
+  try { audio.currentTime = next; } catch {}
+}
+
+function onSeekQuickSample() {
+  const audio = quickSampleAudioObj || document.getElementById("quickSampleAudio");
+  const sampleSeek = document.getElementById("quickSampleSeek");
+  if (!audio || !sampleSeek) return;
+  const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (currentAudioExpectedDuration || 0);
+  if (dur > 0) {
+    const pct = parseFloat(sampleSeek.value) || 0;
+    try { audio.currentTime = (pct / 100) * dur; } catch {}
+    syncSliderVisual(sampleSeek, `${Math.round(pct)}%`);
+  }
+}
+
+function stopQuickSample() {
+  const audio = quickSampleAudioObj || document.getElementById("quickSampleAudio");
+  if (audio) {
+    try { audio.pause(); } catch {}
+    try { audio.currentTime = 0; } catch {}
+  }
+  const playIcon = document.getElementById("quickSampleIcon");
+  if (playIcon) playIcon.innerText = "▶";
+  const sampleSeek = document.getElementById("quickSampleSeek");
+  if (sampleSeek) {
+    sampleSeek.value = "0";
+    syncSliderVisual(sampleSeek, "0%");
+  }
+  const timeEl = document.getElementById("quickSampleTime");
+  const dur = Number.isFinite(audio?.duration) && audio.duration > 0 ? audio.duration : 0;
+  if (timeEl) timeEl.innerText = `00:00 / ${formatSeconds(dur)}`;
+}
+
 function toggleQuickSample() {
   const audio = quickSampleAudioObj || document.getElementById("quickSampleAudio");
   const playIcon = document.getElementById("quickSampleIcon");
@@ -4074,7 +4315,7 @@ function toggleQuickSample() {
 
   if (audio.paused) {
     if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("sample");
-    audio.play();
+    audio.play().catch(() => {});
     if (playIcon) playIcon.innerText = "⏸";
   } else {
     audio.pause();
@@ -4083,15 +4324,10 @@ function toggleQuickSample() {
 }
 
 function closeQuickSample() {
-  const audio = quickSampleAudioObj || document.getElementById("quickSampleAudio");
-  if (audio) {
-    audio.pause();
-    audio.currentTime = 0;
-  }
-  const playIcon = document.getElementById("quickSampleIcon");
-  if (playIcon) playIcon.innerText = "▶";
+  stopQuickSample();
   const bar = document.getElementById("quickSampleBar");
   if (bar) bar.classList.add("hidden");
+  if (typeof _syncComposerMiniPlayer === "function") _syncComposerMiniPlayer();
 }
 
 // =========================================================================
@@ -4408,6 +4644,24 @@ function initPostCanvasStudio() {
   const handleInput = document.getElementById("poetHandleInput");
   if (handleInput) handleInput.value = poetHandle;
 
+  window.setPostBackgroundTheme = setPostBackgroundTheme;
+  window.getActiveUploadedBgDataUrl = () => (postTheme === "custom" && postCustomBgDataUrl ? postCustomBgDataUrl : "");
+  window.setSharedUploadedBgDataUrl = (dataUrl) => {
+    const clean = String(dataUrl || "").trim();
+    if (!clean) {
+      clearCustomPostBg();
+      return;
+    }
+    postCustomBgDataUrl = clean;
+    postTheme = "custom";
+    cachedReelExport = { key: "", data: null };
+    try {
+      localStorage.setItem("mehfil_custom_bg_dataurl", clean);
+      localStorage.setItem("mehfil_post_theme", "custom");
+    } catch {}
+    _loadCustomBgImage(clean);
+    updatePostCanvasThemeUI();
+  };
   updatePostCanvasThemeUI();
 }
 
@@ -4417,6 +4671,7 @@ function _loadCustomBgImage(dataUrl) {
     img.onload = () => {
       postCustomBgImage = img;
       renderStagePostThumbnail();
+      window.MehfilCoverStudio?.renderCoverAndGridPreviews?.();
       resolve(img);
     };
     img.onerror = () => {
@@ -4429,7 +4684,7 @@ function _loadCustomBgImage(dataUrl) {
 
 function setPostBackgroundTheme(themeKey) {
   if (themeKey === "custom" && !postCustomBgDataUrl) {
-    document.getElementById("postBgUploadInput")?.click();
+    document.getElementById("pubCardBgInput")?.click();
     return;
   }
   postTheme = ["parchment", "midnight", "mehfil", "custom"].includes(themeKey) ? themeKey : "parchment";
@@ -4438,6 +4693,7 @@ function setPostBackgroundTheme(themeKey) {
     localStorage.setItem("mehfil_post_theme", postTheme);
   } catch (e) {}
   updatePostCanvasThemeUI();
+  window.MehfilCoverStudio?.renderCoverAndGridPreviews?.();
 }
 
 function toggleCustomOverlayMode() {
@@ -4447,12 +4703,13 @@ function toggleCustomOverlayMode() {
     localStorage.setItem("mehfil_custom_overlay", postCustomOverlay);
   } catch (e) {}
   updatePostCanvasThemeUI();
+  window.MehfilCoverStudio?.renderCoverAndGridPreviews?.();
 }
 
 function clearCustomPostBg() {
   postCustomBgDataUrl = "";
   postCustomBgImage = null;
-  const fileInput = document.getElementById("postBgUploadInput");
+  const fileInput = document.getElementById("pubCardBgInput");
   if (fileInput) fileInput.value = "";
   try {
     localStorage.removeItem("mehfil_custom_bg_dataurl");
@@ -4762,13 +5019,18 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1350, mode = "post")
     }
   }
 
-  // 2. Decorative Editorial Frame & Safe-Zone Bounding
-  // Reel keeps top 220px & bottom 440px clear (poetry strictly inside y: 220..1480 safe box),
-  // leaving y = 1450..1540 open for FFmpeg synced audio waveform overlay.
-  const frameX = 68;
+  // 2. Decorative Editorial Frame & Safe-Zone Bounding (Responsive across 9:16, 3:4, 16:9, 1:1)
+  const isLandscape = W > H;
+  const isSquare = W === H;
+  const isPortrait34 = !isLandscape && !isSquare && H <= 1500;
+  const frameX = isLandscape ? 110 : 68;
   const frameW = W - frameX * 2;
-  const frameY = isReel ? 220 : 68;
-  const frameH = isReel ? 1190 : (H - 136);
+  const frameY = isReel
+    ? (isLandscape ? 72 : (isSquare ? 88 : (isPortrait34 ? 120 : 220)))
+    : 68;
+  const frameH = isReel
+    ? (isLandscape ? (H - 220) : (isSquare ? 770 : (isPortrait34 ? 980 : 1190)))
+    : (H - 136);
 
   ctx.save();
   ctx.strokeStyle = pal.frameOuter;
@@ -4781,7 +5043,7 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1350, mode = "post")
   _drawCornerOrnaments(ctx, frameX, frameY, frameW, frameH, pal.accent, 28);
 
   // 3. Top Title Flourish ("महफ़िल • MEHFIL")
-  const titleY = isReel ? 305 : 152;
+  const titleY = isReel ? (frameY + (isLandscape ? 54 : 76)) : 152;
   ctx.save();
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -4798,8 +5060,8 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1350, mode = "post")
   ctx.restore();
 
   // 4. Auto-Scaled Shayari Typography (34px to 54px)
-  const textAreaTop = isReel ? 360 : 215;
-  const handleReserve = poetHandle.trim() ? 100 : 50;
+  const textAreaTop = isReel ? (titleY + 52) : 215;
+  const handleReserve = poetHandle.trim() ? 96 : 48;
   const textAreaBottom = (frameY + frameH) - handleReserve;
   const maxTextW = frameW - 110;
   const maxTextH = Math.max(240, textAreaBottom - textAreaTop);
@@ -4882,14 +5144,14 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1350, mode = "post")
   }
   ctx.restore();
 
-  // Optional subtle waveform cradle guide for Reel mode (right below safe card at y=1450..1540)
   if (isReel) {
+    const waveLineY = Math.min(H - 120, frameY + frameH + 25);
     ctx.save();
     ctx.strokeStyle = pal.frameInner;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(W / 2 - 380, 1435);
-    ctx.lineTo(W / 2 + 380, 1435);
+    ctx.moveTo(W / 2 - Math.min(380, Math.round(frameW * 0.4)), waveLineY);
+    ctx.lineTo(W / 2 + Math.min(380, Math.round(frameW * 0.4)), waveLineY);
     ctx.stroke();
     ctx.restore();
   }
@@ -4898,44 +5160,14 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1350, mode = "post")
 }
 
 async function renderStagePostThumbnail() {
-  const targets = [
-    document.getElementById("stagePostThumbCanvas"),
-    document.getElementById("previewTabCardCanvas")
-  ].filter(Boolean);
-  if (targets.length) {
-    const offscreen = document.createElement("canvas");
-    await renderSocialCardCanvas(offscreen, 1080, 1350, "post");
-    targets.forEach((thumbCanvas) => {
-      const tCtx = thumbCanvas.getContext("2d");
-      tCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
-      tCtx.drawImage(offscreen, 0, 0, thumbCanvas.width, thumbCanvas.height);
-    });
-  }
-
-  const introState = getIntroStoryState();
-  const introWrap = document.getElementById("previewTabIntroWrap");
-  const introCanvas = document.getElementById("previewTabIntroCanvas");
-  const poemBadge = document.getElementById("previewTabPoemBadge");
-  const combinedNotice = document.getElementById("previewTabCombinedNotice");
-  const showIntro = Boolean(introState.enabled && introState.text);
-
-  if (introWrap) {
-    introWrap.classList.toggle("hidden", !showIntro);
-    introWrap.classList.toggle("flex", showIntro);
-  }
-  if (poemBadge) poemBadge.classList.toggle("hidden", !showIntro);
-  if (combinedNotice) combinedNotice.classList.toggle("hidden", !showIntro);
-
-  if (showIntro && introCanvas) {
-    const introUrl = await renderIntroStoryCard1080x1920({ quality: 0.8 });
-    const img = new Image();
-    img.src = introUrl;
-    try { await img.decode(); } catch (e) {}
-    const iCtx = introCanvas.getContext("2d");
-    if (iCtx && (img.naturalWidth || img.width)) {
-      iCtx.clearRect(0, 0, introCanvas.width, introCanvas.height);
-      iCtx.drawImage(img, 0, 0, introCanvas.width, introCanvas.height);
-    }
+  const thumbCanvas = document.getElementById("stagePostThumbCanvas");
+  if (!thumbCanvas) return;
+  const offscreen = document.createElement("canvas");
+  await renderSocialCardCanvas(offscreen, 1080, 1350, "post");
+  const tCtx = thumbCanvas.getContext("2d");
+  if (tCtx) {
+    tCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
+    tCtx.drawImage(offscreen, 0, 0, thumbCanvas.width, thumbCanvas.height);
   }
 }
 
@@ -4978,9 +5210,17 @@ async function downloadInstagramPostPng() {
   }
 }
 
-async function renderIntroStoryCard1080x1920({ quality = 0.86 } = {}) {
-  const W = 1080;
-  const H = 1920;
+const REEL_RATIO_DIMENSIONS = {
+  "9:16": [1080, 1920],
+  "3:4": [1080, 1440],
+  "16:9": [1920, 1080],
+  "1:1": [1080, 1080],
+};
+
+async function renderIntroStoryCard1080x1920({ quality = 0.86, aspectRatio = null } = {}) {
+  const activeRatio = REEL_RATIO_DIMENSIONS[aspectRatio] ? aspectRatio : getPreferredAspectRatio();
+  const [W, H] = REEL_RATIO_DIMENSIONS[activeRatio] || [1080, 1920];
+  const isLandscape = W > H;
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
@@ -4991,15 +5231,23 @@ async function renderIntroStoryCard1080x1920({ quality = 0.86 } = {}) {
   const ctx = canvas.getContext("2d");
   const pal = getActivePostPalette();
   const introText = (document.getElementById("introStoryText")?.value || "").trim();
+  const sharedBgUrl = window.getActiveUploadedBgDataUrl?.() || (postTheme === "custom" ? postCustomBgDataUrl : "");
 
-  if (postTheme === "custom" && postCustomBgImage) {
-    const img = postCustomBgImage;
-    const iw = img.naturalWidth || img.width;
-    const ih = img.naturalHeight || img.height;
-    const sc = Math.max(W / iw, H / ih);
-    ctx.drawImage(img, (W - iw * sc) / 2, (H - ih * sc) / 2, iw * sc, ih * sc);
-    ctx.fillStyle = postCustomOverlay === "parchment" ? "rgba(250, 246, 238, 0.84)" : "rgba(12, 9, 8, 0.62)";
-    ctx.fillRect(0, 0, W, H);
+  if (sharedBgUrl || (postTheme === "custom" && postCustomBgImage)) {
+    let img = postCustomBgImage;
+    if (sharedBgUrl && (!img || img.src !== sharedBgUrl)) {
+      img = new Image();
+      img.src = sharedBgUrl;
+      try { await img.decode(); } catch {}
+    }
+    if (img && (img.naturalWidth || img.width)) {
+      const iw = img.naturalWidth || img.width;
+      const ih = img.naturalHeight || img.height;
+      const sc = Math.max(W / iw, H / ih);
+      ctx.drawImage(img, (W - iw * sc) / 2, (H - ih * sc) / 2, iw * sc, ih * sc);
+      ctx.fillStyle = postCustomOverlay === "parchment" ? "rgba(250, 246, 238, 0.84)" : "rgba(12, 9, 8, 0.62)";
+      ctx.fillRect(0, 0, W, H);
+    }
   } else {
     const bgGrad = ctx.createLinearGradient(0, 0, W * 0.3, H);
     bgGrad.addColorStop(0, pal.bgTop);
@@ -5008,26 +5256,27 @@ async function renderIntroStoryCard1080x1920({ quality = 0.86 } = {}) {
     ctx.fillRect(0, 0, W, H);
   }
 
-  // Framing cleanly inside 3:4 & Reel safe zone (y = 240..1430, x = 65..960)
-  const safeLeft = 65;
-  const safeRight = W - 120;
+  const safeLeft = isLandscape ? 110 : 65;
+  const safeRight = isLandscape ? (W - 110) : (W - 120);
+  const frameTop = isLandscape ? 72 : Math.round(H * 0.115);
+  const frameBot = isLandscape ? (H - 135) : Math.round(H * 0.745);
   const centerX = Math.round((safeLeft + safeRight) / 2);
   const maxSafeW = safeRight - safeLeft - 80;
 
   ctx.save();
   ctx.strokeStyle = pal.frameOuter;
   ctx.lineWidth = 2.5;
-  ctx.strokeRect(safeLeft, 240, safeRight - safeLeft, 1180);
+  ctx.strokeRect(safeLeft, frameTop, safeRight - safeLeft, frameBot - frameTop);
 
-  // Subtle top pill: "कहानी • INTRO STORY"
   const pillW = 360;
   const pillH = 54;
+  const pillY = frameTop + (isLandscape ? 36 : 75);
   ctx.fillStyle = pal.dark ? "rgba(250, 241, 223, 0.14)" : "rgba(140, 53, 21, 0.11)";
   ctx.strokeStyle = pal.accent;
   ctx.lineWidth = 2;
   ctx.beginPath();
-  if (typeof ctx.roundRect === "function") ctx.roundRect(centerX - pillW / 2, 315, pillW, pillH, 27);
-  else ctx.rect(centerX - pillW / 2, 315, pillW, pillH);
+  if (typeof ctx.roundRect === "function") ctx.roundRect(centerX - pillW / 2, pillY, pillW, pillH, 27);
+  else ctx.rect(centerX - pillW / 2, pillY, pillW, pillH);
   ctx.fill();
   ctx.stroke();
 
@@ -5035,21 +5284,22 @@ async function renderIntroStoryCard1080x1920({ quality = 0.86 } = {}) {
   ctx.textBaseline = "middle";
   ctx.fillStyle = pal.accent;
   ctx.font = '700 24px "JetBrains Mono", Georgia, serif';
-  ctx.fillText("कहानी  •  INTRO STORY", centerX, 342);
+  ctx.fillText("कहानी  •  INTRO STORY", centerX, pillY + pillH / 2);
 
-  // Readable backstory strictly inside y = 415..1225 (scales cleanly for 30s stories)
   const wc = introText.split(/\s+/).filter(Boolean).length;
   const isUrduStory = /[\u0600-\u06FF]/.test(introText);
   ctx.direction = isUrduStory ? "rtl" : "ltr";
-  const fontSize = wc > 52 ? 34 : (wc > 34 ? 39 : 46);
-  const lh = wc > 52 ? 52 : (wc > 34 ? 62 : 76);
+  const fontSize = isLandscape ? (wc > 45 ? 32 : 38) : (wc > 52 ? 34 : (wc > 34 ? 39 : 46));
+  const lh = Math.round(fontSize * 1.48);
   ctx.font = `500 ${fontSize}px "Tiro Devanagari Hindi", "Noto Serif Devanagari", "Noto Nastaliq Urdu", Georgia, serif`;
   const lines = _wrapCanvasLines(ctx, introText, maxSafeW);
   const totalH = lines.length * lh;
-  let yCur = Math.max(418, 790 - totalH / 2 + lh / 2);
+  const bodyTop = pillY + pillH + 36;
+  const bodyBot = frameBot - 36;
+  let yCur = Math.max(bodyTop + lh / 2, (bodyTop + bodyBot) / 2 - totalH / 2 + lh / 2);
   ctx.fillStyle = pal.ink;
   for (const item of lines) {
-    if (!item.blank && yCur <= 1225) {
+    if (!item.blank && yCur <= bodyBot) {
       ctx.fillText(item.text, centerX, yCur, maxSafeW);
     }
     yCur += lh;
@@ -5060,28 +5310,31 @@ async function renderIntroStoryCard1080x1920({ quality = 0.86 } = {}) {
 }
 window.renderIntroStoryCard1080x1920 = renderIntroStoryCard1080x1920;
 
-async function _ensureReelExported() {
+async function _ensureReelExported(ratioOverride = null) {
   if (!currentAudioUrl) {
     throw new Error("Please recite your shayari first to export a Reel MP4.");
   }
+  const activeRatio = REEL_RATIO_DIMENSIONS[ratioOverride] ? ratioOverride : getPreferredAspectRatio();
+  const [W, H] = REEL_RATIO_DIMENSIONS[activeRatio] || [1080, 1920];
   const includeWaveform = document.getElementById("reelWaveformToggle")?.checked ?? true;
   const accentColor = getActiveAccentHex();
   const introState = getIntroStoryState();
   const tlKey = activeSynthesizeTimeline ? `${activeSynthesizeTimeline.intro_end_sec}|${activeSynthesizeTimeline.poem_start_sec}` : "";
   const coverHead = (document.getElementById("pubCoverHeadline")?.value || "").trim();
-  const cacheKey = `${currentAudioUrl}|${getExportShayariText()}|${postTheme}|${postCustomOverlay}|${poetHandle}|${includeWaveform}|${introState.enabled}|${introState.text}|${coverHead}|${tlKey}|${postCustomBgDataUrl.slice(0, 48)}`;
+  const activeUploadedBg = window.getActiveUploadedBgDataUrl?.() || postCustomBgDataUrl || "";
+  const cacheKey = `${activeRatio}|${currentAudioUrl}|${getExportShayariText()}|${postTheme}|${postCustomOverlay}|${poetHandle}|${includeWaveform}|${introState.enabled}|${introState.text}|${coverHead}|${tlKey}|${activeUploadedBg.slice(0, 48)}`;
   if (cachedReelExport.key === cacheKey && cachedReelExport.data) {
     return cachedReelExport.data;
   }
 
   const offscreen = document.createElement("canvas");
-  await renderSocialCardCanvas(offscreen, 1080, 1920, "reel");
+  await renderSocialCardCanvas(offscreen, W, H, "reel");
   const frameDataUrl = offscreen.toDataURL("image/jpeg", 0.86);
 
   const coverImageB64 = window.MehfilCoverStudio?.renderCoverCard1080x1920
-    ? await window.MehfilCoverStudio.renderCoverCard1080x1920()
+    ? await window.MehfilCoverStudio.renderCoverCard1080x1920(activeRatio)
     : frameDataUrl;
-  const introCardB64 = introState.enabled ? await renderIntroStoryCard1080x1920({ quality: 0.86 }) : "";
+  const introCardB64 = introState.enabled ? await renderIntroStoryCard1080x1920({ quality: 0.86, aspectRatio: activeRatio }) : "";
 
   const res = await fetch("/api/export/reel", {
     method: "POST",
@@ -5095,6 +5348,7 @@ async function _ensureReelExported() {
       audio_fallback_url: currentAudioR2Url || undefined,
       accent_color: accentColor,
       include_waveform: includeWaveform,
+      aspect_ratio: activeRatio,
     }),
   });
   const data = await res.json().catch(() => ({}));
