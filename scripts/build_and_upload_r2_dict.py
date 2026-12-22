@@ -40,13 +40,88 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-try:
-    from dotenv import load_dotenv
+REQUIRED_R2_ENV_KEYS = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET_NAME")
+OPTIONAL_R2_ENV_KEYS = ("R2_PUBLIC_URL", "R2_ENDPOINT_URL")
 
-    load_dotenv(ROOT_DIR / ".env")
-    load_dotenv(ROOT_DIR / ".env.local", override=True)
-except Exception:
-    pass
+
+def _parse_env_file_lines(path: Path) -> Dict[str, str]:
+    """Pure-stdlib `.env` parser: strips UTF-8 BOM, blank/# comments, `export `, and quotes."""
+    parsed: Dict[str, str] = {}
+    if not path.is_file():
+        return parsed
+    raw_txt = path.read_text(encoding="utf-8-sig", errors="replace")
+    for raw_line in raw_txt.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export ") and "=" in line:
+            line = line[7:].strip()
+        if "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        key = k.strip()
+        if not key or not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", key):
+            continue
+        val = v.strip()
+        if len(val) >= 2 and ((val[0] == '"' and val[-1] == '"') or (val[0] == "'" and val[-1] == "'")):
+            val = val[1:-1]
+        elif " #" in val:
+            val = val.split(" #", 1)[0].rstrip()
+        parsed[key] = val
+    return parsed
+
+
+def load_local_env_files(env_file: Optional[Path] = None, *, root_dir: Path = ROOT_DIR) -> List[Path]:
+    """
+    Loads optional `--env-file`, `.env.local`, and `.env` cleanly using `os.environ.setdefault`
+    so explicit shell environment variables always take highest priority.
+    """
+    loaded_files: List[Path] = []
+    candidates: List[Path] = []
+    if env_file is not None:
+        candidates.append(Path(env_file))
+    for default_name in (".env.local", ".env"):
+        cand = root_dir / default_name
+        if cand not in candidates:
+            candidates.append(cand)
+
+    for path in candidates:
+        if not path.is_file():
+            continue
+        kv = _parse_env_file_lines(path)
+        for k, v in kv.items():
+            if v and not (os.environ.get(k) or "").strip():
+                os.environ[k] = v
+        loaded_files.append(path)
+
+    # Derive R2_ACCOUNT_ID cleanly if only R2_ENDPOINT_URL is provided
+    ep = (os.environ.get("R2_ENDPOINT_URL") or "").strip()
+    if ep and not (os.environ.get("R2_ACCOUNT_ID") or "").strip():
+        m = re.match(r"^https?://([a-zA-Z0-9_-]+)\.r2\.cloudflarestorage\.com", ep)
+        if m:
+            os.environ.setdefault("R2_ACCOUNT_ID", m.group(1))
+    return loaded_files
+
+
+def has_required_r2_credentials() -> Tuple[bool, List[str]]:
+    missing = [k for k in REQUIRED_R2_ENV_KEYS if not (os.environ.get(k) or "").strip()]
+    return (len(missing) == 0), missing
+
+
+def check_r2_env_status(env_file: Optional[Path] = None, *, root_dir: Path = ROOT_DIR) -> int:
+    """
+    Loads `.env` silently and prints ONLY which R2 variable names are `SET` vs. `MISSING`
+    (never printing any secret values). Exits 0 if all required keys are present, else 2.
+    """
+    load_local_env_files(env_file=env_file, root_dir=root_dir)
+    for k in REQUIRED_R2_ENV_KEYS + OPTIONAL_R2_ENV_KEYS:
+        state = "SET" if (os.environ.get(k) or "").strip() else "MISSING"
+        print(f"{k}: {state}")
+    ok, _ = has_required_r2_credentials()
+    return 0 if ok else 2
+
+
+load_local_env_files()
 
 import httpx
 
@@ -60,6 +135,8 @@ from backend.services.dict_sharding import (
     strip_urdu_aerab,
 )
 from backend.services.r2_storage import (
+    _sigv4_headers,
+    _sigv4_headers_with_query,
     download_media_bytes_by_key,
     head_media_exists_by_key,
     is_r2_configured,
@@ -454,17 +531,28 @@ def materialize_hinglish_shards(
     return added
 
 
+def _resolve_r2_s3_endpoint() -> Tuple[str, str]:
+    acc = (os.environ.get("R2_ACCOUNT_ID") or "").strip()
+    ep = (os.environ.get("R2_ENDPOINT_URL") or "").strip().rstrip("/")
+    if ep:
+        host = re.sub(r"^https?://", "", ep).split("/", 1)[0]
+        return ep, host
+    host = f"{acc}.r2.cloudflarestorage.com"
+    return f"https://{host}", host
+
+
 def _make_boto3_s3_client():
     if boto3 is None:
         return None
     acc = (os.environ.get("R2_ACCOUNT_ID") or "").strip()
+    ep_url, _ = _resolve_r2_s3_endpoint()
     key_id = (os.environ.get("R2_ACCESS_KEY_ID") or "").strip()
     sec = (os.environ.get("R2_SECRET_ACCESS_KEY") or "").strip()
-    if not (acc and key_id and sec):
+    if not ((acc or (os.environ.get("R2_ENDPOINT_URL") or "").strip()) and key_id and sec):
         return None
     return boto3.client(
         "s3",
-        endpoint_url=f"https://{acc}.r2.cloudflarestorage.com",
+        endpoint_url=ep_url,
         aws_access_key_id=key_id,
         aws_secret_access_key=sec,
         region_name="auto",
@@ -476,7 +564,32 @@ def _upload_shard_object(s3_client: Any, bucket: str, key: str, raw_bytes: bytes
         # IMPORTANT: Do NOT set ContentEncoding="gzip" so boto3 and HTTP remain identical
         s3_client.put_object(Bucket=bucket, Key=key, Body=raw_bytes, ContentType=content_type)
         return
-    upload_media_bytes(raw_bytes, key=key, content_type=content_type, timeout=(4, 25))
+    if is_r2_configured():
+        upload_media_bytes(raw_bytes, key=key, content_type=content_type, timeout=(4, 25))
+        return
+    # Direct SigV4 fallback when R2_PUBLIC_URL isn't set locally
+    from urllib.parse import quote as url_quote
+
+    access_key = (os.environ.get("R2_ACCESS_KEY_ID") or "").strip()
+    secret_key = (os.environ.get("R2_SECRET_ACCESS_KEY") or "").strip()
+    ep_url, host = _resolve_r2_s3_endpoint()
+    clean_key = key.lstrip("/")
+    encoded_path = "/".join(url_quote(part, safe="~._-") for part in f"{bucket}/{clean_key}".split("/"))
+    canonical_uri = f"/{encoded_path}"
+    payload_hash = hashlib.sha256(raw_bytes).hexdigest()
+    headers = _sigv4_headers(
+        method="PUT",
+        host=host,
+        canonical_uri=canonical_uri,
+        payload_hash=payload_hash,
+        content_type=content_type,
+        access_key=access_key,
+        secret_key=secret_key,
+    )
+    with httpx.Client(timeout=30.0) as client:
+        resp = client.put(f"{ep_url}{canonical_uri}", headers=headers, content=raw_bytes)
+        if resp.status_code not in (200, 201, 204):
+            raise RuntimeError(f"R2 upload failed ({resp.status_code})")
 
 
 def build_and_upload_r2_dictionary(
@@ -583,8 +696,9 @@ def build_and_upload_r2_dictionary(
     uploaded_count = 0
     skipped_unchanged = 0
     if not skip_upload and not dry_run:
-        if not is_r2_configured():
-            raise RuntimeError("R2 credentials not configured in environment (.env / .env.local).")
+        r2_ok, missing_keys = has_required_r2_credentials()
+        if not r2_ok:
+            raise RuntimeError(f"Missing R2 credentials in environment (.env / .env.local): {', '.join(missing_keys)}")
 
         print("4/4 Comparing SHA-256 against remote dict/manifest.json and uploading changed shards...")
         prev_shards: Dict[str, Dict[str, Any]] = {}
@@ -654,6 +768,8 @@ def build_and_upload_r2_dictionary(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build & upload shared-shard R2 dictionary for Mehfil Rewrite.")
+    parser.add_argument("--env-file", default=None, help="Optional explicit .env file path to load before .env.local/.env.")
+    parser.add_argument("--check-env", action="store_true", help="Print SET/MISSING status for R2 env vars without printing secrets, and exit.")
     parser.add_argument("--local-dir", default="tmp_dict_build", help="Working cache dir (gitignored).")
     parser.add_argument("--skip-upload", action="store_true", help="Build shards locally without uploading to R2.")
     parser.add_argument("--dry-run", action="store_true", help="Parse only explicitly passed local inputs without downloading or uploading.")
@@ -667,6 +783,11 @@ def main() -> int:
     parser.add_argument("--dakshina-tar", default=None, help="Optional local dakshina_dataset_v1.0.tar.")
     parser.add_argument("--max-workers", type=int, default=8, help="Concurrent shard uploads.")
     args = parser.parse_args()
+
+    env_path = Path(args.env_file) if args.env_file else None
+    if args.check_env:
+        return check_r2_env_status(env_file=env_path)
+    load_local_env_files(env_file=env_path)
 
     build_and_upload_r2_dictionary(
         local_dir=Path(args.local_dir),

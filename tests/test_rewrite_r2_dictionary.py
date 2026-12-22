@@ -461,6 +461,55 @@ class TestR2BuilderDryRun(unittest.TestCase):
             self.assertEqual(len(decoded["जमाना"]), 2)
             self.assertTrue((out_dir / "manifest.json").is_file())
 
+    def test_auto_env_loader_and_check_env_flag(self):
+        from scripts.build_and_upload_r2_dict import check_r2_env_status, load_local_env_files
+        import contextlib
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / ".env").write_text(
+                "\ufeff# comment line\n"
+                'export R2_ACCOUNT_ID="file-acct-123"\n'
+                "R2_ACCESS_KEY_ID='file-ak-456'\n"
+                "R2_SECRET_ACCESS_KEY=file-sk-789\n",
+                encoding="utf-8",
+            )
+            (root / ".env.local").write_text(
+                'R2_BUCKET_NAME="local-bucket"\n'
+                'R2_ACCOUNT_ID="local-acct-override"\n',
+                encoding="utf-8",
+            )
+
+            clean_env = {k: "" for k in ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET_NAME", "R2_PUBLIC_URL", "R2_ENDPOINT_URL")}
+            # Explicit shell value must take highest priority over .env.local / .env
+            clean_env["R2_ACCESS_KEY_ID"] = "shell-explicit-ak"
+            with patch.dict(os.environ, clean_env, clear=False):
+                load_local_env_files(root_dir=root)
+                self.assertEqual(os.environ["R2_ACCESS_KEY_ID"], "shell-explicit-ak")
+                self.assertEqual(os.environ["R2_ACCOUNT_ID"], "local-acct-override")
+                self.assertEqual(os.environ["R2_BUCKET_NAME"], "local-bucket")
+                self.assertEqual(os.environ["R2_SECRET_ACCESS_KEY"], "file-sk-789")
+
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc_ok = check_r2_env_status(root_dir=root)
+                self.assertEqual(rc_ok, 0)
+                printed = buf.getvalue()
+                self.assertIn("R2_ACCOUNT_ID: SET", printed)
+                self.assertNotIn("local-acct-override", printed)
+                self.assertNotIn("file-sk-789", printed)
+                self.assertNotIn("shell-explicit-ak", printed)
+
+            # Missing required key -> exit 2
+            with patch.dict(os.environ, {k: "" for k in ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET_NAME")}, clear=False):
+                empty_root = root / "empty"
+                empty_root.mkdir()
+                buf2 = io.StringIO()
+                with contextlib.redirect_stdout(buf2):
+                    rc_miss = check_r2_env_status(root_dir=empty_root)
+                self.assertEqual(rc_miss, 2)
+                self.assertIn("R2_ACCOUNT_ID: MISSING", buf2.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
