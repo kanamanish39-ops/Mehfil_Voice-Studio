@@ -109,9 +109,90 @@ def _ig_graph_versioned_base() -> str:
 
 
 def _publish_graph_versioned_base(access_token: str = "") -> str:
-    if (access_token or "").startswith("EAA") or _login_mode() == "meta_unified":
+    """
+    Routes Instagram Graph calls strictly by token prefix so standalone IG Login
+    (`IG...`) and Meta Unified Login (`EAA...`) tokens never hit the wrong Graph host.
+    """
+    tok = (access_token or "").strip()
+    if tok.startswith("IG"):
+        return _ig_graph_versioned_base()
+    if tok.startswith("EAA"):
+        return f"{FB_GRAPH_BASE}/{_ig_graph_version()}"
+    if _login_mode() == "meta_unified":
         return f"{FB_GRAPH_BASE}/{_ig_graph_version()}"
     return _ig_graph_versioned_base()
+
+
+def _parse_json_safe(resp: Optional[requests.Response]) -> Dict[str, Any]:
+    if resp is None or not getattr(resp, "content", None):
+        return {}
+    try:
+        parsed = resp.json()
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _log_and_format_meta_error(
+    *,
+    stage: str,
+    graph_base: str,
+    access_token: str,
+    resp: Optional[requests.Response],
+    payload: Optional[Dict[str, Any]],
+    fallback_msg: str,
+) -> str:
+    from urllib.parse import urlparse as _urlparse
+
+    clean_tok = (access_token or "").strip()
+    token_prefix = clean_tok[:4] if clean_tok else "none"
+    host = _urlparse(graph_base or "").netloc or str(graph_base or "unknown")
+    http_status = getattr(resp, "status_code", None)
+
+    err_obj = payload.get("error") if isinstance(payload, dict) else {}
+    if not isinstance(err_obj, dict):
+        err_obj = {}
+
+    code = err_obj.get("code")
+    error_subcode = err_obj.get("error_subcode")
+    err_type = err_obj.get("type")
+    message = str(
+        err_obj.get("message")
+        or (payload.get("error_message") if isinstance(payload, dict) else "")
+        or fallback_msg
+    ).strip()
+    user_title = str(err_obj.get("error_user_title") or "").strip()
+    user_msg = str(err_obj.get("error_user_msg") or "").strip()
+    fbtrace_id = str(err_obj.get("fbtrace_id") or "").strip()
+
+    log_line = redact_sensitive_text(
+        f"[IG-GRAPH-ERROR] stage={stage} host={host} token_prefix={token_prefix} "
+        f"http_status={http_status} code={code} error_subcode={error_subcode} "
+        f"type={err_type} message={message!r} error_user_title={user_title!r} "
+        f"error_user_msg={user_msg!r} fbtrace_id={fbtrace_id!r}"
+    )
+    _log.warning(log_line)
+    print(log_line, flush=True)
+
+    parts = [message]
+    if user_msg and user_msg != message:
+        parts.append(user_msg)
+    elif user_title and user_title != message:
+        parts.append(user_title)
+
+    meta_tags: List[str] = [f"stage={stage}", f"host={host}", f"token_prefix={token_prefix}"]
+    if http_status is not None:
+        meta_tags.append(f"http_status={http_status}")
+    if code is not None:
+        meta_tags.append(f"code={code}")
+    if error_subcode is not None:
+        meta_tags.append(f"error_subcode={error_subcode}")
+    if err_type:
+        meta_tags.append(f"type={err_type}")
+    if fbtrace_id:
+        meta_tags.append(f"fbtrace_id={fbtrace_id}")
+
+    return redact_sensitive_text(f"{' — '.join(parts)} ({', '.join(meta_tags)})")
 
 
 def is_instagram_oauth_configured() -> bool:
@@ -633,10 +714,18 @@ async def _poll_container_until_finished(creation_id: str, access_token: str, ma
             headers={"Authorization": f"Bearer {access_token}"},
             timeout=12,
         )
-        data = resp.json() if resp.content else {}
+        data = _parse_json_safe(resp)
         if resp.status_code >= 400:
-            err = (data.get("error") or {}).get("message") or "Failed checking Instagram container status."
-            raise RuntimeError(err)
+            raise RuntimeError(
+                _log_and_format_meta_error(
+                    stage="container_poll",
+                    graph_base=graph_base,
+                    access_token=access_token,
+                    resp=resp,
+                    payload=data,
+                    fallback_msg="Failed checking Instagram container status.",
+                )
+            )
         last_status = str(data.get("status_code") or "IN_PROGRESS").upper()
         if last_status == "FINISHED":
             return "FINISHED"
@@ -742,11 +831,19 @@ async def publish_to_instagram(
                 headers={"Authorization": f"Bearer {access_token}"},
                 timeout=20,
             )
-            child_data = child_resp.json() if child_resp.content else {}
+            child_data = _parse_json_safe(child_resp)
             child_id = child_data.get("id")
             if child_resp.status_code >= 400 or not child_id:
-                err_msg = (child_data.get("error") or {}).get("message") or f"Carousel item {idx + 1} creation failed."
-                raise RuntimeError(redact_sensitive_text(err_msg))
+                raise RuntimeError(
+                    _log_and_format_meta_error(
+                        stage=f"carousel_item_{idx + 1}",
+                        graph_base=publish_base,
+                        access_token=access_token,
+                        resp=child_resp,
+                        payload=child_data,
+                        fallback_msg=f"Carousel item {idx + 1} creation failed.",
+                    )
+                )
             await _poll_container_until_finished(str(child_id), access_token)
             children_ids.append(str(child_id))
 
@@ -797,7 +894,7 @@ async def publish_to_instagram(
         headers={"Authorization": f"Bearer {access_token}"},
         timeout=20,
     )
-    create_data = create_resp.json() if create_resp.content else {}
+    create_data = _parse_json_safe(create_resp)
     creation_id = create_data.get("id")
     if (create_resp.status_code >= 400 or not creation_id) and "user_tags" in create_params:
         retry_params = {k: v for k, v in create_params.items() if k != "user_tags"}
@@ -808,17 +905,36 @@ async def publish_to_instagram(
             headers={"Authorization": f"Bearer {access_token}"},
             timeout=20,
         )
-        retry_data = retry_resp.json() if retry_resp.content else {}
+        retry_data = _parse_json_safe(retry_resp)
         if retry_resp.status_code < 400 and retry_data.get("id"):
             create_resp = retry_resp
             create_data = retry_data
             creation_id = retry_data.get("id")
             user_tags_fallback = True
             print("[IG-PUBLISH] Meta rejected user_tags on container; published cleanly with @mentions in caption")
+        else:
+            _log_and_format_meta_error(
+                stage="container_create_with_user_tags",
+                graph_base=publish_base,
+                access_token=access_token,
+                resp=create_resp,
+                payload=create_data,
+                fallback_msg="Instagram /media container creation failed.",
+            )
+            create_resp = retry_resp
+            create_data = retry_data
 
     if create_resp.status_code >= 400 or not creation_id:
-        err_msg = (create_data.get("error") or {}).get("message") or "Instagram /media container creation failed."
-        raise RuntimeError(redact_sensitive_text(err_msg))
+        raise RuntimeError(
+            _log_and_format_meta_error(
+                stage="container_create",
+                graph_base=publish_base,
+                access_token=access_token,
+                resp=create_resp,
+                payload=create_data,
+                fallback_msg="Instagram /media container creation failed.",
+            )
+        )
 
     await _poll_container_until_finished(str(creation_id), access_token)
 
@@ -829,11 +945,19 @@ async def publish_to_instagram(
         headers={"Authorization": f"Bearer {access_token}"},
         timeout=20,
     )
-    pub_data = pub_resp.json() if pub_resp.content else {}
+    pub_data = _parse_json_safe(pub_resp)
     ig_media_id = pub_data.get("id")
     if pub_resp.status_code >= 400 or not ig_media_id:
-        err_msg = (pub_data.get("error") or {}).get("message") or "Instagram /media_publish failed."
-        raise RuntimeError(redact_sensitive_text(err_msg))
+        raise RuntimeError(
+            _log_and_format_meta_error(
+                stage="media_publish",
+                graph_base=publish_base,
+                access_token=access_token,
+                resp=pub_resp,
+                payload=pub_data,
+                fallback_msg="Instagram /media_publish failed.",
+            )
+        )
 
     permalink = f"https://www.instagram.com/{ig_username}/"
     perm_resp = await asyncio.to_thread(

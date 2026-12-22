@@ -229,6 +229,82 @@ def test_website_webhook_content_endpoint_and_publish():
         assert mock_save.called
 
 
+def test_instagram_token_host_routing_and_error_diagnostics():
+    import asyncio
+    import io
+    from unittest.mock import MagicMock
+    from backend.services import instagram_service as igs
+
+    unified_env = {
+        "META_APP_ID": "1234567890",
+        "META_APP_SECRET": "a" * 32,
+        "META_UNIFIED_CONFIG_ID": "99887766",
+        "META_GRAPH_VERSION": "v27.0",
+        "INSTAGRAM_APP_ID": "",
+        "INSTAGRAM_APP_SECRET": "",
+    }
+    with patch.dict(os.environ, unified_env, clear=False):
+        # Even when META_UNIFIED_CONFIG_ID is set, IG... tokens MUST route to graph.instagram.com
+        assert igs._publish_graph_versioned_base("IGAAFakeSecretToken1234567890") == "https://graph.instagram.com/v27.0"
+        assert igs._publish_graph_versioned_base("IGQVFakeSecretToken1234567890") == "https://graph.instagram.com/v27.0"
+        # EAA... tokens route to graph.facebook.com
+        assert igs._publish_graph_versioned_base("EAABFakeSecretToken1234567890") == "https://graph.facebook.com/v27.0"
+
+    fake_token = "EAABSuperSensitiveLiveMetaToken99999999"
+    fake_profile = {
+        "id": "prof-test-1",
+        "ig_user_id": "17841400000000000",
+        "ig_username": "testpoet",
+        "access_token": fake_token,
+        "token_expires_at": "2099-01-01T00:00:00+00:00",
+    }
+    err_resp = MagicMock()
+    err_resp.status_code = 400
+    err_resp.content = b"{}"
+    err_resp.json.return_value = {
+        "error": {
+            "message": "API access blocked.",
+            "type": "OAuthException",
+            "code": 200,
+            "error_subcode": 2207051,
+            "error_user_title": "Publishing Restricted",
+            "error_user_msg": "Confirm account verification in Meta Business Suite.",
+            "fbtrace_id": "AFakeTraceId123",
+        }
+    }
+
+    stdout_buf = io.StringIO()
+    with (
+        patch.dict(os.environ, unified_env, clear=False),
+        patch("backend.services.instagram_service.get_creator_profile", return_value=fake_profile),
+        patch("backend.services.instagram_service.requests.post", return_value=err_resp) as mock_post,
+        patch("sys.stdout", stdout_buf),
+    ):
+        raised_msg = ""
+        try:
+            asyncio.run(
+                igs.publish_to_instagram(
+                    profile_id="prof-test-1",
+                    media_type="REELS",
+                    media_url="https://media.mehfilvoicestudio.com/users/u1/reel.mp4",
+                    cover_url="https://media.mehfilvoicestudio.com/users/u1/cover.jpg",
+                    caption="Test Shayari",
+                )
+            )
+            assert False, "Expected publish_to_instagram to raise on HTTP 400"
+        except RuntimeError as exc:
+            raised_msg = str(exc)
+
+        called_url = mock_post.call_args[0][0]
+        assert called_url == "https://graph.facebook.com/v27.0/17841400000000000/media"
+        for field in ("API access blocked.", "code=200", "error_subcode=2207051", "Confirm account verification", "fbtrace_id=AFakeTraceId123", "token_prefix=EAAB", "host=graph.facebook.com"):
+            assert field in raised_msg, f"Missing {field!r} in raised detail: {raised_msg}"
+        assert fake_token not in raised_msg, "Full access token leaked in exception!"
+        printed = stdout_buf.getvalue()
+        assert "[IG-GRAPH-ERROR]" in printed and "token_prefix=EAAB" in printed and "fbtrace_id='AFakeTraceId123'" in printed
+        assert fake_token not in printed, "Full access token leaked in stdout log!"
+
+
 def run_all():
     test_all_routes_mounted()
     print("PASS test_all_routes_mounted")
@@ -236,7 +312,9 @@ def run_all():
     print("PASS test_auth_owner_csrf_and_headers")
     test_website_webhook_content_endpoint_and_publish()
     print("PASS test_website_webhook_content_endpoint_and_publish")
-    print("\nALL 3/3 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
+    test_instagram_token_host_routing_and_error_diagnostics()
+    print("PASS test_instagram_token_host_routing_and_error_diagnostics")
+    print("\nALL 4/4 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
 
 
 if __name__ == "__main__":
