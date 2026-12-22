@@ -2068,6 +2068,18 @@ window.MehfilAudioBus = window.MehfilAudioBus || {
         try { cloneAb.pause(); } catch {}
       }
     }
+    if (exceptKey !== "owner-cartesia") {
+      const ownerCart = document.getElementById("ownerCartesiaAudio");
+      if (ownerCart && !ownerCart.paused) {
+        try { ownerCart.pause(); } catch {}
+      }
+    }
+    if (exceptKey !== "owner-live") {
+      const ownerLive = document.getElementById("ownerLiveTestAudio");
+      if (ownerLive && !ownerLive.paused) {
+        try { ownerLive.pause(); } catch {}
+      }
+    }
     if (exceptKey !== "stage-video") {
       const stageVid = document.getElementById("stageReelVideo");
       if (stageVid && !stageVid.paused) {
@@ -3777,6 +3789,9 @@ function applyRecitationResultToOutputs({
 
   const dlTarget = data.download_url || resultUrl;
   if (downloadBtn && dlTarget) downloadBtn.href = dlTarget;
+  if (typeof updateOwnerEngineBadge === "function") {
+    updateOwnerEngineBadge(data.tts_engine || meta.tts_engine || "", Boolean(data.cache_hit));
+  }
 
   if (modalLyricsBox) {
     modalLyricsBox.replaceChildren();
@@ -5934,3 +5949,320 @@ async function downloadAllSocialAssets() {
     if (allText) allText.textContent = origLabel;
   }
 }
+
+// =========================================================================
+// Owner-Only Live Engine Status Badge, Quota Popover & Word Pronunciation Trainer
+// =========================================================================
+function _formatCloudEngineLabel(rawEngine, cacheHit = false) {
+  const key = String(rawEngine || "").trim().toLowerCase();
+  let label = "Cloud Ready";
+  if (key.includes("google") || key.includes("chirp")) label = "Chirp 3 HD";
+  else if (key.includes("azure")) label = "Azure F0";
+  else if (key.includes("edge")) label = "edge-tts";
+  else if (key) label = key;
+  return cacheHit ? `Engine: R2 Cache (${label})` : `Engine: ${label}`;
+}
+
+function updateOwnerEngineBadge(rawEngine, cacheHit = false) {
+  const lbl = document.getElementById("ownerEngineStatusLabel");
+  if (!lbl) return;
+  lbl.textContent = _formatCloudEngineLabel(rawEngine, cacheHit);
+}
+
+function syncOwnerControlsVisibility(authDetail = null) {
+  const st = authDetail || window.MehfilAuthState || { isOwner: false };
+  const wrap = document.getElementById("ownerHeaderControls");
+  if (!wrap) return;
+  const isOwner = Boolean(st && st.isOwner);
+  wrap.classList.toggle("hidden", !isOwner);
+  if (!isOwner) {
+    const pop = document.getElementById("ownerQuotaPopover");
+    if (pop) pop.classList.add("hidden");
+    const dlg = document.getElementById("ownerPronTrainerDialog");
+    if (dlg && dlg.open && typeof dlg.close === "function") dlg.close();
+  }
+}
+
+async function refreshOwnerQuotaStatus() {
+  const listEl = document.getElementById("ownerQuotaList");
+  const monthEl = document.getElementById("ownerQuotaMonthTag");
+  if (!listEl) return;
+  listEl.textContent = "Refreshing quota…";
+  try {
+    const res = await fetch("/api/tts/quota-status", { credentials: "same-origin", cache: "no-store" });
+    if (!res.ok) {
+      listEl.textContent = "Owner authorization required.";
+      return;
+    }
+    const data = await res.json();
+    if (monthEl) monthEl.textContent = data.month || "—";
+    const provs = data.providers || {};
+    const rows = [
+      ["Google Chirp 3", provs.google],
+      ["Azure Speech F0", provs.azure],
+      ["Cartesia Trainer", provs.cartesia],
+    ];
+    listEl.innerHTML = "";
+    rows.forEach(([title, info]) => {
+      const p = info || { configured: false, used: 0, cap: 0, remaining: 0 };
+      const row = document.createElement("div");
+      row.className = "owner-quota-row";
+      const left = document.createElement("span");
+      left.textContent = `${title}${p.configured ? "" : " (unset)"}`;
+      const right = document.createElement("span");
+      right.textContent = `${Number(p.remaining || 0).toLocaleString()} left / ${Number(p.cap || 0).toLocaleString()}`;
+      row.appendChild(left);
+      row.appendChild(right);
+      listEl.appendChild(row);
+    });
+  } catch {
+    listEl.textContent = "Quota fetch failed.";
+  }
+}
+
+function toggleOwnerQuotaPopover() {
+  const pop = document.getElementById("ownerQuotaPopover");
+  const btn = document.getElementById("ownerEngineStatusBtn");
+  if (!pop || !btn) return;
+  const opening = pop.classList.contains("hidden");
+  pop.classList.toggle("hidden", !opening);
+  btn.setAttribute("aria-expanded", opening ? "true" : "false");
+  if (opening) refreshOwnerQuotaStatus();
+}
+
+function _setOwnerTrainerStatus(msg, isError = false) {
+  const el = document.getElementById("ownerTrainerStatus");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.classList.add("hidden");
+    return;
+  }
+  el.textContent = msg;
+  el.style.color = isError ? "var(--danger-accent)" : "var(--studio-text)";
+  el.classList.remove("hidden");
+}
+
+function onOwnerTrainerInputChange() {
+  const inp = document.getElementById("ownerTrainerWordInput");
+  const cnt = document.getElementById("ownerTrainerCharCount");
+  if (!inp || !cnt) return;
+  const len = String(inp.value || "").length;
+  cnt.textContent = `${len} / 60`;
+  cnt.style.color = len > 60 ? "var(--danger-accent)" : "var(--studio-muted)";
+}
+
+function _inferOwnerTrainerLocale() {
+  const vid = String(selectedVoiceId || "").toLowerCase();
+  if (vid.startsWith("ur-") || vid.includes("kabir") || vid.includes("salman") || vid.includes("gul") || vid.includes("uzma")) {
+    return "ur-IN";
+  }
+  if (vid.startsWith("en-in") || vid.includes("prabhat") || vid.includes("aarav") || vid.includes("neerja") || vid.includes("ananya")) {
+    return "en-IN";
+  }
+  return "hi-IN";
+}
+
+function openOwnerPronTrainer() {
+  if (!window.MehfilAuthState?.isOwner) {
+    showErrorToast("Owner Instagram sign-in required.");
+    return;
+  }
+  const dlg = document.getElementById("ownerPronTrainerDialog");
+  if (!dlg) return;
+  const wordInp = document.getElementById("ownerTrainerWordInput");
+  const locSel = document.getElementById("ownerTrainerLocaleSelect");
+  const rawEd = document.getElementById("rawInput");
+  let prefill = "";
+  if (rawEd && typeof rawEd.selectionStart === "number" && typeof rawEd.selectionEnd === "number" && rawEd.selectionEnd > rawEd.selectionStart) {
+    prefill = rawEd.value.slice(rawEd.selectionStart, rawEd.selectionEnd).trim();
+  }
+  if (!prefill && window.MehfilCrossSync?.getActiveWordContext) {
+    const ctx = window.MehfilCrossSync.getActiveWordContext();
+    if (ctx && ctx.word) prefill = String(ctx.word).trim();
+  }
+  if (wordInp && prefill && prefill.length <= 60) {
+    wordInp.value = prefill;
+  }
+  if (locSel) locSel.value = _inferOwnerTrainerLocale();
+  onOwnerTrainerInputChange();
+  _setOwnerTrainerStatus("");
+  if (typeof dlg.showModal === "function") dlg.showModal();
+  else dlg.setAttribute("open", "true");
+}
+
+function closeOwnerPronTrainer() {
+  const cartEl = document.getElementById("ownerCartesiaAudio");
+  const liveEl = document.getElementById("ownerLiveTestAudio");
+  if (cartEl && !cartEl.paused) try { cartEl.pause(); } catch {}
+  if (liveEl && !liveEl.paused) try { liveEl.pause(); } catch {}
+  const dlg = document.getElementById("ownerPronTrainerDialog");
+  if (dlg && dlg.open && typeof dlg.close === "function") dlg.close();
+}
+
+async function playOwnerCartesiaReference() {
+  const txt = String(document.getElementById("ownerTrainerWordInput")?.value || "").trim();
+  const locale = String(document.getElementById("ownerTrainerLocaleSelect")?.value || "hi-IN");
+  const btn = document.getElementById("ownerCartesiaBtn");
+  const audioEl = document.getElementById("ownerCartesiaAudio");
+  if (!txt) {
+    _setOwnerTrainerStatus("Enter a word or short phrase (1-60 chars) first.", true);
+    return;
+  }
+  if (txt.length > 60) {
+    _setOwnerTrainerStatus("Cartesia reference strictly accepts <= 60 characters.", true);
+    return;
+  }
+  if (btn) btn.disabled = true;
+  _setOwnerTrainerStatus("Fetching Cartesia Sonic 3.6 reference…");
+  try {
+    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("owner-cartesia");
+    const res = await fetch("/api/trainer/cartesia-word", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: txt, locale }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.audio_data_url) throw new Error(data.detail || "Cartesia reference failed.");
+    if (audioEl) {
+      audioEl.playsInline = true;
+      audioEl.setAttribute("playsinline", "");
+      audioEl.src = data.audio_data_url;
+      audioEl.classList.remove("hidden");
+      await audioEl.play().catch(() => {});
+    }
+    _setOwnerTrainerStatus(`Cartesia reference ready (${data.chars_charged} chars · monthly used: ${data.monthly_used}).`);
+  } catch (err) {
+    _setOwnerTrainerStatus(err?.message || "Cartesia reference failed.", true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function playOwnerLiveTestAudio() {
+  const word = String(document.getElementById("ownerTrainerWordInput")?.value || "").trim();
+  const respelling = String(document.getElementById("ownerTrainerRespellingInput")?.value || "").trim();
+  const ipa = String(document.getElementById("ownerTrainerIpaInput")?.value || "").trim();
+  const locale = String(document.getElementById("ownerTrainerLocaleSelect")?.value || "hi-IN");
+  const provider = String(document.getElementById("ownerTrainerLiveProviderSelect")?.value || "edge-tts");
+  const btn = document.getElementById("ownerTestLiveBtn");
+  const audioEl = document.getElementById("ownerLiveTestAudio");
+  if (!word || word.length > 60) {
+    _setOwnerTrainerStatus("Word or phrase must be 1-60 characters.", true);
+    return;
+  }
+  if (btn) btn.disabled = true;
+  _setOwnerTrainerStatus(`Synthesizing live test via ${provider}…`);
+  try {
+    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("owner-live");
+    const res = await fetch("/api/trainer/test-live", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        word,
+        respelling,
+        ipa,
+        voice_id: selectedVoiceId || "hi-IN-MadhurNeural",
+        locale,
+        provider,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.audio_data_url) throw new Error(data.detail || `Live test failed on ${provider}.`);
+    if (audioEl) {
+      audioEl.playsInline = true;
+      audioEl.setAttribute("playsinline", "");
+      audioEl.src = data.audio_data_url;
+      audioEl.classList.remove("hidden");
+      await audioEl.play().catch(() => {});
+    }
+    _setOwnerTrainerStatus(`Live ${provider} played: "${data.spoken_text}" (${data.voice_used}).`);
+  } catch (err) {
+    _setOwnerTrainerStatus(err?.message || "Live test failed.", true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function saveOwnerDictionaryFix() {
+  const word = String(document.getElementById("ownerTrainerWordInput")?.value || "").trim();
+  const respelling = String(document.getElementById("ownerTrainerRespellingInput")?.value || "").trim();
+  const ipa = String(document.getElementById("ownerTrainerIpaInput")?.value || "").trim();
+  const locale = String(document.getElementById("ownerTrainerLocaleSelect")?.value || "hi-IN");
+  const btn = document.getElementById("ownerSaveDictBtn");
+  if (!word) {
+    _setOwnerTrainerStatus("Enter the target word first.", true);
+    return;
+  }
+  if (!respelling && !ipa) {
+    _setOwnerTrainerStatus("Enter a text respelling or IPA pronunciation to save.", true);
+    return;
+  }
+  if (btn) btn.disabled = true;
+  _setOwnerTrainerStatus("Saving to global cloud dictionary & busting caches…");
+  try {
+    const res = await fetch("/api/dictionary/save", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ word, locale, respelling, ipa }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) throw new Error(data.detail || "Save failed.");
+    if (window.MehfilPronunciationEngine?.mergeSyncedEntries) {
+      window.MehfilPronunciationEngine.mergeSyncedEntries([{
+        word,
+        display_word: word,
+        spoken_hi: locale === "hi-IN" ? (respelling || word) : "",
+        spoken_ur: locale === "ur-IN" ? (respelling || word) : "",
+        spoken_en: locale === "en-IN" ? (respelling || word) : "",
+        ipa,
+      }]);
+    }
+    _setOwnerTrainerStatus(`Saved! Cache hash updated (${String(data.lexicon_hash || "").slice(0, 8)}).`);
+    showFavToast(`Saved pronunciation for "${word}" (${locale})`, true);
+  } catch (err) {
+    _setOwnerTrainerStatus(err?.message || "Save failed.", true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+document.addEventListener("mehfil:authchange", (e) => {
+  syncOwnerControlsVisibility(e?.detail || null);
+});
+
+document.addEventListener("DOMContentLoaded", () => {
+  syncOwnerControlsVisibility(window.MehfilAuthState || null);
+  const dlg = document.getElementById("ownerPronTrainerDialog");
+  if (dlg) {
+    dlg.addEventListener("close", () => {
+      const c = document.getElementById("ownerCartesiaAudio");
+      const l = document.getElementById("ownerLiveTestAudio");
+      if (c && !c.paused) try { c.pause(); } catch {}
+      if (l && !l.paused) try { l.pause(); } catch {}
+    });
+  }
+  const cartEl = document.getElementById("ownerCartesiaAudio");
+  const liveEl = document.getElementById("ownerLiveTestAudio");
+  if (cartEl) {
+    cartEl.addEventListener("play", () => {
+      if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("owner-cartesia");
+    });
+  }
+  if (liveEl) {
+    liveEl.addEventListener("play", () => {
+      if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("owner-live");
+    });
+  }
+  document.addEventListener("click", (evt) => {
+    const pop = document.getElementById("ownerQuotaPopover");
+    const btn = document.getElementById("ownerEngineStatusBtn");
+    if (pop && !pop.classList.contains("hidden") && btn && !pop.contains(evt.target) && !btn.contains(evt.target)) {
+      pop.classList.add("hidden");
+      btn.setAttribute("aria-expanded", "false");
+    }
+  });
+});

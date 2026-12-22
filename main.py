@@ -434,6 +434,29 @@ class DictionarySyncRequest(BaseModel):
     overrides: Optional[Dict[str, str]] = None
     meaning: Optional[str] = None
 
+
+class CartesiaTrainerRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=240)
+    locale: Optional[str] = "hi-IN"
+    voice_id: Optional[str] = None
+
+
+class LiveTrainerTestRequest(BaseModel):
+    word: str = Field(..., min_length=1, max_length=120)
+    respelling: Optional[str] = ""
+    ipa: Optional[str] = ""
+    voice_id: Optional[str] = "hi-IN-MadhurNeural"
+    locale: Optional[str] = "hi-IN"
+    provider: Optional[str] = "edge-tts"
+
+
+class DictionarySaveRequest(BaseModel):
+    word: str = Field(..., min_length=1, max_length=120)
+    locale: Optional[str] = "hi-IN"
+    respelling: Optional[str] = ""
+    ipa: Optional[str] = ""
+    notes: Optional[str] = ""
+
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def serve_index():
     index_file = STATIC_DIR / "index.html"
@@ -881,7 +904,9 @@ async def api_upload_custom_voice(request: Request):
         if len(orig_preview_bytes) <= 1_400_000 and (not original_preview_url or original_preview_url.startswith("/exports/")):
             original_preview_url = f"data:{orig_preview_mime};base64,{base64.b64encode(orig_preview_bytes).decode('ascii')}"
 
-        runtime_status = get_clone_runtime_status()
+        from backend.voice_registry import is_cloud_only_mode
+        cloud_only = is_cloud_only_mode()
+        runtime_status = get_clone_runtime_status() if not cloud_only else {"can_synthesize_clones": False}
         pitch_calibrated = max(-4, min(4, estimated_pitch_offset))
         timbre_prof = "Custom Studio Soft Female" if clean_gender == "Female" else "Custom Studio Rich Baritone"
         created_voice: Dict[str, Any] = {
@@ -895,12 +920,12 @@ async def api_upload_custom_voice(request: Request):
             "language_label": clean_lang,
             "languages": [clean_lang.lower()],
             "locale": locale,
-            "engine": "edge_tts" if not runtime_status.get("can_synthesize_clones") else "cloned",
+            "engine": "edge_tts",
             "synthesis_voice_id": fb_voice,
             "fallback_voice_id": fb_voice,
             "is_cloned": True,
             "is_custom_voice": True,
-            "is_cloud_fallback": not runtime_status.get("can_synthesize_clones"),
+            "is_cloud_fallback": True,
             "pitch_offset": pitch_calibrated,
             "rate_offset": -2,
             "timbre_profile": timbre_prof,
@@ -1177,6 +1202,7 @@ async def _build_recitation_payload(
     is_sample: bool,
     cache_hit: bool,
     cache_layer: str,
+    tts_engine: str = "edge-tts",
 ) -> dict:
     ts_ms = int(time.time() * 1000)
     rt_token = ""
@@ -1190,6 +1216,7 @@ async def _build_recitation_payload(
     rt_suffix = f"&rt={quote(rt_token, safe='')}" if rt_token else ""
     cache_busted_url = f"/static/output/{filename}?v={ts_ms}{rt_suffix}"
     download_url = f"/api/download/{filename}" + (f"?rt={quote(rt_token, safe='')}" if rt_token else "")
+    resolved_engine = str(tts_engine or playback_meta.get("tts_engine") or "edge-tts")
 
     payload: Dict[str, Any] = {
         "success": True,
@@ -1205,6 +1232,7 @@ async def _build_recitation_payload(
         "pronunciation_applied": applied_pron_rules,
         "cache_hit": bool(cache_hit),
         "cache_layer": cache_layer,
+        "tts_engine": resolved_engine,
     }
     if len(audio_bytes) <= 1_200_000:
         payload["audio_data_url"] = "data:audio/mpeg;base64," + base64.b64encode(audio_bytes).decode("ascii")
@@ -1261,24 +1289,15 @@ async def _execute_recitation(
     unified_voice = (req.voice or "hi-IN-MadhurNeural").strip() or "hi-IN-MadhurNeural"
     merged_lexicon = await asyncio.to_thread(_get_caller_merged_lexicon_sync, req.pronunciation_lexicon, request, creator=creator)
 
-    from backend.voice_registry import _has_local_indic_runtime, resolve_voice_info, resolve_local_indic_cloud_fallback
-    runtime_mode = req.engine or "edge_tts"
+    from backend.tts_engine import resolve_active_primary_cloud_engine
+    from backend.voice_registry import resolve_voice_info
     v_meta_resolved: Optional[Dict[str, Any]] = None
     try:
         v_meta_resolved = resolve_voice_info(unified_voice, extra_voices=extra_custom_voices)
-        v_eng = str(v_meta_resolved.get("engine") or "")
-        if v_eng in ("local_veena", "local_svara"):
-            if _has_local_indic_runtime():
-                runtime_mode = "gpu"
-            else:
-                runtime_mode = "cloud_fallback"
-                v_meta_resolved = resolve_local_indic_cloud_fallback(v_meta_resolved)
-        elif v_meta_resolved.get("is_cloned") or v_meta_resolved.get("use_xtts"):
-            runtime_mode = "cloned"
-        else:
-            runtime_mode = v_eng or "edge_tts"
     except Exception:
         v_meta_resolved = None
+    active_tts_engine = resolve_active_primary_cloud_engine(estimated_chars=max(1, len(raw_script)))
+    runtime_mode = active_tts_engine
 
     # Pre-synthesis pronunciation correction layer (never mutates visible poem, subtitles, or Reel text)
     from backend.pronunciation_engine import apply_pronunciation_rules
@@ -1353,14 +1372,16 @@ async def _execute_recitation(
     } if (use_dual_intro and intro_cfg) else None
 
     master_mp3_key = master_meta_key = dry_meta_key = master_sha = dry_sha = ""
+    cache_common: Dict[str, Any] = {}
     if want_cache:
         lex_fp = compute_lexicon_fingerprint(merged_lexicon)
         dsp_fp = get_dsp_version_fingerprint()
         u_hash = opaque_user_hash(uid_for_r2)
-        cache_common: Dict[str, Any] = {
+        cache_common = {
             "voice_id": unified_voice,
             "user_hash": u_hash,
             "runtime_mode": runtime_mode,
+            "tts_engine": active_tts_engine,
             "text": raw_script,
             "script": req.script_mode or "auto",
             "content_mode": req_content_mode,
@@ -1388,7 +1409,7 @@ async def _execute_recitation(
         )
         _, dry_meta_key, dry_sha = build_audio_cache_key("dry_stem", **cache_common)
 
-        # Tier 1: Master Cache lookup (skips TTS, DSP, FFmpeg, and daily TTS quota consumption)
+        # Tier 1: Master Cache lookup (skips TTS, DSP, FFmpeg, and spends 0 cloud quota characters)
         if master_mp3_key and master_meta_key:
             cached_mp3, cached_meta = await asyncio.gather(
                 asyncio.to_thread(r2_cache_get_bytes, master_mp3_key),
@@ -1402,9 +1423,11 @@ async def _execute_recitation(
                     pass
                 r2_pub = (os.environ.get("R2_PUBLIC_URL") or "").strip().rstrip("/")
                 r2_url = f"{r2_pub}/{master_mp3_key}" if r2_pub else None
+                cached_engine = str(cached_meta["playback_meta"].get("tts_engine") or active_tts_engine)
                 if response is not None:
                     response.headers["X-Mehfil-Cache"] = "HIT"
                     response.headers["X-Mehfil-Cache-Layer"] = "r2_master"
+                    response.headers["X-TTS-Engine"] = f"r2-cache:{cached_engine}"
                 return await _build_recitation_payload(
                     filename=cached_filename,
                     audio_bytes=cached_mp3,
@@ -1419,6 +1442,7 @@ async def _execute_recitation(
                     is_sample=is_sample,
                     cache_hit=True,
                     cache_layer="r2_master",
+                    tts_engine=cached_engine,
                 )
 
     quota_info: Optional[Dict[str, Any]] = None
@@ -1543,6 +1567,20 @@ async def _execute_recitation(
         r2_audio_url = None
         r2_audio_key = None
 
+        rendered_engine = str(playback_meta.get("tts_engine") or active_tts_engine or "edge-tts")
+        if want_cache and not cache_hit and rendered_engine != active_tts_engine and cache_common:
+            # Ensure a transient failover render never poisons a higher-tier engine's cache key
+            cache_common = {**cache_common, "tts_engine": rendered_engine, "runtime_mode": rendered_engine}
+            master_mp3_key, master_meta_key, master_sha = build_audio_cache_key(
+                "master",
+                soundscape_id=eff_soundscape,
+                soundscape_volume=eff_vol,
+                auto_duck=eff_duck,
+                add_ambient=eff_ambient,
+                **cache_common,
+            )
+            _, dry_meta_key, dry_sha = build_audio_cache_key("dry_stem", **cache_common)
+
         try:
             if want_cache and master_mp3_key and master_meta_key:
                 master_meta_payload = {
@@ -1593,6 +1631,7 @@ async def _execute_recitation(
         if response is not None:
             response.headers["X-Mehfil-Cache"] = "HIT" if cache_hit else "MISS"
             response.headers["X-Mehfil-Cache-Layer"] = cache_layer
+            response.headers["X-TTS-Engine"] = f"r2-cache:{rendered_engine}" if cache_hit else rendered_engine
 
         return await _build_recitation_payload(
             filename=filename,
@@ -1608,6 +1647,7 @@ async def _execute_recitation(
             is_sample=is_sample,
             cache_hit=cache_hit,
             cache_layer=cache_layer,
+            tts_engine=rendered_engine,
         )
     except ValueError as ve:
         if consumed_tts_quota and creator:
@@ -1897,113 +1937,30 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request,
             }
 
     try:
-        is_xtts_preview = bool(
-            v_info.get("is_cloned")
-            or v_info.get("use_xtts")
-            or v_eng in ("cloned", "XTTS-v2-Clone", "local_indicf5", "local_chatterbox", "cloud_clone", "elevenlabs", "cartesia", "remote_gpu")
+        # 100% Cloud-only single-word previews strictly stay on $0 edge-tts (zero local GPU, zero paid cloud quota waste)
+        from backend.voice_registry import resolve_cloud_voice_mapping
+        cmap = resolve_cloud_voice_mapping(v_id, v_info)
+        edge_actor = cmap["edge_voice_name"]
+        v_info = {
+            **v_info,
+            "is_cloud_fallback": bool(v_info.get("is_cloned") or v_eng in ("local_veena", "local_svara", "cloned", "XTTS-v2-Clone")),
+            "engine": "edge_tts",
+            "synthesis_voice_id": edge_actor,
+            "locale": cmap["locale"] or v_info.get("locale", "hi-IN"),
+        }
+        is_xtts_preview = False
+        prepared_text = _prepare_text_for_target_voice(text_to_speak, v_info)
+        phrase_seg = await synthesize_phrase_edge_tts(
+            text=prepared_text,
+            voice=edge_actor,
+            rate_str=rate_str,
+            pitch_str=pitch_str,
+            volume_str=vol_str,
+            source_text=display_word or text_to_speak,
         )
-        if is_xtts_preview:
-            from backend.voice_cloner import get_clone_runtime_status, synthesize_with_clone_router
-
-            clone_rt = get_clone_runtime_status()
-            if not clone_rt.get("can_synthesize_clones"):
-                fb_voice = str(v_info.get("fallback_voice_id") or "").strip() or (
-                    "hi-IN-SwaraNeural" if str(v_info.get("gender") or "").lower().startswith("f") else "hi-IN-MadhurNeural"
-                )
-                v_info = {**v_info, "is_cloud_fallback": True, "engine": "edge_tts", "synthesis_voice_id": fb_voice}
-                prepared_text = _prepare_text_for_target_voice(text_to_speak, v_info)
-                phrase_seg = await synthesize_phrase_edge_tts(
-                    text=prepared_text,
-                    voice=fb_voice,
-                    rate_str=rate_str,
-                    pitch_str=pitch_str,
-                    volume_str=vol_str,
-                    source_text=display_word or text_to_speak,
-                )
-                if abs(residual_atempo - 1.0) >= 0.03:
-                    phrase_seg = apply_clean_atempo(phrase_seg, residual_atempo)
-                    applied_atempo = residual_atempo
-            else:
-                x_meta = {**v_info, "use_xtts": True}
-                prepared_text = _prepare_text_for_target_voice(text_to_speak, x_meta)
-                phrase_seg = await asyncio.to_thread(
-                    synthesize_with_clone_router,
-                    text=prepared_text,
-                    voice_meta=x_meta,
-                    temperature=base_prosody.xtts_temp,
-                    speed=max(0.75, min(1.35, base_prosody.xtts_speed * effective_speed)),
-                )
-                phrase_seg = phrase_seg.set_frame_rate(44100).set_channels(1)
-        elif v_eng in ("local_veena", "local_svara"):
-            from backend.local_indic_tts import is_local_indic_tts_available, synthesize_with_local_indic_llm
-            if is_local_indic_tts_available():
-                family = "veena" if v_eng == "local_veena" else "svara"
-                phrase_seg = await asyncio.to_thread(
-                    synthesize_with_local_indic_llm,
-                    family=family,
-                    speaker=actual_voice,
-                    text=prepared_text,
-                    emotion_key=resolved_emo,
-                )
-                if abs(effective_speed - 1.0) >= 0.03:
-                    phrase_seg = apply_clean_atempo(phrase_seg, effective_speed)
-                    applied_atempo = effective_speed
-            else:
-                cloud_info = resolve_local_indic_cloud_fallback(v_info)
-                v_info = cloud_info
-                prepared_text = _prepare_text_for_target_voice(text_to_speak, v_info)
-                phrase_seg = await synthesize_phrase_edge_tts(
-                    text=prepared_text,
-                    voice=str(cloud_info["synthesis_voice_id"]),
-                    rate_str=rate_str,
-                    pitch_str=pitch_str,
-                    volume_str=vol_str,
-                )
-                if abs(residual_atempo - 1.0) >= 0.03:
-                    phrase_seg = apply_clean_atempo(phrase_seg, residual_atempo)
-                    applied_atempo = residual_atempo
-        elif v_eng == "azure_speech":
-            from backend.tts_engine import synthesize_phrase_azure_tts
-
-            azure_ssml = (
-                None
-                if (is_raw_baseline or literal_spelling)
-                else (
-                    apply_pronunciation_rules(
-                        display_text=prepared_text,
-                        voice_id=v_id,
-                        lexicon_entries=req.pronunciation_lexicon,
-                        provider="ssml",
-                        include_curated_defaults=True,
-                        forced_mode=forced_mode,
-                    ).get("ssml_text")
-                )
-            )
-            phrase_seg = await asyncio.to_thread(
-                synthesize_phrase_azure_tts,
-                text=prepared_text,
-                voice=str(actual_voice),
-                rate_str=rate_str,
-                pitch_str=pitch_str,
-                volume_str=vol_str,
-                ssml_body=azure_ssml,
-            )
-            if abs(residual_atempo - 1.0) >= 0.03:
-                phrase_seg = apply_clean_atempo(phrase_seg, residual_atempo)
-                applied_atempo = residual_atempo
-        else:
-            synth_voice = "hi-IN-MadhurNeural" if actual_voice == "jay-poetic-ai" else actual_voice
-            phrase_seg = await synthesize_phrase_edge_tts(
-                text=prepared_text,
-                voice=synth_voice,
-                rate_str=rate_str,
-                pitch_str=pitch_str,
-                volume_str=vol_str,
-                source_text=display_word or text_to_speak,
-            )
-            if abs(residual_atempo - 1.0) >= 0.03:
-                phrase_seg = apply_clean_atempo(phrase_seg, residual_atempo)
-                applied_atempo = residual_atempo
+        if abs(residual_atempo - 1.0) >= 0.03:
+            phrase_seg = apply_clean_atempo(phrase_seg, residual_atempo)
+            applied_atempo = residual_atempo
 
         phrase_seg = apply_voice_profile_acoustic_signature(phrase_seg, v_info, using_xtts=is_xtts_preview)
         if not is_raw_baseline:
@@ -2175,6 +2132,7 @@ async def api_dictionary_listen(req: DictionaryListenRequest, request: Request):
         voice_id=neutral_voice,
         owner_scoped=False,
         runtime_mode="edge_tts_dict_neutral",
+        tts_engine="edge-tts",
         word=clean_word,
         spoken_override=spoken_to_speak,
         is_raw=False,
@@ -2283,6 +2241,192 @@ async def api_dictionary_sync_word(req: DictionarySyncRequest, request: Request)
         },
         headers=NO_STORE_HEADERS,
     )
+
+
+# --- Owner-Only Cloud TTS Quota Status & Pronunciation Dictionary Trainer Endpoints ---
+
+@app.get("/api/tts/quota-status")
+async def api_tts_quota_status(request: Request):
+    """Owner-only live monthly character quota and provider configuration telemetry."""
+    await asyncio.to_thread(require_owner, request)
+    from backend.quota_guard import get_quota_status
+    status_doc = await asyncio.to_thread(get_quota_status)
+    return JSONResponse(status_doc, headers=NO_STORE_HEADERS)
+
+
+@app.post("/api/trainer/cartesia-word")
+async def api_trainer_cartesia_word(req: CartesiaTrainerRequest, request: Request):
+    """Owner-only Cartesia Sonic 3.6 reference synthesizer strictly capped at <= 60 characters."""
+    assert_same_origin(request)
+    await asyncio.to_thread(require_owner, request)
+    from backend.cartesia_trainer import CARTESIA_TRAINER_MAX_CHARS, synthesize_cartesia_trainer_word
+
+    clean_text = str(req.text or "").strip()
+    if not clean_text:
+        raise HTTPException(status_code=400, detail="Text is required.", headers=NO_STORE_HEADERS)
+    if len(clean_text) > CARTESIA_TRAINER_MAX_CHARS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cartesia Word Trainer allows at most {CARTESIA_TRAINER_MAX_CHARS} characters.",
+            headers=NO_STORE_HEADERS,
+        )
+    try:
+        res = await synthesize_cartesia_trainer_word(
+            clean_text,
+            locale=req.locale or "hi-IN",
+            voice_id=req.voice_id,
+        )
+        return JSONResponse(
+            {
+                "success": True,
+                "provider": "cartesia-sonic-3.6",
+                "locale": res["locale"],
+                "voice_id": res["voice_id"],
+                "chars_charged": res["chars_charged"],
+                "monthly_used": res["monthly_used"],
+                "audio_data_url": f"data:audio/mpeg;base64,{base64.b64encode(res['audio_bytes']).decode('ascii')}",
+            },
+            headers=NO_STORE_HEADERS,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=redact_sensitive_text(exc), headers=NO_STORE_HEADERS)
+
+
+@app.post("/api/trainer/test-live")
+async def api_trainer_test_live(req: LiveTrainerTestRequest, request: Request):
+    """
+    Owner-only side-by-side live TTS pronunciation audition on `edge-tts`, `azure-f0`,
+    or `google-chirp3-hd` using a temporary respelling/IPA override without saving yet.
+    """
+    assert_same_origin(request)
+    await asyncio.to_thread(require_owner, request)
+    from backend.pronunciation_store import normalize_store_locale
+    from backend.tts_engine import (
+        CloudProviderFailover,
+        apply_universal_crisp_warmth_dsp,
+        synthesize_azure_f0,
+        synthesize_google_chirp3_hd,
+        synthesize_phrase_edge_tts,
+    )
+    from backend.voice_registry import resolve_cloud_voice_mapping, resolve_voice_info
+
+    clean_word = str(req.word or "").strip()
+    if not clean_word or len(clean_word) > 60:
+        raise HTTPException(status_code=400, detail="Phrase must be 1-60 characters.", headers=NO_STORE_HEADERS)
+
+    clean_resp = str(req.respelling or "").strip() or clean_word
+    clean_ipa = str(req.ipa or "").strip().strip("/[] ")
+    prov = str(req.provider or "edge-tts").strip().lower()
+    if prov not in ("edge-tts", "azure-f0", "google-chirp3-hd"):
+        prov = "edge-tts"
+
+    extra_custom_voices = await asyncio.to_thread(_get_caller_custom_voices_sync, request)
+    target_vid = str(req.voice_id or "hi-IN-MadhurNeural").strip() or "hi-IN-MadhurNeural"
+    try:
+        v_info = resolve_voice_info(target_vid, extra_voices=extra_custom_voices)
+    except Exception:
+        v_info = {"id": target_vid, "locale": req.locale or "hi-IN", "gender": "Male"}
+
+    cmap = resolve_cloud_voice_mapping(target_vid, v_info)
+    loc = normalize_store_locale(req.locale or cmap["locale"])
+    temp_entry = {
+        "display_word": clean_word,
+        "hindi": clean_word,
+        "spokenHindi": clean_resp,
+        "spoken_hi": clean_resp if loc == "hi-IN" else "",
+        "spoken_ur": clean_resp if loc == "ur-IN" else "",
+        "spoken_en": clean_resp if loc == "en-IN" else "",
+        "ipa": clean_ipa,
+        "pronunciationMode": "ipa" if (clean_ipa and prov != "edge-tts") else "nuqta",
+        "pronunciationTaught": True,
+        "perEngineOverrides": {
+            "hi-IN" if loc == "hi-IN" else ("ur-PK" if loc == "ur-IN" else "en-IN"): clean_resp,
+        },
+    }
+
+    try:
+        if prov == "google-chirp3-hd":
+            seg, _, used_actor = await synthesize_google_chirp3_hd(
+                text=clean_resp,
+                voice_id=target_vid,
+                voice_meta=v_info,
+                speaking_rate=0.96,
+                lexicon_entries=[temp_entry],
+            )
+            seg, _, _ = apply_universal_crisp_warmth_dsp(seg, voice_meta=v_info, tts_engine="google-chirp3-hd", sample_rate=48000)
+        elif prov == "azure-f0":
+            seg, _, used_actor = await synthesize_azure_f0(
+                text=clean_resp,
+                voice_id=target_vid,
+                voice_meta=v_info,
+                rate_str="-4%",
+                pitch_str="+0Hz",
+                lexicon_entries=[temp_entry],
+            )
+            seg, _, _ = apply_universal_crisp_warmth_dsp(seg, voice_meta=v_info, tts_engine="azure-f0", sample_rate=48000)
+        else:
+            used_actor = cmap["edge_voice_name"]
+            seg = await synthesize_phrase_edge_tts(
+                text=clean_resp,
+                voice=used_actor,
+                rate_str="-4%",
+                pitch_str="+0Hz",
+                volume_str="+0%",
+                source_text=clean_word,
+            )
+            seg, _, _ = apply_universal_crisp_warmth_dsp(seg, voice_meta=v_info, tts_engine="edge-tts", sample_rate=44100)
+
+        buf = io.BytesIO()
+        await asyncio.to_thread(seg.export, buf, format="mp3", bitrate="192k")
+        mp3_bytes = buf.getvalue()
+        return JSONResponse(
+            {
+                "success": True,
+                "provider": prov,
+                "voice_used": used_actor,
+                "spoken_text": clean_resp,
+                "ipa": clean_ipa,
+                "audio_data_url": f"data:audio/mpeg;base64,{base64.b64encode(mp3_bytes).decode('ascii')}",
+            },
+            headers={**NO_STORE_HEADERS, "X-TTS-Engine": prov},
+        )
+    except CloudProviderFailover as fail:
+        raise HTTPException(status_code=503, detail=redact_sensitive_text(fail.reason), headers=NO_STORE_HEADERS)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=redact_sensitive_text(exc), headers=NO_STORE_HEADERS)
+
+
+@app.post("/api/dictionary/save")
+async def api_dictionary_save(req: DictionarySaveRequest, request: Request):
+    """Owner-only persistent save into pronunciation_store (Supabase + R2), invalidating cached audio."""
+    assert_same_origin(request)
+    await asyncio.to_thread(require_owner, request)
+    from backend.pronunciation_store import save_store_entry
+    from backend.services.r2_audio_cache import compute_lexicon_fingerprint
+
+    try:
+        res = await asyncio.to_thread(
+            save_store_entry,
+            word=req.word,
+            locale=req.locale or "hi-IN",
+            respelling=req.respelling or "",
+            ipa=req.ipa or "",
+            notes=req.notes or "",
+        )
+        lex_fp = await asyncio.to_thread(compute_lexicon_fingerprint)
+        return JSONResponse(
+            {
+                **res,
+                "lexicon_hash": lex_fp,
+            },
+            headers=NO_STORE_HEADERS,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=redact_sensitive_text(exc), headers=NO_STORE_HEADERS)
 
 
 @app.get("/api/pronunciation/reference")

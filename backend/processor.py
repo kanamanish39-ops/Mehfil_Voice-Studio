@@ -1,6 +1,6 @@
 import re
 import unicodedata
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 from pydub import AudioSegment
 
 # Regex for script identification
@@ -1265,6 +1265,85 @@ VOCAL_CRISPNESS_PROFILE = {
         "air_roll_db": -1.8,
     },
 }
+
+
+def split_utf8_stanza_chunks(text: str, max_bytes: int = 4000) -> List[str]:
+    """
+    Splits long poems/prose on stanza (`\\n\\n`), line (`\\n`), sentence, or word
+    boundaries so every chunk stays strictly <= `max_bytes` UTF-8 bytes
+    (safely beneath Google Cloud Chirp 3: HD's 5,000-byte request limit).
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return []
+    limit = max(256, int(max_bytes or 4000))
+    if len(raw.encode("utf-8")) <= limit:
+        return [raw]
+
+    def _split_oversized_block(block: str) -> List[str]:
+        if len(block.encode("utf-8")) <= limit:
+            return [block]
+        # Split on sentence punctuation first, then words, then hard byte boundaries
+        sentences = [s.strip() for s in re.split(r"(?<=[।.!?\u06D4\u061F])\s+", block) if s.strip()]
+        if len(sentences) <= 1:
+            sentences = [w for w in block.split() if w]
+        out: List[str] = []
+        cur = ""
+        for part in sentences:
+            cand = f"{cur} {part}".strip() if cur else part
+            if len(cand.encode("utf-8")) <= limit:
+                cur = cand
+                continue
+            if cur:
+                out.append(cur)
+                cur = ""
+            if len(part.encode("utf-8")) <= limit:
+                cur = part
+            else:
+                # Character-level UTF-8 byte cap
+                piece = ""
+                for ch in part:
+                    if len((piece + ch).encode("utf-8")) > limit and piece:
+                        out.append(piece)
+                        piece = ch
+                    else:
+                        piece += ch
+                if piece:
+                    cur = piece
+        if cur:
+            out.append(cur)
+        return out
+
+    stanzas = [st.strip() for st in re.split(r"\n\s*\n+", raw) if st.strip()]
+    chunks: List[str] = []
+    cur_chunk = ""
+    for stanza in stanzas:
+        sep = "\n\n" if cur_chunk else ""
+        candidate = f"{cur_chunk}{sep}{stanza}".strip()
+        if len(candidate.encode("utf-8")) <= limit:
+            cur_chunk = candidate
+            continue
+        if cur_chunk:
+            chunks.append(cur_chunk)
+            cur_chunk = ""
+        if len(stanza.encode("utf-8")) <= limit:
+            cur_chunk = stanza
+        else:
+            # Split overflowing stanza by individual lines
+            for line in [ln.strip() for ln in stanza.splitlines() if ln.strip()]:
+                line_sep = "\n" if cur_chunk else ""
+                line_cand = f"{cur_chunk}{line_sep}{line}".strip()
+                if len(line_cand.encode("utf-8")) <= limit:
+                    cur_chunk = line_cand
+                else:
+                    if cur_chunk:
+                        chunks.append(cur_chunk)
+                        cur_chunk = ""
+                    for sub in _split_oversized_block(line):
+                        chunks.append(sub)
+    if cur_chunk:
+        chunks.append(cur_chunk)
+    return chunks
 
 
 def build_pitch_adaptive_eq_params(

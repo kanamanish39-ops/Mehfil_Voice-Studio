@@ -6,19 +6,23 @@ import math
 import time
 import uuid
 import array
+import base64
 import random
 import hashlib
 import asyncio
+import tempfile
 import subprocess
 import unicodedata
 import weakref
 from pathlib import Path
 from typing import Optional, Tuple, Dict, Any, List, Sequence
+import httpx
 import requests
 import edge_tts
 from pydub import AudioSegment
 from pydub.silence import detect_nonsilent
 from pydub.effects import normalize
+from backend.services.security_logger import redact_sensitive_text
 
 from backend.config import (
     FFMPEG_PATH,
@@ -58,15 +62,318 @@ RECITER_STYLE_ACOUSTIC_MAP = {
 
 
 def get_azure_speech_credentials() -> Tuple[str, str]:
-    """Reads optional Azure AI Speech credentials for commercial Clipchamp voices (e.g. hi-IN-ArjunNeural)."""
+    """Reads optional Azure AI Speech credentials (default region `centralindia`)."""
     key = (os.environ.get("AZURE_SPEECH_KEY") or os.environ.get("SPEECH_KEY") or "").strip()
-    region = (os.environ.get("AZURE_SPEECH_REGION") or os.environ.get("SPEECH_REGION") or "").strip()
+    region = (os.environ.get("AZURE_SPEECH_REGION") or os.environ.get("SPEECH_REGION") or "centralindia").strip() or "centralindia"
     return key, region
 
 
 def is_azure_speech_available() -> bool:
     key, region = get_azure_speech_credentials()
     return bool(key and region)
+
+
+class CloudProviderFailover(RuntimeError):
+    """Raised internally when a cloud TTS tier hits a quota cap, network error, or non-200 status."""
+
+    def __init__(self, provider: str, reason: str, status_code: Optional[int] = None):
+        super().__init__(reason)
+        self.provider = provider
+        self.reason = reason
+        self.status_code = status_code
+
+
+GOOGLE_TTS_ENDPOINT = "https://texttospeech.googleapis.com/v1/text:synthesize"
+_CLOUD_HTTP_TIMEOUT = httpx.Timeout(connect=3.0, read=7.0, write=5.0, pool=3.0)
+_CLOUD_FAILOVER_STATUSES = {400, 401, 402, 403, 429, 500, 502, 503}
+
+
+def resolve_active_primary_cloud_engine(estimated_chars: int = 100) -> str:
+    """
+    Returns the highest-priority configured cloud engine with available monthly quota:
+    `google-chirp3-hd` -> `azure-f0` -> `edge-tts`.
+    """
+    from backend.quota_guard import can_spend
+
+    n = max(1, int(estimated_chars or 100))
+    if can_spend("google", n):
+        return "google-chirp3-hd"
+    if can_spend("azure", n):
+        return "azure-f0"
+    return "edge-tts"
+
+
+def _decode_mp3_bytes_to_48k_pcm_seg(mp3_bytes: bytes) -> AudioSegment:
+    """
+    Decodes raw MP3 bytes inside `tempfile.TemporaryDirectory()` directly into
+    canonical 48 kHz mono 16-bit PCM WAV (zero `ffprobe`).
+    """
+    if not mp3_bytes or len(mp3_bytes) < 64:
+        raise ValueError("Empty or corrupt MP3 bytes from cloud TTS provider")
+    ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
+    with tempfile.TemporaryDirectory() as td:
+        in_path = Path(td) / "chunk.mp3"
+        out_path = Path(td) / "chunk_48k.wav"
+        in_path.write_bytes(mp3_bytes)
+        cmd = [
+            ffmpeg_bin, "-y",
+            "-v", "error",
+            "-i", str(in_path),
+            "-ar", "48000",
+            "-ac", "1",
+            "-c:a", "pcm_s16le",
+            str(out_path),
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=15)
+            if proc.returncode == 0 and out_path.is_file() and out_path.stat().st_size > 200:
+                seg = AudioSegment.from_wav(str(out_path))
+                if len(seg) >= 20:
+                    return seg
+        except Exception:
+            pass
+    # Safe in-memory fallback (e.g., synthetic mock WAV/MP3 bytes in tests)
+    for fmt in ("mp3", "wav"):
+        try:
+            seg = AudioSegment.from_file(io.BytesIO(mp3_bytes), format=fmt)
+            if len(seg) >= 20:
+                return seg.set_frame_rate(48000).set_channels(1).set_sample_width(2)
+        except Exception:
+            continue
+    raise ValueError("Failed to decode cloud TTS audio payload")
+
+
+def _join_48k_pcm_stanzas(segments: Sequence[AudioSegment], stanza_gap_ms: int = 500) -> AudioSegment:
+    """Joins 48 kHz mono PCM chunks with 25 ms raised-cosine edge fades and stanza breath gaps."""
+    out = AudioSegment.empty().set_frame_rate(48000).set_channels(1).set_sample_width(2)
+    gap = _make_room_tone_segment(stanza_gap_ms, sample_rate=48000, channels=1) if stanza_gap_ms > 0 else None
+    for idx, seg in enumerate(segments):
+        norm = seg.set_frame_rate(48000).set_channels(1).set_sample_width(2)
+        faded_pcm = _apply_edge_fades_pcm(norm.raw_data, sample_rate=48000, channels=1, fade_ms=25)
+        faded_seg = norm._spawn(faded_pcm)
+        if idx > 0 and gap is not None and len(gap) > 0:
+            out = out + gap
+        out = out + faded_seg
+    return out
+
+
+async def synthesize_google_chirp3_hd(
+    *,
+    text: str,
+    voice_id: str,
+    voice_meta: Optional[Dict[str, Any]] = None,
+    speaking_rate: float = 1.0,
+    lexicon_entries: Optional[List[Dict[str, Any]]] = None,
+) -> Tuple[AudioSegment, List[Dict[str, str]], str]:
+    """
+    Synthesizes poem stanzas via Google Cloud Text-to-Speech Chirp 3: HD (`X-Goog-Api-Key`),
+    splitting cleanly <= 4,000 UTF-8 bytes per call, joining chunks in 48 kHz mono PCM,
+    attaching `customPronunciations` IPA for hi-IN/en-IN only (retrying once on 400 without it),
+    and charging `quota_guard` ONLY after HTTP 200 with valid non-empty audio.
+    """
+    from backend.processor import split_utf8_stanza_chunks
+    from backend.pronunciation_store import apply_store_for_provider
+    from backend.quota_guard import can_spend, record_usage
+    from backend.voice_registry import resolve_cloud_voice_mapping
+
+    api_key = (os.environ.get("GOOGLE_CLOUD_TTS_API_KEY") or "").strip()
+    if not api_key:
+        raise CloudProviderFailover("google-chirp3-hd", "GOOGLE_CLOUD_TTS_API_KEY not configured")
+
+    cmap = resolve_cloud_voice_mapping(voice_id, voice_meta)
+    g_lang = cmap["google_language_code"]
+    g_voice = cmap["google_voice_name"]
+
+    store_res = apply_store_for_provider(
+        text,
+        locale=g_lang,
+        provider="google",
+        voice_id=voice_id,
+        lexicon_entries=lexicon_entries,
+        voice_meta=voice_meta,
+        include_curated_defaults=True,
+    )
+    plain_text = (store_res.get("plain_text") or text or "").strip()
+    custom_prons = list(store_res.get("google_custom_pronunciations") or []) if g_lang in ("hi-IN", "en-IN") else []
+
+    chunks = split_utf8_stanza_chunks(plain_text, max_bytes=4000)
+    if not chunks:
+        raise CloudProviderFailover("google-chirp3-hd", "Empty text after pronunciation pass")
+
+    total_chars = sum(len(c) for c in chunks)
+    if not can_spend("google", total_chars):
+        raise CloudProviderFailover("google-chirp3-hd", "Monthly Google Chirp 3 character cap reached", status_code=429)
+
+    safe_rate = round(max(0.65, min(1.50, float(speaking_rate or 1.0))), 3)
+    headers = {
+        "X-Goog-Api-Key": api_key,
+        "Content-Type": "application/json",
+    }
+
+    decoded_chunks: List[AudioSegment] = []
+    async with httpx.AsyncClient(timeout=_CLOUD_HTTP_TIMEOUT) as client:
+        for chunk_txt in chunks:
+            attach_custom = bool(custom_prons)
+            resp = None
+            for attempt in range(2 if attach_custom else 1):
+                body: Dict[str, Any] = {
+                    "input": {"text": chunk_txt},
+                    "voice": {"languageCode": g_lang, "name": g_voice},
+                    "audioConfig": {
+                        "audioEncoding": "MP3",
+                        "speakingRate": safe_rate,
+                    },
+                }
+                if attach_custom and attempt == 0:
+                    body["input"]["customPronunciations"] = {"pronunciations": custom_prons}
+
+                try:
+                    resp = await client.post(GOOGLE_TTS_ENDPOINT, headers=headers, json=body)
+                except (httpx.TimeoutException, httpx.ConnectError) as net_exc:
+                    raise CloudProviderFailover(
+                        "google-chirp3-hd",
+                        f"Google Chirp 3 network error: {redact_sensitive_text(net_exc)}",
+                    )
+                except Exception as exc:
+                    raise CloudProviderFailover(
+                        "google-chirp3-hd",
+                        f"Google Chirp 3 request failed: {redact_sensitive_text(exc)}",
+                    )
+
+                if resp.status_code == 400 and attach_custom and attempt == 0:
+                    continue
+                break
+
+            if resp is None or resp.status_code != 200:
+                code = resp.status_code if resp is not None else None
+                err_txt = redact_sensitive_text((resp.text if resp is not None else "")[:180])
+                raise CloudProviderFailover(
+                    "google-chirp3-hd",
+                    f"Google Chirp 3 HTTP {code}: {err_txt}",
+                    status_code=code,
+                )
+
+            try:
+                audio_b64 = str((resp.json() or {}).get("audioContent") or "").strip()
+                mp3_bytes = base64.b64decode(audio_b64) if audio_b64 else b""
+                pcm_seg = _decode_mp3_bytes_to_48k_pcm_seg(mp3_bytes)
+            except Exception as dec_exc:
+                raise CloudProviderFailover(
+                    "google-chirp3-hd",
+                    f"Google Chirp 3 invalid audio payload: {redact_sensitive_text(dec_exc)}",
+                )
+
+            # Charge strictly on verified HTTP 200 + valid non-empty audio
+            record_usage("google", len(chunk_txt))
+            decoded_chunks.append(pcm_seg)
+
+    joined = _join_48k_pcm_stanzas(decoded_chunks, stanza_gap_ms=500)
+    cleaned = strip_dead_air_silence(joined, keep_tail_ms=90, silence_thresh=-48)
+    return cleaned, list(store_res.get("applied_rules") or []), g_voice
+
+
+async def synthesize_azure_f0(
+    *,
+    text: str,
+    voice_id: str,
+    voice_meta: Optional[Dict[str, Any]] = None,
+    rate_str: str = "+0%",
+    pitch_str: str = "+0Hz",
+    lexicon_entries: Optional[List[Dict[str, Any]]] = None,
+) -> Tuple[AudioSegment, List[Dict[str, str]], str]:
+    """
+    Synthesizes poem stanzas via Microsoft Azure AI Speech F0 SSML (`24khz-96kbps` MP3),
+    emitting `<prosody>`, `<break time="550ms"/>` line breaks, and inline `<phoneme alphabet="ipa">`,
+    decoding cleanly to 48 kHz mono PCM and charging `quota_guard` ONLY on HTTP 200 valid audio.
+    """
+    from backend.processor import split_utf8_stanza_chunks
+    from backend.pronunciation_store import apply_store_for_provider
+    from backend.quota_guard import can_spend, record_usage
+    from backend.voice_registry import resolve_cloud_voice_mapping
+
+    key, region = get_azure_speech_credentials()
+    if not key or not region:
+        raise CloudProviderFailover("azure-f0", "AZURE_SPEECH_KEY not configured")
+
+    cmap = resolve_cloud_voice_mapping(voice_id, voice_meta)
+    az_voice = cmap["azure_voice_name"]
+    az_loc = cmap["locale"] or ("ur-PK" if az_voice.startswith("ur-PK") else ("ur-IN" if az_voice.startswith("ur-") else ("en-IN" if az_voice.startswith("en-") else "hi-IN")))
+
+    chunks = split_utf8_stanza_chunks(text, max_bytes=2800)
+    if not chunks:
+        raise CloudProviderFailover("azure-f0", "Empty text for Azure synthesis")
+
+    total_chars = sum(len(c) for c in chunks)
+    if not can_spend("azure", total_chars):
+        raise CloudProviderFailover("azure-f0", "Monthly Azure F0 character cap reached", status_code=429)
+
+    endpoint = f"https://{region}.tts.speech.microsoft.com/cognitiveservices/v1"
+    headers = {
+        "Ocp-Apim-Subscription-Key": key,
+        "Content-Type": "application/ssml+xml",
+        "X-Microsoft-OutputFormat": "audio-24khz-96kbitrate-mono-mp3",
+        "User-Agent": "MehfilVoiceStudio/1.0",
+    }
+
+    all_rules: List[Dict[str, str]] = []
+    decoded_chunks: List[AudioSegment] = []
+    async with httpx.AsyncClient(timeout=_CLOUD_HTTP_TIMEOUT) as client:
+        for chunk_txt in chunks:
+            store_res = apply_store_for_provider(
+                chunk_txt,
+                locale=az_loc,
+                provider="azure",
+                voice_id=voice_id,
+                lexicon_entries=lexicon_entries,
+                voice_meta=voice_meta,
+                include_curated_defaults=True,
+            )
+            all_rules.extend(list(store_res.get("applied_rules") or []))
+            inner_ssml = store_res.get("ssml_inner") or html.escape(chunk_txt)
+            # Replace line breaks cleanly with 550ms breaks without touching inside tag attributes
+            inner_ssml = re.sub(r"\s*\n+\s*", '<break time="550ms"/>', inner_ssml)
+            ssml_doc = (
+                f"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='{az_loc}'>"
+                f"<voice name='{az_voice}'>"
+                f"<prosody rate='{rate_str}' pitch='{pitch_str}'>{inner_ssml}</prosody>"
+                f"</voice></speak>"
+            )
+            try:
+                resp = await client.post(endpoint, headers=headers, content=ssml_doc.encode("utf-8"))
+            except (httpx.TimeoutException, httpx.ConnectError) as net_exc:
+                raise CloudProviderFailover(
+                    "azure-f0",
+                    f"Azure F0 timeout/connection error: {redact_sensitive_text(net_exc)}",
+                )
+            except Exception as exc:
+                raise CloudProviderFailover(
+                    "azure-f0",
+                    f"Azure F0 request failed: {redact_sensitive_text(exc)}",
+                )
+
+            if resp.status_code != 200 or not resp.content:
+                err_txt = redact_sensitive_text((resp.text or "")[:180])
+                raise CloudProviderFailover(
+                    "azure-f0",
+                    f"Azure F0 HTTP {resp.status_code}: {err_txt}",
+                    status_code=resp.status_code,
+                )
+
+            try:
+                pcm_seg = _decode_mp3_bytes_to_48k_pcm_seg(resp.content)
+            except Exception as dec_exc:
+                raise CloudProviderFailover(
+                    "azure-f0",
+                    f"Azure F0 invalid audio payload: {redact_sensitive_text(dec_exc)}",
+                )
+
+            # Charge strictly on verified HTTP 200 + valid non-empty audio
+            record_usage("azure", len(chunk_txt))
+            decoded_chunks.append(pcm_seg)
+
+    joined = _join_48k_pcm_stanzas(decoded_chunks, stanza_gap_ms=500)
+    cleaned = strip_dead_air_silence(joined, keep_tail_ms=90, silence_thresh=-48)
+    return cleaned, all_rules, az_voice
 
 
 def synthesize_phrase_azure_tts(
@@ -149,13 +456,19 @@ def standardize_pcm_44100_mono(audio_input: Any, input_format: str = "mp3") -> A
     return seg.set_frame_rate(44100).set_channels(1).set_sample_width(2)
 
 
-def loudnorm_speech_to_lufs(segment: AudioSegment, target_lufs: float = -16.0) -> AudioSegment:
+def loudnorm_speech_to_lufs(
+    segment: AudioSegment,
+    target_lufs: float = -16.0,
+    target_sample_rate: Optional[int] = None,
+) -> AudioSegment:
     """
-    Masters assembled speech to canonical -16.0 LUFS (-1.5 dBTP) mono 44100 Hz
-    via FFmpeg EBU R128 loudnorm BEFORE emotion EQ and relative gain staging.
+    Masters assembled speech to canonical -16.0 LUFS (-1.5 dBTP) mono PCM
+    (48 kHz for cloud Chirp 3/Azure renders, 44.1 kHz for Edge-TTS)
+    via FFmpeg EBU R128 loudnorm.
     """
     if len(segment) < 150:
         return segment
+    out_sr = int(target_sample_rate or (48000 if int(getattr(segment, "frame_rate", 44100) or 44100) >= 48000 else 44100))
     ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
     try:
         buf = io.BytesIO()
@@ -164,7 +477,7 @@ def loudnorm_speech_to_lufs(segment: AudioSegment, target_lufs: float = -16.0) -
             ffmpeg_bin, "-y",
             "-f", "wav", "-i", "pipe:0",
             "-af", f"loudnorm=I={target_lufs:.1f}:TP=-1.5:LRA=11",
-            "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le",
+            "-ar", str(out_sr), "-ac", "1", "-c:a", "pcm_s16le",
             "-f", "wav", "pipe:1"
         ]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -283,11 +596,16 @@ def build_crisp_warmth_dsp_chain(
     *,
     is_voice1: bool = False,
     pitch_hz: int = 0,
+    tts_engine: str = "",
+    sample_rate: int = 44100,
 ) -> Tuple[str, str]:
     """
     Compiles the single-pass broadcast crispness, intimate warmth, sibilance guard,
     pitch-adaptive tonal balance, and transient leveling FFmpeg chain from
     `backend.processor.VOCAL_CRISPNESS_PROFILE`.
+    For Google Chirp 3: HD (`tts_engine == "google-chirp3-hd"`) with `pitch_hz != 0`,
+    applies a subtle natural micro-pitch shift (~0.18 semitones/Hz, max +/-1.08 st)
+    via `asetrate/aresample/atempo` BEFORE EQ/limiter in the same single pass.
     Returns `(voice_family, ffmpeg_filter_chain)`.
     """
     from backend.processor import VOCAL_CRISPNESS_PROFILE, build_pitch_adaptive_eq_params
@@ -308,7 +626,17 @@ def build_crisp_warmth_dsp_chain(
     dyn = VOCAL_CRISPNESS_PROFILE["dynamics"]
     sibilance_filter = sib["deesser_filter"] if _ffmpeg_supports_deesser() else sib["fallback_notch_filter"]
 
+    micro_pitch_prefix = ""
+    safe_pitch_hz = max(-6, min(6, int(round(float(pitch_hz or 0)))))
+    if str(tts_engine or "").strip().lower() == "google-chirp3-hd" and safe_pitch_hz != 0:
+        sr = max(16000, int(sample_rate or 48000))
+        semitones = float(safe_pitch_hz) * 0.18
+        ratio = 2.0 ** (semitones / 12.0)
+        inv_ratio = 1.0 / ratio
+        micro_pitch_prefix = f"asetrate={sr}*{ratio:.6f},aresample={sr},atempo={inv_ratio:.6f},"
+
     chain = (
+        f"{micro_pitch_prefix}"
         f"highpass=f={vp['highpass_hz']},"
         f"equalizer=f={vp['mud_hz']}:t=q:w={vp['mud_q']}:g={vp['mud_db']},"
         f"equalizer=f={vp['body_hz']}:t=q:w={vp['body_q']}:g={vp['body_db']},"
@@ -327,19 +655,33 @@ def apply_universal_crisp_warmth_dsp(
     voice_meta: Optional[Dict[str, Any]] = None,
     is_voice1: bool = False,
     pitch_hz: int = 0,
+    tts_engine: str = "",
+    sample_rate: Optional[int] = None,
 ) -> Tuple[AudioSegment, str, str]:
     """
     Applies a single-pass studio crispness, warmth, pitch-adaptive tonal balance,
     and velvet dynamic-leveling chain BEFORE -16.0 LUFS normalization.
+    Uses 48 kHz mono PCM for cloud Chirp 3 / Azure renders and 44.1 kHz for Edge-TTS.
     Returns `(processed_segment, voice_family, filter_chain)`.
     """
-    family, filter_chain = build_crisp_warmth_dsp_chain(voice_meta, is_voice1=is_voice1, pitch_hz=pitch_hz)
+    eng_low = str(tts_engine or "").strip().lower()
+    target_sr = int(
+        sample_rate
+        or (48000 if (eng_low in ("google-chirp3-hd", "azure-f0") or int(getattr(segment, "frame_rate", 44100) or 44100) >= 48000) else 44100)
+    )
+    family, filter_chain = build_crisp_warmth_dsp_chain(
+        voice_meta,
+        is_voice1=is_voice1,
+        pitch_hz=pitch_hz,
+        tts_engine=eng_low,
+        sample_rate=target_sr,
+    )
     if len(segment) < 120:
         return segment, family, filter_chain
 
     ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
     try:
-        in_seg = segment.set_frame_rate(44100).set_channels(1).set_sample_width(2)
+        in_seg = segment.set_frame_rate(target_sr).set_channels(1).set_sample_width(2)
         in_buf = io.BytesIO()
         in_seg.export(in_buf, format="wav")
         cmd = [
@@ -348,7 +690,7 @@ def apply_universal_crisp_warmth_dsp(
             "-f", "wav",
             "-i", "pipe:0",
             "-af", filter_chain,
-            "-ar", "44100",
+            "-ar", str(target_sr),
             "-ac", "1",
             "-c:a", "pcm_s16le",
             "-f", "wav",
@@ -1542,18 +1884,18 @@ async def synthesize_shayari_pipeline(
     auto_emotional_flow: bool = False,
     voice_role: Optional[str] = None,
     extra_voices: Optional[List[Dict[str, Any]]] = None,
+    strict_provider: bool = False,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
-    Pure Neural Shayari Recitation Pipeline:
-    1. Resolves distinct Indian actor ID & zero-latency background phonetics.
-    2. Synthesizes every phrase standardized to 44100 Hz mono PCM and trims dead air (85ms tail).
-    3. Stages reciter acoustics & normalizes clean stitched speech to -16.0 LUFS FIRST.
-    4. Applies Per-Emotion EQ + post-normalization relative gain + alimiter before BGM mix.
-    5. Mixes Soundscape with interactive -4.5dB Auto-Ducking and emits telemetry log.
+    100% Cloud Neural Shayari Recitation Pipeline:
+      1. Resolves verified Google Chirp 3: HD + Azure F0 + Edge-TTS fallback actor mapping (zero local GPU/XTTS execution).
+      2. Routes full poetry through: Quota Guard -> Google Chirp 3: HD -> Azure AI Speech F0 -> edge-tts fallback.
+      3. Joins PCM stanzas at 48 kHz (cloud) or 44.1 kHz (edge-tts) with micro-pitch shaping on Chirp 3,
+         single-pass broadcast crispness DSP, and -16.0 LUFS mastering.
+      4. Mixes Soundscape with -4.5 dB auto-ducking and attaches `tts_engine` telemetry.
     """
     from backend.emotion_engine import get_emotion_profile
-    from backend.crikk_voices import find_local_clone_reference
-    from backend.voice_cloner import get_clone_runtime_status, is_coqui_xtts_available
+    from backend.voice_registry import resolve_cloud_voice_mapping
 
     preset = get_emotion_profile(emotion_key)
     voice_info = resolve_voice_info(voice_key, extra_voices=extra_voices)
@@ -1562,242 +1904,43 @@ async def synthesize_shayari_pipeline(
 
     raw_vid = str(voice_key or "").strip()
     canonical_vid = str(voice_info.get("id", raw_vid)).strip()
+    cloud_map = resolve_cloud_voice_mapping(canonical_vid, voice_info)
+    edge_actor = cloud_map["edge_voice_name"]
+    locale = cloud_map["locale"] or str(voice_info.get("locale") or "hi-IN")
+    actual_voice = edge_actor
     using_xtts = False
     using_local_indic = False
     is_cloned_req = False
 
-    # Hard-wired direct voice router on voice_id (Madhur, Jay, Dhruv, Kabir, Arjun CANNOT collapse)
-    if canonical_vid in ("dhruv-indian-narrator", "dhruv", "dhruv-narrator"):
-        actual_voice = "hi-IN-MadhurNeural"
-        effective_engine_log = "edge_tts(hi-IN-MadhurNeural-Dhruv)"
-        locale = "hi-IN"
-        synth_voice_info.update({
-            "id": "dhruv-indian-narrator",
-            "slug": "dhruv",
-            "use_xtts": False,
-            "is_cloned": False,
-            "engine": "edge_tts",
-            "synthesis_voice_id": "hi-IN-MadhurNeural",
-            "language": "Hindi",
-            "locale": "hi-IN",
-            "compiler": "hi_in_sahityik",
-        })
-        script_routing = "Compiler B • Intimate Close-Mic Hindi (Dhruv • hi-IN-MadhurNeural)"
-    elif canonical_vid in ("arjun-clipchamp", "arjun", "hi-IN-ArjunNeural", "en-IN-ArjunNeural") or "arjun" in raw_vid.lower():
-        ref_clip = find_local_clone_reference("arjun")
-        if ref_clip:
-            if not is_coqui_xtts_available():
-                raise ValueError("XTTS-v2 not installed in active venv for Arjun clone")
-            using_xtts = True
-            is_cloned_req = True
-            actual_voice = "XTTS-v2-Clone"
-            effective_engine_log = "XTTS-v2"
-            locale = "hi-IN"
-            synth_voice_info.update({
-                "id": "arjun-clipchamp",
-                "slug": "arjun",
-                "use_xtts": True,
-                "is_cloned": True,
-                "engine": "XTTS-v2-Clone",
-                "synthesis_voice_id": "XTTS-v2-Clone",
-                "language": "Hindi",
-                "locale": "hi-IN",
-                "compiler": "xtts_v2",
-            })
-            script_routing = "Compiler A • XTTS-v2 Clipchamp Arjun Clone"
-        elif is_azure_speech_available():
-            azure_actor = "en-IN-ArjunNeural" if "en-IN" in raw_vid else "hi-IN-ArjunNeural"
-            actual_voice = azure_actor
-            effective_engine_log = f"azure_tts({azure_actor})"
-            locale = "en-IN" if azure_actor.startswith("en-IN") else "hi-IN"
-            comp = "en_in_roman" if locale == "en-IN" else "hi_in_sahityik"
-            synth_voice_info.update({
-                "id": "arjun-clipchamp",
-                "use_xtts": False,
-                "engine": "azure_speech",
-                "synthesis_voice_id": azure_actor,
-                "language": "Hinglish" if locale == "en-IN" else "Hindi",
-                "locale": locale,
-                "compiler": comp,
-            })
-            script_routing = f"Azure AI Speech • Clipchamp Arjun ({azure_actor})"
-        else:
-            raise ValueError(
-                "Clipchamp Arjun requires either a local reference clip ('arjun.mp3' uploaded via + Add Your Voice "
-                "or placed in backend/voices/) for XTTS-v2 cloning, or AZURE_SPEECH_KEY + AZURE_SPEECH_REGION in .env."
-            )
-    elif canonical_vid in ("hi-IN-MadhurNeural", "madhur"):
-        actual_voice = "hi-IN-MadhurNeural"
-        effective_engine_log = "edge_tts(hi-IN-MadhurNeural)"
-        locale = "hi-IN"
-        synth_voice_info.update({
-            "id": "hi-IN-MadhurNeural",
-            "use_xtts": False,
-            "engine": "edge_tts",
-            "synthesis_voice_id": "hi-IN-MadhurNeural",
-            "language": "Hindi",
-            "locale": "hi-IN",
-            "compiler": "hi_in_sahityik",
-        })
-        script_routing = "Compiler B • Standard Sahityik Hindi (hi-IN-MadhurNeural)"
-    elif canonical_vid in ("jay-poetic-ai", "jay"):
-        preferred_actor = str(voice_info.get("synthesis_voice_id") or "hi-IN-MadhurNeural")
-        if preferred_actor in ("jay-poetic-ai", ""):
-            preferred_actor = "hi-IN-MadhurNeural"
-        actual_voice = preferred_actor
-        effective_engine_log = f"Jay-DilliAwadhi({actual_voice})"
-        locale = "hi-IN"
-        synth_voice_info.update({
-            "id": "jay-poetic-ai",
-            "use_xtts": False,
-            "engine": "edge_tts",
-            "synthesis_voice_id": actual_voice,
-            "language": "Hindi",
-            "locale": "hi-IN",
-            "compiler": "hi_in_jay",
-        })
-        script_routing = f"Compiler B • Dilli-Awadhi Nuqta/Schwa ({actual_voice})"
-    elif canonical_vid in ("kabir-dramatic-narrator", "kabir-dramatic", "kabir"):
-        actual_voice = "ur-PK-AsadNeural"
-        effective_engine_log = "edge_tts(ur-PK-AsadNeural)"
-        locale = "ur-PK"
-        synth_voice_info.update({
-            "id": "kabir-dramatic-narrator",
-            "use_xtts": False,
-            "engine": "edge_tts",
-            "synthesis_voice_id": "ur-PK-AsadNeural",
-            "language": "Urdu",
-            "locale": "ur-PK",
-            "compiler": "ur_script",
-        })
-        script_routing = "Compiler C • Perso-Arabic Urdu (ur-PK-AsadNeural)"
-    elif canonical_vid in ("ur-IN-SalmanNeural", "salman"):
-        actual_voice = "ur-IN-SalmanNeural"
-        effective_engine_log = "edge_tts(ur-IN-SalmanNeural)"
-        locale = "ur-IN"
-        synth_voice_info.update({
-            "id": "ur-IN-SalmanNeural",
-            "use_xtts": False,
-            "engine": "edge_tts",
-            "synthesis_voice_id": "ur-IN-SalmanNeural",
-            "language": "Urdu",
-            "locale": "ur-IN",
-            "compiler": "ur_script",
-        })
-        script_routing = "Compiler C • Perso-Arabic Urdu (ur-IN-SalmanNeural)"
-    elif canonical_vid in ("en-IN-AaravNeural", "aarav", "en-IN-PrabhatNeural", "rohan", "en-IN-AnanyaNeural", "ananya", "en-IN-NeerjaNeural", "neerja"):
-        actual_voice = str(voice_info.get("synthesis_voice_id") or canonical_vid)
-        effective_engine_log = f"edge_tts({actual_voice})"
-        locale = "en-IN"
-        synth_voice_info.update({
-            "id": canonical_vid,
-            "use_xtts": False,
-            "engine": "edge_tts",
-            "synthesis_voice_id": actual_voice,
-            "language": "Hinglish",
-            "locale": "en-IN",
-            "compiler": "en_in_roman",
-        })
-        script_routing = f"Compiler D • Indian-Phonetic Romanizer ({actual_voice})"
-    elif voice_info.get("engine") in ("local_veena", "local_svara"):
-        from backend.local_indic_tts import is_local_indic_tts_available
-
-        if not is_local_indic_tts_available():
-            from backend.voice_registry import resolve_local_indic_cloud_fallback
-
-            cloud_fb = resolve_local_indic_cloud_fallback(synth_voice_info)
-            actual_voice = str(cloud_fb["synthesis_voice_id"])
-            locale = str(cloud_fb["locale"])
-            using_local_indic = False
-            effective_engine_log = f"edge_tts({actual_voice}|cloud_fallback:{canonical_vid})"
-            synth_voice_info.update({
-                "id": canonical_vid,
-                "use_xtts": False,
-                "engine": "edge_tts",
-                "is_cloud_fallback": True,
-                "synthesis_voice_id": actual_voice,
-                "locale": locale,
-                "language": cloud_fb["language"],
-                "compiler": cloud_fb["compiler"],
-            })
-            eq_voice_info["is_cloud_fallback"] = True
-            script_routing = f"Cloud Neural Fallback • {canonical_vid} ({actual_voice})"
-            print(f"[TTS-CLOUD-FALLBACK] Local Indic GGUF unavailable; routing {canonical_vid} -> {actual_voice}")
-        else:
-            local_eng = str(voice_info.get("engine"))
-            actual_voice = str(voice_info.get("synthesis_voice_id") or "")
-            if not actual_voice:
-                raise ValueError(f"Missing speaker identifier for local voice '{canonical_vid}'")
-            using_local_indic = True
-            locale = str(voice_info.get("locale") or "hi-IN")
-            comp = "indic_veena" if local_eng == "local_veena" else "indic_svara"
-            effective_engine_log = f"{local_eng}({actual_voice})"
-            synth_voice_info.update({
-                "id": canonical_vid,
-                "use_xtts": False,
-                "engine": local_eng,
-                "synthesis_voice_id": actual_voice,
-                "locale": locale,
-                "compiler": comp,
-            })
-            label = "Veena 24kHz" if local_eng == "local_veena" else "Svara RASA"
-            script_routing = f"Compiler E • Local GPU {label} ({actual_voice})"
+    # Preserve each studio voice's exact target compiler/script family while executing strictly in the cloud
+    compiler_name = str(voice_info.get("compiler") or "").strip().lower()
+    if canonical_vid == "jay-poetic-ai" or compiler_name == "hi_in_jay":
+        target_compiler = "hi_in_jay"
+    elif locale.startswith("ur-") or compiler_name == "ur_script":
+        target_compiler = "ur_script"
+    elif locale.startswith("en-") or compiler_name == "en_in_roman":
+        target_compiler = "en_in_roman"
     else:
-        is_cloned_req = bool(voice_info.get("is_cloned")) or voice_info.get("engine") in (
-            "cloned", "XTTS-v2-Clone", "local_indicf5", "local_chatterbox", "cloud_clone", "elevenlabs", "cartesia", "remote_gpu"
-        )
-        if is_cloned_req:
-            clone_rt = get_clone_runtime_status()
-            if clone_rt.get("can_synthesize_clones"):
-                using_xtts = True
-                clone_eng = (
-                    "XTTS-v2-Clone"
-                    if clone_rt.get("local_xtts")
-                    else (clone_rt.get("local_fallback_engine") or clone_rt.get("cloud_provider") or "cloud_clone")
-                )
-                actual_voice = clone_eng
-                effective_engine_log = clone_eng
-                locale = voice_info.get("locale", "hi-IN")
-                synth_voice_info.update({"use_xtts": True, "engine": clone_eng, "compiler": "xtts_v2"})
-                script_routing = f"Compiler A • HD Voice Clone ({clone_eng})"
-            else:
-                # Calibrated 24/7 Vercel CPU-only fallback: synthesize smoothly using the custom voice's
-                # gender/language-matched neural profile + estimated pitch trim (PC OFF ready).
-                fb_id = str(voice_info.get("fallback_voice_id") or "").strip()
-                if not fb_id or fb_id == canonical_vid:
-                    is_fem = str(voice_info.get("gender") or "").strip().lower().startswith("f")
-                    loc_s = str(voice_info.get("locale") or "hi-IN").lower()
-                    if loc_s.startswith("ur"):
-                        fb_id = "ur-IN-GulNeural" if is_fem else "ur-IN-SalmanNeural"
-                    elif loc_s.startswith("en-in"):
-                        fb_id = "en-IN-AnanyaNeural" if is_fem else "en-IN-PrabhatNeural"
-                    else:
-                        fb_id = "hi-IN-SwaraNeural" if is_fem else "hi-IN-MadhurNeural"
-                fb_info = resolve_voice_info(fb_id)
-                actual_voice = str(fb_info.get("synthesis_voice_id") or fb_id)
-                locale = str(voice_info.get("locale") or fb_info.get("locale") or "hi-IN")
-                effective_engine_log = f"cloud_custom({actual_voice})"
-                synth_voice_info.update({
-                    "use_xtts": False,
-                    "is_cloned": False,
-                    "is_cloud_fallback": True,
-                    "engine": "edge_tts",
-                    "synthesis_voice_id": actual_voice,
-                    "locale": locale,
-                })
-                if "compiler" in fb_info:
-                    synth_voice_info["compiler"] = fb_info["compiler"]
-                script_routing = f"24/7 Custom Voice Cloud Profile ({actual_voice})"
-        else:
-            actual_voice = str(voice_info.get("synthesis_voice_id") or canonical_vid)
-            locale = voice_info.get("locale", "hi-IN")
-            effective_engine_log = f"edge_tts({actual_voice})"
-            if locale.startswith("ur-") or actual_voice.startswith("ur-"):
-                script_routing = f"Compiler C • Perso-Arabic Urdu ({actual_voice})"
-            elif locale.startswith("en-IN") or actual_voice.startswith("en-IN"):
-                script_routing = f"Compiler D • Indian-Phonetic Romanizer ({actual_voice})"
-            else:
-                script_routing = f"Compiler B • Sahityik Nuqta Devanagari ({actual_voice})"
+        target_compiler = "hi_in_sahityik"
+
+    synth_voice_info.update({
+        "id": canonical_vid,
+        "use_xtts": False,
+        "is_cloned": False,
+        "is_cloud_fallback": bool(voice_info.get("engine") in ("local_veena", "local_svara", "cloned", "XTTS-v2-Clone")),
+        "engine": "edge_tts",
+        "synthesis_voice_id": edge_actor,
+        "locale": locale,
+        "language": voice_info.get("language") or ("Urdu" if locale.startswith("ur-") else ("Hinglish" if locale.startswith("en-") else "Hindi")),
+        "compiler": target_compiler,
+        "google_language_code": cloud_map["google_language_code"],
+        "google_voice_name": cloud_map["google_voice_name"],
+        "azure_voice_name": cloud_map["azure_voice_name"],
+        "edge_fallback_voice_id": edge_actor,
+    })
+    if synth_voice_info["is_cloud_fallback"]:
+        eq_voice_info["is_cloud_fallback"] = True
+    script_routing = f"100% Cloud Neural • {cloud_map['google_voice_name']} → {cloud_map['azure_voice_name']} → {edge_actor}"
 
     norm_script_mode = (script_mode or "").strip().lower()
 
@@ -1903,11 +2046,149 @@ async def synthesize_shayari_pipeline(
         "mood_arc": [],
     }
 
+    # Build stanza/line text cleanly from units for full-poem cloud synthesis (Google Chirp 3 / Azure F0)
+    stanza_lines: List[str] = []
+    for u in units:
+        ut = u.get("type")
+        if ut == "phrase":
+            pt = str(u.get("text") or "").strip()
+            if pt:
+                stanza_lines.append(pt)
+        elif ut == "pause" and u.get("pause_type") in ("stanza", "scene_break", "sher"):
+            if stanza_lines and stanza_lines[-1] != "":
+                stanza_lines.append("")
+    cloud_raw_text = "\n".join(stanza_lines).strip() or (full_script or "").strip()
+    if cloud_raw_text:
+        from backend.reader_accent import prepare_professional_reading
+        prepared_cloud_lines: List[str] = []
+        for ln in cloud_raw_text.splitlines():
+            if not ln.strip():
+                prepared_cloud_lines.append("")
+            else:
+                prep_ln, _ = prepare_professional_reading(ln, synth_voice_info, protected_terms=protected_terms)
+                prepared_cloud_lines.append(prep_ln)
+        cloud_prepared_text = "\n".join(prepared_cloud_lines).strip()
+    else:
+        cloud_prepared_text = ""
+
+    # Determine Cloud TTS Failover Order (Google Chirp 3: HD -> Azure F0 -> edge-tts)
+    req_eng_low = str(engine or "").strip().lower()
+    if resolved_content_mode == "word" and not strict_provider:
+        provider_chain = ["edge-tts"]
+    elif req_eng_low in ("google-chirp3-hd", "google", "chirp3"):
+        provider_chain = ["google-chirp3-hd"] if strict_provider else ["google-chirp3-hd", "azure-f0", "edge-tts"]
+    elif req_eng_low in ("azure-f0", "azure", "azure_speech"):
+        provider_chain = ["azure-f0"] if strict_provider else ["azure-f0", "edge-tts"]
+    elif req_eng_low in ("edge-tts", "edge-tts-forced", "edge"):
+        provider_chain = ["edge-tts"]
+    else:
+        provider_chain = ["google-chirp3-hd", "azure-f0", "edge-tts"]
+
+    assembled_speech: Optional[AudioSegment] = None
+    odd_segs: List[AudioSegment] = []
+    even_segs: List[AudioSegment] = []
+    applied_phonetics: List[Dict[str, str]] = []
+    phonetic_ms = 0.0
+    flow_telemetry: Dict[str, Any] = {}
+    actual_tts_engine = "edge-tts"
+    cloud_actor_used = edge_actor
+    failover_trace: List[Dict[str, Any]] = []
+
+    for candidate_engine in provider_chain:
+        if candidate_engine == "google-chirp3-hd" and cloud_prepared_text:
+            try:
+                g_seg, g_rules, g_voice = await synthesize_google_chirp3_hd(
+                    text=cloud_prepared_text,
+                    voice_id=canonical_vid,
+                    voice_meta=synth_voice_info,
+                    speaking_rate=overall_desired_mult,
+                    lexicon_entries=pronunciation_lexicon,
+                )
+                assembled_speech = g_seg
+                odd_segs = [g_seg]
+                even_segs = []
+                applied_phonetics = [
+                    {"word": r.get("display", ""), "spoken": r.get("spoken", "")}
+                    for r in g_rules
+                    if r.get("display") or r.get("spoken")
+                ]
+                actual_tts_engine = "google-chirp3-hd"
+                cloud_actor_used = g_voice
+                break
+            except CloudProviderFailover as g_fail:
+                failover_trace.append({"provider": "google-chirp3-hd", "reason": g_fail.reason, "status": g_fail.status_code})
+                if strict_provider:
+                    raise ValueError(g_fail.reason)
+                continue
+        elif candidate_engine == "azure-f0" and cloud_prepared_text:
+            try:
+                az_seg, az_rules, az_voice = await synthesize_azure_f0(
+                    text=cloud_prepared_text,
+                    voice_id=canonical_vid,
+                    voice_meta=synth_voice_info,
+                    rate_str=overall_rate_str,
+                    pitch_str=overall_pitch_str,
+                    lexicon_entries=pronunciation_lexicon,
+                )
+                assembled_speech = az_seg
+                odd_segs = [az_seg]
+                even_segs = []
+                applied_phonetics = [
+                    {"word": r.get("display", ""), "spoken": r.get("spoken", "")}
+                    for r in az_rules
+                    if r.get("display") or r.get("spoken")
+                ]
+                actual_tts_engine = "azure-f0"
+                cloud_actor_used = az_voice
+                break
+            except CloudProviderFailover as az_fail:
+                failover_trace.append({"provider": "azure-f0", "reason": az_fail.reason, "status": az_fail.status_code})
+                if strict_provider:
+                    raise ValueError(az_fail.reason)
+                continue
+        elif candidate_engine == "edge-tts":
+            assembled_speech, odd_segs, even_segs, applied_phonetics, phonetic_ms = await synthesize_single_pass(
+                units=units,
+                engine="edge_tts",
+                actual_voice=edge_actor,
+                locale=locale,
+                effective_speed=effective_speed,
+                effective_pitch=effective_pitch,
+                preset=preset,
+                profile=current_profile,
+                voice_info=synth_voice_info,
+                emotion_key=resolved_emotion,
+                emotion_intensity=emotion_intensity,
+                source_script=source_script,
+                eq_voice_info=eq_voice_info,
+                script_mode=norm_script_mode,
+                requested_voice_key=voice_key,
+                protected_terms=protected_terms,
+                pronunciation_lexicon=pronunciation_lexicon,
+                pause_scale=effective_pause_scale,
+                content_mode=resolved_content_mode,
+                flow_plan=flow_plan,
+                engine_group=engine_group,
+                voice_role=voice_role,
+                telemetry_out=flow_telemetry,
+                auto_emotional_flow=bool(auto_emotional_flow),
+            )
+            actual_tts_engine = "edge-tts"
+            cloud_actor_used = edge_actor
+            break
+
+    if assembled_speech is None:
+        raise RuntimeError("All cloud TTS providers failed to synthesize audio.")
+
+    effective_engine_log = f"{actual_tts_engine}({cloud_actor_used})"
     playback_meta = {
-        "voice_rendered": f"{voice_info.get('name', actual_voice)}",
+        "voice_rendered": f"{voice_info.get('name', cloud_actor_used)}",
         "voice_id": canonical_vid,
-        "actual_voice": actual_voice,
+        "actual_voice": cloud_actor_used,
+        "cloud_voice_id": cloud_actor_used,
+        "tts_engine": actual_tts_engine,
         "engine_used": effective_engine_log,
+        "failover_trace": failover_trace,
         "engine_group": engine_group,
         "requested_voice": voice_key,
         "reciter_style": effective_style,
@@ -1928,39 +2209,10 @@ async def synthesize_shayari_pipeline(
         "soundscape_volume": effective_volume,
         "auto_duck": effective_duck,
         "badge_text": (
-            f"Voice: {voice_info.get('name', actual_voice)} | 🎭 {delivery_profile['style_label']} | "
+            f"Voice: {voice_info.get('name', cloud_actor_used)} | 🎭 {delivery_profile['style_label']} | "
             f"⏱️ {effective_speed:.2f}x | ⏸️ {effective_pause_scale:.2f}x | 🎵 {effective_pitch:+d}Hz"
         ),
     }
-
-    # Always render a fresh unique MP3 per request so the browser never plays stale cached audio
-    flow_telemetry: Dict[str, Any] = {}
-    assembled_speech, odd_segs, even_segs, applied_phonetics, phonetic_ms = await synthesize_single_pass(
-        units=units,
-        engine=engine,
-        actual_voice=actual_voice,
-        locale=locale,
-        effective_speed=effective_speed,
-        effective_pitch=effective_pitch,
-        preset=preset,
-        profile=current_profile,
-        voice_info=synth_voice_info,
-        emotion_key=resolved_emotion,
-        emotion_intensity=emotion_intensity,
-        source_script=source_script,
-        eq_voice_info=eq_voice_info,
-        script_mode=norm_script_mode,
-        requested_voice_key=voice_key,
-        protected_terms=protected_terms,
-        pronunciation_lexicon=pronunciation_lexicon,
-        pause_scale=effective_pause_scale,
-        content_mode=resolved_content_mode,
-        flow_plan=flow_plan,
-        engine_group=engine_group,
-        voice_role=voice_role,
-        telemetry_out=flow_telemetry,
-        auto_emotional_flow=bool(auto_emotional_flow),
-    )
     playback_meta["flow_pauses_telemetry"] = flow_telemetry
 
     # De-duplicate applied phonetics
@@ -2028,39 +2280,44 @@ async def synthesize_shayari_pipeline(
 
     playback_meta["rhythm_critique"] = critique
 
-    # 1. Apply clean per-voice 44.1kHz vocal warmth EQ (skipped for pure uncolored actors),
-    #    subtle room staging, and normalize speech to -16.0 LUFS FIRST (off event loop).
     from backend.voice_profiles import apply_voice_profile_acoustic_signature
     is_cloned_voice = bool(is_cloned_req or using_local_indic)
+    cloud_sr = 48000 if actual_tts_engine in ("google-chirp3-hd", "azure-f0") else 44100
 
     def _run_speech_mastering_sync(speech_seg: AudioSegment) -> Tuple[AudioSegment, Dict[str, Any], Optional[Dict[str, Any]]]:
         is_v1 = str(voice_role or "").strip() == "voice1_narrator"
-        shaped = apply_voice_profile_acoustic_signature(
-            speech_seg,
-            synth_voice_info,
-            using_xtts=using_xtts,
-        )
-        if not is_v1 and acoustic_profile != "close_mic_intimate" and not is_cloned_req:
-            shaped = apply_warm_mehfil_acoustics(
+        shaped = speech_seg
+        if actual_tts_engine == "edge-tts":
+            shaped = apply_voice_profile_acoustic_signature(
                 shaped,
-                acoustic_profile=acoustic_profile,
-                pitch_hz=effective_pitch,
+                synth_voice_info,
+                using_xtts=using_xtts,
             )
-        # Single-pass identity-safe studio crispness & pitch-adaptive warmth across ALL voices (zero double-EQ)
+            if not is_v1 and acoustic_profile != "close_mic_intimate" and not is_cloned_req:
+                shaped = apply_warm_mehfil_acoustics(
+                    shaped,
+                    acoustic_profile=acoustic_profile,
+                    pitch_hz=effective_pitch,
+                )
+        # Single-pass broadcast crispness + pitch-adaptive EQ (and micro-pitch filter on Chirp 3: HD)
         shaped, voice_family, crisp_chain = apply_universal_crisp_warmth_dsp(
             shaped,
             voice_meta=synth_voice_info,
             is_voice1=is_v1,
             pitch_hz=effective_pitch,
+            tts_engine=actual_tts_engine,
+            sample_rate=cloud_sr,
         )
         if return_dry_master:
             shaped = strip_dead_air_silence(shaped, keep_tail_ms=80, silence_thresh=-50)
-        normed = loudnorm_speech_to_lufs(shaped, target_lufs=-16.0)
+        normed = loudnorm_speech_to_lufs(shaped, target_lufs=-16.0, target_sample_rate=cloud_sr)
         dbfs_val = round(float(normed.dBFS), 2) if normed.dBFS != float("-inf") else -60.0
         max_dbfs_val = round(float(normed.max_dBFS), 2) if normed.max_dBFS != float("-inf") else -60.0
         vocal_master_meta = {
             "enabled": True,
             "voice_family": voice_family,
+            "tts_engine": actual_tts_engine,
+            "sample_rate": cloud_sr,
             "deesser_mode": "native_deesser" if _ffmpeg_supports_deesser() else "eq_notch_fallback",
             "filter_chain": crisp_chain,
             "pitch_dsp_trim": dict(delivery_profile.get("dsp_trim") or {}),
@@ -2075,7 +2332,7 @@ async def synthesize_shayari_pipeline(
                 **vocal_master_meta,
                 "pre_closer_pause_ms": flow_telemetry.get("pre_closer_pause_ms", 700),
             }
-        if bool(auto_emotional_flow):
+        if bool(auto_emotional_flow) and actual_tts_engine == "edge-tts":
             mastered = apply_emotion_dsp(
                 segment=normed,
                 emotion_key=resolved_emotion,
@@ -2104,7 +2361,7 @@ async def synthesize_shayari_pipeline(
         playback_meta["_dry_stem_segment"] = assembled_audio
         playback_meta["_dry_stem_content_mode"] = resolved_content_mode
 
-    # 3. Soundscape Audio Mixing with Continuous Envelope Auto-Ducking (-4.5dB)
+    # Soundscape Audio Mixing with Continuous Envelope Auto-Ducking (-4.5dB)
     has_active_bgm = (effective_soundscape and effective_soundscape != "none" and float(effective_volume or 0) > 0)
     mix_kwargs: Dict[str, Any] = {}
     if has_active_bgm:
@@ -2125,21 +2382,18 @@ async def synthesize_shayari_pipeline(
     playback_meta["bgm_mixing"] = bgm_mix_meta
 
     print(
-        f"[AUDIO] voice={voice_key} | actor={actual_voice} | engine={effective_engine_log} | "
-        f"style={delivery_profile['style_label']} | emotion={resolved_emotion} ({emotion_intensity}) | "
-        f"final_rate={overall_rate_str} | final_pitch={overall_pitch_str} | "
-        f"pause_scale={effective_pause_scale:.2f}x | vol={overall_vol_str} | post_gain={overall_post_gain:+.1f}dB | "
-        f"bgm={effective_soundscape or 'none'}@{effective_volume:.0f}% | sr=44100Hz | phonetic_ms={phonetic_ms:.2f}"
+        f"[AUDIO] voice={voice_key} | tts_engine={actual_tts_engine} | actor={cloud_actor_used} | "
+        f"style={delivery_profile['style_label']} | rate={overall_rate_str} | pitch={effective_pitch:+d}Hz | "
+        f"bgm={effective_soundscape or 'none'}@{effective_volume:.0f}% | sr={cloud_sr}Hz"
     )
 
-    # Pad a cappella renders gently without wrapping active soundscapes in trailing zero silence
     if not has_active_bgm:
+        out_sr = int(getattr(final_audio, "frame_rate", cloud_sr) or cloud_sr)
         if resolved_content_mode == "word":
-            final_audio = AudioSegment.silent(duration=50, frame_rate=44100) + final_audio + AudioSegment.silent(duration=100, frame_rate=44100)
+            final_audio = AudioSegment.silent(duration=50, frame_rate=out_sr) + final_audio + AudioSegment.silent(duration=100, frame_rate=out_sr)
         else:
-            final_audio = AudioSegment.silent(duration=100, frame_rate=44100) + final_audio + AudioSegment.silent(duration=250, frame_rate=44100)
+            final_audio = AudioSegment.silent(duration=100, frame_rate=out_sr) + final_audio + AudioSegment.silent(duration=250, frame_rate=out_sr)
 
-    # Export MP3 to unique /static/output/<uuid>.mp3 and purge stale renders (> 60 minutes)
     await asyncio.to_thread(final_audio.export, str(output_path), format="mp3", bitrate="192k")
     cleanup_stale_exports(OUTPUT_STATIC_DIR, max_age_seconds=3600)
     cleanup_stale_exports(EXPORTS_DIR, max_age_seconds=3600)

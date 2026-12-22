@@ -18,8 +18,35 @@ def apply_warm_mehfil_acoustics(
     if len(audio_segment) < 200 or acoustic_profile == "close_mic_intimate":
         return audio_segment
 
-    import numpy as np
-    from scipy import signal
+    try:
+        import numpy as np
+        from scipy import signal
+    except ImportError:
+        import array
+        import math
+
+        sr = max(8000, int(audio_segment.frame_rate or 44100))
+        samples = array.array("h", audio_segment.raw_data)
+        if not samples:
+            return audio_segment
+        wet_mix = 0.11 if acoustic_profile == "dark_melancholy" else (0.14 if acoustic_profile == "mushaira_resonant" else 0.08)
+        delay_frames = max(1, int(sr * 0.038))
+        ch = max(1, int(audio_segment.channels or 1))
+        step = delay_frames * ch
+        hp_a = math.exp(-2.0 * math.pi * 350.0 / sr)
+        prev_in = [0.0] * ch
+        prev_hp = [0.0] * ch
+        out = array.array("h", [0] * len(samples))
+        for i in range(len(samples)):
+            c = i % ch
+            x = float(samples[i])
+            hp = hp_a * (prev_hp[c] + x - prev_in[c])
+            prev_in[c] = x
+            prev_hp[c] = hp
+            echo = float(samples[i - step]) * 0.08 if i >= step else 0.0
+            val = x * (1.0 - wet_mix) + (hp * 0.06 + echo) * wet_mix
+            out[i] = max(-32767, min(32767, int(round(val))))
+        return audio_segment._spawn(out.tobytes())
 
     sr = audio_segment.frame_rate
     samples = np.array(audio_segment.get_array_of_samples(), dtype=np.float32)

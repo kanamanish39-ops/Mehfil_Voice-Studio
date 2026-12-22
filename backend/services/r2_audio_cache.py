@@ -41,7 +41,7 @@ _log = logging.getLogger("mehfil.r2_audio_cache")
 
 # Bump this constant whenever global DSP, normalization, or flow behavior changes
 # intentionally and needs a clean bucket-wide cache invalidation.
-AUDIO_CACHE_VERSION = "v2"
+AUDIO_CACHE_VERSION = "v3"
 
 IMMUTABLE_CACHE_CONTROL = "public, max-age=2592000, immutable"
 R2_CACHE_READ_TIMEOUT = (1.5, 2.8)
@@ -146,9 +146,17 @@ def compute_lexicon_fingerprint(lexicon_entries: Optional[List[Dict[str, Any]]] 
     except Exception:
         pass
 
+    store_rev = "none"
+    try:
+        from backend.pronunciation_store import get_store_revision
+        store_rev = get_store_revision()
+    except Exception:
+        pass
+
     return _sha256_hex({
         "fixes_sha20": global_fixes_sha,
         "jay_sha20": jay_mem_sha,
+        "store_rev": store_rev,
         "user_lexicon": _normalize_lexicon_entries(lexicon_entries),
     })[:24]
 
@@ -161,6 +169,7 @@ def build_audio_cache_key(
     user_hash: Optional[str] = None,
     owner_scoped: bool = False,
     runtime_mode: str = "cloud",
+    tts_engine: str = "",
     preview_text: str = "",
     word: str = "",
     spoken_override: str = "",
@@ -226,6 +235,7 @@ def build_audio_cache_key(
             "kind": "preview",
             "voice_id": str(voice_id or "").strip(),
             "runtime_mode": str(runtime_mode or "cloud").strip(),
+            "tts_engine": str(tts_engine or runtime_mode or "edge-tts").strip().lower(),
             "preview_text": str(preview_text or "").strip(),
             "script": str(script or "").strip().lower(),
             "mood": f"{str(mood or 'neutral').strip().lower()}:{str(emotion_intensity or 'balanced').strip().lower()}",
@@ -247,6 +257,7 @@ def build_audio_cache_key(
             "kind": "word",
             "voice_id": str(voice_id or "").strip(),
             "runtime_mode": str(runtime_mode or "cloud").strip(),
+            "tts_engine": str(tts_engine or runtime_mode or "edge-tts").strip().lower(),
             "word": str(word or "").strip(),
             "spoken_override": str(spoken_override or "").strip(),
             "is_raw": bool(is_raw),
@@ -273,6 +284,7 @@ def build_audio_cache_key(
         "user_hash": resolved_u_hash,
         "voice_id": str(voice_id or "").strip(),
         "runtime_mode": str(runtime_mode or "cloud").strip(),
+        "tts_engine": str(tts_engine or runtime_mode or "cloud").strip().lower(),
         "script": str(script or "").strip().lower(),
         "content_mode": str(content_mode or "poem").strip().lower(),
         "is_sample": bool(is_sample),

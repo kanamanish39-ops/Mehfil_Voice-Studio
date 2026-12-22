@@ -194,7 +194,7 @@ class TestDictionaryPronunciationPipeline(unittest.TestCase):
                 self.assertEqual(cached_doc["spoken_hi"], "मु-हाफ़िज़")
 
     def test_dictionary_listen_routes_spoken_phonetics_and_busts_v2_cache(self):
-        self.assertEqual(AUDIO_CACHE_VERSION, "v2")
+        self.assertEqual(AUDIO_CACHE_VERSION, "v3")
         _, _, raw_sha = build_audio_cache_key(
             "word", voice_id="hi-IN-SwaraNeural", word="रचना", spoken_override="रचना", script="hi-IN"
         )

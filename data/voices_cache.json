@@ -1,5 +1,5 @@
 {
-  "last_updated": "2026-12-18T18:22:33.280178+00:00",
+  "last_updated": "2026-12-22T18:24:37.988469+00:00",
   "total_count": 21,
   "voices": [
     {
@@ -39,7 +39,11 @@
       "id": "hi-IN-MadhurNeural",
       "engine": "edge_tts",
       "is_live_edge": true,
-      "badge": "FREE • 12 EMOTIONS"
+      "badge": "FREE • 12 EMOTIONS",
+      "google_language_code": "hi-IN",
+      "google_voice_name": "hi-IN-Chirp3-HD-Achird",
+      "azure_voice_name": "hi-IN-MadhurNeural",
+      "edge_fallback_voice_id": "hi-IN-MadhurNeural"
     },
     {
       "name": "Jay (जय) — Dilli-Awadhi Shayar",
@@ -85,7 +89,11 @@
         "signature"
       ],
       "id": "jay-poetic-ai",
-      "is_live_edge": true
+      "is_live_edge": true,
+      "google_language_code": "hi-IN",
+      "google_voice_name": "hi-IN-Chirp3-HD-Charon",
+      "azure_voice_name": "hi-IN-ArjunNeural",
+      "edge_fallback_voice_id": "hi-IN-MadhurNeural"
     },
     {
       "name": "Agastya (अगस्त्य) — Veena Urdu/Hindi",
@@ -115,7 +123,7 @@
       "is_poetic_pick": true,
       "synthesis_voice_id": "agastya",
       "fallback_voice_id": "agastya",
-      "badge": "LOCAL GPU • VEENA 24K",
+      "badge": "CLOUD NEURAL • 12 EMOTIONS",
       "tags": [
         "veena",
         "agastya",
@@ -123,12 +131,15 @@
         "urdu",
         "hinglish",
         "multilingual",
-        "local",
         "male",
         "poetic_pick"
       ],
       "id": "veena-agastya",
-      "is_live_edge": false
+      "is_live_edge": true,
+      "google_language_code": "hi-IN",
+      "google_voice_name": "hi-IN-Chirp3-HD-Algenib",
+      "azure_voice_name": "hi-IN-MadhurNeural",
+      "edge_fallback_voice_id": "hi-IN-MadhurNeural"
     },
     {
       "slug": "dhruv",
@@ -176,7 +187,11 @@
       "engine": "edge_tts",
       "is_cloned": false,
       "synthesis_voice_id": "hi-IN-MadhurNeural",
-      "badge": "EXPRESSIVE • 12 EMOTIONS"
+      "badge": "EXPRESSIVE • 12 EMOTIONS",
+      "google_language_code": "hi-IN",
+      "google_voice_name": "hi-IN-Chirp3-HD-Enceladus",
+      "azure_voice_name": "hi-IN-RehaanNeural",
+      "edge_fallback_voice_id": "hi-IN-MadhurNeural"
     },
     {
       "name": "Swara (स्वरा) — Pure Sahityik Hindi Kavita",
@@ -214,6 +229,10 @@
       "engine": "edge_tts",
       "is_live_edge": true,
       "badge": "FREE • 12 EMOTIONS",
+      "google_language_code": "hi-IN",
+      "google_voice_name": "hi-IN-Chirp3-HD-Aoede",
+      "azure_voice_name": "hi-IN-SwaraNeural",
+      "edge_fallback_voice_id": "hi-IN-SwaraNeural",
       "display_name": "Swara (स्वरा) — Pure Sahityik Hindi Kavita"
     },
     {
@@ -244,7 +263,7 @@
       "is_poetic_pick": true,
       "synthesis_voice_id": "kavya",
       "fallback_voice_id": "kavya",
-      "badge": "LOCAL GPU • 24K NEURAL",
+      "badge": "CLOUD NEURAL • 12 EMOTIONS",
       "tags": [
         "veena",
         "kavya",
@@ -252,12 +271,15 @@
         "urdu",
         "hinglish",
         "multilingual",
-        "local",
         "female",
         "poetic_pick"
       ],
       "id": "veena-kavya",
-      "is_live_edge": false
+      "is_live_edge": true,
+      "google_language_code": "hi-IN",
+      "google_voice_name": "hi-IN-Chirp3-HD-Kore",
+      "azure_voice_name": "hi-IN-KavyaNeural",
+      "edge_fallback_voice_id": "hi-IN-SwaraNeural"
     },
     {
       "name": "Svara Hindi (Male) — RASA Expressive",
@@ -272,7 +294,7 @@
         "hinglish"
       ],
       "group": "Native Poetic Voices",
-      "persona": "Local GPU Svara-TTS v1 Hindi Male with native RASA <sad>/<whispering>/<happy>/<anger> expression",
+      "persona": "Cloud Neural Hindi Male with native RASA <sad>/<whispering>/<happy>/<anger> expression",
       "engine": "local_svara",
       "rate_offset": 0,
       "pitch_offset": 0,
@@ -286,19 +308,22 @@
       "is_poetic_pick": true,
       "synthesis_voice_id": "Hindi (Male)",
       "fallback_voice_id": "Hindi (Male)",
-      "badge": "LOCAL GPU • SVARA RASA",
+      "badge": "CLOUD NEURAL • 12 EMOTIONS",
       "tags": [
         "svara",
         "hindi",
         "rasa",
         "emotion",
         "multilingual",
-        "local",
         "male",
         "poetic_pick"
       ],
       "id": "svara-hi-male",
-      "is_live_edge": false
+      "is_live_edge": true,
+      "google_language_code": "hi-IN",
+      "google_voice_name": "hi-IN-Chirp3-HD-Umbriel",
+      "azure_voice_name": "hi-IN-AaravNeural",
+      "edge_fallback_voice_id": "hi-IN-MadhurNeural"
     },
     {
       "slug": "kabir",
@@ -348,7 +373,11 @@
       "engine": "edge_tts",
       "is_cloned": false,
       "synthesis_voice_id": "ur-PK-AsadNeural",
-      "badge": "EXPRESSIVE • 12 EMOTIONS"
+      "badge": "EXPRESSIVE • 12 EMOTIONS",
+      "google_language_code": "ur-IN",
+      "google_voice_name": "ur-IN-Chirp3-HD-Algenib",
+      "azure_voice_name": "ur-PK-AsadNeural",
+      "edge_fallback_voice_id": "ur-PK-AsadNeural"
     },
     {
       "name": "Salman (सलमान) — Lucknowi Urdu Adab",
@@ -386,6 +415,10 @@
       "engine": "edge_tts",
       "is_live_edge": true,
       "badge": "FREE • 12 EMOTIONS",
+      "google_language_code": "ur-IN",
+      "google_voice_name": "ur-IN-Chirp3-HD-Enceladus",
+      "azure_voice_name": "ur-IN-SalmanNeural",
+      "edge_fallback_voice_id": "ur-IN-SalmanNeural",
       "display_name": "Salman (सलमान) — Lucknowi Urdu Adab"
     },
     {
@@ -429,7 +462,11 @@
       "id": "meera-classical",
       "engine": "edge_tts",
       "is_live_edge": true,
-      "badge": "NEURAL • 12 EMOTIONS"
+      "badge": "NEURAL • 12 EMOTIONS",
+      "google_language_code": "hi-IN",
+      "google_voice_name": "hi-IN-Chirp3-HD-Achernar",
+      "azure_voice_name": "hi-IN-AnanyaNeural",
+      "edge_fallback_voice_id": "hi-IN-SwaraNeural"
     },
     {
       "name": "Gul (गुल) — Classical Fasih Urdu",
@@ -467,6 +504,10 @@
       "engine": "edge_tts",
       "is_live_edge": true,
       "badge": "FREE • 12 EMOTIONS",
+      "google_language_code": "ur-IN",
+      "google_voice_name": "ur-IN-Chirp3-HD-Despina",
+      "azure_voice_name": "ur-IN-GulNeural",
+      "edge_fallback_voice_id": "ur-IN-GulNeural",
       "display_name": "Gul (गुल) — Classical Fasih Urdu"
     },
     {
@@ -482,7 +523,7 @@
         "hinglish"
       ],
       "group": "Native Poetic Voices",
-      "persona": "Local GPU Svara-TTS v1 Hindi Female with native RASA poetic emotion tags",
+      "persona": "Cloud Neural Hindi Female with native RASA poetic emotion tags",
       "engine": "local_svara",
       "rate_offset": 0,
       "pitch_offset": 0,
@@ -496,19 +537,22 @@
       "is_poetic_pick": true,
       "synthesis_voice_id": "Hindi (Female)",
       "fallback_voice_id": "Hindi (Female)",
-      "badge": "LOCAL GPU • SVARA RASA",
+      "badge": "CLOUD NEURAL • 12 EMOTIONS",
       "tags": [
         "svara",
         "hindi",
         "rasa",
         "emotion",
         "multilingual",
-        "local",
         "female",
         "poetic_pick"
       ],
       "id": "svara-hi-female",
-      "is_live_edge": false
+      "is_live_edge": true,
+      "google_language_code": "hi-IN",
+      "google_voice_name": "hi-IN-Chirp3-HD-Kore",
+      "azure_voice_name": "hi-IN-SwaraNeural",
+      "edge_fallback_voice_id": "hi-IN-SwaraNeural"
     },
     {
       "name": "Uzma (उज़मा) — Midnight Contralto Urdu",
@@ -546,6 +590,10 @@
       "engine": "edge_tts",
       "is_live_edge": true,
       "badge": "FREE • 12 EMOTIONS",
+      "google_language_code": "ur-IN",
+      "google_voice_name": "ur-IN-Chirp3-HD-Achernar",
+      "azure_voice_name": "ur-PK-UzmaNeural",
+      "edge_fallback_voice_id": "ur-PK-UzmaNeural",
       "display_name": "Uzma (उज़मा) — Midnight Contralto Urdu"
     },
     {
@@ -561,7 +609,7 @@
         "hinglish"
       ],
       "group": "Native Poetic Voices",
-      "persona": "Local GPU Veena 24kHz gentle Indian female voice — delicate, intimate late-night Hinglish & Hindi",
+      "persona": "Cloud Neural gentle Indian female voice — delicate, intimate late-night Hinglish & Hindi",
       "engine": "local_veena",
       "rate_offset": 0,
       "pitch_offset": 0,
@@ -575,19 +623,22 @@
       "is_poetic_pick": true,
       "synthesis_voice_id": "maitri",
       "fallback_voice_id": "maitri",
-      "badge": "LOCAL GPU • VEENA 24K",
+      "badge": "CLOUD NEURAL • 12 EMOTIONS",
       "tags": [
         "veena",
         "maitri",
         "hindi",
         "hinglish",
         "multilingual",
-        "local",
         "female",
         "poetic_pick"
       ],
       "id": "veena-maitri",
-      "is_live_edge": false
+      "is_live_edge": true,
+      "google_language_code": "hi-IN",
+      "google_voice_name": "hi-IN-Chirp3-HD-Despina",
+      "azure_voice_name": "hi-IN-AnanyaNeural",
+      "edge_fallback_voice_id": "hi-IN-SwaraNeural"
     },
     {
       "name": "Svara Hinglish (Male) — Indian Bilingual",
@@ -602,7 +653,7 @@
         "hindi"
       ],
       "group": "Native Poetic Voices",
-      "persona": "Local GPU Svara-TTS v1 Indian-English/Hindi bilingual male narrator with SPICOR + RASA prosody",
+      "persona": "Cloud Neural Indian-English/Hindi bilingual male narrator with SPICOR + RASA prosody",
       "engine": "local_svara",
       "rate_offset": 0,
       "pitch_offset": 0,
@@ -616,18 +667,21 @@
       "is_poetic_pick": true,
       "synthesis_voice_id": "English (Indian) (Male)",
       "fallback_voice_id": "English (Indian) (Male)",
-      "badge": "LOCAL GPU • SVARA RASA",
+      "badge": "CLOUD NEURAL • 12 EMOTIONS",
       "tags": [
         "svara",
         "hinglish",
         "indian english",
         "multilingual",
-        "local",
         "male",
         "poetic_pick"
       ],
       "id": "svara-en-in-male",
-      "is_live_edge": false
+      "is_live_edge": true,
+      "google_language_code": "en-IN",
+      "google_voice_name": "en-IN-Chirp3-HD-Charon",
+      "azure_voice_name": "en-IN-PrabhatNeural",
+      "edge_fallback_voice_id": "en-IN-PrabhatNeural"
     },
     {
       "name": "Vinaya (विनया) — Veena Warm Mature",
@@ -642,7 +696,7 @@
         "hinglish"
       ],
       "group": "Native Poetic Voices",
-      "persona": "Local GPU Veena 24kHz grounded contralto narrator — reflective depth for literary Hindi & Hinglish",
+      "persona": "Cloud Neural grounded contralto narrator — reflective depth for literary Hindi & Hinglish",
       "engine": "local_veena",
       "rate_offset": 0,
       "pitch_offset": 0,
@@ -656,19 +710,22 @@
       "is_poetic_pick": true,
       "synthesis_voice_id": "vinaya",
       "fallback_voice_id": "vinaya",
-      "badge": "LOCAL GPU • VEENA 24K",
+      "badge": "CLOUD NEURAL • 12 EMOTIONS",
       "tags": [
         "veena",
         "vinaya",
         "hindi",
         "hinglish",
         "multilingual",
-        "local",
         "female",
         "poetic_pick"
       ],
       "id": "veena-vinaya",
-      "is_live_edge": false
+      "is_live_edge": true,
+      "google_language_code": "hi-IN",
+      "google_voice_name": "hi-IN-Chirp3-HD-Achernar",
+      "azure_voice_name": "hi-IN-SwaraNeural",
+      "edge_fallback_voice_id": "hi-IN-SwaraNeural"
     },
     {
       "name": "Svara Hinglish (Female) — Indian Bilingual",
@@ -683,7 +740,7 @@
         "hindi"
       ],
       "group": "Native Poetic Voices",
-      "persona": "Local GPU Svara-TTS v1 Indian-English/Hindi bilingual female narrator with SPICOR + RASA prosody",
+      "persona": "Cloud Neural Indian-English/Hindi bilingual female narrator with SPICOR + RASA prosody",
       "engine": "local_svara",
       "rate_offset": 0,
       "pitch_offset": 0,
@@ -697,18 +754,21 @@
       "is_poetic_pick": true,
       "synthesis_voice_id": "English (Indian) (Female)",
       "fallback_voice_id": "English (Indian) (Female)",
-      "badge": "LOCAL GPU • SVARA RASA",
+      "badge": "CLOUD NEURAL • 12 EMOTIONS",
       "tags": [
         "svara",
         "hinglish",
         "indian english",
         "multilingual",
-        "local",
         "female",
         "poetic_pick"
       ],
       "id": "svara-en-in-female",
-      "is_live_edge": false
+      "is_live_edge": true,
+      "google_language_code": "en-IN",
+      "google_voice_name": "en-IN-Chirp3-HD-Kore",
+      "azure_voice_name": "en-IN-NeerjaNeural",
+      "edge_fallback_voice_id": "en-IN-NeerjaNeural"
     },
     {
       "name": "Rohan (रोहन) — Natural Hinglish Storyteller",
@@ -746,7 +806,11 @@
       "id": "en-IN-PrabhatNeural",
       "engine": "edge_tts",
       "is_live_edge": true,
-      "badge": "FREE • 12 EMOTIONS"
+      "badge": "FREE • 12 EMOTIONS",
+      "google_language_code": "en-IN",
+      "google_voice_name": "en-IN-Chirp3-HD-Charon",
+      "azure_voice_name": "en-IN-PrabhatNeural",
+      "edge_fallback_voice_id": "en-IN-PrabhatNeural"
     },
     {
       "name": "Ananya (अनन्या) — Expressive Urban Hinglish",
@@ -787,7 +851,11 @@
       "id": "en-IN-AnanyaNeural",
       "engine": "edge_tts",
       "is_live_edge": true,
-      "badge": "NEURAL • 12 EMOTIONS"
+      "badge": "NEURAL • 12 EMOTIONS",
+      "google_language_code": "en-IN",
+      "google_voice_name": "en-IN-Chirp3-HD-Despina",
+      "azure_voice_name": "en-IN-AnanyaNeural",
+      "edge_fallback_voice_id": "en-IN-NeerjaExpressiveNeural"
     },
     {
       "name": "Aarav (आरव) — Bright Urban Hinglish",
@@ -829,7 +897,11 @@
       "id": "en-IN-AaravNeural",
       "engine": "edge_tts",
       "is_live_edge": true,
-      "badge": "NEURAL • 12 EMOTIONS"
+      "badge": "NEURAL • 12 EMOTIONS",
+      "google_language_code": "en-IN",
+      "google_voice_name": "en-IN-Chirp3-HD-Achird",
+      "azure_voice_name": "en-IN-AaravNeural",
+      "edge_fallback_voice_id": "en-IN-PrabhatNeural"
     },
     {
       "name": "Neerja (नीरजा) — Warm Hinglish Narrator",
@@ -866,6 +938,10 @@
       "engine": "edge_tts",
       "is_live_edge": true,
       "badge": "FREE • 12 EMOTIONS",
+      "google_language_code": "en-IN",
+      "google_voice_name": "en-IN-Chirp3-HD-Kore",
+      "azure_voice_name": "en-IN-NeerjaNeural",
+      "edge_fallback_voice_id": "en-IN-NeerjaNeural",
       "display_name": "Neerja (नीरजा) — Warm Hinglish Narrator"
     }
   ]

@@ -40,8 +40,101 @@ _LOCAL_INDIC_CLOUD_FALLBACKS: Dict[str, Dict[str, str]] = {
 }
 
 
+CLOUD_VOICE_MAP: Dict[str, Dict[str, str]] = {
+    # Hindi Male
+    "jay-poetic-ai": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Charon", "azure_voice_name": "hi-IN-ArjunNeural", "edge_voice_name": "hi-IN-MadhurNeural"},
+    "dhruv-indian-narrator": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Enceladus", "azure_voice_name": "hi-IN-RehaanNeural", "edge_voice_name": "hi-IN-MadhurNeural"},
+    "veena-agastya": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Algenib", "azure_voice_name": "hi-IN-MadhurNeural", "edge_voice_name": "hi-IN-MadhurNeural"},
+    "svara-hi-male": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Umbriel", "azure_voice_name": "hi-IN-AaravNeural", "edge_voice_name": "hi-IN-MadhurNeural"},
+    "hi-IN-MadhurNeural": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Achird", "azure_voice_name": "hi-IN-MadhurNeural", "edge_voice_name": "hi-IN-MadhurNeural"},
+    "arjun-clipchamp": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Fenrir", "azure_voice_name": "hi-IN-ArjunNeural", "edge_voice_name": "hi-IN-MadhurNeural"},
+    # Hindi Female
+    "veena-kavya": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Kore", "azure_voice_name": "hi-IN-KavyaNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
+    "hi-IN-SwaraNeural": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Aoede", "azure_voice_name": "hi-IN-SwaraNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
+    "meera-classical": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Achernar", "azure_voice_name": "hi-IN-AnanyaNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
+    "veena-maitri": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Despina", "azure_voice_name": "hi-IN-AnanyaNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
+    "veena-vinaya": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Achernar", "azure_voice_name": "hi-IN-SwaraNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
+    "svara-hi-female": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Kore", "azure_voice_name": "hi-IN-SwaraNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
+    # Urdu Male
+    "kabir-dramatic-narrator": {"locale": "ur-PK", "google_language_code": "ur-IN", "google_voice_name": "ur-IN-Chirp3-HD-Algenib", "azure_voice_name": "ur-PK-AsadNeural", "edge_voice_name": "ur-PK-AsadNeural"},
+    "ur-IN-SalmanNeural": {"locale": "ur-IN", "google_language_code": "ur-IN", "google_voice_name": "ur-IN-Chirp3-HD-Enceladus", "azure_voice_name": "ur-IN-SalmanNeural", "edge_voice_name": "ur-IN-SalmanNeural"},
+    "ur-PK-AsadNeural": {"locale": "ur-PK", "google_language_code": "ur-IN", "google_voice_name": "ur-IN-Chirp3-HD-Algenib", "azure_voice_name": "ur-PK-AsadNeural", "edge_voice_name": "ur-PK-AsadNeural"},
+    # Urdu Female
+    "ur-IN-GulNeural": {"locale": "ur-IN", "google_language_code": "ur-IN", "google_voice_name": "ur-IN-Chirp3-HD-Despina", "azure_voice_name": "ur-IN-GulNeural", "edge_voice_name": "ur-IN-GulNeural"},
+    "ur-PK-UzmaNeural": {"locale": "ur-PK", "google_language_code": "ur-IN", "google_voice_name": "ur-IN-Chirp3-HD-Achernar", "azure_voice_name": "ur-PK-UzmaNeural", "edge_voice_name": "ur-PK-UzmaNeural"},
+    # Hinglish / Indian English Male & Female
+    "en-IN-PrabhatNeural": {"locale": "en-IN", "google_language_code": "en-IN", "google_voice_name": "en-IN-Chirp3-HD-Charon", "azure_voice_name": "en-IN-PrabhatNeural", "edge_voice_name": "en-IN-PrabhatNeural"},
+    "en-IN-AaravNeural": {"locale": "en-IN", "google_language_code": "en-IN", "google_voice_name": "en-IN-Chirp3-HD-Achird", "azure_voice_name": "en-IN-AaravNeural", "edge_voice_name": "en-IN-PrabhatNeural"},
+    "svara-en-in-male": {"locale": "en-IN", "google_language_code": "en-IN", "google_voice_name": "en-IN-Chirp3-HD-Charon", "azure_voice_name": "en-IN-PrabhatNeural", "edge_voice_name": "en-IN-PrabhatNeural"},
+    "en-IN-NeerjaNeural": {"locale": "en-IN", "google_language_code": "en-IN", "google_voice_name": "en-IN-Chirp3-HD-Kore", "azure_voice_name": "en-IN-NeerjaNeural", "edge_voice_name": "en-IN-NeerjaNeural"},
+    "en-IN-AnanyaNeural": {"locale": "en-IN", "google_language_code": "en-IN", "google_voice_name": "en-IN-Chirp3-HD-Despina", "azure_voice_name": "en-IN-AnanyaNeural", "edge_voice_name": "en-IN-NeerjaExpressiveNeural"},
+    "svara-en-in-female": {"locale": "en-IN", "google_language_code": "en-IN", "google_voice_name": "en-IN-Chirp3-HD-Kore", "azure_voice_name": "en-IN-NeerjaNeural", "edge_voice_name": "en-IN-NeerjaNeural"},
+}
+
+
+def resolve_cloud_voice_mapping(voice_id: str, voice_meta: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
+    """
+    Returns verified `{locale, google_language_code, google_voice_name, azure_voice_name, edge_voice_name}`
+    for every studio voice ID or generic custom voice by locale & gender.
+    """
+    raw_id = str(voice_id or "").strip()
+    canonical = LEGACY_VOICE_ALIASES.get(raw_id, raw_id) if "LEGACY_VOICE_ALIASES" in globals() else raw_id
+    mapped = CLOUD_VOICE_MAP.get(canonical) or CLOUD_VOICE_MAP.get(raw_id)
+    if mapped:
+        return dict(mapped)
+
+    meta = voice_meta if isinstance(voice_meta, dict) else {}
+    gender = str(meta.get("gender") or "").strip().lower()
+    is_female = gender.startswith("f") or any(
+        tok in canonical.lower() for tok in ("female", "woman", "kavya", "swara", "meera", "gul", "uzma", "ananya", "neerja", "maitri", "vinaya")
+    )
+    loc_raw = str(meta.get("locale") or "").strip()
+    loc_low = loc_raw.lower()
+    if loc_low.startswith("ur-") or any(tok in canonical.lower() for tok in ("ur-", "urdu", "kabir", "salman", "asad", "gul", "uzma")):
+        az_m = "ur-PK-AsadNeural" if ("ur-pk" in loc_low or "asad" in canonical.lower()) else "ur-IN-SalmanNeural"
+        az_f = "ur-PK-UzmaNeural" if ("ur-pk" in loc_low or "uzma" in canonical.lower()) else "ur-IN-GulNeural"
+        edge_fb = str(meta.get("fallback_voice_id") or "").strip()
+        if not edge_fb.startswith("ur-"):
+            edge_fb = az_f if is_female else az_m
+        return {
+            "locale": loc_raw or ("ur-PK" if is_female and az_f == "ur-PK-UzmaNeural" else "ur-IN"),
+            "google_language_code": "ur-IN",
+            "google_voice_name": "ur-IN-Chirp3-HD-Despina" if is_female else "ur-IN-Chirp3-HD-Algenib",
+            "azure_voice_name": az_f if is_female else az_m,
+            "edge_voice_name": edge_fb,
+        }
+    if loc_low.startswith("en-") or any(tok in canonical.lower() for tok in ("en-in", "prabhat", "aarav", "neerja", "ananya")):
+        edge_fb = str(meta.get("fallback_voice_id") or "").strip()
+        if not edge_fb.startswith("en-IN"):
+            edge_fb = "en-IN-NeerjaNeural" if is_female else "en-IN-PrabhatNeural"
+        return {
+            "locale": "en-IN",
+            "google_language_code": "en-IN",
+            "google_voice_name": "en-IN-Chirp3-HD-Kore" if is_female else "en-IN-Chirp3-HD-Charon",
+            "azure_voice_name": "en-IN-NeerjaNeural" if is_female else "en-IN-PrabhatNeural",
+            "edge_voice_name": edge_fb,
+        }
+    edge_fb = str(meta.get("fallback_voice_id") or "").strip()
+    if not edge_fb.startswith("hi-IN"):
+        edge_fb = "hi-IN-SwaraNeural" if is_female else "hi-IN-MadhurNeural"
+    return {
+        "locale": "hi-IN",
+        "google_language_code": "hi-IN",
+        "google_voice_name": "hi-IN-Chirp3-HD-Kore" if is_female else "hi-IN-Chirp3-HD-Charon",
+        "azure_voice_name": "hi-IN-SwaraNeural" if is_female else "hi-IN-MadhurNeural",
+        "edge_voice_name": edge_fb,
+    }
+
+
+def is_cloud_only_mode() -> bool:
+    """100% cloud TTS execution by default; prevents local GPU GGUF/XTTS loading on Vercel or CPU."""
+    return (os.environ.get("ENABLE_LOCAL_GPU_TTS") or "").strip() != "1"
+
+
 def _has_local_indic_runtime() -> bool:
-    """Zero-import check for whether heavy local GPU Veena/Svara runtimes exist (never loads torch)."""
+    """Always False in 100% cloud mode; zero-import check when local GPU override is explicitly set."""
+    if is_cloud_only_mode():
+        return False
     return all(
         importlib.util.find_spec(mod) is not None
         for mod in ("torch", "llama_cpp", "snac", "soundfile", "transformers", "huggingface_hub")
@@ -702,6 +795,11 @@ def normalize_voice_metadata(v: Dict[str, Any]) -> Dict[str, Any]:
         v["language_label"] = "Hindi"
         v["languages"] = ["hindi"]
         v["engine"] = "Jay Self-Learning"
+        cloud_map = resolve_cloud_voice_mapping(v_id, v)
+        v["google_language_code"] = cloud_map["google_language_code"]
+        v["google_voice_name"] = cloud_map["google_voice_name"]
+        v["azure_voice_name"] = cloud_map["azure_voice_name"]
+        v["edge_fallback_voice_id"] = cloud_map["edge_voice_name"]
         return v
 
     if raw_lang in ("Hindi", "Urdu", "Hinglish"):
@@ -723,6 +821,11 @@ def normalize_voice_metadata(v: Dict[str, Any]) -> Dict[str, Any]:
         if str(x).strip().lower() in {"hindi", "urdu", "hinglish"}
     ]
     v["languages"] = list(dict.fromkeys(existing_langs)) if existing_langs else [language.lower()]
+    cloud_map = resolve_cloud_voice_mapping(v_id, v)
+    v["google_language_code"] = cloud_map["google_language_code"]
+    v["google_voice_name"] = cloud_map["google_voice_name"]
+    v["azure_voice_name"] = cloud_map["azure_voice_name"]
+    v["edge_fallback_voice_id"] = cloud_map["edge_voice_name"]
     return v
 
 def get_language_label(locale: str) -> str:
@@ -1184,18 +1287,13 @@ def resolve_voice_info(
         print(f"[TTS-ERROR] Failed reading voice_cloner manifest during lookup for '{voice_id}': {exc}")
 
     if actual_id in ("arjun-clipchamp", "arjun", "hi-IN-ArjunNeural", "en-IN-ArjunNeural"):
-        if _is_azure_configured():
-            entry = _azure_arjun_metadata()
-            if str(voice_id).startswith("en-IN"):
-                entry["synthesis_voice_id"] = "en-IN-ArjunNeural"
-                entry["locale"] = "en-IN"
-                entry["language"] = "Hinglish"
-                entry["compiler"] = "en_in_roman"
-            return normalize_voice_metadata(entry)
-        raise ValueError(
-            "Clipchamp Arjun requires either a local reference clip ('arjun.mp3' uploaded via + Add Your Voice "
-            "or placed in backend/voices/) for XTTS-v2 cloning, or AZURE_SPEECH_KEY + AZURE_SPEECH_REGION."
-        )
+        entry = _azure_arjun_metadata()
+        if str(voice_id).startswith("en-IN"):
+            entry["synthesis_voice_id"] = "en-IN-ArjunNeural"
+            entry["locale"] = "en-IN"
+            entry["language"] = "Hinglish"
+            entry["compiler"] = "en_in_roman"
+        return normalize_voice_metadata(entry)
 
     print(f"[TTS-ERROR] Unknown voice_id requested: '{voice_id}' (resolved='{actual_id}')")
     raise ValueError(f"Unknown voice_id '{voice_id}' — refusing silent fallback to Madhur.")
@@ -1358,61 +1456,26 @@ async def generate_voice_preview(
 
     prepare_meta = dict(voice_meta)
     if is_cloned_voice:
-        clone_rt = get_clone_runtime_status()
-        if not clone_rt.get("can_synthesize_clones"):
-            fb_id = str(prepare_meta.get("fallback_voice_id") or "").strip() or (
-                "hi-IN-SwaraNeural"
-                if str(prepare_meta.get("gender") or "").strip().lower().startswith("f")
-                else "hi-IN-MadhurNeural"
-            )
-            prepare_meta["is_cloud_fallback"] = True
-            prepare_meta["engine"] = "edge_tts"
-            prepare_meta["synthesis_voice_id"] = fb_id
-            actual_voice = fb_id
-            logger.info("Clone GPU unavailable for preview '%s'; using calibrated 24/7 fallback -> %s", voice_id, fb_id)
-        else:
-            using_xtts = True
-            prepare_meta["use_xtts"] = True
-            text_to_speak, _ = prepare_professional_reading(sample_spoken_in, prepare_meta, protected_terms=protected_prev)
-            raw_seg = await asyncio.to_thread(
-                synthesize_with_clone_router,
-                text=text_to_speak,
-                voice_meta=prepare_meta,
-                temperature=prosody.xtts_temp,
-                speed=prosody.xtts_speed,
-            )
+        # 100% Cloud-only preview: route cloned/custom voices to calibrated Edge-TTS fallback (no local GPU/XTTS, $0 preview quota)
+        cloud_map = resolve_cloud_voice_mapping(voice_id, prepare_meta)
+        fb_id = str(prepare_meta.get("fallback_voice_id") or "").strip()
+        if not fb_id or fb_id == voice_id or not ("-" in fb_id and fb_id.endswith("Neural")):
+            fb_id = cloud_map["edge_voice_name"]
+        prepare_meta["is_cloud_fallback"] = True
+        prepare_meta["engine"] = "edge_tts"
+        prepare_meta["synthesis_voice_id"] = fb_id
+        actual_voice = fb_id
     elif engine in ("local_veena", "local_svara"):
-        from backend.local_indic_tts import is_local_indic_tts_available, synthesize_with_local_indic_llm
-
-        if not is_local_indic_tts_available():
-            cloud_meta = resolve_local_indic_cloud_fallback(prepare_meta)
-            prepare_meta = cloud_meta
-            engine = "edge_tts"
-            actual_voice = str(cloud_meta["synthesis_voice_id"])
-            logger.info("Local Indic GGUF unavailable for preview '%s'; routing -> %s", voice_id, actual_voice)
-        else:
-            family = "veena" if engine == "local_veena" else "svara"
-            text_to_speak, _ = prepare_professional_reading(sample_spoken_in, prepare_meta, protected_terms=protected_prev)
-            raw_seg = await asyncio.to_thread(
-                synthesize_with_local_indic_llm,
-                family=family,
-                speaker=actual_voice,
-                text=text_to_speak,
-                emotion_key=safe_emotion,
-            )
+        cloud_meta = resolve_local_indic_cloud_fallback(prepare_meta)
+        prepare_meta = cloud_meta
+        engine = "edge_tts"
+        actual_voice = str(cloud_meta["synthesis_voice_id"])
     elif engine == "azure_speech":
-        from backend.tts_engine import synthesize_phrase_azure_tts
-        text_to_speak, _ = prepare_professional_reading(sample_spoken_in, prepare_meta, protected_terms=protected_prev)
-        ssml_prev_res = apply_pronunciation_rules(text_to_speak, voice_id=voice_id, provider="ssml", include_curated_defaults=True)
-        raw_seg = await asyncio.to_thread(
-            synthesize_phrase_azure_tts,
-            text=text_to_speak,
-            voice=actual_voice,
-            rate_str=rate_str,
-            pitch_str=pitch_str,
-            volume_str=vol_str,
-            ssml_body=ssml_prev_res.get("ssml_text"),
-        )
+        cloud_map = resolve_cloud_voice_mapping(voice_id, prepare_meta)
+        engine = "edge_tts"
+        actual_voice = cloud_map["edge_voice_name"]
+        prepare_meta["engine"] = "edge_tts"
+        prepare_meta["synthesis_voice_id"] = actual_voice
 
     if raw_seg is None:
         if prepare_meta.get("id") == "jay-poetic-ai" and actual_voice == "jay-poetic-ai":

@@ -334,6 +334,34 @@ def _build_rule_table(
                             soft_breath_after=soft_breath,
                         )
 
+    # 2.5: Persistent owner pronunciation_store (Supabase + R2 global overrides, non-mutating on data/pronunciation_fixes.json)
+    try:
+        from backend.pronunciation_store import load_store_entries, normalize_store_locale
+        store_loc = normalize_store_locale("ur-IN" if urdu_voice else ("en-IN" if engine_group == "en-IN" else "hi-IN"))
+        store_bucket = (load_store_entries() or {}).get(store_loc) or {}
+        for s_entry in store_bucket.values():
+            if not isinstance(s_entry, dict):
+                continue
+            s_word = _nfc(s_entry.get("word") or "")
+            s_resp = _nfc(s_entry.get("respelling") or "") or s_word
+            s_ipa = _nfc(s_entry.get("ipa") or "")
+            if not s_word or (not s_resp and not s_ipa):
+                continue
+            if urdu_voice and _is_devanagari(s_resp):
+                continue
+            if engine_group == "en-IN" and (_is_devanagari(s_resp) or _is_urdu_script(s_resp)):
+                continue
+            register(
+                s_word,
+                s_resp,
+                f"owner_store_{store_loc}",
+                2,
+                mode="ipa" if (s_ipa and forced_mode == "ipa") else "nuqta",
+                ipa=s_ipa,
+            )
+    except Exception:
+        pass
+
     # 3: Engine-scoped approved Gemini Coach rules (strictly isolated by engine_group — zero cross-script bleed)
     try:
         from backend.universal_phonetics import load_engine_scoped_fixes

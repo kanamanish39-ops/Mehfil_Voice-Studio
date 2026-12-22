@@ -157,10 +157,17 @@ def calculate_bgm_gain_db(volume_pct: float) -> float:
     """
     if volume_pct <= 0:
         return -80.0
-    import numpy as np
     pcts = [0.0, 5.0, 10.0, 25.0, 45.0, 60.0, 75.0, 90.0, 100.0]
     gains = [-80.0, -25.0, -19.0, -12.5, -7.5, -5.0, -3.2, -1.4, 0.0]
-    return float(np.interp(volume_pct, pcts, gains))
+    v = float(volume_pct)
+    if v >= 100.0:
+        return gains[-1]
+    for idx in range(len(pcts) - 1):
+        if pcts[idx] <= v <= pcts[idx + 1]:
+            span = max(1e-9, pcts[idx + 1] - pcts[idx])
+            frac = (v - pcts[idx]) / span
+            return gains[idx] + frac * (gains[idx + 1] - gains[idx])
+    return gains[-1]
 
 
 def ensure_default_soundscapes(force: bool = False):
@@ -401,16 +408,23 @@ def mix_voice_with_soundscape(
     sr = 44100
     total_samples = int((total_ms / 1000.0) * sr)
 
-    import numpy as np
+    try:
+        import numpy as np
+    except ImportError:
+        np = None  # type: ignore[assignment]
 
-    # Convert BGM to float32 stereo numpy arrays
-    channels = looped_bgm.split_to_mono()
-    left_samples = np.array(channels[0].get_array_of_samples(), dtype=np.float32) / 32768.0
-    right_samples = np.array(channels[1].get_array_of_samples(), dtype=np.float32) / 32768.0
+    if np is not None:
+        channels = looped_bgm.split_to_mono()
+        left_samples = np.array(channels[0].get_array_of_samples(), dtype=np.float32) / 32768.0
+        right_samples = np.array(channels[1].get_array_of_samples(), dtype=np.float32) / 32768.0
 
-    actual_samples = min(len(left_samples), len(right_samples), total_samples)
-    left_samples = left_samples[:actual_samples]
-    right_samples = right_samples[:actual_samples]
+        actual_samples = min(len(left_samples), len(right_samples), total_samples)
+        left_samples = left_samples[:actual_samples]
+        right_samples = right_samples[:actual_samples]
+    else:
+        import array as _arr
+        stereo_i16 = _arr.array("h", looped_bgm.set_frame_rate(sr).set_channels(2).set_sample_width(2).raw_data)
+        actual_samples = min(len(stereo_i16) // 2, total_samples)
 
     # Match BGM level relative to active spoken syllables (not uncalibrated track RMS)
     speech_windows = detect_nonsilent(voice_audio, min_silence_len=120, silence_thresh=-45)
@@ -423,8 +437,17 @@ def mix_voice_with_soundscape(
         voice_active_db = voice_audio.dBFS
     voice_active_db = max(-24.0, min(-8.0, float(voice_active_db if not math.isinf(voice_active_db) else -14.5)))
 
-    bgm_rms = float(np.sqrt(np.mean(0.5 * (left_samples ** 2 + right_samples ** 2)) + 1e-12))
-    bgm_raw_db = max(-32.0, min(-8.0, 20.0 * math.log10(bgm_rms)))
+    if np is not None:
+        bgm_rms = float(np.sqrt(np.mean(0.5 * (left_samples ** 2 + right_samples ** 2)) + 1e-12))
+    else:
+        if actual_samples > 0:
+            step = max(1, (actual_samples * 2) // 8192)
+            sq_sum = sum((float(stereo_i16[i]) / 32768.0) ** 2 for i in range(0, actual_samples * 2, step))
+            cnt = max(1, len(range(0, actual_samples * 2, step)))
+            bgm_rms = math.sqrt(sq_sum / cnt + 1e-12)
+        else:
+            bgm_rms = 0.05
+    bgm_raw_db = max(-32.0, min(-8.0, 20.0 * math.log10(max(1e-6, bgm_rms))))
 
     rel_gain_db = calculate_bgm_gain_db(bgm_volume_pct)
     target_bgm_db = voice_active_db + rel_gain_db
@@ -441,56 +464,70 @@ def mix_voice_with_soundscape(
     ducked_gain_db = base_gain_db - 4.5 if auto_duck else base_gain_db
     ducked_gain = 10.0 ** (ducked_gain_db / 20.0)
 
-    gain_envelope = np.full(actual_samples, base_gain, dtype=np.float32)
-
-    # 10ms control-rate asymmetric envelope smoothing (zero amplitude jumps across short pauses)
     speech_ranges = detect_nonsilent(padded_voice, min_silence_len=180, silence_thresh=-48)
+    frame_ms = 10
+    num_frames = max(2, int(math.ceil(total_ms / frame_ms)) + 1)
+    smoothed_frames = [base_gain] * num_frames
+
     if auto_duck and speech_ranges:
         metadata["auto_ducking_applied"] = True
         metadata["speech_windows_count"] = len(speech_ranges)
-
-        frame_ms = 10
-        num_frames = max(2, int(math.ceil(total_ms / frame_ms)) + 1)
-        target_env = np.full(num_frames, base_gain, dtype=np.float32)
-
+        target_env_list = [base_gain] * num_frames
         for st_ms, end_ms in speech_ranges:
             f_start = max(0, int((st_ms - 55) // frame_ms))
             f_end = min(num_frames, int(math.ceil((end_ms + 90) / frame_ms)) + 1)
-            if f_end > f_start:
-                target_env[f_start:f_end] = ducked_gain
-
-        # Asymmetric attack (90ms dip under speech) & release (240ms warm swell in pauses)
+            for idx in range(f_start, f_end):
+                target_env_list[idx] = ducked_gain
         alpha_atk = 1.0 - math.exp(-0.01 / 0.09)
         alpha_rel = 1.0 - math.exp(-0.01 / 0.24)
-        smoothed = np.empty_like(target_env)
-        cur = float(target_env[0])
+        cur = float(target_env_list[0])
         for idx in range(num_frames):
-            tgt = float(target_env[idx])
+            tgt = float(target_env_list[idx])
             coeff = alpha_atk if tgt < cur else alpha_rel
             cur = cur + coeff * (tgt - cur)
-            smoothed[idx] = cur
+            smoothed_frames[idx] = cur
 
-        frame_x = np.arange(num_frames, dtype=np.float32) * (frame_ms * sr / 1000.0)
-        sample_x = np.arange(actual_samples, dtype=np.float32)
-        gain_envelope = np.interp(sample_x, frame_x, smoothed).astype(np.float32)
+    if np is not None:
+        if auto_duck and speech_ranges:
+            frame_x = np.arange(num_frames, dtype=np.float32) * (frame_ms * sr / 1000.0)
+            sample_x = np.arange(actual_samples, dtype=np.float32)
+            gain_envelope = np.interp(sample_x, frame_x, np.array(smoothed_frames, dtype=np.float32)).astype(np.float32)
+        else:
+            gain_envelope = np.full(actual_samples, base_gain, dtype=np.float32)
 
-    # 3. Intro fade-in (gentle swell at start)
-    in_fade_samples = int((intro_fade_ms / 1000.0) * sr)
-    if in_fade_samples > 0 and actual_samples > in_fade_samples:
-        in_curve = np.linspace(0.0, 1.0, in_fade_samples)
-        gain_envelope[:in_fade_samples] *= in_curve
+        in_fade_samples = int((intro_fade_ms / 1000.0) * sr)
+        if in_fade_samples > 0 and actual_samples > in_fade_samples:
+            gain_envelope[:in_fade_samples] *= np.linspace(0.0, 1.0, in_fade_samples)
 
-    # 4. Outro fade-out (warm musical decay)
-    out_fade_samples = int((outro_fade_ms / 1000.0) * sr)
-    if out_fade_samples > 0 and actual_samples > out_fade_samples:
-        out_curve = np.linspace(1.0, 0.0, out_fade_samples)
-        gain_envelope[-out_fade_samples:] *= out_curve
+        out_fade_samples = int((outro_fade_ms / 1000.0) * sr)
+        if out_fade_samples > 0 and actual_samples > out_fade_samples:
+            gain_envelope[-out_fade_samples:] *= np.linspace(1.0, 0.0, out_fade_samples)
 
-    # Apply gain envelope to stereo soundscape
-    ducked_left = left_samples * gain_envelope
-    ducked_right = right_samples * gain_envelope
-
-    ducked_bgm_segment = _numpy_to_audiosegment(ducked_left, ducked_right, sr)
+        ducked_left = left_samples * gain_envelope
+        ducked_right = right_samples * gain_envelope
+        ducked_bgm_segment = _numpy_to_audiosegment(ducked_left, ducked_right, sr)
+    else:
+        import array as _arr
+        in_fade_samples = max(0, int((intro_fade_ms / 1000.0) * sr))
+        out_fade_samples = max(0, int((outro_fade_ms / 1000.0) * sr))
+        samples_per_frame = max(1, int(frame_ms * sr / 1000.0))
+        out_i16 = _arr.array("h", [0] * (actual_samples * 2))
+        for i in range(actual_samples):
+            f_idx = min(num_frames - 1, i // samples_per_frame)
+            g = smoothed_frames[f_idx]
+            if in_fade_samples > 0 and i < in_fade_samples:
+                g *= (i / float(in_fade_samples))
+            if out_fade_samples > 0 and i >= actual_samples - out_fade_samples:
+                g *= max(0.0, (actual_samples - i) / float(out_fade_samples))
+            l_val = (stereo_i16[2 * i] / 32768.0) * g
+            r_val = (stereo_i16[2 * i + 1] / 32768.0) * g
+            if abs(l_val) > 0.90:
+                l_val = math.copysign(0.90 + 0.08 * math.tanh((abs(l_val) - 0.90) / 0.18), l_val)
+            if abs(r_val) > 0.90:
+                r_val = math.copysign(0.90 + 0.08 * math.tanh((abs(r_val) - 0.90) / 0.18), r_val)
+            out_i16[2 * i] = max(-32767, min(32767, int(round(l_val * 32767.0))))
+            out_i16[2 * i + 1] = max(-32767, min(32767, int(round(r_val * 32767.0))))
+        ducked_bgm_segment = AudioSegment(out_i16.tobytes(), frame_rate=sr, sample_width=2, channels=2)
 
     # Overlay padded voice over ducked soundscape
     mixed_audio = padded_voice.overlay(ducked_bgm_segment)

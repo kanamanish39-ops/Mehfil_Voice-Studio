@@ -423,6 +423,13 @@
     if (fbChk && !fbReady) fbChk.checked = false;
 
     updateSubmitButtonLabel();
+
+    window.MehfilAuthState = {
+      authenticated: Boolean(authState.authenticated),
+      isOwner: Boolean(authState.isOwner),
+      user: authState.user || null,
+    };
+    document.dispatchEvent(new CustomEvent("mehfil:authchange", { detail: window.MehfilAuthState }));
   }
 
   async function refreshAuthStatus() {
