@@ -946,9 +946,73 @@ DEFAULT_USER_PREFERENCES: Dict[str, Any] = {
     "soundscape_id": "khamoshi",
     "soundscape_volume": 45,
     "aspect_ratio": "9:16",
+    "favorites": [],
 }
 
 _VALID_PREF_RATIOS = frozenset({"9:16", "3:4", "16:9", "1:1"})
+MAX_USER_FAVORITE_SLOTS = 2
+
+
+def _default_user_preferences() -> Dict[str, Any]:
+    return {
+        "voice_id": DEFAULT_USER_PREFERENCES["voice_id"],
+        "pitch_hz": DEFAULT_USER_PREFERENCES["pitch_hz"],
+        "tempo": DEFAULT_USER_PREFERENCES["tempo"],
+        "soundscape_id": DEFAULT_USER_PREFERENCES["soundscape_id"],
+        "soundscape_volume": DEFAULT_USER_PREFERENCES["soundscape_volume"],
+        "aspect_ratio": DEFAULT_USER_PREFERENCES["aspect_ratio"],
+        "favorites": [],
+    }
+
+
+def clamp_user_favorites(raw: Any) -> List[Dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    out: List[Dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for idx, entry in enumerate(raw):
+        if not isinstance(entry, dict):
+            continue
+        vid = str(entry.get("voice_id") or DEFAULT_USER_PREFERENCES["voice_id"]).strip()[:80] or DEFAULT_USER_PREFERENCES["voice_id"]
+        vlabel = str(entry.get("voice_label") or vid).strip()[:60] or vid
+        try:
+            pitch_hz = max(-6, min(6, int(round(float(entry.get("pitch_hz", 0))))))
+        except Exception:
+            pitch_hz = 0
+        try:
+            tempo = round(max(0.80, min(1.20, float(entry.get("tempo", 0.96)))), 2)
+        except Exception:
+            tempo = 0.96
+        sid = str(entry.get("soundscape_id") or "khamoshi").strip()[:64] or "khamoshi"
+        try:
+            vol = max(0, min(100, int(round(float(entry.get("soundscape_volume", 45))))))
+        except Exception:
+            vol = 45
+        ratio = str(entry.get("aspect_ratio") or "9:16").strip()
+        if ratio not in _VALID_PREF_RATIOS:
+            ratio = "9:16"
+        slot_id = str(entry.get("id") or f"fav_{idx + 1}_{uuid.uuid4().hex[:6]}").strip()[:48]
+        if not slot_id or slot_id in seen_ids:
+            slot_id = f"fav_{idx + 1}_{uuid.uuid4().hex[:6]}"
+        seen_ids.add(slot_id)
+        p_sign = f"+{pitch_hz}" if pitch_hz >= 0 else f"{pitch_hz}"
+        default_name = f"{vlabel} · {p_sign} Hz · {tempo:.2f}x"
+        name = str(entry.get("name") or default_name).strip()[:64] or default_name
+        out.append({
+            "id": slot_id,
+            "name": name,
+            "voice_id": vid,
+            "voice_label": vlabel,
+            "pitch_hz": pitch_hz,
+            "tempo": tempo,
+            "soundscape_id": sid,
+            "soundscape_volume": vol,
+            "aspect_ratio": ratio,
+            "updated_at": str(entry.get("updated_at") or _now_iso())[:48],
+        })
+        if len(out) >= MAX_USER_FAVORITE_SLOTS:
+            break
+    return out
 
 
 def clamp_user_preferences(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -970,6 +1034,7 @@ def clamp_user_preferences(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     ratio = str(src.get("aspect_ratio") or DEFAULT_USER_PREFERENCES["aspect_ratio"]).strip()
     if ratio not in _VALID_PREF_RATIOS:
         ratio = DEFAULT_USER_PREFERENCES["aspect_ratio"]
+    favorites = clamp_user_favorites(src.get("favorites"))
     return {
         "voice_id": voice_id,
         "pitch_hz": pitch_hz,
@@ -977,6 +1042,7 @@ def clamp_user_preferences(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "soundscape_id": soundscape_id,
         "soundscape_volume": soundscape_volume,
         "aspect_ratio": ratio,
+        "favorites": favorites,
     }
 
 
@@ -985,9 +1051,9 @@ def _prefs_script_id(user_id: str) -> str:
 
 
 def get_user_preferences(user_id: str) -> Dict[str, Any]:
-    """Loads caller preferences from Supabase (`user_preferences` -> `saved_scripts` fallback -> local)."""
+    """Loads caller preferences + 2-slot favorites from Supabase (`user_preferences` -> `saved_scripts` -> local)."""
     if not user_id:
-        return dict(DEFAULT_USER_PREFERENCES)
+        return _default_user_preferences()
 
     if not is_supabase_configured():
         with _LOCAL_STORE_LOCK:
@@ -995,7 +1061,7 @@ def get_user_preferences(user_id: str) -> Dict[str, Any]:
             row = (store.get("user_preferences") or {}).get(user_id)
             return clamp_user_preferences(row)
 
-    # 1. Try dedicated `user_preferences` table if present
+    # 1. Try dedicated `user_preferences` table if present AND supports favorites
     pref_url = f"{_supabase_base_url()}/rest/v1/user_preferences"
     try:
         resp = requests.get(
@@ -1006,9 +1072,8 @@ def get_user_preferences(user_id: str) -> Dict[str, Any]:
         )
         if resp.status_code == 200 and resp.content:
             rows = resp.json() or []
-            if rows and isinstance(rows[0], dict):
+            if rows and isinstance(rows[0], dict) and "favorites" in rows[0]:
                 return clamp_user_preferences(rows[0])
-            return dict(DEFAULT_USER_PREFERENCES)
     except Exception:
         pass
 
@@ -1038,7 +1103,7 @@ def get_user_preferences(user_id: str) -> Dict[str, Any]:
                         return clamp_user_preferences(parsed)
                 except Exception:
                     pass
-        return dict(DEFAULT_USER_PREFERENCES)
+        return _default_user_preferences()
 
 
 def save_user_preferences(user_id: str, prefs: Dict[str, Any]) -> Dict[str, Any]:
@@ -1056,7 +1121,7 @@ def save_user_preferences(user_id: str, prefs: Dict[str, Any]) -> Dict[str, Any]
             _save_local_store(store)
         return {**clean, "updated_at": now, "storage": "local_hybrid"}
 
-    # 1. Try dedicated `user_preferences` table
+    # 1. Try dedicated `user_preferences` table (fallback if `favorites` column missing)
     pref_url = f"{_supabase_base_url()}/rest/v1/user_preferences"
     try:
         resp = requests.post(
@@ -1069,7 +1134,8 @@ def save_user_preferences(user_id: str, prefs: Dict[str, Any]) -> Dict[str, Any]
         if resp.status_code < 400:
             rows = resp.json() or []
             row = rows[0] if rows and isinstance(rows[0], dict) else clean
-            return {**clamp_user_preferences(row), "updated_at": row.get("updated_at") or now, "storage": "supabase_table"}
+            if "favorites" in row:
+                return {**clamp_user_preferences(row), "updated_at": row.get("updated_at") or now, "storage": "supabase_table"}
     except Exception:
         pass
 

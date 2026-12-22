@@ -849,27 +849,62 @@
     </form>
   </dialog>
 
-  <!-- Saved Favorites Inspector Dialog -->
+  <!-- Saved Favorites Inspector Dialog (2 Custom Studio Preset Slots) -->
   <dialog id="favoritesDialog" closedby="any" aria-labelledby="favoritesDialogTitle"
-    class="m-auto w-[calc(100%-1.5rem)] max-w-lg rounded-2xl border border-[#C49B63] bg-[#FAF1DF] p-0 shadow-2xl">
-    <div class="p-4 sm:p-5 space-y-3 text-[#2B1B11]">
-      <div class="flex items-center justify-between pb-2 border-b border-[#C9A370] gap-2">
+    class="favorites-dialog m-auto w-[calc(100%-1.5rem)] max-w-lg rounded-2xl p-0 shadow-2xl">
+    <div class="fav-dialog-shell p-4 sm:p-5 space-y-3">
+      <div class="fav-dialog-header flex items-center justify-between pb-2.5 gap-2 flex-wrap">
         <div class="flex items-center gap-2 min-w-0">
           <h2 id="favoritesDialogTitle" class="text-sm font-bold font-serif-brand flex items-center gap-1.5 truncate">
-            <span class="text-[#AE7228]">★</span> <span data-i18n="favoritesDialogTitle">Saved Studio Favorites</span>
+            <span class="fav-star-accent" aria-hidden="true">★</span>
+            <span data-i18n="favoritesDialogTitle">Saved Studio Favorites</span>
           </h2>
-          <span id="favoritesDialogCountBadge" class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#F4E6CC] border border-[#C9A370] text-[#8C3515]">0 Saved</span>
+          <span id="favoritesDialogCountBadge" class="fav-count-pill text-[10px] font-mono font-bold px-2 py-0.5 rounded shrink-0">0 / 2 Saved</span>
         </div>
-        <button type="button" onclick="closeFavoritesDialog()" aria-label="Close Saved Favorites Dialog" class="px-2 py-1 rounded-lg bg-[#F4E6CC] text-[#785D46] text-xs font-mono cursor-pointer shrink-0">✕</button>
+        <div class="flex items-center gap-1.5 shrink-0 flex-wrap">
+          <button type="button" id="favoritesSaveCurrentBtn" onclick="openSaveCurrentFavoriteFlow()" data-i18n="saveCurrentFavBtn"
+            title="Save current Voice, Pitch, Tempo &amp; BGM into a favorite slot"
+            class="fav-action-btn fav-action-btn--primary text-[11px] font-mono font-bold px-2.5 py-1 rounded-lg cursor-pointer">
+            + Save Current
+          </button>
+          <button type="button" id="favoritesResetStudioBtn" onclick="resetControlsFromFavorites()" data-i18n="resetStudioFavBtn"
+            title="Reset active Voice, Pitch, Tempo &amp; Soundscape back to clean defaults"
+            class="fav-action-btn text-[11px] font-mono font-semibold px-2.5 py-1 rounded-lg cursor-pointer">
+            ↺ Reset
+          </button>
+          <button type="button" id="favoritesHeaderCloseBtn" onclick="closeFavoritesDialog()" aria-label="Close Saved Favorites Dialog"
+            class="fav-icon-close-btn px-2 py-1 rounded-lg text-xs font-mono cursor-pointer shrink-0">✕</button>
+        </div>
       </div>
-      <p data-i18n="favoritesDialogDesc" class="text-[11px] text-[#785D46] font-mono">One ★ Favorite per category (Background Soundscape, Voice &amp; Engine).</p>
-      <div id="favoritesDialogBody" class="max-h-[58dvh] overflow-y-auto custom-scrollbar space-y-3 pr-1"></div>
-      <div class="flex items-center justify-between gap-2 pt-2.5 border-t border-[#C9A370] flex-wrap">
+
+      <p data-i18n="favoritesDialogDesc" class="fav-dialog-desc text-[11px] font-mono leading-relaxed">
+        Save up to 2 custom Studio Presets (Voice, Pitch, Speed &amp; BGM) and switch in 1 click.
+      </p>
+
+      <div id="favoritesReplaceBar" class="fav-replace-bar hidden rounded-xl p-2.5 space-y-2" role="region" aria-label="Choose a slot to replace">
+        <p id="favoritesReplaceHint" class="text-[11px] font-mono font-semibold">Both slots (2 / 2) are filled. Choose which slot to replace with your current settings:</p>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <button type="button" id="favoritesReplaceSlot0Btn" onclick="saveCurrentAsFavorite(0)"
+            class="fav-action-btn fav-action-btn--primary text-[11px] font-mono font-semibold px-2.5 py-1 rounded-lg cursor-pointer">
+            Replace Slot 1
+          </button>
+          <button type="button" id="favoritesReplaceSlot1Btn" onclick="saveCurrentAsFavorite(1)"
+            class="fav-action-btn fav-action-btn--primary text-[11px] font-mono font-semibold px-2.5 py-1 rounded-lg cursor-pointer">
+            Replace Slot 2
+          </button>
+          <button type="button" id="favoritesReplaceCancelBtn" onclick="dismissFavoritesReplacePrompt()"
+            class="fav-action-btn text-[11px] font-mono px-2.5 py-1 rounded-lg cursor-pointer">
+            Cancel
+          </button>
+        </div>
+      </div>
+
+      <div id="favoritesDialogBody" class="max-h-[54dvh] overflow-y-auto custom-scrollbar space-y-2.5 pr-1"></div>
+
+      <div class="fav-dialog-footer flex items-center justify-between gap-2 pt-2.5 flex-wrap">
         <button type="button" id="favoritesClearAllBtn" onclick="clearAllFavorites()" data-i18n="clearAllBtn"
-          class="px-2.5 py-1.5 rounded-lg bg-[#F4E6CC] border border-[#C9A370] hover:border-red-500/60 text-xs font-mono text-red-700 hover:bg-red-50 cursor-pointer">Clear All</button>
+          class="fav-action-btn fav-action-btn--danger px-2.5 py-1.5 rounded-lg text-xs font-mono cursor-pointer">Clear Saved</button>
         <div class="flex items-center gap-2">
-          <button type="button" id="favoritesApplyAllBtn" onclick="applyAllFavoritesFromDialog()" data-i18n="applyTopPicksBtn"
-            class="px-3 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#AE7228]/50 text-xs font-mono font-semibold text-[#AE7228] hover:bg-[#F4E6CC] cursor-pointer">Apply Top Picks</button>
           <button type="button" id="favoritesDialogCloseBtn" onclick="closeFavoritesDialog()" autofocus data-i18n="closeBtn"
             class="btn-amber-hero px-4 py-1.5 rounded-lg text-xs font-bold font-serif-brand cursor-pointer">Close</button>
         </div>

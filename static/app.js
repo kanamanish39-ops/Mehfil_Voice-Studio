@@ -157,8 +157,10 @@ const UI_COPY = {
     filterHinglish: "Hinglish",
     stageModalTitle: "🎙️ Master Recitation Stage (Ready)",
     favoritesDialogTitle: "Saved Studio Favorites",
-    favoritesDialogDesc: "One ★ Favorite per category (Background Soundscape, Voice & Engine).",
-    clearAllBtn: "Clear All",
+    favoritesDialogDesc: "Save up to 2 custom Studio Presets (Voice, Pitch, Speed & BGM) and switch in 1 click.",
+    saveCurrentFavBtn: "+ Save Current",
+    resetStudioFavBtn: "↺ Reset",
+    clearAllBtn: "Clear Saved",
     applyTopPicksBtn: "Apply Top Picks",
     closeBtn: "Close",
     hinglishIdleBadge: "Hinglish → हिंदी / اردو",
@@ -233,8 +235,10 @@ const UI_COPY = {
     filterHinglish: "हिंग्लिश",
     stageModalTitle: "🎙️ सस्वर पाठ मंच (शायरी तैयार है)",
     favoritesDialogTitle: "सहेजे गए पसंदीदा",
-    favoritesDialogDesc: "प्रत्येक श्रेणी (संगीत, आवाज़) में एक ★ पसंदीदा सहेजा जाता है।",
-    clearAllBtn: "सभी हटाएँ",
+    favoritesDialogDesc: "अधिकतम 2 कस्टम स्टूडियो प्रीसेट (Voice, पिच, गति व BGM) सहेजें और 1 क्लिक में बदलें।",
+    saveCurrentFavBtn: "+ वर्तमान सहेजें",
+    resetStudioFavBtn: "↺ रीसेट",
+    clearAllBtn: "सहेजे हटाएँ",
     applyTopPicksBtn: "पसंदीदा लागू करें",
     closeBtn: "बंद करें",
     hinglishIdleBadge: "हिंग्लिश → हिंदी / اردو",
@@ -718,9 +722,10 @@ let voiceGenderFilter = "all";   // 'all', 'male', 'female'
 let voiceLangFilter = "all";     // 'all', 'hindi', 'urdu', 'hinglish'
 let voiceMyPicksOnly = false;    // boolean toggle
 
-// Persistent 2-Pillar Single-Select Favorites State (max 1 favorite per category)
+// Persistent Favorites & 2-Slot Studio Preset State
 let mehfil_fav_voices = [];
 let mehfil_fav_bgms = [];
+let studioFavorites = [];
 let soundscapeFavFilterActive = false;
 let favToastTimer = null;
 let jayProfileCache = null;
@@ -736,6 +741,8 @@ let isSoundscapeTesting = false;
 
 // Initialize
 const STUDIO_PREFS_STORAGE_KEY = "mehfil_user_preferences_v1";
+const STUDIO_FAVORITES_STORAGE_KEY = "mehfil_studio_favorites_v1";
+const MAX_STUDIO_FAVORITE_SLOTS = 2;
 const DEFAULT_STUDIO_PREFS = Object.freeze({
   voice_id: "hi-IN-SwaraNeural",
   pitch_hz: 0,
@@ -745,7 +752,94 @@ const DEFAULT_STUDIO_PREFS = Object.freeze({
   aspect_ratio: "9:16",
 });
 let _prefsSaveTimer = null;
+let _suppressPrefsSave = false;
 let _currentAspectRatio = "9:16";
+let _favoritesReplacePromptOpen = false;
+let _editingFavoriteSlotId = null;
+
+function _resolveFavoriteVoiceLabel(voiceId, fallbackLabel = "") {
+  const vid = String(voiceId || "").trim();
+  let raw = "";
+  if (Array.isArray(allVoices) && allVoices.length > 0) {
+    const found = allVoices.find(v => v.id === vid);
+    if (found) {
+      raw = String(found.short_name || found.name || vid).trim();
+    }
+  }
+  if (!raw) {
+    const quickSel = document.getElementById("voiceQuickSelect");
+    if (quickSel) {
+      const opt = Array.from(quickSel.options || []).find(o => o.value === vid);
+      if (opt && opt.textContent) raw = opt.textContent.trim();
+    }
+  }
+  const source = raw || String(fallbackLabel || vid || DEFAULT_STUDIO_PREFS.voice_id).trim();
+  return source.split("—")[0].split("(")[0].trim() || vid || DEFAULT_STUDIO_PREFS.voice_id;
+}
+
+function _resolveFavoriteBgmLabel(bgmId, fallbackLabel = "") {
+  const bid = String(bgmId || "").trim();
+  if (typeof SOUNDSCAPES !== "undefined" && Array.isArray(SOUNDSCAPES)) {
+    const found = SOUNDSCAPES.find(s => s.id === bid);
+    if (found) return String(found.title || bid).trim();
+  }
+  return String(fallbackLabel || bid || "khamoshi").trim();
+}
+
+function _normalizeStudioFavorite(item, idx = 0) {
+  if (!item || typeof item !== "object") return null;
+  const voiceId = String(item.voice_id || DEFAULT_STUDIO_PREFS.voice_id).trim() || DEFAULT_STUDIO_PREFS.voice_id;
+  const pitchHz = clampPitchHz(item.pitch_hz ?? 0);
+  const tempo = clampTempo(item.tempo ?? TEMPO_DEFAULT);
+  const prof = getPitchDeliveryProfile(pitchHz, voiceId, tempo);
+  const rawBgm = String(item.soundscape_id || DEFAULT_STUDIO_PREFS.soundscape_id).trim() || DEFAULT_STUDIO_PREFS.soundscape_id;
+  const validBgm = (typeof SOUNDSCAPES !== "undefined" && Array.isArray(SOUNDSCAPES) && SOUNDSCAPES.some(s => s.id === rawBgm))
+    ? rawBgm
+    : DEFAULT_STUDIO_PREFS.soundscape_id;
+  const parsedVol = parseInt(item.soundscape_volume ?? DEFAULT_STUDIO_PREFS.soundscape_volume, 10);
+  const vol = Number.isNaN(parsedVol) ? DEFAULT_STUDIO_PREFS.soundscape_volume : Math.max(0, Math.min(100, parsedVol));
+  const rawRatio = String(item.aspect_ratio || "9:16").trim();
+  const ratio = ["9:16", "3:4", "16:9", "1:1"].includes(rawRatio) ? rawRatio : "9:16";
+  const voiceLabel = _resolveFavoriteVoiceLabel(voiceId, item.voice_label || "");
+  const bgmLabel = _resolveFavoriteBgmLabel(validBgm, item.soundscape_label || "");
+  const styleLabel = String(item.style_label || prof.style_label || "").trim();
+  const pitchStr = pitchHz >= 0 ? `+${pitchHz} Hz` : `${pitchHz} Hz`;
+  const defaultName = `${voiceLabel} · ${pitchStr} · ${tempo.toFixed(2)}x`;
+  const cleanName = String(item.name || "").trim().slice(0, 64) || defaultName;
+  const cleanId = String(item.id || "").trim().slice(0, 64) || `fav-${idx + 1}-${Date.now()}`;
+  return {
+    id: cleanId,
+    name: cleanName,
+    voice_id: voiceId,
+    voice_label: voiceLabel,
+    pitch_hz: pitchHz,
+    style_label: styleLabel,
+    tempo,
+    soundscape_id: validBgm,
+    soundscape_label: bgmLabel,
+    soundscape_volume: vol,
+    aspect_ratio: ratio,
+    updated_at: Number(item.updated_at) || Date.now(),
+  };
+}
+
+function _clampStudioFavorites(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seenIds = new Set();
+  for (let i = 0; i < list.length && out.length < MAX_STUDIO_FAVORITE_SLOTS; i++) {
+    const norm = _normalizeStudioFavorite(list[i], i);
+    if (!norm) continue;
+    let id = norm.id;
+    while (seenIds.has(id)) {
+      id = `${norm.id}-${out.length + 1}`;
+    }
+    norm.id = id;
+    seenIds.add(id);
+    out.push(norm);
+  }
+  return out;
+}
 
 function getPreferredAspectRatio() {
   return ["9:16", "3:4", "16:9", "1:1"].includes(_currentAspectRatio) ? _currentAspectRatio : "9:16";
@@ -763,57 +857,154 @@ function setPreferredAspectRatio(ratio, { save = true } = {}) {
   return next;
 }
 
-function _collectStudioPreferences() {
-  const pit = clampPitchHz(document.getElementById("pitchSlider")?.value ?? 0);
-  const spd = clampTempo(document.getElementById("speedSlider")?.value ?? TEMPO_DEFAULT);
-  const bgm = document.getElementById("soundscapeSelect")?.value || "khamoshi";
-  const vol = getSelectedSoundscapeVolume();
+function getCurrentStudioPreset() {
+  const voiceEl = document.getElementById("voiceQuickSelect");
+  const voiceId = String(selectedVoiceId || voiceEl?.value || DEFAULT_STUDIO_PREFS.voice_id).trim() || DEFAULT_STUDIO_PREFS.voice_id;
+  const voiceLabel = _resolveFavoriteVoiceLabel(voiceId, voiceEl?.selectedOptions?.[0]?.textContent?.trim() || "");
+  const pitchHz = clampPitchHz(document.getElementById("pitchSlider")?.value ?? 0);
+  const tempo = clampTempo(document.getElementById("speedSlider")?.value ?? TEMPO_DEFAULT);
+  const profile = getPitchDeliveryProfile(pitchHz, voiceId, tempo);
+  const bgmRaw = String(document.getElementById("soundscapeSelect")?.value || DEFAULT_STUDIO_PREFS.soundscape_id).trim() || DEFAULT_STUDIO_PREFS.soundscape_id;
+  const soundscapeId = (typeof SOUNDSCAPES !== "undefined" && Array.isArray(SOUNDSCAPES) && SOUNDSCAPES.some(s => s.id === bgmRaw))
+    ? bgmRaw
+    : DEFAULT_STUDIO_PREFS.soundscape_id;
+  const soundscapeLabel = _resolveFavoriteBgmLabel(soundscapeId);
+  const soundscapeVolume = getSelectedSoundscapeVolume();
+  const aspectRatio = getPreferredAspectRatio();
+  const pitchStr = pitchHz >= 0 ? `+${pitchHz} Hz` : `${pitchHz} Hz`;
   return {
-    voice_id: selectedVoiceId || DEFAULT_STUDIO_PREFS.voice_id,
-    pitch_hz: pit,
-    tempo: spd,
-    soundscape_id: bgm,
-    soundscape_volume: vol,
-    aspect_ratio: getPreferredAspectRatio(),
+    voice_id: voiceId,
+    voice_label: voiceLabel,
+    pitch_hz: pitchHz,
+    style_label: profile.style_label,
+    tempo,
+    soundscape_id: soundscapeId,
+    soundscape_label: soundscapeLabel,
+    soundscape_volume: soundscapeVolume,
+    aspect_ratio: aspectRatio,
+    name: `${voiceLabel} · ${pitchStr} · ${tempo.toFixed(2)}x`,
+  };
+}
+
+function applyStudioPreset(preset, opts = {}) {
+  if (!preset || typeof preset !== "object") return;
+  const { save = true, aspectRatio = true } = opts;
+  const voiceId = String(preset.voice_id || DEFAULT_STUDIO_PREFS.voice_id).trim() || DEFAULT_STUDIO_PREFS.voice_id;
+  const pitchHz = clampPitchHz(preset.pitch_hz ?? 0);
+  const tempo = clampTempo(preset.tempo ?? TEMPO_DEFAULT);
+  const rawBgm = String(preset.soundscape_id || DEFAULT_STUDIO_PREFS.soundscape_id).trim() || DEFAULT_STUDIO_PREFS.soundscape_id;
+  const soundscapeId = (typeof SOUNDSCAPES !== "undefined" && Array.isArray(SOUNDSCAPES) && SOUNDSCAPES.some(s => s.id === rawBgm))
+    ? rawBgm
+    : DEFAULT_STUDIO_PREFS.soundscape_id;
+  const parsedVol = parseInt(preset.soundscape_volume ?? DEFAULT_STUDIO_PREFS.soundscape_volume, 10);
+  const soundscapeVolume = Number.isNaN(parsedVol) ? DEFAULT_STUDIO_PREFS.soundscape_volume : Math.max(0, Math.min(100, parsedVol));
+
+  _suppressPrefsSave = true;
+  try {
+    // Keep auto-match inactive while writing Voice/Pitch so saved tempo is never clobbered
+    isAutoMatchTempoEnabled = false;
+    try { localStorage.setItem("mehfil_auto_match_tempo", "false"); } catch {}
+
+    selectedVoiceId = voiceId;
+    const quickSel = document.getElementById("voiceQuickSelect");
+    if (quickSel) {
+      if (Array.from(quickSel.options || []).some(o => o.value === voiceId)) {
+        quickSel.value = voiceId;
+        quickSel.dispatchEvent(new Event("change", { bubbles: true }));
+      } else {
+        syncQuickVoiceDropdown();
+        renderVoiceCards();
+      }
+    } else {
+      renderVoiceCards();
+    }
+
+    const pitchEl = document.getElementById("pitchSlider");
+    if (pitchEl) {
+      pitchEl.value = String(pitchHz);
+      pitchEl.dispatchEvent(new Event("input", { bubbles: true }));
+    } else {
+      try { localStorage.setItem("mehfil_pitch_hz", String(pitchHz)); } catch {}
+    }
+
+    const speedEl = document.getElementById("speedSlider");
+    if (speedEl) {
+      speedEl.value = tempo.toFixed(2);
+      speedEl.dispatchEvent(new Event("input", { bubbles: true }));
+    } else {
+      try { localStorage.setItem("mehfil_tempo", tempo.toFixed(2)); } catch {}
+    }
+
+    const prof = getPitchDeliveryProfile(pitchHz, selectedVoiceId, tempo);
+    const nextAutoMatch = (typeof opts.autoMatch === "boolean")
+      ? opts.autoMatch
+      : (Math.abs(tempo - prof.recommended_tempo) < 0.005);
+    isAutoMatchTempoEnabled = nextAutoMatch;
+    try { localStorage.setItem("mehfil_auto_match_tempo", nextAutoMatch ? "true" : "false"); } catch {}
+
+    const bgmSel = document.getElementById("soundscapeSelect");
+    if (bgmSel) {
+      bgmSel.value = soundscapeId;
+      bgmSel.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    const volEl = document.getElementById("soundscapeVolumeSlider");
+    if (volEl) {
+      volEl.value = String(soundscapeVolume);
+      volEl.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+
+    if (aspectRatio && preset.aspect_ratio) {
+      setPreferredAspectRatio(preset.aspect_ratio, { save: false });
+    }
+
+    updateSpeedPitchBadges();
+    updateSoundscapeVolumeBadge();
+    renderSoundscapePills();
+    document.querySelectorAll('input[type="range"]').forEach((el) => syncSliderVisual(el));
+  } finally {
+    _suppressPrefsSave = false;
+  }
+
+  if (save) {
+    scheduleSaveUserPreferences();
+  }
+  updateFavoritesBadges();
+  const dlg = document.getElementById("favoritesDialog");
+  if (dlg && dlg.open) renderFavoritesDialog();
+}
+
+function _collectStudioPreferences() {
+  const cur = getCurrentStudioPreset();
+  return {
+    voice_id: cur.voice_id,
+    pitch_hz: cur.pitch_hz,
+    tempo: cur.tempo,
+    soundscape_id: cur.soundscape_id,
+    soundscape_volume: cur.soundscape_volume,
+    aspect_ratio: cur.aspect_ratio,
+    favorites: _clampStudioFavorites(studioFavorites),
   };
 }
 
 function _applyStudioPreferences(prefs) {
   if (!prefs || typeof prefs !== "object") return;
-  const pit = clampPitchHz(prefs.pitch_hz ?? 0);
-  const spd = clampTempo(prefs.tempo ?? TEMPO_DEFAULT);
-  const pitEl = document.getElementById("pitchSlider");
-  const spdEl = document.getElementById("speedSlider");
-  if (pitEl) pitEl.value = String(pit);
-  if (spdEl) spdEl.value = spd.toFixed(2);
-  try {
-    localStorage.setItem("mehfil_pitch_hz", String(pit));
-    localStorage.setItem("mehfil_tempo", spd.toFixed(2));
-  } catch {}
-
-  if (prefs.voice_id && typeof prefs.voice_id === "string") {
-    selectedVoiceId = prefs.voice_id;
-    syncQuickVoiceDropdown();
-    renderVoiceCards();
+  if (Array.isArray(prefs.favorites)) {
+    const incomingFavs = _clampStudioFavorites(prefs.favorites);
+    if (studioFavorites.length === 0 && incomingFavs.length > 0) {
+      studioFavorites = incomingFavs;
+      saveStudioFavoritesLocal();
+    }
   }
-  const bgmSel = document.getElementById("soundscapeSelect");
-  if (bgmSel && prefs.soundscape_id) {
-    bgmSel.value = prefs.soundscape_id;
-    onSoundscapeChange();
-  }
-  const volEl = document.getElementById("soundscapeVolumeSlider");
-  if (volEl && prefs.soundscape_volume !== undefined && prefs.soundscape_volume !== null) {
-    const clampedVol = Math.max(0, Math.min(100, parseInt(prefs.soundscape_volume, 10) || 45));
-    volEl.value = String(clampedVol);
-    updateSoundscapeVolumeBadge();
-  }
-  if (prefs.aspect_ratio) {
-    setPreferredAspectRatio(prefs.aspect_ratio, { save: false });
-  }
-  updateSpeedPitchBadges();
+  applyStudioPreset(prefs, {
+    save: false,
+    aspectRatio: Boolean(prefs.aspect_ratio),
+    autoMatch: undefined,
+  });
 }
 
 function scheduleSaveUserPreferences() {
+  if (_suppressPrefsSave) return;
   const snap = _collectStudioPreferences();
   try {
     localStorage.setItem(STUDIO_PREFS_STORAGE_KEY, JSON.stringify(snap));
@@ -850,29 +1041,44 @@ async function loadSavedUserPreferences() {
     });
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
-      if (data && data.success && data.preferences && !appliedLocal) {
-        _applyStudioPreferences(data.preferences);
-        try {
-          localStorage.setItem(STUDIO_PREFS_STORAGE_KEY, JSON.stringify(data.preferences));
-        } catch {}
+      if (data && data.success) {
+        const remoteFavs = _clampStudioFavorites(
+          Array.isArray(data.favorites) ? data.favorites : data.preferences?.favorites
+        );
+        if (studioFavorites.length === 0 && remoteFavs.length > 0) {
+          studioFavorites = remoteFavs;
+          saveStudioFavoritesLocal();
+          const dlg = document.getElementById("favoritesDialog");
+          if (dlg && dlg.open) renderFavoritesDialog();
+        } else if (studioFavorites.length > 0 && remoteFavs.length === 0) {
+          scheduleSaveUserPreferences();
+        }
+
+        if (data.preferences && !appliedLocal) {
+          _applyStudioPreferences(data.preferences);
+          try {
+            localStorage.setItem(
+              STUDIO_PREFS_STORAGE_KEY,
+              JSON.stringify({ ...data.preferences, favorites: _clampStudioFavorites(studioFavorites) })
+            );
+          } catch {}
+        }
       }
     }
   } catch {}
 }
 
 function resetStudioDefaults() {
-  isAutoMatchTempoEnabled = true;
-  try {
-    localStorage.setItem("mehfil_auto_match_tempo", "true");
-    localStorage.removeItem(STUDIO_PREFS_STORAGE_KEY);
-  } catch {}
-  _applyStudioPreferences(DEFAULT_STUDIO_PREFS);
-  scheduleSaveUserPreferences();
+  _favoritesReplacePromptOpen = false;
+  _editingFavoriteSlotId = null;
+  applyStudioPreset(DEFAULT_STUDIO_PREFS, { save: true, aspectRatio: true, autoMatch: true });
   showFavToast("Studio voice, pitch, tempo & BGM reset to defaults.", true);
 }
 
 window.MehfilPreferences = {
   get: _collectStudioPreferences,
+  getCurrentPreset: getCurrentStudioPreset,
+  applyPreset: applyStudioPreset,
   apply: _applyStudioPreferences,
   scheduleSave: scheduleSaveUserPreferences,
   getAspectRatio: getPreferredAspectRatio,
@@ -1027,28 +1233,76 @@ function toggleSingleFavorite(category, itemId, e) {
 // =============================================================================
 // Persistent Favorites Manager (localStorage — 1 Favorite Per Category)
 // =============================================================================
+function saveStudioFavoritesLocal() {
+  studioFavorites = _clampStudioFavorites(studioFavorites);
+  try {
+    localStorage.setItem(STUDIO_FAVORITES_STORAGE_KEY, JSON.stringify(studioFavorites));
+  } catch (e) {
+    console.warn("Could not save studio preset favorites:", e);
+  }
+  updateFavoritesBadges();
+}
+
 function initFavoritesManager() {
   try {
-    // 1. Voices (single-select)
+    // 1. Voices (legacy single-select pin for My Picks filter)
     const savedVoices = localStorage.getItem("mehfil_fav_voices");
     if (savedVoices) {
-      mehfil_fav_voices = JSON.parse(savedVoices).slice(0, 1);
+      const parsedV = JSON.parse(savedVoices);
+      mehfil_fav_voices = Array.isArray(parsedV) ? parsedV.slice(0, 1) : [];
     } else {
       const oldPins = localStorage.getItem("mehfil_pinned_voices");
       if (oldPins) {
-        mehfil_fav_voices = JSON.parse(oldPins).slice(0, 1);
+        const parsedOld = JSON.parse(oldPins);
+        mehfil_fav_voices = Array.isArray(parsedOld) ? parsedOld.slice(0, 1) : [];
         localStorage.setItem("mehfil_fav_voices", JSON.stringify(mehfil_fav_voices));
       }
     }
     pinnedVoiceIds = mehfil_fav_voices;
 
-    // Pre-select user's pinned favorites on fresh page load if present
-    if (mehfil_fav_voices.length > 0) {
-      selectedVoiceId = mehfil_fav_voices[0];
+    // 2. BGMs (restore previously persisted starred track cleanly)
+    const savedBgms = localStorage.getItem("mehfil_fav_bgms");
+    if (savedBgms) {
+      const parsedB = JSON.parse(savedBgms);
+      mehfil_fav_bgms = Array.isArray(parsedB) ? parsedB.slice(0, 1) : [];
     }
-    const bgmSel = document.getElementById("soundscapeSelect");
-    if (bgmSel) {
-      bgmSel.value = mehfil_fav_bgms.length > 0 ? mehfil_fav_bgms[0] : "khamoshi";
+
+    // 3. Custom 2-Slot Studio Favorites (Voice + Pitch + Speed + BGM + Volume)
+    const rawPresets = localStorage.getItem(STUDIO_FAVORITES_STORAGE_KEY);
+    if (rawPresets !== null) {
+      const parsedPresets = JSON.parse(rawPresets);
+      studioFavorites = _clampStudioFavorites(parsedPresets);
+    } else if (mehfil_fav_voices.length > 0 || mehfil_fav_bgms.length > 0) {
+      // One-time migration if user had legacy ★ Voice or BGM pinned before preset slots existed
+      studioFavorites = _clampStudioFavorites([
+        {
+          id: "fav-migrated-1",
+          voice_id: mehfil_fav_voices[0] || DEFAULT_STUDIO_PREFS.voice_id,
+          pitch_hz: 0,
+          tempo: DEFAULT_STUDIO_PREFS.tempo,
+          soundscape_id: mehfil_fav_bgms[0] || DEFAULT_STUDIO_PREFS.soundscape_id,
+          soundscape_volume: DEFAULT_STUDIO_PREFS.soundscape_volume,
+          aspect_ratio: getPreferredAspectRatio(),
+        },
+      ]);
+      localStorage.setItem(STUDIO_FAVORITES_STORAGE_KEY, JSON.stringify(studioFavorites));
+    } else {
+      studioFavorites = [];
+    }
+
+    // Pre-select user's pinned voice/BGM only if saved studio preferences don't already define active controls
+    let hasSavedStudioPrefs = false;
+    try {
+      hasSavedStudioPrefs = Boolean(localStorage.getItem(STUDIO_PREFS_STORAGE_KEY));
+    } catch {}
+    if (!hasSavedStudioPrefs) {
+      if (mehfil_fav_voices.length > 0) {
+        selectedVoiceId = mehfil_fav_voices[0];
+      }
+      const bgmSel = document.getElementById("soundscapeSelect");
+      if (bgmSel) {
+        bgmSel.value = mehfil_fav_bgms.length > 0 ? mehfil_fav_bgms[0] : "khamoshi";
+      }
     }
   } catch (e) {
     console.warn("Could not initialize favorites from localStorage:", e);
@@ -1125,7 +1379,7 @@ function updateFavoritesBadges() {
     soundscapeFavLabel.innerText = `${tUi("favsPrefix")} (${mehfil_fav_bgms.length})`;
   }
 
-  const totalFavs = mehfil_fav_voices.length + mehfil_fav_bgms.length;
+  const totalFavs = studioFavorites.length;
 
   // Quick Menu Saved Button Label & Status (respects EN | हिंदी UI language)
   const quickFavBtn = document.getElementById("quickFavMenuBtn");
@@ -1133,9 +1387,9 @@ function updateFavoritesBadges() {
     const savedLabel = tUi("navSaved");
     const starChar = totalFavs > 0 ? "★" : "☆";
     quickFavBtn.innerHTML = totalFavs > 0
-      ? `<span class="text-[#8C3515] text-lg leading-none">${starChar}</span><span class="hidden sm:inline font-bold">${savedLabel} (${totalFavs})</span>`
-      : `<span class="text-[#8C3515] text-lg leading-none">${starChar}</span><span class="hidden sm:inline">${savedLabel}</span>`;
-    quickFavBtn.title = `${savedLabel} (${totalFavs}/2) — Alt+F`;
+      ? `<span class="fav-star-accent text-lg leading-none">${starChar}</span><span class="hidden md:inline font-bold">${savedLabel} (${totalFavs})</span>`
+      : `<span class="fav-star-accent text-lg leading-none">${starChar}</span><span data-i18n="navSaved" class="hidden md:inline">${savedLabel}</span>`;
+    quickFavBtn.title = `${savedLabel} (${totalFavs} / ${MAX_STUDIO_FAVORITE_SLOTS}) — Alt+F`;
   }
 
   // Inline Paste Shayari Fav Button Label
@@ -1145,18 +1399,25 @@ function updateFavoritesBadges() {
     pasteFavBtn.innerHTML = totalFavs > 0
       ? `<span>${favShort} (${totalFavs})</span>`
       : `<span>${favShort}</span>`;
-    pasteFavBtn.title = `${tUi("navSaved")} (${totalFavs}/2) — Alt+F`;
+    pasteFavBtn.title = `${tUi("navSaved")} (${totalFavs} / ${MAX_STUDIO_FAVORITE_SLOTS}) — Alt+F`;
   }
 }
 
 function loadMyFavorites(notify = true) {
-  const loaded = [];
+  if (studioFavorites.length > 0) {
+    const slot = studioFavorites[0];
+    applyStudioPreset(slot, { save: true, aspectRatio: true });
+    if (notify) {
+      showFavToast(`★ Applied "${slot.name}"`, true);
+    }
+    return;
+  }
 
+  const loaded = [];
   if (mehfil_fav_voices.length > 0) {
     selectVoice(mehfil_fav_voices[0]);
     loaded.push(`Voice: ${_getFavoriteStore("voices").getLabel(mehfil_fav_voices[0])}`);
   }
-
   if (mehfil_fav_bgms.length > 0) {
     selectSoundscape(mehfil_fav_bgms[0]);
     loaded.push(`Music: ${_getFavoriteStore("bgms").getLabel(mehfil_fav_bgms[0])}`);
@@ -1166,7 +1427,7 @@ function loadMyFavorites(notify = true) {
     if (loaded.length > 0) {
       showFavToast(`★ Favorites applied (${loaded.join(" • ")})`, true);
     } else {
-      showFavToast("☆ No favorites saved yet! Click ★ on any Soundscape or Voice.", false);
+      showFavToast("☆ No favorites saved yet! Open Saved Studio Favorites to + Save Current.", false);
     }
   }
 }
@@ -1243,8 +1504,18 @@ async function loadVoices(forceRefresh = false) {
       badge.innerText = `${tUi("syncedVoicesPrefix")} ${allVoices.length} ${tUi("voicesUnit")}`;
     }
 
-    // Default to favorited voice, otherwise Madhur, then sync cleanly with active script
-    if (mehfil_fav_voices.length > 0 && allVoices.some(v => v.id === mehfil_fav_voices[0])) {
+    // Default only when user has no saved studio preferences yet
+    let hasSavedStudioVoice = false;
+    try {
+      const rawPrefs = localStorage.getItem(STUDIO_PREFS_STORAGE_KEY);
+      if (rawPrefs) {
+        const parsedPrefs = JSON.parse(rawPrefs);
+        if (parsedPrefs && typeof parsedPrefs.voice_id === "string" && parsedPrefs.voice_id.trim()) {
+          hasSavedStudioVoice = true;
+        }
+      }
+    } catch {}
+    if (!hasSavedStudioVoice && mehfil_fav_voices.length > 0 && allVoices.some(v => v.id === mehfil_fav_voices[0])) {
       selectedVoiceId = mehfil_fav_voices[0];
     } else if (!allVoices.some(v => v.id === selectedVoiceId)) {
       if (allVoices.some(v => v.id === "hi-IN-MadhurNeural")) {
@@ -4386,6 +4657,8 @@ function initFavoritesDialog() {
 
 function openFavoritesDialog() {
   const dlg = document.getElementById("favoritesDialog");
+  _favoritesReplacePromptOpen = false;
+  _editingFavoriteSlotId = null;
   renderFavoritesDialog();
   if (dlg && typeof dlg.showModal === "function" && !dlg.open) {
     dlg.showModal();
@@ -4393,124 +4666,289 @@ function openFavoritesDialog() {
 }
 
 function closeFavoritesDialog() {
+  _favoritesReplacePromptOpen = false;
+  _editingFavoriteSlotId = null;
   const dlg = document.getElementById("favoritesDialog");
   if (dlg && dlg.open) {
     dlg.close();
   }
 }
 
-function _buildFavoriteSectionsData() {
-  return [
-    {
-      category: "bgms",
-      heading: "🌧️ Background Soundscape",
-      emptyHint: "Star one track in Background Soundscape.",
-      items: mehfil_fav_bgms.map(id => {
-        const b = SOUNDSCAPES.find(x => x.id === id);
-        return {
-          id,
-          title: b ? `${b.icon} ${b.title}` : id,
-          meta: b ? (b.subtitle || "Background Soundscape") : "Saved track",
-          detail: b ? (b.desc || "") : "",
-          isActive: (document.getElementById("soundscapeSelect")?.value || "") === id
-        };
-      })
-    },
-    {
-      category: "voices",
-      heading: "🎙️ Voice & Engine",
-      emptyHint: "Star one voice in Voice & Engine.",
-      items: mehfil_fav_voices.map(id => {
-        const v = allVoices.find(x => x.id === id);
-        if (!v) return { id, title: id, detail: "Saved voice ID", isActive: id === selectedVoiceId };
-        const gender = getVoiceGender(v);
-        const lang = getVoiceLanguage(v);
-        const arch = getVoiceArchetypeLabel(v);
-        const st = (v.pitch_semitones !== undefined && v.pitch_semitones !== null)
-          ? (v.pitch_semitones > 0 ? `+${v.pitch_semitones}st` : `${v.pitch_semitones}st`)
-          : "";
-        return {
-          id,
-          title: v.name || v.short_name || id,
-          meta: `${gender} • ${lang} • ${arch}${st ? ` (${st})` : ""}`,
-          detail: v.persona || "",
-          isActive: id === selectedVoiceId
-        };
-      })
-    }
-  ];
+function dismissFavoritesReplacePrompt() {
+  _favoritesReplacePromptOpen = false;
+  const bar = document.getElementById("favoritesReplaceBar");
+  if (bar) bar.classList.add("hidden");
+}
+
+function openSaveCurrentFavoriteFlow() {
+  studioFavorites = _clampStudioFavorites(studioFavorites);
+  if (studioFavorites.length < MAX_STUDIO_FAVORITE_SLOTS) {
+    saveCurrentAsFavorite(null);
+    return;
+  }
+  _favoritesReplacePromptOpen = !_favoritesReplacePromptOpen;
+  renderFavoritesDialog();
+  if (_favoritesReplacePromptOpen) {
+    document.getElementById("favoritesReplaceSlot0Btn")?.focus();
+  }
+}
+
+function saveCurrentAsFavorite(replaceIndex = null, customName = null) {
+  studioFavorites = _clampStudioFavorites(studioFavorites);
+  const snap = getCurrentStudioPreset();
+  const hasExplicitIndex = typeof replaceIndex === "number" && replaceIndex >= 0 && replaceIndex < MAX_STUDIO_FAVORITE_SLOTS;
+
+  if (!hasExplicitIndex && studioFavorites.length >= MAX_STUDIO_FAVORITE_SLOTS) {
+    _favoritesReplacePromptOpen = true;
+    renderFavoritesDialog();
+    showFavToast("Both slots (2 / 2) filled — pick Slot 1 or Slot 2 to replace.", false);
+    return null;
+  }
+
+  const targetIdx = hasExplicitIndex ? Math.min(replaceIndex, studioFavorites.length) : studioFavorites.length;
+  const existing = studioFavorites[targetIdx] || null;
+  const entry = _normalizeStudioFavorite({
+    id: existing?.id || `fav-${targetIdx + 1}-${Date.now()}`,
+    name: customName || snap.name,
+    voice_id: snap.voice_id,
+    voice_label: snap.voice_label,
+    pitch_hz: snap.pitch_hz,
+    style_label: snap.style_label,
+    tempo: snap.tempo,
+    soundscape_id: snap.soundscape_id,
+    soundscape_label: snap.soundscape_label,
+    soundscape_volume: snap.soundscape_volume,
+    aspect_ratio: snap.aspect_ratio,
+    updated_at: Date.now(),
+  }, targetIdx);
+
+  if (!entry) return null;
+  if (targetIdx < studioFavorites.length) {
+    studioFavorites[targetIdx] = entry;
+  } else {
+    studioFavorites.push(entry);
+  }
+
+  _favoritesReplacePromptOpen = false;
+  _editingFavoriteSlotId = null;
+  saveStudioFavoritesLocal();
+  scheduleSaveUserPreferences();
+  renderFavoritesDialog();
+  showFavToast(`★ Saved Slot ${targetIdx + 1}: ${entry.name} (${studioFavorites.length} / ${MAX_STUDIO_FAVORITE_SLOTS})`, true);
+  return entry;
+}
+
+function updateFavoriteSlot(slotId) {
+  const idx = studioFavorites.findIndex(f => f.id === slotId);
+  if (idx === -1) return;
+  saveCurrentAsFavorite(idx);
+}
+
+function startRenameFavoriteSlot(slotId) {
+  _editingFavoriteSlotId = slotId;
+  renderFavoritesDialog();
+  const inp = document.getElementById(`favNameInput-${slotId}`);
+  if (inp) {
+    inp.focus();
+    inp.select();
+  }
+}
+
+function cancelRenameFavoriteSlot() {
+  _editingFavoriteSlotId = null;
+  renderFavoritesDialog();
+}
+
+function commitRenameFavoriteSlot(slotId, rawValue) {
+  const idx = studioFavorites.findIndex(f => f.id === slotId);
+  _editingFavoriteSlotId = null;
+  if (idx === -1) {
+    renderFavoritesDialog();
+    return;
+  }
+  const clean = String(rawValue || "").trim().slice(0, 64);
+  if (clean) {
+    studioFavorites[idx] = { ...studioFavorites[idx], name: clean, updated_at: Date.now() };
+    saveStudioFavoritesLocal();
+    scheduleSaveUserPreferences();
+    showFavToast(`Renamed Slot ${idx + 1} to "${clean}".`, true);
+  }
+  renderFavoritesDialog();
+}
+
+function applyFavoriteSlot(slotId) {
+  const slot = studioFavorites.find(f => f.id === slotId);
+  if (!slot) return;
+  _favoritesReplacePromptOpen = false;
+  _editingFavoriteSlotId = null;
+  applyStudioPreset(slot, { save: true, aspectRatio: true });
+  showFavToast(`★ Applied "${slot.name}" (no recitation started).`, true);
+}
+
+function removeFavoriteSlot(slotId) {
+  const target = studioFavorites.find(f => f.id === slotId);
+  studioFavorites = _clampStudioFavorites(studioFavorites.filter(f => f.id !== slotId));
+  if (_editingFavoriteSlotId === slotId) _editingFavoriteSlotId = null;
+  if (studioFavorites.length < MAX_STUDIO_FAVORITE_SLOTS) {
+    _favoritesReplacePromptOpen = false;
+  }
+  saveStudioFavoritesLocal();
+  scheduleSaveUserPreferences();
+  renderFavoritesDialog();
+  showFavToast(target ? `Removed "${target.name}".` : "Removed favorite slot.", false);
+}
+
+function resetControlsFromFavorites() {
+  resetStudioDefaults();
+  renderFavoritesDialog();
+}
+
+function _isFavoriteSlotActive(slot) {
+  if (!slot) return false;
+  const cur = getCurrentStudioPreset();
+  const volMatch = cur.soundscape_id === "none"
+    ? true
+    : Math.abs(Number(slot.soundscape_volume ?? 45) - Number(cur.soundscape_volume ?? 45)) <= 1;
+  return (
+    slot.voice_id === cur.voice_id &&
+    Number(slot.pitch_hz ?? 0) === Number(cur.pitch_hz ?? 0) &&
+    Math.abs(Number(slot.tempo ?? TEMPO_DEFAULT) - Number(cur.tempo ?? TEMPO_DEFAULT)) < 0.005 &&
+    slot.soundscape_id === cur.soundscape_id &&
+    volMatch
+  );
 }
 
 function renderFavoritesDialog() {
   const dlg = document.getElementById("favoritesDialog");
   const body = document.getElementById("favoritesDialogBody");
   const badge = document.getElementById("favoritesDialogCountBadge");
+  const saveBtn = document.getElementById("favoritesSaveCurrentBtn");
   const clearBtn = document.getElementById("favoritesClearAllBtn");
-  const applyAllBtn = document.getElementById("favoritesApplyAllBtn");
+  const replaceBar = document.getElementById("favoritesReplaceBar");
+  const repSlot0Btn = document.getElementById("favoritesReplaceSlot0Btn");
+  const repSlot1Btn = document.getElementById("favoritesReplaceSlot1Btn");
   if (!body) return;
 
-  const total = mehfil_fav_voices.length + mehfil_fav_bgms.length;
-  if (badge) badge.textContent = `${total} / 2 Saved`;
+  studioFavorites = _clampStudioFavorites(studioFavorites);
+  const total = studioFavorites.length;
+  const hasAny = total > 0 || mehfil_fav_voices.length > 0 || mehfil_fav_bgms.length > 0;
+  if (badge) badge.textContent = `${total} / ${MAX_STUDIO_FAVORITE_SLOTS} Saved`;
+
+  if (saveBtn) {
+    saveBtn.disabled = false;
+    saveBtn.textContent = total >= MAX_STUDIO_FAVORITE_SLOTS ? "↻ Replace Slot" : tUi("saveCurrentFavBtn");
+    saveBtn.setAttribute("aria-expanded", _favoritesReplacePromptOpen ? "true" : "false");
+  }
+
+  if (replaceBar) {
+    const showReplace = _favoritesReplacePromptOpen && total >= MAX_STUDIO_FAVORITE_SLOTS;
+    replaceBar.classList.toggle("hidden", !showReplace);
+    if (showReplace) {
+      if (repSlot0Btn && studioFavorites[0]) {
+        repSlot0Btn.textContent = `Replace Slot 1 (${studioFavorites[0].voice_label})`;
+      }
+      if (repSlot1Btn && studioFavorites[1]) {
+        repSlot1Btn.textContent = `Replace Slot 2 (${studioFavorites[1].voice_label})`;
+      }
+    }
+  }
+
   if (clearBtn) {
-    clearBtn.disabled = total === 0;
-    clearBtn.classList.toggle("opacity-40", total === 0);
-    clearBtn.classList.toggle("cursor-not-allowed", total === 0);
+    clearBtn.disabled = !hasAny;
+    clearBtn.classList.toggle("opacity-40", !hasAny);
+    clearBtn.classList.toggle("cursor-not-allowed", !hasAny);
   }
-  if (applyAllBtn) {
-    applyAllBtn.disabled = total === 0;
-    applyAllBtn.classList.toggle("opacity-40", total === 0);
-    applyAllBtn.classList.toggle("cursor-not-allowed", total === 0);
-  }
+
+  const live = getCurrentStudioPreset();
+  const livePitchStr = live.pitch_hz >= 0 ? `+${live.pitch_hz} Hz` : `${live.pitch_hz} Hz`;
+  const liveBgmText = live.soundscape_id === "none" ? "No BGM" : `${live.soundscape_label} (${live.soundscape_volume}%)`;
+  const liveBannerHtml = `
+    <div class="fav-slot-chip rounded-xl px-3 py-2 text-[11px] font-mono flex items-center justify-between gap-2 flex-wrap">
+      <span class="font-semibold">Current Studio:</span>
+      <span class="truncate">${escapeHtmlAttr(live.voice_label)} · ${livePitchStr} · ${live.tempo.toFixed(2)}x · ${escapeHtmlAttr(liveBgmText)}</span>
+    </div>
+  `;
 
   if (total === 0) {
     body.innerHTML = `
-      <div class="text-center py-6 px-4 rounded-xl bg-[var(--studio-well)] border border-dashed border-[var(--studio-border)] space-y-1.5">
-        <p class="text-sm font-semibold text-[#B45309]">☆ No Favorites Saved Yet</p>
-        <p class="text-[11px] text-[var(--studio-muted)] font-mono">
-          Click ★ on one Soundscape or Voice to pin it here.
+      ${liveBannerHtml}
+      <div class="fav-empty-state text-center py-6 px-4 rounded-xl space-y-2">
+        <p class="text-sm font-semibold fav-star-accent">☆ No Studio Favorites Saved Yet</p>
+        <p class="text-[11px] fav-dialog-desc font-mono">
+          Click <strong>+ Save Current</strong> above to save your active Voice, Pitch, Speed &amp; BGM into Slot 1 or Slot 2.
         </p>
       </div>
     `;
     return;
   }
 
-  const sections = _buildFavoriteSectionsData();
-  body.innerHTML = sections
-    .filter(sec => sec.items.length > 0)
-    .map(sec => `
-      <section class="space-y-1.5">
-        <div class="flex items-center justify-between">
-          <h2 class="text-[11px] font-bold uppercase tracking-wider text-[var(--studio-muted)] font-mono">
-            ${escapeHtmlAttr(sec.heading)} (${sec.items.length}/1)
-          </h2>
-        </div>
-        <div class="space-y-1.5">
-          ${sec.items.map(item => `
-            <div class="p-2.5 rounded-xl bg-[var(--studio-well)] border ${item.isActive ? "border-[#9A3412] bg-[#9A3412]/[0.06]" : "border-[var(--studio-border)]"} flex items-start justify-between gap-2.5">
-              <div class="min-w-0 flex-1 space-y-0.5">
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <strong class="text-xs text-[var(--studio-text)] font-semibold">${escapeHtmlAttr(item.title)}</strong>
-                  ${item.isActive ? `<span class="text-[9px] px-1.5 py-0.2 rounded bg-[#9A3412]/15 text-[#9A3412] border border-[#9A3412]/30 font-mono font-bold">Active</span>` : ""}
-                </div>
-                ${item.meta ? `<p class="text-[10px] font-mono text-[#7C2D12]">${escapeHtmlAttr(item.meta)}</p>` : ""}
-                ${item.detail ? `<p class="text-[11px] text-[var(--studio-muted)] italic">${escapeHtmlAttr(item.detail)}</p>` : ""}
-              </div>
-              <div class="flex items-center gap-1 shrink-0">
-                <button type="button" onclick="applyFavoriteItem('${escapeJsArg(sec.category)}', '${escapeJsArg(item.id)}')"
-                  class="px-2 py-1 rounded-lg bg-[var(--studio-surface)] hover:bg-[#F2E8DA] border border-[var(--studio-border)] hover:border-[#9A3412] text-[10px] font-mono font-semibold text-[#9A3412] transition cursor-pointer">
-                  Use
-                </button>
-                <button type="button" onclick="removeFavoriteItem('${escapeJsArg(sec.category)}', '${escapeJsArg(item.id)}')"
-                  aria-label="Remove ${escapeHtmlAttr(item.title)} from favorites" title="Remove from favorites"
-                  class="px-2 py-1 rounded-lg bg-[var(--studio-surface)] hover:bg-red-50 border border-[var(--studio-border)] hover:border-red-500/60 text-[10px] font-mono font-semibold text-red-700 transition cursor-pointer">
-                  Remove
-                </button>
-              </div>
+  const cardsHtml = studioFavorites.map((slot, idx) => {
+    const isActive = _isFavoriteSlotActive(slot);
+    const isEditing = (_editingFavoriteSlotId === slot.id);
+    const pitchStr = slot.pitch_hz >= 0 ? `+${slot.pitch_hz} Hz` : `${slot.pitch_hz} Hz`;
+    const bgmChip = slot.soundscape_id === "none"
+      ? "🔇 No BGM"
+      : `🎵 ${escapeHtmlAttr(slot.soundscape_label)} (${slot.soundscape_volume}%)`;
+
+    const titleHtml = isEditing
+      ? `
+        <input id="favNameInput-${escapeHtmlAttr(slot.id)}" type="text" maxlength="64"
+          value="${escapeHtmlAttr(slot.name)}"
+          onclick="event.stopPropagation()"
+          onkeydown="if (event.key === 'Enter') { event.preventDefault(); commitRenameFavoriteSlot('${escapeJsArg(slot.id)}', this.value); } else if (event.key === 'Escape') { event.preventDefault(); cancelRenameFavoriteSlot(); }"
+          class="fav-label-input px-2 py-0.5 rounded text-xs font-mono w-44 max-w-full" />
+        <button type="button" onclick="event.stopPropagation(); commitRenameFavoriteSlot('${escapeJsArg(slot.id)}', document.getElementById('favNameInput-${escapeJsArg(slot.id)}')?.value || '')"
+          class="fav-action-btn fav-action-btn--primary px-2 py-0.5 rounded text-[10px] font-mono cursor-pointer">Save</button>
+        <button type="button" onclick="event.stopPropagation(); cancelRenameFavoriteSlot()"
+          class="fav-action-btn px-2 py-0.5 rounded text-[10px] font-mono cursor-pointer">Cancel</button>
+      `
+      : `
+        <strong class="text-xs font-semibold truncate">${escapeHtmlAttr(slot.name)}</strong>
+        <button type="button" onclick="event.stopPropagation(); startRenameFavoriteSlot('${escapeJsArg(slot.id)}')"
+          aria-label="Rename slot ${idx + 1}" title="Rename preset label"
+          class="fav-action-btn px-1.5 py-0 rounded text-[10px] font-mono cursor-pointer">✎</button>
+      `;
+
+    return `
+      <div class="fav-slot-card ${isActive ? "is-active" : ""} p-3 rounded-xl space-y-2 cursor-pointer"
+        onclick="if (event.target.closest('button,input')) return; applyFavoriteSlot('${escapeJsArg(slot.id)}')"
+        title="Click to apply ${escapeHtmlAttr(slot.name)}">
+        <div class="fav-slot-card-row flex items-start justify-between gap-2.5">
+          <div class="min-w-0 flex-1 space-y-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-[10px] font-mono font-bold fav-dialog-desc uppercase">Slot ${idx + 1}</span>
+              ${titleHtml}
+              ${isActive ? `<span class="fav-slot-active-badge text-[9px] px-1.5 py-0.5 rounded font-mono font-bold">Active</span>` : ""}
             </div>
-          `).join("")}
+            <div class="flex items-center gap-1.5 flex-wrap text-[10px] font-mono">
+              <span class="fav-slot-chip px-1.5 py-0.5 rounded">🎙️ ${escapeHtmlAttr(slot.voice_label)}</span>
+              <span class="fav-slot-chip px-1.5 py-0.5 rounded">🎚️ ${pitchStr}</span>
+              <span class="fav-slot-chip px-1.5 py-0.5 rounded">⏱ ${slot.tempo.toFixed(2)}x</span>
+              <span class="fav-slot-chip px-1.5 py-0.5 rounded">${bgmChip}</span>
+            </div>
+          </div>
+          <div class="fav-slot-actions flex items-center gap-1 shrink-0">
+            <button type="button" onclick="event.stopPropagation(); applyFavoriteSlot('${escapeJsArg(slot.id)}')"
+              class="fav-action-btn fav-action-btn--primary px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold cursor-pointer">
+              Apply
+            </button>
+            <button type="button" onclick="event.stopPropagation(); updateFavoriteSlot('${escapeJsArg(slot.id)}')"
+              title="Overwrite Slot ${idx + 1} with current Studio controls"
+              class="fav-action-btn px-2 py-1 rounded-lg text-[10px] font-mono font-semibold cursor-pointer">
+              Update
+            </button>
+            <button type="button" onclick="event.stopPropagation(); removeFavoriteSlot('${escapeJsArg(slot.id)}')"
+              aria-label="Remove favorite slot ${idx + 1}: ${escapeHtmlAttr(slot.name)}" title="Remove saved slot"
+              class="fav-action-btn fav-action-btn--danger px-2 py-1 rounded-lg text-xs font-mono font-bold cursor-pointer">
+              ×
+            </button>
+          </div>
         </div>
-      </section>
-    `).join("");
+      </div>
+    `;
+  }).join("");
+
+  body.innerHTML = `${liveBannerHtml}<div class="space-y-2">${cardsHtml}</div>`;
 
   if (dlg && dlg.open && !dlg.contains(document.activeElement)) {
     document.getElementById("favoritesDialogCloseBtn")?.focus();
@@ -4542,6 +4980,9 @@ function applyAllFavoritesFromDialog() {
 }
 
 function clearAllFavorites() {
+  studioFavorites = [];
+  _favoritesReplacePromptOpen = false;
+  _editingFavoriteSlotId = null;
   ["voices", "bgms"].forEach(category => {
     const store = _getFavoriteStore(category);
     if (store) {
@@ -4550,6 +4991,8 @@ function clearAllFavorites() {
       store.render();
     }
   });
+  saveStudioFavoritesLocal();
+  scheduleSaveUserPreferences();
   renderFavoritesDialog();
   showFavToast("Cleared all saved Favorites.", false);
 }

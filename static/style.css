@@ -2515,3 +2515,141 @@ input[type="checkbox"][switch]:focus-visible {
   color: #FFFDF8;
   border-color: #6D260C;
 }
+
+/* ==========================================================================
+   Saved Studio Favorites Dialog (Theme-Safe 2-Slot Presets)
+   ========================================================================== */
+.favorites-dialog {
+  background: var(--studio-surface);
+  color: var(--studio-text);
+  border: 1px solid var(--studio-border);
+  box-shadow: var(--shadow-panel);
+}
+
+.fav-dialog-shell {
+  background: var(--studio-surface);
+  color: var(--studio-text);
+}
+
+.fav-dialog-header {
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.fav-dialog-footer {
+  border-top: 1px solid var(--border-hairline);
+}
+
+.fav-star-accent {
+  color: var(--studio-highlight);
+}
+
+.fav-dialog-desc {
+  color: var(--studio-muted);
+}
+
+.fav-count-pill {
+  background: var(--studio-well);
+  border: 1px solid var(--border-control);
+  color: var(--accent-tint-text);
+}
+
+.fav-icon-close-btn {
+  background: var(--studio-well);
+  border: 1px solid var(--border-control);
+  color: var(--studio-muted);
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.fav-icon-close-btn:hover {
+  background: var(--surface-hover-tint);
+  color: var(--studio-text);
+  border-color: var(--accent-tint-border);
+}
+
+.fav-action-btn {
+  min-height: 30px;
+  background: var(--surface-control);
+  border: 1px solid var(--border-control);
+  color: var(--studio-text);
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.fav-action-btn:hover:not(:disabled) {
+  background: var(--surface-hover-tint);
+  border-color: var(--accent-tint-border);
+}
+
+.fav-action-btn--primary {
+  background: var(--accent-tint-bg);
+  border-color: var(--accent-tint-border);
+  color: var(--accent-tint-text);
+}
+
+.fav-action-btn--primary:hover:not(:disabled) {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: var(--accent-contrast);
+}
+
+.fav-action-btn--danger {
+  color: var(--danger-accent);
+  border-color: color-mix(in oklab, var(--danger-accent) 42%, var(--border-control));
+}
+
+.fav-action-btn--danger:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--danger-accent) 12%, var(--studio-surface));
+  border-color: var(--danger-accent);
+}
+
+.fav-replace-bar {
+  background: var(--accent-tint-bg);
+  border: 1px solid var(--accent-tint-border);
+  color: var(--studio-text);
+}
+
+.fav-slot-card {
+  background: var(--studio-well);
+  border: 1px solid var(--border-control);
+  color: var(--studio-text);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.fav-slot-card.is-active {
+  background: var(--accent-tint-bg);
+  border: 1.5px solid var(--accent-tint-border);
+}
+
+.fav-slot-active-badge {
+  background: var(--accent-solid);
+  color: var(--accent-contrast);
+}
+
+.fav-slot-chip {
+  background: var(--surface-control);
+  border: 1px solid var(--border-hairline);
+  color: var(--studio-text);
+}
+
+.fav-label-input {
+  background: var(--editor-bg);
+  border: 1px solid var(--accent-tint-border);
+  color: var(--studio-text);
+}
+
+.fav-empty-state {
+  background: var(--studio-well);
+  border: 1px dashed var(--border-control);
+  color: var(--studio-text);
+}
+
+@media (max-width: 639px) {
+  .fav-slot-card-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .fav-slot-actions {
+    justify-content: flex-start;
+    padding-top: 0.25rem;
+  }
+}

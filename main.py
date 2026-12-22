@@ -407,6 +407,7 @@ class UserPreferencesRequest(BaseModel):
     soundscape_id: Optional[str] = None
     soundscape_volume: Optional[int] = None
     aspect_ratio: Optional[str] = None
+    favorites: Optional[List[Dict[str, Any]]] = None
 
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def serve_index():
@@ -2169,7 +2170,7 @@ async def api_get_user_preferences(request: Request):
     uid = (creator or {}).get("profile_id") or ""
     prefs = await asyncio.to_thread(get_user_preferences, uid)
     return JSONResponse(
-        {"success": True, "preferences": prefs},
+        {"success": True, "preferences": prefs, "favorites": prefs.get("favorites", [])},
         headers={**NO_STORE_HEADERS, "Vary": "Cookie"},
     )
 
@@ -2197,7 +2198,7 @@ async def api_put_user_preferences(req: UserPreferencesRequest, request: Request
     }
     saved = await asyncio.to_thread(save_user_preferences, uid, merged)
     return JSONResponse(
-        {"success": True, "preferences": saved},
+        {"success": True, "preferences": saved, "favorites": saved.get("favorites", [])},
         headers={**NO_STORE_HEADERS, "Vary": "Cookie"},
     )
 

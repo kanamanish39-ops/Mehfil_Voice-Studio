@@ -181,9 +181,137 @@ class TestMaster11Upgrades(unittest.TestCase):
                     "soundscape_id": "khamoshi",
                     "soundscape_volume": 45,
                     "aspect_ratio": "9:16",
+                    "favorites": [],
                 },
             )
             self.assertEqual(r_reset.status_code, 200)
+
+    def test_t7_user_favorites_2slot_cap_reset_and_frontend_contract(self):
+        repo_root = Path(__file__).resolve().parent.parent
+        html_text = (repo_root / "static" / "index.html").read_text(encoding="utf-8")
+        js_text = (repo_root / "static" / "app.js").read_text(encoding="utf-8")
+
+        for req_id in (
+            "favoritesDialog",
+            "favoritesDialogCountBadge",
+            "favoritesSaveCurrentBtn",
+            "favoritesResetStudioBtn",
+            "favoritesReplaceBar",
+            "favoritesReplaceSlot0Btn",
+            "favoritesReplaceSlot1Btn",
+            "favoritesClearAllBtn",
+        ):
+            self.assertIn(f'id="{req_id}"', html_text)
+
+        for req_fn in (
+            "function getCurrentStudioPreset(",
+            "function applyStudioPreset(",
+            "function openSaveCurrentFavoriteFlow(",
+            "function saveCurrentAsFavorite(",
+            "function applyFavoriteSlot(",
+            "function updateFavoriteSlot(",
+            "function removeFavoriteSlot(",
+            "function resetControlsFromFavorites(",
+            "function clearAllFavorites(",
+        ):
+            self.assertIn(req_fn, js_text)
+
+        with TestClient(app_main.app) as client:
+            # Attempt saving 3 favorites -> strictly capped to 2 with range clamping
+            r_put3 = client.put(
+                "/api/user/preferences",
+                json={
+                    "voice_id": "hi-IN-MadhurNeural",
+                    "pitch_hz": -3,
+                    "tempo": 0.92,
+                    "soundscape_id": "sad_piano",
+                    "soundscape_volume": 40,
+                    "aspect_ratio": "9:16",
+                    "favorites": [
+                        {
+                            "id": "slot-1",
+                            "name": "Madhur · -3 Hz · 0.92x",
+                            "voice_id": "hi-IN-MadhurNeural",
+                            "voice_label": "Madhur",
+                            "pitch_hz": -3,
+                            "tempo": 0.92,
+                            "soundscape_id": "sad_piano",
+                            "soundscape_volume": 40,
+                            "aspect_ratio": "9:16",
+                        },
+                        {
+                            "id": "slot-2",
+                            "name": "Swara · +6 Hz · 0.80x",
+                            "voice_id": "hi-IN-SwaraNeural",
+                            "voice_label": "Swara",
+                            "pitch_hz": 18,      # clamp to +6
+                            "tempo": 0.50,       # clamp to 0.80
+                            "soundscape_id": "rain-and-tears",
+                            "soundscape_volume": 120,  # clamp to 100
+                            "aspect_ratio": "16:9",
+                        },
+                        {
+                            "id": "slot-3-overflow",
+                            "name": "Overflow Slot",
+                            "voice_id": "ur-IN-GulNeural",
+                            "pitch_hz": 0,
+                            "tempo": 1.0,
+                            "soundscape_id": "khamoshi",
+                            "soundscape_volume": 35,
+                        },
+                    ],
+                },
+            )
+            self.assertEqual(r_put3.status_code, 200, r_put3.text)
+            body3 = r_put3.json()
+            favs3 = body3.get("favorites", [])
+            self.assertEqual(len(favs3), 2)
+            self.assertEqual(favs3[0]["voice_id"], "hi-IN-MadhurNeural")
+            self.assertEqual(favs3[0]["soundscape_id"], "sad_piano")
+            self.assertEqual(favs3[1]["voice_id"], "hi-IN-SwaraNeural")
+            self.assertEqual(favs3[1]["pitch_hz"], 6)
+            self.assertEqual(favs3[1]["tempo"], 0.80)
+            self.assertEqual(favs3[1]["soundscape_volume"], 100)
+            self.assertEqual(favs3[1]["aspect_ratio"], "16:9")
+
+            # Delete Slot 2 -> 1 kept, then reset active defaults while preserving Slot 1
+            r_reset_active = client.put(
+                "/api/user/preferences",
+                json={
+                    "voice_id": "hi-IN-SwaraNeural",
+                    "pitch_hz": 0,
+                    "tempo": 0.96,
+                    "soundscape_id": "khamoshi",
+                    "soundscape_volume": 45,
+                    "aspect_ratio": "9:16",
+                    "favorites": [favs3[0]],
+                },
+            )
+            self.assertEqual(r_reset_active.status_code, 200)
+            r_get = client.get("/api/user/preferences")
+            self.assertEqual(r_get.status_code, 200)
+            data_get = r_get.json()
+            self.assertEqual(len(data_get.get("favorites", [])), 1)
+            self.assertEqual(data_get["preferences"]["pitch_hz"], 0)
+            self.assertEqual(data_get["preferences"]["tempo"], 0.96)
+            self.assertEqual(data_get["preferences"]["soundscape_id"], "khamoshi")
+
+            # Clear all saved favorites cleanly
+            r_clear = client.put(
+                "/api/user/preferences",
+                json={
+                    "voice_id": "hi-IN-SwaraNeural",
+                    "pitch_hz": 0,
+                    "tempo": 0.96,
+                    "soundscape_id": "khamoshi",
+                    "soundscape_volume": 45,
+                    "aspect_ratio": "9:16",
+                    "favorites": [],
+                },
+            )
+            self.assertEqual(r_clear.status_code, 200)
+            r_get_empty = client.get("/api/user/preferences")
+            self.assertEqual(r_get_empty.json().get("favorites", ["not-empty"]), [])
 
 
 if __name__ == "__main__":
