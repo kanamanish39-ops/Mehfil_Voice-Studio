@@ -302,7 +302,7 @@ def _build_rule_table(
                         2,
                         mode="nuqta" if eff_mode == "ipa" else eff_mode,
                         syllable_fallback=syl_fb,
-                        ipa="",
+                        ipa="" if urdu_voice else ipa_str,
                         soft_breath_after=soft_breath,
                     )
             elif global_spoken and is_user_taught:
@@ -562,7 +562,7 @@ def apply_pronunciation_rules(
             plain_chunks.append(plain_word)
             ssml_chunks.append(ssml_word)
 
-            if plain_word != matched_display or ssml_word != xml_escape(matched_display):
+            if plain_word != matched_display or ssml_word != xml_escape(matched_display) or (ipa_str and not urdu_voice):
                 dedupe_key = (matched_display, plain_word, mode, hit["source"])
                 if dedupe_key not in seen_applied:
                     seen_applied.add(dedupe_key)

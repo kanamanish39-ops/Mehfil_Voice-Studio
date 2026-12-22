@@ -1190,8 +1190,7 @@
     renderPoetryStorytellerReference(word);
     setTeachStatus("");
     drawer.classList.remove("hidden");
-    const teachToggle = $("predictTeachBtn");
-    if (teachToggle) teachToggle.setAttribute("aria-expanded", "true");
+    setTeachStatus("");
     if (inp) inp.focus();
   }
 
@@ -1199,8 +1198,6 @@
     stopSpeakToTeach();
     const drawer = $("teachPronunciationDrawer");
     if (drawer) drawer.classList.add("hidden");
-    const teachToggle = $("predictTeachBtn");
-    if (teachToggle) teachToggle.setAttribute("aria-expanded", "false");
     if (window.MehfilCrossSync && typeof window.MehfilCrossSync.setKeyboardTargetEl === "function") {
       window.MehfilCrossSync.setKeyboardTargetEl(null);
     }
@@ -1578,9 +1575,9 @@
   // 6. Wire UI Events & Export Public API
   // =========================================================================
   function bindTrainerEvents() {
-    // Predictive Bar: "Listen" -> script-specific phonetic dictionary pronunciation
+    // Rewrite Bar: "Listen" -> script-specific phonetic dictionary pronunciation
     const updateListenTooltip = () => {
-      const btn = $("predictListenBtn");
+      const btn = $("rewriteListenBtn");
       if (!btn) return;
       btn.title = "Listen to spoken phonetic pronunciation for the active voice";
     };
@@ -1589,7 +1586,7 @@
         window.MehfilCrossSync.updateSpokenHint();
       }
     };
-    const listenBtn = $("predictListenBtn");
+    const listenBtn = $("rewriteListenBtn");
     if (listenBtn) {
       updateListenTooltip();
       listenBtn.addEventListener("mousedown", (e) => e.preventDefault());
@@ -1627,7 +1624,7 @@
           if (!res.ok || !data.audio_data_url) {
             throw new Error(data.detail || "Dictionary listen failed");
           }
-          const hintEl = $("predictSpokenHint");
+          const hintEl = $("rewriteSpokenHint");
           if (hintEl && data.spoken_used) {
             hintEl.textContent = `Spoken as: ${data.spoken_used}`;
             hintEl.classList.remove("hidden");
@@ -1649,21 +1646,6 @@
           }
         } finally {
           listenBtn.disabled = false;
-        }
-      });
-    }
-
-    // Predictive Bar: "Teach Pronunciation"
-    const teachBtn = $("predictTeachBtn");
-    if (teachBtn) {
-      teachBtn.addEventListener("mousedown", (e) => e.preventDefault());
-      teachBtn.addEventListener("click", () => {
-        const drawer = $("teachPronunciationDrawer");
-        const ctx = window.MehfilCrossSync ? window.MehfilCrossSync.getActiveWordContext() : null;
-        if (drawer && !drawer.classList.contains("hidden") && ctx && ctx.word === teachActiveWord) {
-          closeTeachDrawer();
-        } else {
-          openTeachDrawer();
         }
       });
     }

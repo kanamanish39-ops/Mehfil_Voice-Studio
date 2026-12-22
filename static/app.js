@@ -6062,7 +6062,7 @@ function _inferOwnerTrainerLocale() {
   return "hi-IN";
 }
 
-function openOwnerPronTrainer() {
+function openOwnerPronTrainer(prefillOverride = "") {
   if (!window.MehfilAuthState?.isOwner) {
     showErrorToast("Owner Instagram sign-in required.");
     return;
@@ -6072,16 +6072,16 @@ function openOwnerPronTrainer() {
   const wordInp = document.getElementById("ownerTrainerWordInput");
   const locSel = document.getElementById("ownerTrainerLocaleSelect");
   const rawEd = document.getElementById("rawInput");
-  let prefill = "";
-  if (rawEd && typeof rawEd.selectionStart === "number" && typeof rawEd.selectionEnd === "number" && rawEd.selectionEnd > rawEd.selectionStart) {
+  let prefill = String(prefillOverride || "").trim();
+  if (!prefill && rawEd && typeof rawEd.selectionStart === "number" && typeof rawEd.selectionEnd === "number" && rawEd.selectionEnd > rawEd.selectionStart) {
     prefill = rawEd.value.slice(rawEd.selectionStart, rawEd.selectionEnd).trim();
   }
   if (!prefill && window.MehfilCrossSync?.getActiveWordContext) {
     const ctx = window.MehfilCrossSync.getActiveWordContext();
     if (ctx && ctx.word) prefill = String(ctx.word).trim();
   }
-  if (wordInp && prefill && prefill.length <= 60) {
-    wordInp.value = prefill;
+  if (wordInp && prefill) {
+    wordInp.value = prefill.slice(0, 60);
   }
   if (locSel) locSel.value = _inferOwnerTrainerLocale();
   onOwnerTrainerInputChange();
@@ -6364,13 +6364,138 @@ async function openOwnerSettingsModal() {
   else dlg.setAttribute("open", "true");
 
   try {
-    const res = await fetch("/api/owner/settings", { credentials: "same-origin", cache: "no-store" });
+    const [res] = await Promise.all([
+      fetch("/api/owner/settings", { credentials: "same-origin", cache: "no-store" }),
+      refreshOwnerDictStatus(),
+    ]);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || "Unable to load owner settings.");
     _applyOwnerSettingsView(data);
     _setOwnerSettingsStatus("");
   } catch (err) {
     _setOwnerSettingsStatus(err?.message || "Failed loading settings.", true);
+  }
+}
+
+async function refreshOwnerDictStatus() {
+  const sumEl = document.getElementById("ownerDictStatusSummary");
+  if (!sumEl || !window.MehfilAuthState?.isOwner) return;
+  sumEl.textContent = "Checking R2 dictionary…";
+  try {
+    const res = await fetch("/api/owner/dictionary/status", { credentials: "same-origin", cache: "no-store" });
+    if (!res.ok) {
+      sumEl.textContent = "R2 Dictionary unavailable";
+      return;
+    }
+    const d = await res.json().catch(() => ({}));
+    const c = d.manifest?.counts || {};
+    const customCnt = Number(d.custom_entries_count || 0);
+    if (d.r2_dict_ready) {
+      sumEl.textContent = `Ready · HI ${Number(c.hi || 0).toLocaleString()} · UR ${Number(c.ur || 0).toLocaleString()} · EN ${Number(c.en || 0).toLocaleString()} · Hinglish ${Number(c.hinglish || 0).toLocaleString()} · Custom ${customCnt}`;
+    } else {
+      sumEl.textContent = `R2 Dictionary not uploaded yet · Custom Overlay: ${customCnt}`;
+    }
+  } catch {
+    sumEl.textContent = "R2 status unavailable";
+  }
+}
+
+function downloadOwnerDictTemplate(fmt) {
+  let content = "";
+  let filename = "mehfil_custom_dictionary_template.csv";
+  let mime = "text/csv;charset=utf-8";
+  if (fmt === "json") {
+    filename = "mehfil_custom_dictionary_template.json";
+    mime = "application/json;charset=utf-8";
+    content = JSON.stringify(
+      [
+        {
+          word: "जमाना",
+          lang: "hi",
+          display_word: "ज़माना",
+          ipa: "zə.mɑː.nɑː",
+          spoken_hi: "ज़-माना",
+          spoken_ur: "زَمَانَہ",
+          spoken_en: "za-maanaa",
+          meaning: "era, age, or worldly times",
+        },
+        {
+          word: "खामोशी",
+          lang: "hi",
+          display_word: "ख़ामोशी",
+          ipa: "xɑː.moː.ʃiː",
+          spoken_hi: "ख़ा-मोशी",
+          spoken_ur: "خَاموشِی",
+          spoken_en: "khaamo-shee",
+          meaning: "eloquent silence or stillness",
+        },
+      ],
+      null,
+      2
+    );
+  } else {
+    const header = "word,lang,display_word,ipa,spoken_hi,spoken_ur,spoken_en,meaning";
+    const row1 = '"जमाना","hi","ज़माना","zə.mɑː.nɑː","ज़-माना","زَمَانَہ","za-maanaa","era, age, or worldly times"';
+    const row2 = '"खामोशी","hi","ख़ामोशी","xɑː.moː.ʃiː","ख़ा-मोशी","خَاموشِی","khaamo-shee","eloquent silence or stillness"';
+    content = "\uFEFF" + [header, row1, row2].join("\n");
+  }
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+async function uploadOwnerCustomDictionaryFile(inputEl) {
+  const file = inputEl?.files?.[0];
+  const stEl = document.getElementById("ownerDictUploadStatus");
+  const _setUploadMsg = (msg, isErr = false) => {
+    if (!stEl) return;
+    stEl.textContent = msg;
+    stEl.style.color = isErr ? "var(--danger-accent)" : "var(--accent-tint-text)";
+    stEl.classList.remove("hidden");
+  };
+  if (!file) return;
+  if (file.size > 2 * 1024 * 1024) {
+    _setUploadMsg("File exceeds 2 MB upload limit.", true);
+    inputEl.value = "";
+    return;
+  }
+  _setUploadMsg(`Uploading ${file.name}…`);
+  try {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("promote_global", "true");
+    const res = await fetch("/api/owner/dictionary/upload", {
+      method: "POST",
+      credentials: "same-origin",
+      body: fd,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.detail || `Upload failed (HTTP ${res.status})`);
+    }
+    const errSuffix = Array.isArray(data.errors_preview) && data.errors_preview.length
+      ? ` (${data.errors_preview[0]})`
+      : "";
+    _setUploadMsg(
+      `Done: Added ${data.added || 0} / Updated ${data.updated || 0} / Skipped ${data.skipped || 0} · Total Custom: ${data.total_custom_entries || 0}${errSuffix}`
+    );
+    if (window.MehfilCrossSync?.invalidateRewriteCache) {
+      window.MehfilCrossSync.invalidateRewriteCache();
+    }
+    await refreshOwnerDictStatus();
+    if (typeof showFavToast === "function") {
+      showFavToast(`Dictionary updated (+${data.added || 0} / ~${data.updated || 0})`, true);
+    }
+  } catch (err) {
+    _setUploadMsg(err?.message || "Dictionary upload failed.", true);
+  } finally {
+    inputEl.value = "";
   }
 }
 

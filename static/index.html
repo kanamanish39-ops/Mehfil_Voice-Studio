@@ -165,7 +165,7 @@
       <!-- =================================================================== -->
       <section id="centerComposerCol" class="studio-card p-4 sm:p-5 flex flex-col gap-3 min-w-0">
 
-        <!-- Balanced Compact Composer Strip: Script Mode + Predictive Words / Keyboard / Clear -->
+        <!-- Balanced Compact Composer Strip: Script Mode + Rewrite / Keyboard / Clear -->
         <div class="composer-controls-strip">
           <div class="composer-primary-row">
             <div role="group" aria-label="Active Script Mode" class="script-mode-group">
@@ -176,10 +176,10 @@
           </div>
 
           <div id="scriptModeToolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Editor Tools" class="composer-tools-row">
-            <button type="button" id="predictiveToggleBtn" aria-pressed="false" aria-controls="predictiveSuggestionBar"
-              title="Toggle Predictive Words &amp; Spelling Suggestions" class="script-kb-toggle-btn">
+            <button type="button" id="rewriteToggleBtn" aria-pressed="false" aria-controls="rewriteSuggestionBar"
+              title="Toggle Rewrite &amp; Spelling Suggestions" class="script-kb-toggle-btn">
               <span aria-hidden="true">✨</span>
-              <span>Predictive Words</span>
+              <span>Rewrite</span>
             </button>
             <button type="button" id="virtualKbToggleBtn" aria-pressed="false" aria-controls="virtualKeyboardDock"
               title="Toggle Hindi / Urdu Virtual Keyboard" class="script-kb-toggle-btn">
@@ -194,28 +194,28 @@
           </div>
         </div>
 
-        <!-- PANEL 1: EXPANDED POEM EDITOR + PREDICTIVE WORD LISTEN BAR + INTRO STORY (30s) + COLLAPSIBLE VIRTUAL KEYBOARD -->
+        <!-- PANEL 1: EXPANDED POEM EDITOR + REWRITE WORD LISTEN BAR + INTRO STORY (30s) + COLLAPSIBLE VIRTUAL KEYBOARD -->
         <div id="composerTextPanel" class="flex flex-col gap-2.5 flex-1">
-          <!-- Cursor-Based Predictive Words & Word Listen Bar (Placed above Intro Story, hidden unless toggle ON or word selected) -->
-          <div id="predictiveSuggestionBar" class="predict-bar hidden" role="region" aria-label="Predictive Words and Word Listen Bar">
-            <div id="predictPinnedStrip" class="predict-pinned-strip">
-              <span id="predictActiveWordBadge" class="predict-word-badge is-idle">Word: —</span>
-              <div id="predictWordActions" class="predict-word-actions is-idle" role="group" aria-label="Active word listen control">
-                <button type="button" id="predictListenBtn" class="predict-act-btn" title="Hear how the active voice agent pronounces the selected word">
+          <!-- Cursor-Based Rewrite & Word Listen Bar (Placed above Intro Story, hidden unless toggle ON or word selected) -->
+          <div id="rewriteSuggestionBar" class="predict-bar hidden" role="region" aria-label="Rewrite and Word Listen Bar">
+            <div id="rewritePinnedStrip" class="predict-pinned-strip">
+              <span id="rewriteActiveWordBadge" class="predict-word-badge is-idle">Word: —</span>
+              <div id="rewriteWordActions" class="predict-word-actions is-idle" role="group" aria-label="Active word listen control">
+                <button type="button" id="rewriteListenBtn" class="predict-act-btn" title="Hear how the active voice agent pronounces the selected word">
                   <span aria-hidden="true">🔊</span><span>Listen</span>
                 </button>
-                <span id="predictSpokenHint" class="predict-spoken-hint hidden"></span>
+                <span id="rewriteSpokenHint" class="predict-spoken-hint hidden"></span>
               </div>
             </div>
 
-            <div id="predictScrollShell" class="predict-scroll-shell">
-              <button type="button" id="predictScrollLeftBtn" aria-label="Scroll options left" class="predict-scroll-arrow hidden">‹</button>
-              <div id="predictScrollRail" class="predict-scroll-rail">
-                <span id="predictEmptyHint" class="predict-empty-hint">Click or select a word to listen</span>
-                <span id="predictMeaningNote" class="predict-meaning-note hidden"></span>
-                <div id="predictChipList" class="predict-chip-list" role="group" aria-label="Scrollable word and cadence options"></div>
+            <div id="rewriteScrollShell" class="predict-scroll-shell">
+              <button type="button" id="rewriteScrollLeftBtn" aria-label="Scroll Rewrite options left" class="predict-scroll-arrow hidden">‹</button>
+              <div id="rewriteScrollRail" class="predict-scroll-rail">
+                <span id="rewriteEmptyHint" class="predict-empty-hint">Click or select a word to Rewrite or listen</span>
+                <span id="rewriteMeaningNote" class="predict-meaning-note hidden"></span>
+                <div id="rewriteChipList" class="predict-chip-list" role="group" aria-label="Scrollable Rewrite spelling and pronunciation options"></div>
               </div>
-              <button type="button" id="predictScrollRightBtn" aria-label="Scroll options right" class="predict-scroll-arrow hidden">›</button>
+              <button type="button" id="rewriteScrollRightBtn" aria-label="Scroll Rewrite options right" class="predict-scroll-arrow hidden">›</button>
             </div>
           </div>
 
@@ -1458,6 +1458,28 @@
         </div>
       </div>
 
+      <!-- Owner-Only R2 Multi-Language & Custom CSV/JSON Dictionary Uploader -->
+      <div id="ownerCustomDictSection" class="space-y-2 pt-1">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-[var(--accent-tint-text)]">R2 Dictionary &amp; Custom Uploader</span>
+          <span id="ownerDictStatusSummary" class="text-[10px] font-mono text-[var(--studio-muted)]">Checking R2 dictionary…</span>
+        </div>
+        <div class="owner-trainer-subcard owner-dict-status-box p-3 rounded-xl space-y-2">
+          <p class="text-[11px] font-mono text-[var(--studio-muted)] leading-snug">
+            Upload a UTF-8 <code>.csv</code> or <code>.json</code> word list (≤ 2 MB) to publish custom spelling, IPA, and voice respellings to R2 &amp; TTS immediately.
+          </p>
+          <div class="flex items-center gap-2 flex-wrap">
+            <button type="button" id="ownerDictCsvTplBtn" onclick="downloadOwnerDictTemplate('csv')" class="owner-trainer-secondary">⬇ CSV Template</button>
+            <button type="button" id="ownerDictJsonTplBtn" onclick="downloadOwnerDictTemplate('json')" class="owner-trainer-secondary">⬇ JSON Template</button>
+            <label for="ownerDictUploadInput" class="owner-trainer-primary inline-flex items-center gap-1.5 cursor-pointer">
+              <span>📤 Upload Custom Dictionary (.csv / .json)</span>
+            </label>
+            <input type="file" id="ownerDictUploadInput" accept=".csv,.json,text/csv,application/json" class="hidden" onchange="uploadOwnerCustomDictionaryFile(this)">
+          </div>
+          <p id="ownerDictUploadStatus" role="status" aria-live="polite" class="hidden text-[11px] font-mono leading-snug pt-0.5"></p>
+        </div>
+      </div>
+
       <p id="ownerSetFormStatus" role="status" aria-live="polite" class="hidden text-[11px] font-mono px-2.5 py-1.5 rounded-lg owner-trainer-subcard"></p>
 
       <div class="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-[var(--border-hairline)]">
@@ -1474,12 +1496,12 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=20.0"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=21.0"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.0"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
-  <script defer src="/static/editor_keyboard_ime.js?v=4.0"></script>
-  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=4.0"></script>
+  <script defer src="/static/editor_keyboard_ime.js?v=5.0"></script>
+  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.0"></script>
   <script defer fetchpriority="low" src="/static/publish_ui.js?v=5.0"></script>
 </body>
 </html>

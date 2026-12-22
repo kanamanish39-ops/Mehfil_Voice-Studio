@@ -1,5 +1,6 @@
 import os
 import re
+import json
 import time
 import asyncio
 import base64
@@ -46,6 +47,7 @@ from backend.services.auth_guard import (
     NO_STORE_HEADERS,
     assert_same_origin,
     get_session,
+    is_owner_session,
     is_production_auth_enforced,
     require_auth,
     require_kavya_access,
@@ -144,6 +146,8 @@ _FAVICON_SVG = (
 _USER_SCOPED_API_PREFIXES = (
     "/api/auth/",
     "/api/owner/",
+    "/api/rewrite/",
+    "/api/dictionary/",
     "/api/instagram/",
     "/api/youtube/",
     "/api/whatsapp/",
@@ -457,6 +461,24 @@ class DictionarySaveRequest(BaseModel):
     respelling: Optional[str] = ""
     ipa: Optional[str] = ""
     notes: Optional[str] = ""
+
+
+class RewriteResolveRequest(BaseModel):
+    word: str = Field(..., min_length=1, max_length=120)
+    script: Optional[str] = "auto"
+    context_line: Optional[str] = ""
+
+
+class RewriteApplyRequest(BaseModel):
+    word: str = Field(..., min_length=1, max_length=120)
+    display_word: Optional[str] = None
+    script: Optional[str] = "auto"
+    ipa: Optional[str] = ""
+    spoken_hi: Optional[str] = ""
+    spoken_ur: Optional[str] = ""
+    spoken_en: Optional[str] = ""
+    meaning: Optional[str] = ""
+    promote_global: Optional[bool] = None
 
 
 class OwnerSettingsUpdateRequest(BaseModel):
@@ -2030,14 +2052,117 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request,
 
 @app.get("/api/dictionary/lookup")
 async def api_dictionary_lookup(
+    request: Request,
     word: str = Query(..., min_length=1, max_length=120),
     script: str = Query("auto", max_length=24),
 ):
-    """2-tier fast dictionary lookup (<50ms local lexicon -> cached Gemini fallback)."""
-    from backend.services.dictionary_service import lookup_dictionary_word
+    """Zero-waste lookup (Tier 0 trained store -> Tier 1 R2 shard -> Tier 2A keyless free online)."""
+    from backend.services.rewrite_dictionary import lookup_rewrite_free
 
-    res = await asyncio.to_thread(lookup_dictionary_word, word, script=script)
-    return JSONResponse(res, headers=NO_STORE_HEADERS)
+    uid = await asyncio.to_thread(_resolve_caller_uid_sync, request)
+    try:
+        res = await asyncio.to_thread(lookup_rewrite_free, word, script=script, user_id=uid)
+        return JSONResponse(res, headers=NO_STORE_HEADERS)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+
+
+@app.get("/api/rewrite/lookup")
+async def api_rewrite_lookup(
+    request: Request,
+    word: str = Query(..., min_length=1, max_length=120),
+    script: str = Query("auto", max_length=24),
+):
+    """4-tier zero-waste Rewrite lookup (Tier 0 -> Tier 1 R2 -> Tier 2A free online; NEVER fires Gemini)."""
+    from backend.services.rewrite_dictionary import lookup_rewrite_free
+
+    uid = await asyncio.to_thread(_resolve_caller_uid_sync, request)
+    try:
+        res = await asyncio.to_thread(lookup_rewrite_free, word, script=script, user_id=uid)
+        return JSONResponse(res, headers=NO_STORE_HEADERS)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+
+
+@app.post("/api/rewrite/resolve-capped")
+async def api_rewrite_resolve_capped(req: RewriteResolveRequest, request: Request):
+    """Explicit-click ONLY Tier 2B AI fallback (R2 AI cache -> 15/day non-owner cap -> Gemini header auth)."""
+    assert_same_origin(request)
+    prod_enforced = is_production_auth_enforced()
+    creator = await asyncio.to_thread(
+        require_auth,
+        request,
+        allow_yt_session=True,
+        allow_local_fallback_in_dev=not prod_enforced,
+    )
+    uid = str((creator or {}).get("profile_id") or "local").strip() or "local"
+    owner_flag = bool(is_owner_session(creator))
+
+    from backend.services.rewrite_dictionary import (
+        RewriteQuotaError,
+        RewriteUnavailableError,
+        resolve_rewrite_capped,
+    )
+
+    try:
+        res = await asyncio.to_thread(
+            resolve_rewrite_capped,
+            req.word,
+            script=req.script or "auto",
+            context_line=req.context_line or "",
+            user_id=uid,
+            is_owner=owner_flag,
+        )
+        return JSONResponse(res, headers=NO_STORE_HEADERS)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+    except RewriteQuotaError as qe:
+        raise HTTPException(status_code=429, detail=redact_sensitive_text(qe), headers=NO_STORE_HEADERS)
+    except RewriteUnavailableError as ue:
+        raise HTTPException(status_code=503, detail=redact_sensitive_text(ue), headers=NO_STORE_HEADERS)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=redact_sensitive_text(exc), headers=NO_STORE_HEADERS)
+
+
+@app.post("/api/rewrite/apply")
+async def api_rewrite_apply(req: RewriteApplyRequest, request: Request):
+    """
+    Tier 3 scoped write-back: regular users persist strictly into user-scoped pronunciation_store;
+    verified owners may additionally promote into shared owner_overlay.json + global pronunciation_store.
+    """
+    assert_same_origin(request)
+    prod_enforced = is_production_auth_enforced()
+    creator = await asyncio.to_thread(
+        require_auth,
+        request,
+        allow_yt_session=True,
+        allow_local_fallback_in_dev=not prod_enforced,
+    )
+    uid = str((creator or {}).get("profile_id") or "local").strip() or "local"
+    owner_flag = bool(is_owner_session(creator))
+
+    from backend.services.rewrite_dictionary import apply_rewrite_entry
+
+    try:
+        res = await asyncio.to_thread(
+            apply_rewrite_entry,
+            user_id=uid,
+            is_owner=owner_flag,
+            promote_global=req.promote_global if owner_flag else False,
+            word=req.word,
+            display_word=req.display_word or req.word,
+            script=req.script or "auto",
+            ipa=req.ipa or "",
+            spoken_hi=req.spoken_hi or "",
+            spoken_ur=req.spoken_ur or "",
+            spoken_en=req.spoken_en or "",
+            meaning=req.meaning or "",
+        )
+        return JSONResponse(res, headers=NO_STORE_HEADERS)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=redact_sensitive_text(exc), headers=NO_STORE_HEADERS)
 
 
 @app.post("/api/dictionary/listen")
@@ -2052,6 +2177,7 @@ async def api_dictionary_listen(req: DictionaryListenRequest, request: Request):
 
     from backend.pronunciation_engine import resolve_engine_group
     from backend.services.dictionary_service import lookup_dictionary_word
+    from backend.services.rewrite_dictionary import lookup_rewrite_free
     from backend.services.r2_audio_cache import (
         build_audio_cache_key,
         r2_cache_get_bytes,
@@ -2068,7 +2194,10 @@ async def api_dictionary_listen(req: DictionaryListenRequest, request: Request):
     if not clean_word:
         raise HTTPException(status_code=400, detail="Word is required.", headers=NO_STORE_HEADERS)
 
-    info = await asyncio.to_thread(lookup_dictionary_word, clean_word, script=req.script or "auto")
+    caller_uid = await asyncio.to_thread(_resolve_caller_uid_sync, request)
+    info = await asyncio.to_thread(lookup_rewrite_free, clean_word, script=req.script or "auto", user_id=caller_uid)
+    if not info.get("found"):
+        info = await asyncio.to_thread(lookup_dictionary_word, clean_word, script=req.script or "auto", allow_gemini=False)
     disp_word = str(info.get("display_word") or info.get("canonical") or clean_word).strip()
     spoken_hi = str(req.spoken_hi or info.get("spoken_hi") or disp_word).strip()
     spoken_ur = str(req.spoken_ur or info.get("spoken_ur") or "").strip()
@@ -2519,7 +2648,71 @@ async def api_dictionary_save(req: DictionarySaveRequest, request: Request):
         raise HTTPException(status_code=500, detail=redact_sensitive_text(exc), headers=NO_STORE_HEADERS)
 
 
-@app.get("/api/pronunciation/reference")
+@app.get("/api/owner/dictionary/status")
+async def api_owner_dictionary_status(request: Request):
+    """Owner-only live R2 dictionary manifest & custom overlay telemetry."""
+    await asyncio.to_thread(require_owner, request)
+    from backend.services.rewrite_dictionary import get_owner_dictionary_status
+
+    status_doc = await asyncio.to_thread(get_owner_dictionary_status)
+    return JSONResponse(status_doc, headers=NO_STORE_HEADERS)
+
+
+@app.post("/api/owner/dictionary/upload")
+async def api_owner_dictionary_upload(request: Request):
+    """Owner-only custom CSV / JSON dictionary uploader (`<= 2 MB`, UTF-8 BOM safe)."""
+    assert_same_origin(request)
+    await asyncio.to_thread(require_owner, request)
+    from backend.services.rewrite_dictionary import _MAX_UPLOAD_BYTES, ingest_owner_custom_dictionary
+
+    ct = (request.headers.get("content-type") or "").lower()
+    content_len = request.headers.get("content-length")
+    if content_len and content_len.isdigit() and int(content_len) > _MAX_UPLOAD_BYTES + 262_144:
+        raise HTTPException(status_code=413, detail="Custom dictionary file must be <= 2 MB.", headers=NO_STORE_HEADERS)
+
+    body_bytes = await request.body()
+    if len(body_bytes) > _MAX_UPLOAD_BYTES + 262_144:
+        raise HTTPException(status_code=413, detail="Custom dictionary file must be <= 2 MB.", headers=NO_STORE_HEADERS)
+
+    filename = "custom_dictionary.json"
+    promote_global = True
+    payload_bytes = body_bytes
+    if "multipart/form-data" in ct:
+        fields, uploaded = _parse_multipart_upload(request.headers.get("content-type", ""), body_bytes)
+        if not uploaded:
+            raise HTTPException(status_code=400, detail="Select a .csv or .json dictionary file to upload.", headers=NO_STORE_HEADERS)
+        filename, payload_bytes = uploaded
+        if str(fields.get("promote_global") or "").strip().lower() in ("0", "false", "no"):
+            promote_global = False
+    elif "application/json" in ct:
+        try:
+            obj = json.loads(body_bytes.decode("utf-8-sig"))
+            if isinstance(obj, dict) and "csv" in obj:
+                filename = str(obj.get("filename") or "custom.csv")
+                payload_bytes = str(obj["csv"]).encode("utf-8")
+            elif isinstance(obj, dict):
+                promote_global = bool(obj.get("promote_global", True))
+                filename = str(obj.get("filename") or "custom.json")
+                entries_payload = obj.get("entries") if "entries" in obj else obj
+                payload_bytes = json.dumps(entries_payload, ensure_ascii=False).encode("utf-8")
+        except Exception:
+            pass
+
+    if len(payload_bytes) > _MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Custom dictionary file must be <= 2 MB.", headers=NO_STORE_HEADERS)
+
+    try:
+        res = await asyncio.to_thread(
+            ingest_owner_custom_dictionary,
+            payload_bytes,
+            filename=filename,
+            promote_global=promote_global,
+        )
+        return JSONResponse(res, headers=NO_STORE_HEADERS)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=redact_sensitive_text(exc), headers=NO_STORE_HEADERS)
 async def api_pronunciation_reference(request: Request, word: str = Query(..., min_length=1, max_length=80)):
     """
     Owner-protected Poetry / Storyteller pronunciation reference lookup.

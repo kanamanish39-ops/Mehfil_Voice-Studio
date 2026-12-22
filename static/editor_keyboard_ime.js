@@ -7,7 +7,7 @@
 
   const LEXICON_STORAGE_KEY = "mehfil_cross_sync_lexicon_v1";
   const LEXICON_MIGRATED_KEY = "mehfil_cross_sync_lexicon_v1_clean3";
-  const PREDICT_TOGGLE_KEY = "mehfil_predictive_bar_open_v1";
+  const REWRITE_TOGGLE_KEY = "mehfil_rewrite_bar_open_v1";
   const $ = (id) => document.getElementById(id);
 
   // Curated 50-word Poetic Pronunciation & Cross-Sync Lexicon
@@ -609,7 +609,7 @@
   let activeEditorEl = null;
   let keyboardTargetEl = null;
   let activeVkbLang = "hindi";
-  let predictiveEnabled = true;
+  let rewriteEnabled = true;
   let userLexicon = []; // [{ id, category, hinglish, hindi, writtenHindi, urdu, spokenHindi, perVoiceOverrides, pronunciationTaught, aliases, count, learned, updatedAt }]
   let currentPredictions = [];
   let currentWordCtx = null; // { el, start, end, word, contextSnippet, lineIdx, wordIdx, lang }
@@ -2217,9 +2217,35 @@
     return candidates.slice(0, MAX_OPTIONS);
   }
 
+  const MAX_CLIENT_DICT_CACHE = 100;
   const dictLookupCache = new Map();
   let dictLookupTimer = null;
-  let lastDictLookupKey = "";
+  let dictLookupAbort = null;
+  let lookupSeq = 0;
+
+  function _setClientDictCache(key, val) {
+    if (!key) return;
+    if (dictLookupCache.has(key)) dictLookupCache.delete(key);
+    dictLookupCache.set(key, val);
+    while (dictLookupCache.size > MAX_CLIENT_DICT_CACHE) {
+      const oldest = dictLookupCache.keys().next().value;
+      if (oldest === undefined) break;
+      dictLookupCache.delete(oldest);
+    }
+  }
+
+  function _invalidateClientDictCache() {
+    dictLookupCache.clear();
+  }
+
+  function _formatSourceBadgeLabel(source, fallbackTag = "Dict") {
+    const src = String(source || "").trim().toLowerCase();
+    if (src === "trained_tts" || src === "owner_overlay" || src === "synced_user" || src === "saved") return "Saved";
+    if (src === "r2_dict" || src === "dict") return "Dict";
+    if (src === "online_free" || src === "web") return "Web";
+    if (src === "ai_cache" || src === "gemini" || src === "ai") return "AI";
+    return fallbackTag;
+  }
 
   function _getActiveStudioVoiceId() {
     const quick = document.getElementById("voiceQuickSelect")?.value;
@@ -2245,7 +2271,7 @@
   }
 
   function _updateSpokenHintUi(ctx) {
-    const hintBadge = $("predictSpokenHint");
+    const hintBadge = $("rewriteSpokenHint");
     if (!hintBadge) return;
     if (!ctx || !ctx.word) {
       hintBadge.textContent = "";
@@ -2281,9 +2307,12 @@
     const spokenEn = String(dictRes.spoken_en || dictRes.overrides?.["en-IN"] || dictRes.hinglish || "").trim();
 
     ctx.dictMeaning = meaningCue;
+    ctx.dictMiss = dictRes.found === false;
+    ctx.dictSource = dictRes.source || "";
     ctx.dictPayload = {
       display_word: dispWord,
       meaning_cue: meaningCue,
+      ipa: String(dictRes.ipa || "").trim(),
       spoken_hi: spokenHi,
       spoken_ur: spokenUr,
       spoken_en: spokenEn,
@@ -2292,46 +2321,87 @@
     const base = buildPredictionsForContext(ctx);
     const seen = new Set(base.map((p) => (targetScript === "hinglish" ? p.text.toLowerCase() : p.text)));
     const extra = [];
-    const pushExtra = (txt, tag) => {
-      const clean = String(txt || "").trim();
-      if (!clean || clean === ctx.word) return;
+
+    const pushSuggestionObj = (sug, idxHint = 0) => {
+      if (!sug || typeof sug !== "object") return;
+      const candHi = String(sug.spoken_hi || spokenHi || "").trim();
+      const candUr = String(sug.spoken_ur || spokenUr || "").trim();
+      const candEn = String(sug.spoken_en || spokenEn || "").trim();
+      const candDisp = String(sug.display_word || dispWord || "").trim();
+      const candIpa = String(sug.ipa || dictRes.ipa || "").trim();
+      const candMeaning = String(sug.meaning || sug.meaning_cue || meaningCue || "").trim();
+      const candSrc = String(sug.source || dictRes.source || "").trim();
+      const badgeLabel = _formatSourceBadgeLabel(sug.source_label || candSrc, "Dict");
+
+      let insertTxt = candDisp;
+      if (targetScript === "urdu") {
+        insertTxt = hasUrdu(candDisp)
+          ? candDisp
+          : (candUr ? candUr.replace(/[\u064B-\u065F\u0670]/g, "") || candUr : "");
+      } else if (targetScript === "hinglish") {
+        if (!hasHindi(candDisp) && !hasUrdu(candDisp) && /[A-Za-z]/.test(candDisp)) {
+          insertTxt = candDisp;
+        } else {
+          insertTxt = candEn;
+        }
+      } else if (targetScript === "hindi") {
+        insertTxt = hasHindi(candDisp) ? candDisp : candHi;
+      }
+
+      const clean = String(insertTxt || "").trim();
+      if (!clean) return;
+      if (clean === ctx.word && idxHint > 0) return;
       if (!matchesStrictScript(clean, targetScript)) return;
       const k = targetScript === "hinglish" ? clean.toLowerCase() : clean;
       if (seen.has(k)) return;
       seen.add(k);
       extra.push({
         text: clean,
-        display_word: targetScript === "hindi" ? (dispWord || clean) : clean,
-        meaning_cue: meaningCue,
-        spoken_hi: spokenHi,
-        spoken_ur: spokenUr,
-        spoken_en: spokenEn,
-        tag,
-        learned: false,
+        display_word: candDisp || clean,
+        ipa: candIpa,
+        meaning: candMeaning,
+        meaning_cue: candMeaning,
+        spoken_hi: candHi || (targetScript === "hindi" ? clean : ""),
+        spoken_ur: candUr || (targetScript === "urdu" ? clean : ""),
+        spoken_en: candEn || (targetScript === "hinglish" ? clean : ""),
+        tag: badgeLabel,
+        source: candSrc || "r2_dict",
+        sourceLabel: badgeLabel,
+        learned: candSrc === "trained_tts" || candSrc === "owner_overlay",
         triplet: {
-          hindi: dispWord || spokenHi || clean,
-          spokenHindi: spokenHi || clean,
-          urdu: spokenUr,
-          hinglish: spokenEn,
+          hindi: hasHindi(candDisp) ? candDisp : (candHi || clean),
+          spokenHindi: candHi || clean,
+          urdu: candUr,
+          hinglish: candEn || (targetScript === "hinglish" ? clean : ""),
         },
-        spokenHindi: spokenHi || clean,
-        meaning: meaningCue,
-        overrides: { "hi-IN": spokenHi, "ur-PK": spokenUr, "en-IN": spokenEn },
+        spokenHindi: candHi || clean,
+        overrides: { "hi-IN": candHi, "ur-PK": candUr, "en-IN": candEn },
         script: targetScript,
       });
     };
-    const primaryDisplayForScript =
-      targetScript === "urdu"
-        ? (spokenUr.replace(/[\u064B-\u065F\u0670]/g, "") || spokenUr)
-        : targetScript === "hinglish"
-          ? spokenEn
-          : dispWord;
-    if (primaryDisplayForScript) {
-      pushExtra(primaryDisplayForScript, dictRes.tier === "tier1_local" ? "✓ Dict" : "✦ Dict");
+
+    const sugList = Array.isArray(dictRes.suggestions) ? dictRes.suggestions : [];
+    if (dictRes.found !== false) {
+      sugList.forEach((s, i) => pushSuggestionObj(s, i));
+      if (!sugList.length && dispWord) {
+        pushSuggestionObj({
+          display_word: dispWord,
+          ipa: dictRes.ipa || "",
+          meaning: meaningCue,
+          spoken_hi: spokenHi,
+          spoken_ur: spokenUr,
+          spoken_en: spokenEn,
+          source: dictRes.source || "r2_dict",
+        }, 0);
+      }
     }
+
     const baseMerged = base.map((item) => ({
       ...item,
       display_word: item.display_word || item.text,
+      ipa: item.ipa || "",
+      source: item.source || (item.learned ? "trained_tts" : "local"),
+      sourceLabel: _formatSourceBadgeLabel(item.source || (item.learned ? "trained_tts" : ""), item.tag || "Dict"),
       meaning_cue: item.meaning_cue || meaningCue,
       spoken_hi: item.spoken_hi || item.triplet?.spokenHindi || spokenHi || item.text,
       spoken_ur: item.spoken_ur || item.triplet?.urdu || spokenUr || "",
@@ -2347,32 +2417,48 @@
     if (dictLookupCache.has(cacheKey)) {
       const cached = dictLookupCache.get(cacheKey);
       ctx.dictMeaning = cached?.meaning_cue || cached?.meaning || "";
+      ctx.dictMiss = cached?.found === false;
+      ctx.dictSource = cached?.source || "";
       ctx.dictPayload = {
         display_word: cached?.display_word || ctx.word,
         meaning_cue: cached?.meaning_cue || cached?.meaning || "",
+        ipa: cached?.ipa || "",
         spoken_hi: cached?.spoken_hi || "",
         spoken_ur: cached?.spoken_ur || "",
         spoken_en: cached?.spoken_en || "",
       };
       return;
     }
-    if (lastDictLookupKey === cacheKey) return;
-    lastDictLookupKey = cacheKey;
+
     clearTimeout(dictLookupTimer);
+    if (dictLookupAbort) {
+      try { dictLookupAbort.abort(); } catch {}
+      dictLookupAbort = null;
+    }
+    const seq = ++lookupSeq;
+    const wordSnap = ctx.word;
     dictLookupTimer = setTimeout(async () => {
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      dictLookupAbort = controller;
       try {
         const res = await fetch(
-          `/api/dictionary/lookup?word=${encodeURIComponent(ctx.word)}&script=${encodeURIComponent(targetScript)}`,
-          { method: "GET", credentials: "same-origin" }
+          `/api/rewrite/lookup?word=${encodeURIComponent(wordSnap)}&script=${encodeURIComponent(targetScript)}`,
+          { method: "GET", credentials: "same-origin", signal: controller ? controller.signal : undefined }
         );
         if (!res.ok) return;
         const data = await res.json();
-        dictLookupCache.set(cacheKey, data);
-        if (!currentWordCtx || currentWordCtx.word !== ctx.word) return;
+        _setClientDictCache(cacheKey, data);
+        if (seq !== lookupSeq || !currentWordCtx || currentWordCtx.word !== wordSnap) return;
+        ctx.dictMiss = data.found === false;
         const merged = _mergeDictHitIntoPredictions(ctx, data);
-        renderPredictionBar(ctx, merged.length ? merged : currentPreds);
-      } catch {}
-    }, 60);
+        const filtered = (data.found === false)
+          ? merged.filter((m) => m.learned || (m.source && m.source !== "local" && m.tag !== "Variant"))
+          : merged;
+        renderPredictionBar(ctx, filtered.length ? filtered : (data.found === false ? [] : currentPreds));
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+    }, 180);
   }
 
   function applyPrediction(index) {
@@ -2414,47 +2500,56 @@
       window.updateIntroWordMeter();
     }
 
-    // Automatic Tri-Engine Cross-Voice Sync (reflected across all 21 voices + persists in Supabase/R2)
+    // Automatic Scoped Write-Back to TTS Dictionary (`POST /api/rewrite/apply`)
     const syncedHi = String(pick.spoken_hi || pick.overrides?.["hi-IN"] || pick.triplet?.spokenHindi || ctx.dictPayload?.spoken_hi || replacement).trim();
     const syncedUr = String(pick.spoken_ur || pick.overrides?.["ur-PK"] || pick.triplet?.urdu || ctx.dictPayload?.spoken_ur || "").trim();
     const syncedEn = String(pick.spoken_en || pick.overrides?.["en-IN"] || pick.triplet?.hinglish || ctx.dictPayload?.spoken_en || "").trim();
+    const syncedIpa = String(pick.ipa || ctx.dictPayload?.ipa || "").trim();
     const syncedCue = String(pick.meaning_cue || pick.meaning || ctx.dictMeaning || "").trim();
 
-    // Pre-seed cache for the newly inserted display spelling so immediate "Listen" plays corrected phonetics
+    _invalidateClientDictCache();
     const nextCacheKey = `${replacement.trim().toLowerCase()}|${expectedScript}`;
-    dictLookupCache.set(nextCacheKey, {
+    _setClientDictCache(nextCacheKey, {
       success: true,
+      found: true,
+      source: "trained_tts",
       word: replacement,
       display_word: replacement,
       meaning_cue: syncedCue,
+      meaning: syncedCue,
+      ipa: syncedIpa,
       spoken_hi: syncedHi,
       spoken_ur: syncedUr,
       spoken_en: syncedEn,
       overrides: { "hi-IN": syncedHi, "ur-PK": syncedUr, "en-IN": syncedEn },
-      tier: "synced_user",
+      suggestions: [{
+        display_word: replacement,
+        ipa: syncedIpa,
+        meaning: syncedCue,
+        spoken_hi: syncedHi,
+        spoken_ur: syncedUr,
+        spoken_en: syncedEn,
+        source: "trained_tts",
+        source_label: "Saved",
+      }],
     });
 
     try {
-      const syncPayload = {
+      const applyPayload = {
         word: ctx.word,
         display_word: replacement,
-        canonical: replacement,
         script: expectedScript,
+        ipa: syncedIpa,
         spoken_hi: syncedHi,
         spoken_ur: syncedUr,
         spoken_en: syncedEn,
         meaning: syncedCue,
-        overrides: {
-          "hi-IN": syncedHi,
-          "ur-PK": syncedUr,
-          "en-IN": syncedEn,
-        },
       };
-      fetch("/api/dictionary/sync-word", {
+      fetch("/api/rewrite/apply", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(syncPayload),
+        body: JSON.stringify(applyPayload),
       })
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
@@ -2463,7 +2558,7 @@
               window.MehfilPronunciationEngine.mergeSyncedEntries(data.lexicon_entries);
             }
             if (typeof window.showFavToast === "function") {
-              window.showFavToast(data.message || "Synced spelling & pronunciation for all 21 voices", true);
+              window.showFavToast(data.message || "Rewritten & saved to TTS dictionary", true);
             }
           }
         })
@@ -2475,9 +2570,9 @@
   }
 
   function updateScrollArrows() {
-    const rail = $("predictScrollRail");
-    const leftBtn = $("predictScrollLeftBtn");
-    const rightBtn = $("predictScrollRightBtn");
+    const rail = $("rewriteScrollRail");
+    const leftBtn = $("rewriteScrollLeftBtn");
+    const rightBtn = $("rewriteScrollRightBtn");
     if (!rail || !leftBtn || !rightBtn) return;
     const maxScroll = Math.max(0, (rail.scrollWidth || 0) - (rail.clientWidth || 0));
     const hasOverflow = maxScroll > 4;
@@ -2489,17 +2584,57 @@
     return Boolean(ctx && ctx.word && ctx.el && !ctx.el.classList.contains("hidden"));
   }
 
+  async function _triggerExplicitAskAi(ctx, btnEl) {
+    if (!ctx || !ctx.word) return;
+    const targetScript = resolvePredictionTargetScript(ctx);
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = "⏳ Asking AI…";
+    }
+    try {
+      const res = await fetch("/api/rewrite/resolve-capped", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          word: ctx.word,
+          script: targetScript,
+          context_line: ctx.contextSnippet || "",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.detail || `AI lookup failed (HTTP ${res.status})`);
+      }
+      const cacheKey = `${ctx.word.trim().toLowerCase()}|${targetScript}`;
+      _setClientDictCache(cacheKey, data);
+      if (currentWordCtx && currentWordCtx.word === ctx.word) {
+        ctx.dictMiss = false;
+        const merged = _mergeDictHitIntoPredictions(ctx, data);
+        renderPredictionBar(ctx, merged);
+      }
+    } catch (err) {
+      if (typeof window.showErrorToast === "function") {
+        window.showErrorToast(err?.message || "Could not resolve word with AI.");
+      }
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.textContent = "✨ Ask AI";
+      }
+    }
+  }
+
   function renderPredictionBar(ctx, predictions) {
-    const bar = $("predictiveSuggestionBar");
-    const badge = $("predictActiveWordBadge");
-    const actions = $("predictWordActions");
-    const hint = $("predictEmptyHint");
-    const list = $("predictChipList");
-    const rail = $("predictScrollRail");
+    const bar = $("rewriteSuggestionBar");
+    const badge = $("rewriteActiveWordBadge");
+    const actions = $("rewriteWordActions");
+    const hint = $("rewriteEmptyHint");
+    const list = $("rewriteChipList");
+    const rail = $("rewriteScrollRail");
     if (!bar || !list) return;
 
     const showForWord = _hasEditorWordSelected(ctx);
-    const shouldShow = Boolean(predictiveEnabled || showForWord);
+    const shouldShow = Boolean(rewriteEnabled || showForWord);
     bar.classList.toggle("hidden", !shouldShow);
     if (!shouldShow) return;
 
@@ -2517,7 +2652,7 @@
       if (actions) actions.classList.add("is-idle");
       _updateSpokenHintUi(null);
       if (hint) {
-        hint.textContent = "Click or select a word to listen";
+        hint.textContent = "Click or select a word to Rewrite or listen";
         hint.classList.remove("hidden");
       }
       clearList();
@@ -2530,7 +2665,7 @@
 
     currentWordCtx = ctx;
     currentPredictions = predictions || [];
-    const meaningNote = $("predictMeaningNote");
+    const meaningNote = $("rewriteMeaningNote");
     if (meaningNote) {
       const mTxt = String(ctx.dictMeaning || "").trim();
       if (mTxt) {
@@ -2542,8 +2677,8 @@
       }
     }
     if (hint) {
-      if (currentPredictions.length === 0) {
-        hint.textContent = ctx.isSpellingCorrect ? "✓ Spelling looks correct" : "No dictionary spelling fixes needed";
+      if (currentPredictions.length === 0 && !ctx.dictMiss) {
+        hint.textContent = ctx.isSpellingCorrect ? "✓ Spelling looks correct" : "Checking dictionary…";
         hint.classList.remove("hidden");
       } else {
         hint.classList.add("hidden");
@@ -2563,22 +2698,25 @@
       const isUrdu = cand.script === "urdu" || hasUrdu(cand.text);
       pill.className = `predict-chip-pill ${cand.learned ? "predict-chip-pill--learned" : ""}`;
 
-      // 1. Word text button -> inserts word cleanly in-place
+      // 1. Word text button -> rewrites word cleanly & triggers Tier-3 TTS write-back
       const wordBtn = document.createElement("button");
       wordBtn.type = "button";
       wordBtn.className = `predict-chip-word ${isUrdu ? "urdu-font" : "poetry-font"}`;
-      wordBtn.title = `Insert "${cand.text}"${idx < 5 ? ` (Alt+${idx + 1})` : ""}`;
+      const cueMeta = [cand.meaning_cue || cand.meaning || "", cand.ipa ? `/${cand.ipa}/` : ""].filter(Boolean).join(" · ");
+      wordBtn.title = `Rewrite as "${cand.text}"${cueMeta ? ` (${cueMeta})` : ""}${idx < 5 ? ` (Alt+${idx + 1})` : ""}`;
       const wordSpan = document.createElement("span");
       wordSpan.textContent = cand.text;
+      const srcLabel = _formatSourceBadgeLabel(cand.sourceLabel || cand.source, cand.tag || "Dict");
       const tagSpan = document.createElement("span");
-      tagSpan.className = "predict-chip-tag";
-      tagSpan.textContent = cand.tag;
+      tagSpan.className = "rewrite-source-badge";
+      tagSpan.dataset.source = cand.source || srcLabel;
+      tagSpan.textContent = srcLabel;
       wordBtn.appendChild(wordSpan);
       wordBtn.appendChild(tagSpan);
       wordBtn.addEventListener("mousedown", (e) => e.preventDefault());
       wordBtn.addEventListener("click", () => applyPrediction(idx));
 
-      // 2. Per-chip Audition button (🔊) -> auditions candidate standalone or in-line
+      // 2. Per-chip Audition button (🔊) -> auditions candidate standalone on free edge-tts
       const playBtn = document.createElement("button");
       playBtn.type = "button";
       playBtn.className = "predict-chip-audition";
@@ -2603,6 +2741,37 @@
       list.appendChild(pill);
     });
 
+    if (ctx.dictMiss) {
+      const missWrap = document.createElement("div");
+      missWrap.className = "rewrite-miss-wrap";
+      const missPill = document.createElement("span");
+      missPill.className = "rewrite-miss-pill";
+      missPill.textContent = "Not in dictionary";
+      missWrap.appendChild(missPill);
+
+      const askAiBtn = document.createElement("button");
+      askAiBtn.type = "button";
+      askAiBtn.className = "rewrite-ask-ai-btn";
+      askAiBtn.title = "Resolve spelling and pronunciation with AI (explicit click only)";
+      askAiBtn.textContent = "✨ Ask AI";
+      askAiBtn.addEventListener("mousedown", (e) => e.preventDefault());
+      askAiBtn.addEventListener("click", () => _triggerExplicitAskAi(ctx, askAiBtn));
+      missWrap.appendChild(askAiBtn);
+
+      if (window.MehfilAuthState && window.MehfilAuthState.isOwner && typeof window.openOwnerPronTrainer === "function") {
+        const trainBtn = document.createElement("button");
+        trainBtn.type = "button";
+        trainBtn.className = "rewrite-train-cartesia-btn";
+        trainBtn.title = "Open Owner Cartesia Word Trainer (<= 60 chars)";
+        trainBtn.textContent = "🛠️ Train (Cartesia)";
+        trainBtn.addEventListener("mousedown", (e) => e.preventDefault());
+        trainBtn.addEventListener("click", () => window.openOwnerPronTrainer(String(ctx.word || "").slice(0, 60)));
+        missWrap.appendChild(trainBtn);
+      }
+
+      list.appendChild(missWrap);
+    }
+
     if (rail) rail.scrollLeft = 0;
     updateScrollArrows();
     setTimeout(updateScrollArrows, 30);
@@ -2620,7 +2789,7 @@
       renderPredictionBar(null, []);
       return;
     }
-    if (!predictiveEnabled && !explicitSelection) {
+    if (!rewriteEnabled && !explicitSelection) {
       const selStart = target.selectionStart ?? 0;
       const selEnd = target.selectionEnd ?? selStart;
       if (selStart === selEnd) {
@@ -2633,24 +2802,29 @@
     const cacheKey = `${ctx.word.trim().toLowerCase()}|${targetScript}`;
     if (dictLookupCache.has(cacheKey)) {
       const cached = dictLookupCache.get(cacheKey);
-      ctx.dictMeaning = cached?.meaning || "";
+      ctx.dictMeaning = cached?.meaning || cached?.meaning_cue || "";
+      ctx.dictMiss = cached?.found === false;
       const merged = _mergeDictHitIntoPredictions(ctx, cached);
-      if (merged.length) preds = merged;
+      if (ctx.dictMiss) {
+        preds = merged.filter((m) => m.learned || (m.source && m.source !== "local" && m.tag !== "Variant"));
+      } else if (merged.length) {
+        preds = merged;
+      }
     } else {
       _scheduleAsyncDictLookup(ctx, preds);
     }
     renderPredictionBar(ctx, preds);
   }
 
-  function setPredictiveEnabled(isOn) {
-    predictiveEnabled = Boolean(isOn);
-    const btn = $("predictiveToggleBtn");
-    const bar = $("predictiveSuggestionBar");
-    if (btn) btn.setAttribute("aria-pressed", predictiveEnabled ? "true" : "false");
+  function setRewriteEnabled(isOn) {
+    rewriteEnabled = Boolean(isOn);
+    const btn = $("rewriteToggleBtn");
+    const bar = $("rewriteSuggestionBar");
+    if (btn) btn.setAttribute("aria-pressed", rewriteEnabled ? "true" : "false");
     try {
-      localStorage.setItem(PREDICT_TOGGLE_KEY, predictiveEnabled ? "1" : "0");
+      localStorage.setItem(REWRITE_TOGGLE_KEY, rewriteEnabled ? "1" : "0");
     } catch {}
-    if (predictiveEnabled) {
+    if (rewriteEnabled) {
       if (bar) bar.classList.remove("hidden");
       refreshPredictionsForEditor(getActiveEditor(), { explicitSelection: true });
     } else {
@@ -2836,7 +3010,7 @@
       el.addEventListener("focus", () => {
         activeEditorEl = el;
         keyboardTargetEl = el;
-        if (predictiveEnabled) refreshPredictionsForEditor(el, { explicitSelection: false });
+        if (rewriteEnabled) refreshPredictionsForEditor(el, { explicitSelection: false });
       });
       el.addEventListener("keyup", (e) => {
         if (e.isComposing || e.keyCode === 229) return;
@@ -2875,8 +3049,8 @@
       btn.addEventListener("click", () => handleScriptModeClick(btn.dataset.scriptMode || "hindi"));
     });
 
-    $("predictiveToggleBtn")?.addEventListener("click", () => {
-      setPredictiveEnabled(!predictiveEnabled);
+    $("rewriteToggleBtn")?.addEventListener("click", () => {
+      setRewriteEnabled(!rewriteEnabled);
     });
 
     $("virtualKbToggleBtn")?.addEventListener("click", () => {
@@ -2889,9 +3063,9 @@
     $("vkbTabUrdu")?.addEventListener("click", () => renderVirtualKeyboard("urdu"));
 
     // Horizontal Scroll Rail: mouse-wheel vertical-to-horizontal scroll + desktop left/right arrows
-    const rail = $("predictScrollRail");
-    const leftBtn = $("predictScrollLeftBtn");
-    const rightBtn = $("predictScrollRightBtn");
+    const rail = $("rewriteScrollRail");
+    const leftBtn = $("rewriteScrollLeftBtn");
+    const rightBtn = $("rewriteScrollRightBtn");
     if (rail) {
       rail.addEventListener("wheel", (e) => {
         const maxScroll = Math.max(0, rail.scrollWidth - rail.clientWidth);
@@ -2969,6 +3143,7 @@
     importPronunciationsJson,
     getActiveWordContext: () => currentWordCtx,
     getActiveListenPayload,
+    invalidateRewriteCache: _invalidateClientDictCache,
     updateSpokenHint: () => _updateSpokenHintUi(currentWordCtx),
     getLexicon: () => [...userLexicon],
     getCuratedLexicon: () => CURATED_POETIC_LEXICON.map((e) => ({ ...e })),
@@ -2992,14 +3167,14 @@
     initSpellDictionary();
     loadLexicon();
     try {
-      const savedToggle = localStorage.getItem(PREDICT_TOGGLE_KEY);
-      predictiveEnabled = savedToggle === "1";
+      const savedToggle = localStorage.getItem(REWRITE_TOGGLE_KEY);
+      rewriteEnabled = savedToggle === "1";
     } catch {
-      predictiveEnabled = false;
+      rewriteEnabled = false;
     }
     bindEditorEvents();
     initToolbarFocusFallback();
     renderVirtualKeyboard("hindi");
-    setPredictiveEnabled(predictiveEnabled);
+    setRewriteEnabled(rewriteEnabled);
   });
 })();

@@ -908,7 +908,7 @@ canvas {
   border-color: color-mix(in oklab, var(--danger-accent) 45%, transparent);
 }
 
-/* >= 430px container: Row 1 holds Script Switcher cleanly, Row 2 holds Predictive Words, Keyboard & Clear 3-up */
+/* >= 430px container: Row 1 holds Script Switcher cleanly, Row 2 holds Rewrite, Keyboard & Clear 3-up */
 @container composer-controls (inline-size >= 430px) {
   .composer-primary-row {
     flex-wrap: nowrap;
@@ -978,7 +978,7 @@ canvas {
   }
 }
 
-/* Cursor-Based Predictive Words Bar:
+/* Cursor-Based Rewrite & Word Listen Bar:
    Pinned Non-Scrolling Active-Word Control Strip + Dedicated Single-Row Horizontal Scroll Rail */
 @property --predict-fade-start {
   syntax: "<length>";
@@ -1246,11 +1246,14 @@ canvas {
 
 @media (hover: hover) {
   .predict-chip-word:hover {
-    background: #8C3515;
-    color: #FFFDF8;
+    background: var(--accent-solid);
+    color: var(--accent-contrast);
   }
-  .predict-chip-word:hover .predict-chip-tag {
-    color: #FAF1DF;
+  .predict-chip-word:hover .predict-chip-tag,
+  .predict-chip-word:hover .rewrite-source-badge {
+    color: var(--accent-contrast);
+    border-color: color-mix(in oklab, var(--accent-contrast) 45%, transparent);
+    background: color-mix(in oklab, var(--accent-contrast) 18%, transparent);
   }
   .predict-chip-audition:hover {
     background: #8C3515;
@@ -1258,7 +1261,7 @@ canvas {
   }
 }
 
-/* Listen & Teach Pronunciation Action Buttons inside Predictive Bar */
+/* Listen & Rewrite Action Controls inside Rewrite Bar */
 .predict-word-actions {
   display: inline-flex;
   align-items: center;
@@ -2961,5 +2964,84 @@ input[type="checkbox"][switch]:focus-visible {
   }
   .owner-set-input-row > input {
     min-width: 100%;
+  }
+}
+
+/* Rewrite Source Badges, Miss Controls & Meaning Cue (Theme-Safe) */
+.rewrite-source-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.36rem;
+  border-radius: 999px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: var(--accent-tint-bg);
+  border: 1px solid var(--accent-tint-border);
+  color: var(--accent-tint-text);
+}
+
+.rewrite-source-badge[data-source="trained_tts"],
+.rewrite-source-badge[data-source="Saved"] {
+  background: color-mix(in oklab, var(--accent-solid) 15%, var(--studio-surface));
+  border-color: var(--accent-solid);
+  color: var(--accent-tint-text);
+}
+
+.rewrite-miss-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: nowrap;
+}
+
+.rewrite-miss-pill {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.68rem;
+  color: var(--studio-muted);
+  white-space: nowrap;
+}
+
+.rewrite-ask-ai-btn,
+.rewrite-train-cartesia-btn {
+  min-block-size: 32px;
+  padding: 0.18rem 0.58rem;
+  border-radius: 0.45rem;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.68rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  background: var(--accent-tint-bg);
+  border: 1px solid var(--accent-tint-border);
+  color: var(--accent-tint-text);
+}
+
+.rewrite-ask-ai-btn:hover:not(:disabled),
+.rewrite-train-cartesia-btn:hover:not(:disabled) {
+  background: var(--accent-solid);
+  color: var(--accent-contrast);
+  border-color: var(--accent-solid);
+}
+
+.rewrite-ask-ai-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.predict-spoken-hint,
+.predict-meaning-note {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.68rem;
+  color: var(--studio-muted);
+  white-space: nowrap;
+}
+
+@media (max-width: 639px) {
+  .owner-dict-status-box .owner-trainer-primary,
+  .owner-dict-status-box .owner-trainer-secondary {
+    width: 100%;
+    justify-content: center;
   }
 }

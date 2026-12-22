@@ -36,6 +36,7 @@ tools/rvc/
 temp/
 outputs/
 tmp_coach_demo/
+tmp_dict_build/
 *.mp3
 *.wav
 !assets/
