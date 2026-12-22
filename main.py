@@ -143,6 +143,7 @@ _FAVICON_SVG = (
 # Smart cache separation & baseline security headers
 _USER_SCOPED_API_PREFIXES = (
     "/api/auth/",
+    "/api/owner/",
     "/api/instagram/",
     "/api/youtube/",
     "/api/whatsapp/",
@@ -457,6 +458,24 @@ class DictionarySaveRequest(BaseModel):
     ipa: Optional[str] = ""
     notes: Optional[str] = ""
 
+
+class OwnerSettingsUpdateRequest(BaseModel):
+    google_api_key: Optional[str] = None
+    azure_speech_key: Optional[str] = None
+    cartesia_api_key: Optional[str] = None
+    clear_google_key: Optional[bool] = False
+    clear_azure_key: Optional[bool] = False
+    clear_cartesia_key: Optional[bool] = False
+    azure_speech_region: Optional[str] = None
+    cartesia_default_voice_id: Optional[str] = None
+    google_monthly_char_cap: Optional[Any] = None
+    azure_monthly_char_cap: Optional[Any] = None
+    cartesia_monthly_char_cap: Optional[Any] = None
+
+
+class OwnerProviderTestRequest(BaseModel):
+    provider: str = Field(..., min_length=3, max_length=32)
+
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def serve_index():
     index_file = STATIC_DIR / "index.html"
@@ -734,8 +753,7 @@ async def api_audit_pronunciation():
 async def api_refresh_voices(request: Request):
     """Forces an immediate Edge-TTS Indian voice discovery and Crikk-style personas refresh."""
     assert_same_origin(request)
-    if is_production_auth_enforced():
-        await asyncio.to_thread(require_owner, request)
+    await asyncio.to_thread(require_owner, request)
     try:
         catalog = await refresh_voices_cache()
         return {
@@ -1696,8 +1714,7 @@ async def api_get_voice_fixes():
 async def api_voice_teach_word(req: VoiceTeachWordRequest, request: Request):
     """Saves a pronunciation correction rule applied across all voice models."""
     assert_same_origin(request)
-    if is_production_auth_enforced():
-        await asyncio.to_thread(require_owner, request)
+    await asyncio.to_thread(require_owner, request)
     from backend.universal_phonetics import save_pronunciation_fix
     res = save_pronunciation_fix(req.word, req.pronunciation)
     return res
@@ -1706,8 +1723,7 @@ async def api_voice_teach_word(req: VoiceTeachWordRequest, request: Request):
 async def api_voice_delete_word(request: Request, word: str = Query(...)):
     """Deletes a pronunciation correction rule."""
     assert_same_origin(request)
-    if is_production_auth_enforced():
-        await asyncio.to_thread(require_owner, request)
+    await asyncio.to_thread(require_owner, request)
     from backend.universal_phonetics import delete_pronunciation_fix
     ok = delete_pronunciation_fix(word)
     return {"success": ok, "word": word}
@@ -2243,6 +2259,80 @@ async def api_dictionary_sync_word(req: DictionarySyncRequest, request: Request)
     )
 
 
+# --- Owner-Only Encrypted Runtime API Key & Monthly Quota Vault Endpoints ---
+
+@app.get("/api/owner/settings")
+async def api_get_owner_settings(request: Request):
+    """Owner-only sanitized runtime vault view (`force_refresh=True`, never returns plaintext keys)."""
+    await asyncio.to_thread(require_owner, request)
+    from backend.services.owner_settings_vault import get_owner_settings_public_view
+
+    view = await asyncio.to_thread(get_owner_settings_public_view, force_refresh=True)
+    return JSONResponse(view, headers=NO_STORE_HEADERS)
+
+
+@app.put("/api/owner/settings")
+async def api_put_owner_settings(req: OwnerSettingsUpdateRequest, request: Request):
+    """Owner-only update saving encrypted keys/caps to Supabase + private R2 mirror immediately."""
+    assert_same_origin(request)
+    owner = await asyncio.to_thread(require_owner, request)
+    from backend.services.owner_settings_vault import (
+        SettingsEncryptionRequiredError,
+        SettingsValidationError,
+        update_owner_settings,
+    )
+
+    owner_ig = str(
+        owner.get("instagram_username")
+        or owner.get("ig_username")
+        or owner.get("instagram_user_id")
+        or owner.get("ig_user_id")
+        or owner.get("profile_id")
+        or ""
+    )
+    payload = req.model_dump(exclude_unset=True)
+    try:
+        view = await asyncio.to_thread(update_owner_settings, payload, updated_by_ig=owner_ig)
+        return JSONResponse(view, headers=NO_STORE_HEADERS)
+    except SettingsValidationError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+    except SettingsEncryptionRequiredError as se:
+        raise HTTPException(status_code=503, detail=redact_sensitive_text(se), headers=NO_STORE_HEADERS)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed saving owner settings: {redact_sensitive_text(exc)}", headers=NO_STORE_HEADERS)
+
+
+@app.post("/api/owner/settings/test-provider")
+async def api_test_owner_settings_provider(req: OwnerProviderTestRequest, request: Request):
+    """Owner-only <=4-char live provider connectivity test (force_refresh=True, 0 quota charged)."""
+    assert_same_origin(request)
+    owner = await asyncio.to_thread(require_owner, request)
+    from backend.services.rate_limit import check_ip_user_rate_limit
+    from backend.services.owner_settings_vault import SettingsValidationError, test_provider_live
+
+    allowed, retry_after = check_ip_user_rate_limit(
+        request,
+        "owner_test_provider",
+        user_id=owner["profile_id"],
+        max_requests=10,
+        window_seconds=60,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many provider connection tests. Please wait a minute.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
+    try:
+        res = await test_provider_live(req.provider)
+        return JSONResponse(res, headers=NO_STORE_HEADERS)
+    except SettingsValidationError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=redact_sensitive_text(exc), headers=NO_STORE_HEADERS)
+
+
 # --- Owner-Only Cloud TTS Quota Status & Pronunciation Dictionary Trainer Endpoints ---
 
 @app.get("/api/tts/quota-status")
@@ -2250,7 +2340,7 @@ async def api_tts_quota_status(request: Request):
     """Owner-only live monthly character quota and provider configuration telemetry."""
     await asyncio.to_thread(require_owner, request)
     from backend.quota_guard import get_quota_status
-    status_doc = await asyncio.to_thread(get_quota_status)
+    status_doc = await asyncio.to_thread(get_quota_status, force_refresh_config=True)
     return JSONResponse(status_doc, headers=NO_STORE_HEADERS)
 
 
@@ -2559,8 +2649,7 @@ async def api_jay_feedback(req: JayFeedbackRequest, request: Request):
     - 'retune': Generates a distinct alternate poetic cadence candidate.
     """
     assert_same_origin(request)
-    if is_production_auth_enforced():
-        await asyncio.to_thread(require_owner, request)
+    await asyncio.to_thread(require_owner, request)
     try:
         result = jay_instance.process_feedback(
             action=req.action,
@@ -2577,8 +2666,7 @@ async def api_jay_feedback(req: JayFeedbackRequest, request: Request):
 async def api_jay_teach_word(req: JayTeachWordRequest, request: Request):
     """Adds or updates a custom Hindi/Urdu talaffuz pronunciation rule for Jay."""
     assert_same_origin(request)
-    if is_production_auth_enforced():
-        await asyncio.to_thread(require_owner, request)
+    await asyncio.to_thread(require_owner, request)
     try:
         taught = jay_instance.teach_word(req.word, req.pronunciation)
         return {
@@ -2596,8 +2684,7 @@ async def api_jay_teach_word(req: JayTeachWordRequest, request: Request):
 async def api_jay_delete_word(request: Request, word: str = Query(..., description="Word to delete from Jay's talaffuz memory")):
     """Deletes a taught word from Jay's custom vocabulary."""
     assert_same_origin(request)
-    if is_production_auth_enforced():
-        await asyncio.to_thread(require_owner, request)
+    await asyncio.to_thread(require_owner, request)
     try:
         deleted = jay_instance.remove_taught_word(word)
         return {
@@ -2612,8 +2699,7 @@ async def api_jay_delete_word(request: Request, word: str = Query(..., descripti
 async def api_jay_set_register(req: JayRegisterRequest, request: Request):
     """Sets Jay's preferred poetic register: 'auto' | 'hindi' | 'urdu'."""
     assert_same_origin(request)
-    if is_production_auth_enforced():
-        await asyncio.to_thread(require_owner, request)
+    await asyncio.to_thread(require_owner, request)
     try:
         reg = jay_instance.set_register(req.register_mode)
         return {
@@ -2628,8 +2714,7 @@ async def api_jay_set_register(req: JayRegisterRequest, request: Request):
 async def api_jay_reset(request: Request):
     """Resets Jay's learned memory to factory fresh defaults."""
     assert_same_origin(request)
-    if is_production_auth_enforced():
-        await asyncio.to_thread(require_owner, request)
+    await asyncio.to_thread(require_owner, request)
     try:
         prof = jay_instance.reset()
         return {
@@ -2648,8 +2733,7 @@ async def api_rhythm_feedback(req: RhythmFeedbackRequest, request: Request):
     - 'retune': Nudges profile parameters towards deeper poetic dramatic cadence.
     """
     assert_same_origin(request)
-    if is_production_auth_enforced():
-        await asyncio.to_thread(require_owner, request)
+    await asyncio.to_thread(require_owner, request)
     try:
         updated = apply_user_cadence_feedback(req.voice_id, req.action)
         return {

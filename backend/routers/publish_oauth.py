@@ -256,7 +256,7 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
         require_auth_if_oauth_configured=False,
         allow_local_fallback=False,
     )
-    is_owner = is_owner_session(creator)
+    is_owner = bool(is_owner_session(creator))
     can_use_kavya, _, _ = await asyncio.to_thread(can_access_kavya_voice, request, creator=creator)
     yt_pid = None
     if creator and not str(creator.get("profile_id") or "").startswith("yt_"):
@@ -285,14 +285,21 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
         if is_owner
         else {"configured": False, "authorized": False}
     )
+    ig_uname = ""
+    if creator:
+        ig_uname = str(
+            creator.get("instagram_username") or creator.get("ig_username") or ""
+        ).lstrip("@").strip()
     display_name = ""
     if creator:
-        display_name = str(creator.get("full_name") or creator.get("ig_username") or "")
+        display_name = str(creator.get("full_name") or ig_uname or "")
 
     return {
         "success": True,
         "authenticated": bool(creator),
         "isOwner": is_owner,
+        "is_owner": is_owner,
+        "instagram_username": ig_uname,
         "canUseKavya": bool(can_use_kavya),
         "displayName": display_name,
         "user": creator,
@@ -317,8 +324,12 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
 @router.api_route("/api/auth/me", methods=["GET", "HEAD"])
 @router.api_route("/api/auth/session", methods=["GET", "HEAD"])
 async def api_auth_me(request: Request):
-    """Returns signed-in creator minimal metadata (never raw tokens/email/phone/JID) + fair-use quota."""
-    return await _build_auth_status_payload(request)
+    """Returns signed-in creator minimal metadata (never raw allowlists/tokens/email) + fair-use quota."""
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS
+
+    payload = await _build_auth_status_payload(request)
+    return JSONResponse(payload, headers=NO_STORE_HEADERS)
 
 
 @router.api_route("/api/auth/instagram/status", methods=["GET", "HEAD"])

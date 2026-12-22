@@ -438,7 +438,7 @@
       if (!res.ok) return;
       const data = await res.json();
       authState.authenticated = Boolean(data.authenticated);
-      authState.isOwner = Boolean(data.isOwner);
+      authState.isOwner = Boolean(data.is_owner ?? data.isOwner);
       authState.user = data.user || null;
       authState.youtube = data.youtube || { connected: false };
       authState.whatsapp = data.saas?.whatsapp || { configured: false, authorized: false };

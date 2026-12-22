@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -168,10 +169,16 @@ def sanitize_public_profile(profile: Optional[Dict[str, Any]]) -> Optional[Dict[
         return None
     has_tok = bool(profile.get("access_token") and profile.get("ig_user_id"))
     has_fb = bool(profile.get("fb_page_id") and profile.get("fb_page_access_token"))
+    ig_uid = str(profile.get("instagram_user_id") or profile.get("ig_user_id") or "").strip()
+    ig_app_id = str(profile.get("instagram_app_scoped_id") or "").strip()
+    ig_uname = str(profile.get("instagram_username") or profile.get("ig_username") or "").lstrip("@").strip()
     return {
         "profile_id": str(profile.get("id") or profile.get("profile_id") or ""),
-        "ig_user_id": str(profile.get("ig_user_id") or ""),
-        "ig_username": str(profile.get("ig_username") or "").lstrip("@"),
+        "ig_user_id": str(profile.get("ig_user_id") or ig_uid),
+        "ig_username": str(profile.get("ig_username") or ig_uname).lstrip("@"),
+        "instagram_user_id": ig_uid,
+        "instagram_app_scoped_id": ig_app_id,
+        "instagram_username": ig_uname,
         "full_name": str(profile.get("full_name") or ""),
         "avatar_url": str(profile.get("avatar_url") or ""),
         "account_type": str(profile.get("account_type") or ""),
@@ -196,23 +203,197 @@ def _decrypt_profile_secrets(prof: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _ig_identity_script_id(profile_id: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"mehfil:user_ig_identity:{profile_id}"))
+
+
+def _ig_identity_r2_key(profile_id: str) -> str:
+    safe_pid = re.sub(r"[^A-Za-z0-9_.\-]", "_", str(profile_id or "").strip()) or "unknown"
+    return f"private/users/{safe_pid}/ig_identity.json"
+
+
+def save_instagram_identity_record(
+    *,
+    profile_id: str,
+    ig_user_id: str,
+    ig_username: str,
+    instagram_user_id: str = "",
+    instagram_app_scoped_id: str = "",
+    instagram_username: str = "",
+) -> Dict[str, Any]:
+    """
+    Persists verified server-side Instagram identifiers in Supabase (`saved_scripts`
+    internal bucket) and private R2 (`private/users/<profile_id>/ig_identity.json`)
+    so owner verification works seamlessly even across schema migrations or expired OAuth tokens.
+    """
+    pid = str(profile_id or "").strip()
+    clean_uid = str(instagram_user_id or ig_user_id or "").strip()
+    clean_app_id = str(instagram_app_scoped_id or "").strip()
+    clean_uname = str(instagram_username or ig_username or "").lstrip("@").strip()
+    rec = {
+        "profile_id": pid,
+        "ig_user_id": str(ig_user_id or clean_uid or clean_app_id).strip(),
+        "ig_username": str(ig_username or clean_uname).lstrip("@").strip(),
+        "instagram_user_id": clean_uid,
+        "instagram_app_scoped_id": clean_app_id,
+        "instagram_username": clean_uname,
+        "updated_at": _now_iso(),
+    }
+    if not pid:
+        return rec
+
+    payload_str = json.dumps(rec, ensure_ascii=False)
+    try:
+        from backend.config import IS_READONLY_FS
+        if not IS_READONLY_FS:
+            with _LOCAL_STORE_LOCK:
+                store = _load_local_store()
+                ident_map = store.setdefault("user_ig_identities", {})
+                ident_map[pid] = rec
+                _save_local_store(store)
+    except Exception:
+        pass
+
+    if is_supabase_configured():
+        try:
+            save_script_record(
+                user_id=pid,
+                title="__user_ig_identity__",
+                script_text=payload_str,
+                bucket="__user_ig_identity__",
+                script_id=_ig_identity_script_id(pid),
+            )
+        except Exception as exc:
+            _log.debug("Supabase ig_identity fallback note: %s", redact_sensitive_text(exc))
+
+    try:
+        from backend.services.r2_storage import is_r2_configured, upload_media_bytes
+        if is_r2_configured():
+            upload_media_bytes(
+                payload_str.encode("utf-8"),
+                key=_ig_identity_r2_key(pid),
+                content_type="application/json",
+                cache_control="private, no-store",
+                timeout=(1.5, 4.0),
+            )
+    except Exception as exc:
+        _log.debug("R2 private ig_identity mirror note: %s", redact_sensitive_text(exc))
+    return rec
+
+
+def get_persisted_instagram_identity(
+    *,
+    profile_id: str = "",
+    ig_user_id: str = "",
+) -> Optional[Dict[str, Any]]:
+    """
+    Loads server-verified Instagram identity from Supabase (`profiles` + `__user_ig_identity__`)
+    with private R2 user-record fallback (`private/users/<profile_id>/ig_identity.json`).
+    """
+    pid = str(profile_id or "").strip()
+    ig_uid = str(ig_user_id or "").strip()
+    merged: Dict[str, Any] = {}
+
+    if not is_supabase_configured():
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            row = (store.get("profiles") or {}).get(pid) if pid else None
+            if not row and ig_uid:
+                for cand in (store.get("profiles") or {}).values():
+                    if str(cand.get("ig_user_id") or "") == ig_uid or str(cand.get("instagram_user_id") or "") == ig_uid or str(cand.get("instagram_app_scoped_id") or "") == ig_uid:
+                        row = cand
+                        pid = str(cand.get("id") or pid)
+                        break
+            if isinstance(row, dict):
+                merged.update({
+                    "profile_id": str(row.get("id") or pid),
+                    "ig_user_id": row.get("ig_user_id") or "",
+                    "ig_username": row.get("ig_username") or "",
+                    "instagram_user_id": row.get("instagram_user_id") or row.get("ig_user_id") or "",
+                    "instagram_app_scoped_id": row.get("instagram_app_scoped_id") or "",
+                    "instagram_username": row.get("instagram_username") or row.get("ig_username") or "",
+                })
+            ident_row = (store.get("user_ig_identities") or {}).get(pid) if pid else None
+            if isinstance(ident_row, dict):
+                for k, v in ident_row.items():
+                    if v and not merged.get(k):
+                        merged[k] = v
+    else:
+        base = _supabase_base_url()
+        try:
+            params = {"id": f"eq.{pid}", "select": "*"} if pid else {"ig_user_id": f"eq.{ig_uid}", "select": "*"}
+            if pid or ig_uid:
+                resp = requests.get(f"{base}/rest/v1/profiles", headers=_service_headers(), params=params, timeout=8)
+                rows = resp.json() if resp.status_code == 200 and resp.content else []
+                if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+                    row = rows[0]
+                    pid = str(row.get("id") or pid)
+                    merged.update({
+                        "profile_id": pid,
+                        "ig_user_id": row.get("ig_user_id") or "",
+                        "ig_username": row.get("ig_username") or "",
+                        "instagram_user_id": row.get("instagram_user_id") or row.get("ig_user_id") or "",
+                        "instagram_app_scoped_id": row.get("instagram_app_scoped_id") or "",
+                        "instagram_username": row.get("instagram_username") or row.get("ig_username") or "",
+                    })
+        except Exception as exc:
+            _log.debug("Supabase profile identity lookup note: %s", redact_sensitive_text(exc))
+
+        if pid:
+            try:
+                sid = _ig_identity_script_id(pid)
+                rows = list_saved_scripts(pid, bucket="__user_ig_identity__", limit=3)
+                for r in rows:
+                    if str(r.get("id") or "") == sid and r.get("script_text"):
+                        parsed = json.loads(str(r["script_text"]))
+                        if isinstance(parsed, dict):
+                            for k, v in parsed.items():
+                                if v:
+                                    merged[k] = v
+                            break
+            except Exception:
+                pass
+
+    if pid:
+        try:
+            from backend.services.r2_storage import download_media_bytes_by_key, is_r2_configured
+            if is_r2_configured():
+                raw_r2 = download_media_bytes_by_key(_ig_identity_r2_key(pid), timeout=(1.5, 3.0))
+                if raw_r2:
+                    parsed_r2 = json.loads(raw_r2.decode("utf-8"))
+                    if isinstance(parsed_r2, dict):
+                        for k, v in parsed_r2.items():
+                            if v and not merged.get(k):
+                                merged[k] = v
+        except FileNotFoundError:
+            pass
+        except Exception:
+            pass
+
+    return merged if any(merged.get(k) for k in ("ig_user_id", "ig_username", "instagram_user_id", "instagram_app_scoped_id", "instagram_username")) else None
+
+
 def upsert_instagram_creator(
     *,
     ig_user_id: str,
     ig_username: str,
+    instagram_user_id: str = "",
+    instagram_app_scoped_id: str = "",
+    instagram_username: str = "",
     full_name: str = "",
     avatar_url: str = "",
     account_type: str = "",
     access_token: str,
     token_expires_at: Optional[str] = None,
-    email: str = "",
 ) -> Dict[str, Any]:
     """Upserts an Instagram creator profile cleanly by unique `ig_user_id`."""
-    clean_ig_id = str(ig_user_id or "").strip()
+    clean_ig_id = str(ig_user_id or instagram_user_id or instagram_app_scoped_id or "").strip()
     if not clean_ig_id:
         raise ValueError("ig_user_id is required.")
-    clean_username = str(ig_username or clean_ig_id).strip().lstrip("@")
-    clean_email = str(email or "").strip().lower()
+    clean_username = str(ig_username or instagram_username or clean_ig_id).strip().lstrip("@")
+    clean_ig_uid = str(instagram_user_id or clean_ig_id).strip()
+    clean_ig_app_id = str(instagram_app_scoped_id or "").strip()
+    clean_ig_uname = str(instagram_username or clean_username).strip().lstrip("@")
     sealed_token = encrypt_secret(access_token) if access_token else ""
     now = _now_iso()
 
@@ -230,6 +411,9 @@ def upsert_instagram_creator(
                 "id": pid,
                 "ig_user_id": clean_ig_id,
                 "ig_username": clean_username,
+                "instagram_user_id": clean_ig_uid,
+                "instagram_app_scoped_id": clean_ig_app_id or str(prev.get("instagram_app_scoped_id") or ""),
+                "instagram_username": clean_ig_uname,
                 "full_name": (full_name or prev.get("full_name") or clean_username).strip(),
                 "avatar_url": (avatar_url or prev.get("avatar_url") or "").strip(),
                 "account_type": (account_type or prev.get("account_type") or "CREATOR").strip(),
@@ -243,17 +427,23 @@ def upsert_instagram_creator(
                 "updated_at": now,
                 "mode": "local_hybrid",
             }
-            if clean_email or prev.get("email"):
-                record["email"] = clean_email or str(prev.get("email") or "").strip().lower()
             store.setdefault("profiles", {})[pid] = record
             _save_local_store(store)
-            return _decrypt_profile_secrets(record)
+        save_instagram_identity_record(
+            profile_id=pid,
+            ig_user_id=clean_ig_id,
+            ig_username=clean_username,
+            instagram_user_id=clean_ig_uid,
+            instagram_app_scoped_id=clean_ig_app_id,
+            instagram_username=clean_ig_uname,
+        )
+        return _decrypt_profile_secrets(record)
 
     base = _supabase_base_url()
     # Look up existing UUID if already present
     existing = get_creator_by_ig_user_id(clean_ig_id, include_secrets=False)
     pid = str(existing["profile_id"]) if existing and existing.get("profile_id") else _profile_uuid_for_ig_user(clean_ig_id)
-    payload = {
+    base_payload = {
         "id": pid,
         "ig_user_id": clean_ig_id,
         "ig_username": clean_username,
@@ -264,20 +454,44 @@ def upsert_instagram_creator(
         "token_expires_at": token_expires_at,
         "last_login_at": now,
     }
-    if clean_email:
-        payload["email"] = clean_email
+    ext_payload = {
+        **base_payload,
+        "instagram_user_id": clean_ig_uid,
+        "instagram_app_scoped_id": clean_ig_app_id,
+        "instagram_username": clean_ig_uname,
+    }
     resp = requests.post(
         f"{base}/rest/v1/profiles",
         headers=_service_headers({"Prefer": "return=representation,resolution=merge-duplicates"}),
         params={"on_conflict": "ig_user_id"},
-        json=payload,
+        json=ext_payload,
         timeout=12,
     )
+    if resp.status_code >= 400 and ("PGRST204" in resp.text or "instagram_" in resp.text):
+        resp = requests.post(
+            f"{base}/rest/v1/profiles",
+            headers=_service_headers({"Prefer": "return=representation,resolution=merge-duplicates"}),
+            params={"on_conflict": "ig_user_id"},
+            json=base_payload,
+            timeout=12,
+        )
     if resp.status_code >= 400:
         raise RuntimeError(f"Failed saving Instagram creator profile in Supabase: {redact_sensitive_text(resp.text[:250])}")
     rows = resp.json() if resp.content else []
-    saved_row = rows[0] if isinstance(rows, list) and rows else payload
-    return _decrypt_profile_secrets(saved_row)
+    saved_row = rows[0] if isinstance(rows, list) and rows else ext_payload
+    save_instagram_identity_record(
+        profile_id=str(saved_row.get("id") or pid),
+        ig_user_id=clean_ig_id,
+        ig_username=clean_username,
+        instagram_user_id=clean_ig_uid,
+        instagram_app_scoped_id=clean_ig_app_id,
+        instagram_username=clean_ig_uname,
+    )
+    merged_out = dict(saved_row)
+    merged_out.setdefault("instagram_user_id", clean_ig_uid)
+    merged_out.setdefault("instagram_app_scoped_id", clean_ig_app_id)
+    merged_out.setdefault("instagram_username", clean_ig_uname)
+    return _decrypt_profile_secrets(merged_out)
 
 
 def update_creator_token(
@@ -341,34 +555,6 @@ def get_creator_profile(profile_id: str, *, include_secrets: bool = False) -> Op
     return sanitize_public_profile(prof)
 
 
-def get_creator_owner_email(profile_id: str) -> str:
-    """
-    Server-internal lookup returning a profile's email ONLY for `is_owner_session()` matching.
-    Must never be copied into public session/API payloads.
-    """
-    if not profile_id:
-        return ""
-    if not is_supabase_configured():
-        store = _load_local_store()
-        row = (store.get("profiles") or {}).get(profile_id)
-        return str((row or {}).get("email") or "").strip().lower()
-    base = _supabase_base_url()
-    try:
-        resp = requests.get(
-            f"{base}/rest/v1/profiles",
-            headers=_service_headers(),
-            params={"id": f"eq.{profile_id}", "select": "id,email"},
-            timeout=8,
-        )
-        if resp.status_code == 200 and resp.content:
-            rows = resp.json()
-            if isinstance(rows, list) and rows and isinstance(rows[0], dict):
-                return str(rows[0].get("email") or "").strip().lower()
-    except Exception as exc:
-        _log.warning("Profile email lookup failed: %s", redact_sensitive_text(str(exc)))
-    return ""
-
-
 def get_creator_by_ig_user_id(ig_user_id: str, *, include_secrets: bool = False) -> Optional[Dict[str, Any]]:
     clean = str(ig_user_id or "").strip()
     if not clean:
@@ -396,35 +582,6 @@ def get_creator_by_ig_user_id(ig_user_id: str, *, include_secrets: bool = False)
     if include_secrets:
         return _decrypt_profile_secrets(prof)
     return sanitize_public_profile(prof)
-
-
-def get_creator_owner_email(profile_id: str) -> str:
-    """
-    Server-internal lookup returning a profile's email ONLY for `is_owner_session()` matching.
-    Must never be copied into public session/API payloads.
-    """
-    if not profile_id:
-        return ""
-    if not is_supabase_configured():
-        with _LOCAL_STORE_LOCK:
-            store = _load_local_store()
-            row = (store.get("profiles") or {}).get(profile_id)
-            return str((row or {}).get("email") or "").strip().lower()
-    base = _supabase_base_url()
-    try:
-        resp = requests.get(
-            f"{base}/rest/v1/profiles",
-            headers=_service_headers(),
-            params={"id": f"eq.{profile_id}", "select": "id,email"},
-            timeout=8,
-        )
-        if resp.status_code == 200 and resp.content:
-            rows = resp.json()
-            if isinstance(rows, list) and rows and isinstance(rows[0], dict):
-                return str(rows[0].get("email") or "").strip().lower()
-    except Exception as exc:
-        _log.warning("Owner email lookup failed: %s", redact_sensitive_text(str(exc)))
-    return ""
 
 
 def get_or_create_local_creator() -> Dict[str, Any]:
@@ -715,59 +872,64 @@ def list_posts(user_id: str, limit: int = 20) -> List[Dict[str, Any]]:
     return resp.json() if resp.status_code == 200 and resp.content else []
 
 
-def _resolve_owner_profile_ids(allowed_emails: set[str], allowed_ig: set[str]) -> List[str]:
-    if not allowed_emails and not allowed_ig:
+def _resolve_owner_profile_ids(allowed_ig: set[str]) -> List[str]:
+    if not allowed_ig:
+        return []
+    norm_allowed = {str(x).strip().lstrip("@").lower() for x in allowed_ig if str(x).strip()}
+    if not norm_allowed:
         return []
     if not is_supabase_configured():
         with _LOCAL_STORE_LOCK:
             store = _load_local_store()
             ids: List[str] = []
+            ident_map = store.get("user_ig_identities") or {}
             for pid, prof in (store.get("profiles") or {}).items():
                 if not isinstance(prof, dict):
                     continue
-                em = str(prof.get("email") or "").strip().lower()
-                ig = str(prof.get("ig_username") or "").strip().lstrip("@").lower()
-                if (em and em in allowed_emails) or (ig and ig in allowed_ig):
+                extra_ident = ident_map.get(pid) if isinstance(ident_map, dict) else {}
+                cands = {
+                    str(v).strip().lstrip("@").lower()
+                    for v in (
+                        prof.get("ig_user_id"),
+                        prof.get("ig_username"),
+                        prof.get("instagram_user_id"),
+                        prof.get("instagram_app_scoped_id"),
+                        prof.get("instagram_username"),
+                        (extra_ident or {}).get("instagram_user_id"),
+                        (extra_ident or {}).get("instagram_app_scoped_id"),
+                        (extra_ident or {}).get("instagram_username"),
+                    )
+                    if str(v or "").strip()
+                }
+                if cands & norm_allowed:
                     ids.append(str(prof.get("id") or pid))
             return ids
 
     base = _supabase_base_url()
     matched: List[str] = []
     seen: set[str] = set()
-    if allowed_ig:
-        ig_list = ",".join(sorted(allowed_ig))
-        resp = requests.get(
-            f"{base}/rest/v1/profiles",
-            headers=_service_headers(),
-            params={"ig_username": f"in.({ig_list})", "select": "id"},
-            timeout=10,
-        )
-        if resp.status_code == 200 and resp.content:
-            for row in resp.json() or []:
-                pid = str((row or {}).get("id") or "").strip()
-                if pid and pid not in seen:
-                    seen.add(pid)
-                    matched.append(pid)
-    if allowed_emails:
-        em_list = ",".join(sorted(allowed_emails))
-        resp = requests.get(
-            f"{base}/rest/v1/profiles",
-            headers=_service_headers(),
-            params={"email": f"in.({em_list})", "select": "id"},
-            timeout=10,
-        )
-        if resp.status_code == 200 and resp.content:
-            for row in resp.json() or []:
-                pid = str((row or {}).get("id") or "").strip()
-                if pid and pid not in seen:
-                    seen.add(pid)
-                    matched.append(pid)
+    ig_list = ",".join(sorted(norm_allowed))
+    for col in ("ig_username", "ig_user_id"):
+        try:
+            resp = requests.get(
+                f"{base}/rest/v1/profiles",
+                headers=_service_headers(),
+                params={col: f"in.({ig_list})", "select": "id"},
+                timeout=10,
+            )
+            if resp.status_code == 200 and resp.content:
+                for row in resp.json() or []:
+                    pid = str((row or {}).get("id") or "").strip()
+                    if pid and pid not in seen:
+                        seen.add(pid)
+                        matched.append(pid)
+        except Exception:
+            continue
     return matched
 
 
 def list_webhook_feed_posts(
     *,
-    allowed_emails: Optional[set[str]] = None,
     allowed_ig: Optional[set[str]] = None,
     limit: int = 10,
     since: str = "",
@@ -779,7 +941,6 @@ def list_webhook_feed_posts(
     """
     safe_limit = max(1, min(25, int(limit or 10)))
     clean_since = (since or "").strip()
-    emails = allowed_emails or set()
     igs = allowed_ig or set()
 
     if not is_supabase_configured():
@@ -787,13 +948,13 @@ def list_webhook_feed_posts(
             store = _load_local_store()
             rows = list(store.get("posts") or [])
             if not allow_all_local:
-                owner_ids = set(_resolve_owner_profile_ids(emails, igs))
+                owner_ids = set(_resolve_owner_profile_ids(igs))
                 if owner_ids:
                     rows = [r for r in rows if str(r.get("user_id") or "") in owner_ids]
-                elif emails or igs:
+                elif igs:
                     rows = []
     else:
-        owner_ids = _resolve_owner_profile_ids(emails, igs)
+        owner_ids = _resolve_owner_profile_ids(igs)
         if not owner_ids:
             return []
         url = f"{_supabase_base_url()}/rest/v1/posts"
@@ -903,6 +1064,7 @@ _INTERNAL_SCRIPT_BUCKETS = (
     "__user_preferences__",
     "__user_dict_syncs__",
     "__user_custom_voices__",
+    "__user_ig_identity__",
 )
 
 

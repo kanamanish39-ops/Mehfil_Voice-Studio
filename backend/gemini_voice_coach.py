@@ -565,8 +565,13 @@ def _run_batch_synthesizer_sync(
 
 def _is_ssml_supported_for_coach(sample_voice_id: str) -> bool:
     """Only Azure AI Speech voices with active AZURE_SPEECH_KEY + region support SSML IPA `<phoneme>` tags."""
-    key = (os.environ.get("AZURE_SPEECH_KEY") or os.environ.get("SPEECH_KEY") or "").strip()
-    region = (os.environ.get("AZURE_SPEECH_REGION") or os.environ.get("SPEECH_REGION") or "").strip()
+    try:
+        from backend.tts_engine import get_azure_speech_credentials
+
+        key, region = get_azure_speech_credentials()
+    except Exception:
+        key = (os.environ.get("AZURE_SPEECH_KEY") or os.environ.get("SPEECH_KEY") or "").strip()
+        region = (os.environ.get("AZURE_SPEECH_REGION") or os.environ.get("SPEECH_REGION") or "").strip()
     if not (key and region):
         return False
     vid = str(sample_voice_id or "").strip().lower()

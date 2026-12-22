@@ -84,54 +84,94 @@ def sanitize_redirect_path(next_path: Optional[str]) -> str:
     return raw
 
 
-def parse_owner_allowlists() -> Tuple[Set[str], Set[str]]:
-    """Parses server-only `OWNER_ALLOWED_EMAILS` and `OWNER_ALLOWED_IG_USERNAMES`."""
-    emails = {
-        part.strip().lower()
-        for part in _env("OWNER_ALLOWED_EMAILS").split(",")
-        if part.strip()
-    }
-    ig_usernames = {
-        part.strip().lstrip("@").lower()
-        for part in _env("OWNER_ALLOWED_IG_USERNAMES").split(",")
-        if part.strip().lstrip("@")
-    }
-    return emails, ig_usernames
+def _norm_ig_ident(value: Any) -> str:
+    return str(value or "").strip().lstrip("@").lower()
+
+
+def parse_owner_instagram_ids() -> Set[str]:
+    """
+    Parses server-only `OWNER_ALLOWED_INSTAGRAM_IDS` (numeric Instagram IDs and/or
+    usernames, comma-separated, normalized via `.strip().lstrip('@').lower()`).
+    Also reads legacy `OWNER_ALLOWED_IG_USERNAMES` alias if explicitly configured.
+    """
+    ids: Set[str] = set()
+    for env_name in ("OWNER_ALLOWED_INSTAGRAM_IDS", "OWNER_ALLOWED_IG_USERNAMES"):
+        raw = _env(env_name)
+        if not raw:
+            continue
+        for part in raw.split(","):
+            norm = _norm_ig_ident(part)
+            if norm:
+                ids.add(norm)
+    return ids
+
+
+def _collect_server_ig_identifiers(user_record: Dict[str, Any]) -> Set[str]:
+    """
+    Collects verified server-side Instagram identifiers strictly from `user_record`
+    and persisted server profile / R2 identity records (ignoring expired OAuth tokens).
+    """
+    candidates: Set[str] = set()
+    for key in (
+        "instagram_user_id",
+        "instagram_app_scoped_id",
+        "instagram_username",
+        "ig_user_id",
+        "ig_username",
+    ):
+        norm = _norm_ig_ident(user_record.get(key))
+        if norm:
+            candidates.add(norm)
+
+    pid = str(user_record.get("profile_id") or user_record.get("id") or user_record.get("user_id") or "").strip()
+    ig_uid = str(user_record.get("instagram_user_id") or user_record.get("ig_user_id") or "").strip()
+    if pid or ig_uid:
+        try:
+            from backend.services.supabase_service import get_persisted_instagram_identity
+
+            persisted = get_persisted_instagram_identity(profile_id=pid, ig_user_id=ig_uid)
+            if isinstance(persisted, dict):
+                for key in (
+                    "instagram_user_id",
+                    "instagram_app_scoped_id",
+                    "instagram_username",
+                    "ig_user_id",
+                    "ig_username",
+                ):
+                    norm = _norm_ig_ident(persisted.get(key))
+                    if norm:
+                        candidates.add(norm)
+        except Exception:
+            pass
+    return candidates
+
+
+def is_owner_user(user_record: Optional[Dict[str, Any]]) -> bool:
+    """
+    Single unified owner check matching `OWNER_ALLOWED_INSTAGRAM_IDS` ONLY against
+    server-stored verified Instagram identifiers (checking both persisted user fields
+    and any existing connected Instagram profile stored in Supabase/R2).
+    An expired Meta OAuth access token NEVER revokes owner access.
+    """
+    if not user_record or not isinstance(user_record, dict):
+        return False
+    if not user_record.get("verified") or user_record.get("is_local_fallback"):
+        return False
+    # YouTube-only sessions never grant owner administrative rights
+    if user_record.get("auth_type") == "youtube":
+        return False
+
+    allowed_ig = parse_owner_instagram_ids()
+    if not allowed_ig:
+        return False
+
+    identifiers = _collect_server_ig_identifiers(user_record)
+    return bool(identifiers & allowed_ig)
 
 
 def is_owner_session(session: Optional[Dict[str, Any]]) -> bool:
-    """
-    Matches verified session identity strictly against owner allowlists.
-    Fails closed (`False`) if session is missing/unverified or allowlists are unset.
-    """
-    if not session or not isinstance(session, dict):
-        return False
-    if not session.get("verified") or session.get("is_local_fallback"):
-        return False
-    # YouTube-only sessions never grant owner administrative rights
-    if session.get("auth_type") == "youtube":
-        return False
-
-    allowed_emails, allowed_ig = parse_owner_allowlists()
-    if not allowed_emails and not allowed_ig:
-        return False
-
-    email = str(session.get("email") or "").strip().lower()
-    ig_user = str(session.get("ig_username") or "").strip().lstrip("@").lower()
-    if ig_user and ig_user in allowed_ig:
-        return True
-
-    if not email and allowed_emails and session.get("auth_type") == "instagram":
-        pid = str(session.get("profile_id") or "").strip()
-        if pid:
-            from backend.services.supabase_service import get_creator_owner_email
-
-            email = get_creator_owner_email(pid)
-
-    if email and email in allowed_emails:
-        return True
-
-    return False
+    """Alias for `is_owner_user`."""
+    return is_owner_user(session)
 
 
 def get_session(
@@ -152,6 +192,7 @@ def get_session(
     from backend.services.supabase_service import (
         get_creator_profile,
         get_or_create_local_creator,
+        get_persisted_instagram_identity,
         sanitize_public_profile,
     )
     from backend.services.youtube_service import (
@@ -162,15 +203,49 @@ def get_session(
     session_raw = request.cookies.get(SESSION_COOKIE_NAME) or ""
     session_data = verify_session_token(session_raw) if session_raw else None
     if session_data:
-        profile = get_creator_profile(session_data["profile_id"], include_secrets=False)
-        if profile and str(profile.get("ig_user_id") or "") == str(session_data.get("ig_user_id") or ""):
-            enriched = dict(profile)
-            enriched["user_id"] = enriched["profile_id"]
-            enriched["userId"] = enriched["profile_id"]
+        pid = str(session_data.get("profile_id") or "").strip()
+        sess_ig_id = str(session_data.get("ig_user_id") or "").strip()
+        profile = get_creator_profile(pid, include_secrets=False)
+        persisted_id = get_persisted_instagram_identity(profile_id=pid, ig_user_id=sess_ig_id)
+        known_ids = {
+            str(x).strip()
+            for x in (
+                (profile or {}).get("ig_user_id"),
+                (profile or {}).get("instagram_user_id"),
+                (profile or {}).get("instagram_app_scoped_id"),
+                (persisted_id or {}).get("ig_user_id"),
+                (persisted_id or {}).get("instagram_user_id"),
+                (persisted_id or {}).get("instagram_app_scoped_id"),
+            )
+            if str(x or "").strip()
+        }
+        if (profile or persisted_id) and sess_ig_id and sess_ig_id in known_ids:
+            base_prof = dict(profile or persisted_id or {})
+            enriched = {**(persisted_id or {}), **base_prof}
+            resolved_pid = str(enriched.get("profile_id") or enriched.get("id") or pid)
+            resolved_ig_uid = str(
+                enriched.get("instagram_user_id") or enriched.get("ig_user_id") or sess_ig_id
+            ).strip()
+            resolved_ig_uname = str(
+                enriched.get("instagram_username")
+                or enriched.get("ig_username")
+                or session_data.get("ig_username")
+                or ""
+            ).lstrip("@").strip()
+            enriched["profile_id"] = resolved_pid
+            enriched["user_id"] = resolved_pid
+            enriched["userId"] = resolved_pid
+            enriched["ig_user_id"] = str(enriched.get("ig_user_id") or resolved_ig_uid)
+            enriched["ig_username"] = str(enriched.get("ig_username") or resolved_ig_uname)
+            enriched["instagram_user_id"] = resolved_ig_uid
+            enriched["instagram_app_scoped_id"] = str(
+                enriched.get("instagram_app_scoped_id") or enriched.get("ig_user_id") or ""
+            ).strip()
+            enriched["instagram_username"] = resolved_ig_uname
             enriched["verified"] = True
             enriched["is_local_fallback"] = False
             enriched["auth_type"] = "instagram"
-            owner_flag = is_owner_session(enriched)
+            owner_flag = is_owner_user(enriched)
             enriched["isOwner"] = owner_flag
             enriched["is_owner"] = owner_flag
             return enriched
@@ -237,7 +312,7 @@ def require_auth(
 
 def require_owner(request: Request) -> Dict[str, Any]:
     """
-    Strictly permits only verified owner sessions matching OWNER_ALLOWED_* allowlists.
+    Strictly permits only verified owner sessions matching OWNER_ALLOWED_INSTAGRAM_IDS.
     Returns 401 when unauthenticated and 403 Forbidden (zero detail leak) for non-owners.
     """
     sess = get_session(request, allow_yt_session=False, allow_local_fallback=False)
@@ -247,7 +322,7 @@ def require_owner(request: Request) -> Dict[str, Any]:
             detail="Authentication required.",
             headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
         )
-    if not is_owner_session(sess):
+    if not is_owner_user(sess):
         raise HTTPException(
             status_code=403,
             detail="Forbidden",
@@ -337,7 +412,7 @@ def can_access_kavya_voice(
 ) -> Tuple[bool, int, str]:
     """
     Restricts Kavya (`veena-kavya`, `kavya-mehfil-poetess`, and aliases) strictly to
-    the studio owner's verified Instagram account (`OWNER_ALLOWED_IG_USERNAMES`).
+    the studio owner's verified Instagram account (`OWNER_ALLOWED_INSTAGRAM_IDS`).
     Fails closed (403) for anonymous visitors in hosted production, proxies/tunnels,
     YouTube-only sessions, and any other Instagram accounts.
     """
@@ -346,7 +421,7 @@ def can_access_kavya_voice(
         sess = get_session(request, allow_yt_session=True, allow_local_fallback=False)
 
     if sess and sess.get("verified") and not sess.get("is_local_fallback"):
-        if is_owner_session(sess):
+        if is_owner_user(sess):
             return True, 200, "owner"
         return False, 403, "Kavya is locked and available exclusively to the owner's Instagram account."
 

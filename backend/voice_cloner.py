@@ -1110,8 +1110,10 @@ def get_clone_runtime_status() -> Dict[str, Any]:
     cloud_provider = os.environ.get("CLONE_PROVIDER", "").strip().lower()
     if cloud_provider == "elevenlabs" and not os.environ.get("ELEVENLABS_API_KEY", "").strip():
         cloud_provider = ""
-    elif cloud_provider == "cartesia" and not os.environ.get("CARTESIA_API_KEY", "").strip():
-        cloud_provider = ""
+    elif cloud_provider == "cartesia":
+        from backend.services.owner_settings_vault import get_runtime_tts_config
+        if not str(get_runtime_tts_config().get("cartesia_api_key") or "").strip():
+            cloud_provider = ""
     elif cloud_provider == "remote_gpu" and not os.environ.get("REMOTE_CLONE_WORKER_URL", "").strip():
         cloud_provider = ""
     elif cloud_provider not in ("elevenlabs", "cartesia", "remote_gpu"):
@@ -1324,7 +1326,10 @@ def _synthesize_with_cloud_clone(
             tmp_wav.unlink(missing_ok=True)
 
     # provider == "cartesia"
-    api_key = os.environ["CARTESIA_API_KEY"].strip()
+    from backend.services.owner_settings_vault import get_runtime_tts_config
+    api_key = str(get_runtime_tts_config().get("cartesia_api_key") or "").strip()
+    if not api_key:
+        raise ValueError("Cartesia API key is not configured.")
     cart_voice_id = str(voice_meta.get("cloud_voice_id") or "").strip()
     if not cart_voice_id:
         raise ValueError("Cartesia cloning requires cloud_voice_id or pre-registered Cartesia voice.")

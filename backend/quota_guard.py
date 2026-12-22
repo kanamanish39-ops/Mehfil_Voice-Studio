@@ -50,31 +50,41 @@ def current_month_key() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m")
 
 
-def get_provider_cap(provider: str) -> int:
+def get_provider_cap(provider: str, *, force_refresh: bool = False) -> int:
     p = str(provider or "").strip().lower()
-    env_name = _CAP_ENV_NAMES.get(p)
     default = DEFAULT_CAPS.get(p, 0)
-    if not env_name:
+    if p not in PROVIDERS:
         return default
-    raw = (os.environ.get(env_name) or "").strip()
-    if not raw:
-        return default
+    from backend.services.owner_settings_vault import get_runtime_tts_config
+
+    cfg = get_runtime_tts_config(force_refresh=force_refresh)
+    cap_map = {
+        "google": cfg.get("google_monthly_char_cap"),
+        "azure": cfg.get("azure_monthly_char_cap"),
+        "cartesia": cfg.get("cartesia_monthly_char_cap"),
+    }
     try:
-        return max(0, int(raw))
+        val = cap_map.get(p)
+        return max(0, int(val)) if val is not None else default
     except Exception:
         return default
 
 
-def is_provider_configured(provider: str) -> bool:
+def is_provider_configured(provider: str, *, force_refresh: bool = False) -> bool:
     p = str(provider or "").strip().lower()
+    if p not in PROVIDERS:
+        return False
+    from backend.services.owner_settings_vault import get_runtime_tts_config
+
+    cfg = get_runtime_tts_config(force_refresh=force_refresh)
     if p == "google":
-        return bool((os.environ.get("GOOGLE_CLOUD_TTS_API_KEY") or "").strip())
+        return bool(str(cfg.get("google_api_key") or "").strip())
     if p == "azure":
-        key = (os.environ.get("AZURE_SPEECH_KEY") or os.environ.get("SPEECH_KEY") or "").strip()
-        region = (os.environ.get("AZURE_SPEECH_REGION") or os.environ.get("SPEECH_REGION") or "centralindia").strip()
+        key = str(cfg.get("azure_speech_key") or "").strip()
+        region = str(cfg.get("azure_speech_region") or "centralindia").strip()
         return bool(key and region)
     if p == "cartesia":
-        return bool((os.environ.get("CARTESIA_API_KEY") or "").strip())
+        return bool(str(cfg.get("cartesia_api_key") or "").strip())
     return False
 
 
@@ -245,15 +255,23 @@ def record_usage(provider: str, chars: int, *, month: Optional[str] = None) -> i
         return int(doc[p])
 
 
-def get_quota_status(*, month: Optional[str] = None, refresh_remote: bool = True) -> Dict[str, Any]:
+def get_quota_status(
+    *,
+    month: Optional[str] = None,
+    refresh_remote: bool = True,
+    force_refresh_config: bool = False,
+) -> Dict[str, Any]:
     mk = month or current_month_key()
     doc = _load_month_usage(mk, refresh_remote=refresh_remote)
+    if force_refresh_config:
+        from backend.services.owner_settings_vault import get_runtime_tts_config
+        get_runtime_tts_config(force_refresh=True)
     providers_out: Dict[str, Dict[str, Any]] = {}
     for p in PROVIDERS:
         used = int(doc.get(p) or 0)
-        cap = get_provider_cap(p)
+        cap = get_provider_cap(p, force_refresh=False)
         providers_out[p] = {
-            "configured": is_provider_configured(p),
+            "configured": is_provider_configured(p, force_refresh=False),
             "used": used,
             "cap": cap,
             "remaining": max(0, cap - used),

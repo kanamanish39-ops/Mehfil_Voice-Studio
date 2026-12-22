@@ -102,19 +102,7 @@ class CoachStyleSelectRequest(BaseModel):
 def _guard_coach_owner(request: Request, *, enforce_origin: bool = True) -> Dict[str, Any]:
     if enforce_origin:
         assert_same_origin(request)
-
-    if is_production_auth_enforced():
-        return require_owner(request)
-
-    fwd_for = (request.headers.get("x-forwarded-for") or "").strip()
-    fwd_host = (request.headers.get("x-forwarded-host") or "").strip()
-    raw_host = (request.headers.get("host") or request.url.hostname or "").split(":")[0].strip().lower()
-    url_host = (request.url.hostname or "").strip().lower()
-    loopback = {"localhost", "127.0.0.1", "::1", "testserver", "testclient", ""}
-    if fwd_for or fwd_host or raw_host not in loopback or url_host not in loopback:
-        return require_owner(request)
-
-    return {"profile_id": "local_owner", "is_owner": True, "verified": False}
+    return require_owner(request)
 
 
 def _readonly_flag() -> bool:

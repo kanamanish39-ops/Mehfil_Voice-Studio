@@ -5980,6 +5980,8 @@ function syncOwnerControlsVisibility(authDetail = null) {
     if (pop) pop.classList.add("hidden");
     const dlg = document.getElementById("ownerPronTrainerDialog");
     if (dlg && dlg.open && typeof dlg.close === "function") dlg.close();
+    const sDlg = document.getElementById("ownerSettingsDialog");
+    if (sDlg && sDlg.open && typeof sDlg.close === "function") sDlg.close();
   }
 }
 
@@ -6230,6 +6232,278 @@ async function saveOwnerDictionaryFix() {
   }
 }
 
+// =========================================================================
+// Owner-Only Encrypted API Keys & Monthly Quotas Settings Modal
+// =========================================================================
+const _ownerVaultPendingClears = { google: false, azure: false, cartesia: false };
+let _ownerVaultLastSecrets = { google: null, azure: null, cartesia: null };
+
+function _setOwnerSettingsStatus(msg, isError = false, isSuccess = false) {
+  const el = document.getElementById("ownerSetFormStatus");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.classList.add("hidden");
+    return;
+  }
+  el.textContent = msg;
+  el.style.color = isError ? "var(--danger-accent)" : (isSuccess ? "var(--accent-tint-text)" : "var(--studio-text)");
+  el.classList.remove("hidden");
+}
+
+function _renderOwnerSecretRow(prov, info) {
+  const capProv = prov.charAt(0).toUpperCase() + prov.slice(1);
+  const chip = document.getElementById(`ownerSet${capProv}Chip`);
+  const clearBtn = document.getElementById(`ownerSet${capProv}ClearBtn`);
+  const resEl = document.getElementById(`ownerSet${capProv}TestRes`);
+  const sec = info || { configured: false, source: "none", masked: "" };
+  const pendingClear = Boolean(_ownerVaultPendingClears[prov]);
+
+  if (chip) {
+    chip.classList.remove("is-vault", "is-env");
+    if (pendingClear) {
+      chip.textContent = "Will clear vaulted key on Save";
+    } else if (sec.source === "vault") {
+      chip.textContent = `Vault · ${sec.masked || "••••"}`;
+      chip.classList.add("is-vault");
+    } else if (sec.source === "env") {
+      chip.textContent = `Vercel Env · ${sec.masked || "••••"}`;
+      chip.classList.add("is-env");
+    } else {
+      chip.textContent = "Not Set";
+    }
+  }
+  if (clearBtn) {
+    const showClear = sec.source === "vault";
+    clearBtn.classList.toggle("hidden", !showClear);
+    clearBtn.classList.toggle("is-armed", pendingClear);
+    clearBtn.textContent = pendingClear ? "Undo Clear" : "Clear";
+  }
+  if (resEl && !resEl.textContent) {
+    resEl.classList.add("hidden");
+  }
+}
+
+function _renderOwnerQuotaRow(prov, info) {
+  const capProv = prov.charAt(0).toUpperCase() + prov.slice(1);
+  const usageEl = document.getElementById(`ownerSet${capProv}UsageText`);
+  const barEl = document.getElementById(`ownerSet${capProv}Bar`);
+  const capInp = document.getElementById(`ownerSet${capProv}CapInput`);
+  const q = info || { used: 0, cap: 0 };
+  const used = Number(q.used || 0);
+  const cap = Number(q.cap || 0);
+  const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 0;
+  if (usageEl) usageEl.textContent = `${used.toLocaleString()} / ${cap.toLocaleString()}`;
+  if (barEl) {
+    barEl.style.width = `${pct}%`;
+    barEl.classList.toggle("is-high", pct >= 90);
+  }
+  if (capInp) capInp.value = String(cap);
+}
+
+function _applyOwnerSettingsView(data) {
+  const warn = document.getElementById("ownerSettingsEncWarn");
+  const encReady = Boolean(data?.encryption_ready);
+  if (warn) warn.classList.toggle("hidden", encReady);
+
+  const secrets = data?.secrets || {};
+  _ownerVaultLastSecrets = {
+    google: secrets.google || null,
+    azure: secrets.azure || null,
+    cartesia: secrets.cartesia || null,
+  };
+  _renderOwnerSecretRow("google", secrets.google);
+  _renderOwnerSecretRow("azure", secrets.azure);
+  _renderOwnerSecretRow("cartesia", secrets.cartesia);
+
+  const cfg = data?.config || {};
+  const regInp = document.getElementById("ownerSetAzureRegionInput");
+  const cvInp = document.getElementById("ownerSetCartesiaVoiceInput");
+  if (regInp) regInp.value = cfg.azure_speech_region || "centralindia";
+  if (cvInp) cvInp.value = cfg.cartesia_default_voice_id || "";
+
+  const quotas = data?.quotas || {};
+  const monthEl = document.getElementById("ownerSetQuotaMonth");
+  if (monthEl) monthEl.textContent = quotas.month || "—";
+  _renderOwnerQuotaRow("google", quotas.google);
+  _renderOwnerQuotaRow("azure", quotas.azure);
+  _renderOwnerQuotaRow("cartesia", quotas.cartesia);
+
+  const auditEl = document.getElementById("ownerSetAuditMeta");
+  if (auditEl) {
+    const upd = data?.updated_at ? new Date(data.updated_at).toLocaleString() : "Env fallback";
+    const by = data?.updated_by_ig ? ` (@${String(data.updated_by_ig).replace(/^@/, "")})` : "";
+    const backend = data?.storage_backend || "env-only";
+    auditEl.textContent = `Last updated: ${upd}${by} · Storage: ${backend}`;
+  }
+}
+
+async function openOwnerSettingsModal() {
+  if (!window.MehfilAuthState?.isOwner) {
+    showErrorToast("Owner Instagram sign-in required.");
+    return;
+  }
+  const pop = document.getElementById("ownerQuotaPopover");
+  const popBtn = document.getElementById("ownerEngineStatusBtn");
+  if (pop) pop.classList.add("hidden");
+  if (popBtn) popBtn.setAttribute("aria-expanded", "false");
+
+  const dlg = document.getElementById("ownerSettingsDialog");
+  if (!dlg) return;
+
+  ["google", "azure", "cartesia"].forEach((p) => {
+    _ownerVaultPendingClears[p] = false;
+    const capP = p.charAt(0).toUpperCase() + p.slice(1);
+    const inp = document.getElementById(`ownerSet${capP}KeyInput`);
+    const resEl = document.getElementById(`ownerSet${capP}TestRes`);
+    if (inp) inp.value = "";
+    if (resEl) {
+      resEl.textContent = "";
+      resEl.classList.add("hidden");
+    }
+  });
+  _setOwnerSettingsStatus("Loading encrypted vault status…");
+  if (typeof dlg.showModal === "function") dlg.showModal();
+  else dlg.setAttribute("open", "true");
+
+  try {
+    const res = await fetch("/api/owner/settings", { credentials: "same-origin", cache: "no-store" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "Unable to load owner settings.");
+    _applyOwnerSettingsView(data);
+    _setOwnerSettingsStatus("");
+  } catch (err) {
+    _setOwnerSettingsStatus(err?.message || "Failed loading settings.", true);
+  }
+}
+
+function closeOwnerSettingsModal() {
+  if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("owner-settings");
+  const dlg = document.getElementById("ownerSettingsDialog");
+  if (dlg && dlg.open && typeof dlg.close === "function") dlg.close();
+}
+
+function markOwnerVaultKeyClear(prov) {
+  if (!Object.prototype.hasOwnProperty.call(_ownerVaultPendingClears, prov)) return;
+  _ownerVaultPendingClears[prov] = !_ownerVaultPendingClears[prov];
+  const capP = prov.charAt(0).toUpperCase() + prov.slice(1);
+  const inp = document.getElementById(`ownerSet${capP}KeyInput`);
+  if (_ownerVaultPendingClears[prov] && inp) inp.value = "";
+  _renderOwnerSecretRow(prov, _ownerVaultLastSecrets[prov] || { source: "vault", masked: "••••" });
+}
+
+async function testOwnerSettingsProvider(prov) {
+  const capP = prov.charAt(0).toUpperCase() + prov.slice(1);
+  const btn = document.getElementById(`ownerSet${capP}TestBtn`);
+  const resEl = document.getElementById(`ownerSet${capP}TestRes`);
+  if (btn) btn.disabled = true;
+  if (resEl) {
+    resEl.textContent = "Testing live endpoint (0 quota charged)…";
+    resEl.style.color = "var(--studio-muted)";
+    resEl.classList.remove("hidden");
+  }
+  try {
+    const res = await fetch("/api/owner/settings/test-provider", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: prov }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (resEl) {
+      if (res.ok && data.ok) {
+        resEl.textContent = `✅ ${data.detail || "Connected"}`;
+        resEl.style.color = "var(--accent-tint-text)";
+      } else {
+        resEl.textContent = `❌ ${data.detail || `HTTP ${data.status_code || res.status}`}`;
+        resEl.style.color = "var(--danger-accent)";
+      }
+      resEl.classList.remove("hidden");
+    }
+  } catch (err) {
+    if (resEl) {
+      resEl.textContent = `❌ ${err?.message || "Test request failed."}`;
+      resEl.style.color = "var(--danger-accent)";
+      resEl.classList.remove("hidden");
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function saveOwnerSettings() {
+  const saveBtn = document.getElementById("ownerSetSaveBtn");
+  const gInp = document.getElementById("ownerSetGoogleKeyInput");
+  const azInp = document.getElementById("ownerSetAzureKeyInput");
+  const carInp = document.getElementById("ownerSetCartesiaKeyInput");
+
+  const gRaw = String(gInp?.value || "").trim();
+  const azRaw = String(azInp?.value || "").trim();
+  const carRaw = String(carInp?.value || "").trim();
+
+  for (const [label, val] of [["Google Key", gRaw], ["Azure Key", azRaw], ["Cartesia Key", carRaw]]) {
+    if (val && (val.includes("•") || /\s/.test(val))) {
+      _setOwnerSettingsStatus(`${label}: remove spaces/bullets or leave blank to keep existing.`, true);
+      return;
+    }
+  }
+
+  const gCap = Number(document.getElementById("ownerSetGoogleCapInput")?.value || 900000);
+  const azCap = Number(document.getElementById("ownerSetAzureCapInput")?.value || 450000);
+  const carCap = Number(document.getElementById("ownerSetCartesiaCapInput")?.value || 15000);
+  if (
+    !Number.isInteger(gCap) || gCap < 0 || gCap > 50000000 ||
+    !Number.isInteger(azCap) || azCap < 0 || azCap > 50000000 ||
+    !Number.isInteger(carCap) || carCap < 0 || carCap > 50000000
+  ) {
+    _setOwnerSettingsStatus("Quota caps must be integers between 0 and 50,000,000.", true);
+    return;
+  }
+
+  const payload = {
+    azure_speech_region: String(document.getElementById("ownerSetAzureRegionInput")?.value || "").trim(),
+    cartesia_default_voice_id: String(document.getElementById("ownerSetCartesiaVoiceInput")?.value || "").trim(),
+    google_monthly_char_cap: gCap,
+    azure_monthly_char_cap: azCap,
+    cartesia_monthly_char_cap: carCap,
+    clear_google_key: Boolean(_ownerVaultPendingClears.google),
+    clear_azure_key: Boolean(_ownerVaultPendingClears.azure),
+    clear_cartesia_key: Boolean(_ownerVaultPendingClears.cartesia),
+  };
+  if (gRaw) payload.google_api_key = gRaw;
+  if (azRaw) payload.azure_speech_key = azRaw;
+  if (carRaw) payload.cartesia_api_key = carRaw;
+
+  if (saveBtn) saveBtn.disabled = true;
+  _setOwnerSettingsStatus("Encrypting and saving to cloud vault…");
+  try {
+    const res = await fetch("/api/owner/settings", {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "Save failed.");
+
+    if (gInp) gInp.value = "";
+    if (azInp) azInp.value = "";
+    if (carInp) carInp.value = "";
+    _ownerVaultPendingClears.google = false;
+    _ownerVaultPendingClears.azure = false;
+    _ownerVaultPendingClears.cartesia = false;
+
+    _applyOwnerSettingsView(data);
+    refreshOwnerQuotaStatus();
+    _setOwnerSettingsStatus("Saved & activated immediately (no redeploy needed)", false, true);
+    showFavToast("Saved & activated immediately (no redeploy needed)", true);
+  } catch (err) {
+    _setOwnerSettingsStatus(err?.message || "Failed saving owner settings.", true);
+  } finally {
+    if (saveBtn) saveBtn.disabled = false;
+  }
+}
+
 document.addEventListener("mehfil:authchange", (e) => {
   syncOwnerControlsVisibility(e?.detail || null);
 });
@@ -6243,6 +6517,12 @@ document.addEventListener("DOMContentLoaded", () => {
       const l = document.getElementById("ownerLiveTestAudio");
       if (c && !c.paused) try { c.pause(); } catch {}
       if (l && !l.paused) try { l.pause(); } catch {}
+    });
+  }
+  const sDlg = document.getElementById("ownerSettingsDialog");
+  if (sDlg) {
+    sDlg.addEventListener("close", () => {
+      if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("owner-settings");
     });
   }
   const cartEl = document.getElementById("ownerCartesiaAudio");

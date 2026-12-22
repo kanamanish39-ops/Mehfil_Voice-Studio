@@ -63,15 +63,18 @@ class _MockHttpxResponse:
 class TestCloudTTSPipeline(unittest.TestCase):
     SAMPLE_MP3 = _make_valid_mp3_bytes(280)
 
-    def _owner_sess(self, email: str = "owner@mehfil.in") -> Dict[str, Any]:
+    def _owner_sess(self, ig_username: str = "mehfil_owner", ig_user_id: str = "17841400999888") -> Dict[str, Any]:
         return {
             "verified": True,
             "is_local_fallback": False,
             "auth_type": "instagram",
             "profile_id": "ig_owner_1",
             "user_id": "ig_owner_1",
-            "email": email,
-            "ig_username": "",
+            "ig_user_id": ig_user_id,
+            "instagram_user_id": ig_user_id,
+            "instagram_app_scoped_id": "240011223344",
+            "ig_username": ig_username,
+            "instagram_username": ig_username,
             "isOwner": True,
         }
 
@@ -90,7 +93,7 @@ class TestCloudTTSPipeline(unittest.TestCase):
     def test_a_and_f_owner_auth_quota_status_and_cartesia_limit(self):
         qg.reset_memory_quota_cache()
         env_patch = {
-            "OWNER_ALLOWED_EMAILS": "owner@mehfil.in",
+            "OWNER_ALLOWED_INSTAGRAM_IDS": "17841400999888, @mehfil_owner",
             "GOOGLE_CLOUD_TTS_API_KEY": "test-google-key",
             "AZURE_SPEECH_KEY": "test-azure-key",
             "CARTESIA_API_KEY": "test-cartesia-key",
@@ -132,8 +135,8 @@ class TestCloudTTSPipeline(unittest.TestCase):
                     self.assertEqual(client.post("/api/trainer/cartesia-word", json={"text": "ज़माना"}).status_code, 403)
                     self.assertEqual(client.post("/api/dictionary/save", json={"word": "ज़माना", "respelling": "ज़-माना"}).status_code, 403)
 
-                # 3. Verified OWNER via OWNER_ALLOWED_EMAILS allowed (200)
-                with patch("backend.services.auth_guard.get_session", return_value=self._owner_sess("owner@mehfil.in")):
+                # 3. Verified OWNER via OWNER_ALLOWED_INSTAGRAM_IDS allowed (200)
+                with patch("backend.services.auth_guard.get_session", return_value=self._owner_sess()):
                     r_q = client.get("/api/tts/quota-status")
                     self.assertEqual(r_q.status_code, 200)
                     q_body = r_q.json()
@@ -276,7 +279,7 @@ class TestCloudTTSPipeline(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             local_store = Path(td) / "studio_pronunciation_store.json"
             with (
-                patch.dict(os.environ, {"OWNER_ALLOWED_EMAILS": "owner@mehfil.in"}, clear=False),
+                patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "17841400999888, @mehfil_owner"}, clear=False),
                 patch.object(ps, "_STORE_LOCAL_PATH", local_store),
                 patch.object(sb_svc, "is_supabase_configured", return_value=False),
                 patch.object(r2s, "is_r2_configured", return_value=True),

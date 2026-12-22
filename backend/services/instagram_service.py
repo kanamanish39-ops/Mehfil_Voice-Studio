@@ -440,6 +440,8 @@ def _complete_meta_unified_login(*, code: str, redirect_uri: str, app_id: str, a
     )
 
     ig_user_id = ""
+    instagram_user_id = ""
+    instagram_app_scoped_id = ""
     ig_username = ""
     full_name = ""
     avatar_url = ""
@@ -448,13 +450,15 @@ def _complete_meta_unified_login(*, code: str, redirect_uri: str, app_id: str, a
     # 2a. Primary Unified Login discovery: assigned_instagram_accounts
     assigned_resp = requests.get(
         f"{fb_base}/me/assigned_instagram_accounts",
-        params={"fields": "id,username,name,profile_picture_url", "access_token": access_token},
+        params={"fields": "id,user_id,username,name,profile_picture_url", "access_token": access_token},
         timeout=15,
     )
     assigned_data = assigned_resp.json() if assigned_resp.content else {}
     for ig_item in assigned_data.get("data") or []:
-        if ig_item.get("id"):
-            ig_user_id = str(ig_item["id"])
+        if ig_item.get("id") or ig_item.get("user_id"):
+            instagram_app_scoped_id = str(ig_item.get("id") or "").strip()
+            instagram_user_id = str(ig_item.get("user_id") or ig_item.get("id") or "").strip()
+            ig_user_id = instagram_user_id or instagram_app_scoped_id
             ig_username = str(ig_item.get("username") or "").lstrip("@").strip()
             full_name = str(ig_item.get("name") or ig_username).strip()
             avatar_url = str(ig_item.get("profile_picture_url") or "").strip()
@@ -480,8 +484,10 @@ def _complete_meta_unified_login(*, code: str, redirect_uri: str, app_id: str, a
                 fb_page_name = str(page.get("name") or "Facebook Page").strip()
                 fb_page_token = str(page["access_token"]).strip()
             ig_biz = page.get("instagram_business_account") or {}
-            if not ig_user_id and ig_biz.get("id"):
-                ig_user_id = str(ig_biz["id"])
+            if not ig_user_id and (ig_biz.get("id") or ig_biz.get("user_id")):
+                instagram_app_scoped_id = str(ig_biz.get("id") or "").strip()
+                instagram_user_id = str(ig_biz.get("user_id") or ig_biz.get("id") or "").strip()
+                ig_user_id = instagram_user_id or instagram_app_scoped_id
                 ig_username = str(ig_biz.get("username") or "").lstrip("@").strip()
                 full_name = str(ig_biz.get("name") or ig_username).strip()
                 avatar_url = str(ig_biz.get("profile_picture_url") or "").strip()
@@ -511,6 +517,9 @@ def _complete_meta_unified_login(*, code: str, redirect_uri: str, app_id: str, a
     saved = upsert_instagram_creator(
         ig_user_id=ig_user_id,
         ig_username=ig_username or ig_user_id,
+        instagram_user_id=instagram_user_id or ig_user_id,
+        instagram_app_scoped_id=instagram_app_scoped_id,
+        instagram_username=ig_username,
         full_name=full_name or ig_username or "Mehfil Creator",
         avatar_url=avatar_url,
         account_type=account_type,
@@ -615,7 +624,7 @@ def complete_instagram_login(*, code: str, fallback_redirect_uri: str) -> Dict[s
     me_resp = requests.get(
         f"{_ig_graph_versioned_base()}/me",
         params={
-            "fields": "user_id,username,name,account_type,profile_picture_url",
+            "fields": "id,user_id,username,name,account_type,profile_picture_url",
             "access_token": long_token,
         },
         timeout=15,
@@ -625,7 +634,9 @@ def complete_instagram_login(*, code: str, fallback_redirect_uri: str) -> Dict[s
         err_msg = (me_data.get("error") or {}).get("message") or "Could not fetch Instagram Creator/Business profile."
         raise RuntimeError(f"{err_msg} {PERSONAL_ACCOUNT_HINT}")
 
-    ig_user_id = str(me_data.get("user_id") or me_data.get("id") or token_user_id).strip()
+    instagram_app_scoped_id = str(me_data.get("id") or "").strip()
+    instagram_user_id = str(me_data.get("user_id") or token_user_id or instagram_app_scoped_id).strip()
+    ig_user_id = instagram_user_id or instagram_app_scoped_id
     ig_username = str(me_data.get("username") or "").lstrip("@").strip()
     full_name = str(me_data.get("name") or ig_username).strip()
     account_type = str(me_data.get("account_type") or "").strip()
@@ -636,10 +647,13 @@ def complete_instagram_login(*, code: str, fallback_redirect_uri: str) -> Dict[s
     if account_type.upper() == "PERSONAL":
         raise RuntimeError(PERSONAL_ACCOUNT_HINT)
 
-    # 4. Persist creator row + server-side access_token in Supabase `profiles`
+    # 4. Persist creator row + server-side access_token & verified IG identifiers
     saved = upsert_instagram_creator(
         ig_user_id=ig_user_id,
         ig_username=ig_username or ig_user_id,
+        instagram_user_id=instagram_user_id,
+        instagram_app_scoped_id=instagram_app_scoped_id,
+        instagram_username=ig_username,
         full_name=full_name,
         avatar_url=avatar_url,
         account_type=account_type,

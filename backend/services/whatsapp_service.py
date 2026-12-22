@@ -28,7 +28,7 @@ from urllib.parse import quote
 
 import requests
 
-from backend.services.auth_guard import is_production_auth_enforced, parse_owner_allowlists
+from backend.services.auth_guard import is_production_auth_enforced, parse_owner_instagram_ids
 from backend.services.r2_storage import validate_user_owned_r2_url
 from backend.services.security_logger import redact_sensitive_text
 from backend.services.supabase_service import list_webhook_feed_posts, save_post_record
@@ -316,10 +316,9 @@ def _normalize_webhook_item(row: Dict[str, Any]) -> Dict[str, Any]:
 
 def build_website_webhook_response(*, limit: int = 10, since: str = "") -> Dict[str, Any]:
     """Builds the clean JSON feed payload served at `/api/webhook/content`."""
-    allowed_emails, allowed_ig = parse_owner_allowlists()
-    allow_all_local = not is_production_auth_enforced() and not (allowed_emails or allowed_ig)
+    allowed_ig = parse_owner_instagram_ids()
+    allow_all_local = not is_production_auth_enforced() and not allowed_ig
     rows = list_webhook_feed_posts(
-        allowed_emails=allowed_emails,
         allowed_ig=allowed_ig,
         limit=limit,
         since=since,

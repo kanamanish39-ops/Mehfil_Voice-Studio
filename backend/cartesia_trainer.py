@@ -26,15 +26,19 @@ CARTESIA_FALLBACK_VOICE_ID = "a0e99841-438c-4a64-b679-ae501e7d6091"
 _CARTESIA_TIMEOUT = httpx.Timeout(connect=3.0, read=7.0, write=5.0, pool=3.0)
 
 
-def get_cartesia_api_key() -> str:
-    return (os.environ.get("CARTESIA_API_KEY") or "").strip()
+def get_cartesia_api_key(*, force_refresh: bool = False) -> str:
+    from backend.services.owner_settings_vault import get_runtime_tts_config
+
+    return str(get_runtime_tts_config(force_refresh=force_refresh).get("cartesia_api_key") or "").strip()
 
 
 def resolve_cartesia_voice_id(voice_id: Optional[str] = None) -> str:
     explicit = str(voice_id or "").strip()
     if explicit:
         return explicit
-    return (os.environ.get("CARTESIA_DEFAULT_VOICE_ID") or "").strip() or CARTESIA_FALLBACK_VOICE_ID
+    from backend.services.owner_settings_vault import get_runtime_tts_config
+
+    return str(get_runtime_tts_config().get("cartesia_default_voice_id") or "").strip() or CARTESIA_FALLBACK_VOICE_ID
 
 
 async def synthesize_cartesia_trainer_word(

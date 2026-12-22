@@ -767,9 +767,15 @@ def _azure_arjun_metadata() -> Dict[str, Any]:
 
 
 def _is_azure_configured() -> bool:
-    key = (os.environ.get("AZURE_SPEECH_KEY") or os.environ.get("SPEECH_KEY") or "").strip()
-    region = (os.environ.get("AZURE_SPEECH_REGION") or os.environ.get("SPEECH_REGION") or "").strip()
-    return bool(key and region)
+    try:
+        from backend.services.owner_settings_vault import get_runtime_tts_config
+
+        cfg = get_runtime_tts_config()
+        return bool(str(cfg.get("azure_speech_key") or "").strip() and str(cfg.get("azure_speech_region") or "").strip())
+    except Exception:
+        key = (os.environ.get("AZURE_SPEECH_KEY") or os.environ.get("SPEECH_KEY") or "").strip()
+        region = (os.environ.get("AZURE_SPEECH_REGION") or os.environ.get("SPEECH_REGION") or "").strip()
+        return bool(key and region)
 
 
 def normalize_voice_metadata(v: Dict[str, Any]) -> Dict[str, Any]:

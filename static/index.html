@@ -112,8 +112,18 @@
                 <span id="ownerQuotaMonthTag" class="text-[10px] font-mono text-[var(--studio-muted)]">—</span>
               </div>
               <div id="ownerQuotaList" class="space-y-1.5 text-[11px] font-mono">Loading…</div>
+              <div class="pt-2 mt-2 border-t border-[var(--border-hairline)] flex items-center justify-end">
+                <button type="button" id="ownerPopoverKeysBtn" onclick="openOwnerSettingsModal()"
+                  class="owner-trainer-secondary w-full text-center">
+                  🔐 API Keys &amp; Quotas
+                </button>
+              </div>
             </div>
           </div>
+          <button type="button" id="ownerOpenSettingsBtn" onclick="openOwnerSettingsModal()" title="Owner API Keys &amp; Monthly Quota Settings"
+            class="owner-trainer-trigger-btn">
+            <span>🔐</span><span class="hidden sm:inline"> API Keys &amp; Quotas</span><span class="sm:hidden"> Keys</span>
+          </button>
           <button type="button" id="ownerOpenTrainerBtn" onclick="openOwnerPronTrainer()" title="Owner Pronunciation Dictionary Trainer"
             class="owner-trainer-trigger-btn">
             <span>🛠️ Fix Word</span>
@@ -1313,6 +1323,151 @@
         <button type="button" id="ownerSaveDictBtn" onclick="saveOwnerDictionaryFix()" class="owner-trainer-primary">
           💾 Save to Dictionary
         </button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Owner-Only Encrypted API Keys & Monthly Quota Vault Modal (Hidden cleanly unless isOwner) -->
+  <dialog id="ownerSettingsDialog" closedby="any" aria-labelledby="ownerSettingsTitle"
+    class="owner-trainer-dialog owner-settings-dialog m-auto w-[calc(100%-1.25rem)] max-w-xl rounded-2xl p-0 shadow-2xl">
+    <div class="owner-trainer-card p-4 sm:p-5 space-y-3.5 max-h-[88dvh] overflow-y-auto custom-scrollbar">
+      <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-hairline)]">
+        <div class="min-w-0">
+          <h2 id="ownerSettingsTitle" class="text-sm sm:text-base font-bold font-serif-brand flex items-center gap-1.5">
+            <span>🔐</span> <span>API Keys &amp; Monthly Quotas (Owner)</span>
+          </h2>
+          <p class="text-[11px] font-mono text-[var(--studio-muted)]">MultiFernet Encrypted Vault · Instant Runtime Activation</p>
+        </div>
+        <button type="button" id="ownerSettingsCloseBtn" onclick="closeOwnerSettingsModal()" aria-label="Close API Keys and Quotas"
+          class="min-h-[34px] px-2.5 py-1 rounded-lg border border-[var(--border-control)] bg-[var(--studio-well)] text-xs font-mono cursor-pointer shrink-0">✕</button>
+      </div>
+
+      <div id="ownerSettingsEncWarn" class="hidden owner-settings-warn p-2.5 rounded-xl text-[11px] font-mono leading-relaxed">
+        ⚠️ <strong>Encryption key missing or weak:</strong> Set a strong <code>SETTINGS_ENCRYPTION_KEY</code> (Fernet key or ≥ 32-char passphrase) in Vercel Production env vars to save encrypted secrets. Vercel env fallbacks remain active.
+      </div>
+
+      <div class="space-y-2.5">
+        <div class="text-[11px] font-mono font-bold uppercase tracking-wider text-[var(--accent-tint-text)]">Cloud TTS API Keys</div>
+
+        <!-- Google Cloud TTS -->
+        <div class="owner-trainer-subcard p-3 rounded-xl space-y-1.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <label for="ownerSetGoogleKeyInput" class="text-[11px] font-mono font-bold">Google Cloud TTS API Key</label>
+            <span id="ownerSetGoogleChip" class="owner-set-chip">Checking…</span>
+          </div>
+          <div class="owner-set-input-row">
+            <input type="password" id="ownerSetGoogleKeyInput" autocomplete="new-password" spellcheck="false"
+              placeholder="Paste new key to update (leave blank to keep)"
+              class="owner-trainer-input flex-1 min-w-0 px-3 py-1.5 rounded-lg text-xs font-mono outline-none">
+            <button type="button" id="ownerSetGoogleTestBtn" onclick="testOwnerSettingsProvider('google')" class="owner-trainer-secondary shrink-0">Test</button>
+            <button type="button" id="ownerSetGoogleClearBtn" onclick="markOwnerVaultKeyClear('google')" class="hidden owner-set-clear-btn shrink-0">Clear</button>
+          </div>
+          <p id="ownerSetGoogleTestRes" class="hidden text-[10px] font-mono leading-snug"></p>
+        </div>
+
+        <!-- Microsoft Azure Speech -->
+        <div class="owner-trainer-subcard p-3 rounded-xl space-y-1.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <label for="ownerSetAzureKeyInput" class="text-[11px] font-mono font-bold">Azure Speech Key</label>
+            <span id="ownerSetAzureChip" class="owner-set-chip">Checking…</span>
+          </div>
+          <div class="owner-set-input-row">
+            <input type="password" id="ownerSetAzureKeyInput" autocomplete="new-password" spellcheck="false"
+              placeholder="Paste new key to update (leave blank to keep)"
+              class="owner-trainer-input flex-1 min-w-0 px-3 py-1.5 rounded-lg text-xs font-mono outline-none">
+            <button type="button" id="ownerSetAzureTestBtn" onclick="testOwnerSettingsProvider('azure')" class="owner-trainer-secondary shrink-0">Test</button>
+            <button type="button" id="ownerSetAzureClearBtn" onclick="markOwnerVaultKeyClear('azure')" class="hidden owner-set-clear-btn shrink-0">Clear</button>
+          </div>
+          <p id="ownerSetAzureTestRes" class="hidden text-[10px] font-mono leading-snug"></p>
+        </div>
+
+        <!-- Cartesia Sonic 3.6 -->
+        <div class="owner-trainer-subcard p-3 rounded-xl space-y-1.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <label for="ownerSetCartesiaKeyInput" class="text-[11px] font-mono font-bold">Cartesia API Key</label>
+            <span id="ownerSetCartesiaChip" class="owner-set-chip">Checking…</span>
+          </div>
+          <div class="owner-set-input-row">
+            <input type="password" id="ownerSetCartesiaKeyInput" autocomplete="new-password" spellcheck="false"
+              placeholder="Paste new key to update (leave blank to keep)"
+              class="owner-trainer-input flex-1 min-w-0 px-3 py-1.5 rounded-lg text-xs font-mono outline-none">
+            <button type="button" id="ownerSetCartesiaTestBtn" onclick="testOwnerSettingsProvider('cartesia')" class="owner-trainer-secondary shrink-0">Test</button>
+            <button type="button" id="ownerSetCartesiaClearBtn" onclick="markOwnerVaultKeyClear('cartesia')" class="hidden owner-set-clear-btn shrink-0">Clear</button>
+          </div>
+          <p id="ownerSetCartesiaTestRes" class="hidden text-[10px] font-mono leading-snug"></p>
+        </div>
+
+        <!-- Non-Secret Cloud Config -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div class="space-y-1">
+            <label for="ownerSetAzureRegionInput" class="block text-[11px] font-mono font-bold">Azure Speech Region</label>
+            <input type="text" id="ownerSetAzureRegionInput" maxlength="40" spellcheck="false" placeholder="centralindia"
+              class="owner-trainer-input w-full px-3 py-1.5 rounded-lg text-xs font-mono outline-none">
+          </div>
+          <div class="space-y-1">
+            <label for="ownerSetCartesiaVoiceInput" class="block text-[11px] font-mono font-bold">Cartesia Default Voice ID (Optional)</label>
+            <input type="text" id="ownerSetCartesiaVoiceInput" maxlength="120" spellcheck="false" placeholder="Optional Cartesia voice UUID"
+              class="owner-trainer-input w-full px-3 py-1.5 rounded-lg text-xs font-mono outline-none">
+          </div>
+        </div>
+      </div>
+
+      <!-- Monthly Quota Caps & Live Usage Bars -->
+      <div class="space-y-2 pt-1">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-[var(--accent-tint-text)]">Monthly Quota Caps (Chars / Month)</span>
+          <span id="ownerSetQuotaMonth" class="text-[10px] font-mono text-[var(--studio-muted)]">—</span>
+        </div>
+
+        <div class="owner-trainer-subcard p-3 rounded-xl space-y-2.5">
+          <div class="owner-set-quota-item">
+            <div class="flex items-center justify-between gap-2 text-[11px] font-mono">
+              <label for="ownerSetGoogleCapInput" class="font-bold">Google Chirp 3 HD</label>
+              <span id="ownerSetGoogleUsageText" class="text-[var(--studio-muted)]">0 / 900,000</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="owner-set-bar-track flex-1"><div id="ownerSetGoogleBar" class="owner-set-bar-fill" style="width: 0%;"></div></div>
+              <input type="number" id="ownerSetGoogleCapInput" min="0" max="50000000" step="1000"
+                class="owner-trainer-input w-28 px-2 py-1 rounded-lg text-xs font-mono text-right outline-none">
+            </div>
+          </div>
+
+          <div class="owner-set-quota-item">
+            <div class="flex items-center justify-between gap-2 text-[11px] font-mono">
+              <label for="ownerSetAzureCapInput" class="font-bold">Azure Speech F0</label>
+              <span id="ownerSetAzureUsageText" class="text-[var(--studio-muted)]">0 / 450,000</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="owner-set-bar-track flex-1"><div id="ownerSetAzureBar" class="owner-set-bar-fill" style="width: 0%;"></div></div>
+              <input type="number" id="ownerSetAzureCapInput" min="0" max="50000000" step="1000"
+                class="owner-trainer-input w-28 px-2 py-1 rounded-lg text-xs font-mono text-right outline-none">
+            </div>
+          </div>
+
+          <div class="owner-set-quota-item">
+            <div class="flex items-center justify-between gap-2 text-[11px] font-mono">
+              <label for="ownerSetCartesiaCapInput" class="font-bold">Cartesia Trainer</label>
+              <span id="ownerSetCartesiaUsageText" class="text-[var(--studio-muted)]">0 / 15,000</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="owner-set-bar-track flex-1"><div id="ownerSetCartesiaBar" class="owner-set-bar-fill" style="width: 0%;"></div></div>
+              <input type="number" id="ownerSetCartesiaCapInput" min="0" max="50000000" step="1000"
+                class="owner-trainer-input w-28 px-2 py-1 rounded-lg text-xs font-mono text-right outline-none">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <p id="ownerSetFormStatus" role="status" aria-live="polite" class="hidden text-[11px] font-mono px-2.5 py-1.5 rounded-lg owner-trainer-subcard"></p>
+
+      <div class="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-[var(--border-hairline)]">
+        <span id="ownerSetAuditMeta" class="text-[10px] font-mono text-[var(--studio-muted)]">Storage: checking…</span>
+        <div class="flex items-center gap-2 ml-auto">
+          <button type="button" onclick="closeOwnerSettingsModal()" class="owner-trainer-secondary">Cancel</button>
+          <button type="button" id="ownerSetSaveBtn" onclick="saveOwnerSettings()" class="owner-trainer-primary">
+            Save &amp; Activate Now
+          </button>
+        </div>
       </div>
     </div>
   </dialog>

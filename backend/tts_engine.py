@@ -61,10 +61,13 @@ RECITER_STYLE_ACOUSTIC_MAP = {
 }
 
 
-def get_azure_speech_credentials() -> Tuple[str, str]:
-    """Reads optional Azure AI Speech credentials (default region `centralindia`)."""
-    key = (os.environ.get("AZURE_SPEECH_KEY") or os.environ.get("SPEECH_KEY") or "").strip()
-    region = (os.environ.get("AZURE_SPEECH_REGION") or os.environ.get("SPEECH_REGION") or "centralindia").strip() or "centralindia"
+def get_azure_speech_credentials(*, force_refresh: bool = False) -> Tuple[str, str]:
+    """Reads live Azure AI Speech credentials dynamically (`Vault -> Env -> Default`)."""
+    from backend.services.owner_settings_vault import get_runtime_tts_config
+
+    cfg = get_runtime_tts_config(force_refresh=force_refresh)
+    key = str(cfg.get("azure_speech_key") or "").strip()
+    region = str(cfg.get("azure_speech_region") or "centralindia").strip() or "centralindia"
     return key, region
 
 
@@ -174,9 +177,10 @@ async def synthesize_google_chirp3_hd(
     from backend.processor import split_utf8_stanza_chunks
     from backend.pronunciation_store import apply_store_for_provider
     from backend.quota_guard import can_spend, record_usage
+    from backend.services.owner_settings_vault import get_runtime_tts_config
     from backend.voice_registry import resolve_cloud_voice_mapping
 
-    api_key = (os.environ.get("GOOGLE_CLOUD_TTS_API_KEY") or "").strip()
+    api_key = str(get_runtime_tts_config().get("google_api_key") or "").strip()
     if not api_key:
         raise CloudProviderFailover("google-chirp3-hd", "GOOGLE_CLOUD_TTS_API_KEY not configured")
 
