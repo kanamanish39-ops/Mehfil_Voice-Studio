@@ -24,7 +24,10 @@ import time
 import zlib
 from typing import Any, Dict, List, Optional
 
-import numpy as np
+try:
+    import numpy as np
+except Exception:
+    np = None  # type: ignore[assignment]
 try:
     import soundfile as sf
 except Exception:
@@ -153,8 +156,8 @@ def get_locked_veena_speakers() -> tuple[str, ...]:
 
 
 def is_local_indic_tts_available() -> bool:
-    """Checks whether torch, llama_cpp, snac, soundfile, transformers, and huggingface_hub are installed."""
-    if torch is None:
+    """Checks whether numpy, torch, llama_cpp, snac, soundfile, transformers, and huggingface_hub are installed."""
+    if np is None or torch is None:
         return False
     try:
         import llama_cpp  # noqa: F401

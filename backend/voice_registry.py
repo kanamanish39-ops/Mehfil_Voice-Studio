@@ -1622,6 +1622,7 @@ async def generate_voice_preview(
         prepare_meta["engine"] = "edge_tts"
         prepare_meta["synthesis_voice_id"] = actual_voice
 
+    preview_engine = "edge-tts"
     if raw_seg is None:
         if prepare_meta.get("id") == "jay-poetic-ai" and actual_voice == "jay-poetic-ai":
             actual_voice = "hi-IN-MadhurNeural"
@@ -1630,45 +1631,33 @@ async def generate_voice_preview(
         if accent_style != "standard":
             text_to_speak = shape_accent_delivery(text_to_speak, accent_style, content_mode="poem")
 
-        audio_bytes = bytearray()
-        try:
-            comm = edge_tts.Communicate(
-                text=text_to_speak,
-                voice=actual_voice,
-                rate=rate_str,
-                pitch=pitch_str,
-                volume=vol_str
-            )
-            async for chunk in comm.stream():
-                if chunk["type"] == "audio":
-                    audio_bytes.extend(chunk["data"])
-        except Exception as e:
-            print(f"[TTS-ERROR] Preview Communicate with prosody failed for {actual_voice}: {e}")
+        from backend.tts_engine import synthesize_short_preview_with_fallback
 
-        if not audio_bytes:
-            comm = edge_tts.Communicate(text=text_to_speak, voice=actual_voice)
-            async for chunk in comm.stream():
-                if chunk["type"] == "audio":
-                    audio_bytes.extend(chunk["data"])
-
-        if not audio_bytes:
-            raise RuntimeError(f"Edge-TTS preview returned empty audio for {actual_voice}")
-
-        from backend.tts_engine import standardize_pcm_44100_mono
-
-        raw_seg = standardize_pcm_44100_mono(audio_bytes, input_format="mp3")
+        raw_seg, preview_engine, preview_actor = await synthesize_short_preview_with_fallback(
+            text=text_to_speak,
+            voice_id=str(prepare_meta.get("id") or voice_id),
+            edge_voice=actual_voice,
+            voice_meta=prepare_meta,
+            rate_str=rate_str,
+            pitch_str=pitch_str,
+            volume_str=vol_str,
+            source_text=sample_spoken_in,
+            speaking_rate=getattr(prosody, "final_speed", None),
+        )
 
     from backend.emotion_engine import apply_emotion_dsp
     from backend.tts_engine import apply_universal_crisp_warmth_dsp, loudnorm_speech_to_lufs
-    processed = raw_seg.set_frame_rate(44100).set_channels(1)
+    base_sr = 48000 if preview_engine in ("azure-f0", "google-chirp3-hd") else 44100
+    processed = raw_seg.set_frame_rate(base_sr).set_channels(1)
     processed = apply_voice_profile_acoustic_signature(processed, prepare_meta, using_xtts=using_xtts)
     processed, _, _ = apply_universal_crisp_warmth_dsp(
         processed,
         voice_meta=prepare_meta,
         is_voice1=False,
         pitch_hz=safe_pitch_hz,
+        tts_engine=preview_engine,
     )
-    processed = loudnorm_speech_to_lufs(processed, target_lufs=-16.0)
+    processed = loudnorm_speech_to_lufs(processed, target_lufs=-16.0, target_sample_rate=base_sr)
     mastered = apply_emotion_dsp(
         segment=processed,
         emotion_key=safe_emotion,

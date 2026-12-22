@@ -167,6 +167,7 @@ async def synthesize_google_chirp3_hd(
     voice_meta: Optional[Dict[str, Any]] = None,
     speaking_rate: float = 1.0,
     lexicon_entries: Optional[List[Dict[str, Any]]] = None,
+    include_curated_defaults: bool = True,
 ) -> Tuple[AudioSegment, List[Dict[str, str]], str]:
     """
     Synthesizes poem stanzas via Google Cloud Text-to-Speech Chirp 3: HD (`X-Goog-Api-Key`),
@@ -195,7 +196,7 @@ async def synthesize_google_chirp3_hd(
         voice_id=voice_id,
         lexicon_entries=lexicon_entries,
         voice_meta=voice_meta,
-        include_curated_defaults=True,
+        include_curated_defaults=include_curated_defaults,
     )
     plain_text = (store_res.get("plain_text") or text or "").strip()
     custom_prons = list(store_res.get("google_custom_pronunciations") or []) if g_lang in ("hi-IN", "en-IN") else []
@@ -284,6 +285,7 @@ async def synthesize_azure_f0(
     rate_str: str = "+0%",
     pitch_str: str = "+0Hz",
     lexicon_entries: Optional[List[Dict[str, Any]]] = None,
+    include_curated_defaults: bool = True,
 ) -> Tuple[AudioSegment, List[Dict[str, str]], str]:
     """
     Synthesizes poem stanzas via Microsoft Azure AI Speech F0 SSML (`24khz-96kbps` MP3),
@@ -330,7 +332,7 @@ async def synthesize_azure_f0(
                 voice_id=voice_id,
                 lexicon_entries=lexicon_entries,
                 voice_meta=voice_meta,
-                include_curated_defaults=True,
+                include_curated_defaults=include_curated_defaults,
             )
             all_rules.extend(list(store_res.get("applied_rules") or []))
             inner_ssml = store_res.get("ssml_inner") or html.escape(chunk_txt)
@@ -498,6 +500,40 @@ def loudnorm_speech_to_lufs(
     except Exception as exc:
         print(f"[TTS-ERROR] loudnorm_speech_to_lufs error: {exc}")
     return normalize(segment, headroom=0.8)
+
+
+def apply_clean_atempo(segment: AudioSegment, speed_factor: float) -> AudioSegment:
+    """Pure-FFmpeg pitch-preserving atempo adjustment (zero numpy/torch dependencies)."""
+    if len(segment) < 120 or abs(speed_factor - 1.0) < 0.015:
+        return segment
+    safe_tempo = max(0.75, min(1.35, float(speed_factor)))
+    ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
+    target_sr = int(getattr(segment, "frame_rate", 44100) or 44100)
+    target_sr = 48000 if target_sr >= 48000 else 44100
+    try:
+        buf = io.BytesIO()
+        segment.export(buf, format="wav")
+        cmd = [
+            ffmpeg_bin, "-y",
+            "-f", "wav", "-i", "pipe:0",
+            "-af", f"atempo={safe_tempo:.3f}",
+            "-ar", str(target_sr), "-ac", "1", "-c:a", "pcm_s16le",
+            "-f", "wav", "pipe:1",
+        ]
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            out_bytes, err_bytes = proc.communicate(input=buf.getvalue(), timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            print("[TTS-WARN] atempo timed out; returning unscaled segment")
+            return segment
+        if proc.returncode == 0 and len(out_bytes) > 200:
+            return AudioSegment.from_file(io.BytesIO(out_bytes), format="wav")
+        print(f"[TTS-WARN] atempo fallback rc={proc.returncode}: {err_bytes.decode('utf-8', errors='ignore')[:160]}")
+    except Exception as exc:
+        print(f"[TTS-WARN] atempo error: {redact_sensitive_text(exc)}")
+    return segment
 
 def cleanup_stale_exports(exports_dir: Path = EXPORTS_DIR, max_age_seconds: int = 3600):
     """
@@ -1075,6 +1111,117 @@ async def synthesize_phrase_edge_tts(
     return strip_dead_air_silence(raw_segment, keep_tail_ms=keep_tail_ms, silence_thresh=-48)
 
 
+_MAX_PAID_PREVIEW_FALLBACK_CHARS = 220
+
+
+def _speaking_rate_from_rate_str(rate_str: Optional[str]) -> float:
+    m = re.match(r"^\s*([+-]?\d+(?:\.\d+)?)\s*%\s*$", str(rate_str or ""))
+    if not m:
+        return 1.0
+    return max(0.65, min(1.50, round(1.0 + float(m.group(1)) / 100.0, 3)))
+
+
+async def synthesize_short_preview_with_fallback(
+    *,
+    text: str,
+    voice_id: str,
+    edge_voice: str,
+    voice_meta: Optional[Dict[str, Any]] = None,
+    rate_str: str = "+0%",
+    pitch_str: str = "+0Hz",
+    volume_str: str = "+0%",
+    source_text: Optional[str] = None,
+    speaking_rate: Optional[float] = None,
+    lexicon_entries: Optional[List[Dict[str, Any]]] = None,
+    include_curated_defaults: bool = True,
+    keep_tail_ms: int = 90,
+    edge_max_retries: int = 1,
+    edge_timeout_s: float = 8.0,
+) -> Tuple[AudioSegment, str, str]:
+    """
+    Shared resilient short-preview synthesizer (`edge-tts` $0 primary -> Azure F0 -> Google Chirp 3: HD).
+    Paid cloud fallback is strictly bounded to short preview/word strings (`<= 220` chars)
+    and delegates quota enforcement + Charge-on-200 accounting to `synthesize_azure_f0` /
+    `synthesize_google_chirp3_hd`.
+    """
+    clean_text = str(text or "").strip()
+    if not clean_text:
+        raise ValueError("Preview text is empty.")
+
+    failures: List[str] = []
+
+    # Tier 1 ($0 free): Edge-TTS via module global lookup so unit test mocks intercept cleanly
+    try:
+        edge_fn = synthesize_phrase_edge_tts
+        seg = await asyncio.wait_for(
+            edge_fn(
+                text=clean_text,
+                voice=edge_voice,
+                rate_str=rate_str,
+                pitch_str=pitch_str,
+                volume_str=volume_str,
+                source_text=source_text,
+                keep_tail_ms=keep_tail_ms,
+                max_retries=edge_max_retries,
+            ),
+            timeout=float(edge_timeout_s),
+        )
+        if seg is not None and len(seg) >= 20:
+            return seg, "edge-tts", edge_voice
+        failures.append("edge-tts=empty audio")
+    except Exception as exc:
+        msg = redact_sensitive_text(exc) or type(exc).__name__
+        failures.append(f"edge-tts={msg}")
+        print(f"[PREVIEW-FALLBACK] edge-tts unavailable for {edge_voice}: {msg}")
+
+    if len(clean_text) > _MAX_PAID_PREVIEW_FALLBACK_CHARS:
+        raise RuntimeError(f"Preview text exceeds safe fallback cap ({len(clean_text)} chars): {'; '.join(failures)}")
+
+    # Tier 2: Microsoft Azure AI Speech F0 (quota-guarded)
+    try:
+        az_seg, _, az_actor = await synthesize_azure_f0(
+            text=clean_text,
+            voice_id=voice_id,
+            voice_meta=voice_meta,
+            rate_str=rate_str or "+0%",
+            pitch_str=pitch_str or "+0Hz",
+            lexicon_entries=lexicon_entries,
+            include_curated_defaults=include_curated_defaults,
+        )
+        if az_seg is not None and len(az_seg) >= 20:
+            return az_seg, "azure-f0", az_actor
+        failures.append("azure-f0=empty audio")
+    except CloudProviderFailover as az_fail:
+        failures.append(f"azure-f0={redact_sensitive_text(az_fail.reason)}")
+    except Exception as exc:
+        failures.append(f"azure-f0={redact_sensitive_text(exc)}")
+
+    # Tier 3: Google Cloud Chirp 3: HD (quota-guarded)
+    eff_rate = (
+        max(0.65, min(1.50, float(speaking_rate)))
+        if speaking_rate is not None
+        else _speaking_rate_from_rate_str(rate_str)
+    )
+    try:
+        g_seg, _, g_actor = await synthesize_google_chirp3_hd(
+            text=clean_text,
+            voice_id=voice_id,
+            voice_meta=voice_meta,
+            speaking_rate=eff_rate,
+            lexicon_entries=lexicon_entries,
+            include_curated_defaults=include_curated_defaults,
+        )
+        if g_seg is not None and len(g_seg) >= 20:
+            return g_seg, "google-chirp3-hd", g_actor
+        failures.append("google-chirp3-hd=empty audio")
+    except CloudProviderFailover as g_fail:
+        failures.append(f"google-chirp3-hd={redact_sensitive_text(g_fail.reason)}")
+    except Exception as exc:
+        failures.append(f"google-chirp3-hd={redact_sensitive_text(exc)}")
+
+    raise RuntimeError("Audio preview providers exhausted (" + "; ".join(failures) + ")")
+
+
 def _splice_khul_onsets_pcm(
     target_pcm: AudioSegment,
     donor_pcm: AudioSegment,
@@ -1285,7 +1432,6 @@ async def synthesize_single_pass(
 
     from backend.reader_accent import prepare_professional_reading
     from backend.voice_profiles import get_voice_acoustic_profile
-    from backend.local_indic_tts import apply_clean_atempo
 
     user_pause_scale = max(0.55, min(1.80, float(pause_scale if pause_scale is not None else 1.00)))
     phrase_keep_tail_ms = (

@@ -649,7 +649,8 @@
 
   // Strict per-script validators (NEVER allow wrong script characters to leak across editors)
   const hasDevanagari = (s) => /[\u0900-\u097F]/.test(String(s || ""));
-  const hasUrdu = (s) => /[\u0600-\u06FF]/.test(String(s || ""));
+  const hasHindi = hasDevanagari;
+  const hasUrdu = (s) => /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(String(s || ""));
   const hasLatin = (s) => /[A-Za-z]/.test(String(s || ""));
   const isStrictHinglish = (s) => {
     const t = String(s || "").trim();

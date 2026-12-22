@@ -80,6 +80,7 @@
   };
 
   const TRAILING_PUNCT_RE = /^\s*[।॥,.?!;:—–\-،؛۔؟]/;
+  const VALID_TTS_MODES = ["nuqta", "syllable_break", "ipa", "soft_breath"];
   let auditionAudio = null;
   let dictAudioPlayer = null;
   let activeAuditionReqSeq = 0;
@@ -108,7 +109,7 @@
   }
 
   function isUrduScript(s) {
-    return /[\u0600-\u06FF]/.test(String(s || ""));
+    return /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(String(s || ""));
   }
 
   function isLatinOnly(s) {

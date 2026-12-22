@@ -385,8 +385,8 @@ class VoicePreviewRequest(BaseModel):
     tempo: Optional[float] = Field(default=None, ge=0.80, le=1.20)
 
 class VoiceWordPreviewRequest(BaseModel):
-    word: str
-    pronunciation: Optional[str] = ""
+    word: str = Field(..., max_length=220)
+    pronunciation: Optional[str] = Field(default="", max_length=220)
     voice: Optional[str] = "hi-IN-MadhurNeural"
     voice_id: Optional[str] = None
     emotion: Optional[str] = "neutral"
@@ -1193,8 +1193,10 @@ async def _serve_cached_voice_preview(
         )
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Audition generation failed: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
+        raise HTTPException(status_code=503, detail=f"Audition generation unavailable: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
 
 
 @app.get("/api/voices/preview")
@@ -1821,213 +1823,218 @@ async def api_voice_preview_word(
     else:
         _assert_voice_owner_access(v_id, request, creator=creator, extra_voices=extra_custom_voices)
 
-    from backend.voice_registry import _has_local_indic_runtime, resolve_voice_info, resolve_local_indic_cloud_fallback
-    from backend.voice_profiles import apply_voice_profile_acoustic_signature, get_voice_acoustic_profile
-    from backend.reader_accent import prepare_professional_reading
-    from backend.tts_engine import synthesize_phrase_edge_tts
-    from backend.emotion_engine import apply_emotion_dsp, compute_emotion_prosody, resolve_emotion_key
-    from backend.pronunciation_engine import apply_pronunciation_rules
-    from backend.local_indic_tts import apply_clean_atempo
-    from backend.services.r2_audio_cache import (
-        build_audio_cache_key,
-        r2_cache_get_bytes,
-        r2_cache_put_bytes,
-    )
-    from backend.services.r2_storage import is_r2_configured
-    import base64
-    import hashlib
-    import io
-    import unicodedata
-
-    merged_word_lexicon = await asyncio.to_thread(_get_caller_merged_lexicon_sync, req.pronunciation_lexicon, request)
-    v_info = resolve_voice_info(v_id, extra_voices=extra_custom_voices)
-    v_eng = str(v_info.get("engine") or "")
-    if v_eng in ("local_veena", "local_svara") and not _has_local_indic_runtime():
-        v_info = resolve_local_indic_cloud_fallback(v_info)
-        v_eng = "edge_tts"
-    actual_voice = v_info.get("synthesis_voice_id", v_id)
-
-    explicit_pron = (req.pronunciation or "").strip()
-    display_word = (req.word or "").strip()
-    is_raw_baseline = bool(req.raw_baseline)
-    literal_spelling = bool(req.literal_spelling)
-    forced_mode = (req.pronunciation_mode or "").strip() or None
-    ssml_preview = ""
-
-    if is_raw_baseline:
-        pron_res = apply_pronunciation_rules(
-            display_text=explicit_pron or display_word,
-            voice_id=v_id,
-            lexicon_entries=[],
-            provider="plain",
-            include_curated_defaults=False,
-            raw_baseline=True,
+    try:
+        from backend.voice_registry import _has_local_indic_runtime, resolve_voice_info, resolve_local_indic_cloud_fallback
+        from backend.voice_profiles import apply_voice_profile_acoustic_signature, get_voice_acoustic_profile
+        from backend.reader_accent import prepare_professional_reading
+        from backend.tts_engine import (
+            apply_clean_atempo,
+            apply_universal_crisp_warmth_dsp,
+            synthesize_short_preview_with_fallback,
         )
-        text_to_speak = (pron_res["plain_text"] or explicit_pron or display_word).strip()
-        ssml_preview = pron_res["ssml_text"]
-        applied_pron_rules = pron_res["applied_rules"]
-    elif literal_spelling and not forced_mode:
-        text_to_speak = unicodedata.normalize("NFC", explicit_pron or display_word).strip()
-        ssml_preview = text_to_speak
-        applied_pron_rules = [{"display": display_word or text_to_speak, "spoken": text_to_speak, "source": "literal_spelling"}]
-    elif explicit_pron and explicit_pron != display_word and not forced_mode:
-        text_to_speak = unicodedata.normalize("NFC", explicit_pron).strip()
-        ssml_preview = text_to_speak
-        applied_pron_rules = [{"display": display_word or explicit_pron, "spoken": text_to_speak, "source": "explicit_test"}]
-    else:
-        source_for_rules = display_word or explicit_pron
-        pron_res = apply_pronunciation_rules(
-            display_text=source_for_rules,
-            voice_id=v_id,
-            lexicon_entries=merged_word_lexicon,
-            provider="plain",
-            include_curated_defaults=True,
-            forced_mode=forced_mode,
-            voice_meta=v_info,
+        from backend.emotion_engine import apply_emotion_dsp, compute_emotion_prosody, resolve_emotion_key
+        from backend.pronunciation_engine import apply_pronunciation_rules
+        from backend.services.r2_audio_cache import (
+            build_audio_cache_key,
+            r2_cache_get_bytes,
+            r2_cache_put_bytes,
         )
-        text_to_speak = (pron_res["plain_text"] or explicit_pron or display_word).strip()
-        ssml_preview = pron_res["ssml_text"]
-        applied_pron_rules = pron_res["applied_rules"]
-    if not text_to_speak:
-        raise HTTPException(status_code=400, detail="Word text is required.")
+        from backend.services.r2_storage import is_r2_configured
+        import base64
+        import hashlib
+        import io
+        import unicodedata
 
-    protected_word_terms = [
-        r["spoken"]
-        for r in applied_pron_rules
-        if r.get("spoken")
-        and (
-            r.get("source") in ("explicit_test", "per_voice_override", "learned_global", "user_per_voice", "user_global")
-            or str(r.get("source") or "").startswith("user_engine_")
-            or r.get("mode") in ("syllable_break", "soft_breath", "ipa")
-        )
-    ]
+        merged_word_lexicon = await asyncio.to_thread(_get_caller_merged_lexicon_sync, req.pronunciation_lexicon, request, creator=creator)
+        v_info = resolve_voice_info(v_id, extra_voices=extra_custom_voices)
+        v_eng = str(v_info.get("engine") or "")
+        if v_eng in ("local_veena", "local_svara") and not _has_local_indic_runtime():
+            v_info = resolve_local_indic_cloud_fallback(v_info)
+            v_eng = "edge_tts"
+        actual_voice = v_info.get("synthesis_voice_id", v_id)
 
-    def _prepare_text_for_target_voice(raw_txt: str, target_info: Dict[str, Any]) -> str:
-        norm_txt = unicodedata.normalize("NFC", raw_txt or "").strip()
+        explicit_pron = (req.pronunciation or "").strip()
+        display_word = (req.word or "").strip()
+        is_raw_baseline = bool(req.raw_baseline)
+        literal_spelling = bool(req.literal_spelling)
+        forced_mode = (req.pronunciation_mode or "").strip() or None
+        ssml_preview = ""
+
         if is_raw_baseline:
-            return norm_txt
-        target_loc = str(target_info.get("locale") or target_info.get("synthesis_voice_id") or "hi-IN")
-        if literal_spelling:
-            has_dev = bool(re.search(r"[\u0900-\u097F]", norm_txt))
-            has_ur = bool(re.search(r"[\u0600-\u06FF]", norm_txt))
-            has_lat = bool(re.search(r"[A-Za-z]", norm_txt))
-            if target_loc.startswith("ur-"):
-                if has_ur:
+            pron_res = apply_pronunciation_rules(
+                display_text=explicit_pron or display_word,
+                voice_id=v_id,
+                lexicon_entries=[],
+                provider="plain",
+                include_curated_defaults=False,
+                raw_baseline=True,
+            )
+            text_to_speak = (pron_res["plain_text"] or explicit_pron or display_word).strip()
+            ssml_preview = pron_res["ssml_text"]
+            applied_pron_rules = pron_res["applied_rules"]
+        elif literal_spelling and not forced_mode:
+            text_to_speak = unicodedata.normalize("NFC", explicit_pron or display_word).strip()
+            ssml_preview = text_to_speak
+            applied_pron_rules = [{"display": display_word or text_to_speak, "spoken": text_to_speak, "source": "literal_spelling"}]
+        elif explicit_pron and explicit_pron != display_word and not forced_mode:
+            text_to_speak = unicodedata.normalize("NFC", explicit_pron).strip()
+            ssml_preview = text_to_speak
+            applied_pron_rules = [{"display": display_word or explicit_pron, "spoken": text_to_speak, "source": "explicit_test"}]
+        else:
+            source_for_rules = display_word or explicit_pron
+            pron_res = apply_pronunciation_rules(
+                display_text=source_for_rules,
+                voice_id=v_id,
+                lexicon_entries=merged_word_lexicon,
+                provider="plain",
+                include_curated_defaults=True,
+                forced_mode=forced_mode,
+                voice_meta=v_info,
+            )
+            text_to_speak = (pron_res["plain_text"] or explicit_pron or display_word).strip()
+            ssml_preview = pron_res["ssml_text"]
+            applied_pron_rules = pron_res["applied_rules"]
+        if not text_to_speak:
+            raise HTTPException(status_code=400, detail="Word text is required.", headers=NO_STORE_HEADERS)
+
+        protected_word_terms = [
+            r["spoken"]
+            for r in applied_pron_rules
+            if r.get("spoken")
+            and (
+                r.get("source") in ("explicit_test", "per_voice_override", "learned_global", "user_per_voice", "user_global")
+                or str(r.get("source") or "").startswith("user_engine_")
+                or r.get("mode") in ("syllable_break", "soft_breath", "ipa")
+            )
+        ]
+
+        def _prepare_text_for_target_voice(raw_txt: str, target_info: Dict[str, Any]) -> str:
+            norm_txt = unicodedata.normalize("NFC", raw_txt or "").strip()
+            if is_raw_baseline:
+                return norm_txt
+            target_loc = str(target_info.get("locale") or target_info.get("synthesis_voice_id") or "hi-IN")
+            if literal_spelling:
+                has_dev = bool(re.search(r"[\u0900-\u097F]", norm_txt))
+                has_ur = bool(re.search(r"[\u0600-\u06FF]", norm_txt))
+                has_lat = bool(re.search(r"[A-Za-z]", norm_txt))
+                if target_loc.startswith("ur-"):
+                    if has_ur:
+                        return norm_txt
+                    prep, _ = prepare_professional_reading(norm_txt, target_info)
+                    return prep
+                if target_loc.startswith("en-IN"):
+                    if has_lat and not has_dev and not has_ur:
+                        return norm_txt
+                    from backend.phonetic_trainer import compile_en_in_indian_romanizer
+                    return compile_en_in_indian_romanizer(norm_txt)
+                # Hindi voices: keep exact literal Devanagari (never mask spelling/nuqta/matra differences!)
+                if has_dev:
                     return norm_txt
                 prep, _ = prepare_professional_reading(norm_txt, target_info)
                 return prep
-            if target_loc.startswith("en-IN"):
-                if has_lat and not has_dev and not has_ur:
-                    return norm_txt
+            prep_in = norm_txt
+            if (target_info.get("id") == "jay-poetic-ai" or v_id == "jay-poetic-ai") and not protected_word_terms:
+                prep_in = jay_instance.apply_talaffuz(prep_in)
+            prep, _ = prepare_professional_reading(prep_in, target_info, protected_terms=protected_word_terms)
+            if target_loc.startswith("en-IN") and re.search(r"[\u0900-\u097F\u0600-\u06FF]", prep):
                 from backend.phonetic_trainer import compile_en_in_indian_romanizer
-                return compile_en_in_indian_romanizer(norm_txt)
-            # Hindi voices: keep exact literal Devanagari (never mask spelling/nuqta/matra differences!)
-            if has_dev:
-                return norm_txt
-            prep, _ = prepare_professional_reading(norm_txt, target_info)
+                prep = compile_en_in_indian_romanizer(prep)
             return prep
-        prep_in = norm_txt
-        if (target_info.get("id") == "jay-poetic-ai" or v_id == "jay-poetic-ai") and not protected_word_terms:
-            prep_in = jay_instance.apply_talaffuz(prep_in)
-        prep, _ = prepare_professional_reading(prep_in, target_info, protected_terms=protected_word_terms)
-        if target_loc.startswith("en-IN") and re.search(r"[\u0900-\u097F\u0600-\u06FF]", prep):
-            from backend.phonetic_trainer import compile_en_in_indian_romanizer
-            prep = compile_en_in_indian_romanizer(prep)
-        return prep
 
-    from backend.pitch_delivery import TEMPO_DEFAULT, clamp_pitch_hz, clamp_tempo
-    resolved_emo = "neutral"
-    resolved_int = "balanced"
-    effective_speed = clamp_tempo(req.tempo if req.tempo is not None else (req.speed if req.speed is not None else TEMPO_DEFAULT))
-    effective_pitch = clamp_pitch_hz(req.pitch_hz if req.pitch_hz is not None else (req.pitch if req.pitch is not None else 0))
+        from backend.pitch_delivery import TEMPO_DEFAULT, clamp_pitch_hz, clamp_tempo
+        resolved_emo = "neutral"
+        resolved_int = "balanced"
+        effective_speed = clamp_tempo(req.tempo if req.tempo is not None else (req.speed if req.speed is not None else TEMPO_DEFAULT))
+        effective_pitch = clamp_pitch_hz(req.pitch_hz if req.pitch_hz is not None else (req.pitch if req.pitch is not None else 0))
 
-    vp_sig = get_voice_acoustic_profile(v_info.get("id") or actual_voice)
-    v_rate = int(vp_sig.get("rate_offset", v_info.get("rate_offset", v_info.get("base_rate", 0))) or 0)
-    v_pitch = int(vp_sig.get("pitch_offset", v_info.get("pitch_offset", v_info.get("base_pitch", 0))) or 0)
+        vp_sig = get_voice_acoustic_profile(v_info.get("id") or actual_voice)
+        v_rate = int(vp_sig.get("rate_offset", v_info.get("rate_offset", v_info.get("base_rate", 0))) or 0)
+        v_pitch = int(vp_sig.get("pitch_offset", v_info.get("pitch_offset", v_info.get("base_pitch", 0))) or 0)
 
-    base_prosody = compute_emotion_prosody(
-        emotion_key=resolved_emo,
-        intensity_key=resolved_int,
-        is_misra_e_sani=False,
-        base_rate=v_rate,
-        base_pitch=v_pitch,
-        manual_speed=1.00,
-        manual_pitch=effective_pitch,
-    )
-    desired_mult = max(0.72, min(1.32, max(0.75, 1.0 + (v_rate / 100.0)) * effective_speed))
-    desired_rate_pct = int(round((desired_mult - 1.0) * 100))
-    edge_rate_pct = max(-24, min(24, desired_rate_pct))
-    rate_str = f"{edge_rate_pct:+d}%"
-    edge_mult = 1.0 + (edge_rate_pct / 100.0)
-    residual_atempo = round(desired_mult / edge_mult, 4) if edge_mult > 0 else 1.0
-    word_pitch_val = max(-10, min(10, int(v_pitch) + int(effective_pitch)))
-    pitch_str = f"{word_pitch_val:+d}Hz"
-    vol_str = "+0%"
-    applied_atempo = 1.0
+        compute_emotion_prosody(
+            emotion_key=resolved_emo,
+            intensity_key=resolved_int,
+            is_misra_e_sani=False,
+            base_rate=v_rate,
+            base_pitch=v_pitch,
+            manual_speed=1.00,
+            manual_pitch=effective_pitch,
+        )
+        desired_mult = max(0.72, min(1.32, max(0.75, 1.0 + (v_rate / 100.0)) * effective_speed))
+        desired_rate_pct = int(round((desired_mult - 1.0) * 100))
+        edge_rate_pct = max(-24, min(24, desired_rate_pct))
+        rate_str = f"{edge_rate_pct:+d}%"
+        edge_mult = 1.0 + (edge_rate_pct / 100.0)
+        residual_atempo = round(desired_mult / edge_mult, 4) if edge_mult > 0 else 1.0
+        word_pitch_val = max(-10, min(10, int(v_pitch) + int(effective_pitch)))
+        pitch_str = f"{word_pitch_val:+d}Hz"
+        vol_str = "+0%"
+        applied_atempo = 1.0
 
-    prepared_text = _prepare_text_for_target_voice(text_to_speak, v_info)
-    if v_info.get("is_cloud_fallback"):
-        word_runtime_mode = "cloud_fallback"
-    elif v_eng in ("local_veena", "local_svara"):
-        word_runtime_mode = "gpu"
-    elif v_info.get("is_cloned") or v_info.get("use_xtts"):
-        word_runtime_mode = "cloned"
-    else:
-        word_runtime_mode = v_eng or "edge_tts"
+        prepared_text = _prepare_text_for_target_voice(text_to_speak, v_info)
+        if v_info.get("is_cloud_fallback"):
+            word_runtime_mode = "cloud_fallback"
+        elif v_eng in ("local_veena", "local_svara"):
+            word_runtime_mode = "gpu"
+        elif v_info.get("is_cloned") or v_info.get("use_xtts"):
+            word_runtime_mode = "cloned"
+        else:
+            word_runtime_mode = v_eng or "edge_tts"
 
-    word_cache_key, _, word_cache_sha = build_audio_cache_key(
-        "word",
-        voice_id=v_id,
-        owner_scoped=bool(v_info.get("owner_scoped")),
-        user_hash=str(v_info.get("owner_hash") or "") or None,
-        runtime_mode=word_runtime_mode,
-        word=display_word or text_to_speak,
-        spoken_override=prepared_text,
-        is_raw=is_raw_baseline,
-        literal_spelling=literal_spelling,
-        pronunciation_mode=forced_mode or "",
-        mood=resolved_emo,
-        emotion_intensity=resolved_int,
-        tempo=effective_speed,
-        pitch=effective_pitch,
-        pitch_hz=effective_pitch,
-        script=str(v_info.get("locale") or "hi-IN"),
-        lexicon_entries=None if is_raw_baseline else merged_word_lexicon,
-    )
+        word_cache_key, _, word_cache_sha = build_audio_cache_key(
+            "word",
+            voice_id=v_id,
+            owner_scoped=bool(v_info.get("owner_scoped")),
+            user_hash=str(v_info.get("owner_hash") or "") or None,
+            runtime_mode=word_runtime_mode,
+            word=display_word or text_to_speak,
+            spoken_override=prepared_text,
+            is_raw=is_raw_baseline,
+            literal_spelling=literal_spelling,
+            pronunciation_mode=forced_mode or "",
+            mood=resolved_emo,
+            emotion_intensity=resolved_int,
+            tempo=effective_speed,
+            pitch=effective_pitch,
+            pitch_hz=effective_pitch,
+            script=str(v_info.get("locale") or "hi-IN"),
+            lexicon_entries=None if is_raw_baseline else merged_word_lexicon,
+        )
 
-    if is_r2_configured() and word_cache_key:
-        cached_word_bytes = await asyncio.to_thread(r2_cache_get_bytes, word_cache_key)
-        if cached_word_bytes:
-            out_file = EXPORTS_DIR / f"word_preview_{word_cache_sha[:12]}.mp3"
-            try:
-                out_file.write_bytes(cached_word_bytes)
-            except Exception:
-                pass
-            audio_data_url = f"data:audio/mpeg;base64,{base64.b64encode(cached_word_bytes).decode('ascii')}"
-            response.headers["X-Mehfil-Cache"] = "HIT"
-            response.headers["X-Mehfil-Cache-Layer"] = "r2_word"
-            return {
-                "success": True,
-                "word": req.word,
-                "pronunciation": text_to_speak,
-                "spoken": prepared_text,
-                "ssml_text": ssml_preview,
-                "raw_baseline": is_raw_baseline,
-                "literal_spelling": literal_spelling,
-                "voice": v_id,
-                "speed_applied": effective_speed,
-                "rate_applied": rate_str,
-                "pitch_applied": pitch_str,
-                "atempo_applied": applied_atempo,
-                "audio_url": f"/exports/{out_file.name}",
-                "audio_data_url": audio_data_url,
-                "pronunciation_applied": applied_pron_rules,
-                "cache_hit": True,
-                "cache_layer": "r2_word",
-            }
+        if is_r2_configured() and word_cache_key:
+            cached_word_bytes = await asyncio.to_thread(r2_cache_get_bytes, word_cache_key)
+            if cached_word_bytes:
+                out_file = EXPORTS_DIR / f"word_preview_{word_cache_sha[:12]}.mp3"
+                try:
+                    out_file.write_bytes(cached_word_bytes)
+                except Exception:
+                    pass
+                audio_data_url = f"data:audio/mpeg;base64,{base64.b64encode(cached_word_bytes).decode('ascii')}"
+                response.headers["X-Mehfil-Cache"] = "HIT"
+                response.headers["X-Mehfil-Cache-Layer"] = "r2_word"
+                response.headers["X-TTS-Engine"] = "r2-cache"
+                return {
+                    "success": True,
+                    "word": req.word,
+                    "pronunciation": text_to_speak,
+                    "spoken": prepared_text,
+                    "ssml_text": ssml_preview,
+                    "raw_baseline": is_raw_baseline,
+                    "literal_spelling": literal_spelling,
+                    "voice": v_id,
+                    "speed_applied": effective_speed,
+                    "rate_applied": rate_str,
+                    "pitch_applied": pitch_str,
+                    "atempo_applied": applied_atempo,
+                    "audio_url": f"/exports/{out_file.name}",
+                    "audio_data_url": audio_data_url,
+                    "pronunciation_applied": applied_pron_rules,
+                    "cache_hit": True,
+                    "cache_layer": "r2_word",
+                    "tts_engine": "r2-cache",
+                }
 
-    try:
-        # 100% Cloud-only single-word previews strictly stay on $0 edge-tts (zero local GPU, zero paid cloud quota waste)
+        # 100% Cloud-only single-word previews: $0 edge-tts primary -> Azure F0 -> Google Chirp 3: HD
         from backend.voice_registry import resolve_cloud_voice_mapping
         cmap = resolve_cloud_voice_mapping(v_id, v_info)
         edge_actor = cmap["edge_voice_name"]
@@ -2040,13 +2047,18 @@ async def api_voice_preview_word(
         }
         is_xtts_preview = False
         prepared_text = _prepare_text_for_target_voice(text_to_speak, v_info)
-        phrase_seg = await synthesize_phrase_edge_tts(
+        phrase_seg, preview_engine, preview_actor = await synthesize_short_preview_with_fallback(
             text=prepared_text,
-            voice=edge_actor,
+            voice_id=v_id,
+            edge_voice=edge_actor,
+            voice_meta=v_info,
             rate_str=rate_str,
             pitch_str=pitch_str,
             volume_str=vol_str,
             source_text=display_word or text_to_speak,
+            speaking_rate=round(desired_mult, 3),
+            lexicon_entries=None if (is_raw_baseline or literal_spelling) else merged_word_lexicon,
+            include_curated_defaults=not (is_raw_baseline or literal_spelling),
         )
         if abs(residual_atempo - 1.0) >= 0.03:
             phrase_seg = apply_clean_atempo(phrase_seg, residual_atempo)
@@ -2054,11 +2066,11 @@ async def api_voice_preview_word(
 
         phrase_seg = apply_voice_profile_acoustic_signature(phrase_seg, v_info, using_xtts=is_xtts_preview)
         if not is_raw_baseline:
-            from backend.tts_engine import apply_universal_crisp_warmth_dsp
             phrase_seg, _, _ = apply_universal_crisp_warmth_dsp(
                 phrase_seg,
                 voice_meta=v_info,
                 pitch_hz=effective_pitch,
+                tts_engine=preview_engine,
             )
 
         out_file = EXPORTS_DIR / f"word_preview_{word_cache_sha[:12]}.mp3"
@@ -2078,6 +2090,7 @@ async def api_voice_preview_word(
         audio_data_url = f"data:audio/mpeg;base64,{base64.b64encode(mp3_bytes).decode('ascii')}"
         response.headers["X-Mehfil-Cache"] = "MISS"
         response.headers["X-Mehfil-Cache-Layer"] = "miss"
+        response.headers["X-TTS-Engine"] = preview_engine
 
         return {
             "success": True,
@@ -2088,6 +2101,7 @@ async def api_voice_preview_word(
             "raw_baseline": is_raw_baseline,
             "literal_spelling": literal_spelling,
             "voice": v_id,
+            "voice_used": preview_actor or edge_actor,
             "speed_applied": effective_speed,
             "rate_applied": rate_str,
             "pitch_applied": pitch_str,
@@ -2097,9 +2111,14 @@ async def api_voice_preview_word(
             "pronunciation_applied": applied_pron_rules,
             "cache_hit": False,
             "cache_layer": "miss",
+            "tts_engine": preview_engine,
         }
+    except HTTPException:
+        raise
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Word preview failed: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
+        raise HTTPException(status_code=503, detail=f"Word preview unavailable: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
 
 
 @app.get("/api/dictionary/lookup")
@@ -2260,7 +2279,7 @@ async def api_dictionary_listen(
         r2_cache_put_bytes,
     )
     from backend.services.r2_storage import is_r2_configured
-    from backend.tts_engine import apply_universal_crisp_warmth_dsp, synthesize_phrase_edge_tts
+    from backend.tts_engine import apply_universal_crisp_warmth_dsp, synthesize_short_preview_with_fallback
     from backend.voice_registry import _has_local_indic_runtime, resolve_local_indic_cloud_fallback, resolve_voice_info
     import base64
     import io
@@ -2270,7 +2289,7 @@ async def api_dictionary_listen(
     if not clean_word:
         raise HTTPException(status_code=400, detail="Word is required.", headers=NO_STORE_HEADERS)
 
-    caller_uid = await asyncio.to_thread(_resolve_caller_uid_sync, request)
+    caller_uid = await asyncio.to_thread(_resolve_caller_uid_sync, request, creator=creator)
     allowed, retry_after = check_ip_user_rate_limit(
         request,
         "dictionary_listen",
@@ -2284,151 +2303,172 @@ async def api_dictionary_listen(
             detail="Too many word audition requests. Please wait a moment.",
             headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
         )
-    info = await asyncio.to_thread(lookup_rewrite_free, clean_word, script=req.script or "auto", user_id=caller_uid)
-    if not info.get("found"):
-        info = await asyncio.to_thread(lookup_dictionary_word, clean_word, script=req.script or "auto", allow_gemini=False)
-    disp_word = str(info.get("display_word") or info.get("canonical") or clean_word).strip()
-    spoken_hi = str(req.spoken_hi or info.get("spoken_hi") or disp_word).strip()
-    spoken_ur = str(req.spoken_ur or info.get("spoken_ur") or "").strip()
-    spoken_en = str(req.spoken_en or info.get("spoken_en") or "").strip()
 
-    req_sc = str(req.script or "auto").strip().lower()
-    target_voice_id = str(req.voice_id or "").strip()
-    extra_custom_voices = await asyncio.to_thread(_get_caller_custom_voices_sync, request)
-    v_meta: Optional[Dict[str, Any]] = None
-    if target_voice_id:
-        try:
-            v_meta = resolve_voice_info(target_voice_id, extra_voices=extra_custom_voices)
-            if str(v_meta.get("engine") or "") in ("local_veena", "local_svara") and not _has_local_indic_runtime():
-                v_meta = resolve_local_indic_cloud_fallback(v_meta)
-        except Exception:
-            v_meta = None
+    try:
+        info = await asyncio.to_thread(lookup_rewrite_free, clean_word, script=req.script or "auto", user_id=caller_uid)
+        if not info.get("found"):
+            info = await asyncio.to_thread(lookup_dictionary_word, clean_word, script=req.script or "auto", allow_gemini=False)
+        disp_word = str(info.get("display_word") or info.get("canonical") or clean_word).strip()
+        spoken_hi = str(req.spoken_hi or info.get("spoken_hi") or disp_word).strip()
+        spoken_ur = str(req.spoken_ur or info.get("spoken_ur") or "").strip()
+        spoken_en = str(req.spoken_en or info.get("spoken_en") or "").strip()
 
-    # Resolve target script/engine from explicit script mode or active voice engine
-    if "urdu" in req_sc or req_sc.startswith("ur"):
-        sc = "ur-PK"
-    elif "hinglish" in req_sc or "english" in req_sc or req_sc.startswith("en"):
-        sc = "en-IN"
-    elif "hindi" in req_sc or req_sc.startswith("hi"):
-        sc = "hi-IN"
-    elif v_meta is not None:
-        v_loc = str(v_meta.get("locale") or "").lower()
-        eg = resolve_engine_group(target_voice_id, voice_meta=v_meta)
-        if v_loc.startswith("ur-") or eg == "ur-PK":
+        req_sc = str(req.script or "auto").strip().lower()
+        target_voice_id = str(req.voice_id or "").strip()
+        extra_custom_voices = await asyncio.to_thread(_get_caller_custom_voices_sync, request, creator=creator)
+        v_meta: Optional[Dict[str, Any]] = None
+        if target_voice_id:
+            try:
+                v_meta = resolve_voice_info(target_voice_id, extra_voices=extra_custom_voices)
+                if str(v_meta.get("engine") or "") in ("local_veena", "local_svara") and not _has_local_indic_runtime():
+                    v_meta = resolve_local_indic_cloud_fallback(v_meta)
+            except Exception:
+                v_meta = None
+
+        # Resolve target script/engine from explicit script mode or active voice engine
+        if "urdu" in req_sc or req_sc.startswith("ur"):
             sc = "ur-PK"
-        elif v_loc.startswith("en-in") or eg == "en-IN":
+        elif "hinglish" in req_sc or "english" in req_sc or req_sc.startswith("en"):
             sc = "en-IN"
-        else:
+        elif "hindi" in req_sc or req_sc.startswith("hi"):
             sc = "hi-IN"
-    else:
-        sc = str(info.get("script") or "hi-IN")
+        elif v_meta is not None:
+            v_loc = str(v_meta.get("locale") or "").lower()
+            eg = resolve_engine_group(target_voice_id, voice_meta=v_meta)
+            if v_loc.startswith("ur-") or eg == "ur-PK":
+                sc = "ur-PK"
+            elif v_loc.startswith("en-in") or eg == "en-IN":
+                sc = "en-IN"
+            else:
+                sc = "hi-IN"
+        else:
+            sc = str(info.get("script") or "hi-IN")
 
-    if sc == "ur-PK":
-        neutral_voice = str((v_meta or {}).get("synthesis_voice_id") or "")
-        if not neutral_voice.startswith("ur-"):
-            neutral_voice = "ur-PK-UzmaNeural"
-        default_spoken = spoken_ur or spoken_hi or disp_word
-        voice_gender = str((v_meta or {}).get("gender") or "Female")
-    elif sc == "en-IN":
-        neutral_voice = str((v_meta or {}).get("synthesis_voice_id") or "")
-        if not neutral_voice.startswith("en-IN"):
-            neutral_voice = "en-IN-NeerjaNeural"
-        default_spoken = spoken_en or disp_word
-        voice_gender = str((v_meta or {}).get("gender") or "Female")
-    else:
-        neutral_voice = str((v_meta or {}).get("synthesis_voice_id") or "")
-        if not neutral_voice.startswith("hi-"):
-            neutral_voice = "hi-IN-SwaraNeural"
-        default_spoken = spoken_hi or disp_word
-        voice_gender = str((v_meta or {}).get("gender") or "Female")
+        if sc == "ur-PK":
+            neutral_voice = str((v_meta or {}).get("synthesis_voice_id") or "")
+            if not neutral_voice.startswith("ur-"):
+                neutral_voice = "ur-PK-UzmaNeural"
+            default_spoken = spoken_ur or spoken_hi or disp_word
+            voice_gender = str((v_meta or {}).get("gender") or "Female")
+        elif sc == "en-IN":
+            neutral_voice = str((v_meta or {}).get("synthesis_voice_id") or "")
+            if not neutral_voice.startswith("en-IN"):
+                neutral_voice = "en-IN-NeerjaNeural"
+            default_spoken = spoken_en or disp_word
+            voice_gender = str((v_meta or {}).get("gender") or "Female")
+        else:
+            neutral_voice = str((v_meta or {}).get("synthesis_voice_id") or "")
+            if not neutral_voice.startswith("hi-"):
+                neutral_voice = "hi-IN-SwaraNeural"
+            default_spoken = spoken_hi or disp_word
+            voice_gender = str((v_meta or {}).get("gender") or "Female")
 
-    if neutral_voice in ("jay-poetic-ai", ""):
-        neutral_voice = "hi-IN-MadhurNeural"
+        if neutral_voice in ("jay-poetic-ai", ""):
+            neutral_voice = "hi-IN-MadhurNeural"
 
-    explicit_ov = unicodedata.normalize("NFC", str(req.spoken_override or "")).strip()
-    if explicit_ov:
-        # Guard strictly against IPA/XML or cross-script bleed
-        has_dev = bool(re.search(r"[\u0900-\u097F]", explicit_ov))
-        has_ur = bool(re.search(r"[\u0600-\u06FF]", explicit_ov))
-        if sc == "ur-PK" and has_ur and not has_dev:
-            spoken_to_speak = explicit_ov
-        elif sc == "en-IN" and not has_dev and not has_ur:
-            spoken_to_speak = explicit_ov
-        elif sc == "hi-IN" and has_dev:
-            spoken_to_speak = explicit_ov
+        explicit_ov = unicodedata.normalize("NFC", str(req.spoken_override or "")).strip()
+        if explicit_ov:
+            # Guard strictly against IPA/XML or cross-script bleed
+            has_dev = bool(re.search(r"[\u0900-\u097F]", explicit_ov))
+            has_ur = bool(re.search(r"[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]", explicit_ov))
+            if sc == "ur-PK" and has_ur and not has_dev:
+                spoken_to_speak = explicit_ov
+            elif sc == "en-IN" and not has_dev and not has_ur:
+                spoken_to_speak = explicit_ov
+            elif sc == "hi-IN" and has_dev:
+                spoken_to_speak = explicit_ov
+            else:
+                spoken_to_speak = default_spoken
         else:
             spoken_to_speak = default_spoken
-    else:
-        spoken_to_speak = default_spoken
 
-    cache_key, _, cache_sha = build_audio_cache_key(
-        "word",
-        voice_id=neutral_voice,
-        owner_scoped=False,
-        runtime_mode="edge_tts_dict_neutral",
-        tts_engine="edge-tts",
-        word=clean_word,
-        spoken_override=spoken_to_speak,
-        is_raw=False,
-        script=sc,
-        tempo=0.92,
-        pitch=0,
-        pitch_hz=0,
-    )
-    if is_r2_configured() and cache_key:
-        cached = await asyncio.to_thread(r2_cache_get_bytes, cache_key)
-        if cached:
-            return JSONResponse(
-                {
-                    "success": True,
-                    "word": clean_word,
-                    "display_word": disp_word,
-                    "canonical": disp_word,
-                    "spoken_used": spoken_to_speak,
-                    "spoken_hi": spoken_hi,
-                    "spoken_ur": spoken_ur,
-                    "spoken_en": spoken_en,
-                    "script": sc,
-                    "voice_used": neutral_voice,
-                    "cache_key_sha": cache_sha,
-                    "audio_data_url": f"data:audio/mpeg;base64,{base64.b64encode(cached).decode('ascii')}",
-                    "cache_hit": True,
-                },
-                headers=NO_STORE_HEADERS,
-            )
+        cache_key, _, cache_sha = build_audio_cache_key(
+            "word",
+            voice_id=neutral_voice,
+            owner_scoped=False,
+            runtime_mode="edge_tts_dict_neutral",
+            tts_engine="edge-tts",
+            word=clean_word,
+            spoken_override=spoken_to_speak,
+            is_raw=False,
+            script=sc,
+            tempo=0.92,
+            pitch=0,
+            pitch_hz=0,
+        )
+        if is_r2_configured() and cache_key:
+            cached = await asyncio.to_thread(r2_cache_get_bytes, cache_key)
+            if cached:
+                return JSONResponse(
+                    {
+                        "success": True,
+                        "word": clean_word,
+                        "display_word": disp_word,
+                        "canonical": disp_word,
+                        "spoken_used": spoken_to_speak,
+                        "spoken_hi": spoken_hi,
+                        "spoken_ur": spoken_ur,
+                        "spoken_en": spoken_en,
+                        "script": sc,
+                        "voice_used": neutral_voice,
+                        "cache_key_sha": cache_sha,
+                        "audio_data_url": f"data:audio/mpeg;base64,{base64.b64encode(cached).decode('ascii')}",
+                        "cache_hit": True,
+                        "tts_engine": "r2-cache",
+                    },
+                    headers={**NO_STORE_HEADERS, "X-Mehfil-Cache": "HIT", "X-TTS-Engine": "r2-cache"},
+                )
 
-    seg = await synthesize_phrase_edge_tts(
-        text=spoken_to_speak,
-        voice=neutral_voice,
-        rate_str="-8%",
-        pitch_str="+0Hz",
-        volume_str="+0%",
-        source_text=disp_word,
-    )
-    seg, _, _ = apply_universal_crisp_warmth_dsp(seg, voice_meta={"locale": sc, "gender": voice_gender}, pitch_hz=0)
-    buf = io.BytesIO()
-    seg.export(buf, format="mp3", bitrate="192k")
-    mp3_bytes = buf.getvalue()
-    if is_r2_configured() and cache_key and mp3_bytes:
-        await asyncio.to_thread(r2_cache_put_bytes, cache_key, mp3_bytes, content_type="audio/mpeg")
-    return JSONResponse(
-        {
-            "success": True,
-            "word": clean_word,
-            "display_word": disp_word,
-            "canonical": disp_word,
-            "spoken_used": spoken_to_speak,
-            "spoken_hi": spoken_hi,
-            "spoken_ur": spoken_ur,
-            "spoken_en": spoken_en,
-            "script": sc,
-            "voice_used": neutral_voice,
-            "cache_key_sha": cache_sha,
-            "audio_data_url": f"data:audio/mpeg;base64,{base64.b64encode(mp3_bytes).decode('ascii')}",
-            "cache_hit": False,
-        },
-        headers=NO_STORE_HEADERS,
-    )
+        dsp_meta = {"locale": sc, "gender": voice_gender, "id": target_voice_id or neutral_voice}
+        seg, preview_engine, preview_actor = await synthesize_short_preview_with_fallback(
+            text=spoken_to_speak,
+            voice_id=target_voice_id or neutral_voice,
+            edge_voice=neutral_voice,
+            voice_meta=v_meta or dsp_meta,
+            rate_str="-8%",
+            pitch_str="+0Hz",
+            volume_str="+0%",
+            source_text=disp_word,
+            speaking_rate=0.92,
+            lexicon_entries=None,
+            include_curated_defaults=False,
+        )
+        seg, _, _ = apply_universal_crisp_warmth_dsp(
+            seg,
+            voice_meta=dsp_meta,
+            pitch_hz=0,
+            tts_engine=preview_engine,
+        )
+        buf = io.BytesIO()
+        seg.export(buf, format="mp3", bitrate="192k")
+        mp3_bytes = buf.getvalue()
+        if is_r2_configured() and cache_key and mp3_bytes:
+            await asyncio.to_thread(r2_cache_put_bytes, cache_key, mp3_bytes, content_type="audio/mpeg")
+        return JSONResponse(
+            {
+                "success": True,
+                "word": clean_word,
+                "display_word": disp_word,
+                "canonical": disp_word,
+                "spoken_used": spoken_to_speak,
+                "spoken_hi": spoken_hi,
+                "spoken_ur": spoken_ur,
+                "spoken_en": spoken_en,
+                "script": sc,
+                "voice_used": preview_actor or neutral_voice,
+                "cache_key_sha": cache_sha,
+                "audio_data_url": f"data:audio/mpeg;base64,{base64.b64encode(mp3_bytes).decode('ascii')}",
+                "cache_hit": False,
+                "tts_engine": preview_engine,
+            },
+            headers={**NO_STORE_HEADERS, "X-Mehfil-Cache": "MISS", "X-TTS-Engine": preview_engine},
+        )
+    except HTTPException:
+        raise
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Dictionary audio preview unavailable: {redact_sensitive_text(e)}", headers=NO_STORE_HEADERS)
 
 
 @app.post("/api/dictionary/sync-word")
