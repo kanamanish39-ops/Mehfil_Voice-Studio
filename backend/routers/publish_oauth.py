@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote as _quote
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
@@ -39,6 +39,7 @@ from backend.services.auth_guard import (
     get_session,
     is_owner_session,
     is_production_auth_enforced,
+    parse_model_after_auth,
     require_auth,
     require_owner,
     sanitize_redirect_path,
@@ -48,6 +49,24 @@ from backend.services.security_logger import redact_sensitive_text
 _log = logging.getLogger("mehfil.publish_oauth")
 
 router = APIRouter()
+
+
+async def _dep_require_studio_auth(request: Request) -> Dict[str, Any]:
+    """Enforce same-origin + authenticated creator (or local dev fallback) before handler execution."""
+    assert_same_origin(request)
+    prod_enforced = _is_production_auth_enforced()
+    return await asyncio.to_thread(
+        require_auth,
+        request,
+        allow_yt_session=True,
+        allow_local_fallback_in_dev=not prod_enforced,
+    )
+
+
+async def _dep_require_strict_auth(request: Request) -> Dict[str, Any]:
+    """Enforce same-origin + verified session without dev fallback before handler execution."""
+    assert_same_origin(request)
+    return await asyncio.to_thread(require_auth, request, allow_yt_session=True)
 
 
 class StageCardRequest(BaseModel):
@@ -1645,20 +1664,21 @@ async def api_content_generate_caption(req: ContentCaptionRequest, request: Requ
 
 
 @router.post("/api/content/generate-intro-story")
-async def api_content_generate_intro_story(req: IntroStoryGenerateRequest, request: Request):
+async def api_content_generate_intro_story(
+    request: Request,
+    creator: Dict[str, Any] = Depends(_dep_require_studio_auth),
+):
     """
-    Generates a poem-grounded ~10-second Hindi backstory (20-28 words) + matching
-    2-4 word Cover Headline via Tier 1 Gemini (if GEMINI_API_KEY present) or
-    Tier 2 keyless cross-script poetic motif engine.
+    Generates a poem-grounded ~30-second backstory (58-72 body words + script-matched
+    "Yeh Kalam Suniye" closer) + matching 2-4 word Cover Headline via Tier 1 Gemini
+    (if GEMINI_API_KEY present) or Tier 2 keyless cross-script poetic motif engine.
     """
     from fastapi.responses import JSONResponse
     from backend.services.auth_guard import NO_STORE_HEADERS
     from backend.services.poetry_studio import generate_poem_intro_story
 
-    assert_same_origin(request)
-    if _is_production_auth_enforced():
-        await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
-    else:
+    req = await parse_model_after_auth(request, IntroStoryGenerateRequest)
+    if not _is_production_auth_enforced() and not creator:
         await asyncio.to_thread(
             _resolve_creator_session,
             request,
@@ -1773,15 +1793,18 @@ async def api_facebook_publish(req: FacebookPublishRequest, request: Request):
 # ==============================================================================
 
 @router.post("/api/seo/generate")
-async def api_seo_generate(req: SeoGenerateRequest, request: Request):
+async def api_seo_generate(
+    request: Request,
+    creator: Dict[str, Any] = Depends(_dep_require_studio_auth),
+):
     """
     Generates a 2026-algorithm-aligned, self-adapted SEO package for Instagram Reels,
     YouTube Shorts, WhatsApp Channel, and Facebook Page using live search trends
     and the creator's learned engagement profile.
     """
-    assert_same_origin(request)
     from backend.services.seo_trend_engine import generate_viral_seo_pack
 
+    req = await parse_model_after_auth(request, SeoGenerateRequest)
     sess = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=False)
     uid = sess.get("profile_id") if sess else None
     try:
@@ -1813,14 +1836,16 @@ async def api_seo_learning_profile(request: Request):
 
 
 @router.post("/api/seo/sync-insights")
-async def api_seo_sync_insights(req: SeoSyncInsightsRequest, request: Request):
+async def api_seo_sync_insights(
+    request: Request,
+    sess: Dict[str, Any] = Depends(_dep_require_strict_auth),
+):
     """
     Pulls real performance metrics from connected Instagram & YouTube accounts +
     live Google/YouTube search trends and adapts hook, CTA, hashtag, IST posting-time,
     and top-3 tagged handle weights automatically.
     """
-    assert_same_origin(request)
-    sess = await asyncio.to_thread(require_auth, request, allow_yt_session=True)
+    req = await parse_model_after_auth(request, SeoSyncInsightsRequest)
     from backend.services.seo_trend_engine import sync_platform_insights_and_learn
     from backend.services.supabase_service import get_creator_profile
     from backend.services.youtube_service import (

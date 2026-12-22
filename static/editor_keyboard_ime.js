@@ -1180,8 +1180,6 @@
     if (syncBadge) {
       syncBadge.textContent = learnedCount > 0 ? `Cross-Sync • ${learnedCount} learned` : "Cross-Sync Active";
     }
-    const pronBadge = $("pronBankCountBadge");
-    if (pronBadge) pronBadge.textContent = String(pronCount);
   }
 
   function teachPronunciation({
@@ -2249,9 +2247,7 @@
 
   function _getActiveStudioVoiceId() {
     const quick = document.getElementById("voiceQuickSelect")?.value;
-    if (quick) return String(quick).trim();
-    const sel = document.getElementById("voiceSelect")?.value;
-    return String(sel || "").trim();
+    return String(quick || "").trim();
   }
 
   function _pickSpokenForVoiceOrScript(payload, targetScript = "", voiceId = "") {

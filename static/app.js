@@ -287,9 +287,7 @@ function setUiLanguage(lang, opts = {}) {
   });
 
   // Sync dynamic counters & badges
-  updateScriptCounters();
   updateHinglishTargetUI();
-  syncIlluminatedCoupletCard();
   updateVoiceFilterButtonsUI();
   updateFavoritesBadges();
   updatePitchDeliveryUI();
@@ -1136,7 +1134,6 @@ document.addEventListener("DOMContentLoaded", () => {
   loadVoices(false);
   updateEmotionEngineUI();
   updatePausePresetUI();
-  updateScriptCounters();
   renderSoundscapePills();
 
   const rawInput = document.getElementById("rawInput");
@@ -1157,7 +1154,6 @@ document.addEventListener("DOMContentLoaded", () => {
   // Raw Input keystroke listeners (silent localStorage auto-recovery)
   rawInput.addEventListener("input", () => {
     saveRawScriptDraft(rawInput.value);
-    updateScriptCounters();
     onRawScriptChanged(rawInput.value);
   });
 
@@ -1221,13 +1217,11 @@ document.addEventListener("DOMContentLoaded", () => {
   if (savedRawScript !== null && savedRawScript.trim()) {
     rawInput.value = savedRawScript;
     saveRawScriptDraft(savedRawScript);
-    updateScriptCounters();
     onRawScriptChanged(savedRawScript);
   } else {
     loadSample('dard');
   }
   initUiLanguage();
-  syncIlluminatedCoupletCard();
 });
 
 function _getFavoriteStore(category) {
@@ -1441,16 +1435,6 @@ function updateFavoritesBadges() {
       : `<span class="fav-star-accent text-lg leading-none">${starChar}</span><span data-i18n="navSaved" class="hidden md:inline">${savedLabel}</span>`;
     quickFavBtn.title = `${savedLabel} (${totalFavs} / ${MAX_STUDIO_FAVORITE_SLOTS}) — Alt+F`;
   }
-
-  // Inline Paste Shayari Fav Button Label
-  const pasteFavBtn = document.getElementById("pasteFavBtn");
-  if (pasteFavBtn) {
-    const favShort = tUi("favShort");
-    pasteFavBtn.innerHTML = totalFavs > 0
-      ? `<span>${favShort} (${totalFavs})</span>`
-      : `<span>${favShort}</span>`;
-    pasteFavBtn.title = `${tUi("navSaved")} (${totalFavs} / ${MAX_STUDIO_FAVORITE_SLOTS}) — Alt+F`;
-  }
 }
 
 function loadMyFavorites(notify = true) {
@@ -1479,32 +1463,6 @@ function loadMyFavorites(notify = true) {
     } else {
       showFavToast("☆ No favorites saved yet! Open Saved Studio Favorites to + Save Current.", false);
     }
-  }
-}
-
-// Couplets & Lines Counter
-function updateScriptCounters() {
-  const sherEl = document.getElementById("sherCounter");
-  const misraEl = document.getElementById("misraCounter");
-  if (!sherEl && !misraEl) return;
-
-  const rawEl = document.getElementById("rawInput");
-  const text = rawEl ? rawEl.value.trim() : "";
-  const lines = text.split("\n").map(l => l.trim()).filter(Boolean);
-  const stanzas = text.split("\n\n").map(s => s.trim()).filter(Boolean);
-
-  const lineCount = lines.length;
-  const sherCount = stanzas.length > 0 ? stanzas.length : Math.ceil(lineCount / 2);
-
-  if (sherEl) {
-    sherEl.innerText = currentUiLang === "hi"
-      ? `${sherCount} शेर`
-      : `${sherCount} Sher${sherCount !== 1 ? "s" : ""}`;
-  }
-  if (misraEl) {
-    misraEl.innerText = currentUiLang === "hi"
-      ? `${lineCount} मिसरे`
-      : `${lineCount} Misra${lineCount !== 1 ? "s" : ""}`;
   }
 }
 
@@ -2481,12 +2439,10 @@ function setSplitColumnsVisible(isSplit) {
   const grid = document.getElementById("shayariColumnsGrid");
   const convertedPane = document.getElementById("hinglishConvertedPane");
   const sourceHeader = document.getElementById("hinglishSourceHeader");
-  const quickShiftBtn = document.getElementById("hinglishQuickShiftBtn");
 
   if (grid) grid.classList.toggle("is-split", isSplit);
   if (convertedPane) convertedPane.classList.toggle("hidden", !isSplit);
   if (sourceHeader) sourceHeader.classList.toggle("hidden", !isSplit);
-  if (quickShiftBtn) quickShiftBtn.classList.toggle("hidden", !isSplit);
 
   syncSplitEditorTypography(isSplit);
 }
@@ -2623,7 +2579,6 @@ function updateHinglishTargetUI() {
   }
 
   syncSplitEditorTypography();
-  syncIlluminatedCoupletCard();
   if (window.MehfilCrossSync && typeof window.MehfilCrossSync.onScriptModeChanged === "function") {
     window.MehfilCrossSync.onScriptModeChanged(target);
   }
@@ -2662,8 +2617,6 @@ function onConvertedScriptEdit(lang) {
   if (hinglishTargetLang !== lang) {
     hinglishTargetLang = lang;
     updateHinglishTargetUI();
-  } else {
-    syncIlluminatedCoupletCard();
   }
 
   clearTimeout(transliterateDebounceTimer);
@@ -2683,7 +2636,6 @@ function onRawScriptChanged(text) {
       if (box) box.value = "";
     });
     syncVoiceEngineToActiveScript({ render: true });
-    syncIlluminatedCoupletCard();
     return;
   }
 
@@ -2703,7 +2655,6 @@ function onRawScriptChanged(text) {
   setSplitColumnsVisible(shouldSplit);
 
   syncVoiceEngineToActiveScript({ render: true });
-  syncIlluminatedCoupletCard();
 
   clearTimeout(transliterateDebounceTimer);
   if (shouldSplit) {
@@ -2739,7 +2690,6 @@ async function syncScriptsFromSource(sourceText, sourceLang, originBoxId = "rawI
     if (originBoxId !== "convertedUrduText" && urBox) urBox.value = "";
     if (originBoxId !== "convertedHinglishText" && hgBox) hgBox.value = "";
     lastTransliteratedSource = "";
-    syncIlluminatedCoupletCard();
     return null;
   }
 
@@ -2788,14 +2738,12 @@ async function syncScriptsFromSource(sourceText, sourceLang, originBoxId = "rawI
       if (typeof nextRaw === "string" && rawEl.value !== nextRaw) {
         rawEl.value = nextRaw;
         saveRawScriptDraft(nextRaw);
-        updateScriptCounters();
       }
     }
 
     lastTransliteratedSource = rawEl ? rawEl.value : text;
     syncSourcePaneHeaderLabel(detectScriptOfText(rawEl ? rawEl.value : text));
     syncSplitEditorTypography();
-    syncIlluminatedCoupletCard();
     return data;
   } catch (e) {
     if (e && e.name === "AbortError") return null;
@@ -3023,48 +2971,6 @@ function toggleOrTryHinglishConverter() {
   }
 }
 
-function syncIlluminatedCoupletCard() {
-  const display = document.getElementById("illuminatedCoupletDisplay");
-  const handleEl = document.getElementById("illuminatedHandleDisplay");
-  const statusBadge = document.getElementById("hinglishModeStatusBadge");
-
-  const rawText = (document.getElementById("rawInput")?.value || "").trim();
-  const convertedPane = document.getElementById("hinglishConvertedPane");
-  const isSplitOpen = Boolean(convertedPane && !convertedPane.classList.contains("hidden"));
-  const rawScript = detectScriptOfText(rawText);
-
-  let activeText = rawText;
-  let isUrdu = false;
-
-  if (isSplitOpen || rawScript === "hinglish") {
-    if (hinglishTargetLang === "urdu") {
-      activeText = (document.getElementById("convertedUrduText")?.value || "").trim() || rawText;
-      isUrdu = true;
-      if (statusBadge) statusBadge.textContent = tUi("hinglishUrduActive");
-    } else if (hinglishTargetLang === "hinglish") {
-      activeText = (document.getElementById("convertedHinglishText")?.value || "").trim() || rawText;
-      if (statusBadge) statusBadge.textContent = tUi("hinglishModeActive");
-    } else {
-      activeText = (document.getElementById("convertedHindiText")?.value || "").trim() || rawText;
-      if (statusBadge) statusBadge.textContent = tUi("hinglishHindiActive");
-    }
-  } else {
-    isUrdu = rawScript === "urdu";
-    if (statusBadge) statusBadge.textContent = tUi("hinglishIdleBadge");
-  }
-
-  if (display) {
-    const previewLines = (activeText || SAMPLES.dard).split(/\r?\n/).slice(0, 6).join("\n");
-    display.textContent = previewLines;
-    display.dir = isUrdu ? "rtl" : "auto";
-    display.classList.toggle("is-urdu", isUrdu);
-  }
-
-  if (handleEl) {
-    handleEl.textContent = (poetHandle || "").trim() || "महफ़िल • MEHFIL";
-  }
-}
-
 function clearInput(opts = {}) {
   const rawEl = document.getElementById("rawInput");
   const introEl = document.getElementById("introStoryText");
@@ -3080,7 +2986,6 @@ function clearInput(opts = {}) {
     if (typeof updateIntroWordMeter === "function") updateIntroWordMeter();
   }
   saveRawScriptDraft("");
-  updateScriptCounters();
   const hiBox = document.getElementById("convertedHindiText");
   const urBox = document.getElementById("convertedUrduText");
   const hgBox = document.getElementById("convertedHinglishText");
@@ -3470,7 +3375,6 @@ function openRecitationModal() {
   const modal = document.getElementById("recitationModal");
   if (modal) {
     modal.classList.remove("hidden");
-    if (typeof populatePoemWordChips === "function") populatePoemWordChips();
     renderStagePostThumbnail();
   }
 }
@@ -3819,82 +3723,6 @@ function applyRecitationResultToOutputs({
     diagnostics: { tempo_sps: 2.4, waqfa_ratio_pct: 28, pitch_delta_hz: 2.8 },
     pass_count: 1
   };
-  const rhythmScoreBadge = document.getElementById("rhythmScoreBadge");
-  const rhythmAssessmentText = document.getElementById("rhythmAssessmentText");
-  const rhythmTempoVal = document.getElementById("rhythmTempoVal");
-  const rhythmTempoStatus = document.getElementById("rhythmTempoStatus");
-  const rhythmWaqfaVal = document.getElementById("rhythmWaqfaVal");
-  const rhythmWaqfaStatus = document.getElementById("rhythmWaqfaStatus");
-  const rhythmPitchVal = document.getElementById("rhythmPitchVal");
-  const rhythmPitchStatus = document.getElementById("rhythmPitchStatus");
-  const rhythmSmoothVal = document.getElementById("rhythmSmoothVal");
-  const rhythmDiagnosticsDetail = document.getElementById("rhythmDiagnosticsDetail");
-  const rhythmQualityIndicator = document.getElementById("rhythmQualityIndicator");
-
-  const finalScore = Math.round(critique.score || critique.rhythm_score || 90);
-  if (rhythmScoreBadge) {
-    rhythmScoreBadge.innerText = `${finalScore}/100`;
-    rhythmScoreBadge.className = (finalScore >= 88)
-      ? "text-sm font-black text-[#B45309] bg-[#F2E8DA] px-2.5 py-1 rounded-lg border border-[#B45309]/40 font-mono shadow-sm"
-      : "text-sm font-black text-[#9A3412] bg-[#F2E8DA] px-2.5 py-1 rounded-lg border border-[#9A3412]/40 font-mono";
-  }
-  if (rhythmAssessmentText) {
-    rhythmAssessmentText.innerText = (critique.flaws && critique.flaws[0]) ? critique.flaws[0] : "Authentic Poetic Flow Achieved";
-  }
-  const diag = critique.diagnostics || {};
-  if (rhythmTempoVal) rhythmTempoVal.innerText = `${diag.tempo_sps || 2.4} syl/s`;
-  if (rhythmTempoStatus) {
-    const sps = diag.tempo_sps || 2.4;
-    rhythmTempoStatus.innerText = (sps >= 2.1 && sps <= 2.8) ? "Optimal" : (sps > 2.8 ? "Rushed" : "Deliberate");
-  }
-  if (rhythmWaqfaVal) rhythmWaqfaVal.innerText = `${diag.waqfa_ratio_pct || 28}%`;
-  if (rhythmWaqfaStatus) {
-    const wq = diag.waqfa_ratio_pct || 28;
-    rhythmWaqfaStatus.innerText = (wq >= 22 && wq <= 34) ? "Balanced" : (wq < 22 ? "Rushed" : "Extended");
-  }
-  if (rhythmPitchVal) rhythmPitchVal.innerText = `+${diag.pitch_delta_hz || 2.8}Hz`;
-  if (rhythmPitchStatus) {
-    const pd = diag.pitch_delta_hz || 2.8;
-    rhythmPitchStatus.innerText = (pd >= 2.0) ? "Couplet Lift" : "Subtle";
-  }
-  if (rhythmSmoothVal) rhythmSmoothVal.innerText = `${Math.round(critique.smoothness_score || 95)}%`;
-  if (rhythmDiagnosticsDetail) {
-    if (meta.jay || voice === "jay-poetic-ai") {
-      rhythmDiagnosticsDetail.innerText = `Jay North Indian Poetic Baritone • Cadence Locked`;
-    } else {
-      const passes = critique.pass_count || 1;
-      rhythmDiagnosticsDetail.innerText = isStoryPoem
-        ? `Intro Story + Poem Master • ${passes} pass${passes > 1 ? "es" : ""} run`
-        : `Self-Tuning: ${passes} pass${passes > 1 ? "es" : ""} run • Couplet rhythm locked`;
-    }
-  }
-  if (rhythmQualityIndicator) {
-    if (meta.jay || voice === "jay-poetic-ai") {
-      rhythmQualityIndicator.innerText = `✨ Taht-ul-Lafz Verified`;
-      rhythmQualityIndicator.className = "text-[#B45309] font-bold";
-    } else {
-      rhythmQualityIndicator.innerText = (finalScore >= 88) ? "✨ Taht-ul-Lafz Verified" : "🎛️ Retune Recommended";
-      rhythmQualityIndicator.className = (finalScore >= 88) ? "text-[#B45309] font-bold" : "text-[#9A3412] font-bold";
-    }
-  }
-
-  const perfectBtn = document.getElementById("reinforcePerfectBtn");
-  const retuneBtnModal = document.getElementById("reinforceRetuneBtn");
-  if (perfectBtn && retuneBtnModal) {
-    if (meta.jay || voice === "jay-poetic-ai") {
-      perfectBtn.innerHTML = `<span>✨ Perfect — Teach Jay</span>`;
-      retuneBtnModal.innerHTML = `<span>🎛️ Retune Jay</span>`;
-    } else {
-      perfectBtn.innerHTML = `<span>✨ Perfect Rhythm</span>`;
-      retuneBtnModal.innerHTML = `<span>🎛️ Retune</span>`;
-    }
-  }
-
-  const flowBadge = document.getElementById("flowArcBadge");
-  if (flowBadge) {
-    flowBadge.textContent = "";
-    flowBadge.classList.add("hidden");
-  }
   const flowSummary = data.flow_plan_summary || meta.flow_plan_summary;
   if (flowSummary) {
     console.debug("Auto Emotional Flow:", flowSummary);
@@ -4028,305 +3856,6 @@ async function generateSpeech(bypassCache = true) {
       btnText.innerText = tUi("reciteMasterBtn");
     }
   }
-}
-
-// User Feedback Reinforcement & In-Place Retuning
-async function submitRhythmFeedback(action) {
-  const feedbackNotice = document.getElementById("feedbackNotice");
-  const retuneBtn = document.getElementById("reinforceRetuneBtn");
-  const isJay = (selectedVoiceId === "jay-poetic-ai");
-
-  if (action === "retune" && retuneBtn) {
-    retuneBtn.innerHTML = `<svg class="animate-spin w-3 h-3 text-[var(--studio-highlight)] inline" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path></svg> <span>Retuning...</span>`;
-    retuneBtn.disabled = true;
-  }
-
-  try {
-    let res;
-    if (isJay) {
-      const curSpeed = parseFloat(document.getElementById("speedSlider")?.value || "1.0");
-      const curPitch = parseInt(document.getElementById("pitchSlider")?.value || "0", 10);
-      const badgeTxt = document.getElementById("rhythmScoreBadge")?.innerText || "";
-      const parsedScore = parseFloat(badgeTxt);
-      res = await fetch("/api/jay/feedback", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: (action === "perfect" ? "reinforce" : "retune"),
-          style: currentEmotion || "neutral",
-          speed: Number.isFinite(curSpeed) ? curSpeed : 1.0,
-          pitch: Number.isFinite(curPitch) ? curPitch : 0,
-          score: Number.isFinite(parsedScore) ? parsedScore : undefined
-        })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.profile && (data.profile.style_profiles || data.profile.talaffuz_words || typeof data.profile.level === "number")) {
-          jayProfileCache = data.profile;
-        }
-      }
-    } else {
-      res = await fetch("/api/rhythm/feedback", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          voice_id: selectedVoiceId,
-          action: action
-        })
-      });
-    }
-
-    if (res.ok) {
-      if (action === "retune") {
-        if (feedbackNotice) {
-          feedbackNotice.innerText = isJay
-            ? "✓ Jay's cadence weights adjusted! Regenerating in-place..."
-            : "✓ Retuning cadence weights & regenerating in-place...";
-          feedbackNotice.classList.remove("hidden");
-        }
-        // Re-generate audio in-place
-        await generateSpeech();
-        if (feedbackNotice) {
-          feedbackNotice.innerText = isJay
-            ? "✓ Jay successfully retuned & audio updated in-place!"
-            : "✓ Cadence retuned & audio updated in-place!";
-          setTimeout(() => feedbackNotice.classList.add("hidden"), 5000);
-        }
-      } else {
-        if (feedbackNotice) {
-          feedbackNotice.innerText = isJay
-            ? `✓ Jay Level ${jayProfileCache?.level || 1} reinforced! Poetic memory updated.`
-            : "✓ Cadence reinforced! Voice profile calibrated for optimal poetic delivery.";
-          feedbackNotice.classList.remove("hidden");
-          setTimeout(() => feedbackNotice.classList.add("hidden"), 5000);
-        }
-      }
-    }
-  } catch (e) {
-    console.error("Feedback error:", e);
-    if (feedbackNotice) {
-      feedbackNotice.innerText = "Feedback error: " + e.message;
-      feedbackNotice.classList.remove("hidden");
-    }
-  } finally {
-    if (retuneBtn) {
-      retuneBtn.innerHTML = isJay ? `<span>🎛️ Retune Jay</span>` : `<span>🎛️ Retune</span>`;
-      retuneBtn.disabled = false;
-    }
-  }
-}
-
-// =========================================================================
-// STAGE PRONUNCIATION / TALAFFUZ FIXER MODULE
-// =========================================================================
-
-function populatePoemWordChips() {
-  const container = document.getElementById("poemWordChipsContainer");
-  const countBadge = document.getElementById("poemWordChipsCount");
-  if (!container) return;
-
-  const rawText = document.getElementById("rawInput")?.value || "";
-  const sourceText = rawText;
-
-  if (!sourceText.trim()) {
-    container.innerHTML = `<span class="text-[10px] text-[#7A6858] italic p-1">No poetry text entered yet.</span>`;
-    if (countBadge) countBadge.innerText = "";
-    return;
-  }
-
-  // Tokenize words, removing punctuation and symbols
-  const words = sourceText
-    .replace(/[।.,!?|~`"':;()[\]{}\\/—–\-_–]/g, " ")
-    .split(/\s+/)
-    .map(w => w.trim())
-    .filter(w => w.length >= 2);
-
-  // Get unique words preserving case/Devanagari
-  const uniqueWords = [];
-  const seen = new Set();
-  words.forEach(w => {
-    const key = w.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      uniqueWords.push(w);
-    }
-  });
-
-  if (countBadge) countBadge.innerText = `${uniqueWords.length} words detected`;
-
-  container.innerHTML = uniqueWords.map(w => {
-    const cleanW = w.replace(/'/g, "\\'");
-    return `<button type="button" onclick="selectPoemWordToFix('${cleanW}')" 
-      class="px-2 py-0.5 rounded-md bg-[#F2E8DA] hover:bg-[#FAF6EE] text-[#1F1A17] hover:text-[#9A3412] border border-[#D6C7B2] hover:border-[#9A3412]/40 text-xs font-mono transition cursor-pointer shadow-xs">
-      ${w}
-    </button>`;
-  }).join(" ");
-}
-
-function selectPoemWordToFix(word) {
-  const wordInput = document.getElementById("stageFixWordInput");
-  const pronInput = document.getElementById("stageFixPronInput");
-  if (!wordInput || !pronInput) return;
-
-  wordInput.value = word;
-
-  const cleanKey = word.toLowerCase().trim();
-  let suggested = word;
-
-  if (jayProfileCache?.talaffuz_words && jayProfileCache.talaffuz_words[cleanKey]) {
-    suggested = jayProfileCache.talaffuz_words[cleanKey];
-  } else if (jayProfileCache?.talaffuz_words && jayProfileCache.talaffuz_words[word]) {
-    suggested = jayProfileCache.talaffuz_words[word];
-  } else {
-    const commonDict = {
-      "khuli": "खुली",
-      "khilli": "खुली",
-      "raaz": "राज़",
-      "waqt": "वक़्त",
-      "khwab": "ख़्वाब",
-      "sukoon": "सुकून",
-      "mohabbat": "मोहब्बत",
-      "ishq": "इश्क़",
-      "muskan": "मुस्कान",
-      "kitaab": "किताब",
-      "dafan": "दफ़न",
-      "jazbaat": "जज़्बात",
-      "rooh": "रूह",
-      "khamoshi": "ख़ामोशी"
-    };
-    if (commonDict[cleanKey]) {
-      suggested = commonDict[cleanKey];
-    }
-  }
-
-  pronInput.value = suggested;
-  pronInput.focus();
-
-  const notice = document.getElementById("stageFixNotice");
-  if (notice) {
-    notice.innerText = `Selected "${word}". Adjust correct pronunciation and click Copy or Save Rule.`;
-    notice.classList.remove("hidden");
-    setTimeout(() => notice.classList.add("hidden"), 4000);
-  }
-}
-
-async function copyStageCorrectedWord() {
-  const pronInput = document.getElementById("stageFixPronInput");
-  const wordInput = document.getElementById("stageFixWordInput");
-  if (!pronInput && !wordInput) return;
-  const textToCopy = (pronInput?.value?.trim()) || (wordInput?.value?.trim());
-
-  if (!textToCopy) {
-    showErrorToast("Please select or enter a word first to copy.");
-    return;
-  }
-
-  try {
-    await navigator.clipboard.writeText(textToCopy);
-    const notice = document.getElementById("stageFixNotice");
-    if (notice) {
-      notice.innerText = `✓ Copied "${textToCopy}" to clipboard! Paste it into your poetry below.`;
-      notice.classList.remove("hidden");
-      setTimeout(() => notice.classList.add("hidden"), 4500);
-    }
-    showFavToast(`Copied "${textToCopy}"! Paste into poetry below.`, true);
-  } catch (err) {
-    const tempInput = document.createElement("input");
-    tempInput.value = textToCopy;
-    document.body.appendChild(tempInput);
-    tempInput.select();
-    document.execCommand("copy");
-    document.body.removeChild(tempInput);
-    showFavToast(`Copied "${textToCopy}"! Paste into poetry below.`, true);
-  }
-}
-
-async function teachStageWordRule() {
-  const wordInput = document.getElementById("stageFixWordInput");
-  const pronInput = document.getElementById("stageFixPronInput");
-  const word = wordInput?.value.trim();
-  const pron = pronInput?.value.trim();
-
-  if (!word || !pron) {
-    showErrorToast("Please enter both the word to fix and the correct pronunciation.");
-    return;
-  }
-
-  try {
-    const res = await fetch("/api/jay/teach-word", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ word: word, pronunciation: pron })
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data.profile) {
-        jayProfileCache = data.profile;
-      }
-      const notice = document.getElementById("stageFixNotice");
-      if (notice) {
-        notice.innerText = `✓ Taught Voice Engine: "${word}" will now be pronounced as "${pron}"!`;
-        notice.classList.remove("hidden");
-        setTimeout(() => notice.classList.add("hidden"), 5000);
-      }
-      showFavToast(`Saved pronunciation rule: ${word} → ${pron}`, true);
-    } else {
-      throw new Error(`Failed to save: HTTP ${res.status}`);
-    }
-  } catch (err) {
-    showErrorToast("Failed to teach word: " + err.message);
-  }
-}
-
-async function replaceInPoemAndRecite() {
-  const wordInput = document.getElementById("stageFixWordInput");
-  const pronInput = document.getElementById("stageFixPronInput");
-  const wordToReplace = wordInput?.value.trim();
-  const replacementWord = pronInput?.value.trim();
-
-  if (!wordToReplace || !replacementWord) {
-    showErrorToast("Please specify both the mispronounced word and the replacement word.");
-    return;
-  }
-
-  try {
-    await fetch("/api/jay/teach-word", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ word: wordToReplace, pronunciation: replacementWord })
-    });
-  } catch (e) {
-    console.warn("Could not save rule to backend:", e);
-  }
-
-  const rawInput = document.getElementById("rawInput");
-  if (rawInput) {
-    const original = rawInput.value;
-    const escapedWord = wordToReplace.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const regex = new RegExp(escapedWord, "gi");
-    rawInput.value = original.replace(regex, replacementWord);
-    saveRawScriptDraft(rawInput.value);
-    updateScriptCounters();
-    onRawScriptChanged(rawInput.value);
-  }
-
-  const notice = document.getElementById("stageFixNotice");
-  if (notice) {
-    notice.innerText = `✓ Replaced "${wordToReplace}" with "${replacementWord}" in poetry! Re-reciting...`;
-    notice.classList.remove("hidden");
-  }
-
-  await generateSpeech();
-}
-
-function quickFillStageFix(word, pron) {
-  const wordInput = document.getElementById("stageFixWordInput");
-  const pronInput = document.getElementById("stageFixPronInput");
-  if (!wordInput && !pronInput) return;
-  if (wordInput) wordInput.value = word;
-  if (pronInput) pronInput.value = pron;
-
-  copyStageCorrectedWord();
 }
 
 // =====================================================================
@@ -5203,7 +4732,6 @@ function onPoetHandleChanged(val) {
     localStorage.setItem("mehfil_poet_handle", poetHandle);
   } catch (e) {}
   setCreatorBrandingPref({ poet_name: poetHandle }, { save: true });
-  syncIlluminatedCoupletCard();
   renderStagePostThumbnail();
   if (window.MehfilCoverStudio?.renderCoverAndGridPreviews) {
     window.MehfilCoverStudio.renderCoverAndGridPreviews();
@@ -5269,17 +4797,6 @@ function onPostBgFileSelected(event) {
 }
 
 function updatePostCanvasThemeUI() {
-  const wrap = document.getElementById("shayariPostCanvasWrap");
-  if (wrap) {
-    wrap.dataset.postTheme = postTheme;
-    wrap.dataset.customOverlay = postCustomOverlay;
-    if (postTheme === "custom" && postCustomBgDataUrl) {
-      wrap.style.backgroundImage = `url("${postCustomBgDataUrl}")`;
-    } else {
-      wrap.style.backgroundImage = "";
-    }
-  }
-
   ["parchment", "midnight", "mehfil", "custom"].forEach((key) => {
     const el = document.getElementById(`bgPreset-${key}`);
     if (!el) return;
@@ -5289,15 +4806,6 @@ function updatePostCanvasThemeUI() {
       el.setAttribute("aria-pressed", isAct ? "true" : "false");
     }
   });
-
-  const customWrap = document.getElementById("customBgControlsWrap");
-  if (customWrap) {
-    customWrap.classList.toggle("hidden", !(postTheme === "custom" && postCustomBgDataUrl));
-  }
-  const overlayBtn = document.getElementById("postCustomOverlayToggle");
-  if (overlayBtn) {
-    overlayBtn.textContent = (postCustomOverlay === "dark") ? "🌓 Veil: Dark Vignette" : "📜 Veil: Parchment";
-  }
 
   renderStagePostThumbnail();
   if (window.MehfilCoverStudio?.renderCoverAndGridPreviews) {

@@ -112,9 +112,66 @@ def test_self_learning_weight_adaptation():
 
 
 def test_seo_http_routes_and_security():
-    prod_env = {"VERCEL": "1", "VERCEL_REGION": "bom1"}
-    with patch.dict(os.environ, prod_env, clear=False):
+    import tempfile
+    from pathlib import Path
+    from backend.services import instagram_service as igs
+    from backend.services import supabase_service as sb_svc
+
+    prod_env = {
+        "VERCEL": "1",
+        "VERCEL_REGION": "bom1",
+        "TOKEN_ENCRYPTION_KEY": "a" * 64,
+        "META_APP_SECRET": "test-meta-secret-123456",
+    }
+    with tempfile.TemporaryDirectory() as td, (
+        patch.dict(os.environ, prod_env, clear=False)
+    ), (
+        patch.object(sb_svc, "_LOCAL_STORE_PATH", Path(td) / "store.json")
+    ), (
+        patch.object(sb_svc, "is_supabase_configured", return_value=False)
+    ):
+        prof = sb_svc.upsert_instagram_creator(
+            ig_user_id="9988776655",
+            ig_username="poet_creator",
+            instagram_user_id="9988776655",
+            instagram_app_scoped_id="9988776655",
+            instagram_username="poet_creator",
+            access_token="IGAATestSeoTok123",
+        )
+        pid = str(prof.get("id") or prof.get("profile_id"))
+        tok = igs.create_session_token(profile_id=pid, ig_user_id="9988776655", ig_username="poet_creator")
         with TestClient(app_main.app) as client:
+            # 1. Anonymous request to POST /api/seo/generate must fail closed (401 + no-store)
+            r_anon = client.post(
+                "/api/seo/generate",
+                json={"script": "वक़्त बदलता है, हौसला ज़िंदा रखो।", "include_live_trends": False},
+            )
+            assert r_anon.status_code == 401, f"Expected 401 anon /api/seo/generate, got {r_anon.status_code}"
+            assert "no-store" in r_anon.headers.get("cache-control", "")
+
+            r_anon_empty = client.post("/api/seo/generate", json={})
+            assert r_anon_empty.status_code == 401, f"Expected 401 before validation, got {r_anon_empty.status_code}"
+            assert "no-store" in r_anon_empty.headers.get("cache-control", "")
+
+            # 2. Cross-origin CSRF rejected with 403
+            r_csrf = client.post(
+                "/api/seo/generate",
+                json={"script": "test", "include_live_trends": False},
+                headers={"Origin": "https://evil.example"},
+            )
+            assert r_csrf.status_code == 403
+
+            # 3. Sync insights must require authentication (fail closed)
+            r_sync = client.post("/api/seo/sync-insights", json={"saved_handles": ["@rekhta_foundation"]})
+            assert r_sync.status_code in (401, 403), f"Expected 401/403 unauth sync, got {r_sync.status_code}"
+
+            r_prof = client.get("/api/seo/learning-profile")
+            assert r_prof.status_code == 200
+            assert "no-store" in r_prof.headers.get("cache-control", "")
+            assert "cookie" in r_prof.headers.get("vary", "").lower()
+
+            # 4. Authenticated creator succeeds with 200
+            client.cookies.set(igs.SESSION_COOKIE_NAME, tok)
             r_gen = client.post(
                 "/api/seo/generate",
                 json={
@@ -130,23 +187,6 @@ def test_seo_http_routes_and_security():
             data = r_gen.json()
             assert data["theme_id"] == "hausla"
             assert data["instagram"]["user_tags"] == ["rekhta_foundation", "hindi_kavita"]
-
-            r_prof = client.get("/api/seo/learning-profile")
-            assert r_prof.status_code == 200
-            assert "no-store" in r_prof.headers.get("cache-control", "")
-            assert "cookie" in r_prof.headers.get("vary", "").lower()
-
-            # Sync insights must require authentication (fail closed)
-            r_sync = client.post("/api/seo/sync-insights", json={"saved_handles": ["@rekhta_foundation"]})
-            assert r_sync.status_code in (401, 403), f"Expected 401/403 unauth sync, got {r_sync.status_code}"
-
-            # Cross-origin CSRF rejected with 403
-            r_csrf = client.post(
-                "/api/seo/generate",
-                json={"script": "test", "include_live_trends": False},
-                headers={"Origin": "https://evil.example"},
-            )
-            assert r_csrf.status_code == 403
 
 
 def run_all():

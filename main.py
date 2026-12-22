@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, Request, Query
+from fastapi import Depends, FastAPI, HTTPException, Request, Query
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
@@ -49,6 +49,7 @@ from backend.services.auth_guard import (
     get_session,
     is_owner_session,
     is_production_auth_enforced,
+    parse_model_after_auth,
     require_auth,
     require_kavya_access,
     require_owner,
@@ -65,6 +66,24 @@ _LOCKED_KAVYA_VOICES = {"veena-kavya", "kavya-mehfil-poetess"}
 def _is_locked_kavya_voice(voice_id: Optional[str]) -> bool:
     raw = str(voice_id or "").strip().lower()
     return raw in _LOCKED_KAVYA_VOICES
+
+
+async def _dep_require_studio_auth(request: Request) -> Dict[str, Any]:
+    """Enforce same-origin + authenticated creator (or local dev fallback) before body/query parsing."""
+    assert_same_origin(request)
+    prod_enforced = is_production_auth_enforced()
+    return await asyncio.to_thread(
+        require_auth,
+        request,
+        allow_yt_session=True,
+        allow_local_fallback_in_dev=not prod_enforced,
+    )
+
+
+async def _dep_require_owner(request: Request) -> Dict[str, Any]:
+    """Enforce same-origin + server-verified owner session before body parsing."""
+    assert_same_origin(request)
+    return await asyncio.to_thread(require_owner, request)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -310,6 +329,7 @@ class IntroStoryRequest(BaseModel):
     enabled: bool = False
     text: str = Field(default="", max_length=1500)
     voice_id: Optional[str] = None
+    intro_voice: Optional[str] = None
     handover_pause_ms: int = Field(default=1200, ge=600, le=1600)
 
 
@@ -336,6 +356,8 @@ class SynthesizeRequest(BaseModel):
     content_mode: Optional[str] = "poem"
     auto_emotional_flow: Optional[bool] = False
     voice_role: Optional[str] = None
+    intro_voice: Optional[str] = None
+    include_rhythm_critique: bool = False
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None
     intro_story: Optional[IntroStoryRequest] = None
 
@@ -419,13 +441,13 @@ class UserPreferencesRequest(BaseModel):
 
 
 class DictionaryListenRequest(BaseModel):
-    word: str
+    word: str = Field(..., min_length=1, max_length=64)
     script: Optional[str] = "auto"
     voice_id: Optional[str] = None
-    spoken_override: Optional[str] = None
-    spoken_hi: Optional[str] = None
-    spoken_ur: Optional[str] = None
-    spoken_en: Optional[str] = None
+    spoken_override: Optional[str] = Field(default=None, max_length=120)
+    spoken_hi: Optional[str] = Field(default=None, max_length=120)
+    spoken_ur: Optional[str] = Field(default=None, max_length=120)
+    spoken_en: Optional[str] = Field(default=None, max_length=120)
 
 
 class DictionarySyncRequest(BaseModel):
@@ -1303,6 +1325,7 @@ async def _execute_recitation(
     request: Request,
     is_sample: bool = False,
     response: Optional[Response] = None,
+    creator: Optional[Dict[str, Any]] = None,
 ) -> dict:
     """Shared synthesis handler for both Sample (First 2 Lines) and Master MP3 generation."""
     assert_same_origin(request)
@@ -1313,10 +1336,11 @@ async def _execute_recitation(
         raise HTTPException(status_code=400, detail=detail)
 
     prod_enforced = is_production_auth_enforced()
-    if prod_enforced:
-        creator = await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
-    else:
-        creator = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=True)
+    if creator is None:
+        if prod_enforced:
+            creator = await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
+        else:
+            creator = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=True)
 
     extra_custom_voices = await asyncio.to_thread(_get_caller_custom_voices_sync, request, creator=creator)
     if _is_locked_kavya_voice(req.voice):
@@ -1327,6 +1351,17 @@ async def _execute_recitation(
     intro_cfg = req.intro_story
     use_dual_intro = bool(intro_cfg and intro_cfg.enabled and (intro_cfg.text or "").strip())
     unified_voice = (req.voice or "hi-IN-MadhurNeural").strip() or "hi-IN-MadhurNeural"
+    explicit_intro_voice = (
+        str(req.intro_voice or "").strip()
+        or str((intro_cfg.voice_id if intro_cfg else "") or "").strip()
+        or str((intro_cfg.intro_voice if intro_cfg else "") or "").strip()
+    )
+    resolved_intro_voice = explicit_intro_voice or unified_voice
+    if use_dual_intro and resolved_intro_voice != unified_voice:
+        if _is_locked_kavya_voice(resolved_intro_voice):
+            await asyncio.to_thread(require_kavya_access, request, creator=creator)
+        else:
+            _assert_voice_owner_access(resolved_intro_voice, request, creator=creator, extra_voices=extra_custom_voices)
     merged_lexicon = await asyncio.to_thread(_get_caller_merged_lexicon_sync, req.pronunciation_lexicon, request, creator=creator)
 
     from backend.tts_engine import resolve_active_primary_cloud_engine
@@ -1407,7 +1442,7 @@ async def _execute_recitation(
     intro_spec = {
         "enabled": True,
         "text": (intro_cfg.text or "").strip()[:1500],
-        "voice_id": unified_voice,
+        "voice_id": resolved_intro_voice,
         "handover_pause_ms": int(intro_cfg.handover_pause_ms or 1200),
     } if (use_dual_intro and intro_cfg) else None
 
@@ -1539,7 +1574,7 @@ async def _execute_recitation(
                 from backend.tts_engine import synthesize_dual_voice_master
                 output_path, duration_sec, file_size, playback_meta = await synthesize_dual_voice_master(
                     intro_text=(intro_cfg.text or "").strip()[:1500],
-                    intro_voice_key=unified_voice,
+                    intro_voice_key=resolved_intro_voice,
                     handover_pause_ms=int(intro_cfg.handover_pause_ms or 1200),
                     poem_units=units,
                     poem_voice_key=unified_voice,
@@ -1568,6 +1603,7 @@ async def _execute_recitation(
                     voice_role=eff_role,
                     capture_dry_stem=want_cache,
                     extra_voices=extra_custom_voices,
+                    include_rhythm_critique=bool(req.include_rhythm_critique),
                 )
             else:
                 output_path, duration_sec, file_size, playback_meta = await synthesize_shayari_pipeline(
@@ -1599,6 +1635,7 @@ async def _execute_recitation(
                     voice_role=eff_role,
                     capture_dry_stem=want_cache,
                     extra_voices=extra_custom_voices,
+                    include_rhythm_critique=bool(req.include_rhythm_critique),
                 )
             dry_stem_segment = playback_meta.pop("_dry_stem_segment", None)
 
@@ -1713,15 +1750,25 @@ async def api_transliterate(req: TransliterateRequest, request: Request):
 
 
 @app.post("/api/synthesize")
-async def api_synthesize(req: SynthesizeRequest, request: Request, response: Response):
+async def api_synthesize(
+    request: Request,
+    response: Response,
+    creator: Dict[str, Any] = Depends(_dep_require_studio_auth),
+):
     """Synthesizes full Shayari master MP3 with selected voice, emotion, style, and soundscape."""
-    return await _execute_recitation(req, request, is_sample=False, response=response)
+    req = await parse_model_after_auth(request, SynthesizeRequest)
+    return await _execute_recitation(req, request, is_sample=False, response=response, creator=creator)
 
 
 @app.post("/api/sample")
-async def api_sample(req: SynthesizeRequest, request: Request, response: Response):
+async def api_sample(
+    request: Request,
+    response: Response,
+    creator: Dict[str, Any] = Depends(_dep_require_studio_auth),
+):
     """Sample Recitation (First 2 Lines / Opening Couplet) reading live from Paste Shayari."""
-    return await _execute_recitation(req, request, is_sample=True, response=response)
+    req = await parse_model_after_auth(request, SynthesizeRequest)
+    return await _execute_recitation(req, request, is_sample=True, response=response, creator=creator)
 
 # --- Universal Pronunciation & Voice Word Fixer Endpoints ---
 
@@ -1733,41 +1780,46 @@ async def api_get_voice_fixes():
     return {"success": True, "fixes": fixes, "count": len(fixes)}
 
 @app.post("/api/voice/teach-word")
-async def api_voice_teach_word(req: VoiceTeachWordRequest, request: Request):
+async def api_voice_teach_word(
+    request: Request,
+    owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
     """Saves a pronunciation correction rule applied across all voice models."""
-    assert_same_origin(request)
-    await asyncio.to_thread(require_owner, request)
+    req = await parse_model_after_auth(request, VoiceTeachWordRequest)
     from backend.universal_phonetics import save_pronunciation_fix
     res = save_pronunciation_fix(req.word, req.pronunciation)
     return res
 
 @app.delete("/api/voice/teach-word")
-async def api_voice_delete_word(request: Request, word: str = Query(...)):
+async def api_voice_delete_word(
+    request: Request,
+    owner: Dict[str, Any] = Depends(_dep_require_owner),
+    word: str = Query(..., min_length=1, max_length=64),
+):
     """Deletes a pronunciation correction rule."""
-    assert_same_origin(request)
-    await asyncio.to_thread(require_owner, request)
     from backend.universal_phonetics import delete_pronunciation_fix
     ok = delete_pronunciation_fix(word)
     return {"success": ok, "word": word}
 
 @app.post("/api/voice/preview-word")
-async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request, response: Response):
+async def api_voice_preview_word(
+    request: Request,
+    response: Response,
+    creator: Dict[str, Any] = Depends(_dep_require_studio_auth),
+):
     """
     Auditions a word or corrected pronunciation in the currently selected voice, active emotion,
     emotion intensity, pitch, and full user Tempo slider (0.80x-1.25x, unclamped).
     When literal_spelling=True (spelling comparison mode), preserves exact native-script spelling
     so the user can hear genuine pronunciation differences between competing spellings.
     """
-    assert_same_origin(request)
+    req = await parse_model_after_auth(request, VoiceWordPreviewRequest)
     v_id = req.voice_id or req.voice or "hi-IN-MadhurNeural"
-    extra_custom_voices = await asyncio.to_thread(_get_caller_custom_voices_sync, request)
+    extra_custom_voices = await asyncio.to_thread(_get_caller_custom_voices_sync, request, creator=creator)
     if _is_locked_kavya_voice(v_id):
-        await asyncio.to_thread(require_kavya_access, request)
-    elif is_production_auth_enforced():
-        creator_prev = await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
-        _assert_voice_owner_access(v_id, request, creator=creator_prev, extra_voices=extra_custom_voices)
+        await asyncio.to_thread(require_kavya_access, request, creator=creator)
     else:
-        _assert_voice_owner_access(v_id, request, extra_voices=extra_custom_voices)
+        _assert_voice_owner_access(v_id, request, creator=creator, extra_voices=extra_custom_voices)
 
     from backend.voice_registry import _has_local_indic_runtime, resolve_voice_info, resolve_local_indic_cloud_fallback
     from backend.voice_profiles import apply_voice_profile_acoustic_signature, get_voice_acoustic_profile
@@ -2053,13 +2105,28 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request,
 @app.get("/api/dictionary/lookup")
 async def api_dictionary_lookup(
     request: Request,
-    word: str = Query(..., min_length=1, max_length=120),
+    creator: Dict[str, Any] = Depends(_dep_require_studio_auth),
+    word: str = Query(..., min_length=1, max_length=64),
     script: str = Query("auto", max_length=24),
 ):
     """Zero-waste lookup (Tier 0 trained store -> Tier 1 R2 shard -> Tier 2A keyless free online)."""
+    from backend.services.rate_limit import check_ip_user_rate_limit
     from backend.services.rewrite_dictionary import lookup_rewrite_free
 
     uid = await asyncio.to_thread(_resolve_caller_uid_sync, request)
+    allowed, retry_after = check_ip_user_rate_limit(
+        request,
+        "dictionary_lookup",
+        user_id=str((creator or {}).get("profile_id") or uid or "local"),
+        max_requests=60,
+        window_seconds=60,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many dictionary lookups. Please wait a moment.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
     try:
         res = await asyncio.to_thread(lookup_rewrite_free, word, script=script, user_id=uid)
         return JSONResponse(res, headers=NO_STORE_HEADERS)
@@ -2070,13 +2137,28 @@ async def api_dictionary_lookup(
 @app.get("/api/rewrite/lookup")
 async def api_rewrite_lookup(
     request: Request,
-    word: str = Query(..., min_length=1, max_length=120),
+    creator: Dict[str, Any] = Depends(_dep_require_studio_auth),
+    word: str = Query(..., min_length=1, max_length=64),
     script: str = Query("auto", max_length=24),
 ):
     """4-tier zero-waste Rewrite lookup (Tier 0 -> Tier 1 R2 -> Tier 2A free online; NEVER fires Gemini)."""
+    from backend.services.rate_limit import check_ip_user_rate_limit
     from backend.services.rewrite_dictionary import lookup_rewrite_free
 
     uid = await asyncio.to_thread(_resolve_caller_uid_sync, request)
+    allowed, retry_after = check_ip_user_rate_limit(
+        request,
+        "rewrite_lookup",
+        user_id=str((creator or {}).get("profile_id") or uid or "local"),
+        max_requests=60,
+        window_seconds=60,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many rewrite lookups. Please wait a moment.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
     try:
         res = await asyncio.to_thread(lookup_rewrite_free, word, script=script, user_id=uid)
         return JSONResponse(res, headers=NO_STORE_HEADERS)
@@ -2085,16 +2167,12 @@ async def api_rewrite_lookup(
 
 
 @app.post("/api/rewrite/resolve-capped")
-async def api_rewrite_resolve_capped(req: RewriteResolveRequest, request: Request):
+async def api_rewrite_resolve_capped(
+    request: Request,
+    creator: Dict[str, Any] = Depends(_dep_require_studio_auth),
+):
     """Explicit-click ONLY Tier 2B AI fallback (R2 AI cache -> 15/day non-owner cap -> Gemini header auth)."""
-    assert_same_origin(request)
-    prod_enforced = is_production_auth_enforced()
-    creator = await asyncio.to_thread(
-        require_auth,
-        request,
-        allow_yt_session=True,
-        allow_local_fallback_in_dev=not prod_enforced,
-    )
+    req = await parse_model_after_auth(request, RewriteResolveRequest)
     uid = str((creator or {}).get("profile_id") or "local").strip() or "local"
     owner_flag = bool(is_owner_session(creator))
 
@@ -2125,19 +2203,15 @@ async def api_rewrite_resolve_capped(req: RewriteResolveRequest, request: Reques
 
 
 @app.post("/api/rewrite/apply")
-async def api_rewrite_apply(req: RewriteApplyRequest, request: Request):
+async def api_rewrite_apply(
+    request: Request,
+    creator: Dict[str, Any] = Depends(_dep_require_studio_auth),
+):
     """
     Tier 3 scoped write-back: regular users persist strictly into user-scoped pronunciation_store;
     verified owners may additionally promote into shared owner_overlay.json + global pronunciation_store.
     """
-    assert_same_origin(request)
-    prod_enforced = is_production_auth_enforced()
-    creator = await asyncio.to_thread(
-        require_auth,
-        request,
-        allow_yt_session=True,
-        allow_local_fallback_in_dev=not prod_enforced,
-    )
+    req = await parse_model_after_auth(request, RewriteApplyRequest)
     uid = str((creator or {}).get("profile_id") or "local").strip() or "local"
     owner_flag = bool(is_owner_session(creator))
 
@@ -2166,17 +2240,19 @@ async def api_rewrite_apply(req: RewriteApplyRequest, request: Request):
 
 
 @app.post("/api/dictionary/listen")
-async def api_dictionary_listen(req: DictionaryListenRequest, request: Request):
+async def api_dictionary_listen(
+    request: Request,
+    creator: Dict[str, Any] = Depends(_dep_require_studio_auth),
+):
     """
     Standalone neutral pronunciation audition playing the script-matched phonetic string
     (`spoken_hi` / `spoken_ur` / `spoken_en` or explicit `spoken_override`) rather than raw text.
     """
-    assert_same_origin(request)
-    if is_production_auth_enforced():
-        await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
+    req = await parse_model_after_auth(request, DictionaryListenRequest)
 
     from backend.pronunciation_engine import resolve_engine_group
     from backend.services.dictionary_service import lookup_dictionary_word
+    from backend.services.rate_limit import check_ip_user_rate_limit
     from backend.services.rewrite_dictionary import lookup_rewrite_free
     from backend.services.r2_audio_cache import (
         build_audio_cache_key,
@@ -2190,11 +2266,24 @@ async def api_dictionary_listen(req: DictionaryListenRequest, request: Request):
     import io
     import unicodedata
 
-    clean_word = str(req.word or "").strip()[:120]
+    clean_word = str(req.word or "").strip()[:64]
     if not clean_word:
         raise HTTPException(status_code=400, detail="Word is required.", headers=NO_STORE_HEADERS)
 
     caller_uid = await asyncio.to_thread(_resolve_caller_uid_sync, request)
+    allowed, retry_after = check_ip_user_rate_limit(
+        request,
+        "dictionary_listen",
+        user_id=str((creator or {}).get("profile_id") or caller_uid or "local"),
+        max_requests=30,
+        window_seconds=60,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many word audition requests. Please wait a moment.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
     info = await asyncio.to_thread(lookup_rewrite_free, clean_word, script=req.script or "auto", user_id=caller_uid)
     if not info.get("found"):
         info = await asyncio.to_thread(lookup_dictionary_word, clean_word, script=req.script or "auto", allow_gemini=False)
@@ -2343,16 +2432,12 @@ async def api_dictionary_listen(req: DictionaryListenRequest, request: Request):
 
 
 @app.post("/api/dictionary/sync-word")
-async def api_dictionary_sync_word(req: DictionarySyncRequest, request: Request):
+async def api_dictionary_sync_word(
+    request: Request,
+    creator: Dict[str, Any] = Depends(_dep_require_studio_auth),
+):
     """Commits verified display spelling + script-isolated tri-engine phonetics for all 21 voices."""
-    assert_same_origin(request)
-    prod_enforced = is_production_auth_enforced()
-    creator = await asyncio.to_thread(
-        require_auth,
-        request,
-        allow_yt_session=True,
-        allow_local_fallback_in_dev=not prod_enforced,
-    )
+    req = await parse_model_after_auth(request, DictionarySyncRequest)
     uid = str((creator or {}).get("profile_id") or "local").strip() or "local"
 
     from backend.services.dictionary_service import build_tri_engine_sync_entry
@@ -2401,10 +2486,12 @@ async def api_get_owner_settings(request: Request):
 
 
 @app.put("/api/owner/settings")
-async def api_put_owner_settings(req: OwnerSettingsUpdateRequest, request: Request):
+async def api_put_owner_settings(
+    request: Request,
+    owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
     """Owner-only update saving encrypted keys/caps to Supabase + private R2 mirror immediately."""
-    assert_same_origin(request)
-    owner = await asyncio.to_thread(require_owner, request)
+    req = await parse_model_after_auth(request, OwnerSettingsUpdateRequest)
     from backend.services.owner_settings_vault import (
         SettingsEncryptionRequiredError,
         SettingsValidationError,
@@ -2432,10 +2519,12 @@ async def api_put_owner_settings(req: OwnerSettingsUpdateRequest, request: Reque
 
 
 @app.post("/api/owner/settings/test-provider")
-async def api_test_owner_settings_provider(req: OwnerProviderTestRequest, request: Request):
+async def api_test_owner_settings_provider(
+    request: Request,
+    owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
     """Owner-only <=4-char live provider connectivity test (force_refresh=True, 0 quota charged)."""
-    assert_same_origin(request)
-    owner = await asyncio.to_thread(require_owner, request)
+    req = await parse_model_after_auth(request, OwnerProviderTestRequest)
     from backend.services.rate_limit import check_ip_user_rate_limit
     from backend.services.owner_settings_vault import SettingsValidationError, test_provider_live
 
@@ -2474,10 +2563,12 @@ async def api_tts_quota_status(request: Request):
 
 
 @app.post("/api/trainer/cartesia-word")
-async def api_trainer_cartesia_word(req: CartesiaTrainerRequest, request: Request):
+async def api_trainer_cartesia_word(
+    request: Request,
+    owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
     """Owner-only Cartesia Sonic 3.6 reference synthesizer strictly capped at <= 60 characters."""
-    assert_same_origin(request)
-    await asyncio.to_thread(require_owner, request)
+    req = await parse_model_after_auth(request, CartesiaTrainerRequest)
     from backend.cartesia_trainer import CARTESIA_TRAINER_MAX_CHARS, synthesize_cartesia_trainer_word
 
     clean_text = str(req.text or "").strip()
@@ -2514,13 +2605,15 @@ async def api_trainer_cartesia_word(req: CartesiaTrainerRequest, request: Reques
 
 
 @app.post("/api/trainer/test-live")
-async def api_trainer_test_live(req: LiveTrainerTestRequest, request: Request):
+async def api_trainer_test_live(
+    request: Request,
+    owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
     """
     Owner-only side-by-side live TTS pronunciation audition on `edge-tts`, `azure-f0`,
     or `google-chirp3-hd` using a temporary respelling/IPA override without saving yet.
     """
-    assert_same_origin(request)
-    await asyncio.to_thread(require_owner, request)
+    req = await parse_model_after_auth(request, LiveTrainerTestRequest)
     from backend.pronunciation_store import normalize_store_locale
     from backend.tts_engine import (
         CloudProviderFailover,
@@ -2618,10 +2711,12 @@ async def api_trainer_test_live(req: LiveTrainerTestRequest, request: Request):
 
 
 @app.post("/api/dictionary/save")
-async def api_dictionary_save(req: DictionarySaveRequest, request: Request):
+async def api_dictionary_save(
+    request: Request,
+    owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
     """Owner-only persistent save into pronunciation_store (Supabase + R2), invalidating cached audio."""
-    assert_same_origin(request)
-    await asyncio.to_thread(require_owner, request)
+    req = await parse_model_after_auth(request, DictionarySaveRequest)
     from backend.pronunciation_store import save_store_entry
     from backend.services.r2_audio_cache import compute_lexicon_fingerprint
 
@@ -2835,14 +2930,16 @@ async def api_get_jay_profile():
     }
 
 @app.post("/api/jay/feedback")
-async def api_jay_feedback(req: JayFeedbackRequest, request: Request):
+async def api_jay_feedback(
+    request: Request,
+    owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
     """
     Explicit Reinforcement for Jay:
     - 'reinforce': Locks winning speed/pitch parameters, boosts confidence, increments level.
     - 'retune': Generates a distinct alternate poetic cadence candidate.
     """
-    assert_same_origin(request)
-    await asyncio.to_thread(require_owner, request)
+    req = await parse_model_after_auth(request, JayFeedbackRequest)
     try:
         result = jay_instance.process_feedback(
             action=req.action,
@@ -2856,10 +2953,12 @@ async def api_jay_feedback(req: JayFeedbackRequest, request: Request):
         raise HTTPException(status_code=500, detail=redact_sensitive_text(e), headers=NO_STORE_HEADERS)
 
 @app.post("/api/jay/teach-word")
-async def api_jay_teach_word(req: JayTeachWordRequest, request: Request):
+async def api_jay_teach_word(
+    request: Request,
+    owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
     """Adds or updates a custom Hindi/Urdu talaffuz pronunciation rule for Jay."""
-    assert_same_origin(request)
-    await asyncio.to_thread(require_owner, request)
+    req = await parse_model_after_auth(request, JayTeachWordRequest)
     try:
         taught = jay_instance.teach_word(req.word, req.pronunciation)
         return {
@@ -2889,10 +2988,12 @@ async def api_jay_delete_word(request: Request, word: str = Query(..., descripti
         raise HTTPException(status_code=500, detail=redact_sensitive_text(e), headers=NO_STORE_HEADERS)
 
 @app.post("/api/jay/set-register")
-async def api_jay_set_register(req: JayRegisterRequest, request: Request):
+async def api_jay_set_register(
+    request: Request,
+    owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
     """Sets Jay's preferred poetic register: 'auto' | 'hindi' | 'urdu'."""
-    assert_same_origin(request)
-    await asyncio.to_thread(require_owner, request)
+    req = await parse_model_after_auth(request, JayRegisterRequest)
     try:
         reg = jay_instance.set_register(req.register_mode)
         return {
@@ -2919,14 +3020,16 @@ async def api_jay_reset(request: Request):
         raise HTTPException(status_code=500, detail=redact_sensitive_text(e), headers=NO_STORE_HEADERS)
 
 @app.post("/api/rhythm/feedback")
-async def api_rhythm_feedback(req: RhythmFeedbackRequest, request: Request):
+async def api_rhythm_feedback(
+    request: Request,
+    owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
     """
     User reinforcement endpoint:
     - 'perfect': Reinforces the current cadence profile parameters.
     - 'retune': Nudges profile parameters towards deeper poetic dramatic cadence.
     """
-    assert_same_origin(request)
-    await asyncio.to_thread(require_owner, request)
+    req = await parse_model_after_auth(request, RhythmFeedbackRequest)
     try:
         updated = apply_user_cadence_feedback(req.voice_id, req.action)
         return {
@@ -2938,16 +3041,15 @@ async def api_rhythm_feedback(req: RhythmFeedbackRequest, request: Request):
         raise HTTPException(status_code=500, detail=redact_sensitive_text(e), headers=NO_STORE_HEADERS)
 
 @app.post("/api/export/reel")
-async def api_export_reel(req: ReelExportRequest, request: Request):
+async def api_export_reel(
+    request: Request,
+    creator: Dict[str, Any] = Depends(_dep_require_studio_auth),
+):
     """Exports a 1080x1920 24fps H.264/AAC MP4 Reel staged under caller's R2 user prefix."""
     from backend.reel_exporter import export_reel_mp4
 
-    assert_same_origin(request)
+    req = await parse_model_after_auth(request, ReelExportRequest)
     prod_enforced = is_production_auth_enforced()
-    if prod_enforced:
-        creator = await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
-    else:
-        creator = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=True)
 
     owner_uid = (creator or {}).get("profile_id") or None
     raw_audio_url = (req.audio_url or "").strip()

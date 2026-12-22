@@ -29,14 +29,13 @@
   const $ = (id) => document.getElementById(id);
 
   function getActivePoemText() {
-    const el = $("rawInput") || $("scriptInput") || $("shayariInput") || $("poetryInput");
+    const el = $("rawInput");
     return el ? String(el.value || "").trim() : "";
   }
 
   function getActiveEmotion() {
     if (typeof window.currentEmotion === "string" && window.currentEmotion) return window.currentEmotion;
-    const sel = $("emotionSelect");
-    return sel && sel.value ? sel.value : "neutral";
+    return "neutral";
   }
 
   function getActiveAudioUrl() {

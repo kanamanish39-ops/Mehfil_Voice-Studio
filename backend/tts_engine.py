@@ -633,11 +633,11 @@ def build_crisp_warmth_dsp_chain(
     micro_pitch_prefix = ""
     safe_pitch_hz = max(-6, min(6, int(round(float(pitch_hz or 0)))))
     if str(tts_engine or "").strip().lower() == "google-chirp3-hd" and safe_pitch_hz != 0:
-        sr = max(16000, int(sample_rate or 48000))
+        sr = 48000
         semitones = float(safe_pitch_hz) * 0.18
         ratio = 2.0 ** (semitones / 12.0)
         inv_ratio = 1.0 / ratio
-        micro_pitch_prefix = f"asetrate={sr}*{ratio:.6f},aresample={sr},atempo={inv_ratio:.6f},"
+        micro_pitch_prefix = f"aresample={sr},asetrate={sr}*{ratio:.6f},aresample={sr},atempo={inv_ratio:.6f},"
 
     chain = (
         f"{micro_pitch_prefix}"
@@ -669,10 +669,13 @@ def apply_universal_crisp_warmth_dsp(
     Returns `(processed_segment, voice_family, filter_chain)`.
     """
     eng_low = str(tts_engine or "").strip().lower()
-    target_sr = int(
-        sample_rate
-        or (48000 if (eng_low in ("google-chirp3-hd", "azure-f0") or int(getattr(segment, "frame_rate", 44100) or 44100) >= 48000) else 44100)
-    )
+    if eng_low in ("google-chirp3-hd", "azure-f0"):
+        target_sr = 48000
+    else:
+        target_sr = int(
+            sample_rate
+            or (48000 if int(getattr(segment, "frame_rate", 44100) or 44100) >= 48000 else 44100)
+        )
     family, filter_chain = build_crisp_warmth_dsp_chain(
         voice_meta,
         is_voice1=is_voice1,
@@ -681,7 +684,7 @@ def apply_universal_crisp_warmth_dsp(
         sample_rate=target_sr,
     )
     if len(segment) < 120:
-        return segment, family, filter_chain
+        return segment.set_frame_rate(target_sr).set_channels(1).set_sample_width(2), family, filter_chain
 
     ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
     try:
@@ -1889,6 +1892,7 @@ async def synthesize_shayari_pipeline(
     voice_role: Optional[str] = None,
     extra_voices: Optional[List[Dict[str, Any]]] = None,
     strict_provider: bool = False,
+    include_rhythm_critique: bool = False,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     100% Cloud Neural Shayari Recitation Pipeline:
@@ -2229,14 +2233,16 @@ async def synthesize_shayari_pipeline(
             unique_phonetics.append(fix)
     playback_meta["applied_phonetics"] = unique_phonetics
 
-    critique = await asyncio.to_thread(
-        analyze_poetic_rhythm,
-        audio_segment=assembled_speech,
-        full_text=full_script,
-        odd_segments=odd_segs,
-        even_segments=even_segs,
-    )
-    critique["pass_count"] = 1
+    critique: Optional[Dict[str, Any]] = None
+    if bool(include_rhythm_critique):
+        critique = await asyncio.to_thread(
+            analyze_poetic_rhythm,
+            audio_segment=assembled_speech,
+            full_text=full_script,
+            odd_segments=odd_segs,
+            even_segments=even_segs,
+        )
+        critique["pass_count"] = 1
 
     is_baseline_manual_knobs = (
         not is_sample
@@ -2263,9 +2269,10 @@ async def synthesize_shayari_pipeline(
             )
         jay_p = jay_instance.get_profile()
         learned_score = float(jay_p.get("style_profiles", {}).get(emotion_key, {}).get("confidence_score", 94.0))
-        critique["score"] = learned_score
-        critique["rhythm_score"] = learned_score
-        critique["flaws"] = [f"Jay Learned Cadence (Lvl {jay_p['level']}) locked"]
+        if critique is not None:
+            critique["score"] = learned_score
+            critique["rhythm_score"] = learned_score
+            critique["flaws"] = [f"Jay Learned Cadence (Lvl {jay_p['level']}) locked"]
         from backend.jay_scripts import detect_scripts
         detected_scripts = detect_scripts(full_script)
         playback_meta["detected_scripts"] = detected_scripts
@@ -2276,13 +2283,14 @@ async def synthesize_shayari_pipeline(
             "detected_scripts": detected_scripts,
             "confidence_score": learned_score
         }
-    elif not skip_self_learning and is_baseline_manual_knobs and float(critique.get("score", 0.0) or 0.0) >= 86.0:
+    elif critique is not None and not skip_self_learning and is_baseline_manual_knobs and float(critique.get("score", 0.0) or 0.0) >= 86.0:
         try:
             update_learned_profile_success(voice_key, current_profile, float(critique["score"]))
         except Exception:
             pass
 
-    playback_meta["rhythm_critique"] = critique
+    if critique is not None:
+        playback_meta["rhythm_critique"] = critique
 
     from backend.voice_profiles import apply_voice_profile_acoustic_signature
     is_cloned_voice = bool(is_cloned_req or using_local_indic)
@@ -2440,12 +2448,13 @@ async def synthesize_dual_voice_master(
     voice_role: Optional[str] = None,
     capture_dry_stem: bool = False,
     extra_voices: Optional[List[Dict[str, Any]]] = None,
+    include_rhythm_critique: bool = False,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Unified Intro Story + Shayari Seamless Audio Master Pipeline:
       1. Renders dry Intro Story track (storyteller cadence, soundscape='none', normalized to -16 LUFS).
-      2. Renders dry Poem track with user Mood/Tempo/Pronunciation/Pauses (soundscape='none', -16 LUFS).
-      3. Uses the single selected voice consistently across both Intro Story and Poem.
+      2. Renders dry Poem track with user Pitch/Tempo/Pronunciation/Pauses (soundscape='none', -16 LUFS).
+      3. Defaults Intro Story to poem_voice_key while preserving explicit intro_voice_key when supplied.
       4. Stitches [0.40s bright cover lead-in] + Intro Story + [handover_pause_ms silence] + Poem.
       5. Computes exact millisecond timeline from sample lengths (ZERO ffprobe) and mixes
          ONE continuous Soundscape across the combined master ending cleanly at -1.5 dBFS ceiling.
@@ -2453,9 +2462,8 @@ async def synthesize_dual_voice_master(
     from backend.processor import parse_into_recitation_units
     from backend.pronunciation_engine import apply_pronunciation_rules
 
-    unified_voice = str(poem_voice_key or "").strip() or str(intro_voice_key or "").strip() or "hi-IN-MadhurNeural"
-    v1_voice = unified_voice
-    poem_voice_key = unified_voice
+    poem_voice_key = str(poem_voice_key or "").strip() or str(intro_voice_key or "").strip() or "hi-IN-MadhurNeural"
+    v1_voice = str(intro_voice_key or "").strip() or poem_voice_key
 
     v1_info = resolve_voice_info(v1_voice, extra_voices=extra_voices)
     v2_info = resolve_voice_info(poem_voice_key, extra_voices=extra_voices)
@@ -2526,6 +2534,7 @@ async def synthesize_dual_voice_master(
         auto_emotional_flow=bool(auto_emotional_flow),
         voice_role="voice1_narrator",
         extra_voices=extra_voices,
+        include_rhythm_critique=False,
     )
 
     v2_coro = synthesize_shayari_pipeline(
@@ -2556,6 +2565,7 @@ async def synthesize_dual_voice_master(
         auto_emotional_flow=bool(auto_emotional_flow),
         voice_role=resolved_poem_role,
         extra_voices=extra_voices,
+        include_rhythm_critique=bool(include_rhythm_critique),
     )
 
     if local_sync_dual:

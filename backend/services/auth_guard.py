@@ -7,12 +7,15 @@ validation, and safe open-redirect sanitization across all FastAPI endpoints.
 
 from __future__ import annotations
 
+import json
 import os
 import re
-from typing import Any, Dict, Optional, Set, Tuple
+from typing import Any, Dict, Optional, Set, Tuple, Type, TypeVar
 from urllib.parse import urlparse
 
 from fastapi import HTTPException, Request
+
+_TModel = TypeVar("_TModel")
 
 NO_STORE_HEADERS: Dict[str, str] = {
     "Cache-Control": "no-store, no-cache, must-revalidate, private",
@@ -454,3 +457,22 @@ def require_kavya_access(
     allowed, status_code, detail = can_access_kavya_voice(request, creator=creator)
     if not allowed:
         raise HTTPException(status_code=status_code, detail=detail, headers=NO_STORE_HEADERS)
+
+
+async def parse_model_after_auth(request: Request, model_cls: Type[_TModel]) -> _TModel:
+    """Read JSON body and validate Pydantic model strictly AFTER auth/CSRF gates succeed."""
+    from pydantic import ValidationError
+
+    try:
+        raw_bytes = await request.body()
+        payload = json.loads(raw_bytes.decode("utf-8") if raw_bytes else "{}")
+    except Exception as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid JSON request body: {exc}",
+            headers=NO_STORE_HEADERS,
+        )
+    try:
+        return model_cls.model_validate(payload)
+    except ValidationError as ve:
+        raise HTTPException(status_code=422, detail=ve.errors(), headers=NO_STORE_HEADERS)

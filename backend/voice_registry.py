@@ -654,6 +654,66 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "badge": "LOCAL GPU • SVARA RASA",
         "tags": ["svara", "hinglish", "indian english", "multilingual", "local", "male", "poetic_pick"]
     },
+    "dhruv-indian-narrator": {
+        "name": "Dhruv (ध्रुव) — Intimate Poetic Narrator",
+        "short_name": "Dhruv",
+        "display_name": "Dhruv (ध्रुव) — Intimate Poetic Narrator",
+        "gender": "male",
+        "locale": "hi-IN",
+        "language": "Hindi",
+        "language_label": "Hindi • Urdu",
+        "languages": ["hindi", "urdu"],
+        "group": "Native Poetic Voices",
+        "persona": "Original intimate close-mic poetic narrator on native Edge-TTS (hi-IN-MadhurNeural, -4% rate, +2Hz, 560/1300ms waqfa)",
+        "timbre": "Intimate Poetic Narrator • 12 Emotions",
+        "timbre_profile": "poetic_tenor",
+        "pitch_guardrail": "bright",
+        "engine": "edge_tts",
+        "rate_offset": -4,
+        "pitch_offset": 2,
+        "base_rate": -4,
+        "base_pitch": 2,
+        "pitch_semitones": 0.0,
+        "waqfa_scale": 1.04,
+        "compiler": "hi_in_sahityik",
+        "poetic_score": 99,
+        "is_poetic_pick": True,
+        "preferred_actors": ["hi-IN-MadhurNeural"],
+        "synthesis_voice_id": "hi-IN-MadhurNeural",
+        "fallback_voice_id": "hi-IN-MadhurNeural",
+        "badge": "NEURAL • 12 EMOTIONS",
+        "tags": ["dhruv", "male", "crikk", "storyteller", "hindi", "urdu", "poetic_pick"],
+    },
+    "kabir-dramatic-narrator": {
+        "name": "Kabir (कबीर) — Deep Mushaira & Ghazal Narrator",
+        "short_name": "Kabir",
+        "display_name": "Kabir (कबीर) — Deep Mushaira & Ghazal Narrator",
+        "gender": "male",
+        "locale": "ur-PK",
+        "language": "Urdu",
+        "language_label": "Urdu • Hindi",
+        "languages": ["urdu", "hindi"],
+        "group": "Native Poetic Voices",
+        "persona": "Seasoned Mushaira Host using ur-PK-AsadNeural + calibrated Perso-Arabic Urdu script (-2% rate, -1Hz, crisp broadcast presence)",
+        "timbre": "Deep Classical Ghazal & Mushaira Narrator • 12 Emotions",
+        "timbre_profile": "dramatic_baritone",
+        "pitch_guardrail": "deep",
+        "engine": "edge_tts",
+        "rate_offset": -2,
+        "pitch_offset": -1,
+        "base_rate": -2,
+        "base_pitch": -1,
+        "pitch_semitones": -0.5,
+        "waqfa_scale": 1.08,
+        "compiler": "ur_script",
+        "poetic_score": 98,
+        "is_poetic_pick": True,
+        "preferred_actors": ["ur-PK-AsadNeural", "ur-IN-SalmanNeural"],
+        "synthesis_voice_id": "ur-PK-AsadNeural",
+        "fallback_voice_id": "ur-PK-AsadNeural",
+        "badge": "NEURAL • 12 EMOTIONS",
+        "tags": ["kabir", "male", "mushaira", "ghazal", "urdu", "hindi", "poetic_pick"],
+    },
     "svara-en-in-female": {
         "name": "Svara Hinglish (Female) — Indian Bilingual",
         "short_name": "Svara Hinglish F",
@@ -680,7 +740,67 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "fallback_voice_id": "English (Indian) (Female)",
         "badge": "LOCAL GPU • SVARA RASA",
         "tags": ["svara", "hinglish", "indian english", "multilingual", "local", "female", "poetic_pick"]
-    }
+    },
+    "dhruv-indian-narrator": {
+        "name": "Dhruv (ध्रुव) — Intimate Poetic Narrator",
+        "short_name": "Dhruv",
+        "display_name": "Dhruv (ध्रुव) — Intimate Poetic Narrator",
+        "gender": "male",
+        "locale": "hi-IN",
+        "language": "Hindi",
+        "language_label": "Hindi • Urdu",
+        "languages": ["hindi", "urdu"],
+        "group": "Native Poetic Voices",
+        "persona": "Original intimate close-mic poetic narrator on native Edge-TTS (hi-IN-MadhurNeural, -4% rate, +2Hz, 560/1300ms waqfa)",
+        "timbre": "Intimate Poetic Narrator • 12 Emotions",
+        "timbre_profile": "poetic_tenor",
+        "pitch_guardrail": "bright",
+        "engine": "edge_tts",
+        "rate_offset": -4,
+        "pitch_offset": 2,
+        "base_rate": -4,
+        "base_pitch": 2,
+        "pitch_semitones": 0.0,
+        "waqfa_scale": 1.04,
+        "compiler": "hi_in_sahityik",
+        "poetic_score": 99,
+        "is_poetic_pick": True,
+        "preferred_actors": ["hi-IN-MadhurNeural"],
+        "synthesis_voice_id": "hi-IN-MadhurNeural",
+        "fallback_voice_id": "hi-IN-MadhurNeural",
+        "badge": "NEURAL • 12 EMOTIONS",
+        "tags": ["dhruv", "male", "crikk", "storyteller", "hindi", "urdu", "poetic_pick"],
+    },
+    "kabir-dramatic-narrator": {
+        "name": "Kabir (कबीर) — Deep Mushaira & Ghazal Narrator",
+        "short_name": "Kabir",
+        "display_name": "Kabir (कबीर) — Deep Mushaira & Ghazal Narrator",
+        "gender": "male",
+        "locale": "ur-PK",
+        "language": "Urdu",
+        "language_label": "Urdu • Hindi",
+        "languages": ["urdu", "hindi"],
+        "group": "Native Poetic Voices",
+        "persona": "Seasoned Mushaira Host using ur-PK-AsadNeural + calibrated Perso-Arabic Urdu script (-2% rate, -1Hz, crisp broadcast presence)",
+        "timbre": "Deep Classical Ghazal & Mushaira Narrator • 12 Emotions",
+        "timbre_profile": "dramatic_baritone",
+        "pitch_guardrail": "deep",
+        "engine": "edge_tts",
+        "rate_offset": -2,
+        "pitch_offset": -1,
+        "base_rate": -2,
+        "base_pitch": -1,
+        "pitch_semitones": -0.5,
+        "waqfa_scale": 1.08,
+        "compiler": "ur_script",
+        "poetic_score": 98,
+        "is_poetic_pick": True,
+        "preferred_actors": ["ur-PK-AsadNeural", "ur-IN-SalmanNeural"],
+        "synthesis_voice_id": "ur-PK-AsadNeural",
+        "fallback_voice_id": "ur-PK-AsadNeural",
+        "badge": "NEURAL • 12 EMOTIONS",
+        "tags": ["kabir", "male", "mushaira", "ghazal", "urdu", "hindi", "poetic_pick"],
+    },
 }
 
 # Raw/redundant IDs hidden from duplicate card rendering while staying resolvable via LEGACY_VOICE_ALIASES
@@ -806,6 +926,8 @@ def normalize_voice_metadata(v: Dict[str, Any]) -> Dict[str, Any]:
         v["google_voice_name"] = cloud_map["google_voice_name"]
         v["azure_voice_name"] = cloud_map["azure_voice_name"]
         v["edge_fallback_voice_id"] = cloud_map["edge_voice_name"]
+        from backend.pitch_delivery import resolve_voice_pitch_guardrail
+        v["pitch_guardrail"] = resolve_voice_pitch_guardrail(v_id, v)
         return v
 
     if raw_lang in ("Hindi", "Urdu", "Hinglish"):
@@ -832,6 +954,8 @@ def normalize_voice_metadata(v: Dict[str, Any]) -> Dict[str, Any]:
     v["google_voice_name"] = cloud_map["google_voice_name"]
     v["azure_voice_name"] = cloud_map["azure_voice_name"]
     v["edge_fallback_voice_id"] = cloud_map["edge_voice_name"]
+    from backend.pitch_delivery import resolve_voice_pitch_guardrail
+    v["pitch_guardrail"] = resolve_voice_pitch_guardrail(v_id, v)
     return v
 
 def get_language_label(locale: str) -> str:
@@ -1112,6 +1236,21 @@ def is_cache_stale(cache_data: Dict[str, Any], max_age_hours: int = 24) -> bool:
 
 def save_voices_to_cache(data: Dict[str, Any]):
     """Persists Indian voice catalog to data/voices_cache.json atomically only if content changed."""
+    import sys
+
+    repo_cache_file = (DATA_DIR / "voices_cache.json").resolve()
+    try:
+        target_resolved = CACHE_FILE.resolve()
+    except Exception:
+        target_resolved = CACHE_FILE
+    # Never mutate the tracked repo data/voices_cache.json from test harnesses
+    if target_resolved == repo_cache_file and (
+        "unittest" in sys.modules
+        or bool(os.environ.get("PYTEST_CURRENT_TEST"))
+        or os.environ.get("MEHFIL_TESTING") == "1"
+    ):
+        return
+
     serializable = {
         "last_updated": data["last_updated"],
         "total_count": data["total_count"],

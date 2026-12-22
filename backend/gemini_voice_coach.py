@@ -34,7 +34,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import requests
 
-from backend.config import DATA_DIR, IS_READONLY_FS, PREVIEWS_DIR
+from backend.config import DATA_DIR, IS_READONLY_FS
 from backend.poetic_pronunciation_seed import POETIC_PRONUNCIATION_SEED, find_seed_entry
 from backend.pronunciation_engine import (
     CURATED_IZAFAT_RULES,
@@ -64,7 +64,6 @@ REPRESENTATIVE_VOICE_BY_GROUP: Dict[str, str] = {
 }
 
 PENDING_COACH_FILE = DATA_DIR / "gemini_coach_pending.json"
-COACH_PREVIEWS_DIR = PREVIEWS_DIR / "coach"
 
 _VALID_ERROR_TYPES = {
     "nuqta_missing",
@@ -915,17 +914,6 @@ def purge_noop_pending_fixes(*, pending_path: Optional[Path] = None) -> Dict[str
     return {"success": True, "before": before_cnt, "kept": len(kept), "removed": removed}
 
 
-def _save_preview_clip(audio_bytes: bytes, mime_type: str, prefix: str, *, save_previews: bool = True) -> str:
-    if not save_previews or not audio_bytes:
-        return ""
-    ext = "wav" if "wav" in (mime_type or "").lower() else "mp3"
-    fname = f"{prefix}_{uuid.uuid4().hex[:10]}.{ext}"
-    COACH_PREVIEWS_DIR.mkdir(parents=True, exist_ok=True)
-    target = COACH_PREVIEWS_DIR / fname
-    target.write_bytes(audio_bytes)
-    return f"/api/coach/preview/{fname}"
-
-
 async def async_audit_and_train_word_batch(
     words: Sequence[str],
     engine_group: str = "hi-IN",
@@ -1092,12 +1080,12 @@ async def async_audit_and_train_word_batch(
 
         if rnd == 1:
             raw_batch_sig = cur_sig
-            raw_preview_url = _save_preview_clip(audio_bytes, mime_type, "raw", save_previews=save_previews)
+            raw_preview_url = ""
         else:
             if len(remaining) < len(clean_words) and not (dry_run and judge_fn is None):
                 raw_sub_bytes, raw_sub_mime = await _synth_clip(remaining)
                 compare_raw_sig = _measure_audio_signature(raw_sub_bytes, raw_sub_mime)
-                raw_preview_url = _save_preview_clip(raw_sub_bytes, raw_sub_mime, "raw", save_previews=save_previews)
+                raw_preview_url = ""
             else:
                 compare_raw_sig = raw_batch_sig
 
@@ -1109,7 +1097,7 @@ async def async_audit_and_train_word_batch(
                     state_by_word[w]["suggested_override"] = w
                 break
 
-            coached_preview_url = _save_preview_clip(audio_bytes, mime_type, "coached", save_previews=save_previews)
+            coached_preview_url = ""
             delta_ms = int(cur_sig.get("dur_ms", 0)) - int(compare_raw_sig.get("dur_ms", 0))
             delta_rms = round(float(cur_sig.get("rms_dbfs", 0.0)) - float(compare_raw_sig.get("rms_dbfs", 0.0)), 2)
             for w in remaining:

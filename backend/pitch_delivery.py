@@ -127,6 +127,25 @@ BRIGHT_VOICE_IDS = frozenset({
 })
 
 
+# Warm / balanced voices (middle register — exposed via `balanced` in classify_voice_pitch_family and `warm` guardrail)
+BALANCED_VOICE_IDS = frozenset({
+    "hi-in-madhurneural",
+    "svara-hi-male",
+    "veena-maitri",
+    "veena-vinaya",
+    "en-in-prabhatneural",
+    "svara-en-in-male",
+    "arjun-clipchamp",
+})
+
+# Explicit pitch-family guardrail for all 21 studio voices ('deep' | 'warm' | 'bright')
+VOICE_PITCH_GUARDRAILS: Dict[str, str] = {
+    **{vid: "deep" for vid in ("jay-poetic-ai", "kabir-dramatic-narrator", "veena-agastya", "meera-classical", "ur-pk-uzmaneural", "en-in-neerjaneural")},
+    **{vid: "warm" for vid in ("hi-in-madhurneural", "svara-hi-male", "veena-maitri", "veena-vinaya", "en-in-prabhatneural", "svara-en-in-male")},
+    **{vid: "bright" for vid in ("hi-in-swaraneural", "veena-kavya", "svara-hi-female", "svara-en-in-female", "en-in-ananyaneural", "en-in-aaravneural", "ur-in-gulneural", "ur-in-salmanneural", "dhruv-indian-narrator")},
+}
+
+
 def clamp_pitch_hz(pitch_hz: Any, default: int = PITCH_DEFAULT_HZ) -> int:
     """Clamp pitch shift strictly into [-6, +6] Hz integer range."""
     try:
@@ -155,8 +174,17 @@ def classify_voice_pitch_family(
         return "deep"
     if vid in BRIGHT_VOICE_IDS:
         return "bright"
+    if vid in BALANCED_VOICE_IDS:
+        return "balanced"
 
     if isinstance(voice_meta, dict):
+        explicit_g = str(voice_meta.get("pitch_guardrail") or "").strip().lower()
+        if explicit_g == "deep":
+            return "deep"
+        if explicit_g == "bright":
+            return "bright"
+        if explicit_g in ("warm", "balanced"):
+            return "balanced"
         base_pitch = int(voice_meta.get("pitch_offset", voice_meta.get("base_pitch", 0)) or 0)
         if base_pitch <= -2:
             return "deep"
@@ -170,6 +198,18 @@ def classify_voice_pitch_family(
         if any(tok in tone_hint for tok in ("soprano", "bright", "youthful")):
             return "bright"
     return "balanced"
+
+
+def resolve_voice_pitch_guardrail(
+    voice_id: Optional[str] = None,
+    voice_meta: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Return explicit poetic pitch guardrail ('deep' | 'warm' | 'bright') for any studio voice."""
+    vid = str(voice_id or (voice_meta or {}).get("id") or "").strip().lower()
+    if vid in VOICE_PITCH_GUARDRAILS:
+        return VOICE_PITCH_GUARDRAILS[vid]
+    fam = classify_voice_pitch_family(voice_id=voice_id, voice_meta=voice_meta)
+    return "warm" if fam == "balanced" else fam
 
 
 def _resolve_pitch_zone(pitch_hz: int) -> Dict[str, Any]:
@@ -194,6 +234,7 @@ def get_pitch_delivery_profile(
     safe_pitch = clamp_pitch_hz(pitch_hz)
     zone = _resolve_pitch_zone(safe_pitch)
     voice_family = classify_voice_pitch_family(voice_id=voice_id, voice_meta=voice_meta)
+    pitch_guardrail = resolve_voice_pitch_guardrail(voice_id=voice_id, voice_meta=voice_meta)
 
     rec_tempo = float(zone["recommended_tempo"])
     sweet_lo, sweet_hi = float(zone["sweet_spot"][0]), float(zone["sweet_spot"][1])
@@ -223,6 +264,7 @@ def get_pitch_delivery_profile(
         "tempo": round(effective_tempo, 2),
         "tempo_matched": bool(tempo_matched),
         "voice_family": voice_family,
+        "pitch_guardrail": pitch_guardrail,
         "voice_family_note": voice_family_note,
         "dsp_trim": dsp_trim,
     }
@@ -252,4 +294,6 @@ def get_pitch_zones_catalog() -> Dict[str, Any]:
         ],
         "deep_voice_ids": sorted(DEEP_VOICE_IDS),
         "bright_voice_ids": sorted(BRIGHT_VOICE_IDS),
+        "balanced_voice_ids": sorted(BALANCED_VOICE_IDS),
+        "voice_pitch_guardrails": dict(VOICE_PITCH_GUARDRAILS),
     }
