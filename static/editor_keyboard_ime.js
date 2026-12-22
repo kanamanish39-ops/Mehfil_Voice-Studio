@@ -613,6 +613,7 @@
   let userLexicon = []; // [{ id, category, hinglish, hindi, writtenHindi, urdu, spokenHindi, perVoiceOverrides, pronunciationTaught, aliases, count, learned, updatedAt }]
   let currentPredictions = [];
   let currentWordCtx = null; // { el, start, end, word, contextSnippet, lineIdx, wordIdx, lang }
+  let lastVerifiedAudition = null; // Populated when user hears a word via Listen / chip 🔊 play cleanly
   let crossSyncDebounce = null;
 
   // =========================================================================
@@ -2475,6 +2476,107 @@
     }, 180);
   }
 
+  function _matchesVerifiedAudition(aud, ctx) {
+    if (!aud || !ctx || !ctx.word) return false;
+    const sc = resolvePredictionTargetScript(ctx);
+    return _sameNormalizedBaseWord(aud.word || aud.display_word, ctx.word, sc) ||
+      _sameNormalizedBaseWord(aud.display_word || aud.word, ctx.word, sc);
+  }
+
+  function _updateAddTtsButtonUi(ctx) {
+    const btn = $("rewriteAddTtsBtn");
+    if (!btn) return;
+    if (!ctx || !ctx.word || !_matchesVerifiedAudition(lastVerifiedAudition, ctx)) {
+      btn.classList.add("hidden");
+      btn.classList.remove("is-saved");
+      btn.disabled = false;
+      return;
+    }
+    const targetScript = resolvePredictionTargetScript(ctx);
+    const savedSpoken = ctx.dictSource === "trained_tts"
+      ? _pickSpokenForVoiceOrScript(ctx.dictPayload, targetScript, lastVerifiedAudition.voice_id || _getActiveStudioVoiceId())
+      : "";
+    const sameSaved = Boolean(
+      lastVerifiedAudition.saved ||
+      (ctx.dictSource === "trained_tts" &&
+        lastVerifiedAudition.spoken_used &&
+        savedSpoken &&
+        String(savedSpoken).normalize("NFC").trim() === String(lastVerifiedAudition.spoken_used).normalize("NFC").trim())
+    );
+    btn.classList.remove("hidden");
+    btn.classList.toggle("is-saved", sameSaved);
+    btn.disabled = sameSaved;
+    if (sameSaved) {
+      btn.textContent = "✓ In TTS Dict";
+      btn.title = "Already saved with this verified pronunciation in your TTS Dictionary";
+    } else {
+      btn.textContent = "＋ Add to TTS Dict";
+      btn.title = `Save "${lastVerifiedAudition.display_word || ctx.word}" spoken pronunciation to TTS Dictionary`;
+    }
+  }
+
+  function _commitWordToTtsDictionary({ word, display_word, script, ipa = "", spoken_hi = "", spoken_ur = "", spoken_en = "", onSaved = null }) {
+    const disp = String(display_word || word || "").trim();
+    if (!disp) return;
+    const effHi = String(spoken_hi || disp).trim();
+    _invalidateClientDictCache();
+    const nextCacheKey = `${disp.toLowerCase()}|${script}`;
+    _setClientDictCache(nextCacheKey, {
+      success: true,
+      found: true,
+      source: "trained_tts",
+      word: disp,
+      display_word: disp,
+      meaning_cue: "",
+      meaning: "",
+      ipa: String(ipa || ""),
+      spoken_hi: effHi,
+      spoken_ur: String(spoken_ur || ""),
+      spoken_en: String(spoken_en || ""),
+      overrides: { "hi-IN": effHi, "ur-PK": String(spoken_ur || ""), "en-IN": String(spoken_en || "") },
+      suggestions: [{
+        display_word: disp,
+        ipa: String(ipa || ""),
+        meaning: "",
+        spoken_hi: effHi,
+        spoken_ur: String(spoken_ur || ""),
+        spoken_en: String(spoken_en || ""),
+        source: "trained_tts",
+        source_label: "Saved",
+      }],
+    });
+    try {
+      fetch("/api/rewrite/apply", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          word: String(word || disp).trim(),
+          display_word: disp,
+          script,
+          ipa: String(ipa || ""),
+          spoken_hi: effHi,
+          spoken_ur: String(spoken_ur || ""),
+          spoken_en: String(spoken_en || ""),
+          meaning: "",
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data && data.success) {
+            if (Array.isArray(data.lexicon_entries) && window.MehfilPronunciationEngine?.mergeSyncedEntries) {
+              window.MehfilPronunciationEngine.mergeSyncedEntries(data.lexicon_entries);
+            }
+            if (typeof onSaved === "function") onSaved(data);
+            if (typeof window.showFavToast === "function") {
+              window.showFavToast(data.message || "Saved to TTS dictionary for all voices", true);
+            }
+          }
+        })
+        .catch(() => {});
+    } catch {}
+  }
+
   function applyPrediction(index) {
     const pick = currentPredictions[index];
     const ctx = currentWordCtx;
@@ -2517,71 +2619,21 @@
 
     // Automatic Scoped Write-Back to TTS Dictionary (`POST /api/rewrite/apply`)
     const samePickAsRepl = _sameNormalizedBaseWord(pick.display_word || pick.text, replacement, expectedScript);
-    const pickCue = samePickAsRepl ? String(pick.meaning_cue || pick.meaning || "").trim() : "";
     const sameDictPayload = _sameNormalizedBaseWord(ctx.dictPayload?.display_word || "", replacement, expectedScript);
     const syncedHi = String(pick.spoken_hi || pick.overrides?.["hi-IN"] || pick.triplet?.spokenHindi || (sameDictPayload ? ctx.dictPayload?.spoken_hi : "") || replacement).trim();
     const syncedUr = String(pick.spoken_ur || pick.overrides?.["ur-PK"] || pick.triplet?.urdu || (sameDictPayload ? ctx.dictPayload?.spoken_ur : "") || "").trim();
     const syncedEn = String(pick.spoken_en || pick.overrides?.["en-IN"] || pick.triplet?.hinglish || (sameDictPayload ? ctx.dictPayload?.spoken_en : "") || "").trim();
     const syncedIpa = String(pick.ipa || (sameDictPayload ? ctx.dictPayload?.ipa : "") || "").trim();
-    const syncedCue = pickCue || (isSameWordRewrite ? String(ctx.dictMeaning || "").trim() : "");
 
-    _invalidateClientDictCache();
-    const nextCacheKey = `${replacement.trim().toLowerCase()}|${expectedScript}`;
-    _setClientDictCache(nextCacheKey, {
-      success: true,
-      found: true,
-      source: "trained_tts",
-      word: replacement,
+    _commitWordToTtsDictionary({
+      word: isSameWordRewrite ? ctx.word : replacement,
       display_word: replacement,
-      meaning_cue: syncedCue,
-      meaning: syncedCue,
+      script: expectedScript,
       ipa: syncedIpa,
       spoken_hi: syncedHi,
       spoken_ur: syncedUr,
       spoken_en: syncedEn,
-      overrides: { "hi-IN": syncedHi, "ur-PK": syncedUr, "en-IN": syncedEn },
-      suggestions: [{
-        display_word: replacement,
-        ipa: syncedIpa,
-        meaning: syncedCue,
-        spoken_hi: syncedHi,
-        spoken_ur: syncedUr,
-        spoken_en: syncedEn,
-        source: "trained_tts",
-        source_label: "Saved",
-      }],
     });
-
-    try {
-      const applyPayload = {
-        word: isSameWordRewrite ? ctx.word : replacement,
-        display_word: replacement,
-        script: expectedScript,
-        ipa: syncedIpa,
-        spoken_hi: syncedHi,
-        spoken_ur: syncedUr,
-        spoken_en: syncedEn,
-        meaning: syncedCue,
-      };
-      fetch("/api/rewrite/apply", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(applyPayload),
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (data && data.success) {
-            if (Array.isArray(data.lexicon_entries) && window.MehfilPronunciationEngine?.mergeSyncedEntries) {
-              window.MehfilPronunciationEngine.mergeSyncedEntries(data.lexicon_entries);
-            }
-            if (typeof window.showFavToast === "function") {
-              window.showFavToast(data.message || "Rewritten & saved to TTS dictionary", true);
-            }
-          }
-        })
-        .catch(() => {});
-    } catch {}
 
     announceStatus(`Replaced ${ctx.word} with ${replacement}`);
     refreshPredictionsForEditor(el);
@@ -2668,7 +2720,9 @@
         badge.classList.remove("is-correct");
       }
       if (actions) actions.classList.add("is-idle");
+      lastVerifiedAudition = null;
       _updateSpokenHintUi(null);
+      _updateAddTtsButtonUi(null);
       if (hint) {
         hint.textContent = "Click or select a word to Rewrite or listen";
         hint.classList.remove("hidden");
@@ -2682,14 +2736,10 @@
     }
 
     currentWordCtx = ctx;
-    currentPredictions = predictions || [];
-    const meaningNote = $("rewriteMeaningNote");
-    if (meaningNote) {
-      // Keep inline Rewrite bar free of confusing Wiktionary glosses beside Listen;
-      // curated meanings remain available cleanly in chip hover tooltips.
-      meaningNote.textContent = "";
-      meaningNote.classList.add("hidden");
+    if (!_matchesVerifiedAudition(lastVerifiedAudition, ctx)) {
+      lastVerifiedAudition = null;
     }
+    currentPredictions = predictions || [];
     if (hint) {
       if (currentPredictions.length === 0 && !ctx.dictMiss) {
         hint.textContent = ctx.isSpellingCorrect ? "✓ Spelling looks correct" : "Checking dictionary…";
@@ -2705,6 +2755,7 @@
     }
     if (actions) actions.classList.remove("hidden", "is-idle");
     _updateSpokenHintUi(ctx);
+    _updateAddTtsButtonUi(ctx);
     clearList();
 
     currentPredictions.forEach((cand, idx) => {
@@ -2716,8 +2767,7 @@
       const wordBtn = document.createElement("button");
       wordBtn.type = "button";
       wordBtn.className = `predict-chip-word ${isUrdu ? "urdu-font" : "poetry-font"}`;
-      const cueMeta = [cand.meaning_cue || cand.meaning || "", cand.ipa ? `/${cand.ipa}/` : ""].filter(Boolean).join(" · ");
-      wordBtn.title = `Rewrite as "${cand.text}"${cueMeta ? ` (${cueMeta})` : ""}${idx < 5 ? ` (Alt+${idx + 1})` : ""}`;
+      wordBtn.title = `Rewrite as "${cand.text}"${cand.ipa ? ` (/${cand.ipa}/)` : ""}${idx < 5 ? ` (Alt+${idx + 1})` : ""}`;
       const wordSpan = document.createElement("span");
       wordSpan.textContent = cand.text;
       const srcLabel = _formatSourceBadgeLabel(cand.sourceLabel || cand.source, cand.tag || "Dict");
@@ -3067,6 +3117,58 @@
       setRewriteEnabled(!rewriteEnabled);
     });
 
+    $("rewriteAddTtsBtn")?.addEventListener("mousedown", (e) => e.preventDefault());
+    $("rewriteAddTtsBtn")?.addEventListener("click", () => {
+      if (!currentWordCtx || !lastVerifiedAudition || !_matchesVerifiedAudition(lastVerifiedAudition, currentWordCtx)) return;
+      const targetScript = resolvePredictionTargetScript(currentWordCtx);
+      const disp = String(lastVerifiedAudition.display_word || currentWordCtx.word || "").trim();
+      const baseSpoken = String(lastVerifiedAudition.spoken_used || "").trim();
+      const lp = currentWordCtx.dictPayload || {};
+      const spHi = String(lastVerifiedAudition.spoken_hi || lp.spoken_hi || (targetScript === "hindi" ? (baseSpoken || disp) : disp)).trim();
+      const spUr = String(lastVerifiedAudition.spoken_ur || lp.spoken_ur || (targetScript === "urdu" ? (baseSpoken || disp) : "")).trim();
+      const spEn = String(lastVerifiedAudition.spoken_en || lp.spoken_en || (targetScript === "hinglish" ? (baseSpoken || disp) : "")).trim();
+      lastVerifiedAudition = { ...lastVerifiedAudition, saved: true };
+      currentWordCtx.dictSource = "trained_tts";
+      currentWordCtx.dictPayload = {
+        ...lp,
+        display_word: disp,
+        spoken_hi: spHi,
+        spoken_ur: spUr,
+        spoken_en: spEn,
+        ipa: lastVerifiedAudition.ipa || lp.ipa || "",
+      };
+      _updateAddTtsButtonUi(currentWordCtx);
+      _commitWordToTtsDictionary({
+        word: disp,
+        display_word: disp,
+        script: targetScript,
+        ipa: lastVerifiedAudition.ipa || lp.ipa || "",
+        spoken_hi: spHi,
+        spoken_ur: spUr,
+        spoken_en: spEn,
+        onSaved: () => refreshPredictionsForEditor(currentWordCtx?.el || getActiveEditor()),
+      });
+    });
+
+    document.addEventListener("mehfil:audition-played", (ev) => {
+      const det = ev && ev.detail;
+      if (!det || (!det.word && !det.display_word)) return;
+      lastVerifiedAudition = { ...det, saved: false };
+      if (currentWordCtx && _matchesVerifiedAudition(lastVerifiedAudition, currentWordCtx)) {
+        const existingLp = currentWordCtx.dictPayload || {};
+        currentWordCtx.dictPayload = {
+          ...existingLp,
+          display_word: det.display_word || existingLp.display_word || currentWordCtx.word,
+          spoken_hi: det.spoken_hi || existingLp.spoken_hi || "",
+          spoken_ur: det.spoken_ur || existingLp.spoken_ur || "",
+          spoken_en: det.spoken_en || existingLp.spoken_en || "",
+          ipa: det.ipa || existingLp.ipa || "",
+        };
+        _updateSpokenHintUi(currentWordCtx);
+        _updateAddTtsButtonUi(currentWordCtx);
+      }
+    });
+
     $("virtualKbToggleBtn")?.addEventListener("click", () => {
       const dock = $("virtualKeyboardDock");
       const openNow = dock ? dock.classList.contains("hidden") : false;
@@ -3135,6 +3237,7 @@
       spoken_hi: payload?.spoken_hi || "",
       spoken_ur: payload?.spoken_ur || "",
       spoken_en: payload?.spoken_en || "",
+      ipa: payload?.ipa || "",
       display_word: payload?.display_word || currentWordCtx.word,
       meaning_cue: payload?.meaning_cue || currentWordCtx.dictMeaning || "",
     };

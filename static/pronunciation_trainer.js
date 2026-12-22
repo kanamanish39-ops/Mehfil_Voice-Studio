@@ -795,6 +795,7 @@
     pronunciationMode = null,
     rawBaseline = false,
     literalSpelling = false,
+    candidateMeta = null,
   }) {
     const word = nfc(displayWord);
     const vid = voiceId || getSelectedVoiceId();
@@ -878,6 +879,25 @@
       }
       await player.play();
 
+      const spokenFinal = nfc(spokenToTest || data.spoken || word);
+      const detScript = isUrduVoice(vid) || isUrduScript(word) ? "urdu" : (isEnglishVoice(vid) || isLatinOnly(word) ? "hinglish" : "hindi");
+      try {
+        document.dispatchEvent(new CustomEvent("mehfil:audition-played", {
+          detail: {
+            word: word || spokenToTest,
+            display_word: nfc(candidateMeta?.display_word || candidateMeta?.text || word || spokenToTest),
+            spoken_used: spokenFinal,
+            spoken_hi: nfc(candidateMeta?.spoken_hi || candidateMeta?.triplet?.spokenHindi || (detScript === "hindi" ? spokenFinal : "")),
+            spoken_ur: nfc(candidateMeta?.spoken_ur || candidateMeta?.triplet?.urdu || (detScript === "urdu" ? spokenFinal : "")),
+            spoken_en: nfc(candidateMeta?.spoken_en || candidateMeta?.triplet?.hinglish || (detScript === "hinglish" ? spokenFinal : "")),
+            ipa: String(candidateMeta?.ipa || ""),
+            script: detScript,
+            voice_id: vid,
+            tts_engine: data.tts_engine || "",
+          },
+        }));
+      } catch {}
+
       const labelText = toastLabel || word || spokenToTest;
       const speedDisp = `${Number(data.speed_applied ?? speed).toFixed(2)}x`;
       const live = $("editorImeLiveStatus");
@@ -923,6 +943,7 @@
           chipEl,
           buttonEl,
           toastLabel: candText,
+          candidateMeta: candidate,
         });
       }
     }
@@ -936,6 +957,7 @@
       chipEl,
       buttonEl,
       toastLabel: candText,
+      candidateMeta: (candidate && typeof candidate === "object") ? candidate : null,
     });
   }
 
@@ -1008,6 +1030,22 @@
           dictAudioPlayer.pause();
           dictAudioPlayer.src = data.audio_data_url;
           await dictAudioPlayer.play();
+          try {
+            document.dispatchEvent(new CustomEvent("mehfil:audition-played", {
+              detail: {
+                word: lp.word || ctx.word,
+                display_word: data.display_word || lp.display_word || ctx.word,
+                spoken_used: data.spoken_used || lp.spoken_override || "",
+                spoken_hi: data.spoken_hi || lp.spoken_hi || "",
+                spoken_ur: data.spoken_ur || lp.spoken_ur || "",
+                spoken_en: data.spoken_en || lp.spoken_en || "",
+                ipa: String(lp.ipa || ""),
+                script: scriptMode,
+                voice_id: activeVoiceId,
+                tts_engine: data.tts_engine || "",
+              },
+            }));
+          } catch {}
         } catch (err) {
           if (typeof window.showErrorToast === "function") {
             window.showErrorToast(err?.message || "Could not play dictionary pronunciation.");

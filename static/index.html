@@ -24,7 +24,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=20.0">
+  <link rel="stylesheet" href="/static/style.css?v=20.1">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -200,11 +200,14 @@
           <div id="rewriteSuggestionBar" class="predict-bar hidden" role="region" aria-label="Rewrite and Word Listen Bar">
             <div id="rewritePinnedStrip" class="predict-pinned-strip">
               <span id="rewriteActiveWordBadge" class="predict-word-badge is-idle">Word: —</span>
-              <div id="rewriteWordActions" class="predict-word-actions is-idle" role="group" aria-label="Active word listen control">
+              <div id="rewriteWordActions" class="predict-word-actions is-idle" role="group" aria-label="Active word listen and TTS dictionary controls">
                 <button type="button" id="rewriteListenBtn" class="predict-act-btn" title="Hear how the active voice agent pronounces the selected word">
                   <span aria-hidden="true">🔊</span><span>Listen</span>
                 </button>
                 <span id="rewriteSpokenHint" class="predict-spoken-hint hidden"></span>
+                <button type="button" id="rewriteAddTtsBtn" class="predict-act-btn predict-add-tts-btn hidden" title="Save verified spoken pronunciation to your TTS Dictionary">
+                  <span aria-hidden="true">＋</span><span>Add to TTS Dict</span>
+                </button>
               </div>
             </div>
 
@@ -212,7 +215,6 @@
               <button type="button" id="rewriteScrollLeftBtn" aria-label="Scroll Rewrite options left" class="predict-scroll-arrow hidden">‹</button>
               <div id="rewriteScrollRail" class="predict-scroll-rail">
                 <span id="rewriteEmptyHint" class="predict-empty-hint">Click or select a word to Rewrite or listen</span>
-                <span id="rewriteMeaningNote" class="predict-meaning-note hidden"></span>
                 <div id="rewriteChipList" class="predict-chip-list" role="group" aria-label="Scrollable Rewrite spelling and pronunciation options"></div>
               </div>
               <button type="button" id="rewriteScrollRightBtn" aria-label="Scroll Rewrite options right" class="predict-scroll-arrow hidden">›</button>
@@ -1500,8 +1502,8 @@
   <script defer src="/static/voice_clone_studio.js?v=2.0"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
-  <script defer src="/static/editor_keyboard_ime.js?v=5.2"></script>
-  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.1"></script>
+  <script defer src="/static/editor_keyboard_ime.js?v=5.3"></script>
+  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.2"></script>
   <script defer fetchpriority="low" src="/static/publish_ui.js?v=5.0"></script>
 </body>
 </html>

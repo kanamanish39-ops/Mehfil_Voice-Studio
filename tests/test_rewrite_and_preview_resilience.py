@@ -204,9 +204,10 @@ const docStub = {
 // Seed required Rewrite & Voice DOM elements
 ['rawInput', 'convertedHindiText', 'convertedUrduText', 'convertedHinglishText',
  'rewriteSuggestionBar', 'rewriteChipList', 'rewriteActiveWordBadge',
- 'rewriteWordActions', 'rewriteEmptyHint', 'rewriteSpokenHint', 'rewriteToggleBtn',
+ 'rewriteWordActions', 'rewriteEmptyHint', 'rewriteSpokenHint', 'rewriteAddTtsBtn', 'rewriteToggleBtn',
  'scriptModeBtnHindi', 'scriptModeBtnUrdu', 'scriptModeBtnHinglish',
  'rewriteListenBtn', 'voiceQuickSelect'].forEach((id) => docStub.getElementById(id));
+docStub.getElementById('rewriteAddTtsBtn').classList.add('hidden');
 
 docStub.getElementById('scriptModeBtnHindi').setAttribute('aria-pressed', 'true');
 const vSel = docStub.getElementById('voiceQuickSelect');
@@ -288,6 +289,24 @@ const winStub = {
       try { capturedApplyPayloads.push(JSON.parse(opts.body || '{}')); } catch {}
       return { ok: true, status: 200, json: async () => ({ success: true, lexicon_entries: [] }) };
     }
+    if (u.pathname === '/api/dictionary/listen') {
+      let body = {};
+      try { body = JSON.parse(opts.body || '{}'); } catch {}
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          word: body.word || '',
+          display_word: body.display_word || body.word || '',
+          spoken_used: body.spoken_override || body.spoken_hi || body.word || '',
+          spoken_hi: body.spoken_hi || body.spoken_override || body.word || '',
+          spoken_ur: body.spoken_ur || '',
+          spoken_en: body.spoken_en || '',
+          audio_data_url: 'data:audio/mpeg;base64,AA==',
+        }),
+      };
+    }
     return { ok: true, status: 200, json: async () => ({ success: true, audio_data_url: 'data:audio/mpeg;base64,AA==' }) };
   },
   URL,
@@ -298,7 +317,7 @@ const winStub = {
   AbortController,
   TextEncoder,
   TextDecoder,
-  Audio: function Audio(){ this.play = async () => {}; this.pause = () => {}; this.load = () => {}; },
+  Audio: function Audio(){ this.play = async () => {}; this.pause = () => {}; this.load = () => {}; this.setAttribute = () => {}; this.getAttribute = () => null; },
   CustomEvent: function(n, o){ this.type = n; this.detail = o && o.detail; },
   Event: function(n){ this.type = n; },
   matchMedia: () => ({ matches: false, addEventListener(){} }),
@@ -358,7 +377,7 @@ async function flushTimers() {
     assert(listenPayload && listenPayload.word === tc.word, `Unexpected listenPayload for ${tc.word}`);
   }
 
-  // Known correct word `ग़ज़ल` must NEVER surface unrelated edit-distance chips like `गुल` or inline `#rewriteMeaningNote`
+  // Known correct word `ग़ज़ल` must NEVER surface unrelated edit-distance chips like `गुल` or any meaning note/tooltip
   ['scriptModeBtnHindi', 'scriptModeBtnUrdu', 'scriptModeBtnHinglish'].forEach((bid) => {
     docStub.getElementById(bid).setAttribute('aria-pressed', bid === 'scriptModeBtnHindi' ? 'true' : 'false');
   });
@@ -369,10 +388,10 @@ async function flushTimers() {
   ghEd.focus();
   ghEd.dispatch('click');
   await flushTimers();
-  const ghChips = chipList.querySelectorAll('.predict-chip-word').map((b) => b.textContent);
+  const ghChipBtns = chipList.querySelectorAll('.predict-chip-word');
+  const ghChips = ghChipBtns.map((b) => b.textContent);
   assert(!ghChips.some((txt) => txt.includes('गुल')), `Unexpected unrelated fuzzy chip गुल for ग़ज़ल: ${JSON.stringify(ghChips)}`);
-  const meaningEl = docStub.getElementById('rewriteMeaningNote');
-  assert(meaningEl.classList.contains('hidden') && !meaningEl.textContent, `Expected #rewriteMeaningNote hidden next to Listen, got ${meaningEl.textContent}`);
+  assert(!ghChipBtns.some((b) => String(b.title || '').includes('classical rhyming love poem')), `Unexpected meaning cue in tooltip: ${JSON.stringify(ghChipBtns.map((b) => b.title))}`);
 
   // Prefix `ग़ज़` ("measure of length...") -> clicking `ग़ज़ल` chip MUST NOT save `ग़ज़` or yard meaning onto `ग़ज़ल`
   ghEd.value = 'ग़ज़';
@@ -388,6 +407,26 @@ async function flushTimers() {
   const lastApply = capturedApplyPayloads[capturedApplyPayloads.length - 1];
   assert(lastApply && lastApply.word === 'ग़ज़ल' && lastApply.display_word === 'ग़ज़ल', `Prefix polluted apply word: ${JSON.stringify(lastApply)}`);
   assert(!String(lastApply.meaning || '').includes('measure of length'), `Stale prefix meaning leaked into apply: ${JSON.stringify(lastApply)}`);
+
+  // Verified Add-to-TTS-Dict workflow: hidden before Listen, visible as `＋ Add to TTS Dict` after Listen plays cleanly, saves on click
+  ghEd.value = 'ज़माना';
+  ghEd.selectionStart = 0;
+  ghEd.selectionEnd = ghEd.value.length;
+  ghEd.focus();
+  ghEd.dispatch('click');
+  await flushTimers();
+  const addTtsBtn = docStub.getElementById('rewriteAddTtsBtn');
+  assert(addTtsBtn.classList.contains('hidden'), 'Expected #rewriteAddTtsBtn hidden before listening');
+  docStub.getElementById('rewriteListenBtn').dispatch('click');
+  for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+  assert(!addTtsBtn.classList.contains('hidden'), 'Expected #rewriteAddTtsBtn visible right after Listen speaks cleanly');
+  assert(addTtsBtn.textContent.includes('Add to TTS Dict'), `Unexpected Add to TTS Dict label: ${addTtsBtn.textContent}`);
+  const beforeLen = capturedApplyPayloads.length;
+  addTtsBtn.dispatch('click');
+  for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+  assert(capturedApplyPayloads.length === beforeLen + 1, 'Clicking #rewriteAddTtsBtn must post /api/rewrite/apply');
+  assert(capturedApplyPayloads[capturedApplyPayloads.length - 1].meaning === '', 'Meaning cue should be omitted on Add to TTS Dict');
+  assert(addTtsBtn.textContent.includes('In TTS Dict') && addTtsBtn.disabled === true, `Expected saved state after click, got ${addTtsBtn.textContent}`);
 
   // Exercise VALID_TTS_MODES path in pronunciation_trainer.js (must throw zero ReferenceError)
   const pronRes = ctx.MehfilPronunciationEngine.applyPronunciationRules('ज़माना', 'hi-IN-MadhurNeural', null, { forcedMode: 'syllable_break' });
@@ -413,6 +452,9 @@ async function flushTimers() {
             f"Node execution failed (rc={proc.returncode}):\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
         )
         self.assertIn("NODE_REWRITE_OK", proc.stdout)
+        index_html = (ROOT_DIR / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("rewriteMeaningNote", index_html)
+        self.assertIn("rewriteAddTtsBtn", index_html)
 
     def test_build_tts_store_entry_blocks_same_script_prefix_aliases(self):
         from backend.services.rewrite_dictionary import _build_tts_store_entry
