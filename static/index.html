@@ -24,7 +24,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=20.1">
+  <link rel="stylesheet" href="/static/style.css?v=20.2">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -55,18 +55,18 @@
     <div class="max-w-[1140px] mx-auto mehfil-header-row">
 
       <!-- Left: Circular Official Mehfil Logo + Italic Serif Brand + Tagline + Studio / Voices Tabs -->
-      <div class="flex items-center gap-2 sm:gap-3.5 min-w-0">
-        <button type="button" onclick="setStudioNavView('studio')" class="flex items-center gap-2 sm:gap-3 text-left cursor-pointer min-w-0" title="Mehfil Voice Studio">
+      <div class="flex items-center gap-2 sm:gap-3.5 shrink-0 max-w-full">
+        <button type="button" onclick="setStudioNavView('studio')" class="flex items-center gap-2 sm:gap-3 text-left cursor-pointer shrink-0" title="Mehfil Voice Studio">
           <img src="/static/images/mehfil-logo.png" alt="Mehfil Voice Studio logo" width="46" height="46" class="mehfil-logo-ring shrink-0">
-          <span class="mehfil-brand-stack min-w-0">
-            <h1 class="font-serif-brand italic font-bold text-[15px] sm:text-2xl tracking-tight text-[#2B1B11] leading-none truncate">
+          <span class="mehfil-brand-stack">
+            <h1 class="font-serif-brand italic font-bold text-[15px] sm:text-2xl tracking-tight text-[#2B1B11] leading-none whitespace-nowrap">
               Mehfil Voice Studio
             </h1>
             <span class="mehfil-brand-tagline">Voice to Verse (V2V)</span>
           </span>
         </button>
 
-        <nav aria-label="Primary Studio Navigation" class="hidden sm:flex items-center gap-2 md:gap-4 pl-3 md:pl-5 ml-1 border-l border-[#BE9763]/70">
+        <nav aria-label="Primary Studio Navigation" class="hidden sm:flex items-center gap-2 md:gap-4 pl-3 md:pl-5 ml-1 border-l border-[#BE9763]/70 shrink-0 whitespace-nowrap">
           <button type="button" id="navTabStudio" onclick="setStudioNavView('studio')" data-i18n="navStudio" class="nav-tab-btn is-active">
             Studio
           </button>
@@ -76,7 +76,7 @@
         </nav>
       </div>
 
-      <!-- Right: Compact EN | हिंदी Toggle + ☆ Saved + Sign in + Clear + Publish -->
+      <!-- Right: Compact EN | हिंदी Toggle + ☆ Saved + Sign in + Publish -->
       <span id="voiceCountBadge" class="sr-only">Synced • 21 Voices</span>
       <div class="mehfil-header-actions shrink-0">
 
@@ -99,36 +99,6 @@
           class="hidden sm:inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-xl border border-[#C49B63] bg-[#FFFDF8]/85 hover:bg-[#FAF1DF] text-[#2B1B11] font-mono text-[11px] font-semibold transition whitespace-nowrap shrink-0">
           <span id="headerAuthLabel">Sign in</span>
         </a>
-
-        <div id="ownerHeaderControls" class="hidden owner-header-controls">
-          <div class="relative">
-            <button type="button" id="ownerEngineStatusBtn" onclick="toggleOwnerQuotaPopover()" aria-expanded="false" aria-controls="ownerQuotaPopover" title="Live Cloud TTS Engine &amp; Quota Status"
-              class="owner-engine-pill">
-              <span id="ownerEngineStatusLabel">Engine: Cloud Ready</span>
-            </button>
-            <div id="ownerQuotaPopover" class="hidden owner-quota-popover" role="region" aria-label="Monthly Cloud TTS Quota">
-              <div class="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-[var(--border-hairline)]">
-                <span class="text-[11px] font-mono font-bold uppercase tracking-wider">Cloud TTS Quota</span>
-                <span id="ownerQuotaMonthTag" class="text-[10px] font-mono text-[var(--studio-muted)]">—</span>
-              </div>
-              <div id="ownerQuotaList" class="space-y-1.5 text-[11px] font-mono">Loading…</div>
-              <div class="pt-2 mt-2 border-t border-[var(--border-hairline)] flex items-center justify-end">
-                <button type="button" id="ownerPopoverKeysBtn" onclick="openOwnerSettingsModal()"
-                  class="owner-trainer-secondary w-full text-center">
-                  🔐 API Keys &amp; Quotas
-                </button>
-              </div>
-            </div>
-          </div>
-          <button type="button" id="ownerOpenSettingsBtn" onclick="openOwnerSettingsModal()" title="Owner API Keys &amp; Monthly Quota Settings"
-            class="owner-trainer-trigger-btn">
-            <span>🔐</span><span class="hidden sm:inline"> API Keys &amp; Quotas</span><span class="sm:hidden"> Keys</span>
-          </button>
-          <button type="button" id="ownerOpenTrainerBtn" onclick="openOwnerPronTrainer()" title="Owner Pronunciation Dictionary Trainer"
-            class="owner-trainer-trigger-btn">
-            <span>🛠️ Fix Word</span>
-          </button>
-        </div>
 
         <div class="header-publish-pair">
           <button type="button" id="headerPublishBtn" title="Publish Reel / Short / Channel"
@@ -190,6 +160,37 @@
               class="script-kb-toggle-btn script-clear-btn">
               <span aria-hidden="true">🗑️</span>
               <span>Clear</span>
+            </button>
+          </div>
+
+          <!-- Owner Tools Strip Near Hindi/Urdu/Hinglish Tab Row (Engine, API Key, Fix Word) -->
+          <div id="ownerHeaderControls" class="hidden owner-header-controls" role="region" aria-label="Owner Engine, API Keys &amp; Fix Word Controls">
+            <div class="relative">
+              <button type="button" id="ownerEngineStatusBtn" onclick="toggleOwnerQuotaPopover()" aria-expanded="false" aria-controls="ownerQuotaPopover" title="Live Cloud TTS Engine &amp; Quota Status"
+                class="owner-engine-pill">
+                <span id="ownerEngineStatusLabel">Engine: Cloud Ready</span>
+              </button>
+              <div id="ownerQuotaPopover" class="hidden owner-quota-popover" role="region" aria-label="Monthly Cloud TTS Quota">
+                <div class="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-[var(--border-hairline)]">
+                  <span class="text-[11px] font-mono font-bold uppercase tracking-wider">Cloud TTS Quota</span>
+                  <span id="ownerQuotaMonthTag" class="text-[10px] font-mono text-[var(--studio-muted)]">—</span>
+                </div>
+                <div id="ownerQuotaList" class="space-y-1.5 text-[11px] font-mono">Loading…</div>
+                <div class="pt-2 mt-2 border-t border-[var(--border-hairline)] flex items-center justify-end">
+                  <button type="button" id="ownerPopoverKeysBtn" onclick="openOwnerSettingsModal()"
+                    class="owner-trainer-secondary w-full text-center">
+                    🔐 API Keys &amp; Quotas
+                  </button>
+                </div>
+              </div>
+            </div>
+            <button type="button" id="ownerOpenSettingsBtn" onclick="openOwnerSettingsModal()" title="Owner API Keys &amp; Monthly Quota Settings"
+              class="owner-trainer-trigger-btn">
+              <span>🔐</span><span> API Key</span>
+            </button>
+            <button type="button" id="ownerOpenTrainerBtn" onclick="openOwnerPronTrainer()" title="Owner Pronunciation Dictionary Trainer"
+              class="owner-trainer-trigger-btn">
+              <span>🛠️</span><span> Fix Word</span>
             </button>
           </div>
         </div>
