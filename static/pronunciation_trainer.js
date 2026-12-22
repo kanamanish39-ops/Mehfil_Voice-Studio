@@ -835,6 +835,7 @@
     try {
       const fetchOpts = {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           word: word || spokenToTest,
@@ -855,11 +856,19 @@
 
       const res = await fetch("/api/voice/preview-word", fetchOpts);
       if (reqSeq !== activeAuditionReqSeq) return null;
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || `Audio preview failed (HTTP ${res.status})`);
+      const rawText = await res.text();
+      let data = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
       }
-      const data = await res.json();
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          throw new Error(data.detail || "Please sign in with your Creator account to preview word pronunciations.");
+        }
+        throw new Error(data.detail || `Audio preview failed (HTTP ${res.status})`);
+      }
       if (reqSeq !== activeAuditionReqSeq) return null;
       const src = data.audio_data_url || (data.audio_url ? `${data.audio_url}?t=${Date.now()}` : "");
       if (!src) throw new Error("No audio returned from voice preview");

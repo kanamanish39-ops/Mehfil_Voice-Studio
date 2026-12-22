@@ -1,7 +1,6 @@
 import re
 import unicodedata
 from typing import Optional, Dict, Any, List
-from pydub import AudioSegment
 
 # Regex for script identification
 LATIN_REGEX = re.compile(r'[a-zA-Z]')
@@ -545,7 +544,7 @@ def parse_into_recitation_units(
             joined = " ".join(ln.strip() for ln in para.splitlines() if ln.strip())
             sents = _split_sentences_preserve_punct(joined)
             para_chunks: list[tuple[str, bool]] = []
-            for s_idx_inner, sent in enumerate(sents):
+            for sent in sents:
                 cl_parts = _chunk_long_sentence(sent)
                 for c_idx, ch in enumerate(cl_parts):
                     is_clause_split = c_idx < len(cl_parts) - 1

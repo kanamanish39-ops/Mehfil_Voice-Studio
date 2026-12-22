@@ -1,8 +1,6 @@
 import os
-import io
 import re
 import json
-import base64
 import shutil
 import logging
 import asyncio
@@ -10,9 +8,7 @@ import importlib.util
 from pathlib import Path
 from typing import Dict, List, Any, Optional
 from datetime import datetime, timezone, timedelta
-import requests
 import edge_tts
-from pydub import AudioSegment
 
 logger = logging.getLogger(__name__)
 
@@ -741,66 +737,6 @@ CURATED_POETIC_METADATA: Dict[str, Dict[str, Any]] = {
         "badge": "LOCAL GPU • SVARA RASA",
         "tags": ["svara", "hinglish", "indian english", "multilingual", "local", "female", "poetic_pick"]
     },
-    "dhruv-indian-narrator": {
-        "name": "Dhruv (ध्रुव) — Intimate Poetic Narrator",
-        "short_name": "Dhruv",
-        "display_name": "Dhruv (ध्रुव) — Intimate Poetic Narrator",
-        "gender": "male",
-        "locale": "hi-IN",
-        "language": "Hindi",
-        "language_label": "Hindi • Urdu",
-        "languages": ["hindi", "urdu"],
-        "group": "Native Poetic Voices",
-        "persona": "Original intimate close-mic poetic narrator on native Edge-TTS (hi-IN-MadhurNeural, -4% rate, +2Hz, 560/1300ms waqfa)",
-        "timbre": "Intimate Poetic Narrator • 12 Emotions",
-        "timbre_profile": "poetic_tenor",
-        "pitch_guardrail": "bright",
-        "engine": "edge_tts",
-        "rate_offset": -4,
-        "pitch_offset": 2,
-        "base_rate": -4,
-        "base_pitch": 2,
-        "pitch_semitones": 0.0,
-        "waqfa_scale": 1.04,
-        "compiler": "hi_in_sahityik",
-        "poetic_score": 99,
-        "is_poetic_pick": True,
-        "preferred_actors": ["hi-IN-MadhurNeural"],
-        "synthesis_voice_id": "hi-IN-MadhurNeural",
-        "fallback_voice_id": "hi-IN-MadhurNeural",
-        "badge": "NEURAL • 12 EMOTIONS",
-        "tags": ["dhruv", "male", "crikk", "storyteller", "hindi", "urdu", "poetic_pick"],
-    },
-    "kabir-dramatic-narrator": {
-        "name": "Kabir (कबीर) — Deep Mushaira & Ghazal Narrator",
-        "short_name": "Kabir",
-        "display_name": "Kabir (कबीर) — Deep Mushaira & Ghazal Narrator",
-        "gender": "male",
-        "locale": "ur-PK",
-        "language": "Urdu",
-        "language_label": "Urdu • Hindi",
-        "languages": ["urdu", "hindi"],
-        "group": "Native Poetic Voices",
-        "persona": "Seasoned Mushaira Host using ur-PK-AsadNeural + calibrated Perso-Arabic Urdu script (-2% rate, -1Hz, crisp broadcast presence)",
-        "timbre": "Deep Classical Ghazal & Mushaira Narrator • 12 Emotions",
-        "timbre_profile": "dramatic_baritone",
-        "pitch_guardrail": "deep",
-        "engine": "edge_tts",
-        "rate_offset": -2,
-        "pitch_offset": -1,
-        "base_rate": -2,
-        "base_pitch": -1,
-        "pitch_semitones": -0.5,
-        "waqfa_scale": 1.08,
-        "compiler": "ur_script",
-        "poetic_score": 98,
-        "is_poetic_pick": True,
-        "preferred_actors": ["ur-PK-AsadNeural", "ur-IN-SalmanNeural"],
-        "synthesis_voice_id": "ur-PK-AsadNeural",
-        "fallback_voice_id": "ur-PK-AsadNeural",
-        "badge": "NEURAL • 12 EMOTIONS",
-        "tags": ["kabir", "male", "mushaira", "ghazal", "urdu", "hindi", "poetic_pick"],
-    },
 }
 
 # Raw/redundant IDs hidden from duplicate card rendering while staying resolvable via LEGACY_VOICE_ALIASES
@@ -1504,14 +1440,8 @@ async def generate_voice_preview(
     if engine in ("local_veena", "local_svara") and not _has_local_indic_runtime():
         voice_meta = resolve_local_indic_cloud_fallback(voice_meta)
         engine = "edge_tts"
-    locale = voice_meta.get("locale", "hi-IN")
     actual_voice = voice_meta.get("synthesis_voice_id", voice_meta.get("id", "hi-IN-MadhurNeural"))
 
-    # Standard / Cloned preview via Phonetic Trainer + XTTS-v2 (when available) or non-Madhur fallback
-    from backend.voice_cloner import (
-        get_clone_runtime_status,
-        synthesize_with_clone_router,
-    )
     from backend.voice_profiles import apply_voice_profile_acoustic_signature, get_voice_acoustic_profile, shape_accent_delivery
 
     vp_sig = get_voice_acoustic_profile(
@@ -1633,7 +1563,7 @@ async def generate_voice_preview(
 
         from backend.tts_engine import synthesize_short_preview_with_fallback
 
-        raw_seg, preview_engine, preview_actor = await synthesize_short_preview_with_fallback(
+        raw_seg, preview_engine, _ = await synthesize_short_preview_with_fallback(
             text=text_to_speak,
             voice_id=str(prepare_meta.get("id") or voice_id),
             edge_voice=actual_voice,

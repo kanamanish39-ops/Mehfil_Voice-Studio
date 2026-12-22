@@ -52,7 +52,7 @@ def test_theme_and_2026_seo_pack():
         include_live_trends=False,
     )
     assert pack["success"] is True
-    assert 5 <= len(pack["instagram"]["hashtags"]) <= 8, f"IG hashtags should be 5-8, got {pack['instagram']['hashtags']}"
+    assert 3 <= len(pack["instagram"]["hashtags"]) <= 5, f"IG hashtags should be 3-5, got {pack['instagram']['hashtags']}"
     assert pack["instagram"]["user_tags"] == ["rekhta_foundation", "jashnerekhta", "tapeatale"]
     assert "@rekhta_foundation" in pack["instagram"]["caption"]
     assert "@extra4" not in pack["instagram"]["caption"]

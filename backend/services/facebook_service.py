@@ -10,7 +10,6 @@ import asyncio
 import json
 import logging
 import os
-import re
 from typing import Any, Dict, Optional
 
 import requests
@@ -23,6 +22,16 @@ from backend.services.supabase_service import get_creator_profile, save_post_rec
 FB_CONN_COOKIE = "mehfil_fb_conn"
 FB_GRAPH_BASE = "https://graph.facebook.com"
 _log = logging.getLogger("mehfil.facebook_service")
+
+
+def _parse_json_safe(resp: Optional[requests.Response]) -> Dict[str, Any]:
+    if resp is None or not getattr(resp, "content", None):
+        return {}
+    try:
+        parsed = resp.json()
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
 
 
 def _fb_graph_version() -> str:
@@ -172,7 +181,7 @@ async def publish_to_facebook_page(
             data={"upload_phase": "start", "access_token": page_token},
             timeout=20,
         )
-        init_data = init_resp.json() if init_resp.content else {}
+        init_data = _parse_json_safe(init_resp)
         video_id = str(init_data.get("video_id") or "").strip()
         upload_url = str(init_data.get("upload_url") or f"https://rupload.facebook.com/video-upload/{ver}/{video_id}").strip()
         if init_resp.status_code >= 400 or not video_id:
@@ -189,7 +198,7 @@ async def publish_to_facebook_page(
             timeout=45,
         )
         if up_resp.status_code >= 400:
-            up_data = up_resp.json() if up_resp.content else {}
+            up_data = _parse_json_safe(up_resp)
             err = ((up_data.get("error") or {}).get("message")) or "Facebook Reel media ingest failed."
             raise RuntimeError(redact_sensitive_text(err))
 
@@ -205,7 +214,7 @@ async def publish_to_facebook_page(
             },
             timeout=30,
         )
-        fin_data = fin_resp.json() if fin_resp.content else {}
+        fin_data = _parse_json_safe(fin_resp)
         if fin_resp.status_code >= 400 or not fin_data.get("success", True) and not fin_data.get("post_id"):
             err = ((fin_data.get("error") or {}).get("message")) or "Facebook Reel finish publish failed."
             raise RuntimeError(redact_sensitive_text(err))
@@ -240,7 +249,7 @@ async def publish_to_facebook_page(
             },
             timeout=25,
         )
-        photo_data = photo_resp.json() if photo_resp.content else {}
+        photo_data = _parse_json_safe(photo_resp)
         fb_post_id = str(photo_data.get("post_id") or photo_data.get("id") or "").strip()
         if photo_resp.status_code >= 400 or not fb_post_id:
             err = ((photo_data.get("error") or {}).get("message")) or "Facebook Page photo publish failed."

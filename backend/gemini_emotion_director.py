@@ -32,11 +32,9 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from backend.config import DATA_DIR, IS_READONLY_FS
 from backend.emotion_engine import (
     EMOTION_CALIBRATION_FILE,
     EMOTION_PROFILES,
-    TONE_LOCK_BOUNDS,
     clamp_tone_locked_calibration,
     get_emotion_profile,
     get_emotion_sample_line,

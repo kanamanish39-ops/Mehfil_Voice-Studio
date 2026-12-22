@@ -8,9 +8,7 @@ import json
 import os
 import re
 import threading
-import unicodedata
-from pathlib import Path
-from typing import Dict, Any, Optional, Tuple, List
+from typing import Dict, Any, Tuple
 
 from backend.config import DATA_DIR
 from backend.hinglish_master_vocab import convert_hinglish_to_devanagari

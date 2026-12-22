@@ -16,7 +16,6 @@ import os
 import io
 import re
 import json
-import time
 import shutil
 import hashlib
 import importlib.util
@@ -30,7 +29,7 @@ from typing import Dict, Any, List, Optional, Tuple
 from pydub import AudioSegment
 from pydub.silence import detect_silence, detect_leading_silence
 
-from backend.config import BASE_DIR, FFMPEG_PATH
+from backend.config import FFMPEG_PATH
 
 logger = logging.getLogger("mehfil.voice_cloner")
 
@@ -128,6 +127,7 @@ def _build_dry_xtts_conditioning_wav(slug: str, src_wav: Path) -> Path:
             [ffmpeg_bin, "-y", "-i", str(src_wav), "-af", af, "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(dry_path)],
             capture_output=True,
             text=True,
+            timeout=60,
         )
         if proc.returncode == 0 and dry_path.exists() and dry_path.stat().st_size > 2000:
             return dry_path
@@ -444,6 +444,7 @@ def _decode_audio_to_wav_ffmpeg(input_path: Path, dst_wav: Path, *, sample_rate:
         ],
         capture_output=True,
         text=True,
+        timeout=60,
     )
     if proc.returncode != 0 or not dst_wav.exists() or dst_wav.stat().st_size < 1000:
         raise RuntimeError(f"FFmpeg decode failed: {(proc.stderr or '')[:260]}")
@@ -729,6 +730,7 @@ def condition_reference_audio(
             ],
             capture_output=True,
             text=True,
+            timeout=60,
         )
         if proc_44k.returncode != 0:
             # Simpler safe fallback if optional filter params aren't supported
@@ -741,6 +743,7 @@ def condition_reference_audio(
                     str(hd_44k_path),
                 ],
                 check=True,
+                timeout=60,
             )
 
         # Downsample cleanly from the mastered 44.1kHz file to canonical 24 kHz mono PCM WAV
@@ -752,6 +755,7 @@ def condition_reference_audio(
                 str(out_path),
             ],
             check=True,
+            timeout=60,
         )
 
         try:

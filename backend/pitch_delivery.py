@@ -10,7 +10,7 @@ Pure Python stdlib only — zero heavy ML/audio imports (0 ms Vercel cold start)
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 PITCH_MIN_HZ: int = -6
 PITCH_MAX_HZ: int = 6

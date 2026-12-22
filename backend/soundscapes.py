@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-import os
 import io
 import math
-import random
 import subprocess
-from pathlib import Path
-from typing import List, Dict, Any, Optional, Tuple
+from typing import TYPE_CHECKING, List, Dict, Any, Optional, Tuple
 from pydub import AudioSegment
 from pydub.silence import detect_nonsilent
+
+if TYPE_CHECKING:
+    import numpy as np
 
 from backend.config import BGM_DIR, FFMPEG_PATH, IS_READONLY_FS
 
@@ -544,7 +544,12 @@ def mix_voice_with_soundscape(
                  "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", "-f", "wav", "pipe:1"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
             )
-            out_bytes, _ = proc.communicate(input=buf.getvalue())
+            try:
+                out_bytes, _ = proc.communicate(input=buf.getvalue(), timeout=30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                raise RuntimeError("FFmpeg alimiter timed out after 30s")
             if proc.returncode == 0 and len(out_bytes) > 200:
                 mixed_audio = AudioSegment.from_file(io.BytesIO(out_bytes), format="wav")
             else:

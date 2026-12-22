@@ -180,6 +180,9 @@ def _log_and_format_meta_error(
     elif user_title and user_title != message:
         parts.append(user_title)
 
+    if http_status == 429 or code in (4, 32, 368) or error_subcode in (2207042, 2207051):
+        parts.append("Instagram rate/24h publishing limit or verification restriction may apply — retry after quota resets.")
+
     meta_tags: List[str] = [f"stage={stage}", f"host={host}", f"token_prefix={token_prefix}"]
     if http_status is not None:
         meta_tags.append(f"http_status={http_status}")

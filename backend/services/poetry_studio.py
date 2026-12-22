@@ -134,12 +134,10 @@ def generate_mehfil_caption_pack(
 # 2-Tier Poem-Grounded 10-Second Hindi Intro Story Engine (Gemini + Keyless Motifs)
 # ---------------------------------------------------------------------------
 
-import json
 import logging
 import os
 import re
 import unicodedata
-import requests
 from backend.services.security_logger import redact_sensitive_text
 
 _intro_log = logging.getLogger("mehfil.intro_story")

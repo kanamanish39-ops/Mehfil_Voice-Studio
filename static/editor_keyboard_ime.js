@@ -506,59 +506,6 @@
     ...EXTRA_SEED_TRIPLETS,
   ];
 
-  // Common Hindi/Urdu/Hinglish spelling & nuqta correction hints
-  const POETIC_SPELLING_HINTS = {
-    "वक्त": ["वक़्त", "वक्त", "وقت", "waqt"],
-    "वक़्त": ["वक्त", "وقت", "waqt"],
-    "खामोशी": ["ख़ामोशी", "खामोशी", "خاموشی", "khamoshi"],
-    "इंतजार": ["इंतज़ार", "इन्तिज़ार", "انتظار", "intezaar"],
-    "जिंदगी": ["ज़िंदगी", "ज़िन्दगी", "زندگی", "zindagi"],
-    "गम": ["ग़म", "غم", "gham"],
-    "जिक्र": ["ज़िक्र", "ذکر", "zikr"],
-    "ख्वाब": ["ख़्वाब", "خواب", "khwaab"],
-    "नज्म": ["नज़्म", "نظم", "nazm"],
-    "करीब": ["क़रीब", "قریب", "qareeb"],
-    "लफ्ज": ["लफ़्ज़", "لفظ", "lafz"],
-    "गुजारिश": ["गुज़ारिश", "گزارش", "guzaarish"],
-    "गजल": ["ग़ज़ल", "غزل", "ghazal"],
-    "इश्क": ["इश्क़", "عشق", "ishq"],
-    "महफिल": ["महफ़िल", "محفل", "mehfil"],
-    "खुदा": ["ख़ुदा", "خدا", "khuda"],
-    "फकत": ["फ़क़त", "فقط", "faqat"],
-    "आशिक": ["आशिक़", "عاشق", "aashiq"],
-    "शख्स": ["शख़्स", "شخص", "shakhs"],
-    "जख्म": ["ज़ख़्म", "زخم", "zakhm"],
-    "जरूरत": ["ज़रूरत", "ضرورت", "zaroorat"],
-    "मजबूत": ["मज़्बूत", "मज़बूत", "مضبوط", "mazboot"],
-    "दर्दे-दिल": ["दर्द-ए-दिल", "दर्दे दिल", "دردِ دل", "dard-e-dil"],
-    "दर्द-ए-दिल": ["दर्दे दिल", "دردِ دل", "dard-e-dil"],
-    "शबे-गम": ["शब-ए-ग़म", "शबे ग़म", "شبِ غم", "shab-e-gham"],
-    "शब-ए-गम": ["शब-ए-ग़म", "शबे ग़म", "شبِ غم", "shab-e-gham"],
-    "दिल-ए-नादान": ["दिल-ए-नादाँ", "दिले नादाँ", "دلِ ناداں", "dil-e-naadaan"],
-    "चुपना": ["छुपना", "छिपना", "چھپنا", "chhupna"],
-    "आयिने": ["आइने", "आईने", "آئینے", "aaine"],
-    "आइने": ["आईने", "آئینے", "aaine"],
-    "आइना": ["आईना", "آئینہ", "aaina"],
-    "वफा": ["वफ़ा", "وفا", "wafa"],
-    "खुद": ["ख़ुद", "خود", "khud"],
-    "खास": ["ख़ास", "خاص", "khaas"],
-    "राज": ["राज़", "راز", "raaz"],
-    "नजर": ["नज़र", "نظر", "nazar"],
-    "अल्फाज": ["अल्फ़ाज़", "الفاظ", "alfaaz"],
-    "फुर्सत": ["फ़ुर्सत", "فرصت", "fursat"],
-    "जरूर": ["ज़रूर", "ضرور", "zaroor"],
-    "गुरूर": ["ग़ुरूर", "غرور", "ghuroor"],
-    "मोहब्बत": ["मुहब्बत", "محبت", "mohabbat"],
-    "बहुत": ["बहोत", "بہت", "bahut"],
-    "हंसना": ["हँस्ना", "ہنسنا", "hansna"],
-    "आंखें": ["आँखें", "آنکھیں", "aankhein"],
-    "रोशनी": ["रौश्नी", "روشنی", "raushni"],
-    "मैं": ["में", "मैं", "میں", "main"],
-    "में": ["मैं", "में", "میں", "mein"],
-    "है": ["हैं", "है", "ہے", "hai"],
-    "हैं": ["है", "हैं", "ہیں", "hain"],
-  };
-
   // Virtual Keyboard Layouts
   const HINDI_ROWS = [
     {
@@ -614,7 +561,6 @@
   let currentPredictions = [];
   let currentWordCtx = null; // { el, start, end, word, contextSnippet, lineIdx, wordIdx, lang }
   let lastVerifiedAudition = null; // Populated when user hears a word via Listen / chip 🔊 play cleanly
-  let crossSyncDebounce = null;
 
   // =========================================================================
   // 1. Lightweight Client-Side Phonetic & Edit-Distance Helpers (Zero Lag)
@@ -627,8 +573,8 @@
     if (!m) return n;
     if (!n) return m;
     if (Math.abs(m - n) > 3) return 4;
-    let prev = new Array(n + 1);
-    let curr = new Array(n + 1);
+    let prev = Array.from({ length: n + 1 });
+    let curr = Array.from({ length: n + 1 });
     for (let j = 0; j <= n; j++) prev[j] = j;
     for (let i = 1; i <= m; i++) {
       curr[0] = i;
@@ -1175,7 +1121,6 @@
 
   function updateLexiconBadges() {
     const learnedCount = userLexicon.filter((e) => e.learned).length;
-    const pronCount = getTaughtPronunciations().length;
     const kbBadge = $("vkbLexiconCount");
     if (kbBadge) kbBadge.textContent = `${learnedCount} learned`;
     const syncBadge = $("crossSyncLearnedBadge");
@@ -2618,7 +2563,6 @@
     }
 
     // Automatic Scoped Write-Back to TTS Dictionary (`POST /api/rewrite/apply`)
-    const samePickAsRepl = _sameNormalizedBaseWord(pick.display_word || pick.text, replacement, expectedScript);
     const sameDictPayload = _sameNormalizedBaseWord(ctx.dictPayload?.display_word || "", replacement, expectedScript);
     const syncedHi = String(pick.spoken_hi || pick.overrides?.["hi-IN"] || pick.triplet?.spokenHindi || (sameDictPayload ? ctx.dictPayload?.spoken_hi : "") || replacement).trim();
     const syncedUr = String(pick.spoken_ur || pick.overrides?.["ur-PK"] || pick.triplet?.urdu || (sameDictPayload ? ctx.dictPayload?.spoken_ur : "") || "").trim();

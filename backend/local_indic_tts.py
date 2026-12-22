@@ -363,7 +363,13 @@ def apply_clean_atempo(segment: AudioSegment, speed_factor: float) -> AudioSegme
             "-f", "wav", "pipe:1",
         ]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        out_bytes, err_bytes = proc.communicate(input=buf.getvalue())
+        try:
+            out_bytes, err_bytes = proc.communicate(input=buf.getvalue(), timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            print("[LOCAL-TTS] atempo timed out after 30s")
+            return segment
         if proc.returncode == 0 and len(out_bytes) > 200:
             return AudioSegment.from_file(io.BytesIO(out_bytes), format="wav")
         print(f"[LOCAL-TTS] atempo fallback rc={proc.returncode}: {err_bytes.decode('utf-8', errors='ignore')[:160]}")

@@ -1,4 +1,5 @@
 import os
+import io
 import re
 import json
 import time
@@ -165,8 +166,11 @@ _FAVICON_SVG = (
 _USER_SCOPED_API_PREFIXES = (
     "/api/auth/",
     "/api/owner/",
+    "/api/user/",
     "/api/rewrite/",
     "/api/dictionary/",
+    "/api/trainer/",
+    "/api/voices/custom",
     "/api/instagram/",
     "/api/youtube/",
     "/api/whatsapp/",
@@ -182,6 +186,8 @@ async def apply_cache_and_security_headers(request: Request, call_next):
     response = await call_next(request)
     path = request.url.path
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Permissions-Policy", "microphone=(self)")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
 
     if path == "/":
@@ -1448,7 +1454,7 @@ async def _execute_recitation(
         "handover_pause_ms": int(intro_cfg.handover_pause_ms or 1200),
     } if (use_dual_intro and intro_cfg) else None
 
-    master_mp3_key = master_meta_key = dry_meta_key = master_sha = dry_sha = ""
+    master_mp3_key = master_meta_key = dry_meta_key = master_sha = ""
     cache_common: Dict[str, Any] = {}
     if want_cache:
         lex_fp = compute_lexicon_fingerprint(merged_lexicon)
@@ -3174,7 +3180,7 @@ async def api_get_user_preferences(request: Request):
 
 
 @app.put("/api/user/preferences")
-async def api_put_user_preferences(req: UserPreferencesRequest, request: Request):
+async def api_put_user_preferences(request: Request):
     """Persists caller's studio preferences across reloads/devices with safe clamping."""
     from fastapi.responses import JSONResponse
     from backend.services.auth_guard import NO_STORE_HEADERS, assert_same_origin, is_production_auth_enforced, require_auth
@@ -3188,6 +3194,7 @@ async def api_put_user_preferences(req: UserPreferencesRequest, request: Request
         allow_yt_session=True,
         allow_local_fallback_in_dev=not prod_enforced,
     )
+    req = await parse_model_after_auth(request, UserPreferencesRequest)
     uid = (creator or {}).get("profile_id") or ""
     current = await asyncio.to_thread(get_user_preferences, uid)
     merged = {

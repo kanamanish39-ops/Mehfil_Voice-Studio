@@ -118,8 +118,8 @@ class TestMaster11Upgrades(unittest.TestCase):
             self.assertNotIn("तेरी मुस्कान के पीछे", field)
             self.assertNotIn("रात की तन्हाई में", field)
             self.assertLessEqual(len([ln for ln in field.splitlines() if ln.strip()]), 3)
-        self.assertGreaterEqual(len(pack["instagram"]["hashtags"]), 5)
-        self.assertLessEqual(len(pack["instagram"]["hashtags"]), 8)
+        self.assertGreaterEqual(len(pack["instagram"]["hashtags"]), 3)
+        self.assertLessEqual(len(pack["instagram"]["hashtags"]), 5)
 
         # Overlap stripper must reject >40% overlapping lines cleanly
         leaked = "तेरी मुस्कान के पीछे छुपा है गहरा राज़\n#hindishayari #urdushayari"
@@ -448,8 +448,8 @@ class TestMaster11Upgrades(unittest.TestCase):
         self.assertIn("https://mehfil.in/m4n15h", tg_cap)
         self.assertIn("https://mehfil.in/m4n15h", fb_cap)
         self.assertIn("https://mehfil.in/m4n15h", yt_desc)
-        self.assertGreaterEqual(len(pack["instagram"]["hashtags"]), 5)
-        self.assertLessEqual(len(pack["instagram"]["hashtags"]), 8)
+        self.assertGreaterEqual(len(pack["instagram"]["hashtags"]), 3)
+        self.assertLessEqual(len(pack["instagram"]["hashtags"]), 5)
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_store = Path(tmpdir) / "store.json"

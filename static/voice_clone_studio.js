@@ -88,9 +88,9 @@
   async function _loadTeleprompter() {
     if (state.teleprompterLoaded) return;
     try {
-      const res = await fetch("/api/voices/teleprompter", { cache: "no-store" });
+      const res = await fetch("/api/voices/teleprompter", { credentials: "same-origin", cache: "no-store" });
       if (res.ok) {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (Array.isArray(data.cards) && data.cards.length) {
           state.teleprompter = data;
           state.teleprompterLoaded = true;
@@ -813,18 +813,40 @@
 
         if (state.sourceTab === "upload") {
           const file = _byId("addVoiceFile")?.files?.[0];
+          if (!file) {
+            throw new Error("Please choose a WAV, MP3, or M4A voice sample first.");
+          }
+          if (file.size > 3_500_000) {
+            throw new Error("Voice sample must be 3.5 MB or smaller for fast upload.");
+          }
           fd.append("file", file, file.name);
         } else {
           const built = await _buildCombinedRecordingFile();
           if (!built?.blob) {
             throw new Error("No recorded audio found. Please record at least one teleprompter card.");
           }
+          if (built.blob.size > 3_500_000) {
+            throw new Error("Recorded sample exceeds 3.5 MB limit. Please keep it concise.");
+          }
           fd.append("file", built.blob, built.filename);
         }
 
-        const res = await fetch("/api/voices/upload", { method: "POST", body: fd });
-        const data = await res.json().catch(() => ({}));
+        const res = await fetch("/api/voices/upload", {
+          method: "POST",
+          credentials: "same-origin",
+          body: fd,
+        });
+        const rawText = await res.text();
+        let data = {};
+        try {
+          data = rawText ? JSON.parse(rawText) : {};
+        } catch {
+          data = {};
+        }
         if (!res.ok) {
+          if (res.status === 401 || res.status === 403) {
+            throw new Error(data.detail || "Please sign in to upload a custom voice.");
+          }
           throw new Error(data.detail || `Voice upload failed (HTTP ${res.status})`);
         }
 

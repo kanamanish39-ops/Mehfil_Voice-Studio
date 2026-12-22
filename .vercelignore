@@ -16,6 +16,10 @@ data/previews/coach/
 # Backups, tests, logs, scratch & bytecode
 backups/
 tests/
+tmp_dict_build/
+.pytest_cache/
+.ruff_cache/
+.oxlintrc.json
 __pycache__/
 *.py[cod]
 *$py.class

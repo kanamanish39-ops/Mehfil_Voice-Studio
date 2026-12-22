@@ -24,7 +24,7 @@ import sys
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 import requests
 
@@ -32,7 +32,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from backend.config import BASE_DIR, DATA_DIR  # noqa: E402
+from backend.config import BASE_DIR  # noqa: E402
 from backend.gemini_voice_coach import PENDING_COACH_FILE, call_gemini_generate_json  # noqa: E402
 from backend.services.security_logger import redact_sensitive_text  # noqa: E402
 from backend.services.skill_knowledge import (  # noqa: E402
@@ -44,13 +44,11 @@ from backend.services.skill_knowledge import (  # noqa: E402
     SEO_TRENDS_FILE,
     load_daily_pending,
     load_learned_skills,
-    load_seo_trends,
     validate_daily_candidate,
     validate_learned_skill_record,
     validate_recitor_rubric_addition,
 )
 from backend.universal_phonetics import (  # noqa: E402
-    PRONUNCIATION_FIXES_FILE,
     _atomic_write_json,
     load_all_engine_scoped_fixes,
     load_all_pronunciation_fixes,
@@ -216,7 +214,7 @@ def fetch_allowlisted_sources(*, offline: bool = False) -> Dict[str, Any]:
             f"?client=firefox&ds=yt&q={urllib.parse.quote(seed_q)}"
         )
         try:
-            ok_s, st_s, body_s = _safe_https_get(sq_url, timeout=6.0)
+            ok_s, _, body_s = _safe_https_get(sq_url, timeout=6.0)
             if ok_s:
                 arr = json.loads(body_s)
                 if isinstance(arr, list) and len(arr) >= 2 and isinstance(arr[1], list):

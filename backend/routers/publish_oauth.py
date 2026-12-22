@@ -20,14 +20,12 @@ import asyncio
 import json
 import logging
 import os
-import re
 import time
-import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote as _quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
@@ -712,13 +710,12 @@ async def serve_terms_of_service():
 
 
 @router.post("/api/media/stage-card")
-async def api_stage_card_media(req: StageCardRequest, request: Request):
+async def api_stage_card_media(request: Request):
     """
     Normalizes an exported 1080x1920 (9:16) or 1080x1350 (4:5) poetry card,
     strips EXIF/GPS metadata, enforces daily quota + rate limit, and uploads to
     Cloudflare R2 under caller-scoped `users/<opaque_user_hash>/`.
     """
-    import uuid
     from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_session
     from backend.services.r2_storage import build_user_r2_key, decode_image_data_url, prepare_branded_card_image, upload_media_bytes
     from backend.services.rate_limit import check_and_consume_daily_quota, check_ip_user_rate_limit
@@ -746,6 +743,8 @@ async def api_stage_card_media(req: StageCardRequest, request: Request):
     allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "render")
     if not allowed:
         raise HTTPException(status_code=429, detail=quota_info["message"], headers=NO_STORE_HEADERS)
+
+    req = await parse_model_after_auth(request, StageCardRequest)
 
     apply_badge = _resolve_badge_flag(req.show_brand_badge, req.clean_export)
     fmt = "PNG" if (req.output_format or "JPEG").upper() == "PNG" else "JPEG"
@@ -791,7 +790,7 @@ async def api_stage_card_media(req: StageCardRequest, request: Request):
 
 @router.post("/api/r2/upload")
 @router.post("/api/r2/stage")
-async def api_r2_owner_stage(req: StageCardRequest, request: Request):
+async def api_r2_owner_stage(request: Request):
     """Owner-only R2 staging endpoint (`require_owner` + `assert_same_origin` + EXIF strip)."""
     from backend.services.auth_guard import require_owner
     from backend.services.r2_storage import build_user_r2_key, decode_image_data_url, prepare_branded_card_image, upload_media_bytes
@@ -799,6 +798,7 @@ async def api_r2_owner_stage(req: StageCardRequest, request: Request):
 
     assert_same_origin(request)
     owner = await asyncio.to_thread(require_owner, request)
+    req = await parse_model_after_auth(request, StageCardRequest)
     apply_badge = _resolve_badge_flag(req.show_brand_badge, req.clean_export)
     fmt = "PNG" if (req.output_format or "JPEG").upper() == "PNG" else "JPEG"
     ext = "png" if fmt == "PNG" else "jpg"
@@ -829,7 +829,7 @@ async def api_r2_owner_stage(req: StageCardRequest, request: Request):
 
 
 @router.post("/api/instagram/publish")
-async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
+async def api_instagram_publish(request: Request):
     """
     Stages media to Cloudflare R2 under caller's `users/<opaque_user_hash>/` prefix
     and publishes directly to caller's authenticated Instagram account with strict
@@ -863,6 +863,8 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
             detail="Too many publish requests. Please wait a moment.",
             headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
         )
+
+    req = await parse_model_after_auth(request, InstagramPublishRequest)
 
     raw_mode = (req.media_type or "").strip().upper()
     slides_urls = [str(u or "").strip() for u in (req.carousel_urls or []) if str(u or "").strip()]
@@ -998,7 +1000,7 @@ async def api_instagram_publish(req: InstagramPublishRequest, request: Request):
             else:
                 raw_img = decode_image_data_url(req.frame_data_url)
                 card_ratio = req.aspect_ratio if (req.aspect_ratio or "").strip() in ("9:16", "3:4", "4:5", "1:1", "16:9") else "4:5"
-                jpg_bytes, w, h = await asyncio.to_thread(
+                jpg_bytes, _, _ = await asyncio.to_thread(
                     prepare_branded_card_image,
                     raw_img,
                     aspect_ratio=card_ratio,
@@ -1271,7 +1273,7 @@ async def api_youtube_disconnect(request: Request):
 
 
 @router.post("/api/youtube/publish")
-async def api_youtube_publish(req: YouTubePublishRequest, request: Request):
+async def api_youtube_publish(request: Request):
     """
     Uploads caller's staged Cloudflare R2 9:16 MP4 directly to YouTube Shorts
     with strict authenticated session, per-user R2 anti-IDOR check, and rate limiting.
@@ -1316,6 +1318,8 @@ async def api_youtube_publish(req: YouTubePublishRequest, request: Request):
             detail="Please connect your YouTube channel before publishing a Short (REAUTH_REQUIRED).",
             headers={**NO_STORE_HEADERS, "X-Mehfil-YouTube-Auth": "REAUTH_REQUIRED"},
         )
+
+    req = await parse_model_after_auth(request, YouTubePublishRequest)
 
     video_url = (req.videoUrl or req.video_url or "").strip()
     privacy = (req.privacyStatus or req.privacy_status or "public").strip().lower()
@@ -1506,7 +1510,7 @@ async def api_whatsapp_status(request: Request):
 
 
 @router.post("/api/whatsapp/publish")
-async def api_whatsapp_publish(req: WhatsAppPublishRequest, request: Request):
+async def api_whatsapp_publish(request: Request):
     """
     Owner-Only WhatsApp Channel broadcast: requires verified owner allowlist,
     validates owner-owned R2 URL (< 16 MB), and never exposes JID/instanceId/token.
@@ -1534,6 +1538,8 @@ async def api_whatsapp_publish(req: WhatsAppPublishRequest, request: Request):
             detail="Too many WhatsApp publish requests.",
             headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
         )
+
+    req = await parse_model_after_auth(request, WhatsAppPublishRequest)
 
     video_url = (req.videoUrl or req.video_url or "").strip()
     image_url = (req.imageUrl or req.image_url or "").strip()
@@ -1636,8 +1642,9 @@ async def api_growth_metadata():
 
 
 @router.post("/api/content/generate-caption")
-async def api_content_generate_caption(req: ContentCaptionRequest, request: Request):
+async def api_content_generate_caption(request: Request):
     assert_same_origin(request)
+    req = await parse_model_after_auth(request, ContentCaptionRequest)
     try:
         from backend.services.poetry_studio import generate_mehfil_caption_pack
 
@@ -1727,7 +1734,7 @@ async def api_facebook_status(request: Request):
 
 
 @router.post("/api/facebook/publish")
-async def api_facebook_publish(req: FacebookPublishRequest, request: Request):
+async def api_facebook_publish(request: Request):
     """Owner-only Facebook Page publish (`PHOTO` 1:1 card or `REELS` 9:16 MP4) with `NO_STORE_HEADERS`."""
     from fastapi.responses import JSONResponse
     from backend.services.auth_guard import NO_STORE_HEADERS, require_owner
@@ -1746,6 +1753,8 @@ async def api_facebook_publish(req: FacebookPublishRequest, request: Request):
             detail="Too many Facebook publish requests.",
             headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
         )
+
+    req = await parse_model_after_auth(request, FacebookPublishRequest)
 
     media_url = (req.mediaUrl or req.media_url or "").strip()
     cover_url = (req.coverUrl or req.cover_url or "").strip()

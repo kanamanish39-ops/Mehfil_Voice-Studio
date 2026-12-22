@@ -63,7 +63,6 @@ const SOUNDSCAPES = [
 
 // Global State
 let allVoices = [];
-let voicesList = allVoices; // Global alias
 let selectedVoiceId = "hi-IN-MadhurNeural"; // Default to Madhur
 let _sampleSynthesisAbort = null;
 let _mainSynthesisAbort = null;
@@ -84,7 +83,6 @@ function abortPendingAudioFetches(scope = "all") {
 }
 let activeVoiceFilter = "all";
 let activeVoiceSearch = "";
-let pinnedVoiceIds = []; // Backward compatible alias for mehfil_fav_voices
 let currentAudioUrl = "";
 let currentAudioR2Url = "";
 let currentAudioExpectedDuration = 0;
@@ -320,11 +318,6 @@ let cachedReelExport = { key: "", data: null };
 // Sanitize stale browser localStorage keys on startup
 function sanitizeLocalStorage() {
   try {
-    const validEmotions = new Set([
-      "neutral", "happy", "sad", "romantic", "angry", "whispering",
-      "excited", "calm", "serious", "friendly", "fearful", "narration"
-    ]);
-    const validIntensities = new Set(["subtle", "balanced", "expressive"]);
     const validBgms = new Set([
       "khamoshi", "rain-and-tears", "real_shayari", "sad_piano",
       "sad-lofi", "when-it-rains", "acoustic_guitar", "mehfil_piano",
@@ -404,7 +397,6 @@ function sanitizeLocalStorage() {
 
 // Pitch-Driven Delivery & Pause State
 let currentEmotion = "neutral";
-let currentEmotionIntensity = "balanced";
 const PAUSE_SCALE_MAP = { tight: 0.70, normal: 1.00, deep: 1.45 };
 let currentPausePreset = (() => {
   try {
@@ -709,7 +701,6 @@ let mehfil_fav_bgms = [];
 let studioFavorites = [];
 let soundscapeFavFilterActive = false;
 let favToastTimer = null;
-let jayProfileCache = null;
 
 // Web Audio API & Waveform Canvas State
 let audioCtx = null;
@@ -1302,7 +1293,6 @@ function initFavoritesManager() {
         localStorage.setItem("mehfil_fav_voices", JSON.stringify(mehfil_fav_voices));
       }
     }
-    pinnedVoiceIds = mehfil_fav_voices;
 
     // 2. BGMs (restore previously persisted starred track cleanly)
     const savedBgms = localStorage.getItem("mehfil_fav_bgms");
@@ -1364,9 +1354,6 @@ function saveFavorites(category) {
     localStorage.setItem(store.key, JSON.stringify(store.list));
     if (store.mirrorKey) {
       localStorage.setItem(store.mirrorKey, JSON.stringify(store.list));
-    }
-    if (category === "voices") {
-      pinnedVoiceIds = mehfil_fav_voices;
     }
   } catch (e) {
     console.warn("Could not save favorites:", e);
@@ -1466,12 +1453,24 @@ function loadMyFavorites(notify = true) {
   }
 }
 
+async function _readResponseJsonSafe(res) {
+  if (!res) return {};
+  try {
+    const raw = await res.text();
+    if (!raw || !raw.trim()) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 // Config & API status
 async function fetchConfig() {
   try {
-    const res = await fetch("/api/config");
+    const res = await fetch("/api/config", { credentials: "same-origin" });
     if (res.ok) {
-      const cfg = await res.json().catch(() => ({}));
+      const cfg = await _readResponseJsonSafe(res);
       const pd = cfg && cfg.pitch_delivery;
       if (pd && Array.isArray(pd.zones) && pd.zones.length >= 5) {
         PITCH_ZONES = pd.zones;
@@ -1500,13 +1499,12 @@ async function loadVoices(forceRefresh = false) {
   try {
     const endpoint = forceRefresh ? "/api/voices/refresh" : "/api/voices";
     const method = forceRefresh ? "POST" : "GET";
-    const res = await fetch(endpoint, { method });
+    const res = await fetch(endpoint, { method, credentials: "same-origin" });
 
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-    const data = await res.json();
+    const data = await _readResponseJsonSafe(res);
     allVoices = data.voices || [];
-    voicesList = allVoices;
 
     if (badge) {
       badge.innerText = `${tUi("syncedVoicesPrefix")} ${allVoices.length} ${tUi("voicesUnit")}`;
@@ -2702,12 +2700,13 @@ async function syncScriptsFromSource(sourceText, sourceLang, originBoxId = "rawI
   try {
     const res = await fetch("/api/transliterate", {
       method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ script: text, source_script: srcLang }),
       signal: controller ? controller.signal : undefined,
     });
     if (!res.ok) return null;
-    const data = await res.json();
+    const data = await _readResponseJsonSafe(res);
     if (seq !== transliterateReqSeq) return null;
 
     let hiOut = typeof data.hindi === "string" ? data.hindi : "";
@@ -2754,14 +2753,6 @@ async function syncScriptsFromSource(sourceText, sourceLang, originBoxId = "rawI
       transliterateAbortController = null;
     }
   }
-}
-
-async function transliterateHinglishNow(explicitText = null, explicitSourceLang = null) {
-  const rawEl = document.getElementById("rawInput");
-  const text = explicitText !== null ? explicitText : (rawEl ? rawEl.value : "");
-  if (!String(text || "").trim()) return null;
-  const srcLang = explicitSourceLang || detectScriptOfText(text);
-  return syncScriptsFromSource(text, srcLang, "rawInput");
 }
 
 function triggerBidirectionalScriptSync(originEl) {
@@ -2952,12 +2943,6 @@ function setStudioNavView(view) {
   });
 
   if (safeView === "voices") renderVoiceCards();
-}
-
-function startFreshDraft() {
-  clearInput();
-  setStudioNavView("studio");
-  document.getElementById("rawInput")?.focus();
 }
 
 function toggleOrTryHinglishConverter() {
@@ -3398,7 +3383,6 @@ function onModalBackdropClick(e) {
   }
 }
 
-let currentContentMode = "poem";
 let introStoryEnabled = false;
 let introStoryAngle = "scene";
 let activeSynthesizeTimeline = null;
@@ -3476,6 +3460,7 @@ async function autoWriteIntroStory(opts = {}) {
     const scriptMode = (typeof detectActiveReciteScript === "function" ? detectActiveReciteScript() : "hindi") || "hindi";
     const res = await fetch("/api/content/generate-intro-story", {
       method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         poem_text: raw,
@@ -3484,8 +3469,11 @@ async function autoWriteIntroStory(opts = {}) {
         angle: introStoryAngle || "scene"
       })
     });
-    const data = await res.json().catch(() => ({}));
+    const data = await _readResponseJsonSafe(res);
     if (!res.ok || !data.success) {
+      if (res.status === 401 || res.status === 403) {
+        throw new Error(data.detail || "Please sign in with your Creator account to generate an Intro Story.");
+      }
       throw new Error(data.detail || `Intro story generation failed (HTTP ${res.status})`);
     }
     const ta = document.getElementById("introStoryText");
@@ -3548,10 +3536,7 @@ async function ensureIntroStoryReadyBeforeRecite(rawPoemText) {
 }
 window.ensureIntroStoryReadyBeforeRecite = ensureIntroStoryReadyBeforeRecite;
 
-function setContentMode(mode) {
-  currentContentMode = "poem";
-}
-window.setContentMode = setContentMode;
+window.setContentMode = () => {};
 
 const _mehfilBlobUrlSlots = Object.create(null);
 
@@ -3614,8 +3599,8 @@ function applyRecitationResultToOutputs({
   scriptToRecite,
   resolved,
   voice,
-  emotion,
-  emotionIntensity,
+  emotion: _emotion,
+  emotionIntensity: _emotionIntensity,
   speed,
   pitch,
   soundscape,
@@ -3717,12 +3702,6 @@ function applyRecitationResultToOutputs({
     }
   }
 
-  const critique = data.rhythm_critique || data.metadata?.rhythm_critique || data.playback_meta?.rhythm_critique || {
-    score: 94,
-    flaws: ["Couplet rhythm locked"],
-    diagnostics: { tempo_sps: 2.4, waqfa_ratio_pct: 28, pitch_delta_hz: 2.8 },
-    pass_count: 1
-  };
   const flowSummary = data.flow_plan_summary || meta.flow_plan_summary;
   if (flowSummary) {
     console.debug("Auto Emotional Flow:", flowSummary);
@@ -3802,18 +3781,20 @@ async function generateSpeech(bypassCache = true) {
 
     const res = await fetch("/api/synthesize", {
       method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       signal: controller ? controller.signal : undefined,
       body: JSON.stringify(payload)
     });
     if (controller && _mainSynthesisAbort !== controller) return;
 
+    const data = await _readResponseJsonSafe(res);
     if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.detail || `Generation failed (HTTP ${res.status})`);
+      if (res.status === 401 || res.status === 403) {
+        throw new Error(data.detail || "Please sign in with your Creator account before synthesizing.");
+      }
+      throw new Error(data.detail || `Generation failed (HTTP ${res.status})`);
     }
-
-    const data = await res.json();
     if (controller && _mainSynthesisAbort !== controller) return;
     applyRecitationResultToOutputs({
       data,
@@ -3930,18 +3911,20 @@ async function sampleRecitation() {
 
     const res = await fetch("/api/sample", {
       method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       signal: controller ? controller.signal : undefined,
       body: JSON.stringify(payload)
     });
     if (controller && _sampleSynthesisAbort !== controller) return;
 
+    const data = await _readResponseJsonSafe(res);
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `Sample recitation failed (HTTP ${res.status})`);
+      if (res.status === 401 || res.status === 403) {
+        throw new Error(data.detail || "Please sign in with your Creator account to play a sample.");
+      }
+      throw new Error(data.detail || `Sample recitation failed (HTTP ${res.status})`);
     }
-
-    const data = await res.json();
     if (controller && _sampleSynthesisAbort !== controller) return;
     const samplePlayableSrc = _resolvePlayableAudioSrc(data, "sample") || data.sample_url || data.audio_url || data.r2_audio_url || "";
     const sampleFallbackUrl = data.r2_audio_url || data.sample_url || data.audio_url || "";
@@ -3962,7 +3945,6 @@ async function sampleRecitation() {
     });
 
     // Open Quick Sample Bar
-    const bar = document.getElementById("quickSampleBar");
     const label = document.getElementById("quickSampleLabel");
     const timeEl = document.getElementById("quickSampleTime");
     const playIcon = document.getElementById("quickSampleIcon");
@@ -4487,30 +4469,6 @@ function renderFavoritesDialog() {
   }
 }
 
-function applyFavoriteItem(category, id) {
-  if (category === "voices") selectVoice(id);
-  else if (category === "bgms") selectSoundscape(id);
-  renderFavoritesDialog();
-  showFavToast("Applied selection from Favorites (no recitation started).", true);
-}
-
-function removeFavoriteItem(category, id) {
-  const store = _getFavoriteStore(category);
-  if (store) {
-    const filtered = store.list.filter(x => x !== id);
-    store.list.splice(0, store.list.length, ...filtered);
-    saveFavorites(category);
-    store.render();
-  }
-  renderFavoritesDialog();
-  showFavToast("Removed item from Favorites.", false);
-}
-
-function applyAllFavoritesFromDialog() {
-  loadMyFavorites(true);
-  closeFavoritesDialog();
-}
-
 function clearAllFavorites() {
   studioFavorites = [];
   _favoritesReplacePromptOpen = false;
@@ -4543,10 +4501,8 @@ async function deleteCustomVoice(voiceId, ev) {
     if (!res.ok) throw new Error(data.detail || `Delete failed (HTTP ${res.status})`);
     if (Array.isArray(data.voices)) {
       allVoices = data.voices;
-      voicesList = allVoices;
     } else {
       allVoices = allVoices.filter(x => x.id !== voiceId);
-      voicesList = allVoices;
     }
     if (selectedVoiceId === voiceId) {
       selectedVoiceId = allVoices.some(x => x.id === "hi-IN-SwaraNeural")
@@ -4565,7 +4521,6 @@ window.deleteCustomVoice = deleteCustomVoice;
 function onCustomVoiceCloned(data) {
   if (Array.isArray(data?.voices)) {
     allVoices = data.voices;
-    voicesList = allVoices;
   }
   if (data?.voice_id) {
     selectedVoiceId = data.voice_id;
@@ -5330,6 +5285,7 @@ async function _ensureReelExported(ratioOverride = null) {
 
   const res = await fetch("/api/export/reel", {
     method: "POST",
+    credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       frame_data_url: frameDataUrl,
@@ -5344,11 +5300,17 @@ async function _ensureReelExported(ratioOverride = null) {
       poet_name: activePenName || undefined,
     }),
   });
-  const data = await res.json().catch(() => ({}));
+  const data = await _readResponseJsonSafe(res);
   if (!res.ok || !data.success) {
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(data.detail || "Please sign in with your Creator account before exporting a Reel.");
+    }
     throw new Error(data.detail || `Reel export failed (HTTP ${res.status})`);
   }
   cachedReelExport = { key: cacheKey, data };
+  if (Array.isArray(data.platform_compat?.warnings) && data.platform_compat.warnings.length && typeof window.showFavToast === "function") {
+    window.showFavToast(data.platform_compat.warnings[0], true);
+  }
 
   // Bind bright Zero-Black <video> Stage Preview immediately
   const stageWrap = document.getElementById("stageReelVideoWrap");
@@ -5501,7 +5463,7 @@ async function refreshOwnerQuotaStatus() {
       listEl.textContent = "Owner authorization required.";
       return;
     }
-    const data = await res.json();
+    const data = await _readResponseJsonSafe(res);
     if (monthEl) monthEl.textContent = data.month || "—";
     const provs = data.providers || {};
     const rows = [

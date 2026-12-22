@@ -162,7 +162,7 @@
       urlInp.maxLength = 240;
       urlInp.setAttribute("aria-label", `Website URL ${idx + 1}`);
       urlInp.addEventListener("input", () => {
-        creatorWebsites[idx] = { ...(creatorWebsites[idx] || {}), url: urlInp.value };
+        creatorWebsites[idx] = { ...creatorWebsites[idx], url: urlInp.value };
         persistCreatorBranding({ syncRemote: false });
       });
       urlInp.addEventListener("change", () => {
@@ -177,7 +177,7 @@
       descInp.maxLength = 120;
       descInp.setAttribute("aria-label", `Website description ${idx + 1}`);
       descInp.addEventListener("input", () => {
-        creatorWebsites[idx] = { ...(creatorWebsites[idx] || {}), description: descInp.value };
+        creatorWebsites[idx] = { ...creatorWebsites[idx], description: descInp.value };
         persistCreatorBranding({ syncRemote: false });
       });
       descInp.addEventListener("change", () => {
@@ -448,10 +448,10 @@
           fetch("/api/facebook/status", { credentials: "same-origin", cache: "no-store" }),
         ]);
         if (waRes.status === "fulfilled" && waRes.value.ok) {
-          authState.whatsapp = await waRes.value.json();
+          authState.whatsapp = await waRes.value.json().catch(() => ({}));
         }
         if (fbRes.status === "fulfilled" && fbRes.value.ok) {
-          authState.facebook = await fbRes.value.json();
+          authState.facebook = await fbRes.value.json().catch(() => ({}));
         }
       }
       syncUiFromAuthState();
@@ -1360,6 +1360,13 @@
     $("pubCardBgInput")?.addEventListener("change", async (ev) => {
       const file = ev.target.files?.[0];
       if (!file) return;
+      if (file.size > 3_500_000) {
+        if (typeof window.showErrorToast === "function") {
+          window.showErrorToast("Background photo must be 3.5 MB or smaller.");
+        }
+        ev.target.value = "";
+        return;
+      }
       const reader = new FileReader();
       reader.onload = async () => {
         try {

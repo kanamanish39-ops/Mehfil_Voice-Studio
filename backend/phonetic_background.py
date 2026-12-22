@@ -8,12 +8,10 @@ Provides a 100% automatic, zero-latency in-memory phonetic pipeline:
    with zero blocking delays during synthesis (< 2ms RAM overhead).
 """
 
-import asyncio
 import json
 import logging
 import re
 import unicodedata
-from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, List, Set
 
 from backend.processor import (

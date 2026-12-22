@@ -13,12 +13,10 @@ Controls the complete poetic reciting method across 6 modes
 
 import io
 import json
-import math
-import os
 import re
 import subprocess
 from pathlib import Path
-from typing import Dict, Any, Optional, Tuple, NamedTuple, List
+from typing import Dict, Any, Optional, Tuple
 from pydub import AudioSegment
 
 from backend.config import DATA_DIR

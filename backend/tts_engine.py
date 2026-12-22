@@ -1,4 +1,3 @@
-import os
 import io
 import re
 import html
@@ -7,8 +6,6 @@ import time
 import uuid
 import array
 import base64
-import random
-import hashlib
 import asyncio
 import tempfile
 import subprocess
@@ -2156,14 +2153,10 @@ async def synthesize_shayari_pipeline(
         overall_desired_mult = max(0.68, min(1.42, max(0.75, 1.0 + (base_overall_prosody.final_rate / 100.0)) * effective_speed))
         overall_pitch_val = int(base_overall_prosody.final_pitch)
         overall_pitch_str = base_overall_prosody.pitch_str
-        overall_vol_str = getattr(base_overall_prosody, "vol_str", "+0%")
-        overall_post_gain = float(getattr(base_overall_prosody, "post_gain", 0.0) or 0.0)
     else:
         overall_desired_mult = max(0.72, min(1.32, max(0.75, 1.0 + (v_rate / 100.0)) * effective_speed))
         overall_pitch_val = max(-10, min(10, int(v_pitch) + int(effective_pitch)))
         overall_pitch_str = f"{overall_pitch_val:+d}Hz"
-        overall_vol_str = "+0%"
-        overall_post_gain = 0.0
     overall_rate_pct = int(round((overall_desired_mult - 1.0) * 100))
     overall_rate_str = f"{overall_rate_pct:+d}%"
 
@@ -2242,7 +2235,6 @@ async def synthesize_shayari_pipeline(
     odd_segs: List[AudioSegment] = []
     even_segs: List[AudioSegment] = []
     applied_phonetics: List[Dict[str, str]] = []
-    phonetic_ms = 0.0
     flow_telemetry: Dict[str, Any] = {}
     actual_tts_engine = "edge-tts"
     cloud_actor_used = edge_actor

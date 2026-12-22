@@ -285,5 +285,123 @@ class TestHardeningRegression(unittest.TestCase):
                 self.assertEqual(meta_opt["rhythm_critique"]["pass_count"], 1)
 
 
+class TestPhase4AuditUpgrades(unittest.TestCase):
+    def test_universal_2026_reel_mp4_and_baseline_jpeg_specs(self):
+        import io as _io
+        from PIL import Image
+        import backend.reel_exporter as re_exp
+        import backend.services.r2_storage as r2s
+
+        args = re_exp._social_ffmpeg_encoding_args(15.0)
+        joined = " ".join(args)
+        for token in (
+            "-profile:v main",
+            "-bf 0",
+            "-pix_fmt yuv420p",
+            "-r 30",
+            "-g 60",
+            "-keyint_min 60",
+            "-sc_threshold 0",
+            "-flags +cgop",
+            "-c:a aac",
+            "-b:a 192k",
+            "-ar 48000",
+            "-ac 2",
+            "-movflags +faststart",
+            "-use_editlist 0",
+        ):
+            self.assertIn(token, joined, f"Missing universal 2026 MP4 flag: {token}")
+
+        src_code = (ROOT_DIR / "backend" / "reel_exporter.py").read_text(encoding="utf-8")
+        self.assertIn("fps=30,setsar=1", src_code)
+        self.assertIn("-framerate\", \"30\"", src_code)
+
+        # Baseline JPEG (SOF0 0xFFC0 present, NOT progressive SOF2 0xFFC2) and <= 3.5 MB
+        img = Image.new("RGB", (1080, 1920), (220, 180, 130))
+        jpg = re_exp._encode_baseline_jpeg_capped(img)
+        self.assertLessEqual(len(jpg), 3_500_000)
+        self.assertNotIn(b"\xff\xc2", jpg, "JPEG cover must be baseline (not progressive)")
+        buf = _io.BytesIO()
+        img.save(buf, format="PNG")
+        card_jpg, cw, ch = r2s.prepare_branded_card_image(buf.getvalue(), aspect_ratio="9:16", output_format="JPEG", apply_watermark=False)
+        self.assertEqual((cw, ch), (1080, 1920))
+        self.assertNotIn(b"\xff\xc2", card_jpg, "R2 card JPEG must be baseline (not progressive)")
+        self.assertLessEqual(len(card_jpg), 3_500_000)
+
+    def test_seo_caps_urls_and_malformed_gemini_fallback(self):
+        from backend.services.seo_trend_engine import generate_viral_seo_pack, _format_website_lines
+
+        # Strict http(s) URL filtering (reject javascript:, ftp:, whitespace, malformed)
+        lines = _format_website_lines(
+            [
+                {"url": "javascript:alert(1)", "description": "bad"},
+                {"url": "ftp://example.com/a", "description": "bad"},
+                {"url": "not a url", "description": "bad"},
+                {"url": "https://mehfil.in/one", "description": "Archive"},
+                {"url": "dailytithi.com/two", "description": ""},
+            ],
+            platform="whatsapp",
+        )
+        self.assertEqual(len(lines), 2)
+        self.assertIn("https://mehfil.in/one", lines[0])
+        self.assertIn("https://dailytithi.com/two", lines[1])
+
+        poem = "चाँद भी सो गया रात के साये में,\nदिल फिर भी तड़पता रहा तेरी याद में।"
+        long_sites = [{"url": f"https://example{i}.com/{'p'*60}", "description": "Poetry " * 10} for i in range(6)]
+        with (
+            patch("backend.gemini_voice_coach.call_gemini_generate_json", side_effect=RuntimeError("bad json")),
+            patch.dict(os.environ, {"GEMINI_API_KEY": "fake-key-for-test"}, clear=False),
+        ):
+            pack = generate_viral_seo_pack(
+                script_text=poem,
+                emotion="longing",
+                poet_name="M4N15H",
+                websites=long_sites,
+                include_live_trends=False,
+            )
+        self.assertTrue(pack["success"])
+        self.assertGreaterEqual(len(pack["instagram"]["hashtags"]), 3)
+        self.assertLessEqual(len(pack["instagram"]["hashtags"]), 5)
+        self.assertLessEqual(len(pack["instagram"]["caption"]), 2200)
+        self.assertLessEqual(len(pack["whatsapp"]["status_text"]), 1024)
+        self.assertNotIn("चाँद भी सो गया", pack["instagram"]["caption"])
+
+    def test_security_headers_and_auth_before_422_and_fb_html_guard(self):
+        from unittest.mock import MagicMock
+        from backend.services import facebook_service as fbs
+
+        # facebook_service non-JSON HTML 502 guard
+        html_resp = MagicMock()
+        html_resp.content = b"<html>502 Bad Gateway</html>"
+        html_resp.json.side_effect = ValueError("No JSON")
+        self.assertEqual(fbs._parse_json_safe(html_resp), {})
+
+        prod_env = {
+            "VERCEL": "1",
+            "VERCEL_REGION": "bom1",
+            "INSTAGRAM_APP_ID": "12345",
+            "INSTAGRAM_APP_SECRET": "a" * 32,
+            "OWNER_ALLOWED_INSTAGRAM_IDS": "mehfilvoicestudio",
+        }
+        with patch.dict(os.environ, prod_env, clear=False):
+            with TestClient(app_main.app) as client:
+                r_cfg = client.get("/api/config")
+                self.assertEqual(r_cfg.headers.get("x-frame-options"), "DENY")
+                self.assertEqual(r_cfg.headers.get("permissions-policy"), "microphone=(self)")
+
+                for method, path in (
+                    ("POST", "/api/instagram/publish"),
+                    ("POST", "/api/youtube/publish"),
+                    ("POST", "/api/whatsapp/publish"),
+                    ("POST", "/api/facebook/publish"),
+                    ("POST", "/api/r2/upload"),
+                    ("POST", "/api/export/reel"),
+                    ("PUT", "/api/user/preferences"),
+                ):
+                    r = client.request(method, path, json={})
+                    self.assertEqual(r.status_code, 401, f"{method} {path} returned {r.status_code} instead of 401")
+                    self.assertIn("no-store", r.headers.get("cache-control", "").lower())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

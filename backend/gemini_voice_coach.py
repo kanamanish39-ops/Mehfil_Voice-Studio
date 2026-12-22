@@ -981,7 +981,7 @@ async def async_audit_and_train_word_batch(
     ) -> Tuple[List[Dict[str, Any]], str]:
         if dry_run and judge_fn is None:
             out: List[Dict[str, Any]] = []
-            for idx, w in enumerate(ordered):
+            for w in ordered:
                 seed = find_seed_entry(w)
                 sug = overrides.get(w) or (seed.get("spokenHindi") if seed else "") or w
                 if not allow_ipa:

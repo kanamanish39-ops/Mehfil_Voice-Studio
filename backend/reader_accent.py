@@ -20,7 +20,6 @@ import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.processor import (
-    devanagari_to_roman_hinglish,
     devanagari_to_urdu_script,
     is_latin_or_hinglish,
     normalize_nuqtas,

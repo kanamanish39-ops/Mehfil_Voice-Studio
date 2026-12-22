@@ -82,6 +82,19 @@ def resolve_platform_aspect_ratio(
     return clean_req if has_valid_req else PLATFORM_EXPECTED_RATIOS.get(p, "9:16")
 
 
+def _encode_baseline_jpeg_capped(img: Image.Image, max_bytes: int = 3_500_000) -> bytes:
+    """Encodes 8-bit sRGB baseline JPEG (progressive=False) capped under 3.5 MB."""
+    rgb = img.convert("RGB")
+    out_bytes = b""
+    for q in (92, 86, 80, 74):
+        buf = io.BytesIO()
+        rgb.save(buf, format="JPEG", quality=q, optimize=True, progressive=False)
+        out_bytes = buf.getvalue()
+        if len(out_bytes) <= max_bytes:
+            return out_bytes
+    return out_bytes
+
+
 def render_bold_cover_overlay(
     image_bytes: bytes,
     hook_text: str,
@@ -128,9 +141,7 @@ def render_bold_cover_overlay(
             stroke_fill=(12, 8, 5, 235),
         )
         img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
-    out = io.BytesIO()
-    img.save(out, format="JPEG", quality=92, optimize=True, progressive=True)
-    return out.getvalue()
+    return _encode_baseline_jpeg_capped(img)
 
 
 def get_poet_safe_zone_position(target_w: int, target_h: int, aspect_ratio: str = "9:16") -> Tuple[int, int, int]:
@@ -281,13 +292,13 @@ def _decode_frame_data_url(
                     "choose a brighter Cover theme or upload a brighter cover image."
                 )
 
-            buf = io.BytesIO()
             fmt = "JPEG" if output_format.upper() == "JPEG" else "PNG"
             if fmt == "JPEG":
-                clean_img.save(buf, format="JPEG", quality=92, optimize=True, progressive=True)
+                out_bytes = _encode_baseline_jpeg_capped(clean_img)
             else:
+                buf = io.BytesIO()
                 clean_img.save(buf, format="PNG", optimize=False)
-            out_bytes = buf.getvalue()
+                out_bytes = buf.getvalue()
             target_path.write_bytes(out_bytes)
             return mean_luma, out_bytes
     except ValueError:
@@ -428,15 +439,16 @@ def _parse_timeline_bounds(
 
 
 def _social_ffmpeg_encoding_args(audio_dur_sec: float) -> List[str]:
-    """Universal Instagram/Facebook/YouTube compliant H.264/AAC flags (ZERO -fps_mode)."""
+    """Universal 2026 Instagram/Facebook/YouTube/WhatsApp H.264/AAC flags (Main@4.1, 0 B-frames, 30fps CFR, 2s closed GOP)."""
     return [
         "-c:v", "libx264",
-        "-profile:v", "high",
+        "-profile:v", "main",
         "-level", "4.1",
+        "-bf", "0",
         "-pix_fmt", "yuv420p",
-        "-r", "24",
-        "-g", "48",
-        "-keyint_min", "48",
+        "-r", "30",
+        "-g", "60",
+        "-keyint_min", "60",
         "-sc_threshold", "0",
         "-flags", "+cgop",
         "-force_key_frames", "expr:eq(n,0)",
@@ -473,8 +485,8 @@ def export_reel_mp4(
     """
     Combines bright Frame-0 Cover, optional Intro Story Card, and Shayari Card
     at 9:16 (1080x1920), 3:4 (1080x1440), 16:9 (1920x1080), or 1:1 (1080x1080)
-    with mastered audio into a 24fps H.264/AAC MP4 Reel (+faststart, zero edit-list delay)
-    and stages both MP4 and EXIF-stripped JPEG cover on Cloudflare R2.
+    with mastered audio into a 30fps H.264 Main@4.1/AAC MP4 Reel (+faststart, zero edit-list delay)
+    and stages both MP4 and EXIF-stripped baseline JPEG cover on Cloudflare R2.
     """
     ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
     ff_color = _sanitize_ffmpeg_color(accent_color)
@@ -525,11 +537,9 @@ def export_reel_mp4(
             _stamp_poet_name_on_frame(shayari_path, poet_name=clean_poet, aspect_ratio=target_ratio)
             _stamp_poet_name_on_frame(cover_path, poet_name=clean_poet, aspect_ratio=target_ratio)
 
-        # Also write crisp sRGB EXIF-stripped JPEG for R2 cover_url upload
+        # Also write crisp sRGB EXIF-stripped baseline JPEG (progressive=False, <=3.5MB) for R2 cover_url upload
         with Image.open(str(cover_path)) as c_img:
-            c_buf = io.BytesIO()
-            c_img.convert("RGB").save(c_buf, format="JPEG", quality=92, optimize=True, progressive=True)
-            cover_jpg_bytes = c_buf.getvalue()
+            cover_jpg_bytes = _encode_baseline_jpeg_capped(c_img)
             cover_jpg_path.write_bytes(cover_jpg_bytes)
 
         has_intro = bool(intro_card_b64 and intro_card_b64.strip())
@@ -568,11 +578,11 @@ def export_reel_mp4(
             def _build_3card_cmd(use_xfade: bool) -> List[str]:
                 norm_chain = (
                     f"[0:v]{cover_scale_crop},"
-                    f"fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v0];"
+                    f"fps=30,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v0];"
                     f"[1:v]{cover_scale_crop},"
-                    f"fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v1];"
+                    f"fps=30,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v1];"
                     f"[2:v]{cover_scale_crop},"
-                    f"fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v2];"
+                    f"fps=30,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v2];"
                 )
                 if use_xfade:
                     seq_chain = (
@@ -592,20 +602,20 @@ def export_reel_mp4(
                 if include_waveform:
                     wave_chain = (
                         f"[3:a]asetpts=PTS-STARTPTS,asplit=2[a_mix][a_wave];"
-                        f"[a_wave]aformat=channel_layouts=mono,showwaves=s={wave_w}x{wave_h}:mode=cline:rate=24:colors={ff_color}@0.85:draw=full[waves];"
-                        f"[vbase][waves]overlay=x=(W-w)/2:y={wave_y}:enable='gte(t,{cover_end:.3f})':shortest=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
+                        f"[a_wave]aformat=channel_layouts=mono,showwaves=s={wave_w}x{wave_h}:mode=cline:rate=30:colors={ff_color}@0.85:draw=full[waves];"
+                        f"[vbase][waves]overlay=x=(W-w)/2:y={wave_y}:enable='gte(t,{cover_end:.3f})':shortest=1,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
                     )
                 else:
                     wave_chain = (
                         f"[3:a]asetpts=PTS-STARTPTS[a_mix];"
-                        f"[vbase]format=yuv420p,setpts=PTS-STARTPTS[vout]"
+                        f"[vbase]setsar=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
                     )
 
                 return [
                     ffmpeg_bin, "-y",
-                    "-loop", "1", "-framerate", "24", "-t", f"{cover_end:.3f}", "-i", str(cover_path),
-                    "-loop", "1", "-framerate", "24", "-t", f"{in1_dur:.3f}", "-i", str(intro_path),
-                    "-loop", "1", "-framerate", "24", "-t", f"{in2_dur:.3f}", "-i", str(shayari_path),
+                    "-loop", "1", "-framerate", "30", "-t", f"{cover_end:.3f}", "-i", str(cover_path),
+                    "-loop", "1", "-framerate", "30", "-t", f"{in1_dur:.3f}", "-i", str(intro_path),
+                    "-loop", "1", "-framerate", "30", "-t", f"{in2_dur:.3f}", "-i", str(shayari_path),
                     "-i", str(audio_path),
                     "-filter_complex", norm_chain + seq_chain + wave_chain,
                     "-map", "[vout]",
@@ -625,27 +635,27 @@ def export_reel_mp4(
             if include_waveform:
                 fc = (
                     f"[0:v]{cover_scale_crop},"
-                    "fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v0];"
+                    "fps=30,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v0];"
                     f"[1:v]{cover_scale_crop},"
-                    "fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v1];"
+                    "fps=30,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v1];"
                     f"[v0][v1]concat=n=2:v=1:a=0,trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS[vbase];"
                     "[2:a]asetpts=PTS-STARTPTS,asplit=2[a_mix][a_wave];"
-                    f"[a_wave]aformat=channel_layouts=mono,showwaves=s={wave_w}x{wave_h}:mode=cline:rate=24:colors={ff_color}@0.85:draw=full[waves];"
-                    f"[vbase][waves]overlay=x=(W-w)/2:y={wave_y}:enable='gte(t,{cover_end:.3f})':shortest=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
+                    f"[a_wave]aformat=channel_layouts=mono,showwaves=s={wave_w}x{wave_h}:mode=cline:rate=30:colors={ff_color}@0.85:draw=full[waves];"
+                    f"[vbase][waves]overlay=x=(W-w)/2:y={wave_y}:enable='gte(t,{cover_end:.3f})':shortest=1,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
                 )
             else:
                 fc = (
                     f"[0:v]{cover_scale_crop},"
-                    "fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v0];"
+                    "fps=30,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v0];"
                     f"[1:v]{cover_scale_crop},"
-                    "fps=24,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v1];"
-                    f"[v0][v1]concat=n=2:v=1:a=0,trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS,format=yuv420p[vout];"
+                    "fps=30,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v1];"
+                    f"[v0][v1]concat=n=2:v=1:a=0,trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[vout];"
                     "[2:a]asetpts=PTS-STARTPTS[a_mix]"
                 )
             cmd = [
                 ffmpeg_bin, "-y",
-                "-loop", "1", "-framerate", "24", "-t", f"{cover_end:.3f}", "-i", str(cover_path),
-                "-loop", "1", "-framerate", "24", "-t", f"{shayari_dur:.3f}", "-i", str(shayari_path),
+                "-loop", "1", "-framerate", "30", "-t", f"{cover_end:.3f}", "-i", str(cover_path),
+                "-loop", "1", "-framerate", "30", "-t", f"{shayari_dur:.3f}", "-i", str(shayari_path),
                 "-i", str(audio_path),
                 "-filter_complex", fc,
                 "-map", "[vout]",
@@ -659,20 +669,20 @@ def export_reel_mp4(
             if include_waveform:
                 fc = (
                     f"[0:v]{cover_scale_crop},"
-                    "fps=24,setpts=PTS-STARTPTS[bg];"
+                    "fps=30,setsar=1,setpts=PTS-STARTPTS[bg];"
                     "[1:a]asetpts=PTS-STARTPTS,asplit=2[a_mix][a_wave];"
-                    f"[a_wave]aformat=channel_layouts=mono,showwaves=s={wave_w}x{wave_h}:mode=cline:rate=24:colors={ff_color}@0.85:draw=full[waves];"
-                    f"[bg][waves]overlay=x=(W-w)/2:y={wave_y}:shortest=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
+                    f"[a_wave]aformat=channel_layouts=mono,showwaves=s={wave_w}x{wave_h}:mode=cline:rate=30:colors={ff_color}@0.85:draw=full[waves];"
+                    f"[bg][waves]overlay=x=(W-w)/2:y={wave_y}:shortest=1,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
                 )
             else:
                 fc = (
                     f"[0:v]{cover_scale_crop},"
-                    "fps=24,format=yuv420p,setpts=PTS-STARTPTS[vout];"
+                    "fps=30,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[vout];"
                     "[1:a]asetpts=PTS-STARTPTS[a_mix]"
                 )
             cmd = [
                 ffmpeg_bin, "-y",
-                "-loop", "1", "-framerate", "24", "-t", f"{audio_dur_sec + 0.25:.3f}", "-i", str(cover_path),
+                "-loop", "1", "-framerate", "30", "-t", f"{audio_dur_sec + 0.25:.3f}", "-i", str(cover_path),
                 "-i", str(audio_path),
                 "-filter_complex", fc,
                 "-map", "[vout]",
@@ -703,6 +713,18 @@ def export_reel_mp4(
         local_cover_path = OUTPUT_STATIC_DIR / local_cover_name
         local_cover_path.write_bytes(cover_jpg_bytes)
 
+        size_mb = round(size_bytes / (1024 * 1024), 2)
+        dur_rounded = round(audio_dur_sec, 2)
+        compat_warnings: List[str] = []
+        if size_mb > 16.0:
+            compat_warnings.append(
+                f"MP4 size ({size_mb:.2f} MB) exceeds WhatsApp direct video ceiling (16 MB); shorten script or share hosted link."
+            )
+        if not (5.0 <= dur_rounded <= 90.0) or target_ratio != "9:16":
+            compat_warnings.append(
+                "Instagram Reels discovery prefers 9:16 vertical MP4 between 5s and 90s."
+            )
+
         result: Dict[str, Any] = {
             "success": True,
             "reel_url": f"/static/output/{out_internal_name}?v={ts_ms}",
@@ -718,6 +740,14 @@ def export_reel_mp4(
             "width": target_w,
             "height": target_h,
             "timeline": bounds,
+            "platform_compat": {
+                "size_mb": size_mb,
+                "duration_sec": dur_rounded,
+                "aspect_ratio": target_ratio,
+                "whatsapp_video_ok": size_mb <= 16.0,
+                "instagram_reels_discovery_ok": (5.0 <= dur_rounded <= 90.0 and target_ratio == "9:16"),
+                "warnings": compat_warnings,
+            },
         }
 
         # Stage MP4 + EXIF-stripped 1080x1920 JPEG Cover under user's R2 prefix

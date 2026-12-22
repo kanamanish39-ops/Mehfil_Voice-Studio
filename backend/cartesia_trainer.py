@@ -7,7 +7,6 @@ budget-guarded via `backend/quota_guard.py`. NEVER called for full poem narratio
 
 from __future__ import annotations
 
-import os
 from typing import Any, Dict, Optional
 
 import httpx

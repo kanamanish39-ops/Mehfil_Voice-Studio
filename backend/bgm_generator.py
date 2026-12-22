@@ -15,7 +15,6 @@ Curated 7-Track Studio Roster:
 """
 
 import math
-import random
 import subprocess
 import tempfile
 from pathlib import Path
@@ -162,7 +161,7 @@ def master_to_lufs(
             "-ar", "44100", "-ac", "2", "-b:a", "192k",
             str(output_mp3_path)
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True)
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
         return res.returncode == 0 and output_mp3_path.exists()
     except Exception as e:
         print(f"⚠️ Loudnorm mastering error for {output_mp3_path.name}: {e}")

@@ -33,9 +33,8 @@ import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlparse
 
 import requests
 
@@ -458,7 +457,7 @@ def _best_ist_window_from_state(theme_id: str, state: Dict[str, Any]) -> str:
                 fmt = lambda h: f"{12 if h % 12 == 0 else h % 12}:00 {'AM' if h < 12 else 'PM'}"
                 return f"{fmt(hr)} – {fmt(next_hr)} IST (Learned Peak)"
         except ValueError as exc:
-            _log.debug("Invalid hour key %r in SEO state: %s", hr_key, exc)
+            _log.debug("Invalid hour key %r in SEO state: %s", best_hr_str, exc)
     return THEME_KEYWORDS.get(theme_id, THEME_KEYWORDS["raat_ke_alfaaz"])["best_ist_window"]
 
 
@@ -596,13 +595,18 @@ def _format_website_lines(websites: Optional[List[Dict[str, str]]], *, platform:
         else:
             continue
         clean_url = re.sub(r"[\r\n\t]+", " ", raw_url).strip()
-        if not clean_url or clean_url.lower().startswith(("javascript:", "data:", "vbscript:")):
+        if not clean_url or clean_url.lower().startswith(("javascript:", "data:", "vbscript:", "ftp:", "file:")):
+            continue
+        candidate_href = clean_url if clean_url.lower().startswith(("http://", "https://")) else f"https://{clean_url}"
+        parsed_u = urlparse(candidate_href)
+        host = (parsed_u.hostname or "").strip()
+        if parsed_u.scheme.lower() not in ("http", "https") or not host or "." not in host or any(ch.isspace() for ch in candidate_href):
             continue
         clean_desc = re.sub(r"[\r\n\t]+", " ", raw_desc).strip()[:80]
         if use_clickable_url:
-            formatted = clean_url if clean_url.lower().startswith(("http://", "https://")) else f"https://{clean_url}"
+            formatted = candidate_href
         else:
-            formatted = re.sub(r"^https?://", "", clean_url, flags=re.IGNORECASE)
+            formatted = re.sub(r"^https?://", "", candidate_href, flags=re.IGNORECASE)
             formatted = re.sub(r"^www\.", "", formatted, flags=re.IGNORECASE).rstrip("/")
         key_low = formatted.lower()
         if not formatted or key_low in seen:
@@ -722,13 +726,13 @@ def generate_viral_seo_pack(
             seen_t.add(tl)
             dedup_tags.append(clean_t)
     dedup_tags.sort(key=lambda t: float(ht_scores.get(t, 1.0)), reverse=True)
-    ig_hashtags = dedup_tags[:8]
+    ig_hashtags = dedup_tags[:5]
     for fallback_tag in ("#mehfilvoicestudio", "#hindishayari", "#urdushayari", "#poetryreels", "#shayari"):
-        if len(ig_hashtags) >= 5 and "#mehfilvoicestudio" in ig_hashtags:
+        if len(ig_hashtags) >= 3 and "#mehfilvoicestudio" in ig_hashtags:
             break
         if fallback_tag not in ig_hashtags:
             ig_hashtags.append(fallback_tag)
-    ig_hashtags = ig_hashtags[:8]
+    ig_hashtags = ig_hashtags[:5]
     if "#mehfilvoicestudio" not in ig_hashtags and ig_hashtags:
         ig_hashtags[-1] = "#mehfilvoicestudio"
 
@@ -749,7 +753,7 @@ def generate_viral_seo_pack(
     primary_kw = poem_keywords[0] if poem_keywords else "Mehfil"
     poet_sig_line = f"✍️ — {clean_poet}" if clean_poet else ""
 
-    def _assemble_platform_caption(hook: str, cta: str, plat: str, tags_slice: List[str]) -> str:
+    def _assemble_platform_caption(hook: str, cta: str, plat: str, tags_slice: List[str], *, max_chars: Optional[int] = None) -> str:
         safe_core = _strip_poem_text_leaks(
             f"{hook}\n{cta}",
             clean_poem,
@@ -763,14 +767,24 @@ def generate_viral_seo_pack(
         if web_lines:
             parts.extend(web_lines)
         parts.append(" ".join(tags_slice))
-        return "\n".join(p for p in parts if p)
+        joined = "\n".join(p for p in parts if p)
+        if max_chars and len(joined) > max_chars:
+            # Drop extra website links first if over platform character budget, then hard-trim cleanly
+            while len(web_lines) > 1 and len(joined) > max_chars:
+                web_lines = web_lines[:-1]
+                trimmed_parts = [safe_core] + ([poet_sig_line] if poet_sig_line else []) + web_lines + [" ".join(tags_slice)]
+                joined = "\n".join(p for p in trimmed_parts if p)
+            if len(joined) > max_chars:
+                joined = joined[:max_chars].rstrip()
+        return joined
 
-    # 1. Brief Instagram Reels Caption (front-loaded 80-120c hook + CTA + pen name + domain links + 5-10 hashtags)
+    # 1. Brief Instagram Reels Caption (front-loaded 80-120c hook + CTA + pen name + domain links + 3-5 niche hashtags, <= 2200 chars)
     ig_caption = _assemble_platform_caption(
         hook_text,
         f"{cta_text}{mentions_suffix}".strip(),
         "instagram",
         ig_hashtags,
+        max_chars=2200,
     )
 
     # 2. YouTube Shorts Title & Brief Description (clickable https:// URLs)
@@ -800,21 +814,23 @@ def generate_viral_seo_pack(
         hook_text,
         f"{cta_text} Subscribe for daily Hindi & Urdu poetry.",
         "youtube",
-        ig_hashtags[:8],
+        ig_hashtags,
+        max_chars=5000,
     )
 
-    # 3. Brief WhatsApp & Telegram Channel Note (clickable https:// URLs)
+    # 3. Brief WhatsApp (<= 1024 chars) & Telegram Channel Note (clickable https:// URLs)
     wa_text = _assemble_platform_caption(
         hook_text,
         f"{cta_text} — Mehfil Voice Studio 🎙️",
         "whatsapp",
-        ig_hashtags[:6],
+        ig_hashtags[:5],
+        max_chars=1024,
     )
     tg_text = _assemble_platform_caption(
         hook_text,
         f"{cta_text} — Mehfil Voice Studio 🎙️",
         "telegram",
-        ig_hashtags[:6],
+        ig_hashtags[:5],
     )
 
     # 4. Brief Facebook Native Caption (clickable https:// URLs)
@@ -822,14 +838,15 @@ def generate_viral_seo_pack(
         hook_text,
         "Which feeling stayed with you the longest? Tell us below 👇",
         "facebook",
-        ig_hashtags[:8],
+        ig_hashtags,
+        max_chars=2200,
     )
 
     # Viral Readiness Score (0-100)
     viral_checks = [
         {"id": "hook", "label": "0–3s On-Screen OCR Hook", "passed": bool(hook_text)},
         {"id": "dm_cta", "label": "DM-Share / Engagement CTA", "passed": bool(cta_text)},
-        {"id": "niche_tags", "label": "5–10 Targeted Trend Hashtags (Zero Spam)", "passed": 5 <= len(ig_hashtags) <= 10},
+        {"id": "niche_tags", "label": "3–5 Focused Niche Hashtags (Zero Spam)", "passed": 3 <= len(ig_hashtags) <= 5},
         {"id": "yt_title", "label": "Front-Loaded YouTube Shorts Title", "passed": 10 <= len(yt_title) <= 100},
         {"id": "top3_tags", "label": f"Top {len(chosen_handles)}/3 Community Tags Set", "passed": len(chosen_handles) > 0},
         {"id": "live_trends", "label": "Daily & Live Search Trends Blended", "passed": len(live_trends) > 0},

@@ -15,7 +15,6 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import csv
 from datetime import datetime, timezone
 import gzip
 import hashlib
@@ -144,7 +143,6 @@ from backend.services.dict_sharding import (
 )
 from backend.services.r2_storage import (
     _sigv4_headers,
-    _sigv4_headers_with_query,
     download_media_bytes_by_key,
     head_media_exists_by_key,
     is_r2_configured,
