@@ -1093,12 +1093,23 @@ def _build_tts_store_entry(
         spoken_en=spoken_en,
     )
     eff_hi = sp_hi or clean_disp
+    orig_lang = _resolve_target_lang("auto", clean_orig) if clean_orig else lang
+    disp_norm = normalize_lookup_key(clean_disp, lang)
+    orig_norm = normalize_lookup_key(clean_orig, orig_lang)
+    is_same_script_diff_prefix = (
+        orig_lang == lang
+        and bool(orig_norm)
+        and bool(disp_norm)
+        and orig_norm != disp_norm
+        and len(orig_norm) < len(disp_norm)
+        and disp_norm.startswith(orig_norm)
+    )
+    orig_cands = () if is_same_script_diff_prefix else (clean_orig, strip_hindi_nuqta(clean_orig))
     aliases: List[str] = []
     for cand in (
-        clean_orig,
+        *orig_cands,
         clean_disp,
         strip_hindi_nuqta(clean_disp),
-        strip_hindi_nuqta(clean_orig),
         strip_urdu_aerab(sp_ur),
         sp_ur,
         sp_en,

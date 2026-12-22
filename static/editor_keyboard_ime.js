@@ -1980,8 +1980,8 @@
       // 2. Phonetic-key real dictionary matches (matra/nuqta/consonant confusion fixes)
       const pk = hindiPhoneticKey(raw);
       (spellIndex.hiPhonMap.get(pk) || []).forEach((r) => pushRec(r, "✓ Spelling"));
-      // 3. Weighted edit distance across entire 944-word dictionary
-      if (out.length < limit && stripped.length >= 2) {
+      // 3. Weighted edit distance across entire 944-word dictionary (skip when already a valid dictionary word)
+      if (!isKnownCorrectDictionaryWord(raw, targetScript) && out.length < limit && stripped.length >= 2) {
         const scored = [];
         const maxDist = stripped.length <= 3 ? 1 : 2;
         for (const r of spellIndex.entries) {
@@ -2003,8 +2003,8 @@
       // 2. Phonetic-key real dictionary matches (handles missing/extra vowels, double letters, z/j, ph/f, sh/s)
       const pk = hinglishPhoneticKey(low);
       (spellIndex.hgPhonMap.get(pk) || []).forEach((r) => pushRec(r, "✓ Spelling"));
-      // 3. Weighted edit distance across entire 944-word dictionary
-      if (out.length < limit && low.length >= 2) {
+      // 3. Weighted edit distance across entire 944-word dictionary (skip when already a valid dictionary word)
+      if (!isKnownCorrectDictionaryWord(raw, targetScript) && out.length < limit && low.length >= 2) {
         const scored = [];
         const maxDist = low.length <= 3 ? 1 : 2;
         for (const r of spellIndex.entries) {
@@ -2026,8 +2026,8 @@
       // 1. Urdu homophone phonetic-key dictionary matches (س/ص/ث, ز/ذ/ض/ظ, ت/ط, ک/ق, ہ/ح)
       const pk = urduPhoneticKey(raw);
       (spellIndex.urPhonMap.get(pk) || []).forEach((r) => pushRec(r, "✓ Correct"));
-      // 2. Edit-distance matches across Urdu dictionary entries
-      if (out.length < limit && raw.length >= 2) {
+      // 2. Edit-distance matches across Urdu dictionary entries (skip when already a valid dictionary word)
+      if (!isKnownCorrectDictionaryWord(raw, targetScript) && out.length < limit && raw.length >= 2) {
         const scored = [];
         const maxDist = raw.length <= 3 ? 1 : 2;
         for (const r of spellIndex.entries) {
@@ -2294,11 +2294,27 @@
     }
   }
 
+  function _normalizeComparableWord(w, targetScript = "") {
+    const clean = String(w || "").normalize("NFC").replace(/[।॥,.?!;:—–\-،؛۔؟\s]+/g, "").trim();
+    if (!clean) return "";
+    if (targetScript === "urdu") return clean.replace(/[\u064B-\u065F\u0670]/g, "");
+    if (targetScript === "hinglish") return clean.toLowerCase();
+    return stripNuqta(clean).toLowerCase();
+  }
+
+  function _sameNormalizedBaseWord(a, b, targetScript = "") {
+    const na = _normalizeComparableWord(a, targetScript);
+    const nb = _normalizeComparableWord(b, targetScript);
+    return Boolean(na && nb && na === nb);
+  }
+
   function _mergeDictHitIntoPredictions(ctx, dictRes) {
     if (!ctx || !dictRes || !dictRes.success) return [];
     const targetScript = resolvePredictionTargetScript(ctx);
     const dispWord = String(dictRes.display_word || dictRes.canonical || dictRes.hindi || "").trim();
-    const meaningCue = String(dictRes.meaning_cue || dictRes.meaning || "").trim();
+    const rawMeaningCue = String(dictRes.meaning_cue || dictRes.meaning || "").trim();
+    const matchesCtxWord = _sameNormalizedBaseWord(dispWord || dictRes.word, ctx.word, targetScript);
+    const meaningCue = matchesCtxWord ? rawMeaningCue : "";
     const spokenHi = String(dictRes.spoken_hi || dictRes.overrides?.["hi-IN"] || dictRes.spokenHindi || dispWord).trim();
     const spokenUr = String(dictRes.spoken_ur || dictRes.overrides?.["ur-PK"] || dictRes.urdu || "").trim();
     const spokenEn = String(dictRes.spoken_en || dictRes.overrides?.["en-IN"] || dictRes.hinglish || "").trim();
@@ -2326,7 +2342,8 @@
       const candEn = String(sug.spoken_en || spokenEn || "").trim();
       const candDisp = String(sug.display_word || dispWord || "").trim();
       const candIpa = String(sug.ipa || dictRes.ipa || "").trim();
-      const candMeaning = String(sug.meaning || sug.meaning_cue || meaningCue || "").trim();
+      const sameAsDictTarget = _sameNormalizedBaseWord(candDisp, dispWord || ctx.word, targetScript);
+      const candMeaning = String(sug.meaning || sug.meaning_cue || (sameAsDictTarget ? meaningCue : "")).trim();
       const candSrc = String(sug.source || dictRes.source || "").trim();
       const badgeLabel = _formatSourceBadgeLabel(sug.source_label || candSrc, "Dict");
 
@@ -2399,7 +2416,7 @@
       ipa: item.ipa || "",
       source: item.source || (item.learned ? "trained_tts" : "local"),
       sourceLabel: _formatSourceBadgeLabel(item.source || (item.learned ? "trained_tts" : ""), item.tag || "Dict"),
-      meaning_cue: item.meaning_cue || meaningCue,
+      meaning_cue: item.meaning_cue || (_sameNormalizedBaseWord(item.text, dispWord || ctx.word, targetScript) ? meaningCue : ""),
       spoken_hi: item.spoken_hi || item.triplet?.spokenHindi || spokenHi || item.text,
       spoken_ur: item.spoken_ur || item.triplet?.urdu || spokenUr || "",
       spoken_en: item.spoken_en || item.triplet?.hinglish || spokenEn || "",
@@ -2484,8 +2501,9 @@
     el.dispatchEvent(new Event("input", { bubbles: true }));
 
     // Record chosen spelling into persistent cross-sync lexicon with strict script enforcement
+    const isSameWordRewrite = _sameNormalizedBaseWord(ctx.word, replacement, expectedScript);
     if (pick.triplet) {
-      const updated = { ...pick.triplet, alias: ctx.word !== replacement ? ctx.word : "" };
+      const updated = { ...pick.triplet, alias: (isSameWordRewrite && ctx.word !== replacement) ? ctx.word : "" };
       if (expectedScript === "hindi") updated.hindi = replacement;
       else if (expectedScript === "urdu") updated.urdu = replacement;
       else updated.hinglish = replacement.toLowerCase();
@@ -2498,11 +2516,14 @@
     }
 
     // Automatic Scoped Write-Back to TTS Dictionary (`POST /api/rewrite/apply`)
-    const syncedHi = String(pick.spoken_hi || pick.overrides?.["hi-IN"] || pick.triplet?.spokenHindi || ctx.dictPayload?.spoken_hi || replacement).trim();
-    const syncedUr = String(pick.spoken_ur || pick.overrides?.["ur-PK"] || pick.triplet?.urdu || ctx.dictPayload?.spoken_ur || "").trim();
-    const syncedEn = String(pick.spoken_en || pick.overrides?.["en-IN"] || pick.triplet?.hinglish || ctx.dictPayload?.spoken_en || "").trim();
-    const syncedIpa = String(pick.ipa || ctx.dictPayload?.ipa || "").trim();
-    const syncedCue = String(pick.meaning_cue || pick.meaning || ctx.dictMeaning || "").trim();
+    const samePickAsRepl = _sameNormalizedBaseWord(pick.display_word || pick.text, replacement, expectedScript);
+    const pickCue = samePickAsRepl ? String(pick.meaning_cue || pick.meaning || "").trim() : "";
+    const sameDictPayload = _sameNormalizedBaseWord(ctx.dictPayload?.display_word || "", replacement, expectedScript);
+    const syncedHi = String(pick.spoken_hi || pick.overrides?.["hi-IN"] || pick.triplet?.spokenHindi || (sameDictPayload ? ctx.dictPayload?.spoken_hi : "") || replacement).trim();
+    const syncedUr = String(pick.spoken_ur || pick.overrides?.["ur-PK"] || pick.triplet?.urdu || (sameDictPayload ? ctx.dictPayload?.spoken_ur : "") || "").trim();
+    const syncedEn = String(pick.spoken_en || pick.overrides?.["en-IN"] || pick.triplet?.hinglish || (sameDictPayload ? ctx.dictPayload?.spoken_en : "") || "").trim();
+    const syncedIpa = String(pick.ipa || (sameDictPayload ? ctx.dictPayload?.ipa : "") || "").trim();
+    const syncedCue = pickCue || (isSameWordRewrite ? String(ctx.dictMeaning || "").trim() : "");
 
     _invalidateClientDictCache();
     const nextCacheKey = `${replacement.trim().toLowerCase()}|${expectedScript}`;
@@ -2533,7 +2554,7 @@
 
     try {
       const applyPayload = {
-        word: ctx.word,
+        word: isSameWordRewrite ? ctx.word : replacement,
         display_word: replacement,
         script: expectedScript,
         ipa: syncedIpa,
@@ -2664,14 +2685,10 @@
     currentPredictions = predictions || [];
     const meaningNote = $("rewriteMeaningNote");
     if (meaningNote) {
-      const mTxt = String(ctx.dictMeaning || "").trim();
-      if (mTxt) {
-        meaningNote.textContent = mTxt;
-        meaningNote.classList.remove("hidden");
-      } else {
-        meaningNote.textContent = "";
-        meaningNote.classList.add("hidden");
-      }
+      // Keep inline Rewrite bar free of confusing Wiktionary glosses beside Listen;
+      // curated meanings remain available cleanly in chip hover tooltips.
+      meaningNote.textContent = "";
+      meaningNote.classList.add("hidden");
     }
     if (hint) {
       if (currentPredictions.length === 0 && !ctx.dictMiss) {

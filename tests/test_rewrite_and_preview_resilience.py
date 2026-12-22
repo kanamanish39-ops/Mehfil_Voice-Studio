@@ -130,6 +130,7 @@ function makeEl(id = '', tagName = 'DIV') {
       listeners.get(type).push(fn);
     },
     removeEventListener() {},
+    dispatchEvent(ev) { this.dispatch(ev && ev.type, ev); return true; },
     dispatch(type, ev = {}) {
       const eventObj = Object.assign({ type, target: this, preventDefault(){}, stopPropagation(){} }, ev);
       for (const fn of (listeners.get(type) || [])) fn(eventObj);
@@ -237,8 +238,21 @@ const dictResponses = {
     source: 'r2_dict',
     suggestions: [{ display_word: 'khamoshi', spoken_hi: 'ख़ामोशी', spoken_ur: 'خَاموشِی', spoken_en: 'khaa-mo-shee', meaning: 'silence', source: 'r2_dict' }],
   },
+  'ग़ज़ल|hindi': {
+    success: true, found: true, display_word: 'ग़ज़ल', canonical: 'ग़ज़ल',
+    meaning_cue: 'classical rhyming love poem', spoken_hi: 'ग़-ज़ल', spoken_ur: 'غَزَل', spoken_en: 'gha-zal',
+    source: 'trained_tts',
+    suggestions: [{ display_word: 'ग़ज़ल', spoken_hi: 'ग़-ज़ल', spoken_ur: 'غَزَل', spoken_en: 'gha-zal', meaning: 'classical rhyming love poem', source: 'trained_tts' }],
+  },
+  'ग़ज़|hindi': {
+    success: true, found: true, display_word: 'ग़ज़', canonical: 'ग़ज़',
+    meaning_cue: 'A measure of length, yard, or a measurement unit.', spoken_hi: 'ग़ज़', spoken_ur: 'گز', spoken_en: 'gaz',
+    source: 'r2_dict',
+    suggestions: [{ display_word: 'ग़ज़ल', spoken_hi: 'ग़-ज़ल', spoken_ur: 'غَزَل', spoken_en: 'gha-zal', meaning: 'classical rhyming love poem', source: 'trained_tts' }],
+  },
 };
 
+const capturedApplyPayloads = [];
 let timerSeq = 0;
 const pendingTimers = [];
 const winStub = {
@@ -262,13 +276,17 @@ const winStub = {
   clearInterval: () => {},
   requestAnimationFrame: (fn) => { fn(); return 1; },
   cancelAnimationFrame: () => {},
-  fetch: async (url) => {
+  fetch: async (url, opts = {}) => {
     const u = new URL(String(url), 'https://example.test');
     if (u.pathname === '/api/rewrite/lookup') {
       const w = (u.searchParams.get('word') || '').trim().toLowerCase();
       const s = (u.searchParams.get('script') || 'hindi').trim().toLowerCase();
       const payload = dictResponses[`${w}|${s}`] || { success: true, found: false, suggestions: [] };
       return { ok: true, status: 200, json: async () => payload };
+    }
+    if (u.pathname === '/api/rewrite/apply') {
+      try { capturedApplyPayloads.push(JSON.parse(opts.body || '{}')); } catch {}
+      return { ok: true, status: 200, json: async () => ({ success: true, lexicon_entries: [] }) };
     }
     return { ok: true, status: 200, json: async () => ({ success: true, audio_data_url: 'data:audio/mpeg;base64,AA==' }) };
   },
@@ -340,6 +358,37 @@ async function flushTimers() {
     assert(listenPayload && listenPayload.word === tc.word, `Unexpected listenPayload for ${tc.word}`);
   }
 
+  // Known correct word `ग़ज़ल` must NEVER surface unrelated edit-distance chips like `गुल` or inline `#rewriteMeaningNote`
+  ['scriptModeBtnHindi', 'scriptModeBtnUrdu', 'scriptModeBtnHinglish'].forEach((bid) => {
+    docStub.getElementById(bid).setAttribute('aria-pressed', bid === 'scriptModeBtnHindi' ? 'true' : 'false');
+  });
+  const ghEd = docStub.getElementById('convertedHindiText');
+  ghEd.value = 'ग़ज़ल';
+  ghEd.selectionStart = 0;
+  ghEd.selectionEnd = ghEd.value.length;
+  ghEd.focus();
+  ghEd.dispatch('click');
+  await flushTimers();
+  const ghChips = chipList.querySelectorAll('.predict-chip-word').map((b) => b.textContent);
+  assert(!ghChips.some((txt) => txt.includes('गुल')), `Unexpected unrelated fuzzy chip गुल for ग़ज़ल: ${JSON.stringify(ghChips)}`);
+  const meaningEl = docStub.getElementById('rewriteMeaningNote');
+  assert(meaningEl.classList.contains('hidden') && !meaningEl.textContent, `Expected #rewriteMeaningNote hidden next to Listen, got ${meaningEl.textContent}`);
+
+  // Prefix `ग़ज़` ("measure of length...") -> clicking `ग़ज़ल` chip MUST NOT save `ग़ज़` or yard meaning onto `ग़ज़ल`
+  ghEd.value = 'ग़ज़';
+  ghEd.selectionStart = 0;
+  ghEd.selectionEnd = ghEd.value.length;
+  ghEd.focus();
+  ghEd.dispatch('click');
+  await flushTimers();
+  const firstChipBtn = chipList.querySelectorAll('.predict-chip-word').find((b) => b.textContent.includes('ग़ज़ल'));
+  assert(firstChipBtn, 'Expected ग़ज़ल suggestion button');
+  firstChipBtn.dispatch('click');
+  await flushTimers();
+  const lastApply = capturedApplyPayloads[capturedApplyPayloads.length - 1];
+  assert(lastApply && lastApply.word === 'ग़ज़ल' && lastApply.display_word === 'ग़ज़ल', `Prefix polluted apply word: ${JSON.stringify(lastApply)}`);
+  assert(!String(lastApply.meaning || '').includes('measure of length'), `Stale prefix meaning leaked into apply: ${JSON.stringify(lastApply)}`);
+
   // Exercise VALID_TTS_MODES path in pronunciation_trainer.js (must throw zero ReferenceError)
   const pronRes = ctx.MehfilPronunciationEngine.applyPronunciationRules('ज़माना', 'hi-IN-MadhurNeural', null, { forcedMode: 'syllable_break' });
   assert(pronRes && pronRes.plainText, 'Expected applyPronunciationRules output');
@@ -364,6 +413,21 @@ async function flushTimers() {
             f"Node execution failed (rc={proc.returncode}):\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
         )
         self.assertIn("NODE_REWRITE_OK", proc.stdout)
+
+    def test_build_tts_store_entry_blocks_same_script_prefix_aliases(self):
+        from backend.services.rewrite_dictionary import _build_tts_store_entry
+
+        entry = _build_tts_store_entry(
+            original_word="ग़ज़",
+            display_word="ग़ज़ल",
+            lang="hi",
+            spoken_hi="ग़-ज़ल",
+            meaning="classical rhyming love poem",
+        )
+        self.assertEqual(entry["word"], "ग़ज़ल")
+        self.assertNotIn("ग़ज़", entry["aliases"])
+        self.assertNotIn("गज", entry["aliases"])
+        self.assertIn("गजल", entry["aliases"])
 
     def test_preview_resilience_without_numpy_and_cloud_failover(self):
         mem_r2: Dict[str, Tuple[bytes, str]] = {}

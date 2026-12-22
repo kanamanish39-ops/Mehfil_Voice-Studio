@@ -1491,28 +1491,18 @@ def get_user_dictionary_syncs(user_id: str) -> Dict[str, Any]:
     return _merge_override_maps(local_map, sb_map, r2_map)
 
 
-def save_user_dictionary_sync(user_id: str, word_key: str, entry: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Persists a verified dictionary word & tri-engine pronunciation overrides to BOTH
-    Supabase (`saved_scripts`) AND Cloudflare R2 (`users/{user_hash}/pronunciation_overrides.json`)
-    so overrides survive Vercel cold starts regardless of DB availability.
-    """
-    uid = (user_id or "").strip()
-    wkey = str(word_key or "").strip().lower()[:120]
-    if not uid or not wkey or not isinstance(entry, dict):
-        return {}
-    existing = get_user_dictionary_syncs(uid)
-    existing[wkey] = entry
-    if len(existing) > 300:
-        keys = sorted(existing.keys(), key=lambda x: int((existing[x] or {}).get("updated_at") or 0))[-300:]
-        existing = {k: existing[k] for k in keys}
-    payload_str = json.dumps(existing, ensure_ascii=False)
+def _persist_user_dictionary_syncs(uid: str, existing: Dict[str, Any]) -> Dict[str, Any]:
+    cleaned = dict(existing or {})
+    if len(cleaned) > 300:
+        keys = sorted(cleaned.keys(), key=lambda x: int((cleaned[x] or {}).get("updated_at") or 0))[-300:]
+        cleaned = {k: cleaned[k] for k in keys}
+    payload_str = json.dumps(cleaned, ensure_ascii=False)
     sid = _dict_sync_script_id(uid)
 
     with _LOCAL_STORE_LOCK:
         store = _load_local_store()
         mp = store.setdefault("user_dict_syncs", {})
-        mp[uid] = existing
+        mp[uid] = cleaned
         _save_local_store(store)
 
     if is_supabase_configured():
@@ -1539,7 +1529,30 @@ def save_user_dictionary_sync(user_id: str, word_key: str, entry: Dict[str, Any]
     except Exception as exc:
         _log.warning("R2 save_user_dictionary_sync fallback (%s)", redact_sensitive_text(str(exc)))
 
-    return existing
+    return cleaned
+
+
+def replace_user_dictionary_syncs(user_id: str, syncs: Dict[str, Any]) -> Dict[str, Any]:
+    """Replaces caller's user_dict_syncs across local, Supabase, and R2 stores atomically."""
+    uid = (user_id or "").strip()
+    if not uid or not isinstance(syncs, dict):
+        return {}
+    return _persist_user_dictionary_syncs(uid, syncs)
+
+
+def save_user_dictionary_sync(user_id: str, word_key: str, entry: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Persists a verified dictionary word & tri-engine pronunciation overrides to BOTH
+    Supabase (`saved_scripts`) AND Cloudflare R2 (`users/{user_hash}/pronunciation_overrides.json`)
+    so overrides survive Vercel cold starts regardless of DB availability.
+    """
+    uid = (user_id or "").strip()
+    wkey = str(word_key or "").strip().lower()[:120]
+    if not uid or not wkey or not isinstance(entry, dict):
+        return {}
+    existing = get_user_dictionary_syncs(uid)
+    existing[wkey] = entry
+    return _persist_user_dictionary_syncs(uid, existing)
 
 
 def _custom_voice_script_id(user_id: str, voice_id: str) -> str:
