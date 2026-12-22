@@ -1267,4 +1267,36 @@ VOCAL_CRISPNESS_PROFILE = {
 }
 
 
+def build_pitch_adaptive_eq_params(
+    voice_family: str,
+    pitch_hz: Any = 0,
+    voice_id: Optional[str] = None,
+    voice_meta: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Return a non-destructive copy of `VOCAL_CRISPNESS_PROFILE[voice_family]`
+    with subtle pitch-adaptive EQ trims folded in for single-pass crispness.
+    """
+    base = dict(VOCAL_CRISPNESS_PROFILE.get(voice_family) or VOCAL_CRISPNESS_PROFILE["male_baritone"])
+    try:
+        from backend.pitch_delivery import get_pitch_delivery_profile
+
+        profile = get_pitch_delivery_profile(
+            pitch_hz=pitch_hz,
+            voice_id=voice_id or (voice_meta or {}).get("id"),
+            voice_meta=voice_meta,
+        )
+        trim = profile.get("dsp_trim") or {}
+    except Exception:
+        trim = {}
+
+    base["mud_db"] = round(float(base["mud_db"]) + float(trim.get("mud_cut_db", 0.0) or 0.0), 2)
+    base["presence_db"] = round(float(base["presence_db"]) + float(trim.get("presence_boost_db", 0.0) or 0.0), 2)
+    base["body_db"] = round(float(base["body_db"]) + float(trim.get("warmth_db", 0.0) or 0.0), 2)
+    base["air_db"] = round(float(base["air_db"]) + float(trim.get("treble_trim_db", 0.0) or 0.0), 2)
+    base["pitch_dsp_trim"] = dict(trim)
+    return base
+
+
+
 

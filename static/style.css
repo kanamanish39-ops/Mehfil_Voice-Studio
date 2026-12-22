@@ -2049,143 +2049,155 @@ input[type="range"].composer-mini-seek:disabled {
   box-shadow: 0 0 0 3px var(--sepia-subtle);
 }
 
-.mood-quick-row {
+/* Live Pitch-to-Style & Recommended Tempo Card */
+.pitch-delivery-card {
   display: flex;
-  align-items: stretch;
-  gap: 0.35rem;
-  width: 100%;
-  min-inline-size: 0;
-}
-
-.mood-segmented-bar {
-  flex: 1 1 0;
-  min-inline-size: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 0.72fr) minmax(0, 1.15fr) minmax(0, 0.75fr);
-  background: var(--surface-segmented);
+  flex-direction: column;
+  gap: 0.34rem;
+  padding: 0.56rem 0.65rem;
+  border-radius: 0.72rem;
+  background: var(--surface-control);
   border: 1px solid var(--border-control);
-  border-radius: 0.65rem;
-  padding: 2px;
-  gap: 2px;
+  box-shadow: 0 2px 8px rgba(43, 27, 17, 0.04);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
 }
 
-.mood-seg-btn {
-  min-block-size: 34px;
-  padding: 0.22rem 0.15rem;
-  border-radius: 0.45rem;
-  border: 1.5px solid transparent;
-  font-family: 'Tiro Devanagari Hindi', 'Inter', sans-serif;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--ink-espresso);
-  background: transparent;
-  transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
-  cursor: pointer;
-  text-align: center;
-  white-space: nowrap;
+.pitch-style-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.45rem;
+  min-inline-size: 0;
+}
+
+.pitch-style-title {
+  font-family: 'Tiro Devanagari Hindi', 'Cormorant Garamond', Georgia, serif;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+  line-height: 1.2;
+  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.mood-seg-btn:hover {
-  background: var(--surface-hover-tint);
-  color: var(--accent-tint-text);
-}
-
-.mood-seg-btn.is-active,
-.mood-seg-btn[aria-pressed="true"] {
-  background: var(--accent-tint-bg);
-  color: var(--accent-tint-text);
-  border-color: var(--accent-tint-border);
-  font-weight: 700;
-}
-
-.mood-more-chip {
-  flex: 0 0 auto;
-  min-block-size: 38px;
-  padding: 0 0.58rem;
-  border-radius: 0.65rem;
-  border: 1px solid var(--border-control);
-  background: var(--surface-control);
-  color: var(--ink-espresso);
-  font-family: "JetBrains Mono", monospace;
-  font-size: 0.72rem;
-  font-weight: 700;
   white-space: nowrap;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
-.mood-more-chip:hover {
-  background: var(--surface-hover-tint);
-  color: var(--accent-tint-text);
-  border-color: var(--accent-tint-border);
-}
-
-.mood-more-chip.is-active,
-.mood-more-chip[aria-expanded="true"] {
-  background: var(--accent-tint-bg);
-  border: 1.5px solid var(--accent-tint-border);
-  color: var(--accent-tint-text);
-}
-
-.quick-more-moods-tray {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
-  padding: 0.35rem;
-  margin-top: 0.3rem;
-  border-radius: 0.6rem;
-  background: var(--surface-segmented);
-  border: 1px solid var(--border-hairline);
-}
-
-.quick-more-moods-tray.hidden {
-  display: none;
-}
-
-.quick-more-mood-btn {
-  min-block-size: 30px;
-  padding: 0.18rem 0.5rem;
-  border-radius: 0.45rem;
-  border: 1px solid var(--border-control);
-  background: var(--surface-control);
-  color: var(--ink-espresso);
-  font-size: 0.72rem;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  cursor: pointer;
-  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
-}
-
-.quick-more-mood-btn:hover {
-  background: var(--surface-hover-tint);
-  color: var(--accent-tint-text);
-  border-color: var(--accent-tint-border);
-}
-
-.quick-more-mood-btn.is-active,
-.quick-more-mood-btn[aria-pressed="true"] {
-  background: var(--accent-tint-bg);
-  border: 1.5px solid var(--accent-tint-border);
-  color: var(--accent-tint-text);
+.pitch-style-zone-tag {
+  flex-shrink: 0;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.65rem;
   font-weight: 700;
+  padding: 0.1rem 0.38rem;
+  border-radius: 9999px;
+  background: var(--accent-tint-bg);
+  color: var(--accent-tint-text);
+  border: 1px solid var(--accent-tint-border);
+}
+
+.pitch-style-hint {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.3;
+  color: var(--ink-espresso);
+}
+
+.pitch-family-note {
+  margin: 0;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.66rem;
+  line-height: 1.3;
+  color: var(--accent-tint-text);
+}
+
+.pitch-tempo-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  padding-top: 0.18rem;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.pitch-tempo-pill {
+  min-block-size: 28px;
+  padding: 0.16rem 0.52rem;
+  border-radius: 0.5rem;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.68rem;
+  font-weight: 700;
+  border: 1px solid var(--border-control);
+  background: var(--surface-segmented);
+  color: var(--ink-espresso);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.pitch-tempo-pill.is-matched {
+  background: var(--accent-tint-bg);
+  border-color: var(--accent-tint-border);
+  color: var(--accent-tint-text);
+}
+
+.pitch-tempo-pill--apply {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid-end);
+  color: var(--accent-contrast);
+}
+
+.pitch-tempo-pill--apply:hover {
+  background: var(--accent-solid-hover);
+}
+
+.pitch-automatch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--ink-espresso);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.pitch-automatch-label input[type="checkbox"] {
+  accent-color: var(--accent-solid);
+  inline-size: 0.9rem;
+  block-size: 0.9rem;
+  cursor: pointer;
+}
+
+.tempo-sweetspot-track {
+  position: relative;
+  inline-size: 100%;
+  block-size: 4px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--border-control) 45%, transparent);
+  overflow: hidden;
+  margin-block: 1px 2px;
+}
+
+.tempo-sweetspot-fill {
+  position: absolute;
+  inset-block: 0;
+  border-radius: 9999px;
+  background: var(--accent-solid);
+  opacity: 0.72;
+  transition: left 0.18s ease, width 0.18s ease;
 }
 
 @media (pointer: coarse) {
   .parchment-select {
     min-block-size: 42px;
   }
-  .mood-seg-btn,
-  .mood-more-chip {
-    min-block-size: 40px;
+  .pitch-tempo-pill {
+    min-block-size: 36px;
+    padding: 0.24rem 0.65rem;
   }
-  .quick-more-mood-btn {
+  .pitch-automatch-label {
     min-block-size: 36px;
   }
 }
@@ -2519,63 +2531,7 @@ dialog::backdrop {
 #studioViewRoot[data-nav-view="voices"] #voicesExplorerView { display: flex; }
 #studioViewRoot:not([data-nav-view="voices"]) #voicesExplorerView { display: none; }
 
-/* Multi-Format Content Mode Pill Strip (Poem / Story Only) */
-.content-mode-bar {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.3rem;
-  padding: 0.2rem;
-  border-radius: 0.65rem;
-  background: var(--surface-segmented);
-  border: 1px solid var(--border-control);
-}
-
-.content-mode-btn {
-  min-block-size: 32px;
-  min-inline-size: 24px;
-  padding: 0.2rem 0.6rem;
-  border-radius: 0.45rem;
-  font-size: 0.75rem;
-  font-family: "JetBrains Mono", monospace;
-  font-weight: 600;
-  color: var(--ink-espresso);
-  background: transparent;
-  border: 1.5px solid transparent;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .content-mode-btn {
-    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-  }
-}
-
-.content-mode-btn:focus-visible {
-  outline: 2px solid var(--accent-solid);
-  outline-offset: 2px;
-}
-
-@media (hover: hover) {
-  .content-mode-btn:hover {
-    background: var(--surface-hover-tint);
-    color: var(--accent-tint-text);
-  }
-}
-
-.content-mode-btn.is-active,
-.content-mode-btn[aria-pressed="true"] {
-  background: var(--accent-tint-bg);
-  color: var(--accent-tint-text);
-  border-color: var(--accent-tint-border);
-  font-weight: 700;
-}
-
 @media (forced-colors: active) {
-  .content-mode-btn.is-active,
-  .content-mode-btn[aria-pressed="true"],
-  .mood-seg-btn.is-active,
-  .mood-seg-btn[aria-pressed="true"],
   .manuscript-tab-btn.is-active,
   .script-mode-btn[aria-pressed="true"],
   .script-kb-toggle-btn[aria-pressed="true"],
@@ -2589,9 +2545,6 @@ dialog::backdrop {
 }
 
 @media (pointer: coarse) {
-  .content-mode-btn {
-    min-block-size: 40px;
-  }
   #rightControlsAside input[type="range"] {
     block-size: 2.25rem;
   }
@@ -2854,7 +2807,7 @@ dialog::backdrop {
   font-weight: 700;
 }
 
-/* Auto Emotional Flow Accessible Switch & Owner Gemini Coach Drawer */
+/* Owner Gemini Coach Drawer */
 input[type="checkbox"][switch] {
   accent-color: var(--accent-solid);
   margin: 0;
@@ -2864,19 +2817,6 @@ input[type="checkbox"][switch] {
 input[type="checkbox"][switch]:focus-visible {
   outline: 2px solid var(--accent-solid);
   outline-offset: 3px;
-}
-
-.flow-toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  flex-wrap: nowrap;
-  gap: 0.45rem;
-  padding: 0.34rem 0.56rem;
-  border-radius: 0.65rem;
-  background: var(--surface-control);
-  border: 1px solid var(--border-control);
-  white-space: nowrap;
 }
 
 #rightControlsAside input[type="range"] {

@@ -526,7 +526,7 @@
       <!-- =================================================================== -->
       <aside id="rightControlsAside" class="studio-card p-4 flex flex-col gap-3.5 min-w-0">
         <div>
-          <h2 data-i18n="rightPanelTitle" class="poetry-font font-bold text-xl text-[#2B1B11] leading-snug">आवाज़ और एहसास</h2>
+          <h2 data-i18n="rightPanelTitle" class="poetry-font font-bold text-xl text-[#2B1B11] leading-snug">आवाज़ और अंदाज़</h2>
           <div class="ornate-divider" aria-hidden="true">
             <svg width="16" height="10" viewBox="0 0 16 10" fill="currentColor"><path d="M8 0 L10 4 L16 5 L10 6 L8 10 L6 6 L0 5 L6 4 Z"/></svg>
           </div>
@@ -555,75 +555,59 @@
           </div>
         </div>
 
-        <!-- 1b. पाठ-प्रकार (Recitation Content Format: Poem / Story Only) -->
-        <div class="space-y-1">
-          <div class="flex items-center justify-between gap-2">
-            <span data-i18n="contentModeLabel" class="poetry-font font-semibold text-xs text-[#4C3525]">पाठ-प्रकार (Format)</span>
-            <span id="activeContentModeHint" class="text-[10px] font-mono text-[#785D46]">Poetic Shayari</span>
+        <!-- 2. स्वर-पिच (Pitch: -6Hz to +6Hz) & Live Style Readout -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between text-sm">
+            <label for="pitchSlider" data-i18n="pitchLabel" class="poetry-font font-semibold text-[#2B1B11]">🎵 स्वर-पिच (Pitch)</label>
+            <span id="pitchBadge" class="font-mono font-bold text-xs text-[var(--accent-tint-text)] bg-[var(--accent-tint-bg)] px-2 py-0.5 rounded border border-[var(--accent-tint-border)]">+0Hz</span>
           </div>
-          <div class="content-mode-bar" role="group" aria-label="Recitation Format Mode">
-            <button type="button" id="contentModeBtn-poem" data-content-mode="poem" onclick="setContentMode('poem')" aria-pressed="true" data-i18n="modePoem" class="content-mode-btn is-active">Poem</button>
-            <button type="button" id="contentModeBtn-story" data-content-mode="story" onclick="setContentMode('story')" aria-pressed="false" data-i18n="modeStory" class="content-mode-btn">Story</button>
-          </div>
-          <div class="flow-toggle-row mt-1" title="Automatically shapes line-by-line pauses, pacing &amp; warmth for poems and stories">
-            <label for="autoEmotionalFlowToggle" class="flex items-center gap-1.5 w-full text-[11px] font-mono font-semibold text-[#4C3525] cursor-pointer select-none whitespace-nowrap">
-              <input id="autoEmotionalFlowToggle" type="checkbox" switch checked class="w-4 h-4 shrink-0">
-              <span data-i18n="autoEmotionalFlowLabel">Auto Emotional Flow</span>
-            </label>
-          </div>
-        </div>
-
-        <!-- 2. मूड (एहसास) — 4 Quick Segmented Pills + Compact "+ More" Expander -->
-        <div class="space-y-1">
-          <div class="flex items-center justify-between gap-2">
-            <span data-i18n="moodLabel" class="poetry-font font-semibold text-sm text-[#2B1B11]">मूड (एहसास)</span>
-            <span id="activeEmotionBadge" class="sr-only">Neutral</span>
+          <input type="range" id="pitchSlider" min="-6" max="6" value="0" step="1" oninput="onPitchSliderInput()" class="w-full cursor-pointer">
+          <div class="flex items-center justify-between text-[10px] text-[#785D46] font-mono select-none">
+            <span>-6Hz</span>
+            <span>-3Hz</span>
+            <span class="font-semibold text-[#2B1B11]">0Hz</span>
+            <span>+3Hz</span>
+            <span>+6Hz</span>
           </div>
 
-          <div class="mood-quick-row">
-            <div class="mood-segmented-bar" role="group" aria-label="Quick Mood Selector">
-              <button type="button" id="quickMood-neutral" onclick="selectEmotion('neutral')" aria-pressed="true" data-i18n="moodNeutral" class="mood-seg-btn is-active">सादा</button>
-              <button type="button" id="quickMood-sad" onclick="selectEmotion('sad')" aria-pressed="false" data-i18n="moodSad" class="mood-seg-btn">दर्दभरा</button>
-              <button type="button" id="quickMood-romantic" onclick="selectEmotion('romantic')" aria-pressed="false" data-i18n="moodRomantic" class="mood-seg-btn">रोमांटिक</button>
-              <button type="button" id="quickMood-calm" onclick="selectEmotion('calm')" aria-pressed="false" data-i18n="moodCalm" class="mood-seg-btn">सूफ़ियाना</button>
+          <!-- Live Pitch-to-Style & Recommended Tempo Card -->
+          <div id="pitchDeliveryCard" class="pitch-delivery-card" role="status" aria-live="polite">
+            <div class="pitch-style-head">
+              <span id="pitchStyleLabel" class="pitch-style-title">Natural Intimate Shayari</span>
+              <span id="pitchStyleZoneTag" class="pitch-style-zone-tag">-1..+1 Hz</span>
             </div>
-            <button type="button" id="moodMoreToggleBtn" onclick="toggleMoreMoods()" aria-expanded="false" aria-controls="quickMoreMoodsTray" class="mood-more-chip" title="Show additional calibrated moods">+ More</button>
+            <p id="pitchStyleHint" class="pitch-style-hint">Balanced, human &amp; crystal-clear</p>
+            <p id="pitchFamilyNote" class="pitch-family-note hidden"></p>
+            <div class="pitch-tempo-row">
+              <button type="button" id="pitchTempoActionBtn" onclick="applyRecommendedTempo()" class="pitch-tempo-pill is-matched" aria-label="Apply recommended tempo">Best Tempo: 0.96x · Matched ✓</button>
+              <label for="autoMatchTempoToggle" class="pitch-automatch-label" title="Automatically adjust Tempo slider to match the chosen Pitch zone">
+                <input id="autoMatchTempoToggle" type="checkbox" checked onchange="onAutoMatchTempoToggle(this.checked)">
+                <span data-i18n="autoMatchTempoLabel">Auto-match</span>
+              </label>
+            </div>
           </div>
-
-          <div id="quickMoreMoodsTray" class="quick-more-moods-tray hidden" role="group" aria-label="Additional Moods"></div>
-
-          <select id="emotionSelect" class="hidden">
-            <option value="neutral" selected>Neutral</option>
-            <option value="happy">Happy</option>
-            <option value="sad">Sad</option>
-            <option value="romantic">Romantic</option>
-            <option value="angry">Angry</option>
-            <option value="whispering">Whispering</option>
-            <option value="excited">Excited</option>
-            <option value="calm">Calm</option>
-            <option value="serious">Serious</option>
-            <option value="friendly">Friendly</option>
-            <option value="fearful">Fearful</option>
-            <option value="narration">Narration</option>
-          </select>
         </div>
 
-        <!-- 3. गति (Tempo) Slider -->
+        <!-- 3. गति (Tempo: 0.80x to 1.20x) Slider -->
         <div class="space-y-1">
           <div class="flex items-center justify-between text-sm">
             <label for="speedSlider" data-i18n="tempoLabel" class="poetry-font font-semibold text-[#2B1B11]">गति (Tempo)</label>
-            <span id="speedBadge" class="font-mono font-bold text-sm text-[#2B1B11]">1.00x</span>
+            <span id="speedBadge" class="font-mono font-bold text-sm text-[#2B1B11]">0.96x</span>
           </div>
-          <input type="range" id="speedSlider" min="0.80" max="1.25" value="1.00" step="0.05" oninput="updateSpeedPitchBadges()" class="w-full cursor-pointer">
-          <div class="flex items-center justify-between text-[11px] text-[#785D46] font-mono select-none">
-            <span>0.8x</span>
-            <span>0.9x</span>
-            <span class="font-semibold text-[#2B1B11]">1.0x</span>
-            <span>1.25x</span>
+          <input type="range" id="speedSlider" min="0.80" max="1.20" value="0.96" step="0.02" oninput="onSpeedSliderInput()" class="w-full cursor-pointer">
+          <div class="tempo-sweetspot-track" aria-hidden="true" title="Recommended poetic tempo sweet spot">
+            <div id="tempoSweetSpotFill" class="tempo-sweetspot-fill"></div>
+          </div>
+          <div class="flex items-center justify-between text-[10px] text-[#785D46] font-mono select-none">
+            <span>0.80x</span>
+            <span>0.90x</span>
+            <span class="font-semibold text-[#2B1B11]">0.96x</span>
+            <span>1.10x</span>
+            <span>1.20x</span>
           </div>
         </div>
 
-        <!-- 4. Accordion 1: अभिवाचन (उच्चारण) — Pitch, All 12 Emotions & Talaffuz -->
+        <!-- 4. Accordion 1: अभिवाचन (उच्चारण) — Talaffuz & Nuqta Notice -->
         <details class="parchment-accordion">
           <summary>
             <span class="flex items-center gap-2.5">
@@ -632,38 +616,8 @@
             </span>
             <svg class="acc-chevron w-4 h-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z" clip-rule="evenodd"/></svg>
           </summary>
-          <div class="px-3 pb-3 pt-2 space-y-2.5 border-t border-[#C9A370]/45">
-            <!-- Pitch -->
-            <div class="space-y-1">
-              <div class="flex items-center justify-between text-xs">
-                <label for="pitchSlider" data-i18n="pitchLabel" class="font-serif-brand font-semibold text-[#4C3525]">🎵 Pitch (गंभीरता)</label>
-                <span id="pitchBadge" class="text-[11px] font-bold text-[#8C3515] bg-[#F4E6CC] px-1.5 py-0.5 rounded border border-[#C9A370] font-mono">+0Hz</span>
-              </div>
-              <input type="range" id="pitchSlider" min="-5" max="5" value="0" step="1" oninput="updateSpeedPitchBadges()" class="w-full cursor-pointer">
-              <div class="flex justify-between text-[10px] text-[#785D46] font-mono">
-                <span data-i18n="pitchDeep">-5Hz (Deep)</span>
-                <span>0Hz</span>
-                <span data-i18n="pitchBright">+5Hz (Bright)</span>
-              </div>
-            </div>
-
-            <!-- Intensity & All 12 Emotions -->
-            <div class="pt-1 border-t border-[#C9A370]/40 space-y-1.5">
-              <div class="flex items-center justify-between bg-[#F4E6CC] p-0.5 rounded-lg border border-[#C9A370] text-[10px] font-mono">
-                <span data-i18n="intensityLabel" class="text-[#785D46] px-1.5 font-semibold uppercase">Intensity:</span>
-                <div class="flex items-center gap-0.5">
-                  <button type="button" onclick="setEmotionIntensity('subtle')" id="intensity-subtle" data-i18n="intensitySubtle" class="emotion-intensity-pill min-h-[36px] px-2 py-1 rounded font-medium cursor-pointer">Subtle</button>
-                  <button type="button" onclick="setEmotionIntensity('balanced')" id="intensity-balanced" data-i18n="intensityBalanced" class="emotion-intensity-pill min-h-[36px] px-2 py-1 rounded font-medium cursor-pointer is-active">Balanced</button>
-                  <button type="button" onclick="setEmotionIntensity('expressive')" id="intensity-expressive" data-i18n="intensityExpressive" class="emotion-intensity-pill min-h-[36px] px-2 py-1 rounded font-medium cursor-pointer">Expressive</button>
-                </div>
-              </div>
-              <p id="activeEmotionMethodHint" class="text-[10px] text-[#785D46] font-mono truncate">Neutral • Balanced clean studio delivery</p>
-              <div id="emotionScrollContainer" class="max-h-[112px] overflow-y-auto pr-1 custom-scrollbar">
-                <div class="grid grid-cols-2 gap-1.5" id="emotionPillsGrid"></div>
-              </div>
-            </div>
-
-            <p data-i18n="talaffuzNote" class="text-[10px] text-[#785D46] leading-relaxed">
+          <div class="px-3 pb-3 pt-2 space-y-2 border-t border-[#C9A370]/45">
+            <p data-i18n="talaffuzNote" class="text-[11px] text-[#785D46] leading-relaxed">
               Urdu Nuqta &amp; Hindi Talaffuz rules run automatically before recitation.
             </p>
           </div>
@@ -1048,7 +1002,7 @@
         </div>
         <button type="button" onclick="closeFavoritesDialog()" aria-label="Close Saved Favorites Dialog" class="px-2 py-1 rounded-lg bg-[#F4E6CC] text-[#785D46] text-xs font-mono cursor-pointer shrink-0">✕</button>
       </div>
-      <p data-i18n="favoritesDialogDesc" class="text-[11px] text-[#785D46] font-mono">One ★ Favorite per category (Background Soundscape, Voice &amp; Engine, Mood / Emotion).</p>
+      <p data-i18n="favoritesDialogDesc" class="text-[11px] text-[#785D46] font-mono">One ★ Favorite per category (Background Soundscape, Voice &amp; Engine).</p>
       <div id="favoritesDialogBody" class="max-h-[58dvh] overflow-y-auto custom-scrollbar space-y-3 pr-1"></div>
       <div class="flex items-center justify-between gap-2 pt-2.5 border-t border-[#C9A370] flex-wrap">
         <button type="button" id="favoritesClearAllBtn" onclick="clearAllFavorites()" data-i18n="clearAllBtn"

@@ -162,10 +162,11 @@ def build_audio_cache_key(
     mood: str = "neutral",
     emotion_intensity: str = "balanced",
     reciter_style: Optional[str] = None,
-    tempo: float = 1.0,
+    tempo: Optional[float] = None,
     pitch: int = 0,
+    pitch_hz: Optional[int] = None,
     pause_scale: float = 1.0,
-    auto_emotional_flow: bool = True,
+    auto_emotional_flow: bool = False,
     voice_role: Optional[str] = None,
     intro_story: Optional[Dict[str, Any]] = None,
     soundscape_id: str = "none",
@@ -195,6 +196,8 @@ def build_audio_cache_key(
     resolved_u_hash = str(user_hash or "").strip() or (opaque_user_hash(user_id) if user_id else "anonymous")
     resolved_lex = lexicon_hash or compute_lexicon_fingerprint(lexicon_entries)
     resolved_dsp = dsp_version or get_dsp_version_fingerprint()
+    resolved_pitch = int(round(float(pitch_hz if pitch_hz is not None else (pitch if pitch is not None else 0))))
+    resolved_tempo = round(float(tempo if tempo is not None else 0.96), 2)
 
     intro_norm: Optional[Dict[str, Any]] = None
     if isinstance(intro_story, dict) and intro_story.get("enabled") and str(intro_story.get("text") or "").strip():
@@ -214,6 +217,9 @@ def build_audio_cache_key(
             "preview_text": str(preview_text or "").strip(),
             "script": str(script or "").strip().lower(),
             "mood": f"{str(mood or 'neutral').strip().lower()}:{str(emotion_intensity or 'balanced').strip().lower()}",
+            "tempo": resolved_tempo,
+            "pitch": resolved_pitch,
+            "pitch_hz": resolved_pitch,
             "dsp_version": resolved_dsp,
             "lexicon_hash": resolved_lex,
         }
@@ -236,8 +242,9 @@ def build_audio_cache_key(
             "pronunciation_mode": str(pronunciation_mode or "").strip(),
             "mood": str(mood or "neutral").strip().lower(),
             "intensity": str(emotion_intensity or "balanced").strip().lower(),
-            "tempo": round(float(tempo if tempo is not None else 1.0), 2),
-            "pitch": int(round(float(pitch if pitch is not None else 0))),
+            "tempo": resolved_tempo,
+            "pitch": resolved_pitch,
+            "pitch_hz": resolved_pitch,
             "script": str(script or "").strip().lower(),
             "dsp_version": resolved_dsp,
             "lexicon_hash": "" if is_raw else resolved_lex,
@@ -260,8 +267,9 @@ def build_audio_cache_key(
         "mood": str(mood or "neutral").strip().lower(),
         "emotion_intensity": str(emotion_intensity or "balanced").strip().lower(),
         "reciter_style": str(reciter_style or "").strip(),
-        "tempo": round(float(tempo if tempo is not None else 1.0), 2),
-        "pitch": int(round(float(pitch if pitch is not None else 0))),
+        "tempo": resolved_tempo,
+        "pitch": resolved_pitch,
+        "pitch_hz": resolved_pitch,
         "pause_settings": round(float(pause_scale if pause_scale is not None else 1.0), 2),
         "auto_emotional_flow": bool(auto_emotional_flow),
         "voice_role": str(voice_role or "").strip(),

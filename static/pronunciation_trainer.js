@@ -175,15 +175,15 @@
     const pit = $("pitchSlider");
     if (spd || pit) {
       return {
-        speed: spd ? (parseFloat(spd.value) || 1.0) : 1.0,
-        pitch: pit ? (parseInt(pit.value, 10) || 0) : 0,
+        speed: spd ? (parseFloat(spd.value) || 0.96) : 0.96,
+        pitch: pit ? Math.max(-6, Math.min(6, parseInt(pit.value, 10) || 0)) : 0,
       };
     }
     if (typeof window.getSelectedVoiceState === "function") {
       const st = window.getSelectedVoiceState();
-      if (st) return { speed: Number(st.speed) || 1.0, pitch: Number(st.pitch) || 0 };
+      if (st) return { speed: Number(st.speed) || 0.96, pitch: Math.max(-6, Math.min(6, Number(st.pitch) || 0)) };
     }
-    return { speed: 1.0, pitch: 0 };
+    return { speed: 0.96, pitch: 0 };
   }
 
   function ensureUnlockedAuditionAudio() {

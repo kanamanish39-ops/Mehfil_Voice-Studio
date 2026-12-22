@@ -1195,24 +1195,34 @@ async def generate_voice_preview(
     voice_id: str,
     emotion: str = "neutral",
     emotion_intensity: str = "balanced",
+    pitch_hz: int = 0,
+    tempo: Optional[float] = None,
     **kwargs
 ) -> Path:
     """
-    Generates and caches an expressive audition sample for any Indian voice,
-    applying the selected emotion's signature line and prosody within neural safe limits.
+    Generates and caches a crisp audition sample for any Indian voice,
+    applying optional pitch (-6..+6 Hz) and tempo (0.80..1.20x) within neural safe limits.
     """
+    from backend.pitch_delivery import clamp_pitch_hz, clamp_tempo
+
     safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', voice_id)
     safe_emotion = re.sub(r'[^a-zA-Z0-9_\-]', '_', (emotion or "neutral").lower())
     safe_intensity = re.sub(r'[^a-zA-Z0-9_\-]', '_', (emotion_intensity or "balanced").lower())
+    safe_pitch_hz = clamp_pitch_hz(pitch_hz)
+    safe_tempo = clamp_tempo(tempo) if tempo is not None else None
+    pt_suffix = ""
+    if safe_pitch_hz != 0 or safe_tempo is not None:
+        t_lbl = f"{int(round((safe_tempo or 0.96) * 100))}"
+        pt_suffix = f"_p{safe_pitch_hz}_t{t_lbl}"
 
-    preview_file = PREVIEWS_DIR / f"{safe_name}_{safe_emotion}_{safe_intensity}.mp3"
+    preview_file = PREVIEWS_DIR / f"{safe_name}_{safe_emotion}_{safe_intensity}{pt_suffix}.mp3"
 
     # Fast path: already generated
     if preview_file.exists() and preview_file.stat().st_size > 1000:
         return preview_file
 
-    # Check for legacy neutral preview if requesting neutral balanced
-    if safe_emotion == "neutral" and safe_intensity == "balanced":
+    # Check for legacy neutral preview if requesting default neutral balanced without pitch/tempo override
+    if not pt_suffix and safe_emotion == "neutral" and safe_intensity == "balanced":
         legacy_preview = PREVIEWS_DIR / f"{safe_name}.mp3"
         if legacy_preview.exists() and legacy_preview.stat().st_size > 1000:
             return legacy_preview
@@ -1318,8 +1328,8 @@ async def generate_voice_preview(
         is_misra_e_sani=False,
         base_rate=rate_offset,
         base_pitch=pitch_offset,
-        manual_speed=manual_speed_adj,
-        manual_pitch=manual_pitch_adj,
+        manual_speed=safe_tempo if safe_tempo is not None else manual_speed_adj,
+        manual_pitch=max(-10, min(10, manual_pitch_adj + safe_pitch_hz)),
     )
     final_pitch = prosody.final_pitch
     rate_str = prosody.rate_str
@@ -1424,7 +1434,12 @@ async def generate_voice_preview(
     from backend.tts_engine import apply_universal_crisp_warmth_dsp, loudnorm_speech_to_lufs
     processed = raw_seg.set_frame_rate(44100).set_channels(1)
     processed = apply_voice_profile_acoustic_signature(processed, prepare_meta, using_xtts=using_xtts)
-    processed, _, _ = apply_universal_crisp_warmth_dsp(processed, voice_meta=prepare_meta, is_voice1=False)
+    processed, _, _ = apply_universal_crisp_warmth_dsp(
+        processed,
+        voice_meta=prepare_meta,
+        is_voice1=False,
+        pitch_hz=safe_pitch_hz,
+    )
     processed = loudnorm_speech_to_lufs(processed, target_lufs=-16.0)
     mastered = apply_emotion_dsp(
         segment=processed,

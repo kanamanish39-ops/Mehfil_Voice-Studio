@@ -315,8 +315,10 @@ class SynthesizeRequest(BaseModel):
     emotion: Optional[str] = "neutral"
     emotion_intensity: Optional[str] = "balanced"
     reciter_style: Optional[str] = None
-    speed: Optional[float] = Field(default=1.00, ge=0.5, le=2.0)
-    pitch: Optional[int] = Field(default=0, ge=-12, le=12)
+    speed: Optional[float] = Field(default=None, ge=0.5, le=2.0)
+    pitch: Optional[int] = Field(default=None, ge=-12, le=12)
+    pitch_hz: Optional[int] = Field(default=None, ge=-6, le=6)
+    tempo: Optional[float] = Field(default=None, ge=0.80, le=1.20)
     pause_scale: Optional[float] = Field(default=1.00, ge=0.55, le=1.80)
     soundscape_id: Optional[str] = "khamoshi"
     soundscape_volume: Optional[float] = Field(default=45.0, ge=0.0, le=100.0)
@@ -327,7 +329,7 @@ class SynthesizeRequest(BaseModel):
     source_script: Optional[str] = Field(default=None, max_length=10000)
     script_mode: Optional[str] = None
     content_mode: Optional[str] = "poem"
-    auto_emotional_flow: Optional[bool] = True
+    auto_emotional_flow: Optional[bool] = False
     voice_role: Optional[str] = None
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None
     intro_story: Optional[IntroStoryRequest] = None
@@ -352,6 +354,8 @@ class VoicePreviewRequest(BaseModel):
     voice_id: Optional[str] = "hi-IN-MadhurNeural"
     emotion: Optional[str] = "neutral"
     emotion_intensity: Optional[str] = "balanced"
+    pitch_hz: Optional[int] = Field(default=None, ge=-6, le=6)
+    tempo: Optional[float] = Field(default=None, ge=0.80, le=1.20)
 
 class VoiceWordPreviewRequest(BaseModel):
     word: str
@@ -360,8 +364,10 @@ class VoiceWordPreviewRequest(BaseModel):
     voice_id: Optional[str] = None
     emotion: Optional[str] = "neutral"
     emotion_intensity: Optional[str] = "balanced"
-    speed: Optional[float] = Field(default=1.00, ge=0.5, le=2.0)
-    pitch: Optional[int] = Field(default=0, ge=-12, le=12)
+    speed: Optional[float] = Field(default=None, ge=0.5, le=2.0)
+    pitch: Optional[int] = Field(default=None, ge=-12, le=12)
+    pitch_hz: Optional[int] = Field(default=None, ge=-6, le=6)
+    tempo: Optional[float] = Field(default=None, ge=0.80, le=1.20)
     pronunciation_mode: Optional[str] = None
     raw_baseline: Optional[bool] = False
     literal_spelling: Optional[bool] = False
@@ -444,13 +450,15 @@ async def api_health():
 
 @app.get("/api/config")
 async def get_config():
-    """Returns available voice options, emotion presets, soundscapes, and system capabilities."""
+    """Returns available voice options, emotion presets, pitch delivery zones, soundscapes, and system capabilities."""
     from backend.emotion_engine import load_best_human_voice_pairs
+    from backend.pitch_delivery import get_pitch_zones_catalog
 
     catalog = await get_all_voices(force_refresh=False)
     return {
         "ffmpeg_installed": bool(FFMPEG_PATH),
         "emotions": EMOTION_PRESETS,
+        "pitch_delivery": get_pitch_zones_catalog(),
         "voices": catalog.get("voices", []),
         "soundscapes": get_available_soundscapes(),
         "best_human_pairs": load_best_human_voice_pairs(),
@@ -803,6 +811,8 @@ async def _serve_cached_voice_preview(
     voice_id: str,
     emotion: str,
     emotion_intensity: str,
+    pitch_hz: int = 0,
+    tempo: Optional[float] = None,
 ) -> Response:
     is_kavya = _is_locked_kavya_voice(voice_id)
     if is_kavya:
@@ -811,6 +821,7 @@ async def _serve_cached_voice_preview(
         _assert_voice_owner_access(voice_id, request)
 
     from backend.emotion_engine import get_emotion_sample_line
+    from backend.pitch_delivery import clamp_pitch_hz, clamp_tempo
     from backend.services.r2_audio_cache import (
         build_audio_cache_key,
         r2_cache_get_bytes,
@@ -821,6 +832,8 @@ async def _serve_cached_voice_preview(
 
     safe_emo = re.sub(r"[^a-zA-Z0-9_\-]", "_", (emotion or "neutral").lower())
     safe_int = re.sub(r"[^a-zA-Z0-9_\-]", "_", (emotion_intensity or "balanced").lower())
+    safe_pitch_hz = clamp_pitch_hz(pitch_hz)
+    safe_tempo = clamp_tempo(tempo) if tempo is not None else None
     preview_key: Optional[str] = None
     is_restricted = is_kavya
 
@@ -843,6 +856,9 @@ async def _serve_cached_voice_preview(
             script=str(v_meta.get("locale") or "hi-IN"),
             mood=safe_emo,
             emotion_intensity=safe_int,
+            pitch=safe_pitch_hz,
+            pitch_hz=safe_pitch_hz,
+            tempo=safe_tempo if safe_tempo is not None else 0.96,
         )
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
@@ -869,11 +885,15 @@ async def _serve_cached_voice_preview(
             )
 
     try:
-        preview_path = await generate_voice_preview(
-            voice_id,
-            emotion=safe_emo,
-            emotion_intensity=safe_int,
-        )
+        preview_kwargs: Dict[str, Any] = {
+            "emotion": safe_emo,
+            "emotion_intensity": safe_int,
+        }
+        if safe_pitch_hz != 0:
+            preview_kwargs["pitch_hz"] = safe_pitch_hz
+        if safe_tempo is not None:
+            preview_kwargs["tempo"] = safe_tempo
+        preview_path = await generate_voice_preview(voice_id, **preview_kwargs)
         raw_bytes = preview_path.read_bytes()
         is_wav = str(preview_path).lower().endswith(".wav") or raw_bytes[:4] == b"RIFF"
         media_type = "audio/wav" if is_wav else "audio/mpeg"
@@ -907,18 +927,22 @@ async def api_preview_voice(
     request: Request,
     voice_id: str = Query("hi-IN-MadhurNeural", description="Voice ID to preview"),
     emotion: Optional[str] = Query("neutral", description="Emotion to audition"),
-    emotion_intensity: Optional[str] = Query("balanced", description="Emotion intensity")
+    emotion_intensity: Optional[str] = Query("balanced", description="Emotion intensity"),
+    pitch_hz: Optional[int] = Query(0, ge=-6, le=6, description="Pitch shift in Hz (-6 to +6)"),
+    tempo: Optional[float] = Query(None, ge=0.80, le=1.20, description="Tempo multiplier (0.80 to 1.20)")
 ):
     """
     Returns a cached signature audition sample:
     For cloned reference voices, serves the conditioned audio.
-    For neural voices, returns an expressive emotion audition.
+    For neural voices, returns a crisp pitch-tuned preview.
     """
     return await _serve_cached_voice_preview(
         request,
         voice_id=voice_id,
         emotion=emotion or "neutral",
         emotion_intensity=emotion_intensity or "balanced",
+        pitch_hz=pitch_hz if pitch_hz is not None else 0,
+        tempo=tempo,
     )
 
 
@@ -928,21 +952,26 @@ async def api_preview_voice_post(
     req: Optional[VoicePreviewRequest] = None,
     voice_id: Optional[str] = Query(None),
     emotion: Optional[str] = Query(None),
-    emotion_intensity: Optional[str] = Query(None)
+    emotion_intensity: Optional[str] = Query(None),
+    pitch_hz: Optional[int] = Query(None, ge=-6, le=6),
+    tempo: Optional[float] = Query(None, ge=0.80, le=1.20)
 ):
     """
-    POST endpoint for previewing voices with emotion selection.
-    Accepts JSON body {"voice_id": "dhruv", "emotion": "sad", "emotion_intensity": "expressive"}
+    POST endpoint for previewing voices with optional Pitch & Tempo.
     """
     assert_same_origin(request)
     target_voice = (req.voice_id if req and req.voice_id else None) or voice_id or "hi-IN-MadhurNeural"
     target_emotion = (req.emotion if req and req.emotion else None) or emotion or "neutral"
     target_intensity = (req.emotion_intensity if req and req.emotion_intensity else None) or emotion_intensity or "balanced"
+    target_pitch = req.pitch_hz if (req and req.pitch_hz is not None) else (pitch_hz if pitch_hz is not None else 0)
+    target_tempo = req.tempo if (req and req.tempo is not None) else tempo
     return await _serve_cached_voice_preview(
         request,
         voice_id=target_voice,
         emotion=target_emotion,
         emotion_intensity=target_intensity,
+        pitch_hz=target_pitch,
+        tempo=target_tempo,
     )
 
 async def _build_recitation_payload(
@@ -998,6 +1027,12 @@ async def _build_recitation_payload(
         payload["timeline"] = playback_meta["timeline"]
     if playback_meta.get("flow_plan_summary") is not None:
         payload["flow_plan_summary"] = playback_meta["flow_plan_summary"]
+    if playback_meta.get("delivery_meta") is not None:
+        payload["delivery_meta"] = playback_meta["delivery_meta"]
+    if playback_meta.get("pitch_hz") is not None:
+        payload["pitch_hz"] = playback_meta["pitch_hz"]
+    if playback_meta.get("tempo") is not None:
+        payload["tempo"] = playback_meta["tempo"]
     if playback_meta.get("voice1_storyteller_dsp") is not None:
         payload["voice1_storyteller_dsp"] = playback_meta["voice1_storyteller_dsp"]
     if quota_info and quota_info.get("quota"):
@@ -1101,16 +1136,17 @@ async def _execute_recitation(
     except Exception:
         pass
 
-    eff_emotion = req.emotion or "neutral"
-    eff_intensity = req.emotion_intensity or "balanced"
-    eff_speed = req.speed if req.speed is not None else 1.00
-    eff_pitch = req.pitch if req.pitch is not None else 0
+    from backend.pitch_delivery import TEMPO_DEFAULT, clamp_pitch_hz, clamp_tempo
+    eff_flow = False if req.auto_emotional_flow is None else bool(req.auto_emotional_flow)
+    eff_emotion = (req.emotion or "neutral") if eff_flow else "neutral"
+    eff_intensity = (req.emotion_intensity or "balanced") if eff_flow else "balanced"
+    eff_speed = clamp_tempo(req.tempo if req.tempo is not None else (req.speed if req.speed is not None else TEMPO_DEFAULT))
+    eff_pitch = clamp_pitch_hz(req.pitch_hz if req.pitch_hz is not None else (req.pitch if req.pitch is not None else 0))
     eff_pause = req.pause_scale if req.pause_scale is not None else 1.00
     eff_soundscape = req.soundscape_id or "khamoshi"
     eff_vol = req.soundscape_volume if req.soundscape_volume is not None else 45.0
     eff_duck = True if req.auto_duck is None else bool(req.auto_duck)
     eff_ambient = True if req.add_ambient is None else bool(req.add_ambient)
-    eff_flow = True if req.auto_emotional_flow is None else bool(req.auto_emotional_flow)
     eff_role = str(req.voice_role).strip() if req.voice_role else None
     intro_spec = {
         "enabled": True,
@@ -1137,6 +1173,7 @@ async def _execute_recitation(
             "reciter_style": req.reciter_style,
             "tempo": eff_speed,
             "pitch": eff_pitch,
+            "pitch_hz": eff_pitch,
             "pause_scale": eff_pause,
             "auto_emotional_flow": eff_flow,
             "voice_role": eff_role,
@@ -1196,7 +1233,7 @@ async def _execute_recitation(
         consumed_tts_quota = True
 
     mode_label = "SAMPLE" if is_sample else "SYNTHESIS"
-    print(f"🎙️ [{mode_label}]: Voice={req.voice} | Reciting Method={req.emotion} ({req.emotion_intensity}) | Speed={req.speed} | Pitch={req.pitch} | Soundscape={req.soundscape_id} ({req.soundscape_volume}%)")
+    print(f"🎙️ [{mode_label}]: Voice={req.voice} | Pitch={eff_pitch:+d}Hz | Tempo={eff_speed:.2f}x | AutoFlow={eff_flow} | Soundscape={req.soundscape_id} ({req.soundscape_volume}%)")
 
     effective_source_script = req.source_script
 
@@ -1250,6 +1287,8 @@ async def _execute_recitation(
                     reciter_style=req.reciter_style,
                     speed=eff_speed,
                     pitch=eff_pitch,
+                    pitch_hz=eff_pitch,
+                    tempo=eff_speed,
                     pause_scale=eff_pause,
                     soundscape_id=eff_soundscape,
                     soundscape_volume=eff_vol,
@@ -1278,6 +1317,8 @@ async def _execute_recitation(
                     reciter_style=req.reciter_style,
                     speed=eff_speed,
                     pitch=eff_pitch,
+                    pitch_hz=eff_pitch,
+                    tempo=eff_speed,
                     pause_scale=eff_pause,
                     soundscape_id=eff_soundscape,
                     soundscape_volume=eff_vol,
@@ -1561,20 +1602,16 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request,
             prep = compile_en_in_indian_romanizer(prep)
         return prep
 
-    # Full fidelity to active Voice profile, Emotion, Intensity, Pitch, and Tempo slider
-    resolved_emo = resolve_emotion_key(req.emotion or "neutral")
-    resolved_int = (req.emotion_intensity or "balanced").strip().lower()
-    if resolved_int not in ("subtle", "balanced", "expressive"):
-        resolved_int = "balanced"
-    effective_speed = max(0.50, min(2.00, round(float(req.speed if req.speed is not None else 1.00), 2)))
-    effective_pitch = max(-12, min(12, int(round(req.pitch if req.pitch is not None else 0))))
+    from backend.pitch_delivery import TEMPO_DEFAULT, clamp_pitch_hz, clamp_tempo
+    resolved_emo = "neutral"
+    resolved_int = "balanced"
+    effective_speed = clamp_tempo(req.tempo if req.tempo is not None else (req.speed if req.speed is not None else TEMPO_DEFAULT))
+    effective_pitch = clamp_pitch_hz(req.pitch_hz if req.pitch_hz is not None else (req.pitch if req.pitch is not None else 0))
 
     vp_sig = get_voice_acoustic_profile(v_info.get("id") or actual_voice)
     v_rate = int(vp_sig.get("rate_offset", v_info.get("rate_offset", v_info.get("base_rate", 0))) or 0)
     v_pitch = int(vp_sig.get("pitch_offset", v_info.get("pitch_offset", v_info.get("base_pitch", 0))) or 0)
 
-    # Compute baseline voice + mood prosody at 1.00x, then scale proportionally by user Tempo slider
-    # so EVERY 0.05x Tempo step (0.80x..1.25x) is distinctly audible even under Sad/Romantic/Meera/Jay
     base_prosody = compute_emotion_prosody(
         emotion_key=resolved_emo,
         intensity_key=resolved_int,
@@ -1584,15 +1621,15 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request,
         manual_speed=1.00,
         manual_pitch=effective_pitch,
     )
-    base_mult = max(0.75, 1.0 + (base_prosody.final_rate / 100.0))
-    desired_mult = max(0.65, min(1.50, base_mult * effective_speed))
+    desired_mult = max(0.72, min(1.32, max(0.75, 1.0 + (v_rate / 100.0)) * effective_speed))
     desired_rate_pct = int(round((desired_mult - 1.0) * 100))
     edge_rate_pct = max(-24, min(24, desired_rate_pct))
     rate_str = f"{edge_rate_pct:+d}%"
     edge_mult = 1.0 + (edge_rate_pct / 100.0)
     residual_atempo = round(desired_mult / edge_mult, 4) if edge_mult > 0 else 1.0
-    pitch_str = base_prosody.pitch_str
-    vol_str = getattr(base_prosody, "vol_str", "+0%")
+    word_pitch_val = max(-10, min(10, int(v_pitch) + int(effective_pitch)))
+    pitch_str = f"{word_pitch_val:+d}Hz"
+    vol_str = "+0%"
     applied_atempo = 1.0
 
     prepared_text = _prepare_text_for_target_voice(text_to_speak, v_info)
@@ -1620,6 +1657,7 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request,
         emotion_intensity=resolved_int,
         tempo=effective_speed,
         pitch=effective_pitch,
+        pitch_hz=effective_pitch,
         script=str(v_info.get("locale") or "hi-IN"),
         lexicon_entries=None if is_raw_baseline else req.pronunciation_lexicon,
     )
@@ -1752,11 +1790,12 @@ async def api_voice_preview_word(req: VoiceWordPreviewRequest, request: Request,
                 applied_atempo = residual_atempo
 
         phrase_seg = apply_voice_profile_acoustic_signature(phrase_seg, v_info, using_xtts=is_xtts_preview)
-        if not is_raw_baseline and resolved_emo != "neutral":
-            phrase_seg = apply_emotion_dsp(
+        if not is_raw_baseline:
+            from backend.tts_engine import apply_universal_crisp_warmth_dsp
+            phrase_seg, _, _ = apply_universal_crisp_warmth_dsp(
                 phrase_seg,
-                emotion_key=resolved_emo,
-                intensity_key=resolved_int,
+                voice_meta=v_info,
+                pitch_hz=effective_pitch,
             )
 
         out_file = EXPORTS_DIR / f"word_preview_{word_cache_sha[:12]}.mp3"

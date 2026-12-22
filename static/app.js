@@ -133,32 +133,15 @@ const UI_COPY = {
     samplingBtn: "Combining & Reciting...",
     reciteMasterBtn: "🎙️ Recite & Master MP3",
     generatingMasterBtn: "Mastering Broadcast MP3...",
-    rightPanelTitle: "Voice & Emotion",
+    rightPanelTitle: "Voice & Delivery",
     voiceLabel: "Voice",
     addMyVoiceShort: "+ Add My Voice",
-    contentModeLabel: "Recitation Format",
-    modePoem: "Poem",
-    modeStory: "Story",
-    autoEmotionalFlowLabel: "Auto Emotional Flow",
     exploreAllVoices: "Explore all voices →",
-    moodLabel: "Mood (Feeling)",
-    moodNeutral: "Neutral",
-    moodSad: "Sad",
-    moodRomantic: "Romantic",
-    moodCalm: "Sufi",
-    moreMoodsBtn: "+ More",
-    lessMoodsBtn: "− Less",
     readyToRecite: "Ready to recite",
-    allEmotionsSummary: "🎭 All 12 Emotions & Intensity",
-    intensityLabel: "Intensity:",
-    intensitySubtle: "Subtle",
-    intensityBalanced: "Balanced",
-    intensityExpressive: "Expressive",
+    autoMatchTempoLabel: "Auto-match",
     tempoLabel: "Tempo (Speed)",
     accRecitationTitle: "Recitation (Pronunciation)",
-    pitchLabel: "🎵 Pitch (Depth)",
-    pitchDeep: "-5Hz (Deep)",
-    pitchBright: "+5Hz (Bright)",
+    pitchLabel: "🎵 Pitch (Voice Tone)",
     talaffuzNote: "Urdu Nuqta & Hindi Talaffuz rules run automatically before recitation. After reciting, open Stage to fine-tune any individual word.",
     accPauseBgmTitle: "Pauses & Soundscape",
     pauseLabel: "Waqfa:",
@@ -184,7 +167,7 @@ const UI_COPY = {
     filterHinglish: "Hinglish",
     stageModalTitle: "🎙️ Master Recitation Stage (Ready)",
     favoritesDialogTitle: "Saved Studio Favorites",
-    favoritesDialogDesc: "One ★ Favorite per category (Background Soundscape, Voice & Engine, Mood / Emotion).",
+    favoritesDialogDesc: "One ★ Favorite per category (Background Soundscape, Voice & Engine).",
     clearAllBtn: "Clear All",
     applyTopPicksBtn: "Apply Top Picks",
     closeBtn: "Close",
@@ -236,32 +219,15 @@ const UI_COPY = {
     samplingBtn: "कहानी व शायरी तैयार हो रही है...",
     reciteMasterBtn: "🎙️ सस्वर पाठ व MP3 बनाएँ",
     generatingMasterBtn: "मास्टर MP3 तैयार हो रहा है...",
-    rightPanelTitle: "आवाज़ और एहसास",
+    rightPanelTitle: "आवाज़ और अंदाज़",
     voiceLabel: "Voice",
     addMyVoiceShort: "+ मेरी आवाज़",
-    contentModeLabel: "पाठ-प्रकार (Format)",
-    modePoem: "शायरी",
-    modeStory: "कहानी",
-    autoEmotionalFlowLabel: "स्वतः भाव-प्रवाह (Flow)",
     exploreAllVoices: "सभी आवाज़ें देखें →",
-    moodLabel: "मूड (एहसास)",
-    moodNeutral: "सादा",
-    moodSad: "दर्दभरा",
-    moodRomantic: "रोमांटिक",
-    moodCalm: "सूफ़ियाना",
-    moreMoodsBtn: "+ और",
-    lessMoodsBtn: "− कम",
     readyToRecite: "पाठ के लिए तैयार",
-    allEmotionsSummary: "🎭 सभी 12 भाव व तीव्रता",
-    intensityLabel: "तीव्रता:",
-    intensitySubtle: "कोमल",
-    intensityBalanced: "संतुलित",
-    intensityExpressive: "भावपूर्ण",
+    autoMatchTempoLabel: "ऑटो-मैच",
     tempoLabel: "गति (Tempo)",
     accRecitationTitle: "अभिवाचन (उच्चारण)",
-    pitchLabel: "🎵 स्वर-पिच (गंभीरता)",
-    pitchDeep: "-5Hz (गंभीर)",
-    pitchBright: "+5Hz (मधुर)",
+    pitchLabel: "🎵 स्वर-पिच (Pitch)",
     talaffuzNote: "उर्दू नुक़्ता और हिंदी तलफ़्फ़ुज़ नियम स्वतः लागू होते हैं। पाठ के बाद मंच (Stage) खोलकर किसी भी शब्द का उच्चारण सुधार सकते हैं।",
     accPauseBgmTitle: "ठहराव (Pause) व संगीत",
     pauseLabel: "ठहराव:",
@@ -287,7 +253,7 @@ const UI_COPY = {
     filterHinglish: "हिंग्लिश",
     stageModalTitle: "🎙️ सस्वर पाठ मंच (शायरी तैयार है)",
     favoritesDialogTitle: "सहेजे गए पसंदीदा",
-    favoritesDialogDesc: "प्रत्येक श्रेणी (संगीत, आवाज़, भाव) में एक ★ पसंदीदा सहेजा जाता है।",
+    favoritesDialogDesc: "प्रत्येक श्रेणी (संगीत, आवाज़) में एक ★ पसंदीदा सहेजा जाता है।",
     clearAllBtn: "सभी हटाएँ",
     applyTopPicksBtn: "पसंदीदा लागू करें",
     closeBtn: "बंद करें",
@@ -354,12 +320,12 @@ function setUiLanguage(lang, opts = {}) {
 
   // Sync dynamic counters & badges
   updateScriptCounters();
-  setContentMode(currentContentMode);
   renderRecentDrafts();
   updateHinglishTargetUI();
   syncIlluminatedCoupletCard();
   updateVoiceFilterButtonsUI();
   updateFavoritesBadges();
+  updatePitchDeliveryUI();
 
   const vcBadge = document.getElementById("voiceCountBadge");
   if (vcBadge && Array.isArray(allVoices) && allVoices.length > 0) {
@@ -371,7 +337,6 @@ function setUiLanguage(lang, opts = {}) {
     favSoundLabel.innerText = `${tUi("favsPrefix")} (${mehfil_fav_bgms.length})`;
   }
 
-  if (typeof renderQuickMoreMoods === "function") renderQuickMoreMoods();
   if (typeof _syncComposerMiniPlayer === "function") _syncComposerMiniPlayer();
 
   if (!opts.silent) {
@@ -430,19 +395,19 @@ function sanitizeLocalStorage() {
       "sad_sitar": "sitar_tanpura"
     };
 
-    const storedEmo = localStorage.getItem("mehfil_emotion");
-    if (!storedEmo || !validEmotions.has(storedEmo)) {
-      localStorage.setItem("mehfil_emotion", "neutral");
-      currentEmotion = "neutral";
-    }
-
-    const storedInt = localStorage.getItem("mehfil_intensity");
-    if (!storedInt || !validIntensities.has(storedInt)) {
-      localStorage.setItem("mehfil_intensity", "balanced");
-      currentEmotionIntensity = "balanced";
-    }
-
+    localStorage.removeItem("mehfil_emotion");
+    localStorage.removeItem("mehfil_intensity");
+    localStorage.removeItem("mehfil_fav_emotions");
     localStorage.removeItem("mehfil_reciter_accent");
+
+    const storedPitch = parseInt(localStorage.getItem("mehfil_pitch_hz") || "0", 10);
+    if (!Number.isFinite(storedPitch) || storedPitch < -6 || storedPitch > 6) {
+      localStorage.setItem("mehfil_pitch_hz", "0");
+    }
+    const storedTempo = parseFloat(localStorage.getItem("mehfil_tempo") || "0.96");
+    if (!Number.isFinite(storedTempo) || storedTempo < 0.80 || storedTempo > 1.20) {
+      localStorage.setItem("mehfil_tempo", "0.96");
+    }
 
     const favVoicesRaw = localStorage.getItem("mehfil_fav_voices");
     if (favVoicesRaw) {
@@ -451,15 +416,6 @@ function sanitizeLocalStorage() {
         const cleaned = [...new Set(parsed.map(id => voiceMigrationMap[id] || id))].slice(0, 1);
         localStorage.setItem("mehfil_fav_voices", JSON.stringify(cleaned));
         localStorage.setItem("mehfil_pinned_voices", JSON.stringify(cleaned));
-      }
-    }
-
-    const favEmotionsRaw = localStorage.getItem("mehfil_fav_emotions");
-    if (favEmotionsRaw) {
-      const parsed = JSON.parse(favEmotionsRaw);
-      if (Array.isArray(parsed)) {
-        const cleanedEmos = [...new Set(parsed.filter(id => validEmotions.has(id)))].slice(0, 1);
-        localStorage.setItem("mehfil_fav_emotions", JSON.stringify(cleanedEmos));
       }
     }
 
@@ -481,9 +437,9 @@ function sanitizeLocalStorage() {
   }
 }
 
-// Expressive 12-Emotion & Pause State
-let currentEmotion = localStorage.getItem("mehfil_emotion") || "neutral";
-let currentEmotionIntensity = localStorage.getItem("mehfil_intensity") || "balanced";
+// Pitch-Driven Delivery & Pause State
+let currentEmotion = "neutral";
+let currentEmotionIntensity = "balanced";
 const PAUSE_SCALE_MAP = { tight: 0.70, normal: 1.00, deep: 1.45 };
 let currentPausePreset = (() => {
   try {
@@ -517,161 +473,261 @@ function setPauseScale(presetKey) {
   updatePausePresetUI();
 }
 
-const CRIKK_12_EMOTIONS = {
-  neutral: { name: "Neutral", shortLabel: "Neutral", badge: "😐 सामान्य", icon: "😐", title: "Neutral (सामान्य) — Balanced natural studio cadence", methodDesc: "Neutral • Balanced natural meter & clean studio delivery" },
-  happy: { name: "Happy", shortLabel: "Happy", badge: "😊 ख़ुशी", icon: "😊", title: "Happy (ख़ुशी) — Warm radiance & bright uplifted meter", methodDesc: "Happy • Uplifted radiant flow (+5%/+2Hz, +0.7dB presence)" },
-  sad: { name: "Sad", shortLabel: "Sad", badge: "🥀 ग़मगीन", icon: "🥀", title: "Sad (दर्द-ओ-ग़म) — Slow heavy Dard cadence & deep waqfa pauses", methodDesc: "Sad • Slow Dard cadence (-9%/-3Hz, -1.8dB) & deep waqfa pauses" },
-  romantic: { name: "Romantic", shortLabel: "Romantic", badge: "❤️ इश्किया", icon: "❤️", title: "Romantic (महफ़िल / इश्किया) — Velvet Mehfil cadence with tender drop on landing", methodDesc: "Romantic • Velvet Mehfil flow (-6%, -1.2dB) & tender landing" },
-  angry: { name: "Angry", shortLabel: "Angry", badge: "🔥 ग़ुस्सा", icon: "🔥", title: "Angry (ग़ुस्सा / जोश) — Fiery brisk tempo & punchy projection", methodDesc: "Angry • Fiery brisk Josh delivery (+11%/+3Hz, +1.5dB)" },
-  whispering: { name: "Whispering", shortLabel: "Whisper", badge: "🤫 सरगोशी", icon: "🤫", title: "Whispering (सरगोशी) — Hushed close-mic intimate whisper", methodDesc: "Whispering • Intimate Sargoshi close-mic delivery (-8%, -4.5dB)" },
-  excited: { name: "Excited", shortLabel: "Excited", badge: "🤩 जोश", icon: "🤩", title: "Excited (उमंग) — Sparkling brisk tempo & enthusiastic rise", methodDesc: "Excited • Sparkling upbeat cadence (+10%/+3Hz, +1.4dB)" },
-  calm: { name: "Calm", shortLabel: "Calm", badge: "😌 सुकून", icon: "😌", title: "Calm (सुकून) — Tranquil soothing breaths & unhurried pauses", methodDesc: "Calm • Tranquil Sukoon flow (-6%, -1.0dB) & soothing pauses" },
-  serious: { name: "Serious", shortLabel: "Serious", badge: "⚖️ संजीदा", icon: "⚖️", title: "Serious (संजीदा) — Grave dignified authority & steady chest weight", methodDesc: "Serious • Grave Sanjida gravitas (-4%/-2Hz, +0.4dB chest weight)" },
-  friendly: { name: "Friendly", shortLabel: "Friendly", badge: "🤝 दोस्ताना", icon: "🤝", title: "Friendly (दोस्ताना) — Warm conversational closeness", methodDesc: "Friendly • Warm conversational clarity (+2%/+1Hz, +0.2dB)" },
-  fearful: { name: "Fearful", shortLabel: "Fearful", badge: "😨 ख़ौफ़", icon: "😨", title: "Fearful (ख़ौफ़ / सिहरन) — Tense apprehensive hushed pauses", methodDesc: "Fearful • Tense apprehensive breath phrasing (+3%/+2Hz, -1.5dB)" },
-  narration: { name: "Narration", shortLabel: "Narrate", badge: "🎙️ दास्तान", icon: "🎙️", title: "Narration (मुशायरा / दास्तानगोई) — Commanding stage arc & poised landing", methodDesc: "Narration • Stage Dastangoi arc (+3Hz lift to -3Hz landing, +0.5dB)" }
-};
+const PITCH_MIN_HZ = -6;
+const PITCH_MAX_HZ = 6;
+const TEMPO_MIN = 0.80;
+const TEMPO_MAX = 1.20;
+const TEMPO_DEFAULT = 0.96;
 
-function renderEmotionPills() {
-  const container = document.getElementById("emotionPillsGrid");
-  if (!container) return;
+let isAutoMatchTempoEnabled = localStorage.getItem("mehfil_auto_match_tempo") !== "false";
 
-  const entries = Object.entries(CRIKK_12_EMOTIONS);
-  container.innerHTML = entries.map(([key, info]) => {
-    const isSelected = (key === currentEmotion);
-    const isFav = mehfil_fav_emotions.includes(key);
-    return `
-      <div id="emo-pill-${key}" class="emotion-pill ${isSelected ? "is-active" : ""} px-1.5 py-0.5 rounded-md border flex items-center justify-between gap-1" title="${escapeHtmlAttr(info.title || info.name)}">
-        <button type="button" onclick="setEmotion('${key}')" aria-pressed="${isSelected}"
-          class="flex-1 min-w-0 flex items-center gap-1 text-left text-[10px] py-0.5 cursor-pointer truncate rounded ${isSelected ? "font-bold" : "font-medium"}">
-          <span class="shrink-0">${info.icon}</span>
-          <span class="truncate">${escapeHtmlAttr(info.shortLabel || info.name)}</span>
-        </button>
-        <button type="button" onclick="toggleFavEmotion('${key}', event)" aria-pressed="${isFav}"
-          aria-label="${isFav ? "Remove" : "Set"} ${escapeHtmlAttr(info.name)} as favorite emotion"
-          title="${isFav ? "Unpin favorite emotion" : "Set as favorite emotion (deselects previous)"}"
-          class="fav-star-btn text-[11px] leading-none shrink-0 cursor-pointer ${isFav ? "is-fav" : "not-fav"}">
-          ${isFav ? "★" : "☆"}
-        </button>
-      </div>
-    `;
-  }).join("");
+let PITCH_ZONES = [
+  {
+    zone_id: "deep_mushaira",
+    min_hz: -6,
+    max_hz: -4,
+    style_label: "Deep Mushaira · Serious Ghazal",
+    style_hint: "Heavy gravity & baritone poise",
+    recommended_tempo: 0.88,
+    sweet_spot: [0.86, 0.90]
+  },
+  {
+    zone_id: "soulful_mehfil",
+    min_hz: -3,
+    max_hz: -2,
+    style_label: "Soulful Mehfil · Dard & Sufi",
+    style_hint: "Tender, intimate late-night ache",
+    recommended_tempo: 0.92,
+    sweet_spot: [0.90, 0.94]
+  },
+  {
+    zone_id: "natural_shayari",
+    min_hz: -1,
+    max_hz: 1,
+    style_label: "Natural Intimate Shayari",
+    style_hint: "Balanced, human & crystal-clear",
+    recommended_tempo: 0.96,
+    sweet_spot: [0.94, 0.98]
+  },
+  {
+    zone_id: "warm_romantic",
+    min_hz: 2,
+    max_hz: 3,
+    style_label: "Warm Romantic · Expressive Nazm",
+    style_hint: "Soft emotional lift & flowing grace",
+    recommended_tempo: 1.00,
+    sweet_spot: [0.98, 1.02]
+  },
+  {
+    zone_id: "bright_story",
+    min_hz: 4,
+    max_hz: 6,
+    style_label: "Bright Youthful · Crisp Story",
+    style_hint: "Lively light lift, airy & vivid",
+    recommended_tempo: 1.04,
+    sweet_spot: [1.02, 1.08]
+  }
+];
+
+let DEEP_VOICE_IDS = new Set([
+  "jay-poetic-ai", "kabir-dramatic-narrator", "kabir", "kabir-dramatic",
+  "ur-pk-asadneural", "veena-agastya", "meera-classical", "ur-pk-uzmaneural", "en-in-neerjaneural"
+]);
+let BRIGHT_VOICE_IDS = new Set([
+  "hi-in-swaraneural", "veena-kavya", "veena-kavya-fast", "svara-hi-female", "svara-en-in-female",
+  "en-in-ananyaneural", "en-in-aaravneural", "ur-in-gulneural", "ur-in-salmanneural", "dhruv-indian-narrator"
+]);
+
+function clampPitchHz(val) {
+  const num = parseInt(val, 10);
+  if (!Number.isFinite(num)) return 0;
+  return Math.max(PITCH_MIN_HZ, Math.min(PITCH_MAX_HZ, num));
 }
 
-const QUICK_PRIMARY_MOODS = ["neutral", "sad", "romantic", "calm"];
-const QUICK_MORE_MOOD_ORDER = ["narration", "whispering", "happy", "serious", "excited", "friendly", "angry", "fearful"];
-let isQuickMoreMoodsExpanded = false;
+function clampTempo(val) {
+  const num = parseFloat(val);
+  if (!Number.isFinite(num)) return TEMPO_DEFAULT;
+  return Math.round(Math.max(TEMPO_MIN, Math.min(TEMPO_MAX, num)) * 100) / 100;
+}
 
-function renderQuickMoreMoods() {
-  const tray = document.getElementById("quickMoreMoodsTray");
-  const toggleBtn = document.getElementById("moodMoreToggleBtn");
-  const isOverflowActive = QUICK_MORE_MOOD_ORDER.includes(currentEmotion);
+function classifyVoicePitchFamily(voiceId) {
+  const vid = String(voiceId || selectedVoiceId || "").trim().toLowerCase();
+  if (DEEP_VOICE_IDS.has(vid)) return "deep";
+  if (BRIGHT_VOICE_IDS.has(vid)) return "bright";
+  const vObj = Array.isArray(allVoices) ? allVoices.find(v => v.id === voiceId || v.id === selectedVoiceId) : null;
+  if (vObj) {
+    const bp = parseInt(vObj.pitch_offset ?? vObj.base_pitch ?? 0, 10) || 0;
+    if (bp <= -2) return "deep";
+    if (bp >= 2) return "bright";
+  }
+  return "balanced";
+}
 
-  if (toggleBtn) {
-    toggleBtn.setAttribute("aria-expanded", isQuickMoreMoodsExpanded ? "true" : "false");
-    toggleBtn.classList.toggle("is-active", isQuickMoreMoodsExpanded || isOverflowActive);
-    if (isOverflowActive && !isQuickMoreMoodsExpanded) {
-      const activeInfo = CRIKK_12_EMOTIONS[currentEmotion];
-      toggleBtn.textContent = `+ ${activeInfo?.shortLabel || activeInfo?.name || currentEmotion}`;
+function getPitchDeliveryProfile(pitchHz = 0, voiceId = selectedVoiceId, tempo = null) {
+  const safePitch = clampPitchHz(pitchHz);
+  const zone = PITCH_ZONES.find(z => safePitch >= z.min_hz && safePitch <= z.max_hz) || PITCH_ZONES[2];
+  const family = classifyVoicePitchFamily(voiceId);
+  let recTempo = Number(zone.recommended_tempo);
+  let sweetLo = Number(zone.sweet_spot[0]);
+  let sweetHi = Number(zone.sweet_spot[1]);
+  let familyNote = "";
+
+  if (family === "deep" && safePitch < -3) {
+    recTempo = clampTempo(Math.max(0.88, Math.round((recTempo + 0.02) * 100) / 100));
+    sweetLo = clampTempo(sweetLo + 0.02);
+    sweetHi = clampTempo(sweetHi + 0.02);
+    familyNote = currentUiLang === "hi"
+      ? "गहरी आवाज़ स्पष्टता: 0.90x+ गति भारी शब्द साफ़ रखती है"
+      : "Deep voice clarity: 0.90x+ tempo keeps low words crisp";
+  } else if (family === "bright" && safePitch > 3) {
+    familyNote = currentUiLang === "hi"
+      ? "ऊँची पिच सुरक्षा: तीखापन रोकने हेतु सॉफ्ट-एयर संतुलन सक्रिय"
+      : "Bright voice guard: gentle treble silk smoothing active";
+  }
+
+  const effTempo = (tempo !== null && tempo !== undefined) ? clampTempo(tempo) : recTempo;
+  const tempoMatched = effTempo >= (sweetLo - 1e-6) && effTempo <= (sweetHi + 1e-6);
+
+  return {
+    zone_id: zone.zone_id,
+    min_hz: zone.min_hz,
+    max_hz: zone.max_hz,
+    pitch_hz: safePitch,
+    style_label: zone.style_label,
+    style_hint: zone.style_hint,
+    recommended_tempo: recTempo,
+    sweet_spot: [sweetLo, sweetHi],
+    tempo: effTempo,
+    tempo_matched: tempoMatched,
+    voice_family: family,
+    voice_family_note: familyNote
+  };
+}
+window.getPitchDeliveryProfile = getPitchDeliveryProfile;
+
+function updatePitchDeliveryUI() {
+  const pitchEl = document.getElementById("pitchSlider");
+  const speedEl = document.getElementById("speedSlider");
+  const pitchVal = clampPitchHz(pitchEl ? pitchEl.value : 0);
+  const speedVal = clampTempo(speedEl ? speedEl.value : TEMPO_DEFAULT);
+  const prof = getPitchDeliveryProfile(pitchVal, selectedVoiceId, speedVal);
+
+  const labelEl = document.getElementById("pitchStyleLabel");
+  if (labelEl) labelEl.textContent = prof.style_label;
+
+  const zoneTagEl = document.getElementById("pitchStyleZoneTag");
+  if (zoneTagEl) {
+    const lo = prof.min_hz > 0 ? `+${prof.min_hz}` : `${prof.min_hz}`;
+    const hi = prof.max_hz > 0 ? `+${prof.max_hz}` : `${prof.max_hz}`;
+    zoneTagEl.textContent = `${lo}..${hi} Hz`;
+  }
+
+  const hintEl = document.getElementById("pitchStyleHint");
+  if (hintEl) hintEl.textContent = prof.style_hint;
+
+  const famEl = document.getElementById("pitchFamilyNote");
+  if (famEl) {
+    if (prof.voice_family_note) {
+      famEl.textContent = prof.voice_family_note;
+      famEl.classList.remove("hidden");
     } else {
-      toggleBtn.textContent = isQuickMoreMoodsExpanded
-        ? (typeof tUi === "function" ? tUi("lessMoodsBtn") : "− Less")
-        : (typeof tUi === "function" ? tUi("moreMoodsBtn") : "+ More");
+      famEl.textContent = "";
+      famEl.classList.add("hidden");
     }
   }
 
-  if (!tray) return;
-  tray.classList.toggle("hidden", !isQuickMoreMoodsExpanded);
-  tray.replaceChildren();
-  QUICK_MORE_MOOD_ORDER.forEach((key) => {
-    const info = CRIKK_12_EMOTIONS[key];
-    if (!info) return;
-    const isAct = currentEmotion === key;
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.id = `quickMoreMood-${key}`;
-    btn.className = `quick-more-mood-btn ${isAct ? "is-active" : ""}`;
-    btn.setAttribute("aria-pressed", isAct ? "true" : "false");
-    btn.title = info.title || info.name;
-    btn.innerHTML = `<span aria-hidden="true">${info.icon}</span><span>${escapeHtmlAttr(info.shortLabel || info.name)}</span>`;
-    btn.addEventListener("click", () => selectEmotion(key));
-    tray.append(btn);
-  });
+  const actBtn = document.getElementById("pitchTempoActionBtn");
+  if (actBtn) {
+    const recStr = prof.recommended_tempo.toFixed(2);
+    if (prof.tempo_matched) {
+      actBtn.textContent = `Best Tempo: ${recStr}x · Matched ✓`;
+      actBtn.classList.add("is-matched");
+      actBtn.classList.remove("pitch-tempo-pill--apply");
+      actBtn.title = "Tempo is aligned within this Pitch zone's sweet spot";
+    } else {
+      actBtn.textContent = `Apply ${recStr}x`;
+      actBtn.classList.remove("is-matched");
+      actBtn.classList.add("pitch-tempo-pill--apply");
+      actBtn.title = `Set Tempo to recommended ${recStr}x (${prof.sweet_spot[0].toFixed(2)}–${prof.sweet_spot[1].toFixed(2)}x)`;
+    }
+  }
+
+  const toggleEl = document.getElementById("autoMatchTempoToggle");
+  if (toggleEl) toggleEl.checked = isAutoMatchTempoEnabled;
+
+  const fillEl = document.getElementById("tempoSweetSpotFill");
+  if (fillEl) {
+    const span = TEMPO_MAX - TEMPO_MIN;
+    const leftPct = Math.max(0, Math.min(100, ((prof.sweet_spot[0] - TEMPO_MIN) / span) * 100));
+    const widthPct = Math.max(4, Math.min(100 - leftPct, ((prof.sweet_spot[1] - prof.sweet_spot[0]) / span) * 100));
+    fillEl.style.left = `${leftPct.toFixed(2)}%`;
+    fillEl.style.width = `${widthPct.toFixed(2)}%`;
+  }
 }
 
-function toggleMoreMoods() {
-  isQuickMoreMoodsExpanded = !isQuickMoreMoodsExpanded;
-  renderQuickMoreMoods();
+function onPitchSliderInput() {
+  const pitchEl = document.getElementById("pitchSlider");
+  const speedEl = document.getElementById("speedSlider");
+  const pitch = clampPitchHz(pitchEl ? pitchEl.value : 0);
+  if (pitchEl) pitchEl.value = String(pitch);
+  try { localStorage.setItem("mehfil_pitch_hz", String(pitch)); } catch (e) {}
+
+  if (isAutoMatchTempoEnabled && speedEl) {
+    const prof = getPitchDeliveryProfile(pitch, selectedVoiceId, null);
+    speedEl.value = prof.recommended_tempo.toFixed(2);
+    try { localStorage.setItem("mehfil_tempo", speedEl.value); } catch (e) {}
+  }
+
+  updateSpeedPitchBadges();
+  saveRawScriptDraft(document.getElementById("rawInput")?.value ?? "");
 }
 
-function selectEmotion(emotionKey) {
-  setEmotion(emotionKey);
+function onSpeedSliderInput() {
+  const speedEl = document.getElementById("speedSlider");
+  const tempo = clampTempo(speedEl ? speedEl.value : TEMPO_DEFAULT);
+  if (speedEl) speedEl.value = tempo.toFixed(2);
+  try { localStorage.setItem("mehfil_tempo", speedEl ? speedEl.value : "0.96"); } catch (e) {}
+
+  isAutoMatchTempoEnabled = false;
+  try { localStorage.setItem("mehfil_auto_match_tempo", "false"); } catch (e) {}
+
+  updateSpeedPitchBadges();
+  saveRawScriptDraft(document.getElementById("rawInput")?.value ?? "");
 }
 
-function setEmotion(emotionKey) {
-  if (!emotionKey) return;
-  const resolvedKey = Object.prototype.hasOwnProperty.call(CRIKK_12_EMOTIONS, emotionKey) ? emotionKey : "neutral";
-  currentEmotion = resolvedKey;
+function applyRecommendedTempo() {
+  const pitchEl = document.getElementById("pitchSlider");
+  const speedEl = document.getElementById("speedSlider");
+  const pitch = clampPitchHz(pitchEl ? pitchEl.value : 0);
+  const prof = getPitchDeliveryProfile(pitch, selectedVoiceId, null);
+  if (speedEl) speedEl.value = prof.recommended_tempo.toFixed(2);
+  isAutoMatchTempoEnabled = true;
   try {
-    localStorage.setItem("mehfil_emotion", resolvedKey);
+    localStorage.setItem("mehfil_tempo", prof.recommended_tempo.toFixed(2));
+    localStorage.setItem("mehfil_auto_match_tempo", "true");
   } catch (e) {}
-
-  updateEmotionEngineUI();
-
-  const sel = document.getElementById("emotionSelect");
-  if (sel) sel.value = resolvedKey;
+  updateSpeedPitchBadges();
+  saveRawScriptDraft(document.getElementById("rawInput")?.value ?? "");
 }
 
-function setEmotionIntensity(intensityKey) {
-  if (!intensityKey) return;
-  currentEmotionIntensity = intensityKey;
-  try {
-    localStorage.setItem("mehfil_intensity", intensityKey);
-  } catch (e) {}
-
-  updateEmotionEngineUI();
+function onAutoMatchTempoToggle(checked) {
+  isAutoMatchTempoEnabled = Boolean(checked);
+  try { localStorage.setItem("mehfil_auto_match_tempo", isAutoMatchTempoEnabled ? "true" : "false"); } catch (e) {}
+  if (isAutoMatchTempoEnabled) {
+    const pitch = clampPitchHz(document.getElementById("pitchSlider")?.value || 0);
+    const speedEl = document.getElementById("speedSlider");
+    const prof = getPitchDeliveryProfile(pitch, selectedVoiceId, null);
+    if (speedEl) {
+      speedEl.value = prof.recommended_tempo.toFixed(2);
+      try { localStorage.setItem("mehfil_tempo", speedEl.value); } catch (e) {}
+    }
+  }
+  updateSpeedPitchBadges();
+  saveRawScriptDraft(document.getElementById("rawInput")?.value ?? "");
 }
 
 function updateEmotionEngineUI() {
-  renderEmotionPills();
-
-  const info = CRIKK_12_EMOTIONS[currentEmotion] || { name: currentEmotion };
-  const badge = document.getElementById("activeEmotionBadge");
-  if (badge) {
-    badge.innerText = info.name || currentEmotion;
-  }
-
-  const hintEl = document.getElementById("activeEmotionMethodHint");
-  if (hintEl) {
-    const intLabel = currentEmotionIntensity.charAt(0).toUpperCase() + currentEmotionIntensity.slice(1);
-    hintEl.innerText = `${info.methodDesc || info.title || info.name} [${intLabel}]`;
-  }
-
-  document.querySelectorAll(".emotion-intensity-pill").forEach(el => el.classList.remove("is-active"));
-  const activeIntBtn = document.getElementById(`intensity-${currentEmotionIntensity}`);
-  if (activeIntBtn) activeIntBtn.classList.add("is-active");
-
-  QUICK_PRIMARY_MOODS.forEach(m => {
-    const btn = document.getElementById(`quickMood-${m}`);
-    if (btn) {
-      const isAct = (currentEmotion === m);
-      btn.classList.toggle("is-active", isAct);
-      btn.setAttribute("aria-pressed", isAct ? "true" : "false");
-    }
-  });
-  renderQuickMoreMoods();
-
-  const scrollBox = document.getElementById("emotionScrollContainer");
-  const activePill = document.getElementById(`emo-pill-${currentEmotion}`);
-  if (scrollBox && activePill && scrollBox.scrollHeight > scrollBox.clientHeight) {
-    const boxRect = scrollBox.getBoundingClientRect();
-    const pillRect = activePill.getBoundingClientRect();
-    if (pillRect.top < boxRect.top) {
-      scrollBox.scrollTop -= (boxRect.top - pillRect.top + 4);
-    } else if (pillRect.bottom > boxRect.bottom) {
-      scrollBox.scrollTop += (pillRect.bottom - boxRect.bottom + 4);
-    }
-  }
+  updatePitchDeliveryUI();
 }
 
 // 3-Step Voice Filter State (1: Gender -> 2: Language -> 3: My Picks)
@@ -679,9 +735,8 @@ let voiceGenderFilter = "all";   // 'all', 'male', 'female'
 let voiceLangFilter = "all";     // 'all', 'hindi', 'urdu', 'hinglish'
 let voiceMyPicksOnly = false;    // boolean toggle
 
-// Persistent 3-Pillar Single-Select Favorites State (max 1 favorite per category)
+// Persistent 2-Pillar Single-Select Favorites State (max 1 favorite per category)
 let mehfil_fav_voices = [];
-let mehfil_fav_emotions = [];
 let mehfil_fav_bgms = [];
 let soundscapeFavFilterActive = false;
 let favToastTimer = null;
@@ -753,8 +808,12 @@ document.addEventListener("DOMContentLoaded", () => {
   // Sliders, soundscape and default sample
   const speedSlider = document.getElementById("speedSlider");
   const pitchSlider = document.getElementById("pitchSlider");
-  if (speedSlider) speedSlider.value = "1.00";
-  if (pitchSlider) pitchSlider.value = "0";
+  const autoMatchToggle = document.getElementById("autoMatchTempoToggle");
+  let savedPitch = clampPitchHz(localStorage.getItem("mehfil_pitch_hz") ?? "0");
+  let savedTempo = clampTempo(localStorage.getItem("mehfil_tempo") ?? "0.96");
+  if (pitchSlider) pitchSlider.value = String(savedPitch);
+  if (speedSlider) speedSlider.value = savedTempo.toFixed(2);
+  if (autoMatchToggle) autoMatchToggle.checked = isAutoMatchTempoEnabled;
   updateSpeedPitchBadges();
   updateSoundscapeVolumeBadge();
   document.querySelectorAll('input[type="range"]').forEach((el) => syncSliderVisual(el));
@@ -785,12 +844,6 @@ function _getFavoriteStore(category) {
         return v ? (v.short_name || v.name || id) : id;
       },
       render: renderVoiceCards
-    },
-    emotions: {
-      list: mehfil_fav_emotions,
-      key: "mehfil_fav_emotions",
-      getLabel: (id) => CRIKK_12_EMOTIONS[id]?.name || id,
-      render: renderEmotionPills
     },
     bgms: {
       list: mehfil_fav_bgms,
@@ -830,10 +883,6 @@ function toggleSingleFavorite(category, itemId, e) {
   if (dlg && dlg.open) renderFavoritesDialog();
 }
 
-function toggleFavEmotion(emotionKey, e) {
-  toggleSingleFavorite("emotions", emotionKey, e);
-}
-
 // =============================================================================
 // Persistent Favorites Manager (localStorage — 1 Favorite Per Category)
 // =============================================================================
@@ -852,39 +901,9 @@ function initFavoritesManager() {
     }
     pinnedVoiceIds = mehfil_fav_voices;
 
-    // 2. Emotions (single-select)
-    const savedEmotions = localStorage.getItem("mehfil_fav_emotions");
-    if (savedEmotions) {
-      mehfil_fav_emotions = JSON.parse(savedEmotions).filter(id => Object.prototype.hasOwnProperty.call(CRIKK_12_EMOTIONS, id)).slice(0, 1);
-      localStorage.setItem("mehfil_fav_emotions", JSON.stringify(mehfil_fav_emotions));
-    }
-
-    // 3. Soundscapes (BGMs, single-select)
-    const savedBgms = localStorage.getItem("mehfil_fav_bgms");
-    if (savedBgms) {
-      const legacyMap = {
-        "guitar_vinyl": "acoustic_guitar",
-        "tanpura_mehfil": "sitar_tanpura",
-        "sad_sitar": "sitar_tanpura"
-      };
-      const validIds = new Set(SOUNDSCAPES.map(s => s.id));
-      mehfil_fav_bgms = JSON.parse(savedBgms)
-        .filter(id => id !== "cello_dramatic" && id !== "deep_cello")
-        .map(id => legacyMap[id] || id)
-        .filter(id => validIds.has(id))
-        .slice(0, 1);
-      localStorage.setItem("mehfil_fav_bgms", JSON.stringify(mehfil_fav_bgms));
-    }
-
     // Pre-select user's pinned favorites on fresh page load if present
     if (mehfil_fav_voices.length > 0) {
       selectedVoiceId = mehfil_fav_voices[0];
-    }
-    if (mehfil_fav_emotions.length > 0) {
-      currentEmotion = mehfil_fav_emotions[0];
-      localStorage.setItem("mehfil_emotion", currentEmotion);
-      const emoSel = document.getElementById("emotionSelect");
-      if (emoSel) emoSel.value = currentEmotion;
     }
     const bgmSel = document.getElementById("soundscapeSelect");
     if (bgmSel) {
@@ -965,7 +984,7 @@ function updateFavoritesBadges() {
     soundscapeFavLabel.innerText = `${tUi("favsPrefix")} (${mehfil_fav_bgms.length})`;
   }
 
-  const totalFavs = mehfil_fav_voices.length + mehfil_fav_emotions.length + mehfil_fav_bgms.length;
+  const totalFavs = mehfil_fav_voices.length + mehfil_fav_bgms.length;
 
   // Quick Menu Saved Button Label & Status (respects EN | हिंदी UI language)
   const quickFavBtn = document.getElementById("quickFavMenuBtn");
@@ -975,7 +994,7 @@ function updateFavoritesBadges() {
     quickFavBtn.innerHTML = totalFavs > 0
       ? `<span class="text-[#8C3515] text-lg leading-none">${starChar}</span><span class="hidden sm:inline font-bold">${savedLabel} (${totalFavs})</span>`
       : `<span class="text-[#8C3515] text-lg leading-none">${starChar}</span><span class="hidden sm:inline">${savedLabel}</span>`;
-    quickFavBtn.title = `${savedLabel} (${totalFavs}/3) — Alt+F`;
+    quickFavBtn.title = `${savedLabel} (${totalFavs}/2) — Alt+F`;
   }
 
   // Inline Paste Shayari Fav Button Label
@@ -985,7 +1004,7 @@ function updateFavoritesBadges() {
     pasteFavBtn.innerHTML = totalFavs > 0
       ? `<span>${favShort} (${totalFavs})</span>`
       : `<span>${favShort}</span>`;
-    pasteFavBtn.title = `${tUi("navSaved")} (${totalFavs}/3) — Alt+F`;
+    pasteFavBtn.title = `${tUi("navSaved")} (${totalFavs}/2) — Alt+F`;
   }
 }
 
@@ -997,11 +1016,6 @@ function loadMyFavorites(notify = true) {
     loaded.push(`Voice: ${_getFavoriteStore("voices").getLabel(mehfil_fav_voices[0])}`);
   }
 
-  if (mehfil_fav_emotions.length > 0) {
-    setEmotion(mehfil_fav_emotions[0]);
-    loaded.push(`Emotion: ${_getFavoriteStore("emotions").getLabel(mehfil_fav_emotions[0])}`);
-  }
-
   if (mehfil_fav_bgms.length > 0) {
     selectSoundscape(mehfil_fav_bgms[0]);
     loaded.push(`Music: ${_getFavoriteStore("bgms").getLabel(mehfil_fav_bgms[0])}`);
@@ -1011,7 +1025,7 @@ function loadMyFavorites(notify = true) {
     if (loaded.length > 0) {
       showFavToast(`★ Favorites applied (${loaded.join(" • ")})`, true);
     } else {
-      showFavToast("☆ No favorites saved yet! Click ★ on any Soundscape, Voice, or Emotion.", false);
+      showFavToast("☆ No favorites saved yet! Click ★ on any Soundscape or Voice.", false);
     }
   }
 }
@@ -1047,7 +1061,18 @@ async function fetchConfig() {
   try {
     const res = await fetch("/api/config");
     if (res.ok) {
-      await res.json().catch(() => ({}));
+      const cfg = await res.json().catch(() => ({}));
+      const pd = cfg && cfg.pitch_delivery;
+      if (pd && Array.isArray(pd.zones) && pd.zones.length >= 5) {
+        PITCH_ZONES = pd.zones;
+      }
+      if (pd && Array.isArray(pd.deep_voice_ids)) {
+        DEEP_VOICE_IDS = new Set(pd.deep_voice_ids.map(x => String(x).toLowerCase()));
+      }
+      if (pd && Array.isArray(pd.bright_voice_ids)) {
+        BRIGHT_VOICE_IDS = new Set(pd.bright_voice_ids.map(x => String(x).toLowerCase()));
+      }
+      updatePitchDeliveryUI();
     }
   } catch (err) {
     console.error("Config fetch error:", err);
@@ -1364,16 +1389,19 @@ function getSelectedVoiceState() {
     label = String(quickSel.options[quickSel.selectedIndex].textContent || "").trim();
   }
   const cleanLabel = (label || vid).split("—")[0].split("(")[0].trim();
-  const emoEl = document.getElementById("emotionSelect");
   const spdEl = document.getElementById("speedSlider");
   const pitEl = document.getElementById("pitchSlider");
+  const curPit = clampPitchHz(pitEl ? pitEl.value : 0);
+  const curSpd = clampTempo(spdEl ? spdEl.value : TEMPO_DEFAULT);
+  const prof = getPitchDeliveryProfile(curPit, vid, curSpd);
   return {
     id: vid,
     name: cleanLabel || vid,
-    emotion: currentEmotion || ((emoEl && emoEl.value) ? String(emoEl.value).trim() : "neutral"),
-    emotionIntensity: currentEmotionIntensity || "balanced",
-    speed: spdEl ? (parseFloat(spdEl.value) || 1.0) : 1.0,
-    pitch: pitEl ? (parseInt(pitEl.value, 10) || 0) : 0,
+    emotion: "neutral",
+    emotionIntensity: "balanced",
+    styleLabel: prof.style_label,
+    speed: curSpd,
+    pitch: curPit,
   };
 }
 window.getSelectedVoiceState = getSelectedVoiceState;
@@ -1388,6 +1416,16 @@ function selectVoice(voiceId) {
   abortPendingAudioFetches("sample");
   abortPendingAudioFetches("main");
   if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
+  if (isAutoMatchTempoEnabled) {
+    const pitch = clampPitchHz(document.getElementById("pitchSlider")?.value || 0);
+    const prof = getPitchDeliveryProfile(pitch, selectedVoiceId, null);
+    const speedEl = document.getElementById("speedSlider");
+    if (speedEl) {
+      speedEl.value = prof.recommended_tempo.toFixed(2);
+      try { localStorage.setItem("mehfil_tempo", speedEl.value); } catch (e) {}
+    }
+  }
+  updateSpeedPitchBadges();
   renderVoiceCards();
   syncQuickVoiceDropdown();
   try {
@@ -1576,8 +1614,8 @@ function updateSpeedPitchBadges() {
   const pitchSlider = document.getElementById("pitchSlider");
   if (!speedSlider || !pitchSlider) return;
 
-  const speed = parseFloat(speedSlider.value);
-  const pitch = parseInt(pitchSlider.value, 10);
+  const speed = clampTempo(speedSlider.value);
+  const pitch = clampPitchHz(pitchSlider.value);
 
   const speedText = `${speed.toFixed(2)}x`;
   const speedBadge = document.getElementById("speedBadge");
@@ -1589,6 +1627,8 @@ function updateSpeedPitchBadges() {
   const pitchBadge = document.getElementById("pitchBadge");
   if (pitchBadge) pitchBadge.innerText = pitchText;
   syncSliderVisual(pitchSlider, pitchText);
+
+  updatePitchDeliveryUI();
 
   try {
     document.dispatchEvent(new CustomEvent("mehfil:tempochange", { detail: { speed, pitch } }));
@@ -2388,7 +2428,9 @@ function saveRawScriptDraft(text) {
       const existingIdx = drafts.findIndex((draft) => draft.id === "current");
       const prev = existingIdx >= 0 ? drafts[existingIdx] : null;
       const sameText = prev && String(prev.text || "").trim() === value.trim();
-      const current = { id: "current", title, text: value, updatedAt: Date.now() };
+      const curPitch = clampPitchHz(document.getElementById("pitchSlider")?.value ?? "0");
+      const curTempo = clampTempo(document.getElementById("speedSlider")?.value ?? "0.96");
+      const current = { id: "current", title, text: value, updatedAt: Date.now(), pitch_hz: curPitch, tempo: curTempo };
       if (sameText && Number.isFinite(Number(prev.durationSec)) && Number(prev.durationSec) > 0) {
         current.durationSec = Number(prev.durationSec);
         if (prev.audioUrl) current.audioUrl = prev.audioUrl;
@@ -2481,6 +2523,22 @@ function renderRecentDrafts() {
         const input = document.getElementById("rawInput");
         if (!input) return;
         input.value = draftText;
+        if (Number.isFinite(Number(draft.pitch_hz))) {
+          const pVal = clampPitchHz(draft.pitch_hz);
+          const pEl = document.getElementById("pitchSlider");
+          if (pEl) pEl.value = String(pVal);
+          try { localStorage.setItem("mehfil_pitch_hz", String(pVal)); } catch (e) {}
+        }
+        if (Number.isFinite(Number(draft.tempo))) {
+          const tVal = clampTempo(draft.tempo);
+          const sEl = document.getElementById("speedSlider");
+          if (sEl) sEl.value = tVal.toFixed(2);
+          try { localStorage.setItem("mehfil_tempo", tVal.toFixed(2)); } catch (e) {}
+          const dProf = getPitchDeliveryProfile(clampPitchHz(document.getElementById("pitchSlider")?.value ?? 0), selectedVoiceId, tVal);
+          isAutoMatchTempoEnabled = Boolean(dProf.tempo_matched);
+          try { localStorage.setItem("mehfil_auto_match_tempo", isAutoMatchTempoEnabled ? "true" : "false"); } catch (e) {}
+        }
+        updateSpeedPitchBadges();
         saveRawScriptDraft(input.value);
         updateScriptCounters();
         onRawScriptChanged(input.value);
@@ -3147,18 +3205,7 @@ async function ensureIntroStoryReadyBeforeRecite(rawPoemText) {
 window.ensureIntroStoryReadyBeforeRecite = ensureIntroStoryReadyBeforeRecite;
 
 function setContentMode(mode) {
-  const normalized = String(mode || "").toLowerCase();
-  currentContentMode = (normalized === "story") ? "story" : "poem";
-  document.querySelectorAll("[data-content-mode]").forEach((btn) => {
-    const active = btn.getAttribute("data-content-mode") === currentContentMode;
-    btn.classList.toggle("is-active", active);
-    btn.setAttribute("aria-pressed", active ? "true" : "false");
-  });
-  const hint = document.getElementById("activeContentModeHint");
-  const hintLabels = currentUiLang === "hi"
-    ? { poem: "शायरी", story: "कहानी / दास्तान" }
-    : { poem: "Poetic Shayari", story: "Story / Dastaan" };
-  if (hint) hint.textContent = hintLabels[currentContentMode] || hintLabels.poem;
+  currentContentMode = "poem";
 }
 window.setContentMode = setContentMode;
 
@@ -3282,13 +3329,12 @@ function applyRecitationResultToOutputs({
       ? `Voice: ${meta.voice_rendered || voice} (Intro Story + Poem)`
       : `Voice: ${meta.voice_rendered || voice}`;
   }
-  if (metaSpeed) metaSpeed.innerText = `⏱️ Speed: ${Number(meta.speed ?? speed).toFixed(2)}x`;
-  const actualPitch = Number(meta.pitch ?? pitch);
+  if (metaSpeed) metaSpeed.innerText = `⏱️ Tempo: ${Number(meta.tempo ?? meta.speed ?? speed).toFixed(2)}x`;
+  const actualPitch = Number(meta.pitch_hz ?? meta.pitch ?? pitch);
   const pSign = actualPitch >= 0 ? `+${actualPitch}` : `${actualPitch}`;
   if (metaPitch) metaPitch.innerText = `🎵 Pitch: ${pSign}Hz`;
-  const resolvedEmoKey = (meta.emotion || emotion || "neutral").toLowerCase();
-  const emoObj = CRIKK_12_EMOTIONS[resolvedEmoKey] || { icon: "🎭", name: resolvedEmoKey.toUpperCase() };
-  if (metaStyle) metaStyle.innerText = `🎭 ${emoObj.icon} ${emoObj.name} (${meta.emotion_intensity || emotionIntensity})`;
+  const deliveryMeta = data.delivery_meta || meta.delivery_meta || getPitchDeliveryProfile(actualPitch, voice, Number(meta.tempo ?? meta.speed ?? speed));
+  if (metaStyle) metaStyle.innerText = `🎭 ${deliveryMeta.style_label || "Natural Intimate Shayari"}`;
   const bgmLabel = meta.bgm_mixing?.soundscape_name || SOUNDSCAPES.find(s => s.id === (meta.soundscape_id || soundscape))?.title || soundscape;
   if (metaSoundscape) metaSoundscape.innerText = `🎼 BGM: ${bgmLabel}`;
   if (metaRouting) {
@@ -3425,10 +3471,10 @@ async function generateSpeech(bypassCache = true) {
   }
 
   const voice = selectedVoiceId;
-  const emotion = currentEmotion || "neutral";
-  const emotionIntensity = currentEmotionIntensity || "balanced";
-  const speed = parseFloat(document.getElementById("speedSlider")?.value || "1.00");
-  const pitch = parseInt(document.getElementById("pitchSlider")?.value || "0", 10);
+  const emotion = "neutral";
+  const emotionIntensity = "balanced";
+  const speed = clampTempo(document.getElementById("speedSlider")?.value ?? "0.96");
+  const pitch = clampPitchHz(document.getElementById("pitchSlider")?.value ?? "0");
   const soundscape = document.getElementById("soundscapeSelect")?.value || "khamoshi";
   const soundscapeVolume = getSelectedSoundscapeVolume();
   const autoDuck = document.getElementById("autoDuckToggle")?.checked ?? true;
@@ -3460,10 +3506,12 @@ async function generateSpeech(bypassCache = true) {
     const payload = {
       script: scriptToRecite,
       voice: voice,
-      emotion: emotion,
-      emotion_intensity: emotionIntensity,
+      emotion: "neutral",
+      emotion_intensity: "balanced",
       speed: speed,
+      tempo: speed,
       pitch: pitch,
+      pitch_hz: pitch,
       pause_scale: getSelectedPauseScale(),
       soundscape_id: soundscape,
       soundscape_volume: soundscapeVolume,
@@ -3471,9 +3519,9 @@ async function generateSpeech(bypassCache = true) {
       bypass_cache: bypassCache,
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
-      content_mode: currentContentMode || "poem",
+      content_mode: "poem",
       voice_role: "voice2_poet",
-      auto_emotional_flow: Boolean(document.getElementById("autoEmotionalFlowToggle")?.checked ?? true),
+      auto_emotional_flow: false,
       intro_story: introState.enabled ? introState : undefined,
       pronunciation_lexicon: (window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.getActivePronunciationLexicon === "function")
         ? window.MehfilPronunciationEngine.getActivePronunciationLexicon()
@@ -3853,10 +3901,10 @@ async function sampleRecitation() {
   closeQuickSample();
 
   const voice = selectedVoiceId;
-  const emotion = currentEmotion || "neutral";
-  const emotionIntensity = currentEmotionIntensity || "balanced";
-  const speed = parseFloat(document.getElementById("speedSlider")?.value || "1.00");
-  const pitch = parseInt(document.getElementById("pitchSlider")?.value || "0", 10);
+  const emotion = "neutral";
+  const emotionIntensity = "balanced";
+  const speed = clampTempo(document.getElementById("speedSlider")?.value ?? "0.96");
+  const pitch = clampPitchHz(document.getElementById("pitchSlider")?.value ?? "0");
   const soundscape = document.getElementById("soundscapeSelect")?.value || "khamoshi";
   const soundscapeVolume = getSelectedSoundscapeVolume();
   const autoDuck = document.getElementById("autoDuckToggle")?.checked ?? true;
@@ -3885,10 +3933,12 @@ async function sampleRecitation() {
     const payload = {
       script: scriptToRecite,
       voice: voice,
-      emotion: emotion,
-      emotion_intensity: emotionIntensity,
+      emotion: "neutral",
+      emotion_intensity: "balanced",
       speed: speed,
+      tempo: speed,
       pitch: pitch,
+      pitch_hz: pitch,
       pause_scale: getSelectedPauseScale(),
       soundscape_id: soundscape,
       soundscape_volume: soundscapeVolume,
@@ -3896,9 +3946,9 @@ async function sampleRecitation() {
       bypass_cache: true,
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
-      content_mode: currentContentMode || "poem",
+      content_mode: "poem",
       voice_role: "voice2_poet",
-      auto_emotional_flow: Boolean(document.getElementById("autoEmotionalFlowToggle")?.checked ?? true),
+      auto_emotional_flow: false,
       intro_story: introState.enabled ? introState : undefined,
       pronunciation_lexicon: (window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.getActivePronunciationLexicon === "function")
         ? window.MehfilPronunciationEngine.getActivePronunciationLexicon()
@@ -4151,21 +4201,6 @@ function _buildFavoriteSectionsData() {
           isActive: id === selectedVoiceId
         };
       })
-    },
-    {
-      category: "emotions",
-      heading: "🎭 भाव / Emotion (Reciting Style)",
-      emptyHint: "Star one reciting emotion in भाव / Emotion.",
-      items: mehfil_fav_emotions.map(id => {
-        const em = CRIKK_12_EMOTIONS[id];
-        return {
-          id,
-          title: em ? `${em.icon} ${em.name}` : id,
-          meta: em ? em.badge : "Saved emotion",
-          detail: em ? (em.methodDesc || em.title || "") : "",
-          isActive: id === currentEmotion
-        };
-      })
     }
   ];
 }
@@ -4178,8 +4213,8 @@ function renderFavoritesDialog() {
   const applyAllBtn = document.getElementById("favoritesApplyAllBtn");
   if (!body) return;
 
-  const total = mehfil_fav_voices.length + mehfil_fav_emotions.length + mehfil_fav_bgms.length;
-  if (badge) badge.textContent = `${total} / 3 Saved`;
+  const total = mehfil_fav_voices.length + mehfil_fav_bgms.length;
+  if (badge) badge.textContent = `${total} / 2 Saved`;
   if (clearBtn) {
     clearBtn.disabled = total === 0;
     clearBtn.classList.toggle("opacity-40", total === 0);
@@ -4196,7 +4231,7 @@ function renderFavoritesDialog() {
       <div class="text-center py-6 px-4 rounded-xl bg-[var(--studio-well)] border border-dashed border-[var(--studio-border)] space-y-1.5">
         <p class="text-sm font-semibold text-[#B45309]">☆ No Favorites Saved Yet</p>
         <p class="text-[11px] text-[var(--studio-muted)] font-mono">
-          Click ★ on one Soundscape, Voice, or भाव / Emotion to pin it here.
+          Click ★ on one Soundscape or Voice to pin it here.
         </p>
       </div>
     `;
@@ -4248,7 +4283,6 @@ function renderFavoritesDialog() {
 
 function applyFavoriteItem(category, id) {
   if (category === "voices") selectVoice(id);
-  else if (category === "emotions") setEmotion(id);
   else if (category === "bgms") selectSoundscape(id);
   renderFavoritesDialog();
   showFavToast("Applied selection from Favorites (no recitation started).", true);
@@ -4272,7 +4306,7 @@ function applyAllFavoritesFromDialog() {
 }
 
 function clearAllFavorites() {
-  ["voices", "emotions", "bgms"].forEach(category => {
+  ["voices", "bgms"].forEach(category => {
     const store = _getFavoriteStore(category);
     if (store) {
       store.list.splice(0, store.list.length);

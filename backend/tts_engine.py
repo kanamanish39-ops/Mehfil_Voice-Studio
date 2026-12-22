@@ -282,13 +282,15 @@ def build_crisp_warmth_dsp_chain(
     voice_meta: Optional[Dict[str, Any]] = None,
     *,
     is_voice1: bool = False,
+    pitch_hz: int = 0,
 ) -> Tuple[str, str]:
     """
     Compiles the single-pass broadcast crispness, intimate warmth, sibilance guard,
-    and transient leveling FFmpeg chain from `backend.processor.VOCAL_CRISPNESS_PROFILE`.
+    pitch-adaptive tonal balance, and transient leveling FFmpeg chain from
+    `backend.processor.VOCAL_CRISPNESS_PROFILE`.
     Returns `(voice_family, ffmpeg_filter_chain)`.
     """
-    from backend.processor import VOCAL_CRISPNESS_PROFILE
+    from backend.processor import VOCAL_CRISPNESS_PROFILE, build_pitch_adaptive_eq_params
 
     gender = str((voice_meta or {}).get("gender") or "").strip().lower()
     is_female = gender == "female" or (
@@ -296,7 +298,12 @@ def build_crisp_warmth_dsp_chain(
         and any(k in str((voice_meta or {}).get("id") or "").lower() for k in ("swara", "meera", "gul", "uzma", "ananya", "neerja", "kavya", "maitri", "vinaya", "female"))
     )
     family = "female_soprano" if is_female else "male_baritone"
-    vp = VOCAL_CRISPNESS_PROFILE[family]
+    vp = build_pitch_adaptive_eq_params(
+        family,
+        pitch_hz=pitch_hz,
+        voice_id=(voice_meta or {}).get("id"),
+        voice_meta=voice_meta,
+    )
     sib = VOCAL_CRISPNESS_PROFILE["sibilance"]
     dyn = VOCAL_CRISPNESS_PROFILE["dynamics"]
     sibilance_filter = sib["deesser_filter"] if _ffmpeg_supports_deesser() else sib["fallback_notch_filter"]
@@ -319,12 +326,14 @@ def apply_universal_crisp_warmth_dsp(
     *,
     voice_meta: Optional[Dict[str, Any]] = None,
     is_voice1: bool = False,
+    pitch_hz: int = 0,
 ) -> Tuple[AudioSegment, str, str]:
     """
-    Applies a single-pass studio crispness, warmth, and velvet dynamic-leveling chain
-    BEFORE -16.0 LUFS normalization. Returns `(processed_segment, voice_family, filter_chain)`.
+    Applies a single-pass studio crispness, warmth, pitch-adaptive tonal balance,
+    and velvet dynamic-leveling chain BEFORE -16.0 LUFS normalization.
+    Returns `(processed_segment, voice_family, filter_chain)`.
     """
-    family, filter_chain = build_crisp_warmth_dsp_chain(voice_meta, is_voice1=is_voice1)
+    family, filter_chain = build_crisp_warmth_dsp_chain(voice_meta, is_voice1=is_voice1, pitch_hz=pitch_hz)
     if len(segment) < 120:
         return segment, family, filter_chain
 
@@ -900,6 +909,7 @@ async def synthesize_single_pass(
     engine_group: Optional[str] = None,
     voice_role: Optional[str] = None,
     telemetry_out: Optional[Dict[str, Any]] = None,
+    auto_emotional_flow: bool = False,
 ) -> Tuple[AudioSegment, List[AudioSegment], List[AudioSegment], List[Dict[str, str]], float]:
     """
     Renders one full recitation pass using the hard-wired voice profile & compiler,
@@ -918,7 +928,11 @@ async def synthesize_single_pass(
     even_segments: List[AudioSegment] = []
     all_applied_phonetics: List[Dict[str, str]] = []
     phonetic_total_ms = 0.0
-    last_pause_mult = compute_emotion_prosody(emotion_key, emotion_intensity, engine_group=engine_group).pause_mult
+    last_pause_mult = (
+        compute_emotion_prosody(emotion_key, emotion_intensity, engine_group=engine_group).pause_mult
+        if bool(auto_emotional_flow)
+        else 1.0
+    )
 
     from backend.reader_accent import prepare_professional_reading
     from backend.voice_profiles import get_voice_acoustic_profile
@@ -1226,8 +1240,10 @@ async def synthesize_single_pass(
                 is_misra_e_sani=is_misra_e_sani,
                 protected_terms=protected_terms,
             )
-            if synth_profile_info.get("engine") not in ("local_veena", "local_svara") and not (
-                bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"
+            if (
+                bool(auto_emotional_flow)
+                and synth_profile_info.get("engine") not in ("local_veena", "local_svara")
+                and not (bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone")
             ):
                 prepared_text = shape_line_for_recitation_method(
                     prepared_text,
@@ -1252,7 +1268,7 @@ async def synthesize_single_pass(
             v_rate = int(voice_prof_sig.get("rate_offset", acoustic_voice_info.get("rate_offset", acoustic_voice_info.get("base_rate", 0))) or 0)
             v_pitch = int(voice_prof_sig.get("pitch_offset", acoustic_voice_info.get("pitch_offset", acoustic_voice_info.get("base_pitch", 0))) or 0)
             line_effective_speed = effective_speed
-            if is_jay_voice and jay_learner_ref is not None and jay_default_style is not None:
+            if bool(auto_emotional_flow) and is_jay_voice and jay_learner_ref is not None and jay_default_style is not None:
                 try:
                     jr, jp, _, _, _, _ = jay_learner_ref.get_style_prosody(
                         emotion_key,
@@ -1270,7 +1286,7 @@ async def synthesize_single_pass(
                 except Exception:
                     pass
             elif has_learned_rhythm:
-                line_effective_speed = max(0.80, min(1.25, effective_speed + learned_speed_delta))
+                line_effective_speed = max(0.80, min(1.20, effective_speed + learned_speed_delta))
                 v_pitch += (learned_m2_pitch if is_misra_e_sani else learned_m1_pitch)
 
             canonical_vid = str(
@@ -1279,41 +1295,64 @@ async def synthesize_single_pass(
                 or actual_voice
                 or ""
             ).strip()
-            base_prosody = compute_emotion_prosody(
-                emotion_key=emotion_key,
-                intensity_key=emotion_intensity,
-                is_misra_e_sani=is_misra_e_sani,
-                base_rate=v_rate,
-                base_pitch=v_pitch,
-                manual_speed=1.00,
-                manual_pitch=effective_pitch,
-                engine_group=engine_group,
-                voice_id=canonical_vid,
-                voice_role=voice_role,
-            )
-            flow_rate_off = max(-16, min(6, int(flow_seg.get("rate_offset_pct", 0)))) if flow_seg else 0
-            flow_pitch_pct = max(-3.0, min(2.0, float(flow_seg.get("pitch_offset_pct", 0.0)))) if flow_seg else 0.0
-            flow_pitch_hz = max(-2, min(2, int(round(flow_pitch_pct * 0.67)))) if flow_seg else 0
-            seg_vol_db = (
-                max(-2.5, min(1.0, float(flow_seg.get("segment_volume_db", 0.0))))
-                if flow_seg
-                else max(-2.5, min(1.0, float(preset.get("segment_volume_db", 0.0) or 0.0)))
-            )
+            if bool(auto_emotional_flow):
+                base_prosody = compute_emotion_prosody(
+                    emotion_key=emotion_key,
+                    intensity_key=emotion_intensity,
+                    is_misra_e_sani=is_misra_e_sani,
+                    base_rate=v_rate,
+                    base_pitch=v_pitch,
+                    manual_speed=1.00,
+                    manual_pitch=effective_pitch,
+                    engine_group=engine_group,
+                    voice_id=canonical_vid,
+                    voice_role=voice_role,
+                )
+                flow_rate_off = max(-16, min(6, int(flow_seg.get("rate_offset_pct", 0)))) if flow_seg else 0
+                flow_pitch_pct = max(-3.0, min(2.0, float(flow_seg.get("pitch_offset_pct", 0.0)))) if flow_seg else 0.0
+                flow_pitch_hz = max(-2, min(2, int(round(flow_pitch_pct * 0.67)))) if flow_seg else 0
+                seg_vol_db = (
+                    max(-2.5, min(1.0, float(flow_seg.get("segment_volume_db", 0.0))))
+                    if flow_seg
+                    else max(-2.5, min(1.0, float(preset.get("segment_volume_db", 0.0) or 0.0)))
+                )
 
-            base_rate_mult = max(0.72, 1.0 + ((base_prosody.final_rate + flow_rate_off) / 100.0))
-            desired_rate_mult = max(0.66, min(1.42, base_rate_mult * line_effective_speed))
-            edge_rate_pct = max(-26, min(24, int(round((desired_rate_mult - 1.0) * 100))))
-            if is_voice1_storyteller and effective_speed >= 0.95:
-                # Prevent Voice 1 Storyteller from dragging like a sleepy slow monologue
-                desired_rate_mult = max(0.95, desired_rate_mult)
-                edge_rate_pct = max(-5, edge_rate_pct)
-            rate_str = f"{edge_rate_pct:+d}%"
-            edge_rate_mult = max(0.5, 1.0 + (edge_rate_pct / 100.0))
-            residual_atempo = round(desired_rate_mult / edge_rate_mult, 4)
-            clamped_pitch_val = max(-10, min(10, int(base_prosody.final_pitch) + flow_pitch_hz))
-            pitch_str = f"{clamped_pitch_val:+d}Hz"
-            vol_str = getattr(base_prosody, "vol_str", "+0%")
-            last_pause_mult = base_prosody.pause_mult
+                base_rate_mult = max(0.72, 1.0 + ((base_prosody.final_rate + flow_rate_off) / 100.0))
+                desired_rate_mult = max(0.66, min(1.42, base_rate_mult * line_effective_speed))
+                edge_rate_pct = max(-26, min(24, int(round((desired_rate_mult - 1.0) * 100))))
+                if is_voice1_storyteller and effective_speed >= 0.95:
+                    # Prevent Voice 1 Storyteller from dragging like a sleepy slow monologue
+                    desired_rate_mult = max(0.95, desired_rate_mult)
+                    edge_rate_pct = max(-5, edge_rate_pct)
+                rate_str = f"{edge_rate_pct:+d}%"
+                edge_rate_mult = max(0.5, 1.0 + (edge_rate_pct / 100.0))
+                residual_atempo = round(desired_rate_mult / edge_rate_mult, 4)
+                clamped_pitch_val = max(-10, min(10, int(base_prosody.final_pitch) + flow_pitch_hz))
+                pitch_str = f"{clamped_pitch_val:+d}Hz"
+                vol_str = getattr(base_prosody, "vol_str", "+0%")
+                last_pause_mult = base_prosody.pause_mult
+                job_xtts_temp = base_prosody.xtts_temp
+                job_xtts_speed = base_prosody.xtts_speed
+                job_base_rate = base_prosody.final_rate
+            else:
+                # Deterministic Pitch (-6..+6Hz) + Tempo (0.80x..1.20x) Engine (no Gemini/Mood warps)
+                seg_vol_db = 0.0
+                base_v_rate_mult = max(0.75, 1.0 + (v_rate / 100.0))
+                desired_rate_mult = max(0.72, min(1.32, base_v_rate_mult * line_effective_speed))
+                edge_rate_pct = max(-24, min(24, int(round((desired_rate_mult - 1.0) * 100))))
+                if is_voice1_storyteller and effective_speed >= 0.95:
+                    desired_rate_mult = max(0.95, desired_rate_mult)
+                    edge_rate_pct = max(-5, edge_rate_pct)
+                rate_str = f"{edge_rate_pct:+d}%"
+                edge_rate_mult = max(0.5, 1.0 + (edge_rate_pct / 100.0))
+                residual_atempo = round(desired_rate_mult / edge_rate_mult, 4)
+                clamped_pitch_val = max(-10, min(10, int(v_pitch) + int(effective_pitch)))
+                pitch_str = f"{clamped_pitch_val:+d}Hz"
+                vol_str = "+0%"
+                last_pause_mult = 1.0
+                job_xtts_temp = 0.65
+                job_xtts_speed = max(0.75, min(1.35, round(line_effective_speed, 2)))
+                job_base_rate = int(round((desired_rate_mult - 1.0) * 100))
 
             common_kw = dict(
                 job_rate_str=rate_str,
@@ -1322,10 +1361,10 @@ async def synthesize_single_pass(
                 job_is_misra=is_misra_e_sani,
                 job_hint=hint_line or text,
                 job_residual_atempo=residual_atempo,
-                job_xtts_temp=base_prosody.xtts_temp,
-                job_xtts_speed=base_prosody.xtts_speed,
+                job_xtts_temp=job_xtts_temp,
+                job_xtts_speed=job_xtts_speed,
                 job_line_eff_speed=line_effective_speed,
-                job_base_rate=base_prosody.final_rate,
+                job_base_rate=job_base_rate,
             )
 
             closer_halves = _split_intro_closing_cue(prepared_text) if is_voice1_storyteller else None
@@ -1479,8 +1518,10 @@ async def synthesize_shayari_pipeline(
     emotion_key: str = "neutral",
     emotion_intensity: str = "balanced",
     reciter_style: Optional[str] = None,
-    speed: float = 1.00,
+    speed: float = 0.96,
     pitch: int = 0,
+    pitch_hz: Optional[int] = None,
+    tempo: Optional[float] = None,
     pause_scale: float = 1.00,
     soundscape_id: Optional[str] = "khamoshi",
     soundscape_volume: Optional[float] = 45.0,
@@ -1498,7 +1539,7 @@ async def synthesize_shayari_pipeline(
     return_dry_master: bool = False,
     capture_dry_stem: bool = False,
     skip_self_learning: bool = False,
-    auto_emotional_flow: bool = True,
+    auto_emotional_flow: bool = False,
     voice_role: Optional[str] = None,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
@@ -1742,7 +1783,10 @@ async def synthesize_shayari_pipeline(
 
     current_profile = get_voice_learned_profile(voice_key)
 
-    resolved_emotion = resolve_emotion_key(emotion_key)
+    resolved_emotion = resolve_emotion_key(emotion_key) if bool(auto_emotional_flow) else "neutral"
+    if not bool(auto_emotional_flow):
+        emotion_intensity = "balanced"
+    from backend.pitch_delivery import clamp_pitch_hz, clamp_tempo, get_pitch_delivery_profile
     from backend.pronunciation_engine import resolve_engine_group
     from backend.gemini_emotion_director import build_flow_plan_summary, direct_recitation_flow
 
@@ -1754,11 +1798,17 @@ async def synthesize_shayari_pipeline(
         voice_id=canonical_vid,
         voice_role=voice_role,
     )
-    effective_speed = max(0.80, min(1.25, round(float(speed), 2)))
-    effective_pitch = max(-5, min(5, int(round(pitch))))
+    effective_speed = clamp_tempo(tempo if tempo is not None else speed)
+    effective_pitch = clamp_pitch_hz(pitch_hz if pitch_hz is not None else pitch)
     effective_pause_scale = max(0.55, min(1.80, round(float(pause_scale if pause_scale is not None else 1.00), 2)))
-    effective_style = resolved_emotion
-    acoustic_profile = get_emotion_acoustic_profile(resolved_emotion)
+    delivery_profile = get_pitch_delivery_profile(
+        pitch_hz=effective_pitch,
+        voice_id=canonical_vid,
+        tempo=effective_speed,
+        voice_meta=synth_voice_info,
+    )
+    effective_style = delivery_profile["style_label"] if not bool(auto_emotional_flow) else resolved_emotion
+    acoustic_profile = get_emotion_acoustic_profile(resolved_emotion) if bool(auto_emotional_flow) else "neutral"
     effective_duck = bool(auto_duck)
 
     from backend.emotion_engine import apply_emotion_dsp
@@ -1769,18 +1819,29 @@ async def synthesize_shayari_pipeline(
     )
     v_rate = int(vp_sig.get("rate_offset", voice_info.get("rate_offset", 0)) or 0)
     v_pitch = int(vp_sig.get("pitch_offset", voice_info.get("pitch_offset", 0)) or 0)
-    base_overall_prosody = compute_emotion_prosody(
-        emotion_key=resolved_emotion,
-        intensity_key=emotion_intensity,
-        base_rate=v_rate,
-        base_pitch=v_pitch,
-        manual_speed=1.00,
-        manual_pitch=effective_pitch,
-        engine_group=engine_group,
-        voice_id=canonical_vid,
-        voice_role=voice_role,
-    )
-    overall_desired_mult = max(0.68, min(1.42, max(0.75, 1.0 + (base_overall_prosody.final_rate / 100.0)) * effective_speed))
+    if bool(auto_emotional_flow):
+        base_overall_prosody = compute_emotion_prosody(
+            emotion_key=resolved_emotion,
+            intensity_key=emotion_intensity,
+            base_rate=v_rate,
+            base_pitch=v_pitch,
+            manual_speed=1.00,
+            manual_pitch=effective_pitch,
+            engine_group=engine_group,
+            voice_id=canonical_vid,
+            voice_role=voice_role,
+        )
+        overall_desired_mult = max(0.68, min(1.42, max(0.75, 1.0 + (base_overall_prosody.final_rate / 100.0)) * effective_speed))
+        overall_pitch_val = int(base_overall_prosody.final_pitch)
+        overall_pitch_str = base_overall_prosody.pitch_str
+        overall_vol_str = getattr(base_overall_prosody, "vol_str", "+0%")
+        overall_post_gain = float(getattr(base_overall_prosody, "post_gain", 0.0) or 0.0)
+    else:
+        overall_desired_mult = max(0.72, min(1.32, max(0.75, 1.0 + (v_rate / 100.0)) * effective_speed))
+        overall_pitch_val = max(-10, min(10, int(v_pitch) + int(effective_pitch)))
+        overall_pitch_str = f"{overall_pitch_val:+d}Hz"
+        overall_vol_str = "+0%"
+        overall_post_gain = 0.0
     overall_rate_pct = int(round((overall_desired_mult - 1.0) * 100))
     overall_rate_str = f"{overall_rate_pct:+d}%"
 
@@ -1826,9 +1887,12 @@ async def synthesize_shayari_pipeline(
         "requested_voice": voice_key,
         "reciter_style": effective_style,
         "speed": effective_speed,
+        "tempo": effective_speed,
         "pitch": effective_pitch,
+        "pitch_hz": effective_pitch,
+        "delivery_meta": delivery_profile,
         "pause_scale": effective_pause_scale,
-        "emotion": emotion_key,
+        "emotion": resolved_emotion,
         "emotion_intensity": emotion_intensity,
         "script_routing": script_routing,
         "script_mode": script_mode,
@@ -1838,7 +1902,10 @@ async def synthesize_shayari_pipeline(
         "soundscape_id": effective_soundscape or "none",
         "soundscape_volume": effective_volume,
         "auto_duck": effective_duck,
-        "badge_text": f"Voice: {voice_info.get('name', actual_voice)} | 🎭 {emotion_key.capitalize()} ({emotion_intensity}) | ⏱️ {effective_speed:.2f}x | ⏸️ {effective_pause_scale:.2f}x | 🎵 {effective_pitch:+d}Hz"
+        "badge_text": (
+            f"Voice: {voice_info.get('name', actual_voice)} | 🎭 {delivery_profile['style_label']} | "
+            f"⏱️ {effective_speed:.2f}x | ⏸️ {effective_pause_scale:.2f}x | 🎵 {effective_pitch:+d}Hz"
+        ),
     }
 
     # Always render a fresh unique MP3 per request so the browser never plays stale cached audio
@@ -1853,7 +1920,7 @@ async def synthesize_shayari_pipeline(
         preset=preset,
         profile=current_profile,
         voice_info=synth_voice_info,
-        emotion_key=emotion_key,
+        emotion_key=resolved_emotion,
         emotion_intensity=emotion_intensity,
         source_script=source_script,
         eq_voice_info=eq_voice_info,
@@ -1867,6 +1934,7 @@ async def synthesize_shayari_pipeline(
         engine_group=engine_group,
         voice_role=voice_role,
         telemetry_out=flow_telemetry,
+        auto_emotional_flow=bool(auto_emotional_flow),
     )
     playback_meta["flow_pauses_telemetry"] = flow_telemetry
 
@@ -1953,11 +2021,12 @@ async def synthesize_shayari_pipeline(
                 acoustic_profile=acoustic_profile,
                 pitch_hz=effective_pitch,
             )
-        # Single-pass identity-safe studio crispness & intimate warmth across ALL voices (zero double-EQ)
+        # Single-pass identity-safe studio crispness & pitch-adaptive warmth across ALL voices (zero double-EQ)
         shaped, voice_family, crisp_chain = apply_universal_crisp_warmth_dsp(
             shaped,
             voice_meta=synth_voice_info,
             is_voice1=is_v1,
+            pitch_hz=effective_pitch,
         )
         if return_dry_master:
             shaped = strip_dead_air_silence(shaped, keep_tail_ms=80, silence_thresh=-50)
@@ -1969,6 +2038,7 @@ async def synthesize_shayari_pipeline(
             "voice_family": voice_family,
             "deesser_mode": "native_deesser" if _ffmpeg_supports_deesser() else "eq_notch_fallback",
             "filter_chain": crisp_chain,
+            "pitch_dsp_trim": dict(delivery_profile.get("dsp_trim") or {}),
             "target_lufs": -16.0,
             "measured_rms_dbfs": dbfs_val,
             "measured_peak_dbfs": max_dbfs_val,
@@ -1980,16 +2050,19 @@ async def synthesize_shayari_pipeline(
                 **vocal_master_meta,
                 "pre_closer_pause_ms": flow_telemetry.get("pre_closer_pause_ms", 700),
             }
-        mastered = apply_emotion_dsp(
-            segment=normed,
-            emotion_key=emotion_key,
-            intensity_key=emotion_intensity,
-            is_cloned=is_cloned_voice,
-            pitch_delta_hz=base_overall_prosody.final_pitch,
-            engine_group=engine_group,
-            voice_id=canonical_vid,
-            voice_role=voice_role,
-        )
+        if bool(auto_emotional_flow):
+            mastered = apply_emotion_dsp(
+                segment=normed,
+                emotion_key=resolved_emotion,
+                intensity_key=emotion_intensity,
+                is_cloned=is_cloned_voice,
+                pitch_delta_hz=overall_pitch_val,
+                engine_group=engine_group,
+                voice_id=canonical_vid,
+                voice_role=voice_role,
+            )
+        else:
+            mastered = normed
         return mastered, vocal_master_meta, v1_dsp_meta
 
     assembled_audio, vocal_master_meta, v1_dsp_meta = await asyncio.to_thread(_run_speech_mastering_sync, assembled_speech)
@@ -2027,9 +2100,10 @@ async def synthesize_shayari_pipeline(
     playback_meta["bgm_mixing"] = bgm_mix_meta
 
     print(
-        f"[AUDIO] voice={voice_key} | actor={actual_voice} | engine={effective_engine_log} | emotion={emotion_key} ({emotion_intensity}) | "
-        f"final_rate={overall_rate_str} | final_pitch={base_overall_prosody.pitch_str} | "
-        f"pause_scale={effective_pause_scale:.2f}x | vol={base_overall_prosody.vol_str} | post_gain={base_overall_prosody.post_gain:+.1f}dB | "
+        f"[AUDIO] voice={voice_key} | actor={actual_voice} | engine={effective_engine_log} | "
+        f"style={delivery_profile['style_label']} | emotion={resolved_emotion} ({emotion_intensity}) | "
+        f"final_rate={overall_rate_str} | final_pitch={overall_pitch_str} | "
+        f"pause_scale={effective_pause_scale:.2f}x | vol={overall_vol_str} | post_gain={overall_post_gain:+.1f}dB | "
         f"bgm={effective_soundscape or 'none'}@{effective_volume:.0f}% | sr=44100Hz | phonetic_ms={phonetic_ms:.2f}"
     )
 
@@ -2061,8 +2135,10 @@ async def synthesize_dual_voice_master(
     emotion_key: str = "neutral",
     emotion_intensity: str = "balanced",
     reciter_style: Optional[str] = None,
-    speed: float = 1.00,
+    speed: float = 0.96,
     pitch: int = 0,
+    pitch_hz: Optional[int] = None,
+    tempo: Optional[float] = None,
     pause_scale: float = 1.00,
     soundscape_id: Optional[str] = "khamoshi",
     soundscape_volume: Optional[float] = 45.0,
@@ -2077,7 +2153,7 @@ async def synthesize_dual_voice_master(
     protected_terms: Optional[List[str]] = None,
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None,
     content_mode: str = "auto",
-    auto_emotional_flow: bool = True,
+    auto_emotional_flow: bool = False,
     voice_role: Optional[str] = None,
     capture_dry_stem: bool = False,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
@@ -2137,6 +2213,10 @@ async def synthesize_dual_voice_master(
         else "voice2_poet"
     )
 
+    from backend.pitch_delivery import clamp_pitch_hz, clamp_tempo
+    resolved_poem_tempo = clamp_tempo(tempo if tempo is not None else speed)
+    resolved_poem_pitch = clamp_pitch_hz(pitch_hz if pitch_hz is not None else pitch)
+
     v1_coro = synthesize_shayari_pipeline(
         units=intro_units,
         voice_key=v1_voice,
@@ -2168,8 +2248,10 @@ async def synthesize_dual_voice_master(
         emotion_key=emotion_key,
         emotion_intensity=emotion_intensity,
         reciter_style=reciter_style,
-        speed=speed,
-        pitch=pitch,
+        speed=resolved_poem_tempo,
+        pitch=resolved_poem_pitch,
+        pitch_hz=resolved_poem_pitch,
+        tempo=resolved_poem_tempo,
         pause_scale=pause_scale,
         soundscape_id="none",
         soundscape_volume=0.0,
@@ -2263,9 +2345,11 @@ async def synthesize_dual_voice_master(
     if meta_v1.get("voice1_storyteller_dsp"):
         playback_meta["voice1_storyteller_dsp"] = meta_v1["voice1_storyteller_dsp"]
     playback_meta["timeline"] = timeline
+    d_meta = meta_v2.get("delivery_meta") or {}
+    d_style = str(d_meta.get("style_label") or f"{emotion_key.capitalize()}")
     playback_meta["badge_text"] = (
-        f"🎙️ {meta_v1.get('voice_rendered', v1_voice)} → {meta_v2.get('voice_rendered', poem_voice_key)} | "
-        f"🎭 {emotion_key.capitalize()} | ⏱️ {meta_v2.get('speed', 1.0):.2f}x"
+        f"🎙️ {meta_v2.get('voice_rendered', poem_voice_key)} (Story + Poem) | "
+        f"🎭 {d_style} | ⏱️ {meta_v2.get('speed', 0.96):.2f}x | 🎵 {int(meta_v2.get('pitch_hz', resolved_poem_pitch)):+d}Hz"
     )
 
     file_size = output_path.stat().st_size
