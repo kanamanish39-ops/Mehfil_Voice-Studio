@@ -2904,9 +2904,7 @@ async def download_file(
     )
 
 from backend.routers.publish_oauth import router as publish_oauth_router
-from backend.routers.coach import router as coach_router
 app.include_router(publish_oauth_router)
-app.include_router(coach_router)
 
 if __name__ == "__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

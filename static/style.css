@@ -2590,7 +2590,7 @@ dialog::backdrop {
   font-weight: 700;
 }
 
-/* Owner Gemini Coach Drawer */
+/* Studio Control Accents */
 input[type="checkbox"][switch] {
   accent-color: var(--accent-solid);
   margin: 0;
@@ -2604,43 +2604,6 @@ input[type="checkbox"][switch]:focus-visible {
 
 #rightControlsAside input[type="range"] {
   block-size: 1.55rem;
-}
-
-.coach-owner-drawer {
-  background: linear-gradient(180deg, rgba(255, 253, 248, 0.96), rgba(244, 230, 204, 0.92));
-  border: 1.5px solid #B45309;
-  border-radius: 0.9rem;
-  padding: 0.75rem;
-  space-y: 0.55rem;
-}
-
-.coach-pending-item {
-  background: #FFFDF8;
-  border: 1px solid #C9A370;
-  border-radius: 0.7rem;
-  padding: 0.55rem 0.65rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-}
-
-.coach-mini-btn {
-  min-block-size: 32px;
-  padding: 0.2rem 0.55rem;
-  border-radius: 0.5rem;
-  border: 1px solid #C9A370;
-  background: #FFFDF8;
-  color: #4C3525;
-  font-size: 11px;
-  font-family: "JetBrains Mono", monospace;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.coach-mini-btn--lock {
-  background: #8C3515;
-  color: #FFFDF8;
-  border-color: #6D260C;
 }
 
 /* ==========================================================================

@@ -2059,9 +2059,6 @@ window.MehfilAudioBus = window.MehfilAudioBus || {
     if (exceptKey !== "audition" && window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.cancelActiveAudition === "function") {
       try { window.MehfilPronunciationEngine.cancelActiveAudition(); } catch {}
     }
-    if (exceptKey !== "coach-ab" && window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.stopCoachPreview === "function") {
-      try { window.MehfilPronunciationEngine.stopCoachPreview(); } catch {}
-    }
     if (exceptKey !== "clone-ab") {
       const cloneAb = document.getElementById("cloneAbPreviewAudio");
       if (cloneAb && !cloneAb.paused) {

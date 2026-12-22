@@ -157,8 +157,10 @@ class TestOwnerInstagramAuthAndEncryptedVault(unittest.TestCase):
                     spoof_headers = {"X-Instagram-Username": "PoetOwner", "X-Owner": "true"}
                     self.assertEqual(client.get("/api/owner/settings", headers=spoof_headers).status_code, 401)
                     self.assertEqual(client.put("/api/owner/settings", headers=spoof_headers, json={"instagram_username": "PoetOwner", "isOwner": True}).status_code, 401)
-                    self.assertEqual(client.get("/api/coach/status", headers=spoof_headers).status_code, 401)
                     self.assertEqual(client.post("/api/jay/reset", headers=spoof_headers).status_code, 401)
+                    # Removed legacy Gemini Trainer Coach routes must return 404
+                    self.assertEqual(client.get("/api/coach/status", headers=spoof_headers).status_code, 404)
+                    self.assertEqual(client.post("/api/coach/pronunciation/approve", headers=spoof_headers, json={"fix_id": "x"}).status_code, 404)
 
                     # 2. Non-owner rejected (403) even when sending spoofed headers
                     client.cookies.set(igs.SESSION_COOKIE_NAME, guest_tok)
@@ -177,7 +179,6 @@ class TestOwnerInstagramAuthAndEncryptedVault(unittest.TestCase):
                         lambda: client.post("/api/trainer/cartesia-word", json={"text": "ख़ामोशी"}),
                         lambda: client.post("/api/trainer/test-live", json={"word": "ख़ामोशी"}),
                         lambda: client.post("/api/dictionary/save", json={"word": "रचना", "respelling": "रच्ना"}),
-                        lambda: client.get("/api/coach/status"),
                     ):
                         resp = fn()
                         self.assertEqual(resp.status_code, 403, f"Expected 403 for non-owner, got {resp.status_code}: {resp.text}")
