@@ -278,6 +278,116 @@ class TestEdgeTTSPronunciationAndDiction(unittest.TestCase):
                     self.assertIn(en_w, en_sent)
                 _assert_edge_contract(self, en_sent, "en-IN-AaravNeural")
 
+    def test_listen_latency_comfort_noise_terminal_stops_and_mode_reporting(self):
+        import base64
+        from backend.edge_tts_diction import append_native_terminal_stop
+
+        # 1. Native terminal stop appending & zero double punctuation
+        self.assertEqual(append_native_terminal_stop("ग़ज़ल", voice="hi-IN-MadhurNeural"), "ग़ज़ल।")
+        self.assertEqual(append_native_terminal_stop("ग़ज़ल।", voice="hi-IN-MadhurNeural"), "ग़ज़ल।")
+        self.assertEqual(append_native_terminal_stop("خاموشی", voice="ur-PK-UzmaNeural"), "خاموشی۔")
+        self.assertEqual(append_native_terminal_stop("خاموشی۔", voice="ur-PK-UzmaNeural"), "خاموشی۔")
+        self.assertEqual(append_native_terminal_stop("rhythm", voice="en-IN-NeerjaNeural"), "rhythm.")
+        self.assertEqual(append_native_terminal_stop("rhythm.", voice="en-IN-NeerjaNeural"), "rhythm.")
+        self.assertEqual(append_native_terminal_stop("क्या?", voice="hi-IN-SwaraNeural"), "क्या?")
+
+        # 2. Neutral pitch == 0 skips "full", tries "rate_only" (2.2s) -> "bare" (2.0s), reports true "0%" on bare
+        mode_attempts: List[Dict[str, Any]] = []
+
+        class _RateFailBareSucceedCommunicate:
+            def __init__(self, **kwargs):
+                self.kwargs = dict(kwargs)
+                mode_attempts.append(dict(kwargs))
+
+            async def stream(self):
+                if "rate" in self.kwargs:
+                    raise RuntimeError("transient rate rejection")
+                yield {"type": "audio", "data": SAMPLE_EDGE_MP3}
+
+        with (
+            tempfile.TemporaryDirectory() as td_store,
+            patch.object(sb_svc, "_LOCAL_STORE_PATH", Path(td_store) / "store.json"),
+            patch.object(sb_svc, "is_supabase_configured", return_value=False),
+            patch.object(r2s, "is_r2_configured", return_value=False),
+            patch("backend.tts_engine.edge_tts.Communicate", _RateFailBareSucceedCommunicate),
+            TestClient(app_main.app) as client,
+        ):
+            r_bare = client.post("/api/dictionary/listen", json={"word": "ग़ज़ल", "voice_id": "hi-IN-MadhurNeural", "spoken_override": "ग़ज़ल"})
+            self.assertEqual(r_bare.status_code, 200, r_bare.text)
+            j_bare = r_bare.json()
+            self.assertEqual(j_bare["rate_applied"], "0%")
+            self.assertEqual(j_bare["edge_mode"], "bare")
+            self.assertTrue(all("pitch" not in c and "volume" not in c for c in mode_attempts), mode_attempts)
+            self.assertEqual(mode_attempts[0]["text"], "ग़ज़ल।")
+            self.assertIn("rate", mode_attempts[0])
+            self.assertNotIn("rate", mode_attempts[1])
+
+            # 3. Verify opening 220ms lead-in contains non-zero -60 dBFS comfort noise (0 < rms & dBFS <= -50)
+            b64_data = j_bare["audio_data_url"].split(",", 1)[1]
+            decoded_seg = te.AudioSegment.from_file(io.BytesIO(base64.b64decode(b64_data)), format="mp3")
+            lead_win = decoded_seg[20:200]
+            self.assertGreater(lead_win.rms, 0, f"Expected non-zero comfort noise in 220ms lead-in, got rms={lead_win.rms}")
+            self.assertLessEqual(lead_win.dBFS, -50.0, f"Comfort noise too loud: {lead_win.dBFS:.2f} dBFS")
+
+        # 4. Short-word DSP filtergraph bypasses loudnorm & uses alimiter=0.794 + anoisesrc
+        mp3_bytes, _, fc = te.master_short_word_clip_mp3(
+            Sine(330).to_audio_segment(duration=280).set_frame_rate(48000).set_channels(1).set_sample_width(2),
+            voice_meta={"id": "hi-IN-SwaraNeural", "gender": "Female"},
+            tts_engine="edge-tts",
+        )
+        self.assertGreater(len(mp3_bytes), 500)
+        self.assertNotIn("loudnorm", fc)
+        self.assertIn("alimiter=limit=0.794", fc)
+        self.assertIn("anoisesrc=color=pink", fc)
+
+        # 5. Slow mode (-22%) vs default (-10%) uses separate R2 cache keys & sends -22% to edge-tts
+        _RecordingEdgeCommunicate.recorded_calls = []
+        with (
+            patch.object(sb_svc, "is_supabase_configured", return_value=False),
+            patch.object(r2s, "is_r2_configured", return_value=False),
+            patch("backend.tts_engine.edge_tts.Communicate", _RecordingEdgeCommunicate),
+            TestClient(app_main.app) as client,
+        ):
+            r_norm = client.post("/api/dictionary/listen", json={"word": "खामوشی", "voice_id": "ur-PK-UzmaNeural", "slow": False})
+            self.assertEqual(r_norm.status_code, 200, r_norm.text)
+            j_norm = r_norm.json()
+            self.assertEqual(j_norm["rate_applied"], "-10%")
+            self.assertFalse(j_norm["slow"])
+            self.assertTrue(_RecordingEdgeCommunicate.recorded_calls[-1]["text"].endswith("۔"))
+            self.assertEqual(_RecordingEdgeCommunicate.recorded_calls[-1]["rate"], "-10%")
+
+            r_slow = client.post("/api/dictionary/listen", json={"word": "खामوشی", "voice_id": "ur-PK-UzmaNeural", "slow": True})
+            self.assertEqual(r_slow.status_code, 200, r_slow.text)
+            j_slow = r_slow.json()
+            self.assertEqual(j_slow["rate_applied"], "-22%")
+            self.assertTrue(j_slow["slow"])
+            self.assertEqual(_RecordingEdgeCommunicate.recorded_calls[-1]["rate"], "-22%")
+            self.assertNotEqual(j_norm["cache_key_sha"], j_slow["cache_key_sha"])
+
+            # Verify timeout math inside synthesize_short_preview_with_fallback passes 2.2s/2.0s inside 6.5s budget
+            captured_edge_kw: Dict[str, Any] = {}
+
+            async def _capture_edge(**kwargs):
+                captured_edge_kw.update(kwargs)
+                return te.AudioSegment.silent(duration=220, frame_rate=48000).set_channels(1).set_sample_width(2)
+
+            with patch.object(te, "synthesize_phrase_edge_tts", side_effect=_capture_edge):
+                asyncio.run(
+                    te.synthesize_short_preview_with_fallback(
+                        text="दिल",
+                        voice_id="hi-IN-SwaraNeural",
+                        edge_voice="hi-IN-SwaraNeural",
+                        rate_str="-10%",
+                        pitch_str="+0Hz",
+                        edge_timeout_s=6.5,
+                        append_terminal_stop=True,
+                    )
+                )
+            self.assertEqual(captured_edge_kw["mode_timeouts"], {"rate_only": 2.2, "bare": 2.0})
+            self.assertLessEqual(sum(captured_edge_kw["mode_timeouts"].values()), 4.5)
+            self.assertTrue(captured_edge_kw["neutral_pitch"])
+            self.assertTrue(captured_edge_kw["append_terminal_stop"])
+
     def test_final_sanitizer_gate_and_chirp_azure_cache_isolation(self):
         # 1. _collect_edge_tts_stream sanitizes XML/SSML, IPA, multi-hyphens & cross-script
         dirty = '<speak><phoneme alphabet="ipa" ph="zəˈmɑːnɑː">ज़-मा-ना</phoneme> /kʰɑːmoːʃiː/ خاموشی</speak>'
@@ -316,14 +426,18 @@ class TestEdgeTTSPronunciationAndDiction(unittest.TestCase):
             self.assertEqual(g1, g2, f"Google Chirp cache key shifted on edge-tts bust ({kind})")
             self.assertEqual(a1, a2, f"Azure F0 cache key shifted on edge-tts bust ({kind})")
             self.assertNotEqual(e1[2], e2[2], f"edge-tts cache key failed to bust ({kind})")
-        self.assertEqual(EDGE_TTS_DICTION_VERSION, "edge_ghazal_v4")
+        self.assertEqual(EDGE_TTS_DICTION_VERSION, "edge_ghazal_v5")
         self.assertEqual(rac.AUDIO_CACHE_VERSION, "v3")
 
-        # 3b. /api/dictionary/listen frames single words with >=420ms cushion & slower -15% rate so words never sound cut off
+        # 3b. /api/dictionary/listen frames single words with comfort noise + -10% default rate (no loudnorm)
         listen_rate_captured: List[Dict[str, Any]] = []
 
         async def _fake_short_edge(**kwargs):
             listen_rate_captured.append(dict(kwargs))
+            mode_out = kwargs.get("mode_out")
+            if isinstance(mode_out, dict):
+                mode_out["mode"] = "rate_only"
+                mode_out["rate_applied"] = kwargs.get("rate_str", "-10%")
             return te.AudioSegment.silent(duration=240, frame_rate=48000).set_channels(1).set_sample_width(2)
 
         with (
@@ -335,10 +449,11 @@ class TestEdgeTTSPronunciationAndDiction(unittest.TestCase):
             r_list = client.post("/api/dictionary/listen", json={"word": "दिल", "voice_id": "hi-IN-SwaraNeural"})
             self.assertEqual(r_list.status_code, 200, r_list.text)
             j_list = r_list.json()
-            self.assertEqual(j_list["rate_applied"], "-15%")
+            self.assertEqual(j_list["rate_applied"], "-10%")
             self.assertGreaterEqual(int(j_list["duration_ms"]), 660)
-            self.assertEqual(listen_rate_captured[-1]["rate_str"], "-15%")
+            self.assertEqual(listen_rate_captured[-1]["rate_str"], "-10%")
             self.assertEqual(listen_rate_captured[-1]["keep_tail_ms"], 180)
+            self.assertTrue(j_list["tts_spoken"].endswith("।"))
 
         # 4. End-to-end /api/synthesize smoke test with edge-tts active (no Google/Azure keys)
         with tempfile.TemporaryDirectory() as td:

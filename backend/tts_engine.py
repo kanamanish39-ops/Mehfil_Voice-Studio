@@ -736,6 +736,144 @@ def build_crisp_warmth_dsp_chain(
     return family, chain
 
 
+def master_short_word_clip_mp3(
+    segment: AudioSegment,
+    *,
+    voice_meta: Optional[Dict[str, Any]] = None,
+    pitch_hz: int = 0,
+    tts_engine: str = "",
+    lead_ms: int = 220,
+    tail_ms: int = 240,
+    sample_rate: int = 48000,
+    apply_eq: bool = True,
+) -> Tuple[bytes, int, str]:
+    """
+    Lightweight single-pass FFmpeg filtergraph for isolated short-word / < 2.5s previews:
+      - Generates `lead_ms` (220 ms) of -60 dBFS pink comfort noise (with 10 ms fade-in)
+        so Bluetooth earbuds & OS DACs wake up cleanly before opening consonants.
+      - Bypasses EBU R128 `loudnorm` (which requires >= 3s and pumps word attacks).
+      - Applies presence clarity EQ + soft -2 dBFS peak limiter (`alimiter=limit=0.794:attack=3:release=40`).
+      - Concatenates `[comfort_lead][trimmed_word][silent_tail]` and encodes 192k MP3 in ONE pass.
+    Zero `ffprobe` calls; keeps `COLD_START_HEAVY` strictly `False`.
+    """
+    from backend.processor import build_pitch_adaptive_eq_params
+
+    sr = 48000 if int(sample_rate or 48000) >= 48000 else 44100
+    safe_lead_ms = max(0, int(lead_ms or 0))
+    safe_tail_ms = max(0, int(tail_ms or 0))
+    lead_s = safe_lead_ms / 1000.0
+    tail_s = safe_tail_ms / 1000.0
+
+    gender = str((voice_meta or {}).get("gender") or "").strip().lower()
+    is_female = gender == "female" or (
+        gender != "male"
+        and any(k in str((voice_meta or {}).get("id") or "").lower() for k in ("swara", "meera", "gul", "uzma", "ananya", "neerja", "kavya", "maitri", "vinaya", "female"))
+    )
+    family = "female_soprano" if is_female else "male_baritone"
+    vp = build_pitch_adaptive_eq_params(
+        family,
+        pitch_hz=pitch_hz,
+        voice_id=(voice_meta or {}).get("id"),
+        voice_meta=voice_meta,
+    )
+
+    micro_pitch_prefix = ""
+    safe_pitch_hz = max(-6, min(6, int(round(float(pitch_hz or 0)))))
+    if str(tts_engine or "").strip().lower() == "google-chirp3-hd" and safe_pitch_hz != 0:
+        semitones = float(safe_pitch_hz) * 0.18
+        ratio = 2.0 ** (semitones / 12.0)
+        inv_ratio = 1.0 / ratio
+        micro_pitch_prefix = f"aresample={sr},asetrate={sr}*{ratio:.6f},aresample={sr},atempo={inv_ratio:.6f},"
+
+    if apply_eq:
+        sp_chain = (
+            f"{micro_pitch_prefix}"
+            f"highpass=f={vp['highpass_hz']},"
+            f"equalizer=f={vp['mud_hz']}:t=q:w={vp['mud_q']}:g={round(float(vp['mud_db']) * 0.8, 2)},"
+            f"equalizer=f={vp['presence_hz']}:t=q:w={vp['presence_q']}:g={round(float(vp['presence_db']), 2)},"
+            f"treble=g={round(max(0.8, float(vp['air_db'])), 2)}:f={vp['air_hz']},"
+            "alimiter=limit=0.794:attack=3:release=40:level=0"
+        )
+    else:
+        sp_chain = f"{micro_pitch_prefix}alimiter=limit=0.794:attack=3:release=40:level=0"
+
+    fc_parts: List[str] = []
+    concat_inputs: List[str] = []
+    if safe_lead_ms > 0:
+        # Pink noise amplitude 0.0028 produces ~-66 to -61 dBFS RMS after 48k MP3 encode (always > 0 and <= -50 dBFS)
+        fc_parts.append(
+            f"anoisesrc=color=pink:r={sr}:d={lead_s:.3f}:a=0.0028,"
+            "aformat=sample_fmts=fltp:channel_layouts=mono,"
+            "afade=t=in:st=0:d=0.010[lead]"
+        )
+        concat_inputs.append("[lead]")
+    fc_parts.append(
+        f"[0:a]aresample={sr},aformat=sample_fmts=fltp:channel_layouts=mono,{sp_chain}[sp]"
+    )
+    concat_inputs.append("[sp]")
+    if safe_tail_ms > 0:
+        fc_parts.append(
+            f"anullsrc=r={sr}:cl=mono,atrim=duration={tail_s:.3f},"
+            "aformat=sample_fmts=fltp:channel_layouts=mono[tail]"
+        )
+        concat_inputs.append("[tail]")
+    fc_parts.append(f"{''.join(concat_inputs)}concat=n={len(concat_inputs)}:v=0:a=1[out]")
+    filter_complex = ";".join(fc_parts)
+
+    in_seg = segment.set_frame_rate(sr).set_channels(1).set_sample_width(2)
+    est_dur_ms = int(safe_lead_ms + len(in_seg) + safe_tail_ms)
+    ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
+    try:
+        in_buf = io.BytesIO()
+        in_seg.export(in_buf, format="wav")
+        cmd = [
+            ffmpeg_bin,
+            "-y",
+            "-f", "wav",
+            "-i", "pipe:0",
+            "-filter_complex", filter_complex,
+            "-map", "[out]",
+            "-ar", str(sr),
+            "-ac", "1",
+            "-c:a", "libmp3lame",
+            "-b:a", "192k",
+            "-f", "mp3",
+            "pipe:1",
+        ]
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            out_bytes, err = proc.communicate(input=in_buf.getvalue(), timeout=15)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            out_bytes, err = b"", b"timeout"
+        if proc.returncode == 0 and len(out_bytes) > 200:
+            return out_bytes, est_dur_ms, filter_complex
+        print(f"[TTS-WARN] short-word DSP fallback rc={proc.returncode}: {err.decode('utf-8', errors='ignore')[:160]}")
+    except Exception as exc:
+        print(f"[TTS-WARN] short-word DSP skipped: {redact_sensitive_text(exc)}")
+
+    # Pure-stdlib deterministic fallback preserving ~-63 dBFS wake-up floor if FFmpeg fails
+    lead_seg = AudioSegment.empty().set_frame_rate(sr).set_channels(1).set_sample_width(2)
+    if safe_lead_ms > 0:
+        frames = max(1, int(round(sr * safe_lead_ms / 1000.0)))
+        rng_val = 7861
+        noise_arr = array.array("h")
+        fade_frames = max(1, int(round(sr * 0.010)))
+        for idx in range(frames):
+            rng_val = (rng_val * 1664525 + 1013904223) & 0xFFFFFFFF
+            sample = ((rng_val >> 16) % 35) - 17
+            if idx < fade_frames:
+                sample = int(round(sample * ((idx + 1) / fade_frames)))
+            noise_arr.append(sample)
+        lead_seg = in_seg._spawn(noise_arr.tobytes())
+    tail_seg = AudioSegment.silent(duration=safe_tail_ms, frame_rate=sr).set_channels(1).set_sample_width(2)
+    full_seg = lead_seg + in_seg + tail_seg
+    mp3_buf = io.BytesIO()
+    full_seg.export(mp3_buf, format="mp3", bitrate="192k")
+    return mp3_buf.getvalue(), len(full_seg), filter_complex
+
+
 def apply_universal_crisp_warmth_dsp(
     segment: AudioSegment,
     *,
@@ -1056,6 +1194,12 @@ def _get_edge_tts_semaphore() -> asyncio.Semaphore:
     return sem
 
 
+def _is_neutral_edge_prosody(pitch_str: Optional[str], volume_str: Optional[str] = "+0%") -> bool:
+    p_norm = re.sub(r"[\s+Hzhz]", "", str(pitch_str or ""))
+    v_norm = re.sub(r"[\s+%]", "", str(volume_str or ""))
+    return p_norm in ("", "0", "-0") and v_norm in ("", "0", "-0")
+
+
 async def _collect_edge_tts_stream(
     text: str,
     voice: str,
@@ -1065,20 +1209,33 @@ async def _collect_edge_tts_stream(
     want_wb: bool = False,
     max_retries: int = 4,
     per_try_timeout_s: float = 10.0,
+    mode_timeouts: Optional[Dict[str, float]] = None,
+    neutral_pitch: Optional[bool] = None,
+    append_terminal_stop: bool = False,
+    mode_out: Optional[Dict[str, Any]] = None,
 ) -> Tuple[bytearray, List[Dict[str, Any]]]:
     """Fetches MP3 audio bytes (and optional WordBoundary events) from Edge-TTS with resilient fallback."""
-    from backend.edge_tts_diction import sanitize_edge_tts_text
+    from backend.edge_tts_diction import append_native_terminal_stop, sanitize_edge_tts_text
 
     safe_text = sanitize_edge_tts_text(text, voice)
     if not safe_text:
         safe_text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if append_terminal_stop:
+        safe_text = append_native_terminal_stop(safe_text, voice=voice)
 
     last_err = None
     sem = _get_edge_tts_semaphore()
+    is_neutral = (
+        bool(neutral_pitch)
+        if neutral_pitch is not None
+        else _is_neutral_edge_prosody(pitch_str, volume_str)
+    )
 
     async def _run_comm(mode: str = "full") -> Tuple[bytearray, List[Dict[str, Any]]]:
         kwargs: Dict[str, Any] = {"text": safe_text, "voice": voice}
-        if mode == "full":
+        if mode == "rate_only":
+            kwargs.update({"rate": rate_str})
+        elif mode == "full":
             kwargs.update({"rate": rate_str, "pitch": pitch_str, "volume": volume_str})
         elif mode == "rate_pitch":
             kwargs.update({"rate": rate_str, "pitch": pitch_str})
@@ -1100,19 +1257,25 @@ async def _collect_edge_tts_stream(
                     })
             return buf, wbs
 
-    modes_order = ("full", "rate_pitch", "bare") if max_retries <= 1 else ("full", "rate_pitch", "bare")
+    modes_order = ("rate_only", "bare") if is_neutral else ("full", "rate_pitch", "bare")
     for attempt in range(max_retries):
         for mode in modes_order:
-            if mode == "bare" and attempt < 1 and max_retries > 1:
+            if not is_neutral and mode == "bare" and attempt < 1 and max_retries > 1:
                 continue
             try:
-                buf, wbs = await asyncio.wait_for(_run_comm(mode=mode), timeout=float(per_try_timeout_s))
+                t_lim = float((mode_timeouts or {}).get(mode, per_try_timeout_s))
+                buf, wbs = await asyncio.wait_for(_run_comm(mode=mode), timeout=t_lim)
                 if buf:
+                    if isinstance(mode_out, dict):
+                        mode_out["mode"] = mode
+                        mode_out["rate_applied"] = "0%" if mode == "bare" else (rate_str or "0%")
+                        mode_out["tts_spoken"] = safe_text
                     return buf, wbs
             except Exception as e:
                 last_err = e
                 print(f"[TTS-ERROR] edge-tts attempt={attempt+1} mode={mode} voice={voice}: {e}")
-        await asyncio.sleep(0.2 * (attempt + 1))
+        if attempt + 1 < max_retries:
+            await asyncio.sleep(0.2 * (attempt + 1))
 
     raise RuntimeError(f"Edge-TTS failed to synthesize line '{safe_text[:30]}...' with voice '{voice}': {last_err}")
 
@@ -1127,12 +1290,26 @@ async def _synth_single_edge_phrase_48k(
     keep_tail_ms: int,
     max_retries: int,
     per_try_timeout_s: float = 10.0,
+    mode_timeouts: Optional[Dict[str, float]] = None,
+    neutral_pitch: Optional[bool] = None,
+    append_terminal_stop: bool = False,
+    mode_out: Optional[Dict[str, Any]] = None,
 ) -> AudioSegment:
     donor_text, khul_plan = _plan_urdu_khul_replacements(text, source_text, voice)
     if khul_plan and donor_text != text:
         (t_bytes, t_wbs), (d_bytes, d_wbs) = await asyncio.gather(
-            _collect_edge_tts_stream(text, voice, rate_str, pitch_str, safe_volume_str, want_wb=True, max_retries=max_retries, per_try_timeout_s=per_try_timeout_s),
-            _collect_edge_tts_stream(donor_text, voice, rate_str, pitch_str, safe_volume_str, want_wb=True, max_retries=max_retries, per_try_timeout_s=per_try_timeout_s),
+            _collect_edge_tts_stream(
+                text, voice, rate_str, pitch_str, safe_volume_str,
+                want_wb=True, max_retries=max_retries, per_try_timeout_s=per_try_timeout_s,
+                mode_timeouts=mode_timeouts, neutral_pitch=neutral_pitch,
+                append_terminal_stop=append_terminal_stop, mode_out=mode_out,
+            ),
+            _collect_edge_tts_stream(
+                donor_text, voice, rate_str, pitch_str, safe_volume_str,
+                want_wb=True, max_retries=max_retries, per_try_timeout_s=per_try_timeout_s,
+                mode_timeouts=mode_timeouts, neutral_pitch=neutral_pitch,
+                append_terminal_stop=append_terminal_stop,
+            ),
         )
         target_pcm = standardize_pcm_48000_mono(t_bytes, input_format="mp3")
         donor_pcm = standardize_pcm_48000_mono(d_bytes, input_format="mp3")
@@ -1143,7 +1320,10 @@ async def _synth_single_edge_phrase_48k(
         return strip_dead_air_silence(target_pcm, keep_tail_ms=keep_tail_ms, silence_thresh=-48)
 
     audio_bytes, _ = await _collect_edge_tts_stream(
-        text, voice, rate_str, pitch_str, safe_volume_str, want_wb=False, max_retries=max_retries, per_try_timeout_s=per_try_timeout_s
+        text, voice, rate_str, pitch_str, safe_volume_str,
+        want_wb=False, max_retries=max_retries, per_try_timeout_s=per_try_timeout_s,
+        mode_timeouts=mode_timeouts, neutral_pitch=neutral_pitch,
+        append_terminal_stop=append_terminal_stop, mode_out=mode_out,
     )
     raw_segment = standardize_pcm_48000_mono(audio_bytes, input_format="mp3")
     return strip_dead_air_silence(raw_segment, keep_tail_ms=keep_tail_ms, silence_thresh=-48)
@@ -1164,6 +1344,10 @@ async def synthesize_phrase_edge_tts(
     source_text: Optional[str] = None,
     keep_tail_ms: int = 90,
     per_try_timeout_s: float = 10.0,
+    mode_timeouts: Optional[Dict[str, float]] = None,
+    neutral_pitch: Optional[bool] = None,
+    append_terminal_stop: bool = False,
+    mode_out: Optional[Dict[str, Any]] = None,
 ) -> AudioSegment:
     """
     Safe-Zone Pure Neural Synthesis (48 kHz mono PCM):
@@ -1199,13 +1383,19 @@ async def synthesize_phrase_edge_tts(
                         source_text=source_text,
                     )
                     seg_line = await _synth_single_edge_phrase_48k(
-                        line_txt, voice, rate_str, pitch_str, safe_volume_str, source_text, keep_tail_ms, max_retries, per_try_timeout_s
+                        line_txt, voice, rate_str, pitch_str, safe_volume_str, source_text,
+                        keep_tail_ms, max_retries, per_try_timeout_s,
+                        mode_timeouts=mode_timeouts, neutral_pitch=neutral_pitch,
+                        append_terminal_stop=append_terminal_stop, mode_out=mode_out,
                     )
                     out_48k = out_48k + _apply_edge_fades_segment(seg_line, fade_ms=25, sample_rate=48000)
             return out_48k
 
     return await _synth_single_edge_phrase_48k(
-        text, voice, rate_str, pitch_str, safe_volume_str, source_text, keep_tail_ms, max_retries, per_try_timeout_s
+        text, voice, rate_str, pitch_str, safe_volume_str, source_text,
+        keep_tail_ms, max_retries, per_try_timeout_s,
+        mode_timeouts=mode_timeouts, neutral_pitch=neutral_pitch,
+        append_terminal_stop=append_terminal_stop, mode_out=mode_out,
     )
 
 
@@ -1235,6 +1425,9 @@ async def synthesize_short_preview_with_fallback(
     keep_tail_ms: int = 90,
     edge_max_retries: int = 1,
     edge_timeout_s: float = 8.0,
+    append_terminal_stop: bool = False,
+    edge_mode_timeouts: Optional[Dict[str, float]] = None,
+    meta_out: Optional[Dict[str, Any]] = None,
 ) -> Tuple[AudioSegment, str, str]:
     """
     Shared resilient short-preview synthesizer (`edge-tts` $0 primary -> Azure F0 -> Google Chirp 3: HD).
@@ -1247,6 +1440,9 @@ async def synthesize_short_preview_with_fallback(
         raise ValueError("Preview text is empty.")
 
     failures: List[str] = []
+    is_neutral = _is_neutral_edge_prosody(pitch_str, volume_str)
+    resolved_mode_timeouts = edge_mode_timeouts or ({"rate_only": 2.2, "bare": 2.0} if is_neutral else None)
+    edge_mode_info: Dict[str, Any] = {}
 
     # Tier 1 ($0 free): Edge-TTS via module global lookup so unit test mocks intercept cleanly
     try:
@@ -1260,15 +1456,24 @@ async def synthesize_short_preview_with_fallback(
             source_text=source_text,
             keep_tail_ms=keep_tail_ms,
             max_retries=edge_max_retries,
+            per_try_timeout_s=2.2 if edge_timeout_s <= 8.0 else 10.0,
+            mode_timeouts=resolved_mode_timeouts,
+            neutral_pitch=is_neutral,
+            append_terminal_stop=append_terminal_stop,
+            mode_out=edge_mode_info,
         )
-        if edge_timeout_s <= 8.0:
-            edge_kwargs["per_try_timeout_s"] = 3.5
         try:
             seg = await asyncio.wait_for(edge_fn(**edge_kwargs), timeout=float(edge_timeout_s))
         except TypeError:
-            edge_kwargs.pop("per_try_timeout_s", None)
+            for extra_k in ("per_try_timeout_s", "mode_timeouts", "neutral_pitch", "append_terminal_stop", "mode_out"):
+                edge_kwargs.pop(extra_k, None)
             seg = await asyncio.wait_for(edge_fn(**edge_kwargs), timeout=float(edge_timeout_s))
         if seg is not None and len(seg) >= 20:
+            if isinstance(meta_out, dict):
+                meta_out["edge_mode"] = edge_mode_info.get("mode") or ("rate_only" if is_neutral else "full")
+                meta_out["rate_applied"] = edge_mode_info.get("rate_applied") or (rate_str or "+0%")
+                if edge_mode_info.get("tts_spoken"):
+                    meta_out["tts_spoken"] = edge_mode_info["tts_spoken"]
             return seg, "edge-tts", edge_voice
         failures.append("edge-tts=empty audio")
     except Exception as exc:
@@ -1291,6 +1496,9 @@ async def synthesize_short_preview_with_fallback(
             include_curated_defaults=include_curated_defaults,
         )
         if az_seg is not None and len(az_seg) >= 20:
+            if isinstance(meta_out, dict):
+                meta_out["edge_mode"] = "azure-f0"
+                meta_out["rate_applied"] = rate_str or "+0%"
             return az_seg, "azure-f0", az_actor
         failures.append("azure-f0=empty audio")
     except CloudProviderFailover as az_fail:
@@ -1314,6 +1522,9 @@ async def synthesize_short_preview_with_fallback(
             include_curated_defaults=include_curated_defaults,
         )
         if g_seg is not None and len(g_seg) >= 20:
+            if isinstance(meta_out, dict):
+                meta_out["edge_mode"] = "google-chirp3-hd"
+                meta_out["rate_applied"] = f"{int(round((eff_rate - 1.0) * 100)):+d}%"
             return g_seg, "google-chirp3-hd", g_actor
         failures.append("google-chirp3-hd=empty audio")
     except CloudProviderFailover as g_fail:

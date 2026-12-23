@@ -81,6 +81,12 @@
 
   const TRAILING_PUNCT_RE = /^\s*[।॥,.?!;:—–\-،؛۔؟]/;
   const VALID_TTS_MODES = ["nuqta", "syllable_break", "ipa", "soft_breath"];
+  const LISTEN_AUDIO_CACHE_MAX = 50;
+  const listenAudioCache = new Map();
+  let listenAudioCtx = null;
+  let activeWebAudioSource = null;
+  let activeListenInFlightKey = "";
+  let listenSlowMode = false;
   let auditionAudio = null;
   let dictAudioPlayer = null;
   let activeAuditionReqSeq = 0;
@@ -695,9 +701,18 @@
 
   function cancelActiveAudition() {
     activeAuditionReqSeq++;
+    activeListenInFlightKey = "";
     if (activeAuditionAbort) {
       try { activeAuditionAbort.abort(); } catch {}
       activeAuditionAbort = null;
+    }
+    if (activeWebAudioSource) {
+      try {
+        activeWebAudioSource.onended = null;
+        activeWebAudioSource.stop(0);
+      } catch {}
+      try { activeWebAudioSource.disconnect(); } catch {}
+      activeWebAudioSource = null;
     }
     if (auditionAudio) {
       try {
@@ -714,6 +729,138 @@
       } catch {}
     }
     clearAuditionHighlight();
+  }
+
+  function _getOrUnlockListenAudioContext() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (typeof AudioCtx !== "function") return null;
+    try {
+      if (!listenAudioCtx || listenAudioCtx.state === "closed") {
+        listenAudioCtx = new AudioCtx();
+      }
+      if (listenAudioCtx.state === "suspended" && typeof listenAudioCtx.resume === "function") {
+        const resP = listenAudioCtx.resume();
+        if (resP && typeof resP.catch === "function") resP.catch(() => {});
+      }
+      return listenAudioCtx;
+    } catch {
+      return null;
+    }
+  }
+
+  function _base64DataUrlToUint8Array(dataUrl) {
+    const raw = String(dataUrl || "");
+    const commaIdx = raw.indexOf(",");
+    if (commaIdx < 0 || typeof atob !== "function") return null;
+    try {
+      const bin = atob(raw.slice(commaIdx + 1));
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    } catch {
+      return null;
+    }
+  }
+
+  function _getCachedListenAudio(cacheKey, expectedOverride = "") {
+    if (!listenAudioCache.has(cacheKey)) return null;
+    const hit = listenAudioCache.get(cacheKey);
+    if (!hit) return null;
+    const exp = String(expectedOverride || "").trim();
+    if (exp && exp !== String(hit.spokenOverride || "").trim() && exp !== String(hit.resolvedSpoken || "").trim()) {
+      return null;
+    }
+    listenAudioCache.delete(cacheKey);
+    listenAudioCache.set(cacheKey, hit);
+    return hit;
+  }
+
+  function _setCachedListenAudio(cacheKey, entry) {
+    if (listenAudioCache.has(cacheKey)) {
+      const prev = listenAudioCache.get(cacheKey);
+      if (prev && prev.objectUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+        try { URL.revokeObjectURL(prev.objectUrl); } catch {}
+      }
+      listenAudioCache.delete(cacheKey);
+    }
+    while (listenAudioCache.size >= LISTEN_AUDIO_CACHE_MAX) {
+      const oldestKey = listenAudioCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldestVal = listenAudioCache.get(oldestKey);
+      if (oldestVal && oldestVal.objectUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+        try { URL.revokeObjectURL(oldestVal.objectUrl); } catch {}
+      }
+      listenAudioCache.delete(oldestKey);
+    }
+    listenAudioCache.set(cacheKey, entry);
+  }
+
+  function invalidateListenAudioCache(word = "") {
+    const clean = nfc(word).toLowerCase();
+    if (!clean) {
+      for (const entry of listenAudioCache.values()) {
+        if (entry && entry.objectUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+          try { URL.revokeObjectURL(entry.objectUrl); } catch {}
+        }
+      }
+      listenAudioCache.clear();
+      return;
+    }
+    const prefix = `${clean}|`;
+    for (const [k, entry] of Array.from(listenAudioCache.entries())) {
+      if (k.startsWith(prefix)) {
+        if (entry && entry.objectUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+          try { URL.revokeObjectURL(entry.objectUrl); } catch {}
+        }
+        listenAudioCache.delete(k);
+      }
+    }
+  }
+
+  async function _playListenEntry({ entry, audioCtx, fallbackPlayer, reqSeq }) {
+    if (reqSeq !== activeAuditionReqSeq) return false;
+    if (activeWebAudioSource) {
+      try {
+        activeWebAudioSource.onended = null;
+        activeWebAudioSource.stop(0);
+      } catch {}
+      try { activeWebAudioSource.disconnect(); } catch {}
+      activeWebAudioSource = null;
+    }
+    if (audioCtx && (entry.audioBuffer || (entry.rawBytes && typeof audioCtx.decodeAudioData === "function"))) {
+      try {
+        if (!entry.audioBuffer && entry.rawBytes) {
+          const decoded = await audioCtx.decodeAudioData(entry.rawBytes.buffer.slice(0));
+          if (reqSeq !== activeAuditionReqSeq) return false;
+          entry.audioBuffer = decoded;
+        }
+        if (entry.audioBuffer && typeof audioCtx.createBufferSource === "function") {
+          if (audioCtx.state === "suspended" && typeof audioCtx.resume === "function") {
+            await audioCtx.resume();
+          }
+          if (reqSeq !== activeAuditionReqSeq) return false;
+          const srcNode = audioCtx.createBufferSource();
+          srcNode.buffer = entry.audioBuffer;
+          srcNode.connect(audioCtx.destination);
+          activeWebAudioSource = srcNode;
+          srcNode.onended = () => {
+            if (activeWebAudioSource === srcNode) activeWebAudioSource = null;
+          };
+          if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("audition");
+          srcNode.start(0);
+          return true;
+        }
+      } catch {
+        // Fall back to HTMLAudioElement below if Web Audio decode/play fails
+      }
+    }
+    fallbackPlayer.pause();
+    fallbackPlayer.currentTime = 0;
+    fallbackPlayer.src = entry.dataUrl;
+    if (typeof fallbackPlayer.load === "function") fallbackPlayer.load();
+    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("audition");
+    await fallbackPlayer.play();
+    return true;
   }
 
   function isEnglishVoice(voiceId) {
@@ -978,18 +1125,44 @@
     const updateListenTooltip = () => {
       const btn = $("rewriteListenBtn");
       if (!btn) return;
-      btn.title = "Listen to spoken phonetic pronunciation for the active voice";
+      btn.title = listenSlowMode
+        ? "Slow pronunciation active (-22%) — hear nuanced nuqta / aerab"
+        : "Listen to spoken phonetic pronunciation (Shift-click for slow -22%)";
     };
     const refreshSpokenHint = () => {
       if (window.MehfilCrossSync && typeof window.MehfilCrossSync.updateSpokenHint === "function") {
         window.MehfilCrossSync.updateSpokenHint();
       }
     };
+    const syncSlowBtnUi = () => {
+      const slowBtn = $("rewriteListenSlowBtn");
+      if (!slowBtn) return;
+      slowBtn.setAttribute("aria-pressed", listenSlowMode ? "true" : "false");
+      slowBtn.classList.toggle("is-active", listenSlowMode);
+      updateListenTooltip();
+    };
+    const slowBtn = $("rewriteListenSlowBtn");
+    if (slowBtn) {
+      syncSlowBtnUi();
+      slowBtn.addEventListener("mousedown", (e) => e.preventDefault());
+      slowBtn.addEventListener("click", () => {
+        listenSlowMode = !listenSlowMode;
+        syncSlowBtnUi();
+        if (activeListenInFlightKey) {
+          cancelActiveAudition();
+          const lBtn = $("rewriteListenBtn");
+          if (lBtn) {
+            lBtn.classList.remove("is-loading");
+            lBtn.setAttribute("aria-busy", "false");
+          }
+        }
+      });
+    }
     const listenBtn = $("rewriteListenBtn");
     if (listenBtn) {
       updateListenTooltip();
       listenBtn.addEventListener("mousedown", (e) => e.preventDefault());
-      listenBtn.addEventListener("click", async () => {
+      listenBtn.addEventListener("click", async (ev) => {
         let ctx = window.MehfilCrossSync ? window.MehfilCrossSync.getActiveWordContext() : null;
         if ((!ctx || !ctx.word) && window.MehfilCrossSync && typeof window.MehfilCrossSync.refreshAndGetActiveWordContext === "function") {
           ctx = window.MehfilCrossSync.refreshAndGetActiveWordContext();
@@ -1009,76 +1182,129 @@
         const lp = (window.MehfilCrossSync && typeof window.MehfilCrossSync.getActiveListenPayload === "function")
           ? (window.MehfilCrossSync.getActiveListenPayload() || {})
           : {};
+        const targetWord = String(lp.word || ctx.word || "").trim();
+        const useSlow = Boolean(listenSlowMode || (ev && ev.shiftKey));
+        const cacheKey = `${targetWord.toLowerCase()}|${scriptMode}|${activeVoiceId}|${useSlow ? "slow" : "norm"}`;
+        const overrideVal = String(lp.spoken_override || "").trim();
+        const inFlightKey = `${cacheKey}|${overrideVal}`;
 
-        // Synchronously unlock audio element inside user tap gesture & cancel overlapping auditions
+        // Ignore duplicate clicks while the exact same word + mode request is already in flight
+        if (activeListenInFlightKey && activeListenInFlightKey === inFlightKey && activeAuditionAbort) {
+          return;
+        }
+
+        // Abort stale different-word/mode requests & synchronously unlock Web Audio / <audio> inside click gesture
         cancelActiveAudition();
         const reqSeq = activeAuditionReqSeq;
         const abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
         activeAuditionAbort = abortCtrl;
+        activeListenInFlightKey = inFlightKey;
+        const audioCtx = _getOrUnlockListenAudioContext();
         const player = ensureUnlockedAuditionAudio();
 
-        listenBtn.disabled = true;
         listenBtn.classList.add("is-loading");
+        listenBtn.setAttribute("aria-busy", "true");
         try {
           if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("audition");
-          const fetchOpts = {
-            method: "POST",
-            credentials: "same-origin",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              word: lp.word || ctx.word,
-              script: scriptMode,
-              voice_id: activeVoiceId,
-              spoken_override: lp.spoken_override || "",
-              spoken_hi: lp.spoken_hi || "",
-              spoken_ur: lp.spoken_ur || "",
-              spoken_en: lp.spoken_en || "",
-            }),
-          };
-          if (abortCtrl) fetchOpts.signal = abortCtrl.signal;
-          const res = await fetch("/api/dictionary/listen", fetchOpts);
-          if (reqSeq !== activeAuditionReqSeq) return;
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok || !data.audio_data_url) {
-            throw new Error(data.detail || "Dictionary listen failed");
+          let entry = _getCachedListenAudio(cacheKey, overrideVal);
+          let meta;
+          if (!entry) {
+            const fetchOpts = {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                word: targetWord,
+                script: scriptMode,
+                voice_id: activeVoiceId,
+                slow: useSlow,
+                spoken_override: overrideVal,
+                spoken_hi: lp.spoken_hi || "",
+                spoken_ur: lp.spoken_ur || "",
+                spoken_en: lp.spoken_en || "",
+              }),
+            };
+            if (abortCtrl) fetchOpts.signal = abortCtrl.signal;
+            const res = await fetch("/api/dictionary/listen", fetchOpts);
+            if (reqSeq !== activeAuditionReqSeq) return;
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.audio_data_url) {
+              throw new Error(data.detail || "Dictionary listen failed");
+            }
+            if (reqSeq !== activeAuditionReqSeq) return;
+            meta = data;
+            const rawBytes = _base64DataUrlToUint8Array(data.audio_data_url);
+            let decodedBuffer = null;
+            if (audioCtx && rawBytes && typeof audioCtx.decodeAudioData === "function") {
+              try {
+                decodedBuffer = await audioCtx.decodeAudioData(rawBytes.buffer.slice(0));
+              } catch {
+                decodedBuffer = null;
+              }
+              if (reqSeq !== activeAuditionReqSeq) return;
+            }
+            entry = {
+              word: targetWord,
+              spokenOverride: overrideVal,
+              resolvedSpoken: String(meta.spoken_used || overrideVal || "").trim(),
+              rawBytes,
+              audioBuffer: decodedBuffer,
+              dataUrl: data.audio_data_url,
+              objectUrl: "",
+              meta,
+            };
+            _setCachedListenAudio(cacheKey, entry);
+          } else {
+            meta = entry.meta || {};
           }
-          if (reqSeq !== activeAuditionReqSeq) return;
+
           const hintEl = $("rewriteSpokenHint");
-          if (hintEl && data.spoken_used) {
-            hintEl.textContent = `Spoken as: ${data.spoken_used}`;
+          if (hintEl && meta.spoken_used) {
+            hintEl.textContent = `Spoken as: ${meta.spoken_used}`;
             hintEl.classList.remove("hidden");
           }
-          player.pause();
-          player.currentTime = 0;
-          player.src = data.audio_data_url;
-          if (typeof player.load === "function") player.load();
-          if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("audition");
-          await player.play();
+          const played = await _playListenEntry({
+            entry,
+            audioCtx,
+            fallbackPlayer: player,
+            reqSeq,
+          });
+          if (!played || reqSeq !== activeAuditionReqSeq) return;
           try {
             document.dispatchEvent(new CustomEvent("mehfil:audition-played", {
               detail: {
-                word: lp.word || ctx.word,
-                display_word: data.display_word || lp.display_word || ctx.word,
-                spoken_used: data.spoken_used || lp.spoken_override || "",
-                spoken_hi: data.spoken_hi || lp.spoken_hi || "",
-                spoken_ur: data.spoken_ur || lp.spoken_ur || "",
-                spoken_en: data.spoken_en || lp.spoken_en || "",
+                word: targetWord,
+                display_word: meta.display_word || lp.display_word || ctx.word,
+                spoken_used: meta.spoken_used || overrideVal || "",
+                spoken_hi: meta.spoken_hi || lp.spoken_hi || "",
+                spoken_ur: meta.spoken_ur || lp.spoken_ur || "",
+                spoken_en: meta.spoken_en || lp.spoken_en || "",
                 ipa: String(lp.ipa || ""),
                 script: scriptMode,
                 voice_id: activeVoiceId,
-                tts_engine: data.tts_engine || "",
+                tts_engine: meta.tts_engine || "",
               },
             }));
           } catch {}
         } catch (err) {
           if (err && err.name === "AbortError") return;
+          const isAutoplayBlocked = Boolean(
+            err && (err.name === "NotAllowedError" || /notallowed|gesture|autoplay/i.test(String(err.message || "")))
+          );
           if (typeof window.showErrorToast === "function") {
-            window.showErrorToast(err?.message || "Could not play dictionary pronunciation.");
+            window.showErrorToast(
+              isAutoplayBlocked
+                ? "Tap Listen once more to play"
+                : (err?.message || "Could not play dictionary pronunciation.")
+            );
           }
         } finally {
           if (activeAuditionAbort === abortCtrl) activeAuditionAbort = null;
-          listenBtn.disabled = false;
-          listenBtn.classList.remove("is-loading");
+          if (reqSeq === activeAuditionReqSeq) {
+            activeListenInFlightKey = "";
+            listenBtn.classList.remove("is-loading");
+            listenBtn.setAttribute("aria-busy", "false");
+          }
         }
       });
     }
@@ -1131,6 +1357,7 @@
     auditionCandidate,
     playCalibrationTest: () => {},
     cancelActiveAudition,
+    invalidateListenAudioCache,
     startSpeakToTeach: () => {},
     stopSpeakToTeach: () => {},
   };

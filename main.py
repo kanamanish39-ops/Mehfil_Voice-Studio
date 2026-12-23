@@ -454,6 +454,7 @@ class DictionaryListenRequest(BaseModel):
     spoken_hi: Optional[str] = Field(default=None, max_length=120)
     spoken_ur: Optional[str] = Field(default=None, max_length=120)
     spoken_en: Optional[str] = Field(default=None, max_length=120)
+    slow: Optional[bool] = False
 
 
 class DictionarySyncRequest(BaseModel):
@@ -2065,6 +2066,7 @@ async def api_voice_preview_word(
         }
         is_xtts_preview = False
         prepared_text = _prepare_text_for_target_voice(text_to_speak, v_info)
+        word_preview_meta: Dict[str, Any] = {}
         phrase_seg, preview_engine, preview_actor = await synthesize_short_preview_with_fallback(
             text=prepared_text,
             voice_id=v_id,
@@ -2079,6 +2081,8 @@ async def api_voice_preview_word(
             include_curated_defaults=not (is_raw_baseline or literal_spelling),
             keep_tail_ms=180,
             edge_timeout_s=6.5,
+            append_terminal_stop=True,
+            meta_out=word_preview_meta,
         )
         if abs(residual_atempo - 1.0) >= 0.03:
             phrase_seg = apply_clean_atempo(phrase_seg, residual_atempo)
@@ -2086,25 +2090,39 @@ async def api_voice_preview_word(
 
         phrase_seg = apply_voice_profile_acoustic_signature(phrase_seg, v_info, using_xtts=is_xtts_preview)
         word_sr = 48000 if preview_engine in ("edge-tts", "azure-f0", "google-chirp3-hd") else 44100
-        if not is_raw_baseline:
-            phrase_seg, _, _ = apply_universal_crisp_warmth_dsp(
+        out_file = EXPORTS_DIR / f"word_preview_{word_cache_sha[:12]}.mp3"
+        if len(phrase_seg) < 2500:
+            from backend.tts_engine import master_short_word_clip_mp3
+
+            mp3_bytes, _, _ = master_short_word_clip_mp3(
                 phrase_seg,
                 voice_meta=v_info,
                 pitch_hz=effective_pitch,
                 tts_engine=preview_engine,
-                sample_rate=word_sr,
+                lead_ms=220,
+                tail_ms=240,
+                sample_rate=48000,
+                apply_eq=(not is_raw_baseline),
             )
-        from pydub import AudioSegment as _PySegment
-        phrase_seg = (
-            _PySegment.silent(duration=160, frame_rate=word_sr).set_channels(1).set_sample_width(2)
-            + phrase_seg.set_frame_rate(word_sr).set_channels(1).set_sample_width(2)
-            + _PySegment.silent(duration=220, frame_rate=word_sr).set_channels(1).set_sample_width(2)
-        )
-
-        out_file = EXPORTS_DIR / f"word_preview_{word_cache_sha[:12]}.mp3"
-        mp3_buf = io.BytesIO()
-        phrase_seg.export(mp3_buf, format="mp3", bitrate="192k")
-        mp3_bytes = mp3_buf.getvalue()
+        else:
+            if not is_raw_baseline:
+                phrase_seg, _, _ = apply_universal_crisp_warmth_dsp(
+                    phrase_seg,
+                    voice_meta=v_info,
+                    pitch_hz=effective_pitch,
+                    tts_engine=preview_engine,
+                    sample_rate=word_sr,
+                )
+            from pydub import AudioSegment as _PySegment
+            phrase_seg = (
+                _PySegment.silent(duration=220, frame_rate=word_sr).set_channels(1).set_sample_width(2)
+                + phrase_seg.set_frame_rate(word_sr).set_channels(1).set_sample_width(2)
+                + _PySegment.silent(duration=240, frame_rate=word_sr).set_channels(1).set_sample_width(2)
+            )
+            mp3_buf = io.BytesIO()
+            phrase_seg.export(mp3_buf, format="mp3", bitrate="192k")
+            mp3_bytes = mp3_buf.getvalue()
+        actual_word_rate = str(word_preview_meta.get("rate_applied") or rate_str)
         try:
             from backend.tts_engine import cleanup_stale_exports
 
@@ -2113,7 +2131,7 @@ async def api_voice_preview_word(
             out_file.write_bytes(mp3_bytes)
         except Exception:
             pass
-        if is_r2_configured() and word_cache_key and mp3_bytes:
+        if is_r2_configured() and word_cache_key and mp3_bytes and not (preview_engine == "edge-tts" and actual_word_rate == "0%" and rate_str not in ("+0%", "0%")):
             await asyncio.to_thread(r2_cache_put_bytes, word_cache_key, mp3_bytes, content_type="audio/mpeg")
         audio_data_url = f"data:audio/mpeg;base64,{base64.b64encode(mp3_bytes).decode('ascii')}"
         response.headers["X-Mehfil-Cache"] = "MISS"
@@ -2131,7 +2149,7 @@ async def api_voice_preview_word(
             "voice": v_id,
             "voice_used": preview_actor or edge_actor,
             "speed_applied": effective_speed,
-            "rate_applied": rate_str,
+            "rate_applied": actual_word_rate,
             "pitch_applied": pitch_str,
             "atempo_applied": applied_atempo,
             "audio_url": f"/exports/{out_file.name}",
@@ -2297,6 +2315,7 @@ async def api_dictionary_listen(
     """
     req = await parse_model_after_auth(request, DictionaryListenRequest)
 
+    from backend.edge_tts_diction import append_native_terminal_stop
     from backend.pronunciation_engine import resolve_engine_group
     from backend.services.dictionary_service import lookup_dictionary_word
     from backend.services.rate_limit import check_ip_user_rate_limit
@@ -2307,7 +2326,11 @@ async def api_dictionary_listen(
         r2_cache_put_bytes,
     )
     from backend.services.r2_storage import is_r2_configured
-    from backend.tts_engine import apply_universal_crisp_warmth_dsp, synthesize_short_preview_with_fallback
+    from backend.tts_engine import (
+        apply_universal_crisp_warmth_dsp,
+        master_short_word_clip_mp3,
+        synthesize_short_preview_with_fallback,
+    )
     from backend.voice_registry import _has_local_indic_runtime, resolve_local_indic_cloud_fallback, resolve_voice_info
     import base64
     import io
@@ -2410,8 +2433,10 @@ async def api_dictionary_listen(
         else:
             spoken_to_speak = default_spoken
 
-        listen_tempo = 0.85
-        listen_rate_str = "-15%"
+        is_slow = bool(getattr(req, "slow", False))
+        listen_tempo = 0.78 if is_slow else 0.90
+        listen_rate_str = "-22%" if is_slow else "-10%"
+        tts_spoken = append_native_terminal_stop(spoken_to_speak, voice=neutral_voice, locale=sc)
         cache_key, _, cache_sha = build_audio_cache_key(
             "word",
             voice_id=neutral_voice,
@@ -2436,12 +2461,15 @@ async def api_dictionary_listen(
                         "display_word": disp_word,
                         "canonical": disp_word,
                         "spoken_used": spoken_to_speak,
+                        "tts_spoken": tts_spoken,
                         "spoken_hi": spoken_hi,
                         "spoken_ur": spoken_ur,
                         "spoken_en": spoken_en,
                         "script": sc,
                         "voice_used": neutral_voice,
                         "cache_key_sha": cache_sha,
+                        "slow": is_slow,
+                        "rate_applied": listen_rate_str,
                         "audio_data_url": f"data:audio/mpeg;base64,{base64.b64encode(cached).decode('ascii')}",
                         "cache_hit": True,
                         "tts_engine": "r2-cache",
@@ -2450,6 +2478,7 @@ async def api_dictionary_listen(
                 )
 
         dsp_meta = {"locale": sc, "gender": voice_gender, "id": target_voice_id or neutral_voice}
+        preview_meta: Dict[str, Any] = {}
         seg, preview_engine, preview_actor = await synthesize_short_preview_with_fallback(
             text=spoken_to_speak,
             voice_id=target_voice_id or neutral_voice,
@@ -2464,27 +2493,44 @@ async def api_dictionary_listen(
             include_curated_defaults=False,
             keep_tail_ms=180,
             edge_timeout_s=6.5,
+            append_terminal_stop=True,
+            edge_mode_timeouts={"rate_only": 2.2, "bare": 2.0},
+            meta_out=preview_meta,
         )
-        dict_sr = 48000 if preview_engine in ("edge-tts", "azure-f0", "google-chirp3-hd") else 44100
-        seg, _, _ = apply_universal_crisp_warmth_dsp(
-            seg,
-            voice_meta=dsp_meta,
-            pitch_hz=0,
-            tts_engine=preview_engine,
-            sample_rate=dict_sr,
-        )
-        # Frame isolated single-word audio with clean room cushion so DAC wakeup / MP3 decoding
-        # never truncates opening or closing consonants (180ms lead + spoken word + 240ms tail)
-        from pydub import AudioSegment as _PySegment
-        seg = (
-            _PySegment.silent(duration=180, frame_rate=dict_sr).set_channels(1).set_sample_width(2)
-            + seg.set_frame_rate(dict_sr).set_channels(1).set_sample_width(2)
-            + _PySegment.silent(duration=240, frame_rate=dict_sr).set_channels(1).set_sample_width(2)
-        )
-        buf = io.BytesIO()
-        seg.export(buf, format="mp3", bitrate="192k")
-        mp3_bytes = buf.getvalue()
-        if is_r2_configured() and cache_key and mp3_bytes:
+        actual_rate_str = str(preview_meta.get("rate_applied") or listen_rate_str)
+        final_tts_spoken = str(preview_meta.get("tts_spoken") or tts_spoken)
+        if len(seg) < 2500:
+            mp3_bytes, dur_ms, _ = master_short_word_clip_mp3(
+                seg,
+                voice_meta=dsp_meta,
+                pitch_hz=0,
+                tts_engine=preview_engine,
+                lead_ms=220,
+                tail_ms=240,
+                sample_rate=48000,
+                apply_eq=True,
+            )
+        else:
+            dict_sr = 48000
+            seg, _, _ = apply_universal_crisp_warmth_dsp(
+                seg,
+                voice_meta=dsp_meta,
+                pitch_hz=0,
+                tts_engine=preview_engine,
+                sample_rate=dict_sr,
+            )
+            from pydub import AudioSegment as _PySegment
+            seg = (
+                _PySegment.silent(duration=220, frame_rate=dict_sr).set_channels(1).set_sample_width(2)
+                + seg.set_frame_rate(dict_sr).set_channels(1).set_sample_width(2)
+                + _PySegment.silent(duration=240, frame_rate=dict_sr).set_channels(1).set_sample_width(2)
+            )
+            buf = io.BytesIO()
+            seg.export(buf, format="mp3", bitrate="192k")
+            mp3_bytes = buf.getvalue()
+            dur_ms = len(seg)
+
+        if is_r2_configured() and cache_key and mp3_bytes and not (preview_engine == "edge-tts" and actual_rate_str == "0%"):
             await asyncio.to_thread(r2_cache_put_bytes, cache_key, mp3_bytes, content_type="audio/mpeg")
         return JSONResponse(
             {
@@ -2493,14 +2539,17 @@ async def api_dictionary_listen(
                 "display_word": disp_word,
                 "canonical": disp_word,
                 "spoken_used": spoken_to_speak,
+                "tts_spoken": final_tts_spoken,
                 "spoken_hi": spoken_hi,
                 "spoken_ur": spoken_ur,
                 "spoken_en": spoken_en,
                 "script": sc,
                 "voice_used": preview_actor or neutral_voice,
                 "cache_key_sha": cache_sha,
-                "duration_ms": len(seg),
-                "rate_applied": listen_rate_str,
+                "slow": is_slow,
+                "duration_ms": dur_ms,
+                "rate_applied": actual_rate_str,
+                "edge_mode": preview_meta.get("edge_mode", ""),
                 "audio_data_url": f"data:audio/mpeg;base64,{base64.b64encode(mp3_bytes).decode('ascii')}",
                 "cache_hit": False,
                 "tts_engine": preview_engine,

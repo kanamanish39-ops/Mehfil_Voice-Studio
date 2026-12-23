@@ -206,7 +206,7 @@ const docStub = {
  'rewriteSuggestionBar', 'rewriteChipList', 'rewriteActiveWordBadge',
  'rewriteWordActions', 'rewriteEmptyHint', 'rewriteSpokenHint', 'rewriteAddTtsBtn', 'rewriteToggleBtn',
  'scriptModeBtnHindi', 'scriptModeBtnUrdu', 'scriptModeBtnHinglish',
- 'rewriteListenBtn', 'voiceQuickSelect'].forEach((id) => docStub.getElementById(id));
+ 'rewriteListenBtn', 'rewriteListenSlowBtn', 'voiceQuickSelect'].forEach((id) => docStub.getElementById(id));
 docStub.getElementById('rewriteAddTtsBtn').classList.add('hidden');
 
 docStub.getElementById('scriptModeBtnHindi').setAttribute('aria-pressed', 'true');
@@ -254,6 +254,7 @@ const dictResponses = {
 };
 
 const capturedApplyPayloads = [];
+const capturedListenPayloads = [];
 let timerSeq = 0;
 const pendingTimers = [];
 const winStub = {
@@ -292,6 +293,7 @@ const winStub = {
     if (u.pathname === '/api/dictionary/listen') {
       let body = {};
       try { body = JSON.parse(opts.body || '{}'); } catch {}
+      capturedListenPayloads.push(body);
       return {
         ok: true,
         status: 200,
@@ -303,6 +305,8 @@ const winStub = {
           spoken_hi: body.spoken_hi || body.spoken_override || body.word || '',
           spoken_ur: body.spoken_ur || '',
           spoken_en: body.spoken_en || '',
+          slow: Boolean(body.slow),
+          rate_applied: body.slow ? '-22%' : '-10%',
           audio_data_url: 'data:audio/mpeg;base64,AA==',
         }),
       };
@@ -417,16 +421,40 @@ async function flushTimers() {
   await flushTimers();
   const addTtsBtn = docStub.getElementById('rewriteAddTtsBtn');
   assert(addTtsBtn.classList.contains('hidden'), 'Expected #rewriteAddTtsBtn hidden before listening');
-  docStub.getElementById('rewriteListenBtn').dispatch('click');
+  const listenBtn = docStub.getElementById('rewriteListenBtn');
+  const slowBtn = docStub.getElementById('rewriteListenSlowBtn');
+  const listenCountBefore = capturedListenPayloads.length;
+  listenBtn.dispatch('click');
   for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+  assert(capturedListenPayloads.length === listenCountBefore + 1, 'Expected initial Listen fetch');
+  assert(capturedListenPayloads[capturedListenPayloads.length - 1].slow === false, 'Expected default slow=false');
   assert(!addTtsBtn.classList.contains('hidden'), 'Expected #rewriteAddTtsBtn visible right after Listen speaks cleanly');
   assert(addTtsBtn.textContent.includes('Add to TTS Dict'), `Unexpected Add to TTS Dict label: ${addTtsBtn.textContent}`);
+
+  // Repeat Listen click on the exact same word + mode hits 0 ms client cache (0 extra fetch calls)
+  listenBtn.dispatch('click');
+  for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
+  assert(capturedListenPayloads.length === listenCountBefore + 1, 'Expected 0ms repeat Listen hit without extra fetch');
+
+  // Toggle Slow (-22%) -> separate cache entry -> fetches once with slow: true
+  slowBtn.dispatch('click');
+  assert(slowBtn.getAttribute('aria-pressed') === 'true', 'Expected Slow toggle aria-pressed=true');
+  listenBtn.dispatch('click');
+  for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+  assert(capturedListenPayloads.length === listenCountBefore + 2, 'Expected Slow Listen fetch');
+  assert(capturedListenPayloads[capturedListenPayloads.length - 1].slow === true, 'Expected slow=true when Slow pill active');
+
+  // Saving via Add to TTS Dict posts /api/rewrite/apply and invalidates cached Listen entry for that word
   const beforeLen = capturedApplyPayloads.length;
   addTtsBtn.dispatch('click');
   for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
   assert(capturedApplyPayloads.length === beforeLen + 1, 'Clicking #rewriteAddTtsBtn must post /api/rewrite/apply');
   assert(capturedApplyPayloads[capturedApplyPayloads.length - 1].meaning === '', 'Meaning cue should be omitted on Add to TTS Dict');
   assert(addTtsBtn.textContent.includes('In TTS Dict') && addTtsBtn.disabled === true, `Expected saved state after click, got ${addTtsBtn.textContent}`);
+
+  listenBtn.dispatch('click');
+  for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+  assert(capturedListenPayloads.length === listenCountBefore + 3, 'Expected Listen cache invalidation after /api/rewrite/apply');
 
   // Exercise VALID_TTS_MODES path in pronunciation_trainer.js (must throw zero ReferenceError)
   const pronRes = ctx.MehfilPronunciationEngine.applyPronunciationRules('ज़माना', 'hi-IN-MadhurNeural', null, { forcedMode: 'syllable_break' });

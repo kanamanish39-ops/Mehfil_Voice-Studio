@@ -5958,6 +5958,9 @@ async function uploadOwnerCustomDictionaryFile(inputEl) {
     if (window.MehfilCrossSync?.invalidateRewriteCache) {
       window.MehfilCrossSync.invalidateRewriteCache();
     }
+    if (window.MehfilPronunciationEngine?.invalidateListenAudioCache) {
+      window.MehfilPronunciationEngine.invalidateListenAudioCache();
+    }
     await refreshOwnerDictStatus();
     if (typeof showFavToast === "function") {
       showFavToast(`Dictionary updated (+${data.added || 0} / ~${data.updated || 0})`, true);

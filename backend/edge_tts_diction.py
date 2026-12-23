@@ -28,7 +28,7 @@ import re
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
-EDGE_TTS_DICTION_VERSION = "edge_ghazal_v4"
+EDGE_TTS_DICTION_VERSION = "edge_ghazal_v5"
 
 _DEV_BLOCK_RE = re.compile(r"[\u0900-\u097F]")
 _URDU_BLOCK_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
@@ -1073,6 +1073,36 @@ def prepare_edge_tts_spoken_text(
     # Step 3: Unbreakable final contract sanitizer
     out = sanitize_edge_tts_text(out, v_str or target_loc)
     return out, applied_rules
+
+
+_TERMINAL_STOP_END_RE = re.compile(r"[।\u06d4.!?…॥]\s*$")
+
+
+def append_native_terminal_stop(text: str, voice: str = "", locale: str = "") -> str:
+    """
+    Appends script-native terminal punctuation to isolated single-word / short-phrase
+    `edge-tts` strings so neural voices close cleanly without upward tail clipping:
+      - Hindi (`hi-IN`): `।`
+      - Urdu (`ur-PK` / `ur-IN`): `۔`
+      - English / Latin (`en-IN`): `.`
+    Never double-appends if the string already ends in sentence punctuation.
+    """
+    s = unicodedata.normalize("NFC", re.sub(r"[\u200b\ufeff]", "", str(text or ""))).strip()
+    if not s:
+        return ""
+    if _TERMINAL_STOP_END_RE.search(s):
+        return s
+
+    v_low = str(voice or "").strip().lower()
+    loc_low = str(locale or "").strip().lower()
+    has_dev = bool(_DEV_BLOCK_RE.search(s))
+    has_ur = bool(_URDU_BLOCK_RE.search(s))
+
+    if v_low.startswith("ur-") or loc_low.startswith("ur-") or (has_ur and not has_dev):
+        return f"{s}۔"
+    if v_low.startswith("hi-") or loc_low.startswith("hi-") or has_dev:
+        return f"{s}।"
+    return f"{s}."
 
 
 def _limit_token_hyphens(token: str, max_hyphens: int = 1) -> str:

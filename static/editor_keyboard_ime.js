@@ -2462,9 +2462,14 @@
 
   function _commitWordToTtsDictionary({ word, display_word, script, ipa = "", spoken_hi = "", spoken_ur = "", spoken_en = "", onSaved = null }) {
     const disp = String(display_word || word || "").trim();
+    const rawWord = String(word || disp).trim();
     if (!disp) return;
     const effHi = String(spoken_hi || disp).trim();
     _invalidateClientDictCache();
+    if (window.MehfilPronunciationEngine?.invalidateListenAudioCache) {
+      window.MehfilPronunciationEngine.invalidateListenAudioCache(disp);
+      if (rawWord && rawWord !== disp) window.MehfilPronunciationEngine.invalidateListenAudioCache(rawWord);
+    }
     const nextCacheKey = `${disp.toLowerCase()}|${script}`;
     _setClientDictCache(nextCacheKey, {
       success: true,
@@ -2496,7 +2501,7 @@
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          word: String(word || disp).trim(),
+          word: rawWord,
           display_word: disp,
           script,
           ipa: String(ipa || ""),
@@ -2509,6 +2514,10 @@
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
           if (data && data.success) {
+            if (window.MehfilPronunciationEngine?.invalidateListenAudioCache) {
+              window.MehfilPronunciationEngine.invalidateListenAudioCache(disp);
+              if (rawWord && rawWord !== disp) window.MehfilPronunciationEngine.invalidateListenAudioCache(rawWord);
+            }
             if (Array.isArray(data.lexicon_entries) && window.MehfilPronunciationEngine?.mergeSyncedEntries) {
               window.MehfilPronunciationEngine.mergeSyncedEntries(data.lexicon_entries);
             }

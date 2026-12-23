@@ -1305,6 +1305,22 @@ canvas {
   display: none;
 }
 
+.predict-slow-btn {
+  padding: 0.14rem 0.42rem;
+  font-size: 0.67rem;
+  color: var(--studio-muted);
+  background: var(--surface-control);
+  border-color: var(--border-control);
+}
+
+.predict-slow-btn.is-active,
+.predict-slow-btn[aria-pressed="true"] {
+  background: var(--accent-tint-bg);
+  border-color: var(--accent-tint-border);
+  color: var(--accent-tint-text);
+  box-shadow: inset 0 0 0 0.5px var(--accent-tint-border);
+}
+
 .predict-add-tts-btn {
   background: var(--accent-tint-bg);
   border-color: var(--accent-tint-border);
@@ -1326,9 +1342,32 @@ canvas {
   opacity: 0.85;
 }
 
+@keyframes predict-btn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .predict-act-btn.is-loading {
-  opacity: 0.65;
+  opacity: 0.82;
   cursor: wait;
+}
+
+.predict-act-btn.is-loading::before {
+  content: "";
+  inline-size: 0.62rem;
+  block-size: 0.62rem;
+  border-radius: 9999px;
+  border: 1.5px solid color-mix(in oklab, currentColor 28%, transparent);
+  border-top-color: currentColor;
+  animation: predict-btn-spin 0.65s linear infinite;
+  flex-shrink: 0;
+}
+
+@media (max-width: 639px) {
+  .predict-word-actions {
+    flex-wrap: wrap;
+  }
 }
 
 .predict-act-btn:focus-visible {

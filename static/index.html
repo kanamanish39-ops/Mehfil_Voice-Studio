@@ -24,7 +24,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=20.4">
+  <link rel="stylesheet" href="/static/style.css?v=20.5">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -204,6 +204,9 @@
               <div id="rewriteWordActions" class="predict-word-actions is-idle" role="group" aria-label="Active word listen and TTS dictionary controls">
                 <button type="button" id="rewriteListenBtn" class="predict-act-btn" title="Hear how the active voice agent pronounces the selected word">
                   <span aria-hidden="true">🔊</span><span>Listen</span>
+                </button>
+                <button type="button" id="rewriteListenSlowBtn" class="predict-act-btn predict-slow-btn" aria-pressed="false" title="Slow pronunciation (-22%)">
+                  <span aria-hidden="true">🐢</span><span>Slow</span>
                 </button>
                 <span id="rewriteSpokenHint" class="predict-spoken-hint hidden"></span>
                 <button type="button" id="rewriteAddTtsBtn" class="predict-act-btn predict-add-tts-btn hidden" title="Save verified spoken pronunciation to your TTS Dictionary">
@@ -1499,12 +1502,12 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=21.1"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=21.2"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
-  <script defer src="/static/editor_keyboard_ime.js?v=5.5"></script>
-  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.4"></script>
+  <script defer src="/static/editor_keyboard_ime.js?v=5.6"></script>
+  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.5"></script>
   <script defer fetchpriority="low" src="/static/publish_ui.js?v=5.1"></script>
 </body>
 </html>
