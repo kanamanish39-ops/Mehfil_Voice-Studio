@@ -5991,6 +5991,27 @@ async function testOwnerSettingsProvider(prov) {
   const capP = prov.charAt(0).toUpperCase() + prov.slice(1);
   const btn = document.getElementById(`ownerSet${capP}TestBtn`);
   const resEl = document.getElementById(`ownerSet${capP}TestRes`);
+  const inpEl = document.getElementById(`ownerSet${capP}KeyInput`);
+  const typedKey = String(inpEl?.value || "").trim();
+  const payload = { provider: prov };
+  if (typedKey && !_ownerVaultPendingClears[prov]) {
+    if (typedKey.includes("•") || /\s/.test(typedKey)) {
+      if (resEl) {
+        resEl.textContent = "❌ Remove spaces/bullets or leave blank to test saved key.";
+        resEl.style.color = "var(--danger-accent)";
+        resEl.classList.remove("hidden");
+      }
+      return;
+    }
+    payload.candidate_key = typedKey;
+  }
+  if (prov === "azure") {
+    const regVal = String(document.getElementById("ownerSetAzureRegionInput")?.value || "").trim();
+    if (regVal) payload.azure_speech_region = regVal;
+  } else if (prov === "cartesia") {
+    const voiceVal = String(document.getElementById("ownerSetCartesiaVoiceInput")?.value || "").trim();
+    if (voiceVal) payload.cartesia_default_voice_id = voiceVal;
+  }
   if (btn) btn.disabled = true;
   if (resEl) {
     resEl.textContent = "Testing live endpoint (0 quota charged)…";
@@ -6002,7 +6023,7 @@ async function testOwnerSettingsProvider(prov) {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ provider: prov }),
+      body: JSON.stringify(payload),
     });
     const data = await res.json().catch(() => ({}));
     if (resEl) {

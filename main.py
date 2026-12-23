@@ -526,6 +526,9 @@ class OwnerSettingsUpdateRequest(BaseModel):
 
 class OwnerProviderTestRequest(BaseModel):
     provider: str = Field(..., min_length=3, max_length=32)
+    candidate_key: Optional[str] = Field(default=None, max_length=512)
+    azure_speech_region: Optional[str] = Field(default=None, max_length=40)
+    cartesia_default_voice_id: Optional[str] = Field(default=None, max_length=120)
 
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def serve_index():
@@ -2676,7 +2679,12 @@ async def api_test_owner_settings_provider(
         )
 
     try:
-        res = await test_provider_live(req.provider)
+        res = await test_provider_live(
+            req.provider,
+            candidate_key=req.candidate_key,
+            azure_speech_region=req.azure_speech_region,
+            cartesia_default_voice_id=req.cartesia_default_voice_id,
+        )
         return JSONResponse(res, headers=NO_STORE_HEADERS)
     except SettingsValidationError as ve:
         raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)

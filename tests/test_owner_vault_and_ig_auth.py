@@ -431,6 +431,26 @@ class TestOwnerInstagramAuthAndEncryptedVault(unittest.TestCase):
             osv.invalidate_runtime_settings_cache()
             self.assertEqual(osv.get_runtime_tts_config(force_refresh=True)["google_api_key"], "env-google-fallback-31c0")
 
+            # Unsaved candidate_key probe tests pasted key without persisting it & redacts cleanly on error
+            probe_reqs.clear()
+            unsaved_tok = "".join(("AI", "zaUnsavedProbeKey9911"))
+            r_cand = client.post(
+                "/api/owner/settings/test-provider",
+                json={"provider": "google", "candidate_key": f"  {unsaved_tok}  "},
+            )
+            self.assertEqual(r_cand.status_code, 200, r_cand.text)
+            self.assertTrue(r_cand.json()["ok"])
+            self.assertTrue(r_cand.json()["unsaved_probe"])
+            self.assertNotIn(unsaved_tok, r_cand.text)
+            self.assertEqual(probe_reqs[-1]["headers"].get("X-Goog-Api-Key"), unsaved_tok)
+            # Confirm unsaved key did NOT overwrite saved vault/env key
+            self.assertEqual(osv.get_runtime_tts_config(force_refresh=True)["google_api_key"], "env-google-fallback-31c0")
+            # Rejects masked bullet paste cleanly
+            self.assertEqual(
+                client.post("/api/owner/settings/test-provider", json={"provider": "google", "candidate_key": "••••9911"}).status_code,
+                400,
+            )
+
             # Confirm rate limit on test-provider (<= 10 / min)
             rl._SLIDING_BUCKETS.clear()
             for _ in range(10):

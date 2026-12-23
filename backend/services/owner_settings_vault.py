@@ -742,21 +742,41 @@ def update_owner_settings(
     return get_owner_settings_public_view(force_refresh=True)
 
 
-async def test_provider_live(provider: str) -> Dict[str, Any]:
+def _redact_probe_err(err: Any, candidate_secret: Optional[str] = None) -> str:
+    msg = redact_sensitive_text(err)
+    if candidate_secret:
+        clean_cand = str(candidate_secret).strip()
+        if clean_cand and clean_cand in msg:
+            msg = msg.replace(clean_cand, "[REDACTED_KEY]")
+    return msg
+
+
+async def test_provider_live(
+    provider: str,
+    *,
+    candidate_key: Optional[str] = None,
+    azure_speech_region: Optional[str] = None,
+    cartesia_default_voice_id: Optional[str] = None,
+) -> Dict[str, Any]:
     """
     Runs a minimal `<= 4`-char live probe against `google`, `azure`, or `cartesia`
-    using fresh `force_refresh=True` credentials (`0` monthly quota charged).
+    using an optional unsaved `candidate_key` (ephemeral, never persisted) or fresh
+    `force_refresh=True` credentials (`0` monthly quota charged).
     """
     p = str(provider or "").strip().lower()
     if p not in ("google", "azure", "cartesia"):
         raise SettingsValidationError("Unsupported provider; expected 'google', 'azure', or 'cartesia'.")
+
+    clean_cand = _validate_submitted_secret(candidate_key, f"{p.title()} API Key")
+    is_unsaved_probe = bool(clean_cand)
+    unsaved_suffix = " (unsaved — click Save & Activate Now)" if is_unsaved_probe else ""
 
     cfg = get_runtime_tts_config(force_refresh=True)
     probe_text = "नमः"  # 3 chars (<= 4 char probe guard)
     t0 = time.monotonic()
 
     if p == "google":
-        g_key = str(cfg.get("google_api_key") or "").strip()
+        g_key = clean_cand or str(cfg.get("google_api_key") or "").strip()
         if not g_key:
             return {
                 "ok": False,
@@ -786,8 +806,9 @@ async def test_provider_live(provider: str) -> Dict[str, Any]:
                         "provider": "google",
                         "status_code": 200,
                         "latency_ms": lat,
-                        "detail": f"Connected · Chirp 3: HD responded in {lat} ms (0 quota charged)",
+                        "detail": f"Connected{unsaved_suffix} · Chirp 3: HD responded in {lat} ms (0 quota charged)",
                         "chars_charged": 0,
+                        "unsaved_probe": is_unsaved_probe,
                     }
                 return {
                     "ok": False,
@@ -802,7 +823,7 @@ async def test_provider_live(provider: str) -> Dict[str, Any]:
             elif resp.status_code in (400, 401):
                 hint = f"HTTP {resp.status_code}: Check Google Cloud TTS API key validity."
             else:
-                hint = f"HTTP {resp.status_code}: {redact_sensitive_text((resp.text or '')[:140])}"
+                hint = f"HTTP {resp.status_code}: {_redact_probe_err((resp.text or '')[:140], clean_cand)}"
             return {"ok": False, "provider": "google", "status_code": resp.status_code, "latency_ms": lat, "detail": hint, "chars_charged": 0}
         except (httpx.TimeoutException, httpx.ConnectError) as exc:
             lat = int((time.monotonic() - t0) * 1000)
@@ -811,13 +832,16 @@ async def test_provider_live(provider: str) -> Dict[str, Any]:
                 "provider": "google",
                 "status_code": 0,
                 "latency_ms": lat,
-                "detail": f"Network/timeout error: {redact_sensitive_text(exc)}",
+                "detail": f"Network/timeout error: {_redact_probe_err(exc, clean_cand)}",
                 "chars_charged": 0,
             }
 
     if p == "azure":
-        az_key = str(cfg.get("azure_speech_key") or "").strip()
-        az_reg = str(cfg.get("azure_speech_region") or DEFAULT_AZURE_REGION).strip() or DEFAULT_AZURE_REGION
+        az_key = clean_cand or str(cfg.get("azure_speech_key") or "").strip()
+        reg_override = str(azure_speech_region or "").strip()
+        if reg_override and not _REGION_RE.match(reg_override):
+            raise SettingsValidationError("Invalid Azure Speech Region format (expected e.g. centralindia or eastus).")
+        az_reg = reg_override or str(cfg.get("azure_speech_region") or DEFAULT_AZURE_REGION).strip() or DEFAULT_AZURE_REGION
         if not az_key:
             return {
                 "ok": False,
@@ -850,13 +874,14 @@ async def test_provider_live(provider: str) -> Dict[str, Any]:
                     "provider": "azure",
                     "status_code": 200,
                     "latency_ms": lat,
-                    "detail": f"Connected ({az_reg}) · responded in {lat} ms (0 quota charged)",
+                    "detail": f"Connected{unsaved_suffix} ({az_reg}) · responded in {lat} ms (0 quota charged)",
                     "chars_charged": 0,
+                    "unsaved_probe": is_unsaved_probe,
                 }
             if resp.status_code in (401, 403, 404):
                 hint = f"HTTP {resp.status_code}: Check Azure Speech Key & Region ('{az_reg}')."
             else:
-                hint = f"HTTP {resp.status_code}: {redact_sensitive_text((resp.text or '')[:140])}"
+                hint = f"HTTP {resp.status_code}: {_redact_probe_err((resp.text or '')[:140], clean_cand)}"
             return {"ok": False, "provider": "azure", "status_code": resp.status_code, "latency_ms": lat, "detail": hint, "chars_charged": 0}
         except (httpx.TimeoutException, httpx.ConnectError) as exc:
             lat = int((time.monotonic() - t0) * 1000)
@@ -865,12 +890,12 @@ async def test_provider_live(provider: str) -> Dict[str, Any]:
                 "provider": "azure",
                 "status_code": 0,
                 "latency_ms": lat,
-                "detail": f"Network/timeout error ({az_reg}): {redact_sensitive_text(exc)}",
+                "detail": f"Network/timeout error ({az_reg}): {_redact_probe_err(exc, clean_cand)}",
                 "chars_charged": 0,
             }
 
     # Cartesia Sonic 3.6 probe
-    car_key = str(cfg.get("cartesia_api_key") or "").strip()
+    car_key = clean_cand or str(cfg.get("cartesia_api_key") or "").strip()
     if not car_key:
         return {
             "ok": False,
@@ -881,7 +906,10 @@ async def test_provider_live(provider: str) -> Dict[str, Any]:
             "chars_charged": 0,
         }
     from backend.cartesia_trainer import CARTESIA_API_VERSION, CARTESIA_MODEL_ID, CARTESIA_TTS_URL, resolve_cartesia_voice_id
-    chosen_voice = str(cfg.get("cartesia_default_voice_id") or "").strip() or resolve_cartesia_voice_id(None)
+    cv_override = str(cartesia_default_voice_id or "").strip()
+    if cv_override and (len(cv_override) > 120 or any(ch.isspace() for ch in cv_override)):
+        raise SettingsValidationError("Invalid Cartesia Default Voice ID.")
+    chosen_voice = cv_override or str(cfg.get("cartesia_default_voice_id") or "").strip() or resolve_cartesia_voice_id(None)
     try:
         async with httpx.AsyncClient(timeout=_PROBE_TIMEOUT) as client:
             resp = await client.post(
@@ -906,15 +934,16 @@ async def test_provider_live(provider: str) -> Dict[str, Any]:
                 "provider": "cartesia",
                 "status_code": 200,
                 "latency_ms": lat,
-                "detail": f"Connected · Sonic 3.6 responded in {lat} ms (0 quota charged)",
+                "detail": f"Connected{unsaved_suffix} · Sonic 3.6 responded in {lat} ms (0 quota charged)",
                 "chars_charged": 0,
+                "unsaved_probe": is_unsaved_probe,
             }
         if resp.status_code in (401, 402, 403):
             hint = f"HTTP {resp.status_code}: Check Cartesia API key & account credits."
         elif resp.status_code == 404:
             hint = "HTTP 404: Check Cartesia Default Voice ID."
         else:
-            hint = f"HTTP {resp.status_code}: {redact_sensitive_text((resp.text or '')[:140])}"
+            hint = f"HTTP {resp.status_code}: {_redact_probe_err((resp.text or '')[:140], clean_cand)}"
         return {"ok": False, "provider": "cartesia", "status_code": resp.status_code, "latency_ms": lat, "detail": hint, "chars_charged": 0}
     except (httpx.TimeoutException, httpx.ConnectError) as exc:
         lat = int((time.monotonic() - t0) * 1000)
@@ -923,6 +952,6 @@ async def test_provider_live(provider: str) -> Dict[str, Any]:
             "provider": "cartesia",
             "status_code": 0,
             "latency_ms": lat,
-            "detail": f"Network/timeout error: {redact_sensitive_text(exc)}",
+            "detail": f"Network/timeout error: {_redact_probe_err(exc, clean_cand)}",
             "chars_charged": 0,
         }
