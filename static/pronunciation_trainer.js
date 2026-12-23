@@ -990,8 +990,16 @@
       updateListenTooltip();
       listenBtn.addEventListener("mousedown", (e) => e.preventDefault());
       listenBtn.addEventListener("click", async () => {
-        const ctx = window.MehfilCrossSync ? window.MehfilCrossSync.getActiveWordContext() : null;
-        if (!ctx || !ctx.word) return;
+        let ctx = window.MehfilCrossSync ? window.MehfilCrossSync.getActiveWordContext() : null;
+        if ((!ctx || !ctx.word) && window.MehfilCrossSync && typeof window.MehfilCrossSync.refreshAndGetActiveWordContext === "function") {
+          ctx = window.MehfilCrossSync.refreshAndGetActiveWordContext();
+        }
+        if (!ctx || !ctx.word) {
+          if (typeof window.showErrorToast === "function") {
+            window.showErrorToast("Place your cursor on a word in the editor first to listen.");
+          }
+          return;
+        }
         const scriptMode = (ctx.el && ctx.el.id === "convertedUrduText")
           ? "urdu"
           : (ctx.el && ctx.el.id === "convertedHinglishText")
@@ -1001,11 +1009,19 @@
         const lp = (window.MehfilCrossSync && typeof window.MehfilCrossSync.getActiveListenPayload === "function")
           ? (window.MehfilCrossSync.getActiveListenPayload() || {})
           : {};
+
+        // Synchronously unlock audio element inside user tap gesture & cancel overlapping auditions
+        cancelActiveAudition();
+        const reqSeq = activeAuditionReqSeq;
+        const abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
+        activeAuditionAbort = abortCtrl;
+        const player = ensureUnlockedAuditionAudio();
+
         listenBtn.disabled = true;
+        listenBtn.classList.add("is-loading");
         try {
           if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("audition");
-          cancelActiveAudition();
-          const res = await fetch("/api/dictionary/listen", {
+          const fetchOpts = {
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
@@ -1018,27 +1034,26 @@
               spoken_ur: lp.spoken_ur || "",
               spoken_en: lp.spoken_en || "",
             }),
-          });
+          };
+          if (abortCtrl) fetchOpts.signal = abortCtrl.signal;
+          const res = await fetch("/api/dictionary/listen", fetchOpts);
+          if (reqSeq !== activeAuditionReqSeq) return;
           const data = await res.json().catch(() => ({}));
           if (!res.ok || !data.audio_data_url) {
             throw new Error(data.detail || "Dictionary listen failed");
           }
+          if (reqSeq !== activeAuditionReqSeq) return;
           const hintEl = $("rewriteSpokenHint");
           if (hintEl && data.spoken_used) {
             hintEl.textContent = `Spoken as: ${data.spoken_used}`;
             hintEl.classList.remove("hidden");
           }
-          if (!dictAudioPlayer) {
-            dictAudioPlayer = new Audio();
-            dictAudioPlayer.playsInline = true;
-            dictAudioPlayer.setAttribute("playsinline", "");
-            if (window.MehfilAudioBus && typeof window.MehfilAudioBus.register === "function") {
-              window.MehfilAudioBus.register(dictAudioPlayer, "audition");
-            }
-          }
-          dictAudioPlayer.pause();
-          dictAudioPlayer.src = data.audio_data_url;
-          await dictAudioPlayer.play();
+          player.pause();
+          player.currentTime = 0;
+          player.src = data.audio_data_url;
+          if (typeof player.load === "function") player.load();
+          if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("audition");
+          await player.play();
           try {
             document.dispatchEvent(new CustomEvent("mehfil:audition-played", {
               detail: {
@@ -1056,11 +1071,14 @@
             }));
           } catch {}
         } catch (err) {
+          if (err && err.name === "AbortError") return;
           if (typeof window.showErrorToast === "function") {
             window.showErrorToast(err?.message || "Could not play dictionary pronunciation.");
           }
         } finally {
+          if (activeAuditionAbort === abortCtrl) activeAuditionAbort = null;
           listenBtn.disabled = false;
+          listenBtn.classList.remove("is-loading");
         }
       });
     }

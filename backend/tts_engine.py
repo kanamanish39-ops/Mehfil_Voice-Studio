@@ -593,23 +593,30 @@ def cleanup_stale_exports(exports_dir: Path = EXPORTS_DIR, max_age_seconds: int 
     except Exception as e:
         print(f"⚠️ Auto-purge note: {e}")
 
-def strip_dead_air_silence(segment: AudioSegment, keep_tail_ms: int = 90, silence_thresh: int = -48) -> AudioSegment:
+def strip_dead_air_silence(
+    segment: AudioSegment,
+    keep_tail_ms: int = 90,
+    silence_thresh: int = -48,
+    keep_lead_ms: int = 25,
+) -> AudioSegment:
     """
-    Strips only true dead silence (below -48dB) while strictly preserving 90ms of natural
-    room tail at the end of every line so closing Hindi/Urdu consonants (ज़, फ़, स, हैं) are never clipped.
-    Applies gentle micro-fades to guarantee zero clicks or pops at boundaries.
+    Strips only true dead silence while strictly preserving breathing margins
+    at the start (`keep_lead_ms`) and end (`keep_tail_ms`) so initial/closing Hindi/Urdu
+    consonants (क़, ज़, फ़, ख, स, हैं) are never clipped.
     """
     if len(segment) <= 100:
         return segment
     try:
-        ranges = detect_nonsilent(segment, min_silence_len=60, silence_thresh=silence_thresh)
+        eff_thresh = -52 if keep_tail_ms >= 140 else silence_thresh
+        eff_lead = max(25, min(80, int(keep_lead_ms if keep_lead_ms != 25 else (45 if keep_tail_ms >= 140 else 25))))
+        ranges = detect_nonsilent(segment, min_silence_len=45 if keep_tail_ms >= 140 else 60, silence_thresh=eff_thresh)
         if ranges:
-            start_ms = max(0, ranges[0][0] - 25)
+            start_ms = max(0, ranges[0][0] - eff_lead)
             end_ms = min(len(segment), ranges[-1][1] + keep_tail_ms)
             if end_ms > start_ms:
                 trimmed = segment[start_ms:end_ms]
-                fade_in_len = min(15, len(trimmed) // 4)
-                fade_out_len = min(25, len(trimmed) // 4)
+                fade_in_len = min(12, len(trimmed) // 6)
+                fade_out_len = min(20, len(trimmed) // 5)
                 if fade_in_len > 0 and fade_out_len > 0:
                     trimmed = trimmed.fade_in(fade_in_len).fade_out(fade_out_len)
                 return trimmed
@@ -1056,7 +1063,8 @@ async def _collect_edge_tts_stream(
     pitch_str: str,
     volume_str: str,
     want_wb: bool = False,
-    max_retries: int = 4
+    max_retries: int = 4,
+    per_try_timeout_s: float = 10.0,
 ) -> Tuple[bytearray, List[Dict[str, Any]]]:
     """Fetches MP3 audio bytes (and optional WordBoundary events) from Edge-TTS with resilient fallback."""
     from backend.edge_tts_diction import sanitize_edge_tts_text
@@ -1092,18 +1100,19 @@ async def _collect_edge_tts_stream(
                     })
             return buf, wbs
 
+    modes_order = ("full", "rate_pitch", "bare") if max_retries <= 1 else ("full", "rate_pitch", "bare")
     for attempt in range(max_retries):
-        for mode in ("full", "rate_pitch", "bare"):
-            if mode == "bare" and attempt < 1:
+        for mode in modes_order:
+            if mode == "bare" and attempt < 1 and max_retries > 1:
                 continue
             try:
-                buf, wbs = await asyncio.wait_for(_run_comm(mode=mode), timeout=10.0)
+                buf, wbs = await asyncio.wait_for(_run_comm(mode=mode), timeout=float(per_try_timeout_s))
                 if buf:
                     return buf, wbs
             except Exception as e:
                 last_err = e
                 print(f"[TTS-ERROR] edge-tts attempt={attempt+1} mode={mode} voice={voice}: {e}")
-        await asyncio.sleep(0.25 * (attempt + 1))
+        await asyncio.sleep(0.2 * (attempt + 1))
 
     raise RuntimeError(f"Edge-TTS failed to synthesize line '{safe_text[:30]}...' with voice '{voice}': {last_err}")
 
@@ -1117,12 +1126,13 @@ async def _synth_single_edge_phrase_48k(
     source_text: Optional[str],
     keep_tail_ms: int,
     max_retries: int,
+    per_try_timeout_s: float = 10.0,
 ) -> AudioSegment:
     donor_text, khul_plan = _plan_urdu_khul_replacements(text, source_text, voice)
     if khul_plan and donor_text != text:
         (t_bytes, t_wbs), (d_bytes, d_wbs) = await asyncio.gather(
-            _collect_edge_tts_stream(text, voice, rate_str, pitch_str, safe_volume_str, want_wb=True, max_retries=max_retries),
-            _collect_edge_tts_stream(donor_text, voice, rate_str, pitch_str, safe_volume_str, want_wb=True, max_retries=max_retries),
+            _collect_edge_tts_stream(text, voice, rate_str, pitch_str, safe_volume_str, want_wb=True, max_retries=max_retries, per_try_timeout_s=per_try_timeout_s),
+            _collect_edge_tts_stream(donor_text, voice, rate_str, pitch_str, safe_volume_str, want_wb=True, max_retries=max_retries, per_try_timeout_s=per_try_timeout_s),
         )
         target_pcm = standardize_pcm_48000_mono(t_bytes, input_format="mp3")
         donor_pcm = standardize_pcm_48000_mono(d_bytes, input_format="mp3")
@@ -1133,7 +1143,7 @@ async def _synth_single_edge_phrase_48k(
         return strip_dead_air_silence(target_pcm, keep_tail_ms=keep_tail_ms, silence_thresh=-48)
 
     audio_bytes, _ = await _collect_edge_tts_stream(
-        text, voice, rate_str, pitch_str, safe_volume_str, want_wb=False, max_retries=max_retries
+        text, voice, rate_str, pitch_str, safe_volume_str, want_wb=False, max_retries=max_retries, per_try_timeout_s=per_try_timeout_s
     )
     raw_segment = standardize_pcm_48000_mono(audio_bytes, input_format="mp3")
     return strip_dead_air_silence(raw_segment, keep_tail_ms=keep_tail_ms, silence_thresh=-48)
@@ -1153,6 +1163,7 @@ async def synthesize_phrase_edge_tts(
     volume_str: Optional[str] = None,
     source_text: Optional[str] = None,
     keep_tail_ms: int = 90,
+    per_try_timeout_s: float = 10.0,
 ) -> AudioSegment:
     """
     Safe-Zone Pure Neural Synthesis (48 kHz mono PCM):
@@ -1188,13 +1199,13 @@ async def synthesize_phrase_edge_tts(
                         source_text=source_text,
                     )
                     seg_line = await _synth_single_edge_phrase_48k(
-                        line_txt, voice, rate_str, pitch_str, safe_volume_str, source_text, keep_tail_ms, max_retries
+                        line_txt, voice, rate_str, pitch_str, safe_volume_str, source_text, keep_tail_ms, max_retries, per_try_timeout_s
                     )
                     out_48k = out_48k + _apply_edge_fades_segment(seg_line, fade_ms=25, sample_rate=48000)
             return out_48k
 
     return await _synth_single_edge_phrase_48k(
-        text, voice, rate_str, pitch_str, safe_volume_str, source_text, keep_tail_ms, max_retries
+        text, voice, rate_str, pitch_str, safe_volume_str, source_text, keep_tail_ms, max_retries, per_try_timeout_s
     )
 
 
@@ -1240,19 +1251,23 @@ async def synthesize_short_preview_with_fallback(
     # Tier 1 ($0 free): Edge-TTS via module global lookup so unit test mocks intercept cleanly
     try:
         edge_fn = synthesize_phrase_edge_tts
-        seg = await asyncio.wait_for(
-            edge_fn(
-                text=clean_text,
-                voice=edge_voice,
-                rate_str=rate_str,
-                pitch_str=pitch_str,
-                volume_str=volume_str,
-                source_text=source_text,
-                keep_tail_ms=keep_tail_ms,
-                max_retries=edge_max_retries,
-            ),
-            timeout=float(edge_timeout_s),
+        edge_kwargs: Dict[str, Any] = dict(
+            text=clean_text,
+            voice=edge_voice,
+            rate_str=rate_str,
+            pitch_str=pitch_str,
+            volume_str=volume_str,
+            source_text=source_text,
+            keep_tail_ms=keep_tail_ms,
+            max_retries=edge_max_retries,
         )
+        if edge_timeout_s <= 8.0:
+            edge_kwargs["per_try_timeout_s"] = 3.5
+        try:
+            seg = await asyncio.wait_for(edge_fn(**edge_kwargs), timeout=float(edge_timeout_s))
+        except TypeError:
+            edge_kwargs.pop("per_try_timeout_s", None)
+            seg = await asyncio.wait_for(edge_fn(**edge_kwargs), timeout=float(edge_timeout_s))
         if seg is not None and len(seg) >= 20:
             return seg, "edge-tts", edge_voice
         failures.append("edge-tts=empty audio")

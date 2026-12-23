@@ -2077,14 +2077,16 @@ async def api_voice_preview_word(
             speaking_rate=round(desired_mult, 3),
             lexicon_entries=None if (is_raw_baseline or literal_spelling) else merged_word_lexicon,
             include_curated_defaults=not (is_raw_baseline or literal_spelling),
+            keep_tail_ms=180,
+            edge_timeout_s=6.5,
         )
         if abs(residual_atempo - 1.0) >= 0.03:
             phrase_seg = apply_clean_atempo(phrase_seg, residual_atempo)
             applied_atempo = residual_atempo
 
         phrase_seg = apply_voice_profile_acoustic_signature(phrase_seg, v_info, using_xtts=is_xtts_preview)
+        word_sr = 48000 if preview_engine in ("edge-tts", "azure-f0", "google-chirp3-hd") else 44100
         if not is_raw_baseline:
-            word_sr = 48000 if preview_engine in ("edge-tts", "azure-f0", "google-chirp3-hd") else 44100
             phrase_seg, _, _ = apply_universal_crisp_warmth_dsp(
                 phrase_seg,
                 voice_meta=v_info,
@@ -2092,6 +2094,12 @@ async def api_voice_preview_word(
                 tts_engine=preview_engine,
                 sample_rate=word_sr,
             )
+        from pydub import AudioSegment as _PySegment
+        phrase_seg = (
+            _PySegment.silent(duration=160, frame_rate=word_sr).set_channels(1).set_sample_width(2)
+            + phrase_seg.set_frame_rate(word_sr).set_channels(1).set_sample_width(2)
+            + _PySegment.silent(duration=220, frame_rate=word_sr).set_channels(1).set_sample_width(2)
+        )
 
         out_file = EXPORTS_DIR / f"word_preview_{word_cache_sha[:12]}.mp3"
         mp3_buf = io.BytesIO()
@@ -2402,6 +2410,8 @@ async def api_dictionary_listen(
         else:
             spoken_to_speak = default_spoken
 
+        listen_tempo = 0.85
+        listen_rate_str = "-15%"
         cache_key, _, cache_sha = build_audio_cache_key(
             "word",
             voice_id=neutral_voice,
@@ -2412,7 +2422,7 @@ async def api_dictionary_listen(
             spoken_override=spoken_to_speak,
             is_raw=False,
             script=sc,
-            tempo=0.92,
+            tempo=listen_tempo,
             pitch=0,
             pitch_hz=0,
         )
@@ -2445,13 +2455,15 @@ async def api_dictionary_listen(
             voice_id=target_voice_id or neutral_voice,
             edge_voice=neutral_voice,
             voice_meta=v_meta or dsp_meta,
-            rate_str="-8%",
+            rate_str=listen_rate_str,
             pitch_str="+0Hz",
             volume_str="+0%",
             source_text=disp_word,
-            speaking_rate=0.92,
+            speaking_rate=listen_tempo,
             lexicon_entries=None,
             include_curated_defaults=False,
+            keep_tail_ms=180,
+            edge_timeout_s=6.5,
         )
         dict_sr = 48000 if preview_engine in ("edge-tts", "azure-f0", "google-chirp3-hd") else 44100
         seg, _, _ = apply_universal_crisp_warmth_dsp(
@@ -2460,6 +2472,14 @@ async def api_dictionary_listen(
             pitch_hz=0,
             tts_engine=preview_engine,
             sample_rate=dict_sr,
+        )
+        # Frame isolated single-word audio with clean room cushion so DAC wakeup / MP3 decoding
+        # never truncates opening or closing consonants (180ms lead + spoken word + 240ms tail)
+        from pydub import AudioSegment as _PySegment
+        seg = (
+            _PySegment.silent(duration=180, frame_rate=dict_sr).set_channels(1).set_sample_width(2)
+            + seg.set_frame_rate(dict_sr).set_channels(1).set_sample_width(2)
+            + _PySegment.silent(duration=240, frame_rate=dict_sr).set_channels(1).set_sample_width(2)
         )
         buf = io.BytesIO()
         seg.export(buf, format="mp3", bitrate="192k")
@@ -2479,6 +2499,8 @@ async def api_dictionary_listen(
                 "script": sc,
                 "voice_used": preview_actor or neutral_voice,
                 "cache_key_sha": cache_sha,
+                "duration_ms": len(seg),
+                "rate_applied": listen_rate_str,
                 "audio_data_url": f"data:audio/mpeg;base64,{base64.b64encode(mp3_bytes).decode('ascii')}",
                 "cache_hit": False,
                 "tts_engine": preview_engine,

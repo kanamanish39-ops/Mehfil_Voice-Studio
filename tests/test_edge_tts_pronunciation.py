@@ -316,8 +316,29 @@ class TestEdgeTTSPronunciationAndDiction(unittest.TestCase):
             self.assertEqual(g1, g2, f"Google Chirp cache key shifted on edge-tts bust ({kind})")
             self.assertEqual(a1, a2, f"Azure F0 cache key shifted on edge-tts bust ({kind})")
             self.assertNotEqual(e1[2], e2[2], f"edge-tts cache key failed to bust ({kind})")
-        self.assertEqual(EDGE_TTS_DICTION_VERSION, "edge_ghazal_v3")
+        self.assertEqual(EDGE_TTS_DICTION_VERSION, "edge_ghazal_v4")
         self.assertEqual(rac.AUDIO_CACHE_VERSION, "v3")
+
+        # 3b. /api/dictionary/listen frames single words with >=420ms cushion & slower -15% rate so words never sound cut off
+        listen_rate_captured: List[Dict[str, Any]] = []
+
+        async def _fake_short_edge(**kwargs):
+            listen_rate_captured.append(dict(kwargs))
+            return te.AudioSegment.silent(duration=240, frame_rate=48000).set_channels(1).set_sample_width(2)
+
+        with (
+            patch.object(te, "synthesize_phrase_edge_tts", side_effect=_fake_short_edge),
+            patch.object(sb_svc, "is_supabase_configured", return_value=False),
+            patch.object(r2s, "is_r2_configured", return_value=False),
+            TestClient(app_main.app) as client,
+        ):
+            r_list = client.post("/api/dictionary/listen", json={"word": "दिल", "voice_id": "hi-IN-SwaraNeural"})
+            self.assertEqual(r_list.status_code, 200, r_list.text)
+            j_list = r_list.json()
+            self.assertEqual(j_list["rate_applied"], "-15%")
+            self.assertGreaterEqual(int(j_list["duration_ms"]), 660)
+            self.assertEqual(listen_rate_captured[-1]["rate_str"], "-15%")
+            self.assertEqual(listen_rate_captured[-1]["keep_tail_ms"], 180)
 
         # 4. End-to-end /api/synthesize smoke test with edge-tts active (no Google/Azure keys)
         with tempfile.TemporaryDirectory() as td:

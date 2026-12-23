@@ -3187,6 +3187,15 @@
     };
   }
 
+  function refreshAndGetActiveWordContext() {
+    if (currentWordCtx && currentWordCtx.word) return currentWordCtx;
+    const ed = getActiveEditor();
+    if (ed) {
+      refreshPredictionsForEditor(ed, { explicitSelection: true });
+    }
+    return currentWordCtx;
+  }
+
   window.MehfilCrossSync = {
     applyLearnedToText,
     sanitizeLexicon,
@@ -3203,6 +3212,7 @@
     exportPronunciationsJson,
     importPronunciationsJson,
     getActiveWordContext: () => currentWordCtx,
+    refreshAndGetActiveWordContext,
     getActiveListenPayload,
     invalidateRewriteCache: _invalidateClientDictCache,
     updateSpokenHint: () => _updateSpokenHintUi(currentWordCtx),

@@ -28,7 +28,7 @@ import re
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
-EDGE_TTS_DICTION_VERSION = "edge_ghazal_v3"
+EDGE_TTS_DICTION_VERSION = "edge_ghazal_v4"
 
 _DEV_BLOCK_RE = re.compile(r"[\u0900-\u097F]")
 _URDU_BLOCK_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")

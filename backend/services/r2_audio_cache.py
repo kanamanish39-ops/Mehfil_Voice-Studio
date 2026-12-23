@@ -42,7 +42,7 @@ _log = logging.getLogger("mehfil.r2_audio_cache")
 # intentionally and needs a clean bucket-wide cache invalidation.
 AUDIO_CACHE_VERSION = "v3"
 # Isolated cache-bust version token strictly for edge-tts pronunciation & diction
-EDGE_TTS_DICTION_VERSION = "edge_ghazal_v3"
+EDGE_TTS_DICTION_VERSION = "edge_ghazal_v4"
 _EDGE_TTS_ENGINE_ALIASES = {
     "edge-tts",
     "edge_tts",
