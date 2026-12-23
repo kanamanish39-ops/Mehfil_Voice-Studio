@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": 1797837414.881,
+  "updated_at": 1797989884.41,
   "calibrations": {
     "hi-IN": {
       "whispering": {
@@ -276,21 +276,21 @@
         "calibrated_at": 1797810042.942
       },
       "romantic": {
-        "rate_delta_pct": -4,
-        "pitch_delta_pct": -1.2,
-        "oola_sani_pause_ms": 650,
-        "couplet_waqfa_ms": 1250,
-        "pre_punchword_pause_ms": 280,
-        "segment_volume_db": -0.5,
-        "dsp_warmth_db": 1.5,
+        "rate_delta_pct": -8,
+        "pitch_delta_pct": -1.8,
+        "oola_sani_pause_ms": 520,
+        "couplet_waqfa_ms": 1020,
+        "pre_punchword_pause_ms": 260,
+        "segment_volume_db": -1.2,
+        "dsp_warmth_db": 2.4,
         "mood_key": "romantic",
         "engine_group": "en-IN",
         "baseline_score": 8.2,
-        "calibrated_score": 9.22,
-        "contrast_clarity": 9.2,
-        "voice_identity_preserved": 9.5,
-        "model_used": "gemini-3.1-flash-lite",
-        "calibrated_at": 1797810111.89
+        "calibrated_score": 9.0,
+        "contrast_clarity": 9.0,
+        "voice_identity_preserved": 9.0,
+        "model_used": "gemini-3.5-flash-lite",
+        "calibrated_at": 1797989884.41
       },
       "angry": {
         "rate_delta_pct": -4,
