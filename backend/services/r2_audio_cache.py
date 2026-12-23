@@ -41,6 +41,16 @@ _log = logging.getLogger("mehfil.r2_audio_cache")
 # Bump this constant whenever global DSP, normalization, or flow behavior changes
 # intentionally and needs a clean bucket-wide cache invalidation.
 AUDIO_CACHE_VERSION = "v3"
+# Isolated cache-bust version token strictly for edge-tts pronunciation & diction
+EDGE_TTS_DICTION_VERSION = "edge_ghazal_v3"
+_EDGE_TTS_ENGINE_ALIASES = {
+    "edge-tts",
+    "edge_tts",
+    "edge",
+    "edge-tts-forced",
+    "edge_tts_dict_neutral",
+    "cloud_fallback",
+}
 
 IMMUTABLE_CACHE_CONTROL = "public, max-age=2592000, immutable"
 R2_CACHE_READ_TIMEOUT = (1.5, 2.8)
@@ -229,12 +239,13 @@ def build_audio_cache_key(
         }
 
     if clean_kind == "preview":
+        prev_engine = str(tts_engine or runtime_mode or "edge-tts").strip().lower()
         payload: Dict[str, Any] = {
             "v": AUDIO_CACHE_VERSION,
             "kind": "preview",
             "voice_id": str(voice_id or "").strip(),
             "runtime_mode": str(runtime_mode or "cloud").strip(),
-            "tts_engine": str(tts_engine or runtime_mode or "edge-tts").strip().lower(),
+            "tts_engine": prev_engine,
             "preview_text": str(preview_text or "").strip(),
             "script": str(script or "").strip().lower(),
             "mood": f"{str(mood or 'neutral').strip().lower()}:{str(emotion_intensity or 'balanced').strip().lower()}",
@@ -244,6 +255,8 @@ def build_audio_cache_key(
             "dsp_version": resolved_dsp,
             "lexicon_hash": resolved_lex,
         }
+        if prev_engine in _EDGE_TTS_ENGINE_ALIASES:
+            payload["edge_diction_version"] = EDGE_TTS_DICTION_VERSION
         if owner_scoped:
             payload["user_hash"] = resolved_u_hash
         digest = _sha256_hex(payload)
@@ -251,12 +264,13 @@ def build_audio_cache_key(
         return f"{base_dir}/{digest}.mp3", None, digest
 
     if clean_kind == "word":
+        word_engine = str(tts_engine or runtime_mode or "edge-tts").strip().lower()
         payload = {
             "v": AUDIO_CACHE_VERSION,
             "kind": "word",
             "voice_id": str(voice_id or "").strip(),
             "runtime_mode": str(runtime_mode or "cloud").strip(),
-            "tts_engine": str(tts_engine or runtime_mode or "edge-tts").strip().lower(),
+            "tts_engine": word_engine,
             "word": str(word or "").strip(),
             "spoken_override": str(spoken_override or "").strip(),
             "is_raw": bool(is_raw),
@@ -271,6 +285,8 @@ def build_audio_cache_key(
             "dsp_version": resolved_dsp,
             "lexicon_hash": "" if is_raw else resolved_lex,
         }
+        if word_engine in _EDGE_TTS_ENGINE_ALIASES:
+            payload["edge_diction_version"] = EDGE_TTS_DICTION_VERSION
         if owner_scoped:
             payload["user_hash"] = resolved_u_hash
         digest = _sha256_hex(payload)
@@ -278,12 +294,13 @@ def build_audio_cache_key(
         return f"{base_dir}/{digest}.mp3", None, digest
 
     # Shared base payload for User-Scoped Dry Stem & Master Cache (always strictly user-partitioned)
+    synth_engine = str(tts_engine or runtime_mode or "cloud").strip().lower()
     base_synthesis_payload: Dict[str, Any] = {
         "v": AUDIO_CACHE_VERSION,
         "user_hash": resolved_u_hash,
         "voice_id": str(voice_id or "").strip(),
         "runtime_mode": str(runtime_mode or "cloud").strip(),
-        "tts_engine": str(tts_engine or runtime_mode or "cloud").strip().lower(),
+        "tts_engine": synth_engine,
         "script": str(script or "").strip().lower(),
         "content_mode": str(content_mode or "poem").strip().lower(),
         "is_sample": bool(is_sample),
@@ -301,6 +318,8 @@ def build_audio_cache_key(
         "lexicon_hash": resolved_lex,
         "dsp_version": resolved_dsp,
     }
+    if synth_engine in _EDGE_TTS_ENGINE_ALIASES:
+        base_synthesis_payload["edge_diction_version"] = EDGE_TTS_DICTION_VERSION
 
     if clean_kind == "dry_stem":
         ext = stem_ext if stem_ext in _DRY_STEM_FORMATS else "flac"

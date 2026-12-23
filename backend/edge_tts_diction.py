@@ -1,0 +1,1148 @@
+"""
+Edge-TTS Only — Hindi Ghazal Diction, 4-Language Locale Routing & Contract Sanitizer
+==================================================================================
+Applies strictly on the `edge-tts` (`>=7.4.2`) synthesis path across:
+  1. Hindi (`hi-IN-*`): ghazal-grade auto-nuqta restoration, Hindustani अह->एह glide,
+     full Izafat (-ए-) & Wao-e-Atf (-ओ-) gliding, soft Noon-e-Ghunna (ँ), neutral-safe
+     Urdu sakin clusters (NO artificial halants on native Hindi words like रचना/धड़कन),
+     and Unicode NFC + precomposed nuqta normalization.
+  2. Urdu (`ur-PK-*` / `ur-IN-*`): preserves verified aerab & zer-e-izafat, converts
+     stray Devanagari/Hinglish to Urdu script, enforces Urdu punctuation (،, ۔, ؟), 0 Devanagari.
+  3. English / Hinglish (`en-IN-*` / `en-*`): protects exact `dict/en/` English words
+     (e.g. pronunciation, rhythm, chaos, solitude) from Hinglish hijacking, maps Hinglish
+     words to clean phonetic Latin, and guarantees 0 Devanagari / 0 Perso-Arabic.
+  4. Final contract sanitizer right before `edge_tts.Communicate(...)`:
+     - ZERO XML/SSML tags
+     - ZERO IPA symbols
+     - <= 1 hyphen per token
+     - ZERO cross-script bleed for target `edge-tts` voice locale
+
+Never imported at heavy ML cold-start cost (`COLD_START_HEAVY` remains `False`).
+Never touches Google Chirp 3: HD, Microsoft Azure AI Speech F0, Cartesia, or locked JSON.
+"""
+
+from __future__ import annotations
+
+import html
+import re
+import unicodedata
+from typing import Any, Dict, List, Optional, Tuple
+
+EDGE_TTS_DICTION_VERSION = "edge_ghazal_v3"
+
+_DEV_BLOCK_RE = re.compile(r"[\u0900-\u097F]")
+_URDU_BLOCK_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]+")
+
+_PRECOMPOSED_NUQTA_TRANS = str.maketrans({
+    "\u0958": "\u0915\u093c",  # क़
+    "\u0959": "\u0916\u093c",  # ख़
+    "\u095a": "\u0917\u093c",  # ग़
+    "\u095b": "\u091c\u093c",  # ज़
+    "\u095c": "\u0921\u093c",  # ड़
+    "\u095d": "\u0922\u093c",  # ढ़
+    "\u095e": "\u092b\u093c",  # फ़
+    "\u095f": "\u092f\u093c",  # य़
+})
+
+_XML_TAG_RE = re.compile(r"<[^>]{1,300}>")
+_IPA_GLYPH_CLASS = (
+    r"\u0250-\u02AF\u02B0-\u02FF"
+    r"ːˈˌ̪̯̩̃͡ʔʕʃʒɣŋʈɖɾɲɛɔæɪʊəɑɡ"
+)
+_IPA_GLYPH_RE = re.compile(f"[{_IPA_GLYPH_CLASS}]")
+_IPA_WRAPPED_RE = re.compile(
+    rf"(?:/[^/\s]{{1,48}}/|\[[^\]\s]{{1,48}}\])"
+)
+
+_DEV_PRE = r"(?<![\u0900-\u097F\u0600-\u06FF\w])"
+_DEV_SUF = r"(?![\u0900-\u097F\u0600-\u06FF\w])"
+
+
+def _hi_word(pat: str, repl: str) -> Tuple[re.Pattern, str]:
+    return re.compile(f"{_DEV_PRE}(?:{pat}){_DEV_SUF}"), repl
+
+
+def normalize_devanagari_nfc(text: str) -> str:
+    """
+    Canonicalizes Devanagari to Unicode NFC with explicit base + U+093C nuqtas
+    (converting legacy precomposed U+0958..U+095F and collapsing duplicate nuqtas).
+    """
+    if not text:
+        return ""
+    s = unicodedata.normalize("NFC", str(text))
+    s = s.translate(_PRECOMPOSED_NUQTA_TRANS)
+    s = re.sub(r"\u093c+", "\u093c", s)
+    return s
+
+
+# ---------------------------------------------------------------------------
+# English vs. Hinglish Protection Sets
+# ---------------------------------------------------------------------------
+# Hinglish & Urdu poetic words that must NEVER be treated as protected English
+_CORE_HINGLISH_SET = {
+    "khamoshi", "khamosh", "khamoshiyan", "khamoshiyaan", "waqt", "vakt", "ishq",
+    "mehfil", "mehfile", "mehfilon", "ghuroor", "guroor", "gham", "gam", "ghazal",
+    "gazal", "nazar", "nazrein", "nazron", "zindagi", "zindgi", "jindagi", "zamana",
+    "zamaana", "zamane", "zamaane", "intezaar", "intezar", "dastoor", "dastur",
+    "jazbaat", "jazbat", "dafan", "dafn", "khuda", "khud", "khudi", "khushi",
+    "khush", "qarz", "karz", "marz", "arz", "arzi", "shakhs", "furqat", "fursat",
+    "farq", "fark", "wafa", "bewafa", "shab", "roz", "roze", "bayan", "bayaan",
+    "aasmaan", "aasman", "kaarwaan", "karwan", "daastaan", "dastaan", "zubaan",
+    "zuban", "jubaan", "tanhai", "tanhaiyan", "tanhaiyaan", "tanha", "zakhm",
+    "zakhmo", "zakhm", "lafz", "lafzon", "alfaaz", "alfaz", "nazm", "bazm",
+    "dard", "dil", "dilon", "sada", "sadaa", "yaar", "sukhan", "sukoon", "sukun",
+    "shayar", "shayari", "shairi", "jahan", "jahaan", "kahan", "kahaan", "yahan",
+    "yahaan", "wahan", "wahaan", "sahar", "sehar", "zahar", "zeher", "qahar",
+    "kahar", "rehbar", "rahbar", "rehmat", "rahmat", "mehboob", "mahboob",
+    "mehmaan", "mehman", "mehtab", "mahtab", "mehsoos", "mahsoos", "mehak",
+    "mahak", "behtar", "bahtar", "tehreer", "tahrir", "tehzeeb", "tahzeeb",
+    "meherban", "meharban", "ulfat", "ulfaat", "shafqat", "qismat", "kismet",
+    "qadam", "qasam", "qayamat", "haq", "haqeeqat", "fareb", "faasle", "faisla",
+    "mohabbat", "muhabbat", "raaz", "khwab", "khwaab", "khayal", "khayaal",
+    "nigah", "nigahein", "muskaan", "muskan", "sargoshi", "dhadkan", "rooh",
+    "aankhon", "aankhen", "aankh", "saansein", "chand", "chaand", "shaam",
+    "subah", "raat", "din", "pal", "lamha", "lamhe", "waada", "wada", "chehra",
+    "zulf", "zulfein", "hum", "tum", "main", "mai", "meri", "mere", "mera",
+    "teri", "tere", "tera", "hai", "hain", "hoon", "nahi", "nahin", "naheen",
+    "aur", "magar", "lekin", "par", "phir", "abhi", "kya", "kyu", "kyun", "kab",
+    "jab", "tab", "sab", "ab", "bas", "har", "kar", "ke", "ki", "ka", "ko",
+    "se", "me", "mein", "pe", "ne", "bhi", "to", "tak", "woh", "yeh", "jo",
+    "si", "sa", "ek", "koi", "jaise", "kaise", "waise", "kuch", "kuchh", "aaj",
+    "kal", "duaa", "dua", "khuli", "khula", "khule", "khul", "khila", "khili",
+    "khulega", "jigar", "zaroor", "zaroorat", "zaroori", "darde", "darde-dil",
+    "shabe-gham", "mehfile-shab", "maikhana", "maqam", "tareef", "beqarar",
+    "wazood", "wajood",
+}
+
+# Built-in exact English vocabulary (guaranteed 0-ms offline + online protection)
+_ENGLISH_PROTECTED_WORDS = {
+    "pronunciation", "rhythm", "chaos", "solitude", "production", "poetry",
+    "poetic", "poem", "poems", "verse", "verses", "story", "stories", "silence",
+    "melancholy", "serenade", "nostalgia", "sorrow", "memory", "memories",
+    "shadow", "shadows", "echo", "echoes", "whisper", "whispers", "emotion",
+    "emotions", "emotional", "destiny", "eternity", "forever", "alone",
+    "loneliness", "midnight", "moonlight", "twilight", "starlight", "darkness",
+    "stillness", "tranquility", "calmness", "heartbreak", "heartbeat", "passion",
+    "devotion", "affection", "symphony", "melody", "harmony", "cadence", "tempo",
+    "pitch", "voice", "voices", "sound", "music", "words", "language", "english",
+    "hindi", "urdu", "hinglish", "syllable", "syllables", "phonetic", "accent",
+    "beautiful", "gentle", "quiet", "peaceful", "deep", "soul", "heart", "love",
+    "life", "time", "night", "moon", "dream", "dreams", "tears", "pain", "light",
+    "dark", "world", "mind", "peace", "breathe", "breath", "moment", "moments",
+    "winter", "autumn", "summer", "spring", "rain", "wind", "ocean", "sky",
+    "stars", "river", "flower", "garden", "mirror", "window", "distance",
+    "truth", "magic", "spirit", "memory", "wonder", "grace", "sorrow", "joy",
+    "hope", "faith", "remember", "forget", "sleep", "awake", "wait", "waiting",
+    "lost", "found", "free", "broken", "spoken", "unspoken", "written",
+    "never", "always", "sometimes", "perhaps", "maybe", "because", "although",
+    "though", "while", "until", "since", "between", "through", "without",
+    "within", "around", "about", "after", "before", "above", "below", "against",
+    "during", "among", "beside", "beyond", "every", "everything", "nothing",
+    "anything", "something", "someone", "everyone", "nobody", "somebody",
+    "the", "and", "for", "with", "from", "this", "that", "these", "those",
+    "your", "you", "they", "their", "them", "were", "was", "are", "have",
+    "has", "had", "been", "being", "will", "would", "could", "should", "can",
+    "must", "might", "only", "very", "much", "more", "most", "such", "into",
+    "over", "under", "what", "when", "where", "which", "who", "whom", "whose",
+    "why", "how", "studio", "mehfil",
+} - _CORE_HINGLISH_SET
+
+_ENGLISH_SUFFIX_RE = re.compile(
+    r"^(?:[a-z]*(?:tion|sion|ment|ness|ious|eous|tude|logy|graphy|thm|ph[aeiou]|qu[aeiou]|ough|ould)[a-z]*)$"
+)
+
+
+def is_protected_english_word(token: str) -> bool:
+    """
+    Returns True ONLY for verified English words (built-in English lexicon,
+    English morphological shapes, or exact cached/R2 `dict/en/` hit) that must
+    NEVER be hijacked by Hinglish transliteration. Known Hinglish words always return False.
+    """
+    tok = re.sub(r"^[^A-Za-z]+|[^A-Za-z]+$", "", str(token or "").strip())
+    if not tok or not tok.isascii() or not tok.isalpha():
+        return False
+    low = tok.lower()
+    if low in _CORE_HINGLISH_SET:
+        return False
+    if low in _ENGLISH_PROTECTED_WORDS:
+        return True
+    if len(low) >= 5 and _ENGLISH_SUFFIX_RE.match(low):
+        return True
+
+    # Zero-network check against warm R2 `dict/en/` shards ONLY if R2 is configured
+    if len(low) >= 4:
+        try:
+            from backend.services.r2_storage import is_r2_configured
+            if is_r2_configured():
+                from backend.services.rewrite_dictionary import _lookup_tier1_r2
+                from backend.services.dict_sharding import normalize_lookup_key
+
+                cands, _ = _lookup_tier1_r2(low, "en", requested_script="en")
+                for c in cands:
+                    if str(c.get("lang") or "") == "en" and normalize_lookup_key(c.get("display_word") or "", "en") == low:
+                        return True
+        except Exception:
+            pass
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Hindi Ghazal Diction Rules (`edge-tts` `hi-IN-*` ONLY)
+# ---------------------------------------------------------------------------
+# Remove artificial halants injected elsewhere so neural hi-IN flows smoothly
+_CLEAN_UPSTREAM_HALANTS: Tuple[Tuple[re.Pattern, str], ...] = (
+    _hi_word("वक़्त्", "वक़्त"),
+    _hi_word("नब्ज़्", "नब्ज़"),
+    _hi_word("नब्ज्", "नब्ज"),
+    _hi_word("अक्सर्", "अक्सर"),
+    _hi_word("हुस्न्", "हुस्न"),
+    _hi_word("अम्न्", "अम्न"),
+    _hi_word("क़द्र्", "क़द्र"),
+    _hi_word("दफ़्न्", "दफ़्न"),
+    _hi_word("रेह्मत", "रेहमत"),
+    _hi_word("रह्मत्|रेह्मत्", "रेहमत"),
+    _hi_word("बेह्तर", "बेहतर"),
+    _hi_word("मेह्मान", "मेहमान"),
+    _hi_word("तेह्ज़ीब", "तेहज़ीब"),
+    _hi_word("सोह्बत", "सोहबत"),
+    _hi_word("शेह्ज़ादा", "शेहज़ादा"),
+    _hi_word("मेह्फिल|मेह्फ़िल", "मेहफ़िल"),
+    _hi_word("मेह्फिलें|मेह्फ़िलें", "मेहफ़िलें"),
+    _hi_word("मेह्फिलों|मेह्फ़िलों", "मेहफ़िलों"),
+    _hi_word("मेह्रबान", "मेहरबान"),
+    _hi_word("मोह्ताज", "मोहताज"),
+    _hi_word("मोह्ताजी", "मोहताजी"),
+)
+
+# High-frequency ghazal auto-nuqta restoration (excludes hard-J Hindi words like राज)
+_EDGE_HI_NUQTA_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
+    _hi_word("जमाना", "ज़माना"),
+    _hi_word("जमाने", "ज़माने"),
+    _hi_word("जमानों", "ज़मानों"),
+    _hi_word("जिंदगी|जिन्दगी|ज़िन्दगी", "ज़िंदगी"),
+    _hi_word("खामोशी", "ख़ामोशी"),
+    _hi_word("खामोश", "ख़ामोश"),
+    _hi_word("खामोशियां|ख़ामोशियां", "ख़ामोशियाँ"),
+    _hi_word("खामोशियों", "ख़ामोशियों"),
+    _hi_word("गुरूर", "ग़ुरूर"),
+    _hi_word("गम", "ग़म"),
+    _hi_word("गमो", "ग़मो"),
+    _hi_word("गमों", "ग़मों"),
+    _hi_word("नजर", "नज़र"),
+    _hi_word("नजरें", "नज़रें"),
+    _hi_word("नजरों", "नज़रों"),
+    _hi_word("वक्त", "वक़्त"),
+    _hi_word("इश्क", "इश्क़"),
+    _hi_word("फर्क|फ़र्क|फर्क़", "फ़र्क़"),
+    _hi_word("खुदा", "ख़ुदा"),
+    _hi_word("खुद", "ख़ुद"),
+    _hi_word("खुदी", "ख़ुदी"),
+    _hi_word("खुशी", "ख़ुशी"),
+    _hi_word("खुशियां", "ख़ुशियाँ"),
+    _hi_word("खुश", "ख़ुश"),
+    _hi_word("कर्ज|क़र्ज|कर्ज़", "क़र्ज़"),
+    _hi_word("कर्जें|कर्ज़ें|क़र्जें", "क़र्ज़ें"),
+    _hi_word("कर्जों|कर्ज़ों|क़र्जों", "क़र्ज़ों"),
+    _hi_word("मर्ज|मर्ज़", "मर्ज़"),
+    _hi_word("मर्जें|मर्ज़ें", "मर्ज़ें"),
+    _hi_word("अर्ज|अर्ज़", "अर्ज़"),
+    _hi_word("शख्स", "शख़्स"),
+    _hi_word("शख्सियत", "शख़्सियत"),
+    _hi_word("फुर्कत|फ़ुर्कत|फुर्क़त", "फ़ुर्क़त"),
+    _hi_word("महफिल", "महफ़िल"),
+    _hi_word("महफिलें", "महफ़िलें"),
+    _hi_word("महफिलों", "महफ़िलों"),
+    _hi_word("महफिले", "महफ़िले"),
+    _hi_word("फुरसत", "फ़ुर्सत"),
+    _hi_word("फना", "फ़ना"),
+    _hi_word("फासले", "फ़ासले"),
+    _hi_word("फासला", "फ़ासला"),
+    _hi_word("फैसला", "फ़ैसला"),
+    _hi_word("फरेब", "फ़रेब"),
+    _hi_word("वफा", "वफ़ा"),
+    _hi_word("बेवफा", "बेवफ़ा"),
+    _hi_word("बेवफाई", "बेवफ़ाई"),
+    _hi_word("उल्फत", "उल्फ़त"),
+    _hi_word("जुबां|जुबाँ", "ज़ुबाँ"),
+    _hi_word("जुबान", "ज़ुबान"),
+    _hi_word("जुल्फ", "ज़ुल्फ़"),
+    _hi_word("जुल्फें", "ज़ुल्फ़ें"),
+    _hi_word("जुल्फ़", "ज़ुल्फ़"),
+    _hi_word("जुल्फ़ें", "ज़ुल्फ़ें"),
+    _hi_word("ख्वाब", "ख़्वाब"),
+    _hi_word("ख्वाबों", "ख़्वाबों"),
+    _hi_word("ख्वाहिश", "ख़्वाहिश"),
+    _hi_word("ख्वाहिशें", "ख़्वाहिशें"),
+    _hi_word("खयाल|ख्याल", "ख़याल"),
+    _hi_word("खयालों|ख्यालों", "ख़यालों"),
+    _hi_word("खत", "ख़त"),
+    _hi_word("खता", "ख़ता"),
+    _hi_word("खाक", "ख़ाक"),
+    _hi_word("खास", "ख़ास"),
+    _hi_word("खबर", "ख़बर"),
+    _hi_word("खूब", "ख़ूब"),
+    _hi_word("खूबसूरत", "ख़ूबसूरत"),
+    _hi_word("तल्ख", "तल्ख़"),
+    _hi_word("रुख", "रुख़"),
+    _hi_word("सुखन", "सुख़न"),
+    _hi_word("गजल|ग़जल", "ग़ज़ल"),
+    _hi_word("गजलें|ग़जलें", "ग़ज़लें"),
+    _hi_word("गैर", "ग़ैर"),
+    _hi_word("गलत", "ग़लत"),
+    _hi_word("गरीब", "ग़रीब"),
+    _hi_word("गालिब", "ग़ालिब"),
+    _hi_word("इंतजार|इन्तजार", "इंतज़ार"),
+    _hi_word("मुन्तजिर|मुन्तज़िर|मुंतजिर", "मुंतज़िर"),
+    _hi_word("जरूर", "ज़रूर"),
+    _hi_word("जरूरत|जरुरत", "ज़रूरत"),
+    _hi_word("जरूरी|जरुरी", "ज़रूरी"),
+    _hi_word("फिक्र", "फ़िक्र"),
+    _hi_word("फर्ज", "फ़र्ज़"),
+    _hi_word("अफसोस", "अफ़सोस"),
+    _hi_word("अफसाना", "अफ़साना"),
+    _hi_word("काफिर", "काफ़िर"),
+    _hi_word("मुसाफिर", "मुसाफ़िर"),
+    _hi_word("सफर", "सफ़र"),
+    _hi_word("आफत", "आफ़त"),
+    _hi_word("तारीफ", "तारीफ़"),
+    _hi_word("तरफ", "तरफ़"),
+    _hi_word("साफ", "साफ़"),
+    _hi_word("माफ", "माफ़"),
+    _hi_word("शफक|शफ़क|शफक़", "शफ़क़"),
+    _hi_word("तकदीर", "तक़दीर"),
+    _hi_word("किस्मत", "क़िस्मत"),
+    _hi_word("करीब", "क़रीब"),
+    _hi_word("कदम", "क़दम"),
+    _hi_word("कसम", "क़सम"),
+    _hi_word("कयामत", "क़यामत"),
+    _hi_word("हक", "हक़"),
+    _hi_word("हकीकत|हक़ीकत|हकीक़त", "हक़ीक़त"),
+    _hi_word("मौका", "मौक़ा"),
+    _hi_word("शौक", "शौक़"),
+    _hi_word("आशिक", "आशिक़"),
+    _hi_word("सिर्फ", "सिर्फ़"),
+    _hi_word("कदर", "क़द्र"),
+    _hi_word("जिक्र", "ज़िक्र"),
+    _hi_word("नब्ज", "नब्ज़"),
+    _hi_word("अल्फाज|अल्फाज़", "अल्फ़ाज़"),
+    _hi_word("आवाज", "आवाज़"),
+    _hi_word("अंदाज", "अंदाज़"),
+    _hi_word("आजाद", "आज़ाद"),
+    _hi_word("आजादी", "आज़ादी"),
+    _hi_word("तहजीब", "तहज़ीब"),
+    _hi_word("हजार|हजारों", "हज़ार"),
+    _hi_word("रोज", "रोज़"),
+)
+
+# Mis-typed epenthetic-vowel Urdu sakin clusters ONLY (native Hindi untouched)
+_EDGE_HI_SAKIN_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
+    _hi_word("जखम|ज़खम|जख्म|जख़्म", "ज़ख़्म"),
+    _hi_word("जखमों|ज़खमों|जख्मों", "ज़ख़्मों"),
+    _hi_word("लफज|लफ़ज|लफ्ज|लफ़्ज|लफ्ज़", "लफ़्ज़"),
+    _hi_word("लफजों|लफ़जों|लफ्जों|लफ़्जों|लफ्ज़ों", "लफ़्ज़ों"),
+    _hi_word("नजम|नज़म|नज्म", "नज़्म"),
+    _hi_word("नजमों|नज़मों|नज्मों", "नज़्मों"),
+    _hi_word("बजम|बज़म|बज्म", "बज़्म"),
+    _hi_word("बजमों|बज़मों|बज्मों", "बज़्मों"),
+)
+
+# Soft Hindustani अह -> एह glide (Natural ghazal diction, no stiff Sanskritic 'a-ha')
+_EDGE_HI_AH_TO_EH_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
+    _hi_word("महफ़िल|महफिल", "मेहफ़िल"),
+    _hi_word("महफ़िलें|महफिलें", "मेहफ़िलें"),
+    _hi_word("महफ़िलों|महफिलों", "मेहफ़िलों"),
+    _hi_word("महफ़िले|महफिले", "मेहफ़िले"),
+    _hi_word("महसूस", "मेहसूस"),
+    _hi_word("महबूब", "मेहबूब"),
+    _hi_word("महबूबा", "मेहबूबा"),
+    _hi_word("महबूबों", "मेहबूबों"),
+    _hi_word("महताब", "मेहताब"),
+    _hi_word("महक", "मेहक"),
+    _hi_word("महकी", "मेहकी"),
+    _hi_word("महके", "मेहके"),
+    _hi_word("महका", "मेहका"),
+    _hi_word("महकना", "मेहकना"),
+    _hi_word("महकती", "मेहकती"),
+    _hi_word("महकते", "मेहकते"),
+    _hi_word("महकता", "मेहकता"),
+    _hi_word("रहमत", "रेहमत"),
+    _hi_word("रहमतें", "रेहमतें"),
+    _hi_word("रहमतों", "रेहमतों"),
+    _hi_word("रहबर", "रेहबर"),
+    _hi_word("रहबरी", "रेहबरी"),
+    _hi_word("बहतर", "बेहतर"),
+    _hi_word("बहतरीन", "बेहतरीन"),
+    _hi_word("शहर", "शेहर"),
+    _hi_word("शहरों", "शेहरों"),
+    _hi_word("ज़हर|जहर", "ज़ेहर"),
+    _hi_word("ज़हरीला|जहरीला", "ज़ेहरीला"),
+    _hi_word("क़हर|कहर", "क़ेहर"),
+    _hi_word("सहर", "सेहर"),
+    _hi_word("तहरीर", "तेहरीर"),
+    _hi_word("तहरीरें", "तेहरीरें"),
+    _hi_word("तहरीरों", "तेहरीरों"),
+    _hi_word("महमान|मेहमान", "मेहमान"),
+    _hi_word("महमानों|मेहमानों", "मेहमानों"),
+    _hi_word("तहज़ीब", "तेहज़ीब"),
+    _hi_word("तहज़ीबों", "तेहज़ीबों"),
+    _hi_word("महरबान", "मेहरबान"),
+    _hi_word("महरबाँ|महरबां|मेहरबां", "मेहरबाँ"),
+    _hi_word("अहसास", "एहसास"),
+    _hi_word("अहसासों", "एहसासों"),
+    _hi_word("शहज़ादा|शहजादा", "शेहज़ादा"),
+)
+
+# Soft Noon-e-Ghunna (ँ) restoration on ghazal words & feminine plurals (-ियाँ)
+_EDGE_HI_NOON_GHUNNA_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
+    _hi_word("जहां", "जहाँ"),
+    _hi_word("कहां", "कहाँ"),
+    _hi_word("यहां", "यहाँ"),
+    _hi_word("वहां", "वहाँ"),
+    _hi_word("बयां", "बयाँ"),
+    _hi_word("आसमां", "आसमाँ"),
+    _hi_word("कारवां", "कारवाँ"),
+    _hi_word("दास्तां", "दास्ताँ"),
+    _hi_word("ज़ुबां|जुबां", "ज़ुबाँ"),
+    _hi_word("ख़ामोशियां|खामोशियां", "ख़ामोशियाँ"),
+    _hi_word("तन्हाइयां", "तन्हाइयाँ"),
+    _hi_word("निहां", "निहाँ"),
+    _hi_word("धुआं", "धुआँ"),
+    _hi_word("रोवां", "रोवाँ"),
+    _hi_word("जवां", "जवाँ"),
+    _hi_word("रवां", "रवाँ"),
+    _hi_word("समां", "समाँ"),
+    _hi_word("निशां", "निशाँ"),
+    _hi_word("दरमियां", "दरमियाँ"),
+    _hi_word("गुलसितां", "गुलसिताँ"),
+    _hi_word("कहकशां", "कहकशाँ"),
+    _hi_word("दुनियां", "दुनियाँ"),
+    _hi_word("आंखे|आंखें", "आँखें"),
+    _hi_word("आंखो|आंखों", "आँखों"),
+    _hi_word("आंख", "आँख"),
+    _hi_word("सांसे|सांसें", "साँसें"),
+    _hi_word("सांसो|सांसों", "साँसों"),
+    _hi_word("चांद", "चाँद"),
+    _hi_word("यादे", "यादें"),
+    _hi_word("बाते", "बातें"),
+    _hi_word("राते", "रातें"),
+    _hi_word("हूँ|हुँ", "हूँ"),
+)
+_HI_FEM_PLURAL_GHUNNA_RE = re.compile(r"([\u0905-\u0939\u093c][\u093f\u0907]?य\u093e)\u0902(?![\u0900-\u097F])")
+_HI_FEM_VOWEL_GHUNNA_RE = re.compile(r"([\u0907][\u092f][\u093e])\u0902(?![\u0900-\u097F])")
+
+# Izafat (-ए-) & Wao-e-Atf (-ओ-) compound gliding
+_RE_IZAFAT_RAAZ_EDGE = re.compile(r"(?<![\u0900-\u097F])राज(?=\s*[-–—]+\s*ए\s*[-–—]+)")
+_RE_WAO_CONSONANT = re.compile(
+    r"([\u0915-\u0939](?:\u093c)?)\u094d?\s*[-–—]+\s*ओ\s*[-–—]+\s*([^\s,।?!…]+)"
+)
+_RE_WAO_VOWEL = re.compile(
+    r"([\u093e-\u094c\u0905-\u0914][\u0901\u0902]?)\s*[-–—]+\s*ओ\s*[-–—]+\s*([^\s,।?!…]+)"
+)
+_RE_IZAFAT_VOWEL = re.compile(
+    r"([\u093e\u093f\u0940\u0941\u0942\u0947\u0948\u094b\u094c\u0905-\u0914][\u0901\u0902]?)\s*[-–—]+\s*ए\s*[-–—]+\s*([^\s,।?!…]+)"
+)
+_RE_IZAFAT_CONSONANT = re.compile(
+    r"([\u0915-\u0939](?:\u093c)?)\u094d?\s*[-–—]+\s*ए\s*[-–—]+\s*([^\s,।?!…]+)"
+)
+
+
+def _shield_terms(text: str, terms: List[str], tag: str = "\uE0D0") -> Tuple[str, List[Tuple[str, str]]]:
+    shields: List[Tuple[str, str]] = []
+    if not text or not terms:
+        return text, shields
+    uniq = sorted({unicodedata.normalize("NFC", str(t).strip()) for t in terms if str(t or "").strip()}, key=len, reverse=True)
+    out = text
+    for term in uniq:
+        pat = re.compile(r"(?<![\u0900-\u097F\u0600-\u06FF\w])" + re.escape(term) + r"(?![\u0900-\u097F\u0600-\u06FF\w])")
+        if pat.search(out):
+            ph = f"{tag}{chr(0xE120 + len(shields))}\uE0D1"
+            shields.append((ph, term))
+            out = pat.sub(lambda _m, s=ph: s, out)
+    return out, shields
+
+
+def _unshield_terms(text: str, shields: List[Tuple[str, str]]) -> str:
+    out = text
+    for ph, orig in shields:
+        out = out.replace(ph, orig)
+    return out
+
+
+def apply_hindi_ghazal_diction_layer(
+    text: str,
+    *,
+    protected_terms: Optional[List[str]] = None,
+) -> str:
+    """
+    Upgrades Devanagari ghazal text strictly for `edge-tts` `hi-IN-*` synthesis.
+    Never mutates visible text, Chirp 3, Azure F0, or shared `reader_accent` lexicons.
+    """
+    if not text or not text.strip():
+        return text
+
+    norm, shields = _shield_terms(unicodedata.normalize("NFC", text), list(protected_terms or []), tag="\uE0D0")
+    norm = normalize_devanagari_nfc(norm)
+
+    # 1. Remove stiff artificial halants from earlier steps on neutral Hindi words
+    for pat, repl in _CLEAN_UPSTREAM_HALANTS:
+        norm = pat.sub(repl, norm)
+
+    # 2. Disambiguate राज-ए-... -> राज़-ए-... cleanly & auto-nuqta ghazal lexicon
+    norm = _RE_IZAFAT_RAAZ_EDGE.sub("राज़", norm)
+    for pat, repl in _EDGE_HI_NUQTA_RULES:
+        norm = pat.sub(repl, norm)
+
+    # 3. Neutral-safe Urdu sakin clusters (only mistyped epenthetic clusters)
+    for pat, repl in _EDGE_HI_SAKIN_RULES:
+        norm = pat.sub(repl, norm)
+
+    # 4. Izafat (-ए-) & Wao-e-Atf (-ओ-) gliding (chained compounds supported)
+    for _ in range(3):
+        prev = norm
+        norm = _RE_WAO_CONSONANT.sub(r"\1ो \2", norm)
+        norm = _RE_WAO_VOWEL.sub(r"\1ओ \2", norm)
+        norm = _RE_IZAFAT_VOWEL.sub(r"\1ये \2", norm)
+        norm = _RE_IZAFAT_CONSONANT.sub(r"\1े \2", norm)
+        if norm == prev:
+            break
+
+    # 5. Soft Hindustani अह -> एह glide
+    for pat, repl in _EDGE_HI_AH_TO_EH_RULES:
+        norm = pat.sub(repl, norm)
+
+    # 6. Soft Noon-e-Ghunna (ँ) restoration
+    for pat, repl in _EDGE_HI_NOON_GHUNNA_RULES:
+        norm = pat.sub(repl, norm)
+    norm = _HI_FEM_PLURAL_GHUNNA_RE.sub(r"\1ँ", norm)
+    norm = _HI_FEM_VOWEL_GHUNNA_RE.sub(r"\1ँ", norm)
+
+    norm = _unshield_terms(norm, shields)
+    return normalize_devanagari_nfc(norm)
+
+
+# ---------------------------------------------------------------------------
+# Locale-Specific Hinglish / Urdu / Devanagari Helpers (`edge-tts` Only)
+# ---------------------------------------------------------------------------
+_HINGLISH_GHAZAL_HI_MAP: Dict[str, str] = {
+    "khamoshi": "ख़ामोशी",
+    "khamosh": "ख़ामोश",
+    "khamoshiyan": "ख़ामोशियाँ",
+    "khamoshiyaan": "ख़ामोशियाँ",
+    "waqt": "वक़्त",
+    "vakt": "वक़्त",
+    "ishq": "इश्क़",
+    "mehfil": "मेहफ़िल",
+    "mehfile": "मेहफ़िले",
+    "mehfilon": "मेहफ़िलों",
+    "ghuroor": "ग़ुरूर",
+    "guroor": "ग़ुरूर",
+    "gham": "ग़म",
+    "gam": "ग़म",
+    "ghazal": "ग़ज़ल",
+    "gazal": "ग़ज़ल",
+    "zindagi": "ज़िंदगी",
+    "zindgi": "ज़िंदगी",
+    "zamana": "ज़माना",
+    "zamaana": "ज़माना",
+    "nazar": "नज़र",
+    "farq": "फ़र्क़",
+    "fark": "फ़र्क़",
+    "khuda": "ख़ुदा",
+    "qarz": "क़र्ज़",
+    "karz": "क़र्ज़",
+    "marz": "मर्ज़",
+    "arz": "अर्ज़",
+    "shakhs": "शख़्स",
+    "furqat": "फ़ुर्क़त",
+    "fursat": "फ़ुर्सत",
+    "mehsoos": "मेहसूस",
+    "mehboob": "मेहबूब",
+    "mehtab": "मेहताब",
+    "mehak": "मेहक",
+    "rehmat": "रेहमत",
+    "rehbar": "रेहबर",
+    "behtar": "बेहतर",
+    "sehar": "सेहर",
+    "sahar": "सेहर",
+    "tehreer": "तेहरीर",
+    "zahar": "ज़ेहर",
+    "zeher": "ज़ेहर",
+    "qahar": "क़ेहर",
+    "zakhm": "ज़ख़्म",
+    "lafz": "लफ़्ज़",
+    "nazm": "नज़्म",
+    "bazm": "बज़्म",
+    "bayaan": "बयाँ",
+    "bayan": "बयाँ",
+    "aasmaan": "आसमाँ",
+    "aasman": "आसमाँ",
+    "kaarwaan": "कारवाँ",
+    "karwan": "कारवाँ",
+    "daastaan": "दास्ताँ",
+    "dastaan": "दास्ताँ",
+    "zubaan": "ज़ुबाँ",
+    "zuban": "ज़ुबाँ",
+    "tanhaiyan": "तन्हाइयाँ",
+    "tanhaiyaan": "तन्हाइयाँ",
+}
+
+_HINGLISH_GHAZAL_UR_MAP: Dict[str, str] = {
+    "khamoshi": "خاموشی",
+    "khamosh": "خاموش",
+    "waqt": "وقت",
+    "vakt": "وقت",
+    "ishq": "عشق",
+    "mehfil": "محفل",
+    "ghuroor": "غرور",
+    "guroor": "غرور",
+    "gham": "غم",
+    "gam": "غم",
+    "ghazal": "غزل",
+    "zindagi": "زندگی",
+    "zamana": "زمانہ",
+    "zamaana": "زمانہ",
+    "nazar": "نظر",
+    "khuda": "خدا",
+    "furqat": "فرقت",
+    "fursat": "فرصت",
+    "mehboob": "محبوب",
+    "mehtab": "مہتاب",
+    "rehmat": "رحمت",
+    "rehbar": "رہبر",
+    "shab": "شب",
+    "roz": "روز",
+    "dard": "درد",
+    "dil": "دل",
+    "wafa": "وفا",
+    "sada": "صدا",
+    "yaar": "یار",
+    "zakhm": "زخم",
+    "lafz": "لفظ",
+    "nazm": "نظم",
+    "bazm": "بزم",
+    "sukoon": "سکون",
+    "mohabbat": "محبت",
+}
+
+_DEV_GLIDED_TO_URDU: Dict[str, str] = {
+    "मेहफ़िल": "محفل",
+    "मेहफ़िलें": "محفلیں",
+    "मेहफ़िलों": "محفلوں",
+    "मेहफ़िले": "محفلِ",
+    "महफ़िल": "محفل",
+    "महफिल": "محفل",
+    "मेहसूस": "محسوس",
+    "मेहबूब": "محبوب",
+    "मेहताब": "مہتاب",
+    "मेहक": "مہک",
+    "रेहमत": "رحمت",
+    "रेहबर": "رہبر",
+    "बेहतर": "بہتر",
+    "शेहर": "شہر",
+    "शहर": "شہر",
+    "ज़ेहर": "زہر",
+    "क़ेहर": "قہر",
+    "सेहर": "سحر",
+    "तेहरीर": "تحریر",
+    "ख़ामोशी": "خاموشی",
+    "ख़ामोश": "خاموش",
+    "ख़ामोशियाँ": "خاموشیاں",
+    "वक़्त": "وقت",
+    "इश्क़": "عشق",
+    "ग़ुरूर": "غرور",
+    "ग़ज़ल": "غزل",
+    "ग़म": "غم",
+    "फ़ुर्क़त": "فرقت",
+    "फ़र्क़": "فرق",
+    "ख़ुदा": "خدا",
+    "क़र्ज़": "قرض",
+    "मर्ज़": "مرض",
+    "अर्ज़": "عرض",
+    "शख़्स": "شخص",
+    "ज़माना": "زمانہ",
+    "ज़िंदगी": "زندگی",
+    "नज़र": "نظر",
+    "ज़ख़्म": "زخم",
+    "लफ़्ज़": "لفظ",
+    "नज़्म": "نظم",
+    "बज़्म": "بزم",
+    "बयाँ": "بیاں",
+    "आसमाँ": "آسماں",
+    "कारवाँ": "کارواں",
+    "दास्ताँ": "داستاں",
+    "ज़ुबाँ": "زباں",
+    "तन्हाइयाँ": "تنہائیاں",
+    "दर्दे": "دردِ",
+    "शामे": "شامِ",
+    "राज़े": "رازِ",
+    "सदाये": "صدائے",
+    "वफ़ाये": "وفائے",
+    "ख़ुदाये": "خدائے",
+    "शबो": "شب و",
+    "दिलो": "دل و",
+    "हुस्नो": "حسن و",
+    "ग़मो": "غم و",
+}
+
+_GHAZAL_DEV_TO_EN_LATIN: Dict[str, str] = {
+    "मेहफ़िल": "mehfil",
+    "महफ़िल": "mehfil",
+    "महफिल": "mehfil",
+    "मेहफ़िलें": "mehfilein",
+    "मेहफ़िलों": "mehfilon",
+    "ख़ामोशी": "khaamoshi",
+    "खामोशी": "khaamoshi",
+    "ख़ामोश": "khaamosh",
+    "वक़्त": "waqt",
+    "वक्त": "waqt",
+    "इश्क़": "ishq",
+    "इश्क": "ishq",
+    "ग़ुरूर": "ghuroor",
+    "गुरूर": "ghuroor",
+    "ग़ज़ल": "ghazal",
+    "ग़म": "gham",
+    "फ़ुर्क़त": "furqat",
+    "फ़र्क़": "farq",
+    "ख़ुदा": "khudaa",
+    "क़र्ज़": "qarz",
+    "मर्ज़": "marz",
+    "अर्ज़": "arz",
+    "शख़्स": "shakhs",
+    "ज़माना": "zamaanaa",
+    "ज़माने": "zamaane",
+    "ज़िंदगी": "zindagi",
+    "नज़र": "nazar",
+    "मेहसूस": "mehsoos",
+    "मेहबूब": "mehboob",
+    "मेहताब": "mehtaab",
+    "मेहक": "mehak",
+    "रेहमत": "rehmat",
+    "रेहबर": "rehbar",
+    "बेहतर": "behtar",
+    "शेहर": "shehar",
+    "ज़ेहर": "zeher",
+    "क़ेहर": "qehar",
+    "सेहर": "sehar",
+    "तेहरीर": "tehreer",
+    "ज़ख़्म": "zakhm",
+    "लफ़्ज़": "lafz",
+    "नज़्म": "nazm",
+    "बज़्म": "bazm",
+    "बयाँ": "bayaan",
+    "आसमाँ": "aasmaan",
+    "कारवाँ": "kaarwaan",
+    "दास्ताँ": "daastaan",
+    "ज़ुबाँ": "zubaan",
+    "ख़ामोशियाँ": "khaamoshiyaan",
+    "तन्हाइयाँ": "tanhaiyaan",
+    "सुकून": "sukoon",
+    "मोहब्बत": "mohabbat",
+}
+
+_GHAZAL_LATIN_POLISH: Dict[str, str] = {
+    "khamoshi": "khaamoshi",
+    "khamosh": "khaamosh",
+    "waqt": "waqt",
+    "ishq": "ishq",
+    "mehfil": "mehfil",
+    "ghuroor": "ghuroor",
+    "guroor": "ghuroor",
+    "gham": "gham",
+    "ghazal": "ghazal",
+    "zindagi": "zindagi",
+    "zamana": "zamaanaa",
+    "zamaana": "zamaanaa",
+    "intezaar": "intezaar",
+    "intezar": "intezaar",
+    "nazar": "nazar",
+    "furqat": "furqat",
+    "fursat": "fursat",
+    "khuda": "khudaa",
+    "qarz": "qarz",
+    "marz": "marz",
+    "arz": "arz",
+    "shakhs": "shakhs",
+    "bayaan": "bayaan",
+    "bayan": "bayaan",
+    "aasmaan": "aasmaan",
+    "kaarwaan": "kaarwaan",
+    "daastaan": "daastaan",
+    "zubaan": "zubaan",
+}
+
+
+def _shield_english_words(text: str) -> Tuple[str, List[Tuple[str, str]]]:
+    shields: List[Tuple[str, str]] = []
+    if not text:
+        return text, shields
+
+    def _repl(m: re.Match) -> str:
+        w = m.group(0)
+        if not is_protected_english_word(w):
+            return w
+        ph = f"\uE0D4{chr(0xE140 + len(shields))}\uE0D5"
+        shields.append((ph, w))
+        return ph
+
+    out = re.sub(r"\b[A-Za-z]+\b", _repl, text)
+    return out, shields
+
+
+def _convert_hinglish_tokens_hi(text: str) -> str:
+    """Converts Latin Hinglish words to ghazal Devanagari while shielding exact English words."""
+    if not _LATIN_WORD_RE.search(text):
+        return text
+
+    from backend.hinglish_master_vocab import HINGLISH_COMPOUNDS, MASTER_HINGLISH_VOCAB, phonetic_transliterate_word
+
+    protected_txt, en_shields = _shield_english_words(text)
+
+    # First apply curated ghazal compounds
+    out = protected_txt
+    for pattern, replacement in HINGLISH_COMPOUNDS:
+        out = re.sub(pattern, replacement, out, flags=re.IGNORECASE)
+
+    def _tok_to_hi(m: re.Match) -> str:
+        tok = m.group(0)
+        low = tok.lower()
+        if low in _HINGLISH_GHAZAL_HI_MAP:
+            return _HINGLISH_GHAZAL_HI_MAP[low]
+        if low in MASTER_HINGLISH_VOCAB:
+            return MASTER_HINGLISH_VOCAB[low]
+        return phonetic_transliterate_word(low)
+
+    out = re.sub(r"\b[A-Za-z]+\b", _tok_to_hi, out)
+    out = _unshield_terms(out, en_shields)
+    return out
+
+
+def _prepare_urdu_edge_tts(text: str, *, content_mode: str = "poem") -> str:
+    """
+    Urdu (`ur-PK-*` / `ur-IN-*`) spoken preparation for `edge-tts`:
+      - Preserves verified aerab (َ ِ ُ ّ ْ) and zer-e-izafat (دَرْدِ دِل)
+      - Converts any Hinglish/Devanagari tokens cleanly to Urdu script
+      - Enforces Urdu punctuation (،, ۔, ؟) & 0 Devanagari
+    """
+    s = unicodedata.normalize("NFC", str(text or ""))
+    # Normalize Arabic glyphs to standard Urdu while preserving ALL aerab diacritics
+    for src_ch, dst_ch in (
+        ("ك", "ک"),
+        ("ي", "ی"),
+        ("ى", "ی"),
+        ("ة", "ہ"),
+        ("ه", "ہ"),
+        ("أ", "ا"),
+        ("إ", "ا"),
+        ("\u0640", ""),
+    ):
+        s = s.replace(src_ch, dst_ch)
+
+    # Map Hinglish Latin tokens -> Urdu script (protecting genuine English if any, though sanitizer guards cross-script)
+    if _LATIN_WORD_RE.search(s):
+        def _lat_to_ur(m: re.Match) -> str:
+            tok = m.group(0)
+            low = tok.lower()
+            if low in _HINGLISH_GHAZAL_UR_MAP:
+                return _HINGLISH_GHAZAL_UR_MAP[low]
+            try:
+                from backend.hinglish_master_vocab import MASTER_HINGLISH_VOCAB, phonetic_transliterate_word
+                from backend.processor import devanagari_to_urdu_script
+                dev = MASTER_HINGLISH_VOCAB.get(low) or phonetic_transliterate_word(low)
+                if dev in _DEV_GLIDED_TO_URDU:
+                    return _DEV_GLIDED_TO_URDU[dev]
+                return devanagari_to_urdu_script(dev)
+            except Exception:
+                return tok
+
+        s = re.sub(r"\b[A-Za-z]+\b", _lat_to_ur, s)
+
+    # Convert any Devanagari tokens -> Urdu script (glided ghazal map -> URDU_POETIC_DICTIONARY -> morphological)
+    if _DEV_BLOCK_RE.search(s):
+        from backend.processor import URDU_POETIC_DICTIONARY, devanagari_to_urdu_script
+        from backend.phonetic_trainer import URDU_COMPILER_EXTRA
+
+        combined = {**URDU_POETIC_DICTIONARY, **URDU_COMPILER_EXTRA, **_DEV_GLIDED_TO_URDU}
+        for k in sorted(combined.keys(), key=len, reverse=True):
+            pat = re.compile(rf"(?<![\u0900-\u097F\w]){re.escape(k)}(?![\u0900-\u097F\w])")
+            s = pat.sub(combined[k], s)
+        if _DEV_BLOCK_RE.search(s):
+            s = devanagari_to_urdu_script(s)
+
+    # Urdu punctuation polish
+    s = s.replace("।", "۔").replace("॥", "۔").replace(",", "،").replace("?", "؟").replace(";", "؛")
+    s = re.sub(r"(?<!\.)\.(?!\.)", "۔", s)
+    s = re.sub(r"۔{2,}", "۔", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    if content_mode != "word" and s and not re.search(r"[۔؟!\.\…]$", s):
+        s = re.sub(r"[،؛:\-–—]+$", "", s).strip()
+        if s:
+            s = f"{s}۔"
+    return unicodedata.normalize("NFC", s)
+
+
+def _prepare_english_hinglish_edge_tts(text: str, *, content_mode: str = "poem") -> str:
+    """
+    English / Hinglish (`en-IN-*` / `en-*`) spoken preparation for `edge-tts`:
+      - Shields exact English words FIRST (`pronunciation`, `rhythm`, `chaos`, `solitude`, ...)
+      - Converts any Devanagari / Urdu tokens -> clean phonetic Latin
+      - Polishes recognized Hinglish tokens without hijacking English words
+      - Guarantees 0 Devanagari & 0 Perso-Arabic
+    """
+    s, en_shields = _shield_english_words(unicodedata.normalize("NFC", str(text or "")))
+
+    if _URDU_BLOCK_RE.search(s):
+        try:
+            from backend.jay_scripts import urdu_to_jay_devanagari
+            s = urdu_to_jay_devanagari(s)
+        except Exception:
+            s = _URDU_BLOCK_RE.sub("", s)
+
+    if _DEV_BLOCK_RE.search(s):
+        s = normalize_devanagari_nfc(s)
+        for k in sorted(_GHAZAL_DEV_TO_EN_LATIN.keys(), key=len, reverse=True):
+            pat = re.compile(rf"(?<![\u0900-\u097F\w]){re.escape(k)}(?![\u0900-\u097F\w])")
+            s = pat.sub(_GHAZAL_DEV_TO_EN_LATIN[k], s)
+        if _DEV_BLOCK_RE.search(s):
+            from backend.phonetic_trainer import compile_en_in_indian_romanizer
+            s = compile_en_in_indian_romanizer(s)
+
+    def _polish_hinglish_tok(m: re.Match) -> str:
+        tok = m.group(0)
+        low = tok.lower()
+        if low in _GHAZAL_LATIN_POLISH:
+            return _GHAZAL_LATIN_POLISH[low]
+        return tok
+
+    s = re.sub(r"\b[A-Za-z]+\b", _polish_hinglish_tok, s)
+    s = _unshield_terms(s, en_shields)
+    s = s.replace("।", ".").replace("॥", ".").replace("۔", ".").replace("،", ",").replace("؟", "?").replace("؛", ";")
+    s = re.sub(r"\s+", " ", s).strip()
+    if content_mode != "word" and s and not re.search(r"[\.\?!…]$", s):
+        s = re.sub(r"[,;:\-–—]+$", "", s).strip()
+        if s:
+            s = f"{s}."
+    return s
+
+
+def _shape_hindi_misra_cadence(text: str, *, content_mode: str = "poem", is_misra_e_sani: bool = False) -> str:
+    """
+    Applies clean poetic cadence punctuation on spoken Hindi misras:
+      - Normalizes ASCII periods to Indic danda (`।`)
+      - Adds subtle breath comma on long unbroken lines (>= 8 words) before safe clause pivots
+      - Closes unpunctuated lines cleanly with `।` so qafiya & radif land gracefully
+    """
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not s or content_mode == "word":
+        return s
+
+    s = re.sub(r"॥+", "।", s)
+    s = re.sub(r"।{2,}", "।", s)
+    s = re.sub(r"(?<!\.)\.(?!\.)\s*$", "।", s)
+    s = re.sub(r"(?<!\.)\.(?!\.)\s+(?=[\u0900-\u097F])", "। ", s)
+
+    # Gentle internal caesura comma on long unbroken lines without punctuation
+    if not re.search(r"[,;—–…:]|\.{2,}", s):
+        from backend.reader_accent import _BOUND_AFTER, _BOUND_BEFORE, _PIVOT_AFTER
+
+        _COMMA_BEFORE_CONJ = {"और", "पर", "लेकिन", "मगर", "क्योंकि", "जबकि", "परंतु"}
+        words = s.split(" ")
+        if len(words) >= 8:
+            split_idx = None
+            for idx in range(2, len(words) - 1):
+                cur_c = words[idx].strip("।.,!?…").lower()
+                nxt_c = words[idx + 1].strip("।.,!?…").lower()
+                if cur_c in _COMMA_BEFORE_CONJ and idx >= 2:
+                    prev_c = words[idx - 1].strip("।.,!?…").lower()
+                    if prev_c not in _BOUND_AFTER:
+                        split_idx = idx - 1
+                        break
+                elif cur_c in _PIVOT_AFTER and nxt_c not in _BOUND_BEFORE:
+                    split_idx = idx
+                    break
+            if split_idx is None and len(words) >= 11:
+                mid = len(words) // 2
+                for off in (0, -1, 1, -2, 2):
+                    pos = mid + off
+                    if 2 <= pos < len(words) - 1:
+                        cur_c = words[pos].strip("।.,!?…").lower()
+                        nxt_c = words[pos + 1].strip("।.,!?…").lower()
+                        if cur_c not in _BOUND_AFTER and nxt_c not in _BOUND_BEFORE:
+                            split_idx = pos
+                            break
+            if split_idx is not None and not words[split_idx].endswith(","):
+                words[split_idx] = words[split_idx] + ","
+                s = " ".join(words)
+
+    if not re.search(r"[।\.\?!…]$", s):
+        s = re.sub(r"[,;:\-–—]+$", "", s).strip()
+        if s:
+            s = f"{s}।"
+    return s
+
+
+def prepare_edge_tts_spoken_text(
+    text: str,
+    *,
+    voice: str,
+    voice_meta: Optional[Dict[str, Any]] = None,
+    lexicon_entries: Optional[List[Dict[str, Any]]] = None,
+    protected_terms: Optional[List[str]] = None,
+    content_mode: str = "poem",
+    is_misra_e_sani: bool = False,
+    source_text: Optional[str] = None,
+) -> Tuple[str, List[Dict[str, str]]]:
+    """
+    Full `edge-tts`-only 4-language pronunciation & ghazal diction pipeline:
+      1. Runs Priority 1 overrides (`pronunciation_store` + caller lexicon + locked rules)
+      2. Routes strictly by active `edge-tts` voice locale (`hi-IN`, `ur-PK`/`ur-IN`, `en-IN`/`en-*`)
+      3. Applies locale-matched diction & English word protection
+      4. Enforces hard `sanitize_edge_tts_text` contract (0 SSML, 0 IPA, <= 1 hyphen, 0 cross-script bleed)
+    """
+    raw = unicodedata.normalize("NFC", re.sub(r"[\u200b\ufeff]", "", str(text or ""))).strip()
+    if not raw:
+        return raw, []
+
+    v_str = str(voice or "").strip()
+    loc_str = str((voice_meta or {}).get("locale") or "").strip()
+    if v_str.startswith("ur-") or (not v_str and loc_str.startswith("ur-")):
+        target_loc = "ur-PK"
+    elif v_str.startswith("en-") or (not v_str and loc_str.startswith("en-")):
+        target_loc = "en-IN"
+    else:
+        target_loc = "hi-IN"
+
+    # Step 1: Priority 1 — user/owner pronunciation_store + caller lexicon + engine-scoped overrides
+    applied_rules: List[Dict[str, str]] = []
+    user_shield_terms: List[str] = list(protected_terms or [])
+    work_txt = raw
+    try:
+        from backend.pronunciation_store import apply_store_for_provider
+
+        vid_for_store = str((voice_meta or {}).get("id") or v_str or "hi-IN-MadhurNeural")
+        store_res = apply_store_for_provider(
+            raw,
+            locale=target_loc,
+            provider="edge-tts",
+            voice_id=vid_for_store,
+            lexicon_entries=lexicon_entries,
+            voice_meta=voice_meta,
+            include_curated_defaults=True,
+        )
+        candidate_plain = str(store_res.get("plain_text") or "").strip()
+        if candidate_plain:
+            work_txt = candidate_plain
+        for r in (store_res.get("applied_rules") or []):
+            src = str(r.get("source") or "")
+            spoken_val = str(r.get("spoken") or "").strip()
+            disp_val = str(r.get("display") or "").strip()
+            if spoken_val or disp_val:
+                applied_rules.append({"word": disp_val or spoken_val, "spoken": spoken_val or disp_val})
+            # Shield explicit user/owner overrides & non-seed locked entries so ghazal auto-rules respect them
+            if spoken_val and not src.startswith("seed_"):
+                user_shield_terms.append(spoken_val)
+    except Exception:
+        pass
+
+    cm = str(content_mode or "poem").strip().lower()
+    work_txt, user_shields = _shield_terms(work_txt, user_shield_terms, tag="\uE0D8")
+
+    # Step 2: Locale-matched compilation & ghazal diction
+    if target_loc.startswith("ur-"):
+        out = _prepare_urdu_edge_tts(work_txt, content_mode=cm)
+        out = _unshield_terms(out, user_shields)
+    elif target_loc.startswith("en-"):
+        out = _prepare_english_hinglish_edge_tts(work_txt, content_mode=cm)
+        out = _unshield_terms(out, user_shields)
+    else:
+        # Hindi (hi-IN-*): keep English words safe, map Urdu/Hinglish -> Devanagari, apply Ghazal Diction
+        hi_buf, en_shields = _shield_english_words(work_txt)
+        if _URDU_BLOCK_RE.search(hi_buf):
+            try:
+                from backend.jay_scripts import urdu_to_jay_devanagari
+                hi_buf = urdu_to_jay_devanagari(hi_buf)
+            except Exception:
+                hi_buf = _URDU_BLOCK_RE.sub("", hi_buf)
+        if _LATIN_WORD_RE.search(hi_buf):
+            hi_buf = _convert_hinglish_tokens_hi(hi_buf)
+        hi_buf = _unshield_terms(hi_buf, user_shields)
+        out = apply_hindi_ghazal_diction_layer(hi_buf, protected_terms=user_shield_terms)
+        out = _shape_hindi_misra_cadence(out, content_mode=cm, is_misra_e_sani=is_misra_e_sani)
+        out = _unshield_terms(out, en_shields)
+
+    # Step 3: Unbreakable final contract sanitizer
+    out = sanitize_edge_tts_text(out, v_str or target_loc)
+    return out, applied_rules
+
+
+def _limit_token_hyphens(token: str, max_hyphens: int = 1) -> str:
+    if "-" not in token and "–" not in token and "—" not in token:
+        return token
+    norm_tok = token.replace("–", "-").replace("—", "-")
+    if norm_tok.count("-") <= max_hyphens:
+        # Trim dangling edges like -foo or foo-
+        return norm_tok.strip("-") or norm_tok
+    parts = [p for p in norm_tok.split("-") if p]
+    if not parts:
+        return ""
+    if len(parts) == 1:
+        return parts[0]
+    return f"{parts[0]}-{''.join(parts[1:])}"
+
+
+def sanitize_edge_tts_text(text: str, voice: str = "") -> str:
+    """
+    Final unbreakable pre-`edge_tts.Communicate(...)` sanitizer:
+      - ZERO XML/SSML tags (`<speak>`, `<phoneme>`, `<break>`, `<prosody>`, etc.)
+      - ZERO IPA symbols
+      - <= 1 hyphen per token
+      - ZERO cross-script bleed mismatched to `voice` locale
+      - Unicode NFC (+ base + U+093C nuqtas on Devanagari)
+    """
+    if text is None:
+        return ""
+    s = unicodedata.normalize("NFC", str(text))
+    s = re.sub(r"[\u200b\ufeff]", "", s)
+
+    # 1. Strip any XML/SSML tags while preserving inner spoken words
+    s = _XML_TAG_RE.sub(" ", s)
+    s = html.unescape(s)
+    s = s.replace("<", " ").replace(">", " ")
+
+    # 2. Strip any IPA brackets/slashes containing IPA symbols, plus stray IPA codepoints
+    def _strip_ipa_bracket(m: re.Match) -> str:
+        chunk = m.group(0)
+        if _IPA_GLYPH_RE.search(chunk):
+            return ""
+        return chunk
+
+    s = _IPA_WRAPPED_RE.sub(_strip_ipa_bracket, s)
+    s = _IPA_GLYPH_RE.sub("", s)
+
+    # 3. Locale script guard (ZERO cross-script bleed)
+    v_low = str(voice or "").strip().lower()
+    if v_low.startswith("ur-"):
+        s = _DEV_BLOCK_RE.sub("", s)
+        s = s.replace("।", "۔").replace("॥", "۔").replace(",", "،").replace("?", "؟").replace(";", "؛")
+    elif v_low.startswith("en-"):
+        s = _DEV_BLOCK_RE.sub("", s)
+        s = _URDU_BLOCK_RE.sub("", s)
+        s = s.replace("।", ".").replace("॥", ".").replace("۔", ".").replace("،", ",").replace("؟", "?").replace("؛", ";")
+    elif v_low.startswith("hi-") or not v_low:
+        s = _URDU_BLOCK_RE.sub("", s)
+        s = s.replace("،", ",").replace("۔", "।").replace("؟", "?").replace("؛", ";")
+        s = normalize_devanagari_nfc(s)
+
+    # 4. Enforce <= 1 hyphen per token
+    tokens = s.split()
+    cleaned_tokens = []
+    for tok in tokens:
+        t_clean = _limit_token_hyphens(tok, max_hyphens=1)
+        if t_clean:
+            cleaned_tokens.append(t_clean)
+    s = " ".join(cleaned_tokens)
+
+    # 5. Final whitespace & punctuation cleanup
+    s = re.sub(r"\s+([,।?!\.،۔؟;:])", r"\1", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return unicodedata.normalize("NFC", s)

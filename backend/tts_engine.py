@@ -419,6 +419,49 @@ def synthesize_phrase_azure_tts(
     return strip_dead_air_silence(raw_segment, keep_tail_ms=keep_tail_ms, silence_thresh=-48)
 
 
+def standardize_pcm_48000_mono(audio_input: Any, input_format: str = "mp3") -> AudioSegment:
+    """
+    Converts raw encoded audio bytes or AudioSegment directly into canonical
+    48000 Hz 16-bit mono PCM WAV via FFmpeg before trimming, fades, or DSP.
+    """
+    if isinstance(audio_input, (bytes, bytearray)):
+        if input_format == "mp3":
+            try:
+                return _decode_mp3_bytes_to_48k_pcm_seg(bytes(audio_input))
+            except Exception:
+                pass
+        in_bytes = bytes(audio_input)
+        fmt = input_format
+    else:
+        buf = io.BytesIO()
+        audio_input.export(buf, format="wav")
+        in_bytes = buf.getvalue()
+        fmt = "wav"
+
+    ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
+    try:
+        cmd = [
+            ffmpeg_bin, "-y",
+            "-f", fmt, "-i", "pipe:0",
+            "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le",
+            "-f", "wav", "pipe:1"
+        ]
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            out_bytes, _ = proc.communicate(input=in_bytes, timeout=25)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            out_bytes = b""
+        if proc.returncode == 0 and len(out_bytes) > 200:
+            return AudioSegment.from_file(io.BytesIO(out_bytes), format="wav")
+    except Exception:
+        pass
+
+    seg = AudioSegment.from_file(io.BytesIO(in_bytes), format=fmt)
+    return seg.set_frame_rate(48000).set_channels(1).set_sample_width(2)
+
+
 def standardize_pcm_44100_mono(audio_input: Any, input_format: str = "mp3") -> AudioSegment:
     """
     Converts raw encoded audio bytes or AudioSegment directly into canonical
@@ -830,11 +873,12 @@ def _apply_edge_fades_pcm(
     return arr.tobytes()
 
 
-def _apply_edge_fades_segment(seg: AudioSegment, fade_ms: int = 25) -> AudioSegment:
+def _apply_edge_fades_segment(seg: AudioSegment, fade_ms: int = 25, sample_rate: Optional[int] = None) -> AudioSegment:
     if len(seg) < 8:
         return seg
-    norm_seg = seg.set_frame_rate(44100).set_channels(1).set_sample_width(2)
-    faded_pcm = _apply_edge_fades_pcm(norm_seg.raw_data, sample_rate=44100, channels=1, fade_ms=fade_ms)
+    sr = int(sample_rate or (48000 if int(getattr(seg, "frame_rate", 44100) or 44100) >= 48000 else 44100))
+    norm_seg = seg.set_frame_rate(sr).set_channels(1).set_sample_width(2)
+    faded_pcm = _apply_edge_fades_pcm(norm_seg.raw_data, sample_rate=sr, channels=1, fade_ms=fade_ms)
     return norm_seg._spawn(faded_pcm)
 
 
@@ -1015,11 +1059,17 @@ async def _collect_edge_tts_stream(
     max_retries: int = 4
 ) -> Tuple[bytearray, List[Dict[str, Any]]]:
     """Fetches MP3 audio bytes (and optional WordBoundary events) from Edge-TTS with resilient fallback."""
+    from backend.edge_tts_diction import sanitize_edge_tts_text
+
+    safe_text = sanitize_edge_tts_text(text, voice)
+    if not safe_text:
+        safe_text = re.sub(r"\s+", " ", str(text or "")).strip()
+
     last_err = None
     sem = _get_edge_tts_semaphore()
 
     async def _run_comm(mode: str = "full") -> Tuple[bytearray, List[Dict[str, Any]]]:
-        kwargs: Dict[str, Any] = {"text": text, "voice": voice}
+        kwargs: Dict[str, Any] = {"text": safe_text, "voice": voice}
         if mode == "full":
             kwargs.update({"rate": rate_str, "pitch": pitch_str, "volume": volume_str})
         elif mode == "rate_pitch":
@@ -1055,7 +1105,38 @@ async def _collect_edge_tts_stream(
                 print(f"[TTS-ERROR] edge-tts attempt={attempt+1} mode={mode} voice={voice}: {e}")
         await asyncio.sleep(0.25 * (attempt + 1))
 
-    raise RuntimeError(f"Edge-TTS failed to synthesize line '{text[:30]}...' with voice '{voice}': {last_err}")
+    raise RuntimeError(f"Edge-TTS failed to synthesize line '{safe_text[:30]}...' with voice '{voice}': {last_err}")
+
+
+async def _synth_single_edge_phrase_48k(
+    text: str,
+    voice: str,
+    rate_str: str,
+    pitch_str: str,
+    safe_volume_str: str,
+    source_text: Optional[str],
+    keep_tail_ms: int,
+    max_retries: int,
+) -> AudioSegment:
+    donor_text, khul_plan = _plan_urdu_khul_replacements(text, source_text, voice)
+    if khul_plan and donor_text != text:
+        (t_bytes, t_wbs), (d_bytes, d_wbs) = await asyncio.gather(
+            _collect_edge_tts_stream(text, voice, rate_str, pitch_str, safe_volume_str, want_wb=True, max_retries=max_retries),
+            _collect_edge_tts_stream(donor_text, voice, rate_str, pitch_str, safe_volume_str, want_wb=True, max_retries=max_retries),
+        )
+        target_pcm = standardize_pcm_48000_mono(t_bytes, input_format="mp3")
+        donor_pcm = standardize_pcm_48000_mono(d_bytes, input_format="mp3")
+
+        spliced = _splice_khul_onsets_pcm(target_pcm, donor_pcm, t_wbs, d_wbs, khul_plan)
+        if spliced is not None:
+            return strip_dead_air_silence(spliced, keep_tail_ms=keep_tail_ms, silence_thresh=-48)
+        return strip_dead_air_silence(target_pcm, keep_tail_ms=keep_tail_ms, silence_thresh=-48)
+
+    audio_bytes, _ = await _collect_edge_tts_stream(
+        text, voice, rate_str, pitch_str, safe_volume_str, want_wb=False, max_retries=max_retries
+    )
+    raw_segment = standardize_pcm_48000_mono(audio_bytes, input_format="mp3")
+    return strip_dead_air_silence(raw_segment, keep_tail_ms=keep_tail_ms, silence_thresh=-48)
 
 
 async def synthesize_phrase_edge_tts(
@@ -1074,12 +1155,11 @@ async def synthesize_phrase_edge_tts(
     keep_tail_ms: int = 90,
 ) -> AudioSegment:
     """
-    Safe-Zone Pure Neural Synthesis:
-    1. Uses explicit prosody rate, pitch, and volume (within neural safe zone [-26%, +24%], [-12Hz, +12Hz], [-30%, +20%])
-       to eliminate neural vocoder crackle, phoneme warble, and robotization.
-    2. For Urdu voices with bare 'کھل*' vs 'کھل/خِل' homographs (Salman, Asad, Uzma), disambiguates
-       intended /kʰʊl/ words via concurrent WordBoundary onset splicing from 'کھلا'.
-    3. Strips dead air while preserving an 85ms room tail.
+    Safe-Zone Pure Neural Synthesis (48 kHz mono PCM):
+    1. Enforces hard edge-tts text contract (0 SSML, 0 IPA, <= 1 hyphen, 0 cross-script bleed).
+    2. For multi-line ghazals passed directly, splits per misra & joins at 48 kHz PCM
+       with 25 ms raised-cosine fades and ~400 ms / ~950 ms room-tone pauses.
+    3. For Urdu voices with bare 'کھل*' vs 'کھل/خِل' homographs, preserves WordBoundary onset splicing.
     """
     if rate_str is None or pitch_str is None:
         safe_rate_pct, safe_pitch_hz, _, _ = clamp_neural_safe_zone(target_speed, target_pitch_semitones)
@@ -1087,25 +1167,35 @@ async def synthesize_phrase_edge_tts(
 
     safe_volume_str = volume_str or "+0%"
 
-    donor_text, khul_plan = _plan_urdu_khul_replacements(text, source_text, voice)
-    if khul_plan and donor_text != text:
-        (t_bytes, t_wbs), (d_bytes, d_wbs) = await asyncio.gather(
-            _collect_edge_tts_stream(text, voice, rate_str, pitch_str, safe_volume_str, want_wb=True, max_retries=max_retries),
-            _collect_edge_tts_stream(donor_text, voice, rate_str, pitch_str, safe_volume_str, want_wb=True, max_retries=max_retries),
-        )
-        target_pcm = standardize_pcm_44100_mono(t_bytes, input_format="mp3")
-        donor_pcm = standardize_pcm_44100_mono(d_bytes, input_format="mp3")
+    if "\n" in str(text or ""):
+        from backend.edge_tts_diction import prepare_edge_tts_spoken_text
+        from backend.processor import parse_into_recitation_units
 
-        spliced = _splice_khul_onsets_pcm(target_pcm, donor_pcm, t_wbs, d_wbs, khul_plan)
-        if spliced is not None:
-            return strip_dead_air_silence(spliced, keep_tail_ms=keep_tail_ms, silence_thresh=-48)
-        return strip_dead_air_silence(target_pcm, keep_tail_ms=keep_tail_ms, silence_thresh=-48)
+        parsed = parse_into_recitation_units(str(text), is_auto_format=False, content_mode="poem")
+        phrase_units = [u for u in parsed if u.get("type") in ("phrase", "pause")]
+        if sum(1 for u in phrase_units if u.get("type") == "phrase") > 1:
+            out_48k = AudioSegment.empty().set_frame_rate(48000).set_channels(1).set_sample_width(2)
+            for u in phrase_units:
+                if u.get("type") == "pause":
+                    p_ms = 950 if u.get("pause_type") in ("sher", "stanza") else 400
+                    out_48k = out_48k + _make_room_tone_segment(p_ms, sample_rate=48000, channels=1)
+                else:
+                    line_txt, _ = prepare_edge_tts_spoken_text(
+                        u.get("text", ""),
+                        voice=voice,
+                        content_mode="poem",
+                        is_misra_e_sani=bool(u.get("is_misra_e_sani")),
+                        source_text=source_text,
+                    )
+                    seg_line = await _synth_single_edge_phrase_48k(
+                        line_txt, voice, rate_str, pitch_str, safe_volume_str, source_text, keep_tail_ms, max_retries
+                    )
+                    out_48k = out_48k + _apply_edge_fades_segment(seg_line, fade_ms=25, sample_rate=48000)
+            return out_48k
 
-    audio_bytes, _ = await _collect_edge_tts_stream(
-        text, voice, rate_str, pitch_str, safe_volume_str, want_wb=False, max_retries=max_retries
+    return await _synth_single_edge_phrase_48k(
+        text, voice, rate_str, pitch_str, safe_volume_str, source_text, keep_tail_ms, max_retries
     )
-    raw_segment = standardize_pcm_44100_mono(audio_bytes, input_format="mp3")
-    return strip_dead_air_silence(raw_segment, keep_tail_ms=keep_tail_ms, silence_thresh=-48)
 
 
 _MAX_PAID_PREVIEW_FALLBACK_CHARS = 220
@@ -1415,8 +1505,32 @@ async def synthesize_single_pass(
             (str(u.get("content_mode")) for u in units if u.get("content_mode")),
             "poem",
         )
+    use_clone_runtime = bool(
+        voice_info.get("use_xtts")
+        or voice_info.get("is_cloned")
+        or actual_voice in ("XTTS-v2-Clone", "local_indicf5", "local_chatterbox", "cloud_clone", "elevenlabs", "cartesia", "remote_gpu")
+    )
+    is_edge_tts_pass = (not use_clone_runtime) and (voice_info.get("engine") not in ("local_veena", "local_svara", "azure_speech"))
+    stitch_sr = 48000 if is_edge_tts_pass else 44100
+
+    # Ensure multi-line ghazal phrases passed to edge-tts are synthesized cleanly per misra
+    if is_edge_tts_pass and resolved_content_mode == "poem" and any(
+        u.get("type") == "phrase" and "\n" in str(u.get("text") or "")
+        for u in units
+    ):
+        from backend.processor import parse_into_recitation_units
+        expanded_units: list[dict] = []
+        for u in units:
+            if u.get("type") == "phrase" and "\n" in str(u.get("text") or ""):
+                sub = parse_into_recitation_units(str(u["text"]), is_auto_format=False, content_mode="poem")
+                if sub:
+                    expanded_units.extend(sub)
+                    continue
+            expanded_units.append(u)
+        units = expanded_units
+
     lead_silence_ms = 60 if resolved_content_mode == "word" else 200
-    assembled_audio = _make_room_tone_segment(lead_silence_ms, sample_rate=44100, channels=1)
+    assembled_audio = _make_room_tone_segment(lead_silence_ms, sample_rate=stitch_sr, channels=1)
     odd_segments: List[AudioSegment] = []
     even_segments: List[AudioSegment] = []
     all_applied_phonetics: List[Dict[str, str]] = []
@@ -1556,11 +1670,6 @@ async def synthesize_single_pass(
 
     from backend.voice_profiles import get_accent_pause_multiplier
 
-    use_clone_runtime = bool(
-        synth_profile_info.get("use_xtts")
-        or synth_profile_info.get("is_cloned")
-        or actual_voice in ("XTTS-v2-Clone", "local_indicf5", "local_chatterbox", "cloud_clone", "elevenlabs", "cartesia", "remote_gpu")
-    )
     is_local_gpu_synth = use_clone_runtime or (synth_profile_info.get("engine") in ("local_veena", "local_svara"))
 
     async def _synth_clause_audio(
@@ -1661,7 +1770,10 @@ async def synthesize_single_pass(
         if actual_voice in ("XTTS-v2-Clone", "jay-poetic-ai"):
             raise RuntimeError(f"Unresolved symbolic actor '{actual_voice}' — refusing silent substitution")
         clause_out = clause_txt
-        if actual_voice.startswith("en-IN") and re.search(r"[\u0900-\u097F\u0600-\u06FF]", clause_out):
+        if is_edge_tts_pass:
+            from backend.edge_tts_diction import sanitize_edge_tts_text
+            clause_out = sanitize_edge_tts_text(clause_out, actual_voice)
+        elif actual_voice.startswith("en-IN") and re.search(r"[\u0900-\u097F\u0600-\u06FF]", clause_out):
             from backend.phonetic_trainer import compile_en_in_indian_romanizer
             clause_out = compile_en_in_indian_romanizer(clause_out)
         if job_log_proof:
@@ -1726,33 +1838,46 @@ async def synthesize_single_pass(
                 else:
                     unit_input_text = jay_learner_ref.apply_talaffuz(unit_input_text)
 
-            prepared_text, applied_fixes = prepare_professional_reading(
-                unit_input_text,
-                synth_profile_info,
-                is_misra_e_sani=is_misra_e_sani,
-                protected_terms=protected_terms,
-            )
-            if (
-                bool(auto_emotional_flow)
-                and synth_profile_info.get("engine") not in ("local_veena", "local_svara")
-                and not (bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone")
-            ):
-                prepared_text = shape_line_for_recitation_method(
-                    prepared_text,
-                    emotion_key=emotion_key,
+            if is_edge_tts_pass:
+                from backend.edge_tts_diction import prepare_edge_tts_spoken_text
+                prepared_text, applied_fixes = prepare_edge_tts_spoken_text(
+                    unit_input_text,
+                    voice=actual_voice,
+                    voice_meta=synth_profile_info,
+                    lexicon_entries=pronunciation_lexicon,
+                    protected_terms=protected_terms,
+                    content_mode=resolved_content_mode,
                     is_misra_e_sani=is_misra_e_sani,
-                    intensity_key=emotion_intensity
+                    source_text=hint_line or text,
                 )
-            if not (bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"):
-                prepared_text = _shape_spoken_punctuation(prepared_text, content_mode=resolved_content_mode)
-                if resolved_content_mode != "word" and voice_accent_style != "standard":
-                    from backend.voice_profiles import shape_accent_delivery
-                    prepared_text = shape_accent_delivery(
+            else:
+                prepared_text, applied_fixes = prepare_professional_reading(
+                    unit_input_text,
+                    synth_profile_info,
+                    is_misra_e_sani=is_misra_e_sani,
+                    protected_terms=protected_terms,
+                )
+                if (
+                    bool(auto_emotional_flow)
+                    and synth_profile_info.get("engine") not in ("local_veena", "local_svara")
+                    and not (bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone")
+                ):
+                    prepared_text = shape_line_for_recitation_method(
                         prepared_text,
-                        voice_accent_style,
+                        emotion_key=emotion_key,
                         is_misra_e_sani=is_misra_e_sani,
-                        content_mode=resolved_content_mode,
+                        intensity_key=emotion_intensity
                     )
+                if not (bool(synth_profile_info.get("use_xtts")) and actual_voice == "XTTS-v2-Clone"):
+                    prepared_text = _shape_spoken_punctuation(prepared_text, content_mode=resolved_content_mode)
+                    if resolved_content_mode != "word" and voice_accent_style != "standard":
+                        from backend.voice_profiles import shape_accent_delivery
+                        prepared_text = shape_accent_delivery(
+                            prepared_text,
+                            voice_accent_style,
+                            is_misra_e_sani=is_misra_e_sani,
+                            content_mode=resolved_content_mode,
+                        )
             phonetic_total_ms += (time.perf_counter() - t_ph0) * 1000.0
             if applied_fixes:
                 all_applied_phonetics.extend(applied_fixes)
@@ -1831,6 +1956,9 @@ async def synthesize_single_pass(
                 seg_vol_db = 0.0
                 base_v_rate_mult = max(0.75, 1.0 + (v_rate / 100.0))
                 desired_rate_mult = max(0.72, min(1.32, base_v_rate_mult * line_effective_speed))
+                if is_edge_tts_pass and resolved_content_mode == "poem" and not is_voice1_storyteller and is_misra_e_sani:
+                    # Gentle organic native edge-tts thehraav deceleration on misra-e-sani landing
+                    desired_rate_mult = max(0.72, desired_rate_mult * 0.97)
                 edge_rate_pct = max(-24, min(24, int(round((desired_rate_mult - 1.0) * 100))))
                 if is_voice1_storyteller and effective_speed >= 0.95:
                     desired_rate_mult = max(0.95, desired_rate_mult)
@@ -1915,22 +2043,32 @@ async def synthesize_single_pass(
             elif pause_type == "scene_break":
                 dur = 860.0
             elif pause_type == "misra":
-                preset_ms = float(preset.get("misra_pause_ms", 520))
-                v_ov = voice_prof_sig.get("misra_pause_override")
-                v_ratio = (float(v_ov) / 520.0) if v_ov else 1.0
-                dur = preset_ms * v_ratio
-                if is_jay_voice and jay_learned_style and jay_default_style:
-                    dur += float(jay_learned_style.get("line_pause_ms", 550) - jay_default_style.get("line_pause_ms", 550))
+                if is_edge_tts_pass and not bool(auto_emotional_flow):
+                    dur = 400.0
+                else:
+                    preset_ms = float(preset.get("misra_pause_ms", 520))
+                    v_ov = voice_prof_sig.get("misra_pause_override")
+                    v_ratio = (float(v_ov) / 520.0) if v_ov else 1.0
+                    dur = preset_ms * v_ratio
+                    if is_jay_voice and jay_learned_style and jay_default_style:
+                        dur += float(jay_learned_style.get("line_pause_ms", 550) - jay_default_style.get("line_pause_ms", 550))
             else:
-                preset_ms = float(preset.get("sher_pause_ms", 1150))
-                v_ov = voice_prof_sig.get("sher_pause_override")
-                v_ratio = (float(v_ov) / 1150.0) if v_ov else 1.0
-                dur = preset_ms * v_ratio
-                if is_jay_voice and jay_learned_style and jay_default_style:
-                    dur += float(jay_learned_style.get("sher_pause_ms", 1250) - jay_default_style.get("sher_pause_ms", 1250))
+                if is_edge_tts_pass and not bool(auto_emotional_flow):
+                    dur = 950.0
+                else:
+                    preset_ms = float(preset.get("sher_pause_ms", 1150))
+                    v_ov = voice_prof_sig.get("sher_pause_override")
+                    v_ratio = (float(v_ov) / 1150.0) if v_ov else 1.0
+                    dur = preset_ms * v_ratio
+                    if is_jay_voice and jay_learned_style and jay_default_style:
+                        dur += float(jay_learned_style.get("sher_pause_ms", 1250) - jay_default_style.get("sher_pause_ms", 1250))
 
             accent_p_mult = get_accent_pause_multiplier(voice_accent_style, pause_type) if resolved_content_mode != "word" else 1.0
-            dur = max(140, min(3600, int(round(dur * last_pause_mult * voice_waqfa_scale * learned_waqfa * user_pause_scale * accent_p_mult))))
+            if is_edge_tts_pass and not bool(auto_emotional_flow) and pause_type in ("misra", "sher", "stanza"):
+                eff_w_scale = max(0.92, min(1.08, voice_waqfa_scale))
+                dur = max(140, min(3600, int(round(dur * eff_w_scale * user_pause_scale))))
+            else:
+                dur = max(140, min(3600, int(round(dur * last_pause_mult * voice_waqfa_scale * learned_waqfa * user_pause_scale * accent_p_mult))))
             if last_flow_seg and int(last_flow_seg.get("post_pause_ms") or 0) > 0:
                 flow_post = int(round(int(last_flow_seg["post_pause_ms"]) * user_pause_scale))
                 if pause_type in ("sher", "scene_break", "stanza"):
@@ -1970,12 +2108,12 @@ async def synthesize_single_pass(
         if kind == "gap":
             _, g_type, g_ms = op
             spliced_pauses_log.append({"type": g_type, "ms": g_ms})
-            assembled_audio = assembled_audio + _make_room_tone_segment(g_ms, sample_rate=44100, channels=1)
+            assembled_audio = assembled_audio + _make_room_tone_segment(g_ms, sample_rate=stitch_sr, channels=1)
         elif kind == "phrase_split":
             _, idx_a, idx_b, g_type, g_ms, p_vol_db, p_misra = op
-            seg_a = _apply_edge_fades_segment(rendered_clauses[idx_a], fade_ms=25)
-            seg_b = _apply_edge_fades_segment(rendered_clauses[idx_b], fade_ms=25)
-            phrase_audio = (seg_a + _make_room_tone_segment(g_ms, sample_rate=44100, channels=1) + seg_b).set_frame_rate(44100).set_channels(1)
+            seg_a = _apply_edge_fades_segment(rendered_clauses[idx_a], fade_ms=25, sample_rate=stitch_sr)
+            seg_b = _apply_edge_fades_segment(rendered_clauses[idx_b], fade_ms=25, sample_rate=stitch_sr)
+            phrase_audio = (seg_a + _make_room_tone_segment(g_ms, sample_rate=stitch_sr, channels=1) + seg_b).set_frame_rate(stitch_sr).set_channels(1)
             spliced_pauses_log.append({"type": g_type, "ms": g_ms})
             if abs(p_vol_db) >= 0.05 and len(phrase_audio) > 40:
                 phrase_audio = phrase_audio + p_vol_db
@@ -1983,7 +2121,7 @@ async def synthesize_single_pass(
             assembled_audio = assembled_audio + phrase_audio
         elif kind == "phrase_single":
             _, idx_s, p_vol_db, p_misra = op
-            phrase_audio = _apply_edge_fades_segment(rendered_clauses[idx_s], fade_ms=25).set_frame_rate(44100).set_channels(1)
+            phrase_audio = _apply_edge_fades_segment(rendered_clauses[idx_s], fade_ms=25, sample_rate=stitch_sr).set_frame_rate(stitch_sr).set_channels(1)
             if abs(p_vol_db) >= 0.05 and len(phrase_audio) > 40:
                 phrase_audio = phrase_audio + p_vol_db
             (even_segments if p_misra else odd_segments).append(phrase_audio)
@@ -1993,7 +2131,7 @@ async def synthesize_single_pass(
     if len(assembled_audio) > 100:
         assembled_audio = assembled_audio.fade_out(15 if resolved_content_mode == "word" else 30)
     tail_silence_ms = 120 if resolved_content_mode == "word" else 400
-    assembled_audio = assembled_audio + _make_room_tone_segment(tail_silence_ms, sample_rate=44100, channels=1)
+    assembled_audio = assembled_audio + _make_room_tone_segment(tail_silence_ms, sample_rate=stitch_sr, channels=1)
     if isinstance(telemetry_out, dict):
         telemetry_out["spliced_pauses"] = spliced_pauses_log
         telemetry_out["spliced_pause_count"] = len(spliced_pauses_log)
@@ -2432,7 +2570,7 @@ async def synthesize_shayari_pipeline(
 
     from backend.voice_profiles import apply_voice_profile_acoustic_signature
     is_cloned_voice = bool(is_cloned_req or using_local_indic)
-    cloud_sr = 48000 if actual_tts_engine in ("google-chirp3-hd", "azure-f0") else 44100
+    cloud_sr = 48000 if actual_tts_engine in ("google-chirp3-hd", "azure-f0", "edge-tts") else 44100
 
     def _run_speech_mastering_sync(speech_seg: AudioSegment) -> Tuple[AudioSegment, Dict[str, Any], Optional[Dict[str, Any]]]:
         is_v1 = str(voice_role or "").strip() == "voice1_narrator"
@@ -2449,6 +2587,8 @@ async def synthesize_shayari_pipeline(
                     acoustic_profile=acoustic_profile,
                     pitch_hz=effective_pitch,
                 )
+            if int(getattr(shaped, "frame_rate", 44100) or 44100) != 48000:
+                shaped = shaped.set_frame_rate(48000).set_channels(1)
         # Single-pass broadcast crispness + pitch-adaptive EQ (and micro-pitch filter on Chirp 3: HD)
         shaped, voice_family, crisp_chain = apply_universal_crisp_warmth_dsp(
             shaped,

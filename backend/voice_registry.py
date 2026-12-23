@@ -1557,9 +1557,19 @@ async def generate_voice_preview(
         if prepare_meta.get("id") == "jay-poetic-ai" and actual_voice == "jay-poetic-ai":
             actual_voice = "hi-IN-MadhurNeural"
             prepare_meta["synthesis_voice_id"] = actual_voice
-        text_to_speak, _ = prepare_professional_reading(sample_spoken_in, prepare_meta, protected_terms=protected_prev)
-        if accent_style != "standard":
-            text_to_speak = shape_accent_delivery(text_to_speak, accent_style, content_mode="poem")
+        if str(prepare_meta.get("engine") or engine or "edge_tts") in ("edge_tts", "edge-tts", ""):
+            from backend.edge_tts_diction import prepare_edge_tts_spoken_text
+            text_to_speak, _ = prepare_edge_tts_spoken_text(
+                sample_spoken_in,
+                voice=actual_voice,
+                voice_meta=prepare_meta,
+                protected_terms=protected_prev,
+                content_mode="poem",
+            )
+        else:
+            text_to_speak, _ = prepare_professional_reading(sample_spoken_in, prepare_meta, protected_terms=protected_prev)
+            if accent_style != "standard":
+                text_to_speak = shape_accent_delivery(text_to_speak, accent_style, content_mode="poem")
 
         from backend.tts_engine import synthesize_short_preview_with_fallback
 
@@ -1577,15 +1587,18 @@ async def generate_voice_preview(
 
     from backend.emotion_engine import apply_emotion_dsp
     from backend.tts_engine import apply_universal_crisp_warmth_dsp, loudnorm_speech_to_lufs
-    base_sr = 48000 if preview_engine in ("azure-f0", "google-chirp3-hd") else 44100
+    base_sr = 48000 if preview_engine in ("azure-f0", "google-chirp3-hd", "edge-tts") else 44100
     processed = raw_seg.set_frame_rate(base_sr).set_channels(1)
     processed = apply_voice_profile_acoustic_signature(processed, prepare_meta, using_xtts=using_xtts)
+    if base_sr == 48000 and int(getattr(processed, "frame_rate", 44100) or 44100) != 48000:
+        processed = processed.set_frame_rate(48000).set_channels(1)
     processed, _, _ = apply_universal_crisp_warmth_dsp(
         processed,
         voice_meta=prepare_meta,
         is_voice1=False,
         pitch_hz=safe_pitch_hz,
         tts_engine=preview_engine,
+        sample_rate=base_sr,
     )
     processed = loudnorm_speech_to_lufs(processed, target_lufs=-16.0, target_sample_rate=base_sr)
     mastered = apply_emotion_dsp(

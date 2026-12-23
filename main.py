@@ -1939,6 +1939,18 @@ async def api_voice_preview_word(
                 prep, _ = prepare_professional_reading(norm_txt, target_info)
                 return prep
             prep_in = norm_txt
+            if str(target_info.get("engine") or "edge_tts") in ("edge_tts", "edge-tts", ""):
+                from backend.edge_tts_diction import prepare_edge_tts_spoken_text
+                e_voice = str(target_info.get("synthesis_voice_id") or target_info.get("id") or v_id)
+                prep_edge, _ = prepare_edge_tts_spoken_text(
+                    prep_in,
+                    voice=e_voice,
+                    voice_meta=target_info,
+                    lexicon_entries=merged_word_lexicon,
+                    protected_terms=protected_word_terms,
+                    content_mode="word",
+                )
+                return prep_edge
             if (target_info.get("id") == "jay-poetic-ai" or v_id == "jay-poetic-ai") and not protected_word_terms:
                 prep_in = jay_instance.apply_talaffuz(prep_in)
             prep, _ = prepare_professional_reading(prep_in, target_info, protected_terms=protected_word_terms)
@@ -2072,11 +2084,13 @@ async def api_voice_preview_word(
 
         phrase_seg = apply_voice_profile_acoustic_signature(phrase_seg, v_info, using_xtts=is_xtts_preview)
         if not is_raw_baseline:
+            word_sr = 48000 if preview_engine in ("edge-tts", "azure-f0", "google-chirp3-hd") else 44100
             phrase_seg, _, _ = apply_universal_crisp_warmth_dsp(
                 phrase_seg,
                 voice_meta=v_info,
                 pitch_hz=effective_pitch,
                 tts_engine=preview_engine,
+                sample_rate=word_sr,
             )
 
         out_file = EXPORTS_DIR / f"word_preview_{word_cache_sha[:12]}.mp3"
@@ -2439,11 +2453,13 @@ async def api_dictionary_listen(
             lexicon_entries=None,
             include_curated_defaults=False,
         )
+        dict_sr = 48000 if preview_engine in ("edge-tts", "azure-f0", "google-chirp3-hd") else 44100
         seg, _, _ = apply_universal_crisp_warmth_dsp(
             seg,
             voice_meta=dsp_meta,
             pitch_hz=0,
             tts_engine=preview_engine,
+            sample_rate=dict_sr,
         )
         buf = io.BytesIO()
         seg.export(buf, format="mp3", bitrate="192k")
@@ -2734,7 +2750,7 @@ async def api_trainer_test_live(
                 volume_str="+0%",
                 source_text=clean_word,
             )
-            seg, _, _ = apply_universal_crisp_warmth_dsp(seg, voice_meta=v_info, tts_engine="edge-tts", sample_rate=44100)
+            seg, _, _ = apply_universal_crisp_warmth_dsp(seg, voice_meta=v_info, tts_engine="edge-tts", sample_rate=48000)
 
         buf = io.BytesIO()
         await asyncio.to_thread(seg.export, buf, format="mp3", bitrate="192k")
