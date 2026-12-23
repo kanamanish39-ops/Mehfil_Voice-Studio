@@ -407,6 +407,92 @@ class TestScopedWriteBackTTSAndUploader(unittest.TestCase):
         self.assertEqual(locked_fixes_before, (repo_root / "data" / "pronunciation_fixes.json").read_bytes())
         self.assertEqual(locked_anchors_before, (repo_root / "backend" / "veena_anchors.json").read_bytes())
 
+    def test_en_vs_hinglish_precedence_and_urdu_script_preservation(self):
+        """
+        Regression tests for the two Rewrite ranking fixes:
+        1. Exact dict/en/ match (e.g. `pronunciation`) outranks fuzzy dict/hinglish/ (`production` -> प्रॉडक्शन).
+        2. Fuzzy cross-language guesses like `pronunciation` -> `production` are rejected.
+        3. Urdu script inputs (`خاموشی`) ALWAYS preserve Urdu script as primary display_word.
+        4. Hindi nuqta (`जमाना`) resolves to `ज़माना`, and Hinglish `khamoshi` offers `ख़ामोशी` + `خاموشی`.
+        """
+        en_pr_key = compute_shard_key("en", "pronunciation")
+        hl_pr_key = compute_shard_key("hinglish", "pronunciation")
+        ur_kh_key = compute_shard_key("ur", "خاموشی")
+        hi_jm_key = compute_shard_key("hi", "जमाना")
+
+        manifest = {
+            "version": 1,
+            "counts": {"hi": 1, "ur": 1, "en": 1, "hinglish": 1},
+            "shard_counts": {"hi": 1, "ur": 1, "en": 1, "hinglish": 1},
+            "total_words": 4,
+            "total_shards": 4,
+            "shards": {k: {"sha256": "x"} for k in (en_pr_key, hl_pr_key, ur_kh_key, hi_jm_key)},
+        }
+        initial_r2 = {
+            DICT_MANIFEST_KEY: json.dumps(manifest).encode("utf-8"),
+            OWNER_OVERLAY_KEY: json.dumps({"version": 1, "entries": {}}).encode("utf-8"),
+            en_pr_key: encode_gzip_json_bytes({
+                "pronunciation": [{"w": "pronunciation", "ipa": "pɹənˌʌnsɪˈeɪʃən"}]
+            }),
+            hl_pr_key: encode_gzip_json_bytes({
+                "production": [{"w": "प्रॉडक्शन", "alt": "پروڈکشن", "rom": "production"}]
+            }),
+            ur_kh_key: encode_gzip_json_bytes({
+                normalize_lookup_key("خاموشی", "ur"): [{"w": "خاموشی", "ipa": "xɑː.moː.ʃiː", "m": "silence"}]
+            }),
+            hi_jm_key: encode_gzip_json_bytes({
+                normalize_lookup_key("जमाना", "hi"): [{"w": "ज़माना", "ipa": "zə.mɑː.nɑː", "m": "era"}]
+            }),
+        }
+        _, up_fn, dl_fn, hd_fn = _setup_mock_r2(initial_r2)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            with (
+                patch.object(sb_svc, "_LOCAL_STORE_PATH", tmp_path / "saas.json"),
+                patch.object(sb_svc, "is_supabase_configured", return_value=False),
+                patch.object(pstore, "_STORE_LOCAL_PATH", tmp_path / "pstore.json"),
+                patch.object(rw, "_LOCAL_QUOTA_PATH", tmp_path / "quota.json"),
+                patch.object(r2_mod, "is_r2_configured", return_value=True),
+                patch.object(r2_mod, "upload_media_bytes", side_effect=up_fn),
+                patch.object(r2_mod, "download_media_bytes_by_key", side_effect=dl_fn),
+                patch.object(r2_mod, "head_media_exists_by_key", side_effect=hd_fn),
+                patch("requests.get") as mock_get,
+                patch("requests.post") as mock_post,
+            ):
+                # 1. Exact English `pronunciation` under hinglish / auto / en NEVER returns `प्रॉडक्शन`
+                for sc in ("hinglish", "auto", "en"):
+                    rw.invalidate_rewrite_caches()
+                    res_en = rw.lookup_rewrite_free("pronunciation", script=sc)
+                    self.assertTrue(res_en["found"])
+                    self.assertEqual(res_en["display_word"], "pronunciation", f"Failed for script={sc}: {res_en}")
+                    self.assertEqual(res_en["ipa"], "pɹənˌʌnsɪˈeɪʃən")
+                    self.assertNotIn("प्रॉडक्शन", [s["display_word"] for s in res_en["suggestions"]])
+
+                # 2. Urdu `خاموشی` preserves Urdu primary script (Devanagari only in alt_script/spoken_hi)
+                res_ur = rw.lookup_rewrite_free("خاموشی", script="urdu")
+                self.assertTrue(res_ur["found"])
+                self.assertEqual(res_ur["display_word"], "خاموشی")
+                self.assertTrue(res_ur["spoken_ur"])
+                self.assertNotRegex(res_ur["display_word"], r"[\u0900-\u097F]")
+                self.assertEqual(res_ur["alt_script"], "ख़ामोशी")
+                self.assertEqual(res_ur["ipa"], "xɑː.moː.ʃiː")
+
+                # 3. Hindi nuqta `जमाना` resolves cleanly to `ज़माना`
+                res_hi = rw.lookup_rewrite_free("जमाना", script="hindi")
+                self.assertTrue(res_hi["found"])
+                self.assertEqual(res_hi["display_word"], "ज़माना")
+
+                # 4. Hinglish `khamoshi` returns both `ख़ामोशी` and `خاموشی` candidates cleanly
+                res_hl = rw.lookup_rewrite_free("khamoshi", script="hinglish")
+                self.assertTrue(res_hl["found"])
+                sugs = [s["display_word"] for s in res_hl["suggestions"]]
+                self.assertIn("ख़ामोशी", sugs)
+                self.assertIn("خاموشی", sugs)
+
+                self.assertEqual(mock_get.call_count, 0)
+                self.assertEqual(mock_post.call_count, 0)
+
 
 class TestR2BuilderDryRun(unittest.TestCase):
     def test_streaming_dry_run_builder_fixtures(self):

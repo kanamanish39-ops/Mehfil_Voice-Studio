@@ -114,7 +114,7 @@ def _resolve_target_lang(requested_script: Optional[str], word: str) -> str:
         return "ur"
     if sc in ("en", "english", "en-in", "en-uk", "en-us"):
         return "en"
-    if sc in ("hinglish", "rom", "roman"):
+    if sc in ("hinglish", "rom", "roman", "latin"):
         return "hinglish"
     det = detect_script(word)
     if det == "hi":
@@ -122,6 +122,31 @@ def _resolve_target_lang(requested_script: Optional[str], word: str) -> str:
     if det == "ur":
         return "ur"
     return "hinglish"
+
+
+def _resolve_urdu_primary_display(
+    clean_word: str,
+    disp: str,
+    spoken_ur: str = "",
+    alt: str = "",
+) -> Tuple[str, str]:
+    """
+    Ensures Urdu (`ur`) lookups always keep Urdu Perso-Arabic script as the primary
+    `display_word`, demoting any Devanagari counterpart strictly into `alt_script`.
+    """
+    clean_disp = clean_display_word(disp)
+    if _UR_RE.search(clean_disp):
+        return clean_disp, _nfc(alt)
+
+    alt_script_out = clean_disp if (_DEV_RE.search(clean_disp) or re.search(r"[A-Za-z]", clean_disp)) else _nfc(alt)
+    ur_cand = _nfc(alt) if _UR_RE.search(alt) else _nfc(spoken_ur)
+    if ur_cand:
+        if _UR_RE.search(clean_word) and strip_urdu_aerab(clean_word) == strip_urdu_aerab(ur_cand):
+            return clean_display_word(clean_word), alt_script_out
+        return clean_display_word(strip_urdu_aerab(ur_cand)) or ur_cand, alt_script_out
+    if _UR_RE.search(clean_word):
+        return clean_display_word(clean_word), alt_script_out
+    return clean_disp, _nfc(alt)
 
 
 def _sanitize_spoken_triple(
@@ -325,6 +350,7 @@ def _format_candidate(
     spoken_ur: str = "",
     spoken_en: str = "",
     alt: str = "",
+    alt_script: str = "",
     rom: str = "",
 ) -> Dict[str, Any]:
     disp = clean_display_word(display_word)
@@ -340,6 +366,7 @@ def _format_candidate(
     )
     active_spoken = _pick_spoken_for_lang(target_lang, disp, sp_hi, sp_ur, sp_en)
     cue = _nfc(meaning)[:80]
+    alt_val = _nfc(alt_script or alt)
     return {
         "display_word": disp,
         "ipa": clean_ipa,
@@ -350,6 +377,7 @@ def _format_candidate(
         "meaning": cue,
         "meaning_cue": cue,
         "alt": _nfc(alt),
+        "alt_script": alt_val,
         "rom": _nfc(rom),
         "lang": entry_lang,
         "source": source,
@@ -404,6 +432,12 @@ def _lookup_tier0_trained_store(
                 ]
                 if any(normalize_lookup_key(ck, target_lang) == q_norm for ck in cand_keys if ck):
                     disp = str(entry.get("display_word") or entry.get("word") or entry.get("hindi") or clean_word).strip()
+                    sp_hi_v = str(entry.get("spoken_hi") or entry.get("spokenHindi") or "")
+                    sp_ur_v = str(entry.get("spoken_ur") or entry.get("urdu") or "")
+                    sp_en_v = str(entry.get("spoken_en") or entry.get("hinglish") or "")
+                    alt_v = ""
+                    if target_lang == "ur":
+                        disp, alt_v = _resolve_urdu_primary_display(clean_word, disp, sp_ur_v, "")
                     _add(
                         _format_candidate(
                             display_word=disp,
@@ -413,9 +447,11 @@ def _lookup_tier0_trained_store(
                             source_label="Saved",
                             ipa=str(entry.get("ipa") or ""),
                             meaning=str(entry.get("meaning") or entry.get("meaning_cue") or ""),
-                            spoken_hi=str(entry.get("spoken_hi") or entry.get("spokenHindi") or ""),
-                            spoken_ur=str(entry.get("spoken_ur") or entry.get("urdu") or ""),
-                            spoken_en=str(entry.get("spoken_en") or entry.get("hinglish") or ""),
+                            spoken_hi=sp_hi_v,
+                            spoken_ur=sp_ur_v,
+                            spoken_en=sp_en_v,
+                            alt=alt_v,
+                            alt_script=alt_v,
                         )
                     )
         except Exception as exc:
@@ -446,18 +482,27 @@ def _lookup_tier0_trained_store(
                     break
         if matched_by_loc:
             prim = matched_by_loc.get(loc_pref[0]) or next(iter(matched_by_loc.values()))
+            prim_disp = str(prim.get("word") or matched_word or clean_word)
+            sp_hi_v = str((matched_by_loc.get("hi-IN") or {}).get("respelling") or "")
+            sp_ur_v = str((matched_by_loc.get("ur-IN") or {}).get("respelling") or "")
+            sp_en_v = str((matched_by_loc.get("en-IN") or {}).get("respelling") or "")
+            alt_v = ""
+            if target_lang == "ur":
+                prim_disp, alt_v = _resolve_urdu_primary_display(clean_word, prim_disp, sp_ur_v, "")
             _add(
                 _format_candidate(
-                    display_word=str(prim.get("word") or matched_word or clean_word),
+                    display_word=prim_disp,
                     target_lang=target_lang,
                     entry_lang=target_lang,
                     source="trained_tts",
                     source_label="Saved",
                     ipa=str(prim.get("ipa") or ""),
                     meaning=str(prim.get("notes") or "Saved studio TTS rule"),
-                    spoken_hi=str((matched_by_loc.get("hi-IN") or {}).get("respelling") or ""),
-                    spoken_ur=str((matched_by_loc.get("ur-IN") or {}).get("respelling") or ""),
-                    spoken_en=str((matched_by_loc.get("en-IN") or {}).get("respelling") or ""),
+                    spoken_hi=sp_hi_v,
+                    spoken_ur=sp_ur_v,
+                    spoken_en=sp_en_v,
+                    alt=alt_v,
+                    alt_script=alt_v,
                 )
             )
     except Exception as exc:
@@ -469,20 +514,62 @@ def _lookup_tier0_trained_store(
 
         t1 = _lookup_tier1_local(clean_word)
         if t1 and t1.get("found"):
+            raw_disp = str(t1.get("display_word") or clean_word)
+            sp_hi_v = str(t1.get("spoken_hi") or t1.get("spokenHindi") or "")
+            sp_ur_v = str(t1.get("spoken_ur") or t1.get("urdu") or "")
+            sp_en_v = str(t1.get("spoken_en") or t1.get("hinglish") or "")
+            cue_v = str(t1.get("meaning_cue") or t1.get("meaning") or "")
+            ipa_v = str(t1.get("ipa") or "")
+            alt_v = ""
+            if target_lang == "ur":
+                raw_disp, alt_v = _resolve_urdu_primary_display(clean_word, raw_disp, sp_ur_v, "")
+                # Pull verified IPA from R2 dict/ur shard when available (0 external HTTP requests)
+                if not ipa_v:
+                    try:
+                        ur_doc = _get_shard_cached(compute_shard_key("ur", raw_disp))
+                        for rec in ur_doc.get(normalize_lookup_key(raw_disp, "ur"), []):
+                            if isinstance(rec, dict) and rec.get("ipa"):
+                                ipa_v = str(rec.get("ipa") or "")
+                                break
+                    except Exception:
+                        pass
+            elif target_lang == "hinglish" and sp_ur_v:
+                alt_v = clean_display_word(strip_urdu_aerab(sp_ur_v)) or _nfc(sp_ur_v)
             _add(
                 _format_candidate(
-                    display_word=str(t1.get("display_word") or clean_word),
+                    display_word=raw_disp,
                     target_lang=target_lang,
                     entry_lang=target_lang,
                     source="trained_tts",
                     source_label="Saved",
-                    ipa=str(t1.get("ipa") or ""),
-                    meaning=str(t1.get("meaning_cue") or t1.get("meaning") or ""),
-                    spoken_hi=str(t1.get("spoken_hi") or t1.get("spokenHindi") or ""),
-                    spoken_ur=str(t1.get("spoken_ur") or t1.get("urdu") or ""),
-                    spoken_en=str(t1.get("spoken_en") or t1.get("hinglish") or ""),
+                    ipa=ipa_v,
+                    meaning=cue_v,
+                    spoken_hi=sp_hi_v,
+                    spoken_ur=sp_ur_v,
+                    spoken_en=sp_en_v,
+                    alt=alt_v,
+                    alt_script=alt_v,
                 )
             )
+            if target_lang == "hinglish" and sp_ur_v:
+                ur_disp = clean_display_word(strip_urdu_aerab(sp_ur_v)) or _nfc(sp_ur_v)
+                if ur_disp and ur_disp.lower() != raw_disp.lower():
+                    _add(
+                        _format_candidate(
+                            display_word=ur_disp,
+                            target_lang=target_lang,
+                            entry_lang="ur",
+                            source="trained_tts",
+                            source_label="Saved",
+                            ipa=ipa_v,
+                            meaning=cue_v,
+                            spoken_hi=sp_hi_v,
+                            spoken_ur=sp_ur_v,
+                            spoken_en=sp_en_v,
+                            alt=raw_disp,
+                            alt_script=raw_disp,
+                        )
+                    )
     except Exception as exc:
         _log.debug("Tier-0 curated bank check skipped: %s", redact_sensitive_text(exc))
 
@@ -492,10 +579,11 @@ def _lookup_tier0_trained_store(
 def _lookup_tier1_r2(clean_word: str, target_lang: str, *, requested_script: str = "auto") -> Tuple[List[Dict[str, Any]], bool]:
     """
     Tier 1 (`0` quota, `<50 ms` warm):
-      - Checks R2 `dict/custom/owner_overlay.json` + matching R2 shard(s) only:
-        * 1 shard for hi / ur / en
-        * primary shard first, up to 3 phonetic candidate shards for hinglish on primary miss
-      - Pure-Python fuzzy rank (`edit_dist <= 2` or `SequenceMatcher >= 0.62`), returning `<= 5`.
+      - Checks R2 `dict/custom/owner_overlay.json` + matching R2 shard(s):
+        * `hi` / `ur`: matching single shard
+        * Latin (`en` / `hinglish` / `auto`): checks BOTH `dict/en/` and `dict/hinglish/` shards
+          before ranking, guaranteeing exact `dict/en/` outranks fuzzy `dict/hinglish/`.
+      - Pure-Python fuzzy rank with tightened edit-distance/similarity threshold, returning `<= 5`.
     """
     r2_ready, manifest = _get_manifest_cached()
     overlay = _get_owner_overlay_cached()
@@ -506,8 +594,11 @@ def _lookup_tier1_r2(clean_word: str, target_lang: str, *, requested_script: str
     if not q_norm:
         return [], r2_ready
 
-    scored: List[Tuple[Tuple[int, int, float, int], Dict[str, Any]]] = []
-    seen_disp: set[str] = set()
+    is_latin_query = target_lang in ("en", "hinglish") or detect_script(clean_word) == "latin"
+    manifest_shards = manifest.get("shards") if isinstance(manifest.get("shards"), dict) else {}
+    manifest_counts = manifest.get("counts") if isinstance(manifest.get("counts"), dict) else {}
+
+    scored: List[Tuple[Tuple[int, int, int, float, int], Dict[str, Any]]] = []
 
     def _score_and_collect(cand_key: str, recs: Any, entry_lang: str, *, is_overlay: bool = False) -> bool:
         exact_hit = False
@@ -523,37 +614,51 @@ def _lookup_tier1_r2(clean_word: str, target_lang: str, *, requested_script: str
             difflib.SequenceMatcher(None, q_norm, c_norm).ratio(),
             difflib.SequenceMatcher(None, q_fold, c_fold).ratio(),
         )
-        if not is_exact and dist > 2 and ratio < 0.64:
-            return False
+        len_diff = abs(len(q_norm) - len(c_norm))
+        if not is_exact:
+            if len(q_norm) <= 3:
+                if dist > 1 or ratio < 0.65:
+                    return False
+            elif dist > 2:
+                if len(q_norm) < 7 or len_diff > 2 or ratio < 0.80:
+                    return False
+            elif ratio < 0.55 or len_diff > 2:
+                return False
 
         for rec in rec_list:
             if not isinstance(rec, dict):
                 continue
+            rec_lang = str(rec.get("lang") or entry_lang)
             disp = clean_display_word(str(rec.get("display_word") or rec.get("w") or cand_key))
             if not disp:
                 continue
-            dedupe = disp.lower()
-            if dedupe in seen_disp and not is_exact:
-                continue
-            seen_disp.add(dedupe)
+            sp_hi_r = str(rec.get("spoken_hi") or "")
+            sp_ur_r = str(rec.get("spoken_ur") or "")
+            sp_en_r = str(rec.get("spoken_en") or "")
+            alt_r = str(rec.get("alt") or "")
+            alt_script_r = alt_r
+            if target_lang == "ur":
+                disp, alt_script_r = _resolve_urdu_primary_display(clean_word, disp, sp_ur_r, alt_r)
+
             cand_obj = _format_candidate(
                 display_word=disp,
                 target_lang=target_lang,
-                entry_lang=str(rec.get("lang") or entry_lang),
+                entry_lang=rec_lang,
                 source="r2_dict",
                 source_label="Saved" if is_overlay else "Dict",
                 ipa=str(rec.get("ipa") or ""),
                 meaning=str(rec.get("meaning") or rec.get("m") or ""),
-                spoken_hi=str(rec.get("spoken_hi") or ""),
-                spoken_ur=str(rec.get("spoken_ur") or ""),
-                spoken_en=str(rec.get("spoken_en") or ""),
-                alt=str(rec.get("alt") or ""),
+                spoken_hi=sp_hi_r,
+                spoken_ur=sp_ur_r,
+                spoken_en=sp_en_r,
+                alt=alt_r,
+                alt_script=alt_script_r,
                 rom=str(rec.get("rom") or ""),
             )
-            sort_key = (0 if is_exact else 1, 0 if is_overlay else 1, -ratio + (dist * 0.25), len(disp))
-            # Tuple strictly comparable: (exact_flag, overlay_flag, penalty, len)
+            # Latin priority: exact en (0) beats exact hinglish (1); both beat any fuzzy match (exact_flag=1).
+            lang_prio = 0 if (not is_latin_query or rec_lang == "en") else 1
             penalty = float(dist) - ratio
-            sort_key = (0 if is_exact else 1, 0 if is_overlay else 1, round(penalty, 5), len(disp))
+            sort_key = (0 if is_exact else 1, 0 if is_overlay else 1, lang_prio, round(penalty, 5), len(disp))
             scored.append((sort_key, cand_obj))
             if is_exact:
                 exact_hit = True
@@ -571,12 +676,20 @@ def _lookup_tier1_r2(clean_word: str, target_lang: str, *, requested_script: str
 
     # 2. Fetch required shard(s) only
     shard_keys: List[Tuple[str, str]] = []
-    if target_lang in ("hi", "ur", "en"):
-        shard_keys.append((compute_shard_key(target_lang, clean_word), target_lang))
+    if is_latin_query:
+        en_count_ok = (not manifest_counts) or int(manifest_counts.get("en") or 0) > 0
+        if en_count_ok:
+            en_skey = compute_shard_key("en", clean_word)
+            if not manifest_shards or en_skey in manifest_shards:
+                shard_keys.append((en_skey, "en"))
+        hl_cands = phonetic_hinglish_shard_candidates(clean_word)
+        if hl_cands:
+            if not manifest_shards or hl_cands[0] in manifest_shards:
+                shard_keys.append((hl_cands[0], "hinglish"))
     else:
-        cands = phonetic_hinglish_shard_candidates(clean_word)
-        if cands:
-            shard_keys.append((cands[0], "hinglish"))
+        skey = compute_shard_key(target_lang, clean_word)
+        if not manifest_shards or skey in manifest_shards:
+            shard_keys.append((skey, target_lang))
 
     found_exact_primary = False
     for skey, slang in shard_keys:
@@ -585,24 +698,14 @@ def _lookup_tier1_r2(clean_word: str, target_lang: str, *, requested_script: str
             if _score_and_collect(cand_k, recs, slang):
                 found_exact_primary = True
 
-    # For hinglish on primary miss, check up to 2 remaining phonetic candidate shards (3 total max)
-    if target_lang == "hinglish" and not found_exact_primary and not any(x[0][0] == 0 for x in scored):
+    # For Latin/Hinglish on primary miss, check up to 2 remaining phonetic candidate shards (3 total max)
+    if is_latin_query and not found_exact_primary and not any(x[0][0] == 0 for x in scored):
         for skey in phonetic_hinglish_shard_candidates(clean_word)[1:]:
+            if manifest_shards and skey not in manifest_shards:
+                continue
             sdoc = _get_shard_cached(skey)
             for cand_k, recs in sdoc.items():
                 _score_and_collect(cand_k, recs, "hinglish")
-
-    # On script="auto" Latin word with 0 Hinglish hits, check the single matching English shard if manifest has `en`
-    if (
-        str(requested_script or "auto").strip().lower() == "auto"
-        and target_lang == "hinglish"
-        and not scored
-        and int(((manifest.get("counts") or {}).get("en") or 0)) > 0
-    ):
-        en_skey = compute_shard_key("en", clean_word)
-        en_doc = _get_shard_cached(en_skey)
-        for cand_k, recs in en_doc.items():
-            _score_and_collect(cand_k, recs, "en")
 
     if not scored:
         return [], r2_ready
@@ -746,6 +849,8 @@ def lookup_rewrite_free(
             "spoken_en": top["spoken_en"],
             "spoken_override": top["spoken_override"],
             "ipa": top["ipa"],
+            "alt": top.get("alt", ""),
+            "alt_script": top.get("alt_script", ""),
             "meaning": top["meaning"],
             "meaning_cue": top["meaning"],
             "overrides": top["overrides"],
@@ -771,6 +876,8 @@ def lookup_rewrite_free(
             "spoken_en": top["spoken_en"],
             "spoken_override": top["spoken_override"],
             "ipa": top["ipa"],
+            "alt": top.get("alt", ""),
+            "alt_script": top.get("alt_script", ""),
             "meaning": top["meaning"],
             "meaning_cue": top["meaning"],
             "overrides": top["overrides"],
@@ -796,6 +903,8 @@ def lookup_rewrite_free(
             "spoken_en": top["spoken_en"],
             "spoken_override": top["spoken_override"],
             "ipa": top["ipa"],
+            "alt": top.get("alt", ""),
+            "alt_script": top.get("alt_script", ""),
             "meaning": top["meaning"],
             "meaning_cue": top["meaning"],
             "overrides": top["overrides"],
@@ -817,6 +926,8 @@ def lookup_rewrite_free(
         "spoken_en": clean_word if target_lang in ("en", "hinglish") else "",
         "spoken_override": clean_word,
         "ipa": "",
+        "alt": "",
+        "alt_script": "",
         "meaning": "",
         "meaning_cue": "",
         "overrides": {},
