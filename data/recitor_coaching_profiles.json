@@ -14,7 +14,8 @@
       "talaffuz_focus": [
         "Strict nuqta retention on क़, ख़, ग़, ज़, फ़ (never drop ज़ to ज unless Hindi native)",
         "Halant schwa-drop on Persian/Urdu consonantal codas (वक़्त्, लफ़्ज़, ज़ख़्म, रुख़्सत)",
-        "Preserve long aa/oo/ee vowels inside qaafiya syllables"
+        "Preserve long aa/oo/ee vowels inside qaafiya syllables",
+        "Ensure precise articulation of Urdu gutturals and nasals without over-exaggerating."
       ],
       "waqfa_guidance": "560-720ms Misra pause; 1100-1320ms couplet pause; poise before final radif",
       "avoid_mistakes": [
@@ -101,7 +102,8 @@
       "lehja_targets": [
         "Crisp forward opening hook energy that commands attention immediately",
         "Natural conversational scene painting with subtle dialogue warmth shifts",
-        "Articulate consonant crispness leading to a poised pre-poem invitation"
+        "Articulate consonant crispness leading to a poised pre-poem invitation",
+        "Vary tempo dynamically to build suspense during narrative peaks."
       ],
       "talaffuz_focus": [
         "Mixed everyday Hindustani register keeping essential ज़/फ़/ख़/क़ clarity",
