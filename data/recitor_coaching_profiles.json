@@ -9,7 +9,8 @@
         "Crisp Urdu/Persian nuqtas (क़, ख़, ग़, ज़, फ़) with soft un-forced fricatives",
         "Smooth izafat glide (दर्दे दिल, शबे ग़म, तहे दिल) without staccato hyphen pauses",
         "Delicate radif and qaafiya landing with poised matla/maqta gravity",
-        "Restrained contemplative waqfa between Misra-e-Oola lift and Misra-e-Sani resolve"
+        "Restrained contemplative waqfa between Misra-e-Oola lift and Misra-e-Sani resolve",
+        "Emphasize respectful nasals and graceful elongation on classical Urdu vocabulary to preserve traditional mehfil elegance."
       ],
       "talaffuz_focus": [
         "Strict nuqta retention on क़, ख़, ग़, ज़, फ़ (never drop ज़ to ज unless Hindi native)",
@@ -108,7 +109,8 @@
       "talaffuz_focus": [
         "Mixed everyday Hindustani register keeping essential ज़/फ़/ख़/क़ clarity",
         "Deliberate 650-750ms beat right before invitation closers (यह कलाम सुनिए।)",
-        "Zero sleepy drag; maintain lively conversational forward momentum"
+        "Zero sleepy drag; maintain lively conversational forward momentum",
+        "Ensure crisp articulation of narrative consonants and distinct pauses during dramatic turns in storytelling."
       ],
       "waqfa_guidance": "280-460ms sentence turns; 650-750ms pre-closer beat; crisp zero-bloat openings",
       "avoid_mistakes": [
