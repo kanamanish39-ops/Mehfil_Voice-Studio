@@ -1436,6 +1436,7 @@ async def _build_recitation_payload(
     is_owner: bool = False,
     spoken_text_sent: Optional[str] = None,
     overrides_applied: Optional[List[Dict[str, str]]] = None,
+    owner_diagnostics: Optional[Dict[str, Any]] = None,
 ) -> dict:
     ts_ms = int(time.time() * 1000)
     rt_token = ""
@@ -1490,6 +1491,12 @@ async def _build_recitation_payload(
         payload["overrides_applied"] = list(
             overrides_applied if overrides_applied is not None else safe_meta.get("overrides_applied") or []
         )
+        diag = owner_diagnostics or {}
+        payload["owner_overlay_count"] = int(diag.get("owner_overlay_count") or 0)
+        payload["owner_overlay_preview"] = list(diag.get("owner_overlay_preview") or [])
+        payload["r2_status"] = str(diag.get("r2_status") or "unconfigured")
+        payload["r2_error"] = diag.get("r2_error")
+        payload["active_locale_field"] = str(diag.get("active_locale_field") or "spoken_hi")
     if safe_meta.get("extracted_pacing_preset") is not None:
         payload["extracted_pacing_preset"] = safe_meta["extracted_pacing_preset"]
     if len(audio_bytes) <= 1_200_000:
@@ -1579,8 +1586,13 @@ async def _execute_recitation(
     merged_lexicon = await asyncio.to_thread(_get_caller_merged_lexicon_sync, req.pronunciation_lexicon, request, creator=creator)
 
     # Guarantee read-your-own-writes across stateless Vercel containers
-    from backend.pronunciation_store import sync_store_if_stale
-    synced_lex_hash = await asyncio.to_thread(sync_store_if_stale, req.expected_lexicon_hash, merged_lexicon)
+    from backend.pronunciation_store import get_store_diagnostics, sync_store_if_stale
+    synced_lex_hash = await asyncio.to_thread(
+        sync_store_if_stale,
+        req.expected_lexicon_hash,
+        merged_lexicon,
+        is_owner=caller_is_owner,
+    )
 
     from backend.tts_engine import resolve_active_primary_cloud_engine
     from backend.voice_registry import resolve_voice_info
@@ -1589,6 +1601,7 @@ async def _execute_recitation(
         v_meta_resolved = resolve_voice_info(unified_voice, extra_voices=extra_custom_voices)
     except Exception:
         v_meta_resolved = None
+    active_diag_locale = str((v_meta_resolved or {}).get("locale") or unified_voice or "hi-IN")
 
     paid_req_for_router = req_engine_ov or (
         req_engine_base
@@ -1752,6 +1765,7 @@ async def _execute_recitation(
                     response.headers["X-TTS-Engine"] = f"r2-cache:{cached_engine}"
                 insp_spoken: Optional[str] = None
                 insp_ov: Optional[List[Dict[str, str]]] = None
+                owner_diag_hit: Optional[Dict[str, Any]] = None
                 if caller_is_owner:
                     insp_spoken, insp_ov = _compute_spoken_inspector_fields(
                         units=units,
@@ -1766,6 +1780,7 @@ async def _execute_recitation(
                         intro_story=intro_cfg if use_dual_intro else None,
                         extra_voices=extra_custom_voices,
                     )
+                    owner_diag_hit = await asyncio.to_thread(get_store_diagnostics, active_diag_locale)
                 return await _build_recitation_payload(
                     filename=cached_filename,
                     audio_bytes=cached_mp3,
@@ -1786,6 +1801,7 @@ async def _execute_recitation(
                     is_owner=caller_is_owner,
                     spoken_text_sent=insp_spoken,
                     overrides_applied=insp_ov,
+                    owner_diagnostics=owner_diag_hit,
                 )
 
     quota_info: Optional[Dict[str, Any]] = None
@@ -1985,6 +2001,7 @@ async def _execute_recitation(
 
         insp_spoken_live: Optional[str] = None
         insp_ov_live: Optional[List[Dict[str, str]]] = None
+        owner_diag_live: Optional[Dict[str, Any]] = None
         if caller_is_owner:
             if (not cache_hit) and playback_meta.get("spoken_text_sent") is not None:
                 insp_spoken_live = str(playback_meta.get("spoken_text_sent") or "")
@@ -2003,6 +2020,7 @@ async def _execute_recitation(
                     intro_story=intro_cfg if use_dual_intro else None,
                     extra_voices=extra_custom_voices,
                 )
+            owner_diag_live = await asyncio.to_thread(get_store_diagnostics, active_diag_locale)
 
         return await _build_recitation_payload(
             filename=filename,
@@ -2024,6 +2042,7 @@ async def _execute_recitation(
             is_owner=caller_is_owner,
             spoken_text_sent=insp_spoken_live,
             overrides_applied=insp_ov_live,
+            owner_diagnostics=owner_diag_live,
         )
     except ValueError as ve:
         if consumed_tts_quota and creator:
@@ -2587,6 +2606,7 @@ async def api_rewrite_apply(
     uid = str((creator or {}).get("profile_id") or "local").strip() or "local"
     owner_flag = bool(is_owner_session(creator))
 
+    from backend.pronunciation_store import R2PersistenceError
     from backend.services.rewrite_dictionary import apply_rewrite_entry
 
     try:
@@ -2603,8 +2623,11 @@ async def api_rewrite_apply(
             spoken_ur=req.spoken_ur or "",
             spoken_en=req.spoken_en or "",
             meaning=req.meaning or "",
+            lock_exact=bool(getattr(req, "lock_exact", False)),
         )
         return JSONResponse(res, headers=NO_STORE_HEADERS)
+    except R2PersistenceError as r2e:
+        raise HTTPException(status_code=503, detail=redact_sensitive_text(r2e), headers=NO_STORE_HEADERS)
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
     except Exception as exc:
@@ -2678,7 +2701,11 @@ async def api_dictionary_listen(
         )
 
     try:
-        synced_lex_hash = await asyncio.to_thread(sync_store_if_stale, getattr(req, "expected_lexicon_hash", None))
+        synced_lex_hash = await asyncio.to_thread(
+            sync_store_if_stale,
+            getattr(req, "expected_lexicon_hash", None),
+            is_owner=caller_is_owner,
+        )
         info = await asyncio.to_thread(lookup_rewrite_free, clean_word, script=req.script or "auto", user_id=caller_uid)
         if not info.get("found"):
             info = await asyncio.to_thread(lookup_dictionary_word, clean_word, script=req.script or "auto", allow_gemini=False)
@@ -3223,7 +3250,7 @@ async def api_dictionary_save(
 ):
     """Owner-only persistent save into pronunciation_store + R2 owner_overlay.json, invalidating cached audio."""
     req = await parse_model_after_auth(request, DictionarySaveRequest)
-    from backend.pronunciation_store import save_store_entry
+    from backend.pronunciation_store import R2PersistenceError, save_store_entry
     from backend.services.r2_audio_cache import compute_lexicon_fingerprint
 
     try:
@@ -3249,6 +3276,8 @@ async def api_dictionary_save(
             },
             headers=NO_STORE_HEADERS,
         )
+    except R2PersistenceError as r2e:
+        raise HTTPException(status_code=503, detail=redact_sensitive_text(r2e), headers=NO_STORE_HEADERS)
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
     except Exception as exc:
@@ -3345,6 +3374,7 @@ async def api_owner_dictionary_upload(request: Request):
         raise HTTPException(status_code=413, detail="Custom dictionary file must be <= 2 MB.", headers=NO_STORE_HEADERS)
 
     try:
+        from backend.pronunciation_store import R2PersistenceError
         res = await asyncio.to_thread(
             ingest_owner_custom_dictionary,
             payload_bytes,
@@ -3352,6 +3382,8 @@ async def api_owner_dictionary_upload(request: Request):
             promote_global=promote_global,
         )
         return JSONResponse(res, headers=NO_STORE_HEADERS)
+    except R2PersistenceError as r2e:
+        raise HTTPException(status_code=503, detail=redact_sensitive_text(r2e), headers=NO_STORE_HEADERS)
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
     except Exception as exc:

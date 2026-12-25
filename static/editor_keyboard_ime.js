@@ -2530,11 +2530,22 @@
           promote_global: isOwner,
         }),
       })
-        .then((r) => (r.ok ? r.json() : null))
+        .then(async (r) => {
+          const data = await r.json().catch(() => ({}));
+          if (!r.ok) {
+            throw new Error(data?.detail || `Save failed (HTTP ${r.status})`);
+          }
+          return data;
+        })
         .then((data) => {
           if (data && data.success) {
             if (data.lexicon_hash) {
-              window.__mehfilLexiconHash = String(data.lexicon_hash);
+              if (typeof window.setMehfilLexiconHash === "function") {
+                window.setMehfilLexiconHash(data.lexicon_hash);
+              } else {
+                window.__mehfilLexiconHash = String(data.lexicon_hash);
+                try { localStorage.setItem("mehfil_lexicon_hash", String(data.lexicon_hash)); } catch {}
+              }
             }
             if (window.MehfilPronunciationEngine?.invalidateListenAudioCache) {
               window.MehfilPronunciationEngine.invalidateListenAudioCache(disp);
@@ -2550,14 +2561,18 @@
             if (typeof window.showFavToast === "function") {
               window.showFavToast(
                 isOwner
-                  ? (data.message || "Saved globally — click Recite or Listen to verify")
+                  ? (data.message || "Saved globally — click Give Voice to Verse to verify")
                   : (data.message || "Saved to your personal TTS dictionary"),
                 true
               );
             }
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          if (typeof window.showErrorToast === "function") {
+            window.showErrorToast(err?.message || "Could not save pronunciation override.");
+          }
+        });
     } catch {}
   }
 

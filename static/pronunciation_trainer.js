@@ -1248,7 +1248,12 @@
             if (reqSeq !== activeAuditionReqSeq) return;
             meta = data;
             if (data.lexicon_hash) {
-              window.__mehfilLexiconHash = String(data.lexicon_hash);
+              if (typeof window.setMehfilLexiconHash === "function") {
+                window.setMehfilLexiconHash(data.lexicon_hash);
+              } else {
+                window.__mehfilLexiconHash = String(data.lexicon_hash);
+                try { localStorage.setItem("mehfil_lexicon_hash", String(data.lexicon_hash)); } catch {}
+              }
             }
             const rawBytes = _base64DataUrlToUint8Array(data.audio_data_url);
             let decodedBuffer = null;

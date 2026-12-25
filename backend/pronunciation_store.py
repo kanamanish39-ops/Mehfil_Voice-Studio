@@ -16,9 +16,11 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import threading
 import time
+import uuid
 from html import escape as xml_escape
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -36,7 +38,7 @@ _STORE_LOCAL_PATH = DATA_DIR / "studio_pronunciation_store.json"
 _STORE_R2_KEY = "studio/pronunciation_store.json"
 _OVERLAY_R2_KEY = "dict/custom/owner_overlay.json"
 _STORE_SUPABASE_BUCKET = "__studio_pronunciation_store__"
-_STORE_SUPABASE_ID = "studio_pronunciation_store_v1"
+_STORE_SUPABASE_ID = str(uuid.uuid5(uuid.NAMESPACE_URL, "mehfil:studio_pronunciation_store_v1"))
 
 _WORD_CHAR_CLASS = INDIC_WORD_CHAR_CLASS
 _BOUNDARY_LEFT = rf"(?<![{_WORD_CHAR_CLASS}])"
@@ -46,7 +48,22 @@ SUPPORTED_STORE_LOCALES = ("hi-IN", "ur-IN", "en-IN")
 _STORE_LOCK = threading.RLock()
 _MEMORY_STORE: Optional[Dict[str, Dict[str, Dict[str, Any]]]] = None
 _MEMORY_STORE_TS: float = 0.0
-_CACHE_TTL_SEC = 45.0
+_CACHE_TTL_SEC = 25.0
+_OWNER_CACHE_TTL_SEC = 4.0
+_LAST_R2_STATUS: str = "unconfigured"
+_LAST_R2_ERROR: Optional[str] = None
+_LAST_R2_ETAGS: Dict[str, Optional[str]] = {"store": None, "overlay": None}
+
+
+class R2PersistenceError(RuntimeError):
+    """Raised on Vercel when durable R2 persistence for owner pronunciation writes fails."""
+
+
+def _is_vercel_runtime() -> bool:
+    return bool(
+        str(os.environ.get("VERCEL") or "").strip().lower() in ("1", "true", "yes")
+        or str(os.environ.get("VERCEL_ENV") or "").strip()
+    )
 
 
 def _nfc(val: Any) -> str:
@@ -163,12 +180,13 @@ def _write_local_store_file(doc: Dict[str, Dict[str, Dict[str, Any]]]) -> None:
         _log.debug("Local pronunciation store write note: %s", redact_sensitive_text(exc))
 
 
-def load_store_entries(*, force_refresh: bool = False) -> Dict[str, Dict[str, Dict[str, Any]]]:
+def load_store_entries(*, force_refresh: bool = False, is_owner: bool = False) -> Dict[str, Dict[str, Dict[str, Any]]]:
     """Loads persisted owner dictionary entries merged across local file, Supabase, and R2."""
-    global _MEMORY_STORE, _MEMORY_STORE_TS
+    global _MEMORY_STORE, _MEMORY_STORE_TS, _LAST_R2_STATUS, _LAST_R2_ERROR
     now = time.time()
+    ttl_limit = _OWNER_CACHE_TTL_SEC if is_owner else _CACHE_TTL_SEC
     with _STORE_LOCK:
-        if not force_refresh and _MEMORY_STORE is not None and (now - _MEMORY_STORE_TS) < _CACHE_TTL_SEC:
+        if not force_refresh and _MEMORY_STORE is not None and (now - _MEMORY_STORE_TS) < ttl_limit:
             return _MEMORY_STORE
 
         local_doc = _read_local_store_file()
@@ -181,18 +199,38 @@ def load_store_entries(*, force_refresh: bool = False) -> Dict[str, Dict[str, Di
             if is_supabase_configured():
                 rows = list_saved_scripts("studio_owner", bucket=_STORE_SUPABASE_BUCKET, limit=3)
                 for row in rows:
-                    if str(row.get("id") or "") == _STORE_SUPABASE_ID and row.get("script_text"):
+                    if str(row.get("id") or "") in (_STORE_SUPABASE_ID, "studio_pronunciation_store_v1") and row.get("script_text"):
                         sb_doc = _normalize_store_doc(json.loads(str(row["script_text"])))
                         break
         except Exception as exc:
             _log.debug("Supabase pronunciation store read skipped: %s", redact_sensitive_text(exc))
 
+        r2_configured = False
         try:
-            from backend.services.r2_storage import download_media_bytes_by_key, is_r2_configured
-            if is_r2_configured():
+            from backend.services.r2_storage import download_media_bytes_by_key, head_media_etag_by_key, is_r2_configured
+            r2_configured = bool(is_r2_configured())
+        except Exception:
+            r2_configured = False
+
+        if not r2_configured:
+            _LAST_R2_STATUS = "unconfigured"
+            _LAST_R2_ERROR = None
+        else:
+            r2_errors: List[str] = []
+            # 1) Independently read studio/pronunciation_store.json
+            try:
                 raw_r2 = download_media_bytes_by_key(_STORE_R2_KEY, timeout=(1.5, 3.0))
                 if raw_r2:
                     r2_doc = _normalize_store_doc(json.loads(raw_r2.decode("utf-8")))
+            except FileNotFoundError:
+                pass
+            except Exception as exc:
+                msg = redact_sensitive_text(exc) or type(exc).__name__
+                r2_errors.append(f"store: {msg}")
+                _log.warning("R2 pronunciation_store read error: %s", msg)
+
+            # 2) Independently read dict/custom/owner_overlay.json (NEVER aborted by missing store.json!)
+            try:
                 raw_ov = download_media_bytes_by_key(_OVERLAY_R2_KEY, timeout=(1.5, 3.0))
                 if raw_ov:
                     ov_parsed = json.loads(raw_ov.decode("utf-8"))
@@ -204,7 +242,7 @@ def load_store_entries(*, force_refresh: bool = False) -> Dict[str, Dict[str, Di
                             w_ov = normalize_nuqtas(_nfc(ov_rec.get("display_word") or ov_rec.get("word") or ""))
                             if not w_ov:
                                 continue
-                            ts_ov = int(ov_rec.get("updated_at") or 0)
+                            ts_ov = int(ov_rec.get("updated_at") or ov_parsed.get("updated_at") or 0) if isinstance(ov_parsed.get("updated_at"), (int, float)) else int(ov_rec.get("updated_at") or 0)
                             ipa_ov = _sanitize_ipa(str(ov_rec.get("ipa") or ""))
                             notes_ov = _nfc(ov_rec.get("meaning") or ov_rec.get("notes") or "")
                             lock_ov = bool(ov_rec.get("lock_exact", False))
@@ -232,12 +270,26 @@ def load_store_entries(*, force_refresh: bool = False) -> Dict[str, Dict[str, Di
                                         "lock_exact": lock_ov,
                                         "updated_at": ts_ov,
                                     }
-        except FileNotFoundError:
-            pass
-        except Exception as exc:
-            _log.debug("R2 pronunciation store read skipped: %s", redact_sensitive_text(exc))
+            except FileNotFoundError:
+                pass
+            except Exception as exc:
+                msg = redact_sensitive_text(exc) or type(exc).__name__
+                r2_errors.append(f"overlay: {msg}")
+                _log.warning("R2 owner_overlay read error: %s", msg)
 
-        merged = _merge_store_docs(local_doc, sb_doc, overlay_doc_norm, r2_doc)
+            if r2_errors:
+                _LAST_R2_STATUS = "error"
+                _LAST_R2_ERROR = "; ".join(r2_errors)[:220]
+            else:
+                _LAST_R2_STATUS = "connected"
+                _LAST_R2_ERROR = None
+                try:
+                    _LAST_R2_ETAGS["store"] = head_media_etag_by_key(_STORE_R2_KEY)
+                    _LAST_R2_ETAGS["overlay"] = head_media_etag_by_key(_OVERLAY_R2_KEY)
+                except Exception:
+                    pass
+
+        merged = _merge_store_docs(local_doc, sb_doc, r2_doc, overlay_doc_norm)
         _MEMORY_STORE = merged
         _MEMORY_STORE_TS = now
         return merged
@@ -263,7 +315,7 @@ def save_store_entry(
     locked `data/pronunciation_fixes.json`. Writes R2 `owner_overlay.json`,
     refreshes the in-memory store, invalidates caches, and returns `lexicon_hash`.
     """
-    global _MEMORY_STORE, _MEMORY_STORE_TS
+    global _MEMORY_STORE, _MEMORY_STORE_TS, _LAST_R2_STATUS, _LAST_R2_ERROR
     loc = normalize_store_locale(locale)
     clean_word = normalize_nuqtas(_nfc(display_word or word))
     if not clean_word or len(clean_word) > 80:
@@ -331,66 +383,106 @@ def save_store_entry(
     except Exception as exc:
         _log.warning("Supabase pronunciation store save fallback: %s", redact_sensitive_text(exc))
 
+    r2_persisted = False
+    vercel_runtime = _is_vercel_runtime()
+    r2_ok_cfg = False
     try:
-        from backend.services.r2_storage import download_media_bytes_by_key, is_r2_configured, upload_media_bytes
-        if is_r2_configured():
-            upload_media_bytes(
+        from backend.services.r2_storage import (
+            download_media_bytes_by_key,
+            head_media_etag_by_key,
+            is_r2_configured,
+            upload_media_bytes,
+        )
+        r2_ok_cfg = bool(is_r2_configured())
+    except Exception as imp_exc:
+        if vercel_runtime:
+            raise R2PersistenceError(f"R2 persistence failed: {redact_sensitive_text(imp_exc)}") from imp_exc
+
+    if not r2_ok_cfg:
+        with _STORE_LOCK:
+            _LAST_R2_STATUS = "unconfigured"
+            _LAST_R2_ERROR = None
+        if vercel_runtime:
+            invalidate_store_memory_cache()
+            raise R2PersistenceError("R2 persistence failed: Cloudflare R2 environment variables are not configured.")
+    else:
+        try:
+            put_store_res = upload_media_bytes(
                 serialized.encode("utf-8"),
                 key=_STORE_R2_KEY,
                 content_type="application/json",
                 timeout=(2.0, 5.0),
             )
-            # Also sync R2 owner_overlay.json cleanly when called outside _upsert_owner_overlay_entries
+            if isinstance(put_store_res, dict) and put_store_res.get("storage_provider") == "local_exports":
+                raise RuntimeError("R2 upload returned local_exports instead of cloudflare_r2.")
             if sync_overlay:
+                from backend.services.dict_sharding import normalize_lookup_key
+                ov_doc: Dict[str, Any] = {"version": 1, "entries": {}}
                 try:
-                    from backend.services.dict_sharding import normalize_lookup_key
-                    ov_doc: Dict[str, Any] = {"version": 1, "entries": {}}
-                    try:
-                        raw_ov = download_media_bytes_by_key(_OVERLAY_R2_KEY, timeout=(1.5, 3.5))
-                        if raw_ov:
-                            parsed_ov = json.loads(raw_ov.decode("utf-8"))
-                            if isinstance(parsed_ov, dict):
-                                ov_doc = parsed_ov
-                    except Exception:
-                        pass
-                    ov_entries = ov_doc.setdefault("entries", {})
-                    if not isinstance(ov_entries, dict):
-                        ov_entries = {}
-                        ov_doc["entries"] = ov_entries
-                    lang_short = "ur" if loc == "ur-IN" else ("en" if loc == "en-IN" else "hi")
-                    norm_ov_k = normalize_lookup_key(clean_word, lang_short) or key
-                    ov_key = f"{lang_short}:{norm_ov_k}"
-                    prev_ov = ov_entries.get(ov_key) if isinstance(ov_entries.get(ov_key), dict) else {}
-                    merged_ov = dict(prev_ov)
-                    eff_hi = normalize_nuqtas(_nfc(spoken_hi)) if _nfc(spoken_hi) else (clean_resp if loc == "hi-IN" else str(prev_ov.get("spoken_hi") or ""))
-                    eff_ur = _nfc(spoken_ur) if (_nfc(spoken_ur) and not _has_devanagari(_nfc(spoken_ur))) else (clean_resp if loc == "ur-IN" else str(prev_ov.get("spoken_ur") or ""))
-                    eff_en = _nfc(spoken_en) if (_nfc(spoken_en) and not _has_devanagari(_nfc(spoken_en)) and not _has_urdu(_nfc(spoken_en))) else (clean_resp if loc == "en-IN" else str(prev_ov.get("spoken_en") or ""))
-                    merged_ov.update({
-                        "word": clean_word,
-                        "display_word": clean_word,
-                        "lang": lang_short,
-                        "ipa": "" if loc == "ur-IN" else clean_ipa,
-                        "meaning": clean_notes,
-                        "spoken": eff_hi if eff_hi else ("" if clean_ipa else clean_word),
-                        "spoken_hi": eff_hi,
-                        "spoken_ur": eff_ur,
-                        "spoken_en": eff_en,
-                        "lock_exact": bool(lock_exact),
-                        "updated_at": now_ts,
-                    })
-                    ov_entries[ov_key] = merged_ov
-                    ov_doc["version"] = 1
-                    ov_doc["updated_at"] = now_ts
-                    upload_media_bytes(
-                        json.dumps(ov_doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
-                        key=_OVERLAY_R2_KEY,
-                        content_type="application/json",
-                        timeout=(2.0, 5.0),
-                    )
-                except Exception as ov_exc:
-                    _log.debug("R2 owner_overlay sync note: %s", redact_sensitive_text(ov_exc))
-    except Exception as exc:
-        _log.warning("R2 pronunciation store save fallback: %s", redact_sensitive_text(exc))
+                    raw_ov = download_media_bytes_by_key(_OVERLAY_R2_KEY, timeout=(1.5, 3.5))
+                    if raw_ov:
+                        parsed_ov = json.loads(raw_ov.decode("utf-8"))
+                        if isinstance(parsed_ov, dict):
+                            ov_doc = parsed_ov
+                except FileNotFoundError:
+                    pass
+                ov_entries = ov_doc.setdefault("entries", {})
+                if not isinstance(ov_entries, dict):
+                    ov_entries = {}
+                    ov_doc["entries"] = ov_entries
+                lang_short = "ur" if loc == "ur-IN" else ("en" if loc == "en-IN" else "hi")
+                norm_ov_k = normalize_lookup_key(clean_word, lang_short) or key
+                ov_key = f"{lang_short}:{norm_ov_k}"
+                legacy_key = f"{lang_short}|{norm_ov_k}"
+                prev_ov = ov_entries.get(ov_key) if isinstance(ov_entries.get(ov_key), dict) else (
+                    ov_entries.pop(legacy_key, {}) if isinstance(ov_entries.get(legacy_key), dict) else {}
+                )
+                merged_ov = dict(prev_ov)
+                eff_hi = normalize_nuqtas(_nfc(spoken_hi)) if _nfc(spoken_hi) else (clean_resp if loc == "hi-IN" else str(prev_ov.get("spoken_hi") or ""))
+                eff_ur = _nfc(spoken_ur) if (_nfc(spoken_ur) and not _has_devanagari(_nfc(spoken_ur))) else (clean_resp if loc == "ur-IN" else str(prev_ov.get("spoken_ur") or ""))
+                eff_en = _nfc(spoken_en) if (_nfc(spoken_en) and not _has_devanagari(_nfc(spoken_en)) and not _has_urdu(_nfc(spoken_en))) else (clean_resp if loc == "en-IN" else str(prev_ov.get("spoken_en") or ""))
+                merged_ov.update({
+                    "word": clean_word,
+                    "display_word": clean_word,
+                    "lang": lang_short,
+                    "ipa": "" if loc == "ur-IN" else clean_ipa,
+                    "meaning": clean_notes,
+                    "spoken": eff_hi if eff_hi else ("" if clean_ipa else clean_word),
+                    "spoken_hi": eff_hi,
+                    "spoken_ur": eff_ur,
+                    "spoken_en": eff_en,
+                    "lock_exact": bool(lock_exact),
+                    "updated_at": now_ts,
+                })
+                ov_entries[ov_key] = merged_ov
+                ov_doc["version"] = 1
+                ov_doc["updated_at"] = now_ts
+                put_ov_res = upload_media_bytes(
+                    json.dumps(ov_doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                    key=_OVERLAY_R2_KEY,
+                    content_type="application/json",
+                    timeout=(2.0, 5.0),
+                )
+                if isinstance(put_ov_res, dict) and put_ov_res.get("storage_provider") == "local_exports":
+                    raise RuntimeError("R2 owner_overlay upload returned local_exports.")
+            r2_persisted = True
+            with _STORE_LOCK:
+                _LAST_R2_STATUS = "connected"
+                _LAST_R2_ERROR = None
+                try:
+                    _LAST_R2_ETAGS["store"] = head_media_etag_by_key(_STORE_R2_KEY)
+                    _LAST_R2_ETAGS["overlay"] = head_media_etag_by_key(_OVERLAY_R2_KEY)
+                except Exception:
+                    pass
+        except Exception as exc:
+            err_msg = redact_sensitive_text(exc) or type(exc).__name__
+            with _STORE_LOCK:
+                _LAST_R2_STATUS = "error"
+                _LAST_R2_ERROR = err_msg[:220]
+            _log.warning("R2 pronunciation store save failed: %s", err_msg)
+            if vercel_runtime:
+                invalidate_store_memory_cache()
+                raise R2PersistenceError(f"R2 persistence failed: {err_msg}") from exc
 
     try:
         from backend.universal_phonetics import invalidate_phonetic_caches
@@ -410,12 +502,17 @@ def save_store_entry(
     except Exception:
         pass
 
+    ov_count = len((doc.get(loc) or {}))
     return {
         "success": True,
         "entry": entry,
+        "saved_entry": entry,
         "store_revision": get_store_revision(),
         "lexicon_hash": lex_hash,
-        "total_in_locale": len(doc.get(loc) or {}),
+        "owner_overlay_count": ov_count,
+        "r2_persisted": r2_persisted,
+        "r2_status": _LAST_R2_STATUS,
+        "total_in_locale": ov_count,
     }
 
 
@@ -447,21 +544,75 @@ def invalidate_store_memory_cache() -> None:
         _MEMORY_STORE_TS = 0.0
 
 
+def get_store_diagnostics(locale: str = "hi-IN", preview_limit: int = 15) -> Dict[str, Any]:
+    """Returns compact Owner-only live vault & R2 health diagnostics for the active locale."""
+    loc = normalize_store_locale(locale)
+    active_field = "spoken_ur" if loc == "ur-IN" else ("spoken_en" if loc == "en-IN" else "spoken_hi")
+    doc = load_store_entries(is_owner=True)
+    bucket = doc.get(loc) or {}
+    sorted_entries = sorted(
+        (v for v in bucket.values() if isinstance(v, dict)),
+        key=lambda e: (-int(e.get("updated_at") or 0), str(e.get("word") or "")),
+    )
+    preview: List[str] = []
+    for e in sorted_entries[: max(1, int(preview_limit))]:
+        w = str(e.get("word") or "").strip()
+        sp = str(e.get("respelling") or "").strip()
+        ip = str(e.get("ipa") or "").strip()
+        if w:
+            if sp:
+                preview.append(f"{w} → {sp}")
+            elif ip:
+                preview.append(f"{w} → /{ip}/ [IPA]")
+    with _STORE_LOCK:
+        r2_st = _LAST_R2_STATUS
+        r2_err = _LAST_R2_ERROR
+    return {
+        "owner_overlay_count": len(bucket),
+        "owner_overlay_preview": preview,
+        "r2_status": r2_st,
+        "r2_error": r2_err,
+        "active_locale_field": active_field,
+    }
+
+
 def sync_store_if_stale(
     expected_lexicon_hash: Optional[str],
     lexicon_entries: Optional[Sequence[Dict[str, Any]]] = None,
+    *,
+    is_owner: bool = False,
 ) -> str:
     """
-    Guarantees read-your-own-writes across stateless Vercel containers: if the client
-    passes `expected_lexicon_hash` and this container's hash differs, forces an immediate
-    R2 reload of `owner_overlay.json` + `studio/pronunciation_store.json` before synthesis.
+    Guarantees read-your-own-writes across stateless Vercel containers:
+      - If client passes `expected_lexicon_hash` and this container's hash differs, forces immediate R2 reload.
+      - For Owner calls (or TTL expiry / R2 ETag drift across page reloads), ensures fresh R2 sync.
     """
     from backend.services.r2_audio_cache import compute_lexicon_fingerprint
 
     lex_list = list(lexicon_entries) if lexicon_entries is not None else None
     cur_hash = compute_lexicon_fingerprint(lex_list)
     exp = str(expected_lexicon_hash or "").strip()
-    if not exp or exp == cur_hash:
+
+    needs_refresh = False
+    if exp and exp != cur_hash:
+        needs_refresh = True
+    elif is_owner and not exp:
+        try:
+            from backend.services.r2_storage import head_media_etag_by_key, is_r2_configured
+            if is_r2_configured():
+                ov_etag = head_media_etag_by_key(_OVERLAY_R2_KEY)
+                st_etag = head_media_etag_by_key(_STORE_R2_KEY)
+                with _STORE_LOCK:
+                    if (ov_etag is not None and ov_etag != _LAST_R2_ETAGS.get("overlay")) or (
+                        st_etag is not None and st_etag != _LAST_R2_ETAGS.get("store")
+                    ):
+                        needs_refresh = True
+                    elif (time.time() - _MEMORY_STORE_TS) >= _OWNER_CACHE_TTL_SEC:
+                        needs_refresh = True
+        except Exception:
+            pass
+
+    if not needs_refresh:
         return cur_hash
 
     invalidate_store_memory_cache()
@@ -475,7 +626,7 @@ def sync_store_if_stale(
         invalidate_phonetic_caches()
     except Exception:
         pass
-    load_store_entries(force_refresh=True)
+    load_store_entries(force_refresh=True, is_owner=is_owner)
     return compute_lexicon_fingerprint(lex_list)
 
 

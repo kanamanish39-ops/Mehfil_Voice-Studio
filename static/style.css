@@ -3287,3 +3287,64 @@ input[type="checkbox"][switch]:focus-visible {
     font-size: 0.65rem;
   }
 }
+
+.owner-r2-badge.is-ok {
+  border-color: var(--accent-tint-border);
+  background: var(--accent-tint-bg);
+  color: var(--accent-tint-text);
+}
+
+.owner-r2-badge.is-error {
+  border-color: var(--danger-accent);
+  color: var(--danger-accent);
+}
+
+.owner-inspector-vault-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  max-height: 5.5rem;
+  overflow-y: auto;
+  padding: 0.15rem 0;
+}
+
+.mehfil-recite-handoff-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 28px;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--accent-solid);
+  background: var(--accent-tint-bg);
+  color: var(--accent-tint-text);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mehfil-recite-handoff-btn:hover {
+  background: var(--accent-solid);
+  color: var(--accent-contrast);
+}
+
+.mehfil-autoplay-prompt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  width: 100%;
+  min-height: 32px;
+  margin-top: 0.35rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 0.55rem;
+  border: 1px solid var(--accent-solid);
+  background: var(--accent-tint-bg);
+  color: var(--accent-tint-text);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}

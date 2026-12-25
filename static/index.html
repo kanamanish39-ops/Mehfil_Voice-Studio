@@ -24,7 +24,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=20.7">
+  <link rel="stylesheet" href="/static/style.css?v=20.8">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -361,7 +361,12 @@
         <div id="quickSampleBar" class="hidden mehfil-inline-player">
           <div class="mehfil-player-head">
             <span id="quickSampleLabel" class="text-xs font-medium text-[#2B1B11] truncate">🎧 Sample</span>
-            <button type="button" onclick="closeQuickSample()" aria-label="Close sample player" class="mehfil-seek-btn" title="Close">✕</button>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" id="openReciteMasterFromPlayerBtn" onclick="openReciteMasterHandoff()" class="mehfil-recite-handoff-btn" title="Open in Recite Master for backgrounds, fonts, MP3 download, and Reel export">
+                <span>Open in Recite Master</span><span aria-hidden="true">→</span>
+              </button>
+              <button type="button" onclick="closeQuickSample()" aria-label="Close sample player" class="mehfil-seek-btn" title="Close">✕</button>
+            </div>
           </div>
           <div class="mehfil-transport-row">
             <button type="button" onclick="seekQuickSampleBy(-5)" aria-label="Rewind 5 seconds" class="mehfil-seek-btn" title="Back 5s">⏪ -5s</button>
@@ -377,6 +382,9 @@
             </div>
             <span id="quickSampleTime" class="composer-mini-time">00:00 / 00:00</span>
           </div>
+          <button type="button" id="mainPlayerAutoplayPrompt" onclick="toggleQuickSample()" class="hidden mehfil-autoplay-prompt">
+            🔊 Audio ready — click Play
+          </button>
         </div>
 
         <!-- Slim Docked Master Audio Playback Strip (Hidden until Master / Sample output exists) -->
@@ -393,11 +401,43 @@
               oninput="onSeekComposerMiniAudio()" aria-label="Seek master recitation" class="composer-mini-seek">
           </div>
           <span id="composerMiniStateLabel" data-i18n="readyToRecite" class="composer-mini-status">Ready to recite</span>
+          <button type="button" onclick="openReciteMasterHandoff()" class="mehfil-recite-handoff-btn" title="Open in Recite Master">
+            <span>Recite Master</span><span aria-hidden="true">→</span>
+          </button>
           <button type="button" id="composerMiniCloseBtn" onclick="hideInlineVoicePlayer()" aria-label="Close voice player" class="mehfil-seek-btn" title="Close">✕</button>
         </div>
 
-        <audio id="quickSampleAudio" class="hidden" playsinline preload="none"></audio>
+        <audio id="mainVerseAudioPlayer" class="hidden" playsinline preload="none"></audio>
         <div id="statusMessage" class="hidden text-center text-[11px] text-[#785D46] font-mono"></div>
+
+        <!-- Owner-Only Spoken Text & Vault Inspector (Main Compose Page) -->
+        <details id="ownerSpokenInspector" class="hidden owner-spoken-inspector shrink-0">
+          <summary class="owner-inspector-summary">
+            <span>🔍 Edge-TTS Spoken Inspector</span>
+            <span id="inspectorMetaLine" class="text-[10px] text-[var(--studio-muted)]"></span>
+          </summary>
+          <div class="owner-inspector-body space-y-2 pt-2">
+            <div class="flex items-center gap-2 flex-wrap text-[11px] font-mono">
+              <span id="inspectorEngineBadge" class="owner-set-chip">Engine: —</span>
+              <span id="inspectorCacheBadge" class="owner-set-chip">Cache: —</span>
+              <span id="inspectorLexHashBadge" class="owner-set-chip">Hash: —</span>
+              <span id="inspectorLocaleFieldBadge" class="owner-set-chip">Locale: spoken_hi</span>
+              <span id="inspectorR2Badge" class="owner-set-chip owner-r2-badge">R2: —</span>
+            </div>
+            <div class="space-y-1">
+              <span class="block text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--studio-muted)]">Overrides Applied</span>
+              <div id="inspectorOverridesList" class="flex items-center gap-1.5 flex-wrap text-[11px] font-mono"></div>
+            </div>
+            <div class="space-y-1">
+              <span class="block text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--studio-muted)]">Loaded Owner Words (<span id="inspectorVaultCount">0</span>)</span>
+              <div id="inspectorVaultPreviewList" class="owner-inspector-vault-list text-[11px] font-mono"></div>
+            </div>
+            <div class="space-y-1">
+              <span class="block text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--studio-muted)]">Exact Text Sent to TTS</span>
+              <pre id="inspectorSpokenTextPre" class="owner-live-sent-readout whitespace-pre-wrap max-h-36 overflow-y-auto"></pre>
+            </div>
+          </div>
+        </details>
       </section>
 
       <!-- =================================================================== -->
@@ -679,28 +719,6 @@
           <span id="metaSoundscape">🎼 BGM: khamoshi</span>
         </div>
       </div>
-
-      <details id="ownerSpokenInspector" class="hidden owner-spoken-inspector shrink-0">
-        <summary class="owner-inspector-summary">
-          <span>🔍 Edge-TTS Spoken Inspector</span>
-          <span id="inspectorMetaLine" class="text-[10px] text-[var(--studio-muted)]"></span>
-        </summary>
-        <div class="owner-inspector-body space-y-2 pt-2">
-          <div class="flex items-center gap-2 flex-wrap text-[11px] font-mono">
-            <span id="inspectorEngineBadge" class="owner-set-chip">Engine: —</span>
-            <span id="inspectorCacheBadge" class="owner-set-chip">Cache: —</span>
-            <span id="inspectorLexHashBadge" class="owner-set-chip">Hash: —</span>
-          </div>
-          <div class="space-y-1">
-            <span class="block text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--studio-muted)]">Overrides Applied</span>
-            <div id="inspectorOverridesList" class="flex items-center gap-1.5 flex-wrap text-[11px] font-mono"></div>
-          </div>
-          <div class="space-y-1">
-            <span class="block text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--studio-muted)]">Exact Text Sent to TTS</span>
-            <pre id="inspectorSpokenTextPre" class="owner-live-sent-readout whitespace-pre-wrap max-h-32 overflow-y-auto"></pre>
-          </div>
-        </div>
-      </details>
 
       <!-- Owner-Only Chirp 3: HD Dry-PCM Extracted Pacing Preset Card -->
       <div id="extractedPacingCard" class="hidden stage-extracted-pacing-card shrink-0">
@@ -1595,12 +1613,12 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=21.5"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=21.6"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
-  <script defer src="/static/editor_keyboard_ime.js?v=5.7"></script>
-  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.7"></script>
+  <script defer src="/static/editor_keyboard_ime.js?v=5.8"></script>
+  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.8"></script>
   <script defer fetchpriority="low" src="/static/publish_ui.js?v=5.1"></script>
 </body>
 </html>

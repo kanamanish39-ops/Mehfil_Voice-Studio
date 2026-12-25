@@ -928,6 +928,273 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             self.assertNotIn("spoken_text_sent", b_viewer.get("playback_meta") or {})
             self.assertNotIn("overrides_applied", b_viewer.get("playback_meta") or {})
 
+    def test_14_cold_container_and_page_refresh_fake_r2_proof(self):
+        """
+        Cold-container + page-refresh proof with fake R2 only (zero local disk writes):
+        1) Save ख़ामोशी -> ख़ा-मोशी and दर्द-दिल -> दर्दे दिल across Owner Save endpoints.
+        2) Wipe ALL in-memory caches between requests (new Vercel container simulation).
+        3) Recite WITH and WITHOUT expected_lexicon_hash (page refresh simulation).
+        4) Assert both overrides reach edge_tts.Communicate, rich Owner Inspector diagnostics
+           populate accurately, cache key changes, and 0 paid TTS calls occur.
+        """
+        import edge_tts
+        import io
+        import backend.universal_phonetics as uphon
+        import backend.services.rewrite_dictionary as rdict
+
+        client = TestClient(self.app_main.app)
+        owner = self._owner_session()
+        communicated_calls = []
+
+        mp3_buf = io.BytesIO()
+        _tone(260, sr=44100).export(mp3_buf, format="mp3")
+        sample_mp3_bytes = mp3_buf.getvalue()
+
+        class _FakeCommunicate:
+            def __init__(self, text, voice, **kwargs):
+                communicated_calls.append({"text": text, "voice": voice})
+
+            async def stream(self):
+                yield {"type": "audio", "data": sample_mp3_bytes}
+
+        poem = "ख़ामोशी में भी इक ग़ज़ल छिपी होती है।\nमगर दर्द-दिल से शबे-ग़म सजी होती है।"
+        chirp_spy = AsyncMock()
+        cartesia_spy = AsyncMock(side_effect=AssertionError("Cartesia must never be called during normal save/recite"))
+        vault_spy = MagicMock(side_effect=AssertionError("Owner Vault must never be decrypted for edge-tts"))
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            r2_mem = {}
+            out_dir = Path(td) / "output"
+            out_dir.mkdir(parents=True, exist_ok=True)
+
+            def _put_b(data, *, key, **kwargs):
+                r2_mem[key] = bytes(data)
+                return {
+                    "success": True,
+                    "storage_provider": "cloudflare_r2",
+                    "key": key,
+                    "public_https_ready": False,
+                    "url": f"https://cdn.example/{key}",
+                }
+
+            def _get_b(key, **kwargs):
+                if key not in r2_mem:
+                    raise FileNotFoundError(key)
+                return r2_mem[key]
+
+            def _etag_b(key, **kwargs):
+                if key not in r2_mem:
+                    return ""
+                import hashlib as _hl
+                return _hl.md5(r2_mem[key]).hexdigest()
+
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1"}, clear=False))
+            stack.enter_context(patch.object(self.pron_store, "IS_READONLY_FS", True))
+            stack.enter_context(patch.object(rdict, "IS_READONLY_FS", True))
+            stack.enter_context(patch.object(edge_tts, "Communicate", _FakeCommunicate))
+            stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.app_main, "require_owner", side_effect=lambda *a, **kw: owner))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", side_effect=lambda *a, **kw: owner))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", side_effect=lambda *a, **kw: owner))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=True))
+            stack.enter_context(patch("backend.services.r2_storage.upload_media_bytes", side_effect=_put_b))
+            stack.enter_context(patch("backend.services.r2_storage.download_media_bytes_by_key", side_effect=_get_b))
+            stack.enter_context(patch("backend.services.r2_storage.head_media_etag_by_key", side_effect=_etag_b))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_get_bytes", side_effect=lambda k: r2_mem.get(k)))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_get_json", side_effect=lambda k: json.loads(r2_mem[k].decode("utf-8")) if k in r2_mem else None))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_put_bytes", side_effect=lambda k, b, **kw: r2_mem.__setitem__(k, bytes(b)) or {"key": k}))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_put_json", side_effect=lambda k, o: r2_mem.__setitem__(k, json.dumps(o).encode("utf-8")) or {"key": k}))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch.object(self.tts_engine, "synthesize_google_chirp3_hd", chirp_spy))
+            stack.enter_context(patch("backend.services.owner_settings_vault.get_runtime_tts_config", vault_spy))
+            stack.enter_context(patch("backend.cartesia_trainer.synthesize_cartesia_trainer_word", cartesia_spy))
+
+            pre_key, _, _ = self.r2_cache.build_audio_cache_key(
+                "master",
+                voice_id="hi-IN-MadhurNeural",
+                engine="edge-tts",
+                text=poem,
+            )
+
+            # Save via A/B Word Fixer endpoint & Inline Rewrite Apply endpoint
+            s1 = client.post(
+                "/api/dictionary/save",
+                json={"word": "ख़ामोशी", "locale": "hi-IN", "spoken_hi": "ख़ा-मोशी"},
+            )
+            self.assertEqual(s1.status_code, 200, s1.text)
+            self.assertTrue(s1.json()["r2_persisted"])
+
+            s2 = client.post(
+                "/api/rewrite/apply",
+                json={"word": "दर्द-दिल", "script": "hi", "spoken_hi": "दर्दे दिल", "promote_global": True},
+            )
+            self.assertEqual(s2.status_code, 200, s2.text)
+            self.assertTrue(s2.json()["r2_persisted"])
+            self.assertGreaterEqual(s2.json()["owner_overlay_count"], 2)
+            lex_hash = s2.json()["lexicon_hash"]
+
+            # Wipe ALL in-memory caches (simulating brand-new cold serverless container)
+            def _wipe_all_caches():
+                self.pron_store.invalidate_store_memory_cache()
+                rdict.invalidate_rewrite_caches()
+                uphon.invalidate_phonetic_caches()
+
+            _wipe_all_caches()
+            r1 = client.post(
+                "/api/sample",
+                json={
+                    "script": poem,
+                    "voice": "hi-IN-MadhurNeural",
+                    "soundscape_id": "none",
+                    "add_ambient": False,
+                    "expected_lexicon_hash": lex_hash,
+                },
+            )
+            self.assertEqual(r1.status_code, 200, r1.text)
+            b1 = r1.json()
+            self.assertGreaterEqual(b1["owner_overlay_count"], 2)
+            self.assertEqual(b1["r2_status"], "connected")
+            self.assertEqual(b1["active_locale_field"], "spoken_hi")
+            preview_joined = " | ".join(b1["owner_overlay_preview"])
+            self.assertIn("ख़ामोशी → ख़ा-मोशी", preview_joined)
+            self.assertIn("दर्द-दिल → दर्दे दिल", preview_joined)
+            self.assertTrue(len(b1["overrides_applied"]) >= 2, b1["overrides_applied"])
+            all_sent = "\n".join(c["text"] for c in communicated_calls)
+            self.assertIn("ख़ा-मोशी", all_sent)
+            self.assertIn("दर्दे दिल", all_sent)
+
+            post_key, _, _ = self.r2_cache.build_audio_cache_key(
+                "master",
+                voice_id="hi-IN-MadhurNeural",
+                engine="edge-tts",
+                text=poem,
+                lexicon_hash=lex_hash,
+            )
+            self.assertNotEqual(pre_key, post_key)
+
+            # Wipe caches again + simulate browser page refresh (expected_lexicon_hash=None) + en-dash variant
+            _wipe_all_caches()
+            communicated_calls.clear()
+            poem_dash = "ख़ामोशी में भी इक ग़ज़ल छिपी होती है।\nमगर दर्द–दिल से शबे-ग़म सजी होती है।"
+            r2 = client.post(
+                "/api/recite",
+                json={
+                    "script": poem_dash,
+                    "voice": "hi-IN-MadhurNeural",
+                    "soundscape_id": "none",
+                    "add_ambient": False,
+                    "expected_lexicon_hash": None,
+                },
+            )
+            self.assertEqual(r2.status_code, 200, r2.text)
+            b2 = r2.json()
+            self.assertEqual(b2["r2_status"], "connected")
+            self.assertGreaterEqual(b2["owner_overlay_count"], 2)
+            all_sent_refresh = "\n".join(c["text"] for c in communicated_calls)
+            self.assertIn("ख़ा-मोशी", all_sent_refresh)
+            self.assertIn("दर्दे दिल", all_sent_refresh)
+
+            # Also verify R2 owner_overlay.json STILL loads when studio/pronunciation_store.json is missing (404)!
+            r2_mem.pop("studio/pronunciation_store.json", None)
+            _wipe_all_caches()
+            loaded_ov_only = self.pron_store.load_store_entries(force_refresh=True)
+            self.assertIn("ख़ामोशी", loaded_ov_only.get("hi-IN") or {})
+
+        chirp_spy.assert_not_awaited()
+        cartesia_spy.assert_not_called()
+        vault_spy.assert_not_called()
+
+    def test_15_vercel_loud_failure_503_on_broken_or_unconfigured_r2(self):
+        """On VERCEL=1, unconfigured or failing R2 global saves MUST return HTTP 503 instead of silent 200."""
+        client = TestClient(self.app_main.app)
+        owner = self._owner_session()
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            stack.enter_context(patch.dict(os.environ, {"VERCEL": "1", "OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "require_owner", side_effect=lambda *a, **kw: owner))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", side_effect=lambda *a, **kw: owner))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", side_effect=lambda *a, **kw: owner))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+
+            # 1) Unconfigured R2 on VERCEL=1
+            with patch("backend.services.r2_storage.is_r2_configured", return_value=False):
+                d_503 = client.post(
+                    "/api/dictionary/save",
+                    json={"word": "ख़ामोशी", "locale": "hi-IN", "spoken_hi": "ख़ा-मोशी"},
+                )
+                self.assertEqual(d_503.status_code, 503, d_503.text)
+                self.assertIn("R2 persistence failed", d_503.json().get("detail", ""))
+
+                rw_503 = client.post(
+                    "/api/rewrite/apply",
+                    json={"word": "ख़ामोशी", "script": "hi", "spoken_hi": "ख़ा-मोशी", "promote_global": True},
+                )
+                self.assertEqual(rw_503.status_code, 503, rw_503.text)
+                self.assertIn("R2 persistence failed", rw_503.json().get("detail", ""))
+
+            # 2) Configured R2 but upload_media_bytes fails on VERCEL=1
+            with (
+                patch("backend.services.r2_storage.is_r2_configured", return_value=True),
+                patch("backend.services.r2_storage.upload_media_bytes", side_effect=RuntimeError("R2 connection refused")),
+                patch("backend.services.r2_storage.download_media_bytes_by_key", side_effect=FileNotFoundError("empty")),
+            ):
+                d_err = client.post(
+                    "/api/dictionary/save",
+                    json={"word": "दर्द-दिल", "locale": "hi-IN", "spoken_hi": "दर्दे दिल"},
+                )
+                self.assertEqual(d_err.status_code, 503, d_err.text)
+                self.assertIn("R2 persistence failed", d_err.json().get("detail", ""))
+
+    def test_16_non_owner_diagnostic_fields_omitted(self):
+        """Non-owner /api/recite and /api/sample must omit all Owner Inspector & vault diagnostics."""
+        client = TestClient(self.app_main.app)
+        non_owner = self._non_owner_session("321")
+
+        async def _fake_edge(**kw):
+            return _tone(240, sr=44100)
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "only_owner"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=non_owner))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=non_owner))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            stack.enter_context(patch.object(self.tts_engine, "synthesize_phrase_edge_tts", side_effect=_fake_edge))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+
+            for ep in ("/api/recite", "/api/sample"):
+                resp = client.post(
+                    ep,
+                    json={"script": "ख़ामोशी में ग़ज़ल", "voice": "hi-IN-MadhurNeural", "soundscape_id": "none", "add_ambient": False},
+                )
+                self.assertEqual(resp.status_code, 200, resp.text)
+                b = resp.json()
+                for secret_k in (
+                    "spoken_text_sent",
+                    "overrides_applied",
+                    "owner_overlay_count",
+                    "owner_overlay_preview",
+                    "r2_status",
+                    "r2_error",
+                    "active_locale_field",
+                ):
+                    self.assertNotIn(secret_k, b)
+                    self.assertNotIn(secret_k, b.get("playback_meta") or {})
+                    self.assertNotIn(secret_k, b.get("metadata") or {})
+
 
 if __name__ == "__main__":
     unittest.main()

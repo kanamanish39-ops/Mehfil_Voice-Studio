@@ -1280,8 +1280,13 @@ def _build_tts_store_entry(
     }
 
 
-def _upsert_owner_overlay_entries(records: List[Dict[str, Any]]) -> Tuple[int, int, int]:
-    """Upserts validated records into R2 `dict/custom/owner_overlay.json` returning `(added, updated, total)`."""
+def _upsert_owner_overlay_entries(records: List[Dict[str, Any]]) -> Tuple[int, int, int, bool]:
+    """
+    Upserts validated records into R2 `dict/custom/owner_overlay.json` returning
+    `(added, updated, total, r2_persisted)`. Raises `R2PersistenceError` on `VERCEL=1`
+    when R2 is unconfigured or upload fails so client UI never falsely reports success.
+    """
+    from backend.pronunciation_store import R2PersistenceError, _is_vercel_runtime
     from backend.services.r2_storage import is_r2_configured, upload_media_bytes
 
     overlay = _get_owner_overlay_cached(force_refresh=True)
@@ -1289,8 +1294,11 @@ def _upsert_owner_overlay_entries(records: List[Dict[str, Any]]) -> Tuple[int, i
     added = 0
     updated = 0
     for rec in records:
-        okey = _overlay_key(rec["lang"], normalize_lookup_key(rec["word"], rec["lang"]))
-        existed = okey in entries
+        okey = f"{rec['lang']}:{normalize_lookup_key(rec['word'], rec['lang'])}"
+        legacy_okey = _overlay_key(rec["lang"], normalize_lookup_key(rec["word"], rec["lang"]))
+        existed = (okey in entries) or (legacy_okey in entries)
+        if legacy_okey != okey and legacy_okey in entries:
+            entries.pop(legacy_okey, None)
         entries[okey] = rec
         if existed:
             updated += 1
@@ -1298,16 +1306,34 @@ def _upsert_owner_overlay_entries(records: List[Dict[str, Any]]) -> Tuple[int, i
             added += 1
 
     overlay["version"] = 1
-    overlay["updated_at"] = datetime.now(timezone.utc).isoformat()
-    if is_r2_configured():
-        upload_media_bytes(
+    overlay["updated_at"] = int(time.time())
+    vercel_rt = _is_vercel_runtime()
+    r2_ok = bool(is_r2_configured())
+    if not r2_ok:
+        if vercel_rt:
+            raise R2PersistenceError("R2 persistence failed: Cloudflare R2 environment variables are not configured.")
+        invalidate_rewrite_caches()
+        return added, updated, len(entries), False
+
+    try:
+        res = upload_media_bytes(
             json.dumps(overlay, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
             key=OWNER_OVERLAY_KEY,
             content_type="application/json",
             timeout=(2.5, 6.0),
         )
+        if isinstance(res, dict) and res.get("storage_provider") == "local_exports":
+            raise RuntimeError("R2 owner_overlay upload returned local_exports.")
+    except Exception as exc:
+        err_txt = redact_sensitive_text(exc) or type(exc).__name__
+        _log.warning("R2 owner_overlay PUT failed: %s", err_txt)
+        if vercel_rt:
+            raise R2PersistenceError(f"R2 persistence failed: {err_txt}") from exc
+        invalidate_rewrite_caches()
+        return added, updated, len(entries), False
+
     invalidate_rewrite_caches()
-    return added, updated, len(entries)
+    return added, updated, len(entries), True
 
 
 def apply_rewrite_entry(
@@ -1332,7 +1358,12 @@ def apply_rewrite_entry(
         writes to shared R2 `owner_overlay.json` + global `pronunciation_store.save_store_entry()`.
       - NEVER touches locked `data/pronunciation_fixes.json`.
     """
-    from backend.pronunciation_store import save_store_entry
+    from backend.pronunciation_store import (
+        R2PersistenceError,
+        get_store_diagnostics,
+        invalidate_store_memory_cache,
+        save_store_entry,
+    )
     from backend.services.r2_audio_cache import compute_lexicon_fingerprint
     from backend.services.supabase_service import save_user_dictionary_sync
 
@@ -1356,6 +1387,7 @@ def apply_rewrite_entry(
 
     sync_map = save_user_dictionary_sync(user_id or "local", clean_disp, entry)
     promoted = False
+    r2_persisted = False
     if is_owner and (True if promote_global is None else bool(promote_global)):
         promoted = True
         overlay_rec = {
@@ -1371,28 +1403,31 @@ def apply_rewrite_entry(
             "updated_at": entry.get("updated_at"),
         }
         try:
-            _upsert_owner_overlay_entries([overlay_rec])
+            _, _, _, ov_persisted = _upsert_owner_overlay_entries([overlay_rec])
+            r2_persisted = bool(ov_persisted)
+        except R2PersistenceError:
+            raise
         except Exception as exc:
             _log.warning("Owner overlay promote fallback: %s", redact_sensitive_text(exc))
 
-        # Write matching locale(s) into global pronunciation_store
         loc_pairs = [
             ("hi-IN", entry["spoken_hi"]),
             ("ur-IN", entry["spoken_ur"]),
             ("en-IN", entry["spoken_en"]),
         ]
+        target_loc_code = normalize_store_locale(
+            "ur-IN" if target_lang == "ur" else ("en-IN" if target_lang in ("en", "hinglish") else "hi-IN")
+        )
         for loc_code, sp_val in loc_pairs:
             if not sp_val and not (entry["ipa"] and loc_code != "ur-IN"):
                 continue
-            key_word = clean_disp if loc_code == normalize_store_locale(
-                "ur-IN" if target_lang == "ur" else ("en-IN" if target_lang in ("en", "hinglish") else "hi-IN")
-            ) else ""
-            if not key_word and loc_code == "hi-IN" and _DEV_RE.search(clean_disp):
+            key_word = clean_disp if (loc_code == target_loc_code or (loc_code == "hi-IN" and _DEV_RE.search(clean_disp))) else ""
+            if not key_word and sp_val:
                 key_word = clean_disp
             if not key_word:
                 continue
             try:
-                save_store_entry(
+                st_res = save_store_entry(
                     word=key_word,
                     locale=loc_code,
                     respelling=sp_val,
@@ -1404,12 +1439,18 @@ def apply_rewrite_entry(
                     sync_overlay=False,
                     lock_exact=bool(lock_exact),
                 )
+                r2_persisted = r2_persisted or bool(st_res.get("r2_persisted"))
+            except R2PersistenceError:
+                raise
             except Exception as exc:
                 _log.debug("Global store promote skipped (%s): %s", loc_code, redact_sensitive_text(exc))
+        invalidate_store_memory_cache()
 
     lex_list = list(sync_map.values())
     lex_fp = compute_lexicon_fingerprint(lex_list)
     invalidate_rewrite_caches()
+    diag_loc = "ur-IN" if target_lang == "ur" else ("en-IN" if target_lang in ("en", "hinglish") else "hi-IN")
+    diag = get_store_diagnostics(diag_loc)
     return {
         "success": True,
         "word": clean_orig,
@@ -1417,8 +1458,12 @@ def apply_rewrite_entry(
         "scope": "global" if promoted else "user",
         "promoted_global": promoted,
         "entry": entry,
+        "saved_entry": entry,
         "lexicon_entries": lex_list,
         "lexicon_hash": lex_fp,
+        "owner_overlay_count": diag["owner_overlay_count"],
+        "r2_persisted": r2_persisted,
+        "r2_status": diag["r2_status"],
         "message": "Rewritten & saved to TTS dictionary",
     }
 
@@ -1522,9 +1567,10 @@ def ingest_owner_custom_dictionary(
             }
         )
 
-    added, updated, total_custom = _upsert_owner_overlay_entries(valid_records) if valid_records else (0, 0, len(_get_owner_overlay_cached().get("entries") or {}))
+    added, updated, total_custom, r2_persisted = _upsert_owner_overlay_entries(valid_records) if valid_records else (0, 0, len(_get_owner_overlay_cached().get("entries") or {}), False)
 
     if promote_global and valid_records:
+        from backend.pronunciation_store import R2PersistenceError
         for rec in valid_records:
             loc = "ur-IN" if rec["lang"] == "ur" else ("en-IN" if rec["lang"] in ("en", "hinglish") else "hi-IN")
             sp_val = rec["spoken_ur"] if loc == "ur-IN" else (rec["spoken_en"] if loc == "en-IN" else rec["spoken_hi"])
@@ -1533,11 +1579,13 @@ def ingest_owner_custom_dictionary(
                     save_store_entry(
                         word=rec["display_word"],
                         locale=loc,
-                        respelling=sp_val or rec["display_word"],
+                        respelling=sp_val,
                         ipa="" if loc == "ur-IN" else rec["ipa"],
                         notes=rec["meaning"],
                         sync_overlay=False,
                     )
+                except R2PersistenceError:
+                    raise
                 except Exception as exc:
                     _log.debug("CSV/JSON store sync skipped (%s): %s", rec["display_word"], redact_sensitive_text(exc))
 
@@ -1550,6 +1598,7 @@ def ingest_owner_custom_dictionary(
         "skipped": skipped,
         "errors_preview": errors_preview,
         "total_custom_entries": total_custom,
+        "r2_persisted": r2_persisted,
         "r2_manifest": manifest,
         "lexicon_hash": lex_fp,
     }

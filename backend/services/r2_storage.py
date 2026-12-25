@@ -441,6 +441,42 @@ def head_media_exists_by_key(key: str, *, timeout: Any = (1.5, 2.5)) -> bool:
     return resp.status_code == 200
 
 
+def head_media_etag_by_key(key: str, *, timeout: Any = (1.0, 2.0)) -> Optional[str]:
+    """
+    Lightweight SigV4 HEAD returning the normalized R2 ETag string when present,
+    `""` on 404, or `None` if R2 is unconfigured or HEAD fails.
+    """
+    clean_key = str(key or "").strip().lstrip("/")
+    if not clean_key or ".." in clean_key or "\\" in clean_key or not is_r2_configured():
+        return None
+    try:
+        account_id = _env("R2_ACCOUNT_ID")
+        access_key = _env("R2_ACCESS_KEY_ID")
+        secret_key = _env("R2_SECRET_ACCESS_KEY")
+        bucket = _env("R2_BUCKET_NAME")
+        host = f"{account_id}.r2.cloudflarestorage.com"
+        encoded_path = "/".join(quote(part, safe="~._-") for part in f"{bucket}/{clean_key}".split("/"))
+        canonical_uri = f"/{encoded_path}"
+        empty_hash = hashlib.sha256(b"").hexdigest()
+        headers = _sigv4_headers_with_query(
+            method="HEAD",
+            host=host,
+            canonical_uri=canonical_uri,
+            canonical_querystring="",
+            payload_hash=empty_hash,
+            access_key=access_key,
+            secret_key=secret_key,
+        )
+        resp = requests.head(f"https://{host}{canonical_uri}", headers=headers, timeout=timeout)
+        if resp.status_code == 404:
+            return ""
+        if resp.status_code == 200:
+            return (resp.headers.get("ETag") or "").strip('" ') or None
+        return None
+    except Exception:
+        return None
+
+
 def _sigv4_headers_with_query(
     *,
     method: str,

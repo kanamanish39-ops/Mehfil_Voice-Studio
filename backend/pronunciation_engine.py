@@ -49,6 +49,18 @@ _BOUNDARY_LEFT = rf"(?<![{_WORD_CHAR_CLASS}])"
 _BOUNDARY_RIGHT = rf"(?![{_WORD_CHAR_CLASS}])"
 _TRAILING_PUNCT_RE = re.compile(r"^\s*[।॥,.?!;:—–\-،؛۔؟]")
 _PERSO_ARABIC_NUQTA_RE = re.compile(r"([\u0915\u0916\u0917\u091C\u092B])\u093C")
+_UNICODE_DASHES_RE = re.compile(r"[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]")
+_DASH_ALT_CLASS = r"[-\u2010\u2011\u2012\u2013\u2014\u2015\u2212]"
+
+
+def normalize_dashes_for_matching(text: Any) -> str:
+    """Folds typographic dashes/hyphens (–, —, ‑, −) to ASCII '-' for reliable compound matching."""
+    return _UNICODE_DASHES_RE.sub("-", str(text or ""))
+
+
+def _escape_key_pattern(mk: str) -> str:
+    norm_mk = normalize_dashes_for_matching(mk)
+    return "".join(_DASH_ALT_CLASS if ch == "-" else re.escape(ch) for ch in norm_mk)
 
 _PRECOMPOSED_NUQTA_TRANS = str.maketrans({
     "\u0958": "\u0915\u093c",  # क़
@@ -258,7 +270,7 @@ def _build_rule_table(
         lock_exact: bool = False,
         is_blank_spoken: bool = False,
     ) -> None:
-        k = _nfc(key)
+        k = normalize_dashes_for_matching(_nfc(key))
         sp = _nfc(spoken)
         clean_ipa_val = _nfc(ipa)
         blank_sp = bool(is_blank_spoken) or (not sp)
@@ -668,12 +680,13 @@ def apply_pronunciation_rules(
 
     for rule in rules:
         mk = rule["key"]
+        pat_tok = _escape_key_pattern(mk)
         if _is_latin_only(mk):
             lower_map[mk.lower()] = rule
-            pattern_parts.append(f"(?i:{re.escape(mk)})")
+            pattern_parts.append(f"(?i:{pat_tok})")
         else:
             exact_map[mk] = rule
-            pattern_parts.append(re.escape(mk))
+            pattern_parts.append(pat_tok)
 
     combined_re = re.compile(rf"{_BOUNDARY_LEFT}(?:{'|'.join(pattern_parts)}){_BOUNDARY_RIGHT}")
 
@@ -695,10 +708,11 @@ def apply_pronunciation_rules(
     for m in combined_re.finditer(normalized):
         start, end = m.span()
         matched_display = m.group(0)
+        matched_lookup = normalize_dashes_for_matching(matched_display)
         plain_chunks.append(normalized[last_idx:start])
         ssml_chunks.append(xml_escape(normalized[last_idx:start]))
 
-        hit = exact_map.get(matched_display) or lower_map.get(matched_display.lower())
+        hit = exact_map.get(matched_lookup) or lower_map.get(matched_lookup.lower())
         if hit:
             mode = hit["mode"]
             spoken_nuqta = hit["spoken"] or matched_display
@@ -812,12 +826,13 @@ def apply_explicit_overrides_locked(
     lower_map: Dict[str, Dict[str, Any]] = {}
     for rule in rules:
         mk = rule["key"]
+        pat_tok = _escape_key_pattern(mk)
         if _is_latin_only(mk):
             lower_map[mk.lower()] = rule
-            pattern_parts.append(f"(?i:{re.escape(mk)})")
+            pattern_parts.append(f"(?i:{pat_tok})")
         else:
             exact_map[mk] = rule
-            pattern_parts.append(re.escape(mk))
+            pattern_parts.append(pat_tok)
 
     combined_re = re.compile(rf"{_BOUNDARY_LEFT}(?:{'|'.join(pattern_parts)}){_BOUNDARY_RIGHT}")
     chunks: List[str] = []
@@ -828,8 +843,9 @@ def apply_explicit_overrides_locked(
     for m in combined_re.finditer(raw_nfc):
         start, end = m.span()
         matched_display = m.group(0)
+        matched_lookup = normalize_dashes_for_matching(matched_display)
         chunks.append(raw_nfc[last_idx:start])
-        hit = exact_map.get(matched_display) or lower_map.get(matched_display.lower())
+        hit = exact_map.get(matched_lookup) or lower_map.get(matched_lookup.lower())
         if hit:
             if hit.get("is_blank_spoken") or not str(hit.get("spoken") or "").strip():
                 chunks.append(matched_display)
