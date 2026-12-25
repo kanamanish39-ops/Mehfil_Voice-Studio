@@ -3773,7 +3773,12 @@ window.setMehfilLexiconHash = _setGlobalLexiconHash;
 
 window.getMehfilPoemOverridesList = function getMehfilPoemOverridesList() {
   const mp = window.__mehfilPoemOverrides;
-  return (mp && typeof mp === "object") ? Object.values(mp) : [];
+  if (!mp || typeof mp !== "object") return [];
+  return Object.entries(mp).map(([k, v]) => {
+    if (typeof v === "string") return { word: k, spoken: v };
+    if (v && typeof v === "object") return v;
+    return null;
+  }).filter(Boolean);
 };
 
 window.invalidateMehfilAudioPreviewCache = function invalidateMehfilAudioPreviewCache() {
@@ -5956,6 +5961,63 @@ function renderOwnerSpokenInspector(data, isOwner) {
   if (pre) {
     pre.textContent = spokenSent || "(unavailable)";
   }
+  renderPoemOverridesStatus();
+}
+
+function clearMehfilPoemOverrides() {
+  window.__mehfilPoemOverrides = {};
+  if (typeof window.invalidateMehfilAudioPreviewCache === "function") {
+    window.invalidateMehfilAudioPreviewCache();
+  }
+  window.MehfilPronunciationEngine?.invalidateListenAudioCache?.();
+  renderPoemOverridesStatus();
+  showFavToast("Cleared this poem's temporary overrides", true);
+}
+window.clearMehfilPoemOverrides = clearMehfilPoemOverrides;
+
+function renderPoemOverridesStatus() {
+  const entries = (typeof window.getMehfilPoemOverridesList === "function")
+    ? window.getMehfilPoemOverridesList()
+    : [];
+  const count = entries.length;
+  const badge = document.getElementById("inspectorPoemOverridesBadge");
+  if (badge) {
+    badge.textContent = `Poem Overrides: ${count}`;
+    badge.classList.toggle("hidden", count === 0);
+  }
+  const strip = document.getElementById("mainPoemOverridesStrip");
+  if (strip) {
+    strip.replaceChildren();
+    if (count === 0) {
+      strip.classList.add("hidden");
+    } else {
+      const msgSpan = document.createElement("span");
+      const previewPairs = entries.slice(0, 3).map((e) => {
+        const w = String(e.word || "").trim();
+        const sp = String(e.spoken_hi || e.spoken_ur || e.spoken_en || e.spoken || "").trim();
+        return sp ? `${w} → ${sp}` : w;
+      }).filter(Boolean);
+      const extra = count > 3 ? ` (+${count - 3} more)` : "";
+      msgSpan.textContent = `📝 ${count} poem-only override${count === 1 ? "" : "s"} active: ${previewPairs.join(" · ")}${extra}`;
+      const clrBtn = document.createElement("button");
+      clrBtn.type = "button";
+      clrBtn.className = "main-poem-overrides-clear-btn";
+      clrBtn.textContent = "Clear";
+      clrBtn.addEventListener("click", clearMehfilPoemOverrides);
+      strip.appendChild(msgSpan);
+      strip.appendChild(clrBtn);
+      strip.classList.remove("hidden");
+    }
+  }
+  const isOwner = Boolean(window.MehfilAuthState?.isOwner);
+  const insp = document.getElementById("ownerSpokenInspector");
+  const metaLine = document.getElementById("inspectorMetaLine");
+  if (isOwner && insp && count > 0 && insp.classList.contains("hidden")) {
+    insp.classList.remove("hidden");
+    if (metaLine && !metaLine.textContent.trim()) {
+      metaLine.textContent = `${count} poem-only override${count === 1 ? "" : "s"} queued — click Give Voice to Verse to hear`;
+    }
+  }
 }
 
 function syncOwnerControlsVisibility(authDetail = null) {
@@ -6031,21 +6093,28 @@ function toggleOwnerQuotaPopover() {
   if (opening) refreshOwnerQuotaStatus();
 }
 
-function _setOwnerTrainerStatus(msg, isError = false) {
+let _ownerTrainerCloseTimer = null;
+let _ownerTrainerSaveInFlight = false;
+let _ownerTrainerCartesiaMeta = { configured: true, remaining: 0, cap: 0 };
+
+function _setOwnerTrainerStatus(msg, variant = "info") {
   const el = document.getElementById("ownerTrainerStatus");
   if (!el) return;
+  el.classList.remove("is-error", "is-success");
+  el.style.color = "";
   if (!msg) {
     el.textContent = "";
     el.classList.add("hidden");
     return;
   }
   el.textContent = msg;
-  el.style.color = isError ? "var(--danger-accent)" : "var(--studio-text)";
+  if (variant === true || variant === "error") {
+    el.classList.add("is-error");
+  } else if (variant === "success") {
+    el.classList.add("is-success");
+  }
   el.classList.remove("hidden");
 }
-
-let _ownerTrainerSaveScope = "global";
-let _ownerTrainerCartesiaMeta = { configured: true, remaining: 0, cap: 0 };
 
 function _localeSpokenField(locale) {
   const loc = String(locale || "hi-IN");
@@ -6157,44 +6226,14 @@ async function _prefillOwnerTrainerFields() {
   } catch {}
 }
 
-function setOwnerTrainerSaveScope(scope) {
-  _ownerTrainerSaveScope = (scope === "poem") ? "poem" : "global";
-  const gBtn = document.getElementById("ownerScopeGlobalBtn");
-  const pBtn = document.getElementById("ownerScopePoemBtn");
-  if (gBtn) gBtn.setAttribute("aria-pressed", _ownerTrainerSaveScope === "global" ? "true" : "false");
-  if (pBtn) pBtn.setAttribute("aria-pressed", _ownerTrainerSaveScope === "poem" ? "true" : "false");
-}
-
-function onOwnerTrainerLocaleChange() {
-  _prefillOwnerTrainerFields();
-}
-
-function onOwnerTrainerInputChange() {
-  const inp = document.getElementById("ownerTrainerWordInput");
-  const cnt = document.getElementById("ownerTrainerCharCount");
-  if (inp && cnt) {
-    const len = String(inp.value || "").length;
-    cnt.textContent = `${len} / 60`;
-    cnt.style.color = len > 60 ? "var(--danger-accent)" : "var(--studio-muted)";
-  }
-  _syncCartesiaReferenceButtonState();
-}
-
-function _inferOwnerTrainerLocale() {
-  const vid = String(selectedVoiceId || "").toLowerCase();
-  if (vid.startsWith("ur-") || vid.includes("kabir") || vid.includes("salman") || vid.includes("gul") || vid.includes("uzma")) {
-    return "ur-IN";
-  }
-  if (vid.startsWith("en-in") || vid.includes("prabhat") || vid.includes("aarav") || vid.includes("neerja") || vid.includes("ananya")) {
-    return "en-IN";
-  }
-  return "hi-IN";
-}
-
 function openOwnerPronTrainer(prefillOverride = "") {
   if (!window.MehfilAuthState?.isOwner) {
     showErrorToast("Owner Instagram sign-in required.");
     return;
+  }
+  if (_ownerTrainerCloseTimer) {
+    clearTimeout(_ownerTrainerCloseTimer);
+    _ownerTrainerCloseTimer = null;
   }
   const dlg = document.getElementById("ownerPronTrainerDialog");
   if (!dlg) return;
@@ -6213,7 +6252,6 @@ function openOwnerPronTrainer(prefillOverride = "") {
     wordInp.value = prefill.slice(0, 60);
   }
   if (locSel) locSel.value = _inferOwnerTrainerLocale();
-  setOwnerTrainerSaveScope("global");
   onOwnerTrainerInputChange();
   _setOwnerTrainerStatus("");
   _refreshOwnerTrainerCartesiaState();
@@ -6223,6 +6261,10 @@ function openOwnerPronTrainer(prefillOverride = "") {
 }
 
 function closeOwnerPronTrainer() {
+  if (_ownerTrainerCloseTimer) {
+    clearTimeout(_ownerTrainerCloseTimer);
+    _ownerTrainerCloseTimer = null;
+  }
   const cartEl = document.getElementById("ownerCartesiaAudio");
   const liveEl = document.getElementById("ownerLiveTestAudio");
   if (cartEl && !cartEl.paused) try { cartEl.pause(); } catch {}
@@ -6346,26 +6388,81 @@ async function playOwnerLiveTestAudio() {
   }
 }
 
-async function saveOwnerDictionaryFix() {
-  const word = String(document.getElementById("ownerTrainerWordInput")?.value || "").trim();
-  const respelling = String(document.getElementById("ownerTrainerRespellingInput")?.value || "").trim();
-  const ipa = String(document.getElementById("ownerTrainerIpaInput")?.value || "").trim();
-  const locale = String(document.getElementById("ownerTrainerLocaleSelect")?.value || "hi-IN");
+function onOwnerTrainerLocaleChange() {
+  _prefillOwnerTrainerFields();
+}
+
+function onOwnerTrainerInputChange() {
+  const inp = document.getElementById("ownerTrainerWordInput");
+  const cnt = document.getElementById("ownerTrainerCharCount");
+  if (inp && cnt) {
+    const len = String(inp.value || "").length;
+    cnt.textContent = `${len} / 60`;
+    cnt.style.color = len > 60 ? "var(--danger-accent)" : "var(--studio-muted)";
+  }
+  _syncCartesiaReferenceButtonState();
+}
+
+function _inferOwnerTrainerLocale() {
+  const vid = String(selectedVoiceId || "").toLowerCase();
+  if (vid.startsWith("ur-") || vid.includes("kabir") || vid.includes("salman") || vid.includes("gul") || vid.includes("uzma")) {
+    return "ur-IN";
+  }
+  if (vid.startsWith("en-in") || vid.includes("prabhat") || vid.includes("aarav") || vid.includes("neerja") || vid.includes("ananya")) {
+    return "en-IN";
+  }
+  return "hi-IN";
+}
+
+async function saveOwnerDictionaryFix(scopeArg = "global") {
+  if (_ownerTrainerSaveInFlight) return;
+  const scope = (scopeArg === "poem") ? "poem" : "global";
+  const wordInp = document.getElementById("ownerTrainerWordInput");
+  const respInp = document.getElementById("ownerTrainerRespellingInput");
+  const ipaInp = document.getElementById("ownerTrainerIpaInput");
+  const locSel = document.getElementById("ownerTrainerLocaleSelect");
+  const gBtn = document.getElementById("ownerScopeGlobalBtn");
+  const pBtn = document.getElementById("ownerScopePoemBtn");
+  const word = String(wordInp?.value || "").trim().normalize("NFC");
+  const respelling = String(respInp?.value || "").trim().normalize("NFC");
+  const ipa = String(ipaInp?.value || "").trim();
+  const locale = String(locSel?.value || _inferOwnerTrainerLocale() || "hi-IN");
   const field = _localeSpokenField(locale);
-  const btn = document.getElementById("ownerSaveDictBtn");
+
   if (!word) {
-    _setOwnerTrainerStatus("Enter the target word first.", true);
+    const msg = `Enter a word and Edge-TTS phonetic spelling (${field}) first.`;
+    _setOwnerTrainerStatus(msg, "error");
+    showErrorToast(msg);
+    if (wordInp && typeof wordInp.focus === "function") wordInp.focus();
+    return;
+  }
+  if (word.length > 60) {
+    const msg = "Word or phrase must be 60 characters or fewer.";
+    _setOwnerTrainerStatus(msg, "error");
+    showErrorToast(msg);
+    if (wordInp && typeof wordInp.focus === "function") wordInp.focus();
     return;
   }
   if (!respelling) {
-    _setOwnerTrainerStatus(`Enter a phonetic respelling for ${field} before saving (never save blank ${field}).`, true);
+    const msg = `Enter a word and Edge-TTS phonetic spelling (${field}) first.`;
+    _setOwnerTrainerStatus(msg, "error");
+    showErrorToast(msg);
+    if (respInp && typeof respInp.focus === "function") respInp.focus();
     return;
   }
+  if (scope === "global" && !window.MehfilAuthState?.isOwner) {
+    const msg = "Owner Instagram sign-in required for global dictionary saves.";
+    _setOwnerTrainerStatus(msg, "error");
+    showErrorToast(msg);
+    return;
+  }
+
   const invalidateClientCaches = () => {
     window.MehfilPronunciationEngine?.invalidateListenAudioCache?.(word);
     if (typeof window.invalidateMehfilAudioPreviewCache === "function") {
       window.invalidateMehfilAudioPreviewCache();
     } else {
+      window.__mehfilActiveAudio = null;
       currentAudioUrl = "";
       currentAudioR2Url = "";
       cachedReelExport = { key: "", data: null };
@@ -6373,25 +6470,34 @@ async function saveOwnerDictionaryFix() {
     }
   };
 
-  if (_ownerTrainerSaveScope === "poem") {
-    const prev = (window.__mehfilPoemOverrides || {})[word] || { word };
+  if (scope === "poem") {
+    const prev = (window.__mehfilPoemOverrides || {})[word];
+    const prevObj = (prev && typeof prev === "object") ? prev : { word };
     window.__mehfilPoemOverrides[word] = {
-      ...prev,
+      ...prevObj,
       word,
       [field]: respelling,
-      ipa: locale === "ur-IN" ? "" : (ipa || prev.ipa || ""),
+      ipa: locale === "ur-IN" ? "" : (ipa || prevObj.ipa || ""),
     };
     invalidateClientCaches();
+    renderPoemOverridesStatus();
     try {
       document.dispatchEvent(new CustomEvent("mehfil:dictionary-updated", { detail: { word, locale, respelling, scope: "poem" } }));
     } catch {}
-    _setOwnerTrainerStatus(`Saved "${word}" → "${respelling}" for This Poem Only. Click Recite to hear it!`);
-    showFavToast(`Saved "${word}" for this poem only`, true);
+    const okPoemMsg = "Saved for this poem only — click Give Voice to Verse to hear it";
+    _setOwnerTrainerStatus(`${okPoemMsg} ("${word}" → "${respelling}").`, "success");
+    showFavToast(okPoemMsg, true);
     return;
   }
 
-  if (btn) btn.disabled = true;
-  _setOwnerTrainerStatus("Saving globally to R2 dictionary & invalidating audio caches…");
+  const origGlobalText = gBtn ? gBtn.textContent : "🌐 Save Globally (All Poems)";
+  _ownerTrainerSaveInFlight = true;
+  if (gBtn) {
+    gBtn.disabled = true;
+    gBtn.textContent = "⏳ Saving...";
+  }
+  if (pBtn) pBtn.disabled = true;
+  _setOwnerTrainerStatus("Saving globally to R2 dictionary & invalidating audio caches…", "info");
   try {
     const payload = {
       word,
@@ -6408,7 +6514,10 @@ async function saveOwnerDictionaryFix() {
       body: JSON.stringify(payload),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.success) throw new Error(data.detail || "Save failed.");
+    if (!res.ok || !data.success) {
+      const detail = data?.detail || data?.message || `Save failed (HTTP ${res.status}).`;
+      throw new Error(detail);
+    }
     if (data.lexicon_hash) {
       _setGlobalLexiconHash(data.lexicon_hash);
     }
@@ -6423,18 +6532,42 @@ async function saveOwnerDictionaryFix() {
       }]);
     }
     invalidateClientCaches();
+    renderPoemOverridesStatus();
     try {
       document.dispatchEvent(new CustomEvent("mehfil:dictionary-updated", { detail: { word, locale, respelling, lexicon_hash: window.__mehfilLexiconHash, scope: "global" } }));
     } catch {}
-    const ovCntText = Number.isFinite(Number(data.owner_overlay_count)) ? ` · Vault: ${Number(data.owner_overlay_count)}` : "";
-    _setOwnerTrainerStatus(`Saved globally! Lexicon hash: ${String(data.lexicon_hash || "").slice(0, 8)}${ovCntText} — Click Give Voice to Verse!`);
-    showFavToast(`Saved pronunciation for "${word}" (${locale})`, true);
+    const ovCount = Number(data.owner_overlay_count ?? data.total_in_locale ?? 0);
+    const savedLabel = data.r2_persisted
+      ? `Saved globally to R2 (${ovCount} words)`
+      : `Saved globally (${ovCount} words)`;
+    _setOwnerTrainerStatus(`${savedLabel} — "${word}" → "${respelling}" (Hash: ${String(data.lexicon_hash || "").slice(0, 8)}).`, "success");
+    showFavToast(savedLabel, true);
+    _ownerTrainerCloseTimer = setTimeout(() => {
+      _ownerTrainerCloseTimer = null;
+      const dlg = document.getElementById("ownerPronTrainerDialog");
+      if (dlg && dlg.open) closeOwnerPronTrainer();
+    }, 700);
   } catch (err) {
-    _setOwnerTrainerStatus(err?.message || "Save failed.", true);
+    const errMsg = err?.message || "Save failed.";
+    _setOwnerTrainerStatus(errMsg, "error");
+    showErrorToast(errMsg);
   } finally {
-    if (btn) btn.disabled = false;
+    _ownerTrainerSaveInFlight = false;
+    if (gBtn) {
+      gBtn.disabled = false;
+      gBtn.textContent = origGlobalText;
+    }
+    if (pBtn) pBtn.disabled = false;
   }
 }
+
+window.openOwnerPronTrainer = openOwnerPronTrainer;
+window.closeOwnerPronTrainer = closeOwnerPronTrainer;
+window.onOwnerTrainerInputChange = onOwnerTrainerInputChange;
+window.onOwnerTrainerLocaleChange = onOwnerTrainerLocaleChange;
+window.playOwnerCartesiaReference = playOwnerCartesiaReference;
+window.playOwnerLiveTestAudio = playOwnerLiveTestAudio;
+window.saveOwnerDictionaryFix = saveOwnerDictionaryFix;
 
 // =========================================================================
 // Owner-Only Encrypted API Keys & Monthly Quotas Settings Modal
@@ -6864,6 +6997,15 @@ document.addEventListener("mehfil:authchange", (e) => {
 document.addEventListener("DOMContentLoaded", () => {
   syncOwnerControlsVisibility(window.MehfilAuthState || null);
   refreshPacingPresets();
+  renderPoemOverridesStatus();
+  const gSaveBtn = document.getElementById("ownerScopeGlobalBtn");
+  const pSaveBtn = document.getElementById("ownerScopePoemBtn");
+  if (!gSaveBtn || !pSaveBtn) {
+    console.warn("Word Fixer save buttons missing from DOM");
+  } else {
+    if (!gSaveBtn.getAttribute("onclick")) gSaveBtn.addEventListener("click", () => saveOwnerDictionaryFix("global"));
+    if (!pSaveBtn.getAttribute("onclick")) pSaveBtn.addEventListener("click", () => saveOwnerDictionaryFix("poem"));
+  }
   const dlg = document.getElementById("ownerPronTrainerDialog");
   if (dlg) {
     dlg.addEventListener("close", () => {

@@ -24,7 +24,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=20.8">
+  <link rel="stylesheet" href="/static/style.css?v=20.9">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -409,6 +409,7 @@
 
         <audio id="mainVerseAudioPlayer" class="hidden" playsinline preload="none"></audio>
         <div id="statusMessage" class="hidden text-center text-[11px] text-[#785D46] font-mono"></div>
+        <div id="mainPoemOverridesStrip" class="hidden main-poem-overrides-strip" role="status" aria-live="polite"></div>
 
         <!-- Owner-Only Spoken Text & Vault Inspector (Main Compose Page) -->
         <details id="ownerSpokenInspector" class="hidden owner-spoken-inspector shrink-0">
@@ -423,6 +424,7 @@
               <span id="inspectorLexHashBadge" class="owner-set-chip">Hash: —</span>
               <span id="inspectorLocaleFieldBadge" class="owner-set-chip">Locale: spoken_hi</span>
               <span id="inspectorR2Badge" class="owner-set-chip owner-r2-badge">R2: —</span>
+              <span id="inspectorPoemOverridesBadge" class="owner-set-chip hidden">Poem Overrides: 0</span>
             </div>
             <div class="space-y-1">
               <span class="block text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--studio-muted)]">Overrides Applied</span>
@@ -1420,26 +1422,19 @@
             class="owner-trainer-input w-full px-3 py-2 rounded-xl text-xs font-mono outline-none">
         </div>
 
-        <div class="flex items-center justify-between gap-2 flex-wrap pt-1">
-          <span class="text-[11px] font-mono font-bold">Save Scope:</span>
-          <div class="save-scope-group" role="group" aria-label="Dictionary Save Scope">
-            <button type="button" id="ownerScopeGlobalBtn" aria-pressed="true" onclick="setOwnerTrainerSaveScope('global')" class="save-scope-pill">
-              🌐 Save Globally (All Poems)
-            </button>
-            <button type="button" id="ownerScopePoemBtn" aria-pressed="false" onclick="setOwnerTrainerSaveScope('poem')" class="save-scope-pill">
-              📝 This Poem Only
-            </button>
-          </div>
-        </div>
-
-        <p id="ownerTrainerStatus" role="status" aria-live="polite" class="hidden text-[11px] font-mono px-2.5 py-1.5 rounded-lg owner-trainer-subcard"></p>
+        <p id="ownerTrainerStatus" role="status" aria-live="polite" class="hidden text-[11px] font-mono px-2.5 py-1.5 rounded-lg owner-trainer-status"></p>
       </div>
 
-      <div class="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-hairline)]">
-        <button type="button" onclick="closeOwnerPronTrainer()" class="owner-trainer-secondary">Cancel</button>
-        <button type="button" id="ownerSaveDictBtn" onclick="saveOwnerDictionaryFix()" class="owner-trainer-primary">
-          💾 Save Fix
-        </button>
+      <div class="owner-trainer-footer flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-[var(--border-hairline)]">
+        <button type="button" id="ownerTrainerCancelBtn" onclick="closeOwnerPronTrainer()" class="owner-trainer-secondary">Cancel</button>
+        <div class="owner-save-actions flex items-center gap-2 flex-wrap">
+          <button type="button" id="ownerScopePoemBtn" onclick="saveOwnerDictionaryFix('poem')" class="owner-trainer-secondary">
+            📝 This Poem Only
+          </button>
+          <button type="button" id="ownerScopeGlobalBtn" onclick="saveOwnerDictionaryFix('global')" class="owner-trainer-primary">
+            🌐 Save Globally (All Poems)
+          </button>
+        </div>
       </div>
     </div>
   </dialog>
@@ -1613,7 +1608,7 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=21.6"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=21.7"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>

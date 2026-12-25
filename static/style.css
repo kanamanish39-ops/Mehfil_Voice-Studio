@@ -32,6 +32,7 @@
   --well-border: rgba(198, 160, 108, 0.72);
   --editor-bg: rgba(255, 253, 249, 0.96);
   --danger-accent: #B91C1C;
+  --success-accent: #15803D;
 
   /* Semantic Studio & Theme-Safe Hierarchy Tokens (Purana Kagaz Default) */
   --studio-canvas: #EFE0C2;
@@ -92,6 +93,7 @@
   --well-border: rgba(148, 163, 184, 0.36);
   --editor-bg: rgba(17, 22, 33, 0.96);
   --danger-accent: #F87171;
+  --success-accent: #4ADE80;
 
   --studio-canvas: #111520;
   --studio-surface: #1A2030;
@@ -151,6 +153,7 @@
   --well-border: rgba(217, 119, 6, 0.42);
   --editor-bg: rgba(24, 15, 10, 0.96);
   --danger-accent: #F87171;
+  --success-accent: #4ADE80;
 
   --studio-canvas: #18100C;
   --studio-surface: #241610;
@@ -3173,33 +3176,51 @@ input[type="checkbox"][switch]:focus-visible {
   }
 }
 
-.save-scope-group {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  padding: 0.2rem;
-  border-radius: 0.7rem;
+.owner-trainer-status {
   background: var(--studio-well);
-  border: 1px solid var(--border-hairline);
+  border: 1px solid var(--border-control);
+  color: var(--studio-text);
 }
 
-.save-scope-pill {
-  min-height: 32px;
-  padding: 0.25rem 0.65rem;
-  border-radius: 0.55rem;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--studio-muted);
+.owner-trainer-status.is-error {
+  background: color-mix(in oklab, var(--danger-accent) 12%, var(--studio-surface));
+  border-color: var(--danger-accent);
+  color: var(--danger-accent);
+}
+
+.owner-trainer-status.is-success {
+  background: color-mix(in oklab, var(--success-accent) 14%, var(--studio-surface));
+  border-color: var(--success-accent);
+  color: var(--success-accent);
+  font-weight: 600;
+}
+
+.main-poem-overrides-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  margin-top: 0.35rem;
+  padding: 0.35rem 0.65rem;
+  border-radius: 0.65rem;
+  border: 1px solid var(--accent-tint-border);
+  background: var(--accent-tint-bg);
+  color: var(--accent-tint-text);
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.68rem;
+  font-size: 0.69rem;
+  font-weight: 600;
+}
+
+.main-poem-overrides-clear-btn {
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-control);
+  background: var(--surface-control);
+  color: var(--studio-text);
+  font-size: 0.65rem;
   font-weight: 700;
   cursor: pointer;
-}
-
-.save-scope-pill[aria-pressed="true"] {
-  background: var(--accent-solid);
-  color: var(--accent-contrast);
-  border-color: var(--accent-solid-end);
 }
 
 .owner-live-sent-readout {
@@ -3217,12 +3238,19 @@ input[type="checkbox"][switch]:focus-visible {
   #ownerPronTrainerDialog .ab-trainer-grid {
     grid-template-columns: 1fr;
   }
-  .save-scope-group {
-    width: 100%;
+  .owner-trainer-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
   }
-  .save-scope-pill {
-    flex: 1 1 auto;
-    text-align: center;
+  .owner-save-actions {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .owner-save-actions button,
+  #ownerTrainerCancelBtn {
+    width: 100%;
+    justify-content: center;
   }
 }
 
