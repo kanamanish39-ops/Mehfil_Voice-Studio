@@ -1,8 +1,10 @@
 """
-Ghazal Dry-PCM Pacing Extractor & Persistent Pacing Presets
-===========================================================
+Ghazal & Story Dry-PCM Pacing Extractor + 8 Built-In / Autopilot Pacing Presets
+===============================================================================
 Lightweight pure-Python PCM RMS pause/cadence extractor (zero ffprobe, zero ML libs)
-plus Cloudflare R2 + local JSON persistence for reusable Edge-TTS Pacing Presets.
+plus Cloudflare R2 / local JSON persistence for reusable Edge-TTS Pacing Presets.
+Supports 4 Poetry + 4 Story built-ins and deduplicated `auto_studio_<format>_<mood>`
+cadence slots learned automatically from Chirp 3: HD & Azure F0 studio renders.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ import re
 import time
 from array import array
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from backend.config import DATA_DIR, IS_READONLY_FS
 
@@ -22,9 +24,124 @@ R2_PACING_PRESETS_KEY = "studio/pacing_presets.json"
 DEFAULT_INTRA_SHER_MS = 420
 DEFAULT_INTER_SHER_MS = 920
 DEFAULT_RATE_PCT = -6
+MAX_AUTO_STUDIO_SLOTS = 8
 
 _PRESET_MEM_CACHE: Dict[str, Any] = {"presets": None, "loaded_at": 0.0}
 _PRESET_CACHE_TTL_SEC = 10.0
+
+_DIALOGUE_QUOTE_RE = re.compile(r'["“”«»]')
+_SENTENCE_BREAK_RE = re.compile(r'[।\.?!\u06D4]\s+\S')
+
+BUILTIN_PACING_PRESETS: Tuple[Dict[str, Any], ...] = (
+    # --- 4 Poetry Cadence Presets ---
+    {
+        "id": "mehfil_default",
+        "name": "Mehfil Classic Ghazal",
+        "format": "poem",
+        "intra_sher_ms": 420,
+        "inter_sher_ms": 920,
+        "rate": "-6%",
+        "rate_pct": -6,
+        "description": "Balanced couplet pauses · calm poetic speed",
+        "source": "builtin",
+        "is_builtin": True,
+        "updated_at": 0.0,
+    },
+    {
+        "id": "slow_ghalib",
+        "name": "Deep Shayari (Slow & Intimate)",
+        "format": "poem",
+        "intra_sher_ms": 560,
+        "inter_sher_ms": 1180,
+        "rate": "-11%",
+        "rate_pct": -11,
+        "description": "Longer sher breathing room · unhurried contemplative tone",
+        "source": "builtin",
+        "is_builtin": True,
+        "updated_at": 0.0,
+    },
+    {
+        "id": "soft_romantic",
+        "name": "Soft Midnight Shayari",
+        "format": "poem",
+        "intra_sher_ms": 460,
+        "inter_sher_ms": 1020,
+        "rate": "-8%",
+        "rate_pct": -8,
+        "description": "Gentle late-night pauses · warm tender cadence",
+        "source": "builtin",
+        "is_builtin": True,
+        "updated_at": 0.0,
+    },
+    {
+        "id": "crisp_nazm",
+        "name": "Crisp Nazm Recitation",
+        "format": "poem",
+        "intra_sher_ms": 330,
+        "inter_sher_ms": 760,
+        "rate": "-2%",
+        "rate_pct": -2,
+        "description": "Tighter verse rhythm · modern spoken-word flow",
+        "source": "builtin",
+        "is_builtin": True,
+        "updated_at": 0.0,
+    },
+    # --- 4 Story / Kahani Storytelling Presets ---
+    {
+        "id": "story_warm",
+        "name": "Warm Kahani Narrator",
+        "format": "story",
+        "intra_sher_ms": 340,
+        "inter_sher_ms": 820,
+        "rate": "-4%",
+        "rate_pct": -4,
+        "description": "Natural paragraph flow · clear dialogue pacing",
+        "source": "builtin",
+        "is_builtin": True,
+        "updated_at": 0.0,
+    },
+    {
+        "id": "story_dastaan",
+        "name": "Classic Dastaan Storytelling",
+        "format": "story",
+        "intra_sher_ms": 450,
+        "inter_sher_ms": 980,
+        "rate": "-9%",
+        "rate_pct": -9,
+        "description": "Measured theatrical pauses · evocative storytelling",
+        "source": "builtin",
+        "is_builtin": True,
+        "updated_at": 0.0,
+    },
+    {
+        "id": "story_suspense",
+        "name": "Suspense & Noir Thriller",
+        "format": "story",
+        "intra_sher_ms": 520,
+        "inter_sher_ms": 1120,
+        "rate": "-10%",
+        "rate_pct": -10,
+        "description": "Held tension beats · dramatic dialogue rests",
+        "source": "builtin",
+        "is_builtin": True,
+        "updated_at": 0.0,
+    },
+    {
+        "id": "story_conversational",
+        "name": "Lively Conversational Kahani",
+        "format": "story",
+        "intra_sher_ms": 300,
+        "inter_sher_ms": 720,
+        "rate": "+0%",
+        "rate_pct": 0,
+        "description": "Crisp natural speech speed · breezy story flow",
+        "source": "builtin",
+        "is_builtin": True,
+        "updated_at": 0.0,
+    },
+)
+
+_BUILTIN_MAP: Dict[str, Dict[str, Any]] = {p["id"]: p for p in BUILTIN_PACING_PRESETS}
 
 
 def clamp_intra_sher_ms(value: Any) -> int:
@@ -60,6 +177,47 @@ def format_rate_str(rate_pct: int) -> str:
     return f"+{v}%" if v >= 0 else f"{v}%"
 
 
+def detect_content_format(text: Any, requested_mode: Any = "auto") -> str:
+    """
+    Deterministic format classifier (`"poem"` | `"story"`):
+      - Honors explicit `"poem"` or `"story"` overrides verbatim.
+      - In `"auto"` mode, classifies long lines (`>= 85` chars), dialogue quotes,
+        ellipses prose, or multi-sentence prose blocks as `"story"`, otherwise `"poem"`.
+    """
+    req = str(requested_mode or "auto").strip().lower()
+    if req in ("poem", "story"):
+        return req
+
+    raw = str(text or "").strip()
+    if not raw:
+        return "poem"
+
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    if _DIALOGUE_QUOTE_RE.search(raw):
+        return "story"
+    if any(len(ln) >= 85 for ln in lines):
+        return "story"
+    if "..." in raw or "…" in raw:
+        if len(_SENTENCE_BREAK_RE.findall(raw)) >= 1 or len(raw) >= 60:
+            return "story"
+    if len(_SENTENCE_BREAK_RE.findall(raw)) >= 2:
+        return "story"
+    return "poem"
+
+
+def normalize_mood_slug(emotion: Any = "calm") -> str:
+    em = str(emotion or "calm").strip().lower()
+    if em in ("sad", "melancholy", "dard", "sorrow", "pain", "gham", "tragic", "deep"):
+        return "melancholy"
+    if em in ("romantic", "love", "ishq", "soft", "tender", "warm"):
+        return "romantic"
+    if em in ("noir", "suspense", "dark", "thriller", "mystery", "horror"):
+        return "suspense"
+    if em in ("dramatic", "energetic", "bright", "crisp", "upbeat", "bold"):
+        return "crisp"
+    return "calm"
+
+
 def _median(vals: List[float], default: float) -> float:
     if not vals:
         return default
@@ -81,7 +239,7 @@ def extract_ghazal_pacing_from_dry_pcm(
       - `intra_sher_ms`: clamped 280..650 ms
       - `inter_sher_ms`: clamped 700..1300 ms
       - `rate`: "-15%..+5%" string + `rate_pct` int (-15..5)
-    Falls back cleanly to sensible ghazal defaults if < 2 pauses are detected.
+    Falls back cleanly to sensible defaults if < 2 pauses are detected.
     """
     fallback = {
         "intra_sher_ms": DEFAULT_INTRA_SHER_MS,
@@ -108,53 +266,52 @@ def extract_ghazal_pacing_from_dry_pcm(
     frame_ms = 10
     hop = max(1, (sr * frame_ms) // 1000)
     total_frames = len(samples) // hop
-    if total_frames < 15:
+    if total_frames < 20:
         return fallback
 
-    rms_list: List[float] = []
-    for i in range(total_frames):
-        chunk = samples[i * hop : (i + 1) * hop]
-        if not chunk:
-            continue
-        sq = 0
-        for s in chunk:
-            sq += s * s
-        rms_list.append(math.sqrt(sq / len(chunk)))
+    frame_rms: List[float] = []
+    for idx in range(total_frames):
+        start = idx * hop
+        end = start + hop
+        chunk = samples[start:end]
+        acc = 0.0
+        for val in chunk:
+            acc += float(val * val)
+        rms = math.sqrt(acc / float(len(chunk) or 1)) / 32768.0
+        frame_rms.append(rms)
 
-    if not rms_list:
+    non_zero = sorted(r for r in frame_rms if r > 1e-5)
+    if len(non_zero) < 6:
         return fallback
 
-    non_zero = sorted(r for r in rms_list if r > 40.0)
-    if len(non_zero) < 5:
-        return fallback
-    p85 = non_zero[min(len(non_zero) - 1, int(len(non_zero) * 0.85))]
-    silence_thresh = max(110.0, p85 * 0.14)
+    p90 = non_zero[min(len(non_zero) - 1, int(len(non_zero) * 0.90))]
+    silence_thresh = max(0.0025, p90 * 0.08)
 
-    voiced_indices = [idx for idx, r in enumerate(rms_list) if r >= silence_thresh]
-    if len(voiced_indices) < 5:
+    voiced_indices = [i for i, r in enumerate(frame_rms) if r > silence_thresh]
+    if len(voiced_indices) < 6:
         return fallback
-    first_voiced, last_voiced = voiced_indices[0], voiced_indices[-1]
+    first_v, last_v = voiced_indices[0], voiced_indices[-1]
 
-    # Collect internal silent runs >= 140ms between first & last voiced frame
     pause_durations_ms: List[float] = []
-    silent_run = 0
-    for idx in range(first_voiced, last_voiced + 1):
-        if rms_list[idx] < silence_thresh:
-            silent_run += 1
+    run_len = 0
+    for i in range(first_v, last_v + 1):
+        if frame_rms[i] <= silence_thresh:
+            run_len += 1
         else:
-            if silent_run * frame_ms >= 140:
-                pause_durations_ms.append(float(silent_run * frame_ms))
-            silent_run = 0
+            if run_len * frame_ms >= 140:
+                pause_durations_ms.append(float(run_len * frame_ms))
+            run_len = 0
 
     if len(pause_durations_ms) < 2:
-        out = dict(fallback)
-        out["pauses_detected"] = len(pause_durations_ms)
-        return out
+        return {
+            **fallback,
+            "pauses_detected": len(pause_durations_ms),
+            "fallback_used": True,
+        }
 
-    intra_cands = [p for p in pause_durations_ms if p < 620.0]
-    inter_cands = [p for p in pause_durations_ms if p >= 620.0]
+    intra_cands = [p for p in pause_durations_ms if 140.0 <= p < 700.0]
+    inter_cands = [p for p in pause_durations_ms if p >= 700.0]
     if not inter_cands and len(pause_durations_ms) >= 3:
-        # Take longest pause(s) if all breaks are subtle
         ordered = sorted(pause_durations_ms)
         cutoff = max(1, len(ordered) // 3)
         inter_cands = ordered[-cutoff:]
@@ -165,12 +322,10 @@ def extract_ghazal_pacing_from_dry_pcm(
     if inter_ms <= intra_ms + 120:
         inter_ms = clamp_inter_sher_ms(max(inter_ms, intra_ms + 220))
 
-    # Estimate speech rate relative to balanced ghazal recitation (~12.5 non-space chars/sec voiced)
     voiced_sec = max(0.3, (len(voiced_indices) * frame_ms) / 1000.0)
     char_cnt = len(re.sub(r"\s+", "", str(text or "")))
     if char_cnt >= 12 and voiced_sec > 0.5:
         cps = char_cnt / voiced_sec
-        # ~12.5 cps maps to -5%; slower Chirp cadence pushes toward -12%..-15%
         est_pct = int(round((cps - 13.0) * 1.6)) - 4
         rate_pct = clamp_rate_pct(est_pct)
     else:
@@ -193,7 +348,7 @@ def _local_presets_path() -> Path:
 
 
 def _slugify_preset_id(name: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "_", str(name or "").strip().lower()).strip("_")
+    slug = re.sub(r"[^a-z0-9_]+", "_", str(name or "").strip().lower()).strip("_")
     return slug[:48] or f"preset_{int(time.time())}"
 
 
@@ -224,20 +379,32 @@ def _write_r2_json(key: str, payload: Dict[str, Any]) -> bool:
 
 
 def normalize_preset_record(raw: Dict[str, Any]) -> Dict[str, Any]:
-    name = str(raw.get("name") or raw.get("label") or raw.get("id") or "Ghazal Pacing").strip()[:64]
-    pid = str(raw.get("id") or _slugify_preset_id(name)).strip() or "default"
+    name = str(raw.get("name") or raw.get("label") or raw.get("id") or "Mehfil Pacing").strip()[:64]
+    pid = str(raw.get("id") or _slugify_preset_id(name)).strip() or "mehfil_default"
     intra = clamp_intra_sher_ms(raw.get("intra_sher_ms", DEFAULT_INTRA_SHER_MS))
     inter = clamp_inter_sher_ms(raw.get("inter_sher_ms", DEFAULT_INTER_SHER_MS))
     rate_val = raw.get("rate_pct", raw.get("rate", DEFAULT_RATE_PCT))
     rate_pct = clamp_rate_pct(rate_val)
+    fmt = str(raw.get("format") or ("learned" if pid.startswith("auto_studio_") else "poem")).strip().lower()
+    if fmt not in ("poem", "story", "learned"):
+        fmt = "learned" if pid.startswith("auto_studio_") else "poem"
+    desc = str(raw.get("description") or "").strip()
+    if not desc:
+        if pid.startswith("auto_studio_"):
+            desc = "Captured from Studio AI cadence · auto-applied for matching pieces"
+        else:
+            desc = f"Saved cadence · {'gentle slow pacing' if rate_pct <= -8 else 'natural conversational pace'}"
     return {
         "id": pid,
         "name": name or pid,
+        "format": fmt,
         "intra_sher_ms": intra,
         "inter_sher_ms": inter,
         "rate": format_rate_str(rate_pct),
         "rate_pct": rate_pct,
+        "description": desc,
         "source": str(raw.get("source") or "chirp3_hd_extracted"),
+        "is_builtin": bool(raw.get("is_builtin", False)),
         "updated_at": float(raw.get("updated_at") or time.time()),
     }
 
@@ -263,7 +430,7 @@ def _load_saved_presets_map() -> Dict[str, Dict[str, Any]]:
             if not isinstance(it, dict):
                 continue
             rec = normalize_preset_record(it)
-            if rec["id"] and rec["id"] != "default":
+            if rec["id"] and rec["id"] != "default" and rec["id"] not in _BUILTIN_MAP:
                 merged[rec["id"]] = rec
 
     local_path = _local_presets_path()
@@ -289,23 +456,15 @@ def _load_saved_presets_map() -> Dict[str, Dict[str, Any]]:
 def list_pacing_presets() -> List[Dict[str, Any]]:
     saved = _load_saved_presets_map()
     ordered = sorted(saved.values(), key=lambda x: x.get("updated_at", 0.0), reverse=True)
-    default_rec = {
-        "id": "default",
-        "name": "Mehfil Default Cadence",
-        "intra_sher_ms": DEFAULT_INTRA_SHER_MS,
-        "inter_sher_ms": DEFAULT_INTER_SHER_MS,
-        "rate": format_rate_str(DEFAULT_RATE_PCT),
-        "rate_pct": DEFAULT_RATE_PCT,
-        "source": "builtin",
-        "updated_at": 0.0,
-    }
-    return [default_rec, *ordered]
+    return [*[dict(b) for b in BUILTIN_PACING_PRESETS], *ordered]
 
 
 def get_pacing_preset(preset_id: Optional[str]) -> Optional[Dict[str, Any]]:
     pid = str(preset_id or "").strip()
-    if not pid or pid == "default":
+    if not pid or pid in ("default", "auto"):
         return None
+    if pid in _BUILTIN_MAP:
+        return dict(_BUILTIN_MAP[pid])
     saved = _load_saved_presets_map()
     if pid in saved:
         return dict(saved[pid])
@@ -316,6 +475,57 @@ def get_pacing_preset(preset_id: Optional[str]) -> Optional[Dict[str, Any]]:
     return dict(rec) if rec else None
 
 
+def resolve_pacing_preset(
+    preset_id: Optional[str] = None,
+    *,
+    text: str = "",
+    content_mode: str = "auto",
+    emotion: str = "calm",
+) -> Tuple[Optional[Dict[str, Any]], str, str]:
+    """
+    Resolves `(preset_dict, detected_format, effective_preset_id)`:
+      - Explicit preset ID -> returns matching built-in or saved preset verbatim.
+      - `"auto"` -> detects format (`poem` | `story`), prefers matching `auto_studio_<format>_<mood>`
+        learned from Studio AI dry-PCM, and otherwise picks the matching built-in cadence.
+      - `None` or `"default"` -> preserves legacy baseline unless explicitly requested as `"mehfil_default"`.
+    """
+    det_fmt = detect_content_format(text, content_mode)
+    raw_pid = str(preset_id or "").strip()
+    if raw_pid and raw_pid not in ("auto", "default"):
+        rec = get_pacing_preset(raw_pid)
+        return rec, det_fmt, raw_pid
+
+    if raw_pid == "default" or not raw_pid:
+        return None, det_fmt, (raw_pid or "default")
+
+    mood_slug = normalize_mood_slug(emotion)
+    saved = _load_saved_presets_map()
+    for cand_id in (f"auto_studio_{det_fmt}_{mood_slug}", f"auto_studio_{det_fmt}_calm"):
+        if cand_id in saved:
+            return dict(saved[cand_id]), det_fmt, cand_id
+
+    if det_fmt == "story":
+        if mood_slug == "suspense":
+            pick_id = "story_suspense"
+        elif mood_slug == "melancholy":
+            pick_id = "story_dastaan"
+        elif mood_slug == "crisp":
+            pick_id = "story_conversational"
+        else:
+            pick_id = "story_warm"
+    else:
+        if mood_slug == "melancholy":
+            pick_id = "slow_ghalib"
+        elif mood_slug == "romantic":
+            pick_id = "soft_romantic"
+        elif mood_slug == "crisp":
+            pick_id = "crisp_nazm"
+        else:
+            pick_id = "mehfil_default"
+
+    return dict(_BUILTIN_MAP[pick_id]), det_fmt, pick_id
+
+
 def save_pacing_preset(
     *,
     name: str,
@@ -324,18 +534,35 @@ def save_pacing_preset(
     rate: Any = DEFAULT_RATE_PCT,
     preset_id: Optional[str] = None,
     source: str = "chirp3_hd_extracted",
+    preset_format: Optional[str] = None,
+    description: Optional[str] = None,
 ) -> Dict[str, Any]:
     existing = _load_saved_presets_map()
+    pid = str(preset_id or _slugify_preset_id(name)).strip() or _slugify_preset_id(name)
+    fmt = preset_format or ("learned" if pid.startswith("auto_studio_") else "poem")
     rec = normalize_preset_record({
-        "id": preset_id or _slugify_preset_id(name),
+        "id": pid,
         "name": name,
+        "format": fmt,
         "intra_sher_ms": intra_sher_ms,
         "inter_sher_ms": inter_sher_ms,
         "rate": rate,
+        "description": description or "",
         "source": source,
         "updated_at": time.time(),
     })
     existing[rec["id"]] = rec
+
+    # Enforce strict cap of max 8 deduplicated `auto_studio_*` autopilot slots
+    auto_keys = sorted(
+        (k for k in existing.keys() if k.startswith("auto_studio_")),
+        key=lambda k: float(existing[k].get("updated_at") or 0.0),
+    )
+    while len(auto_keys) > MAX_AUTO_STUDIO_SLOTS:
+        drop_k = auto_keys.pop(0)
+        if drop_k != rec["id"]:
+            existing.pop(drop_k, None)
+
     payload = {
         "version": 1,
         "updated_at": time.time(),
@@ -351,7 +578,6 @@ def save_pacing_preset(
 
     _write_r2_json(R2_PACING_PRESETS_KEY, payload)
 
-    # Mirror safely into owner_overlay.json without disturbing word entries
     overlay_doc = _read_r2_json("dict/custom/owner_overlay.json")
     if overlay_doc is not None:
         overlay_doc["pacing_presets"] = list(existing.values())
@@ -361,6 +587,41 @@ def save_pacing_preset(
     _PRESET_MEM_CACHE["presets"] = dict(existing)
     _PRESET_MEM_CACHE["loaded_at"] = time.time()
     return rec
+
+
+def record_auto_studio_cadence(
+    segment: Any,
+    *,
+    text: str = "",
+    content_mode: str = "auto",
+    emotion: str = "calm",
+    source: str = "chirp3_hd_auto",
+) -> Optional[Dict[str, Any]]:
+    """
+    Captures dry-PCM studio cadence into a deduplicated `auto_studio_<format>_<mood>`
+    slot (non-fatal if extraction falls back cleanly or R2 is unavailable).
+    """
+    try:
+        extracted = extract_ghazal_pacing_from_dry_pcm(segment, text=text)
+        fmt = detect_content_format(text, content_mode)
+        mood_slug = normalize_mood_slug(emotion)
+        slot_id = f"auto_studio_{fmt}_{mood_slug}"
+        fmt_label = "Poem" if fmt == "poem" else "Story"
+        mood_label = mood_slug.capitalize()
+        name = f"Studio Learned · {fmt_label} ({mood_label})"
+        desc = f"Auto-learned from {source.replace('_', ' ')} dry audio"
+        return save_pacing_preset(
+            name=name,
+            intra_sher_ms=extracted["intra_sher_ms"],
+            inter_sher_ms=extracted["inter_sher_ms"],
+            rate=extracted["rate"],
+            preset_id=slot_id,
+            source=source,
+            preset_format="learned",
+            description=desc,
+        )
+    except Exception:
+        return None
 
 
 def invalidate_pacing_preset_cache() -> None:

@@ -24,10 +24,14 @@ Resolution Priority (longest-first Unicode whole-word matching):
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+import threading
 import unicodedata
 from html import escape as xml_escape
-from typing import Any, Dict, List, Optional, Sequence
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from backend.poetic_pronunciation_seed import (
     POETIC_PRONUNCIATION_SEED,
@@ -35,6 +39,74 @@ from backend.poetic_pronunciation_seed import (
     find_seed_entry,
 )
 from backend.hindustani_vocab_normalizer import normalize_numbers_and_symbols
+
+MEHFIL_PACK_FILE = Path(__file__).resolve().parent.parent / "data" / "mehfil_edge_lexicon.json"
+_PACK_LOCK = threading.Lock()
+_PACK_CACHE_ENTRIES: Optional[Tuple[Dict[str, Any], ...]] = None
+_PACK_CACHE_SHA20: str = "none"
+_PACK_CACHE_SIG: Optional[Tuple[int, int]] = None
+
+_COMPILED_EXPLICIT_LOCK = threading.Lock()
+_COMPILED_EXPLICIT_CACHE: Dict[Tuple[Any, ...], Tuple[re.Pattern, Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]] = {}
+
+
+def load_mehfil_edge_lexicon(*, force_reload: bool = False) -> Tuple[Tuple[Dict[str, Any], ...], str]:
+    """
+    Lazy-loads `data/mehfil_edge_lexicon.json` on first synthesis/lookup (never on module import)
+    and caches the immutable tuple + SHA-256 prefix across requests.
+    """
+    global _PACK_CACHE_ENTRIES, _PACK_CACHE_SHA20, _PACK_CACHE_SIG
+    try:
+        st = MEHFIL_PACK_FILE.stat()
+        sig: Optional[Tuple[int, int]] = (int(st.st_mtime_ns), int(st.st_size))
+    except OSError:
+        sig = None
+
+    with _PACK_LOCK:
+        if not force_reload and _PACK_CACHE_ENTRIES is not None and _PACK_CACHE_SIG == sig:
+            return _PACK_CACHE_ENTRIES, _PACK_CACHE_SHA20
+
+        if sig is None or not MEHFIL_PACK_FILE.is_file():
+            _PACK_CACHE_ENTRIES = ()
+            _PACK_CACHE_SHA20 = "none"
+            _PACK_CACHE_SIG = None
+            return _PACK_CACHE_ENTRIES, _PACK_CACHE_SHA20
+
+        raw_bytes = MEHFIL_PACK_FILE.read_bytes()
+        sha20 = hashlib.sha256(raw_bytes).hexdigest()[:20]
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+        raw_items = parsed.get("entries") if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else [])
+        norm_items: List[Dict[str, Any]] = []
+        for item in raw_items or []:
+            if not isinstance(item, dict):
+                continue
+            lang = str(item.get("lang") or "").strip().lower()
+            word = normalize_indic_nfc(item.get("word") or "")
+            if not word or lang not in ("hi", "ur", "hinglish", "en"):
+                continue
+            norm_items.append({
+                "word": word,
+                "lang": lang,
+                "spoken_hi": normalize_indic_nfc(item.get("spoken_hi") or ""),
+                "spoken_ur": _nfc(item.get("spoken_ur") or ""),
+                "spoken_en": _nfc(item.get("spoken_en") or ""),
+                "ipa": _nfc(item.get("ipa") or ""),
+                "category": str(item.get("category") or "").strip(),
+            })
+        _PACK_CACHE_ENTRIES = tuple(norm_items)
+        _PACK_CACHE_SHA20 = sha20
+        _PACK_CACHE_SIG = sig
+        return _PACK_CACHE_ENTRIES, _PACK_CACHE_SHA20
+
+
+def get_mehfil_pack_count() -> int:
+    entries, _ = load_mehfil_edge_lexicon()
+    return len(entries)
+
+
+def get_mehfil_pack_sha20() -> str:
+    _, sha20 = load_mehfil_edge_lexicon()
+    return sha20
 
 # Unicode-safe whole-word character class: Devanagari letters + combining marks,
 # Urdu/Arabic letters & diacritics (explicitly EXCLUDING । ॥ ॰ ، ؛ ؟ ۔),
@@ -175,7 +247,7 @@ def resolve_engine_group(voice_id: str = "", voice_meta: Optional[Dict[str, Any]
         return "local-clone"
     if loc.startswith("ur-") or (not is_cloud_fb and (vid.startswith("ur-") or "urdu" in vid or any(k in vid for k in ("kabir", "salman", "gul", "uzma")))):
         return "ur-PK"
-    if loc.startswith("en-in") or (not is_cloud_fb and (vid.startswith("en-in") or any(k in vid for k in ("aarav", "ananya", "neerja", "prabhat")))):
+    if loc.startswith("en-") or (not is_cloud_fb and (vid.startswith("en-") or any(k in vid for k in ("aarav", "ananya", "neerja", "prabhat")))):
         return "en-IN"
     return "hi-IN"
 
@@ -238,6 +310,7 @@ def _build_rule_table(
     forced_mode: Optional[str] = None,
     voice_meta: Optional[Dict[str, Any]] = None,
     poem_overrides: Optional[Any] = None,
+    include_mehfil_pack: bool = True,
 ) -> List[Dict[str, Any]]:
     vid = str(voice_id or "").strip()
     meta_loc = str((voice_meta or {}).get("locale") or "").strip().lower()
@@ -539,6 +612,39 @@ def _build_rule_table(
     except Exception:
         pass
 
+    # 2.5: 720+ Verified 4-Language Poem & Story Pack (lazy-loaded once; strictly below Poem/Owner overrides)
+    if include_mehfil_pack:
+        try:
+            pack_entries, _ = load_mehfil_edge_lexicon()
+            for p_ent in pack_entries:
+                p_lang = p_ent["lang"]
+                if urdu_voice:
+                    if p_lang != "ur":
+                        continue
+                    p_sp = p_ent["spoken_ur"]
+                elif engine_group == "en-IN":
+                    if p_lang not in ("en", "hinglish"):
+                        continue
+                    p_sp = p_ent["spoken_en"]
+                else:
+                    if p_lang != "hi":
+                        continue
+                    p_sp = p_ent["spoken_hi"]
+                if not p_sp:
+                    continue
+                register(
+                    p_ent["word"],
+                    p_sp,
+                    "mehfil_pack",
+                    2.5,
+                    mode="nuqta",
+                    ipa=p_ent.get("ipa", ""),
+                    lock_exact=False,
+                    is_blank_spoken=False,
+                )
+        except Exception:
+            pass
+
     # 3: Engine-scoped approved Gemini Coach rules (strictly isolated by engine_group — zero cross-script bleed)
     try:
         from backend.universal_phonetics import load_engine_scoped_fixes
@@ -659,6 +765,7 @@ def apply_pronunciation_rules(
         forced_mode=forced_mode,
         voice_meta=voice_meta,
         poem_overrides=poem_overrides,
+        include_mehfil_pack=False,
     )
     if not rules:
         base_rules = (
@@ -788,38 +895,65 @@ def unwrap_pua_placeholders(text: str, placeholders: Sequence[tuple[str, str]]) 
     return out
 
 
-def apply_explicit_overrides_locked(
-    display_text: str,
-    voice_id: str = "",
-    lexicon_entries: Optional[Sequence[Dict[str, Any]]] = None,
+def _get_compiled_explicit_matcher(
     *,
-    voice_meta: Optional[Dict[str, Any]] = None,
-    poem_overrides: Optional[Any] = None,
-) -> tuple[str, List[tuple[str, str]], List[Dict[str, str]]]:
-    """
-    Phase 1 of Two-Phase Placeholder-Locked Override Pipeline:
-      1. Normalizes input + keys to NFC + decomposed base+nuqta.
-      2. Builds explicit override table (`poem_overrides` > `pronunciation_store` / lexicon
-         > `data/pronunciation_fixes.json`), excluding built-in auto-seed defaults.
-      3. Replaces every whole-word / compound match (longest-key-first, Indic-punct-safe)
-         with an opaque pure-PUA placeholder so downstream auto-diction NEVER overwrites
-         or mutates saved manual fixes.
-    """
-    original = str(display_text or "")
-    raw_nfc = normalize_indic_nfc(original)
-    if not raw_nfc.strip():
-        return raw_nfc, [], []
+    voice_id: str,
+    lexicon_entries: Optional[Sequence[Dict[str, Any]]],
+    voice_meta: Optional[Dict[str, Any]],
+    poem_overrides: Optional[Any],
+    include_mehfil_pack: bool = True,
+) -> Optional[Tuple[re.Pattern, Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]]:
+    vid = str(voice_id or "").strip()
+    meta_loc = str((voice_meta or {}).get("locale") or "").strip().lower()
+    urdu_voice = meta_loc.startswith("ur-") or _is_urdu_voice(vid)
+    engine_group = resolve_engine_group(vid, voice_meta=voice_meta)
+    if engine_group in ("local-veena", "local-clone") and (
+        meta_loc.startswith("ur-") or meta_loc.startswith("en-") or meta_loc.startswith("hi-")
+    ):
+        engine_group = "ur-PK" if meta_loc.startswith("ur-") else ("en-IN" if meta_loc.startswith("en-") else "hi-IN")
+
+    pack_sha = get_mehfil_pack_sha20() if include_mehfil_pack else "off"
+    store_rev = "none"
+    try:
+        from backend.pronunciation_store import get_store_revision
+        store_rev = get_store_revision()
+    except Exception:
+        pass
+    fixes_sig: Any = "none"
+    try:
+        from backend.universal_phonetics import PRONUNCIATION_FIXES_FILE
+        if PRONUNCIATION_FIXES_FILE.is_file():
+            st = PRONUNCIATION_FIXES_FILE.stat()
+            fixes_sig = (int(st.st_mtime_ns), int(st.st_size))
+    except Exception:
+        pass
+    dyn_sig = ""
+    if lexicon_entries or poem_overrides:
+        dyn_payload = {
+            "lex": list(lexicon_entries) if lexicon_entries else [],
+            "po": normalize_poem_overrides(poem_overrides),
+        }
+        dyn_sig = hashlib.sha256(
+            json.dumps(dyn_payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()[:20]
+
+    cache_key = (engine_group, urdu_voice, bool(include_mehfil_pack), store_rev, pack_sha, fixes_sig, dyn_sig)
+    with _COMPILED_EXPLICIT_LOCK:
+        cached = _COMPILED_EXPLICIT_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
 
     rules = _build_rule_table(
-        voice_id=voice_id,
+        voice_id=vid,
         lexicon_entries=lexicon_entries,
         include_curated_defaults=False,
         forced_mode=None,
         voice_meta=voice_meta,
         poem_overrides=poem_overrides,
+        include_mehfil_pack=include_mehfil_pack,
     )
     if not rules:
-        return raw_nfc, [], []
+        return None
 
     pattern_parts: List[str] = []
     exact_map: Dict[str, Dict[str, Any]] = {}
@@ -835,6 +969,46 @@ def apply_explicit_overrides_locked(
             pattern_parts.append(pat_tok)
 
     combined_re = re.compile(rf"{_BOUNDARY_LEFT}(?:{'|'.join(pattern_parts)}){_BOUNDARY_RIGHT}")
+    compiled = (combined_re, exact_map, lower_map)
+    with _COMPILED_EXPLICIT_LOCK:
+        if len(_COMPILED_EXPLICIT_CACHE) >= 64:
+            _COMPILED_EXPLICIT_CACHE.pop(next(iter(_COMPILED_EXPLICIT_CACHE)))
+        _COMPILED_EXPLICIT_CACHE[cache_key] = compiled
+    return compiled
+
+
+def apply_explicit_overrides_locked(
+    display_text: str,
+    voice_id: str = "",
+    lexicon_entries: Optional[Sequence[Dict[str, Any]]] = None,
+    *,
+    voice_meta: Optional[Dict[str, Any]] = None,
+    poem_overrides: Optional[Any] = None,
+) -> tuple[str, List[tuple[str, str]], List[Dict[str, str]]]:
+    """
+    Phase 1 of Two-Phase Placeholder-Locked Override Pipeline:
+      1. Normalizes input + keys to NFC + decomposed base+nuqta.
+      2. Uses a compiled single-pass O(N) regex cached by lexicon revision
+         (`poem_overrides` > `pronunciation_store` > `mehfil_edge_lexicon.json` > `pronunciation_fixes.json`).
+      3. Replaces every whole-word / compound match (longest-key-first, Indic-punct-safe)
+         with an opaque pure-PUA placeholder so downstream auto-diction NEVER overwrites
+         or mutates saved manual fixes.
+    """
+    original = str(display_text or "")
+    raw_nfc = normalize_indic_nfc(original)
+    if not raw_nfc.strip():
+        return raw_nfc, [], []
+
+    compiled = _get_compiled_explicit_matcher(
+        voice_id=voice_id,
+        lexicon_entries=lexicon_entries,
+        voice_meta=voice_meta,
+        poem_overrides=poem_overrides,
+        include_mehfil_pack=True,
+    )
+    if compiled is None:
+        return raw_nfc, [], []
+    combined_re, exact_map, lower_map = compiled
     chunks: List[str] = []
     placeholders: List[tuple[str, str]] = []
     applied: List[Dict[str, str]] = []
@@ -873,13 +1047,17 @@ def apply_explicit_overrides_locked(
                 "poem"
                 if src_raw == "poem_override"
                 else (
-                    "owner"
-                    if (
-                        src_raw.startswith("owner_store")
-                        or src_raw in ("per_voice_override", "learned_global")
-                        or src_raw.startswith("user_engine_")
+                    "mehfil_pack"
+                    if src_raw == "mehfil_pack"
+                    else (
+                        "owner"
+                        if (
+                            src_raw.startswith("owner_store")
+                            or src_raw in ("per_voice_override", "learned_global")
+                            or src_raw.startswith("user_engine_")
+                        )
+                        else "base"
                     )
-                    else "base"
                 )
             )
             applied.append({

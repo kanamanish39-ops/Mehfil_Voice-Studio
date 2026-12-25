@@ -1248,11 +1248,12 @@ async def _collect_edge_tts_stream(
     volume_str: str,
     want_wb: bool = False,
     max_retries: int = 4,
-    per_try_timeout_s: float = 10.0,
+    per_try_timeout_s: float = 12.0,
     mode_timeouts: Optional[Dict[str, float]] = None,
     neutral_pitch: Optional[bool] = None,
     append_terminal_stop: bool = False,
     mode_out: Optional[Dict[str, Any]] = None,
+    modes: Optional[Sequence[str]] = None,
 ) -> Tuple[bytearray, List[Dict[str, Any]]]:
     """Fetches MP3 audio bytes (and optional WordBoundary events) from Edge-TTS with resilient fallback."""
     from backend.edge_tts_diction import append_native_terminal_stop, sanitize_edge_tts_text
@@ -1263,7 +1264,11 @@ async def _collect_edge_tts_stream(
     if append_terminal_stop:
         safe_text = append_native_terminal_stop(safe_text, voice=voice)
 
-    last_err = None
+    _INDIC_HYPHEN_ADJ_RE = re.compile(
+        r"(?:(?<=[\u0900-\u097F\u0600-\u06FF])[-–—]+|[-–—]+(?=[\u0900-\u097F\u0600-\u06FF]))"
+    )
+
+    last_err: Optional[Exception] = None
     sem = _get_edge_tts_semaphore()
     is_neutral = (
         bool(neutral_pitch)
@@ -1271,8 +1276,15 @@ async def _collect_edge_tts_stream(
         else _is_neutral_edge_prosody(pitch_str, volume_str)
     )
 
-    async def _run_comm(mode: str = "full") -> Tuple[bytearray, List[Dict[str, Any]]]:
-        kwargs: Dict[str, Any] = {"text": safe_text, "voice": voice}
+    def _fmt_exc(exc_obj: Optional[Exception]) -> str:
+        if exc_obj is None:
+            return "NoAudioReceived"
+        txt_e = str(exc_obj).strip()
+        return f"{type(exc_obj).__name__}: {txt_e}" if txt_e else type(exc_obj).__name__
+
+    async def _run_comm(mode: str = "full", candidate_text: str = "") -> Tuple[bytearray, List[Dict[str, Any]]]:
+        txt_to_send = candidate_text or safe_text
+        kwargs: Dict[str, Any] = {"text": txt_to_send, "voice": voice}
         if mode == "rate_only":
             kwargs.update({"rate": rate_str})
         elif mode == "full":
@@ -1297,27 +1309,39 @@ async def _collect_edge_tts_stream(
                     })
             return buf, wbs
 
-    modes_order = ("rate_only", "bare") if is_neutral else ("full", "rate_pitch", "bare")
-    for attempt in range(max_retries):
+    modes_order = tuple(modes) if modes else (("rate_only", "bare") if is_neutral else ("full", "rate_pitch", "bare"))
+    indic_hyphen_fallback = re.sub(r"\s+", " ", _INDIC_HYPHEN_ADJ_RE.sub(" ", safe_text)).strip()
+    has_indic_hyphen = bool(indic_hyphen_fallback and indic_hyphen_fallback != safe_text)
+    used_hyphen_fallback = False
+
+    total_attempts = max(2, int(max_retries or 1)) if has_indic_hyphen else max(1, int(max_retries or 1))
+    cur_text = safe_text
+    for attempt in range(total_attempts):
         for mode in modes_order:
-            if not is_neutral and mode == "bare" and attempt < 1 and max_retries > 1:
+            if not is_neutral and mode == "bare" and attempt < 1 and total_attempts > 1:
                 continue
             try:
                 t_lim = float((mode_timeouts or {}).get(mode, per_try_timeout_s))
-                buf, wbs = await asyncio.wait_for(_run_comm(mode=mode), timeout=t_lim)
-                if buf:
+                buf, wbs = await asyncio.wait_for(_run_comm(mode=mode, candidate_text=cur_text), timeout=t_lim)
+                if buf and len(buf) > 0:
                     if isinstance(mode_out, dict):
                         mode_out["mode"] = mode
                         mode_out["rate_applied"] = "0%" if mode == "bare" else (rate_str or "0%")
-                        mode_out["tts_spoken"] = safe_text
+                        mode_out["tts_spoken"] = cur_text
                     return buf, wbs
+                last_err = RuntimeError("NoAudioReceived: 0-byte audio stream")
             except Exception as e:
                 last_err = e
-                print(f"[TTS-ERROR] edge-tts attempt={attempt+1} mode={mode} voice={voice}: {e}")
-        if attempt + 1 < max_retries:
-            await asyncio.sleep(0.2 * (attempt + 1))
+                print(f"[TTS-ERROR] edge-tts attempt={attempt+1} mode={mode} voice={voice}: {_fmt_exc(e)}")
+        if attempt + 1 < total_attempts:
+            await asyncio.sleep(0.35)
+            if has_indic_hyphen and not used_hyphen_fallback:
+                cur_text = indic_hyphen_fallback
+                used_hyphen_fallback = True
 
-    raise RuntimeError(f"Edge-TTS failed to synthesize line '{safe_text[:30]}...' with voice '{voice}': {last_err}")
+    raise RuntimeError(
+        f"Edge-TTS failed to synthesize line '{safe_text[:30]}...' with voice '{voice}': {_fmt_exc(last_err)}"
+    )
 
 
 async def _synth_single_edge_phrase_48k(
@@ -1329,7 +1353,7 @@ async def _synth_single_edge_phrase_48k(
     source_text: Optional[str],
     keep_tail_ms: int,
     max_retries: int,
-    per_try_timeout_s: float = 10.0,
+    per_try_timeout_s: float = 12.0,
     mode_timeouts: Optional[Dict[str, float]] = None,
     neutral_pitch: Optional[bool] = None,
     append_terminal_stop: bool = False,
@@ -1383,7 +1407,7 @@ async def synthesize_phrase_edge_tts(
     volume_str: Optional[str] = None,
     source_text: Optional[str] = None,
     keep_tail_ms: int = 90,
-    per_try_timeout_s: float = 10.0,
+    per_try_timeout_s: float = 12.0,
     mode_timeouts: Optional[Dict[str, float]] = None,
     neutral_pitch: Optional[bool] = None,
     append_terminal_stop: bool = False,
@@ -1464,7 +1488,7 @@ async def synthesize_short_preview_with_fallback(
     include_curated_defaults: bool = True,
     keep_tail_ms: int = 90,
     edge_max_retries: int = 1,
-    edge_timeout_s: float = 8.0,
+    edge_timeout_s: float = 14.0,
     append_terminal_stop: bool = False,
     edge_mode_timeouts: Optional[Dict[str, float]] = None,
     meta_out: Optional[Dict[str, Any]] = None,
@@ -1482,7 +1506,14 @@ async def synthesize_short_preview_with_fallback(
 
     failures: List[str] = []
     is_neutral = _is_neutral_edge_prosody(pitch_str, volume_str)
-    resolved_mode_timeouts = edge_mode_timeouts or ({"rate_only": 2.2, "bare": 2.0} if is_neutral else None)
+    if edge_mode_timeouts is not None:
+        resolved_mode_timeouts = edge_mode_timeouts
+    elif edge_timeout_s <= 8.0 and is_neutral:
+        resolved_mode_timeouts = {"rate_only": 2.2, "bare": 2.0}
+    elif is_neutral:
+        resolved_mode_timeouts = {"rate_only": 12.0, "bare": 12.0}
+    else:
+        resolved_mode_timeouts = None
     edge_mode_info: Dict[str, Any] = {}
 
     # Tier 1 ($0 free): Edge-TTS via module global lookup so unit test mocks intercept cleanly
@@ -1497,7 +1528,7 @@ async def synthesize_short_preview_with_fallback(
             source_text=source_text,
             keep_tail_ms=keep_tail_ms,
             max_retries=edge_max_retries,
-            per_try_timeout_s=2.2 if edge_timeout_s <= 8.0 else 10.0,
+            per_try_timeout_s=2.2 if edge_timeout_s <= 8.0 else 12.0,
             mode_timeouts=resolved_mode_timeouts,
             neutral_pitch=is_neutral,
             append_terminal_stop=append_terminal_stop,
@@ -2326,11 +2357,17 @@ async def synthesize_single_pass(
             elif pause_type == "quote_beat":
                 dur = 280.0
             elif pause_type == "sentence":
-                dur = 460.0
+                if is_edge_tts_pass and isinstance(pacing_preset, dict) and pacing_preset.get("intra_sher_ms"):
+                    dur = float(max(320, min(680, int(round(float(pacing_preset["intra_sher_ms"]) * 1.05)))))
+                else:
+                    dur = 460.0
             elif pause_type == "suspense":
                 dur = 540.0
             elif pause_type == "scene_break":
-                dur = 860.0
+                if is_edge_tts_pass and isinstance(pacing_preset, dict) and pacing_preset.get("inter_sher_ms"):
+                    dur = float(max(700, min(1300, int(pacing_preset["inter_sher_ms"]))))
+                else:
+                    dur = 860.0
             elif pause_type == "misra":
                 if is_edge_tts_pass and isinstance(pacing_preset, dict) and pacing_preset.get("intra_sher_ms"):
                     dur = float(max(280, min(650, int(pacing_preset["intra_sher_ms"]))))
@@ -2606,15 +2643,18 @@ async def synthesize_shayari_pipeline(
     render_uuid = uuid.uuid4().hex[:12]
     output_path = OUTPUT_STATIC_DIR / f"{render_uuid}.mp3"
 
+    from backend.pacing_presets import detect_content_format, record_auto_studio_cadence, resolve_pacing_preset
+
+    flow_source_text = full_script or "\n".join(str(u.get("text") or "") for u in units if u.get("type") == "phrase")
+    detected_format = detect_content_format(flow_source_text, requested_mode=content_mode)
     resolved_content_mode = str(content_mode or "auto").strip().lower()
     if resolved_content_mode == "auto":
         resolved_content_mode = next(
             (str(u.get("content_mode")) for u in units if u.get("content_mode")),
-            "poem",
+            detected_format,
         )
 
     flow_plan = None
-    flow_source_text = full_script or "\n".join(str(u.get("text") or "") for u in units if u.get("type") == "phrase")
     if bool(auto_emotional_flow) and resolved_content_mode != "word" and flow_source_text.strip():
         flow_plan = await asyncio.to_thread(
             direct_recitation_flow,
@@ -2651,8 +2691,12 @@ async def synthesize_shayari_pipeline(
     resolved_pacing_preset: Optional[Dict[str, Any]] = dict(pacing_preset) if isinstance(pacing_preset, dict) else None
     if resolved_pacing_preset is None and pacing_preset_id and str(pacing_preset_id).strip() not in ("", "default"):
         try:
-            from backend.pacing_presets import get_pacing_preset
-            resolved_pacing_preset = get_pacing_preset(str(pacing_preset_id).strip())
+            resolved_pacing_preset, _, _ = resolve_pacing_preset(
+                str(pacing_preset_id).strip(),
+                text=cloud_raw_text or flow_source_text,
+                content_mode=detected_format,
+                emotion=resolved_emotion,
+            )
         except Exception:
             resolved_pacing_preset = None
 
@@ -2711,12 +2755,19 @@ async def synthesize_shayari_pipeline(
                     poem_overrides=poem_overrides,
                     telemetry_out=chirp_telemetry,
                 )
-                # Extract ghazal cadence immediately from dry pre-music PCM before any DSP/soundscape mix
+                # Extract ghazal/story cadence immediately from dry pre-music PCM before any DSP/soundscape mix
                 try:
                     from backend.pacing_presets import extract_ghazal_pacing_from_dry_pcm
                     extracted_pacing_preset = extract_ghazal_pacing_from_dry_pcm(
                         g_seg,
                         text=cloud_prepared_text or full_script,
+                    )
+                    record_auto_studio_cadence(
+                        g_seg,
+                        text=cloud_prepared_text or full_script,
+                        content_mode=detected_format,
+                        emotion=resolved_emotion,
+                        source="chirp3_hd",
                     )
                 except Exception:
                     extracted_pacing_preset = None
@@ -2747,6 +2798,21 @@ async def synthesize_shayari_pipeline(
                     lexicon_entries=pronunciation_lexicon,
                     poem_overrides=poem_overrides,
                 )
+                try:
+                    from backend.pacing_presets import extract_ghazal_pacing_from_dry_pcm
+                    extracted_pacing_preset = extract_ghazal_pacing_from_dry_pcm(
+                        az_seg,
+                        text=cloud_prepared_text or full_script,
+                    )
+                    record_auto_studio_cadence(
+                        az_seg,
+                        text=cloud_prepared_text or full_script,
+                        content_mode=detected_format,
+                        emotion=resolved_emotion,
+                        source="azure_f0",
+                    )
+                except Exception:
+                    extracted_pacing_preset = None
                 assembled_speech = az_seg
                 odd_segs = [az_seg]
                 even_segs = []
@@ -2799,6 +2865,11 @@ async def synthesize_shayari_pipeline(
     if assembled_speech is None:
         raise RuntimeError("All cloud TTS providers failed to synthesize audio.")
 
+    studio_quota_exhausted = bool(
+        req_eng_low in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3", "azure-f0", "azure", "azure_speech")
+        and actual_tts_engine == "edge-tts"
+        and failover_trace
+    )
     effective_engine_log = f"{actual_tts_engine}({cloud_actor_used})"
     playback_meta = {
         "voice_rendered": f"{voice_info.get('name', cloud_actor_used)}",
@@ -2810,6 +2881,8 @@ async def synthesize_shayari_pipeline(
         "chars_billed": int(chirp_telemetry.get("chars_billed") or 0) if actual_tts_engine == "google-chirp3-hd" else 0,
         "extracted_pacing_preset": extracted_pacing_preset,
         "pacing_preset_applied": resolved_pacing_preset,
+        "detected_format": detected_format,
+        "studio_quota_exhausted": studio_quota_exhausted,
         "failover_trace": failover_trace,
         "engine_group": engine_group,
         "requested_voice": voice_key,

@@ -478,6 +478,14 @@ def _unshield_terms(text: str, shields: List[Tuple[str, str]]) -> str:
     return out
 
 
+_HINDI_SANSKRIT_ALLOWLIST: Tuple[str, ...] = (
+    "महान", "महिला", "महिलाएँ", "महिलाओं", "कहानी", "कहानियाँ", "कहानियों",
+    "बहाना", "बहाने", "महादेव", "ग्रहण", "दहन", "वहन", "सहज", "सहन",
+    "बहुत", "नहीं", "कहाँ", "जहाँ", "यहाँ", "वहाँ", "सहयोग", "महत्व", "सहमत",
+    "रचना", "धड़कन", "प्रेम", "सत्य", "कृष्ण", "स्वप्न", "शब्द", "मित्र", "उत्सव",
+)
+
+
 def apply_hindi_ghazal_diction_layer(
     text: str,
     *,
@@ -485,12 +493,14 @@ def apply_hindi_ghazal_diction_layer(
 ) -> str:
     """
     Upgrades Devanagari ghazal text strictly for `edge-tts` `hi-IN-*` synthesis.
+    Protects native Hindi/Sanskrit allowlist & Sanskrit conjuncts automatically.
     Never mutates visible text, Chirp 3, Azure F0, or shared `reader_accent` lexicons.
     """
     if not text or not text.strip():
         return text
 
-    norm, shields = _shield_terms(unicodedata.normalize("NFC", text), list(protected_terms or []), tag="\uE0D0")
+    allow_terms = list(protected_terms or []) + list(_HINDI_SANSKRIT_ALLOWLIST)
+    norm, shields = _shield_terms(unicodedata.normalize("NFC", text), allow_terms, tag="\uE0D0")
     norm = normalize_devanagari_nfc(norm)
 
     # 1. Remove stiff artificial halants from earlier steps on neutral Hindi words
@@ -794,7 +804,7 @@ def _shield_english_words(text: str) -> Tuple[str, List[Tuple[str, str]]]:
         shields.append((ph, w))
         return ph
 
-    out = re.sub(r"\b[A-Za-z]+\b", _repl, text)
+    out = re.sub(r"(?<![A-Za-z'’])\b[A-Za-z]+\b(?![A-Za-z'’])", _repl, text)
     return out, shields
 
 
@@ -878,10 +888,31 @@ def _prepare_urdu_edge_tts(text: str, *, content_mode: str = "poem") -> str:
         if _DEV_BLOCK_RE.search(s):
             s = devanagari_to_urdu_script(s)
 
+    # Smooth hyphenated Urdu wao-e-atf (درد-و-غم -> درد و غم) and izafat (درد-دل -> دردِ دل); zero ASCII hyphens inside Urdu
+    s = re.sub(r"([\u0600-\u06FF]+)\s*[-–—]+\s*و\s*[-–—]+\s*([\u0600-\u06FF]+)", r"\1 و \2", s)
+
+    def _ur_izafat_join(m: re.Match) -> str:
+        left_w, right_w = m.group(1), m.group(2)
+        if re.search(r"[\u064b-\u065f\u0670]$", left_w) or left_w.endswith(("ا", "آ", "و", "ی", "ے")):
+            return f"{left_w} {right_w}"
+        return f"{left_w}\u0650 {right_w}"
+
+    s = re.sub(r"([\u0600-\u06FF]+)\s*[-–—]+\s*([\u0600-\u06FF]+)", _ur_izafat_join, s)
+    s = re.sub(r"(?<=[\u0600-\u06FF])[-–—]+(?=[\u0600-\u06FF])", " ", s)
+
     # Urdu punctuation polish
     s = s.replace("।", "۔").replace("॥", "۔").replace(",", "،").replace("?", "؟").replace(";", "؛")
+    s = re.sub(r"\s*…\s*", "... ", s)
     s = re.sub(r"(?<!\.)\.(?!\.)", "۔", s)
     s = re.sub(r"۔{2,}", "۔", s)
+    if str(content_mode or "").strip().lower() == "story":
+        paras = [re.sub(r"[ \t\r]+", " ", p).strip() for p in re.split(r"\n{2,}", s) if p.strip()]
+        s = "\n\n".join(paras)
+        if s and not re.search(r"[۔؟!\.\…\"”]$", s):
+            s = re.sub(r"[،؛:\-–—]+$", "", s).strip()
+            if s:
+                s = f"{s}۔"
+        return unicodedata.normalize("NFC", s)
     s = re.sub(r"\s+", " ", s).strip()
     if content_mode != "word" and s and not re.search(r"[۔؟!\.\…]$", s):
         s = re.sub(r"[،؛:\-–—]+$", "", s).strip()
@@ -923,9 +954,19 @@ def _prepare_english_hinglish_edge_tts(text: str, *, content_mode: str = "poem")
             return _GHAZAL_LATIN_POLISH[low]
         return tok
 
-    s = re.sub(r"\b[A-Za-z]+\b", _polish_hinglish_tok, s)
+    s = re.sub(r"(?<![A-Za-z'’])\b[A-Za-z]+\b(?![A-Za-z'’])", _polish_hinglish_tok, s)
     s = _unshield_terms(s, en_shields)
     s = s.replace("।", ".").replace("॥", ".").replace("۔", ".").replace("،", ",").replace("؟", "?").replace("؛", ";")
+    s = re.sub(r"\s*[—–]+\s*", ", ", s)
+    s = re.sub(r"\s*(?:…|\.{3,})\s*", "... ", s)
+    if str(content_mode or "").strip().lower() == "story":
+        paras = [re.sub(r"[ \t\r]+", " ", p).strip() for p in re.split(r"\n{2,}", s) if p.strip()]
+        s = "\n\n".join(paras)
+        if s and not re.search(r"[\.\?!…\"”]$", s):
+            s = re.sub(r"[,;:\-–—]+$", "", s).strip()
+            if s:
+                s = f"{s}."
+        return s
     s = re.sub(r"\s+", " ", s).strip()
     if content_mode != "word" and s and not re.search(r"[\.\?!…]$", s):
         s = re.sub(r"[,;:\-–—]+$", "", s).strip()
@@ -936,13 +977,37 @@ def _prepare_english_hinglish_edge_tts(text: str, *, content_mode: str = "poem")
 
 def _shape_hindi_misra_cadence(text: str, *, content_mode: str = "poem", is_misra_e_sani: bool = False) -> str:
     """
-    Applies clean poetic cadence punctuation on spoken Hindi misras:
-      - Normalizes ASCII periods to Indic danda (`।`)
-      - Adds subtle breath comma on long unbroken lines (>= 8 words) before safe clause pivots
-      - Closes unpunctuated lines cleanly with `।` so qafiya & radif land gracefully
+    Applies clean cadence punctuation on spoken Hindi:
+      - In `story` prose mode: preserves paragraphs/dialogues/ellipses cleanly without couplet-chopping
+      - In `poem` mode: normalizes periods to `।`, adds internal caesura on long unbroken lines
     """
+    cm = str(content_mode or "poem").strip().lower()
+    if cm == "word":
+        return re.sub(r"\s+", " ", str(text or "")).strip()
+
+    if cm == "story":
+        raw_paras = [p.strip() for p in re.split(r"\n{2,}", str(text or "")) if p.strip()]
+        if not raw_paras:
+            return ""
+        shaped_paras: List[str] = []
+        for para in raw_paras:
+            p = re.sub(r"[ \t\r]+", " ", para).strip()
+            p = re.sub(r"॥+", "।", p)
+            p = re.sub(r"।{2,}", "।", p)
+            p = re.sub(r"\s*(?:…|\.{3,})\s*", "... ", p)
+            p = re.sub(r'([^,।?!…:\s])\s+(["“])', r"\1, \2", p)
+            p = re.sub(r"(?<!\.)\.(?!\.)\s*$", "।", p)
+            p = re.sub(r"(?<!\.)\.(?!\.)\s+(?=[\u0900-\u097F])", "। ", p)
+            if p and not re.search(r"[।\.\?!…\"”]$", p):
+                p = re.sub(r"[,;:\-–—]+$", "", p).strip()
+                if p:
+                    p = f"{p}।"
+            if p:
+                shaped_paras.append(p)
+        return "\n\n".join(shaped_paras)
+
     s = re.sub(r"\s+", " ", str(text or "")).strip()
-    if not s or content_mode == "word":
+    if not s:
         return s
 
     s = re.sub(r"॥+", "।", s)
@@ -1050,9 +1115,46 @@ def prepare_edge_tts_spoken_text(
             }
         return sanitized, []
 
+    # Phase 0 (hi-* only): convert Urdu & Hinglish -> Devanagari BEFORE explicit override matching
+    # while protecting true English words & explicit Owner/Poem Latin keys.
+    pre_translit_txt = raw
+    if target_loc == "hi-IN" and (_URDU_BLOCK_RE.search(raw) or _LATIN_WORD_RE.search(raw)):
+        explicit_latin: List[str] = []
+        try:
+            from backend.pronunciation_engine import normalize_poem_overrides
+            for po in normalize_poem_overrides(poem_overrides):
+                pk = str(po.get("word") or "").strip()
+                if pk and re.fullmatch(r"[A-Za-z][A-Za-z0-9'\-]*", pk):
+                    explicit_latin.append(pk)
+            for le in lexicon_entries or []:
+                if isinstance(le, dict):
+                    lk = str(le.get("word") or le.get("display_word") or le.get("display") or "").strip()
+                    if lk and re.fullmatch(r"[A-Za-z][A-Za-z0-9'\-]*", lk):
+                        explicit_latin.append(lk)
+            from backend.pronunciation_store import load_store_entries
+            hi_bucket = (load_store_entries() or {}).get("hi-IN") or {}
+            for sk, sv in hi_bucket.items():
+                w_cand = str((sv.get("word") if isinstance(sv, dict) else "") or sk).strip()
+                if w_cand and re.fullmatch(r"[A-Za-z][A-Za-z0-9'\-]*", w_cand):
+                    explicit_latin.append(w_cand)
+        except Exception:
+            pass
+        hi_pre, lat_ov_shields = _shield_terms(raw, explicit_latin, tag="\uE0D6")
+        hi_pre, en_pre_shields = _shield_english_words(hi_pre)
+        if _URDU_BLOCK_RE.search(hi_pre):
+            try:
+                from backend.jay_scripts import urdu_to_jay_devanagari
+                hi_pre = urdu_to_jay_devanagari(hi_pre)
+            except Exception:
+                hi_pre = _URDU_BLOCK_RE.sub("", hi_pre)
+        if _LATIN_WORD_RE.search(hi_pre):
+            hi_pre = _convert_hinglish_tokens_hi(hi_pre)
+        hi_pre = _unshield_terms(hi_pre, en_pre_shields)
+        pre_translit_txt = _unshield_terms(hi_pre, lat_ov_shields)
+
     # Step 1 & 2: Two-Phase Placeholder Locking for explicit overrides
     locked_txt, override_slots, applied_rules = apply_explicit_overrides_locked(
-        raw,
+        pre_translit_txt,
         voice_id=vid_for_store,
         lexicon_entries=lexicon_entries,
         voice_meta=voice_meta,
@@ -1062,7 +1164,7 @@ def prepare_edge_tts_spoken_text(
         slot_info["display"] = slot_info.get("word", "")
 
     pre_diction_cmp = sanitize_edge_tts_text(
-        unwrap_pua_placeholders(locked_txt, override_slots),
+        raw if pre_translit_txt != raw and not applied_rules else unwrap_pua_placeholders(locked_txt, override_slots),
         v_str or target_loc,
     )
 
@@ -1097,7 +1199,7 @@ def prepare_edge_tts_spoken_text(
 
     # Step 4: Unwrap locked overrides back to exact saved respellings -> final safety sanitizer
     out = unwrap_pua_placeholders(out, override_slots)
-    out = sanitize_edge_tts_text(out, v_str or target_loc)
+    out = sanitize_edge_tts_text(out, v_str or target_loc, preserve_paragraphs=(cm == "story"))
     if return_meta:
         diction_changed = normalize_indic_nfc(out) != normalize_indic_nfc(pre_diction_cmp)
         overrides_applied = [
@@ -1162,7 +1264,7 @@ def _limit_token_hyphens(token: str, max_hyphens: int = 1) -> str:
     return f"{parts[0]}-{''.join(parts[1:])}"
 
 
-def sanitize_edge_tts_text(text: str, voice: str = "") -> str:
+def sanitize_edge_tts_text(text: str, voice: str = "", *, preserve_paragraphs: bool = False) -> str:
     """
     Final unbreakable pre-`edge_tts.Communicate(...)` sanitizer:
       - ZERO XML/SSML tags (`<speak>`, `<phoneme>`, `<break>`, `<prosody>`, etc.)
@@ -1205,18 +1307,23 @@ def sanitize_edge_tts_text(text: str, voice: str = "") -> str:
         s = s.replace("،", ",").replace("۔", "।").replace("؟", "?").replace("؛", ";")
         s = normalize_devanagari_nfc(s)
 
-    # 4. Enforce <= 1 hyphen per token
-    tokens = s.split()
-    cleaned_tokens = []
-    for tok in tokens:
-        t_clean = _limit_token_hyphens(tok, max_hyphens=1)
-        if t_clean:
-            cleaned_tokens.append(t_clean)
-    s = " ".join(cleaned_tokens)
+    # 4 & 5. Enforce <= 1 hyphen per token and final whitespace/punctuation cleanup
+    def _clean_block(block: str) -> str:
+        tokens = block.split()
+        cleaned_tokens = []
+        for tok in tokens:
+            t_clean = _limit_token_hyphens(tok, max_hyphens=1)
+            if t_clean:
+                cleaned_tokens.append(t_clean)
+        blk = " ".join(cleaned_tokens)
+        blk = re.sub(r"\s+([,।?!\.،۔؟;:])", r"\1", blk)
+        return re.sub(r"\s+", " ", blk).strip()
 
-    # 5. Final whitespace & punctuation cleanup
-    s = re.sub(r"\s+([,।?!\.،۔؟;:])", r"\1", s)
-    s = re.sub(r"\s+", " ", s).strip()
+    if preserve_paragraphs and re.search(r"\n{2,}", s):
+        paras = [_clean_block(p) for p in re.split(r"\n{2,}", s)]
+        s = "\n\n".join(p for p in paras if p)
+    else:
+        s = _clean_block(s)
     return unicodedata.normalize("NFC", s)
 
 
@@ -1251,34 +1358,34 @@ def clean_word_for_tweak_suggestions(raw_word: Any) -> str:
 
 
 def _devanagari_syllable_splits(word: str) -> List[Tuple[str, str]]:
-    """Splits a single Devanagari token at safe akshara boundaries without breaking conjuncts/nuqtas."""
+    """Splits a single Devanagari token (>=3 aksharas) with spaces/commas only (never mid-word hyphens)."""
     clusters = _DEV_AKSHARA_RE.findall(word)
-    if "".join(clusters) != word or len(clusters) < 2:
+    if "".join(clusters) != word or len(clusters) < 3:
         return []
     n = len(clusters)
     split_idx = 1
-    if n >= 3:
-        if re.search(r"[\u093e-\u094c]", clusters[0]):
-            split_idx = 1
-        elif n >= 3 and not re.search(r"[\u093e-\u094c\u094d]", clusters[1]) and re.search(r"[\u093e-\u094c]", clusters[2]):
-            split_idx = 2
-        else:
-            split_idx = max(1, n // 2)
+    if re.search(r"[\u093e-\u094c]", clusters[0]):
+        split_idx = 1
+    elif not re.search(r"[\u093e-\u094c\u094d]", clusters[1]) and re.search(r"[\u093e-\u094c]", clusters[2]):
+        split_idx = 2
+    else:
+        split_idx = max(1, n // 2)
     left = "".join(clusters[:split_idx])
     right = "".join(clusters[split_idx:])
     out: List[Tuple[str, str]] = []
     if left and right:
-        out.append((f"{left}-{right}", "Syllable pause"))
         out.append((f"{left} {right}", "Slow split"))
-    if n >= 3 and split_idx != n - 1:
+        out.append((f"{left}, {right}", "Soft pause"))
+    if split_idx != n - 1:
         tail_l = "".join(clusters[: n - 1])
         tail_r = clusters[-1]
         if tail_l and tail_r and re.search(r"[\u093e-\u094c]", tail_r):
-            out.append((f"{tail_l}-{tail_r}", "End clarity"))
+            out.append((f"{tail_l} {tail_r}", "End clarity"))
     return out
 
 
 def _urdu_word_splits(word: str) -> List[Tuple[str, str]]:
+    """Splits a multi-syllable Urdu token with spaces/Arabic commas only (never ASCII hyphens)."""
     clusters = _UR_CLUSTER_RE.findall(word)
     if "".join(clusters) != word or len(clusters) < 4:
         return []
@@ -1300,7 +1407,7 @@ def _urdu_word_splits(word: str) -> List[Tuple[str, str]]:
     out: List[Tuple[str, str]] = []
     if left and right:
         out.append((f"{left} {right}", "Soft pause"))
-        out.append((f"{left}-{right}", "Syllable break"))
+        out.append((f"{left}\u060c {right}", "Comma pause"))
     # Secondary split if there is another natural non-joiner further right
     for alt in range(idx + 1, n - 1):
         if clusters[alt - 1][0] in _UR_NON_JOINERS:
@@ -1397,7 +1504,6 @@ def generate_edge_tts_spelling_tweaks(word: str, locale: str = "hi-IN") -> List[
             if len(parts) >= 3 and parts[1] == "ए":
                 _add(apply_hindi_ghazal_diction_layer(base_cmp), "Smooth compound")
                 _add(" ".join(parts), "Izafat split")
-                _add(f"{parts[0]}-{' '.join(parts[2:])}", "Short hyphen")
                 _add(f"{parts[0]} {' '.join(parts[2:])}", "Spaced")
             elif len(parts) >= 2:
                 p0, rest = parts[0], " ".join(parts[1:])
@@ -1407,7 +1513,6 @@ def generate_edge_tts_spelling_tweaks(word: str, locale: str = "hi-IN") -> List[
                 elif re.search(r"[\u0915-\u0939]\u093c?\u094d?$", p0):
                     stem0 = p0[:-1] if p0.endswith("\u094d") else p0
                     _add(f"{stem0}\u0947 {rest}", "Izafat glide")
-                    _add(f"{stem0}\u0947-{rest}", "Smooth hyphen")
                 _add(" ".join(parts), "Spaced")
                 _add(f"{p0} ए {rest}", "Izafat split")
         else:
@@ -1444,7 +1549,6 @@ def generate_edge_tts_spelling_tweaks(word: str, locale: str = "hi-IN") -> List[
                 _add(f"{parts[0]}\u0650 {' '.join(parts[1:])}", "Izafat zer")
                 _add(f"{parts[0]} ے {' '.join(parts[1:])}", "Clear Izafat")
                 _add(" ".join(parts), "Spaced")
-                _add(f"{parts[0]}\u0650-{' '.join(parts[1:])}", "Soft pause")
         else:
             for cand_sp, lbl_sp in _urdu_word_splits(base_cmp):
                 _add(cand_sp, lbl_sp)
@@ -1456,4 +1560,151 @@ def generate_edge_tts_spelling_tweaks(word: str, locale: str = "hi-IN") -> List[
             _add(cand_en, lbl_en)
 
     return results[:5]
+
+
+# ---------------------------------------------------------------------------
+# Pure-Python $0 4-Language Rare-Word Auto-Detector (T9)
+# ---------------------------------------------------------------------------
+_UNSEEN_TOKEN_RE = re.compile(r"[^\s।॥،؛؟۔,.;:!?\"'“”‘’()\[\]{}…]+")
+_COMMON_HI_UR_STOPWORDS = frozenset({
+    "मैं", "तुम", "हम", "वह", "यह", "है", "हैं", "था", "थी", "थे", "हो", "हुआ", "हुई", "हुए",
+    "की", "के", "का", "को", "से", "में", "पर", "ने", "भी", "ही", "तो", "और", "या", "कि",
+    "अगर", "मगर", "लेकिन", "जो", "वो", "इस", "उस", "जब", "तब", "अब", "फिर", "सब", "कुछ",
+    "एक", "दो", "तीन", "कोई", "नहीं", "ना", "हां", "हाँ", "जी", "दिल", "प्यार", "रात", "चाँद",
+    "याद", "आँखें", "साँसें", "अपना", "अपने", "अपनी", "तुम्हें", "हमारा", "तुम्हारा", "मेरा", "मेरे", "मेरी",
+    "तेरा", "तेरे", "तेरी", "उनका", "उनके", "उनकी", "करना", "होता", "होती", "होते", "सकता", "सकती",
+    "میں", "تم", "ہم", "وہ", "یہ", "ہے", "ہیں", "تھا", "تھی", "تھے", "کی", "کے", "کا", "کو",
+    "سے", "پر", "نے", "بھی", "ہی", "تو", "اور", "یا", "اگر", "مگر", "لیکن", "کہ", "جو", "اس",
+    "جب", "تب", "اب", "پھر", "سب", "کچھ", "ایک", "دو", "کوئی", "نہیں", "ہاں", "دل", "رات", "یاد",
+    "اپنا", "اپنے", "اپنی", "میرا", "میرے", "میری", "تیرا", "تیرے", "تیری",
+})
+_EVERYDAY_EN_DIGRAPHS = frozenset({
+    "school", "book", "books", "good", "keep", "keeps", "food", "look", "looks", "looking",
+    "cool", "room", "rooms", "soon", "moon", "green", "queen", "sweet", "three", "street",
+    "speech", "free", "tree", "trees", "sleep", "deep", "high", "night", "light", "right",
+    "sight", "might", "bright", "thought", "through", "though", "enough", "laughter", "daughter",
+    "photo", "phone", "coffee", "door", "floor", "blood", "flood", "poor", "wood", "stood",
+    "feel", "feels", "feet", "meet", "seen", "seem", "seems", "need", "needs", "seed", "speed",
+    "quiet", "quite", "quick", "quickly", "question", "queen", "ghost", "white", "where", "which",
+    "thank", "thanks", "think", "thing", "things", "something", "nothing", "everything",
+})
+_RARE_HI_CLUSTERS_RE = re.compile(r"[\u0915-\u0939]\u093c?\u094d[\u0915-\u0939]\u093c?\u094d[\u0915-\u0939]")
+_RARE_HI_NUQTA_RE = re.compile(r"[\u0915\u0916\u0917\u091c\u092b]\u093c")
+_RARE_UR_LETTERS_RE = re.compile(r"[طظصضثذغق]")
+_RARE_EN_LETTERS_RE = re.compile(r"(?:^ps|^pn|^mn|^gn|eau|ois|que$|rrh|sc[eiy]|ph[aeiouy])")
+_HINGLISH_AMBIG_RE = re.compile(r"(?:kh|gh|zh|ph|aa|ee|oo|q)")
+
+
+def detect_unseen_candidates(
+    text: str,
+    locale: str = "hi-IN",
+    applied_overrides: Optional[Sequence[Dict[str, Any]]] = None,
+    *,
+    max_items: int = 5,
+) -> List[Dict[str, str]]:
+    """
+    Pure-Python $0 4-language rare-word detector (Hindi, Urdu, Hinglish, English).
+    Returns up to `max_items` uncovered phonetically risky tokens (Owner UI only).
+    """
+    raw = unicodedata.normalize("NFC", re.sub(r"[\u200b\ufeff]", "", str(text or ""))).strip()
+    if not raw or max_items <= 0:
+        return []
+
+    loc_low = str(locale or "hi-IN").strip().lower()
+    store_loc = "ur-IN" if loc_low.startswith("ur") else ("en-IN" if loc_low.startswith("en") else "hi-IN")
+    pack_lang_targets = {"ur"} if store_loc == "ur-IN" else ({"en", "hinglish"} if store_loc == "en-IN" else {"hi"})
+
+    covered_exact: set[str] = set(_COMMON_HI_UR_STOPWORDS) | set(_HINDI_SANSKRIT_ALLOWLIST)
+    covered_lower: set[str] = set(_ENGLISH_PROTECTED_WORDS) | set(_EVERYDAY_EN_DIGRAPHS)
+
+    for ov in applied_overrides or ():
+        if not isinstance(ov, dict):
+            continue
+        for fld in ("from", "word", "display", "to", "spoken"):
+            val = normalize_indic_nfc(str(ov.get(fld) or "")).strip()
+            if val:
+                covered_exact.add(val)
+                covered_lower.add(val.lower())
+
+    try:
+        from backend.pronunciation_store import load_store_entries
+        bucket = (load_store_entries() or {}).get(store_loc) or {}
+        for k, entry in bucket.items():
+            covered_exact.add(normalize_indic_nfc(k))
+            covered_lower.add(str(k).lower())
+            if isinstance(entry, dict):
+                for fld in ("word", "display_word", "respelling"):
+                    vv = normalize_indic_nfc(str(entry.get(fld) or "")).strip()
+                    if vv:
+                        covered_exact.add(vv)
+                        covered_lower.add(vv.lower())
+    except Exception:
+        pass
+
+    try:
+        from backend.pronunciation_engine import load_mehfil_edge_lexicon
+        pack_entries, _ = load_mehfil_edge_lexicon()
+        for pe in pack_entries:
+            if pe.get("lang") in pack_lang_targets:
+                w = normalize_indic_nfc(pe.get("word") or "")
+                if w:
+                    covered_exact.add(w)
+                    covered_lower.add(w.lower())
+    except Exception:
+        pass
+
+    try:
+        from backend.universal_phonetics import load_engine_scoped_fixes
+        for wk in (load_engine_scoped_fixes(store_loc if store_loc != "ur-IN" else "ur-PK") or {}).keys():
+            nw = normalize_indic_nfc(wk)
+            if nw:
+                covered_exact.add(nw)
+                covered_lower.add(nw.lower())
+    except Exception:
+        pass
+
+    seen_tokens: set[str] = set()
+    results: List[Dict[str, str]] = []
+    for m in _UNSEEN_TOKEN_RE.finditer(raw):
+        tok = clean_word_for_tweak_suggestions(m.group(0))
+        if not tok or len(tok) < 2 or tok.isdigit():
+            continue
+        tok_nfc = normalize_indic_nfc(tok)
+        tok_low = tok_nfc.lower()
+        if tok_nfc in covered_exact or tok_low in covered_lower:
+            continue
+        dedup_k = tok_low if _LATIN_WORD_RE.fullmatch(tok_nfc.replace("-", "")) else tok_nfc
+        if dedup_k in seen_tokens:
+            continue
+
+        reason = ""
+        if _DEV_BLOCK_RE.search(tok_nfc):
+            if "-" in tok_nfc:
+                reason = "Devanagari compound"
+            elif _RARE_HI_CLUSTERS_RE.search(tok_nfc):
+                reason = "Rare conjunct cluster"
+            elif _RARE_HI_NUQTA_RE.search(tok_nfc):
+                reason = "Perso-Arabic nuqta word"
+            elif len(tok_nfc) >= 8 and "\u094d" in tok_nfc:
+                reason = "Long clustered word"
+        elif _URDU_BLOCK_RE.search(tok_nfc):
+            if "-" in tok_nfc:
+                reason = "Urdu compound"
+            elif not _UR_AERAB_RE.search(tok_nfc) and len(tok_nfc) >= 6 and _RARE_UR_LETTERS_RE.search(tok_nfc):
+                reason = "Unvoweled Urdu loan"
+        elif re.fullmatch(r"[A-Za-z][A-Za-z0-9'\-]*", tok_nfc):
+            if "-" in tok_nfc and len(tok_nfc) >= 5:
+                reason = "Hyphenated compound"
+            elif _RARE_EN_LETTERS_RE.search(tok_low) or (len(tok_low) >= 10 and not tok_low.endswith(("tion", "ment", "ness", "ing"))):
+                reason = "Literary English word"
+            elif _HINGLISH_AMBIG_RE.search(tok_low) and not is_protected_english_word(tok_low) and len(tok_low) >= 4:
+                reason = "Hinglish phonetic word"
+
+        if reason:
+            seen_tokens.add(dedup_k)
+            results.append({"word": tok_nfc, "reason": reason})
+            if len(results) >= max_items:
+                break
+
+    return results
 

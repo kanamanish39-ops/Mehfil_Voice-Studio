@@ -49,9 +49,9 @@ MAX_QUOTA_CAP = 50_000_000
 
 DEFAULT_AZURE_REGION = "centralindia"
 DEFAULT_CAPS: Dict[str, int] = {
-    "google": 900_000,
-    "azure": 450_000,
-    "cartesia": 15_000,
+    "google": 950_000,
+    "azure": 475_000,
+    "cartesia": 18_500,
 }
 
 OWNER_RUNTIME_SETTINGS_SQL = """
@@ -375,6 +375,31 @@ def _env_int(name: str, default: int) -> Tuple[int, bool]:
         return max(0, min(MAX_QUOTA_CAP, int(raw))), True
     except Exception:
         return default, False
+
+
+def get_non_secret_quota_caps() -> Dict[str, int]:
+    """
+    Returns monthly quota caps from in-memory snapshot/env/defaults WITHOUT
+    decrypting ciphertext or making any external/vault network calls.
+    """
+    with _VAULT_LOCK:
+        snap = dict(_CACHED_REMOTE_SNAPSHOT) if isinstance(_CACHED_REMOTE_SNAPSHOT, dict) else {}
+
+    def _cap_val(vault_key: str, env_name: str, prov: str) -> int:
+        v_val = snap.get(vault_key)
+        if v_val is not None:
+            try:
+                return max(0, min(MAX_QUOTA_CAP, int(v_val)))
+            except Exception:
+                pass
+        e_val, _ = _env_int(env_name, DEFAULT_CAPS[prov])
+        return e_val
+
+    return {
+        "google": _cap_val("google_monthly_char_cap", "GOOGLE_MONTHLY_CHAR_CAP", "google"),
+        "azure": _cap_val("azure_monthly_char_cap", "AZURE_MONTHLY_CHAR_CAP", "azure"),
+        "cartesia": _cap_val("cartesia_monthly_char_cap", "CARTESIA_MONTHLY_CHAR_CAP", "cartesia"),
+    }
 
 
 def get_runtime_tts_config(*, force_refresh: bool = False) -> Dict[str, Any]:

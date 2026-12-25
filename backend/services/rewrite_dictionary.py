@@ -334,7 +334,8 @@ def _bounded_levenshtein(a: str, b: str, max_dist: int = 2) -> int:
 
 
 def _overlay_key(lang: str, norm_key: str) -> str:
-    return f"{lang}|{norm_key}"
+    """Canonical owner_overlay.json key format (`lang:norm_key`, never legacy `|`)."""
+    return f"{lang}:{norm_key}"
 
 
 def _format_candidate(
@@ -677,14 +678,15 @@ def _lookup_tier1_r2(clean_word: str, target_lang: str, *, requested_script: str
                 exact_hit = True
         return exact_hit
 
-    # 1. Check owner_overlay.json entries first
+    # 1. Check owner_overlay.json entries first (supports canonical `lang:word` + legacy `lang|word` read migration)
     for okey, oentry in overlay_entries.items():
         if not isinstance(oentry, dict):
             continue
         o_lang = str(oentry.get("lang") or detect_script(oentry.get("word") or okey) or target_lang)
         if o_lang == "latin":
             o_lang = target_lang if target_lang in ("en", "hinglish") else "hinglish"
-        o_word = str(oentry.get("word") or okey.split("|", 1)[-1])
+        raw_okey_word = okey.split(":", 1)[-1].split("|", 1)[-1]
+        o_word = str(oentry.get("word") or raw_okey_word)
         _score_and_collect(o_word, oentry, o_lang, is_overlay=True)
 
     # 2. Fetch required shard(s) only
@@ -1294,8 +1296,9 @@ def _upsert_owner_overlay_entries(records: List[Dict[str, Any]]) -> Tuple[int, i
     added = 0
     updated = 0
     for rec in records:
-        okey = f"{rec['lang']}:{normalize_lookup_key(rec['word'], rec['lang'])}"
-        legacy_okey = _overlay_key(rec["lang"], normalize_lookup_key(rec["word"], rec["lang"]))
+        norm_k = normalize_lookup_key(rec["word"], rec["lang"])
+        okey = _overlay_key(rec["lang"], norm_k)
+        legacy_okey = f"{rec['lang']}|{norm_k}"
         existed = (okey in entries) or (legacy_okey in entries)
         if legacy_okey != okey and legacy_okey in entries:
             entries.pop(legacy_okey, None)

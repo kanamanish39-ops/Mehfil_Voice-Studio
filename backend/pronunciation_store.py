@@ -48,6 +48,24 @@ SUPPORTED_STORE_LOCALES = ("hi-IN", "ur-IN", "en-IN")
 _STORE_LOCK = threading.RLock()
 _MEMORY_STORE: Optional[Dict[str, Dict[str, Dict[str, Any]]]] = None
 _MEMORY_STORE_TS: float = 0.0
+_MEMORY_STORE_REV: Optional[str] = None
+_MEMORY_STORE_REV_OWNER: Optional[Dict[str, Dict[str, Dict[str, Any]]]] = None
+
+
+def _download_r2_bytes_safe(fn: Any, key: str, *, timeout: Any = (1.5, 3.0)) -> bytes:
+    try:
+        return fn(key, timeout=timeout)
+    except TypeError as exc:
+        if "timeout" in str(exc):
+            return fn(key)
+        raise
+
+
+def _head_r2_etag_safe(fn: Any, key: str) -> Optional[str]:
+    try:
+        return fn(key)
+    except TypeError:
+        return None
 _CACHE_TTL_SEC = 25.0
 _OWNER_CACHE_TTL_SEC = 4.0
 _LAST_R2_STATUS: str = "unconfigured"
@@ -182,7 +200,7 @@ def _write_local_store_file(doc: Dict[str, Dict[str, Dict[str, Any]]]) -> None:
 
 def load_store_entries(*, force_refresh: bool = False, is_owner: bool = False) -> Dict[str, Dict[str, Dict[str, Any]]]:
     """Loads persisted owner dictionary entries merged across local file, Supabase, and R2."""
-    global _MEMORY_STORE, _MEMORY_STORE_TS, _LAST_R2_STATUS, _LAST_R2_ERROR
+    global _MEMORY_STORE, _MEMORY_STORE_TS, _MEMORY_STORE_REV, _MEMORY_STORE_REV_OWNER, _LAST_R2_STATUS, _LAST_R2_ERROR
     now = time.time()
     ttl_limit = _OWNER_CACHE_TTL_SEC if is_owner else _CACHE_TTL_SEC
     with _STORE_LOCK:
@@ -219,7 +237,7 @@ def load_store_entries(*, force_refresh: bool = False, is_owner: bool = False) -
             r2_errors: List[str] = []
             # 1) Independently read studio/pronunciation_store.json
             try:
-                raw_r2 = download_media_bytes_by_key(_STORE_R2_KEY, timeout=(1.5, 3.0))
+                raw_r2 = _download_r2_bytes_safe(download_media_bytes_by_key, _STORE_R2_KEY, timeout=(1.5, 3.0))
                 if raw_r2:
                     r2_doc = _normalize_store_doc(json.loads(raw_r2.decode("utf-8")))
             except FileNotFoundError:
@@ -231,7 +249,7 @@ def load_store_entries(*, force_refresh: bool = False, is_owner: bool = False) -
 
             # 2) Independently read dict/custom/owner_overlay.json (NEVER aborted by missing store.json!)
             try:
-                raw_ov = download_media_bytes_by_key(_OVERLAY_R2_KEY, timeout=(1.5, 3.0))
+                raw_ov = _download_r2_bytes_safe(download_media_bytes_by_key, _OVERLAY_R2_KEY, timeout=(1.5, 3.0))
                 if raw_ov:
                     ov_parsed = json.loads(raw_ov.decode("utf-8"))
                     ov_entries = ov_parsed.get("entries") if isinstance(ov_parsed, dict) else {}
@@ -292,6 +310,13 @@ def load_store_entries(*, force_refresh: bool = False, is_owner: bool = False) -
         merged = _merge_store_docs(local_doc, sb_doc, r2_doc, overlay_doc_norm)
         _MEMORY_STORE = merged
         _MEMORY_STORE_TS = now
+        try:
+            raw_rev = json.dumps(merged, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+            _MEMORY_STORE_REV = hashlib.sha256(raw_rev.encode("utf-8")).hexdigest()[:20]
+            _MEMORY_STORE_REV_OWNER = merged
+        except Exception:
+            _MEMORY_STORE_REV = None
+            _MEMORY_STORE_REV_OWNER = None
         return merged
 
 
@@ -315,7 +340,7 @@ def save_store_entry(
     locked `data/pronunciation_fixes.json`. Writes R2 `owner_overlay.json`,
     refreshes the in-memory store, invalidates caches, and returns `lexicon_hash`.
     """
-    global _MEMORY_STORE, _MEMORY_STORE_TS, _LAST_R2_STATUS, _LAST_R2_ERROR
+    global _MEMORY_STORE, _MEMORY_STORE_TS, _MEMORY_STORE_REV, _MEMORY_STORE_REV_OWNER, _LAST_R2_STATUS, _LAST_R2_ERROR
     loc = normalize_store_locale(locale)
     clean_word = normalize_nuqtas(_nfc(display_word or word))
     if not clean_word or len(clean_word) > 80:
@@ -369,6 +394,8 @@ def save_store_entry(
         _write_local_store_file(doc)
         _MEMORY_STORE = doc
         _MEMORY_STORE_TS = time.time()
+        _MEMORY_STORE_REV = None
+        _MEMORY_STORE_REV_OWNER = None
 
     try:
         from backend.services.supabase_service import is_supabase_configured, save_script_record
@@ -419,7 +446,7 @@ def save_store_entry(
                 from backend.services.dict_sharding import normalize_lookup_key
                 ov_doc: Dict[str, Any] = {"version": 1, "entries": {}}
                 try:
-                    raw_ov = download_media_bytes_by_key(_OVERLAY_R2_KEY, timeout=(1.5, 3.5))
+                    raw_ov = _download_r2_bytes_safe(download_media_bytes_by_key, _OVERLAY_R2_KEY, timeout=(1.5, 3.5))
                     if raw_ov:
                         parsed_ov = json.loads(raw_ov.decode("utf-8"))
                         if isinstance(parsed_ov, dict):
@@ -529,19 +556,30 @@ def list_store_entries_flat(locale: Optional[str] = None) -> List[Dict[str, Any]
 
 def get_store_revision() -> str:
     """Fast SHA-256 fingerprint across all saved store rules for R2 cache busting."""
+    global _MEMORY_STORE_REV, _MEMORY_STORE_REV_OWNER
     try:
         doc = load_store_entries()
+        with _STORE_LOCK:
+            if _MEMORY_STORE_REV and _MEMORY_STORE_REV_OWNER is doc:
+                return _MEMORY_STORE_REV
         raw = json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+        rev = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+        with _STORE_LOCK:
+            if _MEMORY_STORE is doc:
+                _MEMORY_STORE_REV = rev
+                _MEMORY_STORE_REV_OWNER = doc
+        return rev
     except Exception:
         return "none"
 
 
 def invalidate_store_memory_cache() -> None:
-    global _MEMORY_STORE, _MEMORY_STORE_TS
+    global _MEMORY_STORE, _MEMORY_STORE_TS, _MEMORY_STORE_REV, _MEMORY_STORE_REV_OWNER
     with _STORE_LOCK:
         _MEMORY_STORE = None
         _MEMORY_STORE_TS = 0.0
+        _MEMORY_STORE_REV = None
+        _MEMORY_STORE_REV_OWNER = None
 
 
 def get_store_diagnostics(locale: str = "hi-IN", preview_limit: int = 15) -> Dict[str, Any]:
@@ -567,12 +605,19 @@ def get_store_diagnostics(locale: str = "hi-IN", preview_limit: int = 15) -> Dic
     with _STORE_LOCK:
         r2_st = _LAST_R2_STATUS
         r2_err = _LAST_R2_ERROR
+    pack_count = 0
+    try:
+        from backend.pronunciation_engine import get_mehfil_pack_count
+        pack_count = get_mehfil_pack_count()
+    except Exception:
+        pass
     return {
         "owner_overlay_count": len(bucket),
         "owner_overlay_preview": preview,
         "r2_status": r2_st,
         "r2_error": r2_err,
         "active_locale_field": active_field,
+        "mehfil_pack_count": pack_count,
     }
 
 
@@ -600,8 +645,8 @@ def sync_store_if_stale(
         try:
             from backend.services.r2_storage import head_media_etag_by_key, is_r2_configured
             if is_r2_configured():
-                ov_etag = head_media_etag_by_key(_OVERLAY_R2_KEY)
-                st_etag = head_media_etag_by_key(_STORE_R2_KEY)
+                ov_etag = _head_r2_etag_safe(head_media_etag_by_key, _OVERLAY_R2_KEY)
+                st_etag = _head_r2_etag_safe(head_media_etag_by_key, _STORE_R2_KEY)
                 with _STORE_LOCK:
                     if (ov_etag is not None and ov_etag != _LAST_R2_ETAGS.get("overlay")) or (
                         st_etag is not None and st_etag != _LAST_R2_ETAGS.get("store")

@@ -7,12 +7,15 @@ budget-guarded via `backend/quota_guard.py`. NEVER called for full poem narratio
 
 from __future__ import annotations
 
+import hashlib
+import re
+import unicodedata
 from typing import Any, Dict, Optional
 
 import httpx
 
 from backend.pronunciation_store import normalize_store_locale
-from backend.quota_guard import can_spend, record_usage
+from backend.quota_guard import can_spend, get_quota_status, record_usage
 from backend.services.security_logger import redact_sensitive_text
 
 CARTESIA_TRAINER_MAX_CHARS = 60
@@ -50,7 +53,7 @@ async def synthesize_cartesia_trainer_word(
     Synthesizes a single word or 3-5 word phrase (`<= 60` chars) with Cartesia
     Sonic 3.6 strictly as an owner pronunciation reference.
     """
-    clean_text = str(text or "").strip()
+    clean_text = unicodedata.normalize("NFC", re.sub(r"\s+", " ", str(text or "")).strip())
     if not clean_text:
         raise ValueError("Enter a word or short phrase (1-60 characters) first.")
     if len(clean_text) > CARTESIA_TRAINER_MAX_CHARS:
@@ -59,6 +62,29 @@ async def synthesize_cartesia_trainer_word(
             f"(received {len(clean_text)})."
         )
 
+    norm_locale = normalize_store_locale(locale)
+    chosen_voice = resolve_cartesia_voice_id(voice_id)
+    ref_digest = hashlib.sha256(f"{norm_locale}|{chosen_voice}|{clean_text}".encode("utf-8")).hexdigest()
+    r2_ref_key = f"dict/cartesia_ref/{ref_digest}.mp3"
+
+    # Zero-credit R2 reference cache lookup BEFORE spending Cartesia quota
+    try:
+        from backend.services.r2_audio_cache import r2_cache_get_bytes
+        cached_bytes = r2_cache_get_bytes(r2_ref_key)
+        if cached_bytes and len(cached_bytes) >= 64:
+            cur_used = int(get_quota_status(refresh_remote=False)["providers"]["cartesia"]["used"])
+            return {
+                "audio_bytes": bytes(cached_bytes),
+                "content_type": "audio/mpeg",
+                "locale": norm_locale,
+                "voice_id": chosen_voice,
+                "chars_charged": 0,
+                "monthly_used": cur_used,
+                "cache_hit": True,
+            }
+    except Exception:
+        pass
+
     api_key = get_cartesia_api_key()
     if not api_key:
         raise ValueError("CARTESIA_API_KEY is not configured on the server.")
@@ -66,9 +92,6 @@ async def synthesize_cartesia_trainer_word(
     char_cost = len(clean_text)
     if not can_spend("cartesia", char_cost):
         raise ValueError("Monthly Cartesia trainer character cap reached.")
-
-    norm_locale = normalize_store_locale(locale)
-    chosen_voice = resolve_cartesia_voice_id(voice_id)
 
     # IMPORTANT: Send ONLY `locale` (NEVER both `locale` and `language` -> HTTP 400 on Cartesia).
     payload: Dict[str, Any] = {
@@ -101,11 +124,18 @@ async def synthesize_cartesia_trainer_word(
         raise RuntimeError(f"Cartesia HTTP {resp.status_code}: {err_snip or 'empty audio response'}")
 
     updated_used = record_usage("cartesia", char_cost)
+    audio_bytes = bytes(resp.content)
+    try:
+        from backend.services.r2_audio_cache import r2_cache_put_bytes
+        r2_cache_put_bytes(r2_ref_key, audio_bytes, content_type="audio/mpeg")
+    except Exception:
+        pass
     return {
-        "audio_bytes": bytes(resp.content),
+        "audio_bytes": audio_bytes,
         "content_type": "audio/mpeg",
         "locale": norm_locale,
         "voice_id": chosen_voice,
         "chars_charged": char_cost,
         "monthly_used": updated_used,
+        "cache_hit": False,
     }

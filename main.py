@@ -360,7 +360,7 @@ class SynthesizeRequest(BaseModel):
     bypass_cache: Optional[bool] = False
     source_script: Optional[str] = Field(default=None, max_length=10000)
     script_mode: Optional[str] = None
-    content_mode: Optional[str] = "poem"
+    content_mode: Optional[str] = "auto"
     auto_emotional_flow: Optional[bool] = False
     voice_role: Optional[str] = None
     intro_voice: Optional[str] = None
@@ -368,7 +368,7 @@ class SynthesizeRequest(BaseModel):
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None
     poem_overrides: Optional[Any] = None
     expected_lexicon_hash: Optional[str] = None
-    pacing_preset_id: Optional[str] = "default"
+    pacing_preset_id: Optional[str] = "auto"
     intro_story: Optional[IntroStoryRequest] = None
 
 
@@ -1437,7 +1437,10 @@ async def _build_recitation_payload(
     cache_layer: str,
     tts_engine: str = "edge-tts",
     lexicon_hash: str = "",
-    pacing_preset_id: str = "default",
+    pacing_preset_id: str = "auto",
+    detected_format: str = "poem",
+    raw_script_text: str = "",
+    active_diag_locale: str = "hi-IN",
     is_owner: bool = False,
     spoken_text_sent: Optional[str] = None,
     overrides_applied: Optional[List[Dict[str, str]]] = None,
@@ -1468,6 +1471,7 @@ async def _build_recitation_payload(
     if not is_owner:
         safe_meta.pop("spoken_text_sent", None)
         safe_meta.pop("overrides_applied", None)
+    eff_detected_fmt = str(safe_meta.get("detected_format") or detected_format or "poem")
 
     payload: Dict[str, Any] = {
         "success": True,
@@ -1487,21 +1491,52 @@ async def _build_recitation_payload(
         "engine_used": engine_used,
         "chars_billed": chars_billed,
         "lexicon_hash": lexicon_hash,
-        "pacing_preset_id": pacing_preset_id or "default",
+        "pacing_preset_id": pacing_preset_id or "auto",
+        "detected_format": eff_detected_fmt,
+        "studio_quota_exhausted": bool(safe_meta.get("studio_quota_exhausted", False)),
     }
     if is_owner:
-        payload["spoken_text_sent"] = str(
+        eff_spoken_sent = str(
             spoken_text_sent if spoken_text_sent is not None else safe_meta.get("spoken_text_sent") or ""
         )
-        payload["overrides_applied"] = list(
+        eff_ov_list = list(
             overrides_applied if overrides_applied is not None else safe_meta.get("overrides_applied") or []
         )
+        payload["spoken_text_sent"] = eff_spoken_sent
+        payload["overrides_applied"] = eff_ov_list
         diag = owner_diagnostics or {}
         payload["owner_overlay_count"] = int(diag.get("owner_overlay_count") or 0)
         payload["owner_overlay_preview"] = list(diag.get("owner_overlay_preview") or [])
         payload["r2_status"] = str(diag.get("r2_status") or "unconfigured")
         payload["r2_error"] = diag.get("r2_error")
         payload["active_locale_field"] = str(diag.get("active_locale_field") or "spoken_hi")
+        pack_cnt = int(diag.get("mehfil_pack_count") or 0)
+        if pack_cnt <= 0:
+            try:
+                from backend.pronunciation_engine import get_mehfil_pack_count
+                pack_cnt = get_mehfil_pack_count()
+            except Exception:
+                pack_cnt = 0
+        payload["mehfil_pack_count"] = pack_cnt
+        try:
+            from backend.quota_guard import get_quota_snapshot_compact
+            payload["quota_snapshot"] = get_quota_snapshot_compact(refresh_remote=False)
+        except Exception:
+            payload["quota_snapshot"] = {
+                "chirp_used": 0, "chirp_cap": 950_000,
+                "azure_used": 0, "azure_cap": 475_000,
+                "cartesia_used": 0, "cartesia_cap": 18_500,
+            }
+        try:
+            from backend.edge_tts_diction import detect_unseen_candidates
+            payload["unseen_words"] = detect_unseen_candidates(
+                raw_script_text or eff_spoken_sent,
+                locale=active_diag_locale,
+                applied_overrides=eff_ov_list,
+                max_items=5,
+            )
+        except Exception:
+            payload["unseen_words"] = []
     if safe_meta.get("extracted_pacing_preset") is not None:
         payload["extracted_pacing_preset"] = safe_meta["extracted_pacing_preset"]
     if len(audio_bytes) <= 1_200_000:
@@ -1538,7 +1573,8 @@ async def _execute_recitation(
     """Shared synthesis handler for both Sample (First 2 Lines) and Master MP3 generation."""
     assert_same_origin(request)
 
-    raw_script = (req.script or "").strip()
+    from backend.services.r2_audio_cache import normalize_text_for_tts_and_cache
+    raw_script = normalize_text_for_tts_and_cache(req.script or "")
     if not raw_script:
         detail = "Please paste your shayari first to preview a sample." if is_sample else "Script text cannot be empty."
         raise HTTPException(status_code=400, detail=detail)
@@ -1657,8 +1693,11 @@ async def _execute_recitation(
         r["to"] for r in locked_ov_rules if r.get("to")
     ]
 
+    from backend.pacing_presets import detect_content_format
     req_content_mode = str(req.content_mode or "auto").strip().lower()
-    units = parse_into_recitation_units(raw_script, is_auto_format=False, content_mode=req_content_mode)
+    detected_format = detect_content_format(raw_script, requested_mode=req_content_mode)
+    effective_cm_for_units = detected_format if req_content_mode == "auto" else req_content_mode
+    units = parse_into_recitation_units(raw_script, is_auto_format=False, content_mode=effective_cm_for_units)
     if not units or not any(u["type"] == "phrase" for u in units):
         raise HTTPException(status_code=400, detail="No readable poetic lines found in script.")
 
@@ -1680,7 +1719,7 @@ async def _execute_recitation(
     r2_ready = bool(is_r2_configured() and uid_for_r2)
     has_poem_overrides = bool(norm_poem_ov)
     want_cache = bool(r2_ready and not req.bypass_cache and not has_poem_overrides)
-    eff_pacing_preset_id = str(req.pacing_preset_id or "default").strip() or "default"
+    eff_pacing_preset_id = str(req.pacing_preset_id or "auto").strip() or "auto"
     lex_fp = synced_lex_hash or compute_lexicon_fingerprint(merged_lexicon)
     pre_quota_info: Optional[Dict[str, Any]] = None
     if prod_enforced and creator:
@@ -1722,7 +1761,7 @@ async def _execute_recitation(
             "tts_engine": active_tts_engine,
             "text": raw_script,
             "script": req.script_mode or "auto",
-            "content_mode": req_content_mode,
+            "content_mode": effective_cm_for_units,
             "is_sample": is_sample,
             "mood": eff_emotion,
             "emotion_intensity": eff_intensity,
@@ -1749,65 +1788,106 @@ async def _execute_recitation(
         )
         _, dry_meta_key, dry_sha = build_audio_cache_key("dry_stem", **cache_common)
 
-        # Tier 1: Master Cache lookup (skips TTS, DSP, FFmpeg, and spends 0 cloud quota characters)
-        if master_mp3_key and master_meta_key:
-            cached_mp3, cached_meta = await asyncio.gather(
-                asyncio.to_thread(r2_cache_get_bytes, master_mp3_key),
-                asyncio.to_thread(r2_cache_get_json, master_meta_key),
+        # Tier 1: Master Cache lookup (including T8 Owner cross-refresh Studio Master reuse!)
+        async def _try_master_hit(mp3_k: str, meta_k: str, sha_v: str):
+            if not (mp3_k and meta_k):
+                return None
+            c_mp3, c_meta = await asyncio.gather(
+                asyncio.to_thread(r2_cache_get_bytes, mp3_k),
+                asyncio.to_thread(r2_cache_get_json, meta_k),
             )
-            if cached_mp3 and isinstance(cached_meta, dict) and isinstance(cached_meta.get("playback_meta"), dict):
-                cached_filename = f"{'dual_' if use_dual_intro else ''}cached_{master_sha[:12]}.mp3"
-                try:
-                    (OUTPUT_STATIC_DIR / cached_filename).write_bytes(cached_mp3)
-                except Exception:
-                    pass
-                r2_pub = (os.environ.get("R2_PUBLIC_URL") or "").strip().rstrip("/")
-                r2_url = f"{r2_pub}/{master_mp3_key}" if r2_pub else None
-                cached_engine = str(cached_meta["playback_meta"].get("tts_engine") or active_tts_engine)
-                if response is not None:
-                    response.headers["X-Mehfil-Cache"] = "HIT"
-                    response.headers["X-Mehfil-Cache-Layer"] = "r2_master"
-                    response.headers["X-TTS-Engine"] = f"r2-cache:{cached_engine}"
-                insp_spoken: Optional[str] = None
-                insp_ov: Optional[List[Dict[str, str]]] = None
-                owner_diag_hit: Optional[Dict[str, Any]] = None
-                if caller_is_owner:
-                    insp_spoken, insp_ov = _compute_spoken_inspector_fields(
-                        units=units,
-                        voice_id=unified_voice,
-                        lexicon_entries=merged_lexicon,
-                        poem_overrides=norm_poem_ov or None,
-                        protected_terms=protected_pron_terms,
-                        engine_used=cached_engine,
-                        voice_meta=v_meta_resolved,
-                        content_mode=req_content_mode,
-                        source_script=req.source_script,
-                        intro_story=intro_cfg if use_dual_intro else None,
-                        extra_voices=extra_custom_voices,
-                    )
-                    owner_diag_hit = await asyncio.to_thread(get_store_diagnostics, active_diag_locale)
-                return await _build_recitation_payload(
-                    filename=cached_filename,
-                    audio_bytes=cached_mp3,
-                    duration_sec=float(cached_meta.get("duration_sec") or 0.0),
-                    file_size=len(cached_mp3),
-                    units_count=int(cached_meta.get("units_processed") or len(units)),
-                    playback_meta=cached_meta["playback_meta"],
-                    applied_pron_rules=cached_meta.get("pronunciation_applied") or applied_pron_rules,
-                    r2_audio_url=r2_url,
-                    r2_audio_key=master_mp3_key,
-                    quota_info=pre_quota_info,
-                    is_sample=is_sample,
-                    cache_hit=True,
-                    cache_layer="r2_master",
-                    tts_engine=cached_engine,
-                    lexicon_hash=lex_fp,
-                    pacing_preset_id=eff_pacing_preset_id,
-                    is_owner=caller_is_owner,
-                    spoken_text_sent=insp_spoken,
-                    overrides_applied=insp_ov,
-                    owner_diagnostics=owner_diag_hit,
+            if c_mp3 and isinstance(c_meta, dict) and isinstance(c_meta.get("playback_meta"), dict):
+                return c_mp3, c_meta, sha_v, mp3_k
+            return None
+
+        hit_res = None
+        if caller_is_owner and not paid_req_for_router:
+            for studio_eng in ("google-chirp3-hd", "azure-f0"):
+                st_common = {**cache_common, "engine": studio_eng, "tts_engine": studio_eng, "runtime_mode": studio_eng}
+                s_mp3_k, s_meta_k, s_sha = build_audio_cache_key(
+                    "master",
+                    soundscape_id=eff_soundscape,
+                    soundscape_volume=eff_vol,
+                    auto_duck=eff_duck,
+                    add_ambient=eff_ambient,
+                    **st_common,
                 )
+                hit_res = await _try_master_hit(s_mp3_k, s_meta_k, s_sha)
+                if hit_res is not None:
+                    break
+        if hit_res is None:
+            hit_res = await _try_master_hit(master_mp3_key, master_meta_key, master_sha)
+        if hit_res is None and caller_is_owner and active_tts_engine == "google-chirp3-hd":
+            from backend.quota_guard import can_spend
+            if not await asyncio.to_thread(can_spend, "google", len(raw_script)):
+                az_common = {**cache_common, "engine": "azure-f0", "tts_engine": "azure-f0", "runtime_mode": "azure-f0"}
+                az_mp3_k, az_meta_k, az_sha = build_audio_cache_key(
+                    "master",
+                    soundscape_id=eff_soundscape,
+                    soundscape_volume=eff_vol,
+                    auto_duck=eff_duck,
+                    add_ambient=eff_ambient,
+                    **az_common,
+                )
+                hit_res = await _try_master_hit(az_mp3_k, az_meta_k, az_sha)
+
+        if hit_res is not None:
+            cached_mp3, cached_meta, hit_sha, hit_mp3_key = hit_res
+            cached_filename = f"{'dual_' if use_dual_intro else ''}cached_{hit_sha[:12]}.mp3"
+            try:
+                (OUTPUT_STATIC_DIR / cached_filename).write_bytes(cached_mp3)
+            except Exception:
+                pass
+            r2_pub = (os.environ.get("R2_PUBLIC_URL") or "").strip().rstrip("/")
+            r2_url = f"{r2_pub}/{hit_mp3_key}" if r2_pub else None
+            cached_engine = str(cached_meta["playback_meta"].get("tts_engine") or active_tts_engine)
+            if response is not None:
+                response.headers["X-Mehfil-Cache"] = "HIT"
+                response.headers["X-Mehfil-Cache-Layer"] = "r2_master"
+                response.headers["X-TTS-Engine"] = f"r2-cache:{cached_engine}"
+            insp_spoken: Optional[str] = None
+            insp_ov: Optional[List[Dict[str, str]]] = None
+            owner_diag_hit: Optional[Dict[str, Any]] = None
+            if caller_is_owner:
+                insp_spoken, insp_ov = _compute_spoken_inspector_fields(
+                    units=units,
+                    voice_id=unified_voice,
+                    lexicon_entries=merged_lexicon,
+                    poem_overrides=norm_poem_ov or None,
+                    protected_terms=protected_pron_terms,
+                    engine_used=cached_engine,
+                    voice_meta=v_meta_resolved,
+                    content_mode=effective_cm_for_units,
+                    source_script=req.source_script,
+                    intro_story=intro_cfg if use_dual_intro else None,
+                    extra_voices=extra_custom_voices,
+                )
+                owner_diag_hit = await asyncio.to_thread(get_store_diagnostics, active_diag_locale)
+            return await _build_recitation_payload(
+                filename=cached_filename,
+                audio_bytes=cached_mp3,
+                duration_sec=float(cached_meta.get("duration_sec") or 0.0),
+                file_size=len(cached_mp3),
+                units_count=int(cached_meta.get("units_processed") or len(units)),
+                playback_meta=cached_meta["playback_meta"],
+                applied_pron_rules=cached_meta.get("pronunciation_applied") or applied_pron_rules,
+                r2_audio_url=r2_url,
+                r2_audio_key=hit_mp3_key,
+                quota_info=pre_quota_info,
+                is_sample=is_sample,
+                cache_hit=True,
+                cache_layer="r2_master",
+                tts_engine=cached_engine,
+                lexicon_hash=lex_fp,
+                pacing_preset_id=eff_pacing_preset_id,
+                detected_format=detected_format,
+                raw_script_text=raw_script,
+                active_diag_locale=active_diag_locale,
+                is_owner=caller_is_owner,
+                spoken_text_sent=insp_spoken,
+                overrides_applied=insp_ov,
+                owner_diagnostics=owner_diag_hit,
+            )
 
     quota_info: Optional[Dict[str, Any]] = None
     consumed_tts_quota = False
@@ -1850,7 +1930,7 @@ async def _execute_recitation(
                             add_ambient=eff_ambient,
                             is_sample=is_sample,
                             is_dual_voice=bool(dry_meta_doc.get("is_dual_voice")),
-                            content_mode=req_content_mode,
+                            content_mode=effective_cm_for_units,
                         )
                         dry_hit_loaded = True
                         cache_hit = True
@@ -1887,7 +1967,7 @@ async def _execute_recitation(
                     script_mode=req.script_mode,
                     protected_terms=protected_pron_terms,
                     pronunciation_lexicon=merged_lexicon,
-                    content_mode=req_content_mode,
+                    content_mode=effective_cm_for_units,
                     auto_emotional_flow=eff_flow,
                     voice_role=eff_role,
                     capture_dry_stem=want_cache,
@@ -1922,7 +2002,7 @@ async def _execute_recitation(
                     script_mode=req.script_mode,
                     protected_terms=protected_pron_terms,
                     pronunciation_lexicon=merged_lexicon,
-                    content_mode=req_content_mode,
+                    content_mode=effective_cm_for_units,
                     auto_emotional_flow=eff_flow,
                     voice_role=eff_role,
                     capture_dry_stem=want_cache,
@@ -2020,7 +2100,7 @@ async def _execute_recitation(
                     protected_terms=protected_pron_terms,
                     engine_used=rendered_engine,
                     voice_meta=v_meta_resolved,
-                    content_mode=req_content_mode,
+                    content_mode=effective_cm_for_units,
                     source_script=req.source_script,
                     intro_story=intro_cfg if use_dual_intro else None,
                     extra_voices=extra_custom_voices,
@@ -2044,6 +2124,9 @@ async def _execute_recitation(
             tts_engine=rendered_engine,
             lexicon_hash=lex_fp,
             pacing_preset_id=eff_pacing_preset_id,
+            detected_format=detected_format,
+            raw_script_text=raw_script,
+            active_diag_locale=active_diag_locale,
             is_owner=caller_is_owner,
             spoken_text_sent=insp_spoken_live,
             overrides_applied=insp_ov_live,
@@ -2410,8 +2493,9 @@ async def api_voice_preview_word(
             lexicon_entries=None if (is_raw_baseline or literal_spelling) else merged_word_lexicon,
             include_curated_defaults=not (is_raw_baseline or literal_spelling),
             keep_tail_ms=180,
-            edge_timeout_s=6.5,
+            edge_timeout_s=26.0,
             append_terminal_stop=True,
+            edge_mode_timeouts={"rate_only": 12.0, "bare": 12.0},
             meta_out=word_preview_meta,
             allow_paid_fallback=preview_is_owner,
         )
@@ -2889,9 +2973,9 @@ async def api_dictionary_listen(
             lexicon_entries=None,
             include_curated_defaults=False,
             keep_tail_ms=180,
-            edge_timeout_s=6.5,
+            edge_timeout_s=26.0,
             append_terminal_stop=True,
-            edge_mode_timeouts={"rate_only": 2.2, "bare": 2.0},
+            edge_mode_timeouts={"rate_only": 12.0, "bare": 12.0},
             meta_out=preview_meta,
             allow_paid_fallback=False if (is_draft_audition or not caller_is_owner) else True,
         )
@@ -3132,6 +3216,7 @@ async def api_trainer_cartesia_word(
                 "voice_id": res["voice_id"],
                 "chars_charged": res["chars_charged"],
                 "monthly_used": res["monthly_used"],
+                "cache_hit": bool(res.get("cache_hit", False)),
                 "audio_data_url": f"data:audio/mpeg;base64,{base64.b64encode(res['audio_bytes']).decode('ascii')}",
             },
             headers=NO_STORE_HEADERS,

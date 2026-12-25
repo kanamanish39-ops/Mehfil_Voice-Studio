@@ -163,19 +163,45 @@ def compute_lexicon_fingerprint(lexicon_entries: Optional[List[Dict[str, Any]]] 
     except Exception:
         pass
 
+    mehfil_pack_sha = "none"
+    try:
+        from backend.pronunciation_engine import get_mehfil_pack_sha20
+        mehfil_pack_sha = get_mehfil_pack_sha20()
+    except Exception:
+        pass
+
     return _sha256_hex({
         "fixes_sha20": global_fixes_sha,
         "jay_sha20": jay_mem_sha,
+        "mehfil_pack_sha20": mehfil_pack_sha,
         "store_rev": store_rev,
         "user_lexicon": _normalize_lexicon_entries(lexicon_entries),
     })[:24]
 
 
+def normalize_text_for_tts_and_cache(text: Any) -> str:
+    """
+    Pre-flight token trimmer: removes invisible zero-width chars (\u200b, \ufeff) while
+    preserving Indic ZWNJ/ZWJ (\u200c, \u200d), collapses redundant intra-line whitespace
+    and excessive blank lines so formatting noise never wastes cloud tokens or misses R2 cache.
+    """
+    import unicodedata
+
+    raw = unicodedata.normalize("NFC", str(text or ""))
+    raw = raw.replace("\u200b", "").replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
+    cleaned_lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in raw.split("\n")]
+    joined = "\n".join(cleaned_lines)
+    joined = re.sub(r"\n{3,}", "\n\n", joined)
+    return joined.strip()
+
+
 def _normalize_cache_engine_name(raw_engine: str) -> str:
     eng = str(raw_engine or "").strip().lower()
-    if eng == "chirp3_hd":
+    if eng in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3"):
         return "google-chirp3-hd"
-    if eng == "edge_tts":
+    if eng in ("azure_f0", "azure-f0", "azure", "azure_speech"):
+        return "azure-f0"
+    if eng in ("edge_tts", "edge-tts"):
         return "edge-tts"
     return eng
 
@@ -350,7 +376,7 @@ def build_audio_cache_key(
         "pause_settings": round(float(pause_scale if pause_scale is not None else 1.0), 2),
         "auto_emotional_flow": bool(auto_emotional_flow),
         "voice_role": str(voice_role or "").strip(),
-        "text": str(text or "").strip(),
+        "text": normalize_text_for_tts_and_cache(text),
         "intro_story": intro_norm,
         "lexicon_hash": resolved_lex,
         "pacing_preset_id": resolved_pacing_id,

@@ -1992,7 +1992,7 @@ window.MehfilAudioBus = window.MehfilAudioBus || {
       }
     }
     if (exceptKey !== "sample") {
-      const sampleEl = (typeof quickSampleAudioObj !== "undefined" && quickSampleAudioObj) || document.getElementById("mainVerseAudioPlayer");
+      const sampleEl = document.getElementById("mainVerseAudioPlayer");
       if (sampleEl && !sampleEl.paused) {
         try { sampleEl.pause(); } catch {}
       }
@@ -2990,6 +2990,19 @@ function clearInput(opts = {}) {
     mainAudio.removeAttribute("src");
   }
   hideInlineVoicePlayer();
+  window.__mehfilPoemOverrides = {};
+  window.__mehfilPoemOverrideMeta = {};
+  window.__mehfilActiveAudio = null;
+  if (typeof renderPoemOverridesStatus === "function") renderPoemOverridesStatus();
+  const fmtBadge = document.getElementById("detectedFormatBadge");
+  if (fmtBadge) fmtBadge.classList.add("hidden");
+  const mpBadge = document.getElementById("mainPlayerEngineBadge");
+  if (mpBadge) mpBadge.classList.add("hidden");
+  const insp = document.getElementById("ownerSpokenInspector");
+  if (insp) {
+    insp.classList.add("hidden");
+    insp.removeAttribute("open");
+  }
 }
 
 // Toast Notification
@@ -3149,7 +3162,7 @@ let _inlineVoicePlayerDismissed = false;
 function hideInlineVoicePlayer() {
   _inlineVoicePlayerDismissed = true;
   if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
-  const sampleAudio = (typeof quickSampleAudioObj !== "undefined" && quickSampleAudioObj) || document.getElementById("mainVerseAudioPlayer");
+  const sampleAudio = document.getElementById("mainVerseAudioPlayer");
   if (sampleAudio) {
     try { sampleAudio.pause(); } catch {}
     try { sampleAudio.currentTime = 0; } catch {}
@@ -3378,6 +3391,19 @@ function closeRecitationModal() {
     try { stageVid.currentTime = 0; } catch {}
   }
   hideInlineVoicePlayer();
+  window.__mehfilPoemOverrides = {};
+  window.__mehfilPoemOverrideMeta = {};
+  window.__mehfilActiveAudio = null;
+  if (typeof renderPoemOverridesStatus === "function") renderPoemOverridesStatus();
+  const fmtBadge = document.getElementById("detectedFormatBadge");
+  if (fmtBadge) fmtBadge.classList.add("hidden");
+  const mpBadge = document.getElementById("mainPlayerEngineBadge");
+  if (mpBadge) mpBadge.classList.add("hidden");
+  const insp = document.getElementById("ownerSpokenInspector");
+  if (insp) {
+    insp.classList.add("hidden");
+    insp.removeAttribute("open");
+  }
 }
 
 function onModalBackdropClick(e) {
@@ -3718,6 +3744,10 @@ function applyRecitationResultToOutputs({
   if (typeof renderExtractedPacingCard === "function") {
     renderExtractedPacingCard(data.extracted_pacing_preset || meta.extracted_pacing_preset || null);
   }
+  _updateDetectedFormatBadge(data.detected_format || meta.detected_format || "", getSelectedContentFormatMode());
+  if (data.studio_quota_exhausted && window.MehfilAuthState?.isOwner) {
+    showFavToast("Studio AI free tier quota reached — rendered cleanly on $0 Edge-TTS", false);
+  }
 
   if (modalLyricsBox) {
     modalLyricsBox.replaceChildren();
@@ -3816,7 +3846,6 @@ function _getMainVerseAudioEl() {
     el.setAttribute("playsinline", "");
     document.body.appendChild(el);
   }
-  quickSampleAudioObj = el;
   return el;
 }
 
@@ -3857,6 +3886,7 @@ function _computeActiveAudioFingerprint({
   lexiconHash,
   poemOverrides,
   pacingPresetId,
+  contentMode = "",
 }) {
   const ovNorm = Array.isArray(poemOverrides)
     ? poemOverrides.map((o) => ({
@@ -3882,7 +3912,8 @@ function _computeActiveAudioFingerprint({
     introVoice: introState?.enabled ? String(introState?.voice_id || "").trim() : "",
     lexiconHash: String(lexiconHash || window.__mehfilLexiconHash || "").trim(),
     poemOverrides: ovNorm,
-    pacingPresetId: String(pacingPresetId || "default").trim(),
+    pacingPresetId: String(pacingPresetId || "auto").trim(),
+    contentMode: String(contentMode || "").trim(),
   });
 }
 
@@ -3914,13 +3945,18 @@ function openReciteMasterHandoff() {
   if (downloadBtn && (active.downloadUrl || active.url)) {
     downloadBtn.href = active.downloadUrl || active.url;
   }
+  const srcBadge = document.getElementById("stageAudioSourceBadge");
+  if (srcBadge) {
+    srcBadge.textContent = "Reused Active Audio • 0 Re-synth";
+    srcBadge.classList.remove("hidden");
+  }
   openRecitationModal();
 }
 window.openReciteMasterHandoff = openReciteMasterHandoff;
 
 function getSelectedPacingPresetId() {
   const sel = document.getElementById("pacingPresetSelect");
-  return (sel && sel.value) ? String(sel.value).trim() : "default";
+  return (sel && sel.value) ? String(sel.value).trim() : "auto";
 }
 
 function onPacingPresetChange() {
@@ -3929,7 +3965,7 @@ function onPacingPresetChange() {
   if (!sel || !hint) return;
   const opt = sel.options[sel.selectedIndex];
   const metaText = opt?.getAttribute("data-hint") || "";
-  hint.textContent = metaText || "Edge-TTS Cadence";
+  hint.textContent = metaText || "Adapts to Poem & Story mood";
 }
 
 async function refreshPacingPresets(selectId = "") {
@@ -3940,17 +3976,42 @@ async function refreshPacingPresets(selectId = "") {
     if (!res.ok) return;
     const data = await res.json().catch(() => ({}));
     const list = Array.isArray(data.presets) ? data.presets : [];
-    const targetVal = selectId || sel.value || "default";
+    const targetVal = selectId || sel.value || "auto";
     sel.replaceChildren();
-    list.forEach((p) => {
-      const opt = document.createElement("option");
-      opt.value = String(p.id || "default");
-      opt.textContent = p.name || p.id || "Default";
-      opt.setAttribute("data-hint", `${p.intra_sher_ms}ms / ${p.inter_sher_ms}ms · ${p.rate}`);
-      sel.appendChild(opt);
+
+    const autoOpt = document.createElement("option");
+    autoOpt.value = "auto";
+    autoOpt.textContent = "Auto Cadence (Recommended)";
+    autoOpt.setAttribute("data-hint", "Adapts automatically to Poem or Story mood");
+    sel.appendChild(autoOpt);
+
+    const poemList = list.filter((p) => String(p.format || "poem") === "poem");
+    const storyList = list.filter((p) => String(p.format || "") === "story");
+    const learnedList = list.filter((p) => {
+      const f = String(p.format || "");
+      return f === "learned" || (!p.is_builtin && f !== "story" && f !== "poem");
     });
+    const appendGroup = (label, items) => {
+      if (!items.length) return;
+      const grp = document.createElement("optgroup");
+      grp.label = label;
+      items.forEach((p) => {
+        const opt = document.createElement("option");
+        opt.value = String(p.id || "mehfil_default");
+        opt.textContent = String(p.name || p.id || "Preset");
+        opt.setAttribute("data-hint", String(p.description || "Natural Edge-TTS cadence"));
+        grp.appendChild(opt);
+      });
+      sel.appendChild(grp);
+    };
+    appendGroup("Poetry Cadence", poemList);
+    appendGroup("Storytelling Cadence", storyList);
+    appendGroup("Learned from Studio", learnedList);
+
     if ([...sel.options].some((o) => o.value === targetVal)) {
       sel.value = targetVal;
+    } else {
+      sel.value = "auto";
     }
     onPacingPresetChange();
   } catch {}
@@ -4009,18 +4070,18 @@ async function saveExtractedPacingPreset() {
 
 async function polishWithChirp3Hd() {
   if (!window.MehfilAuthState?.isOwner) {
-    showErrorToast("Owner authentication required for Chirp 3: HD.");
+    showErrorToast("Owner authentication required for Studio AI Polish.");
     return;
   }
   const polishBtn = document.getElementById("polishChirpBtn");
   const polishTxt = document.getElementById("polishChirpBtnText");
   if (polishBtn) polishBtn.disabled = true;
-  if (polishTxt) polishTxt.textContent = "Polishing with Chirp 3: HD…";
+  if (polishTxt) polishTxt.textContent = "Polishing with Studio AI…";
   try {
     await generateSpeech(false, { engineOverride: "chirp3_hd" });
   } finally {
     if (polishBtn) polishBtn.disabled = false;
-    if (polishTxt) polishTxt.textContent = "Polish with Chirp 3: HD";
+    if (polishTxt) polishTxt.textContent = "Polish with Studio AI (Chirp 3: HD)";
   }
 }
 
@@ -4071,6 +4132,7 @@ async function generateSpeech(bypassCache = false, opts = {}) {
     const engineOverride = (opts && typeof opts === "object" && opts.engineOverride) ? String(opts.engineOverride).trim() : "";
     const poemOvList = window.getMehfilPoemOverridesList();
     const pacingPresetId = getSelectedPacingPresetId();
+    const contentModeSel = getSelectedContentFormatMode();
     const fp = _computeActiveAudioFingerprint({
       text: scriptToRecite,
       voice,
@@ -4084,16 +4146,17 @@ async function generateSpeech(bypassCache = false, opts = {}) {
       lexiconHash: window.__mehfilLexiconHash || "",
       poemOverrides: poemOvList,
       pacingPresetId,
+      contentMode: contentModeSel,
     });
 
-    // Zero-re-synthesis reuse if exact valid active audio already matches (unless forcing bypass or Chirp 3 polish)
+    // Zero-re-synthesis reuse if exact valid active audio already matches (unless forcing bypass or Studio polish)
     const active = window.__mehfilActiveAudio;
     if (
       active
       && active.fingerprint === fp
       && active.playableSrc
       && !bypassCache
-      && (!engineOverride || String(active.engineUsed || "").toLowerCase().includes("chirp"))
+      && (!engineOverride || String(active.engineUsed || "").toLowerCase().includes("chirp") || String(active.engineUsed || "").toLowerCase().includes("azure"))
     ) {
       openReciteMasterHandoff();
       statusMsg.innerText = "✨ Reusing active synthesized audio inside Recite Master (0 re-synthesis).";
@@ -4117,7 +4180,7 @@ async function generateSpeech(bypassCache = false, opts = {}) {
       bypass_cache: Boolean(bypassCache),
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
-      content_mode: "poem",
+      content_mode: contentModeSel,
       voice_role: "voice2_poet",
       auto_emotional_flow: false,
       intro_story: introState.enabled ? introState : undefined,
@@ -4194,8 +4257,6 @@ async function generateSpeech(bypassCache = false, opts = {}) {
 // Quick Sample Recitation (Opening Couplet directly from Paste Shayari)
 // =====================================================================
 
-let quickSampleAudioObj = null;
-
 async function sampleRecitation() {
   const rawText = document.getElementById("rawInput")?.value?.trim() || "";
   if (!rawText) {
@@ -4247,7 +4308,7 @@ async function sampleRecitation() {
         ? "🌙 Urdu • "
         : (resolved.scriptMode === "hinglish" ? "🔤 Hinglish • " : (resolved.scriptMode === "hindi" ? "🇮🇳 Hindi • " : ""));
       const storyTag = isDualSample ? "📖 Story + Poem • " : "";
-      const engTag = reusedChirp ? "✨ Chirp 3: HD • " : "";
+      const engTag = reusedChirp ? "✨ Studio Master • " : "";
       label.innerText = `🎧 ${engTag}${storyTag}${scriptTag}${cleanVoiceName} • ${bgmSummary}`;
     }
 
@@ -4317,6 +4378,7 @@ async function sampleRecitation() {
 
     const poemOvList = window.getMehfilPoemOverridesList();
     const pacingPresetId = getSelectedPacingPresetId();
+    const contentModeSel = getSelectedContentFormatMode();
     const fp = _computeActiveAudioFingerprint({
       text: scriptToRecite,
       voice,
@@ -4330,15 +4392,16 @@ async function sampleRecitation() {
       lexiconHash: window.__mehfilLexiconHash || "",
       poemOverrides: poemOvList,
       pacingPresetId,
+      contentMode: contentModeSel,
     });
 
-    // Smart Polished-Voice Reuse: play matching Chirp 3: HD polish directly with 0 re-synthesis/quota
+    // Smart Polished-Voice Reuse: play matching Studio AI polish directly with 0 re-synthesis/quota
     const active = window.__mehfilActiveAudio;
     if (
       active
       && active.fingerprint === fp
       && active.playableSrc
-      && String(active.engineUsed || "").toLowerCase().includes("chirp")
+      && (String(active.engineUsed || "").toLowerCase().includes("chirp") || String(active.engineUsed || "").toLowerCase().includes("azure"))
     ) {
       if (typeof renderOwnerSpokenInspector === "function") {
         renderOwnerSpokenInspector(active.data, Boolean(window.MehfilAuthState?.isOwner));
@@ -4372,7 +4435,7 @@ async function sampleRecitation() {
       bypass_cache: false,
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
-      content_mode: "poem",
+      content_mode: contentModeSel,
       voice_role: "voice2_poet",
       auto_emotional_flow: false,
       intro_story: introState.enabled ? introState : undefined,
@@ -4475,7 +4538,7 @@ function stopMainAudio() {
 }
 
 function seekQuickSampleBy(deltaSec) {
-  const audio = quickSampleAudioObj || document.getElementById("mainVerseAudioPlayer");
+  const audio = document.getElementById("mainVerseAudioPlayer");
   if (!audio || !audio.src) return;
   const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (currentAudioExpectedDuration || 0);
   const next = Math.max(0, Math.min(dur || 99999, (audio.currentTime || 0) + Number(deltaSec || 0)));
@@ -4483,7 +4546,7 @@ function seekQuickSampleBy(deltaSec) {
 }
 
 function onSeekQuickSample() {
-  const audio = quickSampleAudioObj || document.getElementById("mainVerseAudioPlayer");
+  const audio = document.getElementById("mainVerseAudioPlayer");
   const sampleSeek = document.getElementById("quickSampleSeek");
   if (!audio || !sampleSeek) return;
   const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (currentAudioExpectedDuration || 0);
@@ -4495,7 +4558,7 @@ function onSeekQuickSample() {
 }
 
 function stopQuickSample() {
-  const audio = quickSampleAudioObj || document.getElementById("mainVerseAudioPlayer");
+  const audio = document.getElementById("mainVerseAudioPlayer");
   if (audio) {
     try { audio.pause(); } catch {}
     try { audio.currentTime = 0; } catch {}
@@ -4513,7 +4576,7 @@ function stopQuickSample() {
 }
 
 function toggleQuickSample() {
-  const audio = quickSampleAudioObj || document.getElementById("mainVerseAudioPlayer");
+  const audio = document.getElementById("mainVerseAudioPlayer");
   const playIcon = document.getElementById("quickSampleIcon");
   const autoPrompt = document.getElementById("mainPlayerAutoplayPrompt");
   if (!audio || !audio.src) return;
@@ -4531,6 +4594,19 @@ function toggleQuickSample() {
 
 function closeQuickSample() {
   hideInlineVoicePlayer();
+  window.__mehfilPoemOverrides = {};
+  window.__mehfilPoemOverrideMeta = {};
+  window.__mehfilActiveAudio = null;
+  if (typeof renderPoemOverridesStatus === "function") renderPoemOverridesStatus();
+  const fmtBadge = document.getElementById("detectedFormatBadge");
+  if (fmtBadge) fmtBadge.classList.add("hidden");
+  const mpBadge = document.getElementById("mainPlayerEngineBadge");
+  if (mpBadge) mpBadge.classList.add("hidden");
+  const insp = document.getElementById("ownerSpokenInspector");
+  if (insp) {
+    insp.classList.add("hidden");
+    insp.removeAttribute("open");
+  }
 }
 
 // =========================================================================
@@ -5854,18 +5930,60 @@ function updateOwnerEngineBadge(rawEngine, cacheHit = false) {
   const lbl = document.getElementById("ownerEngineStatusLabel");
   if (lbl) lbl.textContent = _formatCloudEngineLabel(rawEngine, cacheHit);
   const stageBadge = document.getElementById("stageEngineBadge");
-  if (stageBadge) {
+  const mainBadge = document.getElementById("mainPlayerEngineBadge");
+  const applyEngBadge = (el) => {
+    if (!el) return;
     if (isChirp) {
-      stageBadge.textContent = "Chirp 3: HD • Cached";
-      stageBadge.classList.add("is-chirp");
+      el.textContent = cacheHit ? "Chirp 3: HD • R2 Cached" : "Chirp 3: HD";
+      el.classList.add("is-chirp");
     } else if (key.includes("azure")) {
-      stageBadge.textContent = cacheHit ? "Azure F0 • Cached" : "Azure F0";
-      stageBadge.classList.remove("is-chirp");
+      el.textContent = cacheHit ? "Azure F0 • R2 Cached" : "Azure F0";
+      el.classList.remove("is-chirp");
     } else {
-      stageBadge.textContent = "Edge-TTS • Free";
-      stageBadge.classList.remove("is-chirp");
+      el.textContent = "Edge-TTS • Free";
+      el.classList.remove("is-chirp");
     }
+  };
+  applyEngBadge(stageBadge);
+  if (mainBadge) {
+    mainBadge.classList.remove("hidden");
+    applyEngBadge(mainBadge);
   }
+  const srcBadge = document.getElementById("stageAudioSourceBadge");
+  if (srcBadge) srcBadge.classList.add("hidden");
+}
+
+window.mehfilContentFormatMode = "auto";
+function getSelectedContentFormatMode() {
+  const m = String(window.mehfilContentFormatMode || "auto").trim().toLowerCase();
+  return (m === "poem" || m === "story") ? m : "auto";
+}
+
+function setContentFormatMode(mode) {
+  const next = (mode === "poem" || mode === "story") ? mode : "auto";
+  window.mehfilContentFormatMode = next;
+  const wrap = document.getElementById("contentModeToggle");
+  if (!wrap) return;
+  wrap.querySelectorAll("[data-content-mode]").forEach((btn) => {
+    const active = btn.getAttribute("data-content-mode") === next;
+    btn.setAttribute("aria-checked", active ? "true" : "false");
+    btn.classList.toggle("is-active", active);
+  });
+}
+window.setContentFormatMode = setContentFormatMode;
+
+function _updateDetectedFormatBadge(detectedFmt, reqMode = "") {
+  const el = document.getElementById("detectedFormatBadge");
+  if (!el) return;
+  const fmt = String(detectedFmt || "").trim().toLowerCase();
+  if (!fmt) {
+    el.classList.add("hidden");
+    return;
+  }
+  const fmtLabel = fmt === "story" ? "Story" : "Poem";
+  const curMode = String(reqMode || getSelectedContentFormatMode()).trim().toLowerCase();
+  el.textContent = curMode === "auto" ? `Auto · ${fmtLabel}` : fmtLabel;
+  el.classList.remove("hidden");
 }
 
 function renderOwnerSpokenInspector(data, isOwner) {
@@ -5924,6 +6042,50 @@ function renderOwnerSpokenInspector(data, isOwner) {
     }
   }
 
+  const packCount = Number(data.mehfil_pack_count ?? 0);
+  const detectedFmt = String(data.detected_format || meta.detected_format || "poem").toLowerCase();
+  const fmtBadge = document.getElementById("inspectorFormatBadge");
+  if (fmtBadge) fmtBadge.textContent = `Format: ${detectedFmt === "story" ? "Story" : "Poem"}`;
+  const packBadge = document.getElementById("inspectorPackBadge");
+  if (packBadge) packBadge.textContent = `Pack: ${packCount} rules`;
+  const quotaWrap = document.getElementById("inspectorQuotaWrap");
+  const quotaGrid = document.getElementById("inspectorQuotaMeter");
+  if (quotaWrap && quotaGrid) {
+    const qs = data.quota_snapshot;
+    if (qs && typeof qs === "object") {
+      quotaGrid.replaceChildren();
+      const qRows = [
+        ["Chirp 3: HD", Number(qs.chirp_used || 0), Number(qs.chirp_cap || 950000)],
+        ["Azure F0", Number(qs.azure_used || 0), Number(qs.azure_cap || 475000)],
+        ["Cartesia", Number(qs.cartesia_used || 0), Number(qs.cartesia_cap || 18500)],
+      ];
+      qRows.forEach(([lbl, used, cap]) => {
+        const card = document.createElement("div");
+        card.className = "inspector-quota-card";
+        const top = document.createElement("div");
+        top.className = "flex items-center justify-between gap-1";
+        const nSpan = document.createElement("span");
+        nSpan.className = "font-bold";
+        nSpan.textContent = lbl;
+        const cSpan = document.createElement("span");
+        cSpan.textContent = `${used.toLocaleString()} / ${cap.toLocaleString()}`;
+        top.append(nSpan, cSpan);
+        const bar = document.createElement("div");
+        bar.className = "inspector-quota-bar";
+        const fill = document.createElement("div");
+        fill.className = "inspector-quota-fill";
+        const pct = cap > 0 ? Math.min(100, Math.max(0, Math.round((used / cap) * 100))) : 0;
+        fill.style.width = `${pct}%`;
+        bar.appendChild(fill);
+        card.append(top, bar);
+        quotaGrid.appendChild(card);
+      });
+      quotaWrap.classList.remove("hidden");
+    } else {
+      quotaWrap.classList.add("hidden");
+    }
+  }
+
   const ovEl = document.getElementById("inspectorOverridesList");
   if (ovEl) {
     ovEl.replaceChildren();
@@ -5933,7 +6095,7 @@ function renderOwnerSpokenInspector(data, isOwner) {
       if (r2Status === "error") {
         noneChip.textContent = `None — R2 error: ${r2Error || "check R2 config"}`;
       } else {
-        noneChip.textContent = `None — 0 poem words matched the ${vaultCount} saved entries for ${activeField}`;
+        noneChip.textContent = `None — 0 words matched (${vaultCount} owner · ${packCount} pack for ${activeField})`;
       }
       ovEl.appendChild(noneChip);
     } else {
@@ -5943,10 +6105,56 @@ function renderOwnerSpokenInspector(data, isOwner) {
         const toW = String(ov.to || ov.spoken || "").trim();
         const src = String(ov.source || "").trim();
         const chip = document.createElement("span");
-        chip.className = "owner-set-chip";
-        chip.textContent = `${fromW} → ${toW}${src ? ` [${src}]` : ""}`;
+        let srcLabel = "Base";
+        let srcClass = "";
+        if (src === "owner") {
+          srcLabel = "Owner";
+          srcClass = "is-src-owner";
+        } else if (src === "poem") {
+          srcLabel = "This Piece";
+          srcClass = "is-src-poem";
+        } else if (src === "mehfil_pack") {
+          srcLabel = "720+ Pack";
+          srcClass = "is-src-pack";
+        }
+        chip.className = `owner-set-chip ${srcClass}`.trim();
+        chip.textContent = `${fromW} → ${toW} [${srcLabel}]`;
         ovEl.appendChild(chip);
       });
+    }
+  }
+
+  const unseenWrap = document.getElementById("inspectorUnseenWrap");
+  const unseenList = document.getElementById("inspectorUnseenList");
+  const unseenArr = Array.isArray(data.unseen_words) ? data.unseen_words : [];
+  if (unseenWrap && unseenList) {
+    unseenList.replaceChildren();
+    if (unseenArr.length) {
+      unseenArr.slice(0, 5).forEach((item) => {
+        const w = String((typeof item === "object" && item) ? (item.word || "") : (item || "")).trim();
+        const rsn = String((typeof item === "object" && item) ? (item.reason || "") : "").trim();
+        if (!w) return;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "inspector-unseen-chip";
+        const wSpan = document.createElement("span");
+        wSpan.className = "font-semibold";
+        wSpan.textContent = w;
+        btn.appendChild(wSpan);
+        if (rsn) {
+          const rSpan = document.createElement("span");
+          rSpan.className = "text-[10px] text-[var(--studio-muted)]";
+          rSpan.textContent = rsn;
+          btn.appendChild(rSpan);
+        }
+        btn.addEventListener("click", () => {
+          if (typeof openOwnerPronTrainer === "function") openOwnerPronTrainer(w);
+        });
+        unseenList.appendChild(btn);
+      });
+      unseenWrap.classList.toggle("hidden", unseenList.children.length === 0);
+    } else {
+      unseenWrap.classList.add("hidden");
     }
   }
 
@@ -5992,7 +6200,6 @@ window.clearMehfilPoemOverrides = clearMehfilPoemOverrides;
 function refreshOwnerInspectorAfterSave(data, { word = "", respelling = "" } = {}) {
   const insp = document.getElementById("ownerSpokenInspector");
   if (!insp || !window.MehfilAuthState?.isOwner) return;
-  insp.classList.remove("hidden");
   const ovCount = Number(data?.owner_overlay_count ?? data?.total_in_locale ?? 0);
   const hash8 = String(data?.lexicon_hash || window.__mehfilLexiconHash || "").slice(0, 8) || "—";
   const r2Ok = Boolean(data?.r2_persisted);
@@ -6035,7 +6242,7 @@ function renderPoemOverridesStatus() {
   const count = entries.length;
   const badge = document.getElementById("inspectorPoemOverridesBadge");
   if (badge) {
-    badge.textContent = `Poem Overrides: ${count}`;
+    badge.textContent = `This Piece: ${count}`;
     badge.classList.toggle("hidden", count === 0);
   }
   const strip = document.getElementById("mainPoemOverridesStrip");
@@ -6065,10 +6272,9 @@ function renderPoemOverridesStatus() {
   const isOwner = Boolean(window.MehfilAuthState?.isOwner);
   const insp = document.getElementById("ownerSpokenInspector");
   const metaLine = document.getElementById("inspectorMetaLine");
-  if (isOwner && insp && count > 0) {
-    insp.classList.remove("hidden");
+  if (isOwner && insp && count > 0 && !insp.classList.contains("hidden")) {
     if (metaLine && !metaLine.textContent.trim()) {
-      metaLine.textContent = `${count} poem-only override${count === 1 ? "" : "s"} queued — click Give Voice to Verse to hear`;
+      metaLine.textContent = `${count} piece-only override${count === 1 ? "" : "s"} active`;
     }
   }
 }
@@ -6118,7 +6324,7 @@ async function refreshOwnerQuotaStatus() {
       ["Azure Speech F0", provs.azure],
       ["Cartesia Trainer", provs.cartesia],
     ];
-    listEl.innerHTML = "";
+    listEl.replaceChildren();
     rows.forEach(([title, info]) => {
       const p = info || { configured: false, used: 0, cap: 0, remaining: 0 };
       const row = document.createElement("div");
@@ -6459,6 +6665,10 @@ function openOwnerPronTrainer(prefillOverride = "") {
   }
   if (locSel) locSel.value = _inferOwnerTrainerLocale();
   if (lockInp) lockInp.checked = false;
+  const advDet = document.getElementById("ownerTrainerAdvancedDetails");
+  if (advDet) advDet.removeAttribute("open");
+  const cartCachePill = document.getElementById("ownerCartesiaCacheBadge");
+  if (cartCachePill) cartCachePill.classList.add("hidden");
   renderSpellingTweakChips([]);
   onOwnerTrainerInputChange({ skipTweakFetch: true });
   _setOwnerTrainerStatus("");
@@ -6506,6 +6716,8 @@ async function playOwnerCartesiaReference() {
   if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("audition");
   fetchSpellingTweaks({ word: txt, locale });
 
+  const cartCachePill = document.getElementById("ownerCartesiaCacheBadge");
+  if (cartCachePill) cartCachePill.classList.add("hidden");
   if (btn) btn.disabled = true;
   _setOwnerTrainerStatus("Fetching Cartesia Sonic 3.6 reference…");
   try {
@@ -6529,8 +6741,13 @@ async function playOwnerCartesiaReference() {
       audioEl.classList.remove("hidden");
       await audioEl.play().catch(() => {});
     }
+    if (cartCachePill) cartCachePill.classList.toggle("hidden", !data.cache_hit);
     _refreshOwnerTrainerCartesiaState();
-    _setOwnerTrainerStatus(`Cartesia reference ready (${data.chars_charged} chars · monthly used: ${data.monthly_used}).`);
+    _setOwnerTrainerStatus(
+      data.cache_hit
+        ? `Cartesia reference played from R2 cache (0 credits · monthly used: ${data.monthly_used}).`
+        : `Cartesia reference ready (${data.chars_charged} credits · monthly used: ${data.monthly_used}).`
+    );
   } catch (err) {
     if (err && err.name === "AbortError") return;
     if (seq === _auditionSeqId) {
@@ -7295,6 +7512,25 @@ document.addEventListener("DOMContentLoaded", () => {
   syncOwnerControlsVisibility(window.MehfilAuthState || null);
   refreshPacingPresets();
   renderPoemOverridesStatus();
+  const modeWrap = document.getElementById("contentModeToggle");
+  if (modeWrap) {
+    modeWrap.addEventListener("keydown", (evt) => {
+      const radios = [...modeWrap.querySelectorAll('[role="radio"]')];
+      const idx = radios.indexOf(evt.target);
+      if (idx === -1) return;
+      let nextIdx = -1;
+      if (evt.key === "ArrowRight" || evt.key === "ArrowDown") nextIdx = (idx + 1) % radios.length;
+      else if (evt.key === "ArrowLeft" || evt.key === "ArrowUp") nextIdx = (idx - 1 + radios.length) % radios.length;
+      else if (evt.key === "Home") nextIdx = 0;
+      else if (evt.key === "End") nextIdx = radios.length - 1;
+      if (nextIdx >= 0) {
+        evt.preventDefault();
+        const nextBtn = radios[nextIdx];
+        setContentFormatMode(nextBtn.getAttribute("data-content-mode") || "auto");
+        nextBtn.focus();
+      }
+    });
+  }
   const gSaveBtn = document.getElementById("ownerScopeGlobalBtn");
   const pSaveBtn = document.getElementById("ownerScopePoemBtn");
   if (!gSaveBtn || !pSaveBtn) {

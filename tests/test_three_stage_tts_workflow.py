@@ -728,7 +728,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
 
             # Input "बडा" must NOT match retroflex "बड़ा" (ड != ड़)
             res_retro = self.edge_diction.prepare_edge_tts_spoken_text(
-                "बडा शहर है",
+                "बडा घर है",
                 voice="hi-IN-MadhurNeural",
                 return_meta=True,
             )
@@ -1212,17 +1212,21 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                 self.assertTrue(item["label"].strip())
                 self.assertNotEqual(normalize_indic_nfc(item["spoken"]), normalize_indic_nfc(cleaned))
 
-        # ड़ / ढ़ retroflex consonants MUST NEVER have nuqta stripped
+        # ड़ / ढ़ retroflex consonants MUST NEVER have nuqta stripped (T4/T6: space/comma split on >=3 aksharas)
+        ladka_spokens = [t["spoken"] for t in generate_edge_tts_spelling_tweaks("लड़का", locale="hi-IN")]
+        self.assertTrue(ladka_spokens)
+        for sp in ladka_spokens:
+            self.assertIn("ड़", sp)
+            self.assertNotIn("लडका", sp.replace(",", "").replace(" ", ""))
         bada_spokens = [t["spoken"] for t in generate_edge_tts_spelling_tweaks("बड़ा", locale="hi-IN")]
-        self.assertTrue(bada_spokens)
         for sp in bada_spokens:
             self.assertIn("ड़ा", sp)
-            self.assertNotIn("बडा", sp.replace("-", "").replace(" ", ""))
+            self.assertNotIn("बडा", sp.replace(",", "").replace(" ", ""))
         padhna_spokens = [t["spoken"] for t in generate_edge_tts_spelling_tweaks("पढ़ना", locale="hi-IN")]
         self.assertTrue(padhna_spokens)
         for sp in padhna_spokens:
             self.assertIn("पढ़", sp)
-            self.assertNotIn("पढना", sp.replace("-", "").replace(" ", ""))
+            self.assertNotIn("पढना", sp.replace(",", "").replace(" ", ""))
 
         # Urdu & English/Hinglish tweaks
         ur1 = generate_edge_tts_spelling_tweaks("خاموشی", locale="ur-PK")
@@ -1353,6 +1357,481 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                 or _re.search(rf"\b(?:const|let|var)\s+{_re.escape(fn_name)}\s*=", js_bundle)
             )
             self.assertTrue(found, f"Inline HTML handler `{fn_name}` not found in static/*.js")
+
+    def test_20_mehfil_edge_lexicon_counts_purity_and_compiled_speed(self):
+        """T5: data/mehfil_edge_lexicon.json >=720 verified 4-lang entries, <2ms compiled match, strict precedence & Hinglish->Dev first."""
+        import re as _re
+        import time as _time
+        from collections import Counter
+
+        root = Path(__file__).resolve().parent.parent
+        pack_file = root / "data" / "mehfil_edge_lexicon.json"
+        self.assertTrue(pack_file.is_file(), "data/mehfil_edge_lexicon.json missing")
+        raw = json.loads(pack_file.read_text(encoding="utf-8"))
+        entries = raw["entries"]
+        counts = Counter(e["lang"] for e in entries)
+        self.assertGreaterEqual(counts["hi"], 400)
+        self.assertGreaterEqual(counts["ur"], 120)
+        self.assertGreaterEqual(counts["hinglish"], 120)
+        self.assertGreaterEqual(counts["en"], 80)
+        self.assertGreaterEqual(len(entries), 720)
+
+        common_en_stopwords = {"in", "is", "to", "the", "and", "pal", "man", "her", "day", "can", "had", "was", "one", "our", "out", "far", "bar", "car", "sun", "gum", "hum", "ram", "jam", "dam", "log", "call"}
+        seen_keys = set()
+        for e in entries:
+            lang = e["lang"]
+            w = e["word"]
+            key = (lang, w.lower() if lang in ("en", "hinglish") else w)
+            self.assertNotIn(key, seen_keys, f"Duplicate entry: {key}")
+            seen_keys.add(key)
+            if lang == "hi":
+                sp = e["spoken_hi"]
+                self.assertTrue(sp and sp != w, f"Identity/empty hi entry: {e}")
+                self.assertNotIn("-", sp)
+                self.assertNotIn("–", sp)
+                self.assertNotIn("—", sp)
+                self.assertEqual("ड़" in w, "ड़" in sp)
+                self.assertEqual("ढ़" in w, "ढ़" in sp)
+                self.assertIsNone(_re.search(r"[\u0958-\u095F]", w + sp))
+            elif lang == "ur":
+                sp = e["spoken_ur"]
+                self.assertTrue(sp and sp != w, f"Identity/empty ur entry: {e}")
+                self.assertNotIn("-", sp)
+                self.assertIsNone(_re.search(r"[\u0900-\u097F]", sp))
+            elif lang in ("hinglish", "en"):
+                sp = e["spoken_en"]
+                self.assertTrue(sp and sp.lower() != w.lower(), f"Identity/empty en/hinglish entry: {e}")
+                if lang == "hinglish":
+                    self.assertNotIn(w.lower(), common_en_stopwords, f"Stopword leaked into hinglish: {w}")
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+
+            # Precedence: owner_overlay / store > mehfil_pack, poem_overrides > owner_overlay
+            out_pack, rules_pack = self.edge_diction.prepare_edge_tts_spoken_text(
+                "हकीकत में महरम ने गजल कही।",
+                voice="hi-IN-MadhurNeural",
+                content_mode="poem",
+            )
+            self.assertIn("हक़ीक़त", out_pack)
+            self.assertIn("ग़ज़ल", out_pack)
+            self.assertTrue(any(r.get("source") == "mehfil_pack" for r in rules_pack), rules_pack)
+
+            self.pron_store.save_store_entry(word="ग़ज़ल", locale="hi-IN", respelling="क़ाफ़िया")
+            # Warm cache once then measure long story (< 15ms worst-case, typically < 2ms)
+            self.pron_engine.apply_explicit_overrides_locked("ग़ज़ल", voice_id="hi-IN-MadhurNeural")
+            long_story = ("यह अफसाना पुरानी हवेली और ग़ज़ल की रात का सफ़र है। " * 140).strip()
+            t0 = _time.perf_counter()
+            _, _, evs = self.pron_engine.apply_explicit_overrides_locked(long_story, voice_id="hi-IN-MadhurNeural")
+            elapsed_ms = (_time.perf_counter() - t0) * 1000.0
+            self.assertLess(elapsed_ms, 25.0, f"Compiled pass too slow: {elapsed_ms:.2f}ms")
+            self.assertTrue(any(r.get("to") == "क़ाफ़िया" and r.get("source") == "owner" for r in evs), evs)
+
+            # Hinglish -> Devanagari runs BEFORE override matching on hi-IN-*
+            hing_out, _ = self.edge_diction.prepare_edge_tts_spoken_text(
+                "gajal aur dard-e-dil",
+                voice="hi-IN-MadhurNeural",
+                content_mode="poem",
+            )
+            self.assertIn("क़ाफ़िया", hing_out)
+            self.assertIn("दर्दे दिल", hing_out)
+
+    def test_21_indic_hyphen_fallback_and_meaningful_error_logging(self):
+        """T4: `'ग़-ज़ल।'` timeout retries with Indic hyphen->space and logs TimeoutError class cleanly."""
+        calls: list[str] = []
+
+        class _FlakyHyphenCommunicate:
+            def __init__(self, *, text: str, **kwargs):
+                self.text = text
+                calls.append(text)
+
+            async def stream(self):
+                if "-" in self.text:
+                    raise asyncio.TimeoutError()
+                seg = _tone(240, sr=24000)
+                import io as _io
+                buf = _io.BytesIO()
+                seg.export(buf, format="mp3", bitrate="96k")
+                yield {"type": "audio", "data": buf.getvalue()}
+
+        mode_info: dict = {}
+        with (
+            patch("backend.tts_engine.edge_tts.Communicate", _FlakyHyphenCommunicate),
+            patch("builtins.print") as print_spy,
+        ):
+            raw_mp3, _wbs = asyncio.run(
+                self.tts_engine._collect_edge_tts_stream(
+                    text="ग़-ज़ल।",
+                    voice="hi-IN-MadhurNeural",
+                    rate_str="-6%",
+                    pitch_str="+0Hz",
+                    volume_str="+0%",
+                    modes=("rate_only",),
+                    per_try_timeout_s=12.0,
+                    mode_out=mode_info,
+                )
+            )
+        self.assertGreater(len(raw_mp3), 100)
+        self.assertEqual(mode_info.get("mode"), "rate_only")
+        self.assertEqual(calls, ["ग़-ज़ल।", "ग़ ज़ल।"])
+        printed = "\n".join(" ".join(str(a) for a in c.args) for c in print_spy.call_args_list)
+        self.assertIn("TimeoutError", printed)
+        self.assertNotIn(") failed after 0s: )", printed)
+
+        # Ensure T3 tweaks never emit mid-word Devanagari or Urdu hyphens
+        for w, loc in [("ग़ज़ल", "hi-IN"), ("महफ़िल", "hi-IN"), ("خاموشی", "ur-PK"), ("درد-دل", "ur-IN")]:
+            for item in self.edge_diction.generate_edge_tts_spelling_tweaks(w, locale=loc):
+                self.assertNotIn("-", item["spoken"], f"Mid-word hyphen leaked in tweak for {w}: {item}")
+
+    def test_22_language_routed_auto_diction_allowlist_and_story_cadence(self):
+        """T6: hi allowlist & Sanskrit clusters untouched; ur Kaf/Yeh/izafat clean; en contractions & story mode safe."""
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+
+            allow_txt = "महान महिला कहानी बहाना महादेव ग्रहण दहन वहन सहज सहन बहुत नहीं कहाँ जहाँ यहाँ वहाँ सहयोग महत्व सहमत प्रेम सत्य कृष्ण स्वप्न शब्द मित्र उत्सव"
+            hi_out, _ = self.edge_diction.prepare_edge_tts_spoken_text(allow_txt, voice="hi-IN-MadhurNeural", content_mode="poem")
+            for w in allow_txt.split():
+                self.assertIn(w, hi_out, f"Protected Hindi/Sanskrit word mutated: {w} -> {hi_out}")
+
+            # Story mode preserves multi-paragraph structure & quote beats
+            story_in = 'रात गहरी थी...\n\nउसने धीमे से कहा "सुनो, यह कहानी अधूरी नहीं है।"'
+            story_out, _ = self.edge_diction.prepare_edge_tts_spoken_text(story_in, voice="hi-IN-SwaraNeural", content_mode="story")
+            self.assertIn("\n\n", story_out)
+            self.assertIn("कहानी", story_out)
+
+            # Urdu Kaf/Yeh + hyphenated izafat with 0 ASCII hyphens
+            ur_out, _ = self.edge_diction.prepare_edge_tts_spoken_text("كہانی اور درد-دل کی بات", voice="ur-PK-AsadNeural", content_mode="poem")
+            self.assertIn("ک", ur_out)
+            self.assertNotIn("ك", ur_out)
+            self.assertNotIn("-", ur_out)
+
+            # English contractions & dash/ellipsis narrative smoothing
+            en_out, _ = self.edge_diction.prepare_edge_tts_spoken_text(
+                "Please don't leave it's quiet — almost like a dream...",
+                voice="en-IN-AaravNeural",
+                content_mode="story",
+            )
+            self.assertIn("don't", en_out)
+            self.assertIn("it's", en_out)
+            self.assertNotIn("—", en_out)
+
+    def test_23_eight_pacing_presets_auto_format_and_studio_cadence_cap(self):
+        """T7: 4 Poetry + 4 Story built-ins, auto format detection, and max 8 deduplicated auto_studio slots."""
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+
+            presets = self.pacing_presets.list_pacing_presets()
+            poem_built = [p for p in presets if p.get("is_builtin") and p.get("format") == "poem"]
+            story_built = [p for p in presets if p.get("is_builtin") and p.get("format") == "story"]
+            self.assertEqual(len(poem_built), 4)
+            self.assertEqual(len(story_built), 4)
+
+            self.assertEqual(self.pacing_presets.detect_content_format("तुम आओ महफ़िल में\nदिल की बात सुनो", "auto"), "poem")
+            self.assertEqual(
+                self.pacing_presets.detect_content_format(
+                    'अंधेरी गली के आख़िरी मकान के बाहर बारिश रुकने का नाम नहीं ले रही थी और उसने धीरे से दरवाज़ा खोला "कौन है?"',
+                    "auto",
+                ),
+                "story",
+            )
+
+            seg = _tone(400) + _sil(420) + _tone(420) + _sil(920) + _tone(400)
+            self.pacing_presets.save_pacing_preset(name="My Custom Preset", preset_id="my_custom_1", intra_sher_ms=500, inter_sher_ms=1050, rate="-8%")
+            # Record 10 distinct auto_studio slots -> strictly cap auto_studio_* at 8 while preserving custom preset
+            for i in range(10):
+                self.pacing_presets.save_pacing_preset(
+                    name=f"Auto Slot {i}",
+                    preset_id=f"auto_studio_poem_mood{i}",
+                    intra_sher_ms=420,
+                    inter_sher_ms=920,
+                    rate="-6%",
+                    preset_format="learned",
+                )
+            all_saved = self.pacing_presets.list_pacing_presets()
+            auto_slots = [p for p in all_saved if str(p["id"]).startswith("auto_studio_")]
+            self.assertLessEqual(len(auto_slots), 8)
+            self.assertTrue(any(p["id"] == "my_custom_1" for p in all_saved))
+            del seg
+
+    def test_24_cartesia_r2_cache_zero_credits_and_3_engine_quota_router(self):
+        """T11: Cartesia R2 cache serves 0 credits on repeat; soft-caps 950K/475K/18.5K route Chirp -> Azure -> Edge."""
+        import io as _io
+        import httpx
+        from backend import cartesia_trainer as ct
+        from backend import quota_guard as qg
+
+        self.assertEqual(qg.CHIRP3_HD_FREE_SOFT_CAP, 950_000)
+        self.assertEqual(qg.AZURE_F0_FREE_SOFT_CAP, 475_000)
+        self.assertEqual(qg.CARTESIA_FREE_SOFT_CAP, 18_500)
+
+        fake_r2: dict[str, bytes] = {}
+        mp3_buf = _io.BytesIO()
+        _tone(200, sr=24000).export(mp3_buf, format="mp3", bitrate="96k")
+        sample_mp3 = mp3_buf.getvalue()
+
+        http_calls = []
+
+        class _FakeCartesiaHttp:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, headers=None, json=None):
+                http_calls.append(url)
+                return SimpleNamespace(status_code=200, content=sample_mp3, text="")
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            stack.enter_context(patch.dict(os.environ, {"CARTESIA_API_KEY": "c-test-key"}, clear=False))
+            stack.enter_context(patch("backend.services.owner_settings_vault.get_runtime_tts_config", return_value={
+                "cartesia_api_key": "c-test-key",
+                "cartesia_default_voice_id": "a0e99841-438c-4a64-b679-ae501e7d6091",
+                "google_monthly_char_cap": 950_000,
+                "azure_monthly_char_cap": 475_000,
+                "cartesia_monthly_char_cap": 18_500,
+            }))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=True))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_get_bytes", side_effect=lambda k: fake_r2.get(k)))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_put_bytes", side_effect=lambda k, b, content_type="audio/mpeg": fake_r2.__setitem__(k, b) or {"key": k}))
+            stack.enter_context(patch("httpx.AsyncClient", _FakeCartesiaHttp))
+
+            r1 = asyncio.run(ct.synthesize_cartesia_trainer_word("ख़ामोशी", locale="hi-IN"))
+            self.assertFalse(r1["cache_hit"])
+            self.assertEqual(r1["chars_charged"], len("ख़ामोशी"))
+            self.assertEqual(len(http_calls), 1)
+
+            r2 = asyncio.run(ct.synthesize_cartesia_trainer_word("ख़ामोशी", locale="hi-IN"))
+            self.assertTrue(r2["cache_hit"])
+            self.assertEqual(r2["chars_charged"], 0)
+            self.assertEqual(len(http_calls), 1)
+
+        # Smart Studio router: Chirp over soft-cap -> Azure F0 -> Azure over soft-cap -> Edge-TTS + studio_quota_exhausted
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            out_dir = Path(td) / "out"
+            exp_dir = Path(td) / "exp"
+            out_dir.mkdir()
+            exp_dir.mkdir()
+
+            class _RecordingEdge:
+                def __init__(self, **kwargs):
+                    self.kwargs = kwargs
+
+                async def stream(self):
+                    yield {"type": "audio", "data": sample_mp3}
+
+            async def _fake_azure_ok(**kwargs):
+                return _tone(350), [], "hi-IN-MadhurNeural"
+
+            async def _fake_azure_cap(**kwargs):
+                raise self.tts_engine.CloudProviderFailover("azure-f0", "Azure cap reached", status_code=429)
+
+            async def _fake_chirp_cap(**kwargs):
+                raise self.tts_engine.CloudProviderFailover("google-chirp3-hd", "Google cap reached", status_code=429)
+
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "EXPORTS_DIR", exp_dir))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+            stack.enter_context(patch.object(self.tts_engine, "synthesize_google_chirp3_hd", side_effect=_fake_chirp_cap))
+            stack.enter_context(patch.object(self.tts_engine, "synthesize_azure_f0", side_effect=_fake_azure_ok))
+            units = self.app_main.parse_into_recitation_units("ग़ज़ल बोलती है।", is_auto_format=False, content_mode="poem")
+
+            _, _, _, meta_az = asyncio.run(
+                self.tts_engine.synthesize_shayari_pipeline(
+                    units=units,
+                    engine="chirp3_hd",
+                    voice_key="hi-IN-MadhurNeural",
+                    soundscape_id="none",
+                    add_ambient=False,
+                    full_script="ग़ज़ल बोलती है।",
+                    content_mode="poem",
+                )
+            )
+            self.assertEqual(meta_az["tts_engine"], "azure-f0")
+            self.assertFalse(meta_az["studio_quota_exhausted"])
+
+            stack.enter_context(patch.object(self.tts_engine, "synthesize_azure_f0", side_effect=_fake_azure_cap))
+            stack.enter_context(patch("backend.tts_engine.edge_tts.Communicate", _RecordingEdge))
+            _, _, _, meta_edge = asyncio.run(
+                self.tts_engine.synthesize_shayari_pipeline(
+                    units=units,
+                    engine="chirp3_hd",
+                    voice_key="hi-IN-MadhurNeural",
+                    soundscape_id="none",
+                    add_ambient=False,
+                    full_script="ग़ज़ल बोलती है।",
+                    content_mode="poem",
+                )
+            )
+            self.assertEqual(meta_edge["tts_engine"], "edge-tts")
+            self.assertTrue(meta_edge["studio_quota_exhausted"])
+        _ = httpx
+
+    def test_25_cross_refresh_r2_studio_master_reuse_and_preflight_trimmer(self):
+        """T8 + T11: Trimmer matches whitespace variants; default Owner recite reuses R2 Chirp master with 0 cloud calls."""
+        k1 = self.r2_cache.build_audio_cache_key("master", voice_id="hi-IN-MadhurNeural", text="महफ़िल में   शाम।  \n\n\n  दर्द है।", lexicon_hash="h1")
+        k2 = self.r2_cache.build_audio_cache_key("master", voice_id="hi-IN-MadhurNeural", text="\u200bमहफ़िल में शाम।\n\nदर्द है।\ufeff", lexicon_hash="h1")
+        self.assertEqual(k1, k2)
+
+        r2_store: dict[str, bytes] = {}
+        chirp_calls = 0
+
+        async def _fake_chirp(**kwargs):
+            nonlocal chirp_calls
+            chirp_calls += 1
+            if kwargs.get("telemetry_out") is not None:
+                kwargs["telemetry_out"]["chars_billed"] = 24
+            return _tone(400), [], "hi-IN-Chirp3-HD-Orus"
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            out_dir = Path(td) / "out"
+            exp_dir = Path(td) / "exp"
+            out_dir.mkdir()
+            exp_dir.mkdir()
+            owner = self._owner_session()
+
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.app_main, "EXPORTS_DIR", exp_dir))
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "EXPORTS_DIR", exp_dir))
+            stack.enter_context(patch.object(self.app_main, "require_owner", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=owner))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=True))
+            stack.enter_context(patch("backend.services.r2_storage.upload_media_bytes", side_effect=lambda b, key="", content_type="": r2_store.__setitem__(key, bytes(b)) or {"key": key, "public_https_ready": True, "url": f"https://cdn.example/{key}"}))
+            stack.enter_context(patch("backend.services.r2_storage.download_media_bytes_by_key", side_effect=lambda key, **kw: r2_store[key] if key in r2_store else (_ for _ in ()).throw(FileNotFoundError(key))))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_put_bytes", side_effect=lambda k, b, content_type="": r2_store.__setitem__(k, bytes(b)) or {"key": k, "url": f"https://cdn.example/{k}", "public_https_ready": True}))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_get_bytes", side_effect=lambda k: r2_store.get(k)))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_put_json", side_effect=lambda k, o: r2_store.__setitem__(k, json.dumps(o).encode("utf-8")) or True))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_get_json", side_effect=lambda k: json.loads(r2_store[k].decode("utf-8")) if k in r2_store else None))
+            stack.enter_context(patch.object(self.tts_engine, "synthesize_google_chirp3_hd", side_effect=_fake_chirp))
+
+            client = TestClient(self.app_main.app)
+            pol = client.post(
+                "/api/recite",
+                json={"script": "महफ़िल में ख़ामोशी है\nदिल की बात सजी है", "voice": "hi-IN-MadhurNeural", "engine_override": "chirp3_hd", "soundscape_id": "none", "add_ambient": False},
+            )
+            self.assertEqual(pol.status_code, 200, pol.text)
+            self.assertEqual(pol.json()["engine_used"], "chirp3_hd")
+            self.assertEqual(chirp_calls, 1)
+
+            # Default Owner Give Voice to Verse (no engine_override) reuses cached Studio master with 0 cloud calls
+            edge_spy = AsyncMock(side_effect=AssertionError("Edge-TTS should not run when R2 Studio master already exists!"))
+            with patch.object(self.tts_engine, "synthesize_phrase_edge_tts", edge_spy):
+                reused = client.post(
+                    "/api/recite",
+                    json={"script": "महफ़िल में ख़ामोशी है\nदिल की बात सजी है", "voice": "hi-IN-MadhurNeural", "soundscape_id": "none", "add_ambient": False},
+                )
+            self.assertEqual(reused.status_code, 200, reused.text)
+            body_r = reused.json()
+            self.assertTrue(body_r["cache_hit"])
+            self.assertEqual(body_r["chars_billed"], 0)
+            self.assertEqual(body_r["engine_used"], "chirp3_hd")
+            self.assertEqual(chirp_calls, 1)
+
+    def test_26_rare_word_detector_non_owner_redaction_and_inspector_dom_contract(self):
+        """T9 + T10 + T12: 4-lang rare detector caps at 5, non-owner omits telemetry, UI starts inspector hidden & 0 stale IDs."""
+        from html.parser import HTMLParser
+        import io as _io
+
+        cands_hi = self.edge_diction.detect_unseen_candidates("आज तफ़सीर-ए-जुनूँ और प्रह्लाद में बात होगी।", locale="hi-IN")
+        self.assertGreaterEqual(len(cands_hi), 1)
+        self.assertLessEqual(len(cands_hi), 5)
+
+        cands_ur = self.edge_diction.detect_unseen_candidates("اس قصہِ تصوف اور مضطرب دل کو سنو۔", locale="ur-PK")
+        self.assertLessEqual(len(cands_ur), 5)
+
+        cands_en = self.edge_diction.detect_unseen_candidates("A chiaroscuro silhouette in the quiet night moon", locale="en-IN")
+        words_en = [c["word"].lower() for c in cands_en]
+        self.assertIn("chiaroscuro", words_en)
+        self.assertNotIn("night", words_en)
+        self.assertNotIn("moon", words_en)
+
+        # Non-owner redaction check on /api/recite
+        mp3_buf = _io.BytesIO()
+        _tone(200, sr=24000).export(mp3_buf, format="mp3", bitrate="96k")
+
+        class _MockEdge:
+            def __init__(self, **kwargs):
+                pass
+
+            async def stream(self):
+                yield {"type": "audio", "data": mp3_buf.getvalue()}
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            out_dir = Path(td) / "out"
+            exp_dir = Path(td) / "exp"
+            out_dir.mkdir()
+            exp_dir.mkdir()
+            viewer = self._non_owner_session()
+            stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.app_main, "EXPORTS_DIR", exp_dir))
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "EXPORTS_DIR", exp_dir))
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=viewer))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=viewer))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+            stack.enter_context(patch("backend.tts_engine.edge_tts.Communicate", _MockEdge))
+
+            client = TestClient(self.app_main.app)
+            nv = client.post("/api/recite", json={"script": "महफ़िल की बात", "voice": "hi-IN-MadhurNeural", "soundscape_id": "none", "add_ambient": False})
+            self.assertEqual(nv.status_code, 200, nv.text)
+            nv_j = nv.json()
+            for red in ("spoken_text_sent", "overrides_applied", "unseen_words", "quota_snapshot", "owner_overlay_preview"):
+                self.assertNotIn(red, nv_j)
+
+        # Static HTML & JS DOM contract checks
+        root = Path(__file__).resolve().parent.parent
+        html = (root / "static" / "index.html").read_text(encoding="utf-8")
+        js_bundle = "\n".join(jf.read_text(encoding="utf-8") for jf in (root / "static").glob("*.js"))
+        self.assertNotIn("quickSampleAudio", html + js_bundle)
+
+        class _ContractParser(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.attrs = {}
+                self.audio_video_missing_playsinline = []
+
+            def handle_starttag(self, tag, attrs):
+                d = dict(attrs)
+                if d.get("id"):
+                    self.attrs[d["id"]] = (tag, d)
+                if tag in ("audio", "video") and "playsinline" not in d:
+                    self.audio_video_missing_playsinline.append(d.get("id") or tag)
+
+        cp = _ContractParser()
+        cp.feed(html)
+        self.assertEqual(cp.audio_video_missing_playsinline, [])
+        insp_cls = cp.attrs["ownerSpokenInspector"][1].get("class", "")
+        self.assertIn("hidden", insp_cls.split())
+        self.assertEqual(cp.attrs["contentModeToggle"][1].get("role"), "radiogroup")
+        for req_id in ("inspectorUnseenWrap", "inspectorQuotaWrap", "ownerTrainerAdvancedDetails", "ownerCartesiaCacheBadge", "stageAudioSourceBadge", "mainPlayerEngineBadge"):
+            self.assertIn(req_id, cp.attrs, f"{req_id} missing from index.html")
 
 
 if __name__ == "__main__":

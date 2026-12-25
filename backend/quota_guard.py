@@ -29,10 +29,13 @@ from backend.services.security_logger import redact_sensitive_text
 _log = logging.getLogger("mehfil.quota_guard")
 
 PROVIDERS = ("google", "azure", "cartesia")
+CHIRP3_HD_FREE_SOFT_CAP = 950_000
+AZURE_F0_FREE_SOFT_CAP = 475_000
+CARTESIA_FREE_SOFT_CAP = 18_500
 DEFAULT_CAPS: Dict[str, int] = {
-    "google": 900_000,
-    "azure": 450_000,
-    "cartesia": 15_000,
+    "google": CHIRP3_HD_FREE_SOFT_CAP,
+    "azure": AZURE_F0_FREE_SOFT_CAP,
+    "cartesia": CARTESIA_FREE_SOFT_CAP,
 }
 
 _CAP_ENV_NAMES: Dict[str, str] = {
@@ -278,6 +281,27 @@ def get_quota_status(
     return {
         "month": mk,
         "providers": providers_out,
+    }
+
+
+def get_quota_snapshot_compact(
+    *,
+    month: Optional[str] = None,
+    refresh_remote: bool = False,
+) -> Dict[str, int]:
+    """Returns compact Owner-only monthly quota counters & free-tier soft caps (never decrypts Vault)."""
+    from backend.services.owner_settings_vault import get_non_secret_quota_caps
+
+    mk = month or current_month_key()
+    doc = _load_month_usage(mk, refresh_remote=refresh_remote)
+    caps = get_non_secret_quota_caps()
+    return {
+        "chirp_used": int(doc.get("google") or 0),
+        "chirp_cap": int(caps.get("google", CHIRP3_HD_FREE_SOFT_CAP)),
+        "azure_used": int(doc.get("azure") or 0),
+        "azure_cap": int(caps.get("azure", AZURE_F0_FREE_SOFT_CAP)),
+        "cartesia_used": int(doc.get("cartesia") or 0),
+        "cartesia_cap": int(caps.get("cartesia", CARTESIA_FREE_SOFT_CAP)),
     }
 
 

@@ -40,9 +40,10 @@
 
   function getActiveAudioUrl() {
     const direct = typeof window.getActiveRecitedAudioUrl === "function" ? window.getActiveRecitedAudioUrl() : "";
+    const activeFallback = window.__mehfilActiveAudio?.fallbackUrl || window.__mehfilActiveAudio?.url || "";
     const mainAudio = $("audioPlayer");
-    const sampleAudio = $("quickSampleAudio");
-    const raw = (direct || mainAudio?.getAttribute("src") || mainAudio?.currentSrc || sampleAudio?.getAttribute("src") || sampleAudio?.currentSrc || "");
+    const sampleAudio = $("mainVerseAudioPlayer");
+    const raw = (direct || activeFallback || mainAudio?.getAttribute("src") || mainAudio?.currentSrc || sampleAudio?.getAttribute("src") || sampleAudio?.currentSrc || "");
     if (!raw || raw.startsWith("blob:")) return "";
     try {
       const u = new URL(raw, window.location.origin);
