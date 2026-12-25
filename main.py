@@ -1333,12 +1333,52 @@ def _compute_spoken_inspector_fields(
         resolved_cm = next((str(u.get("content_mode")) for u in units if u.get("content_mode")), "poem")
 
     eng_low = str(engine_used or "edge-tts").strip().lower()
-    is_cloud_paid = eng_low in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3", "azure-f0", "azure", "azure_speech")
+    is_chirp_eng = eng_low in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3")
+    is_cloud_paid = is_chirp_eng or eng_low in ("azure-f0", "azure", "azure_speech")
 
     spoken_lines: List[str] = []
     raw_events: List[Dict[str, str]] = []
 
     def _eval_units(seq_units: List[Dict[str, Any]], eff_vid: str, eff_actor: str, eff_meta: Dict[str, Any], cm: str) -> None:
+        if is_chirp_eng:
+            from backend.pronunciation_store import apply_store_for_provider
+            from backend.tts_engine import build_chirp_clean_text
+
+            clean_src = source_script or "\n".join(
+                str(u.get("text") or "").strip()
+                for u in seq_units
+                if u.get("type") == "phrase" and str(u.get("text") or "").strip()
+            )
+            chirp_clean = build_chirp_clean_text(clean_src, units=seq_units)
+            if not chirp_clean:
+                return
+            g_loc = str(resolve_cloud_voice_mapping(eff_vid, eff_meta).get("google_language_code") or "hi-IN")
+            st_res = apply_store_for_provider(
+                chirp_clean,
+                locale=g_loc,
+                provider="google",
+                voice_id=eff_vid,
+                lexicon_entries=lexicon_entries,
+                voice_meta=eff_meta,
+                include_curated_defaults=False,
+                poem_overrides=poem_overrides,
+                preserve_clean_text=True,
+            )
+            spoken_lines.append(str(st_res.get("plain_text") or chirp_clean))
+            for r in st_res.get("applied_rules") or []:
+                src_raw = str(r.get("source") or "base")
+                short_src = (
+                    "poem"
+                    if src_raw == "poem_override"
+                    else ("owner" if ("owner" in src_raw or "learned" in src_raw or "per_voice" in src_raw) else "base")
+                )
+                raw_events.append({
+                    "from": str(r.get("display") or ""),
+                    "to": str(r.get("spoken") or ""),
+                    "source": short_src,
+                })
+            return
+
         if is_cloud_paid:
             lines = [str(u.get("text") or "").strip() for u in seq_units if u.get("type") == "phrase" and str(u.get("text") or "").strip()]
             joined = "\n".join(lines).strip()
@@ -1504,6 +1544,17 @@ async def _build_recitation_payload(
         )
         payload["spoken_text_sent"] = eff_spoken_sent
         payload["overrides_applied"] = eff_ov_list
+        payload["dsp_mode"] = str(
+            safe_meta.get("dsp_mode")
+            or ("clean_hd_normalize_only" if engine_used == "chirp3_hd" else ("azure_dsp" if engine_used == "azure-f0" else "edge_dsp"))
+        )
+        if engine_used == "chirp3_hd":
+            if safe_meta.get("chirp_voice") or safe_meta.get("actual_voice") or safe_meta.get("cloud_voice_id"):
+                payload["chirp_voice"] = str(safe_meta.get("chirp_voice") or safe_meta.get("actual_voice") or safe_meta.get("cloud_voice_id"))
+            if safe_meta.get("speaking_rate") is not None:
+                payload["speaking_rate"] = float(safe_meta["speaking_rate"])
+            if safe_meta.get("chunk_count") is not None:
+                payload["chunk_count"] = int(safe_meta["chunk_count"])
         diag = owner_diagnostics or {}
         payload["owner_overlay_count"] = int(diag.get("owner_overlay_count") or 0)
         payload["owner_overlay_preview"] = list(diag.get("owner_overlay_preview") or [])
@@ -3241,6 +3292,8 @@ async def api_trainer_test_live(
     from backend.tts_engine import (
         CloudProviderFailover,
         apply_universal_crisp_warmth_dsp,
+        compute_chirp3_speaking_rate,
+        master_clean_studio_hd_segment,
         synthesize_azure_f0,
         synthesize_google_chirp3_hd,
         synthesize_phrase_edge_tts,
@@ -3284,13 +3337,13 @@ async def api_trainer_test_live(
     try:
         if prov == "google-chirp3-hd":
             seg, _, used_actor = await synthesize_google_chirp3_hd(
-                text=clean_resp,
+                text=clean_word,
                 voice_id=target_vid,
                 voice_meta=v_info,
-                speaking_rate=0.96,
+                speaking_rate=compute_chirp3_speaking_rate(content_mode="poem", locale=cmap["google_language_code"]),
                 lexicon_entries=[temp_entry],
             )
-            seg, _, _ = apply_universal_crisp_warmth_dsp(seg, voice_meta=v_info, tts_engine="google-chirp3-hd", sample_rate=48000)
+            seg = master_clean_studio_hd_segment(seg, sample_rate=48000)
         elif prov == "azure-f0":
             seg, _, used_actor = await synthesize_azure_f0(
                 text=clean_resp,

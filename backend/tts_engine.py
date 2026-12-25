@@ -119,18 +119,125 @@ def resolve_active_primary_cloud_engine(
     return "edge-tts"
 
 
-def _decode_mp3_bytes_to_48k_pcm_seg(mp3_bytes: bytes) -> AudioSegment:
+def compute_chirp3_speaking_rate(
+    *,
+    content_mode: str = "poem",
+    style_hint: str = "",
+    locale: str = "hi-IN",
+    requested_speed: Optional[float] = None,
+    pacing_preset: Optional[Dict[str, Any]] = None,
+) -> float:
     """
-    Decodes raw MP3 bytes inside `tempfile.TemporaryDirectory()` directly into
-    canonical 48 kHz mono 16-bit PCM WAV (zero `ffprobe`).
+    Computes Chirp 3: HD's natural un-distorted neural `speakingRate` sweet spot:
+      - `poem`:  strictly clamped `[0.90, 0.96]` (default `0.92` for Ghazal/Dard, `0.94` Romantic, `0.96` Nazm/English)
+      - `story`: strictly clamped `[0.95, 1.00]` (default `0.97` Kahani/Dastaan, `1.00` Conversational/English)
     """
-    if not mp3_bytes or len(mp3_bytes) < 64:
-        raise ValueError("Empty or corrupt MP3 bytes from cloud TTS provider")
+    cm = str(content_mode or "poem").strip().lower()
+    hint = f"{style_hint} {(pacing_preset or {}).get('id', '')} {(pacing_preset or {}).get('name', '')}".strip().lower()
+    loc_low = str(locale or "hi-IN").strip().lower()
+
+    if cm == "story":
+        lo, hi = 0.95, 1.00
+        if any(k in hint for k in ("suspense", "slow", "noir")):
+            base_rate = 0.95
+        elif loc_low.startswith("en-") or any(k in hint for k in ("conversational", "fast", "bright", "crisp")):
+            base_rate = 1.00
+        else:
+            base_rate = 0.97
+    else:
+        lo, hi = 0.90, 0.96
+        if any(k in hint for k in ("ghalib", "slow", "dard", "sufi", "deep", "melanch")):
+            base_rate = 0.92
+        elif loc_low.startswith("en-") or any(k in hint for k in ("nazm", "crisp", "bright")):
+            base_rate = 0.96
+        elif any(k in hint for k in ("romantic", "midnight", "soft", "mehfil")):
+            base_rate = 0.94
+        else:
+            base_rate = 0.92
+
+    if requested_speed is not None:
+        try:
+            sp_val = float(requested_speed)
+            if abs(sp_val - 0.96) > 0.01:
+                base_rate = base_rate * (sp_val / 0.96)
+        except Exception:
+            pass
+    return round(max(lo, min(hi, base_rate)), 3)
+
+
+def build_chirp_clean_text(full_script: str, units: Optional[Sequence[Dict[str, Any]]] = None) -> str:
+    """
+    Builds clean, natural UTF-8 text for Chirp 3: HD directly from the user's source text.
+    Never applies Edge-TTS spelling hacks, `mehfil_edge_lexicon` respellings, or `prepare_professional_reading`.
+    Preserves stanza breaks (`\\n\\n`), natural punctuation (`।`, `...`, `۔`), and line structure.
+    """
+    raw = unicodedata.normalize("NFC", str(full_script or ""))
+    raw = raw.replace("\u200b", "").replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
+    if not raw.strip() and units:
+        lines: List[str] = []
+        for u in units:
+            if u.get("type") == "phrase":
+                pt = str(u.get("text") or "").strip()
+                if pt:
+                    lines.append(pt)
+            elif u.get("type") == "pause" and u.get("pause_type") in ("stanza", "scene_break", "sher"):
+                if lines and lines[-1] != "":
+                    lines.append("")
+        raw = "\n".join(lines)
+    cleaned_lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in raw.split("\n")]
+    joined = "\n".join(cleaned_lines)
+    joined = re.sub(r"\n{3,}", "\n\n", joined)
+    return joined.strip()
+
+
+def master_clean_studio_hd_segment(
+    segment: AudioSegment,
+    *,
+    target_rms_dbfs: float = -16.5,
+    peak_ceiling_dbfs: float = -1.5,
+    sample_rate: int = 48000,
+) -> AudioSegment:
+    """
+    Headroom-safe pure linear gain normalization for Chirp 3: HD (`clean_hd_normalize_only`):
+    zero pitch-shifting (`asetrate`), zero tempo-warping (`atempo`), zero multiband EQ coloration,
+    and zero aggressive compressor/loudnorm pumping so native neural warmth stays intact.
+    """
+    sr = 48000 if int(sample_rate or 48000) >= 48000 else 44100
+    clean = segment.set_frame_rate(sr).set_channels(1).set_sample_width(2)
+    if len(clean) < 40:
+        return clean
+    cur_rms = float(clean.dBFS) if clean.dBFS != float("-inf") else -60.0
+    cur_peak = float(clean.max_dBFS) if clean.max_dBFS != float("-inf") else -60.0
+    if cur_rms <= -55.0:
+        return clean
+    needed_gain = float(target_rms_dbfs) - cur_rms
+    max_safe_gain = float(peak_ceiling_dbfs) - cur_peak
+    safe_gain = max(-12.0, min(12.0, min(needed_gain, max_safe_gain)))
+    if abs(safe_gain) >= 0.25:
+        clean = clean.apply_gain(safe_gain)
+    return clean
+
+
+def _decode_mp3_bytes_to_48k_pcm_seg(audio_bytes: bytes) -> AudioSegment:
+    """
+    Decodes uncompressed LINEAR16 WAV/PCM (or MP3 fallback) bytes inside
+    `tempfile.TemporaryDirectory()` directly into canonical 48 kHz mono 16-bit PCM (zero `ffprobe`).
+    """
+    if not audio_bytes or len(audio_bytes) < 64:
+        raise ValueError("Empty or corrupt audio bytes from cloud TTS provider")
+    if audio_bytes[:4] == b"RIFF":
+        try:
+            wav_seg = AudioSegment.from_file(io.BytesIO(audio_bytes), format="wav")
+            if len(wav_seg) >= 20:
+                return wav_seg.set_frame_rate(48000).set_channels(1).set_sample_width(2)
+        except Exception:
+            pass
     ffmpeg_bin = FFMPEG_PATH or "ffmpeg"
+    ext = "wav" if audio_bytes[:4] == b"RIFF" else "mp3"
     with tempfile.TemporaryDirectory() as td:
-        in_path = Path(td) / "chunk.mp3"
+        in_path = Path(td) / f"chunk.{ext}"
         out_path = Path(td) / "chunk_48k.wav"
-        in_path.write_bytes(mp3_bytes)
+        in_path.write_bytes(audio_bytes)
         cmd = [
             ffmpeg_bin, "-y",
             "-v", "error",
@@ -149,9 +256,9 @@ def _decode_mp3_bytes_to_48k_pcm_seg(mp3_bytes: bytes) -> AudioSegment:
         except Exception:
             pass
     # Safe in-memory fallback (e.g., synthetic mock WAV/MP3 bytes in tests)
-    for fmt in ("mp3", "wav"):
+    for fmt in ("wav", "mp3"):
         try:
-            seg = AudioSegment.from_file(io.BytesIO(mp3_bytes), format=fmt)
+            seg = AudioSegment.from_file(io.BytesIO(audio_bytes), format=fmt)
             if len(seg) >= 20:
                 return seg.set_frame_rate(48000).set_channels(1).set_sample_width(2)
         except Exception:
@@ -178,18 +285,23 @@ async def synthesize_google_chirp3_hd(
     text: str,
     voice_id: str,
     voice_meta: Optional[Dict[str, Any]] = None,
-    speaking_rate: float = 1.0,
+    speaking_rate: Optional[float] = None,
+    content_mode: str = "poem",
+    style_hint: str = "",
+    pacing_preset: Optional[Dict[str, Any]] = None,
     lexicon_entries: Optional[List[Dict[str, Any]]] = None,
-    include_curated_defaults: bool = True,
+    include_curated_defaults: bool = False,
     poem_overrides: Optional[Any] = None,
     telemetry_out: Optional[Dict[str, Any]] = None,
 ) -> Tuple[AudioSegment, List[Dict[str, str]], str]:
     """
-    Synthesizes poem stanzas via Google Cloud Text-to-Speech Chirp 3: HD (`X-Goog-Api-Key`),
-    splitting cleanly <= 4,000 UTF-8 bytes per call, joining chunks in 48 kHz mono PCM,
-    attaching ONLY in-chunk saved IPA `customPronunciations` (<= 50) for hi-IN/en-IN only
-    (retrying once on 400 without it, and strictly skipping on ur-*),
-    and charging `quota_guard` ONLY after HTTP 200 with valid non-empty audio.
+    Synthesizes poem/story stanzas in full context via Google Cloud TTS Chirp 3: HD (`X-Goog-Api-Key`):
+      - Sends clean original text (never Edge-TTS respelling hacks or diction rewrites)
+      - Keeps each poem in 1 coherent request (splitting on stanza boundaries ONLY > 4,400 UTF-8 bytes)
+      - Requests uncompressed `LINEAR16` with calibrated `speakingRate` (`[0.90, 0.96]` poem / `[0.95, 1.00]` story) and NO `pitch`
+      - Uses Chirp 3 `[pause long]` `input.markup` on multi-stanza breaks without IPA conflicts (auto-falling back to `input.text` on 400)
+      - Attaches ONLY in-chunk valid IPA `customPronunciations` (`<= 50`) for hi-IN/en-IN only (strictly skipping on ur-*)
+      - Charges `quota_guard` ONLY after HTTP 200 with valid non-empty audio.
     """
     from backend.processor import split_utf8_stanza_chunks
     from backend.pronunciation_engine import INDIC_WORD_CHAR_CLASS, normalize_indic_nfc
@@ -206,8 +318,9 @@ async def synthesize_google_chirp3_hd(
     g_lang = cmap["google_language_code"]
     g_voice = cmap["google_voice_name"]
 
+    clean_in = build_chirp_clean_text(text)
     store_res = apply_store_for_provider(
-        text,
+        clean_in or text,
         locale=g_lang,
         provider="google",
         voice_id=voice_id,
@@ -215,8 +328,9 @@ async def synthesize_google_chirp3_hd(
         voice_meta=voice_meta,
         include_curated_defaults=include_curated_defaults,
         poem_overrides=poem_overrides,
+        preserve_clean_text=True,
     )
-    plain_text = (store_res.get("plain_text") or text or "").strip()
+    plain_text = (store_res.get("plain_text") or clean_in or text or "").strip()
     all_custom_prons = (
         list(store_res.get("google_custom_pronunciations") or [])[:50]
         if g_lang in ("hi-IN", "en-IN")
@@ -225,15 +339,25 @@ async def synthesize_google_chirp3_hd(
     _bnd_left = rf"(?<![{INDIC_WORD_CHAR_CLASS}])"
     _bnd_right = rf"(?![{INDIC_WORD_CHAR_CLASS}])"
 
-    chunks = split_utf8_stanza_chunks(plain_text, max_bytes=4000)
+    chunks = split_utf8_stanza_chunks(plain_text, max_bytes=4400)
     if not chunks:
-        raise CloudProviderFailover("google-chirp3-hd", "Empty text after pronunciation pass")
+        raise CloudProviderFailover("google-chirp3-hd", "Empty text after clean normalization")
 
     total_chars = sum(len(c) for c in chunks)
     if not can_spend("google", total_chars):
         raise CloudProviderFailover("google-chirp3-hd", "Monthly Google Chirp 3 character cap reached", status_code=429)
 
-    safe_rate = round(max(0.65, min(1.50, float(speaking_rate or 1.0))), 3)
+    if speaking_rate is not None:
+        cm_low = str(content_mode or "poem").strip().lower()
+        lo_r, hi_r = (0.95, 1.00) if cm_low == "story" else (0.90, 1.00)
+        safe_rate = round(max(lo_r, min(hi_r, float(speaking_rate))), 3)
+    else:
+        safe_rate = compute_chirp3_speaking_rate(
+            content_mode=content_mode,
+            style_hint=style_hint,
+            locale=g_lang,
+            pacing_preset=pacing_preset,
+        )
     headers = {
         "X-Goog-Api-Key": api_key,
         "Content-Type": "application/json",
@@ -249,14 +373,22 @@ async def synthesize_google_chirp3_hd(
                 if cp.get("phrase")
                 and re.search(rf"{_bnd_left}{re.escape(str(cp['phrase']))}{_bnd_right}", norm_chunk)
             ][:50]
+            has_stanza_breaks = bool(re.search(r"\n{2,}", chunk_txt))
+            use_markup = bool(has_stanza_breaks and not chunk_custom)
             attach_custom = bool(chunk_custom)
+            max_attempts = 2 if (attach_custom or use_markup) else 1
             resp = None
-            for attempt in range(2 if attach_custom else 1):
+            for attempt in range(max_attempts):
+                if use_markup and attempt == 0:
+                    markup_body = re.sub(r"\n{2,}", "\n[pause long]\n", chunk_txt).strip()
+                    input_obj: Dict[str, Any] = {"markup": markup_body}
+                else:
+                    input_obj = {"text": chunk_txt}
                 body: Dict[str, Any] = {
-                    "input": {"text": chunk_txt},
+                    "input": input_obj,
                     "voice": {"languageCode": g_lang, "name": g_voice},
                     "audioConfig": {
-                        "audioEncoding": "MP3",
+                        "audioEncoding": "LINEAR16",
                         "speakingRate": safe_rate,
                     },
                 }
@@ -276,7 +408,8 @@ async def synthesize_google_chirp3_hd(
                         f"Google Chirp 3 request failed: {redact_sensitive_text(exc)}",
                     )
 
-                if resp.status_code == 400 and attach_custom and attempt == 0:
+                if resp.status_code == 400 and (attach_custom or use_markup) and attempt == 0:
+                    use_markup = False
                     continue
                 break
 
@@ -291,8 +424,8 @@ async def synthesize_google_chirp3_hd(
 
             try:
                 audio_b64 = str((resp.json() or {}).get("audioContent") or "").strip()
-                mp3_bytes = base64.b64decode(audio_b64) if audio_b64 else b""
-                pcm_seg = _decode_mp3_bytes_to_48k_pcm_seg(mp3_bytes)
+                raw_audio_bytes = base64.b64decode(audio_b64) if audio_b64 else b""
+                pcm_seg = _decode_mp3_bytes_to_48k_pcm_seg(raw_audio_bytes)
             except Exception as dec_exc:
                 raise CloudProviderFailover(
                     "google-chirp3-hd",
@@ -307,8 +440,14 @@ async def synthesize_google_chirp3_hd(
     if isinstance(telemetry_out, dict):
         telemetry_out["chars_billed"] = billed_chars
         telemetry_out["custom_pronunciations_count"] = len(all_custom_prons)
-    joined = _join_48k_pcm_stanzas(decoded_chunks, stanza_gap_ms=500)
-    cleaned = strip_dead_air_silence(joined, keep_tail_ms=90, silence_thresh=-48)
+        telemetry_out["chirp_voice"] = g_voice
+        telemetry_out["speaking_rate"] = safe_rate
+        telemetry_out["chunk_count"] = len(chunks)
+        telemetry_out["audio_encoding"] = "LINEAR16"
+        telemetry_out["dsp_mode"] = "clean_hd_normalize_only"
+        telemetry_out["spoken_text_sent"] = plain_text
+    joined = decoded_chunks[0] if len(decoded_chunks) == 1 else _join_48k_pcm_stanzas(decoded_chunks, stanza_gap_ms=420)
+    cleaned = strip_dead_air_silence(joined, keep_tail_ms=90, silence_thresh=-52)
     return cleaned, list(store_res.get("applied_rules") or []), g_voice
 
 
@@ -2708,6 +2847,14 @@ async def synthesize_shayari_pipeline(
             if _pw and _pw not in override_protected:
                 override_protected.append(_pw)
 
+    chirp_clean_text = build_chirp_clean_text(full_script, units=units)
+    chirp_speaking_rate = compute_chirp3_speaking_rate(
+        content_mode=detected_format,
+        style_hint=effective_style,
+        locale=cloud_map["google_language_code"],
+        requested_speed=effective_speed,
+        pacing_preset=resolved_pacing_preset,
+    )
     if cloud_raw_text:
         from backend.reader_accent import prepare_professional_reading
         prepared_cloud_lines: List[str] = []
@@ -2744,13 +2891,16 @@ async def synthesize_shayari_pipeline(
     chirp_telemetry: Dict[str, Any] = {}
 
     for candidate_engine in provider_chain:
-        if candidate_engine == "google-chirp3-hd" and cloud_prepared_text:
+        if candidate_engine == "google-chirp3-hd" and chirp_clean_text:
             try:
                 g_seg, g_rules, g_voice = await synthesize_google_chirp3_hd(
-                    text=cloud_prepared_text,
+                    text=chirp_clean_text,
                     voice_id=canonical_vid,
                     voice_meta=synth_voice_info,
-                    speaking_rate=overall_desired_mult,
+                    speaking_rate=chirp_speaking_rate,
+                    content_mode=detected_format,
+                    style_hint=effective_style,
+                    pacing_preset=resolved_pacing_preset,
                     lexicon_entries=pronunciation_lexicon,
                     poem_overrides=poem_overrides,
                     telemetry_out=chirp_telemetry,
@@ -2760,11 +2910,11 @@ async def synthesize_shayari_pipeline(
                     from backend.pacing_presets import extract_ghazal_pacing_from_dry_pcm
                     extracted_pacing_preset = extract_ghazal_pacing_from_dry_pcm(
                         g_seg,
-                        text=cloud_prepared_text or full_script,
+                        text=chirp_clean_text or full_script,
                     )
                     record_auto_studio_cadence(
                         g_seg,
-                        text=cloud_prepared_text or full_script,
+                        text=chirp_clean_text or full_script,
                         content_mode=detected_format,
                         emotion=resolved_emotion,
                         source="chirp3_hd",
@@ -2912,7 +3062,24 @@ async def synthesize_shayari_pipeline(
     if actual_tts_engine == "edge-tts":
         playback_meta["spoken_text_sent"] = str(flow_telemetry.get("spoken_text_sent") or "").strip()
         playback_meta["overrides_applied"] = list(flow_telemetry.get("overrides_applied") or [])
+        playback_meta["dsp_mode"] = "edge_dsp"
+    elif actual_tts_engine == "google-chirp3-hd":
+        playback_meta["chirp_voice"] = str(chirp_telemetry.get("chirp_voice") or cloud_actor_used)
+        playback_meta["speaking_rate"] = float(chirp_telemetry.get("speaking_rate") or chirp_speaking_rate)
+        playback_meta["chunk_count"] = int(chirp_telemetry.get("chunk_count") or 1)
+        playback_meta["dsp_mode"] = "clean_hd_normalize_only"
+        playback_meta["spoken_text_sent"] = str(chirp_telemetry.get("spoken_text_sent") or chirp_clean_text or "").strip()
+        playback_meta["overrides_applied"] = [
+            {
+                "from": str(r.get("display") or r.get("word") or ""),
+                "to": str(r.get("spoken") or ""),
+                "source": str(r.get("source") or "base"),
+            }
+            for r in applied_phonetics
+            if r.get("display") or r.get("word") or r.get("spoken")
+        ]
     else:
+        playback_meta["dsp_mode"] = "azure_dsp"
         playback_meta["spoken_text_sent"] = (cloud_prepared_text or "").strip()
         playback_meta["overrides_applied"] = [
             {
@@ -3000,6 +3167,29 @@ async def synthesize_shayari_pipeline(
     def _run_speech_mastering_sync(speech_seg: AudioSegment) -> Tuple[AudioSegment, Dict[str, Any], Optional[Dict[str, Any]]]:
         is_v1 = str(voice_role or "").strip() == "voice1_narrator"
         shaped = speech_seg
+        if actual_tts_engine == "google-chirp3-hd":
+            # Bypass edge-tts pitch-shifting, formant EQ, compressor & loudnorm pumping so Chirp 3: HD breathes cleanly
+            if return_dry_master:
+                shaped = strip_dead_air_silence(shaped, keep_tail_ms=80, silence_thresh=-52)
+            normed = master_clean_studio_hd_segment(shaped, sample_rate=48000)
+            dbfs_val = round(float(normed.dBFS), 2) if normed.dBFS != float("-inf") else -60.0
+            max_dbfs_val = round(float(normed.max_dBFS), 2) if normed.max_dBFS != float("-inf") else -60.0
+            clean_meta = {
+                "enabled": True,
+                "dsp_mode": "clean_hd_normalize_only",
+                "voice_family": "chirp3_hd_native",
+                "tts_engine": "google-chirp3-hd",
+                "chirp_voice": str(chirp_telemetry.get("chirp_voice") or cloud_actor_used),
+                "speaking_rate": float(chirp_telemetry.get("speaking_rate") or chirp_speaking_rate),
+                "sample_rate": 48000,
+                "target_lufs": -16.5,
+                "measured_rms_dbfs": dbfs_val,
+                "measured_peak_dbfs": max_dbfs_val,
+                "double_eq_prevented": True,
+            }
+            v1_clean_meta = {**clean_meta, "pre_closer_pause_ms": flow_telemetry.get("pre_closer_pause_ms", 700)} if is_v1 else None
+            return normed, clean_meta, v1_clean_meta
+
         if actual_tts_engine == "edge-tts":
             shaped = apply_voice_profile_acoustic_signature(
                 shaped,

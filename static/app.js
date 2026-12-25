@@ -6048,6 +6048,29 @@ function renderOwnerSpokenInspector(data, isOwner) {
   if (fmtBadge) fmtBadge.textContent = `Format: ${detectedFmt === "story" ? "Story" : "Poem"}`;
   const packBadge = document.getElementById("inspectorPackBadge");
   if (packBadge) packBadge.textContent = `Pack: ${packCount} rules`;
+  const dspMode = String(data.dsp_mode || meta.dsp_mode || (isChirp ? "clean_hd_normalize_only" : "edge_dsp"));
+  const dspBadge = document.getElementById("inspectorDspModeBadge");
+  if (dspBadge) dspBadge.textContent = `DSP: ${dspMode}`;
+  const chirpVoice = String(data.chirp_voice || meta.chirp_voice || meta.cloud_voice_id || "").trim();
+  const chirpVoiceBadge = document.getElementById("inspectorChirpVoiceBadge");
+  if (chirpVoiceBadge) {
+    chirpVoiceBadge.textContent = chirpVoice ? `Voice: ${chirpVoice}` : "Voice: —";
+    chirpVoiceBadge.classList.toggle("hidden", !isChirp || !chirpVoice);
+  }
+  const spRateRaw = data.speaking_rate ?? meta.speaking_rate;
+  const spRateBadge = document.getElementById("inspectorSpeakingRateBadge");
+  if (spRateBadge) {
+    const showRate = isChirp && spRateRaw !== undefined && spRateRaw !== null;
+    spRateBadge.textContent = showRate ? `Rate: ${Number(spRateRaw).toFixed(2)}x` : "Rate: —";
+    spRateBadge.classList.toggle("hidden", !showRate);
+  }
+  const chunkRaw = data.chunk_count ?? meta.chunk_count;
+  const chunkBadge = document.getElementById("inspectorChunkCountBadge");
+  if (chunkBadge) {
+    const showChunk = isChirp && chunkRaw !== undefined && chunkRaw !== null;
+    chunkBadge.textContent = showChunk ? `Chunks: ${Number(chunkRaw)}` : "Chunks: 1";
+    chunkBadge.classList.toggle("hidden", !showChunk);
+  }
   const quotaWrap = document.getElementById("inspectorQuotaWrap");
   const quotaGrid = document.getElementById("inspectorQuotaMeter");
   if (quotaWrap && quotaGrid) {

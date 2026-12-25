@@ -685,11 +685,14 @@ def apply_store_for_provider(
     voice_meta: Optional[Dict[str, Any]] = None,
     include_curated_defaults: bool = True,
     poem_overrides: Optional[Any] = None,
+    preserve_clean_text: bool = False,
 ) -> Dict[str, Any]:
     """
     Applies pronunciation store + optional per-poem overrides + curated phonetics for a provider.
     Returns plain text, Google `customPronunciations` (`hi-IN`/`en-IN` only, <= 50),
     and Azure inline `<phoneme>` SSML body.
+    When `preserve_clean_text=True` (used by Chirp 3: HD), keeps clean original text
+    untouched without substituting Edge-TTS respellings, emitting only IPA matches.
     """
     from backend.pronunciation_engine import apply_pronunciation_rules
 
@@ -702,6 +705,56 @@ def apply_store_for_provider(
             "ssml_inner": xml_escape(raw),
             "google_custom_pronunciations": [],
             "applied_rules": [],
+        }
+
+    # For Google Chirp 3: HD when preserve_clean_text=True, NEVER substitute Edge-TTS respelling hacks.
+    # Preserve clean original script and emit ONLY IPA `customPronunciations` matching clean tokens (`hi-IN`/`en-IN` only).
+    if preserve_clean_text and prov in ("google", "google-chirp3-hd", "chirp3_hd", "chirp3"):
+        clean_plain = raw
+        ipa_rules: List[Dict[str, str]] = []
+        ipa_by_phrase: Dict[str, str] = {}
+        store_doc_g = load_store_entries()
+        loc_bucket_g = store_doc_g.get(loc) or {}
+        if loc in ("hi-IN", "en-IN"):
+            for po in normalize_poem_overrides(poem_overrides):
+                po_w = _nfc(po.get("word") or po.get("display_word") or "")
+                po_ipa = _sanitize_ipa(str(po.get("ipa") or ""))
+                if po_w and po_ipa and po_w not in ipa_by_phrase:
+                    if re.search(rf"{_BOUNDARY_LEFT}{re.escape(po_w)}{_BOUNDARY_RIGHT}", clean_plain):
+                        ipa_by_phrase[po_w] = po_ipa
+                        ipa_rules.append({"display": po_w, "spoken": po_w, "ipa": po_ipa, "mode": "ipa", "source": "poem_override"})
+            for s_entry in loc_bucket_g.values():
+                if not isinstance(s_entry, dict):
+                    continue
+                sw = _nfc(s_entry.get("word") or "")
+                s_ipa = _sanitize_ipa(str(s_entry.get("ipa") or ""))
+                if sw and s_ipa and sw not in ipa_by_phrase:
+                    if re.search(rf"{_BOUNDARY_LEFT}{re.escape(sw)}{_BOUNDARY_RIGHT}", clean_plain):
+                        ipa_by_phrase[sw] = s_ipa
+                        ipa_rules.append({"display": sw, "spoken": sw, "ipa": s_ipa, "mode": "ipa", "source": f"owner_store_{loc}"})
+            for lex_e in (lexicon_entries or ()):
+                if not isinstance(lex_e, dict):
+                    continue
+                lw = _nfc(lex_e.get("word") or lex_e.get("display_word") or lex_e.get("display") or lex_e.get("hindi") or lex_e.get("hinglish") or "")
+                l_ipa = _sanitize_ipa(str(lex_e.get("ipa") or ""))
+                if lw and l_ipa and lw not in ipa_by_phrase:
+                    if re.search(rf"{_BOUNDARY_LEFT}{re.escape(lw)}{_BOUNDARY_RIGHT}", clean_plain):
+                        ipa_by_phrase[lw] = l_ipa
+                        ipa_rules.append({"display": lw, "spoken": lw, "ipa": l_ipa, "mode": "ipa", "source": "learned_global"})
+
+        google_custom_only: List[Dict[str, str]] = [
+            {
+                "phrase": phrase,
+                "phoneticEncoding": "PHONETIC_ENCODING_IPA",
+                "pronunciation": ph_ipa,
+            }
+            for phrase, ph_ipa in list(ipa_by_phrase.items())[:50]
+        ]
+        return {
+            "plain_text": clean_plain,
+            "ssml_inner": xml_escape(clean_plain),
+            "google_custom_pronunciations": google_custom_only,
+            "applied_rules": ipa_rules,
         }
 
     # Layer 0: Per-poem ("This Poem Only") overrides (highest priority)

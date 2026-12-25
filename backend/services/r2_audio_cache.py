@@ -41,6 +41,8 @@ _log = logging.getLogger("mehfil.r2_audio_cache")
 # Bump this constant whenever global DSP, normalization, or flow behavior changes
 # intentionally and needs a clean bucket-wide cache invalidation.
 AUDIO_CACHE_VERSION = "v3"
+# Quality & mastering version specifically for Google Chirp 3: HD cache isolation
+CHIRP_PIPELINE_VERSION = "chirp_studio_v2"
 # Isolated cache-bust version token strictly for edge-tts pronunciation & diction
 EDGE_TTS_DICTION_VERSION = "edge_ghazal_v5"
 _EDGE_TTS_ENGINE_ALIASES = {
@@ -316,6 +318,8 @@ def build_audio_cache_key(
         }
         if prev_engine in _EDGE_TTS_ENGINE_ALIASES:
             payload["edge_diction_version"] = EDGE_TTS_DICTION_VERSION
+        elif prev_engine == "google-chirp3-hd":
+            payload["chirp_pipeline_version"] = CHIRP_PIPELINE_VERSION
         if owner_scoped:
             payload["user_hash"] = resolved_u_hash
         digest = _sha256_hex(payload)
@@ -349,6 +353,8 @@ def build_audio_cache_key(
         }
         if word_engine in _EDGE_TTS_ENGINE_ALIASES:
             payload["edge_diction_version"] = EDGE_TTS_DICTION_VERSION
+        elif word_engine == "google-chirp3-hd":
+            payload["chirp_pipeline_version"] = CHIRP_PIPELINE_VERSION
         if owner_scoped:
             payload["user_hash"] = resolved_u_hash
         digest = _sha256_hex(payload)
@@ -385,6 +391,8 @@ def build_audio_cache_key(
     }
     if synth_engine in _EDGE_TTS_ENGINE_ALIASES:
         base_synthesis_payload["edge_diction_version"] = EDGE_TTS_DICTION_VERSION
+    elif synth_engine == "google-chirp3-hd":
+        base_synthesis_payload["chirp_pipeline_version"] = CHIRP_PIPELINE_VERSION
 
     if clean_kind == "dry_stem":
         ext = stem_ext if stem_ext in _DRY_STEM_FORMATS else "flac"

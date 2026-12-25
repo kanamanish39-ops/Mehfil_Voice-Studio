@@ -30,7 +30,7 @@ _PRESET_MEM_CACHE: Dict[str, Any] = {"presets": None, "loaded_at": 0.0}
 _PRESET_CACHE_TTL_SEC = 10.0
 
 _DIALOGUE_QUOTE_RE = re.compile(r'["“”«»]')
-_SENTENCE_BREAK_RE = re.compile(r'[।\.?!\u06D4]\s+\S')
+_SENTENCE_BREAK_RE = re.compile(r'[।\.?!\u06D4][ \t]+\S')
 
 BUILTIN_PACING_PRESETS: Tuple[Dict[str, Any], ...] = (
     # --- 4 Poetry Cadence Presets ---

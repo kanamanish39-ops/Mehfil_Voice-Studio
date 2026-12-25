@@ -1830,8 +1830,220 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
         insp_cls = cp.attrs["ownerSpokenInspector"][1].get("class", "")
         self.assertIn("hidden", insp_cls.split())
         self.assertEqual(cp.attrs["contentModeToggle"][1].get("role"), "radiogroup")
-        for req_id in ("inspectorUnseenWrap", "inspectorQuotaWrap", "ownerTrainerAdvancedDetails", "ownerCartesiaCacheBadge", "stageAudioSourceBadge", "mainPlayerEngineBadge"):
+        for req_id in (
+            "inspectorUnseenWrap",
+            "inspectorQuotaWrap",
+            "inspectorDspModeBadge",
+            "inspectorChirpVoiceBadge",
+            "inspectorSpeakingRateBadge",
+            "inspectorChunkCountBadge",
+            "ownerTrainerAdvancedDetails",
+            "ownerCartesiaCacheBadge",
+            "stageAudioSourceBadge",
+            "mainPlayerEngineBadge",
+        ):
             self.assertIn(req_id, cp.attrs, f"{req_id} missing from index.html")
+
+    def test_27_chirp3_hd_quality_clean_text_rate_single_pass_dsp_and_telemetry(self):
+        """
+        Phase 2 Chirp 3: HD Quality Proof:
+          1) Receives clean original text (never Edge-TTS respellings / mehfil_pack hacks),
+          2) audioConfig omits pitch, requests LINEAR16, clamps speakingRate in [0.90, 0.96] (poem) / [0.95, 1.00] (story),
+          3) Synthesizes multi-line 4-line shayari in 1 coherent API call (never chopped line-by-line),
+          4) Bypasses edge-tts pitch-shift, heavy EQ & loudnorm (dsp_mode == 'clean_hd_normalize_only'),
+          5) Maps Kavya/Jay/Dhruv/Kabir warmly & maps ur-PK to ur-IN-Chirp3-HD-* without unsupported customPronunciations,
+          6) Surfaces Owner-only chirp_voice, speaking_rate, dsp_mode, chunk_count & bumps chirp_studio_v2 cache key.
+        """
+        import base64
+        import io as _io
+        from backend.voice_registry import resolve_cloud_voice_mapping
+
+        # Verify warm narrator mappings & ur-PK -> ur-IN normalization
+        self.assertEqual(resolve_cloud_voice_mapping("jay-poetic-ai")["google_voice_name"], "hi-IN-Chirp3-HD-Charon")
+        self.assertEqual(resolve_cloud_voice_mapping("dhruv-indian-narrator")["google_voice_name"], "hi-IN-Chirp3-HD-Enceladus")
+        self.assertEqual(resolve_cloud_voice_mapping("veena-kavya")["google_voice_name"], "hi-IN-Chirp3-HD-Aoede")
+        kabir_map = resolve_cloud_voice_mapping("kabir-dramatic-narrator")
+        self.assertEqual(kabir_map["google_language_code"], "ur-IN")
+        self.assertEqual(kabir_map["google_voice_name"], "ur-IN-Chirp3-HD-Orus")
+        ur_pk_map = resolve_cloud_voice_mapping("ur-PK-AsadNeural")
+        self.assertEqual(ur_pk_map["google_language_code"], "ur-IN")
+        self.assertTrue(ur_pk_map["google_voice_name"].startswith("ur-IN-Chirp3-HD-"))
+
+        # Verify cache key bumps cleanly via chirp_studio_v2
+        self.assertEqual(self.r2_cache.CHIRP_PIPELINE_VERSION, "chirp_studio_v2")
+        k_chirp = self.r2_cache.build_audio_cache_key("master", voice_id="hi-IN-MadhurNeural", engine="google-chirp3-hd", text="महफ़िल में शाम।")
+        k_edge = self.r2_cache.build_audio_cache_key("master", voice_id="hi-IN-MadhurNeural", engine="edge-tts", text="महफ़िल में शाम।")
+        self.assertNotEqual(k_chirp[2], k_edge[2])
+
+        # Build authentic RIFF LINEAR16 WAV payload for Google mock
+        wav_buf = _io.BytesIO()
+        _tone(500, sr=24000).export(wav_buf, format="wav")
+        b64_wav = base64.b64encode(wav_buf.getvalue()).decode("ascii")
+        recorded_posts: list[dict] = []
+
+        class _MockGoogleChirpClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, headers=None, json=None, content=None):
+                recorded_posts.append({"url": url, "json": json})
+                # Verify markup fallback when multi-stanza hits 400 once
+                if json and "markup" in (json.get("input") or {}) and len(recorded_posts) == 1 and "FALLBACK_TEST" in json["input"]["markup"]:
+                    return SimpleNamespace(status_code=400, text="markup unsupported test", json=lambda: {})
+                return SimpleNamespace(status_code=200, text="", json=lambda: {"audioContent": b64_wav})
+
+        poem_4_lines = (
+            "महफ़िल में ख़ामोशी की बात है।\n"
+            "दिल में दर्द-ए-ग़ज़ल आज फिर सजी है।\n"
+            "शहर की राहों में तन्हाई बोलती है।\n"
+            "वक़्त के साये में यादें बसी हैं।"
+        )
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            out_dir = Path(td) / "out"
+            exp_dir = Path(td) / "exp"
+            out_dir.mkdir()
+            exp_dir.mkdir()
+            owner = self._owner_session()
+            viewer = self._non_owner_session("4040")
+
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.app_main, "EXPORTS_DIR", exp_dir))
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "EXPORTS_DIR", exp_dir))
+            stack.enter_context(patch.object(self.app_main, "require_owner", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=owner))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+            stack.enter_context(patch("backend.services.owner_settings_vault.get_runtime_tts_config", return_value={"google_api_key": "g-clean-key"}))
+            stack.enter_context(patch("backend.quota_guard.can_spend", return_value=True))
+            stack.enter_context(patch("backend.quota_guard.record_usage", return_value=120))
+            stack.enter_context(patch("httpx.AsyncClient", _MockGoogleChirpClient))
+
+            # Save Edge-TTS respelling overrides — Chirp MUST keep clean original text!
+            self.pron_store.save_store_entry(word="महफ़िल", locale="hi-IN", respelling="मेह्फ़िल", sync_overlay=False)
+            self.pron_store.save_store_entry(word="ghazal", locale="en-IN", respelling="guh-zul", sync_overlay=False)
+
+            client = TestClient(self.app_main.app)
+            # Edge-TTS pitch-shift & loudnorm DSP MUST NEVER be called when mastering Chirp 3: HD!
+            with (
+                patch.object(self.tts_engine, "apply_universal_crisp_warmth_dsp", side_effect=AssertionError("Edge/Crisp DSP must be bypassed for Chirp 3 HD!")),
+                patch.object(self.tts_engine, "loudnorm_speech_to_lufs", side_effect=AssertionError("loudnorm pumping must be bypassed for Chirp 3 HD!")),
+            ):
+                resp = client.post(
+                    "/api/recite",
+                    json={
+                        "script": poem_4_lines,
+                        "voice": "jay-poetic-ai",
+                        "pitch_hz": -4,
+                        "speed": 0.96,
+                        "engine_override": "chirp3_hd",
+                        "soundscape_id": "none",
+                        "add_ambient": False,
+                    },
+                )
+                self.assertEqual(resp.status_code, 200, resp.text)
+                body = resp.json()
+
+                # 1) Single coherent call (NOT 4 line-by-line calls!)
+                self.assertEqual(len(recorded_posts), 1)
+                sent_payload = recorded_posts[0]["json"]
+                sent_text = (sent_payload.get("input") or {}).get("text") or ""
+                # 2) Clean original text received by Chirp (NO Edge-TTS 'मेह्फ़िल', 'शेहर', 'दर्दे' hacks!)
+                self.assertIn("महफ़िल", sent_text)
+                self.assertIn("शहर", sent_text)
+                self.assertIn("दर्द-ए-ग़ज़ल", sent_text)
+                self.assertNotIn("मेह्फ़िल", sent_text)
+                self.assertNotIn("शेहर", sent_text)
+                # 3) audioConfig omits pitch, uses LINEAR16, clamps speakingRate in [0.90, 0.96] for poem
+                ac = sent_payload["audioConfig"]
+                self.assertNotIn("pitch", ac)
+                self.assertEqual(ac["audioEncoding"], "LINEAR16")
+                self.assertGreaterEqual(ac["speakingRate"], 0.90)
+                self.assertLessEqual(ac["speakingRate"], 0.96)
+                self.assertEqual(sent_payload["voice"]["name"], "hi-IN-Chirp3-HD-Charon")
+
+                # 4) Owner telemetry fields populated accurately
+                self.assertEqual(body["engine_used"], "chirp3_hd")
+                self.assertEqual(body["dsp_mode"], "clean_hd_normalize_only")
+                self.assertEqual(body["chirp_voice"], "hi-IN-Chirp3-HD-Charon")
+                self.assertEqual(body["chunk_count"], 1)
+                self.assertGreaterEqual(body["speaking_rate"], 0.90)
+                self.assertLessEqual(body["speaking_rate"], 0.96)
+                self.assertIn("महफ़िल", body["spoken_text_sent"])
+
+                # 5) English/Hinglish poem with Edge respelling also keeps clean original text & Story rate in [0.95, 1.00]
+                recorded_posts.clear()
+                r_story = client.post(
+                    "/api/recite",
+                    json={
+                        "script": "The quiet ghazal lingered across the courtyard as the evening wind carried old stories into the mist and nobody spoke another word until dawn arrived.",
+                        "voice": "en-IN-PrabhatNeural",
+                        "content_mode": "story",
+                        "engine_override": "chirp3_hd",
+                        "soundscape_id": "none",
+                        "add_ambient": False,
+                    },
+                )
+                self.assertEqual(r_story.status_code, 200, r_story.text)
+                st_json = recorded_posts[0]["json"]
+                st_txt = (st_json.get("input") or {}).get("text") or ""
+                self.assertIn("ghazal", st_txt)
+                self.assertNotIn("guh-zul", st_txt)
+                self.assertGreaterEqual(st_json["audioConfig"]["speakingRate"], 0.95)
+                self.assertLessEqual(st_json["audioConfig"]["speakingRate"], 1.00)
+
+                # 6) ur-PK voice maps to ur-IN-Chirp3-HD-* & skips customPronunciations + multi-stanza markup fallback works
+                recorded_posts.clear()
+                asyncio.run(
+                    self.tts_engine.synthesize_google_chirp3_hd(
+                        text="خاموشی میں FALLBACK_TEST\n\nدردِ دل کی بات۔",
+                        voice_id="ur-PK-AsadNeural",
+                        content_mode="poem",
+                        poem_overrides=[{"word": "خاموشی", "ipa": "should_skip_ur"}],
+                    )
+                )
+                self.assertEqual(len(recorded_posts), 2)
+                self.assertIn("markup", recorded_posts[0]["json"]["input"])
+                self.assertIn("[pause long]", recorded_posts[0]["json"]["input"]["markup"])
+                self.assertIn("text", recorded_posts[1]["json"]["input"])
+                self.assertEqual(recorded_posts[1]["json"]["voice"]["languageCode"], "ur-IN")
+                self.assertTrue(recorded_posts[1]["json"]["voice"]["name"].startswith("ur-IN-Chirp3-HD-"))
+                self.assertNotIn("customPronunciations", recorded_posts[1]["json"]["input"])
+
+            # 7) Non-owner stays locked out (403 on Chirp) and normal Edge-TTS omits Chirp inspector fields
+            with (
+                patch.object(self.app_main, "get_session", return_value=viewer),
+                patch("backend.services.auth_guard.get_session", return_value=viewer),
+            ):
+                r403 = client.post(
+                    "/api/recite",
+                    json={"script": "दिल की बात", "engine_override": "chirp3_hd"},
+                )
+                self.assertEqual(r403.status_code, 403)
+                # Ensure Owner Inspector fields are redacted for non-owner edge-tts responses
+                with patch.object(self.tts_engine, "synthesize_phrase_edge_tts", return_value=_tone(240)):
+                    r_nv = client.post(
+                        "/api/recite",
+                        json={"script": "दिल की बात", "soundscape_id": "none", "add_ambient": False},
+                    )
+                    self.assertEqual(r_nv.status_code, 200, r_nv.text)
+                    nv_b = r_nv.json()
+                    for secret_fld in ("chirp_voice", "speaking_rate", "dsp_mode", "chunk_count", "spoken_text_sent"):
+                        self.assertNotIn(secret_fld, nv_b)
 
 
 if __name__ == "__main__":

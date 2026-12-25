@@ -37,34 +37,34 @@ _LOCAL_INDIC_CLOUD_FALLBACKS: Dict[str, Dict[str, str]] = {
 
 
 CLOUD_VOICE_MAP: Dict[str, Dict[str, str]] = {
-    # Hindi Male
+    # Hindi Male (warm, expressive narrator speakers — Charon / Orus / Enceladus)
     "jay-poetic-ai": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Charon", "azure_voice_name": "hi-IN-ArjunNeural", "edge_voice_name": "hi-IN-MadhurNeural"},
     "dhruv-indian-narrator": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Enceladus", "azure_voice_name": "hi-IN-RehaanNeural", "edge_voice_name": "hi-IN-MadhurNeural"},
-    "veena-agastya": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Algenib", "azure_voice_name": "hi-IN-MadhurNeural", "edge_voice_name": "hi-IN-MadhurNeural"},
-    "svara-hi-male": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Umbriel", "azure_voice_name": "hi-IN-AaravNeural", "edge_voice_name": "hi-IN-MadhurNeural"},
-    "hi-IN-MadhurNeural": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Achird", "azure_voice_name": "hi-IN-MadhurNeural", "edge_voice_name": "hi-IN-MadhurNeural"},
-    "arjun-clipchamp": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Fenrir", "azure_voice_name": "hi-IN-ArjunNeural", "edge_voice_name": "hi-IN-MadhurNeural"},
-    # Hindi Female
-    "veena-kavya": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Kore", "azure_voice_name": "hi-IN-KavyaNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
-    "hi-IN-SwaraNeural": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Aoede", "azure_voice_name": "hi-IN-SwaraNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
-    "meera-classical": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Achernar", "azure_voice_name": "hi-IN-AnanyaNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
-    "veena-maitri": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Despina", "azure_voice_name": "hi-IN-AnanyaNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
-    "veena-vinaya": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Achernar", "azure_voice_name": "hi-IN-SwaraNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
-    "svara-hi-female": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Kore", "azure_voice_name": "hi-IN-SwaraNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
-    # Urdu Male
-    "kabir-dramatic-narrator": {"locale": "ur-PK", "google_language_code": "ur-IN", "google_voice_name": "ur-IN-Chirp3-HD-Algenib", "azure_voice_name": "ur-PK-AsadNeural", "edge_voice_name": "ur-PK-AsadNeural"},
+    "veena-agastya": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Orus", "azure_voice_name": "hi-IN-MadhurNeural", "edge_voice_name": "hi-IN-MadhurNeural"},
+    "svara-hi-male": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Charon", "azure_voice_name": "hi-IN-AaravNeural", "edge_voice_name": "hi-IN-MadhurNeural"},
+    "hi-IN-MadhurNeural": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Orus", "azure_voice_name": "hi-IN-MadhurNeural", "edge_voice_name": "hi-IN-MadhurNeural"},
+    "arjun-clipchamp": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Enceladus", "azure_voice_name": "hi-IN-ArjunNeural", "edge_voice_name": "hi-IN-MadhurNeural"},
+    # Hindi Female (warm, lyrical narrator speakers — Aoede / Kore / Sulafat / Leda)
+    "veena-kavya": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Aoede", "azure_voice_name": "hi-IN-KavyaNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
+    "hi-IN-SwaraNeural": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Kore", "azure_voice_name": "hi-IN-SwaraNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
+    "meera-classical": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Leda", "azure_voice_name": "hi-IN-AnanyaNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
+    "veena-maitri": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Sulafat", "azure_voice_name": "hi-IN-AnanyaNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
+    "veena-vinaya": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Leda", "azure_voice_name": "hi-IN-SwaraNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
+    "svara-hi-female": {"locale": "hi-IN", "google_language_code": "hi-IN", "google_voice_name": "hi-IN-Chirp3-HD-Aoede", "azure_voice_name": "hi-IN-SwaraNeural", "edge_voice_name": "hi-IN-SwaraNeural"},
+    # Urdu Male (mapped cleanly to Google supported ur-IN-Chirp3-HD-* narrators)
+    "kabir-dramatic-narrator": {"locale": "ur-PK", "google_language_code": "ur-IN", "google_voice_name": "ur-IN-Chirp3-HD-Orus", "azure_voice_name": "ur-PK-AsadNeural", "edge_voice_name": "ur-PK-AsadNeural"},
     "ur-IN-SalmanNeural": {"locale": "ur-IN", "google_language_code": "ur-IN", "google_voice_name": "ur-IN-Chirp3-HD-Enceladus", "azure_voice_name": "ur-IN-SalmanNeural", "edge_voice_name": "ur-IN-SalmanNeural"},
-    "ur-PK-AsadNeural": {"locale": "ur-PK", "google_language_code": "ur-IN", "google_voice_name": "ur-IN-Chirp3-HD-Algenib", "azure_voice_name": "ur-PK-AsadNeural", "edge_voice_name": "ur-PK-AsadNeural"},
+    "ur-PK-AsadNeural": {"locale": "ur-PK", "google_language_code": "ur-IN", "google_voice_name": "ur-IN-Chirp3-HD-Charon", "azure_voice_name": "ur-PK-AsadNeural", "edge_voice_name": "ur-PK-AsadNeural"},
     # Urdu Female
-    "ur-IN-GulNeural": {"locale": "ur-IN", "google_language_code": "ur-IN", "google_voice_name": "ur-IN-Chirp3-HD-Despina", "azure_voice_name": "ur-IN-GulNeural", "edge_voice_name": "ur-IN-GulNeural"},
-    "ur-PK-UzmaNeural": {"locale": "ur-PK", "google_language_code": "ur-IN", "google_voice_name": "ur-IN-Chirp3-HD-Achernar", "azure_voice_name": "ur-PK-UzmaNeural", "edge_voice_name": "ur-PK-UzmaNeural"},
+    "ur-IN-GulNeural": {"locale": "ur-IN", "google_language_code": "ur-IN", "google_voice_name": "ur-IN-Chirp3-HD-Aoede", "azure_voice_name": "ur-IN-GulNeural", "edge_voice_name": "ur-IN-GulNeural"},
+    "ur-PK-UzmaNeural": {"locale": "ur-PK", "google_language_code": "ur-IN", "google_voice_name": "ur-IN-Chirp3-HD-Sulafat", "azure_voice_name": "ur-PK-UzmaNeural", "edge_voice_name": "ur-PK-UzmaNeural"},
     # Hinglish / Indian English Male & Female
     "en-IN-PrabhatNeural": {"locale": "en-IN", "google_language_code": "en-IN", "google_voice_name": "en-IN-Chirp3-HD-Charon", "azure_voice_name": "en-IN-PrabhatNeural", "edge_voice_name": "en-IN-PrabhatNeural"},
-    "en-IN-AaravNeural": {"locale": "en-IN", "google_language_code": "en-IN", "google_voice_name": "en-IN-Chirp3-HD-Achird", "azure_voice_name": "en-IN-AaravNeural", "edge_voice_name": "en-IN-PrabhatNeural"},
+    "en-IN-AaravNeural": {"locale": "en-IN", "google_language_code": "en-IN", "google_voice_name": "en-IN-Chirp3-HD-Enceladus", "azure_voice_name": "en-IN-AaravNeural", "edge_voice_name": "en-IN-PrabhatNeural"},
     "svara-en-in-male": {"locale": "en-IN", "google_language_code": "en-IN", "google_voice_name": "en-IN-Chirp3-HD-Charon", "azure_voice_name": "en-IN-PrabhatNeural", "edge_voice_name": "en-IN-PrabhatNeural"},
     "en-IN-NeerjaNeural": {"locale": "en-IN", "google_language_code": "en-IN", "google_voice_name": "en-IN-Chirp3-HD-Kore", "azure_voice_name": "en-IN-NeerjaNeural", "edge_voice_name": "en-IN-NeerjaNeural"},
-    "en-IN-AnanyaNeural": {"locale": "en-IN", "google_language_code": "en-IN", "google_voice_name": "en-IN-Chirp3-HD-Despina", "azure_voice_name": "en-IN-AnanyaNeural", "edge_voice_name": "en-IN-NeerjaExpressiveNeural"},
-    "svara-en-in-female": {"locale": "en-IN", "google_language_code": "en-IN", "google_voice_name": "en-IN-Chirp3-HD-Kore", "azure_voice_name": "en-IN-NeerjaNeural", "edge_voice_name": "en-IN-NeerjaNeural"},
+    "en-IN-AnanyaNeural": {"locale": "en-IN", "google_language_code": "en-IN", "google_voice_name": "en-IN-Chirp3-HD-Aoede", "azure_voice_name": "en-IN-AnanyaNeural", "edge_voice_name": "en-IN-NeerjaExpressiveNeural"},
+    "svara-en-in-female": {"locale": "en-IN", "google_language_code": "en-IN", "google_voice_name": "en-IN-Chirp3-HD-Aoede", "azure_voice_name": "en-IN-NeerjaNeural", "edge_voice_name": "en-IN-NeerjaNeural"},
 }
 
 
@@ -95,7 +95,7 @@ def resolve_cloud_voice_mapping(voice_id: str, voice_meta: Optional[Dict[str, An
         return {
             "locale": loc_raw or ("ur-PK" if is_female and az_f == "ur-PK-UzmaNeural" else "ur-IN"),
             "google_language_code": "ur-IN",
-            "google_voice_name": "ur-IN-Chirp3-HD-Despina" if is_female else "ur-IN-Chirp3-HD-Algenib",
+            "google_voice_name": "ur-IN-Chirp3-HD-Aoede" if is_female else "ur-IN-Chirp3-HD-Orus",
             "azure_voice_name": az_f if is_female else az_m,
             "edge_voice_name": edge_fb,
         }
@@ -106,7 +106,7 @@ def resolve_cloud_voice_mapping(voice_id: str, voice_meta: Optional[Dict[str, An
         return {
             "locale": "en-IN",
             "google_language_code": "en-IN",
-            "google_voice_name": "en-IN-Chirp3-HD-Kore" if is_female else "en-IN-Chirp3-HD-Charon",
+            "google_voice_name": "en-IN-Chirp3-HD-Aoede" if is_female else "en-IN-Chirp3-HD-Charon",
             "azure_voice_name": "en-IN-NeerjaNeural" if is_female else "en-IN-PrabhatNeural",
             "edge_voice_name": edge_fb,
         }
@@ -116,7 +116,7 @@ def resolve_cloud_voice_mapping(voice_id: str, voice_meta: Optional[Dict[str, An
     return {
         "locale": "hi-IN",
         "google_language_code": "hi-IN",
-        "google_voice_name": "hi-IN-Chirp3-HD-Kore" if is_female else "hi-IN-Chirp3-HD-Charon",
+        "google_voice_name": "hi-IN-Chirp3-HD-Aoede" if is_female else "hi-IN-Chirp3-HD-Charon",
         "azure_voice_name": "hi-IN-SwaraNeural" if is_female else "hi-IN-MadhurNeural",
         "edge_voice_name": edge_fb,
     }
