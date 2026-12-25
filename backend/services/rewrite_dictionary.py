@@ -1241,6 +1241,7 @@ def _build_tts_store_entry(
         and disp_norm.startswith(orig_norm)
     )
     orig_cands = () if is_same_script_diff_prefix else (clean_orig, strip_hindi_nuqta(clean_orig))
+    from backend.pronunciation_engine import PROTECTED_NUQTA_HOMOGRAPHS, normalize_indic_nfc
     aliases: List[str] = []
     for cand in (
         *orig_cands,
@@ -1251,8 +1252,11 @@ def _build_tts_store_entry(
         sp_en,
     ):
         ac = _nfc(cand)
-        if ac and ac != clean_disp and ac not in aliases:
-            aliases.append(ac)
+        if not ac or ac == clean_disp or ac in aliases:
+            continue
+        if normalize_indic_nfc(ac) in PROTECTED_NUQTA_HOMOGRAPHS and normalize_indic_nfc(clean_disp) != normalize_indic_nfc(ac):
+            continue
+        aliases.append(ac)
 
     return {
         "word": clean_disp,

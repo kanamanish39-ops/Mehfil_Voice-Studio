@@ -42,8 +42,8 @@ _log = logging.getLogger("mehfil.r2_audio_cache")
 # intentionally and needs a clean bucket-wide cache invalidation.
 AUDIO_CACHE_VERSION = "v3"
 # Quality & mastering version specifically for Google Chirp 3: HD & Azure F0 cache isolation
-CHIRP_PIPELINE_VERSION = "chirp_studio_v3"
-AZURE_PIPELINE_VERSION = "azure_studio_v3"
+CHIRP_PIPELINE_VERSION = "chirp_studio_v4"
+AZURE_PIPELINE_VERSION = "azure_studio_v4"
 # Isolated cache-bust version token strictly for edge-tts pronunciation & diction
 EDGE_TTS_DICTION_VERSION = "edge_ghazal_v5"
 _EDGE_TTS_ENGINE_ALIASES = {

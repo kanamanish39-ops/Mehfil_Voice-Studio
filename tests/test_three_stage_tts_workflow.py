@@ -1409,6 +1409,8 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
         self.assertGreaterEqual(counts["en"], 80)
         self.assertGreaterEqual(len(entries), 720)
 
+        import re as _re_mod
+        from backend.pronunciation_engine import PROTECTED_NUQTA_HOMOGRAPHS
         common_en_stopwords = {"in", "is", "to", "the", "and", "pal", "man", "her", "day", "can", "had", "was", "one", "our", "out", "far", "bar", "car", "sun", "gum", "hum", "ram", "jam", "dam", "log", "call"}
         seen_keys = set()
         for e in entries:
@@ -1417,9 +1419,13 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             key = (lang, w.lower() if lang in ("en", "hinglish") else w)
             self.assertNotIn(key, seen_keys, f"Duplicate entry: {key}")
             seen_keys.add(key)
+            ipa_val = str(e.get("ipa") or "").strip()
+            if ipa_val:
+                self.assertIsNone(_re_mod.search(r"[\u0300-\u036f]", ipa_val), f"Combining mark in IPA: {e}")
             if lang == "hi":
                 sp = e["spoken_hi"]
-                self.assertTrue(sp and sp != w, f"Identity/empty hi entry: {e}")
+                self.assertNotIn(w, PROTECTED_NUQTA_HOMOGRAPHS, f"Protected homograph in base hi lexicon: {w}")
+                self.assertTrue((sp and sp != w) or bool(ipa_val), f"Identity/empty hi entry without IPA: {e}")
                 self.assertNotIn("-", sp)
                 self.assertNotIn("–", sp)
                 self.assertNotIn("—", sp)
@@ -1434,6 +1440,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             elif lang in ("hinglish", "en"):
                 sp = e["spoken_en"]
                 self.assertTrue(sp and sp.lower() != w.lower(), f"Identity/empty en/hinglish entry: {e}")
+                self.assertTrue(all(t.count("-") <= 1 for t in sp.split()), f"Multi-hyphen token in pack: {e}")
                 if lang == "hinglish":
                     self.assertNotIn(w.lower(), common_en_stopwords, f"Stopword leaked into hinglish: {w}")
 
@@ -1915,9 +1922,9 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
         self.assertEqual(ur_pk_map["google_language_code"], "ur-IN")
         self.assertTrue(ur_pk_map["google_voice_name"].startswith("ur-IN-Chirp3-HD-"))
 
-        # Verify cache key bumps cleanly via chirp_studio_v3 & azure_studio_v3
-        self.assertEqual(self.r2_cache.CHIRP_PIPELINE_VERSION, "chirp_studio_v3")
-        self.assertEqual(self.r2_cache.AZURE_PIPELINE_VERSION, "azure_studio_v3")
+        # Verify cache key bumps cleanly via chirp_studio_v4 & azure_studio_v4
+        self.assertEqual(self.r2_cache.CHIRP_PIPELINE_VERSION, "chirp_studio_v4")
+        self.assertEqual(self.r2_cache.AZURE_PIPELINE_VERSION, "azure_studio_v4")
         k_chirp = self.r2_cache.build_audio_cache_key("master", voice_id="hi-IN-MadhurNeural", engine="google-chirp3-hd", text="महफ़िल में शाम।")
         k_edge = self.r2_cache.build_audio_cache_key("master", voice_id="hi-IN-MadhurNeural", engine="edge-tts", text="महफ़िल में शाम।")
         self.assertNotEqual(k_chirp[2], k_edge[2])
@@ -2019,12 +2026,15 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                 self.assertIn('<break time="460ms"/>', sent_ssml)
                 self.assertNotIn("customPronunciations", sent_payload.get("input") or {})
                 # 2) Chirp-safe poetic orthography applied (मेहफ़िल/शेहर/दर्दे ग़ज़ल), Edge-TTS मेह्फ़िल hack blocked, वक़्त intact!
-                self.assertIn("मेहफ़िल", sent_ssml)
-                self.assertIn("शेहर", sent_ssml)
-                self.assertIn("दर्दे ग़ज़ल", sent_ssml)
-                self.assertIn("वक़्त", sent_ssml)
-                self.assertNotIn("मेह्फ़िल", sent_ssml)
-                self.assertNotIn("वक़त", sent_ssml)
+                import re as _re_tag
+                sent_plain = _re_tag.sub(r"<[^>]+>", "", sent_ssml)
+                self.assertIn("मेहफ़िल", sent_plain)
+                self.assertIn("शेहर", sent_plain)
+                self.assertIn("दर्दे ग़ज़ल", sent_plain)
+                self.assertIn("वक़्त", sent_plain)
+                self.assertRegex(sent_ssml, r'<phoneme alphabet="ipa" ph="[^"]+">ग़ज़ल</phoneme>')
+                self.assertNotIn("मेह्फ़िल", sent_plain)
+                self.assertNotIn("वक़त", sent_plain)
                 # 3) audioConfig omits pitch, uses LINEAR16, clamps speakingRate in [0.80, 0.85] for Hindi poem
                 ac = sent_payload["audioConfig"]
                 self.assertNotIn("pitch", ac)
@@ -2278,8 +2288,8 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             self.assertIn("<prosody rate='-8%' pitch='-2%'>", ssml_sent)
             self.assertNotIn("mstts:express-as", ssml_sent)
             self.assertIn('<phoneme alphabet="ipa" ph="rətʃnɑː">रचना</phoneme>', ssml_sent)
-            self.assertIn("महफ़िल", ssml_sent)
-            self.assertNotIn("मेहफ़िल", ssml_sent)
+            self.assertIn('<phoneme alphabet="ipa" ph="mɛh.fɪl">मेहफ़िल</phoneme>', ssml_sent)
+            self.assertNotIn("मेह्फ़िल", ssml_sent)
 
             # Second request without poem_overrides verifies R2 caching (0 cloud calls on repeat)
             recorded_az.clear()
@@ -3496,8 +3506,8 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                 self.assertNotIn("<break", harv_inputs[0])
                 self.assertIn("सपना-ए-यार", harv_inputs[0])
 
-            self.assertEqual(self.r2_cache.CHIRP_PIPELINE_VERSION, "chirp_studio_v3")
-            self.assertEqual(self.r2_cache.AZURE_PIPELINE_VERSION, "azure_studio_v3")
+            self.assertEqual(self.r2_cache.CHIRP_PIPELINE_VERSION, "chirp_studio_v4")
+            self.assertEqual(self.r2_cache.AZURE_PIPELINE_VERSION, "azure_studio_v4")
             k_poetic = self.r2_cache.build_audio_cache_key("master", voice_id="hi-IN-MadhurNeural", engine="google-chirp3-hd", studio_voice_id="hi-IN-Chirp3-HD-Charon", content_format="poem", pace_bias="poetic", text="दिल की बात")
             k_slow = self.r2_cache.build_audio_cache_key("master", voice_id="hi-IN-MadhurNeural", engine="google-chirp3-hd", studio_voice_id="hi-IN-Chirp3-HD-Charon", content_format="poem", pace_bias="slow_ghazal", text="दिल की बात")
             self.assertNotEqual(k_poetic[2], k_slow[2])
@@ -3573,6 +3583,237 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             nb = r_nv.json()
             for k_sec in ("chirp_input_mode", "studio_pace_bias", "spoken_text_sent", "speaking_rate"):
                 self.assertNotIn(k_sec, nb)
+
+    def test_43_homograph_shield_ipa_clean_hinglish_urdu_matrix(self):
+        """F1-F5: Homograph shield, TTS-safe IPA, Hinglish qayamat/saza, Urdu Nastaliq & Azure/Chirp parity."""
+        import re as _re_m
+        from backend.edge_tts_diction import build_chirp_poetic_text, prepare_edge_tts_spoken_text
+        from backend.poetic_pronunciation_seed import POETIC_PRONUNCIATION_SEED
+        from backend.processor import devanagari_to_urdu_script, transliterate_to_devanagari
+        from backend.pronunciation_engine import PROTECTED_NUQTA_HOMOGRAPHS, apply_explicit_overrides_locked
+        from backend.services.auto_skill_harvester import harvest_edge_skills_from_text
+
+        # 1) Seed IPA & mehfil pack contain ZERO combining diacritics [\u0300-\u036f]
+        for entry in POETIC_PRONUNCIATION_SEED:
+            ipa = str(entry.get("ipa") or "").strip()
+            if ipa:
+                self.assertIsNone(_re_m.search(r"[\u0300-\u036f]", ipa), f"Bad combining IPA in seed: {entry}")
+
+        # 2) Homograph shield: saving सज़ा never rewrites सजा, across Edge/Chirp/AutoHarvester
+        owner_saza = [{"word": "सज़ा", "spoken_hi": "स ज़ा", "ipa": "sə.zɑː", "source": "owner"}]
+        sample_hi = "सजा दो घर और सज़ा भी सुनाओ; राज न खोलो, ग़ज़ल सुनाओ और कयामत न लाओ"
+        edge_out, _ = prepare_edge_tts_spoken_text(
+            sample_hi,
+            voice="hi-IN-MadhurNeural",
+            voice_meta={"id": "hi-IN-MadhurNeural", "locale": "hi-IN"},
+            lexicon_entries=owner_saza,
+        )
+        self.assertIn("सजा दो घर", edge_out)
+        self.assertIn("स ज़ा भी", edge_out)
+        self.assertIn("राज न खोलो", edge_out)
+        self.assertIn("क़यामत", edge_out)
+
+        chirp_out, chirp_ipa, _ = build_chirp_poetic_text(
+            "सजा दो घर, सज़ा मिली, कयामत आई और गजल हुई",
+            locale="hi-IN",
+            voice_id="hi-IN-Chirp3-HD-Charon",
+            lexicon_entries=[],
+        )
+        self.assertIn("सजा दो घर", chirp_out)
+        self.assertIn("सज़ा मिली", chirp_out)
+        self.assertIn("क़यामत आई", chirp_out)
+        self.assertIn("ग़ज़ल हुई", chirp_out)
+        self.assertEqual(chirp_ipa.get("सज़ा"), "sə.zɑː")
+        self.assertEqual(chirp_ipa.get("क़यामत"), "qə.jɑː.mət")
+        self.assertNotIn("सजा", chirp_ipa)
+
+        # Direct lock call with सज़ा must NOT create nuqta-stripped alias for protected homograph सजा
+        locked_txt, slots, _ = apply_explicit_overrides_locked("सजा दो", voice_id="hi-IN-MadhurNeural", lexicon_entries=owner_saza)
+        self.assertEqual(locked_txt, "सजा दो")
+        self.assertEqual(slots, [])
+
+        # Harvester never harvests protected homographs even when triggered on nuqta/izafat tokens
+        harvested = harvest_edge_skills_from_text(
+            "सजा, राज, खाना, जंग, फन, जरा, गज, तेज, जमा, नक़्श-ए-पा, क़ुर्बत-ए-दिल",
+            locale="hi-IN",
+            existing_keys=set(),
+        )
+        harvest_words = {str(e.get("word") or "") for e in harvested}
+        for hp in PROTECTED_NUQTA_HOMOGRAPHS:
+            self.assertNotIn(hp, harvest_words)
+        self.assertIn("नक़्श-ए-पा", harvest_words)
+
+        # 3) Phase-0 Hinglish conversion & en-IN <= 1 hyphen per token
+        self.assertEqual(transliterate_to_devanagari("qayamat").strip(), "क़यामत")
+        self.assertEqual(transliterate_to_devanagari("qayaamat").strip(), "क़यामत")
+        self.assertEqual(transliterate_to_devanagari("saza").strip(), "सज़ा")
+        self.assertEqual(transliterate_to_devanagari("sazaa").strip(), "सज़ा")
+        self.assertEqual(transliterate_to_devanagari("saja").strip(), "सजा")
+        self.assertEqual(transliterate_to_devanagari("sajaayein").strip(), "सजाएँ")
+        self.assertEqual(transliterate_to_devanagari("sazaayein").strip(), "सज़ाएँ")
+
+        edge_en, _ = prepare_edge_tts_spoken_text(
+            "Qayamat aur sazaa",
+            voice="en-IN-PrabhatNeural",
+            voice_meta={"id": "en-IN-PrabhatNeural", "locale": "en-IN"},
+            lexicon_entries=[],
+        )
+        self.assertTrue(all(tok.count("-") <= 1 for tok in edge_en.split()), f"Unexpected multi-hyphen in en: {edge_en}")
+        self.assertNotIn("yaamut", edge_en.lower())
+
+        # 4) Urdu cross-script conversion on inflections & ur-IN / ur-PK isolation (no hi-IN IPA leak)
+        self.assertEqual(devanagari_to_urdu_script("सजा").strip(), "سجا")
+        self.assertIn(devanagari_to_urdu_script("सज़ा").strip(), ("سزا", "سَزا"))
+        self.assertEqual(devanagari_to_urdu_script("सज़ाएँ").strip(), "سزائیں")
+        self.assertNotIn("اے", devanagari_to_urdu_script("सज़ाएँ"))
+        edge_ur_saza, _ = prepare_edge_tts_spoken_text(
+            "सज़ा",
+            voice="ur-PK-AsadNeural",
+            voice_meta={"id": "ur-PK-AsadNeural", "locale": "ur-PK"},
+            lexicon_entries=[],
+        )
+        self.assertEqual(edge_ur_saza, "سَزا۔")
+        ur_q = devanagari_to_urdu_script("क़यामत").strip()
+        self.assertNotIn("قیمت", ur_q)
+        self.assertNotIn("کیامت", ur_q)
+        self.assertIn("امت", ur_q)
+
+        ur_chirp_txt, ur_chirp_ipa, _ = build_chirp_poetic_text(
+            "क़यामत की सज़ा है और घर सजा",
+            locale="ur-IN",
+            voice_id="ur-IN-Chirp3-HD-Orus",
+            lexicon_entries=[],
+        )
+        self.assertEqual(ur_chirp_ipa, {})
+        self.assertFalse(any("\u0900" <= ch <= "\u097F" for ch in ur_chirp_txt), f"Devanagari leaked to ur-IN: {ur_chirp_txt}")
+
+        ur_az_txt, ur_az_ipa, _ = build_chirp_poetic_text(
+            "क़यामत की सज़ा है",
+            locale="ur-PK",
+            voice_id="ur-PK-AsadNeural",
+            lexicon_entries=[],
+            allow_urdu_ipa=True,
+        )
+        self.assertEqual(ur_az_ipa, {})
+        self.assertFalse(any("\u0900" <= ch <= "\u097F" for ch in ur_az_txt))
+
+    def test_44_noop_save_guard_tweaks_and_fresh_harvester(self):
+        """F6 & F7: Tweak upgrades, HTTP 400 empty-IPA identity guard, Azure build_chirp_poetic_text & R2 harvest."""
+        from backend.edge_tts_diction import generate_edge_tts_spelling_tweaks
+        from backend.pronunciation_store import harvest_and_persist_auto_skills
+        import backend.services.r2_storage as r2s
+
+        # 1) Tweaks: सज़ा emits "स ज़ा" & never strips nuqta into homograph "सजा"; क़यामत emits "क़ यामत"
+        saza_tw = generate_edge_tts_spelling_tweaks("सज़ा", locale="hi-IN")
+        saza_sp = [t.get("spoken") for t in saza_tw]
+        self.assertIn("स ज़ा", saza_sp)
+        self.assertNotIn("सजा", saza_sp)
+
+        qay_tw = generate_edge_tts_spelling_tweaks("क़यामत", locale="hi-IN")
+        qay_sp = [t.get("spoken") for t in qay_tw]
+        self.assertIn("क़ यामत", qay_sp)
+
+        # 2) HTTP 400 guard on /api/dictionary/save and /api/rewrite/apply for empty-IPA identity no-ops
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=self._owner_session()))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=self._owner_session()))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch.object(r2s, "is_r2_configured", return_value=False))
+
+            client = TestClient(self.app_main.app)
+
+            r_bad_save = client.post("/api/dictionary/save", json={"word": "सजा", "locale": "hi-IN", "spoken_hi": "सजा", "ipa": ""})
+            self.assertEqual(r_bad_save.status_code, 400, r_bad_save.text)
+
+            r_bad_rw = client.post("/api/rewrite/apply", json={"word": "सजा", "display_word": "सजा", "script": "hi", "spoken_hi": "सजा", "ipa": ""})
+            self.assertEqual(r_bad_rw.status_code, 400, r_bad_rw.text)
+
+            # Valid cases pass (200): IPA-only, lock_exact=True, spell fix display_word != word
+            r_ok_ipa = client.post("/api/dictionary/save", json={"word": "ख़ामोशी", "locale": "hi-IN", "spoken_hi": "ख़ामोशी", "ipa": "xɑːmoːʃiː"})
+            self.assertEqual(r_ok_ipa.status_code, 200, r_ok_ipa.text)
+
+            r_ok_lock = client.post("/api/dictionary/save", json={"word": "सजा", "locale": "hi-IN", "spoken_hi": "सजा", "ipa": "", "lock_exact": True})
+            self.assertEqual(r_ok_lock.status_code, 200, r_ok_lock.text)
+
+            r_ok_spell = client.post("/api/rewrite/apply", json={"word": "सजा", "display_word": "सज़ा", "script": "hi", "spoken_hi": "सज़ा", "ipa": "", "promote_global": False})
+            self.assertEqual(r_ok_spell.status_code, 200, r_ok_spell.text)
+
+            # 3) Fresh R2 harvesting honors Homograph Shield and persists new valid entry cleanly
+            r2_mem: dict[str, bytes] = {}
+
+            def _fake_r2_up(data_bytes, object_key="", **kw):
+                k = str(object_key or kw.get("key") or "")
+                r2_mem[k] = bytes(data_bytes)
+                return k
+
+            with (
+                patch.object(r2s, "is_r2_configured", return_value=True),
+                patch.object(r2s, "download_media_bytes_by_key", side_effect=lambda k, **kw: r2_mem[k] if k in r2_mem else (_ for _ in ()).throw(FileNotFoundError(k))),
+                patch.object(r2s, "upload_media_bytes", side_effect=_fake_r2_up),
+            ):
+                self.pron_store.invalidate_store_memory_cache()
+                res_h = harvest_and_persist_auto_skills(
+                    "सजा और राज में रक़्स-ए-बिस्मिल और चाक-ए-जिगर",
+                    locale="hi-IN",
+                    is_owner=True,
+                )
+                learned_keys = set(res_h.get("newly_learned_words") or [])
+                self.assertNotIn("सजा", learned_keys)
+                self.assertNotIn("राज", learned_keys)
+                self.assertIn("रक़्स-ए-बिस्मिल", learned_keys)
+                self.assertIn("dict/custom/auto_learned_lexicon.json", r2_mem)
+                persisted = json.loads(r2_mem["dict/custom/auto_learned_lexicon.json"].decode("utf-8"))
+                persisted_raw = persisted.get("entries") or []
+                persisted_words = (
+                    {str(e.get("word") or "") for e in persisted_raw if isinstance(e, dict)}
+                    if isinstance(persisted_raw, list)
+                    else {str((v or {}).get("word") or k) for k, v in persisted_raw.items()}
+                )
+                self.assertNotIn("सजा", persisted_words)
+                self.assertNotIn("राज", persisted_words)
+                self.assertIn("रक़्स-ए-बिस्मिल", persisted_words)
+
+        # 4) Verify Azure F0 Devanagari -> Urdu conversion & clean SSML end-to-end
+        recorded_az_f5: list[str] = []
+        az_pcm = io.BytesIO()
+        _tone(220, sr=24000).export(az_pcm, format="wav")
+        az_bytes = az_pcm.getvalue()
+
+        class _AzCapture:
+            def __init__(self, *a, **kw):
+                pass
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *a):
+                return False
+            async def post(self, url, headers=None, content=None, **kw):
+                ssml = content.decode("utf-8") if isinstance(content, (bytes, bytearray)) else str(content)
+                recorded_az_f5.append(ssml)
+                resp = type("_R", (), {"status_code": 200, "content": az_bytes, "text": "OK"})()
+                return resp
+
+        with (
+            patch.object(self.tts_engine, "get_azure_speech_credentials", return_value=("k", "centralindia")),
+            patch("backend.quota_guard.can_spend", return_value=True),
+            patch("backend.quota_guard.record_usage"),
+            patch("httpx.AsyncClient", _AzCapture),
+        ):
+            _, _, used_v = asyncio.run(
+                self.tts_engine.synthesize_azure_f0(
+                    text="क़यामत की सज़ा",
+                    voice_id="ur-PK-AsadNeural",
+                    rate_str="-6%",
+                    pitch_str="-1%",
+                )
+            )
+            self.assertEqual(used_v, "ur-PK-AsadNeural")
+            self.assertEqual(len(recorded_az_f5), 1)
+            self.assertFalse(any("\u0900" <= ch <= "\u097F" for ch in recorded_az_f5[0]), recorded_az_f5[0])
+            self.assertNotIn('ph="sə.zɑː"', recorded_az_f5[0])
 
 
 if __name__ == "__main__":

@@ -1448,42 +1448,55 @@ def _compute_spoken_inspector_fields(
             return
 
         if is_cloud_paid:
-            from backend.pronunciation_store import apply_store_for_provider
-            from backend.tts_engine import build_chirp_clean_text
+            from backend.tts_engine import build_chirp_clean_text, build_chirp_poetic_text
 
             clean_src = source_script or "\n".join(
                 str(u.get("text") or "").strip()
                 for u in seq_units
                 if u.get("type") == "phrase" and str(u.get("text") or "").strip()
             )
-            cloud_clean = build_chirp_clean_text(clean_src, units=seq_units)
+            cloud_clean = build_chirp_clean_text(clean_src, units=seq_units) or clean_src.strip()
             if not cloud_clean:
                 return
-            prov_key = "azure"
             cmap_u = resolve_cloud_voice_mapping(eff_vid, eff_meta)
-            c_loc = str(cmap_u.get("locale") or "hi-IN")
-            st_res = apply_store_for_provider(
+            az_v_name = str(cmap_u.get("azure_voice_name") or eff_vid or "")
+            c_loc = str(
+                cmap_u.get("locale")
+                or (
+                    "ur-PK"
+                    if az_v_name.startswith("ur-PK")
+                    else ("ur-IN" if az_v_name.startswith("ur-") else ("en-IN" if az_v_name.startswith("en-") else "hi-IN"))
+                )
+            )
+            az_txt, _, az_rules = build_chirp_poetic_text(
                 cloud_clean,
                 locale=c_loc,
-                provider=prov_key,
-                voice_id=eff_vid,
+                voice_id=az_v_name,
                 lexicon_entries=lexicon_entries,
-                voice_meta=eff_meta,
-                include_curated_defaults=False,
                 poem_overrides=poem_overrides,
-                preserve_clean_text=True,
+                voice_meta=eff_meta,
+                units=seq_units,
+                allow_urdu_ipa=True,
             )
-            spoken_lines.append(str(st_res.get("plain_text") or cloud_clean))
-            for r in st_res.get("applied_rules") or []:
+            spoken_lines.append(str(az_txt or cloud_clean))
+            for r in az_rules or []:
                 src_raw = str(r.get("source") or "base")
                 short_src = (
                     "poem"
-                    if src_raw == "poem_override"
-                    else ("owner" if ("owner" in src_raw or "learned" in src_raw or "per_voice" in src_raw) else "base")
+                    if src_raw in ("poem", "poem_override")
+                    else (
+                        "auto_learned"
+                        if src_raw == "auto_learned"
+                        else (
+                            "mehfil_pack"
+                            if src_raw == "mehfil_pack"
+                            else ("owner" if ("owner" in src_raw or "learned" in src_raw or "per_voice" in src_raw) else "base")
+                        )
+                    )
                 )
                 raw_events.append({
-                    "from": str(r.get("display") or ""),
-                    "to": str(r.get("spoken") or ""),
+                    "from": str(r.get("from") or r.get("display") or ""),
+                    "to": str(r.get("to") or r.get("spoken") or ""),
                     "source": short_src,
                 })
             return
@@ -3046,6 +3059,51 @@ async def api_rewrite_resolve_capped(
         raise HTTPException(status_code=502, detail=redact_sensitive_text(exc), headers=NO_STORE_HEADERS)
 
 
+def _raise_if_empty_ipa_identity_noop(
+    *,
+    word: str,
+    display_word: str = "",
+    target_lang: str = "hi",
+    respelling: str = "",
+    spoken_hi: str = "",
+    spoken_ur: str = "",
+    spoken_en: str = "",
+    ipa: str = "",
+    lock_exact: bool = False,
+) -> None:
+    """Rejects accidental empty-IPA identity no-op saves (`HTTP 400`) unless `lock_exact=True`."""
+    if bool(lock_exact) or str(ipa or "").strip():
+        return
+    from backend.pronunciation_engine import normalize_indic_nfc
+
+    w_norm = normalize_indic_nfc(word or "").strip().casefold()
+    d_norm = normalize_indic_nfc(display_word or "").strip().casefold()
+    tl = str(target_lang or "hi").strip().lower()
+    if tl.startswith("ur"):
+        cand = str(spoken_ur or respelling or "").strip()
+    elif tl.startswith("en") or tl == "hinglish":
+        cand = str(spoken_en or respelling or "").strip()
+    else:
+        cand = str(spoken_hi or respelling or "").strip()
+    cand_norm = normalize_indic_nfc(cand).strip().casefold()
+    has_any_spoken = any(
+        str(x or "").strip()
+        for x in (respelling, spoken_hi, spoken_ur, spoken_en)
+    )
+    if not has_any_spoken:
+        raise HTTPException(
+            status_code=400,
+            detail="Pronunciation override requires a changed phonetic spelling or valid IPA.",
+            headers=NO_STORE_HEADERS,
+        )
+    if cand and cand_norm == w_norm and (not d_norm or d_norm == w_norm):
+        raise HTTPException(
+            status_code=400,
+            detail="Identity pronunciation override requires a changed phonetic spelling or non-empty IPA.",
+            headers=NO_STORE_HEADERS,
+        )
+
+
 @app.post("/api/rewrite/apply")
 async def api_rewrite_apply(
     request: Request,
@@ -3060,7 +3118,19 @@ async def api_rewrite_apply(
     owner_flag = bool(is_owner_session(creator))
 
     from backend.pronunciation_store import R2PersistenceError
-    from backend.services.rewrite_dictionary import apply_rewrite_entry
+    from backend.services.rewrite_dictionary import _resolve_target_lang, apply_rewrite_entry
+
+    t_lang = _resolve_target_lang(req.script or "auto", req.display_word or req.word)
+    _raise_if_empty_ipa_identity_noop(
+        word=req.word,
+        display_word=req.display_word or "",
+        target_lang=t_lang,
+        spoken_hi=req.spoken_hi or "",
+        spoken_ur=req.spoken_ur or "",
+        spoken_en=req.spoken_en or "",
+        ipa=req.ipa or "",
+        lock_exact=bool(getattr(req, "lock_exact", False)),
+    )
 
     try:
         res = await asyncio.to_thread(
@@ -3706,8 +3776,21 @@ async def api_dictionary_save(
 ):
     """Owner-only persistent save into pronunciation_store + R2 owner_overlay.json, invalidating cached audio."""
     req = await parse_model_after_auth(request, DictionarySaveRequest)
-    from backend.pronunciation_store import R2PersistenceError, save_store_entry
+    from backend.pronunciation_store import R2PersistenceError, normalize_store_locale, save_store_entry
     from backend.services.r2_audio_cache import compute_lexicon_fingerprint
+
+    norm_loc = normalize_store_locale(req.locale or "hi-IN")
+    _raise_if_empty_ipa_identity_noop(
+        word=req.word,
+        display_word=req.display_word or "",
+        target_lang=norm_loc,
+        respelling=req.respelling or "",
+        spoken_hi=req.spoken_hi or "",
+        spoken_ur=req.spoken_ur or "",
+        spoken_en=req.spoken_en or "",
+        ipa=req.ipa or "",
+        lock_exact=bool(getattr(req, "lock_exact", False)),
+    )
 
     try:
         res = await asyncio.to_thread(

@@ -26,7 +26,7 @@ from backend.edge_tts_diction import (
     normalize_devanagari_nfc,
     sanitize_edge_tts_text,
 )
-from backend.pronunciation_engine import normalize_indic_nfc
+from backend.pronunciation_engine import PROTECTED_NUQTA_HOMOGRAPHS, normalize_indic_nfc
 
 _DEV_RE = re.compile(r"[\u0900-\u097F]")
 _URDU_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
@@ -198,7 +198,7 @@ def validate_harvested_entry(entry: Any) -> bool:
             return False
         if not _has_same_retroflex_counts(word, spoken):
             return False
-        if word in _DEV_HARVEST_ALLOWLIST:
+        if word in _DEV_HARVEST_ALLOWLIST or word in PROTECTED_NUQTA_HOMOGRAPHS:
             return False
         if spoken.strip().casefold() == word.strip().casefold():
             return False
@@ -343,7 +343,7 @@ def harvest_edge_skills_from_text(
     # 2. Standalone Hindi (Devanagari) ghazal/nuqta/glide inflections
     for m in _DEV_TOKEN_RE.finditer(raw_dash):
         tok = clean_word_for_tweak_suggestions(m.group(1))
-        if not tok or tok in _DEV_HARVEST_ALLOWLIST:
+        if not tok or tok in _DEV_HARVEST_ALLOWLIST or tok in PROTECTED_NUQTA_HOMOGRAPHS:
             continue
         if re.search(r"(?:ना|ने|नी)$", tok) and len(tok) <= 6 and any(tok.startswith(p) for p in ("कह", "रह", "सह", "बह", "चाह")):
             continue

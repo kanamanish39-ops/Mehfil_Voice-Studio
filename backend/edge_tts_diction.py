@@ -31,6 +31,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from backend.hindustani_vocab_normalizer import normalize_numbers_and_symbols
 from backend.pronunciation_engine import (
     INDIC_WORD_CHAR_CLASS,
+    PROTECTED_NUQTA_HOMOGRAPHS,
     apply_explicit_overrides_locked,
     encode_pua_placeholder,
     is_chirp_safe_orthography,
@@ -111,7 +112,12 @@ _CORE_HINGLISH_SET = {
     "mehmaan", "mehman", "mehtab", "mahtab", "mehsoos", "mahsoos", "mehak",
     "mahak", "behtar", "bahtar", "tehreer", "tahrir", "tehzeeb", "tahzeeb",
     "meherban", "meharban", "ulfat", "ulfaat", "shafqat", "qismat", "kismet",
-    "qadam", "qasam", "qayamat", "haq", "haqeeqat", "fareb", "faasle", "faisla",
+    "qadam", "qasam", "qayamat", "qayaamat", "kayamat", "kayaamat",
+    "haq", "haqeeqat", "fareb", "faasle", "faisla",
+    "saza", "sazaa", "sazaayein", "sazayein", "saja", "sajaa", "sajaayein", "sajayein",
+    "zamane", "kahani", "afsana", "afsaana", "mulaqat", "mulaqaat",
+    "shikayat", "riwayat", "nazakat", "shahadat", "dastaan", "qissa", "kissa",
+    "yaqeen", "haveli", "aahista", "sawan", "sahil", "masoom", "toofan", "kagaz", "kalam",
     "mohabbat", "muhabbat", "raaz", "khwab", "khwaab", "khayal", "khayaal",
     "nigah", "nigahein", "muskaan", "muskan", "sargoshi", "dhadkan", "rooh",
     "aankhon", "aankhen", "aankh", "saansein", "chand", "chaand", "shaam",
@@ -608,6 +614,63 @@ _HINGLISH_GHAZAL_HI_MAP: Dict[str, str] = {
     "zuban": "ज़ुबाँ",
     "tanhaiyan": "तन्हाइयाँ",
     "tanhaiyaan": "तन्हाइयाँ",
+    "qayamat": "क़यामत",
+    "qayaamat": "क़यामत",
+    "kayamat": "क़यामत",
+    "kayaamat": "क़यामत",
+    "saza": "सज़ा",
+    "sazaa": "सज़ा",
+    "sazaayein": "सज़ाएँ",
+    "sazayein": "सज़ाएँ",
+    "saja": "सजा",
+    "sajaa": "सजा",
+    "sajaayein": "सजाएँ",
+    "sajayein": "सजाएँ",
+    "raj": "राज",
+    "raaj": "राज",
+    "zamane": "ज़माने",
+    "kahani": "कहानी",
+    "afsana": "अफ़साना",
+    "afsaana": "अफ़साना",
+    "mulaqat": "मुलाक़ात",
+    "mulaqaat": "मुलाक़ात",
+    "shikayat": "शिकायत",
+    "riwayat": "रिवायत",
+    "nazakat": "नज़ाकत",
+    "shararat": "शरारत",
+    "shahadat": "शहादत",
+    "qissa": "क़िस्सा",
+    "kissa": "क़िस्सा",
+    "yaqeen": "यक़ीन",
+    "yaqeenan": "यक़ीनन",
+    "haveli": "हवेली",
+    "aahista": "आहिस्ता",
+    "sahil": "साहिल",
+    "masoom": "मासूम",
+    "toofan": "तूफ़ान",
+    "khizaan": "ख़िज़ाँ",
+    "kagaz": "काग़ज़",
+    "kalam": "क़लम",
+    "chiraag": "चिराग़",
+    "sannata": "सन्नाटा",
+    "tamanna": "तमन्ना",
+    "armaan": "अरमान",
+    "muqaddar": "मुक़द्दर",
+    "guzarish": "गुज़ारिश",
+    "humsafar": "हमसफ़र",
+    "manzilein": "मंज़िलें",
+    "izhaar": "इज़हार",
+    "iqraar": "इक़रार",
+    "beparwah": "बेपरवाह",
+    "khubsurat": "ख़ूबसूरत",
+    "naazuk": "नाज़ुक",
+    "tasveer": "तस्वीर",
+    "taqdeer": "तक़दीर",
+    "sawan": "सावन",
+    "barsaat": "बरसात",
+    "gulshan": "गुलशन",
+    "chaman": "चमन",
+    "shabnam": "शबनम",
 }
 
 _HINGLISH_GHAZAL_UR_MAP: Dict[str, str] = {
@@ -646,9 +709,47 @@ _HINGLISH_GHAZAL_UR_MAP: Dict[str, str] = {
     "bazm": "بزم",
     "sukoon": "سکون",
     "mohabbat": "محبت",
+    "qayamat": "قِیامَت",
+    "qayaamat": "قِیامَت",
+    "kayamat": "قِیامَت",
+    "kayaamat": "قِیامَت",
+    "saza": "سَزا",
+    "sazaa": "سَزا",
+    "sazaayein": "سَزائیں",
+    "sazayein": "سَزائیں",
+    "saja": "سجا",
+    "sajaa": "سجا",
+    "sajaayein": "سجائیں",
+    "sajayein": "سجائیں",
+    "raaz": "راز",
+    "raaj": "راج",
+    "raj": "راج",
+    "zamane": "زمانے",
+    "kahani": "کہانی",
+    "afsana": "افسانہ",
+    "afsaana": "افسانہ",
+    "mulaqat": "ملاقات",
+    "mulaqaat": "ملاقات",
+    "shikayat": "شکایت",
+    "nazakat": "نزاکت",
+    "qissa": "قصہ",
+    "yaqeen": "یقین",
+    "haveli": "حویلی",
+    "aahista": "آہستہ",
+    "sahil": "ساحل",
+    "toofan": "طوفان",
+    "chiraag": "چراغ",
 }
 
 _DEV_GLIDED_TO_URDU: Dict[str, str] = {
+    "सज़ा": "سَزا",
+    "सज़ाएँ": "سَزائیں",
+    "सज़ाएं": "سَزائیں",
+    "सजा": "سجا",
+    "सजाएँ": "سجائیں",
+    "सजाएं": "سجائیں",
+    "क़यामत": "قِیامَت",
+    "कयामत": "قِیامَت",
     "मेहफ़िल": "محفل",
     "मेहफ़िलें": "محفلیں",
     "मेहफ़िलों": "محفلوں",
@@ -1316,6 +1417,12 @@ def sanitize_edge_tts_text(text: str, voice: str = "", *, preserve_paragraphs: b
         tokens = block.split()
         cleaned_tokens = []
         for tok in tokens:
+            norm_tok = tok.replace("–", "-").replace("—", "-")
+            if v_low.startswith("en-") and norm_tok.count("-") > 1 and re.fullmatch(r"[A-Za-z][A-Za-z\-]+", norm_tok):
+                parts = [p for p in norm_tok.split("-") if p]
+                if len(parts) >= 3:
+                    cleaned_tokens.append(" ".join(parts[:-1]) + "-" + parts[-1])
+                    continue
             t_clean = _limit_token_hyphens(tok, max_hyphens=1)
             if t_clean:
                 cleaned_tokens.append(t_clean)
@@ -1365,6 +1472,48 @@ def _shield_caps_placeholders(text: str) -> Tuple[str, List[Tuple[str, str]]]:
 
     out = _ALL_CAPS_PLACEHOLDER_RE.sub(_repl, text)
     return out, shields
+
+
+def _prepare_urdu_chirp_input(text: str) -> str:
+    """Line/paragraph-preserving Devanagari/Hinglish -> Urdu Nastaliq pre-pass for Studio ur-* voices."""
+    if not text or (not _DEV_BLOCK_RE.search(text) and not _LATIN_WORD_RE.search(text)):
+        return text
+
+    from backend.hinglish_master_vocab import MASTER_HINGLISH_VOCAB, phonetic_transliterate_word
+    from backend.phonetic_trainer import URDU_COMPILER_EXTRA
+    from backend.processor import URDU_POETIC_DICTIONARY, devanagari_to_urdu_script
+
+    # Keep URDU_POETIC_DICTIONARY + bare _DEV_GLIDED_TO_URDU clean so Step 2 aerab rules match naturally
+    ur_map = {**URDU_POETIC_DICTIONARY, **URDU_COMPILER_EXTRA}
+    for dk, dv in _DEV_GLIDED_TO_URDU.items():
+        ur_map.setdefault(dk, dv)
+    ur_re = re.compile(rf"{_DEV_PRE}(?:{'|'.join(re.escape(k) for k in sorted(ur_map.keys(), key=len, reverse=True))}){_DEV_SUF}")
+
+    def _lat_to_ur_clean(m: re.Match) -> str:
+        tok = m.group(0)
+        low = tok.lower()
+        if low in _HINGLISH_GHAZAL_UR_MAP:
+            return _UR_AERAB_RE.sub("", _HINGLISH_GHAZAL_UR_MAP[low])
+        dev = MASTER_HINGLISH_VOCAB.get(low) or phonetic_transliterate_word(low)
+        if dev in ur_map:
+            return ur_map[dev]
+        return devanagari_to_urdu_script(dev)
+
+    out_lines: List[str] = []
+    for ln in text.split("\n"):
+        if not ln.strip() or (not _DEV_BLOCK_RE.search(ln) and not _LATIN_WORD_RE.search(ln)):
+            out_lines.append(ln)
+            continue
+        buf, cap_shields = _shield_caps_placeholders(ln)
+        if _LATIN_WORD_RE.search(buf):
+            buf = re.sub(r"\b[A-Za-z]+\b", _lat_to_ur_clean, buf)
+        if _DEV_BLOCK_RE.search(buf):
+            buf = ur_re.sub(lambda m: ur_map.get(m.group(0), m.group(0)), buf)
+            if _DEV_BLOCK_RE.search(buf):
+                buf = devanagari_to_urdu_script(buf)
+        buf = _unshield_terms(buf, cap_shields)
+        out_lines.append(unicodedata.normalize("NFC", buf))
+    return "\n".join(out_lines)
 
 
 def _prepare_urdu_chirp_orthography(text: str) -> str:
@@ -1435,17 +1584,17 @@ def build_chirp_poetic_text(
     poem_overrides: Optional[Any] = None,
     voice_meta: Optional[Dict[str, Any]] = None,
     units: Optional[List[Dict[str, Any]]] = None,
+    allow_urdu_ipa: bool = False,
 ) -> Tuple[str, Dict[str, str], List[Dict[str, str]]]:
     """
     Smart Chirp-Safe Poetic Pronunciation Layer:
-      - Preserves Roman-Hinglish -> Devanagari conversion when target locale is `hi-*`
+      - Preserves Roman-Hinglish -> Devanagari conversion when target locale is `hi-*`,
+        and cleanly converts Devanagari/Hinglish -> Urdu Nastaliq when target locale is `ur-*`
         (leaving `en-*` in natural Roman script and shielding genuine English words).
-      - Keeps clean words for Owner Vault / Poem entries with valid `ipa` (emitting IPA map
-        on `hi-IN`/`en-IN`, omitted on `ur-*`).
-      - Strictly filters non-IPA overrides & lexicons via `is_chirp_safe_orthography`
-        (nuqta fixes, izafat, wao-e-atf, safe अह->एह glides, Urdu spacing only —
-        blocking Edge-TTS `ज़ख़म`/`वक़त` cluster hacks, `guh-zul`/`poy-nyunt`,
-        mid-word `ग़-ज़ल` hyphens, and single-word `ग़ ज़ल` / `ख़ा, मोशी` splits).
+      - Applies clean TTS-safe IPA (`<= 50`) in strict precedence:
+        `poem_overrides` > `owner_overlay` > `mehfil_edge_lexicon` > `poetic_pronunciation_seed`
+        (omitted for `ur-*` unless `allow_urdu_ipa=True` on native Urdu-script overrides).
+      - Strictly filters non-IPA orthography via `is_chirp_safe_orthography` (blocking Edge-TTS hacks).
       - Returns `(chirp_clean_text, ipa_map, chirp_overrides_applied)`.
     """
     raw = normalize_indic_nfc(str(text or "")).replace("\u200b", "").replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
@@ -1477,19 +1626,22 @@ def build_chirp_poetic_text(
         lang_family = "hi"
         store_loc = "hi-IN"
 
-    # Step 1: Hinglish -> Devanagari when target Chirp voice is hi-IN (preserving natural en-IN & ALL_CAPS)
+    # Step 1: Hinglish -> Devanagari on hi-IN; Devanagari/Hinglish -> Urdu Nastaliq on ur-*
     working = clean_base
     if lang_family == "hi" and _LATIN_WORD_RE.search(working):
         working, cap_shields = _shield_caps_placeholders(working)
         if _LATIN_WORD_RE.search(working):
             working = _convert_hinglish_tokens_hi(working)
         working = normalize_indic_nfc(_unshield_terms(working, cap_shields))
+    elif lang_family == "ur" and (_DEV_BLOCK_RE.search(working) or _LATIN_WORD_RE.search(working)):
+        working = _prepare_urdu_chirp_input(working)
 
     # Step 2: Collect Chirp-safe orthography & IPA rules in strict precedence
-    # Priority: poem (0.0) > owner_store (1.5) > caller lexicon (1.8) > auto_learned (2.25) > mehfil_pack (2.5)
+    # Priority: poem (0.0) > owner_store (1.5) > caller lexicon (1.8) > auto_learned (2.25) > mehfil_pack (2.5) > seed (3.0)
     rule_map: Dict[str, Dict[str, Any]] = {}
     is_lat_key = lambda k: bool(re.search(r"[A-Za-z]", k) and not _DEV_BLOCK_RE.search(k) and not _URDU_BLOCK_RE.search(k))
     pers_nuqta_re = re.compile(r"([\u0915\u0916\u0917\u091c\u092b])\u093c")
+    bad_ipa_diacritics_re = re.compile(r"[\u032a\u0361]")
 
     def _add_rule(
         key: Any,
@@ -1503,12 +1655,23 @@ def build_chirp_poetic_text(
     ) -> None:
         k = normalize_dashes_for_matching(normalize_indic_nfc(key)).strip()
         sp = normalize_indic_nfc(spoken).strip()
-        clean_ipa = "" if lang_family == "ur" else re.sub(r"[<>\r\n\"']", "", str(ipa or "")).strip().strip("/[] ")
+        raw_ipa = re.sub(r"[<>\r\n\"']", "", str(ipa or "")).strip().strip("/[] ")
+        if bad_ipa_diacritics_re.search(raw_ipa):
+            raw_ipa = ""
+        if lang_family == "ur":
+            # Skip hi-IN IPA tags on ur-* voices; allow native Urdu-script IPA ONLY for Azure when allow_urdu_ipa=True
+            clean_ipa = raw_ipa if (allow_urdu_ipa and source in ("poem", "owner") and not _DEV_BLOCK_RE.search(k)) else ""
+        else:
+            clean_ipa = raw_ipa
         if not k:
             return
-        has_ipa = bool(clean_ipa) and source in ("poem", "owner")
+        has_ipa = bool(clean_ipa) and source in ("poem", "owner", "mehfil_pack", "seed")
         if has_ipa:
-            eff_sp = sp if (sp and is_chirp_safe_orthography(k, sp, category=category)) else k
+            if source in ("poem", "owner"):
+                only_nuqta_diff = bool(sp and _DEV_BLOCK_RE.search(k) and pers_nuqta_re.sub(r"\1", sp) == pers_nuqta_re.sub(r"\1", k))
+                eff_sp = sp if only_nuqta_diff else k
+            else:
+                eff_sp = sp if (sp and is_chirp_safe_orthography(k, sp, category=category)) else k
         else:
             if not sp:
                 return
@@ -1526,12 +1689,12 @@ def build_chirp_poetic_text(
                 "source": source,
                 "priority": priority,
             }
-        # Nuqta-resilient alias for Owner/Poem Devanagari saves
+        # Nuqta-resilient alias for Owner/Poem Devanagari saves (strictly excluding homographs!)
         if source in ("poem", "owner") and _DEV_BLOCK_RE.search(k):
             alias = pers_nuqta_re.sub(r"\1", k)
-            if alias and alias != k and alias not in rule_map:
+            if alias and alias != k and alias not in PROTECTED_NUQTA_HOMOGRAPHS and alias not in rule_map:
                 if has_ipa:
-                    rule_map[alias] = {"key": alias, "spoken": k, "ipa": clean_ipa, "source": source, "priority": priority + 0.25}
+                    rule_map[alias] = {"key": alias, "spoken": eff_sp, "ipa": clean_ipa, "source": source, "priority": priority + 0.25}
                 elif is_chirp_safe_orthography(alias, eff_sp, category=category):
                     rule_map[alias] = {"key": alias, "spoken": eff_sp, "ipa": "", "source": source, "priority": priority + 0.25}
 
@@ -1601,9 +1764,33 @@ def build_chirp_poetic_text(
             pl = pe.get("lang")
             if pl != lang_family:
                 continue
-            _add_rule(pe.get("word"), pe.get(loc_field), "mehfil_pack", 2.5, category=str(pe.get("category") or ""))
+            _add_rule(
+                pe.get("word"),
+                pe.get(loc_field),
+                "mehfil_pack",
+                2.5,
+                ipa=str(pe.get("ipa") or ""),
+                category=str(pe.get("category") or ""),
+            )
     except Exception:
         pass
+
+    if lang_family == "hi":
+        try:
+            from backend.poetic_pronunciation_seed import POETIC_PRONUNCIATION_SEED
+            for sd in POETIC_PRONUNCIATION_SEED:
+                disp_hi = normalize_indic_nfc(sd.get("displayHindi") or "").strip()
+                sd_ipa = str(sd.get("ipa") or "").strip()
+                sd_cat = str(sd.get("category") or "literary_urdu_nuqta")
+                if not disp_hi or not sd_ipa:
+                    continue
+                _add_rule(disp_hi, disp_hi, "seed", 3.0, ipa=sd_ipa, category=sd_cat)
+                for wh in sd.get("wrongHindi") or ():
+                    wh_n = normalize_indic_nfc(wh).strip()
+                    if wh_n and wh_n not in PROTECTED_NUQTA_HOMOGRAPHS:
+                        _add_rule(wh_n, disp_hi, "seed", 3.0, ipa=sd_ipa, category=sd_cat)
+        except Exception:
+            pass
 
     ordered = sorted(rule_map.values(), key=lambda r: (-len(r["key"]), r["priority"]))
     placeholders: List[Tuple[str, str]] = []
@@ -1708,9 +1895,9 @@ def build_chirp_poetic_text(
     final_clean = normalize_indic_nfc(unwrap_pua_placeholders(working, placeholders)).strip()
     final_clean = re.sub(r"\n{3,}", "\n\n", final_clean)
 
-    # Filter IPA phrases strictly to those present in final_clean (capped <= 50, empty for ur-*)
+    # Filter IPA phrases strictly to those present in final_clean (capped <= 50)
     filtered_ipa: Dict[str, str] = {}
-    if lang_family != "ur" and ipa_map:
+    if (lang_family != "ur" or allow_urdu_ipa) and ipa_map:
         bnd_l = rf"(?<![{INDIC_WORD_CHAR_CLASS}])"
         bnd_r = rf"(?![{INDIC_WORD_CHAR_CLASS}])"
         for phr, ph_val in ipa_map.items():
@@ -1735,11 +1922,27 @@ def clean_word_for_tweak_suggestions(raw_word: Any) -> str:
 
 
 def _devanagari_syllable_splits(word: str) -> List[Tuple[str, str]]:
-    """Splits a single Devanagari token (>=3 aksharas) with spaces/commas only (never mid-word hyphens)."""
+    """
+    Splits Devanagari tokens with spaces/commas only (never mid-word hyphens):
+      - >= 3 aksharas with weak C+schwa onset before long vowel (e.g. क़यामत -> क़ यामत)
+      - 2-akshara words (e.g. सज़ा -> स ज़ा)
+    """
     clusters = _DEV_AKSHARA_RE.findall(word)
-    if "".join(clusters) != word or len(clusters) < 3:
+    if "".join(clusters) != word or len(clusters) < 2:
         return []
     n = len(clusters)
+    if n == 2:
+        return [
+            (f"{clusters[0]} {clusters[1]}", "Clear syllables"),
+            (f"{clusters[0]}, {clusters[1]}", "Soft pause"),
+        ]
+
+    out: List[Tuple[str, str]] = []
+    # Weak consonant+schwa initial syllable before voweled second syllable (e.g. क़यामत -> क़ यामत)
+    # Exclude nuqta U+093C so क़/ख़/ग़/ज़/फ़ still count as bare consonant+schwa onset.
+    if not re.search(r"[\u093e-\u094d\u0901-\u0903]", clusters[0]) and re.search(r"[\u093e-\u094c]", clusters[1]):
+        out.append((f"{clusters[0]} {''.join(clusters[1:])}", "Clear onset"))
+
     split_idx = 1
     if re.search(r"[\u093e-\u094c]", clusters[0]):
         split_idx = 1
@@ -1749,7 +1952,6 @@ def _devanagari_syllable_splits(word: str) -> List[Tuple[str, str]]:
         split_idx = max(1, n // 2)
     left = "".join(clusters[:split_idx])
     right = "".join(clusters[split_idx:])
-    out: List[Tuple[str, str]] = []
     if left and right:
         out.append((f"{left} {right}", "Slow split"))
         out.append((f"{left}, {right}", "Soft pause"))
@@ -1898,13 +2100,13 @@ def generate_edge_tts_spelling_tweaks(word: str, locale: str = "hi-IN") -> List[
             if eased_raw != base_cmp:
                 _add(eased_raw, "Clearer ending")
 
-            # Nuqta contrast strictly limited to Perso-Arabic letters (NEVER ड़ / ढ़)
+            # Nuqta contrast strictly limited to Perso-Arabic letters (NEVER ड़ / ढ़ and NEVER homographs!)
             nuqta_stripped = _PERSO_ARABIC_NUQTA_STRIP_RE.sub(r"\1", base_cmp)
-            if nuqta_stripped != base_cmp:
+            if nuqta_stripped != base_cmp and nuqta_stripped not in PROTECTED_NUQTA_HOMOGRAPHS:
                 _add(nuqta_stripped, "Soft nuqta")
             elif glided_word and glided_word != base_cmp:
                 glided_stripped = _PERSO_ARABIC_NUQTA_STRIP_RE.sub(r"\1", glided_word)
-                if glided_stripped != base_cmp:
+                if glided_stripped != base_cmp and glided_stripped not in PROTECTED_NUQTA_HOMOGRAPHS:
                     _add(glided_stripped, "Clear glide")
 
             # Syllable pause / slow articulation splits (base & glided)

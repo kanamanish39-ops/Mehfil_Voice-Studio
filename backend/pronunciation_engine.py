@@ -174,6 +174,31 @@ CURATED_IZAFAT_RULES: List[Dict[str, str]] = [
 
 VALID_MODES = {"nuqta", "syllable_break", "ipa", "soft_breath"}
 
+# Words whose bare un-nuqta form is a distinct common Hindi word ("decorate", "rule/secret", "food", etc.).
+# NEVER auto-nuqta them or auto-generate bare lookup aliases from Owner/Seed nuqta words.
+PROTECTED_NUQTA_HOMOGRAPHS: frozenset[str] = frozenset({
+    "सजा",
+    "सजाएं",
+    "सजाएँ",
+    "सजाना",
+    "सजाया",
+    "सजाई",
+    "सजाए",
+    "सजाते",
+    "सजाती",
+    "सजाकर",
+    "सजावट",
+    "राज",
+    "खाना",
+    "खाने",
+    "जंग",
+    "फन",
+    "जरा",
+    "गज",
+    "तेज",
+    "जमा",
+})
+
 
 def normalize_indic_nfc(text: Any) -> str:
     """
@@ -406,7 +431,7 @@ def _build_rule_table(
         )
         if k_nfc and sp_nfc and not is_blank_spoken and _is_devanagari(k_nfc) and is_owner_or_poem:
             alias_k = _PERSO_ARABIC_NUQTA_RE.sub(r"\1", k_nfc)
-            if alias_k and alias_k != k_nfc:
+            if alias_k and alias_k != k_nfc and alias_k not in PROTECTED_NUQTA_HOMOGRAPHS:
                 _register_core(
                     alias_k,
                     sp_nfc,
@@ -730,6 +755,8 @@ def _build_rule_table(
             ):
                 ck = _nfc(k)
                 if ck and ck not in seed_keys:
+                    if ck in PROTECTED_NUQTA_HOMOGRAPHS and ck != _nfc(seed.get("displayHindi", "")):
+                        continue
                     seed_keys.append(ck)
             for k in seed_keys:
                 register(
@@ -1154,6 +1181,9 @@ _CHIRP_SAFE_PACK_CATEGORIES: frozenset[str] = frozenset({
     "urdu_spacing",
     "ur_kaf_yeh_norm",
     "aerab",
+    "literary_urdu_nuqta",
+    "urdu_nuqta",
+    "phonetic_ipa",
 })
 _CHIRP_IPA_OR_XML_RE = re.compile(r"[<>\[\]ːˈˌ̪̯̩̃͡ʔʕʃʒɣŋʈɖɾɲɛɔæɪʊəɑɡ]")
 _CHIRP_INDIC_HYPHEN_RE = re.compile(

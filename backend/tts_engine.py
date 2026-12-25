@@ -211,6 +211,7 @@ def build_chirp_poetic_text(
     poem_overrides: Optional[Any] = None,
     voice_meta: Optional[Dict[str, Any]] = None,
     units: Optional[Sequence[Dict[str, Any]]] = None,
+    allow_urdu_ipa: bool = False,
 ) -> Tuple[str, Dict[str, str], List[Dict[str, str]]]:
     """Delegates to `backend.edge_tts_diction.build_chirp_poetic_text` (lazy zero-cold-start import)."""
     from backend.edge_tts_diction import build_chirp_poetic_text as _impl
@@ -222,6 +223,7 @@ def build_chirp_poetic_text(
         poem_overrides=poem_overrides,
         voice_meta=voice_meta,
         units=list(units) if units is not None else None,
+        allow_urdu_ipa=allow_urdu_ipa,
     )
 
 
@@ -648,8 +650,10 @@ async def synthesize_azure_f0(
         format-aware `<break>` cadence, and inline `<phoneme alphabet="ipa">` across `hi-IN`/`ur-PK`/`ur-IN`/`en-IN`
       - Decodes to 48 kHz mono 16-bit PCM and charges `quota_guard` ONLY on HTTP 200 valid audio.
     """
+    del include_curated_defaults  # Azure F0 routes through build_chirp_poetic_text(..., allow_urdu_ipa=True)
     from backend.processor import split_utf8_stanza_chunks
-    from backend.pronunciation_store import apply_store_for_provider
+    from backend.pronunciation_engine import INDIC_WORD_CHAR_CLASS, normalize_indic_nfc
+    from backend.pronunciation_store import _build_azure_ipa_ssml
     from backend.quota_guard import can_spend, record_usage
     from backend.voice_registry import resolve_cloud_voice_mapping
 
@@ -663,7 +667,17 @@ async def synthesize_azure_f0(
 
     clean_in = build_chirp_clean_text(text)
     source_clean = clean_in or (text or "").strip()
-    chunks = split_utf8_stanza_chunks(source_clean, max_bytes=2800)
+    az_clean, az_ipa_map, az_rules = build_chirp_poetic_text(
+        source_clean,
+        locale=az_loc,
+        voice_id=az_voice,
+        lexicon_entries=lexicon_entries,
+        poem_overrides=poem_overrides,
+        voice_meta=voice_meta,
+        allow_urdu_ipa=True,
+    )
+    az_clean = (az_clean or source_clean).strip()
+    chunks = split_utf8_stanza_chunks(az_clean, max_bytes=2800)
     if not chunks:
         raise CloudProviderFailover("azure-f0", "Empty text for Azure synthesis")
 
@@ -688,24 +702,23 @@ async def synthesize_azure_f0(
     )
     used_style: Optional[str] = "empathetic" if allow_empathetic else None
 
-    all_rules: List[Dict[str, str]] = []
+    _bnd_left = rf"(?<![{INDIC_WORD_CHAR_CLASS}])"
+    _bnd_right = rf"(?![{INDIC_WORD_CHAR_CLASS}])"
+    az_ipa_items = sorted(
+        ((normalize_indic_nfc(k), str(v)) for k, v in (az_ipa_map or {}).items() if k and v),
+        key=lambda kv: len(kv[0]),
+        reverse=True,
+    )
     decoded_chunks: List[AudioSegment] = []
     billed_chars = 0
     async with httpx.AsyncClient(timeout=_CLOUD_HTTP_TIMEOUT) as client:
         for chunk_txt in chunks:
-            store_res = apply_store_for_provider(
-                chunk_txt,
-                locale=az_loc,
-                provider="azure",
-                voice_id=az_voice,
-                lexicon_entries=lexicon_entries,
-                voice_meta=voice_meta,
-                include_curated_defaults=include_curated_defaults,
-                poem_overrides=poem_overrides,
-                preserve_clean_text=True,
-            )
-            all_rules.extend(list(store_res.get("applied_rules") or []))
-            inner_ssml = store_res.get("ssml_inner") or html.escape(chunk_txt)
+            norm_chunk = normalize_indic_nfc(chunk_txt)
+            chunk_ipa: Dict[str, str] = {}
+            for phr, ph_val in az_ipa_items:
+                if re.search(rf"{_bnd_left}{re.escape(phr)}{_bnd_right}", norm_chunk):
+                    chunk_ipa[phr] = ph_val
+            inner_ssml = _build_azure_ipa_ssml(norm_chunk, chunk_ipa)
             # Apply stanza and line breath breaks cleanly without touching inside XML tags
             inner_ssml = re.sub(r"[ \t]*\n\s*\n+[ \t]*", stanza_break, inner_ssml)
             inner_ssml = re.sub(r"[ \t]*\n+[ \t]*", line_break, inner_ssml)
@@ -774,11 +787,11 @@ async def synthesize_azure_f0(
         telemetry_out["chunk_count"] = len(chunks)
         telemetry_out["audio_encoding"] = "riff-24khz-16bit-mono-pcm"
         telemetry_out["dsp_mode"] = "clean_hd_normalize_only"
-        telemetry_out["spoken_text_sent"] = source_clean
+        telemetry_out["spoken_text_sent"] = az_clean
 
     joined = decoded_chunks[0] if len(decoded_chunks) == 1 else _join_48k_pcm_stanzas(decoded_chunks, stanza_gap_ms=420)
     cleaned = strip_dead_air_silence(joined, keep_tail_ms=90, silence_thresh=-52)
-    return cleaned, all_rules, az_voice
+    return cleaned, az_rules, az_voice
 
 
 def synthesize_phrase_azure_tts(
