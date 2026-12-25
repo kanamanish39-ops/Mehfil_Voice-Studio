@@ -503,6 +503,7 @@ class DictionarySaveRequest(BaseModel):
     ipa: Optional[str] = ""
     notes: Optional[str] = ""
     meaning: Optional[str] = ""
+    lock_exact: Optional[bool] = False
 
 
 class PacingPresetSaveRequest(BaseModel):
@@ -528,6 +529,7 @@ class RewriteApplyRequest(BaseModel):
     spoken_en: Optional[str] = ""
     meaning: Optional[str] = ""
     promote_global: Optional[bool] = None
+    lock_exact: Optional[bool] = False
 
 
 class OwnerSettingsUpdateRequest(BaseModel):
@@ -555,7 +557,10 @@ async def serve_index():
     index_file = STATIC_DIR / "index.html"
     if not index_file.exists():
         return HTMLResponse("<h1>Mehfil Voice Studio: static/index.html not found</h1>", status_code=404)
-    return FileResponse(str(index_file))
+    return FileResponse(
+        str(index_file),
+        headers={"Cache-Control": "no-cache, must-revalidate"},
+    )
 
 
 @app.get("/favicon.ico", include_in_schema=False)
@@ -1294,6 +1299,122 @@ async def api_preview_voice_post(
         tempo=target_tempo,
     )
 
+def _compute_spoken_inspector_fields(
+    *,
+    units: List[Dict[str, Any]],
+    voice_id: str,
+    lexicon_entries: Optional[List[Dict[str, Any]]] = None,
+    poem_overrides: Optional[Any] = None,
+    protected_terms: Optional[List[str]] = None,
+    engine_used: str = "edge-tts",
+    voice_meta: Optional[Dict[str, Any]] = None,
+    content_mode: str = "poem",
+    source_script: Optional[str] = None,
+    intro_story: Optional[Any] = None,
+    extra_voices: Optional[List[Dict[str, Any]]] = None,
+) -> tuple[str, List[Dict[str, str]]]:
+    """Pure-Python (<1 ms) inspector calculation for exact text sent to TTS + overrides applied."""
+    from backend.edge_tts_diction import prepare_edge_tts_spoken_text
+    from backend.pronunciation_engine import apply_pronunciation_rules
+    from backend.reader_accent import prepare_professional_reading
+    from backend.voice_registry import resolve_cloud_voice_mapping, resolve_voice_info
+
+    v_info = dict(voice_meta) if isinstance(voice_meta, dict) else resolve_voice_info(voice_id, extra_voices=extra_voices)
+    canonical_vid = str(v_info.get("id") or voice_id or "hi-IN-MadhurNeural").strip()
+    cmap = resolve_cloud_voice_mapping(canonical_vid, v_info)
+    edge_actor = str(cmap.get("edge_voice_name") or v_info.get("synthesis_voice_id") or canonical_vid)
+    resolved_cm = str(content_mode or "poem").strip().lower()
+    if resolved_cm == "auto":
+        resolved_cm = next((str(u.get("content_mode")) for u in units if u.get("content_mode")), "poem")
+
+    eng_low = str(engine_used or "edge-tts").strip().lower()
+    is_cloud_paid = eng_low in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3", "azure-f0", "azure", "azure_speech")
+
+    spoken_lines: List[str] = []
+    raw_events: List[Dict[str, str]] = []
+
+    def _eval_units(seq_units: List[Dict[str, Any]], eff_vid: str, eff_actor: str, eff_meta: Dict[str, Any], cm: str) -> None:
+        if is_cloud_paid:
+            lines = [str(u.get("text") or "").strip() for u in seq_units if u.get("type") == "phrase" and str(u.get("text") or "").strip()]
+            joined = "\n".join(lines).strip()
+            if not joined:
+                return
+            prep_ln, _ = prepare_professional_reading(joined, eff_meta, protected_terms=protected_terms)
+            spoken_lines.append(prep_ln)
+            pr_res = apply_pronunciation_rules(
+                display_text=prep_ln,
+                voice_id=eff_vid,
+                lexicon_entries=lexicon_entries,
+                provider="plain",
+                include_curated_defaults=False,
+                voice_meta=eff_meta,
+                poem_overrides=poem_overrides,
+            )
+            for r in pr_res.get("applied_rules") or []:
+                src_raw = str(r.get("source") or "base")
+                short_src = (
+                    "poem"
+                    if src_raw == "poem_override"
+                    else ("owner" if ("owner" in src_raw or "learned" in src_raw or "per_voice" in src_raw) else "base")
+                )
+                raw_events.append({
+                    "from": str(r.get("display") or ""),
+                    "to": str(r.get("spoken") or ""),
+                    "source": short_src,
+                })
+            return
+
+        for u in seq_units:
+            if u.get("type") != "phrase":
+                continue
+            pt = str(u.get("text") or "").strip()
+            if not pt:
+                continue
+            res = prepare_edge_tts_spoken_text(
+                pt,
+                voice=eff_actor,
+                voice_meta=eff_meta,
+                lexicon_entries=lexicon_entries,
+                protected_terms=protected_terms,
+                content_mode=cm,
+                is_misra_e_sani=bool(u.get("is_misra_e_sani", False)),
+                source_text=source_script,
+                poem_overrides=poem_overrides,
+                return_meta=True,
+            )
+            sp = str(res.get("spoken_text_sent") or "").strip()
+            if sp:
+                spoken_lines.append(sp)
+            for ov in res.get("overrides_applied") or []:
+                raw_events.append({
+                    "from": str(ov.get("from") or ""),
+                    "to": str(ov.get("to") or ""),
+                    "source": str(ov.get("source") or "base"),
+                })
+
+    if intro_story and getattr(intro_story, "enabled", False) and str(getattr(intro_story, "text", "") or "").strip():
+        intro_txt = str(getattr(intro_story, "text", "") or "").strip()
+        i_voice = (
+            str(getattr(intro_story, "voice_id", "") or getattr(intro_story, "intro_voice", "") or canonical_vid).strip()
+            or canonical_vid
+        )
+        i_meta = resolve_voice_info(i_voice, extra_voices=extra_voices)
+        i_cmap = resolve_cloud_voice_mapping(str(i_meta.get("id") or i_voice), i_meta)
+        i_units = parse_into_recitation_units(intro_txt, is_auto_format=False, content_mode="story")
+        _eval_units(i_units, str(i_meta.get("id") or i_voice), str(i_cmap.get("edge_voice_name") or i_voice), i_meta, "story")
+
+    _eval_units(units, canonical_vid, edge_actor, v_info, resolved_cm)
+
+    dedup_events: List[Dict[str, str]] = []
+    seen_ev = set()
+    for ev in raw_events:
+        k = (ev.get("from", ""), ev.get("to", ""), ev.get("source", ""))
+        if k not in seen_ev and (k[0] or k[1]):
+            seen_ev.add(k)
+            dedup_events.append({"from": k[0], "to": k[1], "source": k[2]})
+    return "\n".join(spoken_lines).strip(), dedup_events
+
+
 async def _build_recitation_payload(
     *,
     filename: str,
@@ -1312,6 +1433,9 @@ async def _build_recitation_payload(
     tts_engine: str = "edge-tts",
     lexicon_hash: str = "",
     pacing_preset_id: str = "default",
+    is_owner: bool = False,
+    spoken_text_sent: Optional[str] = None,
+    overrides_applied: Optional[List[Dict[str, str]]] = None,
 ) -> dict:
     ts_ms = int(time.time() * 1000)
     rt_token = ""
@@ -1334,6 +1458,11 @@ async def _build_recitation_payload(
     if (not cache_hit) and engine_used == "chirp3_hd":
         chars_billed = int(playback_meta.get("chars_billed") or 0)
 
+    safe_meta = dict(playback_meta or {})
+    if not is_owner:
+        safe_meta.pop("spoken_text_sent", None)
+        safe_meta.pop("overrides_applied", None)
+
     payload: Dict[str, Any] = {
         "success": True,
         "filename": filename,
@@ -1342,9 +1471,9 @@ async def _build_recitation_payload(
         "duration_sec": duration_sec,
         "file_size_bytes": file_size,
         "units_processed": units_count,
-        "playback_meta": playback_meta,
-        "metadata": playback_meta,
-        "rhythm_critique": playback_meta.get("rhythm_critique"),
+        "playback_meta": safe_meta,
+        "metadata": safe_meta,
+        "rhythm_critique": safe_meta.get("rhythm_critique"),
         "pronunciation_applied": applied_pron_rules,
         "cache_hit": bool(cache_hit),
         "cache_layer": cache_layer,
@@ -1354,8 +1483,15 @@ async def _build_recitation_payload(
         "lexicon_hash": lexicon_hash,
         "pacing_preset_id": pacing_preset_id or "default",
     }
-    if playback_meta.get("extracted_pacing_preset") is not None:
-        payload["extracted_pacing_preset"] = playback_meta["extracted_pacing_preset"]
+    if is_owner:
+        payload["spoken_text_sent"] = str(
+            spoken_text_sent if spoken_text_sent is not None else safe_meta.get("spoken_text_sent") or ""
+        )
+        payload["overrides_applied"] = list(
+            overrides_applied if overrides_applied is not None else safe_meta.get("overrides_applied") or []
+        )
+    if safe_meta.get("extracted_pacing_preset") is not None:
+        payload["extracted_pacing_preset"] = safe_meta["extracted_pacing_preset"]
     if len(audio_bytes) <= 1_200_000:
         payload["audio_data_url"] = "data:audio/mpeg;base64," + base64.b64encode(audio_bytes).decode("ascii")
     if r2_audio_url:
@@ -1473,7 +1609,11 @@ async def _execute_recitation(
     runtime_mode = active_tts_engine
 
     # Collect explicit override telemetry WITHOUT pre-mutating raw_script before Two-Phase placeholder locking
-    from backend.pronunciation_engine import apply_pronunciation_rules, normalize_poem_overrides
+    from backend.pronunciation_engine import (
+        apply_explicit_overrides_locked,
+        apply_pronunciation_rules,
+        normalize_poem_overrides,
+    )
     norm_poem_ov = normalize_poem_overrides(req.poem_overrides)
     pron_res = apply_pronunciation_rules(
         display_text=raw_script,
@@ -1486,14 +1626,17 @@ async def _execute_recitation(
     )
     effective_script = raw_script
     applied_pron_rules = pron_res["applied_rules"]
+    _, _, locked_ov_rules = apply_explicit_overrides_locked(
+        raw_script,
+        voice_id=unified_voice,
+        lexicon_entries=merged_lexicon,
+        voice_meta=v_meta_resolved,
+        poem_overrides=norm_poem_ov or None,
+    )
     protected_pron_terms = [
-        r["display"]
-        for r in applied_pron_rules
-        if r.get("display")
+        r["from"] for r in locked_ov_rules if r.get("from")
     ] + [
-        r["spoken"]
-        for r in applied_pron_rules
-        if r.get("spoken")
+        r["to"] for r in locked_ov_rules if r.get("to")
     ]
 
     req_content_mode = str(req.content_mode or "auto").strip().lower()
@@ -1607,6 +1750,22 @@ async def _execute_recitation(
                     response.headers["X-Mehfil-Cache"] = "HIT"
                     response.headers["X-Mehfil-Cache-Layer"] = "r2_master"
                     response.headers["X-TTS-Engine"] = f"r2-cache:{cached_engine}"
+                insp_spoken: Optional[str] = None
+                insp_ov: Optional[List[Dict[str, str]]] = None
+                if caller_is_owner:
+                    insp_spoken, insp_ov = _compute_spoken_inspector_fields(
+                        units=units,
+                        voice_id=unified_voice,
+                        lexicon_entries=merged_lexicon,
+                        poem_overrides=norm_poem_ov or None,
+                        protected_terms=protected_pron_terms,
+                        engine_used=cached_engine,
+                        voice_meta=v_meta_resolved,
+                        content_mode=req_content_mode,
+                        source_script=req.source_script,
+                        intro_story=intro_cfg if use_dual_intro else None,
+                        extra_voices=extra_custom_voices,
+                    )
                 return await _build_recitation_payload(
                     filename=cached_filename,
                     audio_bytes=cached_mp3,
@@ -1624,6 +1783,9 @@ async def _execute_recitation(
                     tts_engine=cached_engine,
                     lexicon_hash=lex_fp,
                     pacing_preset_id=eff_pacing_preset_id,
+                    is_owner=caller_is_owner,
+                    spoken_text_sent=insp_spoken,
+                    overrides_applied=insp_ov,
                 )
 
     quota_info: Optional[Dict[str, Any]] = None
@@ -1821,6 +1983,27 @@ async def _execute_recitation(
             response.headers["X-Mehfil-Cache-Layer"] = cache_layer
             response.headers["X-TTS-Engine"] = f"r2-cache:{rendered_engine}" if cache_hit else rendered_engine
 
+        insp_spoken_live: Optional[str] = None
+        insp_ov_live: Optional[List[Dict[str, str]]] = None
+        if caller_is_owner:
+            if (not cache_hit) and playback_meta.get("spoken_text_sent") is not None:
+                insp_spoken_live = str(playback_meta.get("spoken_text_sent") or "")
+                insp_ov_live = list(playback_meta.get("overrides_applied") or [])
+            else:
+                insp_spoken_live, insp_ov_live = _compute_spoken_inspector_fields(
+                    units=units,
+                    voice_id=unified_voice,
+                    lexicon_entries=merged_lexicon,
+                    poem_overrides=norm_poem_ov or None,
+                    protected_terms=protected_pron_terms,
+                    engine_used=rendered_engine,
+                    voice_meta=v_meta_resolved,
+                    content_mode=req_content_mode,
+                    source_script=req.source_script,
+                    intro_story=intro_cfg if use_dual_intro else None,
+                    extra_voices=extra_custom_voices,
+                )
+
         return await _build_recitation_payload(
             filename=filename,
             audio_bytes=audio_bytes,
@@ -1838,6 +2021,9 @@ async def _execute_recitation(
             tts_engine=rendered_engine,
             lexicon_hash=lex_fp,
             pacing_preset_id=eff_pacing_preset_id,
+            is_owner=caller_is_owner,
+            spoken_text_sent=insp_spoken_live,
+            overrides_applied=insp_ov_live,
         )
     except ValueError as ve:
         if consumed_tts_quota and creator:
@@ -2592,9 +2778,23 @@ async def api_dictionary_listen(
         if is_draft_audition:
             # Skip automatic ghazal diction completely so Owner hears the exact sanitized draft typed
             spoken_clean = sanitize_edge_tts_text(spoken_to_speak, neutral_voice) or spoken_to_speak
+            prepared_listen_spoken = spoken_clean
             tts_spoken = append_native_terminal_stop(spoken_clean, voice=neutral_voice, locale=sc)
         else:
-            tts_spoken = append_native_terminal_stop(spoken_to_speak, voice=neutral_voice, locale=sc)
+            from backend.edge_tts_diction import prepare_edge_tts_spoken_text
+            listen_povs = list(norm_poem_ov) if norm_poem_ov else []
+            if explicit_ov and not raw_draft and explicit_ov != disp_word:
+                listen_povs.insert(0, {"word": spoken_to_speak, "spoken": spoken_to_speak, "lock_exact": True})
+            listen_prep = prepare_edge_tts_spoken_text(
+                spoken_to_speak,
+                voice=neutral_voice,
+                voice_meta=v_meta or {"id": target_voice_id or neutral_voice, "locale": sc},
+                poem_overrides=listen_povs or None,
+                content_mode="word",
+                return_meta=True,
+            )
+            prepared_listen_spoken = str(listen_prep.get("spoken_text_sent") or spoken_to_speak)
+            tts_spoken = append_native_terminal_stop(prepared_listen_spoken, voice=neutral_voice, locale=sc)
 
         skip_r2_word_cache = want_bypass_cache or is_draft_audition or bool(norm_poem_ov)
         cache_key, _, cache_sha = build_audio_cache_key(
@@ -2605,7 +2805,7 @@ async def api_dictionary_listen(
             engine="edge-tts",
             tts_engine="edge-tts",
             word=clean_word,
-            spoken_override=spoken_to_speak,
+            spoken_override=prepared_listen_spoken,
             is_raw=False,
             script=sc,
             tempo=listen_tempo,
@@ -2623,7 +2823,7 @@ async def api_dictionary_listen(
                         "word": clean_word,
                         "display_word": disp_word,
                         "canonical": disp_word,
-                        "spoken_used": spoken_to_speak,
+                        "spoken_used": prepared_listen_spoken,
                         "tts_spoken": tts_spoken,
                         "spoken_text_sent": tts_spoken,
                         "spoken_hi": spoken_hi,
@@ -2645,7 +2845,7 @@ async def api_dictionary_listen(
         dsp_meta = {"locale": sc, "gender": voice_gender, "id": target_voice_id or neutral_voice}
         preview_meta: Dict[str, Any] = {}
         seg, preview_engine, preview_actor = await synthesize_short_preview_with_fallback(
-            text=spoken_clean if is_draft_audition else spoken_to_speak,
+            text=prepared_listen_spoken,
             voice_id=target_voice_id or neutral_voice,
             edge_voice=neutral_voice,
             voice_meta=v_meta or dsp_meta,
@@ -2704,7 +2904,7 @@ async def api_dictionary_listen(
                 "word": clean_word,
                 "display_word": disp_word,
                 "canonical": disp_word,
-                "spoken_used": spoken_to_speak,
+                "spoken_used": prepared_listen_spoken,
                 "tts_spoken": final_tts_spoken,
                 "spoken_text_sent": final_tts_spoken,
                 "spoken_hi": spoken_hi,
@@ -3039,6 +3239,7 @@ async def api_dictionary_save(
             ipa=req.ipa or "",
             notes=req.notes or "",
             meaning=req.meaning or "",
+            lock_exact=bool(getattr(req, "lock_exact", False)),
         )
         lex_fp = str(res.get("lexicon_hash") or await asyncio.to_thread(compute_lexicon_fingerprint))
         return JSONResponse(

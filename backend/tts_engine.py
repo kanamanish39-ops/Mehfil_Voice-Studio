@@ -1939,6 +1939,8 @@ async def synthesize_single_pass(
     render_proof_logged = False
     last_unit_was_pause = False
     punch_windows_used: set[int] = set()
+    spoken_lines_meta: List[str] = []
+    override_events_meta: List[Dict[str, str]] = []
 
     from backend.voice_profiles import get_accent_pause_multiplier
 
@@ -2112,7 +2114,7 @@ async def synthesize_single_pass(
 
             if is_edge_tts_pass:
                 from backend.edge_tts_diction import prepare_edge_tts_spoken_text
-                prepared_text, applied_fixes = prepare_edge_tts_spoken_text(
+                prep_res = prepare_edge_tts_spoken_text(
                     unit_input_text,
                     voice=actual_voice,
                     voice_meta=synth_profile_info,
@@ -2122,7 +2124,14 @@ async def synthesize_single_pass(
                     is_misra_e_sani=is_misra_e_sani,
                     source_text=hint_line or text,
                     poem_overrides=poem_overrides,
+                    return_meta=True,
                 )
+                prepared_text = str(prep_res.get("spoken_text_sent") or "")
+                applied_fixes = list(prep_res.get("applied_rules") or [])
+                if prepared_text:
+                    spoken_lines_meta.append(prepared_text)
+                if prep_res.get("overrides_applied"):
+                    override_events_meta.extend(prep_res["overrides_applied"])
             else:
                 prepared_text, applied_fixes = prepare_professional_reading(
                     unit_input_text,
@@ -2423,6 +2432,15 @@ async def synthesize_single_pass(
         pre_closer_hits = [int(p.get("ms", 0)) for p in spliced_pauses_log if p.get("type") == "pre_closer"]
         if pre_closer_hits:
             telemetry_out["pre_closer_pause_ms"] = pre_closer_hits[-1]
+        telemetry_out["spoken_text_sent"] = "\n".join(spoken_lines_meta).strip()
+        dedup_ov: List[Dict[str, str]] = []
+        seen_ov = set()
+        for ov in override_events_meta:
+            ok = (str(ov.get("from") or ""), str(ov.get("to") or ""), str(ov.get("source") or ""))
+            if ok not in seen_ov and any(ok):
+                seen_ov.add(ok)
+                dedup_ov.append({"from": ok[0], "to": ok[1], "source": ok[2]})
+        telemetry_out["overrides_applied"] = dedup_ov
     return assembled_audio, odd_segments, even_segments, all_applied_phonetics, round(phonetic_total_ms, 2)
 
 async def synthesize_shayari_pipeline(
@@ -2818,6 +2836,20 @@ async def synthesize_shayari_pipeline(
         ),
     }
     playback_meta["flow_pauses_telemetry"] = flow_telemetry
+    if actual_tts_engine == "edge-tts":
+        playback_meta["spoken_text_sent"] = str(flow_telemetry.get("spoken_text_sent") or "").strip()
+        playback_meta["overrides_applied"] = list(flow_telemetry.get("overrides_applied") or [])
+    else:
+        playback_meta["spoken_text_sent"] = (cloud_prepared_text or "").strip()
+        playback_meta["overrides_applied"] = [
+            {
+                "from": str(r.get("display") or r.get("word") or ""),
+                "to": str(r.get("spoken") or ""),
+                "source": str(r.get("source") or "base"),
+            }
+            for r in applied_phonetics
+            if r.get("display") or r.get("word") or r.get("spoken")
+        ]
 
     # De-duplicate applied phonetics
     seen_words = set()
@@ -3243,6 +3275,20 @@ async def synthesize_dual_voice_master(
     }
 
     playback_meta = dict(meta_v2)
+    intro_spoken = str(meta_v1.get("spoken_text_sent") or "").strip()
+    poem_spoken = str(meta_v2.get("spoken_text_sent") or "").strip()
+    if intro_spoken and poem_spoken:
+        playback_meta["spoken_text_sent"] = f"{intro_spoken}\n\n{poem_spoken}"
+    elif intro_spoken:
+        playback_meta["spoken_text_sent"] = intro_spoken
+    merged_dual_ov: List[Dict[str, str]] = []
+    seen_dual_ov = set()
+    for ov in list(meta_v1.get("overrides_applied") or []) + list(meta_v2.get("overrides_applied") or []):
+        ok = (str(ov.get("from") or ""), str(ov.get("to") or ""), str(ov.get("source") or ""))
+        if ok not in seen_dual_ov and any(ok):
+            seen_dual_ov.add(ok)
+            merged_dual_ov.append({"from": ok[0], "to": ok[1], "source": ok[2]})
+    playback_meta["overrides_applied"] = merged_dual_ov
     playback_meta["bgm_mixing"] = bgm_mix_meta
     playback_meta["dual_voice"] = True
     playback_meta["same_voice_dual"] = bool(v1_voice == poem_voice_key)

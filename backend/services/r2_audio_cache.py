@@ -127,6 +127,7 @@ def _normalize_lexicon_entries(entries: Optional[List[Dict[str, Any]]]) -> List[
             "spoken_en": spoken_en,
             "mode": mode,
             "softBreathAfter": breath,
+            "lock_exact": bool(item.get("lock_exact", False)),
             "perVoiceOverrides": dict(sorted(pvo.items())) if isinstance(pvo, dict) else {},
             "perVoiceModes": dict(sorted(pvm.items())) if isinstance(pvm, dict) else {},
             "perEngineOverrides": dict(sorted(peo.items())) if isinstance(peo, dict) else {},

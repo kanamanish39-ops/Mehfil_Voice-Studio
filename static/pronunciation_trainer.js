@@ -1247,6 +1247,9 @@
             }
             if (reqSeq !== activeAuditionReqSeq) return;
             meta = data;
+            if (data.lexicon_hash) {
+              window.__mehfilLexiconHash = String(data.lexicon_hash);
+            }
             const rawBytes = _base64DataUrlToUint8Array(data.audio_data_url);
             let decodedBuffer = null;
             if (audioCtx && rawBytes && typeof audioCtx.decodeAudioData === "function") {

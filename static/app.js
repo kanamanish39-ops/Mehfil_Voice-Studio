@@ -3682,6 +3682,9 @@ function applyRecitationResultToOutputs({
   if (typeof updateOwnerEngineBadge === "function") {
     updateOwnerEngineBadge(activeEng, Boolean(data.cache_hit));
   }
+  if (typeof renderOwnerSpokenInspector === "function") {
+    renderOwnerSpokenInspector(data, Boolean(window.MehfilAuthState?.isOwner));
+  }
   if (typeof renderExtractedPacingCard === "function") {
     renderExtractedPacingCard(data.extracted_pacing_preset || meta.extracted_pacing_preset || null);
   }
@@ -3725,6 +3728,13 @@ window.__mehfilPoemOverrides = window.__mehfilPoemOverrides || {};
 window.getMehfilPoemOverridesList = function getMehfilPoemOverridesList() {
   const mp = window.__mehfilPoemOverrides;
   return (mp && typeof mp === "object") ? Object.values(mp) : [];
+};
+
+window.invalidateMehfilAudioPreviewCache = function invalidateMehfilAudioPreviewCache() {
+  currentAudioUrl = "";
+  currentAudioR2Url = "";
+  cachedReelExport = { key: "", data: null };
+  if (typeof closeQuickSample === "function") closeQuickSample();
 };
 
 function getSelectedPacingPresetId() {
@@ -5581,6 +5591,66 @@ function updateOwnerEngineBadge(rawEngine, cacheHit = false) {
   }
 }
 
+function renderOwnerSpokenInspector(data, isOwner) {
+  const insp = document.getElementById("ownerSpokenInspector");
+  if (!insp) return;
+  if (!isOwner || !data || typeof data !== "object") {
+    insp.classList.add("hidden");
+    insp.removeAttribute("open");
+    return;
+  }
+  const meta = data.metadata || data.playback_meta || {};
+  const rawEng = String(data.engine_used || data.tts_engine || meta.tts_engine || "edge-tts").toLowerCase();
+  const engLabel = (rawEng.includes("google") || rawEng.includes("chirp"))
+    ? "Chirp 3: HD"
+    : (rawEng.includes("azure") ? "Azure F0" : "Edge-TTS • Free");
+  const cacheLabel = data.cache_hit ? "HIT" : "MISS";
+  const lexShort = String(data.lexicon_hash || "").slice(0, 8) || "—";
+  const ovList = Array.isArray(data.overrides_applied)
+    ? data.overrides_applied
+    : (Array.isArray(meta.overrides_applied) ? meta.overrides_applied : []);
+  const spokenSent = String(
+    data.spoken_text_sent ?? meta.spoken_text_sent ?? ""
+  ).trim();
+
+  insp.classList.remove("hidden");
+  const metaLine = document.getElementById("inspectorMetaLine");
+  if (metaLine) metaLine.textContent = `${engLabel} · Cache ${cacheLabel} · ${ovList.length} override${ovList.length === 1 ? "" : "s"}`;
+  const engBadge = document.getElementById("inspectorEngineBadge");
+  if (engBadge) engBadge.textContent = `Engine: ${engLabel}`;
+  const cacheBadge = document.getElementById("inspectorCacheBadge");
+  if (cacheBadge) cacheBadge.textContent = `Cache: ${cacheLabel}`;
+  const lexBadge = document.getElementById("inspectorLexHashBadge");
+  if (lexBadge) lexBadge.textContent = `Hash: ${lexShort}`;
+
+  const ovEl = document.getElementById("inspectorOverridesList");
+  if (ovEl) {
+    ovEl.replaceChildren();
+    if (!ovList.length) {
+      const noneChip = document.createElement("span");
+      noneChip.className = "owner-set-chip";
+      noneChip.textContent = "None";
+      ovEl.appendChild(noneChip);
+    } else {
+      ovList.forEach((ov) => {
+        if (!ov || typeof ov !== "object") return;
+        const fromW = String(ov.from || ov.word || "").trim();
+        const toW = String(ov.to || ov.spoken || "").trim();
+        const src = String(ov.source || "").trim();
+        const chip = document.createElement("span");
+        chip.className = "owner-set-chip";
+        chip.textContent = `${fromW} → ${toW}${src ? ` (${src})` : ""}`;
+        ovEl.appendChild(chip);
+      });
+    }
+  }
+
+  const pre = document.getElementById("inspectorSpokenTextPre");
+  if (pre) {
+    pre.textContent = spokenSent || "(unavailable)";
+  }
+}
+
 function syncOwnerControlsVisibility(authDetail = null) {
   const st = authDetail || window.MehfilAuthState || { isOwner: false };
   const isOwner = Boolean(st && st.isOwner);
@@ -5588,6 +5658,13 @@ function syncOwnerControlsVisibility(authDetail = null) {
   if (wrap) wrap.classList.toggle("hidden", !isOwner);
   const polishStrip = document.getElementById("ownerPolishStrip");
   if (polishStrip) polishStrip.classList.toggle("hidden", !isOwner);
+  const cartAbBtn = document.getElementById("rewriteOpenCartesiaAbBtn");
+  if (cartAbBtn && !isOwner) cartAbBtn.classList.add("hidden");
+  const insp = document.getElementById("ownerSpokenInspector");
+  if (insp && !isOwner) {
+    insp.classList.add("hidden");
+    insp.removeAttribute("open");
+  }
   if (!isOwner) {
     const pop = document.getElementById("ownerQuotaPopover");
     if (pop) pop.classList.add("hidden");
@@ -5979,10 +6056,14 @@ async function saveOwnerDictionaryFix() {
   }
   const invalidateClientCaches = () => {
     window.MehfilPronunciationEngine?.invalidateListenAudioCache?.(word);
-    currentAudioUrl = "";
-    currentAudioR2Url = "";
-    cachedReelExport = { key: "", data: null };
-    if (typeof closeQuickSample === "function") closeQuickSample();
+    if (typeof window.invalidateMehfilAudioPreviewCache === "function") {
+      window.invalidateMehfilAudioPreviewCache();
+    } else {
+      currentAudioUrl = "";
+      currentAudioR2Url = "";
+      cachedReelExport = { key: "", data: null };
+      if (typeof closeQuickSample === "function") closeQuickSample();
+    }
   };
 
   if (_ownerTrainerSaveScope === "poem") {
@@ -5994,6 +6075,9 @@ async function saveOwnerDictionaryFix() {
       ipa: locale === "ur-IN" ? "" : (ipa || prev.ipa || ""),
     };
     invalidateClientCaches();
+    try {
+      document.dispatchEvent(new CustomEvent("mehfil:dictionary-updated", { detail: { word, locale, respelling, scope: "poem" } }));
+    } catch {}
     _setOwnerTrainerStatus(`Saved "${word}" → "${respelling}" for This Poem Only. Click Recite to hear it!`);
     showFavToast(`Saved "${word}" for this poem only`, true);
     return;
@@ -6032,6 +6116,9 @@ async function saveOwnerDictionaryFix() {
       }]);
     }
     invalidateClientCaches();
+    try {
+      document.dispatchEvent(new CustomEvent("mehfil:dictionary-updated", { detail: { word, locale, respelling, lexicon_hash: window.__mehfilLexiconHash, scope: "global" } }));
+    } catch {}
     _setOwnerTrainerStatus(`Saved globally! Lexicon hash: ${String(data.lexicon_hash || "").slice(0, 8)} — Recite is ready.`);
     showFavToast(`Saved pronunciation for "${word}" (${locale})`, true);
   } catch (err) {

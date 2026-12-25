@@ -1205,10 +1205,14 @@ def _build_tts_store_entry(
     spoken_ur: str = "",
     spoken_en: str = "",
     meaning: str = "",
+    lock_exact: bool = False,
 ) -> Dict[str, Any]:
     clean_disp = clean_display_word(display_word)
     clean_orig = clean_display_word(original_word) or clean_disp
     clean_ipa = _sanitize_ipa(ipa)
+    explicit_hi = _nfc(spoken_hi)
+    explicit_ur = _nfc(spoken_ur)
+    explicit_en = _nfc(spoken_en)
     sp_hi, sp_ur, sp_en = _sanitize_spoken_triple(
         display_word=clean_disp,
         target_lang=lang,
@@ -1216,7 +1220,13 @@ def _build_tts_store_entry(
         spoken_ur=spoken_ur,
         spoken_en=spoken_en,
     )
-    eff_hi = sp_hi or clean_disp
+    if clean_ipa and not explicit_hi and sp_hi == clean_disp:
+        sp_hi = ""
+    if clean_ipa and not explicit_ur and sp_ur == clean_disp:
+        sp_ur = ""
+    if clean_ipa and not explicit_en and sp_en == clean_disp:
+        sp_en = ""
+    eff_hi = sp_hi or ("" if clean_ipa else clean_disp)
     orig_lang = _resolve_target_lang("auto", clean_orig) if clean_orig else lang
     disp_norm = normalize_lookup_key(clean_disp, lang)
     orig_norm = normalize_lookup_key(clean_orig, orig_lang)
@@ -1260,6 +1270,7 @@ def _build_tts_store_entry(
         "aliases": aliases,
         "meaning": _nfc(meaning)[:120],
         "meaning_cue": _nfc(meaning)[:120],
+        "lock_exact": bool(lock_exact),
         "perEngineOverrides": {
             "hi-IN": eff_hi,
             "ur-PK": sp_ur,
@@ -1312,6 +1323,7 @@ def apply_rewrite_entry(
     spoken_ur: str = "",
     spoken_en: str = "",
     meaning: str = "",
+    lock_exact: bool = False,
 ) -> Dict[str, Any]:
     """
     Tier 3 scoped write-back:
@@ -1339,6 +1351,7 @@ def apply_rewrite_entry(
         spoken_ur=spoken_ur,
         spoken_en=spoken_en,
         meaning=meaning,
+        lock_exact=bool(lock_exact),
     )
 
     sync_map = save_user_dictionary_sync(user_id or "local", clean_disp, entry)
@@ -1354,6 +1367,7 @@ def apply_rewrite_entry(
             "spoken_ur": entry["spoken_ur"],
             "spoken_en": entry["spoken_en"],
             "meaning": entry["meaning"],
+            "lock_exact": bool(lock_exact),
             "updated_at": entry.get("updated_at"),
         }
         try:
@@ -1381,13 +1395,14 @@ def apply_rewrite_entry(
                 save_store_entry(
                     word=key_word,
                     locale=loc_code,
-                    respelling=sp_val or key_word,
+                    respelling=sp_val,
                     ipa="" if loc_code == "ur-IN" else entry["ipa"],
                     notes=entry["meaning"],
                     spoken_hi=entry["spoken_hi"],
                     spoken_ur=entry["spoken_ur"],
                     spoken_en=entry["spoken_en"],
                     sync_overlay=False,
+                    lock_exact=bool(lock_exact),
                 )
             except Exception as exc:
                 _log.debug("Global store promote skipped (%s): %s", loc_code, redact_sensitive_text(exc))

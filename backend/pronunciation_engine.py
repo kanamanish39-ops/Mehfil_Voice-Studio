@@ -48,6 +48,7 @@ _WORD_CHAR_CLASS = INDIC_WORD_CHAR_CLASS
 _BOUNDARY_LEFT = rf"(?<![{_WORD_CHAR_CLASS}])"
 _BOUNDARY_RIGHT = rf"(?![{_WORD_CHAR_CLASS}])"
 _TRAILING_PUNCT_RE = re.compile(r"^\s*[।॥,.?!;:—–\-،؛۔؟]")
+_PERSO_ARABIC_NUQTA_RE = re.compile(r"([\u0915\u0916\u0917\u091C\u092B])\u093C")
 
 _PRECOMPOSED_NUQTA_TRANS = str.maketrans({
     "\u0958": "\u0915\u093c",  # क़
@@ -244,20 +245,24 @@ def _build_rule_table(
 
     best_by_key: Dict[str, Dict[str, Any]] = {}
 
-    def register(
+    def _register_core(
         key: str,
         spoken: str,
         source: str,
-        priority: int,
+        priority: float,
         *,
         mode: str = "nuqta",
         syllable_fallback: str = "",
         ipa: str = "",
         soft_breath_after: bool = False,
+        lock_exact: bool = False,
+        is_blank_spoken: bool = False,
     ) -> None:
         k = _nfc(key)
         sp = _nfc(spoken)
-        if not k or not sp:
+        clean_ipa_val = _nfc(ipa)
+        blank_sp = bool(is_blank_spoken) or (not sp)
+        if not k or (blank_sp and not clean_ipa_val):
             return
         lookup = k.lower() if _is_latin_only(k) else k
         prev = best_by_key.get(lookup)
@@ -269,28 +274,80 @@ def _build_rule_table(
                 "priority": priority,
                 "mode": norm_forced_mode or (mode if mode in VALID_MODES else "nuqta"),
                 "syllable_fallback": _nfc(syllable_fallback),
-                "ipa": _nfc(ipa),
+                "ipa": clean_ipa_val,
                 "soft_breath_after": bool(soft_breath_after) or (norm_forced_mode == "soft_breath") or (mode == "soft_breath"),
+                "lock_exact": bool(lock_exact),
+                "is_blank_spoken": blank_sp,
             }
+
+    def register(
+        key: str,
+        spoken: str,
+        source: str,
+        priority: float,
+        *,
+        mode: str = "nuqta",
+        syllable_fallback: str = "",
+        ipa: str = "",
+        soft_breath_after: bool = False,
+        lock_exact: bool = False,
+        is_blank_spoken: bool = False,
+    ) -> None:
+        _register_core(
+            key,
+            spoken,
+            source,
+            priority,
+            mode=mode,
+            syllable_fallback=syllable_fallback,
+            ipa=ipa,
+            soft_breath_after=soft_breath_after,
+            lock_exact=lock_exact,
+            is_blank_spoken=is_blank_spoken,
+        )
+        k_nfc = _nfc(key)
+        sp_nfc = _nfc(spoken)
+        is_owner_or_poem = (
+            source == "poem_override"
+            or source.startswith("owner_store")
+            or source in ("per_voice_override", "learned_global")
+            or source.startswith("user_engine_")
+        )
+        if k_nfc and sp_nfc and not is_blank_spoken and _is_devanagari(k_nfc) and is_owner_or_poem:
+            alias_k = _PERSO_ARABIC_NUQTA_RE.sub(r"\1", k_nfc)
+            if alias_k and alias_k != k_nfc:
+                _register_core(
+                    alias_k,
+                    sp_nfc,
+                    source,
+                    float(priority) + 0.25,
+                    mode=mode,
+                    syllable_fallback=syllable_fallback,
+                    ipa=ipa,
+                    soft_breath_after=soft_breath_after,
+                    lock_exact=lock_exact,
+                    is_blank_spoken=False,
+                )
 
     # 0: Session / request-scoped "This Poem Only" overrides (strict highest precedence)
     for po in normalize_poem_overrides(poem_overrides):
         po_word = _nfc(po.get("word") or "")
         if not po_word:
             continue
+        po_lock_exact = bool(po.get("lock_exact", False))
+        po_ipa = _nfc(po.get("ipa") or "")
         if urdu_voice:
             po_spoken = _nfc(po.get("spoken_ur") or po.get("respelling") or po.get("spoken") or po.get("spokenHindi") or "")
             if not po_spoken or _is_devanagari(po_spoken):
                 continue
         elif engine_group == "en-IN":
             po_spoken = _nfc(po.get("spoken_en") or po.get("respelling") or po.get("spoken") or po.get("hinglish") or "")
-            if not po_spoken or _is_devanagari(po_spoken) or _is_urdu_script(po_spoken):
+            if (not po_spoken and not po_ipa) or _is_devanagari(po_spoken) or _is_urdu_script(po_spoken):
                 continue
         else:
             po_spoken = _nfc(po.get("spoken_hi") or po.get("respelling") or po.get("spoken") or po.get("spokenHindi") or "")
-            if not po_spoken:
+            if not po_spoken and not po_ipa:
                 continue
-        po_ipa = _nfc(po.get("ipa") or "")
         po_keys = [po_word]
         for alt_k in (po.get("display_word"), po.get("hindi"), po.get("urdu"), po.get("hinglish")):
             ak = _nfc(alt_k)
@@ -301,9 +358,11 @@ def _build_rule_table(
                 pk,
                 po_spoken,
                 "poem_override",
-                0,
+                0.0,
                 mode="ipa" if (po_ipa and forced_mode == "ipa") else "nuqta",
                 ipa=po_ipa if not urdu_voice else "",
+                lock_exact=po_lock_exact,
+                is_blank_spoken=not bool(po_spoken),
             )
 
     # 1 & 2: User lexicon entries (higher than built-in seed defaults)
@@ -374,22 +433,24 @@ def _build_rule_table(
                         k,
                         sp,
                         "per_voice_override",
-                        1,
+                        1.0,
                         mode=eff_mode,
                         syllable_fallback=syl_fb,
                         ipa=ipa_str,
                         soft_breath_after=soft_breath,
+                        lock_exact=bool(raw_entry.get("lock_exact", False)),
                     )
                 if eff_mode == "ipa" and ipa_str and sp and sp not in keys:
                     register(
                         sp,
                         sp,
                         "per_voice_override",
-                        1,
+                        1.0,
                         mode="ipa",
                         syllable_fallback=syl_fb,
                         ipa=ipa_str,
                         soft_breath_after=soft_breath,
+                        lock_exact=bool(raw_entry.get("lock_exact", False)),
                     )
             elif engine_override:
                 for k in keys:
@@ -397,11 +458,12 @@ def _build_rule_table(
                         k,
                         engine_override,
                         f"user_engine_{engine_group}",
-                        2,
+                        2.0,
                         mode="nuqta" if eff_mode == "ipa" else eff_mode,
                         syllable_fallback=syl_fb,
                         ipa="" if urdu_voice else ipa_str,
                         soft_breath_after=soft_breath,
+                        lock_exact=bool(raw_entry.get("lock_exact", False)),
                     )
             elif global_spoken and is_user_taught:
                 for k in keys:
@@ -413,11 +475,12 @@ def _build_rule_table(
                         k,
                         global_spoken,
                         "learned_global",
-                        2,
+                        2.0,
                         mode=eff_mode,
                         syllable_fallback=syl_fb,
                         ipa=ipa_str,
                         soft_breath_after=soft_breath,
+                        lock_exact=bool(raw_entry.get("lock_exact", False)),
                     )
                 if eff_mode == "ipa" and ipa_str and global_spoken not in keys:
                     if not (urdu_voice and _is_devanagari(global_spoken) and not raw_entry.get("pronunciationTaught")):
@@ -432,7 +495,7 @@ def _build_rule_table(
                             soft_breath_after=soft_breath,
                         )
 
-    # 2.5: Persistent owner pronunciation_store (Supabase + R2 global overrides, non-mutating on data/pronunciation_fixes.json)
+    # 1.5: Persistent owner pronunciation_store (Supabase + R2 global overrides, non-mutating on data/pronunciation_fixes.json)
     try:
         from backend.pronunciation_store import load_store_entries, normalize_store_locale
         store_loc = normalize_store_locale("ur-IN" if urdu_voice else ("en-IN" if engine_group == "en-IN" else "hi-IN"))
@@ -442,35 +505,25 @@ def _build_rule_table(
                 continue
             s_word = _nfc(s_entry.get("word") or "")
             loc_field = "spoken_ur" if urdu_voice else ("spoken_en" if engine_group == "en-IN" else "spoken_hi")
-            s_resp = _nfc(s_entry.get(loc_field) or s_entry.get("respelling") or "") or s_word
+            s_resp = _nfc(s_entry.get(loc_field) or s_entry.get("respelling") or "")
             s_ipa = _nfc(s_entry.get("ipa") or "")
+            s_lock_exact = bool(s_entry.get("lock_exact", False))
             if not s_word or (not s_resp and not s_ipa):
                 continue
-            if urdu_voice and _is_devanagari(s_resp):
+            if s_resp and urdu_voice and _is_devanagari(s_resp):
                 continue
-            if engine_group == "en-IN" and (_is_devanagari(s_resp) or _is_urdu_script(s_resp)):
+            if s_resp and engine_group == "en-IN" and (_is_devanagari(s_resp) or _is_urdu_script(s_resp)):
                 continue
             register(
                 s_word,
                 s_resp,
                 f"owner_store_{store_loc}",
-                2,
+                1.5,
                 mode="ipa" if (s_ipa and forced_mode == "ipa") else "nuqta",
                 ipa=s_ipa,
+                lock_exact=s_lock_exact,
+                is_blank_spoken=not bool(s_resp),
             )
-            best_key = s_word.lower() if _is_latin_only(s_word) else s_word
-            # Ensure owner global store wins over stale client lexicon_entries (learned_global / user_engine_*)
-            if best_key in best_by_key and best_by_key[best_key]["source"] in ("learned_global", f"user_engine_{engine_group}"):
-                best_by_key[best_key] = {
-                    "key": s_word,
-                    "spoken": s_resp,
-                    "source": f"owner_store_{store_loc}",
-                    "priority": 2,
-                    "mode": norm_forced_mode or ("ipa" if (s_ipa and forced_mode == "ipa") else "nuqta"),
-                    "syllable_fallback": "",
-                    "ipa": s_ipa,
-                    "soft_breath_after": norm_forced_mode == "soft_breath",
-                }
     except Exception:
         pass
 
@@ -648,7 +701,7 @@ def apply_pronunciation_rules(
         hit = exact_map.get(matched_display) or lower_map.get(matched_display.lower())
         if hit:
             mode = hit["mode"]
-            spoken_nuqta = hit["spoken"]
+            spoken_nuqta = hit["spoken"] or matched_display
             syl_fb = hit["syllable_fallback"] or _auto_syllable_break(spoken_nuqta)
             ipa_str = hit["ipa"]
             has_trailing_punct = bool(_TRAILING_PUNCT_RE.match(normalized[end:]))
@@ -778,19 +831,48 @@ def apply_explicit_overrides_locked(
         chunks.append(raw_nfc[last_idx:start])
         hit = exact_map.get(matched_display) or lower_map.get(matched_display.lower())
         if hit:
+            if hit.get("is_blank_spoken") or not str(hit.get("spoken") or "").strip():
+                chunks.append(matched_display)
+                last_idx = end
+                continue
             spoken_val = hit["spoken"]
             if hit["mode"] == "syllable_break":
                 spoken_val = hit["syllable_fallback"] or _auto_syllable_break(spoken_val)
             has_trailing_punct = bool(_TRAILING_PUNCT_RE.match(raw_nfc[end:]))
             if hit["soft_breath_after"] and not has_trailing_punct:
                 spoken_val = f"{spoken_val},"
+            is_noop = (
+                normalize_indic_nfc(spoken_val).strip().casefold()
+                == normalize_indic_nfc(matched_display).strip().casefold()
+            )
+            if is_noop and not bool(hit.get("lock_exact")):
+                chunks.append(matched_display)
+                last_idx = end
+                continue
             ph = encode_pua_placeholder(len(placeholders))
             placeholders.append((ph, spoken_val))
             chunks.append(ph)
+            src_raw = str(hit["source"] or "")
+            short_src = (
+                "poem"
+                if src_raw == "poem_override"
+                else (
+                    "owner"
+                    if (
+                        src_raw.startswith("owner_store")
+                        or src_raw in ("per_voice_override", "learned_global")
+                        or src_raw.startswith("user_engine_")
+                    )
+                    else "base"
+                )
+            )
             applied.append({
                 "word": matched_display,
                 "spoken": spoken_val,
-                "source": hit["source"],
+                "from": matched_display,
+                "to": spoken_val,
+                "source": short_src,
+                "raw_source": src_raw,
                 "ipa": hit.get("ipa", ""),
             })
         else:

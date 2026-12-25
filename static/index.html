@@ -24,7 +24,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=20.6">
+  <link rel="stylesheet" href="/static/style.css?v=20.7">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -211,6 +211,9 @@
                 <span id="rewriteSpokenHint" class="predict-spoken-hint hidden"></span>
                 <button type="button" id="rewriteAddTtsBtn" class="predict-act-btn predict-add-tts-btn hidden" title="Save verified spoken pronunciation to your TTS Dictionary">
                   <span aria-hidden="true">＋</span><span>Add to TTS Dict</span>
+                </button>
+                <button type="button" id="rewriteOpenCartesiaAbBtn" class="predict-act-btn hidden" title="Open Cartesia Reference vs. Edge-TTS A/B Word Fixer">
+                  <span aria-hidden="true">🛠️</span><span>Open Cartesia A/B</span>
                 </button>
               </div>
             </div>
@@ -676,6 +679,28 @@
           <span id="metaSoundscape">🎼 BGM: khamoshi</span>
         </div>
       </div>
+
+      <details id="ownerSpokenInspector" class="hidden owner-spoken-inspector shrink-0">
+        <summary class="owner-inspector-summary">
+          <span>🔍 Edge-TTS Spoken Inspector</span>
+          <span id="inspectorMetaLine" class="text-[10px] text-[var(--studio-muted)]"></span>
+        </summary>
+        <div class="owner-inspector-body space-y-2 pt-2">
+          <div class="flex items-center gap-2 flex-wrap text-[11px] font-mono">
+            <span id="inspectorEngineBadge" class="owner-set-chip">Engine: —</span>
+            <span id="inspectorCacheBadge" class="owner-set-chip">Cache: —</span>
+            <span id="inspectorLexHashBadge" class="owner-set-chip">Hash: —</span>
+          </div>
+          <div class="space-y-1">
+            <span class="block text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--studio-muted)]">Overrides Applied</span>
+            <div id="inspectorOverridesList" class="flex items-center gap-1.5 flex-wrap text-[11px] font-mono"></div>
+          </div>
+          <div class="space-y-1">
+            <span class="block text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--studio-muted)]">Exact Text Sent to TTS</span>
+            <pre id="inspectorSpokenTextPre" class="owner-live-sent-readout whitespace-pre-wrap max-h-32 overflow-y-auto"></pre>
+          </div>
+        </div>
+      </details>
 
       <!-- Owner-Only Chirp 3: HD Dry-PCM Extracted Pacing Preset Card -->
       <div id="extractedPacingCard" class="hidden stage-extracted-pacing-card shrink-0">
@@ -1570,12 +1595,12 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=21.4"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=21.5"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
-  <script defer src="/static/editor_keyboard_ime.js?v=5.6"></script>
-  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.6"></script>
+  <script defer src="/static/editor_keyboard_ime.js?v=5.7"></script>
+  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.7"></script>
   <script defer fetchpriority="low" src="/static/publish_ui.js?v=5.1"></script>
 </body>
 </html>

@@ -123,6 +123,7 @@ def _normalize_store_doc(raw: Any) -> Dict[str, Dict[str, Dict[str, Any]]]:
                     "respelling": respelling,
                     "ipa": ipa,
                     "notes": notes,
+                    "lock_exact": bool(entry.get("lock_exact", False)),
                     "updated_at": ts,
                 }
     return doc
@@ -206,18 +207,29 @@ def load_store_entries(*, force_refresh: bool = False) -> Dict[str, Dict[str, Di
                             ts_ov = int(ov_rec.get("updated_at") or 0)
                             ipa_ov = _sanitize_ipa(str(ov_rec.get("ipa") or ""))
                             notes_ov = _nfc(ov_rec.get("meaning") or ov_rec.get("notes") or "")
+                            lock_ov = bool(ov_rec.get("lock_exact", False))
+                            ov_lang_low = str(ov_rec.get("lang") or "").strip().lower()
                             for loc_c, field_k in (("hi-IN", "spoken_hi"), ("ur-IN", "spoken_ur"), ("en-IN", "spoken_en")):
                                 resp_v = _nfc(ov_rec.get(field_k) or "")
                                 if not resp_v and loc_c == "hi-IN":
                                     resp_v = _nfc(ov_rec.get("spoken") or "")
-                                if resp_v:
+                                wants_ipa_only = bool(
+                                    ipa_ov
+                                    and loc_c != "ur-IN"
+                                    and (
+                                        (loc_c == "en-IN" and ov_lang_low in ("en", "hinglish"))
+                                        or (loc_c == "hi-IN" and ov_lang_low not in ("en", "hinglish", "ur"))
+                                    )
+                                )
+                                if resp_v or wants_ipa_only:
                                     k_ov = w_ov.lower() if _is_latin_only(w_ov) else w_ov
                                     overlay_doc_norm[loc_c][k_ov] = {
                                         "word": w_ov,
                                         "locale": loc_c,
-                                        "respelling": normalize_nuqtas(resp_v) if loc_c == "hi-IN" else resp_v,
+                                        "respelling": (normalize_nuqtas(resp_v) if loc_c == "hi-IN" else resp_v) if resp_v else "",
                                         "ipa": "" if loc_c == "ur-IN" else ipa_ov,
                                         "notes": notes_ov,
+                                        "lock_exact": lock_ov,
                                         "updated_at": ts_ov,
                                     }
         except FileNotFoundError:
@@ -244,6 +256,7 @@ def save_store_entry(
     display_word: str = "",
     meaning: str = "",
     sync_overlay: bool = True,
+    lock_exact: bool = False,
 ) -> Dict[str, Any]:
     """
     Saves an owner-approved pronunciation rule globally without modifying
@@ -275,9 +288,10 @@ def save_store_entry(
     entry: Dict[str, Any] = {
         "word": clean_word,
         "locale": loc,
-        "respelling": clean_resp or clean_word,
+        "respelling": clean_resp,
         "ipa": clean_ipa,
         "notes": clean_notes,
+        "lock_exact": bool(lock_exact),
         "updated_at": now_ts,
     }
     with _STORE_LOCK:
@@ -296,6 +310,7 @@ def save_store_entry(
                     "respelling": resp_v,
                     "ipa": "" if loc_c == "ur-IN" else clean_ipa,
                     "notes": clean_notes,
+                    "lock_exact": bool(lock_exact),
                     "updated_at": now_ts,
                 }
         serialized = json.dumps(doc, ensure_ascii=False, separators=(",", ":"))
@@ -356,10 +371,11 @@ def save_store_entry(
                         "lang": lang_short,
                         "ipa": "" if loc == "ur-IN" else clean_ipa,
                         "meaning": clean_notes,
-                        "spoken": eff_hi or clean_resp or clean_word,
+                        "spoken": eff_hi if eff_hi else ("" if clean_ipa else clean_word),
                         "spoken_hi": eff_hi,
                         "spoken_ur": eff_ur,
                         "spoken_en": eff_en,
+                        "lock_exact": bool(lock_exact),
                         "updated_at": now_ts,
                     })
                     ov_entries[ov_key] = merged_ov

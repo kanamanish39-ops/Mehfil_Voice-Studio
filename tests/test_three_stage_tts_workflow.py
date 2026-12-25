@@ -611,6 +611,323 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             self.assertEqual(applied["inter_sher_ms"], 1120)
             self.assertEqual(applied["rate"], "-11%")
 
+    def test_09_noop_pua_trap_regression(self):
+        """Blank/IPA-only and identity (lock_exact=False) entries must NOT emit PUA locks or block auto-diction."""
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+
+            # 1) IPA-only store entry (blank respelling)
+            save1 = self.pron_store.save_store_entry(
+                word="महफ़िल",
+                locale="hi-IN",
+                respelling="",
+                ipa="mɛɦfɪl",
+                sync_overlay=False,
+            )
+            self.assertEqual(save1["entry"]["respelling"], "")
+            locked_ipa, slots_ipa, app_ipa = self.pron_engine.apply_explicit_overrides_locked(
+                "महफ़िल सजी है",
+                voice_id="hi-IN-MadhurNeural",
+            )
+            self.assertNotIn("\uE000", locked_ipa)
+            self.assertEqual(slots_ipa, [])
+            self.assertEqual(app_ipa, [])
+            meta_ipa = self.edge_diction.prepare_edge_tts_spoken_text(
+                "महफ़िल सजी है",
+                voice="hi-IN-MadhurNeural",
+                return_meta=True,
+            )
+            self.assertTrue(meta_ipa["diction_changed"])
+            self.assertIn("मेहफ़िल", meta_ipa["spoken_text_sent"])
+
+            # 2) Identity entry (महफ़िल -> महफ़िल) with lock_exact=False
+            self.pron_store.save_store_entry(
+                word="महफ़िल",
+                locale="hi-IN",
+                respelling="महफ़िल",
+                ipa="",
+                sync_overlay=False,
+                lock_exact=False,
+            )
+            locked_id, slots_id, app_id = self.pron_engine.apply_explicit_overrides_locked(
+                "महफ़िल सजी है",
+                voice_id="hi-IN-MadhurNeural",
+            )
+            self.assertNotIn("\uE000", locked_id)
+            self.assertEqual(slots_id, [])
+            self.assertEqual(app_id, [])
+            meta_id = self.edge_diction.prepare_edge_tts_spoken_text(
+                "महफ़िल सजी है",
+                voice="hi-IN-MadhurNeural",
+                return_meta=True,
+            )
+            self.assertTrue(meta_id["diction_changed"])
+            self.assertIn("मेहफ़िल", meta_id["spoken_text_sent"])
+
+    def test_10_explicit_lock_exact_blocks_diction(self):
+        """Setting lock_exact=True on an identity override must PUA-lock it and block auto-diction."""
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+
+            self.pron_store.save_store_entry(
+                word="महफ़िल",
+                locale="hi-IN",
+                respelling="महफ़िल",
+                spoken_hi="महफ़िल",
+                sync_overlay=False,
+                lock_exact=True,
+            )
+            meta = self.edge_diction.prepare_edge_tts_spoken_text(
+                "महफ़िल में चराग़",
+                voice="hi-IN-MadhurNeural",
+                return_meta=True,
+            )
+            self.assertIn("महफ़िल", meta["spoken_text_sent"])
+            self.assertNotIn("मेहफ़िल", meta["spoken_text_sent"])
+            self.assertEqual(len(meta["overrides_applied"]), 1)
+            self.assertEqual(meta["overrides_applied"][0]["from"], "महफ़िल")
+            self.assertEqual(meta["overrides_applied"][0]["to"], "महफ़िल")
+            self.assertEqual(meta["overrides_applied"][0]["source"], "owner")
+
+    def test_11_perso_arabic_nuqta_alias_and_retroflex_safety(self):
+        """Perso-Arabic nuqta aliases match stripped Devanagari input while ड़/ढ़ remain strictly distinct."""
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+
+            self.pron_store.save_store_entry(
+                word="महफ़िल",
+                locale="hi-IN",
+                respelling="मेह्फ़िल",
+                spoken_hi="मेह्फ़िल",
+                sync_overlay=False,
+            )
+            self.pron_store.save_store_entry(
+                word="बड़ा",
+                locale="hi-IN",
+                respelling="बड़ाखास",
+                spoken_hi="बड़ाखास",
+                sync_overlay=False,
+            )
+
+            # Input "महफिल" (फ़ nuqta missing) matches saved "महफ़िल" -> "मेह्फ़िल"
+            res_nuqta = self.edge_diction.prepare_edge_tts_spoken_text(
+                "महफिल में दिल",
+                voice="hi-IN-MadhurNeural",
+                return_meta=True,
+            )
+            self.assertIn("मेह्फ़िल", res_nuqta["spoken_text_sent"])
+
+            # Input "बडा" must NOT match retroflex "बड़ा" (ड != ड़)
+            res_retro = self.edge_diction.prepare_edge_tts_spoken_text(
+                "बडा शहर है",
+                voice="hi-IN-MadhurNeural",
+                return_meta=True,
+            )
+            self.assertNotIn("बड़ाखास", res_retro["spoken_text_sent"])
+            self.assertEqual(res_retro["overrides_applied"], [])
+
+    def test_12_lexicon_hash_mutation_on_existing_value_edit(self):
+        """Updating an existing word's respelling (same key count) mutates lexicon_hash & R2 cache key."""
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+
+            res1 = self.pron_store.save_store_entry(
+                word="ख़्वाब",
+                locale="hi-IN",
+                respelling="ख़ाब",
+                spoken_hi="ख़ाब",
+                sync_overlay=False,
+            )
+            h1 = res1["lexicon_hash"]
+            k1, _, _ = self.r2_cache.build_audio_cache_key(
+                "master",
+                voice_id="hi-IN-MadhurNeural",
+                engine="edge-tts",
+                script="ख़्वाब तुम्हारा",
+                lexicon_hash=h1,
+            )
+
+            res2 = self.pron_store.save_store_entry(
+                word="ख़्वाब",
+                locale="hi-IN",
+                respelling="ख्वाब",
+                spoken_hi="ख्वाब",
+                sync_overlay=False,
+            )
+            h2 = res2["lexicon_hash"]
+            k2, _, _ = self.r2_cache.build_audio_cache_key(
+                "master",
+                voice_id="hi-IN-MadhurNeural",
+                engine="edge-tts",
+                script="ख़्वाब तुम्हारा",
+                lexicon_hash=h2,
+            )
+            self.assertNotEqual(h1, h2)
+            self.assertNotEqual(k1, k2)
+
+    def test_13_end_to_end_mocked_edge_tts_communicate_and_inspector(self):
+        """End-to-end /api/recite + /api/dictionary/listen passes saved override to edge_tts.Communicate & gates Owner Inspector."""
+        import edge_tts
+
+        client = TestClient(self.app_main.app)
+        owner = self._owner_session()
+        non_owner = self._non_owner_session()
+        communicated_calls = []
+
+        import io
+        mp3_buf = io.BytesIO()
+        _tone(260, sr=44100).export(mp3_buf, format="mp3")
+        sample_mp3_bytes = mp3_buf.getvalue()
+
+        class _FakeCommunicate:
+            def __init__(self, text, voice, **kwargs):
+                communicated_calls.append({"text": text, "voice": voice, "kwargs": kwargs})
+
+            async def stream(self):
+                yield {"type": "audio", "data": sample_mp3_bytes}
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            r2_mem = {}
+            out_dir = Path(td) / "output"
+            out_dir.mkdir(parents=True, exist_ok=True)
+
+            def _put_b(data, *, key, **kwargs):
+                r2_mem[key] = bytes(data)
+                return {"key": key, "public_https_ready": False, "url": f"https://cdn.example/{key}"}
+
+            def _get_b(key, **kwargs):
+                return r2_mem.get(key)
+
+            def _cput_b(k, b, **kwargs):
+                r2_mem[k] = bytes(b)
+                return True
+
+            def _cget_b(k):
+                return r2_mem.get(k)
+
+            def _cput_j(k, obj):
+                r2_mem[k] = json.dumps(obj).encode("utf-8")
+                return True
+
+            def _cget_j(k):
+                raw = r2_mem.get(k)
+                return json.loads(raw.decode("utf-8")) if raw else None
+
+            current_sess = [owner]
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1"}, clear=False))
+            stack.enter_context(patch.object(edge_tts, "Communicate", _FakeCommunicate))
+            stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.app_main, "require_owner", side_effect=lambda *a, **kw: owner))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", side_effect=lambda *a, **kw: current_sess[0]))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", side_effect=lambda *a, **kw: current_sess[0]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=True))
+            stack.enter_context(patch("backend.services.r2_storage.upload_media_bytes", side_effect=_put_b))
+            stack.enter_context(patch("backend.services.r2_storage.download_media_bytes_by_key", side_effect=_get_b))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_put_bytes", side_effect=_cput_b))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_get_bytes", side_effect=_cget_b))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_put_json", side_effect=_cput_j))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_get_json", side_effect=_cget_j))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+
+            # Verify no-cache header on static/index.html
+            idx_resp = client.get("/")
+            self.assertEqual(idx_resp.status_code, 200)
+            self.assertIn("no-cache", idx_resp.headers.get("cache-control", "").lower())
+            self.assertIn("must-revalidate", idx_resp.headers.get("cache-control", "").lower())
+
+            # Save Owner override: दिल -> कमल
+            save_resp = client.post(
+                "/api/dictionary/save",
+                json={"word": "दिल", "locale": "hi-IN", "spoken_hi": "कमल"},
+            )
+            self.assertEqual(save_resp.status_code, 200, save_resp.text)
+            lex_hash = save_resp.json()["lexicon_hash"]
+
+            # 1) Cache MISS recitation as Owner
+            rec_miss = client.post(
+                "/api/recite",
+                json={
+                    "script": "दिल की बात",
+                    "voice": "hi-IN-MadhurNeural",
+                    "soundscape_id": "none",
+                    "add_ambient": False,
+                    "expected_lexicon_hash": lex_hash,
+                },
+            )
+            self.assertEqual(rec_miss.status_code, 200, rec_miss.text)
+            b_miss = rec_miss.json()
+            self.assertEqual(b_miss["engine_used"], "edge-tts")
+            self.assertFalse(b_miss["cache_hit"])
+            self.assertTrue(any("कमल" in c["text"] and "दिल" not in c["text"] for c in communicated_calls))
+            self.assertIn("कमल", b_miss["spoken_text_sent"])
+            self.assertNotIn("दिल", b_miss["spoken_text_sent"])
+            self.assertEqual(b_miss["overrides_applied"], [{"from": "दिल", "to": "कमल", "source": "owner"}])
+
+            # 2) Cache HIT recitation as Owner (R2 Master Cache HIT still returns Owner Inspector fields)
+            calls_before_hit = len(communicated_calls)
+            rec_hit = client.post(
+                "/api/recite",
+                json={
+                    "script": "दिल की बात",
+                    "voice": "hi-IN-MadhurNeural",
+                    "soundscape_id": "none",
+                    "add_ambient": False,
+                    "expected_lexicon_hash": lex_hash,
+                },
+            )
+            self.assertEqual(rec_hit.status_code, 200, rec_hit.text)
+            b_hit = rec_hit.json()
+            self.assertTrue(b_hit["cache_hit"])
+            self.assertEqual(len(communicated_calls), calls_before_hit)
+            self.assertIn("कमल", b_hit["spoken_text_sent"])
+            self.assertEqual(b_hit["overrides_applied"], [{"from": "दिल", "to": "कमल", "source": "owner"}])
+
+            # 3) Single-word /api/dictionary/listen also passes overridden text "कमल"
+            communicated_calls.clear()
+            lst_resp = client.post(
+                "/api/dictionary/listen",
+                json={"word": "दिल", "script": "hindi", "voice_id": "hi-IN-MadhurNeural", "expected_lexicon_hash": lex_hash},
+            )
+            self.assertEqual(lst_resp.status_code, 200, lst_resp.text)
+            self.assertTrue(any("कमल" in c["text"] for c in communicated_calls))
+
+            # 4) Non-owner request must omit spoken_text_sent & overrides_applied everywhere
+            current_sess[0] = non_owner
+            non_owner_resp = client.post(
+                "/api/recite",
+                json={
+                    "script": "दिल की बात",
+                    "voice": "hi-IN-MadhurNeural",
+                    "soundscape_id": "none",
+                    "add_ambient": False,
+                    "expected_lexicon_hash": lex_hash,
+                },
+            )
+            self.assertEqual(non_owner_resp.status_code, 200, non_owner_resp.text)
+            b_viewer = non_owner_resp.json()
+            self.assertNotIn("spoken_text_sent", b_viewer)
+            self.assertNotIn("overrides_applied", b_viewer)
+            self.assertNotIn("spoken_text_sent", b_viewer.get("playback_meta") or {})
+            self.assertNotIn("overrides_applied", b_viewer.get("playback_meta") or {})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2428,6 +2428,17 @@
       _sameNormalizedBaseWord(aud.display_word || aud.word, ctx.word, sc);
   }
 
+  function _updateOwnerCartesiaAbButtonUi(ctx) {
+    const btn = $("rewriteOpenCartesiaAbBtn");
+    if (!btn) return;
+    const isOwner = Boolean(window.MehfilAuthState?.isOwner);
+    const hasWord = Boolean(ctx && ctx.word);
+    btn.classList.toggle("hidden", !(isOwner && hasWord));
+    if (hasWord) {
+      btn.title = `Open Cartesia vs. Edge-TTS A/B Word Fixer for "${ctx.word}"`;
+    }
+  }
+
   function _updateAddTtsButtonUi(ctx) {
     const btn = $("rewriteAddTtsBtn");
     if (!btn) return;
@@ -2464,11 +2475,18 @@
     const disp = String(display_word || word || "").trim();
     const rawWord = String(word || disp).trim();
     if (!disp) return;
-    const effHi = String(spoken_hi || disp).trim();
+    const isOwner = Boolean(window.MehfilAuthState?.isOwner);
+    const cleanIpa = String(ipa || "").trim();
+    const effHi = String(spoken_hi || (cleanIpa ? "" : disp)).trim();
+    const effUr = String(spoken_ur || "").trim();
+    const effEn = String(spoken_en || "").trim();
     _invalidateClientDictCache();
     if (window.MehfilPronunciationEngine?.invalidateListenAudioCache) {
       window.MehfilPronunciationEngine.invalidateListenAudioCache(disp);
       if (rawWord && rawWord !== disp) window.MehfilPronunciationEngine.invalidateListenAudioCache(rawWord);
+    }
+    if (typeof window.invalidateMehfilAudioPreviewCache === "function") {
+      window.invalidateMehfilAudioPreviewCache();
     }
     const nextCacheKey = `${disp.toLowerCase()}|${script}`;
     _setClientDictCache(nextCacheKey, {
@@ -2479,18 +2497,18 @@
       display_word: disp,
       meaning_cue: "",
       meaning: "",
-      ipa: String(ipa || ""),
+      ipa: cleanIpa,
       spoken_hi: effHi,
-      spoken_ur: String(spoken_ur || ""),
-      spoken_en: String(spoken_en || ""),
-      overrides: { "hi-IN": effHi, "ur-PK": String(spoken_ur || ""), "en-IN": String(spoken_en || "") },
+      spoken_ur: effUr,
+      spoken_en: effEn,
+      overrides: { "hi-IN": effHi, "ur-PK": effUr, "en-IN": effEn },
       suggestions: [{
         display_word: disp,
-        ipa: String(ipa || ""),
+        ipa: cleanIpa,
         meaning: "",
         spoken_hi: effHi,
-        spoken_ur: String(spoken_ur || ""),
-        spoken_en: String(spoken_en || ""),
+        spoken_ur: effUr,
+        spoken_en: effEn,
         source: "trained_tts",
         source_label: "Saved",
       }],
@@ -2504,26 +2522,38 @@
           word: rawWord,
           display_word: disp,
           script,
-          ipa: String(ipa || ""),
+          ipa: cleanIpa,
           spoken_hi: effHi,
-          spoken_ur: String(spoken_ur || ""),
-          spoken_en: String(spoken_en || ""),
+          spoken_ur: effUr,
+          spoken_en: effEn,
           meaning: "",
+          promote_global: isOwner,
         }),
       })
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
           if (data && data.success) {
+            if (data.lexicon_hash) {
+              window.__mehfilLexiconHash = String(data.lexicon_hash);
+            }
             if (window.MehfilPronunciationEngine?.invalidateListenAudioCache) {
               window.MehfilPronunciationEngine.invalidateListenAudioCache(disp);
               if (rawWord && rawWord !== disp) window.MehfilPronunciationEngine.invalidateListenAudioCache(rawWord);
+            }
+            if (typeof window.invalidateMehfilAudioPreviewCache === "function") {
+              window.invalidateMehfilAudioPreviewCache();
             }
             if (Array.isArray(data.lexicon_entries) && window.MehfilPronunciationEngine?.mergeSyncedEntries) {
               window.MehfilPronunciationEngine.mergeSyncedEntries(data.lexicon_entries);
             }
             if (typeof onSaved === "function") onSaved(data);
             if (typeof window.showFavToast === "function") {
-              window.showFavToast(data.message || "Saved to TTS dictionary for all voices", true);
+              window.showFavToast(
+                isOwner
+                  ? (data.message || "Saved globally — click Recite or Listen to verify")
+                  : (data.message || "Saved to your personal TTS dictionary"),
+                true
+              );
             }
           }
         })
@@ -2676,6 +2706,7 @@
       lastVerifiedAudition = null;
       _updateSpokenHintUi(null);
       _updateAddTtsButtonUi(null);
+      _updateOwnerCartesiaAbButtonUi(null);
       if (hint) {
         hint.textContent = "Click or select a word to Rewrite or listen";
         hint.classList.remove("hidden");
@@ -2709,6 +2740,7 @@
     if (actions) actions.classList.remove("hidden", "is-idle");
     _updateSpokenHintUi(ctx);
     _updateAddTtsButtonUi(ctx);
+    _updateOwnerCartesiaAbButtonUi(ctx);
     clearList();
 
     currentPredictions.forEach((cand, idx) => {
@@ -3101,6 +3133,24 @@
         spoken_en: spEn,
         onSaved: () => refreshPredictionsForEditor(currentWordCtx?.el || getActiveEditor()),
       });
+    });
+
+    $("rewriteOpenCartesiaAbBtn")?.addEventListener("mousedown", (e) => e.preventDefault());
+    $("rewriteOpenCartesiaAbBtn")?.addEventListener("click", () => {
+      if (!window.MehfilAuthState?.isOwner) return;
+      const word = String(currentWordCtx?.word || "").trim();
+      if (typeof window.openOwnerPronTrainer === "function") {
+        window.openOwnerPronTrainer(word);
+      }
+    });
+
+    document.addEventListener("mehfil:authchange", () => {
+      _updateOwnerCartesiaAbButtonUi(currentWordCtx);
+    });
+
+    document.addEventListener("mehfil:dictionary-updated", () => {
+      _invalidateClientDictCache();
+      refreshPredictionsForEditor(currentWordCtx?.el || getActiveEditor());
     });
 
     document.addEventListener("mehfil:audition-played", (ev) => {

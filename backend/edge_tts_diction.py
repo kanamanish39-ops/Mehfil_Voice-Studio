@@ -1002,13 +1002,15 @@ def prepare_edge_tts_spoken_text(
     source_text: Optional[str] = None,
     poem_overrides: Optional[Any] = None,
     skip_auto_diction: bool = False,
-) -> Tuple[str, List[Dict[str, str]]]:
+    return_meta: bool = False,
+) -> Any:
     """
     Two-Phase Placeholder-Locked `edge-tts` pronunciation pipeline:
       1. Normalizes input text & dictionary keys to Unicode NFC (+ decomposed U+0958..U+095F nuqtas).
       2. Matches explicit overrides in strict precedence (`poem_overrides` > `pronunciation_store` /
          caller lexicon > `data/pronunciation_fixes.json`), longest-key-first with Indic-punct-safe
          boundaries, and locks matches into pure-PUA placeholders (`\uE000...\uE001`).
+         (Blank / IPA-only / no-op identity overrides without `lock_exact=True` stay unlocked.)
       3. Runs automatic locale ghazal diction ONLY on remaining unlocked text (skipped entirely when
          `skip_auto_diction=True` for Owner draft auditioning).
       4. Unwraps locked placeholders back to exact saved locale-matched respellings and runs ONLY
@@ -1017,6 +1019,13 @@ def prepare_edge_tts_spoken_text(
     del source_text  # retained for backwards signature compatibility
     raw = normalize_indic_nfc(re.sub(r"[\u200b\ufeff]", "", str(text or ""))).strip()
     if not raw:
+        if return_meta:
+            return {
+                "spoken_text_sent": raw,
+                "overrides_applied": [],
+                "diction_changed": False,
+                "applied_rules": [],
+            }
         return raw, []
 
     v_str = str(voice or "").strip()
@@ -1032,6 +1041,13 @@ def prepare_edge_tts_spoken_text(
 
     if skip_auto_diction:
         sanitized = sanitize_edge_tts_text(raw, v_str or target_loc)
+        if return_meta:
+            return {
+                "spoken_text_sent": sanitized,
+                "overrides_applied": [],
+                "diction_changed": False,
+                "applied_rules": [],
+            }
         return sanitized, []
 
     # Step 1 & 2: Two-Phase Placeholder Locking for explicit overrides
@@ -1044,6 +1060,11 @@ def prepare_edge_tts_spoken_text(
     )
     for slot_info in applied_rules:
         slot_info["display"] = slot_info.get("word", "")
+
+    pre_diction_cmp = sanitize_edge_tts_text(
+        unwrap_pua_placeholders(locked_txt, override_slots),
+        v_str or target_loc,
+    )
 
     # Refresh store entries count/diagnostics if empty and normalize unlocked numbers cleanly
     work_txt = normalize_numbers_and_symbols(locked_txt, urdu_style=target_loc.startswith("ur-"))
@@ -1077,6 +1098,22 @@ def prepare_edge_tts_spoken_text(
     # Step 4: Unwrap locked overrides back to exact saved respellings -> final safety sanitizer
     out = unwrap_pua_placeholders(out, override_slots)
     out = sanitize_edge_tts_text(out, v_str or target_loc)
+    if return_meta:
+        diction_changed = normalize_indic_nfc(out) != normalize_indic_nfc(pre_diction_cmp)
+        overrides_applied = [
+            {
+                "from": str(r.get("from") or r.get("word") or r.get("display") or ""),
+                "to": str(r.get("to") or r.get("spoken") or ""),
+                "source": str(r.get("source") or "base"),
+            }
+            for r in applied_rules
+        ]
+        return {
+            "spoken_text_sent": out,
+            "overrides_applied": overrides_applied,
+            "diction_changed": diction_changed,
+            "applied_rules": applied_rules,
+        }
     return out, applied_rules
 
 
