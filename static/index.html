@@ -24,7 +24,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=20.5">
+  <link rel="stylesheet" href="/static/style.css?v=20.6">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -345,6 +345,15 @@
           </button>
         </div>
 
+        <!-- Owner-Only Stage 3 Polish Upgrade Strip -->
+        <div id="ownerPolishStrip" class="hidden owner-polish-strip pt-0.5">
+          <button type="button" id="polishChirpBtn" onclick="polishWithChirp3Hd()"
+            class="owner-polish-btn w-full min-h-[38px] px-3 py-1.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer font-serif-brand">
+            <span>✨</span>
+            <span id="polishChirpBtnText" class="truncate">Polish with Chirp 3: HD</span>
+          </button>
+        </div>
+
         <!-- Inline Quick Sample Player Bar (Hidden until Give Voice to Verse runs) -->
         <div id="quickSampleBar" class="hidden mehfil-inline-player">
           <div class="mehfil-player-head">
@@ -472,6 +481,18 @@
             <span>1.10x</span>
             <span>1.20x</span>
           </div>
+        </div>
+
+        <!-- Edge-TTS Ghazal Pacing Preset Selector -->
+        <div class="space-y-1">
+          <div class="flex items-center justify-between text-xs gap-2">
+            <label for="pacingPresetSelect" class="poetry-font font-semibold text-[#2B1B11]">Pacing Preset</label>
+            <span id="pacingPresetHint" class="text-[10px] font-mono text-[#785D46]">Edge-TTS Cadence</span>
+          </div>
+          <select id="pacingPresetSelect" onchange="onPacingPresetChange()"
+            class="owner-trainer-input w-full px-2.5 py-2 rounded-xl text-xs font-mono cursor-pointer outline-none">
+            <option value="default">Mehfil Default Cadence</option>
+          </select>
         </div>
 
         <!-- 4. Accordion: ठहराव (Pause) व संगीत — BGM Soundscapes & Ducking -->
@@ -642,14 +663,35 @@
 
       <div id="outputMetaBadge" class="bg-[#F4E6CC] p-2.5 rounded-xl border border-[#C9A370] font-mono text-xs space-y-1 shrink-0">
         <div class="flex items-center justify-between text-[#2B1B11] font-bold flex-wrap gap-2">
-          <span id="metaVoiceRendered" class="truncate max-w-[280px]">Voice: Swara</span>
-          <span id="metaScriptRouting" class="bg-[#FFFDF8] text-[#4C3525] px-2 py-0.5 rounded border border-[#C9A370] text-[10px]">Devanagari</span>
+          <span id="metaVoiceRendered" class="truncate max-w-[240px]">Voice: Swara</span>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span id="stageEngineBadge" class="stage-engine-badge">Edge-TTS • Free</span>
+            <span id="metaScriptRouting" class="bg-[#FFFDF8] text-[#4C3525] px-2 py-0.5 rounded border border-[#C9A370] text-[10px]">Devanagari</span>
+          </div>
         </div>
         <div class="flex items-center justify-between text-[11px] text-[#785D46] flex-wrap gap-2 pt-1 border-t border-[#C9A370]/70">
           <span id="metaSpeed">⏱️ Speed: 1.00x</span>
           <span id="metaPitch">🎵 Pitch: +0Hz</span>
           <span id="metaStyle">🎭 Style: Neutral (Balanced)</span>
           <span id="metaSoundscape">🎼 BGM: khamoshi</span>
+        </div>
+      </div>
+
+      <!-- Owner-Only Chirp 3: HD Dry-PCM Extracted Pacing Preset Card -->
+      <div id="extractedPacingCard" class="hidden stage-extracted-pacing-card shrink-0">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="text-[11px] font-mono">
+            <span class="font-bold">✨ Chirp 3 Cadence:</span>
+            <span id="extractedPacingSummary" class="text-[var(--studio-muted)]">intra 420ms · inter 920ms · rate -6%</span>
+          </div>
+          <div class="flex items-center gap-1.5 w-full sm:w-auto">
+            <label for="pacingPresetNameInput" class="sr-only">Pacing Preset Name</label>
+            <input type="text" id="pacingPresetNameInput" maxlength="48" placeholder="Preset name"
+              class="owner-trainer-input flex-1 sm:w-40 px-2 py-1 rounded-lg text-[11px] font-mono outline-none">
+            <button type="button" id="savePacingPresetBtn" onclick="saveExtractedPacingPreset()" class="owner-trainer-primary shrink-0 text-[11px]">
+              Save as Edge-TTS Pacing Preset
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1243,22 +1285,22 @@
     </div>
   </dialog>
 
-  <!-- Owner-Only Fix Word Pronunciation Trainer Modal (Hidden cleanly unless isOwner) -->
+  <!-- Owner-Only Fix Word Pronunciation Trainer Modal (Side-by-Side A/B Workflow) -->
   <dialog id="ownerPronTrainerDialog" closedby="any" aria-labelledby="ownerTrainerTitle"
-    class="owner-trainer-dialog m-auto w-[calc(100%-1.25rem)] max-w-lg rounded-2xl p-0 shadow-2xl">
-    <div class="owner-trainer-card p-4 sm:p-5 space-y-3.5 max-h-[88dvh] overflow-y-auto custom-scrollbar">
+    class="owner-trainer-dialog m-auto w-[calc(100%-1.25rem)] max-w-2xl rounded-2xl p-0 shadow-2xl">
+    <div class="owner-trainer-card p-4 sm:p-5 space-y-3.5 max-h-[90dvh] overflow-y-auto custom-scrollbar">
       <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-hairline)]">
         <div class="min-w-0">
           <h2 id="ownerTrainerTitle" class="text-sm sm:text-base font-bold font-serif-brand flex items-center gap-1.5">
-            <span>🛠️</span> <span>Fix Word Pronunciation (Owner)</span>
+            <span>🛠️</span> <span>Word Fixer — Cartesia vs. Edge-TTS A/B Studio</span>
           </h2>
-          <p class="text-[11px] font-mono text-[var(--studio-muted)]">Cartesia Sonic 3.6 Reference (≤ 60 chars) · Persistent Cloud Store</p>
+          <p class="text-[11px] font-mono text-[var(--studio-muted)]">Compare Cartesia Reference against exact Edge-TTS phonetic respelling before saving</p>
         </div>
         <button type="button" id="ownerTrainerCloseBtn" onclick="closeOwnerPronTrainer()" aria-label="Close Pronunciation Trainer"
           class="min-h-[34px] px-2.5 py-1 rounded-lg border border-[var(--border-control)] bg-[var(--studio-well)] text-xs font-mono cursor-pointer shrink-0">✕</button>
       </div>
 
-      <div class="space-y-2.5">
+      <div class="space-y-3">
         <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
           <div class="sm:col-span-8 space-y-1">
             <div class="flex items-center justify-between gap-2">
@@ -1266,12 +1308,12 @@
               <span id="ownerTrainerCharCount" class="text-[10px] font-mono text-[var(--studio-muted)]">0 / 60</span>
             </div>
             <input type="text" id="ownerTrainerWordInput" maxlength="60" oninput="onOwnerTrainerInputChange()"
-              placeholder="e.g. ख़ामोशी or दर्द-ए-दिल"
+              placeholder="e.g. महफ़िल or दर्द-ए-दिल"
               class="owner-trainer-input w-full px-3 py-2 rounded-xl text-sm poetry-font outline-none">
           </div>
           <div class="sm:col-span-4 space-y-1">
-            <label for="ownerTrainerLocaleSelect" class="block text-[11px] font-mono font-bold">Locale</label>
-            <select id="ownerTrainerLocaleSelect" class="owner-trainer-input w-full px-2.5 py-2 rounded-xl text-xs font-mono outline-none">
+            <label for="ownerTrainerLocaleSelect" class="block text-[11px] font-mono font-bold">Voice Locale</label>
+            <select id="ownerTrainerLocaleSelect" onchange="onOwnerTrainerLocaleChange()" class="owner-trainer-input w-full px-2.5 py-2 rounded-xl text-xs font-mono outline-none">
               <option value="hi-IN">hi-IN (Hindi)</option>
               <option value="ur-IN">ur-IN (Urdu)</option>
               <option value="en-IN">en-IN (Hinglish)</option>
@@ -1279,46 +1321,72 @@
           </div>
         </div>
 
-        <div class="owner-trainer-subcard p-3 rounded-xl space-y-2">
-          <div class="flex items-center justify-between gap-2 flex-wrap">
-            <span class="text-[11px] font-mono font-bold">1. Cartesia Reference Ear Check</span>
-            <button type="button" id="ownerCartesiaBtn" onclick="playOwnerCartesiaReference()" class="owner-trainer-secondary">
-              🎧 Hear Reference (Cartesia)
-            </button>
+        <!-- Side-by-Side A/B Audition Cards -->
+        <div class="ab-trainer-grid">
+          <!-- Panel A: Cartesia Reference -->
+          <div class="owner-trainer-subcard p-3 rounded-xl space-y-2 flex flex-col justify-between">
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-mono font-bold">A. Cartesia (Reference)</span>
+                <span id="ownerCartesiaQuotaTag" class="text-[10px] font-mono text-[var(--studio-muted)]">Checking quota…</span>
+              </div>
+              <p class="text-[11px] font-mono text-[var(--studio-muted)] leading-snug">
+                Owner-only high-fidelity target ear check (≤ 60 chars).
+              </p>
+            </div>
+            <div class="space-y-2">
+              <button type="button" id="ownerCartesiaBtn" onclick="playOwnerCartesiaReference()" class="owner-trainer-secondary w-full">
+                🎧 Hear Cartesia (Reference)
+              </button>
+              <audio id="ownerCartesiaAudio" controls playsinline preload="none" class="hidden w-full h-8"></audio>
+            </div>
           </div>
-          <audio id="ownerCartesiaAudio" controls playsinline preload="none" class="hidden w-full h-8"></audio>
-        </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <div class="space-y-1">
-            <label for="ownerTrainerRespellingInput" class="block text-[11px] font-mono font-bold">Text Respelling (All Engines)</label>
-            <input type="text" id="ownerTrainerRespellingInput" maxlength="80"
-              placeholder="e.g. ख़ा-मोशी or रच्ना"
-              class="owner-trainer-input w-full px-3 py-2 rounded-xl text-sm poetry-font outline-none">
-          </div>
-          <div class="space-y-1">
-            <label for="ownerTrainerIpaInput" class="block text-[11px] font-mono font-bold">Optional IPA (Chirp 3 / Azure SSML)</label>
-            <input type="text" id="ownerTrainerIpaInput" maxlength="120"
-              placeholder="e.g. xɑːmoːʃiː (skipped on ur-IN)"
-              class="owner-trainer-input w-full px-3 py-2 rounded-xl text-xs font-mono outline-none">
-          </div>
-        </div>
-
-        <div class="owner-trainer-subcard p-3 rounded-xl space-y-2">
-          <div class="flex items-center justify-between gap-2 flex-wrap">
-            <div class="flex items-center gap-1.5 min-w-0">
-              <label for="ownerTrainerLiveProviderSelect" class="text-[11px] font-mono font-bold shrink-0">2. Live Engine:</label>
-              <select id="ownerTrainerLiveProviderSelect" class="owner-trainer-input px-2 py-1 rounded-lg text-[11px] font-mono outline-none">
-                <option value="edge-tts">edge-tts (Free Test)</option>
+          <!-- Panel B: Edge-TTS Live Check -->
+          <div class="owner-trainer-subcard p-3 rounded-xl space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] font-mono font-bold">B. Edge-TTS (Live Check)</span>
+              <label for="ownerTrainerLiveProviderSelect" class="sr-only">Live Test Engine</label>
+              <select id="ownerTrainerLiveProviderSelect" class="owner-trainer-input px-2 py-0.5 rounded-lg text-[10px] font-mono outline-none">
+                <option value="edge-tts">edge-tts ($0 Draft)</option>
                 <option value="azure-f0">Azure F0 (SSML + IPA)</option>
                 <option value="google-chirp3-hd">Google Chirp 3 HD</option>
               </select>
             </div>
-            <button type="button" id="ownerTestLiveBtn" onclick="playOwnerLiveTestAudio()" class="owner-trainer-secondary">
-              🔊 Test on Live TTS
+            <div class="space-y-1">
+              <label id="ownerTrainerRespellingLabel" for="ownerTrainerRespellingInput" class="block text-[11px] font-mono font-bold">Phonetic Respelling (spoken_hi)</label>
+              <input type="text" id="ownerTrainerRespellingInput" maxlength="80"
+                placeholder="e.g. मेहफ़िल or दर्दे दिल"
+                class="owner-trainer-input w-full px-3 py-2 rounded-xl text-sm poetry-font outline-none">
+              <p id="ownerTrainerHelperCopy" class="text-[10px] font-mono text-[var(--studio-muted)] leading-snug">
+                edge-tts speaks this exact phonetic respelling (while optional IPA powers Chirp 3: HD).
+              </p>
+            </div>
+            <button type="button" id="ownerTestLiveBtn" onclick="playOwnerLiveTestAudio()" class="owner-trainer-primary w-full">
+              🔊 Test on Edge-TTS (Live Check)
+            </button>
+            <div id="ownerLiveSpokenSent" class="hidden owner-live-sent-readout" role="status" aria-live="polite"></div>
+            <audio id="ownerLiveTestAudio" controls playsinline preload="none" class="hidden w-full h-8"></audio>
+          </div>
+        </div>
+
+        <div class="space-y-1">
+          <label for="ownerTrainerIpaInput" class="block text-[11px] font-mono font-bold">Optional IPA (Chirp 3: HD on hi-IN / en-IN — skipped on ur-*)</label>
+          <input type="text" id="ownerTrainerIpaInput" maxlength="120"
+            placeholder="e.g. mɛhfɪl or xɑːmoːʃiː"
+            class="owner-trainer-input w-full px-3 py-2 rounded-xl text-xs font-mono outline-none">
+        </div>
+
+        <div class="flex items-center justify-between gap-2 flex-wrap pt-1">
+          <span class="text-[11px] font-mono font-bold">Save Scope:</span>
+          <div class="save-scope-group" role="group" aria-label="Dictionary Save Scope">
+            <button type="button" id="ownerScopeGlobalBtn" aria-pressed="true" onclick="setOwnerTrainerSaveScope('global')" class="save-scope-pill">
+              🌐 Save Globally (All Poems)
+            </button>
+            <button type="button" id="ownerScopePoemBtn" aria-pressed="false" onclick="setOwnerTrainerSaveScope('poem')" class="save-scope-pill">
+              📝 This Poem Only
             </button>
           </div>
-          <audio id="ownerLiveTestAudio" controls playsinline preload="none" class="hidden w-full h-8"></audio>
         </div>
 
         <p id="ownerTrainerStatus" role="status" aria-live="polite" class="hidden text-[11px] font-mono px-2.5 py-1.5 rounded-lg owner-trainer-subcard"></p>
@@ -1327,7 +1395,7 @@
       <div class="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-hairline)]">
         <button type="button" onclick="closeOwnerPronTrainer()" class="owner-trainer-secondary">Cancel</button>
         <button type="button" id="ownerSaveDictBtn" onclick="saveOwnerDictionaryFix()" class="owner-trainer-primary">
-          💾 Save to Dictionary
+          💾 Save Fix
         </button>
       </div>
     </div>
@@ -1502,12 +1570,12 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=21.3"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=21.4"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
   <script defer src="/static/editor_keyboard_ime.js?v=5.6"></script>
-  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.5"></script>
+  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.6"></script>
   <script defer fetchpriority="low" src="/static/publish_ui.js?v=5.1"></script>
 </body>
 </html>

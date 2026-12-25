@@ -88,18 +88,34 @@ _CLOUD_HTTP_TIMEOUT = httpx.Timeout(connect=3.0, read=7.0, write=5.0, pool=3.0)
 _CLOUD_FAILOVER_STATUSES = {400, 401, 402, 403, 429, 500, 502, 503}
 
 
-def resolve_active_primary_cloud_engine(estimated_chars: int = 100) -> str:
+def resolve_active_primary_cloud_engine(
+    estimated_chars: int = 100,
+    *,
+    engine_override: Optional[str] = None,
+    is_owner: bool = False,
+) -> str:
     """
-    Returns the highest-priority configured cloud engine with available monthly quota:
-    `google-chirp3-hd` -> `azure-f0` -> `edge-tts`.
+    Phase 1 router: defaults ALL recitations to `$0 edge-tts` first.
+    Paid cloud engines (`google-chirp3-hd`, `azure-f0`) are used ONLY when an
+    authenticated Owner explicitly requests an `engine_override` and quota allows.
     """
+    req = str(engine_override or "").strip().lower()
+    if not req or req in ("edge-tts", "edge_tts", "edge", "edge-tts-forced"):
+        return "edge-tts"
+    if not is_owner:
+        return "edge-tts"
+
     from backend.quota_guard import can_spend
 
     n = max(1, int(estimated_chars or 100))
-    if can_spend("google", n):
-        return "google-chirp3-hd"
-    if can_spend("azure", n):
-        return "azure-f0"
+    if req in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3"):
+        if can_spend("google", n):
+            return "google-chirp3-hd"
+        return "edge-tts"
+    if req in ("azure-f0", "azure", "azure_speech"):
+        if can_spend("azure", n):
+            return "azure-f0"
+        return "edge-tts"
     return "edge-tts"
 
 
@@ -165,14 +181,18 @@ async def synthesize_google_chirp3_hd(
     speaking_rate: float = 1.0,
     lexicon_entries: Optional[List[Dict[str, Any]]] = None,
     include_curated_defaults: bool = True,
+    poem_overrides: Optional[Any] = None,
+    telemetry_out: Optional[Dict[str, Any]] = None,
 ) -> Tuple[AudioSegment, List[Dict[str, str]], str]:
     """
     Synthesizes poem stanzas via Google Cloud Text-to-Speech Chirp 3: HD (`X-Goog-Api-Key`),
     splitting cleanly <= 4,000 UTF-8 bytes per call, joining chunks in 48 kHz mono PCM,
-    attaching `customPronunciations` IPA for hi-IN/en-IN only (retrying once on 400 without it),
+    attaching ONLY in-chunk saved IPA `customPronunciations` (<= 50) for hi-IN/en-IN only
+    (retrying once on 400 without it, and strictly skipping on ur-*),
     and charging `quota_guard` ONLY after HTTP 200 with valid non-empty audio.
     """
     from backend.processor import split_utf8_stanza_chunks
+    from backend.pronunciation_engine import INDIC_WORD_CHAR_CLASS, normalize_indic_nfc
     from backend.pronunciation_store import apply_store_for_provider
     from backend.quota_guard import can_spend, record_usage
     from backend.services.owner_settings_vault import get_runtime_tts_config
@@ -194,9 +214,16 @@ async def synthesize_google_chirp3_hd(
         lexicon_entries=lexicon_entries,
         voice_meta=voice_meta,
         include_curated_defaults=include_curated_defaults,
+        poem_overrides=poem_overrides,
     )
     plain_text = (store_res.get("plain_text") or text or "").strip()
-    custom_prons = list(store_res.get("google_custom_pronunciations") or []) if g_lang in ("hi-IN", "en-IN") else []
+    all_custom_prons = (
+        list(store_res.get("google_custom_pronunciations") or [])[:50]
+        if g_lang in ("hi-IN", "en-IN")
+        else []
+    )
+    _bnd_left = rf"(?<![{INDIC_WORD_CHAR_CLASS}])"
+    _bnd_right = rf"(?![{INDIC_WORD_CHAR_CLASS}])"
 
     chunks = split_utf8_stanza_chunks(plain_text, max_bytes=4000)
     if not chunks:
@@ -213,9 +240,16 @@ async def synthesize_google_chirp3_hd(
     }
 
     decoded_chunks: List[AudioSegment] = []
+    billed_chars = 0
     async with httpx.AsyncClient(timeout=_CLOUD_HTTP_TIMEOUT) as client:
         for chunk_txt in chunks:
-            attach_custom = bool(custom_prons)
+            norm_chunk = normalize_indic_nfc(chunk_txt)
+            chunk_custom = [
+                cp for cp in all_custom_prons
+                if cp.get("phrase")
+                and re.search(rf"{_bnd_left}{re.escape(str(cp['phrase']))}{_bnd_right}", norm_chunk)
+            ][:50]
+            attach_custom = bool(chunk_custom)
             resp = None
             for attempt in range(2 if attach_custom else 1):
                 body: Dict[str, Any] = {
@@ -227,7 +261,7 @@ async def synthesize_google_chirp3_hd(
                     },
                 }
                 if attach_custom and attempt == 0:
-                    body["input"]["customPronunciations"] = {"pronunciations": custom_prons}
+                    body["input"]["customPronunciations"] = {"pronunciations": chunk_custom}
 
                 try:
                     resp = await client.post(GOOGLE_TTS_ENDPOINT, headers=headers, json=body)
@@ -267,8 +301,12 @@ async def synthesize_google_chirp3_hd(
 
             # Charge strictly on verified HTTP 200 + valid non-empty audio
             record_usage("google", len(chunk_txt))
+            billed_chars += len(chunk_txt)
             decoded_chunks.append(pcm_seg)
 
+    if isinstance(telemetry_out, dict):
+        telemetry_out["chars_billed"] = billed_chars
+        telemetry_out["custom_pronunciations_count"] = len(all_custom_prons)
     joined = _join_48k_pcm_stanzas(decoded_chunks, stanza_gap_ms=500)
     cleaned = strip_dead_air_silence(joined, keep_tail_ms=90, silence_thresh=-48)
     return cleaned, list(store_res.get("applied_rules") or []), g_voice
@@ -283,6 +321,7 @@ async def synthesize_azure_f0(
     pitch_str: str = "+0Hz",
     lexicon_entries: Optional[List[Dict[str, Any]]] = None,
     include_curated_defaults: bool = True,
+    poem_overrides: Optional[Any] = None,
 ) -> Tuple[AudioSegment, List[Dict[str, str]], str]:
     """
     Synthesizes poem stanzas via Microsoft Azure AI Speech F0 SSML (`24khz-96kbps` MP3),
@@ -330,6 +369,7 @@ async def synthesize_azure_f0(
                 lexicon_entries=lexicon_entries,
                 voice_meta=voice_meta,
                 include_curated_defaults=include_curated_defaults,
+                poem_overrides=poem_overrides,
             )
             all_rules.extend(list(store_res.get("applied_rules") or []))
             inner_ssml = store_res.get("ssml_inner") or html.escape(chunk_txt)
@@ -1428,6 +1468,7 @@ async def synthesize_short_preview_with_fallback(
     append_terminal_stop: bool = False,
     edge_mode_timeouts: Optional[Dict[str, float]] = None,
     meta_out: Optional[Dict[str, Any]] = None,
+    allow_paid_fallback: bool = False,
 ) -> Tuple[AudioSegment, str, str]:
     """
     Shared resilient short-preview synthesizer (`edge-tts` $0 primary -> Azure F0 -> Google Chirp 3: HD).
@@ -1480,6 +1521,9 @@ async def synthesize_short_preview_with_fallback(
         msg = redact_sensitive_text(exc) or type(exc).__name__
         failures.append(f"edge-tts={msg}")
         print(f"[PREVIEW-FALLBACK] edge-tts unavailable for {edge_voice}: {msg}")
+
+    if not allow_paid_fallback:
+        raise RuntimeError(f"Edge-TTS audio unavailable ({'; '.join(failures)})")
 
     if len(clean_text) > _MAX_PAID_PREVIEW_FALLBACK_CHARS:
         raise RuntimeError(f"Preview text exceeds safe fallback cap ({len(clean_text)} chars): {'; '.join(failures)}")
@@ -1719,6 +1763,8 @@ async def synthesize_single_pass(
     voice_role: Optional[str] = None,
     telemetry_out: Optional[Dict[str, Any]] = None,
     auto_emotional_flow: bool = False,
+    poem_overrides: Optional[Any] = None,
+    pacing_preset: Optional[Dict[str, Any]] = None,
 ) -> Tuple[AudioSegment, List[AudioSegment], List[AudioSegment], List[Dict[str, str]], float]:
     """
     Renders one full recitation pass using the hard-wired voice profile & compiler,
@@ -2075,6 +2121,7 @@ async def synthesize_single_pass(
                     content_mode=resolved_content_mode,
                     is_misra_e_sani=is_misra_e_sani,
                     source_text=hint_line or text,
+                    poem_overrides=poem_overrides,
                 )
             else:
                 prepared_text, applied_fixes = prepare_professional_reading(
@@ -2178,13 +2225,20 @@ async def synthesize_single_pass(
                 job_xtts_speed = base_prosody.xtts_speed
                 job_base_rate = base_prosody.final_rate
             else:
-                # Deterministic Pitch (-6..+6Hz) + Tempo (0.80x..1.20x) Engine (no Gemini/Mood warps)
+                # Deterministic Pitch (-6..+6Hz) + Tempo (0.80x..1.20x) + Optional Pacing Preset
                 seg_vol_db = 0.0
-                base_v_rate_mult = max(0.75, 1.0 + (v_rate / 100.0))
-                desired_rate_mult = max(0.72, min(1.32, base_v_rate_mult * line_effective_speed))
-                if is_edge_tts_pass and resolved_content_mode == "poem" and not is_voice1_storyteller and is_misra_e_sani:
-                    # Gentle organic native edge-tts thehraav deceleration on misra-e-sani landing
-                    desired_rate_mult = max(0.72, desired_rate_mult * 0.97)
+                if is_edge_tts_pass and isinstance(pacing_preset, dict) and pacing_preset.get("rate_pct") is not None:
+                    preset_rate_pct = max(-15, min(5, int(round(float(pacing_preset["rate_pct"])))))
+                    preset_base_mult = max(0.75, 1.0 + (preset_rate_pct / 100.0))
+                    # When slider sits at default 0.96x, honor preset's exact rate_pct; still scale with user slider
+                    slider_rel = line_effective_speed / 0.96 if abs(effective_speed - 0.96) > 0.01 else 1.0
+                    desired_rate_mult = max(0.72, min(1.32, preset_base_mult * slider_rel))
+                else:
+                    base_v_rate_mult = max(0.75, 1.0 + (v_rate / 100.0))
+                    desired_rate_mult = max(0.72, min(1.32, base_v_rate_mult * line_effective_speed))
+                    if is_edge_tts_pass and resolved_content_mode == "poem" and not is_voice1_storyteller and is_misra_e_sani:
+                        # Gentle organic native edge-tts thehraav deceleration on misra-e-sani landing
+                        desired_rate_mult = max(0.72, desired_rate_mult * 0.97)
                 edge_rate_pct = max(-24, min(24, int(round((desired_rate_mult - 1.0) * 100))))
                 if is_voice1_storyteller and effective_speed >= 0.95:
                     desired_rate_mult = max(0.95, desired_rate_mult)
@@ -2269,7 +2323,9 @@ async def synthesize_single_pass(
             elif pause_type == "scene_break":
                 dur = 860.0
             elif pause_type == "misra":
-                if is_edge_tts_pass and not bool(auto_emotional_flow):
+                if is_edge_tts_pass and isinstance(pacing_preset, dict) and pacing_preset.get("intra_sher_ms"):
+                    dur = float(max(280, min(650, int(pacing_preset["intra_sher_ms"]))))
+                elif is_edge_tts_pass and not bool(auto_emotional_flow):
                     dur = 400.0
                 else:
                     preset_ms = float(preset.get("misra_pause_ms", 520))
@@ -2279,7 +2335,9 @@ async def synthesize_single_pass(
                     if is_jay_voice and jay_learned_style and jay_default_style:
                         dur += float(jay_learned_style.get("line_pause_ms", 550) - jay_default_style.get("line_pause_ms", 550))
             else:
-                if is_edge_tts_pass and not bool(auto_emotional_flow):
+                if is_edge_tts_pass and isinstance(pacing_preset, dict) and pacing_preset.get("inter_sher_ms"):
+                    dur = float(max(700, min(1300, int(pacing_preset["inter_sher_ms"]))))
+                elif is_edge_tts_pass and not bool(auto_emotional_flow):
                     dur = 950.0
                 else:
                     preset_ms = float(preset.get("sher_pause_ms", 1150))
@@ -2400,6 +2458,9 @@ async def synthesize_shayari_pipeline(
     extra_voices: Optional[List[Dict[str, Any]]] = None,
     strict_provider: bool = False,
     include_rhythm_critique: bool = False,
+    poem_overrides: Optional[Any] = None,
+    pacing_preset: Optional[Dict[str, Any]] = None,
+    pacing_preset_id: Optional[str] = None,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     100% Cloud Neural Shayari Recitation Pipeline:
@@ -2569,6 +2630,22 @@ async def synthesize_shayari_pipeline(
             if stanza_lines and stanza_lines[-1] != "":
                 stanza_lines.append("")
     cloud_raw_text = "\n".join(stanza_lines).strip() or (full_script or "").strip()
+    resolved_pacing_preset: Optional[Dict[str, Any]] = dict(pacing_preset) if isinstance(pacing_preset, dict) else None
+    if resolved_pacing_preset is None and pacing_preset_id and str(pacing_preset_id).strip() not in ("", "default"):
+        try:
+            from backend.pacing_presets import get_pacing_preset
+            resolved_pacing_preset = get_pacing_preset(str(pacing_preset_id).strip())
+        except Exception:
+            resolved_pacing_preset = None
+
+    override_protected: List[str] = list(protected_terms or [])
+    if poem_overrides:
+        from backend.pronunciation_engine import normalize_poem_overrides
+        for _po in normalize_poem_overrides(poem_overrides):
+            _pw = str(_po.get("word") or "").strip()
+            if _pw and _pw not in override_protected:
+                override_protected.append(_pw)
+
     if cloud_raw_text:
         from backend.reader_accent import prepare_professional_reading
         prepared_cloud_lines: List[str] = []
@@ -2576,24 +2653,22 @@ async def synthesize_shayari_pipeline(
             if not ln.strip():
                 prepared_cloud_lines.append("")
             else:
-                prep_ln, _ = prepare_professional_reading(ln, synth_voice_info, protected_terms=protected_terms)
+                prep_ln, _ = prepare_professional_reading(ln, synth_voice_info, protected_terms=override_protected)
                 prepared_cloud_lines.append(prep_ln)
         cloud_prepared_text = "\n".join(prepared_cloud_lines).strip()
     else:
         cloud_prepared_text = ""
 
-    # Determine Cloud TTS Failover Order (Google Chirp 3: HD -> Azure F0 -> edge-tts)
+    # Phase 1 Router: $0 edge-tts first unless explicit paid engine_override requested
     req_eng_low = str(engine or "").strip().lower()
     if resolved_content_mode == "word" and not strict_provider:
         provider_chain = ["edge-tts"]
-    elif req_eng_low in ("google-chirp3-hd", "google", "chirp3"):
+    elif req_eng_low in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3"):
         provider_chain = ["google-chirp3-hd"] if strict_provider else ["google-chirp3-hd", "azure-f0", "edge-tts"]
     elif req_eng_low in ("azure-f0", "azure", "azure_speech"):
         provider_chain = ["azure-f0"] if strict_provider else ["azure-f0", "edge-tts"]
-    elif req_eng_low in ("edge-tts", "edge-tts-forced", "edge"):
-        provider_chain = ["edge-tts"]
     else:
-        provider_chain = ["google-chirp3-hd", "azure-f0", "edge-tts"]
+        provider_chain = ["edge-tts"]
 
     assembled_speech: Optional[AudioSegment] = None
     odd_segs: List[AudioSegment] = []
@@ -2603,6 +2678,8 @@ async def synthesize_shayari_pipeline(
     actual_tts_engine = "edge-tts"
     cloud_actor_used = edge_actor
     failover_trace: List[Dict[str, Any]] = []
+    extracted_pacing_preset: Optional[Dict[str, Any]] = None
+    chirp_telemetry: Dict[str, Any] = {}
 
     for candidate_engine in provider_chain:
         if candidate_engine == "google-chirp3-hd" and cloud_prepared_text:
@@ -2613,7 +2690,18 @@ async def synthesize_shayari_pipeline(
                     voice_meta=synth_voice_info,
                     speaking_rate=overall_desired_mult,
                     lexicon_entries=pronunciation_lexicon,
+                    poem_overrides=poem_overrides,
+                    telemetry_out=chirp_telemetry,
                 )
+                # Extract ghazal cadence immediately from dry pre-music PCM before any DSP/soundscape mix
+                try:
+                    from backend.pacing_presets import extract_ghazal_pacing_from_dry_pcm
+                    extracted_pacing_preset = extract_ghazal_pacing_from_dry_pcm(
+                        g_seg,
+                        text=cloud_prepared_text or full_script,
+                    )
+                except Exception:
+                    extracted_pacing_preset = None
                 assembled_speech = g_seg
                 odd_segs = [g_seg]
                 even_segs = []
@@ -2639,6 +2727,7 @@ async def synthesize_shayari_pipeline(
                     rate_str=overall_rate_str,
                     pitch_str=overall_pitch_str,
                     lexicon_entries=pronunciation_lexicon,
+                    poem_overrides=poem_overrides,
                 )
                 assembled_speech = az_seg
                 odd_segs = [az_seg]
@@ -2682,6 +2771,8 @@ async def synthesize_shayari_pipeline(
                 voice_role=voice_role,
                 telemetry_out=flow_telemetry,
                 auto_emotional_flow=bool(auto_emotional_flow),
+                poem_overrides=poem_overrides,
+                pacing_preset=resolved_pacing_preset,
             )
             actual_tts_engine = "edge-tts"
             cloud_actor_used = edge_actor
@@ -2698,6 +2789,9 @@ async def synthesize_shayari_pipeline(
         "cloud_voice_id": cloud_actor_used,
         "tts_engine": actual_tts_engine,
         "engine_used": effective_engine_log,
+        "chars_billed": int(chirp_telemetry.get("chars_billed") or 0) if actual_tts_engine == "google-chirp3-hd" else 0,
+        "extracted_pacing_preset": extracted_pacing_preset,
+        "pacing_preset_applied": resolved_pacing_preset,
         "failover_trace": failover_trace,
         "engine_group": engine_group,
         "requested_voice": voice_key,
@@ -2953,6 +3047,11 @@ async def synthesize_dual_voice_master(
     capture_dry_stem: bool = False,
     extra_voices: Optional[List[Dict[str, Any]]] = None,
     include_rhythm_critique: bool = False,
+    engine: str = "edge_tts",
+    strict_provider: bool = False,
+    poem_overrides: Optional[Any] = None,
+    pacing_preset: Optional[Dict[str, Any]] = None,
+    pacing_preset_id: Optional[str] = None,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Unified Intro Story + Shayari Seamless Audio Master Pipeline:
@@ -3016,6 +3115,7 @@ async def synthesize_dual_voice_master(
 
     v1_coro = synthesize_shayari_pipeline(
         units=intro_units,
+        engine=engine,
         voice_key=v1_voice,
         emotion_key=v1_story_emotion,
         emotion_intensity="balanced",
@@ -3038,11 +3138,16 @@ async def synthesize_dual_voice_master(
         auto_emotional_flow=bool(auto_emotional_flow),
         voice_role="voice1_narrator",
         extra_voices=extra_voices,
+        strict_provider=strict_provider,
         include_rhythm_critique=False,
+        poem_overrides=poem_overrides,
+        pacing_preset=pacing_preset,
+        pacing_preset_id=pacing_preset_id,
     )
 
     v2_coro = synthesize_shayari_pipeline(
         units=poem_units,
+        engine=engine,
         voice_key=poem_voice_key,
         emotion_key=emotion_key,
         emotion_intensity=emotion_intensity,
@@ -3069,7 +3174,11 @@ async def synthesize_dual_voice_master(
         auto_emotional_flow=bool(auto_emotional_flow),
         voice_role=resolved_poem_role,
         extra_voices=extra_voices,
+        strict_provider=strict_provider,
         include_rhythm_critique=bool(include_rhythm_critique),
+        poem_overrides=poem_overrides,
+        pacing_preset=pacing_preset,
+        pacing_preset_id=pacing_preset_id,
     )
 
     if local_sync_dual:

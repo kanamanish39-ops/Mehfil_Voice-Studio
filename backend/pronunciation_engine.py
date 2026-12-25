@@ -37,15 +37,28 @@ from backend.poetic_pronunciation_seed import (
 from backend.hindustani_vocab_normalizer import normalize_numbers_and_symbols
 
 # Unicode-safe whole-word character class: Devanagari letters + combining marks,
-# Urdu/Arabic letters & diacritics (excluding punctuation ،؛؟۔), ZWJ/ZWNJ, Latin/digits.
-_WORD_CHAR_CLASS = (
-    r"\u0900-\u0963\u0966-\u097F"
-    r"\u0610-\u061A\u0620-\u065F\u066E-\u06D3\u06D5-\u06FF\u0750-\u077F\u08A0-\u08FF"
-    r"\u200C\u200DA-Za-z0-9"
+# Urdu/Arabic letters & diacritics (explicitly EXCLUDING । ॥ ॰ ، ؛ ؟ ۔),
+# ZWJ/ZWNJ, Latin/digits/underscore.
+INDIC_WORD_CHAR_CLASS = (
+    r"\u0900-\u0963\u0966-\u096F\u0971-\u097F"
+    r"\u0610-\u061A\u0620-\u065F\u066E-\u06D3\u06D5-\u06DC\u06DF-\u06E8\u06EA-\u06FC"
+    r"\u0750-\u077F\u08A0-\u08FF\u200C\u200DA-Za-z0-9_"
 )
+_WORD_CHAR_CLASS = INDIC_WORD_CHAR_CLASS
 _BOUNDARY_LEFT = rf"(?<![{_WORD_CHAR_CLASS}])"
 _BOUNDARY_RIGHT = rf"(?![{_WORD_CHAR_CLASS}])"
 _TRAILING_PUNCT_RE = re.compile(r"^\s*[।॥,.?!;:—–\-،؛۔؟]")
+
+_PRECOMPOSED_NUQTA_TRANS = str.maketrans({
+    "\u0958": "\u0915\u093c",  # क़
+    "\u0959": "\u0916\u093c",  # ख़
+    "\u095a": "\u0917\u093c",  # ग़
+    "\u095b": "\u091c\u093c",  # ज़
+    "\u095c": "\u0921\u093c",  # ड़
+    "\u095d": "\u0922\u093c",  # ढ़
+    "\u095e": "\u092b\u093c",  # फ़
+    "\u095f": "\u092f\u093c",  # य़
+})
 
 # Curated smooth izafat linking defaults (Priority 3 alongside POETIC_PRONUNCIATION_SEED)
 CURATED_IZAFAT_RULES: List[Dict[str, str]] = [
@@ -71,8 +84,59 @@ CURATED_IZAFAT_RULES: List[Dict[str, str]] = [
 VALID_MODES = {"nuqta", "syllable_break", "ipa", "soft_breath"}
 
 
+def normalize_indic_nfc(text: Any) -> str:
+    """
+    Canonicalizes text to Unicode NFC and decomposes legacy Devanagari precomposed
+    nuqta codepoints (U+0958..U+095F -> base + U+093C), collapsing double nuqtas.
+    """
+    raw = str(text or "")
+    if not raw:
+        return ""
+    s = unicodedata.normalize("NFC", raw).translate(_PRECOMPOSED_NUQTA_TRANS)
+    return re.sub(r"\u093c+", "\u093c", s)
+
+
 def _nfc(text: Any) -> str:
-    return unicodedata.normalize("NFC", str(text or "")).strip()
+    return normalize_indic_nfc(text).strip()
+
+
+def normalize_poem_overrides(poem_overrides: Any) -> List[Dict[str, Any]]:
+    """
+    Normalizes per-poem ('This Poem Only') overrides supplied as either a dict
+    (`{word: spoken_or_obj}`) or a list of override dicts into uniform entries.
+    """
+    if not poem_overrides:
+        return []
+    out: List[Dict[str, Any]] = []
+    if isinstance(poem_overrides, dict):
+        for raw_w, val in poem_overrides.items():
+            w = _nfc(raw_w)
+            if not w:
+                continue
+            if isinstance(val, dict):
+                entry = dict(val)
+                entry.setdefault("word", w)
+                out.append(entry)
+            else:
+                sp = _nfc(val)
+                if sp:
+                    out.append({"word": w, "spoken": sp})
+    elif isinstance(poem_overrides, (list, tuple)):
+        for item in poem_overrides:
+            if isinstance(item, dict):
+                w = _nfc(
+                    item.get("word")
+                    or item.get("display_word")
+                    or item.get("hindi")
+                    or item.get("urdu")
+                    or item.get("hinglish")
+                    or ""
+                )
+                if w:
+                    entry = dict(item)
+                    entry.setdefault("word", w)
+                    out.append(entry)
+    return out
 
 
 def _is_urdu_voice(voice_id: str) -> bool:
@@ -160,6 +224,7 @@ def _build_rule_table(
     include_curated_defaults: bool = True,
     forced_mode: Optional[str] = None,
     voice_meta: Optional[Dict[str, Any]] = None,
+    poem_overrides: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
     vid = str(voice_id or "").strip()
     meta_loc = str((voice_meta or {}).get("locale") or "").strip().lower()
@@ -208,7 +273,40 @@ def _build_rule_table(
                 "soft_breath_after": bool(soft_breath_after) or (norm_forced_mode == "soft_breath") or (mode == "soft_breath"),
             }
 
-    # 1 & 2: User lexicon entries (always higher priority than built-in seed defaults)
+    # 0: Session / request-scoped "This Poem Only" overrides (strict highest precedence)
+    for po in normalize_poem_overrides(poem_overrides):
+        po_word = _nfc(po.get("word") or "")
+        if not po_word:
+            continue
+        if urdu_voice:
+            po_spoken = _nfc(po.get("spoken_ur") or po.get("respelling") or po.get("spoken") or po.get("spokenHindi") or "")
+            if not po_spoken or _is_devanagari(po_spoken):
+                continue
+        elif engine_group == "en-IN":
+            po_spoken = _nfc(po.get("spoken_en") or po.get("respelling") or po.get("spoken") or po.get("hinglish") or "")
+            if not po_spoken or _is_devanagari(po_spoken) or _is_urdu_script(po_spoken):
+                continue
+        else:
+            po_spoken = _nfc(po.get("spoken_hi") or po.get("respelling") or po.get("spoken") or po.get("spokenHindi") or "")
+            if not po_spoken:
+                continue
+        po_ipa = _nfc(po.get("ipa") or "")
+        po_keys = [po_word]
+        for alt_k in (po.get("display_word"), po.get("hindi"), po.get("urdu"), po.get("hinglish")):
+            ak = _nfc(alt_k)
+            if ak and ak not in po_keys:
+                po_keys.append(ak)
+        for pk in po_keys:
+            register(
+                pk,
+                po_spoken,
+                "poem_override",
+                0,
+                mode="ipa" if (po_ipa and forced_mode == "ipa") else "nuqta",
+                ipa=po_ipa if not urdu_voice else "",
+            )
+
+    # 1 & 2: User lexicon entries (higher than built-in seed defaults)
     if lexicon_entries:
         for raw_entry in lexicon_entries:
             if not isinstance(raw_entry, dict):
@@ -343,7 +441,8 @@ def _build_rule_table(
             if not isinstance(s_entry, dict):
                 continue
             s_word = _nfc(s_entry.get("word") or "")
-            s_resp = _nfc(s_entry.get("respelling") or "") or s_word
+            loc_field = "spoken_ur" if urdu_voice else ("spoken_en" if engine_group == "en-IN" else "spoken_hi")
+            s_resp = _nfc(s_entry.get(loc_field) or s_entry.get("respelling") or "") or s_word
             s_ipa = _nfc(s_entry.get("ipa") or "")
             if not s_word or (not s_resp and not s_ipa):
                 continue
@@ -359,6 +458,19 @@ def _build_rule_table(
                 mode="ipa" if (s_ipa and forced_mode == "ipa") else "nuqta",
                 ipa=s_ipa,
             )
+            best_key = s_word.lower() if _is_latin_only(s_word) else s_word
+            # Ensure owner global store wins over stale client lexicon_entries (learned_global / user_engine_*)
+            if best_key in best_by_key and best_by_key[best_key]["source"] in ("learned_global", f"user_engine_{engine_group}"):
+                best_by_key[best_key] = {
+                    "key": s_word,
+                    "spoken": s_resp,
+                    "source": f"owner_store_{store_loc}",
+                    "priority": 2,
+                    "mode": norm_forced_mode or ("ipa" if (s_ipa and forced_mode == "ipa") else "nuqta"),
+                    "syllable_fallback": "",
+                    "ipa": s_ipa,
+                    "soft_breath_after": norm_forced_mode == "soft_breath",
+                }
     except Exception:
         pass
 
@@ -432,6 +544,7 @@ def apply_pronunciation_rules(
     forced_mode: Optional[str] = None,
     raw_baseline: bool = False,
     voice_meta: Optional[Dict[str, Any]] = None,
+    poem_overrides: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     Applies 3-mode pre-synthesis pronunciation overrides cleanly without mutating display_text.
@@ -465,7 +578,7 @@ def apply_pronunciation_rules(
             "applied_rules": [{"display": "raw_baseline", "spoken": "nuqta_stripped", "source": "calibration_raw"}],
         }
 
-    raw_nfc = unicodedata.normalize("NFC", original)
+    raw_nfc = normalize_indic_nfc(original)
     meta_loc = str((voice_meta or {}).get("locale") or "").strip().lower()
     urdu_voice = meta_loc.startswith("ur-") or _is_urdu_voice(voice_id)
     normalized = (
@@ -480,6 +593,7 @@ def apply_pronunciation_rules(
         include_curated_defaults=include_curated_defaults,
         forced_mode=forced_mode,
         voice_meta=voice_meta,
+        poem_overrides=poem_overrides,
     )
     if not rules:
         base_rules = (
@@ -591,6 +705,100 @@ def apply_pronunciation_rules(
         "ssml_text": ssml_text,
         "applied_rules": applied,
     }
+
+
+def encode_pua_placeholder(index: int, start_tag: str = "\uE000", end_tag: str = "\uE001") -> str:
+    """Encodes an integer slot index using pure Private-Use-Area codepoints (zero ASCII/Indic/IPA)."""
+    nibbles = "".join(chr(0xE010 + int(h, 16)) for h in f"{max(0, int(index)):04x}")
+    return f"{start_tag}{nibbles}{end_tag}"
+
+
+def unwrap_pua_placeholders(text: str, placeholders: Sequence[tuple[str, str]]) -> str:
+    """Restores all locked PUA placeholders back to their exact saved spoken strings."""
+    out = str(text or "")
+    for ph, spoken_val in placeholders:
+        out = out.replace(ph, spoken_val)
+    return out
+
+
+def apply_explicit_overrides_locked(
+    display_text: str,
+    voice_id: str = "",
+    lexicon_entries: Optional[Sequence[Dict[str, Any]]] = None,
+    *,
+    voice_meta: Optional[Dict[str, Any]] = None,
+    poem_overrides: Optional[Any] = None,
+) -> tuple[str, List[tuple[str, str]], List[Dict[str, str]]]:
+    """
+    Phase 1 of Two-Phase Placeholder-Locked Override Pipeline:
+      1. Normalizes input + keys to NFC + decomposed base+nuqta.
+      2. Builds explicit override table (`poem_overrides` > `pronunciation_store` / lexicon
+         > `data/pronunciation_fixes.json`), excluding built-in auto-seed defaults.
+      3. Replaces every whole-word / compound match (longest-key-first, Indic-punct-safe)
+         with an opaque pure-PUA placeholder so downstream auto-diction NEVER overwrites
+         or mutates saved manual fixes.
+    """
+    original = str(display_text or "")
+    raw_nfc = normalize_indic_nfc(original)
+    if not raw_nfc.strip():
+        return raw_nfc, [], []
+
+    rules = _build_rule_table(
+        voice_id=voice_id,
+        lexicon_entries=lexicon_entries,
+        include_curated_defaults=False,
+        forced_mode=None,
+        voice_meta=voice_meta,
+        poem_overrides=poem_overrides,
+    )
+    if not rules:
+        return raw_nfc, [], []
+
+    pattern_parts: List[str] = []
+    exact_map: Dict[str, Dict[str, Any]] = {}
+    lower_map: Dict[str, Dict[str, Any]] = {}
+    for rule in rules:
+        mk = rule["key"]
+        if _is_latin_only(mk):
+            lower_map[mk.lower()] = rule
+            pattern_parts.append(f"(?i:{re.escape(mk)})")
+        else:
+            exact_map[mk] = rule
+            pattern_parts.append(re.escape(mk))
+
+    combined_re = re.compile(rf"{_BOUNDARY_LEFT}(?:{'|'.join(pattern_parts)}){_BOUNDARY_RIGHT}")
+    chunks: List[str] = []
+    placeholders: List[tuple[str, str]] = []
+    applied: List[Dict[str, str]] = []
+    last_idx = 0
+
+    for m in combined_re.finditer(raw_nfc):
+        start, end = m.span()
+        matched_display = m.group(0)
+        chunks.append(raw_nfc[last_idx:start])
+        hit = exact_map.get(matched_display) or lower_map.get(matched_display.lower())
+        if hit:
+            spoken_val = hit["spoken"]
+            if hit["mode"] == "syllable_break":
+                spoken_val = hit["syllable_fallback"] or _auto_syllable_break(spoken_val)
+            has_trailing_punct = bool(_TRAILING_PUNCT_RE.match(raw_nfc[end:]))
+            if hit["soft_breath_after"] and not has_trailing_punct:
+                spoken_val = f"{spoken_val},"
+            ph = encode_pua_placeholder(len(placeholders))
+            placeholders.append((ph, spoken_val))
+            chunks.append(ph)
+            applied.append({
+                "word": matched_display,
+                "spoken": spoken_val,
+                "source": hit["source"],
+                "ipa": hit.get("ipa", ""),
+            })
+        else:
+            chunks.append(matched_display)
+        last_idx = end
+
+    chunks.append(raw_nfc[last_idx:])
+    return "".join(chunks), placeholders, applied
 
 
 def build_poetry_storyteller_modes(word: str) -> List[Dict[str, Any]]:

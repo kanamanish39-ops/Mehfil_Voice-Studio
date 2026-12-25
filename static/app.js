@@ -3675,8 +3675,15 @@ function applyRecitationResultToOutputs({
 
   const dlTarget = data.download_url || resultUrl;
   if (downloadBtn && dlTarget) downloadBtn.href = dlTarget;
+  if (data.lexicon_hash) {
+    window.__mehfilLexiconHash = String(data.lexicon_hash);
+  }
+  const activeEng = data.engine_used || data.tts_engine || meta.tts_engine || "edge-tts";
   if (typeof updateOwnerEngineBadge === "function") {
-    updateOwnerEngineBadge(data.tts_engine || meta.tts_engine || "", Boolean(data.cache_hit));
+    updateOwnerEngineBadge(activeEng, Boolean(data.cache_hit));
+  }
+  if (typeof renderExtractedPacingCard === "function") {
+    renderExtractedPacingCard(data.extracted_pacing_preset || meta.extracted_pacing_preset || null);
   }
 
   if (modalLyricsBox) {
@@ -3712,8 +3719,122 @@ function applyRecitationResultToOutputs({
   window.MehfilCoverStudio?.renderCoverAndGridPreviews?.();
 }
 
-// Main Speech Synthesis Action
-async function generateSpeech(bypassCache = true) {
+// Global workflow state for cross-container consistency, per-poem overrides & pacing presets
+window.__mehfilLexiconHash = window.__mehfilLexiconHash || "";
+window.__mehfilPoemOverrides = window.__mehfilPoemOverrides || {};
+window.getMehfilPoemOverridesList = function getMehfilPoemOverridesList() {
+  const mp = window.__mehfilPoemOverrides;
+  return (mp && typeof mp === "object") ? Object.values(mp) : [];
+};
+
+function getSelectedPacingPresetId() {
+  const sel = document.getElementById("pacingPresetSelect");
+  return (sel && sel.value) ? String(sel.value).trim() : "default";
+}
+
+function onPacingPresetChange() {
+  const sel = document.getElementById("pacingPresetSelect");
+  const hint = document.getElementById("pacingPresetHint");
+  if (!sel || !hint) return;
+  const opt = sel.options[sel.selectedIndex];
+  const metaText = opt?.getAttribute("data-hint") || "";
+  hint.textContent = metaText || "Edge-TTS Cadence";
+}
+
+async function refreshPacingPresets(selectId = "") {
+  const sel = document.getElementById("pacingPresetSelect");
+  if (!sel) return;
+  try {
+    const res = await fetch("/api/pacing-presets", { credentials: "same-origin", cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => ({}));
+    const list = Array.isArray(data.presets) ? data.presets : [];
+    const targetVal = selectId || sel.value || "default";
+    sel.replaceChildren();
+    list.forEach((p) => {
+      const opt = document.createElement("option");
+      opt.value = String(p.id || "default");
+      opt.textContent = p.name || p.id || "Default";
+      opt.setAttribute("data-hint", `${p.intra_sher_ms}ms / ${p.inter_sher_ms}ms · ${p.rate}`);
+      sel.appendChild(opt);
+    });
+    if ([...sel.options].some((o) => o.value === targetVal)) {
+      sel.value = targetVal;
+    }
+    onPacingPresetChange();
+  } catch {}
+}
+
+let _lastExtractedPacing = null;
+function renderExtractedPacingCard(extracted) {
+  _lastExtractedPacing = extracted && typeof extracted === "object" ? extracted : null;
+  const card = document.getElementById("extractedPacingCard");
+  const sum = document.getElementById("extractedPacingSummary");
+  const nameInp = document.getElementById("pacingPresetNameInput");
+  if (!card) return;
+  const isOwner = Boolean(window.MehfilAuthState?.isOwner);
+  const show = Boolean(isOwner && _lastExtractedPacing);
+  card.classList.toggle("hidden", !show);
+  if (!show) return;
+  if (sum) {
+    sum.textContent = `intra ${_lastExtractedPacing.intra_sher_ms}ms · inter ${_lastExtractedPacing.inter_sher_ms}ms · rate ${_lastExtractedPacing.rate}`;
+  }
+  if (nameInp && !nameInp.value.trim()) {
+    nameInp.value = "Chirp 3 Cadence";
+  }
+}
+
+async function saveExtractedPacingPreset() {
+  if (!window.MehfilAuthState?.isOwner || !_lastExtractedPacing) {
+    showErrorToast("Render with Chirp 3: HD as Owner first to save an extracted cadence preset.");
+    return;
+  }
+  const btn = document.getElementById("savePacingPresetBtn");
+  const nameInp = document.getElementById("pacingPresetNameInput");
+  const name = String(nameInp?.value || "").trim() || "Chirp 3 Cadence";
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch("/api/pacing-presets", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name,
+        intra_sher_ms: _lastExtractedPacing.intra_sher_ms,
+        inter_sher_ms: _lastExtractedPacing.inter_sher_ms,
+        rate: _lastExtractedPacing.rate,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) throw new Error(data.detail || "Could not save pacing preset.");
+    await refreshPacingPresets(data.preset?.id || "");
+    showFavToast(`Saved Edge-TTS Pacing Preset "${data.preset?.name || name}"`, true);
+  } catch (err) {
+    showErrorToast(err?.message || "Failed saving pacing preset.");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function polishWithChirp3Hd() {
+  if (!window.MehfilAuthState?.isOwner) {
+    showErrorToast("Owner authentication required for Chirp 3: HD.");
+    return;
+  }
+  const polishBtn = document.getElementById("polishChirpBtn");
+  const polishTxt = document.getElementById("polishChirpBtnText");
+  if (polishBtn) polishBtn.disabled = true;
+  if (polishTxt) polishTxt.textContent = "Polishing with Chirp 3: HD…";
+  try {
+    await generateSpeech(false, { engineOverride: "chirp3_hd" });
+  } finally {
+    if (polishBtn) polishBtn.disabled = false;
+    if (polishTxt) polishTxt.textContent = "Polish with Chirp 3: HD";
+  }
+}
+
+// Main Speech Synthesis Action (Defaults to $0 Edge-TTS + R2 Cache Reuse)
+async function generateSpeech(bypassCache = false, opts = {}) {
   const rawText = document.getElementById("rawInput").value.trim();
 
   if (!rawText) {
@@ -3754,9 +3875,12 @@ async function generateSpeech(bypassCache = true) {
     const introState = await ensureIntroStoryReadyBeforeRecite(rawText);
     if (controller && _mainSynthesisAbort !== controller) return;
 
+    const engineOverride = (opts && typeof opts === "object" && opts.engineOverride) ? String(opts.engineOverride).trim() : "";
+    const poemOvList = window.getMehfilPoemOverridesList();
     const payload = {
       script: scriptToRecite,
       voice: voice,
+      engine_override: engineOverride || undefined,
       emotion: "neutral",
       emotion_intensity: "balanced",
       speed: speed,
@@ -3767,19 +3891,22 @@ async function generateSpeech(bypassCache = true) {
       soundscape_id: soundscape,
       soundscape_volume: soundscapeVolume,
       auto_duck: autoDuck,
-      bypass_cache: bypassCache,
+      bypass_cache: Boolean(bypassCache),
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
       content_mode: "poem",
       voice_role: "voice2_poet",
       auto_emotional_flow: false,
       intro_story: introState.enabled ? introState : undefined,
+      expected_lexicon_hash: window.__mehfilLexiconHash || undefined,
+      pacing_preset_id: getSelectedPacingPresetId(),
+      poem_overrides: poemOvList.length ? poemOvList : undefined,
       pronunciation_lexicon: (window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.getActivePronunciationLexicon === "function")
         ? window.MehfilPronunciationEngine.getActivePronunciationLexicon()
         : []
     };
 
-    const res = await fetch("/api/synthesize", {
+    const res = await fetch("/api/recite", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
@@ -3884,6 +4011,7 @@ async function sampleRecitation() {
     const scriptToRecite = resolved.script || rawText;
     const introState = await ensureIntroStoryReadyBeforeRecite(rawText);
     if (controller && _sampleSynthesisAbort !== controller) return;
+    const poemOvList = window.getMehfilPoemOverridesList();
     const payload = {
       script: scriptToRecite,
       voice: voice,
@@ -3897,13 +4025,16 @@ async function sampleRecitation() {
       soundscape_id: soundscape,
       soundscape_volume: soundscapeVolume,
       auto_duck: autoDuck,
-      bypass_cache: true,
+      bypass_cache: false,
       source_script: resolved.sourceScript,
       script_mode: resolved.scriptMode,
       content_mode: "poem",
       voice_role: "voice2_poet",
       auto_emotional_flow: false,
       intro_story: introState.enabled ? introState : undefined,
+      expected_lexicon_hash: window.__mehfilLexiconHash || undefined,
+      pacing_preset_id: getSelectedPacingPresetId(),
+      poem_overrides: poemOvList.length ? poemOvList : undefined,
       pronunciation_lexicon: (window.MehfilPronunciationEngine && typeof window.MehfilPronunciationEngine.getActivePronunciationLexicon === "function")
         ? window.MehfilPronunciationEngine.getActivePronunciationLexicon()
         : []
@@ -5418,33 +5549,50 @@ async function downloadAllSocialAssets() {
 }
 
 // =========================================================================
-// Owner-Only Live Engine Status Badge, Quota Popover & Word Pronunciation Trainer
+// Owner-Only Live Engine Status Badge, Quota Popover & Side-by-Side A/B Word Fixer
 // =========================================================================
 function _formatCloudEngineLabel(rawEngine, cacheHit = false) {
   const key = String(rawEngine || "").trim().toLowerCase();
-  let label = "Cloud Ready";
-  if (key.includes("google") || key.includes("chirp")) label = "Chirp 3 HD";
+  let label = "Edge-TTS";
+  if (key.includes("google") || key.includes("chirp")) label = "Chirp 3: HD";
   else if (key.includes("azure")) label = "Azure F0";
-  else if (key.includes("edge")) label = "edge-tts";
-  else if (key) label = key;
+  else if (key.includes("edge") || !key) label = "Edge-TTS";
+  else label = key;
   return cacheHit ? `Engine: R2 Cache (${label})` : `Engine: ${label}`;
 }
 
 function updateOwnerEngineBadge(rawEngine, cacheHit = false) {
+  const key = String(rawEngine || "").trim().toLowerCase();
+  const isChirp = key.includes("google") || key.includes("chirp");
   const lbl = document.getElementById("ownerEngineStatusLabel");
-  if (!lbl) return;
-  lbl.textContent = _formatCloudEngineLabel(rawEngine, cacheHit);
+  if (lbl) lbl.textContent = _formatCloudEngineLabel(rawEngine, cacheHit);
+  const stageBadge = document.getElementById("stageEngineBadge");
+  if (stageBadge) {
+    if (isChirp) {
+      stageBadge.textContent = "Chirp 3: HD • Cached";
+      stageBadge.classList.add("is-chirp");
+    } else if (key.includes("azure")) {
+      stageBadge.textContent = cacheHit ? "Azure F0 • Cached" : "Azure F0";
+      stageBadge.classList.remove("is-chirp");
+    } else {
+      stageBadge.textContent = "Edge-TTS • Free";
+      stageBadge.classList.remove("is-chirp");
+    }
+  }
 }
 
 function syncOwnerControlsVisibility(authDetail = null) {
   const st = authDetail || window.MehfilAuthState || { isOwner: false };
-  const wrap = document.getElementById("ownerHeaderControls");
-  if (!wrap) return;
   const isOwner = Boolean(st && st.isOwner);
-  wrap.classList.toggle("hidden", !isOwner);
+  const wrap = document.getElementById("ownerHeaderControls");
+  if (wrap) wrap.classList.toggle("hidden", !isOwner);
+  const polishStrip = document.getElementById("ownerPolishStrip");
+  if (polishStrip) polishStrip.classList.toggle("hidden", !isOwner);
   if (!isOwner) {
     const pop = document.getElementById("ownerQuotaPopover");
     if (pop) pop.classList.add("hidden");
+    const pacingCard = document.getElementById("extractedPacingCard");
+    if (pacingCard) pacingCard.classList.add("hidden");
     const dlg = document.getElementById("ownerPronTrainerDialog");
     if (dlg && dlg.open && typeof dlg.close === "function") dlg.close();
     const sDlg = document.getElementById("ownerSettingsDialog");
@@ -5512,13 +5660,140 @@ function _setOwnerTrainerStatus(msg, isError = false) {
   el.classList.remove("hidden");
 }
 
+let _ownerTrainerSaveScope = "global";
+let _ownerTrainerCartesiaMeta = { configured: true, remaining: 0, cap: 0 };
+
+function _localeSpokenField(locale) {
+  const loc = String(locale || "hi-IN");
+  if (loc.startsWith("ur")) return "spoken_ur";
+  if (loc.startsWith("en")) return "spoken_en";
+  return "spoken_hi";
+}
+
+function _syncOwnerTrainerLocaleLabels() {
+  const loc = String(document.getElementById("ownerTrainerLocaleSelect")?.value || "hi-IN");
+  const field = _localeSpokenField(loc);
+  const lbl = document.getElementById("ownerTrainerRespellingLabel");
+  if (lbl) lbl.textContent = `Phonetic Respelling (${field})`;
+}
+
+function _syncCartesiaReferenceButtonState() {
+  const inp = document.getElementById("ownerTrainerWordInput");
+  const btn = document.getElementById("ownerCartesiaBtn");
+  const tag = document.getElementById("ownerCartesiaQuotaTag");
+  const len = String(inp?.value || "").trim().length;
+  if (tag) {
+    if (!_ownerTrainerCartesiaMeta.configured) {
+      tag.textContent = "Key unset";
+    } else if (_ownerTrainerCartesiaMeta.cap > 0) {
+      tag.textContent = `${Number(_ownerTrainerCartesiaMeta.remaining || 0).toLocaleString()} left`;
+    }
+  }
+  if (!btn) return;
+  if (!_ownerTrainerCartesiaMeta.configured) {
+    btn.disabled = true;
+    btn.title = "Cartesia API key is unset — configure it in Owner API Keys to unlock Reference Ear Check";
+  } else if (len > 60) {
+    btn.disabled = true;
+    btn.title = "Cartesia Reference supports at most 60 characters";
+  } else {
+    btn.disabled = false;
+    btn.title = "Play high-fidelity Cartesia Sonic 3.6 reference pronunciation";
+  }
+}
+
+async function _refreshOwnerTrainerCartesiaState() {
+  const tag = document.getElementById("ownerCartesiaQuotaTag");
+  try {
+    const res = await fetch("/api/tts/quota-status", { credentials: "same-origin", cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => ({}));
+    const car = data?.providers?.cartesia || {};
+    _ownerTrainerCartesiaMeta = {
+      configured: Boolean(car.configured),
+      remaining: Number(car.remaining || 0),
+      cap: Number(car.cap || 0),
+    };
+  } catch {
+    if (tag) tag.textContent = "Quota n/a";
+  }
+  _syncCartesiaReferenceButtonState();
+}
+
+function _smartGhazalSuggestion(word, locale) {
+  const w = String(word || "").trim();
+  if (!w) return "";
+  if (locale === "hi-IN") {
+    const quick = {
+      "महफिल": "मेहफ़िल",
+      "महफ़िल": "मेहफ़िल",
+      "दर्द-ए-दिल": "दर्दे दिल",
+      "जख्म": "ज़ख़्म",
+      "खामोशी": "ख़ामोशी",
+      "वक्त": "वक़्त",
+      "जमाना": "ज़माना",
+      "इश्क": "इश्क़",
+    };
+    return quick[w] || w;
+  }
+  return w;
+}
+
+async function _prefillOwnerTrainerFields() {
+  const word = String(document.getElementById("ownerTrainerWordInput")?.value || "").trim();
+  const locale = String(document.getElementById("ownerTrainerLocaleSelect")?.value || "hi-IN");
+  const respInp = document.getElementById("ownerTrainerRespellingInput");
+  const ipaInp = document.getElementById("ownerTrainerIpaInput");
+  const sentEl = document.getElementById("ownerLiveSpokenSent");
+  if (sentEl) sentEl.classList.add("hidden");
+  _syncOwnerTrainerLocaleLabels();
+  if (!word || !respInp) return;
+
+  const field = _localeSpokenField(locale);
+  const poemOv = (window.__mehfilPoemOverrides || {})[word];
+  if (poemOv && poemOv[field]) {
+    respInp.value = String(poemOv[field]);
+    if (ipaInp && poemOv.ipa) ipaInp.value = String(poemOv.ipa);
+    return;
+  }
+
+  respInp.value = _smartGhazalSuggestion(word, locale);
+  if (ipaInp) ipaInp.value = "";
+  try {
+    const sc = locale.startsWith("ur") ? "ur" : (locale.startsWith("en") ? "en" : "hi");
+    const res = await fetch(`/api/dictionary/lookup?word=${encodeURIComponent(word)}&script=${encodeURIComponent(sc)}`, {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => ({}));
+    const savedVal = String(data[field] || data.spoken_used || "").trim();
+    if (savedVal) respInp.value = savedVal;
+    if (ipaInp && data.ipa) ipaInp.value = String(data.ipa).trim();
+  } catch {}
+}
+
+function setOwnerTrainerSaveScope(scope) {
+  _ownerTrainerSaveScope = (scope === "poem") ? "poem" : "global";
+  const gBtn = document.getElementById("ownerScopeGlobalBtn");
+  const pBtn = document.getElementById("ownerScopePoemBtn");
+  if (gBtn) gBtn.setAttribute("aria-pressed", _ownerTrainerSaveScope === "global" ? "true" : "false");
+  if (pBtn) pBtn.setAttribute("aria-pressed", _ownerTrainerSaveScope === "poem" ? "true" : "false");
+}
+
+function onOwnerTrainerLocaleChange() {
+  _prefillOwnerTrainerFields();
+}
+
 function onOwnerTrainerInputChange() {
   const inp = document.getElementById("ownerTrainerWordInput");
   const cnt = document.getElementById("ownerTrainerCharCount");
-  if (!inp || !cnt) return;
-  const len = String(inp.value || "").length;
-  cnt.textContent = `${len} / 60`;
-  cnt.style.color = len > 60 ? "var(--danger-accent)" : "var(--studio-muted)";
+  if (inp && cnt) {
+    const len = String(inp.value || "").length;
+    cnt.textContent = `${len} / 60`;
+    cnt.style.color = len > 60 ? "var(--danger-accent)" : "var(--studio-muted)";
+  }
+  _syncCartesiaReferenceButtonState();
 }
 
 function _inferOwnerTrainerLocale() {
@@ -5554,8 +5829,11 @@ function openOwnerPronTrainer(prefillOverride = "") {
     wordInp.value = prefill.slice(0, 60);
   }
   if (locSel) locSel.value = _inferOwnerTrainerLocale();
+  setOwnerTrainerSaveScope("global");
   onOwnerTrainerInputChange();
   _setOwnerTrainerStatus("");
+  _refreshOwnerTrainerCartesiaState();
+  _prefillOwnerTrainerFields();
   if (typeof dlg.showModal === "function") dlg.showModal();
   else dlg.setAttribute("open", "true");
 }
@@ -5585,7 +5863,7 @@ async function playOwnerCartesiaReference() {
   if (btn) btn.disabled = true;
   _setOwnerTrainerStatus("Fetching Cartesia Sonic 3.6 reference…");
   try {
-    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("owner-cartesia");
+    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("audition");
     const res = await fetch("/api/trainer/cartesia-word", {
       method: "POST",
       credentials: "same-origin",
@@ -5601,11 +5879,12 @@ async function playOwnerCartesiaReference() {
       audioEl.classList.remove("hidden");
       await audioEl.play().catch(() => {});
     }
+    _refreshOwnerTrainerCartesiaState();
     _setOwnerTrainerStatus(`Cartesia reference ready (${data.chars_charged} chars · monthly used: ${data.monthly_used}).`);
   } catch (err) {
     _setOwnerTrainerStatus(err?.message || "Cartesia reference failed.", true);
   } finally {
-    if (btn) btn.disabled = false;
+    _syncCartesiaReferenceButtonState();
   }
 }
 
@@ -5617,29 +5896,57 @@ async function playOwnerLiveTestAudio() {
   const provider = String(document.getElementById("ownerTrainerLiveProviderSelect")?.value || "edge-tts");
   const btn = document.getElementById("ownerTestLiveBtn");
   const audioEl = document.getElementById("ownerLiveTestAudio");
+  const sentEl = document.getElementById("ownerLiveSpokenSent");
   if (!word || word.length > 60) {
     _setOwnerTrainerStatus("Word or phrase must be 1-60 characters.", true);
     return;
   }
+  const draftToPlay = respelling || word;
   if (btn) btn.disabled = true;
-  _setOwnerTrainerStatus(`Synthesizing live test via ${provider}…`);
+  _setOwnerTrainerStatus(`Synthesizing live draft via ${provider}…`);
   try {
-    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("owner-live");
-    const res = await fetch("/api/trainer/test-live", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        word,
-        respelling,
-        ipa,
-        voice_id: selectedVoiceId || "hi-IN-MadhurNeural",
-        locale,
-        provider,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
+    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("audition");
+    let res;
+    let data;
+    if (provider === "edge-tts") {
+      const scParam = locale.startsWith("ur") ? "ur" : (locale.startsWith("en") ? "en" : "hi");
+      res = await fetch("/api/dictionary/listen", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          word,
+          script: scParam,
+          voice_id: selectedVoiceId || "hi-IN-MadhurNeural",
+          draft_spoken: draftToPlay,
+          bypass_cache: true,
+          expected_lexicon_hash: window.__mehfilLexiconHash || undefined,
+          poem_overrides: window.getMehfilPoemOverridesList(),
+        }),
+      });
+      data = await res.json().catch(() => ({}));
+    } else {
+      res = await fetch("/api/trainer/test-live", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          word,
+          respelling: draftToPlay,
+          ipa,
+          voice_id: selectedVoiceId || "hi-IN-MadhurNeural",
+          locale,
+          provider,
+        }),
+      });
+      data = await res.json().catch(() => ({}));
+    }
     if (!res.ok || !data.audio_data_url) throw new Error(data.detail || `Live test failed on ${provider}.`);
+    const spokenSent = String(data.spoken_text_sent || data.tts_spoken || data.spoken_text || draftToPlay);
+    if (sentEl) {
+      sentEl.textContent = `spoken_text_sent: ${spokenSent}`;
+      sentEl.classList.remove("hidden");
+    }
     if (audioEl) {
       audioEl.playsInline = true;
       audioEl.setAttribute("playsinline", "");
@@ -5647,7 +5954,7 @@ async function playOwnerLiveTestAudio() {
       audioEl.classList.remove("hidden");
       await audioEl.play().catch(() => {});
     }
-    _setOwnerTrainerStatus(`Live ${provider} played: "${data.spoken_text}" (${data.voice_used}).`);
+    _setOwnerTrainerStatus(`Live ${provider} played (${data.voice_used || "edge-tts"}).`);
   } catch (err) {
     _setOwnerTrainerStatus(err?.message || "Live test failed.", true);
   } finally {
@@ -5660,37 +5967,72 @@ async function saveOwnerDictionaryFix() {
   const respelling = String(document.getElementById("ownerTrainerRespellingInput")?.value || "").trim();
   const ipa = String(document.getElementById("ownerTrainerIpaInput")?.value || "").trim();
   const locale = String(document.getElementById("ownerTrainerLocaleSelect")?.value || "hi-IN");
+  const field = _localeSpokenField(locale);
   const btn = document.getElementById("ownerSaveDictBtn");
   if (!word) {
     _setOwnerTrainerStatus("Enter the target word first.", true);
     return;
   }
-  if (!respelling && !ipa) {
-    _setOwnerTrainerStatus("Enter a text respelling or IPA pronunciation to save.", true);
+  if (!respelling) {
+    _setOwnerTrainerStatus(`Enter a phonetic respelling for ${field} before saving (never save blank ${field}).`, true);
     return;
   }
+  const invalidateClientCaches = () => {
+    window.MehfilPronunciationEngine?.invalidateListenAudioCache?.(word);
+    currentAudioUrl = "";
+    currentAudioR2Url = "";
+    cachedReelExport = { key: "", data: null };
+    if (typeof closeQuickSample === "function") closeQuickSample();
+  };
+
+  if (_ownerTrainerSaveScope === "poem") {
+    const prev = (window.__mehfilPoemOverrides || {})[word] || { word };
+    window.__mehfilPoemOverrides[word] = {
+      ...prev,
+      word,
+      [field]: respelling,
+      ipa: locale === "ur-IN" ? "" : (ipa || prev.ipa || ""),
+    };
+    invalidateClientCaches();
+    _setOwnerTrainerStatus(`Saved "${word}" → "${respelling}" for This Poem Only. Click Recite to hear it!`);
+    showFavToast(`Saved "${word}" for this poem only`, true);
+    return;
+  }
+
   if (btn) btn.disabled = true;
-  _setOwnerTrainerStatus("Saving to global cloud dictionary & busting caches…");
+  _setOwnerTrainerStatus("Saving globally to R2 dictionary & invalidating audio caches…");
   try {
+    const payload = {
+      word,
+      display_word: word,
+      locale,
+      respelling,
+      [field]: respelling,
+      ipa,
+    };
     const res = await fetch("/api/dictionary/save", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ word, locale, respelling, ipa }),
+      body: JSON.stringify(payload),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) throw new Error(data.detail || "Save failed.");
+    if (data.lexicon_hash) {
+      window.__mehfilLexiconHash = String(data.lexicon_hash);
+    }
     if (window.MehfilPronunciationEngine?.mergeSyncedEntries) {
       window.MehfilPronunciationEngine.mergeSyncedEntries([{
         word,
         display_word: word,
-        spoken_hi: locale === "hi-IN" ? (respelling || word) : "",
-        spoken_ur: locale === "ur-IN" ? (respelling || word) : "",
-        spoken_en: locale === "en-IN" ? (respelling || word) : "",
+        spoken_hi: locale === "hi-IN" ? respelling : "",
+        spoken_ur: locale === "ur-IN" ? respelling : "",
+        spoken_en: locale === "en-IN" ? respelling : "",
         ipa,
       }]);
     }
-    _setOwnerTrainerStatus(`Saved! Cache hash updated (${String(data.lexicon_hash || "").slice(0, 8)}).`);
+    invalidateClientCaches();
+    _setOwnerTrainerStatus(`Saved globally! Lexicon hash: ${String(data.lexicon_hash || "").slice(0, 8)} — Recite is ready.`);
     showFavToast(`Saved pronunciation for "${word}" (${locale})`, true);
   } catch (err) {
     _setOwnerTrainerStatus(err?.message || "Save failed.", true);
@@ -6126,6 +6468,7 @@ document.addEventListener("mehfil:authchange", (e) => {
 
 document.addEventListener("DOMContentLoaded", () => {
   syncOwnerControlsVisibility(window.MehfilAuthState || null);
+  refreshPacingPresets();
   const dlg = document.getElementById("ownerPronTrainerDialog");
   if (dlg) {
     dlg.addEventListener("close", () => {

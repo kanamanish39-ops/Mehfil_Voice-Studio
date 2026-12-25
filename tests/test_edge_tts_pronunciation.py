@@ -100,7 +100,14 @@ class TestEdgeTTSPronunciationAndDiction(unittest.TestCase):
                 "जहाँ", "कहाँ", "यहाँ", "आसमाँ", "कारवाँ", "दास्ताँ", "ज़ुबाँ", "ख़ामोशियाँ", "तन्हाइयाँ"
             ]),
         ]
-        with patch.object(sb_svc, "is_supabase_configured", return_value=False), patch.object(r2s, "is_r2_configured", return_value=False):
+        import backend.pronunciation_store as pstore
+        pstore.invalidate_store_memory_cache()
+        with (
+            tempfile.TemporaryDirectory() as td,
+            patch.object(pstore, "_STORE_LOCAL_PATH", Path(td) / "empty_store.json"),
+            patch.object(sb_svc, "is_supabase_configured", return_value=False),
+            patch.object(r2s, "is_r2_configured", return_value=False),
+        ):
             for inp, expected_tokens in cases:
                 out, _ = prepare_edge_tts_spoken_text(inp, voice="hi-IN-MadhurNeural", content_mode="poem")
                 for tok in expected_tokens:

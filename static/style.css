@@ -3109,3 +3109,119 @@ input[type="checkbox"][switch]:focus-visible {
     justify-content: center;
   }
 }
+
+/* 3-Stage Recitation Workflow: Polish Button, Engine Badges, A/B Word Fixer & Pacing Cards */
+.owner-polish-strip:not(.hidden) {
+  display: block;
+}
+
+.owner-polish-btn {
+  border: 1px solid var(--accent-tint-border);
+  background: var(--accent-tint-bg);
+  color: var(--accent-tint-text);
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.owner-polish-btn:hover:not(:disabled) {
+  border-color: var(--accent-solid);
+  background: var(--accent-solid);
+  color: var(--accent-contrast);
+}
+
+.owner-polish-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.stage-engine-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.12rem 0.48rem;
+  border-radius: 999px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.625rem;
+  font-weight: 700;
+  border: 1px solid var(--border-control);
+  background: var(--surface-control);
+  color: var(--studio-text);
+}
+
+.stage-engine-badge.is-chirp {
+  background: var(--accent-tint-bg);
+  border-color: var(--accent-solid);
+  color: var(--accent-tint-text);
+}
+
+.stage-extracted-pacing-card {
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.75rem;
+  background: var(--studio-well);
+  border: 1px solid var(--accent-tint-border);
+  color: var(--studio-text);
+}
+
+.ab-trainer-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.65rem;
+}
+
+@media (min-width: 640px) {
+  .ab-trainer-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.save-scope-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding: 0.2rem;
+  border-radius: 0.7rem;
+  background: var(--studio-well);
+  border: 1px solid var(--border-hairline);
+}
+
+.save-scope-pill {
+  min-height: 32px;
+  padding: 0.25rem 0.65rem;
+  border-radius: 0.55rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--studio-muted);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.save-scope-pill[aria-pressed="true"] {
+  background: var(--accent-solid);
+  color: var(--accent-contrast);
+  border-color: var(--accent-solid-end);
+}
+
+.owner-live-sent-readout {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.68rem;
+  color: var(--studio-muted);
+  background: var(--surface-control);
+  border: 1px solid var(--border-hairline);
+  border-radius: 0.5rem;
+  padding: 0.3rem 0.5rem;
+  word-break: break-word;
+}
+
+@media (max-width: 639px) {
+  #ownerPronTrainerDialog .ab-trainer-grid {
+    grid-template-columns: 1fr;
+  }
+  .save-scope-group {
+    width: 100%;
+  }
+  .save-scope-pill {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+}

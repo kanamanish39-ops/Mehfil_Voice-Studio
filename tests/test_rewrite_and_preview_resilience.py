@@ -522,6 +522,7 @@ async function flushTimers() {
                 "VERCEL_REGION": "bom1",
                 "TOKEN_ENCRYPTION_KEY": "b" * 64,
                 "META_APP_SECRET": "test-meta-secret-7890",
+                "OWNER_ALLOWED_INSTAGRAM_IDS": "88776655",
             }
 
             async def _edge_fail(*args, **kwargs):

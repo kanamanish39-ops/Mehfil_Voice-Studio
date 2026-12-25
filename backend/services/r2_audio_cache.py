@@ -170,6 +170,32 @@ def compute_lexicon_fingerprint(lexicon_entries: Optional[List[Dict[str, Any]]] 
     })[:24]
 
 
+def _normalize_cache_engine_name(raw_engine: str) -> str:
+    eng = str(raw_engine or "").strip().lower()
+    if eng == "chirp3_hd":
+        return "google-chirp3-hd"
+    if eng == "edge_tts":
+        return "edge-tts"
+    return eng
+
+
+def _poem_overrides_digest(poem_overrides: Any) -> str:
+    if not poem_overrides:
+        return ""
+    try:
+        from backend.pronunciation_engine import normalize_poem_overrides
+        norm = normalize_poem_overrides(poem_overrides)
+        if not norm:
+            return ""
+        canon = []
+        for item in norm:
+            canon.append({k: str(v or "").strip() for k, v in sorted(item.items()) if v is not None})
+        canon.sort(key=lambda r: (r.get("word", ""), r.get("spoken_hi", ""), r.get("spoken", "")))
+        return _sha256_hex(canon)[:24]
+    except Exception:
+        return _sha256_hex(str(poem_overrides))[:24]
+
+
 def build_audio_cache_key(
     kind: str,
     *,
@@ -178,6 +204,7 @@ def build_audio_cache_key(
     user_hash: Optional[str] = None,
     owner_scoped: bool = False,
     runtime_mode: str = "cloud",
+    engine: Optional[str] = None,
     tts_engine: str = "",
     preview_text: str = "",
     word: str = "",
@@ -205,6 +232,8 @@ def build_audio_cache_key(
     add_ambient: bool = True,
     lexicon_hash: Optional[str] = None,
     lexicon_entries: Optional[List[Dict[str, Any]]] = None,
+    pacing_preset_id: Optional[str] = None,
+    poem_overrides: Optional[Any] = None,
     dsp_version: Optional[str] = None,
     stem_ext: str = "flac",
 ) -> Tuple[str, Optional[str], str]:
@@ -228,6 +257,8 @@ def build_audio_cache_key(
     resolved_dsp = dsp_version or get_dsp_version_fingerprint()
     resolved_pitch = int(round(float(pitch_hz if pitch_hz is not None else (pitch if pitch is not None else 0))))
     resolved_tempo = round(float(tempo if tempo is not None else 0.96), 2)
+    resolved_pacing_id = str(pacing_preset_id or "default").strip() or "default"
+    poem_ov_sha = _poem_overrides_digest(poem_overrides)
 
     intro_norm: Optional[Dict[str, Any]] = None
     if isinstance(intro_story, dict) and intro_story.get("enabled") and str(intro_story.get("text") or "").strip():
@@ -239,12 +270,13 @@ def build_audio_cache_key(
         }
 
     if clean_kind == "preview":
-        prev_engine = str(tts_engine or runtime_mode or "edge-tts").strip().lower()
+        prev_engine = _normalize_cache_engine_name(engine or tts_engine or runtime_mode or "edge-tts")
         payload: Dict[str, Any] = {
             "v": AUDIO_CACHE_VERSION,
             "kind": "preview",
             "voice_id": str(voice_id or "").strip(),
             "runtime_mode": str(runtime_mode or "cloud").strip(),
+            "engine": prev_engine,
             "tts_engine": prev_engine,
             "preview_text": str(preview_text or "").strip(),
             "script": str(script or "").strip().lower(),
@@ -264,12 +296,13 @@ def build_audio_cache_key(
         return f"{base_dir}/{digest}.mp3", None, digest
 
     if clean_kind == "word":
-        word_engine = str(tts_engine or runtime_mode or "edge-tts").strip().lower()
+        word_engine = _normalize_cache_engine_name(engine or tts_engine or runtime_mode or "edge-tts")
         payload = {
             "v": AUDIO_CACHE_VERSION,
             "kind": "word",
             "voice_id": str(voice_id or "").strip(),
             "runtime_mode": str(runtime_mode or "cloud").strip(),
+            "engine": word_engine,
             "tts_engine": word_engine,
             "word": str(word or "").strip(),
             "spoken_override": str(spoken_override or "").strip(),
@@ -284,6 +317,8 @@ def build_audio_cache_key(
             "script": str(script or "").strip().lower(),
             "dsp_version": resolved_dsp,
             "lexicon_hash": "" if is_raw else resolved_lex,
+            "pacing_preset_id": resolved_pacing_id,
+            "poem_overrides_sha256": poem_ov_sha,
         }
         if word_engine in _EDGE_TTS_ENGINE_ALIASES:
             payload["edge_diction_version"] = EDGE_TTS_DICTION_VERSION
@@ -294,12 +329,13 @@ def build_audio_cache_key(
         return f"{base_dir}/{digest}.mp3", None, digest
 
     # Shared base payload for User-Scoped Dry Stem & Master Cache (always strictly user-partitioned)
-    synth_engine = str(tts_engine or runtime_mode or "cloud").strip().lower()
+    synth_engine = _normalize_cache_engine_name(engine or tts_engine or runtime_mode or "edge-tts")
     base_synthesis_payload: Dict[str, Any] = {
         "v": AUDIO_CACHE_VERSION,
         "user_hash": resolved_u_hash,
         "voice_id": str(voice_id or "").strip(),
         "runtime_mode": str(runtime_mode or "cloud").strip(),
+        "engine": synth_engine,
         "tts_engine": synth_engine,
         "script": str(script or "").strip().lower(),
         "content_mode": str(content_mode or "poem").strip().lower(),
@@ -316,6 +352,8 @@ def build_audio_cache_key(
         "text": str(text or "").strip(),
         "intro_story": intro_norm,
         "lexicon_hash": resolved_lex,
+        "pacing_preset_id": resolved_pacing_id,
+        "poem_overrides_sha256": poem_ov_sha,
         "dsp_version": resolved_dsp,
     }
     if synth_engine in _EDGE_TTS_ENGINE_ALIASES:

@@ -398,8 +398,8 @@ def _lookup_tier0_trained_store(
 ) -> List[Dict[str, Any]]:
     """
     Tier 0 (`0` quota, `<5 ms`):
-      1. Caller's user-scoped overrides (`get_user_dictionary_syncs(user_id)`)
-      2. Global owner `pronunciation_store`
+      1. Global owner `pronunciation_store` (so fresh Word Fixer saves win over stale client syncs)
+      2. Caller's user-scoped overrides (`get_user_dictionary_syncs(user_id)`)
       3. Locked `data/pronunciation_fixes.json` + strong curated poetic bank
     """
     q_norm = normalize_lookup_key(clean_word, target_lang)
@@ -414,50 +414,8 @@ def _lookup_tier0_trained_store(
         seen_disp.add(k)
         results.append(cand)
 
-    # 1. Caller's user-scoped trained dictionary overrides
-    if user_id:
-        try:
-            from backend.services.supabase_service import get_user_dictionary_syncs
-
-            sync_map = get_user_dictionary_syncs(user_id)
-            for k, entry in sync_map.items():
-                if not isinstance(entry, dict):
-                    continue
-                cand_keys = [
-                    str(k),
-                    str(entry.get("word") or ""),
-                    str(entry.get("display_word") or ""),
-                    str(entry.get("hindi") or ""),
-                    *[str(a) for a in (entry.get("aliases") or [])],
-                ]
-                if any(normalize_lookup_key(ck, target_lang) == q_norm for ck in cand_keys if ck):
-                    disp = str(entry.get("display_word") or entry.get("word") or entry.get("hindi") or clean_word).strip()
-                    sp_hi_v = str(entry.get("spoken_hi") or entry.get("spokenHindi") or "")
-                    sp_ur_v = str(entry.get("spoken_ur") or entry.get("urdu") or "")
-                    sp_en_v = str(entry.get("spoken_en") or entry.get("hinglish") or "")
-                    alt_v = ""
-                    if target_lang == "ur":
-                        disp, alt_v = _resolve_urdu_primary_display(clean_word, disp, sp_ur_v, "")
-                    _add(
-                        _format_candidate(
-                            display_word=disp,
-                            target_lang=target_lang,
-                            entry_lang=str(entry.get("lang") or target_lang),
-                            source="trained_tts",
-                            source_label="Saved",
-                            ipa=str(entry.get("ipa") or ""),
-                            meaning=str(entry.get("meaning") or entry.get("meaning_cue") or ""),
-                            spoken_hi=sp_hi_v,
-                            spoken_ur=sp_ur_v,
-                            spoken_en=sp_en_v,
-                            alt=alt_v,
-                            alt_script=alt_v,
-                        )
-                    )
-        except Exception as exc:
-            _log.debug("Tier-0 user store check skipped: %s", redact_sensitive_text(exc))
-
-    # 2. Global owner pronunciation_store (all 3 locales, matching base normalized key)
+    store_cand_ts = -1
+    store_cand_obj: Optional[Dict[str, Any]] = None
     try:
         from backend.pronunciation_store import load_store_entries
 
@@ -482,31 +440,86 @@ def _lookup_tier0_trained_store(
                     break
         if matched_by_loc:
             prim = matched_by_loc.get(loc_pref[0]) or next(iter(matched_by_loc.values()))
+            store_cand_ts = int(prim.get("updated_at") or 0)
             prim_disp = str(prim.get("word") or matched_word or clean_word)
-            sp_hi_v = str((matched_by_loc.get("hi-IN") or {}).get("respelling") or "")
-            sp_ur_v = str((matched_by_loc.get("ur-IN") or {}).get("respelling") or "")
-            sp_en_v = str((matched_by_loc.get("en-IN") or {}).get("respelling") or "")
+            sp_hi_v = str((matched_by_loc.get("hi-IN") or {}).get("respelling") or prim.get("spoken_hi") or "")
+            sp_ur_v = str((matched_by_loc.get("ur-IN") or {}).get("respelling") or prim.get("spoken_ur") or "")
+            sp_en_v = str((matched_by_loc.get("en-IN") or {}).get("respelling") or prim.get("spoken_en") or "")
             alt_v = ""
             if target_lang == "ur":
                 prim_disp, alt_v = _resolve_urdu_primary_display(clean_word, prim_disp, sp_ur_v, "")
-            _add(
-                _format_candidate(
-                    display_word=prim_disp,
-                    target_lang=target_lang,
-                    entry_lang=target_lang,
-                    source="trained_tts",
-                    source_label="Saved",
-                    ipa=str(prim.get("ipa") or ""),
-                    meaning=str(prim.get("notes") or "Saved studio TTS rule"),
-                    spoken_hi=sp_hi_v,
-                    spoken_ur=sp_ur_v,
-                    spoken_en=sp_en_v,
-                    alt=alt_v,
-                    alt_script=alt_v,
-                )
+            store_cand_obj = _format_candidate(
+                display_word=prim_disp,
+                target_lang=target_lang,
+                entry_lang=target_lang,
+                source="trained_tts",
+                source_label="Saved",
+                ipa=str(prim.get("ipa") or ""),
+                meaning=str(prim.get("notes") or "Saved studio TTS rule"),
+                spoken_hi=sp_hi_v,
+                spoken_ur=sp_ur_v,
+                spoken_en=sp_en_v,
+                alt=alt_v,
+                alt_script=alt_v,
             )
     except Exception as exc:
         _log.debug("Tier-0 global store check skipped: %s", redact_sensitive_text(exc))
+
+    user_cand_ts = -1
+    user_cands: List[Dict[str, Any]] = []
+    if user_id:
+        try:
+            from backend.services.supabase_service import get_user_dictionary_syncs
+
+            sync_map = get_user_dictionary_syncs(user_id)
+            for k, entry in sync_map.items():
+                if not isinstance(entry, dict):
+                    continue
+                cand_keys = [
+                    str(k),
+                    str(entry.get("word") or ""),
+                    str(entry.get("display_word") or ""),
+                    str(entry.get("hindi") or ""),
+                    *[str(a) for a in (entry.get("aliases") or [])],
+                ]
+                if any(normalize_lookup_key(ck, target_lang) == q_norm for ck in cand_keys if ck):
+                    disp = str(entry.get("display_word") or entry.get("word") or entry.get("hindi") or clean_word).strip()
+                    sp_hi_v = str(entry.get("spoken_hi") or entry.get("spokenHindi") or "")
+                    sp_ur_v = str(entry.get("spoken_ur") or entry.get("urdu") or "")
+                    sp_en_v = str(entry.get("spoken_en") or entry.get("hinglish") or "")
+                    alt_v = ""
+                    if target_lang == "ur":
+                        disp, alt_v = _resolve_urdu_primary_display(clean_word, disp, sp_ur_v, "")
+                    user_cand_ts = max(user_cand_ts, int(entry.get("updated_at") or 0))
+                    user_cands.append(
+                        _format_candidate(
+                            display_word=disp,
+                            target_lang=target_lang,
+                            entry_lang=str(entry.get("lang") or target_lang),
+                            source="trained_tts",
+                            source_label="Saved",
+                            ipa=str(entry.get("ipa") or ""),
+                            meaning=str(entry.get("meaning") or entry.get("meaning_cue") or ""),
+                            spoken_hi=sp_hi_v,
+                            spoken_ur=sp_ur_v,
+                            spoken_en=sp_en_v,
+                            alt=alt_v,
+                            alt_script=alt_v,
+                        )
+                    )
+        except Exception as exc:
+            _log.debug("Tier-0 user store check skipped: %s", redact_sensitive_text(exc))
+
+    if user_cand_ts > store_cand_ts:
+        for uc in user_cands:
+            _add(uc)
+        if store_cand_obj:
+            _add(store_cand_obj)
+    else:
+        if store_cand_obj:
+            _add(store_cand_obj)
+        for uc in user_cands:
+            _add(uc)
 
     # 3. Locked data/pronunciation_fixes.json + curated poetic lexicon
     try:
@@ -1341,6 +1354,7 @@ def apply_rewrite_entry(
             "spoken_ur": entry["spoken_ur"],
             "spoken_en": entry["spoken_en"],
             "meaning": entry["meaning"],
+            "updated_at": entry.get("updated_at"),
         }
         try:
             _upsert_owner_overlay_entries([overlay_rec])
@@ -1370,6 +1384,10 @@ def apply_rewrite_entry(
                     respelling=sp_val or key_word,
                     ipa="" if loc_code == "ur-IN" else entry["ipa"],
                     notes=entry["meaning"],
+                    spoken_hi=entry["spoken_hi"],
+                    spoken_ur=entry["spoken_ur"],
+                    spoken_en=entry["spoken_en"],
+                    sync_overlay=False,
                 )
             except Exception as exc:
                 _log.debug("Global store promote skipped (%s): %s", loc_code, redact_sensitive_text(exc))
@@ -1503,6 +1521,7 @@ def ingest_owner_custom_dictionary(
                         respelling=sp_val or rec["display_word"],
                         ipa="" if loc == "ur-IN" else rec["ipa"],
                         notes=rec["meaning"],
+                        sync_overlay=False,
                     )
                 except Exception as exc:
                     _log.debug("CSV/JSON store sync skipped (%s): %s", rec["display_word"], redact_sensitive_text(exc))

@@ -190,6 +190,7 @@ class TestCloudTTSPipeline(unittest.TestCase):
                 patch.dict(
                     os.environ,
                     {
+                        "OWNER_ALLOWED_INSTAGRAM_IDS": "17841400999888, @mehfil_owner",
                         "GOOGLE_CLOUD_TTS_API_KEY": "g-key",
                         "AZURE_SPEECH_KEY": "az-key",
                         "GOOGLE_MONTHLY_CHAR_CAP": "900000",
@@ -200,11 +201,16 @@ class TestCloudTTSPipeline(unittest.TestCase):
                 patch.object(qg, "DATA_DIR", Path(td)),
                 patch.object(sb_svc, "is_supabase_configured", return_value=False),
                 patch.object(r2s, "is_r2_configured", return_value=False),
+                patch.object(app_main, "get_session", return_value=self._owner_sess()),
+                patch("backend.services.auth_guard.get_session", return_value=self._owner_sess()),
                 patch("httpx.AsyncClient", _Google500Azure200Client),
                 TestClient(app_main.app) as client,
             ):
                 qg.reset_memory_quota_cache()
-                r = client.post("/api/synthesize", json={"script": "ख़ामोशी बोलती है।", "voice": "hi-IN-MadhurNeural"})
+                r = client.post(
+                    "/api/synthesize",
+                    json={"script": "ख़ामोशी बोलती है।", "voice": "hi-IN-MadhurNeural", "engine_override": "chirp3_hd"},
+                )
                 self.assertEqual(r.status_code, 200, r.text)
                 self.assertEqual(r.headers.get("X-TTS-Engine"), "azure-f0")
                 self.assertEqual(r.json()["tts_engine"], "azure-f0")
@@ -236,6 +242,7 @@ class TestCloudTTSPipeline(unittest.TestCase):
                     patch.dict(
                         os.environ,
                         {
+                            "OWNER_ALLOWED_INSTAGRAM_IDS": "17841400999888, @mehfil_owner",
                             "GOOGLE_CLOUD_TTS_API_KEY": "g-key",
                             "AZURE_SPEECH_KEY": "az-key",
                             "GOOGLE_MONTHLY_CHAR_CAP": "5",
@@ -246,12 +253,17 @@ class TestCloudTTSPipeline(unittest.TestCase):
                     patch.object(qg, "DATA_DIR", Path(td)),
                     patch.object(sb_svc, "is_supabase_configured", return_value=False),
                     patch.object(r2s, "is_r2_configured", return_value=False),
+                    patch.object(app_main, "get_session", return_value=self._owner_sess()),
+                    patch("backend.services.auth_guard.get_session", return_value=self._owner_sess()),
                     patch("httpx.AsyncClient", _CapAndAzureFailClient),
                     patch.object(te, "synthesize_phrase_edge_tts", return_value=fake_edge_seg),
                     TestClient(app_main.app) as client,
                 ):
                     qg.reset_memory_quota_cache()
-                    r = client.post("/api/synthesize", json={"script": "ज़िंदगी एक ख़्वाब है।", "voice": "hi-IN-SwaraNeural"})
+                    r = client.post(
+                        "/api/synthesize",
+                        json={"script": "ज़िंदगी एक ख़्वाब है।", "voice": "hi-IN-SwaraNeural", "engine_override": "chirp3_hd"},
+                    )
                     self.assertEqual(r.status_code, 200, r.text)
                     self.assertEqual(r.headers.get("X-TTS-Engine"), "edge-tts")
                     self.assertEqual(r.json()["tts_engine"], "edge-tts")
@@ -424,7 +436,15 @@ class TestCloudTTSPipeline(unittest.TestCase):
                     return _MockHttpxResponse(200, json_data={"audioContent": b64_mp3})
 
             with (
-                patch.dict(os.environ, {"GOOGLE_CLOUD_TTS_API_KEY": "g-key", "R2_PUBLIC_URL": "https://cdn.example"}, clear=False),
+                patch.dict(
+                    os.environ,
+                    {
+                        "OWNER_ALLOWED_INSTAGRAM_IDS": "17841400999888, @mehfil_owner",
+                        "GOOGLE_CLOUD_TTS_API_KEY": "g-key",
+                        "R2_PUBLIC_URL": "https://cdn.example",
+                    },
+                    clear=False,
+                ),
                 patch.object(qg, "DATA_DIR", Path(td)),
                 patch.object(sb_svc, "is_supabase_configured", return_value=False),
                 patch.object(r2s, "is_r2_configured", return_value=True),
@@ -433,18 +453,26 @@ class TestCloudTTSPipeline(unittest.TestCase):
                 patch.object(rac, "is_r2_configured", return_value=True),
                 patch.object(rac, "upload_media_bytes", side_effect=_put_b),
                 patch.object(rac, "download_media_bytes_by_key", side_effect=_get_b),
+                patch.object(app_main, "get_session", return_value=self._owner_sess()),
+                patch("backend.services.auth_guard.get_session", return_value=self._owner_sess()),
                 patch("httpx.AsyncClient", _GoogleHitOnceClient),
                 TestClient(app_main.app) as client,
             ):
                 qg.reset_memory_quota_cache()
-                r1 = client.post("/api/synthesize", json={"script": "सुकून मिलता है।", "voice": "hi-IN-MadhurNeural", "pitch_hz": -2})
+                r1 = client.post(
+                    "/api/synthesize",
+                    json={"script": "सुकून मिलता है।", "voice": "hi-IN-MadhurNeural", "pitch_hz": -2, "engine_override": "chirp3_hd"},
+                )
                 self.assertEqual(r1.status_code, 200, r1.text)
                 self.assertEqual(r1.headers.get("X-TTS-Engine"), "google-chirp3-hd")
                 used_after_miss = qg.get_quota_status(refresh_remote=False)["providers"]["google"]["used"]
                 self.assertGreater(used_after_miss, 0)
                 self.assertEqual(google_call_cnt["n"], 1)
 
-                r2 = client.post("/api/synthesize", json={"script": "सुकून मिलता है।", "voice": "hi-IN-MadhurNeural", "pitch_hz": -2})
+                r2 = client.post(
+                    "/api/synthesize",
+                    json={"script": "सुकून मिलता है।", "voice": "hi-IN-MadhurNeural", "pitch_hz": -2, "engine_override": "chirp3_hd"},
+                )
                 self.assertEqual(r2.status_code, 200, r2.text)
                 self.assertEqual(r2.headers.get("X-Mehfil-Cache"), "HIT")
                 self.assertEqual(r2.headers.get("X-TTS-Engine"), "r2-cache:google-chirp3-hd")

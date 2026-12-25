@@ -28,6 +28,15 @@ import re
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.hindustani_vocab_normalizer import normalize_numbers_and_symbols
+from backend.pronunciation_engine import (
+    INDIC_WORD_CHAR_CLASS,
+    apply_explicit_overrides_locked,
+    encode_pua_placeholder,
+    normalize_indic_nfc,
+    unwrap_pua_placeholders,
+)
+
 EDGE_TTS_DICTION_VERSION = "edge_ghazal_v5"
 
 _DEV_BLOCK_RE = re.compile(r"[\u0900-\u097F]")
@@ -55,8 +64,8 @@ _IPA_WRAPPED_RE = re.compile(
     rf"(?:/[^/\s]{{1,48}}/|\[[^\]\s]{{1,48}}\])"
 )
 
-_DEV_PRE = r"(?<![\u0900-\u097F\u0600-\u06FF\w])"
-_DEV_SUF = r"(?![\u0900-\u097F\u0600-\u06FF\w])"
+_DEV_PRE = rf"(?<![{INDIC_WORD_CHAR_CLASS}])"
+_DEV_SUF = rf"(?![{INDIC_WORD_CHAR_CLASS}])"
 
 
 def _hi_word(pat: str, repl: str) -> Tuple[re.Pattern, str]:
@@ -428,22 +437,22 @@ _EDGE_HI_NOON_GHUNNA_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
     _hi_word("राते", "रातें"),
     _hi_word("हूँ|हुँ", "हूँ"),
 )
-_HI_FEM_PLURAL_GHUNNA_RE = re.compile(r"([\u0905-\u0939\u093c][\u093f\u0907]?य\u093e)\u0902(?![\u0900-\u097F])")
-_HI_FEM_VOWEL_GHUNNA_RE = re.compile(r"([\u0907][\u092f][\u093e])\u0902(?![\u0900-\u097F])")
+_HI_FEM_PLURAL_GHUNNA_RE = re.compile(rf"([\u0905-\u0939\u093c][\u093f\u0907]?य\u093e)\u0902{_DEV_SUF}")
+_HI_FEM_VOWEL_GHUNNA_RE = re.compile(rf"([\u0907][\u092f][\u093e])\u0902{_DEV_SUF}")
 
 # Izafat (-ए-) & Wao-e-Atf (-ओ-) compound gliding
-_RE_IZAFAT_RAAZ_EDGE = re.compile(r"(?<![\u0900-\u097F])राज(?=\s*[-–—]+\s*ए\s*[-–—]+)")
+_RE_IZAFAT_RAAZ_EDGE = re.compile(rf"{_DEV_PRE}राज(?=\s*[-–—]+\s*ए\s*[-–—]+)")
 _RE_WAO_CONSONANT = re.compile(
-    r"([\u0915-\u0939](?:\u093c)?)\u094d?\s*[-–—]+\s*ओ\s*[-–—]+\s*([^\s,।?!…]+)"
+    r"([\u0915-\u0939](?:\u093c)?)\u094d?\s*[-–—]+\s*ओ\s*[-–—]+\s*([^\s,।॥?!…۔،؛؟]+)"
 )
 _RE_WAO_VOWEL = re.compile(
-    r"([\u093e-\u094c\u0905-\u0914][\u0901\u0902]?)\s*[-–—]+\s*ओ\s*[-–—]+\s*([^\s,।?!…]+)"
+    r"([\u093e-\u094c\u0905-\u0914][\u0901\u0902]?)\s*[-–—]+\s*ओ\s*[-–—]+\s*([^\s,।॥?!…۔،؛؟]+)"
 )
 _RE_IZAFAT_VOWEL = re.compile(
-    r"([\u093e\u093f\u0940\u0941\u0942\u0947\u0948\u094b\u094c\u0905-\u0914][\u0901\u0902]?)\s*[-–—]+\s*ए\s*[-–—]+\s*([^\s,।?!…]+)"
+    r"([\u093e\u093f\u0940\u0941\u0942\u0947\u0948\u094b\u094c\u0905-\u0914][\u0901\u0902]?)\s*[-–—]+\s*ए\s*[-–—]+\s*([^\s,।॥?!…۔،؛؟]+)"
 )
 _RE_IZAFAT_CONSONANT = re.compile(
-    r"([\u0915-\u0939](?:\u093c)?)\u094d?\s*[-–—]+\s*ए\s*[-–—]+\s*([^\s,।?!…]+)"
+    r"([\u0915-\u0939](?:\u093c)?)\u094d?\s*[-–—]+\s*ए\s*[-–—]+\s*([^\s,।॥?!…۔،؛؟]+)"
 )
 
 
@@ -451,12 +460,12 @@ def _shield_terms(text: str, terms: List[str], tag: str = "\uE0D0") -> Tuple[str
     shields: List[Tuple[str, str]] = []
     if not text or not terms:
         return text, shields
-    uniq = sorted({unicodedata.normalize("NFC", str(t).strip()) for t in terms if str(t or "").strip()}, key=len, reverse=True)
+    uniq = sorted({normalize_indic_nfc(str(t).strip()) for t in terms if str(t or "").strip()}, key=len, reverse=True)
     out = text
     for term in uniq:
-        pat = re.compile(r"(?<![\u0900-\u097F\u0600-\u06FF\w])" + re.escape(term) + r"(?![\u0900-\u097F\u0600-\u06FF\w])")
+        pat = re.compile(f"{_DEV_PRE}{re.escape(term)}{_DEV_SUF}")
         if pat.search(out):
-            ph = f"{tag}{chr(0xE120 + len(shields))}\uE0D1"
+            ph = encode_pua_placeholder(len(shields), start_tag=tag, end_tag="\uE0D1")
             shields.append((ph, term))
             out = pat.sub(lambda _m, s=ph: s, out)
     return out, shields
@@ -864,7 +873,7 @@ def _prepare_urdu_edge_tts(text: str, *, content_mode: str = "poem") -> str:
 
         combined = {**URDU_POETIC_DICTIONARY, **URDU_COMPILER_EXTRA, **_DEV_GLIDED_TO_URDU}
         for k in sorted(combined.keys(), key=len, reverse=True):
-            pat = re.compile(rf"(?<![\u0900-\u097F\w]){re.escape(k)}(?![\u0900-\u097F\w])")
+            pat = re.compile(rf"{_DEV_PRE}{re.escape(k)}{_DEV_SUF}")
             s = pat.sub(combined[k], s)
         if _DEV_BLOCK_RE.search(s):
             s = devanagari_to_urdu_script(s)
@@ -901,7 +910,7 @@ def _prepare_english_hinglish_edge_tts(text: str, *, content_mode: str = "poem")
     if _DEV_BLOCK_RE.search(s):
         s = normalize_devanagari_nfc(s)
         for k in sorted(_GHAZAL_DEV_TO_EN_LATIN.keys(), key=len, reverse=True):
-            pat = re.compile(rf"(?<![\u0900-\u097F\w]){re.escape(k)}(?![\u0900-\u097F\w])")
+            pat = re.compile(rf"{_DEV_PRE}{re.escape(k)}{_DEV_SUF}")
             s = pat.sub(_GHAZAL_DEV_TO_EN_LATIN[k], s)
         if _DEV_BLOCK_RE.search(s):
             from backend.phonetic_trainer import compile_en_in_indian_romanizer
@@ -991,15 +1000,22 @@ def prepare_edge_tts_spoken_text(
     content_mode: str = "poem",
     is_misra_e_sani: bool = False,
     source_text: Optional[str] = None,
+    poem_overrides: Optional[Any] = None,
+    skip_auto_diction: bool = False,
 ) -> Tuple[str, List[Dict[str, str]]]:
     """
-    Full `edge-tts`-only 4-language pronunciation & ghazal diction pipeline:
-      1. Runs Priority 1 overrides (`pronunciation_store` + caller lexicon + locked rules)
-      2. Routes strictly by active `edge-tts` voice locale (`hi-IN`, `ur-PK`/`ur-IN`, `en-IN`/`en-*`)
-      3. Applies locale-matched diction & English word protection
-      4. Enforces hard `sanitize_edge_tts_text` contract (0 SSML, 0 IPA, <= 1 hyphen, 0 cross-script bleed)
+    Two-Phase Placeholder-Locked `edge-tts` pronunciation pipeline:
+      1. Normalizes input text & dictionary keys to Unicode NFC (+ decomposed U+0958..U+095F nuqtas).
+      2. Matches explicit overrides in strict precedence (`poem_overrides` > `pronunciation_store` /
+         caller lexicon > `data/pronunciation_fixes.json`), longest-key-first with Indic-punct-safe
+         boundaries, and locks matches into pure-PUA placeholders (`\uE000...\uE001`).
+      3. Runs automatic locale ghazal diction ONLY on remaining unlocked text (skipped entirely when
+         `skip_auto_diction=True` for Owner draft auditioning).
+      4. Unwraps locked placeholders back to exact saved locale-matched respellings and runs ONLY
+         `sanitize_edge_tts_text` (strip SSML/IPA, clamp hyphens <= 1, verify locale script).
     """
-    raw = unicodedata.normalize("NFC", re.sub(r"[\u200b\ufeff]", "", str(text or ""))).strip()
+    del source_text  # retained for backwards signature compatibility
+    raw = normalize_indic_nfc(re.sub(r"[\u200b\ufeff]", "", str(text or ""))).strip()
     if not raw:
         return raw, []
 
@@ -1012,42 +1028,31 @@ def prepare_edge_tts_spoken_text(
     else:
         target_loc = "hi-IN"
 
-    # Step 1: Priority 1 — user/owner pronunciation_store + caller lexicon + engine-scoped overrides
-    applied_rules: List[Dict[str, str]] = []
-    user_shield_terms: List[str] = list(protected_terms or [])
-    work_txt = raw
-    try:
-        from backend.pronunciation_store import apply_store_for_provider
+    vid_for_store = str((voice_meta or {}).get("id") or v_str or "hi-IN-MadhurNeural")
 
-        vid_for_store = str((voice_meta or {}).get("id") or v_str or "hi-IN-MadhurNeural")
-        store_res = apply_store_for_provider(
-            raw,
-            locale=target_loc,
-            provider="edge-tts",
-            voice_id=vid_for_store,
-            lexicon_entries=lexicon_entries,
-            voice_meta=voice_meta,
-            include_curated_defaults=True,
-        )
-        candidate_plain = str(store_res.get("plain_text") or "").strip()
-        if candidate_plain:
-            work_txt = candidate_plain
-        for r in (store_res.get("applied_rules") or []):
-            src = str(r.get("source") or "")
-            spoken_val = str(r.get("spoken") or "").strip()
-            disp_val = str(r.get("display") or "").strip()
-            if spoken_val or disp_val:
-                applied_rules.append({"word": disp_val or spoken_val, "spoken": spoken_val or disp_val})
-            # Shield explicit user/owner overrides & non-seed locked entries so ghazal auto-rules respect them
-            if spoken_val and not src.startswith("seed_"):
-                user_shield_terms.append(spoken_val)
-    except Exception:
-        pass
+    if skip_auto_diction:
+        sanitized = sanitize_edge_tts_text(raw, v_str or target_loc)
+        return sanitized, []
+
+    # Step 1 & 2: Two-Phase Placeholder Locking for explicit overrides
+    locked_txt, override_slots, applied_rules = apply_explicit_overrides_locked(
+        raw,
+        voice_id=vid_for_store,
+        lexicon_entries=lexicon_entries,
+        voice_meta=voice_meta,
+        poem_overrides=poem_overrides,
+    )
+    for slot_info in applied_rules:
+        slot_info["display"] = slot_info.get("word", "")
+
+    # Refresh store entries count/diagnostics if empty and normalize unlocked numbers cleanly
+    work_txt = normalize_numbers_and_symbols(locked_txt, urdu_style=target_loc.startswith("ur-"))
 
     cm = str(content_mode or "poem").strip().lower()
+    user_shield_terms: List[str] = list(protected_terms or [])
     work_txt, user_shields = _shield_terms(work_txt, user_shield_terms, tag="\uE0D8")
 
-    # Step 2: Locale-matched compilation & ghazal diction
+    # Step 3: Automatic locale-matched ghazal diction on remaining UNLOCKED text only
     if target_loc.startswith("ur-"):
         out = _prepare_urdu_edge_tts(work_txt, content_mode=cm)
         out = _unshield_terms(out, user_shields)
@@ -1055,7 +1060,6 @@ def prepare_edge_tts_spoken_text(
         out = _prepare_english_hinglish_edge_tts(work_txt, content_mode=cm)
         out = _unshield_terms(out, user_shields)
     else:
-        # Hindi (hi-IN-*): keep English words safe, map Urdu/Hinglish -> Devanagari, apply Ghazal Diction
         hi_buf, en_shields = _shield_english_words(work_txt)
         if _URDU_BLOCK_RE.search(hi_buf):
             try:
@@ -1065,12 +1069,13 @@ def prepare_edge_tts_spoken_text(
                 hi_buf = _URDU_BLOCK_RE.sub("", hi_buf)
         if _LATIN_WORD_RE.search(hi_buf):
             hi_buf = _convert_hinglish_tokens_hi(hi_buf)
-        hi_buf = _unshield_terms(hi_buf, user_shields)
         out = apply_hindi_ghazal_diction_layer(hi_buf, protected_terms=user_shield_terms)
         out = _shape_hindi_misra_cadence(out, content_mode=cm, is_misra_e_sani=is_misra_e_sani)
         out = _unshield_terms(out, en_shields)
+        out = _unshield_terms(out, user_shields)
 
-    # Step 3: Unbreakable final contract sanitizer
+    # Step 4: Unwrap locked overrides back to exact saved respellings -> final safety sanitizer
+    out = unwrap_pua_placeholders(out, override_slots)
     out = sanitize_edge_tts_text(out, v_str or target_loc)
     return out, applied_rules
 

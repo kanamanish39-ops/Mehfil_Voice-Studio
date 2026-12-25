@@ -19,25 +19,26 @@ import logging
 import re
 import threading
 import time
-import unicodedata
 from html import escape as xml_escape
 from typing import Any, Dict, List, Optional, Sequence
 
 from backend.config import DATA_DIR, IS_READONLY_FS
+from backend.pronunciation_engine import (
+    INDIC_WORD_CHAR_CLASS,
+    normalize_indic_nfc,
+    normalize_poem_overrides,
+)
 from backend.services.security_logger import redact_sensitive_text
 
 _log = logging.getLogger("mehfil.pronunciation_store")
 
 _STORE_LOCAL_PATH = DATA_DIR / "studio_pronunciation_store.json"
 _STORE_R2_KEY = "studio/pronunciation_store.json"
+_OVERLAY_R2_KEY = "dict/custom/owner_overlay.json"
 _STORE_SUPABASE_BUCKET = "__studio_pronunciation_store__"
 _STORE_SUPABASE_ID = "studio_pronunciation_store_v1"
 
-_WORD_CHAR_CLASS = (
-    r"\u0900-\u0963\u0966-\u097F"
-    r"\u0610-\u061A\u0620-\u065F\u066E-\u06D3\u06D5-\u06FF\u0750-\u077F\u08A0-\u08FF"
-    r"\u200C\u200DA-Za-z0-9"
-)
+_WORD_CHAR_CLASS = INDIC_WORD_CHAR_CLASS
 _BOUNDARY_LEFT = rf"(?<![{_WORD_CHAR_CLASS}])"
 _BOUNDARY_RIGHT = rf"(?![{_WORD_CHAR_CLASS}])"
 
@@ -49,7 +50,7 @@ _CACHE_TTL_SEC = 45.0
 
 
 def _nfc(val: Any) -> str:
-    return unicodedata.normalize("NFC", str(val or "")).strip()
+    return normalize_indic_nfc(val).strip()
 
 
 def normalize_store_locale(locale: str) -> str:
@@ -62,10 +63,7 @@ def normalize_store_locale(locale: str) -> str:
 
 
 def normalize_nuqtas(text: str) -> str:
-    if not text:
-        return ""
-    s = unicodedata.normalize("NFC", text)
-    return re.sub(r"\u093c+", "\u093c", s)
+    return normalize_indic_nfc(text or "")
 
 
 def _has_devanagari(text: str) -> bool:
@@ -175,6 +173,7 @@ def load_store_entries(*, force_refresh: bool = False) -> Dict[str, Dict[str, Di
         local_doc = _read_local_store_file()
         sb_doc: Dict[str, Dict[str, Dict[str, Any]]] = {}
         r2_doc: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        overlay_doc_norm: Dict[str, Dict[str, Dict[str, Any]]] = {loc: {} for loc in SUPPORTED_STORE_LOCALES}
 
         try:
             from backend.services.supabase_service import is_supabase_configured, list_saved_scripts
@@ -193,12 +192,40 @@ def load_store_entries(*, force_refresh: bool = False) -> Dict[str, Dict[str, Di
                 raw_r2 = download_media_bytes_by_key(_STORE_R2_KEY, timeout=(1.5, 3.0))
                 if raw_r2:
                     r2_doc = _normalize_store_doc(json.loads(raw_r2.decode("utf-8")))
+                raw_ov = download_media_bytes_by_key(_OVERLAY_R2_KEY, timeout=(1.5, 3.0))
+                if raw_ov:
+                    ov_parsed = json.loads(raw_ov.decode("utf-8"))
+                    ov_entries = ov_parsed.get("entries") if isinstance(ov_parsed, dict) else {}
+                    if isinstance(ov_entries, dict):
+                        for ov_rec in ov_entries.values():
+                            if not isinstance(ov_rec, dict):
+                                continue
+                            w_ov = normalize_nuqtas(_nfc(ov_rec.get("display_word") or ov_rec.get("word") or ""))
+                            if not w_ov:
+                                continue
+                            ts_ov = int(ov_rec.get("updated_at") or 0)
+                            ipa_ov = _sanitize_ipa(str(ov_rec.get("ipa") or ""))
+                            notes_ov = _nfc(ov_rec.get("meaning") or ov_rec.get("notes") or "")
+                            for loc_c, field_k in (("hi-IN", "spoken_hi"), ("ur-IN", "spoken_ur"), ("en-IN", "spoken_en")):
+                                resp_v = _nfc(ov_rec.get(field_k) or "")
+                                if not resp_v and loc_c == "hi-IN":
+                                    resp_v = _nfc(ov_rec.get("spoken") or "")
+                                if resp_v:
+                                    k_ov = w_ov.lower() if _is_latin_only(w_ov) else w_ov
+                                    overlay_doc_norm[loc_c][k_ov] = {
+                                        "word": w_ov,
+                                        "locale": loc_c,
+                                        "respelling": normalize_nuqtas(resp_v) if loc_c == "hi-IN" else resp_v,
+                                        "ipa": "" if loc_c == "ur-IN" else ipa_ov,
+                                        "notes": notes_ov,
+                                        "updated_at": ts_ov,
+                                    }
         except FileNotFoundError:
             pass
         except Exception as exc:
             _log.debug("R2 pronunciation store read skipped: %s", redact_sensitive_text(exc))
 
-        merged = _merge_store_docs(local_doc, sb_doc, r2_doc)
+        merged = _merge_store_docs(local_doc, sb_doc, overlay_doc_norm, r2_doc)
         _MEMORY_STORE = merged
         _MEMORY_STORE_TS = now
         return merged
@@ -211,18 +238,27 @@ def save_store_entry(
     respelling: str = "",
     ipa: str = "",
     notes: str = "",
+    spoken_hi: str = "",
+    spoken_ur: str = "",
+    spoken_en: str = "",
+    display_word: str = "",
+    meaning: str = "",
+    sync_overlay: bool = True,
 ) -> Dict[str, Any]:
     """
     Saves an owner-approved pronunciation rule globally without modifying
-    locked `data/pronunciation_fixes.json`. Invalidates phonetic & audio caches.
+    locked `data/pronunciation_fixes.json`. Writes R2 `owner_overlay.json`,
+    refreshes the in-memory store, invalidates caches, and returns `lexicon_hash`.
     """
     global _MEMORY_STORE, _MEMORY_STORE_TS
     loc = normalize_store_locale(locale)
-    clean_word = normalize_nuqtas(_nfc(word))
+    clean_word = normalize_nuqtas(_nfc(display_word or word))
     if not clean_word or len(clean_word) > 80:
         raise ValueError("Word must be between 1 and 80 characters.")
 
-    clean_resp = normalize_nuqtas(_nfc(respelling)) if loc == "hi-IN" else _nfc(respelling)
+    loc_explicit = {"hi-IN": spoken_hi, "ur-IN": spoken_ur, "en-IN": spoken_en}.get(loc, "")
+    eff_resp_raw = _nfc(respelling or loc_explicit)
+    clean_resp = normalize_nuqtas(eff_resp_raw) if loc == "hi-IN" else eff_resp_raw
     clean_ipa = _sanitize_ipa(ipa)
     if loc == "hi-IN" and _has_urdu(clean_resp):
         raise ValueError("Hindi (hi-IN) respelling cannot contain Urdu Perso-Arabic characters.")
@@ -235,18 +271,33 @@ def save_store_entry(
 
     key = clean_word.lower() if _is_latin_only(clean_word) else clean_word
     now_ts = int(time.time())
-    entry = {
+    clean_notes = _nfc(notes or meaning)[:200]
+    entry: Dict[str, Any] = {
         "word": clean_word,
         "locale": loc,
         "respelling": clean_resp or clean_word,
         "ipa": clean_ipa,
-        "notes": _nfc(notes)[:200],
+        "notes": clean_notes,
         "updated_at": now_ts,
     }
-
     with _STORE_LOCK:
         doc = load_store_entries(force_refresh=True)
-        doc[loc][key] = entry
+        for loc_c, resp_v in (
+            ("hi-IN", normalize_nuqtas(_nfc(spoken_hi)) if _nfc(spoken_hi) else (clean_resp if loc == "hi-IN" else "")),
+            ("ur-IN", _nfc(spoken_ur) if (_nfc(spoken_ur) and not _has_devanagari(_nfc(spoken_ur))) else (clean_resp if loc == "ur-IN" else "")),
+            ("en-IN", _nfc(spoken_en) if (_nfc(spoken_en) and not _has_devanagari(_nfc(spoken_en)) and not _has_urdu(_nfc(spoken_en))) else (clean_resp if loc == "en-IN" else "")),
+        ):
+            if loc_c == loc:
+                doc[loc_c][key] = entry
+            elif resp_v:
+                doc[loc_c][key] = {
+                    "word": clean_word,
+                    "locale": loc_c,
+                    "respelling": resp_v,
+                    "ipa": "" if loc_c == "ur-IN" else clean_ipa,
+                    "notes": clean_notes,
+                    "updated_at": now_ts,
+                }
         serialized = json.dumps(doc, ensure_ascii=False, separators=(",", ":"))
         _write_local_store_file(doc)
         _MEMORY_STORE = doc
@@ -266,7 +317,7 @@ def save_store_entry(
         _log.warning("Supabase pronunciation store save fallback: %s", redact_sensitive_text(exc))
 
     try:
-        from backend.services.r2_storage import is_r2_configured, upload_media_bytes
+        from backend.services.r2_storage import download_media_bytes_by_key, is_r2_configured, upload_media_bytes
         if is_r2_configured():
             upload_media_bytes(
                 serialized.encode("utf-8"),
@@ -274,6 +325,54 @@ def save_store_entry(
                 content_type="application/json",
                 timeout=(2.0, 5.0),
             )
+            # Also sync R2 owner_overlay.json cleanly when called outside _upsert_owner_overlay_entries
+            if sync_overlay:
+                try:
+                    from backend.services.dict_sharding import normalize_lookup_key
+                    ov_doc: Dict[str, Any] = {"version": 1, "entries": {}}
+                    try:
+                        raw_ov = download_media_bytes_by_key(_OVERLAY_R2_KEY, timeout=(1.5, 3.5))
+                        if raw_ov:
+                            parsed_ov = json.loads(raw_ov.decode("utf-8"))
+                            if isinstance(parsed_ov, dict):
+                                ov_doc = parsed_ov
+                    except Exception:
+                        pass
+                    ov_entries = ov_doc.setdefault("entries", {})
+                    if not isinstance(ov_entries, dict):
+                        ov_entries = {}
+                        ov_doc["entries"] = ov_entries
+                    lang_short = "ur" if loc == "ur-IN" else ("en" if loc == "en-IN" else "hi")
+                    norm_ov_k = normalize_lookup_key(clean_word, lang_short) or key
+                    ov_key = f"{lang_short}:{norm_ov_k}"
+                    prev_ov = ov_entries.get(ov_key) if isinstance(ov_entries.get(ov_key), dict) else {}
+                    merged_ov = dict(prev_ov)
+                    eff_hi = normalize_nuqtas(_nfc(spoken_hi)) if _nfc(spoken_hi) else (clean_resp if loc == "hi-IN" else str(prev_ov.get("spoken_hi") or ""))
+                    eff_ur = _nfc(spoken_ur) if (_nfc(spoken_ur) and not _has_devanagari(_nfc(spoken_ur))) else (clean_resp if loc == "ur-IN" else str(prev_ov.get("spoken_ur") or ""))
+                    eff_en = _nfc(spoken_en) if (_nfc(spoken_en) and not _has_devanagari(_nfc(spoken_en)) and not _has_urdu(_nfc(spoken_en))) else (clean_resp if loc == "en-IN" else str(prev_ov.get("spoken_en") or ""))
+                    merged_ov.update({
+                        "word": clean_word,
+                        "display_word": clean_word,
+                        "lang": lang_short,
+                        "ipa": "" if loc == "ur-IN" else clean_ipa,
+                        "meaning": clean_notes,
+                        "spoken": eff_hi or clean_resp or clean_word,
+                        "spoken_hi": eff_hi,
+                        "spoken_ur": eff_ur,
+                        "spoken_en": eff_en,
+                        "updated_at": now_ts,
+                    })
+                    ov_entries[ov_key] = merged_ov
+                    ov_doc["version"] = 1
+                    ov_doc["updated_at"] = now_ts
+                    upload_media_bytes(
+                        json.dumps(ov_doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                        key=_OVERLAY_R2_KEY,
+                        content_type="application/json",
+                        timeout=(2.0, 5.0),
+                    )
+                except Exception as ov_exc:
+                    _log.debug("R2 owner_overlay sync note: %s", redact_sensitive_text(ov_exc))
     except Exception as exc:
         _log.warning("R2 pronunciation store save fallback: %s", redact_sensitive_text(exc))
 
@@ -282,11 +381,24 @@ def save_store_entry(
         invalidate_phonetic_caches()
     except Exception:
         pass
+    try:
+        from backend.services.rewrite_dictionary import invalidate_rewrite_caches
+        invalidate_rewrite_caches()
+    except Exception:
+        pass
+
+    lex_hash = get_store_revision()
+    try:
+        from backend.services.r2_audio_cache import compute_lexicon_fingerprint
+        lex_hash = compute_lexicon_fingerprint()
+    except Exception:
+        pass
 
     return {
         "success": True,
         "entry": entry,
         "store_revision": get_store_revision(),
+        "lexicon_hash": lex_hash,
         "total_in_locale": len(doc.get(loc) or {}),
     }
 
@@ -319,6 +431,38 @@ def invalidate_store_memory_cache() -> None:
         _MEMORY_STORE_TS = 0.0
 
 
+def sync_store_if_stale(
+    expected_lexicon_hash: Optional[str],
+    lexicon_entries: Optional[Sequence[Dict[str, Any]]] = None,
+) -> str:
+    """
+    Guarantees read-your-own-writes across stateless Vercel containers: if the client
+    passes `expected_lexicon_hash` and this container's hash differs, forces an immediate
+    R2 reload of `owner_overlay.json` + `studio/pronunciation_store.json` before synthesis.
+    """
+    from backend.services.r2_audio_cache import compute_lexicon_fingerprint
+
+    lex_list = list(lexicon_entries) if lexicon_entries is not None else None
+    cur_hash = compute_lexicon_fingerprint(lex_list)
+    exp = str(expected_lexicon_hash or "").strip()
+    if not exp or exp == cur_hash:
+        return cur_hash
+
+    invalidate_store_memory_cache()
+    try:
+        from backend.services.rewrite_dictionary import invalidate_rewrite_caches
+        invalidate_rewrite_caches()
+    except Exception:
+        pass
+    try:
+        from backend.universal_phonetics import invalidate_phonetic_caches
+        invalidate_phonetic_caches()
+    except Exception:
+        pass
+    load_store_entries(force_refresh=True)
+    return compute_lexicon_fingerprint(lex_list)
+
+
 def apply_store_for_provider(
     text: str,
     *,
@@ -328,15 +472,16 @@ def apply_store_for_provider(
     lexicon_entries: Optional[Sequence[Dict[str, Any]]] = None,
     voice_meta: Optional[Dict[str, Any]] = None,
     include_curated_defaults: bool = True,
+    poem_overrides: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
-    Applies pronunciation store + curated phonetics for a specific cloud provider.
-    Returns plain text, Google `customPronunciations` (`hi-IN`/`en-IN` only),
+    Applies pronunciation store + optional per-poem overrides + curated phonetics for a provider.
+    Returns plain text, Google `customPronunciations` (`hi-IN`/`en-IN` only, <= 50),
     and Azure inline `<phoneme>` SSML body.
     """
     from backend.pronunciation_engine import apply_pronunciation_rules
 
-    raw = unicodedata.normalize("NFC", str(text or ""))
+    raw = normalize_indic_nfc(str(text or ""))
     loc = normalize_store_locale(locale)
     prov = str(provider or "edge-tts").strip().lower()
     if not raw.strip():
@@ -347,13 +492,62 @@ def apply_store_for_provider(
             "applied_rules": [],
         }
 
-    # Layer 1: Owner persistent global store (highest priority per-locale word-boundary match)
-    store_doc = load_store_entries()
-    loc_bucket = store_doc.get(loc) or {}
+    # Layer 0: Per-poem ("This Poem Only") overrides (highest priority)
     applied_store: List[Dict[str, str]] = []
     store_ipa_phrases: Dict[str, str] = {}
-
     working = raw
+
+    poem_entries = normalize_poem_overrides(poem_overrides)
+    if poem_entries:
+        poem_rules: List[Dict[str, str]] = []
+        loc_field = "spoken_ur" if loc == "ur-IN" else ("spoken_en" if loc == "en-IN" else "spoken_hi")
+        for po in poem_entries:
+            po_w = _nfc(po.get("word") or "")
+            po_sp = _nfc(po.get(loc_field) or po.get("respelling") or po.get("spoken") or po.get("spokenHindi") or "")
+            po_ipa = "" if loc == "ur-IN" else _sanitize_ipa(str(po.get("ipa") or ""))
+            if loc == "ur-IN" and _has_devanagari(po_sp):
+                continue
+            if loc == "en-IN" and (_has_devanagari(po_sp) or _has_urdu(po_sp)):
+                continue
+            if po_w and (po_sp or po_ipa):
+                poem_rules.append({"word": po_w, "respelling": po_sp or po_w, "ipa": po_ipa})
+        if poem_rules:
+            poem_rules.sort(key=lambda e: -len(e["word"]))
+            p_parts = [
+                f"(?i:{re.escape(e['word'])})" if _is_latin_only(e["word"]) else re.escape(e["word"])
+                for e in poem_rules
+            ]
+            p_ex = {e["word"]: e for e in poem_rules if not _is_latin_only(e["word"])}
+            p_low = {e["word"].lower(): e for e in poem_rules if _is_latin_only(e["word"])}
+            p_re = re.compile(rf"{_BOUNDARY_LEFT}(?:{'|'.join(p_parts)}){_BOUNDARY_RIGHT}")
+            p_chunks: List[str] = []
+            p_last = 0
+            for m in p_re.finditer(working):
+                s, e_idx = m.span()
+                tok = m.group(0)
+                p_chunks.append(working[p_last:s])
+                rule = p_ex.get(tok) or p_low.get(tok.lower())
+                if rule:
+                    rep = rule["respelling"] or tok
+                    p_chunks.append(rep)
+                    if rule.get("ipa"):
+                        store_ipa_phrases[rep] = rule["ipa"]
+                    applied_store.append({
+                        "display": tok,
+                        "spoken": rep,
+                        "ipa": rule.get("ipa") or "",
+                        "mode": "ipa" if rule.get("ipa") else "respelling",
+                        "source": "poem_override",
+                    })
+                else:
+                    p_chunks.append(tok)
+                p_last = e_idx
+            p_chunks.append(working[p_last:])
+            working = "".join(p_chunks)
+
+    # Layer 1: Owner persistent global store (highest persistent per-locale word-boundary match)
+    store_doc = load_store_entries()
+    loc_bucket = store_doc.get(loc) or {}
     if loc_bucket:
         ordered = sorted(loc_bucket.values(), key=lambda e: -len(e["word"]))
         parts = [
@@ -390,7 +584,6 @@ def apply_store_for_provider(
         working = "".join(out_parts)
 
     # Layer 2: User lexicon + locked curated/Gemini rules (never overrides already-substituted store tokens)
-    # Build merged lexicon with store tokens shielded via existing lexicon priority path if needed
     eng_res = apply_pronunciation_rules(
         display_text=working,
         voice_id=voice_id or loc,
@@ -398,6 +591,7 @@ def apply_store_for_provider(
         provider="ssml" if prov in ("azure", "azure-f0", "azure_speech") else "plain",
         include_curated_defaults=include_curated_defaults,
         voice_meta=voice_meta or {"locale": loc},
+        poem_overrides=poem_overrides,
     )
     plain_text = eng_res["plain_text"] or working
 
@@ -447,7 +641,7 @@ def apply_store_for_provider(
                     "phoneticEncoding": "PHONETIC_ENCODING_IPA",
                     "pronunciation": ph_ipa,
                 })
-                if len(google_custom) >= 32:
+                if len(google_custom) >= 50:
                     break
 
     return {

@@ -1386,6 +1386,7 @@ async def generate_voice_preview(
     pitch_hz: int = 0,
     tempo: Optional[float] = None,
     extra_voices: Optional[List[Dict[str, Any]]] = None,
+    allow_paid_fallback: bool = False,
     **kwargs
 ) -> Path:
     """
@@ -1583,6 +1584,7 @@ async def generate_voice_preview(
             volume_str=vol_str,
             source_text=sample_spoken_in,
             speaking_rate=getattr(prosody, "final_speed", None),
+            allow_paid_fallback=bool(allow_paid_fallback),
         )
 
     from backend.emotion_engine import apply_emotion_dsp

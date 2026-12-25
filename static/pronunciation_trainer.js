@@ -8,9 +8,9 @@
 
   const $ = (id) => document.getElementById(id);
 
-  // Unicode-safe word boundary helpers (mirrors backend/pronunciation_engine.py)
+  // Unicode-safe word boundary helpers (mirrors backend/pronunciation_engine.py, excludes । ॥ ॰ ، ؛ ؟ ۔)
   const WORD_CHAR_CLASS =
-    "\\u0900-\\u0963\\u0966-\\u097F\\u0610-\\u061A\\u0620-\\u065F\\u066E-\\u06D3\\u06D5-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF\\u200C\\u200DA-Za-z0-9";
+    "\\u0900-\\u0963\\u0966-\\u096F\\u0971-\\u097F\\u0610-\\u061A\\u0620-\\u065F\\u066E-\\u06D3\\u06D5-\\u06DC\\u06DF-\\u06E8\\u06EA-\\u06FC\\u0750-\\u077F\\u08A0-\\u08FF\\u200C\\u200DA-Za-z0-9_";
 
   // Priority 3 built-in curated Hindi/Urdu poetic rules (nuqta + smooth izafat)
   const CURATED_RULES = [
@@ -808,7 +808,9 @@
     }
     const prefix = `${clean}|`;
     for (const [k, entry] of Array.from(listenAudioCache.entries())) {
-      if (k.startsWith(prefix)) {
+      const kLow = String(k || "").toLowerCase();
+      const entryWord = nfc(entry?.word || entry?.meta?.display_word || "").toLowerCase();
+      if (kLow.startsWith(prefix) || entryWord === clean) {
         if (entry && entry.objectUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
           try { URL.revokeObjectURL(entry.objectUrl); } catch {}
         }
@@ -1184,8 +1186,18 @@
           : {};
         const targetWord = String(lp.word || ctx.word || "").trim();
         const useSlow = Boolean(listenSlowMode || (ev && ev.shiftKey));
-        const cacheKey = `${targetWord.toLowerCase()}|${scriptMode}|${activeVoiceId}|${useSlow ? "slow" : "norm"}`;
-        const overrideVal = String(lp.spoken_override || "").trim();
+        const poemOvMap = (window.__mehfilPoemOverrides && typeof window.__mehfilPoemOverrides === "object")
+          ? window.__mehfilPoemOverrides
+          : {};
+        const poemOvList = Object.values(poemOvMap);
+        const lexHash = String(window.__mehfilLexiconHash || "");
+        const cacheKey = `${targetWord.toLowerCase()}|${scriptMode}|${activeVoiceId}|${useSlow ? "slow" : "norm"}|${lexHash}`;
+        const localPoemOv = poemOvMap[targetWord] || poemOvList.find((o) => nfc(o?.word || "").toLowerCase() === targetWord.toLower());
+        const overrideVal = String(
+          (scriptMode === "urdu" ? localPoemOv?.spoken_ur : (scriptMode === "hinglish" ? localPoemOv?.spoken_en : localPoemOv?.spoken_hi))
+          || lp.spoken_override
+          || ""
+        ).trim();
         const inFlightKey = `${cacheKey}|${overrideVal}`;
 
         // Ignore duplicate clicks while the exact same word + mode request is already in flight
@@ -1219,9 +1231,11 @@
                 voice_id: activeVoiceId,
                 slow: useSlow,
                 spoken_override: overrideVal,
-                spoken_hi: lp.spoken_hi || "",
-                spoken_ur: lp.spoken_ur || "",
-                spoken_en: lp.spoken_en || "",
+                spoken_hi: (localPoemOv?.spoken_hi || lp.spoken_hi || ""),
+                spoken_ur: (localPoemOv?.spoken_ur || lp.spoken_ur || ""),
+                spoken_en: (localPoemOv?.spoken_en || lp.spoken_en || ""),
+                expected_lexicon_hash: lexHash || undefined,
+                poem_overrides: poemOvList.length ? poemOvList : undefined,
               }),
             };
             if (abortCtrl) fetchOpts.signal = abortCtrl.signal;

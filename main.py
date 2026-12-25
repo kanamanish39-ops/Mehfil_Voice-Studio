@@ -343,6 +343,7 @@ class SynthesizeRequest(BaseModel):
     script: str = Field(..., max_length=10000)
     voice: Optional[str] = "hi-IN-MadhurNeural"
     engine: Optional[str] = "edge_tts"
+    engine_override: Optional[str] = None
     emotion: Optional[str] = "neutral"
     emotion_intensity: Optional[str] = "balanced"
     reciter_style: Optional[str] = None
@@ -365,6 +366,9 @@ class SynthesizeRequest(BaseModel):
     intro_voice: Optional[str] = None
     include_rhythm_critique: bool = False
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None
+    poem_overrides: Optional[Any] = None
+    expected_lexicon_hash: Optional[str] = None
+    pacing_preset_id: Optional[str] = "default"
     intro_story: Optional[IntroStoryRequest] = None
 
 
@@ -451,10 +455,14 @@ class DictionaryListenRequest(BaseModel):
     script: Optional[str] = "auto"
     voice_id: Optional[str] = None
     spoken_override: Optional[str] = Field(default=None, max_length=120)
+    draft_spoken: Optional[str] = Field(default=None, max_length=120)
     spoken_hi: Optional[str] = Field(default=None, max_length=120)
     spoken_ur: Optional[str] = Field(default=None, max_length=120)
     spoken_en: Optional[str] = Field(default=None, max_length=120)
     slow: Optional[bool] = False
+    bypass_cache: Optional[bool] = False
+    expected_lexicon_hash: Optional[str] = None
+    poem_overrides: Optional[Any] = None
 
 
 class DictionarySyncRequest(BaseModel):
@@ -486,10 +494,22 @@ class LiveTrainerTestRequest(BaseModel):
 
 class DictionarySaveRequest(BaseModel):
     word: str = Field(..., min_length=1, max_length=120)
+    display_word: Optional[str] = ""
     locale: Optional[str] = "hi-IN"
     respelling: Optional[str] = ""
+    spoken_hi: Optional[str] = ""
+    spoken_ur: Optional[str] = ""
+    spoken_en: Optional[str] = ""
     ipa: Optional[str] = ""
     notes: Optional[str] = ""
+    meaning: Optional[str] = ""
+
+
+class PacingPresetSaveRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+    intra_sher_ms: int = Field(default=420, ge=280, le=650)
+    inter_sher_ms: int = Field(default=920, ge=700, le=1300)
+    rate: Any = "-6%"
 
 
 class RewriteResolveRequest(BaseModel):
@@ -1178,7 +1198,20 @@ async def _serve_cached_voice_preview(
             preview_kwargs["pitch_hz"] = safe_pitch_hz
         if safe_tempo is not None:
             preview_kwargs["tempo"] = safe_tempo
-        preview_path = await generate_voice_preview(voice_id, **preview_kwargs)
+        from backend.services.auth_guard import is_owner_user
+        _prev_sess = await asyncio.to_thread(
+            get_session,
+            request,
+            allow_yt_session=True,
+            allow_local_fallback=not is_production_auth_enforced(),
+        )
+        if is_owner_user(_prev_sess):
+            preview_kwargs["allow_paid_fallback"] = True
+        try:
+            preview_path = await generate_voice_preview(voice_id, **preview_kwargs)
+        except TypeError:
+            preview_kwargs.pop("allow_paid_fallback", None)
+            preview_path = await generate_voice_preview(voice_id, **preview_kwargs)
         raw_bytes = preview_path.read_bytes()
         is_wav = str(preview_path).lower().endswith(".wav") or raw_bytes[:4] == b"RIFF"
         media_type = "audio/wav" if is_wav else "audio/mpeg"
@@ -1277,6 +1310,8 @@ async def _build_recitation_payload(
     cache_hit: bool,
     cache_layer: str,
     tts_engine: str = "edge-tts",
+    lexicon_hash: str = "",
+    pacing_preset_id: str = "default",
 ) -> dict:
     ts_ms = int(time.time() * 1000)
     rt_token = ""
@@ -1291,6 +1326,13 @@ async def _build_recitation_payload(
     cache_busted_url = f"/static/output/{filename}?v={ts_ms}{rt_suffix}"
     download_url = f"/api/download/{filename}" + (f"?rt={quote(rt_token, safe='')}" if rt_token else "")
     resolved_engine = str(tts_engine or playback_meta.get("tts_engine") or "edge-tts")
+    norm_eng_low = resolved_engine.strip().lower()
+    engine_used = "chirp3_hd" if norm_eng_low in ("google-chirp3-hd", "chirp3_hd", "chirp3", "google") else (
+        "azure-f0" if norm_eng_low in ("azure-f0", "azure", "azure_speech") else "edge-tts"
+    )
+    chars_billed = 0
+    if (not cache_hit) and engine_used == "chirp3_hd":
+        chars_billed = int(playback_meta.get("chars_billed") or 0)
 
     payload: Dict[str, Any] = {
         "success": True,
@@ -1307,7 +1349,13 @@ async def _build_recitation_payload(
         "cache_hit": bool(cache_hit),
         "cache_layer": cache_layer,
         "tts_engine": resolved_engine,
+        "engine_used": engine_used,
+        "chars_billed": chars_billed,
+        "lexicon_hash": lexicon_hash,
+        "pacing_preset_id": pacing_preset_id or "default",
     }
+    if playback_meta.get("extracted_pacing_preset") is not None:
+        payload["extracted_pacing_preset"] = playback_meta["extracted_pacing_preset"]
     if len(audio_bytes) <= 1_200_000:
         payload["audio_data_url"] = "data:audio/mpeg;base64," + base64.b64encode(audio_bytes).decode("ascii")
     if r2_audio_url:
@@ -1374,7 +1422,29 @@ async def _execute_recitation(
             await asyncio.to_thread(require_kavya_access, request, creator=creator)
         else:
             _assert_voice_owner_access(resolved_intro_voice, request, creator=creator, extra_voices=extra_custom_voices)
+    from backend.services.auth_guard import is_owner_user
+    _caller_sess = creator if creator is not None else await asyncio.to_thread(
+        get_session, request, allow_yt_session=True, allow_local_fallback=not is_production_auth_enforced()
+    )
+    caller_is_owner = bool(is_owner_user(_caller_sess))
+    req_engine_ov = str(req.engine_override or "").strip().lower()
+    req_engine_base = str(req.engine or "").strip().lower()
+    explicit_paid_req = (
+        req_engine_ov in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3", "azure-f0", "azure", "azure_speech")
+        or req_engine_base in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3", "azure-f0", "azure", "azure_speech")
+    )
+    if explicit_paid_req and not caller_is_owner:
+        raise HTTPException(
+            status_code=403,
+            detail="Only authenticated Studio Owners can invoke paid cloud TTS engines.",
+            headers=NO_STORE_HEADERS,
+        )
+
     merged_lexicon = await asyncio.to_thread(_get_caller_merged_lexicon_sync, req.pronunciation_lexicon, request, creator=creator)
+
+    # Guarantee read-your-own-writes across stateless Vercel containers
+    from backend.pronunciation_store import sync_store_if_stale
+    synced_lex_hash = await asyncio.to_thread(sync_store_if_stale, req.expected_lexicon_hash, merged_lexicon)
 
     from backend.tts_engine import resolve_active_primary_cloud_engine
     from backend.voice_registry import resolve_voice_info
@@ -1383,34 +1453,51 @@ async def _execute_recitation(
         v_meta_resolved = resolve_voice_info(unified_voice, extra_voices=extra_custom_voices)
     except Exception:
         v_meta_resolved = None
-    active_tts_engine = resolve_active_primary_cloud_engine(estimated_chars=max(1, len(raw_script)))
+
+    paid_req_for_router = req_engine_ov or (
+        req_engine_base
+        if req_engine_base in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3", "azure-f0", "azure", "azure_speech")
+        else None
+    )
+    if caller_is_owner and paid_req_for_router:
+        if paid_req_for_router in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3"):
+            active_tts_engine = "google-chirp3-hd"
+        else:
+            active_tts_engine = "azure-f0"
+    else:
+        active_tts_engine = resolve_active_primary_cloud_engine(
+            estimated_chars=max(1, len(raw_script)),
+            engine_override=paid_req_for_router,
+            is_owner=caller_is_owner,
+        )
     runtime_mode = active_tts_engine
 
-    # Pre-synthesis pronunciation correction layer (never mutates visible poem, subtitles, or Reel text)
-    from backend.pronunciation_engine import apply_pronunciation_rules
+    # Collect explicit override telemetry WITHOUT pre-mutating raw_script before Two-Phase placeholder locking
+    from backend.pronunciation_engine import apply_pronunciation_rules, normalize_poem_overrides
+    norm_poem_ov = normalize_poem_overrides(req.poem_overrides)
     pron_res = apply_pronunciation_rules(
         display_text=raw_script,
         voice_id=unified_voice,
         lexicon_entries=merged_lexicon,
         provider="plain",
-        include_curated_defaults=True,
+        include_curated_defaults=False,
         voice_meta=v_meta_resolved,
+        poem_overrides=norm_poem_ov or None,
     )
-    effective_script = pron_res["plain_text"] or raw_script
+    effective_script = raw_script
     applied_pron_rules = pron_res["applied_rules"]
     protected_pron_terms = [
+        r["display"]
+        for r in applied_pron_rules
+        if r.get("display")
+    ] + [
         r["spoken"]
         for r in applied_pron_rules
         if r.get("spoken")
-        and (
-            r.get("source") in ("per_voice_override", "learned_global", "user_per_voice", "user_global", "explicit_test")
-            or str(r.get("source") or "").startswith("user_engine_")
-            or r.get("mode") in ("syllable_break", "soft_breath", "ipa")
-        )
     ]
 
     req_content_mode = str(req.content_mode or "auto").strip().lower()
-    units = parse_into_recitation_units(effective_script, is_auto_format=False, content_mode=req_content_mode)
+    units = parse_into_recitation_units(raw_script, is_auto_format=False, content_mode=req_content_mode)
     if not units or not any(u["type"] == "phrase" for u in units):
         raise HTTPException(status_code=400, detail="No readable poetic lines found in script.")
 
@@ -1430,7 +1517,10 @@ async def _execute_recitation(
 
     uid_for_r2 = (creator or {}).get("profile_id") or ("anonymous" if not prod_enforced else "")
     r2_ready = bool(is_r2_configured() and uid_for_r2)
-    want_cache = bool(r2_ready and not req.bypass_cache)
+    has_poem_overrides = bool(norm_poem_ov)
+    want_cache = bool(r2_ready and not req.bypass_cache and not has_poem_overrides)
+    eff_pacing_preset_id = str(req.pacing_preset_id or "default").strip() or "default"
+    lex_fp = synced_lex_hash or compute_lexicon_fingerprint(merged_lexicon)
     pre_quota_info: Optional[Dict[str, Any]] = None
     if prod_enforced and creator:
         cur_u = await asyncio.to_thread(get_daily_usage, creator["profile_id"])
@@ -1461,13 +1551,13 @@ async def _execute_recitation(
     master_mp3_key = master_meta_key = dry_meta_key = master_sha = ""
     cache_common: Dict[str, Any] = {}
     if want_cache:
-        lex_fp = compute_lexicon_fingerprint(merged_lexicon)
         dsp_fp = get_dsp_version_fingerprint()
         u_hash = opaque_user_hash(uid_for_r2)
         cache_common = {
             "voice_id": unified_voice,
             "user_hash": u_hash,
             "runtime_mode": runtime_mode,
+            "engine": active_tts_engine,
             "tts_engine": active_tts_engine,
             "text": raw_script,
             "script": req.script_mode or "auto",
@@ -1484,6 +1574,8 @@ async def _execute_recitation(
             "voice_role": eff_role,
             "intro_story": intro_spec,
             "lexicon_hash": lex_fp,
+            "pacing_preset_id": eff_pacing_preset_id,
+            "poem_overrides": norm_poem_ov or None,
             "dsp_version": dsp_fp,
         }
         master_mp3_key, master_meta_key, master_sha = build_audio_cache_key(
@@ -1530,6 +1622,8 @@ async def _execute_recitation(
                     cache_hit=True,
                     cache_layer="r2_master",
                     tts_engine=cached_engine,
+                    lexicon_hash=lex_fp,
+                    pacing_preset_id=eff_pacing_preset_id,
                 )
 
     quota_info: Optional[Dict[str, Any]] = None
@@ -1616,11 +1710,14 @@ async def _execute_recitation(
                     capture_dry_stem=want_cache,
                     extra_voices=extra_custom_voices,
                     include_rhythm_critique=bool(req.include_rhythm_critique),
+                    engine=active_tts_engine,
+                    poem_overrides=norm_poem_ov or None,
+                    pacing_preset_id=eff_pacing_preset_id,
                 )
             else:
                 output_path, duration_sec, file_size, playback_meta = await synthesize_shayari_pipeline(
                     units=units,
-                    engine=req.engine or "edge_tts",
+                    engine=active_tts_engine,
                     voice_key=unified_voice,
                     emotion_key=eff_emotion,
                     emotion_intensity=eff_intensity,
@@ -1648,6 +1745,8 @@ async def _execute_recitation(
                     capture_dry_stem=want_cache,
                     extra_voices=extra_custom_voices,
                     include_rhythm_critique=bool(req.include_rhythm_critique),
+                    poem_overrides=norm_poem_ov or None,
+                    pacing_preset_id=eff_pacing_preset_id,
                 )
             dry_stem_segment = playback_meta.pop("_dry_stem_segment", None)
 
@@ -1703,7 +1802,7 @@ async def _execute_recitation(
                 if mp3_up and mp3_up.get("key") and mp3_up.get("public_https_ready") and mp3_up.get("url"):
                     r2_audio_url = mp3_up["url"]
                     r2_audio_key = mp3_up["key"]
-            elif r2_ready:
+            elif r2_ready and not has_poem_overrides:
                 mp3_key = build_user_r2_key(uid_for_r2, ext="mp3", filename=filename)
                 mp3_up = await asyncio.to_thread(
                     upload_media_bytes,
@@ -1737,6 +1836,8 @@ async def _execute_recitation(
             cache_hit=cache_hit,
             cache_layer=cache_layer,
             tts_engine=rendered_engine,
+            lexicon_hash=lex_fp,
+            pacing_preset_id=eff_pacing_preset_id,
         )
     except ValueError as ve:
         if consumed_tts_quota and creator:
@@ -1768,6 +1869,17 @@ async def api_synthesize(
     creator: Dict[str, Any] = Depends(_dep_require_studio_auth),
 ):
     """Synthesizes full Shayari master MP3 with selected voice, emotion, style, and soundscape."""
+    req = await parse_model_after_auth(request, SynthesizeRequest)
+    return await _execute_recitation(req, request, is_sample=False, response=response, creator=creator)
+
+
+@app.post("/api/recite")
+async def api_recite(
+    request: Request,
+    response: Response,
+    creator: Dict[str, Any] = Depends(_dep_require_studio_auth),
+):
+    """Primary recitation endpoint alias routing to the edge-tts-first 3-stage pipeline."""
     req = await parse_model_after_auth(request, SynthesizeRequest)
     return await _execute_recitation(req, request, is_sample=False, response=response, creator=creator)
 
@@ -2070,6 +2182,11 @@ async def api_voice_preview_word(
         is_xtts_preview = False
         prepared_text = _prepare_text_for_target_voice(text_to_speak, v_info)
         word_preview_meta: Dict[str, Any] = {}
+        from backend.services.auth_guard import is_owner_user
+        _pw_sess = creator if creator is not None else await asyncio.to_thread(
+            get_session, request, allow_yt_session=True, allow_local_fallback=not is_production_auth_enforced()
+        )
+        preview_is_owner = bool(is_owner_user(_pw_sess))
         phrase_seg, preview_engine, preview_actor = await synthesize_short_preview_with_fallback(
             text=prepared_text,
             voice_id=v_id,
@@ -2086,6 +2203,7 @@ async def api_voice_preview_word(
             edge_timeout_s=6.5,
             append_terminal_stop=True,
             meta_out=word_preview_meta,
+            allow_paid_fallback=preview_is_owner,
         )
         if abs(residual_atempo - 1.0) >= 0.03:
             phrase_seg = apply_clean_atempo(phrase_seg, residual_atempo)
@@ -2318,8 +2436,10 @@ async def api_dictionary_listen(
     """
     req = await parse_model_after_auth(request, DictionaryListenRequest)
 
-    from backend.edge_tts_diction import append_native_terminal_stop
-    from backend.pronunciation_engine import resolve_engine_group
+    from backend.edge_tts_diction import append_native_terminal_stop, sanitize_edge_tts_text
+    from backend.pronunciation_engine import normalize_indic_nfc, normalize_poem_overrides, resolve_engine_group
+    from backend.pronunciation_store import sync_store_if_stale
+    from backend.services.auth_guard import is_owner_user
     from backend.services.dictionary_service import lookup_dictionary_word
     from backend.services.rate_limit import check_ip_user_rate_limit
     from backend.services.rewrite_dictionary import lookup_rewrite_free
@@ -2343,6 +2463,19 @@ async def api_dictionary_listen(
     if not clean_word:
         raise HTTPException(status_code=400, detail="Word is required.", headers=NO_STORE_HEADERS)
 
+    _dl_sess = creator if creator is not None else await asyncio.to_thread(
+        get_session, request, allow_yt_session=True, allow_local_fallback=not is_production_auth_enforced()
+    )
+    caller_is_owner = bool(is_owner_user(_dl_sess))
+    raw_draft = normalize_indic_nfc(str(req.draft_spoken or "")).strip()
+    want_bypass_cache = bool(getattr(req, "bypass_cache", False))
+    if (want_bypass_cache or raw_draft) and not caller_is_owner:
+        raise HTTPException(
+            status_code=403,
+            detail="Only authenticated Studio Owners may run live draft auditions with bypass_cache.",
+            headers=NO_STORE_HEADERS,
+        )
+
     caller_uid = await asyncio.to_thread(_resolve_caller_uid_sync, request, creator=creator)
     allowed, retry_after = check_ip_user_rate_limit(
         request,
@@ -2359,6 +2492,7 @@ async def api_dictionary_listen(
         )
 
     try:
+        synced_lex_hash = await asyncio.to_thread(sync_store_if_stale, getattr(req, "expected_lexicon_hash", None))
         info = await asyncio.to_thread(lookup_rewrite_free, clean_word, script=req.script or "auto", user_id=caller_uid)
         if not info.get("found"):
             info = await asyncio.to_thread(lookup_dictionary_word, clean_word, script=req.script or "auto", allow_gemini=False)
@@ -2366,6 +2500,21 @@ async def api_dictionary_listen(
         spoken_hi = str(req.spoken_hi or info.get("spoken_hi") or disp_word).strip()
         spoken_ur = str(req.spoken_ur or info.get("spoken_ur") or "").strip()
         spoken_en = str(req.spoken_en or info.get("spoken_en") or "").strip()
+
+        norm_poem_ov = normalize_poem_overrides(getattr(req, "poem_overrides", None))
+        if norm_poem_ov:
+            clean_key_norm = normalize_indic_nfc(clean_word).strip().lower()
+            disp_key_norm = normalize_indic_nfc(disp_word).strip().lower()
+            for po in norm_poem_ov:
+                po_w = normalize_indic_nfc(str(po.get("word") or "")).strip().lower()
+                if po_w and po_w in (clean_key_norm, disp_key_norm):
+                    if po.get("spoken_hi") or po.get("spoken") or po.get("respelling"):
+                        spoken_hi = str(po.get("spoken_hi") or po.get("spoken") or po.get("respelling")).strip()
+                    if po.get("spoken_ur"):
+                        spoken_ur = str(po.get("spoken_ur")).strip()
+                    if po.get("spoken_en"):
+                        spoken_en = str(po.get("spoken_en")).strip()
+                    break
 
         req_sc = str(req.script or "auto").strip().lower()
         target_voice_id = str(req.voice_id or "").strip()
@@ -2420,7 +2569,7 @@ async def api_dictionary_listen(
         if neutral_voice in ("jay-poetic-ai", ""):
             neutral_voice = "hi-IN-MadhurNeural"
 
-        explicit_ov = unicodedata.normalize("NFC", str(req.spoken_override or "")).strip()
+        explicit_ov = normalize_indic_nfc(raw_draft or str(req.spoken_override or "")).strip()
         if explicit_ov:
             # Guard strictly against IPA/XML or cross-script bleed
             has_dev = bool(re.search(r"[\u0900-\u097F]", explicit_ov))
@@ -2439,12 +2588,21 @@ async def api_dictionary_listen(
         is_slow = bool(getattr(req, "slow", False))
         listen_tempo = 0.78 if is_slow else 0.90
         listen_rate_str = "-22%" if is_slow else "-10%"
-        tts_spoken = append_native_terminal_stop(spoken_to_speak, voice=neutral_voice, locale=sc)
+        is_draft_audition = bool(raw_draft and want_bypass_cache)
+        if is_draft_audition:
+            # Skip automatic ghazal diction completely so Owner hears the exact sanitized draft typed
+            spoken_clean = sanitize_edge_tts_text(spoken_to_speak, neutral_voice) or spoken_to_speak
+            tts_spoken = append_native_terminal_stop(spoken_clean, voice=neutral_voice, locale=sc)
+        else:
+            tts_spoken = append_native_terminal_stop(spoken_to_speak, voice=neutral_voice, locale=sc)
+
+        skip_r2_word_cache = want_bypass_cache or is_draft_audition or bool(norm_poem_ov)
         cache_key, _, cache_sha = build_audio_cache_key(
             "word",
             voice_id=neutral_voice,
             owner_scoped=False,
             runtime_mode="edge_tts_dict_neutral",
+            engine="edge-tts",
             tts_engine="edge-tts",
             word=clean_word,
             spoken_override=spoken_to_speak,
@@ -2453,8 +2611,10 @@ async def api_dictionary_listen(
             tempo=listen_tempo,
             pitch=0,
             pitch_hz=0,
+            lexicon_hash=synced_lex_hash,
+            poem_overrides=norm_poem_ov or None,
         )
-        if is_r2_configured() and cache_key:
+        if (not skip_r2_word_cache) and is_r2_configured() and cache_key:
             cached = await asyncio.to_thread(r2_cache_get_bytes, cache_key)
             if cached:
                 return JSONResponse(
@@ -2465,12 +2625,14 @@ async def api_dictionary_listen(
                         "canonical": disp_word,
                         "spoken_used": spoken_to_speak,
                         "tts_spoken": tts_spoken,
+                        "spoken_text_sent": tts_spoken,
                         "spoken_hi": spoken_hi,
                         "spoken_ur": spoken_ur,
                         "spoken_en": spoken_en,
                         "script": sc,
                         "voice_used": neutral_voice,
                         "cache_key_sha": cache_sha,
+                        "lexicon_hash": synced_lex_hash,
                         "slow": is_slow,
                         "rate_applied": listen_rate_str,
                         "audio_data_url": f"data:audio/mpeg;base64,{base64.b64encode(cached).decode('ascii')}",
@@ -2483,7 +2645,7 @@ async def api_dictionary_listen(
         dsp_meta = {"locale": sc, "gender": voice_gender, "id": target_voice_id or neutral_voice}
         preview_meta: Dict[str, Any] = {}
         seg, preview_engine, preview_actor = await synthesize_short_preview_with_fallback(
-            text=spoken_to_speak,
+            text=spoken_clean if is_draft_audition else spoken_to_speak,
             voice_id=target_voice_id or neutral_voice,
             edge_voice=neutral_voice,
             voice_meta=v_meta or dsp_meta,
@@ -2499,9 +2661,10 @@ async def api_dictionary_listen(
             append_terminal_stop=True,
             edge_mode_timeouts={"rate_only": 2.2, "bare": 2.0},
             meta_out=preview_meta,
+            allow_paid_fallback=False if (is_draft_audition or not caller_is_owner) else True,
         )
         actual_rate_str = str(preview_meta.get("rate_applied") or listen_rate_str)
-        final_tts_spoken = str(preview_meta.get("tts_spoken") or tts_spoken)
+        final_tts_spoken = tts_spoken if is_draft_audition else str(preview_meta.get("tts_spoken") or tts_spoken)
         if len(seg) < 2500:
             mp3_bytes, dur_ms, _ = master_short_word_clip_mp3(
                 seg,
@@ -2533,7 +2696,7 @@ async def api_dictionary_listen(
             mp3_bytes = buf.getvalue()
             dur_ms = len(seg)
 
-        if is_r2_configured() and cache_key and mp3_bytes and not (preview_engine == "edge-tts" and actual_rate_str == "0%"):
+        if (not skip_r2_word_cache) and is_r2_configured() and cache_key and mp3_bytes and not (preview_engine == "edge-tts" and actual_rate_str == "0%"):
             await asyncio.to_thread(r2_cache_put_bytes, cache_key, mp3_bytes, content_type="audio/mpeg")
         return JSONResponse(
             {
@@ -2543,12 +2706,14 @@ async def api_dictionary_listen(
                 "canonical": disp_word,
                 "spoken_used": spoken_to_speak,
                 "tts_spoken": final_tts_spoken,
+                "spoken_text_sent": final_tts_spoken,
                 "spoken_hi": spoken_hi,
                 "spoken_ur": spoken_ur,
                 "spoken_en": spoken_en,
                 "script": sc,
                 "voice_used": preview_actor or neutral_voice,
                 "cache_key_sha": cache_sha,
+                "lexicon_hash": synced_lex_hash,
                 "slow": is_slow,
                 "duration_ms": dur_ms,
                 "rate_applied": actual_rate_str,
@@ -2856,7 +3021,7 @@ async def api_dictionary_save(
     request: Request,
     owner: Dict[str, Any] = Depends(_dep_require_owner),
 ):
-    """Owner-only persistent save into pronunciation_store (Supabase + R2), invalidating cached audio."""
+    """Owner-only persistent save into pronunciation_store + R2 owner_overlay.json, invalidating cached audio."""
     req = await parse_model_after_auth(request, DictionarySaveRequest)
     from backend.pronunciation_store import save_store_entry
     from backend.services.r2_audio_cache import compute_lexicon_fingerprint
@@ -2865,17 +3030,58 @@ async def api_dictionary_save(
         res = await asyncio.to_thread(
             save_store_entry,
             word=req.word,
+            display_word=req.display_word or "",
             locale=req.locale or "hi-IN",
             respelling=req.respelling or "",
+            spoken_hi=req.spoken_hi or "",
+            spoken_ur=req.spoken_ur or "",
+            spoken_en=req.spoken_en or "",
             ipa=req.ipa or "",
             notes=req.notes or "",
+            meaning=req.meaning or "",
         )
-        lex_fp = await asyncio.to_thread(compute_lexicon_fingerprint)
+        lex_fp = str(res.get("lexicon_hash") or await asyncio.to_thread(compute_lexicon_fingerprint))
         return JSONResponse(
             {
                 **res,
                 "lexicon_hash": lex_fp,
             },
+            headers=NO_STORE_HEADERS,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=redact_sensitive_text(exc), headers=NO_STORE_HEADERS)
+
+
+@app.get("/api/pacing-presets")
+async def api_get_pacing_presets():
+    """Returns built-in + saved Edge-TTS Ghazal Pacing Presets."""
+    from backend.pacing_presets import list_pacing_presets
+    presets = await asyncio.to_thread(list_pacing_presets)
+    return JSONResponse({"success": True, "presets": presets}, headers=NO_STORE_HEADERS)
+
+
+@app.post("/api/pacing-presets")
+async def api_save_pacing_preset(
+    request: Request,
+    owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
+    """Owner-only endpoint to persist an extracted Ghazal Pacing Preset into R2."""
+    req = await parse_model_after_auth(request, PacingPresetSaveRequest)
+    from backend.pacing_presets import list_pacing_presets, save_pacing_preset
+
+    try:
+        saved = await asyncio.to_thread(
+            save_pacing_preset,
+            name=req.name,
+            intra_sher_ms=req.intra_sher_ms,
+            inter_sher_ms=req.inter_sher_ms,
+            rate=req.rate,
+        )
+        all_presets = await asyncio.to_thread(list_pacing_presets)
+        return JSONResponse(
+            {"success": True, "preset": saved, "presets": all_presets},
             headers=NO_STORE_HEADERS,
         )
     except ValueError as ve:
