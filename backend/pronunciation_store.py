@@ -21,7 +21,9 @@ import re
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 from html import escape as xml_escape
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from backend.config import DATA_DIR, IS_READONLY_FS
@@ -37,6 +39,9 @@ _log = logging.getLogger("mehfil.pronunciation_store")
 _STORE_LOCAL_PATH = DATA_DIR / "studio_pronunciation_store.json"
 _STORE_R2_KEY = "studio/pronunciation_store.json"
 _OVERLAY_R2_KEY = "dict/custom/owner_overlay.json"
+_AUTO_LEARNED_R2_KEY = "dict/custom/auto_learned_lexicon.json"
+_AUTO_LEARNED_LOCAL_PATH: Optional[Path] = None
+MAX_AUTO_LEARNED_ENTRIES = 2000
 _STORE_SUPABASE_BUCKET = "__studio_pronunciation_store__"
 _STORE_SUPABASE_ID = str(uuid.uuid5(uuid.NAMESPACE_URL, "mehfil:studio_pronunciation_store_v1"))
 
@@ -51,6 +56,12 @@ _MEMORY_STORE_TS: float = 0.0
 _MEMORY_STORE_REV: Optional[str] = None
 _MEMORY_STORE_REV_OWNER: Optional[Dict[str, Dict[str, Dict[str, Any]]]] = None
 
+_AUTO_LOCK = threading.RLock()
+_AUTO_MEMORY: Optional[Dict[str, Dict[str, Any]]] = None
+_AUTO_MEMORY_TS: float = 0.0
+_AUTO_MEMORY_REV: Optional[str] = None
+_AUTO_MEMORY_REV_OWNER: Optional[Dict[str, Dict[str, Any]]] = None
+
 
 def _download_r2_bytes_safe(fn: Any, key: str, *, timeout: Any = (1.5, 3.0)) -> bytes:
     try:
@@ -58,6 +69,15 @@ def _download_r2_bytes_safe(fn: Any, key: str, *, timeout: Any = (1.5, 3.0)) -> 
     except TypeError as exc:
         if "timeout" in str(exc):
             return fn(key)
+        raise
+
+
+def _upload_r2_bytes_safe(fn: Any, raw: bytes, *, key: str, content_type: str = "application/json", timeout: Any = (1.0, 1.5)) -> Any:
+    try:
+        return fn(raw, key=key, content_type=content_type, timeout=timeout)
+    except TypeError as exc:
+        if "timeout" in str(exc):
+            return fn(raw, key=key, content_type=content_type)
         raise
 
 
@@ -70,7 +90,7 @@ _CACHE_TTL_SEC = 25.0
 _OWNER_CACHE_TTL_SEC = 4.0
 _LAST_R2_STATUS: str = "unconfigured"
 _LAST_R2_ERROR: Optional[str] = None
-_LAST_R2_ETAGS: Dict[str, Optional[str]] = {"store": None, "overlay": None}
+_LAST_R2_ETAGS: Dict[str, Optional[str]] = {"store": None, "overlay": None, "auto_learned": None}
 
 
 class R2PersistenceError(RuntimeError):
@@ -517,6 +537,11 @@ def save_store_entry(
     except Exception:
         pass
     try:
+        from backend.pronunciation_engine import invalidate_explicit_matcher_cache
+        invalidate_explicit_matcher_cache()
+    except Exception:
+        pass
+    try:
         from backend.services.rewrite_dictionary import invalidate_rewrite_caches
         invalidate_rewrite_caches()
     except Exception:
@@ -580,6 +605,370 @@ def invalidate_store_memory_cache() -> None:
         _MEMORY_STORE_TS = 0.0
         _MEMORY_STORE_REV = None
         _MEMORY_STORE_REV_OWNER = None
+    invalidate_auto_learned_memory_cache()
+
+
+def _auto_learned_file_path() -> Path:
+    if _AUTO_LEARNED_LOCAL_PATH is not None:
+        return _AUTO_LEARNED_LOCAL_PATH
+    return _STORE_LOCAL_PATH.parent / "auto_learned_lexicon.json"
+
+
+def _auto_entry_canonical_key(word: str, lang: str) -> str:
+    clean_w = _nfc(word)
+    l_low = str(lang or "hi").strip().lower()
+    if l_low in ("hinglish", "en"):
+        return f"{l_low}:{clean_w.lower()}"
+    return f"{l_low}:{clean_w}"
+
+
+def _parse_iso_epoch(raw_iso: Any) -> float:
+    s = str(raw_iso or "").strip()
+    if not s:
+        return 0.0
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return 0.0
+
+
+def _normalize_auto_learned_doc(raw: Any) -> Dict[str, Dict[str, Any]]:
+    from backend.services.auto_skill_harvester import validate_harvested_entry
+
+    entries_raw: Any = raw
+    if isinstance(raw, dict):
+        entries_raw = raw.get("entries") if "entries" in raw else raw
+    items: List[Dict[str, Any]] = []
+    if isinstance(entries_raw, dict):
+        items = [v for v in entries_raw.values() if isinstance(v, dict)]
+    elif isinstance(entries_raw, list):
+        items = [v for v in entries_raw if isinstance(v, dict)]
+
+    out: Dict[str, Dict[str, Any]] = {}
+    for rec in items:
+        lang = str(rec.get("lang") or "").strip().lower()
+        word = normalize_nuqtas(_nfc(rec.get("word") or "")) if lang == "hi" else _nfc(rec.get("word") or "")
+        if not word or lang not in ("hi", "ur", "hinglish", "en"):
+            continue
+        norm_rec: Dict[str, Any] = {
+            "word": word,
+            "lang": lang,
+            "spoken_hi": normalize_nuqtas(_nfc(rec.get("spoken_hi") or "")) if lang == "hi" else "",
+            "spoken_ur": _nfc(rec.get("spoken_ur") or "") if lang == "ur" else "",
+            "spoken_en": _nfc(rec.get("spoken_en") or "") if lang in ("hinglish", "en") else "",
+            "category": str(rec.get("category") or "auto_learned").strip()[:48],
+            "learned_at": str(rec.get("learned_at") or datetime.now(timezone.utc).isoformat()),
+            "hits": max(1, int(rec.get("hits") or 1)),
+        }
+        if not validate_harvested_entry(norm_rec):
+            continue
+        ck = _auto_entry_canonical_key(word, lang)
+        prev = out.get(ck)
+        if prev is None:
+            out[ck] = norm_rec
+        else:
+            prev["hits"] = max(int(prev.get("hits") or 1), int(norm_rec["hits"]))
+            if _parse_iso_epoch(norm_rec["learned_at"]) > _parse_iso_epoch(prev.get("learned_at")):
+                prev["learned_at"] = norm_rec["learned_at"]
+    return out
+
+
+def _cap_and_evict_auto_learned(
+    merged: Dict[str, Dict[str, Any]],
+    *,
+    max_entries: int = MAX_AUTO_LEARNED_ENTRIES,
+) -> Dict[str, Dict[str, Any]]:
+    cap = max(1, int(max_entries))
+    if len(merged) <= cap:
+        return dict(merged)
+    ranked = sorted(
+        merged.items(),
+        key=lambda kv: (
+            -int(kv[1].get("hits") or 1),
+            -_parse_iso_epoch(kv[1].get("learned_at")),
+            kv[0],
+        ),
+    )
+    return dict(ranked[:cap])
+
+
+def _merge_auto_learned_maps(
+    *maps: Dict[str, Dict[str, Any]],
+    max_entries: int = MAX_AUTO_LEARNED_ENTRIES,
+) -> Dict[str, Dict[str, Any]]:
+    merged: Dict[str, Dict[str, Any]] = {}
+    for mp in maps:
+        if not isinstance(mp, dict):
+            continue
+        for ck, rec in mp.items():
+            if not isinstance(rec, dict):
+                continue
+            prev = merged.get(ck)
+            if prev is None:
+                merged[ck] = dict(rec)
+            else:
+                keep = dict(prev)
+                keep["hits"] = max(int(prev.get("hits") or 1), int(rec.get("hits") or 1))
+                if _parse_iso_epoch(rec.get("learned_at")) >= _parse_iso_epoch(prev.get("learned_at")):
+                    for fld in ("spoken_hi", "spoken_ur", "spoken_en", "category", "learned_at"):
+                        if rec.get(fld) is not None:
+                            keep[fld] = rec.get(fld)
+                merged[ck] = keep
+    return _cap_and_evict_auto_learned(merged, max_entries=max_entries)
+
+
+def invalidate_auto_learned_memory_cache() -> None:
+    global _AUTO_MEMORY, _AUTO_MEMORY_TS, _AUTO_MEMORY_REV, _AUTO_MEMORY_REV_OWNER
+    with _AUTO_LOCK:
+        _AUTO_MEMORY = None
+        _AUTO_MEMORY_TS = 0.0
+        _AUTO_MEMORY_REV = None
+        _AUTO_MEMORY_REV_OWNER = None
+
+
+def load_auto_learned_entries(*, force_refresh: bool = False, is_owner: bool = False) -> Dict[str, Dict[str, Any]]:
+    """
+    Independently lazy-loads `dict/custom/auto_learned_lexicon.json` from Cloudflare R2
+    (never on `import main`, never blocking `owner_overlay.json`). Safe no-op if unconfigured.
+    """
+    global _AUTO_MEMORY, _AUTO_MEMORY_TS, _AUTO_MEMORY_REV, _AUTO_MEMORY_REV_OWNER
+    now = time.time()
+    ttl_limit = _OWNER_CACHE_TTL_SEC if is_owner else _CACHE_TTL_SEC
+    with _AUTO_LOCK:
+        if not force_refresh and _AUTO_MEMORY is not None and (now - _AUTO_MEMORY_TS) < ttl_limit:
+            return _AUTO_MEMORY
+
+        local_map: Dict[str, Dict[str, Any]] = {}
+        local_p = _auto_learned_file_path()
+        if local_p.is_file():
+            try:
+                local_map = _normalize_auto_learned_doc(json.loads(local_p.read_text(encoding="utf-8")))
+            except Exception:
+                local_map = {}
+
+        r2_map: Dict[str, Dict[str, Any]] = {}
+        try:
+            from backend.services.r2_storage import download_media_bytes_by_key, head_media_etag_by_key, is_r2_configured
+            if is_r2_configured():
+                try:
+                    raw_auto = _download_r2_bytes_safe(download_media_bytes_by_key, _AUTO_LEARNED_R2_KEY, timeout=(1.0, 1.5))
+                    if raw_auto:
+                        r2_map = _normalize_auto_learned_doc(json.loads(raw_auto.decode("utf-8")))
+                except FileNotFoundError:
+                    pass
+                except Exception as exc:
+                    _log.warning("R2 auto_learned_lexicon read skipped: %s", redact_sensitive_text(exc) or type(exc).__name__)
+                try:
+                    _LAST_R2_ETAGS["auto_learned"] = _head_r2_etag_safe(head_media_etag_by_key, _AUTO_LEARNED_R2_KEY)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+        merged = _merge_auto_learned_maps(local_map, r2_map, max_entries=MAX_AUTO_LEARNED_ENTRIES)
+        _AUTO_MEMORY = merged
+        _AUTO_MEMORY_TS = now
+        try:
+            raw_rev = json.dumps(merged, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+            _AUTO_MEMORY_REV = hashlib.sha256(raw_rev.encode("utf-8")).hexdigest()[:20]
+            _AUTO_MEMORY_REV_OWNER = merged
+        except Exception:
+            _AUTO_MEMORY_REV = None
+            _AUTO_MEMORY_REV_OWNER = None
+        return merged
+
+
+def get_auto_learned_revision() -> str:
+    global _AUTO_MEMORY_REV, _AUTO_MEMORY_REV_OWNER
+    try:
+        doc = load_auto_learned_entries()
+        with _AUTO_LOCK:
+            if _AUTO_MEMORY_REV and _AUTO_MEMORY_REV_OWNER is doc:
+                return _AUTO_MEMORY_REV
+        raw = json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        rev = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+        with _AUTO_LOCK:
+            if _AUTO_MEMORY is doc:
+                _AUTO_MEMORY_REV = rev
+                _AUTO_MEMORY_REV_OWNER = doc
+        return rev
+    except Exception:
+        return "none"
+
+
+def get_auto_learned_count() -> int:
+    try:
+        return len(load_auto_learned_entries())
+    except Exception:
+        return 0
+
+
+def harvest_and_persist_auto_skills(
+    text: str,
+    locale: str = "hi-IN",
+    *,
+    is_owner: bool = False,
+    lexicon_entries: Optional[Sequence[Dict[str, Any]]] = None,
+    max_entries: int = MAX_AUTO_LEARNED_ENTRIES,
+) -> Dict[str, Any]:
+    """
+    Runs pure-Python `$0` harvesting on `text` against all covered dictionary layers.
+    - When `0` new entries are learned: makes ZERO R2 writes (< 2 ms), bumping hits in memory only.
+    - When `>= 1` new valid entry is learned (Owner only): performs bounded R2 read-merge-write
+      (<= 2.5s timeout) so concurrent Vercel containers never lose learned words, caps at 2,000,
+      invalidates matcher cache, and returns fresh `lexicon_hash`.
+    """
+    global _AUTO_MEMORY, _AUTO_MEMORY_TS, _AUTO_MEMORY_REV, _AUTO_MEMORY_REV_OWNER
+    cur_auto = load_auto_learned_entries(is_owner=is_owner)
+    if not is_owner or not str(text or "").strip():
+        return {
+            "newly_learned_count": 0,
+            "newly_learned_words": [],
+            "auto_learned_count": len(cur_auto),
+            "r2_written": False,
+            "lexicon_hash": "",
+        }
+
+    from backend.pronunciation_engine import invalidate_explicit_matcher_cache, load_mehfil_edge_lexicon
+    from backend.services.auto_skill_harvester import build_existing_skill_keys, harvest_edge_skills_from_text
+
+    store_doc = load_store_entries(is_owner=True)
+    pack_entries, _ = load_mehfil_edge_lexicon()
+    fixes_dict: Dict[str, Any] = {}
+    try:
+        from backend.universal_phonetics import load_pronunciation_fixes
+        fixes_dict = load_pronunciation_fixes()
+    except Exception:
+        fixes_dict = {}
+
+    existing_keys = build_existing_skill_keys(
+        store_doc=store_doc,
+        auto_learned_map=cur_auto,
+        pack_entries=pack_entries,
+        fixes_dict=fixes_dict,
+        extra_lexicon=lexicon_entries,
+    )
+    harvested = harvest_edge_skills_from_text(text, locale=locale, existing_keys=existing_keys)
+
+    if not harvested:
+        text_nfc = normalize_indic_nfc(str(text or ""))
+        text_low = text_nfc.lower()
+        with _AUTO_LOCK:
+            if _AUTO_MEMORY is not None:
+                for rec in _AUTO_MEMORY.values():
+                    w_m = str(rec.get("word") or "")
+                    if w_m and (w_m in text_nfc or (rec.get("lang") in ("hinglish", "en") and w_m.lower() in text_low)):
+                        rec["hits"] = int(rec.get("hits") or 1) + 1
+        return {
+            "newly_learned_count": 0,
+            "newly_learned_words": [],
+            "auto_learned_count": len(cur_auto),
+            "r2_written": False,
+            "lexicon_hash": "",
+        }
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    new_map: Dict[str, Dict[str, Any]] = {}
+    newly_words: List[str] = []
+    for item in harvested:
+        w = str(item["word"])
+        lang = str(item["lang"])
+        ck = _auto_entry_canonical_key(w, lang)
+        new_map[ck] = {
+            "word": w,
+            "lang": lang,
+            "spoken_hi": str(item.get("spoken_hi") or ""),
+            "spoken_ur": str(item.get("spoken_ur") or ""),
+            "spoken_en": str(item.get("spoken_en") or ""),
+            "category": str(item.get("category") or "auto_learned"),
+            "learned_at": now_iso,
+            "hits": 1,
+        }
+        newly_words.append(w)
+
+    r2_written = False
+    with _AUTO_LOCK:
+        r2_latest: Dict[str, Dict[str, Any]] = {}
+        r2_ready = False
+        try:
+            from backend.services.r2_storage import (
+                download_media_bytes_by_key,
+                head_media_etag_by_key,
+                is_r2_configured,
+                upload_media_bytes,
+            )
+            r2_ready = bool(is_r2_configured())
+            if r2_ready:
+                try:
+                    raw_latest = _download_r2_bytes_safe(download_media_bytes_by_key, _AUTO_LEARNED_R2_KEY, timeout=(1.0, 1.5))
+                    if raw_latest:
+                        r2_latest = _normalize_auto_learned_doc(json.loads(raw_latest.decode("utf-8")))
+                except FileNotFoundError:
+                    pass
+                except Exception as exc:
+                    _log.warning("R2 auto_learned read-before-merge note: %s", redact_sensitive_text(exc) or type(exc).__name__)
+        except Exception:
+            r2_ready = False
+
+        merged = _merge_auto_learned_maps(cur_auto, r2_latest, new_map, max_entries=max_entries)
+        payload_doc = {
+            "version": 1,
+            "updated_at": now_iso,
+            "count": len(merged),
+            "entries": list(merged.values()),
+        }
+        serialized_auto = json.dumps(payload_doc, ensure_ascii=False, separators=(",", ":"))
+
+        if not IS_READONLY_FS:
+            try:
+                from backend.universal_phonetics import _atomic_write_json
+                _atomic_write_json(_auto_learned_file_path(), payload_doc)
+            except Exception:
+                pass
+
+        if r2_ready:
+            try:
+                put_res = _upload_r2_bytes_safe(
+                    upload_media_bytes,
+                    serialized_auto.encode("utf-8"),
+                    key=_AUTO_LEARNED_R2_KEY,
+                    content_type="application/json",
+                    timeout=(1.0, 1.5),
+                )
+                if not (isinstance(put_res, dict) and put_res.get("storage_provider") == "local_exports"):
+                    r2_written = True
+                    try:
+                        _LAST_R2_ETAGS["auto_learned"] = _head_r2_etag_safe(head_media_etag_by_key, _AUTO_LEARNED_R2_KEY)
+                    except Exception:
+                        pass
+            except Exception as exc:
+                _log.warning("R2 auto_learned write skipped cleanly: %s", redact_sensitive_text(exc) or type(exc).__name__)
+
+        _AUTO_MEMORY = merged
+        _AUTO_MEMORY_TS = time.time()
+        try:
+            raw_rev = json.dumps(merged, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+            _AUTO_MEMORY_REV = hashlib.sha256(raw_rev.encode("utf-8")).hexdigest()[:20]
+            _AUTO_MEMORY_REV_OWNER = merged
+        except Exception:
+            _AUTO_MEMORY_REV = None
+            _AUTO_MEMORY_REV_OWNER = None
+
+    invalidate_explicit_matcher_cache()
+    lex_hash = ""
+    try:
+        from backend.services.r2_audio_cache import compute_lexicon_fingerprint
+        lex_hash = compute_lexicon_fingerprint(list(lexicon_entries) if lexicon_entries else None)
+    except Exception:
+        lex_hash = ""
+
+    return {
+        "newly_learned_count": len(newly_words),
+        "newly_learned_words": newly_words,
+        "auto_learned_count": len(merged),
+        "r2_written": r2_written,
+        "lexicon_hash": lex_hash,
+    }
 
 
 def get_store_diagnostics(locale: str = "hi-IN", preview_limit: int = 15) -> Dict[str, Any]:
@@ -611,6 +1000,7 @@ def get_store_diagnostics(locale: str = "hi-IN", preview_limit: int = 15) -> Dic
         pack_count = get_mehfil_pack_count()
     except Exception:
         pass
+    auto_count = get_auto_learned_count()
     return {
         "owner_overlay_count": len(bucket),
         "owner_overlay_preview": preview,
@@ -618,6 +1008,7 @@ def get_store_diagnostics(locale: str = "hi-IN", preview_limit: int = 15) -> Dic
         "r2_error": r2_err,
         "active_locale_field": active_field,
         "mehfil_pack_count": pack_count,
+        "auto_learned_count": auto_count,
     }
 
 
@@ -630,7 +1021,7 @@ def sync_store_if_stale(
     """
     Guarantees read-your-own-writes across stateless Vercel containers:
       - If client passes `expected_lexicon_hash` and this container's hash differs, forces immediate R2 reload.
-      - For Owner calls (or TTL expiry / R2 ETag drift across page reloads), ensures fresh R2 sync.
+      - For Owner calls (or TTL expiry / R2 ETag drift across store/overlay/auto_learned), ensures fresh R2 sync.
     """
     from backend.services.r2_audio_cache import compute_lexicon_fingerprint
 
@@ -641,19 +1032,24 @@ def sync_store_if_stale(
     needs_refresh = False
     if exp and exp != cur_hash:
         needs_refresh = True
-    elif is_owner and not exp:
+    else:
         try:
             from backend.services.r2_storage import head_media_etag_by_key, is_r2_configured
             if is_r2_configured():
-                ov_etag = _head_r2_etag_safe(head_media_etag_by_key, _OVERLAY_R2_KEY)
-                st_etag = _head_r2_etag_safe(head_media_etag_by_key, _STORE_R2_KEY)
-                with _STORE_LOCK:
-                    if (ov_etag is not None and ov_etag != _LAST_R2_ETAGS.get("overlay")) or (
-                        st_etag is not None and st_etag != _LAST_R2_ETAGS.get("store")
-                    ):
+                auto_etag = _head_r2_etag_safe(head_media_etag_by_key, _AUTO_LEARNED_R2_KEY)
+                with _AUTO_LOCK:
+                    if auto_etag is not None and auto_etag != _LAST_R2_ETAGS.get("auto_learned"):
                         needs_refresh = True
-                    elif (time.time() - _MEMORY_STORE_TS) >= _OWNER_CACHE_TTL_SEC:
-                        needs_refresh = True
+                if is_owner and not needs_refresh and not exp:
+                    ov_etag = _head_r2_etag_safe(head_media_etag_by_key, _OVERLAY_R2_KEY)
+                    st_etag = _head_r2_etag_safe(head_media_etag_by_key, _STORE_R2_KEY)
+                    with _STORE_LOCK:
+                        if (ov_etag is not None and ov_etag != _LAST_R2_ETAGS.get("overlay")) or (
+                            st_etag is not None and st_etag != _LAST_R2_ETAGS.get("store")
+                        ):
+                            needs_refresh = True
+                        elif (time.time() - _MEMORY_STORE_TS) >= _OWNER_CACHE_TTL_SEC:
+                            needs_refresh = True
         except Exception:
             pass
 
@@ -661,6 +1057,11 @@ def sync_store_if_stale(
         return cur_hash
 
     invalidate_store_memory_cache()
+    try:
+        from backend.pronunciation_engine import invalidate_explicit_matcher_cache
+        invalidate_explicit_matcher_cache()
+    except Exception:
+        pass
     try:
         from backend.services.rewrite_dictionary import invalidate_rewrite_caches
         invalidate_rewrite_caches()
@@ -672,6 +1073,7 @@ def sync_store_if_stale(
     except Exception:
         pass
     load_store_entries(force_refresh=True, is_owner=is_owner)
+    load_auto_learned_entries(force_refresh=True, is_owner=is_owner)
     return compute_lexicon_fingerprint(lex_list)
 
 

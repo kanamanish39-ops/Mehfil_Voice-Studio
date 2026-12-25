@@ -139,11 +139,15 @@ def _normalize_lexicon_entries(entries: Optional[List[Dict[str, Any]]]) -> List[
     return norm
 
 
-def compute_lexicon_fingerprint(lexicon_entries: Optional[List[Dict[str, Any]]] = None) -> str:
+def compute_lexicon_fingerprint(
+    lexicon_entries: Optional[List[Dict[str, Any]]] = None,
+    *,
+    include_auto_learned: bool = True,
+) -> str:
     """
-    Computes a deterministic SHA-256 fingerprint across BOTH global
-    (`data/pronunciation_fixes.json`, `data/jay_memory.json`) AND user custom lexicon rules
-    so teaching or removing any pronunciation automatically invalidates stale cached audio.
+    Computes a deterministic SHA-256 fingerprint across global stores and custom rules.
+    Set `include_auto_learned=False` for Chirp 3: HD / Azure F0 master cache keys so
+    auto-learned Edge-TTS respellings never bust cached Studio HD masters.
     """
     global_fixes_sha = "none"
     jay_mem_sha = "none"
@@ -160,9 +164,12 @@ def compute_lexicon_fingerprint(lexicon_entries: Optional[List[Dict[str, Any]]] 
         pass
 
     store_rev = "none"
+    auto_learned_rev = "none"
     try:
-        from backend.pronunciation_store import get_store_revision
+        from backend.pronunciation_store import get_auto_learned_revision, get_store_revision
         store_rev = get_store_revision()
+        if include_auto_learned:
+            auto_learned_rev = get_auto_learned_revision()
     except Exception:
         pass
 
@@ -177,6 +184,7 @@ def compute_lexicon_fingerprint(lexicon_entries: Optional[List[Dict[str, Any]]] 
         "fixes_sha20": global_fixes_sha,
         "jay_sha20": jay_mem_sha,
         "mehfil_pack_sha20": mehfil_pack_sha,
+        "auto_learned_rev": auto_learned_rev,
         "store_rev": store_rev,
         "user_lexicon": _normalize_lexicon_entries(lexicon_entries),
     })[:24]

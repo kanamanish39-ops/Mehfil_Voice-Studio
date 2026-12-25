@@ -108,6 +108,12 @@ def get_mehfil_pack_sha20() -> str:
     _, sha20 = load_mehfil_edge_lexicon()
     return sha20
 
+
+def invalidate_explicit_matcher_cache() -> None:
+    """Clears the compiled single-pass override matcher cache across store/auto-learned mutations."""
+    with _COMPILED_EXPLICIT_LOCK:
+        _COMPILED_EXPLICIT_CACHE.clear()
+
 # Unicode-safe whole-word character class: Devanagari letters + combining marks,
 # Urdu/Arabic letters & diacritics (explicitly EXCLUDING । ॥ ॰ ، ؛ ؟ ۔),
 # ZWJ/ZWNJ, Latin/digits/underscore.
@@ -612,7 +618,44 @@ def _build_rule_table(
     except Exception:
         pass
 
-    # 2.5: 720+ Verified 4-Language Poem & Story Pack (lazy-loaded once; strictly below Poem/Owner overrides)
+    # 2.25: R2 Auto-Learned 4-Language Lexicon (strictly below Owner Vault, strictly above Base Pack)
+    try:
+        from backend.pronunciation_store import load_auto_learned_entries
+        auto_map = load_auto_learned_entries()
+        for a_ent in auto_map.values():
+            if not isinstance(a_ent, dict):
+                continue
+            a_lang = str(a_ent.get("lang") or "").strip().lower()
+            a_word = _nfc(a_ent.get("word") or "")
+            if not a_word:
+                continue
+            if urdu_voice:
+                if a_lang != "ur":
+                    continue
+                a_sp = _nfc(a_ent.get("spoken_ur") or "")
+            elif engine_group == "en-IN":
+                if a_lang not in ("en", "hinglish"):
+                    continue
+                a_sp = _nfc(a_ent.get("spoken_en") or "")
+            else:
+                if a_lang != "hi":
+                    continue
+                a_sp = _nfc(a_ent.get("spoken_hi") or "")
+            if not a_sp:
+                continue
+            register(
+                a_word,
+                a_sp,
+                "auto_learned",
+                2.25,
+                mode="nuqta",
+                lock_exact=False,
+                is_blank_spoken=False,
+            )
+    except Exception:
+        pass
+
+    # 2.5: 720+ Verified 4-Language Poem & Story Pack (lazy-loaded once; strictly below Poem/Owner/Auto-Learned)
     if include_mehfil_pack:
         try:
             pack_entries, _ = load_mehfil_edge_lexicon()
@@ -914,9 +957,11 @@ def _get_compiled_explicit_matcher(
 
     pack_sha = get_mehfil_pack_sha20() if include_mehfil_pack else "off"
     store_rev = "none"
+    auto_learned_rev = "none"
     try:
-        from backend.pronunciation_store import get_store_revision
+        from backend.pronunciation_store import get_auto_learned_revision, get_store_revision
         store_rev = get_store_revision()
+        auto_learned_rev = get_auto_learned_revision()
     except Exception:
         pass
     fixes_sig: Any = "none"
@@ -937,7 +982,7 @@ def _get_compiled_explicit_matcher(
             json.dumps(dyn_payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         ).hexdigest()[:20]
 
-    cache_key = (engine_group, urdu_voice, bool(include_mehfil_pack), store_rev, pack_sha, fixes_sig, dyn_sig)
+    cache_key = (engine_group, urdu_voice, bool(include_mehfil_pack), store_rev, auto_learned_rev, pack_sha, fixes_sig, dyn_sig)
     with _COMPILED_EXPLICIT_LOCK:
         cached = _COMPILED_EXPLICIT_CACHE.get(cache_key)
         if cached is not None:
@@ -1047,16 +1092,20 @@ def apply_explicit_overrides_locked(
                 "poem"
                 if src_raw == "poem_override"
                 else (
-                    "mehfil_pack"
-                    if src_raw == "mehfil_pack"
+                    "auto_learned"
+                    if src_raw == "auto_learned"
                     else (
-                        "owner"
-                        if (
-                            src_raw.startswith("owner_store")
-                            or src_raw in ("per_voice_override", "learned_global")
-                            or src_raw.startswith("user_engine_")
+                        "mehfil_pack"
+                        if src_raw == "mehfil_pack"
+                        else (
+                            "owner"
+                            if (
+                                src_raw.startswith("owner_store")
+                                or src_raw in ("per_voice_override", "learned_global")
+                                or src_raw.startswith("user_engine_")
+                            )
+                            else "base"
                         )
-                        else "base"
                     )
                 )
             )

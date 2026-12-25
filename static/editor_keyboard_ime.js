@@ -2692,6 +2692,10 @@
     }
   }
 
+  function _isAutoEngineMode() {
+    return typeof window.getEngineMode === "function" && window.getEngineMode() === "auto";
+  }
+
   function renderPredictionBar(ctx, predictions) {
     const bar = $("rewriteSuggestionBar");
     const badge = $("rewriteActiveWordBadge");
@@ -2700,6 +2704,17 @@
     const list = $("rewriteChipList");
     const rail = $("rewriteScrollRail");
     if (!bar || !list) return;
+
+    if (_isAutoEngineMode()) {
+      bar.classList.add("hidden");
+      if (dictLookupAbort) {
+        try { dictLookupAbort.abort(); } catch {}
+        dictLookupAbort = null;
+      }
+      currentPredictions = [];
+      currentWordCtx = null;
+      return;
+    }
 
     const showForWord = _hasEditorWordSelected(ctx);
     const shouldShow = Boolean(rewriteEnabled || showForWord);
@@ -2843,6 +2858,10 @@
   }
 
   function refreshPredictionsForEditor(el, { explicitSelection = false } = {}) {
+    if (_isAutoEngineMode()) {
+      renderPredictionBar(null, []);
+      return;
+    }
     const target = el || getActiveEditor();
     if (!target) {
       renderPredictionBar(null, []);
@@ -2881,6 +2900,14 @@
   }
 
   function setRewriteEnabled(isOn) {
+    if (isOn && _isAutoEngineMode()) {
+      rewriteEnabled = false;
+      const btnA = $("rewriteToggleBtn");
+      const barA = $("rewriteSuggestionBar");
+      if (btnA) btnA.setAttribute("aria-pressed", "false");
+      if (barA) barA.classList.add("hidden");
+      return;
+    }
     rewriteEnabled = Boolean(isOn);
     const btn = $("rewriteToggleBtn");
     const bar = $("rewriteSuggestionBar");

@@ -3743,6 +3743,14 @@ function applyRecitationResultToOutputs({
   if (typeof renderExtractedPacingCard === "function") {
     renderExtractedPacingCard(data.extracted_pacing_preset || meta.extracted_pacing_preset || null);
   }
+  if (
+    window.MehfilAuthState?.isOwner
+    && String(data.engine_mode_used || "").toLowerCase() === "auto"
+    && (data.extracted_pacing_preset || Number(data.skill_bank_stats?.learned_pacing_count || 0) > 0)
+    && typeof refreshPacingPresets === "function"
+  ) {
+    refreshPacingPresets();
+  }
   if (data.studio_quota_exhausted && window.MehfilAuthState?.isOwner) {
     showFavToast("Studio AI free tier quota reached — rendered cleanly on $0 Edge-TTS", false);
   }
@@ -6093,7 +6101,9 @@ let _mehfilStudioFavorites = (() => {
 let _studioFavToggleInFlight = false;
 
 function getEngineMode() {
-  return (_mehfilEngineMode === "auto" && Boolean(window.MehfilAuthState?.isOwner)) ? "auto" : "manual";
+  const isOwner = Boolean(window.MehfilAuthState?.isOwner);
+  const canAuto = isOwner && (!_mehfilStudioCatalog.loaded || Boolean(_mehfilStudioCatalog.can_use_auto_mode));
+  return (canAuto && _mehfilEngineMode === "auto") ? "auto" : "manual";
 }
 window.getEngineMode = getEngineMode;
 
@@ -6176,8 +6186,8 @@ function updateStudioAutoTuneBadge() {
       ? `Smart Auto (${gLabel}) · ${readyEngines.join(" → ")}`
       : `Smart Auto (${gLabel}) · Edge Fallback`;
     sumEl.textContent = fmtKey === "story"
-      ? `Story Auto-Tune: best ${gLabel} narrator, calibrated speed & clean HD mastering.`
-      : `Poem Auto-Tune: best ${gLabel} poetic voice, calibrated cadence & clean HD mastering.`;
+      ? `Story Auto-Tune: best ${gLabel} narrator, calibrated cadence · Auto-building R2 skills.`
+      : `Poem Auto-Tune: best ${gLabel} poetic voice, calibrated cadence · Auto-building R2 skills.`;
     return;
   }
   if (!chosen || voiceId === "smart_auto") {
@@ -6186,8 +6196,8 @@ function updateStudioAutoTuneBadge() {
     if (_mehfilStudioCatalog.azure_available) readyEngines.push("Azure F0");
     engEl.textContent = readyEngines.length ? `Smart Auto · ${readyEngines.join(" → ")}` : "Smart Auto · Ready (Edge Fallback)";
     sumEl.textContent = fmtKey === "story"
-      ? "Story Auto-Tune: fluent narrative rate, clean HD mastering & R2 cache first."
-      : "Poem Auto-Tune: calm ghazal cadence, clean HD mastering & R2 cache first.";
+      ? "Story Auto-Tune: fluent narrative rate, R2 cache first · Auto-building R2 skills for free Edge-TTS."
+      : "Poem Auto-Tune: calm ghazal cadence, R2 cache first · Auto-building R2 skills for free Edge-TTS.";
     return;
   }
   const gTag = String(chosen.gender || "male").toLowerCase() === "female" ? "Female" : "Male";
@@ -6195,11 +6205,11 @@ function updateStudioAutoTuneBadge() {
   if (chosen.engine === "google-chirp3-hd") {
     engEl.textContent = `Google Chirp 3: HD · ${gTag} · ${chosen.role_tag || "Studio"}`;
     const rTxt = tune.rate !== undefined ? Number(tune.rate).toFixed(2) : "0.93";
-    sumEl.textContent = `${fmtKey === "story" ? "Story" : "Poem"} Auto-Tune: rate ${rTxt} · native prosody · clean HD`;
+    sumEl.textContent = `${fmtKey === "story" ? "Story" : "Poem"} Auto-Tune: rate ${rTxt} · native prosody · Auto-building R2 skills`;
   } else {
     engEl.textContent = `Azure Speech F0 · ${gTag} · ${chosen.role_tag || "Studio"}`;
     const empNote = chosen.supports_empathetic ? " · empathetic" : "";
-    sumEl.textContent = `${fmtKey === "story" ? "Story" : "Poem"} Auto-Tune: rate ${tune.ssml_rate || "-4%"} · pitch ${tune.ssml_pitch || "-1%"}${empNote} · clean HD`;
+    sumEl.textContent = `${fmtKey === "story" ? "Story" : "Poem"} Auto-Tune: rate ${tune.ssml_rate || "-4%"} · pitch ${tune.ssml_pitch || "-1%"}${empNote} · Auto-building R2 skills`;
   }
 }
 
@@ -6413,9 +6423,34 @@ function onStudioVoiceChange() {
 }
 window.onStudioVoiceChange = onStudioVoiceChange;
 
+function _enforceAutoModeIsolationCleanup() {
+  const dlg = document.getElementById("ownerPronTrainerDialog");
+  if (dlg && dlg.open) {
+    closeOwnerPronTrainer();
+  } else if (typeof _cleanupOwnerTrainerAsync === "function") {
+    _cleanupOwnerTrainerAsync();
+  }
+  if (window.MehfilPronunciationEngine?.cancelActiveAudition) {
+    window.MehfilPronunciationEngine.cancelActiveAudition();
+  }
+  const rewriteBar = document.getElementById("rewriteSuggestionBar");
+  if (rewriteBar) rewriteBar.classList.add("hidden");
+}
+
 function syncEngineModeUI() {
   const isOwner = Boolean(window.MehfilAuthState?.isOwner);
-  const effMode = isOwner && _mehfilEngineMode === "auto" ? "auto" : "manual";
+  const canAuto = isOwner && (!_mehfilStudioCatalog.loaded || Boolean(_mehfilStudioCatalog.can_use_auto_mode));
+  if (!canAuto && _mehfilEngineMode === "auto") {
+    _mehfilEngineMode = "manual";
+  }
+  const effMode = canAuto && _mehfilEngineMode === "auto" ? "auto" : "manual";
+  if (document.body) {
+    document.body.setAttribute("data-engine-mode", effMode);
+  }
+  const rootEl = document.getElementById("studioViewRoot");
+  if (rootEl) {
+    rootEl.setAttribute("data-engine-mode", effMode);
+  }
   const autoBtn = document.getElementById("engineModeAutoBtn");
   const manualBtn = document.getElementById("engineModeManualBtn");
   const ownerHint = document.getElementById("engineModeOwnerHint");
@@ -6427,9 +6462,9 @@ function syncEngineModeUI() {
     autoBtn.setAttribute("aria-checked", isA ? "true" : "false");
     autoBtn.tabIndex = isA ? 0 : -1;
     autoBtn.classList.toggle("is-active", isA);
-    autoBtn.disabled = !isOwner;
-    autoBtn.classList.toggle("is-locked", !isOwner);
-    autoBtn.title = isOwner
+    autoBtn.disabled = !canAuto;
+    autoBtn.classList.toggle("is-locked", !canAuto);
+    autoBtn.title = canAuto
       ? "Auto · Studio AI (Google Chirp 3: HD + Microsoft Azure F0 with optimal tuning)"
       : "Owner / BYOK required for Studio AI Auto Mode";
   }
@@ -6439,15 +6474,19 @@ function syncEngineModeUI() {
     manualBtn.tabIndex = isM ? 0 : -1;
     manualBtn.classList.toggle("is-active", isM);
   }
-  if (ownerHint) ownerHint.classList.toggle("hidden", isOwner);
+  if (ownerHint) ownerHint.classList.toggle("hidden", canAuto);
   if (studioSec) studioSec.classList.toggle("hidden", effMode !== "auto");
   if (manualWrap) manualWrap.classList.toggle("hidden", effMode !== "manual");
+  if (effMode === "auto") {
+    _enforceAutoModeIsolationCleanup();
+  }
   updateStudioAutoTuneBadge();
 }
 
 function setEngineMode(mode, { persist = true, silent = false } = {}) {
   const next = String(mode || "").trim().toLowerCase() === "auto" ? "auto" : "manual";
-  if (next === "auto" && !window.MehfilAuthState?.isOwner) {
+  const canAuto = Boolean(window.MehfilAuthState?.isOwner) && (!_mehfilStudioCatalog.loaded || Boolean(_mehfilStudioCatalog.can_use_auto_mode));
+  if (next === "auto" && !canAuto) {
     _mehfilEngineMode = "manual";
     syncEngineModeUI();
     if (!silent) {
@@ -6470,9 +6509,19 @@ window.setEngineMode = setEngineMode;
 async function loadStudioVoicesCatalog({ preserveChoice = true } = {}) {
   try {
     const res = await fetch("/api/studio/voices", { credentials: "same-origin", cache: "no-store" });
-    if (!res.ok) return;
+    if (!res.ok) {
+      _mehfilStudioCatalog = { ..._mehfilStudioCatalog, can_use_auto_mode: false, loaded: true };
+      _mehfilEngineMode = "manual";
+      syncEngineModeUI();
+      return;
+    }
     const data = await res.json().catch(() => ({}));
-    if (!data || !Array.isArray(data.voices)) return;
+    if (!data || !Array.isArray(data.voices)) {
+      _mehfilStudioCatalog = { ..._mehfilStudioCatalog, can_use_auto_mode: false, loaded: true };
+      _mehfilEngineMode = "manual";
+      syncEngineModeUI();
+      return;
+    }
     _mehfilStudioCatalog = {
       voices: data.voices,
       chirp_available: Boolean(data.chirp_available),
@@ -6503,6 +6552,7 @@ async function loadStudioVoicesCatalog({ preserveChoice = true } = {}) {
     populateStudioVoiceSelect();
     syncEngineModeUI();
   } catch {
+    _mehfilEngineMode = "manual";
     syncEngineModeUI();
   }
 }
@@ -6613,6 +6663,46 @@ function renderOwnerSpokenInspector(data, isOwner) {
     r2SkillsBadge.textContent = showR2Skills ? `Skills: ${r2SkillsSummary}` : "";
     r2SkillsBadge.classList.toggle("hidden", !showR2Skills);
   }
+  const sbWrap = document.getElementById("inspectorSkillBankWrap");
+  const sbSum = document.getElementById("inspectorSkillBankSummary");
+  const nlWrap = document.getElementById("inspectorNewlyLearnedWrap");
+  if (sbWrap && sbSum) {
+    const sb = data.skill_bank_stats;
+    if (sb && typeof sb === "object") {
+      const baseCnt = Number(sb.base_pack_count || 0);
+      const autoCnt = Number(sb.auto_learned_count || 0);
+      const vaultCnt = Number(sb.owner_vault_count || 0);
+      const totalCnt = Number(sb.total_verified_words || (baseCnt + autoCnt + vaultCnt));
+      const capCnt = Number(sb.target_cap || 2000);
+      const pacingCnt = Number(sb.learned_pacing_count || 0);
+      const r2AudioTag = sb.r2_audio_cached ? " · R2 Audio Cached" : "";
+      sbSum.textContent = `4-Asset Bank: ${baseCnt} Base · +${autoCnt} Auto-Learned · ${vaultCnt} Vault (Total: ${totalCnt}/${capCnt}) · ${pacingCnt} Learned Pacing${r2AudioTag}`;
+      sbWrap.classList.remove("hidden");
+      if (nlWrap) {
+        nlWrap.replaceChildren();
+        const learnedArr = Array.isArray(sb.newly_learned_words) ? sb.newly_learned_words : [];
+        if (Number(sb.newly_learned_this_run || 0) > 0 && learnedArr.length) {
+          const preSpan = document.createElement("span");
+          preSpan.className = "text-[10px] text-[var(--studio-muted)]";
+          preSpan.textContent = `+${learnedArr.length} learned:`;
+          nlWrap.appendChild(preSpan);
+          learnedArr.forEach((w) => {
+            const chip = document.createElement("span");
+            chip.className = "inspector-learned-chip";
+            chip.textContent = String(w || "");
+            nlWrap.appendChild(chip);
+          });
+          nlWrap.classList.remove("hidden");
+        } else {
+          nlWrap.classList.add("hidden");
+        }
+      }
+    } else {
+      sbWrap.classList.add("hidden");
+      if (nlWrap) nlWrap.classList.add("hidden");
+    }
+  }
+
   const quotaWrap = document.getElementById("inspectorQuotaWrap");
   const quotaGrid = document.getElementById("inspectorQuotaMeter");
   if (quotaWrap && quotaGrid) {
@@ -6678,6 +6768,9 @@ function renderOwnerSpokenInspector(data, isOwner) {
         } else if (src === "poem") {
           srcLabel = "This Piece";
           srcClass = "is-src-poem";
+        } else if (src === "auto_learned") {
+          srcLabel = "Auto-Learned";
+          srcClass = "is-src-auto-learned";
         } else if (src === "mehfil_pack") {
           srcLabel = "720+ Pack";
           srcClass = "is-src-pack";
@@ -6859,6 +6952,12 @@ function syncOwnerControlsVisibility(authDetail = null) {
     insp.removeAttribute("open");
   }
   if (!isOwner) {
+    _mehfilEngineMode = "manual";
+    _mehfilStudioCatalog = {
+      ..._mehfilStudioCatalog,
+      can_use_auto_mode: false,
+    };
+    _mehfilStudioFavorites = [];
     const pop = document.getElementById("ownerQuotaPopover");
     if (pop) pop.classList.add("hidden");
     const pacingCard = document.getElementById("extractedPacingCard");
@@ -6868,6 +6967,7 @@ function syncOwnerControlsVisibility(authDetail = null) {
     const sDlg = document.getElementById("ownerSettingsDialog");
     if (sDlg && sDlg.open && typeof sDlg.close === "function") sDlg.close();
   }
+  syncEngineModeUI();
 }
 
 async function refreshOwnerQuotaStatus() {

@@ -1496,6 +1496,31 @@ def _compute_spoken_inspector_fields(
     return "\n".join(spoken_lines).strip(), dedup_events
 
 
+async def _run_auto_skill_harvest_if_owner(
+    *,
+    is_owner: bool,
+    engine_mode_used: str,
+    raw_script: str,
+    locale: str,
+    merged_lexicon: List[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Triggers $0 pure-Python 4-language skill harvesting on Owner Auto recitations (miss or hit)."""
+    if not (is_owner and engine_mode_used == "auto" and raw_script.strip()):
+        return None
+    try:
+        from backend.pronunciation_store import harvest_and_persist_auto_skills
+        return await asyncio.to_thread(
+            harvest_and_persist_auto_skills,
+            raw_script,
+            locale,
+            is_owner=True,
+            lexicon_entries=merged_lexicon,
+        )
+    except Exception as exc:
+        print(f"[SKILL-HARVEST] Non-fatal harvest note: {redact_sensitive_text(exc)}")
+        return None
+
+
 async def _build_recitation_payload(
     *,
     filename: str,
@@ -1523,6 +1548,8 @@ async def _build_recitation_payload(
     owner_diagnostics: Optional[Dict[str, Any]] = None,
     engine_mode_used: str = "manual",
     poem_overrides_count: int = 0,
+    harvest_stats: Optional[Dict[str, Any]] = None,
+    r2_audio_cached: Optional[bool] = None,
 ) -> dict:
     ts_ms = int(time.time() * 1000)
     rt_token = ""
@@ -1633,8 +1660,29 @@ async def _build_recitation_payload(
                 pack_cnt = 0
         payload["mehfil_pack_count"] = pack_cnt
         ov_c = int(diag.get("owner_overlay_count") or 0)
+        auto_learned_cnt = int(
+            (harvest_stats or {}).get("auto_learned_count")
+            if isinstance(harvest_stats, dict) and "auto_learned_count" in harvest_stats
+            else (diag.get("auto_learned_count") or 0)
+        )
+        newly_cnt = int((harvest_stats or {}).get("newly_learned_count") or 0)
+        newly_words = list((harvest_stats or {}).get("newly_learned_words") or [])
+        from backend.pacing_presets import get_learned_pacing_count
+        from backend.pronunciation_store import MAX_AUTO_LEARNED_ENTRIES
+        learned_pacing_cnt = await asyncio.to_thread(get_learned_pacing_count)
+        payload["skill_bank_stats"] = {
+            "base_pack_count": pack_cnt,
+            "auto_learned_count": auto_learned_cnt,
+            "owner_vault_count": ov_c,
+            "total_verified_words": pack_cnt + auto_learned_cnt + ov_c,
+            "target_cap": MAX_AUTO_LEARNED_ENTRIES,
+            "newly_learned_this_run": newly_cnt,
+            "newly_learned_words": newly_words,
+            "learned_pacing_count": learned_pacing_cnt,
+            "r2_audio_cached": bool(r2_audio_cached if r2_audio_cached is not None else (cache_hit or r2_audio_key)),
+        }
         payload["r2_skills_summary"] = (
-            f"R2 Overlay ({ov_c}) · 720+ Pack ({pack_cnt}) · Pacing ({pacing_preset_id or 'auto'}) · Piece ({int(poem_overrides_count or 0)})"
+            f"R2 Overlay ({ov_c}) · +Auto ({auto_learned_cnt}) · 720+ Pack ({pack_cnt}) · Pacing ({pacing_preset_id or 'auto'}) · Piece ({int(poem_overrides_count or 0)})"
         )
         try:
             from backend.quota_guard import get_quota_snapshot_compact
@@ -1899,6 +1947,8 @@ async def _execute_recitation(
     want_cache = bool(r2_ready and not req.bypass_cache and not has_poem_overrides)
     eff_pacing_preset_id = str(req.pacing_preset_id or "auto").strip() or "auto"
     lex_fp = synced_lex_hash or compute_lexicon_fingerprint(merged_lexicon)
+    studio_lex_fp = compute_lexicon_fingerprint(merged_lexicon, include_auto_learned=False)
+    cache_lex_fp = studio_lex_fp if active_tts_engine in ("google-chirp3-hd", "azure-f0") else lex_fp
     pre_quota_info: Optional[Dict[str, Any]] = None
     if prod_enforced and creator:
         cur_u = await asyncio.to_thread(get_daily_usage, creator["profile_id"])
@@ -1951,7 +2001,7 @@ async def _execute_recitation(
             "auto_emotional_flow": eff_flow,
             "voice_role": eff_role,
             "intro_story": intro_spec,
-            "lexicon_hash": lex_fp,
+            "lexicon_hash": cache_lex_fp,
             "pacing_preset_id": eff_pacing_preset_id,
             "poem_overrides": norm_poem_ov or None,
             "dsp_version": dsp_fp,
@@ -1997,6 +2047,7 @@ async def _execute_recitation(
                             "engine": studio_eng,
                             "tts_engine": studio_eng,
                             "runtime_mode": studio_eng,
+                            "lexicon_hash": studio_lex_fp,
                             "studio_voice_id": try_sv,
                             "content_format": try_cf,
                         }
@@ -2027,6 +2078,7 @@ async def _execute_recitation(
                     "engine": "azure-f0",
                     "tts_engine": "azure-f0",
                     "runtime_mode": "azure-f0",
+                    "lexicon_hash": studio_lex_fp,
                     "studio_voice_id": fb_az_sv,
                 }
                 az_mp3_k, az_meta_k, az_sha = build_audio_cache_key(
@@ -2054,6 +2106,15 @@ async def _execute_recitation(
                 response.headers["X-Mehfil-Cache"] = "HIT"
                 response.headers["X-Mehfil-Cache-Layer"] = "r2_master"
                 response.headers["X-TTS-Engine"] = f"r2-cache:{cached_engine}"
+            harvest_hit = await _run_auto_skill_harvest_if_owner(
+                is_owner=caller_is_owner,
+                engine_mode_used=engine_mode_used,
+                raw_script=raw_script,
+                locale=active_diag_locale,
+                merged_lexicon=merged_lexicon,
+            )
+            if isinstance(harvest_hit, dict) and harvest_hit.get("lexicon_hash"):
+                lex_fp = str(harvest_hit["lexicon_hash"])
             insp_spoken: Optional[str] = None
             insp_ov: Optional[List[Dict[str, str]]] = None
             owner_diag_hit: Optional[Dict[str, Any]] = None
@@ -2098,6 +2159,8 @@ async def _execute_recitation(
                 owner_diagnostics=owner_diag_hit,
                 engine_mode_used=engine_mode_used,
                 poem_overrides_count=len(norm_poem_ov),
+                harvest_stats=harvest_hit,
+                r2_audio_cached=True,
             )
 
     quota_info: Optional[Dict[str, Any]] = None
@@ -2244,6 +2307,7 @@ async def _execute_recitation(
                 "engine": rendered_engine,
                 "tts_engine": rendered_engine,
                 "runtime_mode": rendered_engine,
+                "lexicon_hash": studio_lex_fp if rendered_engine in ("google-chirp3-hd", "azure-f0") else lex_fp,
                 "studio_voice_id": fb_sv,
             }
             master_mp3_key, master_meta_key, master_sha = build_audio_cache_key(
@@ -2256,6 +2320,7 @@ async def _execute_recitation(
             )
             _, dry_meta_key, dry_sha = build_audio_cache_key("dry_stem", **cache_common)
 
+        r2_audio_cached_live = bool(cache_hit)
         try:
             if want_cache and master_mp3_key and master_meta_key:
                 master_meta_payload = {
@@ -2286,9 +2351,11 @@ async def _execute_recitation(
                     upload_tasks.append(asyncio.to_thread(r2_cache_put_json, dry_meta_key, dry_meta_payload))
                 results = await asyncio.gather(*upload_tasks, return_exceptions=True)
                 mp3_up = results[0] if results and isinstance(results[0], dict) else None
-                if mp3_up and mp3_up.get("key") and mp3_up.get("public_https_ready") and mp3_up.get("url"):
-                    r2_audio_url = mp3_up["url"]
+                if mp3_up and mp3_up.get("key") and mp3_up.get("storage_provider") != "local_exports":
+                    r2_audio_cached_live = True
                     r2_audio_key = mp3_up["key"]
+                    if mp3_up.get("public_https_ready") and mp3_up.get("url"):
+                        r2_audio_url = mp3_up["url"]
             elif r2_ready and not has_poem_overrides:
                 mp3_key = build_user_r2_key(uid_for_r2, ext="mp3", filename=filename)
                 mp3_up = await asyncio.to_thread(
@@ -2297,11 +2364,23 @@ async def _execute_recitation(
                     key=mp3_key,
                     content_type="audio/mpeg",
                 )
-                if mp3_up.get("key") and mp3_up.get("public_https_ready") and mp3_up.get("url"):
-                    r2_audio_url = mp3_up["url"]
+                if mp3_up.get("key") and mp3_up.get("storage_provider") != "local_exports":
+                    r2_audio_cached_live = True
                     r2_audio_key = mp3_up["key"]
+                    if mp3_up.get("public_https_ready") and mp3_up.get("url"):
+                        r2_audio_url = mp3_up["url"]
         except Exception as r2_exc:
             print(f"[TTS-R2] Audio staging/cache skipped: {redact_sensitive_text(r2_exc)}")
+
+        harvest_live = await _run_auto_skill_harvest_if_owner(
+            is_owner=caller_is_owner,
+            engine_mode_used=engine_mode_used,
+            raw_script=raw_script,
+            locale=active_diag_locale,
+            merged_lexicon=merged_lexicon,
+        )
+        if isinstance(harvest_live, dict) and harvest_live.get("lexicon_hash"):
+            lex_fp = str(harvest_live["lexicon_hash"])
 
         if response is not None:
             response.headers["X-Mehfil-Cache"] = "HIT" if cache_hit else "MISS"
@@ -2357,6 +2436,8 @@ async def _execute_recitation(
             owner_diagnostics=owner_diag_live,
             engine_mode_used=engine_mode_used,
             poem_overrides_count=len(norm_poem_ov),
+            harvest_stats=harvest_live,
+            r2_audio_cached=r2_audio_cached_live,
         )
     except ValueError as ve:
         if consumed_tts_quota and creator:

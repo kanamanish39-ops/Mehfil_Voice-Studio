@@ -1627,7 +1627,7 @@ def detect_unseen_candidates(
                 covered_lower.add(val.lower())
 
     try:
-        from backend.pronunciation_store import load_store_entries
+        from backend.pronunciation_store import load_auto_learned_entries, load_store_entries
         bucket = (load_store_entries() or {}).get(store_loc) or {}
         for k, entry in bucket.items():
             covered_exact.add(normalize_indic_nfc(k))
@@ -1638,6 +1638,12 @@ def detect_unseen_candidates(
                     if vv:
                         covered_exact.add(vv)
                         covered_lower.add(vv.lower())
+        for a_ent in (load_auto_learned_entries() or {}).values():
+            if isinstance(a_ent, dict) and a_ent.get("lang") in pack_lang_targets:
+                aw = normalize_indic_nfc(str(a_ent.get("word") or "")).strip()
+                if aw:
+                    covered_exact.add(aw)
+                    covered_lower.add(aw.lower())
     except Exception:
         pass
 

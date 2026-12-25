@@ -3603,6 +3603,38 @@ dialog::backdrop {
   background: var(--surface-accordion);
 }
 
+/* Zero-Leak Auto vs Manual Engine Mode UI Isolation */
+[data-engine-mode="auto"] .edge-only-control {
+  display: none !important;
+}
+
+[data-engine-mode="manual"] .auto-only-control {
+  display: none !important;
+}
+
+.owner-skill-bank-readout {
+  padding: 0.42rem 0.6rem;
+  border-radius: 0.65rem;
+  border: 1px solid var(--border-hairline);
+  background: var(--studio-surface);
+  color: var(--studio-text);
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.owner-set-chip.is-src-auto-learned,
+.inspector-learned-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  border: 1px solid var(--accent-tint-border);
+  background: var(--accent-tint-bg);
+  color: var(--accent-tint-text);
+  font-size: 0.68rem;
+}
+
 /* Studio Auto-Tune & Manual R2 Skills Badges + Engine Mode Radiogroup */
 .mehfil-engine-switch {
   display: flex;

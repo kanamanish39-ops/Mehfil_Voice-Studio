@@ -26,8 +26,10 @@ DEFAULT_INTER_SHER_MS = 920
 DEFAULT_RATE_PCT = -6
 MAX_AUTO_STUDIO_SLOTS = 8
 
-_PRESET_MEM_CACHE: Dict[str, Any] = {"presets": None, "loaded_at": 0.0}
-_PRESET_CACHE_TTL_SEC = 10.0
+_PRESET_MEM_CACHE: Dict[str, Any] = {"presets": None, "loaded_at": 0.0, "etag": None}
+_PRESET_CACHE_TTL_SEC = 5.0
+_AUTO_STUDIO_RATE_MIN_PCT = -14
+_AUTO_STUDIO_RATE_MAX_PCT = 2
 
 _DIALOGUE_QUOTE_RE = re.compile(r'["“”«»]')
 _SENTENCE_BREAK_RE = re.compile(r'[।\.?!\u06D4][ \t]+\S')
@@ -357,7 +359,10 @@ def _read_r2_json(key: str) -> Optional[Dict[str, Any]]:
         from backend.services.r2_storage import download_media_bytes_by_key, is_r2_configured
         if not is_r2_configured():
             return None
-        raw = download_media_bytes_by_key(key)
+        try:
+            raw = download_media_bytes_by_key(key, timeout=(1.0, 1.5))
+        except TypeError:
+            raw = download_media_bytes_by_key(key)
         if not raw:
             return None
         data = json.loads(raw.decode("utf-8"))
@@ -372,10 +377,23 @@ def _write_r2_json(key: str, payload: Dict[str, Any]) -> bool:
         if not is_r2_configured():
             return False
         raw = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
-        upload_media_bytes(raw, content_type="application/json", key=key)
+        try:
+            upload_media_bytes(raw, content_type="application/json", key=key, timeout=(1.0, 1.5))
+        except TypeError:
+            upload_media_bytes(raw, content_type="application/json", key=key)
         return True
     except Exception:
         return False
+
+
+def _head_r2_presets_etag() -> Optional[str]:
+    try:
+        from backend.services.r2_storage import head_media_etag_by_key, is_r2_configured
+        if not is_r2_configured():
+            return None
+        return head_media_etag_by_key(R2_PACING_PRESETS_KEY)
+    except Exception:
+        return None
 
 
 def normalize_preset_record(raw: Dict[str, Any]) -> Dict[str, Any]:
@@ -411,11 +429,12 @@ def normalize_preset_record(raw: Dict[str, Any]) -> Dict[str, Any]:
 
 def _load_saved_presets_map() -> Dict[str, Dict[str, Any]]:
     now = time.time()
-    if (
-        isinstance(_PRESET_MEM_CACHE.get("presets"), dict)
-        and (now - float(_PRESET_MEM_CACHE.get("loaded_at") or 0.0)) < _PRESET_CACHE_TTL_SEC
-    ):
-        return dict(_PRESET_MEM_CACHE["presets"])
+    cached_presets = _PRESET_MEM_CACHE.get("presets")
+    fresh_ttl = isinstance(cached_presets, dict) and (now - float(_PRESET_MEM_CACHE.get("loaded_at") or 0.0)) < _PRESET_CACHE_TTL_SEC
+    if fresh_ttl:
+        cur_etag = _head_r2_presets_etag()
+        if cur_etag is None or cur_etag == _PRESET_MEM_CACHE.get("etag"):
+            return dict(cached_presets)
 
     merged: Dict[str, Dict[str, Any]] = {}
 
@@ -450,6 +469,7 @@ def _load_saved_presets_map() -> Dict[str, Dict[str, Any]]:
 
     _PRESET_MEM_CACHE["presets"] = dict(merged)
     _PRESET_MEM_CACHE["loaded_at"] = now
+    _PRESET_MEM_CACHE["etag"] = _head_r2_presets_etag()
     return merged
 
 
@@ -457,6 +477,14 @@ def list_pacing_presets() -> List[Dict[str, Any]]:
     saved = _load_saved_presets_map()
     ordered = sorted(saved.values(), key=lambda x: x.get("updated_at", 0.0), reverse=True)
     return [*[dict(b) for b in BUILTIN_PACING_PRESETS], *ordered]
+
+
+def get_learned_pacing_count() -> int:
+    try:
+        saved = _load_saved_presets_map()
+        return sum(1 for k in saved.keys() if str(k).startswith("auto_studio_"))
+    except Exception:
+        return 0
 
 
 def get_pacing_preset(preset_id: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -586,7 +614,14 @@ def save_pacing_preset(
 
     _PRESET_MEM_CACHE["presets"] = dict(existing)
     _PRESET_MEM_CACHE["loaded_at"] = time.time()
+    _PRESET_MEM_CACHE["etag"] = _head_r2_presets_etag()
     return rec
+
+
+def clamp_auto_studio_rate_pct(value: Any) -> int:
+    """Clamps extracted Studio cadence speed safely to Edge-TTS-friendly `-14%..+2%`."""
+    raw_pct = clamp_rate_pct(value)
+    return max(_AUTO_STUDIO_RATE_MIN_PCT, min(_AUTO_STUDIO_RATE_MAX_PCT, raw_pct))
 
 
 def record_auto_studio_cadence(
@@ -599,10 +634,15 @@ def record_auto_studio_cadence(
 ) -> Optional[Dict[str, Any]]:
     """
     Captures dry-PCM studio cadence into a deduplicated `auto_studio_<format>_<mood>`
-    slot (non-fatal if extraction falls back cleanly or R2 is unavailable).
+    slot (requires >= 2 detected pauses; skips tiny single-line inputs cleanly).
     """
     try:
         extracted = extract_ghazal_pacing_from_dry_pcm(segment, text=text)
+        if bool(extracted.get("fallback_used")) or int(extracted.get("pauses_detected") or 0) < 2:
+            return None
+        intra_ms = clamp_intra_sher_ms(extracted.get("intra_sher_ms", DEFAULT_INTRA_SHER_MS))
+        inter_ms = clamp_inter_sher_ms(extracted.get("inter_sher_ms", DEFAULT_INTER_SHER_MS))
+        rate_pct = clamp_auto_studio_rate_pct(extracted.get("rate_pct", DEFAULT_RATE_PCT))
         fmt = detect_content_format(text, content_mode)
         mood_slug = normalize_mood_slug(emotion)
         slot_id = f"auto_studio_{fmt}_{mood_slug}"
@@ -612,9 +652,9 @@ def record_auto_studio_cadence(
         desc = f"Auto-learned from {source.replace('_', ' ')} dry audio"
         return save_pacing_preset(
             name=name,
-            intra_sher_ms=extracted["intra_sher_ms"],
-            inter_sher_ms=extracted["inter_sher_ms"],
-            rate=extracted["rate"],
+            intra_sher_ms=intra_ms,
+            inter_sher_ms=inter_ms,
+            rate=format_rate_str(rate_pct),
             preset_id=slot_id,
             source=source,
             preset_format="learned",
@@ -627,3 +667,4 @@ def record_auto_studio_cadence(
 def invalidate_pacing_preset_cache() -> None:
     _PRESET_MEM_CACHE["presets"] = None
     _PRESET_MEM_CACHE["loaded_at"] = 0.0
+    _PRESET_MEM_CACHE["etag"] = None

@@ -2895,6 +2895,380 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
         for req_id in ("studioGenderFilter", "studioVoiceSelect", "studioVoiceFavBtn", "studioGenderAllBtn", "studioGenderMaleBtn", "studioGenderFemaleBtn", "studioGenderFavBtn"):
             self.assertIn(req_id, seen_ids)
 
+    def test_37_auto_mode_zero_leak_ui_isolation_and_logout_guard(self):
+        """A1 + A2 + A7: Pure Auto-mode DOM isolation, rewrite suppression, logout safety & 4-Asset Skill Bank elements."""
+        from html.parser import HTMLParser
+        import re as _re
+
+        root_dir = Path(__file__).resolve().parent.parent
+        html_text = (root_dir / "static" / "index.html").read_text(encoding="utf-8")
+        css_text = (root_dir / "static" / "style.css").read_text(encoding="utf-8")
+        app_js = (root_dir / "static" / "app.js").read_text(encoding="utf-8")
+        ime_js = (root_dir / "static" / "editor_keyboard_ime.js").read_text(encoding="utf-8")
+        pub_js = (root_dir / "static" / "publish_ui.js").read_text(encoding="utf-8")
+
+        self.assertIn('[data-engine-mode="auto"] .edge-only-control', css_text)
+        self.assertIn('[data-engine-mode="manual"] .auto-only-control', css_text)
+
+        seen_ids: list[str] = []
+        id_to_classes: dict[str, set[str]] = {}
+        stack: list[tuple[str, set[str], dict[str, str]]] = []
+        ancestors_of_id: dict[str, list[set[str]]] = {}
+        media_missing_playsinline: list[str] = []
+
+        class _IsolationParser(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                d = dict(attrs)
+                cls_set = set(str(d.get("class") or "").split())
+                if tag in ("audio", "video") and "playsinline" not in d:
+                    media_missing_playsinline.append(str(d.get("id") or tag))
+                el_id = d.get("id")
+                if el_id:
+                    seen_ids.append(el_id)
+                    id_to_classes[el_id] = cls_set
+                    ancestors_of_id[el_id] = [item[1] for item in stack]
+                    if el_id in ("body", "studioViewRoot"):
+                        self.parent_test.assertEqual(d.get("data-engine-mode"), "manual")
+                stack.append((tag, cls_set, d))
+
+            def handle_endtag(self, tag):
+                for idx in range(len(stack) - 1, -1, -1):
+                    if stack[idx][0] == tag:
+                        del stack[idx:]
+                        break
+
+        parser = _IsolationParser()
+        parser.parent_test = self
+        parser.feed(html_text)
+
+        self.assertEqual(len(seen_ids), len(set(seen_ids)), "Duplicate HTML IDs found")
+        self.assertEqual(media_missing_playsinline, [])
+        self.assertIn('data-engine-mode="manual"', html_text)
+        self.assertIn("hidden", id_to_classes["ownerSpokenInspector"])
+        self.assertIn("auto-only-control", id_to_classes["studioVoiceSection"])
+
+        for must_edge_id in (
+            "ownerOpenTrainerBtn",
+            "rewriteToggleBtn",
+            "rewriteSuggestionBar",
+            "ownerPolishStrip",
+            "mainPoemOverridesStrip",
+            "manualEdgeControlsWrap",
+            "manualR2SkillsBadge",
+        ):
+            self.assertIn("edge-only-control", id_to_classes[must_edge_id], f"{must_edge_id} missing edge-only-control")
+
+        for inner_edge_id in ("voiceQuickSelect", "pitchSlider", "speedSlider", "pacingPresetSelect"):
+            has_edge_anc = "edge-only-control" in id_to_classes.get(inner_edge_id, set()) or any(
+                "edge-only-control" in anc for anc in ancestors_of_id.get(inner_edge_id, [])
+            )
+            self.assertTrue(has_edge_anc, f"{inner_edge_id} has no .edge-only-control wrapper")
+
+        for req_sb_id in ("inspectorSkillBankWrap", "inspectorSkillBankSummary", "inspectorNewlyLearnedWrap"):
+            self.assertIn(req_sb_id, seen_ids)
+
+        # Verify Auto mode isolation logic & logout fallback in JS
+        self.assertIn("_isAutoEngineMode()", ime_js)
+        self.assertIn("_enforceAutoModeIsolationCleanup()", app_js)
+        self.assertIn('setAttribute("data-engine-mode", effMode)', app_js)
+        self.assertIn("can_use_auto_mode", app_js)
+        self.assertIn("syncUiFromAuthState();", pub_js)
+        self.assertIsNotNone(_re.search(r"if\s*\(\s*!isOwner\s*\)\s*\{[^}]*_mehfilEngineMode\s*=\s*\"manual\"", app_js, _re.DOTALL))
+
+    def test_38_auto_skill_harvester_purity_limits_and_5_layer_precedence(self):
+        """A3 + A4 (cap/zero-write) + A5: Pure $0 harvester across 4 langs, stopword/retroflex safety & 5-layer priority."""
+        import time as _time
+        from backend.services.auto_skill_harvester import harvest_edge_skills_from_text, validate_harvested_entry
+
+        sample_mixed = (
+            "सपना-ए-यार और नग़मा-ओ-साज़ में बड़ा पढ़ना महान महिला कहानी प्रेम सत्य कृष्ण स्वप्न। "
+            "درد-ہجر اور كہانی کی شام۔ "
+            "raaz-e-dil sham-o-sehar in is to the and pal man her day can had was one our out far bar car sun gum hum ram jam dam log call "
+            "chiaroscuro night moon."
+        )
+        t0 = _time.perf_counter()
+        harvested = harvest_edge_skills_from_text(sample_mixed, locale="hi-IN", existing_keys=set())
+        elapsed_ms = (_time.perf_counter() - t0) * 1000.0
+        self.assertLess(elapsed_ms, 25.0)
+
+        by_word = {e["word"]: e for e in harvested}
+        self.assertIn("सपना-ए-यार", by_word)
+        self.assertIn("नग़मा-ओ-साज़", by_word)
+        self.assertIn("درد-ہجر", by_word)
+        self.assertIn("raaz-e-dil", by_word)
+        self.assertIn("sham-o-sehar", by_word)
+        self.assertIn("chiaroscuro", by_word)
+
+        for e in harvested:
+            self.assertTrue(validate_harvested_entry(e), f"Invalid harvested entry: {e}")
+
+        # Must NEVER harvest stopwords, normal Hindi/Sanskrit words, or ड़/ढ़ words
+        for forbidden in (
+            "महान", "महिला", "कहानी", "प्रेम", "सत्य", "कृष्ण", "स्वप्न", "बड़ा", "पढ़ना",
+            "in", "is", "to", "the", "and", "pal", "man", "her", "day", "can", "had",
+            "was", "one", "our", "out", "far", "bar", "car", "sun", "gum", "hum", "ram",
+            "jam", "dam", "log", "call", "night", "moon",
+        ):
+            self.assertNotIn(forbidden, by_word)
+            self.assertNotIn(forbidden.lower(), {w.lower() for w in by_word})
+
+        # Validator rejects mid-word Indic hyphens, no-ops, and retroflex ड़/ढ़ changes
+        self.assertFalse(validate_harvested_entry({"word": "सपना-ए-यार", "lang": "hi", "spoken_hi": "सपना-यार"}))
+        self.assertFalse(validate_harvested_entry({"word": "दिल", "lang": "hi", "spoken_hi": "दिल"}))
+        self.assertFalse(validate_harvested_entry({"word": "बड़ा", "lang": "hi", "spoken_hi": "बडा"}))
+        self.assertFalse(validate_harvested_entry({"word": "call", "lang": "hinglish", "spoken_en": "kaal"}))
+
+        # Verify 5-layer precedence: poem_overrides > owner_overlay > auto_learned > mehfil_edge_lexicon > base/diction
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+
+            # Populate auto_learned via harvester
+            res1 = self.pron_store.harvest_and_persist_auto_skills("सपना-ए-यार और ग़ज़ल की बात", "hi-IN", is_owner=True)
+            self.assertGreaterEqual(res1["newly_learned_count"], 1)
+
+            # Second call on already-learned text -> 0 new writes
+            res2 = self.pron_store.harvest_and_persist_auto_skills("सपना-ए-यार", "hi-IN", is_owner=True)
+            self.assertEqual(res2["newly_learned_count"], 0)
+            self.assertFalse(res2["r2_written"])
+
+            # auto_learned beats mehfil_edge_lexicon, owner_overlay beats auto_learned, poem_overrides beats owner_overlay
+            out_auto, rules_auto = self.edge_diction.prepare_edge_tts_spoken_text("सपना-ए-यार की बात", voice="hi-IN-MadhurNeural")
+            self.assertTrue(any(r.get("source") == "auto_learned" for r in rules_auto), rules_auto)
+            self.assertIn("सपनाये यार", out_auto)
+
+            self.pron_store.save_store_entry(word="सपना-ए-यार", locale="hi-IN", respelling="सपने यार मालिक")
+            out_owner, rules_owner = self.edge_diction.prepare_edge_tts_spoken_text("सपना-ए-यार की बात", voice="hi-IN-MadhurNeural")
+            self.assertIn("सपने यार मालिक", out_owner)
+            self.assertTrue(any(r.get("source") == "owner" for r in rules_owner), rules_owner)
+
+            out_poem, _ = self.edge_diction.prepare_edge_tts_spoken_text(
+                "सपना-ए-यार की बात",
+                voice="hi-IN-MadhurNeural",
+                poem_overrides=[{"word": "सपना-ए-यार", "spoken_hi": "सपना पोएम खास"}],
+            )
+            self.assertIn("सपना पोएम खास", out_poem)
+
+            # Verify max_entries eviction keeps higher-hits entries
+            self.pron_store.invalidate_auto_learned_memory_cache()
+            al_path = self.pron_store._auto_learned_file_path()
+            if al_path.exists():
+                al_path.unlink()
+            res_cap = self.pron_store.harvest_and_persist_auto_skills(
+                "शहजादा महफ़ूज़ रहमदिल तहख़ाना सपना-ए-यार नग़मा-ओ-साज़",
+                "hi-IN",
+                is_owner=True,
+                max_entries=3,
+            )
+            self.assertLessEqual(res_cap["auto_learned_count"], 3)
+
+    def test_39_end_to_end_cold_container_r2_auto_builder_to_manual_edge_tts(self):
+        """A4 + A6 + A7 + A8: Cold-container Fake-R2 Auto harvest + concurrent merge + pacing transfer -> Manual Edge-TTS."""
+        r2_objects: dict[str, bytes] = {}
+        r2_etags: dict[str, str] = {}
+        r2_writes: list[str] = []
+
+        def _fake_r2_put(raw: bytes, key: str = "", content_type: str = "", **kw):
+            r2_objects[key] = bytes(raw)
+            r2_etags[key] = f"etag-{len(r2_writes) + 1}"
+            r2_writes.append(key)
+            return {"key": key, "storage_provider": "cloudflare_r2", "public_https_ready": True, "url": f"https://cdn.example/{key}"}
+
+        def _fake_r2_get(key: str, **kw):
+            if key in r2_objects:
+                return r2_objects[key]
+            raise FileNotFoundError(key)
+
+        def _fake_r2_head_etag(key: str, **kw):
+            return r2_etags.get(key)
+
+        # Build Chirp dry WAV with 2 genuine 460ms pauses so A6 captures auto_studio_poem_calm reliably
+        wav_buf = io.BytesIO()
+        dry_seg = _tone(450, sr=24000) + _sil(460, sr=24000) + _tone(450, sr=24000) + _sil(900, sr=24000) + _tone(450, sr=24000)
+        dry_seg.export(wav_buf, format="wav")
+        b64_wav = base64.b64encode(wav_buf.getvalue()).decode("ascii")
+
+        mp3_buf = io.BytesIO()
+        _tone(240, sr=24000).export(mp3_buf, format="mp3", bitrate="96k")
+        sample_mp3 = mp3_buf.getvalue()
+
+        chirp_http_calls: list[dict] = []
+        edge_calls: list[dict] = []
+
+        class _FakeChirpClient:
+            def __init__(self, *a, **kw):
+                pass
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *a):
+                return False
+            async def post(self, url, headers=None, json=None, content=None):
+                chirp_http_calls.append({"url": url, "json": json})
+                return SimpleNamespace(status_code=200, text="", json=lambda: {"audioContent": b64_wav})
+
+        class _RecordingEdgeComm:
+            def __init__(self, *, text: str, voice: str, rate: str = "+0%", pitch: str = "+0Hz", volume: str = "+0%"):
+                edge_calls.append({"text": text, "voice": voice, "rate": rate, "pitch": pitch})
+            async def stream(self):
+                yield {"type": "audio", "data": sample_mp3}
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            out_dir = Path(td) / "out"
+            exp_dir = Path(td) / "exp"
+            out_dir.mkdir()
+            exp_dir.mkdir()
+            owner = self._owner_session()
+            viewer = self._non_owner_session("7788")
+
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1", "GOOGLE_CLOUD_TTS_API_KEY": "gk"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.app_main, "EXPORTS_DIR", exp_dir))
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "EXPORTS_DIR", exp_dir))
+            stack.enter_context(patch.object(self.app_main, "require_owner", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=owner))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=True))
+            stack.enter_context(patch("backend.services.r2_storage.upload_media_bytes", side_effect=_fake_r2_put))
+            stack.enter_context(patch("backend.services.r2_storage.download_media_bytes_by_key", side_effect=_fake_r2_get))
+            stack.enter_context(patch("backend.services.r2_storage.head_media_etag_by_key", side_effect=_fake_r2_head_etag))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_put_bytes", side_effect=lambda k, b, content_type="": _fake_r2_put(bytes(b), key=k, content_type=content_type)))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_get_bytes", side_effect=lambda k: r2_objects.get(k)))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_put_json", side_effect=lambda k, o: _fake_r2_put(json.dumps(o).encode("utf-8"), key=k) and True))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_get_json", side_effect=lambda k: json.loads(r2_objects[k].decode("utf-8")) if k in r2_objects else None))
+            stack.enter_context(patch("backend.quota_guard.is_provider_configured", side_effect=lambda p, **kw: p == "google"))
+            stack.enter_context(patch("httpx.AsyncClient", _FakeChirpClient))
+            stack.enter_context(patch("backend.tts_engine.edge_tts.Communicate", _RecordingEdgeComm))
+
+            client = TestClient(self.app_main.app)
+            poem_text = "सपना-ए-यार की महफ़िल।\nनग़मा-ओ-साज़ की बात।\nदिल में बस इक सदा।"
+
+            # 1) Auto mode miss -> synthesizes Chirp 3: HD, caches master in R2, harvests unseen Hindi words & captures pacing
+            r_auto1 = client.post(
+                "/api/recite",
+                json={"script": poem_text, "voice": "hi-IN-MadhurNeural", "engine_mode": "auto", "content_mode": "poem", "soundscape_id": "none", "add_ambient": False},
+            )
+            self.assertEqual(r_auto1.status_code, 200, r_auto1.text)
+            b1 = r_auto1.json()
+            self.assertEqual(b1["engine_used"], "chirp3_hd")
+            self.assertEqual(len(chirp_http_calls), 1)
+            sb1 = b1.get("skill_bank_stats") or {}
+            self.assertGreaterEqual(sb1["newly_learned_this_run"], 2)
+            self.assertIn("सपना-ए-यार", sb1["newly_learned_words"])
+            self.assertIn("नग़मा-ओ-साज़", sb1["newly_learned_words"])
+            self.assertGreaterEqual(sb1["learned_pacing_count"], 1)
+            self.assertTrue(sb1["r2_audio_cached"])
+            self.assertIn("dict/custom/auto_learned_lexicon.json", r2_objects)
+            self.assertIn("studio/pacing_presets.json", r2_objects)
+            pacing_saved = json.loads(r2_objects["studio/pacing_presets.json"].decode("utf-8"))["presets"]
+            slot_calm = next((p for p in pacing_saved if p["id"] == "auto_studio_poem_calm"), None)
+            self.assertIsNotNone(slot_calm)
+            self.assertGreaterEqual(slot_calm["rate_pct"], -14)
+            self.assertLessEqual(slot_calm["rate_pct"], 2)
+
+            # 2) Auto mode replay (even after lex_hash grew!) -> hits R2 master cache (0 cloud tokens, 0 dict writes!)
+            writes_before_replay = len(r2_writes)
+            r_auto2 = client.post(
+                "/api/recite",
+                json={"script": poem_text, "voice": "hi-IN-MadhurNeural", "engine_mode": "auto", "content_mode": "poem", "expected_lexicon_hash": b1["lexicon_hash"], "soundscape_id": "none", "add_ambient": False},
+            )
+            self.assertEqual(r_auto2.status_code, 200, r_auto2.text)
+            b2 = r_auto2.json()
+            self.assertTrue(b2["cache_hit"])
+            self.assertEqual(b2["chars_billed"], 0)
+            self.assertEqual(len(chirp_http_calls), 1)
+            self.assertEqual(b2["skill_bank_stats"]["newly_learned_this_run"], 0)
+            self.assertEqual(len(r2_writes), writes_before_replay)
+
+            # 3) Concurrent Container B writes Urdu & Hinglish skills to R2 -> merge preserves Container A's Hindi entries!
+            existing_r2_auto = json.loads(r2_objects["dict/custom/auto_learned_lexicon.json"].decode("utf-8"))
+            existing_r2_auto["entries"].append({
+                "word": "درد-ہجر", "lang": "ur", "spoken_hi": "", "spoken_ur": "درد\u0650 ہجر", "spoken_en": "", "category": "ur_izafat", "hits": 1, "learned_at": "2026-12-25T10:00:00+00:00"
+            })
+            _fake_r2_put(json.dumps(existing_r2_auto, ensure_ascii=False).encode("utf-8"), key="dict/custom/auto_learned_lexicon.json")
+
+            res_conc = self.pron_store.harvest_and_persist_auto_skills("raaz-e-dil की दास्ताँ", "en-IN", is_owner=True)
+            self.assertGreaterEqual(res_conc["newly_learned_count"], 1)
+            merged_r2_words = {e["word"] for e in json.loads(r2_objects["dict/custom/auto_learned_lexicon.json"].decode("utf-8"))["entries"]}
+            self.assertIn("सपना-ए-यार", merged_r2_words)
+            self.assertIn("नग़मा-ओ-साज़", merged_r2_words)
+            self.assertIn("درد-ہجر", merged_r2_words)
+            self.assertIn("raaz-e-dil", merged_r2_words)
+
+            # 4) Wipe ALL in-memory caches + local mirror files -> Cold Container C running Manual $0 Edge-TTS!
+            self.pron_store.invalidate_store_memory_cache()
+            self.pacing_presets.invalidate_pacing_preset_cache()
+            self.pron_engine.invalidate_explicit_matcher_cache()
+            for tmp_f in (self.pron_store._auto_learned_file_path(), Path(td) / "pacing_presets.json"):
+                if tmp_f.exists():
+                    tmp_f.unlink()
+
+            # Check Hindi Manual Edge-TTS inherits auto_learned + learned R2 pacing
+            r_man_hi = client.post(
+                "/api/recite",
+                json={"script": poem_text, "voice": "hi-IN-MadhurNeural", "engine_mode": "manual", "pacing_preset_id": "auto", "content_mode": "poem", "soundscape_id": "none", "add_ambient": False},
+            )
+            self.assertEqual(r_man_hi.status_code, 200, r_man_hi.text)
+            bm_hi = r_man_hi.json()
+            self.assertEqual(bm_hi["engine_used"], "edge-tts")
+            self.assertEqual(len(chirp_http_calls), 1)
+            self.assertEqual((bm_hi["playback_meta"].get("pacing_preset_applied") or {}).get("id"), "auto_studio_poem_calm")
+            self.assertTrue(any(ov.get("source") == "auto_learned" for ov in bm_hi["overrides_applied"]), bm_hi["overrides_applied"])
+            self.assertIn("सपनाये यार", edge_calls[0]["text"])
+
+            # Check Urdu Manual Edge-TTS inherits درد-ہجر -> دردِ ہجر
+            edge_calls.clear()
+            r_man_ur = client.post(
+                "/api/recite",
+                json={"script": "درد-ہجر کی بات", "voice": "ur-PK-AsadNeural", "engine_mode": "manual", "soundscape_id": "none", "add_ambient": False, "bypass_cache": True},
+            )
+            self.assertEqual(r_man_ur.status_code, 200, r_man_ur.text)
+            self.assertTrue(any(ov.get("source") == "auto_learned" for ov in r_man_ur.json()["overrides_applied"]))
+            self.assertIn("درد\u0650 ہجر", edge_calls[0]["text"])
+
+            # Check Hinglish Manual Edge-TTS inherits raaz-e-dil -> raaz eh dil
+            edge_calls.clear()
+            r_man_en = client.post(
+                "/api/recite",
+                json={"script": "raaz-e-dil continues", "voice": "en-IN-AaravNeural", "engine_mode": "manual", "soundscape_id": "none", "add_ambient": False, "bypass_cache": True},
+            )
+            self.assertEqual(r_man_en.status_code, 200, r_man_en.text)
+            self.assertTrue(any(ov.get("source") == "auto_learned" for ov in r_man_en.json()["overrides_applied"]))
+            self.assertIn("raaz eh dil", edge_calls[0]["text"])
+
+            # 5) Pacing capture skips < 2 pauses safely (single tiny line never overwrites R2 slot)
+            tiny_seg = _tone(320, sr=24000)
+            self.assertIsNone(self.pacing_presets.record_auto_studio_cadence(tiny_seg, text="छोटी सी बात", content_mode="poem", emotion="calm"))
+
+            # 6) Non-owner strictly receives 0 skill_bank_stats & cannot trigger auto mode or R2 harvest writes
+            writes_before_viewer = len(r2_writes)
+            with (
+                patch.object(self.app_main, "get_session", return_value=viewer),
+                patch("backend.services.auth_guard.get_session", return_value=viewer),
+            ):
+                r_view_auto = client.post("/api/recite", json={"script": poem_text, "engine_mode": "auto", "soundscape_id": "none", "add_ambient": False})
+                self.assertEqual(r_view_auto.status_code, 403)
+                r_view_man = client.post("/api/recite", json={"script": "अनदेखा-ए-क़िस्सा की शाम", "voice": "hi-IN-MadhurNeural", "engine_mode": "manual", "soundscape_id": "none", "add_ambient": False})
+                self.assertEqual(r_view_man.status_code, 200, r_view_man.text)
+                bv = r_view_man.json()
+                self.assertNotIn("skill_bank_stats", bv)
+                self.assertNotIn("spoken_text_sent", bv)
+                self.assertFalse(any(w == "dict/custom/auto_learned_lexicon.json" for w in r2_writes[writes_before_viewer:]))
+
 
 if __name__ == "__main__":
     unittest.main()

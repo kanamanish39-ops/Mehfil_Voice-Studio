@@ -24,9 +24,9 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=25.0">
+  <link rel="stylesheet" href="/static/style.css?v=26.0">
 </head>
-<body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
+<body data-engine-mode="manual" class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
   <!-- Toast Notification Container -->
   <div id="toastContainer" class="fixed top-4 right-4 z-50 max-w-md w-[calc(100%-2rem)] pointer-events-none space-y-2">
@@ -139,7 +139,7 @@
   <!-- ========================================================================= -->
   <!-- MAIN WORKSPACE (Airy 2-Col Grid Letting Haveli & Books+Quill Shine!)      -->
   <!-- ========================================================================= -->
-  <main id="studioViewRoot" data-nav-view="studio" class="mehfil-workspace-shell">
+  <main id="studioViewRoot" data-nav-view="studio" data-engine-mode="manual" class="mehfil-workspace-shell">
 
     <div id="studioMainGrid" class="mehfil-studio-grid">
 
@@ -184,14 +184,14 @@
               <span>🔐</span><span>API Key</span>
             </button>
             <button type="button" id="ownerOpenTrainerBtn" onclick="openOwnerPronTrainer()" title="Owner Pronunciation Dictionary Trainer"
-              class="owner-trainer-trigger-btn">
+              class="owner-trainer-trigger-btn edge-only-control">
               <span>🛠️</span><span>Fix Word</span>
             </button>
           </div>
 
           <div id="scriptModeToolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Editor Tools" class="composer-tools-row">
             <button type="button" id="rewriteToggleBtn" aria-pressed="false" aria-controls="rewriteSuggestionBar"
-              title="Toggle Rewrite &amp; Spelling Suggestions" class="script-kb-toggle-btn">
+              title="Toggle Rewrite &amp; Spelling Suggestions" class="script-kb-toggle-btn edge-only-control">
               <span aria-hidden="true">✨</span>
               <span>Rewrite</span>
             </button>
@@ -211,7 +211,7 @@
         <!-- PANEL 1: EXPANDED POEM EDITOR + REWRITE WORD LISTEN BAR + INTRO STORY (30s) + COLLAPSIBLE VIRTUAL KEYBOARD -->
         <div id="composerTextPanel" class="flex flex-col gap-2.5 flex-1">
           <!-- Cursor-Based Rewrite & Word Listen Bar (Placed above Intro Story, hidden unless toggle ON or word selected) -->
-          <div id="rewriteSuggestionBar" class="predict-bar hidden" role="region" aria-label="Rewrite and Word Listen Bar">
+          <div id="rewriteSuggestionBar" class="predict-bar edge-only-control hidden" role="region" aria-label="Rewrite and Word Listen Bar">
             <div id="rewritePinnedStrip" class="predict-pinned-strip">
               <span id="rewriteActiveWordBadge" class="predict-word-badge is-idle">Word: —</span>
               <div id="rewriteWordActions" class="predict-word-actions is-idle" role="group" aria-label="Active word listen and TTS dictionary controls">
@@ -362,7 +362,7 @@
         </div>
 
         <!-- Owner-Only Stage 3 Polish Upgrade Strip -->
-        <div id="ownerPolishStrip" class="hidden owner-polish-strip pt-0.5">
+        <div id="ownerPolishStrip" class="hidden owner-polish-strip edge-only-control pt-0.5">
           <button type="button" id="polishChirpBtn" onclick="polishWithChirp3Hd()"
             title="Render studio-grade Chirp 3: HD / Azure F0 voice master cached permanently in Cloudflare R2"
             class="owner-polish-btn w-full min-h-[38px] px-3 py-1.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer font-serif-brand">
@@ -426,7 +426,7 @@
 
         <audio id="mainVerseAudioPlayer" class="hidden" playsinline preload="none"></audio>
         <div id="statusMessage" class="hidden text-center text-[11px] text-[#785D46] font-mono"></div>
-        <div id="mainPoemOverridesStrip" class="hidden main-poem-overrides-strip" role="status" aria-live="polite"></div>
+        <div id="mainPoemOverridesStrip" class="hidden main-poem-overrides-strip edge-only-control" role="status" aria-live="polite"></div>
 
         <!-- Owner-Only Spoken Text & Vault Inspector (Strictly hidden until recitation runs) -->
         <details id="ownerSpokenInspector" class="hidden owner-spoken-inspector shrink-0">
@@ -451,6 +451,11 @@
               <span id="inspectorChunkCountBadge" class="owner-set-chip hidden">Chunks: 1</span>
               <span id="inspectorTuningSummaryBadge" class="owner-set-chip hidden"></span>
               <span id="inspectorR2SkillsBadge" class="owner-set-chip hidden"></span>
+            </div>
+            <div id="inspectorSkillBankWrap" class="hidden space-y-1">
+              <span class="block text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--studio-muted)]">4-Asset Skill Bank (Auto-Builder)</span>
+              <div id="inspectorSkillBankSummary" class="owner-skill-bank-readout text-[11px] font-mono"></div>
+              <div id="inspectorNewlyLearnedWrap" class="hidden flex items-center gap-1.5 flex-wrap text-[11px] font-mono"></div>
             </div>
             <div id="inspectorQuotaWrap" class="hidden space-y-1">
               <span class="block text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--studio-muted)]">Monthly Free-Tier Quota</span>
@@ -506,7 +511,7 @@
         </div>
 
         <!-- Auto Mode Controls: Gender / Favorites Filter + Studio AI Voice Picker + Star + Auto-Tune -->
-        <div id="studioVoiceSection" class="hidden space-y-2">
+        <div id="studioVoiceSection" class="auto-only-control hidden space-y-2">
           <div class="space-y-1.5">
             <div class="flex items-center justify-between gap-2">
               <label for="studioVoiceSelect" class="block poetry-font font-semibold text-sm text-[var(--studio-text)]">Studio AI Voice</label>
@@ -546,9 +551,9 @@
         </div>
 
         <!-- Manual Mode Controls: Edge-TTS Voice + Pitch + Tempo + Pacing Preset + R2 Skills -->
-        <div id="manualEdgeControlsWrap" class="space-y-3">
+        <div id="manualEdgeControlsWrap" class="edge-only-control space-y-3">
         <!-- 1. आवाज़ (Voice Dropdown) + Quick Clone Trigger -->
-        <div class="space-y-1.5">
+        <div class="edge-only-control space-y-1.5">
           <div class="flex items-center justify-between gap-2">
             <label id="voiceLabelEl" for="voiceQuickSelect" data-i18n="voiceLabel" class="block poetry-font font-semibold text-sm text-[#2B1B11]">Voice</label>
             <button type="button" id="quickAddMyVoiceBtn" onclick="openAddVoiceDialog()" data-i18n="addMyVoiceShort"
@@ -571,7 +576,7 @@
         </div>
 
         <!-- 2. स्वर-पिच (Pitch: -6Hz to +6Hz) & Live Style Readout -->
-        <div class="space-y-1.5">
+        <div class="edge-only-control space-y-1.5">
           <div class="flex items-center justify-between text-sm">
             <label for="pitchSlider" data-i18n="pitchLabel" class="poetry-font font-semibold text-[#2B1B11]">🎵 स्वर-पिच (Pitch)</label>
             <span id="pitchBadge" class="font-mono font-bold text-xs text-[var(--accent-tint-text)] bg-[var(--accent-tint-bg)] px-2 py-0.5 rounded border border-[var(--accent-tint-border)]">+0Hz</span>
@@ -604,7 +609,7 @@
         </div>
 
         <!-- 3. गति (Tempo: 0.80x to 1.20x) Slider -->
-        <div class="space-y-1">
+        <div class="edge-only-control space-y-1">
           <div class="flex items-center justify-between text-sm">
             <label for="speedSlider" data-i18n="tempoLabel" class="poetry-font font-semibold text-[#2B1B11]">गति (Tempo)</label>
             <span id="speedBadge" class="font-mono font-bold text-sm text-[#2B1B11]">0.96x</span>
@@ -623,7 +628,7 @@
         </div>
 
         <!-- Edge-TTS Pacing & Story Cadence Selector -->
-        <div class="space-y-1">
+        <div class="edge-only-control space-y-1">
           <div class="flex items-center justify-between text-xs gap-2">
             <label for="pacingPresetSelect" class="poetry-font font-semibold text-[#2B1B11]">Pacing Style</label>
             <span id="pacingPresetHint" class="text-[10px] font-mono text-[#785D46] truncate max-w-[60%] text-right">Adapts to Poem &amp; Story mood</span>
@@ -634,7 +639,7 @@
           </select>
         </div>
 
-        <div id="manualR2SkillsBadge" class="studio-autotune-card is-manual-skills" role="status" aria-live="polite">
+        <div id="manualR2SkillsBadge" class="studio-autotune-card is-manual-skills edge-only-control" role="status" aria-live="polite">
           <div class="flex items-center justify-between gap-2">
             <span class="text-[11px] font-mono font-bold text-[var(--accent-tint-text)]">$0 Edge-TTS · All R2 Skills Active</span>
             <span class="text-[10px] font-mono text-[var(--studio-muted)]">Deterministic</span>
@@ -1733,12 +1738,12 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=25.0"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=26.0"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
-  <script defer src="/static/editor_keyboard_ime.js?v=5.8"></script>
+  <script defer src="/static/editor_keyboard_ime.js?v=5.9"></script>
   <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.9"></script>
-  <script defer fetchpriority="low" src="/static/publish_ui.js?v=5.2"></script>
+  <script defer fetchpriority="low" src="/static/publish_ui.js?v=5.3"></script>
 </body>
 </html>

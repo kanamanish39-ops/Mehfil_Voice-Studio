@@ -1516,8 +1516,18 @@
     });
 
     $("publishSignOutBtn")?.addEventListener("click", async () => {
-      await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
-      refreshAuthStatus();
+      try {
+        await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+      } finally {
+        authState.authenticated = false;
+        authState.isOwner = false;
+        authState.user = null;
+        authState.youtube = { connected: false };
+        authState.whatsapp = { configured: false, authorized: false };
+        authState.facebook = { connected: false };
+        syncUiFromAuthState();
+        refreshAuthStatus();
+      }
     });
 
     const params = new URLSearchParams(window.location.search);
