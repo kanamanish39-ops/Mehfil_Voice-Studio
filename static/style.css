@@ -3593,11 +3593,40 @@ dialog::backdrop {
   background: var(--surface-accordion);
 }
 
+/* Studio Auto-Tune & Manual R2 Skills Badges + Engine Mode Radiogroup */
+.mehfil-engine-switch {
+  display: flex;
+  width: 100%;
+}
+
+.mehfil-seg-btn.is-locked,
+.mehfil-seg-btn:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+.studio-voice-select {
+  padding-inline-start: 0.75rem;
+}
+
+.studio-autotune-card {
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--accent-tint-border);
+  background: var(--accent-tint-bg);
+}
+
+.studio-autotune-card.is-manual-skills {
+  border-color: var(--border-control);
+  background: var(--studio-well);
+}
+
 @media (max-width: 639px) {
   .inspector-quota-grid {
     grid-template-columns: 1fr;
   }
   .mehfil-seg-btn,
+  .studio-voice-select,
   .pron-tweak-chip,
   .inspector-unseen-chip,
   .mehfil-recite-handoff-btn,

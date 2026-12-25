@@ -24,7 +24,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=22.0">
+  <link rel="stylesheet" href="/static/style.css?v=23.0">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -435,6 +435,7 @@
           </summary>
           <div class="owner-inspector-body space-y-2.5 pt-2">
             <div class="flex items-center gap-1.5 flex-wrap text-[11px] font-mono">
+              <span id="inspectorEngineModeBadge" class="owner-set-chip">Mode: Manual</span>
               <span id="inspectorEngineBadge" class="owner-set-chip">Engine: —</span>
               <span id="inspectorCacheBadge" class="owner-set-chip">Cache: —</span>
               <span id="inspectorFormatBadge" class="owner-set-chip">Format: Poem</span>
@@ -447,6 +448,8 @@
               <span id="inspectorChirpVoiceBadge" class="owner-set-chip hidden">Voice: —</span>
               <span id="inspectorSpeakingRateBadge" class="owner-set-chip hidden">Rate: —</span>
               <span id="inspectorChunkCountBadge" class="owner-set-chip hidden">Chunks: 1</span>
+              <span id="inspectorTuningSummaryBadge" class="owner-set-chip hidden"></span>
+              <span id="inspectorR2SkillsBadge" class="owner-set-chip hidden"></span>
             </div>
             <div id="inspectorQuotaWrap" class="hidden space-y-1">
               <span class="block text-[10px] font-mono font-bold uppercase tracking-wider text-[var(--studio-muted)]">Monthly Free-Tier Quota</span>
@@ -483,6 +486,51 @@
           </div>
         </div>
 
+        <!-- Engine Mode Switch: Auto (Chirp 3: HD + Azure F0) vs Manual ($0 Edge-TTS + All R2 Skills) -->
+        <div id="engineModeSection" class="space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span id="engineModeLabel" class="poetry-font font-semibold text-sm text-[var(--studio-text)]">Engine Mode</span>
+            <span id="engineModeOwnerHint" class="hidden text-[10px] font-mono text-[var(--studio-muted)]">Owner / BYOK</span>
+          </div>
+          <div id="engineModeToggle" role="radiogroup" aria-labelledby="engineModeLabel" class="mehfil-segmented-pill mehfil-engine-switch w-full">
+            <button type="button" id="engineModeAutoBtn" role="radio" aria-checked="false" tabindex="-1" data-engine-mode="auto"
+              onclick="setEngineMode('auto')" class="mehfil-seg-btn flex-1">
+              <span>Auto</span><span class="text-[10px] opacity-85 ml-1">· Studio AI</span>
+            </button>
+            <button type="button" id="engineModeManualBtn" role="radio" aria-checked="true" tabindex="0" data-engine-mode="manual"
+              onclick="setEngineMode('manual')" class="mehfil-seg-btn flex-1 is-active">
+              <span>Manual</span><span class="text-[10px] opacity-85 ml-1">· Edge-TTS</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Auto Mode Controls: Studio AI Voice Picker + Format Auto-Tune Readout -->
+        <div id="studioVoiceSection" class="hidden space-y-2">
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <label for="studioVoiceSelect" class="block poetry-font font-semibold text-sm text-[var(--studio-text)]">Studio AI Voice</label>
+              <span id="studioVoiceFormatPill" class="mehfil-detected-pill">Poem Auto-Tune</span>
+            </div>
+            <div class="relative">
+              <select id="studioVoiceSelect" onchange="onStudioVoiceChange()" class="parchment-select studio-voice-select">
+                <option value="smart_auto">Smart Auto (Best Chirp 3: HD / Azure F0)</option>
+              </select>
+              <span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-[var(--studio-muted)]" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z" clip-rule="evenodd"/></svg>
+              </span>
+            </div>
+          </div>
+          <div id="studioAutoTuneBadge" class="studio-autotune-card" role="status" aria-live="polite">
+            <div class="flex items-center justify-between gap-2">
+              <span id="studioAutoTuneEngine" class="text-[11px] font-mono font-bold text-[var(--accent-tint-text)]">Studio Auto-Tune</span>
+              <span class="text-[10px] font-mono text-[var(--studio-muted)]">R2 Cached</span>
+            </div>
+            <p id="studioAutoTuneSummary" class="text-[11px] font-mono text-[var(--studio-muted)] mt-0.5 leading-snug">Best per-voice speed, pitch, pauses &amp; clean HD mastering selected automatically.</p>
+          </div>
+        </div>
+
+        <!-- Manual Mode Controls: Edge-TTS Voice + Pitch + Tempo + Pacing Preset + R2 Skills -->
+        <div id="manualEdgeControlsWrap" class="space-y-3">
         <!-- 1. आवाज़ (Voice Dropdown) + Quick Clone Trigger -->
         <div class="space-y-1.5">
           <div class="flex items-center justify-between gap-2">
@@ -568,6 +616,15 @@
             class="owner-trainer-input w-full px-2.5 py-2 rounded-xl text-xs font-mono cursor-pointer outline-none">
             <option value="auto">Auto Cadence (Recommended)</option>
           </select>
+        </div>
+
+        <div id="manualR2SkillsBadge" class="studio-autotune-card is-manual-skills" role="status" aria-live="polite">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-mono font-bold text-[var(--accent-tint-text)]">$0 Edge-TTS · All R2 Skills Active</span>
+            <span class="text-[10px] font-mono text-[var(--studio-muted)]">Deterministic</span>
+          </div>
+          <p id="manualR2SkillsSummary" class="text-[11px] font-mono text-[var(--studio-muted)] mt-0.5 leading-snug">R2 Word Overlay · 720+ 4-Lang Pack · Auto-Diction · Pacing Presets · Piece Overrides</p>
+        </div>
         </div>
 
         <!-- 4. Accordion: ठहराव (Pause) व संगीत — BGM Soundscapes & Ducking -->
@@ -1660,7 +1717,7 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=22.2"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=23.0"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>

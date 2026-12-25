@@ -67,6 +67,221 @@ CLOUD_VOICE_MAP: Dict[str, Dict[str, str]] = {
     "svara-en-in-female": {"locale": "en-IN", "google_language_code": "en-IN", "google_voice_name": "en-IN-Chirp3-HD-Aoede", "azure_voice_name": "en-IN-NeerjaNeural", "edge_voice_name": "en-IN-NeerjaNeural"},
 }
 
+# Verified Curated Studio Voice Catalog (Auto Mode: Google Chirp 3: HD + Microsoft Azure Speech F0)
+# Every Chirp 3: HD entry leaves pitch=None (native neural prosody); every Azure entry stores SSML rate/pitch.
+STUDIO_VOICE_CATALOG: List[Dict[str, Any]] = [
+    # --- Google Chirp 3: HD — Hindi (hi-IN) ---
+    {"id": "hi-IN-Chirp3-HD-Charon", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Charon — Deep Poetic Baritone", "role_tag": "Deep Ghazal", "supports_empathetic": False, "poem": {"rate": 0.91}, "story": {"rate": 0.96}},
+    {"id": "hi-IN-Chirp3-HD-Orus", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Orus — Classic Ghazal", "role_tag": "Classic Ghazal", "supports_empathetic": False, "poem": {"rate": 0.92}, "story": {"rate": 0.97}},
+    {"id": "hi-IN-Chirp3-HD-Enceladus", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Enceladus — Warm Kahani Narrator", "role_tag": "Warm Narrator", "supports_empathetic": False, "poem": {"rate": 0.93}, "story": {"rate": 0.98}},
+    {"id": "hi-IN-Chirp3-HD-Algenib", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Algenib — Dramatic Dastaan", "role_tag": "Classic Dastaan", "supports_empathetic": False, "poem": {"rate": 0.90}, "story": {"rate": 0.95}},
+    {"id": "hi-IN-Chirp3-HD-Aoede", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "female", "label": "Aoede — Lyrical Shayari", "role_tag": "Lyrical Shayari", "supports_empathetic": False, "poem": {"rate": 0.93}, "story": {"rate": 0.97}},
+    {"id": "hi-IN-Chirp3-HD-Kore", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "female", "label": "Kore — Clear Expressive", "role_tag": "Clear Expressive", "supports_empathetic": False, "poem": {"rate": 0.94}, "story": {"rate": 0.98}},
+    {"id": "hi-IN-Chirp3-HD-Leda", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "female", "label": "Leda — Soft Romantic", "role_tag": "Soft Romantic", "supports_empathetic": False, "poem": {"rate": 0.92}, "story": {"rate": 0.96}},
+    {"id": "hi-IN-Chirp3-HD-Sulafat", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "female", "label": "Sulafat — Warm Intimate", "role_tag": "Warm Intimate", "supports_empathetic": False, "poem": {"rate": 0.92}, "story": {"rate": 0.97}},
+    # --- Google Chirp 3: HD — Urdu (ur-IN) ---
+    {"id": "ur-IN-Chirp3-HD-Orus", "engine": "google-chirp3-hd", "lang": "ur", "locale": "ur-IN", "gender": "male", "label": "Orus — Urdu Ghazal", "role_tag": "Deep Ghazal", "supports_empathetic": False, "poem": {"rate": 0.91}, "story": {"rate": 0.96}},
+    {"id": "ur-IN-Chirp3-HD-Charon", "engine": "google-chirp3-hd", "lang": "ur", "locale": "ur-IN", "gender": "male", "label": "Charon — Deep Urdu Dastaan", "role_tag": "Classic Dastaan", "supports_empathetic": False, "poem": {"rate": 0.90}, "story": {"rate": 0.95}},
+    {"id": "ur-IN-Chirp3-HD-Enceladus", "engine": "google-chirp3-hd", "lang": "ur", "locale": "ur-IN", "gender": "male", "label": "Enceladus — Warm Afsana", "role_tag": "Warm Narrator", "supports_empathetic": False, "poem": {"rate": 0.92}, "story": {"rate": 0.97}},
+    {"id": "ur-IN-Chirp3-HD-Aoede", "engine": "google-chirp3-hd", "lang": "ur", "locale": "ur-IN", "gender": "female", "label": "Aoede — Urdu Shayari", "role_tag": "Lyrical Shayari", "supports_empathetic": False, "poem": {"rate": 0.93}, "story": {"rate": 0.97}},
+    {"id": "ur-IN-Chirp3-HD-Leda", "engine": "google-chirp3-hd", "lang": "ur", "locale": "ur-IN", "gender": "female", "label": "Leda — Soft Urdu", "role_tag": "Soft Romantic", "supports_empathetic": False, "poem": {"rate": 0.92}, "story": {"rate": 0.96}},
+    # --- Google Chirp 3: HD — English / Hinglish (en-IN) ---
+    {"id": "en-IN-Chirp3-HD-Charon", "engine": "google-chirp3-hd", "lang": "en", "locale": "en-IN", "gender": "male", "label": "Charon — Deep Literary", "role_tag": "Deep Literary", "supports_empathetic": False, "poem": {"rate": 0.94}, "story": {"rate": 0.98}},
+    {"id": "en-IN-Chirp3-HD-Enceladus", "engine": "google-chirp3-hd", "lang": "en", "locale": "en-IN", "gender": "male", "label": "Enceladus — Audiobook Narrator", "role_tag": "Warm Narrator", "supports_empathetic": False, "poem": {"rate": 0.95}, "story": {"rate": 1.00}},
+    {"id": "en-IN-Chirp3-HD-Aoede", "engine": "google-chirp3-hd", "lang": "en", "locale": "en-IN", "gender": "female", "label": "Aoede — Poetic Verse", "role_tag": "Poetic Verse", "supports_empathetic": False, "poem": {"rate": 0.94}, "story": {"rate": 0.99}},
+    {"id": "en-IN-Chirp3-HD-Kore", "engine": "google-chirp3-hd", "lang": "en", "locale": "en-IN", "gender": "female", "label": "Kore — Crisp Storyteller", "role_tag": "Crisp Storyteller", "supports_empathetic": False, "poem": {"rate": 0.95}, "story": {"rate": 1.00}},
+    # --- Microsoft Azure AI Speech F0 — Hindi (hi-IN) ---
+    {"id": "hi-IN-ArjunNeural", "engine": "azure-f0", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Arjun — Grounded Ghazal", "role_tag": "Deep Ghazal", "supports_empathetic": False, "poem": {"ssml_rate": "-8%", "ssml_pitch": "-2%"}, "story": {"ssml_rate": "-4%", "ssml_pitch": "-1%"}},
+    {"id": "hi-IN-MadhurNeural", "engine": "azure-f0", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Madhur — Classic Studio", "role_tag": "Classic Studio", "supports_empathetic": False, "poem": {"ssml_rate": "-9%", "ssml_pitch": "-2%"}, "story": {"ssml_rate": "-4%", "ssml_pitch": "-1%"}},
+    {"id": "hi-IN-AaravNeural", "engine": "azure-f0", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Aarav — Modern Narrator", "role_tag": "Modern Narrator", "supports_empathetic": False, "poem": {"ssml_rate": "-7%", "ssml_pitch": "-1%"}, "story": {"ssml_rate": "-2%", "ssml_pitch": "0%"}},
+    {"id": "hi-IN-RehaanNeural", "engine": "azure-f0", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Rehaan — Deep Focused", "role_tag": "Deep Focused", "supports_empathetic": False, "poem": {"ssml_rate": "-8%", "ssml_pitch": "-2%"}, "story": {"ssml_rate": "-3%", "ssml_pitch": "-1%"}},
+    {"id": "hi-IN-AnanyaNeural", "engine": "azure-f0", "lang": "hi", "locale": "hi-IN", "gender": "female", "label": "Ananya — Warm Shayari", "role_tag": "Warm Shayari", "supports_empathetic": False, "poem": {"ssml_rate": "-7%", "ssml_pitch": "-1%"}, "story": {"ssml_rate": "-3%", "ssml_pitch": "0%"}},
+    {"id": "hi-IN-SwaraNeural", "engine": "azure-f0", "lang": "hi", "locale": "hi-IN", "gender": "female", "label": "Swara — Empathetic Poetic", "role_tag": "Empathetic Poetic", "supports_empathetic": True, "poem": {"ssml_rate": "-8%", "ssml_pitch": "-1%"}, "story": {"ssml_rate": "-3%", "ssml_pitch": "0%"}},
+    {"id": "hi-IN-KavyaNeural", "engine": "azure-f0", "lang": "hi", "locale": "hi-IN", "gender": "female", "label": "Kavya — Composed Narrator", "role_tag": "Composed Narrator", "supports_empathetic": False, "poem": {"ssml_rate": "-7%", "ssml_pitch": "0%"}, "story": {"ssml_rate": "-2%", "ssml_pitch": "0%"}},
+    # --- Microsoft Azure AI Speech F0 — Urdu (ur-IN & ur-PK) ---
+    {"id": "ur-IN-SalmanNeural", "engine": "azure-f0", "lang": "ur", "locale": "ur-IN", "gender": "male", "label": "Salman — Urdu India Ghazal", "role_tag": "Deep Ghazal", "supports_empathetic": False, "poem": {"ssml_rate": "-8%", "ssml_pitch": "-2%"}, "story": {"ssml_rate": "-4%", "ssml_pitch": "-1%"}},
+    {"id": "ur-IN-GulNeural", "engine": "azure-f0", "lang": "ur", "locale": "ur-IN", "gender": "female", "label": "Gul — Urdu India Shayari", "role_tag": "Lyrical Shayari", "supports_empathetic": False, "poem": {"ssml_rate": "-7%", "ssml_pitch": "-1%"}, "story": {"ssml_rate": "-3%", "ssml_pitch": "0%"}},
+    {"id": "ur-PK-AsadNeural", "engine": "azure-f0", "lang": "ur", "locale": "ur-PK", "gender": "male", "label": "Asad — Classic Urdu Dastaan", "role_tag": "Classic Dastaan", "supports_empathetic": False, "poem": {"ssml_rate": "-8%", "ssml_pitch": "-2%"}, "story": {"ssml_rate": "-4%", "ssml_pitch": "-1%"}},
+    {"id": "ur-PK-UzmaNeural", "engine": "azure-f0", "lang": "ur", "locale": "ur-PK", "gender": "female", "label": "Uzma — Classic Urdu Verse", "role_tag": "Soft Romantic", "supports_empathetic": False, "poem": {"ssml_rate": "-7%", "ssml_pitch": "-1%"}, "story": {"ssml_rate": "-3%", "ssml_pitch": "0%"}},
+    # --- Microsoft Azure AI Speech F0 — English / Hinglish (en-IN) ---
+    {"id": "en-IN-AaravNeural", "engine": "azure-f0", "lang": "en", "locale": "en-IN", "gender": "male", "label": "Aarav — Indian-English Story", "role_tag": "Warm Narrator", "supports_empathetic": False, "poem": {"ssml_rate": "-5%", "ssml_pitch": "-1%"}, "story": {"ssml_rate": "-1%", "ssml_pitch": "0%"}},
+    {"id": "en-IN-PrabhatNeural", "engine": "azure-f0", "lang": "en", "locale": "en-IN", "gender": "male", "label": "Prabhat — Deep Literary", "role_tag": "Deep Literary", "supports_empathetic": False, "poem": {"ssml_rate": "-6%", "ssml_pitch": "-2%"}, "story": {"ssml_rate": "-2%", "ssml_pitch": "-1%"}},
+    {"id": "en-IN-NeerjaExpressiveNeural", "engine": "azure-f0", "lang": "en", "locale": "en-IN", "gender": "female", "label": "Neerja Expressive — Verse", "role_tag": "Poetic Verse", "supports_empathetic": False, "poem": {"ssml_rate": "-5%", "ssml_pitch": "0%"}, "story": {"ssml_rate": "-1%", "ssml_pitch": "0%"}},
+    {"id": "en-IN-NeerjaNeural", "engine": "azure-f0", "lang": "en", "locale": "en-IN", "gender": "female", "label": "Neerja — Empathetic Narrator", "role_tag": "Empathetic Narrator", "supports_empathetic": True, "poem": {"ssml_rate": "-6%", "ssml_pitch": "-1%"}, "story": {"ssml_rate": "-2%", "ssml_pitch": "0%"}},
+    {"id": "en-IN-AnanyaNeural", "engine": "azure-f0", "lang": "en", "locale": "en-IN", "gender": "female", "label": "Ananya — Warm Conversational", "role_tag": "Warm Conversational", "supports_empathetic": False, "poem": {"ssml_rate": "-5%", "ssml_pitch": "0%"}, "story": {"ssml_rate": "0%", "ssml_pitch": "0%"}},
+]
+
+_STUDIO_VOICE_INDEX: Dict[str, Dict[str, Any]] = {v["id"]: v for v in STUDIO_VOICE_CATALOG}
+_EMPATHETIC_ALLOWED_MOODS = {"poetic", "dard", "sad", "romantic", "warm", "melancholic", "shayari", "nostalgic", "intimate", "neutral", ""}
+
+
+def _norm_studio_lang(language: Optional[str]) -> str:
+    low = str(language or "").strip().lower()
+    if low.startswith("ur") or "urdu" in low:
+        return "ur"
+    if low.startswith("en") or "hinglish" in low or "english" in low:
+        return "en"
+    return "hi"
+
+
+def _ssml_pct_to_rate(pct_str: str) -> float:
+    m = re.match(r"^\s*([+-]?\d+(?:\.\d+)?)\s*%?\s*$", str(pct_str or "0%"))
+    if not m:
+        return 1.0
+    try:
+        return round(max(0.75, min(1.25, 1.0 + float(m.group(1)) / 100.0)), 3)
+    except Exception:
+        return 1.0
+
+
+def _pick_studio_partner(engine: str, lang: str, gender: str, fmt: str = "poem") -> Optional[Dict[str, Any]]:
+    pref_ids = {
+        ("google-chirp3-hd", "hi", "male"): ("hi-IN-Chirp3-HD-Charon", "hi-IN-Chirp3-HD-Orus"),
+        ("google-chirp3-hd", "hi", "female"): ("hi-IN-Chirp3-HD-Aoede", "hi-IN-Chirp3-HD-Leda"),
+        ("google-chirp3-hd", "ur", "male"): ("ur-IN-Chirp3-HD-Orus", "ur-IN-Chirp3-HD-Charon"),
+        ("google-chirp3-hd", "ur", "female"): ("ur-IN-Chirp3-HD-Aoede", "ur-IN-Chirp3-HD-Leda"),
+        ("google-chirp3-hd", "en", "male"): ("en-IN-Chirp3-HD-Enceladus", "en-IN-Chirp3-HD-Charon") if fmt == "story" else ("en-IN-Chirp3-HD-Charon", "en-IN-Chirp3-HD-Enceladus"),
+        ("google-chirp3-hd", "en", "female"): ("en-IN-Chirp3-HD-Aoede", "en-IN-Chirp3-HD-Kore"),
+        ("azure-f0", "hi", "male"): ("hi-IN-ArjunNeural", "hi-IN-MadhurNeural"),
+        ("azure-f0", "hi", "female"): ("hi-IN-SwaraNeural", "hi-IN-AnanyaNeural"),
+        ("azure-f0", "ur", "male"): ("ur-PK-AsadNeural", "ur-IN-SalmanNeural"),
+        ("azure-f0", "ur", "female"): ("ur-PK-UzmaNeural", "ur-IN-GulNeural"),
+        ("azure-f0", "en", "male"): ("en-IN-PrabhatNeural", "en-IN-AaravNeural"),
+        ("azure-f0", "en", "female"): ("en-IN-NeerjaNeural", "en-IN-AnanyaNeural"),
+    }
+    for cand_id in pref_ids.get((engine, lang, gender), ()):
+        if cand_id in _STUDIO_VOICE_INDEX:
+            return _STUDIO_VOICE_INDEX[cand_id]
+    for v in STUDIO_VOICE_CATALOG:
+        if v["engine"] == engine and v["lang"] == lang and v["gender"] == gender:
+            return v
+    for v in STUDIO_VOICE_CATALOG:
+        if v["engine"] == engine and v["lang"] == lang:
+            return v
+    return None
+
+
+def list_studio_voices_catalog() -> List[Dict[str, Any]]:
+    """Returns curated Chirp 3: HD & Azure F0 voice definitions for `/api/studio/voices`."""
+    return [dict(v) for v in STUDIO_VOICE_CATALOG]
+
+
+def resolve_studio_voice_profile(
+    studio_voice_id: Optional[str],
+    language: str = "hi",
+    content_format: str = "poem",
+    mood: str = "neutral",
+    has_chirp_key: bool = True,
+    has_azure_key: bool = True,
+    gender_hint: str = "",
+) -> Dict[str, Any]:
+    """
+    Resolves & validates a Studio AI voice + format-specific (`poem` vs `story`) speed/pitch/style profile.
+    Raises `ValueError` if an explicit unknown `studio_voice_id` is passed.
+    """
+    fmt = "story" if str(content_format or "").strip().lower() == "story" else "poem"
+    lang = _norm_studio_lang(language)
+    gender = "female" if str(gender_hint or "").strip().lower().startswith("f") else "male"
+    mood_low = str(mood or "neutral").strip().lower()
+    raw_sid = str(studio_voice_id or "").strip()
+
+    entry: Optional[Dict[str, Any]] = None
+    if raw_sid and raw_sid.lower() not in ("smart_auto", "auto"):
+        entry = _STUDIO_VOICE_INDEX.get(raw_sid)
+        if entry is None:
+            raise ValueError(f"Unknown studio_voice_id '{raw_sid}'. Pick a verified Studio voice or 'smart_auto'.")
+    else:
+        if has_chirp_key:
+            entry = _pick_studio_partner("google-chirp3-hd", lang, gender, fmt)
+        elif has_azure_key:
+            entry = _pick_studio_partner("azure-f0", lang, gender, fmt)
+
+    if entry is None:
+        edge_map = {
+            ("hi", "male"): ("hi-IN-MadhurNeural", "hi-IN", "Madhur — Edge-TTS Hindi"),
+            ("hi", "female"): ("hi-IN-SwaraNeural", "hi-IN", "Swara — Edge-TTS Hindi"),
+            ("ur", "male"): ("ur-PK-AsadNeural", "ur-PK", "Asad — Edge-TTS Urdu"),
+            ("ur", "female"): ("ur-PK-UzmaNeural", "ur-PK", "Uzma — Edge-TTS Urdu"),
+            ("en", "male"): ("en-IN-PrabhatNeural", "en-IN", "Prabhat — Edge-TTS Hinglish"),
+            ("en", "female"): ("en-IN-NeerjaNeural", "en-IN", "Neerja — Edge-TTS Hinglish"),
+        }
+        ev, eloc, elbl = edge_map.get((lang, gender), ("hi-IN-MadhurNeural", "hi-IN", "Madhur — Edge-TTS Hindi"))
+        return {
+            "engine": "edge-tts",
+            "voice_id": ev,
+            "label": elbl,
+            "role_tag": "R2 Skills",
+            "lang": lang,
+            "language_code": eloc,
+            "gender": gender,
+            "speaking_rate": 0.96 if fmt == "poem" else 0.98,
+            "pitch": None,
+            "ssml_rate": "-4%" if fmt == "poem" else "-2%",
+            "ssml_pitch": "0%",
+            "ssml_style": None,
+            "dsp_mode": "edge_dsp",
+            "content_format": fmt,
+            "tuning_summary": f"{'Story' if fmt == 'story' else 'Poem'} Fallback · $0 Edge-TTS + R2 Skills",
+            "fallback_engine": "edge-tts",
+            "fallback_voice_id": ev,
+        }
+
+    eng = entry["engine"]
+    tune = entry[fmt]
+    fmt_label = "Story Auto-Tune" if fmt == "story" else "Poem Auto-Tune"
+    alt_eng = "azure-f0" if eng == "google-chirp3-hd" else "google-chirp3-hd"
+    alt_available = has_azure_key if alt_eng == "azure-f0" else has_chirp_key
+    partner = _pick_studio_partner(alt_eng, entry["lang"], entry["gender"], fmt) if alt_available else None
+
+    if eng == "google-chirp3-hd":
+        rate_f = float(tune["rate"])
+        pct = int(round((rate_f - 1.0) * 100))
+        return {
+            "engine": "google-chirp3-hd",
+            "voice_id": entry["id"],
+            "label": entry["label"],
+            "role_tag": entry["role_tag"],
+            "lang": entry["lang"],
+            "language_code": entry["locale"],
+            "gender": entry["gender"],
+            "speaking_rate": rate_f,
+            "pitch": None,
+            "ssml_rate": f"{pct:+d}%",
+            "ssml_pitch": None,
+            "ssml_style": None,
+            "dsp_mode": "clean_hd_normalize_only",
+            "content_format": fmt,
+            "tuning_summary": f"{fmt_label}: rate {rate_f:.2f} · native prosody · clean HD",
+            "fallback_engine": "azure-f0" if partner else "edge-tts",
+            "fallback_voice_id": partner["id"] if partner else ("ur-PK-AsadNeural" if entry["lang"] == "ur" else ("en-IN-PrabhatNeural" if entry["lang"] == "en" else "hi-IN-MadhurNeural")),
+        }
+
+    # azure-f0
+    s_rate = str(tune["ssml_rate"])
+    s_pitch = str(tune["ssml_pitch"])
+    use_emp = bool(entry.get("supports_empathetic") and (mood_low in _EMPATHETIC_ALLOWED_MOODS or fmt == "poem"))
+    s_style = "empathetic" if use_emp else None
+    style_note = " · empathetic" if s_style else ""
+    return {
+        "engine": "azure-f0",
+        "voice_id": entry["id"],
+        "label": entry["label"],
+        "role_tag": entry["role_tag"],
+        "lang": entry["lang"],
+        "language_code": entry["locale"],
+        "gender": entry["gender"],
+        "speaking_rate": _ssml_pct_to_rate(s_rate),
+        "pitch": s_pitch,
+        "ssml_rate": s_rate,
+        "ssml_pitch": s_pitch,
+        "ssml_style": s_style,
+        "dsp_mode": "clean_hd_normalize_only",
+        "content_format": fmt,
+        "tuning_summary": f"{fmt_label}: rate {s_rate} · pitch {s_pitch}{style_note} · clean HD",
+        "fallback_engine": "google-chirp3-hd" if partner else "edge-tts",
+        "fallback_voice_id": partner["id"] if partner else entry["id"],
+    }
+
 
 def resolve_cloud_voice_mapping(voice_id: str, voice_meta: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
     """
@@ -75,6 +290,28 @@ def resolve_cloud_voice_mapping(voice_id: str, voice_meta: Optional[Dict[str, An
     """
     raw_id = str(voice_id or "").strip()
     canonical = LEGACY_VOICE_ALIASES.get(raw_id, raw_id) if "LEGACY_VOICE_ALIASES" in globals() else raw_id
+    studio_entry = _STUDIO_VOICE_INDEX.get(raw_id) or _STUDIO_VOICE_INDEX.get(canonical)
+    if studio_entry:
+        s_eng = studio_entry["engine"]
+        s_lang = studio_entry["lang"]
+        s_gen = studio_entry["gender"]
+        s_loc = studio_entry["locale"]
+        edge_fb = (
+            ("ur-PK-UzmaNeural" if s_gen == "female" else "ur-PK-AsadNeural")
+            if s_lang == "ur"
+            else (("en-IN-NeerjaNeural" if s_gen == "female" else "en-IN-PrabhatNeural")
+                  if s_lang == "en"
+                  else ("hi-IN-SwaraNeural" if s_gen == "female" else "hi-IN-MadhurNeural"))
+        )
+        g_partner = studio_entry if s_eng == "google-chirp3-hd" else _pick_studio_partner("google-chirp3-hd", s_lang, s_gen)
+        az_partner = studio_entry if s_eng == "azure-f0" else _pick_studio_partner("azure-f0", s_lang, s_gen)
+        return {
+            "locale": s_loc,
+            "google_language_code": g_partner["locale"] if g_partner else ("ur-IN" if s_lang == "ur" else s_loc),
+            "google_voice_name": g_partner["id"] if g_partner else f"{s_loc}-Chirp3-HD-Charon",
+            "azure_voice_name": az_partner["id"] if az_partner else edge_fb,
+            "edge_voice_name": edge_fb,
+        }
     mapped = CLOUD_VOICE_MAP.get(canonical) or CLOUD_VOICE_MAP.get(raw_id)
     if mapped:
         return dict(mapped)

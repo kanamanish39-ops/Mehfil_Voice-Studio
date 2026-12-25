@@ -457,15 +457,21 @@ async def synthesize_azure_f0(
     voice_id: str,
     voice_meta: Optional[Dict[str, Any]] = None,
     rate_str: str = "+0%",
-    pitch_str: str = "+0Hz",
+    pitch_str: str = "+0%",
+    content_mode: str = "poem",
+    ssml_style: Optional[str] = None,
     lexicon_entries: Optional[List[Dict[str, Any]]] = None,
-    include_curated_defaults: bool = True,
+    include_curated_defaults: bool = False,
     poem_overrides: Optional[Any] = None,
+    telemetry_out: Optional[Dict[str, Any]] = None,
 ) -> Tuple[AudioSegment, List[Dict[str, str]], str]:
     """
-    Synthesizes poem stanzas via Microsoft Azure AI Speech F0 SSML (`24khz-96kbps` MP3),
-    emitting `<prosody>`, `<break time="550ms"/>` line breaks, and inline `<phoneme alphabet="ipa">`,
-    decoding cleanly to 48 kHz mono PCM and charging `quota_guard` ONLY on HTTP 200 valid audio.
+    Synthesizes poem/story text cleanly via Microsoft Azure AI Speech F0 SSML (`riff-24khz-16bit-mono-pcm`):
+      - Preserves clean original wording (`preserve_clean_text=True`; never injects Edge-TTS respelling hacks)
+      - Emits clean `<prosody rate="..." pitch="...">`, optional `<mstts:express-as style="empathetic">`
+        on `hi-IN-SwaraNeural` / `en-IN-NeerjaNeural` (with automatic HTTP 400 fallback to plain `<prosody>`),
+        format-aware `<break>` cadence, and inline `<phoneme alphabet="ipa">` across `hi-IN`/`ur-PK`/`ur-IN`/`en-IN`
+      - Decodes to 48 kHz mono 16-bit PCM and charges `quota_guard` ONLY on HTTP 200 valid audio.
     """
     from backend.processor import split_utf8_stanza_chunks
     from backend.pronunciation_store import apply_store_for_provider
@@ -480,7 +486,9 @@ async def synthesize_azure_f0(
     az_voice = cmap["azure_voice_name"]
     az_loc = cmap["locale"] or ("ur-PK" if az_voice.startswith("ur-PK") else ("ur-IN" if az_voice.startswith("ur-") else ("en-IN" if az_voice.startswith("en-") else "hi-IN")))
 
-    chunks = split_utf8_stanza_chunks(text, max_bytes=2800)
+    clean_in = build_chirp_clean_text(text)
+    source_clean = clean_in or (text or "").strip()
+    chunks = split_utf8_stanza_chunks(source_clean, max_bytes=2800)
     if not chunks:
         raise CloudProviderFailover("azure-f0", "Empty text for Azure synthesis")
 
@@ -492,53 +500,81 @@ async def synthesize_azure_f0(
     headers = {
         "Ocp-Apim-Subscription-Key": key,
         "Content-Type": "application/ssml+xml",
-        "X-Microsoft-OutputFormat": "audio-24khz-96kbitrate-mono-mp3",
+        "X-Microsoft-OutputFormat": "riff-24khz-16bit-mono-pcm",
         "User-Agent": "MehfilVoiceStudio/1.0",
     }
 
+    cm_low = str(content_mode or "poem").strip().lower()
+    stanza_break = '<break time="750ms"/>' if cm_low == "story" else '<break time="850ms"/>'
+    line_break = '<break time="380ms"/>' if cm_low == "story" else '<break time="450ms"/>'
+    allow_empathetic = (
+        str(ssml_style or "").strip().lower() == "empathetic"
+        and az_voice in ("hi-IN-SwaraNeural", "en-IN-NeerjaNeural")
+    )
+    used_style: Optional[str] = "empathetic" if allow_empathetic else None
+
     all_rules: List[Dict[str, str]] = []
     decoded_chunks: List[AudioSegment] = []
+    billed_chars = 0
     async with httpx.AsyncClient(timeout=_CLOUD_HTTP_TIMEOUT) as client:
         for chunk_txt in chunks:
             store_res = apply_store_for_provider(
                 chunk_txt,
                 locale=az_loc,
                 provider="azure",
-                voice_id=voice_id,
+                voice_id=az_voice,
                 lexicon_entries=lexicon_entries,
                 voice_meta=voice_meta,
                 include_curated_defaults=include_curated_defaults,
                 poem_overrides=poem_overrides,
+                preserve_clean_text=True,
             )
             all_rules.extend(list(store_res.get("applied_rules") or []))
             inner_ssml = store_res.get("ssml_inner") or html.escape(chunk_txt)
-            # Replace line breaks cleanly with 550ms breaks without touching inside tag attributes
-            inner_ssml = re.sub(r"\s*\n+\s*", '<break time="550ms"/>', inner_ssml)
-            ssml_doc = (
-                f"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='{az_loc}'>"
-                f"<voice name='{az_voice}'>"
-                f"<prosody rate='{rate_str}' pitch='{pitch_str}'>{inner_ssml}</prosody>"
-                f"</voice></speak>"
-            )
-            try:
-                resp = await client.post(endpoint, headers=headers, content=ssml_doc.encode("utf-8"))
-            except (httpx.TimeoutException, httpx.ConnectError) as net_exc:
-                raise CloudProviderFailover(
-                    "azure-f0",
-                    f"Azure F0 timeout/connection error: {redact_sensitive_text(net_exc)}",
-                )
-            except Exception as exc:
-                raise CloudProviderFailover(
-                    "azure-f0",
-                    f"Azure F0 request failed: {redact_sensitive_text(exc)}",
-                )
+            # Apply stanza and line breath breaks cleanly without touching inside XML tags
+            inner_ssml = re.sub(r"[ \t]*\n\s*\n+[ \t]*", stanza_break, inner_ssml)
+            inner_ssml = re.sub(r"[ \t]*\n+[ \t]*", line_break, inner_ssml)
 
-            if resp.status_code != 200 or not resp.content:
-                err_txt = redact_sensitive_text((resp.text or "")[:180])
+            max_attempts = 2 if allow_empathetic else 1
+            resp = None
+            for attempt in range(max_attempts):
+                use_exp = bool(allow_empathetic and attempt == 0)
+                prosody_xml = f"<prosody rate='{html.escape(rate_str, quote=True)}' pitch='{html.escape(pitch_str, quote=True)}'>{inner_ssml}</prosody>"
+                if use_exp:
+                    ns_attr = "xmlns='http://www.w3.org/2001/10/synthesis' xmlns:mstts='https://www.w3.org/2001/mstts'"
+                    body_xml = f"<mstts:express-as style='empathetic'>{prosody_xml}</mstts:express-as>"
+                else:
+                    ns_attr = "xmlns='http://www.w3.org/2001/10/synthesis'"
+                    body_xml = prosody_xml
+                    if allow_empathetic and attempt > 0:
+                        used_style = None
+                ssml_doc = (
+                    f"<speak version='1.0' {ns_attr} xml:lang='{az_loc}'>"
+                    f"<voice name='{az_voice}'>{body_xml}</voice></speak>"
+                )
+                try:
+                    resp = await client.post(endpoint, headers=headers, content=ssml_doc.encode("utf-8"))
+                except (httpx.TimeoutException, httpx.ConnectError) as net_exc:
+                    raise CloudProviderFailover(
+                        "azure-f0",
+                        f"Azure F0 timeout/connection error: {redact_sensitive_text(net_exc)}",
+                    )
+                except Exception as exc:
+                    raise CloudProviderFailover(
+                        "azure-f0",
+                        f"Azure F0 request failed: {redact_sensitive_text(exc)}",
+                    )
+                if resp.status_code == 400 and use_exp and attempt == 0:
+                    continue
+                break
+
+            if resp is None or resp.status_code != 200 or not resp.content:
+                code = resp.status_code if resp is not None else None
+                err_txt = redact_sensitive_text(((resp.text if resp is not None else "") or "")[:180])
                 raise CloudProviderFailover(
                     "azure-f0",
-                    f"Azure F0 HTTP {resp.status_code}: {err_txt}",
-                    status_code=resp.status_code,
+                    f"Azure F0 HTTP {code}: {err_txt}",
+                    status_code=code,
                 )
 
             try:
@@ -551,10 +587,22 @@ async def synthesize_azure_f0(
 
             # Charge strictly on verified HTTP 200 + valid non-empty audio
             record_usage("azure", len(chunk_txt))
+            billed_chars += len(chunk_txt)
             decoded_chunks.append(pcm_seg)
 
-    joined = _join_48k_pcm_stanzas(decoded_chunks, stanza_gap_ms=500)
-    cleaned = strip_dead_air_silence(joined, keep_tail_ms=90, silence_thresh=-48)
+    if isinstance(telemetry_out, dict):
+        telemetry_out["chars_billed"] = billed_chars
+        telemetry_out["azure_voice"] = az_voice
+        telemetry_out["ssml_rate"] = rate_str
+        telemetry_out["ssml_pitch"] = pitch_str
+        telemetry_out["ssml_style"] = used_style
+        telemetry_out["chunk_count"] = len(chunks)
+        telemetry_out["audio_encoding"] = "riff-24khz-16bit-mono-pcm"
+        telemetry_out["dsp_mode"] = "clean_hd_normalize_only"
+        telemetry_out["spoken_text_sent"] = source_clean
+
+    joined = decoded_chunks[0] if len(decoded_chunks) == 1 else _join_48k_pcm_stanzas(decoded_chunks, stanza_gap_ms=420)
+    cleaned = strip_dead_air_silence(joined, keep_tail_ms=90, silence_thresh=-52)
     return cleaned, all_rules, az_voice
 
 
@@ -2655,6 +2703,7 @@ async def synthesize_shayari_pipeline(
     poem_overrides: Optional[Any] = None,
     pacing_preset: Optional[Dict[str, Any]] = None,
     pacing_preset_id: Optional[str] = None,
+    studio_profile: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     100% Cloud Neural Shayari Recitation Pipeline:
@@ -2847,31 +2896,35 @@ async def synthesize_shayari_pipeline(
             if _pw and _pw not in override_protected:
                 override_protected.append(_pw)
 
+    studio_prof = dict(studio_profile) if isinstance(studio_profile, dict) else None
     chirp_clean_text = build_chirp_clean_text(full_script, units=units)
-    chirp_speaking_rate = compute_chirp3_speaking_rate(
-        content_mode=detected_format,
-        style_hint=effective_style,
-        locale=cloud_map["google_language_code"],
-        requested_speed=effective_speed,
-        pacing_preset=resolved_pacing_preset,
+    chirp_speaking_rate = (
+        float(studio_prof["speaking_rate"])
+        if (studio_prof and studio_prof.get("engine") == "google-chirp3-hd" and studio_prof.get("speaking_rate"))
+        else compute_chirp3_speaking_rate(
+            content_mode=detected_format,
+            style_hint=effective_style,
+            locale=cloud_map["google_language_code"],
+            requested_speed=effective_speed,
+            pacing_preset=resolved_pacing_preset,
+        )
     )
-    if cloud_raw_text:
-        from backend.reader_accent import prepare_professional_reading
-        prepared_cloud_lines: List[str] = []
-        for ln in cloud_raw_text.splitlines():
-            if not ln.strip():
-                prepared_cloud_lines.append("")
-            else:
-                prep_ln, _ = prepare_professional_reading(ln, synth_voice_info, protected_terms=override_protected)
-                prepared_cloud_lines.append(prep_ln)
-        cloud_prepared_text = "\n".join(prepared_cloud_lines).strip()
-    else:
-        cloud_prepared_text = ""
+    cloud_prepared_text = chirp_clean_text
 
-    # Phase 1 Router: $0 edge-tts first unless explicit paid engine_override requested
+    # Phase 1 + Auto Studio Mode Router
     req_eng_low = str(engine or "").strip().lower()
-    if resolved_content_mode == "word" and not strict_provider:
+    if resolved_content_mode == "word" and not strict_provider and not studio_prof:
         provider_chain = ["edge-tts"]
+    elif studio_prof and studio_prof.get("engine") in ("google-chirp3-hd", "azure-f0"):
+        st_eng = str(studio_prof["engine"])
+        st_fb = str(studio_prof.get("fallback_engine") or "edge-tts")
+        if strict_provider:
+            provider_chain = [st_eng]
+        else:
+            provider_chain = []
+            for cand in (st_eng, st_fb, "edge-tts"):
+                if cand and cand not in provider_chain:
+                    provider_chain.append(cand)
     elif req_eng_low in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3"):
         provider_chain = ["google-chirp3-hd"] if strict_provider else ["google-chirp3-hd", "azure-f0", "edge-tts"]
     elif req_eng_low in ("azure-f0", "azure", "azure_speech"):
@@ -2889,15 +2942,24 @@ async def synthesize_shayari_pipeline(
     failover_trace: List[Dict[str, Any]] = []
     extracted_pacing_preset: Optional[Dict[str, Any]] = None
     chirp_telemetry: Dict[str, Any] = {}
+    azure_telemetry: Dict[str, Any] = {}
 
     for candidate_engine in provider_chain:
         if candidate_engine == "google-chirp3-hd" and chirp_clean_text:
+            g_target_vid = canonical_vid
+            g_target_rate = chirp_speaking_rate
+            if studio_prof:
+                if studio_prof.get("engine") == "google-chirp3-hd":
+                    g_target_vid = str(studio_prof.get("voice_id") or canonical_vid)
+                    g_target_rate = float(studio_prof.get("speaking_rate") or chirp_speaking_rate)
+                elif studio_prof.get("fallback_engine") == "google-chirp3-hd" and studio_prof.get("fallback_voice_id"):
+                    g_target_vid = str(studio_prof["fallback_voice_id"])
             try:
                 g_seg, g_rules, g_voice = await synthesize_google_chirp3_hd(
                     text=chirp_clean_text,
-                    voice_id=canonical_vid,
+                    voice_id=g_target_vid,
                     voice_meta=synth_voice_info,
-                    speaking_rate=chirp_speaking_rate,
+                    speaking_rate=g_target_rate,
                     content_mode=detected_format,
                     style_hint=effective_style,
                     pacing_preset=resolved_pacing_preset,
@@ -2925,7 +2987,7 @@ async def synthesize_shayari_pipeline(
                 odd_segs = [g_seg]
                 even_segs = []
                 applied_phonetics = [
-                    {"word": r.get("display", ""), "spoken": r.get("spoken", "")}
+                    {"word": r.get("display", ""), "spoken": r.get("spoken", ""), "source": r.get("source", "")}
                     for r in g_rules
                     if r.get("display") or r.get("spoken")
                 ]
@@ -2937,26 +2999,49 @@ async def synthesize_shayari_pipeline(
                 if strict_provider:
                     raise ValueError(g_fail.reason)
                 continue
-        elif candidate_engine == "azure-f0" and cloud_prepared_text:
+        elif candidate_engine == "azure-f0" and chirp_clean_text:
+            az_target_vid = canonical_vid
+            az_rate_use = "-4%" if detected_format == "story" else "-8%"
+            az_pitch_use = "-1%" if detected_format == "story" else "-2%"
+            az_style_use: Optional[str] = None
+            if studio_prof:
+                if studio_prof.get("engine") == "azure-f0":
+                    az_target_vid = str(studio_prof.get("voice_id") or canonical_vid)
+                    az_rate_use = str(studio_prof.get("ssml_rate") or az_rate_use)
+                    az_pitch_use = str(studio_prof.get("ssml_pitch") or az_pitch_use)
+                    az_style_use = studio_prof.get("ssml_style")
+                elif studio_prof.get("fallback_engine") == "azure-f0" and studio_prof.get("fallback_voice_id"):
+                    az_target_vid = str(studio_prof["fallback_voice_id"])
+                    if az_target_vid in ("hi-IN-SwaraNeural", "en-IN-NeerjaNeural"):
+                        az_style_use = "empathetic"
+            else:
+                az_target_vid = str(cloud_map.get("azure_voice_name") or canonical_vid)
+                az_rate_use = overall_rate_str if abs(overall_rate_pct) > 0 else az_rate_use
+                az_pitch_use = f"{overall_pitch_val:+d}%" if abs(overall_pitch_val) > 0 else az_pitch_use
+                if az_target_vid in ("hi-IN-SwaraNeural", "en-IN-NeerjaNeural"):
+                    az_style_use = "empathetic"
             try:
                 az_seg, az_rules, az_voice = await synthesize_azure_f0(
-                    text=cloud_prepared_text,
-                    voice_id=canonical_vid,
+                    text=chirp_clean_text,
+                    voice_id=az_target_vid,
                     voice_meta=synth_voice_info,
-                    rate_str=overall_rate_str,
-                    pitch_str=overall_pitch_str,
+                    rate_str=az_rate_use,
+                    pitch_str=az_pitch_use,
+                    content_mode=detected_format,
+                    ssml_style=az_style_use,
                     lexicon_entries=pronunciation_lexicon,
                     poem_overrides=poem_overrides,
+                    telemetry_out=azure_telemetry,
                 )
                 try:
                     from backend.pacing_presets import extract_ghazal_pacing_from_dry_pcm
                     extracted_pacing_preset = extract_ghazal_pacing_from_dry_pcm(
                         az_seg,
-                        text=cloud_prepared_text or full_script,
+                        text=chirp_clean_text or full_script,
                     )
                     record_auto_studio_cadence(
                         az_seg,
-                        text=cloud_prepared_text or full_script,
+                        text=chirp_clean_text or full_script,
                         content_mode=detected_format,
                         emotion=resolved_emotion,
                         source="azure_f0",
@@ -2967,7 +3052,7 @@ async def synthesize_shayari_pipeline(
                 odd_segs = [az_seg]
                 even_segs = []
                 applied_phonetics = [
-                    {"word": r.get("display", ""), "spoken": r.get("spoken", "")}
+                    {"word": r.get("display", ""), "spoken": r.get("spoken", ""), "source": r.get("source", "")}
                     for r in az_rules
                     if r.get("display") or r.get("spoken")
                 ]
@@ -3015,20 +3100,32 @@ async def synthesize_shayari_pipeline(
     if assembled_speech is None:
         raise RuntimeError("All cloud TTS providers failed to synthesize audio.")
 
+    studio_fallback_reason = (
+        "; ".join(f"{t.get('provider')}: {t.get('reason')}" for t in failover_trace)
+        if failover_trace and studio_prof and actual_tts_engine != studio_prof.get("engine")
+        else None
+    )
     studio_quota_exhausted = bool(
-        req_eng_low in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3", "azure-f0", "azure", "azure_speech")
+        (studio_prof or req_eng_low in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3", "azure-f0", "azure", "azure_speech"))
         and actual_tts_engine == "edge-tts"
         and failover_trace
     )
     effective_engine_log = f"{actual_tts_engine}({cloud_actor_used})"
     playback_meta = {
-        "voice_rendered": f"{voice_info.get('name', cloud_actor_used)}",
+        "voice_rendered": f"{(studio_prof or {}).get('label') if (studio_prof and actual_tts_engine == studio_prof.get('engine')) else voice_info.get('name', cloud_actor_used)}",
         "voice_id": canonical_vid,
         "actual_voice": cloud_actor_used,
         "cloud_voice_id": cloud_actor_used,
+        "studio_voice_selected": cloud_actor_used if actual_tts_engine in ("google-chirp3-hd", "azure-f0") else None,
+        "tuning_summary": (studio_prof or {}).get("tuning_summary") if (studio_prof and actual_tts_engine == studio_prof.get("engine")) else None,
+        "studio_fallback_reason": studio_fallback_reason,
         "tts_engine": actual_tts_engine,
         "engine_used": effective_engine_log,
-        "chars_billed": int(chirp_telemetry.get("chars_billed") or 0) if actual_tts_engine == "google-chirp3-hd" else 0,
+        "chars_billed": int(
+            (chirp_telemetry.get("chars_billed") or 0)
+            if actual_tts_engine == "google-chirp3-hd"
+            else ((azure_telemetry.get("chars_billed") or 0) if actual_tts_engine == "azure-f0" else 0)
+        ),
         "extracted_pacing_preset": extracted_pacing_preset,
         "pacing_preset_applied": resolved_pacing_preset,
         "detected_format": detected_format,
@@ -3063,24 +3160,21 @@ async def synthesize_shayari_pipeline(
         playback_meta["spoken_text_sent"] = str(flow_telemetry.get("spoken_text_sent") or "").strip()
         playback_meta["overrides_applied"] = list(flow_telemetry.get("overrides_applied") or [])
         playback_meta["dsp_mode"] = "edge_dsp"
-    elif actual_tts_engine == "google-chirp3-hd":
-        playback_meta["chirp_voice"] = str(chirp_telemetry.get("chirp_voice") or cloud_actor_used)
-        playback_meta["speaking_rate"] = float(chirp_telemetry.get("speaking_rate") or chirp_speaking_rate)
-        playback_meta["chunk_count"] = int(chirp_telemetry.get("chunk_count") or 1)
+    elif actual_tts_engine in ("google-chirp3-hd", "azure-f0"):
+        is_az = actual_tts_engine == "azure-f0"
+        tel_ref = azure_telemetry if is_az else chirp_telemetry
+        playback_meta["chirp_voice" if not is_az else "azure_voice"] = str(tel_ref.get("azure_voice" if is_az else "chirp_voice") or cloud_actor_used)
+        if not is_az:
+            playback_meta["speaking_rate"] = float(tel_ref.get("speaking_rate") or chirp_speaking_rate)
+        else:
+            from backend.voice_registry import _ssml_pct_to_rate
+            playback_meta["speaking_rate"] = _ssml_pct_to_rate(str(tel_ref.get("ssml_rate") or "0%"))
+            playback_meta["ssml_rate"] = tel_ref.get("ssml_rate")
+            playback_meta["ssml_pitch"] = tel_ref.get("ssml_pitch")
+            playback_meta["ssml_style"] = tel_ref.get("ssml_style")
+        playback_meta["chunk_count"] = int(tel_ref.get("chunk_count") or 1)
         playback_meta["dsp_mode"] = "clean_hd_normalize_only"
-        playback_meta["spoken_text_sent"] = str(chirp_telemetry.get("spoken_text_sent") or chirp_clean_text or "").strip()
-        playback_meta["overrides_applied"] = [
-            {
-                "from": str(r.get("display") or r.get("word") or ""),
-                "to": str(r.get("spoken") or ""),
-                "source": str(r.get("source") or "base"),
-            }
-            for r in applied_phonetics
-            if r.get("display") or r.get("word") or r.get("spoken")
-        ]
-    else:
-        playback_meta["dsp_mode"] = "azure_dsp"
-        playback_meta["spoken_text_sent"] = (cloud_prepared_text or "").strip()
+        playback_meta["spoken_text_sent"] = str(tel_ref.get("spoken_text_sent") or chirp_clean_text or "").strip()
         playback_meta["overrides_applied"] = [
             {
                 "from": str(r.get("display") or r.get("word") or ""),
@@ -3167,8 +3261,9 @@ async def synthesize_shayari_pipeline(
     def _run_speech_mastering_sync(speech_seg: AudioSegment) -> Tuple[AudioSegment, Dict[str, Any], Optional[Dict[str, Any]]]:
         is_v1 = str(voice_role or "").strip() == "voice1_narrator"
         shaped = speech_seg
-        if actual_tts_engine == "google-chirp3-hd":
-            # Bypass edge-tts pitch-shifting, formant EQ, compressor & loudnorm pumping so Chirp 3: HD breathes cleanly
+        if actual_tts_engine in ("google-chirp3-hd", "azure-f0"):
+            # Bypass edge-tts pitch-shifting, formant EQ, compressor & loudnorm pumping so Studio HD engines breathe cleanly
+            is_az_m = actual_tts_engine == "azure-f0"
             if return_dry_master:
                 shaped = strip_dead_air_silence(shaped, keep_tail_ms=80, silence_thresh=-52)
             normed = master_clean_studio_hd_segment(shaped, sample_rate=48000)
@@ -3177,10 +3272,14 @@ async def synthesize_shayari_pipeline(
             clean_meta = {
                 "enabled": True,
                 "dsp_mode": "clean_hd_normalize_only",
-                "voice_family": "chirp3_hd_native",
-                "tts_engine": "google-chirp3-hd",
-                "chirp_voice": str(chirp_telemetry.get("chirp_voice") or cloud_actor_used),
-                "speaking_rate": float(chirp_telemetry.get("speaking_rate") or chirp_speaking_rate),
+                "voice_family": "azure_f0_native" if is_az_m else "chirp3_hd_native",
+                "tts_engine": actual_tts_engine,
+                ("azure_voice" if is_az_m else "chirp_voice"): str(
+                    (azure_telemetry.get("azure_voice") if is_az_m else chirp_telemetry.get("chirp_voice")) or cloud_actor_used
+                ),
+                "speaking_rate": float(playback_meta.get("speaking_rate") or chirp_speaking_rate),
+                "ssml_pitch": playback_meta.get("ssml_pitch"),
+                "ssml_style": playback_meta.get("ssml_style"),
                 "sample_rate": 48000,
                 "target_lufs": -16.5,
                 "measured_rms_dbfs": dbfs_val,
@@ -3347,6 +3446,7 @@ async def synthesize_dual_voice_master(
     poem_overrides: Optional[Any] = None,
     pacing_preset: Optional[Dict[str, Any]] = None,
     pacing_preset_id: Optional[str] = None,
+    studio_profile: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Unified Intro Story + Shayari Seamless Audio Master Pipeline:
@@ -3438,6 +3538,7 @@ async def synthesize_dual_voice_master(
         poem_overrides=poem_overrides,
         pacing_preset=pacing_preset,
         pacing_preset_id=pacing_preset_id,
+        studio_profile=studio_profile,
     )
 
     v2_coro = synthesize_shayari_pipeline(
@@ -3474,6 +3575,7 @@ async def synthesize_dual_voice_master(
         poem_overrides=poem_overrides,
         pacing_preset=pacing_preset,
         pacing_preset_id=pacing_preset_id,
+        studio_profile=studio_profile,
     )
 
     if local_sync_dual:

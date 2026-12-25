@@ -675,6 +675,32 @@ def sync_store_if_stale(
     return compute_lexicon_fingerprint(lex_list)
 
 
+def _build_azure_ipa_ssml(plain_text: str, ipa_map: Dict[str, str]) -> str:
+    """Wraps matched tokens in `<phoneme alphabet="ipa">` without double-escaping XML tags."""
+    if not ipa_map:
+        return xml_escape(plain_text)
+    ordered_phrases = sorted(ipa_map.keys(), key=len, reverse=True)
+    ssml_pat = re.compile(
+        rf"{_BOUNDARY_LEFT}({'|'.join(re.escape(p) for p in ordered_phrases)}){_BOUNDARY_RIGHT}"
+    )
+    chunks: List[str] = []
+    cursor = 0
+    for m in ssml_pat.finditer(plain_text):
+        st, en = m.span()
+        phrase = m.group(1)
+        chunks.append(xml_escape(plain_text[cursor:st]))
+        ph_ipa = ipa_map.get(phrase, "")
+        if ph_ipa:
+            chunks.append(
+                f'<phoneme alphabet="ipa" ph="{xml_escape(ph_ipa, quote=True)}">{xml_escape(phrase)}</phoneme>'
+            )
+        else:
+            chunks.append(xml_escape(phrase))
+        cursor = en
+    chunks.append(xml_escape(plain_text[cursor:]))
+    return "".join(chunks)
+
+
 def apply_store_for_provider(
     text: str,
     *,
@@ -691,8 +717,8 @@ def apply_store_for_provider(
     Applies pronunciation store + optional per-poem overrides + curated phonetics for a provider.
     Returns plain text, Google `customPronunciations` (`hi-IN`/`en-IN` only, <= 50),
     and Azure inline `<phoneme>` SSML body.
-    When `preserve_clean_text=True` (used by Chirp 3: HD), keeps clean original text
-    untouched without substituting Edge-TTS respellings, emitting only IPA matches.
+    When `preserve_clean_text=True` (used by Chirp 3: HD & Azure Studio F0), keeps clean
+    original text untouched without substituting Edge-TTS respellings, emitting only IPA matches.
     """
     from backend.pronunciation_engine import apply_pronunciation_rules
 
@@ -707,15 +733,18 @@ def apply_store_for_provider(
             "applied_rules": [],
         }
 
-    # For Google Chirp 3: HD when preserve_clean_text=True, NEVER substitute Edge-TTS respelling hacks.
-    # Preserve clean original script and emit ONLY IPA `customPronunciations` matching clean tokens (`hi-IN`/`en-IN` only).
-    if preserve_clean_text and prov in ("google", "google-chirp3-hd", "chirp3_hd", "chirp3"):
+    # For Google Chirp 3: HD & Azure Studio F0 when preserve_clean_text=True, NEVER substitute Edge-TTS hacks.
+    # Preserve clean original script and emit ONLY IPA matches (Google: hi-IN/en-IN; Azure: all Studio locales).
+    is_google_prov = prov in ("google", "google-chirp3-hd", "chirp3_hd", "chirp3")
+    is_azure_prov = prov in ("azure", "azure-f0", "azure_speech")
+    if preserve_clean_text and (is_google_prov or is_azure_prov):
         clean_plain = raw
         ipa_rules: List[Dict[str, str]] = []
         ipa_by_phrase: Dict[str, str] = {}
         store_doc_g = load_store_entries()
         loc_bucket_g = store_doc_g.get(loc) or {}
-        if loc in ("hi-IN", "en-IN"):
+        ipa_allowed = (loc in ("hi-IN", "en-IN")) if is_google_prov else True
+        if ipa_allowed:
             for po in normalize_poem_overrides(poem_overrides):
                 po_w = _nfc(po.get("word") or po.get("display_word") or "")
                 po_ipa = _sanitize_ipa(str(po.get("ipa") or ""))
@@ -742,17 +771,21 @@ def apply_store_for_provider(
                         ipa_by_phrase[lw] = l_ipa
                         ipa_rules.append({"display": lw, "spoken": lw, "ipa": l_ipa, "mode": "ipa", "source": "learned_global"})
 
-        google_custom_only: List[Dict[str, str]] = [
-            {
-                "phrase": phrase,
-                "phoneticEncoding": "PHONETIC_ENCODING_IPA",
-                "pronunciation": ph_ipa,
-            }
-            for phrase, ph_ipa in list(ipa_by_phrase.items())[:50]
-        ]
+        google_custom_only: List[Dict[str, str]] = (
+            [
+                {
+                    "phrase": phrase,
+                    "phoneticEncoding": "PHONETIC_ENCODING_IPA",
+                    "pronunciation": ph_ipa,
+                }
+                for phrase, ph_ipa in list(ipa_by_phrase.items())[:50]
+            ]
+            if is_google_prov
+            else []
+        )
         return {
             "plain_text": clean_plain,
-            "ssml_inner": xml_escape(clean_plain),
+            "ssml_inner": _build_azure_ipa_ssml(clean_plain, ipa_by_phrase) if is_azure_prov else xml_escape(clean_plain),
             "google_custom_pronunciations": google_custom_only,
             "applied_rules": ipa_rules,
         }
@@ -870,28 +903,7 @@ def apply_store_for_provider(
     ipa_map.update(store_ipa_phrases)
 
     # Build Azure inner SSML cleanly with <phoneme alphabet="ipa" ph="..."> around matched IPA phrases
-    ssml_inner = xml_escape(plain_text)
-    if prov in ("azure", "azure-f0", "azure_speech") and ipa_map:
-        ordered_phrases = sorted(ipa_map.keys(), key=len, reverse=True)
-        ssml_pat = re.compile(
-            rf"{_BOUNDARY_LEFT}({'|'.join(re.escape(p) for p in ordered_phrases)}){_BOUNDARY_RIGHT}"
-        )
-        chunks: List[str] = []
-        cursor = 0
-        for m in ssml_pat.finditer(plain_text):
-            st, en = m.span()
-            phrase = m.group(1)
-            chunks.append(xml_escape(plain_text[cursor:st]))
-            ph_ipa = ipa_map.get(phrase, "")
-            if ph_ipa:
-                chunks.append(
-                    f'<phoneme alphabet="ipa" ph="{xml_escape(ph_ipa, quote=True)}">{xml_escape(phrase)}</phoneme>'
-                )
-            else:
-                chunks.append(xml_escape(phrase))
-            cursor = en
-        chunks.append(xml_escape(plain_text[cursor:]))
-        ssml_inner = "".join(chunks)
+    ssml_inner = _build_azure_ipa_ssml(plain_text, ipa_map) if prov in ("azure", "azure-f0", "azure_speech") else xml_escape(plain_text)
 
     google_custom: List[Dict[str, str]] = []
     if loc in ("hi-IN", "en-IN") and ipa_map:

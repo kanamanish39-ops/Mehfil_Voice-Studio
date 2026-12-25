@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from contextlib import ExitStack
+import io
 import json
 import os
 import tempfile
@@ -614,8 +616,11 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
     def test_09_noop_pua_trap_regression(self):
         """Blank/IPA-only and identity (lock_exact=False) entries must NOT emit PUA locks or block auto-diction."""
         with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
             for ctx in self._isolated_store_ctx(td):
                 stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
             stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
             stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
 
@@ -670,8 +675,11 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
     def test_10_explicit_lock_exact_blocks_diction(self):
         """Setting lock_exact=True on an identity override must PUA-lock it and block auto-diction."""
         with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
             for ctx in self._isolated_store_ctx(td):
                 stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
             stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
             stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
 
@@ -698,8 +706,11 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
     def test_11_perso_arabic_nuqta_alias_and_retroflex_safety(self):
         """Perso-Arabic nuqta aliases match stripped Devanagari input while ड़/ढ़ remain strictly distinct."""
         with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
             for ctx in self._isolated_store_ctx(td):
                 stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
             stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
             stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
 
@@ -738,8 +749,11 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
     def test_12_lexicon_hash_mutation_on_existing_value_edit(self):
         """Updating an existing word's respelling (same key count) mutates lexicon_hash & R2 cache key."""
         with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
             for ctx in self._isolated_store_ctx(td):
                 stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
             stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
             stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
 
@@ -799,8 +813,11 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                 yield {"type": "audio", "data": sample_mp3_bytes}
 
         with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
             for ctx in self._isolated_store_ctx(td):
                 stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
             r2_mem = {}
             out_dir = Path(td) / "output"
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -963,8 +980,11 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
         vault_spy = MagicMock(side_effect=AssertionError("Owner Vault must never be decrypted for edge-tts"))
 
         with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
             for ctx in self._isolated_store_ctx(td):
                 stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
             r2_mem = {}
             out_dir = Path(td) / "output"
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -1116,8 +1136,11 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
         owner = self._owner_session()
 
         with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
             for ctx in self._isolated_store_ctx(td):
                 stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
             stack.enter_context(patch.dict(os.environ, {"VERCEL": "1", "OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1"}, clear=False))
             stack.enter_context(patch.object(self.app_main, "require_owner", side_effect=lambda *a, **kw: owner))
             stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
@@ -1163,8 +1186,11 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             return _tone(240, sr=44100)
 
         with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
             for ctx in self._isolated_store_ctx(td):
                 stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
             stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "only_owner"}, clear=False))
             stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
             stack.enter_context(patch.object(self.app_main, "get_session", return_value=non_owner))
@@ -1405,8 +1431,11 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                     self.assertNotIn(w.lower(), common_en_stopwords, f"Stopword leaked into hinglish: {w}")
 
         with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
             for ctx in self._isolated_store_ctx(td):
                 stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
             stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
             stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
 
@@ -1489,8 +1518,11 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
     def test_22_language_routed_auto_diction_allowlist_and_story_cadence(self):
         """T6: hi allowlist & Sanskrit clusters untouched; ur Kaf/Yeh/izafat clean; en contractions & story mode safe."""
         with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
             for ctx in self._isolated_store_ctx(td):
                 stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
             stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
             stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
 
@@ -1524,8 +1556,11 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
     def test_23_eight_pacing_presets_auto_format_and_studio_cadence_cap(self):
         """T7: 4 Poetry + 4 Story built-ins, auto format detection, and max 8 deduplicated auto_studio slots."""
         with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
             for ctx in self._isolated_store_ctx(td):
                 stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
             stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
 
             presets = self.pacing_presets.list_pacing_presets()
@@ -1699,8 +1734,11 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             return _tone(400), [], "hi-IN-Chirp3-HD-Orus"
 
         with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
             for ctx in self._isolated_store_ctx(td):
                 stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
             out_dir = Path(td) / "out"
             exp_dir = Path(td) / "exp"
             out_dir.mkdir()
@@ -1737,12 +1775,12 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             self.assertEqual(pol.json()["engine_used"], "chirp3_hd")
             self.assertEqual(chirp_calls, 1)
 
-            # Default Owner Give Voice to Verse (no engine_override) reuses cached Studio master with 0 cloud calls
-            edge_spy = AsyncMock(side_effect=AssertionError("Edge-TTS should not run when R2 Studio master already exists!"))
+            # Auto Mode Owner Give Voice to Verse reuses cached Studio master with 0 cloud calls
+            edge_spy = AsyncMock(side_effect=AssertionError("Edge-TTS should not run when R2 Studio master already exists in Auto mode!"))
             with patch.object(self.tts_engine, "synthesize_phrase_edge_tts", edge_spy):
                 reused = client.post(
                     "/api/recite",
-                    json={"script": "महफ़िल में ख़ामोशी है\nदिल की बात सजी है", "voice": "hi-IN-MadhurNeural", "soundscape_id": "none", "add_ambient": False},
+                    json={"script": "महफ़िल में ख़ामोशी है\nदिल की बात सजी है", "voice": "hi-IN-MadhurNeural", "engine_mode": "auto", "soundscape_id": "none", "add_ambient": False},
                 )
             self.assertEqual(reused.status_code, 200, reused.text)
             body_r = reused.json()
@@ -1906,8 +1944,11 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
         )
 
         with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
             for ctx in self._isolated_store_ctx(td):
                 stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
             out_dir = Path(td) / "out"
             exp_dir = Path(td) / "exp"
             out_dir.mkdir()
@@ -2044,6 +2085,531 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                     nv_b = r_nv.json()
                     for secret_fld in ("chirp_voice", "speaking_rate", "dsp_mode", "chunk_count", "spoken_text_sent"):
                         self.assertNotIn(secret_fld, nv_b)
+
+    def test_28_auto_mode_chirp_aoede_poem_vs_story_tuning_and_clean_text(self):
+        """Phase 4.1: Auto mode Chirp Aoede applies poem (0.93) vs story (0.97), pitch omitted, clean text, clean HD DSP."""
+        import httpx
+
+        wav_io = io.BytesIO()
+        (_tone(320)).set_frame_rate(24000).set_channels(1).set_sample_width(2).export(wav_io, format="wav")
+        wav_b64 = base64.b64encode(wav_io.getvalue()).decode("ascii")
+        recorded_posts: list[dict] = []
+
+        class _FakeClient:
+            def __init__(self, *a, **kw):
+                pass
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *a):
+                return False
+            async def post(self, url, headers=None, json=None, content=None):
+                recorded_posts.append({"url": url, "json": json})
+                return httpx.Response(200, json={"audioContent": wav_b64})
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            out_dir = Path(td) / "out"
+            out_dir.mkdir()
+            owner = self._owner_session()
+
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1", "GOOGLE_CLOUD_TTS_API_KEY": "g-test-key"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.app_main, "require_owner", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=owner))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+            stack.enter_context(patch("backend.quota_guard.is_provider_configured", side_effect=lambda p, **kw: p == "google"))
+            stack.enter_context(patch("httpx.AsyncClient", _FakeClient))
+
+            client = TestClient(self.app_main.app)
+            r_poem = client.post(
+                "/api/recite",
+                json={
+                    "script": "महफ़िल में ख़ामोशी है\nशहर की रात सजी है",
+                    "engine_mode": "auto",
+                    "studio_voice_id": "hi-IN-Chirp3-HD-Aoede",
+                    "content_mode": "poem",
+                    "soundscape_id": "none",
+                    "add_ambient": False,
+                },
+            )
+            self.assertEqual(r_poem.status_code, 200, r_poem.text)
+            bp = r_poem.json()
+            self.assertEqual(bp["engine_mode_used"], "auto")
+            self.assertEqual(bp["engine_used"], "chirp3_hd")
+            self.assertEqual(bp["studio_voice_selected"], "hi-IN-Chirp3-HD-Aoede")
+            self.assertEqual(bp["dsp_mode"], "clean_hd_normalize_only")
+            self.assertAlmostEqual(bp["speaking_rate"], 0.93, places=2)
+            self.assertIn("Poem Auto-Tune", bp.get("tuning_summary", ""))
+            g_req = recorded_posts[0]["json"]
+            self.assertEqual(g_req["voice"]["name"], "hi-IN-Chirp3-HD-Aoede")
+            self.assertNotIn("pitch", g_req["audioConfig"])
+            self.assertAlmostEqual(g_req["audioConfig"]["speakingRate"], 0.93, places=2)
+            self.assertIn("महफ़िल", g_req["input"]["text"])
+            self.assertNotIn("मेहफ़िल", g_req["input"]["text"])
+
+            recorded_posts.clear()
+            r_story = client.post(
+                "/api/recite",
+                json={
+                    "script": "यह पुरानी कहानी रात के सन्नाटे से शुरू होती है और धीरे धीरे एक अनकहे राज़ को खोलती चली जाती है।",
+                    "engine_mode": "auto",
+                    "studio_voice_id": "hi-IN-Chirp3-HD-Aoede",
+                    "content_mode": "story",
+                    "soundscape_id": "none",
+                    "add_ambient": False,
+                },
+            )
+            self.assertEqual(r_story.status_code, 200, r_story.text)
+            bs = r_story.json()
+            self.assertEqual(bs["engine_mode_used"], "auto")
+            self.assertAlmostEqual(bs["speaking_rate"], 0.97, places=2)
+            self.assertIn("Story Auto-Tune", bs.get("tuning_summary", ""))
+            self.assertAlmostEqual(recorded_posts[0]["json"]["audioConfig"]["speakingRate"], 0.97, places=2)
+
+    def test_29_auto_mode_azure_clean_ssml_empathetic_ipa_and_r2_hit(self):
+        """Phase 4.2: Auto Azure uses clean SSML + IPA <phoneme> + empathetic style + clean_hd_normalize_only + R2 reuse."""
+        import httpx
+
+        wav_io = io.BytesIO()
+        (_tone(340)).set_frame_rate(24000).set_channels(1).set_sample_width(2).export(wav_io, format="wav")
+        wav_bytes = wav_io.getvalue()
+        recorded_az: list[dict] = []
+        r2_store: dict[str, bytes] = {}
+
+        class _FakeAzClient:
+            def __init__(self, *a, **kw):
+                pass
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *a):
+                return False
+            async def post(self, url, headers=None, json=None, content=None):
+                ssml = content.decode("utf-8") if isinstance(content, (bytes, bytearray)) else str(content or "")
+                recorded_az.append({"url": url, "headers": dict(headers or {}), "ssml": ssml})
+                if "style='empathetic'" in ssml and "FALLBACK_PLAIN" in ssml:
+                    return httpx.Response(400, text="style unsupported")
+                return httpx.Response(200, content=wav_bytes)
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            out_dir = Path(td) / "out"
+            out_dir.mkdir()
+            owner = self._owner_session()
+
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1", "AZURE_SPEECH_KEY": "az-test", "AZURE_SPEECH_REGION": "centralindia"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.app_main, "require_owner", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=owner))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=True))
+            stack.enter_context(patch("backend.services.r2_storage.upload_media_bytes", side_effect=lambda b, key="", content_type="": r2_store.__setitem__(key, bytes(b)) or {"key": key, "public_https_ready": True, "url": f"https://cdn.example/{key}"}))
+            stack.enter_context(patch("backend.services.r2_storage.download_media_bytes_by_key", side_effect=lambda key, **kw: r2_store[key] if key in r2_store else (_ for _ in ()).throw(FileNotFoundError(key))))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_put_bytes", side_effect=lambda k, b, content_type="": r2_store.__setitem__(k, bytes(b)) or {"key": k, "url": f"https://cdn.example/{k}", "public_https_ready": True}))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_get_bytes", side_effect=lambda k: r2_store.get(k)))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_put_json", side_effect=lambda k, o: r2_store.__setitem__(k, json.dumps(o).encode("utf-8")) or True))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_get_json", side_effect=lambda k: json.loads(r2_store[k].decode("utf-8")) if k in r2_store else None))
+            stack.enter_context(patch("backend.quota_guard.is_provider_configured", side_effect=lambda p, **kw: p == "azure"))
+            stack.enter_context(patch("httpx.AsyncClient", _FakeAzClient))
+
+            crisp_spy = stack.enter_context(patch.object(self.tts_engine, "apply_universal_crisp_warmth_dsp", side_effect=AssertionError("Azure F0 must NEVER run Edge-TTS crisp/pitch DSP!")))
+            _ = crisp_spy
+
+            client = TestClient(self.app_main.app)
+            req_body = {
+                "script": "महफ़िल में रचना की बात",
+                "engine_mode": "auto",
+                "studio_voice_id": "hi-IN-ArjunNeural",
+                "content_mode": "poem",
+                "poem_overrides": [{"word": "रचना", "spoken_hi": "रच्ना", "ipa": "rətʃnɑː"}],
+                "soundscape_id": "none",
+                "add_ambient": False,
+            }
+            r_az = client.post("/api/recite", json=req_body)
+            self.assertEqual(r_az.status_code, 200, r_az.text)
+            baz = r_az.json()
+            self.assertEqual(baz["engine_used"], "azure-f0")
+            self.assertEqual(baz["dsp_mode"], "clean_hd_normalize_only")
+            self.assertEqual(baz["metadata"]["vocal_mastering"]["dsp_mode"], "clean_hd_normalize_only")
+            self.assertEqual(baz["azure_voice"], "hi-IN-ArjunNeural")
+            self.assertEqual(baz["ssml_pitch"], "-2%")
+            self.assertEqual(len(recorded_az), 1)
+            ssml_sent = recorded_az[0]["ssml"]
+            self.assertEqual(recorded_az[0]["headers"]["X-Microsoft-OutputFormat"], "riff-24khz-16bit-mono-pcm")
+            self.assertIn("<voice name='hi-IN-ArjunNeural'>", ssml_sent)
+            self.assertIn("<prosody rate='-8%' pitch='-2%'>", ssml_sent)
+            self.assertNotIn("mstts:express-as", ssml_sent)
+            self.assertIn('<phoneme alphabet="ipa" ph="rətʃnɑː">रचना</phoneme>', ssml_sent)
+            self.assertIn("महफ़िल", ssml_sent)
+            self.assertNotIn("मेहफ़िल", ssml_sent)
+
+            # Second request without poem_overrides verifies R2 caching (0 cloud calls on repeat)
+            recorded_az.clear()
+            clean_req = {k: v for k, v in req_body.items() if k != "poem_overrides"}
+            r1 = client.post("/api/recite", json=clean_req)
+            self.assertEqual(r1.status_code, 200)
+            self.assertEqual(len(recorded_az), 1)
+            r2 = client.post("/api/recite", json=clean_req)
+            self.assertEqual(r2.status_code, 200)
+            b2 = r2.json()
+            self.assertTrue(b2["cache_hit"])
+            self.assertEqual(b2["chars_billed"], 0)
+            self.assertEqual(b2["engine_used"], "azure-f0")
+            self.assertEqual(len(recorded_az), 1)  # still 1 — zero new Azure call!
+
+            # Empathetic style on Swara + automatic HTTP 400 fallback + Urdu IPA on AsadNeural
+            recorded_az.clear()
+            asyncio.run(
+                self.tts_engine.synthesize_azure_f0(
+                    text="خاموشی FALLBACK_PLAIN کی بات",
+                    voice_id="hi-IN-SwaraNeural",
+                    rate_str="-8%",
+                    pitch_str="-1%",
+                    ssml_style="empathetic",
+                )
+            )
+            self.assertEqual(len(recorded_az), 2)
+            self.assertIn("style='empathetic'", recorded_az[0]["ssml"])
+            self.assertNotIn("style='empathetic'", recorded_az[1]["ssml"])
+
+            recorded_az.clear()
+            asyncio.run(
+                self.tts_engine.synthesize_azure_f0(
+                    text="خاموشی کی بات",
+                    voice_id="ur-PK-AsadNeural",
+                    rate_str="-8%",
+                    pitch_str="-2%",
+                    poem_overrides=[{"word": "خاموشی", "ipa": "xɑːmoːʃiː"}],
+                )
+            )
+            self.assertEqual(len(recorded_az), 1)
+            self.assertIn("<voice name='ur-PK-AsadNeural'>", recorded_az[0]["ssml"])
+            self.assertIn('<phoneme alphabet="ipa" ph="xɑːmoːʃiː">خاموشی</phoneme>', recorded_az[0]["ssml"])
+
+    def test_30_auto_mode_bidirectional_failover_and_quota_protection(self):
+        """Phase 4.3: Auto mode fails over Chirp -> Azure -> Edge cleanly (and Azure -> Chirp) with telemetry."""
+        from backend.voice_registry import resolve_studio_voice_profile
+
+        prof_c = resolve_studio_voice_profile(
+            "hi-IN-Chirp3-HD-Charon", language="hi", content_format="poem", has_chirp_key=True, has_azure_key=True
+        )
+        self.assertEqual(prof_c["engine"], "google-chirp3-hd")
+        self.assertEqual(prof_c["fallback_engine"], "azure-f0")
+
+        prof_a = resolve_studio_voice_profile(
+            "hi-IN-ArjunNeural", language="hi", content_format="poem", has_chirp_key=True, has_azure_key=True
+        )
+        self.assertEqual(prof_a["engine"], "azure-f0")
+        self.assertEqual(prof_a["fallback_engine"], "google-chirp3-hd")
+
+        recorded_edge: list[str] = []
+
+        class _RecEdge:
+            def __init__(self, text, voice, rate="+0%", pitch="+0Hz", volume="+0%"):
+                recorded_edge.append(text)
+            async def stream(self):
+                yield {"type": "audio", "data": self.test_mp3 if hasattr(self, "test_mp3") else b""}
+
+        # Reuse real MP3 test bytes from a valid _tone export
+        mp3_buf = io.BytesIO()
+        _tone(240).export(mp3_buf, format="mp3")
+        _RecEdge.test_mp3 = mp3_buf.getvalue()
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            out_dir = Path(td) / "out"
+            out_dir.mkdir()
+            owner = self._owner_session()
+
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1", "GOOGLE_CLOUD_TTS_API_KEY": "gk", "AZURE_SPEECH_KEY": "ak", "AZURE_SPEECH_REGION": "centralindia"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.app_main, "require_owner", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=owner))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+            stack.enter_context(patch("backend.quota_guard.is_provider_configured", return_value=True))
+
+            client = TestClient(self.app_main.app)
+
+            # 1) Chirp 500 -> fails over cleanly to partner Azure F0
+            async def _fail_g(**kw):
+                raise self.tts_engine.CloudProviderFailover("google-chirp3-hd", "Chirp unavailable", status_code=503)
+
+            async def _ok_az(**kw):
+                return _tone(300), [], "hi-IN-ArjunNeural"
+
+            with (
+                patch.object(self.tts_engine, "synthesize_google_chirp3_hd", side_effect=_fail_g),
+                patch.object(self.tts_engine, "synthesize_azure_f0", side_effect=_ok_az),
+            ):
+                r_fb1 = client.post(
+                    "/api/recite",
+                    json={"script": "दिल की बात", "engine_mode": "auto", "studio_voice_id": "hi-IN-Chirp3-HD-Charon", "soundscape_id": "none", "add_ambient": False},
+                )
+            self.assertEqual(r_fb1.status_code, 200, r_fb1.text)
+            b_fb1 = r_fb1.json()
+            self.assertEqual(b_fb1["engine_used"], "azure-f0")
+            self.assertIn("Chirp unavailable", b_fb1.get("studio_fallback_reason") or "")
+
+            # 2) Chirp 500 + Azure 429 -> fails over cleanly to $0 Edge-TTS with studio_quota_exhausted
+            async def _fail_az(**kw):
+                raise self.tts_engine.CloudProviderFailover("azure-f0", "Azure cap reached", status_code=429)
+
+            with (
+                patch.object(self.tts_engine, "synthesize_google_chirp3_hd", side_effect=_fail_g),
+                patch.object(self.tts_engine, "synthesize_azure_f0", side_effect=_fail_az),
+                patch("backend.tts_engine.edge_tts.Communicate", _RecEdge),
+            ):
+                r_fb2 = client.post(
+                    "/api/recite",
+                    json={"script": "दिल की बात", "engine_mode": "auto", "studio_voice_id": "hi-IN-Chirp3-HD-Charon", "soundscape_id": "none", "add_ambient": False},
+                )
+            self.assertEqual(r_fb2.status_code, 200, r_fb2.text)
+            b_fb2 = r_fb2.json()
+            self.assertEqual(b_fb2["engine_used"], "edge-tts")
+            self.assertTrue(b_fb2["studio_quota_exhausted"])
+            self.assertGreaterEqual(len(recorded_edge), 1)
+
+            # 3) Reverse direction: Azure primary 503 -> fails over cleanly to partner Google Chirp 3: HD
+            async def _fail_az_503(**kw):
+                raise self.tts_engine.CloudProviderFailover("azure-f0", "Azure temporarily down", status_code=503)
+
+            async def _ok_chirp_fb(**kw):
+                return _tone(320), [], "hi-IN-Chirp3-HD-Charon"
+
+            with (
+                patch.object(self.tts_engine, "synthesize_azure_f0", side_effect=_fail_az_503),
+                patch.object(self.tts_engine, "synthesize_google_chirp3_hd", side_effect=_ok_chirp_fb),
+            ):
+                r_fb3 = client.post(
+                    "/api/recite",
+                    json={"script": "दिल की बात", "engine_mode": "auto", "studio_voice_id": "hi-IN-ArjunNeural", "soundscape_id": "none", "add_ambient": False},
+                )
+            self.assertEqual(r_fb3.status_code, 200, r_fb3.text)
+            b_fb3 = r_fb3.json()
+            self.assertEqual(b_fb3["engine_used"], "chirp3_hd")
+            self.assertIn("Azure temporarily down", b_fb3.get("studio_fallback_reason") or "")
+
+    def test_31_manual_mode_determinism_never_hijacked_by_cached_chirp_master(self):
+        """Phase 4.4: Even with Chirp R2 master cached for exact text, engine_mode='manual' runs $0 Edge-TTS + R2 skills."""
+        r2_store: dict[str, bytes] = {}
+        edge_spoken: list[str] = []
+
+        mp3_buf = io.BytesIO()
+        _tone(240).export(mp3_buf, format="mp3")
+        mp3_bytes = mp3_buf.getvalue()
+
+        class _RecManualEdge:
+            def __init__(self, text, voice, rate="+0%", pitch="+0Hz", volume="+0%"):
+                edge_spoken.append(text)
+            async def stream(self):
+                yield {"type": "audio", "data": mp3_bytes}
+
+        async def _fake_chirp(**kw):
+            return _tone(360), [], "hi-IN-Chirp3-HD-Orus"
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            out_dir = Path(td) / "out"
+            out_dir.mkdir()
+            owner = self._owner_session()
+
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.app_main, "require_owner", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=owner))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=True))
+            stack.enter_context(patch("backend.services.r2_storage.upload_media_bytes", side_effect=lambda b, key="", content_type="": r2_store.__setitem__(key, bytes(b)) or {"key": key, "public_https_ready": True, "url": f"https://cdn.example/{key}"}))
+            stack.enter_context(patch("backend.services.r2_storage.download_media_bytes_by_key", side_effect=lambda key, **kw: r2_store[key] if key in r2_store else (_ for _ in ()).throw(FileNotFoundError(key))))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_put_bytes", side_effect=lambda k, b, content_type="": r2_store.__setitem__(k, bytes(b)) or {"key": k, "url": f"https://cdn.example/{k}", "public_https_ready": True}))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_get_bytes", side_effect=lambda k: r2_store.get(k)))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_put_json", side_effect=lambda k, o: r2_store.__setitem__(k, json.dumps(o).encode("utf-8")) or True))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_get_json", side_effect=lambda k: json.loads(r2_store[k].decode("utf-8")) if k in r2_store else None))
+            stack.enter_context(patch.object(self.tts_engine, "synthesize_google_chirp3_hd", side_effect=_fake_chirp))
+
+            # Seed an Owner R2 word override + cache a Chirp 3: HD master for the exact text
+            self.pron_store.save_store_entry(word="शाम", locale="hi-IN", respelling="शाऽम")
+            client = TestClient(self.app_main.app)
+            text_val = "महफ़िल में शाम सजी है"
+            pol = client.post(
+                "/api/recite",
+                json={"script": text_val, "voice": "hi-IN-MadhurNeural", "engine_override": "chirp3_hd", "soundscape_id": "none", "add_ambient": False},
+            )
+            self.assertEqual(pol.status_code, 200, pol.text)
+            self.assertEqual(pol.json()["engine_used"], "chirp3_hd")
+
+            # Now invoke Manual mode -> MUST NOT hijack with cached Chirp master; runs Edge-TTS + R2 Skills!
+            with patch("backend.tts_engine.edge_tts.Communicate", _RecManualEdge):
+                man = client.post(
+                    "/api/recite",
+                    json={"script": text_val, "voice": "hi-IN-MadhurNeural", "engine_mode": "manual", "pacing_preset_id": "ghazal_classic", "soundscape_id": "none", "add_ambient": False},
+                )
+            self.assertEqual(man.status_code, 200, man.text)
+            bm = man.json()
+            self.assertEqual(bm["engine_mode_used"], "manual")
+            self.assertEqual(bm["engine_used"], "edge-tts")
+            self.assertEqual(bm["chars_billed"], 0)
+            self.assertIn("शाऽम", " ".join(edge_spoken))
+            self.assertIn("मेहफ़िल", " ".join(edge_spoken))
+            self.assertIn("720+ Pack", bm.get("r2_skills_summary", ""))
+
+            # Omitting engine_mode completely also defaults cleanly to deterministic Manual Edge-TTS
+            edge_spoken.clear()
+            with patch("backend.tts_engine.edge_tts.Communicate", _RecManualEdge):
+                man_def = client.post(
+                    "/api/recite",
+                    json={"script": text_val, "voice": "hi-IN-MadhurNeural", "bypass_cache": True, "soundscape_id": "none", "add_ambient": False},
+                )
+            self.assertEqual(man_def.status_code, 200, man_def.text)
+            self.assertEqual(man_def.json()["engine_mode_used"], "manual")
+            self.assertEqual(man_def.json()["engine_used"], "edge-tts")
+            self.assertGreaterEqual(len(edge_spoken), 1)
+
+    def test_32_non_owner_strict_isolation_and_vault_lock(self):
+        """Phase 4.5: Non-owner never invokes Auto/Chirp/Azure, never decrypts Owner Vault, and gets Manual-locked catalog."""
+        viewer = {"profile_id": "viewer_99", "instagram_id": "viewer_ig_99", "handle": "viewer", "display_name": "Viewer"}
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            out_dir = Path(td) / "out"
+            out_dir.mkdir()
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_only"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=viewer))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=viewer))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            vault_spy = stack.enter_context(patch("backend.services.owner_settings_vault.get_runtime_tts_config", side_effect=AssertionError("Non-owner must NEVER touch Owner Vault!")))
+            g_spy = stack.enter_context(patch.object(self.tts_engine, "synthesize_google_chirp3_hd", side_effect=AssertionError("Google Chirp must never run for non-owner!")))
+            a_spy = stack.enter_context(patch.object(self.tts_engine, "synthesize_azure_f0", side_effect=AssertionError("Azure F0 must never run for non-owner!")))
+            _ = (vault_spy, g_spy, a_spy)
+
+            client = TestClient(self.app_main.app)
+            cat_nv = client.get("/api/studio/voices")
+            self.assertEqual(cat_nv.status_code, 200, cat_nv.text)
+            c_body = cat_nv.json()
+            self.assertFalse(c_body["can_use_auto_mode"])
+            self.assertFalse(c_body["chirp_available"])
+            self.assertFalse(c_body["azure_available"])
+            self.assertFalse(c_body["auto_ready"])
+
+            for bad_payload in (
+                {"script": "दिल की बात", "engine_mode": "auto"},
+                {"script": "दिल की बात", "engine_mode": "auto", "studio_voice_id": "hi-IN-Chirp3-HD-Charon"},
+                {"script": "दिल की बात", "studio_voice_id": "hi-IN-ArjunNeural"},
+            ):
+                r403 = client.post("/api/recite", json=bad_payload)
+                self.assertEqual(r403.status_code, 403, f"Expected 403 for {bad_payload}")
+
+    def test_33_studio_voices_catalog_validation_and_ui_switch_contract(self):
+        """Phase 4.6: Owner /api/studio/voices lists catalog safely; invalid studio_voice_id gives 400; UI DOM IDs valid."""
+        from html.parser import HTMLParser
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            owner = self._owner_session()
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=owner))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            stack.enter_context(patch("backend.quota_guard.is_provider_configured", side_effect=lambda p, **kw: p in ("google", "azure")))
+
+            client = TestClient(self.app_main.app)
+            r_cat = client.get("/api/studio/voices")
+            self.assertEqual(r_cat.status_code, 200, r_cat.text)
+            cb = r_cat.json()
+            self.assertTrue(cb["can_use_auto_mode"])
+            self.assertTrue(cb["chirp_available"])
+            self.assertTrue(cb["azure_available"])
+            self.assertTrue(cb["auto_ready"])
+            ids = {v["id"] for v in cb["voices"]}
+            for req_id in ("hi-IN-Chirp3-HD-Charon", "hi-IN-Chirp3-HD-Aoede", "ur-IN-Chirp3-HD-Orus", "en-IN-Chirp3-HD-Enceladus", "hi-IN-ArjunNeural", "ur-PK-AsadNeural", "en-IN-NeerjaNeural"):
+                self.assertIn(req_id, ids)
+            self.assertNotIn("key", json.dumps(cb).lower().replace("keyboard", ""))
+
+            r_bad = client.post(
+                "/api/recite",
+                json={"script": "दिल की बात", "engine_mode": "auto", "studio_voice_id": "invalid-voice-xyz"},
+            )
+            self.assertEqual(r_bad.status_code, 400, r_bad.text)
+
+        root_dir = Path(__file__).resolve().parent.parent
+        html_text = (root_dir / "static" / "index.html").read_text(encoding="utf-8")
+        seen_ids: set[str] = set()
+        dups: list[str] = []
+
+        class _IdChk(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                for k, v in attrs:
+                    if k == "id" and v:
+                        if v in seen_ids:
+                            dups.append(v)
+                        seen_ids.add(v)
+
+        _IdChk().feed(html_text)
+        self.assertEqual(dups, [], f"Duplicate HTML IDs found: {dups}")
+        for req_dom_id in (
+            "engineModeToggle",
+            "engineModeAutoBtn",
+            "engineModeManualBtn",
+            "studioVoiceSection",
+            "studioVoiceSelect",
+            "studioAutoTuneBadge",
+            "manualEdgeControlsWrap",
+            "manualR2SkillsBadge",
+            "inspectorEngineModeBadge",
+            "inspectorTuningSummaryBadge",
+            "inspectorR2SkillsBadge",
+        ):
+            self.assertIn(req_dom_id, seen_ids)
 
 
 if __name__ == "__main__":

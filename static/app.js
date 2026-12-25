@@ -2577,6 +2577,9 @@ function updateHinglishTargetUI() {
   }
 
   syncSplitEditorTypography();
+  if (typeof populateStudioVoiceSelect === "function") {
+    populateStudioVoiceSelect();
+  }
   if (window.MehfilCrossSync && typeof window.MehfilCrossSync.onScriptModeChanged === "function") {
     window.MehfilCrossSync.onScriptModeChanged(target);
   }
@@ -3887,6 +3890,8 @@ function _computeActiveAudioFingerprint({
   poemOverrides,
   pacingPresetId,
   contentMode = "",
+  engineMode = "",
+  studioVoiceId = "",
 }) {
   const ovNorm = Array.isArray(poemOverrides)
     ? poemOverrides.map((o) => ({
@@ -3914,6 +3919,8 @@ function _computeActiveAudioFingerprint({
     poemOverrides: ovNorm,
     pacingPresetId: String(pacingPresetId || "auto").trim(),
     contentMode: String(contentMode || "").trim(),
+    engineMode: String(engineMode || "").trim(),
+    studioVoiceId: String(studioVoiceId || "").trim(),
   });
 }
 
@@ -4133,6 +4140,8 @@ async function generateSpeech(bypassCache = false, opts = {}) {
     const poemOvList = window.getMehfilPoemOverridesList();
     const pacingPresetId = getSelectedPacingPresetId();
     const contentModeSel = getSelectedContentFormatMode();
+    const engineModeSel = engineOverride ? "auto" : getEngineMode();
+    const studioVoiceSel = engineModeSel === "auto" ? getSelectedStudioVoiceId() : "";
     const fp = _computeActiveAudioFingerprint({
       text: scriptToRecite,
       voice,
@@ -4147,6 +4156,8 @@ async function generateSpeech(bypassCache = false, opts = {}) {
       poemOverrides: poemOvList,
       pacingPresetId,
       contentMode: contentModeSel,
+      engineMode: engineModeSel,
+      studioVoiceId: engineOverride ? "" : studioVoiceSel,
     });
 
     // Zero-re-synthesis reuse if exact valid active audio already matches (unless forcing bypass or Studio polish)
@@ -4166,6 +4177,8 @@ async function generateSpeech(bypassCache = false, opts = {}) {
     const payload = {
       script: scriptToRecite,
       voice: voice,
+      engine_mode: engineModeSel,
+      studio_voice_id: engineModeSel === "auto" ? (studioVoiceSel || "smart_auto") : undefined,
       engine_override: engineOverride || undefined,
       emotion: "neutral",
       emotion_intensity: "balanced",
@@ -4379,6 +4392,8 @@ async function sampleRecitation() {
     const poemOvList = window.getMehfilPoemOverridesList();
     const pacingPresetId = getSelectedPacingPresetId();
     const contentModeSel = getSelectedContentFormatMode();
+    const engineModeSel = getEngineMode();
+    const studioVoiceSel = engineModeSel === "auto" ? getSelectedStudioVoiceId() : "";
     const fp = _computeActiveAudioFingerprint({
       text: scriptToRecite,
       voice,
@@ -4393,12 +4408,15 @@ async function sampleRecitation() {
       poemOverrides: poemOvList,
       pacingPresetId,
       contentMode: contentModeSel,
+      engineMode: engineModeSel,
+      studioVoiceId: studioVoiceSel,
     });
 
-    // Smart Polished-Voice Reuse: play matching Studio AI polish directly with 0 re-synthesis/quota
+    // Smart Polished-Voice Reuse: play matching Studio AI audio ONLY in Auto mode (never hijack Manual Edge-TTS!)
     const active = window.__mehfilActiveAudio;
     if (
-      active
+      engineModeSel === "auto"
+      && active
       && active.fingerprint === fp
       && active.playableSrc
       && (String(active.engineUsed || "").toLowerCase().includes("chirp") || String(active.engineUsed || "").toLowerCase().includes("azure"))
@@ -4422,6 +4440,8 @@ async function sampleRecitation() {
     const payload = {
       script: scriptToRecite,
       voice: voice,
+      engine_mode: engineModeSel,
+      studio_voice_id: engineModeSel === "auto" ? (studioVoiceSel || "smart_auto") : undefined,
       emotion: "neutral",
       emotion_intensity: "balanced",
       speed: speed,
@@ -5963,14 +5983,231 @@ function setContentFormatMode(mode) {
   const next = (mode === "poem" || mode === "story") ? mode : "auto";
   window.mehfilContentFormatMode = next;
   const wrap = document.getElementById("contentModeToggle");
-  if (!wrap) return;
-  wrap.querySelectorAll("[data-content-mode]").forEach((btn) => {
-    const active = btn.getAttribute("data-content-mode") === next;
-    btn.setAttribute("aria-checked", active ? "true" : "false");
-    btn.classList.toggle("is-active", active);
-  });
+  if (wrap) {
+    wrap.querySelectorAll("[data-content-mode]").forEach((btn) => {
+      const active = btn.getAttribute("data-content-mode") === next;
+      btn.setAttribute("aria-checked", active ? "true" : "false");
+      btn.classList.toggle("is-active", active);
+    });
+  }
+  if (typeof updateStudioAutoTuneBadge === "function") {
+    updateStudioAutoTuneBadge();
+  }
 }
 window.setContentFormatMode = setContentFormatMode;
+
+let _mehfilEngineMode = "manual";
+let _mehfilStudioCatalog = {
+  voices: [],
+  chirp_available: false,
+  azure_available: false,
+  can_use_auto_mode: false,
+  auto_ready: false,
+  loaded: false,
+};
+let _mehfilStudioVoiceId = (() => {
+  try {
+    return String(localStorage.getItem("mehfil_studio_voice_id") || "smart_auto").trim() || "smart_auto";
+  } catch {
+    return "smart_auto";
+  }
+})();
+
+function getEngineMode() {
+  return (_mehfilEngineMode === "auto" && Boolean(window.MehfilAuthState?.isOwner)) ? "auto" : "manual";
+}
+window.getEngineMode = getEngineMode;
+
+function getSelectedStudioVoiceId() {
+  if (getEngineMode() !== "auto") return "";
+  const sel = document.getElementById("studioVoiceSelect");
+  return String(_mehfilStudioVoiceId || (sel && sel.value) || "smart_auto").trim() || "smart_auto";
+}
+window.getSelectedStudioVoiceId = getSelectedStudioVoiceId;
+
+function _detectActiveStudioLanguage() {
+  const scr = (typeof detectActiveReciteScript === "function" ? detectActiveReciteScript() : "") || "";
+  const sLow = String(scr).toLowerCase();
+  if (sLow === "urdu") return "ur";
+  if (sLow === "hinglish" || sLow === "english") return "en";
+  if (sLow === "hindi") return "hi";
+  const vSel = String(selectedVoiceId || document.getElementById("voiceQuickSelect")?.value || "").toLowerCase();
+  if (vSel.startsWith("ur-") || vSel.includes("kabir")) return "ur";
+  if (vSel.startsWith("en-")) return "en";
+  return "hi";
+}
+
+function updateStudioAutoTuneBadge() {
+  const engEl = document.getElementById("studioAutoTuneEngine");
+  const sumEl = document.getElementById("studioAutoTuneSummary");
+  const pillEl = document.getElementById("studioVoiceFormatPill");
+  const fmtSel = getSelectedContentFormatMode();
+  const fmtKey = fmtSel === "story" ? "story" : "poem";
+  const fmtTitle = fmtSel === "story" ? "Story Auto-Tune" : (fmtSel === "poem" ? "Poem Auto-Tune" : "Auto-Detect Cadence");
+  if (pillEl) pillEl.textContent = fmtTitle;
+  const voiceId = getSelectedStudioVoiceId() || "smart_auto";
+  const list = Array.isArray(_mehfilStudioCatalog.voices) ? _mehfilStudioCatalog.voices : [];
+  const chosen = list.find((v) => v && v.id === voiceId);
+  if (!engEl || !sumEl) return;
+  if (!chosen || voiceId === "smart_auto") {
+    const readyEngines = [];
+    if (_mehfilStudioCatalog.chirp_available) readyEngines.push("Chirp 3: HD");
+    if (_mehfilStudioCatalog.azure_available) readyEngines.push("Azure Neural F0");
+    engEl.textContent = readyEngines.length ? `Smart Auto · ${readyEngines.join(" → ")}` : "Smart Auto · Ready (Edge Fallback)";
+    sumEl.textContent = fmtKey === "story"
+      ? "Story Auto-Tune: fluent narrative rate, clean HD mastering & R2 cache first."
+      : "Poem Auto-Tune: calm ghazal cadence, clean HD mastering & R2 cache first.";
+    return;
+  }
+  const tune = chosen[fmtKey] || chosen.poem || {};
+  if (chosen.engine === "google-chirp3-hd") {
+    engEl.textContent = `Google Chirp 3: HD · ${chosen.role_tag || "Studio"}`;
+    const rTxt = tune.rate !== undefined ? Number(tune.rate).toFixed(2) : "0.93";
+    sumEl.textContent = `${fmtKey === "story" ? "Story" : "Poem"} Auto-Tune: rate ${rTxt} · native prosody · clean HD`;
+  } else {
+    engEl.textContent = `Azure Speech F0 · ${chosen.role_tag || "Studio"}`;
+    const empNote = chosen.supports_empathetic ? " · empathetic" : "";
+    sumEl.textContent = `${fmtKey === "story" ? "Story" : "Poem"} Auto-Tune: rate ${tune.ssml_rate || "-4%"} · pitch ${tune.ssml_pitch || "-1%"}${empNote} · clean HD`;
+  }
+}
+
+function populateStudioVoiceSelect() {
+  const sel = document.getElementById("studioVoiceSelect");
+  if (!sel) return;
+  const lang = _detectActiveStudioLanguage();
+  const langLabels = { hi: "Hindi", ur: "Urdu", en: "Hinglish / English" };
+  const langLabel = langLabels[lang] || "Hindi";
+  const prev = _mehfilStudioVoiceId || sel.value || "smart_auto";
+  const allList = Array.isArray(_mehfilStudioCatalog.voices) ? _mehfilStudioCatalog.voices : [];
+  const filtered = allList.filter((v) => String(v?.lang || "hi") === lang);
+  const chirpList = filtered.filter((v) => v.engine === "google-chirp3-hd");
+  const azureList = filtered.filter((v) => v.engine === "azure-f0");
+
+  sel.replaceChildren();
+  const smartOpt = document.createElement("option");
+  smartOpt.value = "smart_auto";
+  smartOpt.textContent = `Smart Auto — Best Studio Voice (${langLabel})`;
+  sel.appendChild(smartOpt);
+
+  const appendGroup = (groupTitle, items) => {
+    if (!items.length) return;
+    const grp = document.createElement("optgroup");
+    grp.label = groupTitle;
+    items.forEach((v) => {
+      const opt = document.createElement("option");
+      opt.value = String(v.id || "");
+      opt.textContent = String(v.label || v.id || "Studio Voice");
+      grp.appendChild(opt);
+    });
+    sel.appendChild(grp);
+  };
+  appendGroup(`Google Chirp 3: HD · ${langLabel}`, chirpList);
+  appendGroup(`Microsoft Azure Neural F0 · ${langLabel}`, azureList);
+
+  const validValues = new Set([...sel.options].map((o) => o.value));
+  _mehfilStudioVoiceId = validValues.has(prev) ? prev : "smart_auto";
+  sel.value = _mehfilStudioVoiceId;
+  try { localStorage.setItem("mehfil_studio_voice_id", _mehfilStudioVoiceId); } catch {}
+  updateStudioAutoTuneBadge();
+}
+
+function onStudioVoiceChange() {
+  const sel = document.getElementById("studioVoiceSelect");
+  _mehfilStudioVoiceId = String(sel?.value || "smart_auto").trim() || "smart_auto";
+  try { localStorage.setItem("mehfil_studio_voice_id", _mehfilStudioVoiceId); } catch {}
+  updateStudioAutoTuneBadge();
+  if (typeof window.invalidateMehfilAudioPreviewCache === "function") {
+    window.invalidateMehfilAudioPreviewCache();
+  }
+}
+window.onStudioVoiceChange = onStudioVoiceChange;
+
+function syncEngineModeUI() {
+  const isOwner = Boolean(window.MehfilAuthState?.isOwner);
+  const effMode = isOwner && _mehfilEngineMode === "auto" ? "auto" : "manual";
+  const autoBtn = document.getElementById("engineModeAutoBtn");
+  const manualBtn = document.getElementById("engineModeManualBtn");
+  const ownerHint = document.getElementById("engineModeOwnerHint");
+  const studioSec = document.getElementById("studioVoiceSection");
+  const manualWrap = document.getElementById("manualEdgeControlsWrap");
+
+  if (autoBtn) {
+    const isA = effMode === "auto";
+    autoBtn.setAttribute("aria-checked", isA ? "true" : "false");
+    autoBtn.tabIndex = isA ? 0 : -1;
+    autoBtn.classList.toggle("is-active", isA);
+    autoBtn.disabled = !isOwner;
+    autoBtn.classList.toggle("is-locked", !isOwner);
+    autoBtn.title = isOwner
+      ? "Auto · Studio AI (Google Chirp 3: HD + Microsoft Azure F0 with optimal tuning)"
+      : "Owner / BYOK required for Studio AI Auto Mode";
+  }
+  if (manualBtn) {
+    const isM = effMode === "manual";
+    manualBtn.setAttribute("aria-checked", isM ? "true" : "false");
+    manualBtn.tabIndex = isM ? 0 : -1;
+    manualBtn.classList.toggle("is-active", isM);
+  }
+  if (ownerHint) ownerHint.classList.toggle("hidden", isOwner);
+  if (studioSec) studioSec.classList.toggle("hidden", effMode !== "auto");
+  if (manualWrap) manualWrap.classList.toggle("hidden", effMode !== "manual");
+  updateStudioAutoTuneBadge();
+}
+
+function setEngineMode(mode, { persist = true, silent = false } = {}) {
+  const next = String(mode || "").trim().toLowerCase() === "auto" ? "auto" : "manual";
+  if (next === "auto" && !window.MehfilAuthState?.isOwner) {
+    _mehfilEngineMode = "manual";
+    syncEngineModeUI();
+    if (!silent) {
+      showFavToast("Studio AI Auto Mode is locked to Owner / BYOK — staying on $0 Edge-TTS Manual Mode", false);
+    }
+    return;
+  }
+  const changed = _mehfilEngineMode !== next;
+  _mehfilEngineMode = next;
+  if (persist) {
+    try { localStorage.setItem("mehfil_engine_mode", next); } catch {}
+  }
+  syncEngineModeUI();
+  if (changed && typeof window.invalidateMehfilAudioPreviewCache === "function") {
+    window.invalidateMehfilAudioPreviewCache();
+  }
+}
+window.setEngineMode = setEngineMode;
+
+async function loadStudioVoicesCatalog({ preserveChoice = true } = {}) {
+  try {
+    const res = await fetch("/api/studio/voices", { credentials: "same-origin", cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => ({}));
+    if (!data || !Array.isArray(data.voices)) return;
+    _mehfilStudioCatalog = {
+      voices: data.voices,
+      chirp_available: Boolean(data.chirp_available),
+      azure_available: Boolean(data.azure_available),
+      can_use_auto_mode: Boolean(data.can_use_auto_mode),
+      auto_ready: Boolean(data.auto_ready),
+      loaded: true,
+    };
+    const isOwnerNow = Boolean(data.can_use_auto_mode && window.MehfilAuthState?.isOwner);
+    let targetMode = "manual";
+    if (isOwnerNow) {
+      let saved = "";
+      try { saved = String(localStorage.getItem("mehfil_engine_mode") || "").trim().toLowerCase(); } catch {}
+      if (preserveChoice && (saved === "auto" || saved === "manual")) {
+        targetMode = saved;
+      } else {
+        targetMode = _mehfilStudioCatalog.auto_ready ? "auto" : "manual";
+      }
+    }
+    _mehfilEngineMode = targetMode;
+    populateStudioVoiceSelect();
+    syncEngineModeUI();
+  } catch {
+    syncEngineModeUI();
+  }
+}
 
 function _updateDetectedFormatBadge(detectedFmt, reqMode = "") {
   const el = document.getElementById("detectedFormatBadge");
@@ -6022,6 +6259,11 @@ function renderOwnerSpokenInspector(data, isOwner) {
   }
   const engBadge = document.getElementById("inspectorEngineBadge");
   if (engBadge) engBadge.textContent = `Engine: ${engLabel}`;
+  const engModeUsed = String(data.engine_mode_used || (isChirp || rawEng.includes("azure") ? "auto" : "manual")).toLowerCase();
+  const modeBadge = document.getElementById("inspectorEngineModeBadge");
+  if (modeBadge) {
+    modeBadge.textContent = engModeUsed === "auto" ? "Mode: Auto (Studio AI)" : "Mode: Manual ($0 Edge-TTS + R2)";
+  }
   const cacheBadge = document.getElementById("inspectorCacheBadge");
   if (cacheBadge) cacheBadge.textContent = `Cache: ${cacheLabel}`;
   const lexBadge = document.getElementById("inspectorLexHashBadge");
@@ -6048,28 +6290,44 @@ function renderOwnerSpokenInspector(data, isOwner) {
   if (fmtBadge) fmtBadge.textContent = `Format: ${detectedFmt === "story" ? "Story" : "Poem"}`;
   const packBadge = document.getElementById("inspectorPackBadge");
   if (packBadge) packBadge.textContent = `Pack: ${packCount} rules`;
-  const dspMode = String(data.dsp_mode || meta.dsp_mode || (isChirp ? "clean_hd_normalize_only" : "edge_dsp"));
+  const isStudioEng = isChirp || rawEng.includes("azure");
+  const dspMode = String(data.dsp_mode || meta.dsp_mode || (isStudioEng ? "clean_hd_normalize_only" : "edge_dsp"));
   const dspBadge = document.getElementById("inspectorDspModeBadge");
   if (dspBadge) dspBadge.textContent = `DSP: ${dspMode}`;
-  const chirpVoice = String(data.chirp_voice || meta.chirp_voice || meta.cloud_voice_id || "").trim();
+  const studioVoice = String(
+    data.studio_voice_selected || data.chirp_voice || data.azure_voice || meta.chirp_voice || meta.azure_voice || meta.cloud_voice_id || ""
+  ).trim();
   const chirpVoiceBadge = document.getElementById("inspectorChirpVoiceBadge");
   if (chirpVoiceBadge) {
-    chirpVoiceBadge.textContent = chirpVoice ? `Voice: ${chirpVoice}` : "Voice: —";
-    chirpVoiceBadge.classList.toggle("hidden", !isChirp || !chirpVoice);
+    chirpVoiceBadge.textContent = studioVoice ? `Voice: ${studioVoice}` : "Voice: —";
+    chirpVoiceBadge.classList.toggle("hidden", !isStudioEng || !studioVoice);
   }
   const spRateRaw = data.speaking_rate ?? meta.speaking_rate;
   const spRateBadge = document.getElementById("inspectorSpeakingRateBadge");
   if (spRateBadge) {
-    const showRate = isChirp && spRateRaw !== undefined && spRateRaw !== null;
+    const showRate = isStudioEng && spRateRaw !== undefined && spRateRaw !== null;
     spRateBadge.textContent = showRate ? `Rate: ${Number(spRateRaw).toFixed(2)}x` : "Rate: —";
     spRateBadge.classList.toggle("hidden", !showRate);
   }
   const chunkRaw = data.chunk_count ?? meta.chunk_count;
   const chunkBadge = document.getElementById("inspectorChunkCountBadge");
   if (chunkBadge) {
-    const showChunk = isChirp && chunkRaw !== undefined && chunkRaw !== null;
+    const showChunk = isStudioEng && chunkRaw !== undefined && chunkRaw !== null;
     chunkBadge.textContent = showChunk ? `Chunks: ${Number(chunkRaw)}` : "Chunks: 1";
     chunkBadge.classList.toggle("hidden", !showChunk);
+  }
+  const tuningSummary = String(data.tuning_summary || meta.tuning_summary || "").trim();
+  const tuningBadge = document.getElementById("inspectorTuningSummaryBadge");
+  if (tuningBadge) {
+    tuningBadge.textContent = tuningSummary || "";
+    tuningBadge.classList.toggle("hidden", !tuningSummary);
+  }
+  const r2SkillsSummary = String(data.r2_skills_summary || "").trim();
+  const r2SkillsBadge = document.getElementById("inspectorR2SkillsBadge");
+  if (r2SkillsBadge) {
+    const showR2Skills = engModeUsed === "manual" && Boolean(r2SkillsSummary);
+    r2SkillsBadge.textContent = showR2Skills ? `Skills: ${r2SkillsSummary}` : "";
+    r2SkillsBadge.classList.toggle("hidden", !showR2Skills);
   }
   const quotaWrap = document.getElementById("inspectorQuotaWrap");
   const quotaGrid = document.getElementById("inspectorQuotaMeter");
@@ -7529,12 +7787,42 @@ async function saveOwnerSettings() {
 
 document.addEventListener("mehfil:authchange", (e) => {
   syncOwnerControlsVisibility(e?.detail || null);
+  loadStudioVoicesCatalog({ preserveChoice: true });
+});
+
+document.addEventListener("mehfil:voicechange", () => {
+  if (_mehfilStudioCatalog.loaded && typeof populateStudioVoiceSelect === "function") {
+    populateStudioVoiceSelect();
+  }
 });
 
 document.addEventListener("DOMContentLoaded", () => {
   syncOwnerControlsVisibility(window.MehfilAuthState || null);
+  syncEngineModeUI();
+  loadStudioVoicesCatalog({ preserveChoice: true });
   refreshPacingPresets();
   renderPoemOverridesStatus();
+  const engineToggleWrap = document.getElementById("engineModeToggle");
+  if (engineToggleWrap) {
+    engineToggleWrap.addEventListener("keydown", (evt) => {
+      const radios = [...engineToggleWrap.querySelectorAll('[role="radio"]')];
+      const idx = radios.indexOf(evt.target);
+      if (idx === -1) return;
+      let nextIdx = -1;
+      if (evt.key === "ArrowRight" || evt.key === "ArrowDown") nextIdx = (idx + 1) % radios.length;
+      else if (evt.key === "ArrowLeft" || evt.key === "ArrowUp") nextIdx = (idx - 1 + radios.length) % radios.length;
+      else if (evt.key === "Home") nextIdx = 0;
+      else if (evt.key === "End") nextIdx = radios.length - 1;
+      if (nextIdx >= 0) {
+        evt.preventDefault();
+        const nextBtn = radios[nextIdx];
+        if (!nextBtn.disabled) {
+          setEngineMode(nextBtn.getAttribute("data-engine-mode") || "manual");
+          nextBtn.focus();
+        }
+      }
+    });
+  }
   const modeWrap = document.getElementById("contentModeToggle");
   if (modeWrap) {
     modeWrap.addEventListener("keydown", (evt) => {

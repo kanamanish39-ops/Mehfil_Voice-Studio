@@ -166,6 +166,7 @@ _FAVICON_SVG = (
 _USER_SCOPED_API_PREFIXES = (
     "/api/auth/",
     "/api/owner/",
+    "/api/studio/",
     "/api/user/",
     "/api/rewrite/",
     "/api/dictionary/",
@@ -344,6 +345,8 @@ class SynthesizeRequest(BaseModel):
     voice: Optional[str] = "hi-IN-MadhurNeural"
     engine: Optional[str] = "edge_tts"
     engine_override: Optional[str] = None
+    engine_mode: Optional[str] = "manual"
+    studio_voice_id: Optional[str] = None
     emotion: Optional[str] = "neutral"
     emotion_intensity: Optional[str] = "balanced"
     reciter_style: Optional[str] = None
@@ -799,6 +802,39 @@ async def api_get_voices(request: Request):
         "last_updated": catalog.get("last_updated"),
         "total_count": len(voices),
         "voices": voices,
+    }
+
+
+@app.get("/api/studio/voices")
+async def api_get_studio_voices(request: Request):
+    """Returns the curated Auto-mode Studio AI voice catalog and Owner-scoped engine availability booleans."""
+    from backend.quota_guard import is_provider_configured
+    from backend.services.auth_guard import is_owner_user
+    from backend.voice_registry import list_studio_voices_catalog
+
+    sess = await asyncio.to_thread(
+        get_session,
+        request,
+        allow_yt_session=True,
+        allow_local_fallback=not is_production_auth_enforced(),
+    )
+    caller_is_owner = bool(is_owner_user(sess))
+    if caller_is_owner:
+        chirp_available, azure_available = await asyncio.gather(
+            asyncio.to_thread(is_provider_configured, "google"),
+            asyncio.to_thread(is_provider_configured, "azure"),
+        )
+    else:
+        chirp_available = False
+        azure_available = False
+
+    return {
+        "success": True,
+        "voices": list_studio_voices_catalog(),
+        "chirp_available": bool(chirp_available),
+        "azure_available": bool(azure_available),
+        "can_use_auto_mode": caller_is_owner,
+        "auto_ready": bool(caller_is_owner and (chirp_available or azure_available)),
     }
 
 
@@ -1340,7 +1376,7 @@ def _compute_spoken_inspector_fields(
     raw_events: List[Dict[str, str]] = []
 
     def _eval_units(seq_units: List[Dict[str, Any]], eff_vid: str, eff_actor: str, eff_meta: Dict[str, Any], cm: str) -> None:
-        if is_chirp_eng:
+        if is_cloud_paid:
             from backend.pronunciation_store import apply_store_for_provider
             from backend.tts_engine import build_chirp_clean_text
 
@@ -1349,14 +1385,16 @@ def _compute_spoken_inspector_fields(
                 for u in seq_units
                 if u.get("type") == "phrase" and str(u.get("text") or "").strip()
             )
-            chirp_clean = build_chirp_clean_text(clean_src, units=seq_units)
-            if not chirp_clean:
+            cloud_clean = build_chirp_clean_text(clean_src, units=seq_units)
+            if not cloud_clean:
                 return
-            g_loc = str(resolve_cloud_voice_mapping(eff_vid, eff_meta).get("google_language_code") or "hi-IN")
+            prov_key = "google" if is_chirp_eng else "azure"
+            cmap_u = resolve_cloud_voice_mapping(eff_vid, eff_meta)
+            c_loc = str(cmap_u.get("google_language_code" if is_chirp_eng else "locale") or "hi-IN")
             st_res = apply_store_for_provider(
-                chirp_clean,
-                locale=g_loc,
-                provider="google",
+                cloud_clean,
+                locale=c_loc,
+                provider=prov_key,
                 voice_id=eff_vid,
                 lexicon_entries=lexicon_entries,
                 voice_meta=eff_meta,
@@ -1364,38 +1402,8 @@ def _compute_spoken_inspector_fields(
                 poem_overrides=poem_overrides,
                 preserve_clean_text=True,
             )
-            spoken_lines.append(str(st_res.get("plain_text") or chirp_clean))
+            spoken_lines.append(str(st_res.get("plain_text") or cloud_clean))
             for r in st_res.get("applied_rules") or []:
-                src_raw = str(r.get("source") or "base")
-                short_src = (
-                    "poem"
-                    if src_raw == "poem_override"
-                    else ("owner" if ("owner" in src_raw or "learned" in src_raw or "per_voice" in src_raw) else "base")
-                )
-                raw_events.append({
-                    "from": str(r.get("display") or ""),
-                    "to": str(r.get("spoken") or ""),
-                    "source": short_src,
-                })
-            return
-
-        if is_cloud_paid:
-            lines = [str(u.get("text") or "").strip() for u in seq_units if u.get("type") == "phrase" and str(u.get("text") or "").strip()]
-            joined = "\n".join(lines).strip()
-            if not joined:
-                return
-            prep_ln, _ = prepare_professional_reading(joined, eff_meta, protected_terms=protected_terms)
-            spoken_lines.append(prep_ln)
-            pr_res = apply_pronunciation_rules(
-                display_text=prep_ln,
-                voice_id=eff_vid,
-                lexicon_entries=lexicon_entries,
-                provider="plain",
-                include_curated_defaults=False,
-                voice_meta=eff_meta,
-                poem_overrides=poem_overrides,
-            )
-            for r in pr_res.get("applied_rules") or []:
                 src_raw = str(r.get("source") or "base")
                 short_src = (
                     "poem"
@@ -1485,6 +1493,8 @@ async def _build_recitation_payload(
     spoken_text_sent: Optional[str] = None,
     overrides_applied: Optional[List[Dict[str, str]]] = None,
     owner_diagnostics: Optional[Dict[str, Any]] = None,
+    engine_mode_used: str = "manual",
+    poem_overrides_count: int = 0,
 ) -> dict:
     ts_ms = int(time.time() * 1000)
     rt_token = ""
@@ -1504,13 +1514,17 @@ async def _build_recitation_payload(
         "azure-f0" if norm_eng_low in ("azure-f0", "azure", "azure_speech") else "edge-tts"
     )
     chars_billed = 0
-    if (not cache_hit) and engine_used == "chirp3_hd":
+    if (not cache_hit) and engine_used in ("chirp3_hd", "azure-f0"):
         chars_billed = int(playback_meta.get("chars_billed") or 0)
 
     safe_meta = dict(playback_meta or {})
     if not is_owner:
         safe_meta.pop("spoken_text_sent", None)
         safe_meta.pop("overrides_applied", None)
+        safe_meta.pop("tuning_summary", None)
+        safe_meta.pop("studio_fallback_reason", None)
+        safe_meta.pop("ssml_pitch", None)
+        safe_meta.pop("ssml_style", None)
     eff_detected_fmt = str(safe_meta.get("detected_format") or detected_format or "poem")
 
     payload: Dict[str, Any] = {
@@ -1529,6 +1543,7 @@ async def _build_recitation_payload(
         "cache_layer": cache_layer,
         "tts_engine": resolved_engine,
         "engine_used": engine_used,
+        "engine_mode_used": engine_mode_used,
         "chars_billed": chars_billed,
         "lexicon_hash": lexicon_hash,
         "pacing_preset_id": pacing_preset_id or "auto",
@@ -1546,15 +1561,35 @@ async def _build_recitation_payload(
         payload["overrides_applied"] = eff_ov_list
         payload["dsp_mode"] = str(
             safe_meta.get("dsp_mode")
-            or ("clean_hd_normalize_only" if engine_used == "chirp3_hd" else ("azure_dsp" if engine_used == "azure-f0" else "edge_dsp"))
+            or ("clean_hd_normalize_only" if engine_used in ("chirp3_hd", "azure-f0") else "edge_dsp")
         )
-        if engine_used == "chirp3_hd":
-            if safe_meta.get("chirp_voice") or safe_meta.get("actual_voice") or safe_meta.get("cloud_voice_id"):
-                payload["chirp_voice"] = str(safe_meta.get("chirp_voice") or safe_meta.get("actual_voice") or safe_meta.get("cloud_voice_id"))
+        if engine_used in ("chirp3_hd", "azure-f0"):
+            sel_v = str(
+                safe_meta.get("studio_voice_selected")
+                or safe_meta.get("chirp_voice")
+                or safe_meta.get("azure_voice")
+                or safe_meta.get("actual_voice")
+                or safe_meta.get("cloud_voice_id")
+                or ""
+            )
+            if sel_v:
+                payload["studio_voice_selected"] = sel_v
+                if engine_used == "chirp3_hd":
+                    payload["chirp_voice"] = str(safe_meta.get("chirp_voice") or sel_v)
+                else:
+                    payload["azure_voice"] = str(safe_meta.get("azure_voice") or sel_v)
             if safe_meta.get("speaking_rate") is not None:
                 payload["speaking_rate"] = float(safe_meta["speaking_rate"])
+            if safe_meta.get("ssml_pitch") is not None:
+                payload["ssml_pitch"] = str(safe_meta["ssml_pitch"])
+            if safe_meta.get("ssml_style") is not None:
+                payload["ssml_style"] = str(safe_meta["ssml_style"])
             if safe_meta.get("chunk_count") is not None:
                 payload["chunk_count"] = int(safe_meta["chunk_count"])
+            if safe_meta.get("tuning_summary"):
+                payload["tuning_summary"] = str(safe_meta["tuning_summary"])
+        if safe_meta.get("studio_fallback_reason"):
+            payload["studio_fallback_reason"] = str(safe_meta["studio_fallback_reason"])
         diag = owner_diagnostics or {}
         payload["owner_overlay_count"] = int(diag.get("owner_overlay_count") or 0)
         payload["owner_overlay_preview"] = list(diag.get("owner_overlay_preview") or [])
@@ -1569,6 +1604,10 @@ async def _build_recitation_payload(
             except Exception:
                 pack_cnt = 0
         payload["mehfil_pack_count"] = pack_cnt
+        ov_c = int(diag.get("owner_overlay_count") or 0)
+        payload["r2_skills_summary"] = (
+            f"R2 Overlay ({ov_c}) · 720+ Pack ({pack_cnt}) · Pacing ({pacing_preset_id or 'auto'}) · Piece ({int(poem_overrides_count or 0)})"
+        )
         try:
             from backend.quota_guard import get_quota_snapshot_compact
             payload["quota_snapshot"] = get_quota_snapshot_compact(refresh_remote=False)
@@ -1664,14 +1703,22 @@ async def _execute_recitation(
     caller_is_owner = bool(is_owner_user(_caller_sess))
     req_engine_ov = str(req.engine_override or "").strip().lower()
     req_engine_base = str(req.engine or "").strip().lower()
+    req_mode_raw = str(req.engine_mode if req.engine_mode is not None else "manual").strip().lower() or "manual"
+    if req_mode_raw not in ("auto", "manual"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid engine_mode '{req.engine_mode}'. Must be 'auto' or 'manual'.",
+            headers=NO_STORE_HEADERS,
+        )
+    req_studio_vid = str(req.studio_voice_id or "").strip() or None
     explicit_paid_req = (
         req_engine_ov in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3", "azure-f0", "azure", "azure_speech")
         or req_engine_base in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3", "azure-f0", "azure", "azure_speech")
     )
-    if explicit_paid_req and not caller_is_owner:
+    if (explicit_paid_req or req_mode_raw == "auto" or req_studio_vid) and not caller_is_owner:
         raise HTTPException(
             status_code=403,
-            detail="Only authenticated Studio Owners can invoke paid cloud TTS engines.",
+            detail="Only authenticated Studio Owners can invoke Studio AI Auto mode or paid cloud TTS engines.",
             headers=NO_STORE_HEADERS,
         )
 
@@ -1686,30 +1733,85 @@ async def _execute_recitation(
         is_owner=caller_is_owner,
     )
 
+    from backend.pacing_presets import detect_content_format
+    from backend.quota_guard import can_spend, is_provider_configured
     from backend.tts_engine import resolve_active_primary_cloud_engine
-    from backend.voice_registry import resolve_voice_info
+    from backend.voice_registry import resolve_studio_voice_profile, resolve_voice_info
     v_meta_resolved: Optional[Dict[str, Any]] = None
     try:
         v_meta_resolved = resolve_voice_info(unified_voice, extra_voices=extra_custom_voices)
     except Exception:
         v_meta_resolved = None
     active_diag_locale = str((v_meta_resolved or {}).get("locale") or unified_voice or "hi-IN")
+    req_content_mode = str(req.content_mode or "auto").strip().lower()
+    detected_format = detect_content_format(raw_script, requested_mode=req_content_mode)
 
     paid_req_for_router = req_engine_ov or (
         req_engine_base
         if req_engine_base in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3", "azure-f0", "azure", "azure_speech")
         else None
     )
+    studio_profile: Optional[Dict[str, Any]] = None
+    engine_mode_used = "manual"
     if caller_is_owner and paid_req_for_router:
+        engine_mode_used = "auto"
         if paid_req_for_router in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3"):
             active_tts_engine = "google-chirp3-hd"
         else:
             active_tts_engine = "azure-f0"
+        if req_studio_vid and req_studio_vid.lower() not in ("smart_auto", "auto"):
+            try:
+                studio_profile = resolve_studio_voice_profile(
+                    req_studio_vid,
+                    language=str(req.script_mode or active_diag_locale),
+                    content_format=detected_format,
+                    mood=req.emotion or "neutral",
+                    has_chirp_key=True,
+                    has_azure_key=True,
+                    gender_hint=str((v_meta_resolved or {}).get("gender") or ""),
+                )
+                active_tts_engine = str(studio_profile.get("engine") or active_tts_engine)
+            except ValueError as sve:
+                raise HTTPException(status_code=400, detail=str(sve), headers=NO_STORE_HEADERS)
+    elif caller_is_owner and req_mode_raw == "auto":
+        engine_mode_used = "auto"
+        has_chirp_cfg, has_azure_cfg = await asyncio.gather(
+            asyncio.to_thread(is_provider_configured, "google"),
+            asyncio.to_thread(is_provider_configured, "azure"),
+        )
+        eff_chirp_smart = bool(has_chirp_cfg)
+        eff_azure_smart = bool(has_azure_cfg)
+        is_smart_sel = (not req_studio_vid) or req_studio_vid.lower() in ("smart_auto", "auto")
+        if is_smart_sel:
+            if eff_chirp_smart and not await asyncio.to_thread(can_spend, "google", len(raw_script)):
+                eff_chirp_smart = False
+            if eff_azure_smart and not await asyncio.to_thread(can_spend, "azure", len(raw_script)):
+                eff_azure_smart = False
+        s_mode_str = str(req.script_mode or "").strip().lower()
+        studio_lang = (
+            "ur"
+            if (s_mode_str.startswith("ur") or active_diag_locale.lower().startswith("ur"))
+            else ("en" if (s_mode_str in ("hinglish", "english", "en") or active_diag_locale.lower().startswith("en")) else "hi")
+        )
+        try:
+            studio_profile = resolve_studio_voice_profile(
+                req_studio_vid or "smart_auto",
+                language=studio_lang,
+                content_format=detected_format,
+                mood=req.emotion or "neutral",
+                has_chirp_key=eff_chirp_smart if is_smart_sel else True,
+                has_azure_key=eff_azure_smart if is_smart_sel else True,
+                gender_hint=str((v_meta_resolved or {}).get("gender") or ""),
+            )
+        except ValueError as sve:
+            raise HTTPException(status_code=400, detail=str(sve), headers=NO_STORE_HEADERS)
+        active_tts_engine = str(studio_profile.get("engine") or "edge-tts")
     else:
+        engine_mode_used = "manual"
         active_tts_engine = resolve_active_primary_cloud_engine(
             estimated_chars=max(1, len(raw_script)),
-            engine_override=paid_req_for_router,
-            is_owner=caller_is_owner,
+            engine_override=None,
+            is_owner=False,
         )
     runtime_mode = active_tts_engine
 
@@ -1744,9 +1846,6 @@ async def _execute_recitation(
         r["to"] for r in locked_ov_rules if r.get("to")
     ]
 
-    from backend.pacing_presets import detect_content_format
-    req_content_mode = str(req.content_mode or "auto").strip().lower()
-    detected_format = detect_content_format(raw_script, requested_mode=req_content_mode)
     effective_cm_for_units = detected_format if req_content_mode == "auto" else req_content_mode
     units = parse_into_recitation_units(raw_script, is_auto_format=False, content_mode=effective_cm_for_units)
     if not units or not any(u["type"] == "phrase" for u in units):
@@ -1828,6 +1927,8 @@ async def _execute_recitation(
             "pacing_preset_id": eff_pacing_preset_id,
             "poem_overrides": norm_poem_ov or None,
             "dsp_version": dsp_fp,
+            "studio_voice_id": str(studio_profile["voice_id"]) if (studio_profile and active_tts_engine in ("google-chirp3-hd", "azure-f0")) else None,
+            "content_format": detected_format if (engine_mode_used == "auto") else None,
         }
         master_mp3_key, master_meta_key, master_sha = build_audio_cache_key(
             "master",
@@ -1839,7 +1940,8 @@ async def _execute_recitation(
         )
         _, dry_meta_key, dry_sha = build_audio_cache_key("dry_stem", **cache_common)
 
-        # Tier 1: Master Cache lookup (including T8 Owner cross-refresh Studio Master reuse!)
+        # Tier 1: Master Cache lookup
+        # Strict Manual Determinism: NEVER hijack `engine_mode == "manual"` with a cached Chirp/Azure master!
         async def _try_master_hit(mp3_k: str, meta_k: str, sha_v: str):
             if not (mp3_k and meta_k):
                 return None
@@ -1851,27 +1953,54 @@ async def _execute_recitation(
                 return c_mp3, c_meta, sha_v, mp3_k
             return None
 
-        hit_res = None
-        if caller_is_owner and not paid_req_for_router:
+        hit_res = await _try_master_hit(master_mp3_key, master_meta_key, master_sha)
+        if hit_res is None and caller_is_owner and engine_mode_used == "auto" and not paid_req_for_router:
+            # In Auto mode (e.g. after Polish or refresh), reuse any cached Studio master for this voice+format
             for studio_eng in ("google-chirp3-hd", "azure-f0"):
-                st_common = {**cache_common, "engine": studio_eng, "tts_engine": studio_eng, "runtime_mode": studio_eng}
-                s_mp3_k, s_meta_k, s_sha = build_audio_cache_key(
-                    "master",
-                    soundscape_id=eff_soundscape,
-                    soundscape_volume=eff_vol,
-                    auto_duck=eff_duck,
-                    add_ambient=eff_ambient,
-                    **st_common,
+                cand_sv = (
+                    str(studio_profile.get("voice_id") or "")
+                    if (studio_profile and studio_profile.get("engine") == studio_eng)
+                    else (str(studio_profile.get("fallback_voice_id") or "") if (studio_profile and studio_profile.get("fallback_engine") == studio_eng) else None)
                 )
-                hit_res = await _try_master_hit(s_mp3_k, s_meta_k, s_sha)
+                for try_sv in (([cand_sv, None] if cand_sv else [None])):
+                    for try_cf in (detected_format, None):
+                        st_common = {
+                            **cache_common,
+                            "engine": studio_eng,
+                            "tts_engine": studio_eng,
+                            "runtime_mode": studio_eng,
+                            "studio_voice_id": try_sv,
+                            "content_format": try_cf,
+                        }
+                        s_mp3_k, s_meta_k, s_sha = build_audio_cache_key(
+                            "master",
+                            soundscape_id=eff_soundscape,
+                            soundscape_volume=eff_vol,
+                            auto_duck=eff_duck,
+                            add_ambient=eff_ambient,
+                            **st_common,
+                        )
+                        hit_res = await _try_master_hit(s_mp3_k, s_meta_k, s_sha)
+                        if hit_res is not None:
+                            break
+                    if hit_res is not None:
+                        break
                 if hit_res is not None:
                     break
-        if hit_res is None:
-            hit_res = await _try_master_hit(master_mp3_key, master_meta_key, master_sha)
         if hit_res is None and caller_is_owner and active_tts_engine == "google-chirp3-hd":
-            from backend.quota_guard import can_spend
             if not await asyncio.to_thread(can_spend, "google", len(raw_script)):
-                az_common = {**cache_common, "engine": "azure-f0", "tts_engine": "azure-f0", "runtime_mode": "azure-f0"}
+                fb_az_sv = (
+                    str(studio_profile.get("fallback_voice_id") or "")
+                    if (studio_profile and studio_profile.get("fallback_engine") == "azure-f0")
+                    else None
+                )
+                az_common = {
+                    **cache_common,
+                    "engine": "azure-f0",
+                    "tts_engine": "azure-f0",
+                    "runtime_mode": "azure-f0",
+                    "studio_voice_id": fb_az_sv,
+                }
                 az_mp3_k, az_meta_k, az_sha = build_audio_cache_key(
                     "master",
                     soundscape_id=eff_soundscape,
@@ -1892,6 +2021,7 @@ async def _execute_recitation(
             r2_pub = (os.environ.get("R2_PUBLIC_URL") or "").strip().rstrip("/")
             r2_url = f"{r2_pub}/{hit_mp3_key}" if r2_pub else None
             cached_engine = str(cached_meta["playback_meta"].get("tts_engine") or active_tts_engine)
+            cached_voice_for_insp = str(cached_meta["playback_meta"].get("studio_voice_selected") or cached_meta["playback_meta"].get("cloud_voice_id") or unified_voice)
             if response is not None:
                 response.headers["X-Mehfil-Cache"] = "HIT"
                 response.headers["X-Mehfil-Cache-Layer"] = "r2_master"
@@ -1902,7 +2032,7 @@ async def _execute_recitation(
             if caller_is_owner:
                 insp_spoken, insp_ov = _compute_spoken_inspector_fields(
                     units=units,
-                    voice_id=unified_voice,
+                    voice_id=cached_voice_for_insp,
                     lexicon_entries=merged_lexicon,
                     poem_overrides=norm_poem_ov or None,
                     protected_terms=protected_pron_terms,
@@ -1938,6 +2068,8 @@ async def _execute_recitation(
                 spoken_text_sent=insp_spoken,
                 overrides_applied=insp_ov,
                 owner_diagnostics=owner_diag_hit,
+                engine_mode_used=engine_mode_used,
+                poem_overrides_count=len(norm_poem_ov),
             )
 
     quota_info: Optional[Dict[str, Any]] = None
@@ -2027,6 +2159,7 @@ async def _execute_recitation(
                     engine=active_tts_engine,
                     poem_overrides=norm_poem_ov or None,
                     pacing_preset_id=eff_pacing_preset_id,
+                    studio_profile=studio_profile,
                 )
             else:
                 output_path, duration_sec, file_size, playback_meta = await synthesize_shayari_pipeline(
@@ -2061,6 +2194,7 @@ async def _execute_recitation(
                     include_rhythm_critique=bool(req.include_rhythm_critique),
                     poem_overrides=norm_poem_ov or None,
                     pacing_preset_id=eff_pacing_preset_id,
+                    studio_profile=studio_profile,
                 )
             dry_stem_segment = playback_meta.pop("_dry_stem_segment", None)
 
@@ -2072,7 +2206,18 @@ async def _execute_recitation(
         rendered_engine = str(playback_meta.get("tts_engine") or active_tts_engine or "edge-tts")
         if want_cache and not cache_hit and rendered_engine != active_tts_engine and cache_common:
             # Ensure a transient failover render never poisons a higher-tier engine's cache key
-            cache_common = {**cache_common, "tts_engine": rendered_engine, "runtime_mode": rendered_engine}
+            fb_sv = (
+                str(playback_meta.get("cloud_voice_id") or "")
+                if rendered_engine in ("google-chirp3-hd", "azure-f0")
+                else None
+            )
+            cache_common = {
+                **cache_common,
+                "engine": rendered_engine,
+                "tts_engine": rendered_engine,
+                "runtime_mode": rendered_engine,
+                "studio_voice_id": fb_sv,
+            }
             master_mp3_key, master_meta_key, master_sha = build_audio_cache_key(
                 "master",
                 soundscape_id=eff_soundscape,
@@ -2182,6 +2327,8 @@ async def _execute_recitation(
             spoken_text_sent=insp_spoken_live,
             overrides_applied=insp_ov_live,
             owner_diagnostics=owner_diag_live,
+            engine_mode_used=engine_mode_used,
+            poem_overrides_count=len(norm_poem_ov),
         )
     except ValueError as ve:
         if consumed_tts_quota and creator:
