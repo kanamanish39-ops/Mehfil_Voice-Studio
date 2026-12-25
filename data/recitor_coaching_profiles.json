@@ -9,13 +9,15 @@
         "Crisp Urdu/Persian nuqtas (क़, ख़, ग़, ज़, फ़) with soft un-forced fricatives",
         "Smooth izafat glide (दर्दे दिल, शबे ग़म, तहे दिल) without staccato hyphen pauses",
         "Delicate radif and qaafiya landing with poised matla/maqta gravity",
-        "Restrained contemplative waqfa between Misra-e-Oola lift and Misra-e-Sani resolve"
+        "Restrained contemplative waqfa between Misra-e-Oola lift and Misra-e-Sani resolve",
+        "Emphasize respectful nasals and graceful elongation on classical Urdu vocabulary to preserve traditional mehfil elegance."
       ],
       "talaffuz_focus": [
         "Strict nuqta retention on क़, ख़, ग़, ज़, फ़ (never drop ज़ to ज unless Hindi native)",
         "Halant schwa-drop on Persian/Urdu consonantal codas (वक़्त्, लफ़्ज़, ज़ख़्म, रुख़्सत)",
         "Preserve long aa/oo/ee vowels inside qaafiya syllables",
-        "Ensure precise articulation of Urdu gutturals and nasals without over-exaggerating."
+        "Ensure precise articulation of Urdu gutturals and nasals without over-exaggerating.",
+        "Emphasize precise articulation of Urdu loan words without over-softening native plosives."
       ],
       "waqfa_guidance": "560-720ms Misra pause; 1100-1320ms couplet pause; poise before final radif",
       "avoid_mistakes": [
@@ -103,12 +105,14 @@
         "Crisp forward opening hook energy that commands attention immediately",
         "Natural conversational scene painting with subtle dialogue warmth shifts",
         "Articulate consonant crispness leading to a poised pre-poem invitation",
-        "Vary tempo dynamically to build suspense during narrative peaks."
+        "Vary tempo dynamically to build suspense during narrative peaks.",
+        "Inject theatrical pauses and tonal shifts to heighten dramatic tension in narrative segments."
       ],
       "talaffuz_focus": [
         "Mixed everyday Hindustani register keeping essential ज़/फ़/ख़/क़ clarity",
         "Deliberate 650-750ms beat right before invitation closers (यह कलाम सुनिए।)",
-        "Zero sleepy drag; maintain lively conversational forward momentum"
+        "Zero sleepy drag; maintain lively conversational forward momentum",
+        "Ensure crisp articulation of narrative consonants and distinct pauses during dramatic turns in storytelling."
       ],
       "waqfa_guidance": "280-460ms sentence turns; 650-750ms pre-closer beat; crisp zero-bloat openings",
       "avoid_mistakes": [
