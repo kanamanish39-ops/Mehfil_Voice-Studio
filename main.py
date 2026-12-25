@@ -356,7 +356,7 @@ class SynthesizeRequest(BaseModel):
     pitch_hz: Optional[int] = Field(default=None, ge=-6, le=6)
     tempo: Optional[float] = Field(default=None, ge=0.80, le=1.20)
     pause_scale: Optional[float] = Field(default=1.00, ge=0.55, le=1.80)
-    soundscape_id: Optional[str] = "khamoshi"
+    soundscape_id: Optional[str] = "none"
     soundscape_volume: Optional[float] = Field(default=45.0, ge=0.0, le=100.0)
     auto_duck: Optional[bool] = True
     add_ambient: Optional[bool] = True
@@ -1667,9 +1667,20 @@ async def _build_recitation_payload(
         eff_spoken_sent = str(
             spoken_text_sent if spoken_text_sent is not None else safe_meta.get("spoken_text_sent") or ""
         )
-        eff_ov_list = list(
+        raw_ov_list = list(
             overrides_applied if overrides_applied is not None else safe_meta.get("overrides_applied") or []
         )
+        eff_ov_list: List[Dict[str, str]] = []
+        _seen_payload_ov = set()
+        for ov_item in raw_ov_list:
+            if not isinstance(ov_item, dict):
+                continue
+            _fk = str(ov_item.get("from") or ov_item.get("word") or "")
+            _tk = str(ov_item.get("to") or ov_item.get("spoken") or "")
+            _sk = str(ov_item.get("source") or "base")
+            if (_fk, _tk, _sk) not in _seen_payload_ov and (_fk or _tk):
+                _seen_payload_ov.add((_fk, _tk, _sk))
+                eff_ov_list.append({"from": _fk, "to": _tk, "source": _sk})
         payload["spoken_text_sent"] = eff_spoken_sent
         payload["overrides_applied"] = eff_ov_list
         payload["dsp_mode"] = str(

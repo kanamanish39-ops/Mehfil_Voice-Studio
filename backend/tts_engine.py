@@ -3183,6 +3183,8 @@ async def synthesize_shayari_pipeline(
                     {
                         "word": str(r.get("display") or r.get("word") or ""),
                         "spoken": str(r.get("to") or r.get("spoken") or ""),
+                        "to": str(r.get("to") or r.get("spoken") or ""),
+                        "ipa": str(r.get("ipa") or ""),
                         "source": str(r.get("source") or "base"),
                     }
                     for r in g_rules
@@ -3249,9 +3251,15 @@ async def synthesize_shayari_pipeline(
                 odd_segs = [az_seg]
                 even_segs = []
                 applied_phonetics = [
-                    {"word": r.get("display", ""), "spoken": r.get("spoken", ""), "source": r.get("source", "")}
+                    {
+                        "word": str(r.get("display") or r.get("word") or ""),
+                        "spoken": str(r.get("to") or r.get("spoken") or ""),
+                        "to": str(r.get("to") or r.get("spoken") or ""),
+                        "ipa": str(r.get("ipa") or ""),
+                        "source": str(r.get("source") or "base"),
+                    }
                     for r in az_rules
-                    if r.get("display") or r.get("spoken")
+                    if r.get("display") or r.get("spoken") or r.get("to")
                 ]
                 actual_tts_engine = "azure-f0"
                 cloud_actor_used = az_voice
@@ -3375,15 +3383,23 @@ async def synthesize_shayari_pipeline(
         if not is_az and tel_ref.get("chirp_input_mode"):
             playback_meta["chirp_input_mode"] = str(tel_ref["chirp_input_mode"])
         playback_meta["spoken_text_sent"] = str(tel_ref.get("spoken_text_sent") or chirp_clean_text or "").strip()
-        playback_meta["overrides_applied"] = [
+        raw_ov_cloud = [
             {
                 "from": str(r.get("display") or r.get("word") or ""),
-                "to": str(r.get("spoken") or ""),
+                "to": str(r.get("to") or r.get("spoken") or ""),
                 "source": str(r.get("source") or "base"),
             }
             for r in applied_phonetics
-            if r.get("display") or r.get("word") or r.get("spoken")
+            if r.get("display") or r.get("word") or r.get("spoken") or r.get("to")
         ]
+        seen_cloud_ov = set()
+        dedup_ov_cloud: List[Dict[str, str]] = []
+        for ev in raw_ov_cloud:
+            k_ev = (ev["from"], ev["to"], ev["source"])
+            if k_ev not in seen_cloud_ov and (ev["from"] or ev["to"]):
+                seen_cloud_ov.add(k_ev)
+                dedup_ov_cloud.append(ev)
+        playback_meta["overrides_applied"] = dedup_ov_cloud
 
     # De-duplicate applied phonetics
     seen_words = set()

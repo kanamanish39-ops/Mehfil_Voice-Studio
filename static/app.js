@@ -719,7 +719,7 @@ const DEFAULT_STUDIO_PREFS = Object.freeze({
   voice_id: "hi-IN-SwaraNeural",
   pitch_hz: 0,
   tempo: 0.96,
-  soundscape_id: "khamoshi",
+  soundscape_id: "none",
   soundscape_volume: 45,
   aspect_ratio: "9:16",
 });
@@ -755,7 +755,7 @@ function _resolveFavoriteBgmLabel(bgmId, fallbackLabel = "") {
     const found = SOUNDSCAPES.find(s => s.id === bid);
     if (found) return String(found.title || bid).trim();
   }
-  return String(fallbackLabel || bid || "khamoshi").trim();
+  return String(fallbackLabel || bid || "none").trim();
 }
 
 function _normalizeStudioFavorite(item, idx = 0) {
@@ -1335,7 +1335,7 @@ function initFavoritesManager() {
       }
       const bgmSel = document.getElementById("soundscapeSelect");
       if (bgmSel) {
-        bgmSel.value = mehfil_fav_bgms.length > 0 ? mehfil_fav_bgms[0] : "khamoshi";
+        bgmSel.value = mehfil_fav_bgms.length > 0 ? mehfil_fav_bgms[0] : "none";
       }
     }
   } catch (e) {
@@ -2096,7 +2096,7 @@ function renderSoundscapePills() {
   const container = document.getElementById("soundscapeGridList");
   if (!container) return;
 
-  const currentSelected = document.getElementById("soundscapeSelect") ? document.getElementById("soundscapeSelect").value : "khamoshi";
+  const currentSelected = document.getElementById("soundscapeSelect") ? document.getElementById("soundscapeSelect").value : "none";
 
   // Filter if active: show only favorites + 'none'
   let list = [...SOUNDSCAPES];
@@ -3622,6 +3622,37 @@ async function _playAudioWithFallback(audioEl, fallbackUrl) {
   }
 }
 
+function _resolveDisplayedVoiceName({ data = null, meta = null, fallbackVoiceId = "" } = {}) {
+  const engMode = String(data?.engine_mode_used || getEngineMode() || "manual").trim().toLowerCase();
+  const studioId = String(
+    data?.studio_voice_selected
+    || data?.azure_voice
+    || data?.chirp_voice
+    || meta?.studio_voice_selected
+    || meta?.azure_voice
+    || meta?.chirp_voice
+    || meta?.cloud_voice_id
+    || (engMode === "auto" ? getSelectedStudioVoiceId() : "")
+    || ""
+  ).trim();
+  if (engMode === "auto" && studioId) {
+    const stList = Array.isArray(_mehfilStudioCatalog?.voices) ? _mehfilStudioCatalog.voices : [];
+    const stEntry = stList.find((v) => v && v.id === studioId);
+    if (stEntry && stEntry.label) {
+      return String(stEntry.label).trim();
+    }
+    const rendered = String(meta?.voice_rendered || "").trim();
+    if (rendered && !/madhur/i.test(rendered) && rendered !== fallbackVoiceId) {
+      return rendered.split("—")[0].trim();
+    }
+    return studioId;
+  }
+  const vid = String(fallbackVoiceId || selectedVoiceId || "").trim();
+  const edgeEntry = Array.isArray(allVoices) ? allVoices.find((v) => v.id === vid) : null;
+  const rawName = String(edgeEntry?.name || meta?.voice_rendered || vid).trim();
+  return rawName.split("—")[0].trim() || vid;
+}
+
 function applyRecitationResultToOutputs({
   data,
   scriptToRecite,
@@ -3684,10 +3715,11 @@ function applyRecitationResultToOutputs({
   _syncComposerMiniPlayer();
   const sizeKb = data.file_size_bytes ? (data.file_size_bytes / 1024).toFixed(1) : (meta.file_size_kb || 0);
   if (outputDuration) outputDuration.innerText = `${Number(durVal).toFixed(1)}s • ${sizeKb} KB`;
+  const displayedMetaVoice = _resolveDisplayedVoiceName({ data, meta, fallbackVoiceId: voice });
   if (metaVoice) {
     metaVoice.innerText = isStoryPoem
-      ? `Voice: ${meta.voice_rendered || voice} (Intro Story + Poem)`
-      : `Voice: ${meta.voice_rendered || voice}`;
+      ? `Voice: ${displayedMetaVoice} (Intro Story + Poem)`
+      : `Voice: ${displayedMetaVoice}`;
   }
   if (metaSpeed) metaSpeed.innerText = `⏱️ Tempo: ${Number(meta.tempo ?? meta.speed ?? speed).toFixed(2)}x`;
   const actualPitch = Number(meta.pitch_hz ?? meta.pitch ?? pitch);
@@ -4139,7 +4171,7 @@ async function generateSpeech(bypassCache = false, opts = {}) {
   const emotionIntensity = "balanced";
   const speed = clampTempo(document.getElementById("speedSlider")?.value ?? "0.96");
   const pitch = clampPitchHz(document.getElementById("pitchSlider")?.value ?? "0");
-  const soundscape = document.getElementById("soundscapeSelect")?.value || "khamoshi";
+  const soundscape = document.getElementById("soundscapeSelect")?.value || "none";
   const soundscapeVolume = getSelectedSoundscapeVolume();
   const autoDuck = document.getElementById("autoDuckToggle")?.checked ?? true;
 
@@ -4328,7 +4360,7 @@ async function sampleRecitation() {
   const emotionIntensity = "balanced";
   const speed = clampTempo(document.getElementById("speedSlider")?.value ?? "0.96");
   const pitch = clampPitchHz(document.getElementById("pitchSlider")?.value ?? "0");
-  const soundscape = document.getElementById("soundscapeSelect")?.value || "khamoshi";
+  const soundscape = document.getElementById("soundscapeSelect")?.value || "none";
   const soundscapeVolume = getSelectedSoundscapeVolume();
   const autoDuck = document.getElementById("autoDuckToggle")?.checked ?? true;
 
@@ -4348,8 +4380,11 @@ async function sampleRecitation() {
     const playIcon = document.getElementById("quickSampleIcon");
     const sampleSeek = document.getElementById("quickSampleSeek");
 
-    const voiceName = (allVoices.find(v => v.id === voice)?.name) || voice;
-    const cleanVoiceName = voiceName.split("—")[0].trim();
+    const cleanVoiceName = _resolveDisplayedVoiceName({
+      data,
+      meta: data?.metadata || data?.playback_meta || null,
+      fallbackVoiceId: voice,
+    });
     const isDualSample = Boolean(data.timeline?.dual_voice || introState.enabled);
     if (label) {
       const bgmSummary = soundscape === "none" ? "no bgm" : `${soundscape.replace('_', ' ')} ${soundscapeVolume}%`;
@@ -4395,14 +4430,15 @@ async function sampleRecitation() {
       await _playAudioWithFallback(audio, sampleFallbackUrl);
       if (playIcon) playIcon.innerText = "⏸";
       if (autoPrompt) autoPrompt.classList.add("hidden");
-      showFavToast(
-        reusedChirp
-          ? `Playing Chirp 3: HD polished voice (${cleanVoiceName})`
+      const engKey = String(data?.engine_used || data?.tts_engine || "").toLowerCase();
+      const studioMsg = engKey.includes("azure")
+        ? `Playing Azure F0 voice (${cleanVoiceName})`
+        : (engKey.includes("chirp") || reusedChirp
+          ? `Playing Chirp 3: HD voice (${cleanVoiceName})`
           : (isDualSample
             ? `Reciting combined Story + Poem with ${cleanVoiceName}!`
-            : `Reciting full poem with ${cleanVoiceName}!`),
-        true
-      );
+            : `Reciting full poem with ${cleanVoiceName}!`));
+      showFavToast(studioMsg, true);
     } catch (playErr) {
       if (playIcon) playIcon.innerText = "▶";
       const errName = String(playErr?.name || "");
@@ -6634,7 +6670,6 @@ function renderOwnerSpokenInspector(data, isOwner) {
   const engLabel = isChirp
     ? "Chirp 3: HD • Polished"
     : (rawEng.includes("azure") ? "Azure F0" : "Edge-TTS • Free");
-  const cacheLabel = data.cache_hit ? "HIT" : "MISS";
   const lexShort = String(data.lexicon_hash || "").slice(0, 8) || "—";
   const ovList = Array.isArray(data.overrides_applied)
     ? data.overrides_applied
@@ -6647,37 +6682,38 @@ function renderOwnerSpokenInspector(data, isOwner) {
   const r2Status = String(data.r2_status || "unconfigured");
   const r2Error = data.r2_error ? String(data.r2_error) : "";
   const activeField = String(data.active_locale_field || "spoken_hi");
-  const r2Tag = r2Status === "connected" ? "R2 OK" : (r2Status === "error" ? "R2 ERR" : "R2 OFF");
 
   insp.classList.remove("hidden");
+  const friendlyVoice = _resolveDisplayedVoiceName({ data, meta });
   const metaLine = document.getElementById("inspectorMetaLine");
   if (metaLine) {
-    metaLine.textContent = `${engLabel} · Cache ${cacheLabel} · ${ovList.length} override${ovList.length === 1 ? "" : "s"} · Vault: ${vaultCount} saved (${r2Tag})`;
+    const cacheTag = data.cache_hit ? "Reused cache" : "Fresh audio";
+    metaLine.textContent = `${engLabel}${friendlyVoice ? ` (${friendlyVoice})` : ""} · ${cacheTag} · ${ovList.length} tweak${ovList.length === 1 ? "" : "s"}`;
   }
   const engBadge = document.getElementById("inspectorEngineBadge");
   if (engBadge) engBadge.textContent = `Engine: ${engLabel}`;
   const engModeUsed = String(data.engine_mode_used || (isChirp || rawEng.includes("azure") ? "auto" : "manual")).toLowerCase();
   const modeBadge = document.getElementById("inspectorEngineModeBadge");
   if (modeBadge) {
-    modeBadge.textContent = engModeUsed === "auto" ? "Mode: Auto (Studio AI)" : "Mode: Manual ($0 Edge-TTS + R2)";
+    modeBadge.textContent = engModeUsed === "auto" ? "Mode: Auto (Studio AI)" : "Mode: Manual ($0 Edge-TTS)";
   }
   const cacheBadge = document.getElementById("inspectorCacheBadge");
-  if (cacheBadge) cacheBadge.textContent = `Cache: ${cacheLabel}`;
+  if (cacheBadge) cacheBadge.textContent = data.cache_hit ? "Audio: Reused R2 Cache" : "Audio: Fresh Render";
   const lexBadge = document.getElementById("inspectorLexHashBadge");
-  if (lexBadge) lexBadge.textContent = `Hash: ${lexShort}`;
+  if (lexBadge) lexBadge.textContent = `Sync ID: ${lexShort}`;
   const locBadge = document.getElementById("inspectorLocaleFieldBadge");
-  if (locBadge) locBadge.textContent = `Locale: ${activeField}`;
+  if (locBadge) locBadge.textContent = `Field: ${activeField}`;
   const r2Badge = document.getElementById("inspectorR2Badge");
   if (r2Badge) {
     r2Badge.classList.remove("is-ok", "is-error");
     if (r2Status === "connected") {
       r2Badge.classList.add("is-ok");
-      r2Badge.textContent = "R2: connected";
+      r2Badge.textContent = "Cloud Sync: Connected";
     } else if (r2Status === "error") {
       r2Badge.classList.add("is-error");
-      r2Badge.textContent = r2Error ? `R2: error (${r2Error})` : "R2: error";
+      r2Badge.textContent = r2Error ? `Cloud Sync: Error (${r2Error})` : "Cloud Sync: Error";
     } else {
-      r2Badge.textContent = "R2: unconfigured";
+      r2Badge.textContent = "Cloud Sync: Local";
     }
   }
 
@@ -6686,24 +6722,24 @@ function renderOwnerSpokenInspector(data, isOwner) {
   const fmtBadge = document.getElementById("inspectorFormatBadge");
   if (fmtBadge) fmtBadge.textContent = `Format: ${detectedFmt === "story" ? "Story" : "Poem"}`;
   const packBadge = document.getElementById("inspectorPackBadge");
-  if (packBadge) packBadge.textContent = `Pack: ${packCount} rules`;
+  if (packBadge) packBadge.textContent = `Dictionary: ${packCount} rules`;
   const isStudioEng = isChirp || rawEng.includes("azure");
   const dspMode = String(data.dsp_mode || meta.dsp_mode || (isStudioEng ? "clean_hd_normalize_only" : "edge_dsp"));
   const dspBadge = document.getElementById("inspectorDspModeBadge");
-  if (dspBadge) dspBadge.textContent = `DSP: ${dspMode}`;
+  if (dspBadge) dspBadge.textContent = `Mastering: ${dspMode}`;
   const studioVoice = String(
     data.studio_voice_selected || data.chirp_voice || data.azure_voice || meta.chirp_voice || meta.azure_voice || meta.cloud_voice_id || ""
   ).trim();
   const chirpVoiceBadge = document.getElementById("inspectorChirpVoiceBadge");
   if (chirpVoiceBadge) {
-    chirpVoiceBadge.textContent = studioVoice ? `Voice: ${studioVoice}` : "Voice: —";
+    chirpVoiceBadge.textContent = isStudioEng && friendlyVoice ? `Voice: ${friendlyVoice}` : (studioVoice ? `Voice: ${studioVoice}` : "Voice: —");
     chirpVoiceBadge.classList.toggle("hidden", !isStudioEng || !studioVoice);
   }
   const spRateRaw = data.speaking_rate ?? meta.speaking_rate;
   const spRateBadge = document.getElementById("inspectorSpeakingRateBadge");
   if (spRateBadge) {
     const showRate = isStudioEng && spRateRaw !== undefined && spRateRaw !== null;
-    spRateBadge.textContent = showRate ? `Rate: ${Number(spRateRaw).toFixed(2)}x` : "Rate: —";
+    spRateBadge.textContent = showRate ? `Speed: ${Number(spRateRaw).toFixed(2)}x` : "Speed: —";
     spRateBadge.classList.toggle("hidden", !showRate);
   }
   const chunkRaw = data.chunk_count ?? meta.chunk_count;
@@ -6752,8 +6788,8 @@ function renderOwnerSpokenInspector(data, isOwner) {
       const totalCnt = Number(sb.total_verified_words || (baseCnt + autoCnt + vaultCnt));
       const capCnt = Number(sb.target_cap || 2000);
       const pacingCnt = Number(sb.learned_pacing_count || 0);
-      const r2AudioTag = sb.r2_audio_cached ? " · R2 Audio Cached" : "";
-      sbSum.textContent = `4-Asset Bank: ${baseCnt} Base · +${autoCnt} Auto-Learned · ${vaultCnt} Vault (Total: ${totalCnt}/${capCnt}) · ${pacingCnt} Learned Pacing${r2AudioTag}`;
+      const r2AudioTag = sb.r2_audio_cached ? " · Audio saved to cloud" : "";
+      sbSum.textContent = `${baseCnt} built-in · +${autoCnt} auto-learned · ${vaultCnt} saved (${totalCnt}/${capCnt}) · ${pacingCnt} pacing presets${r2AudioTag}`;
       sbWrap.classList.remove("hidden");
       if (nlWrap) {
         nlWrap.replaceChildren();
@@ -6837,10 +6873,10 @@ function renderOwnerSpokenInspector(data, isOwner) {
         const toW = String(ov.to || ov.spoken || "").trim();
         const src = String(ov.source || "").trim();
         const chip = document.createElement("span");
-        let srcLabel = "Base";
+        let srcLabel = "Built-in";
         let srcClass = "";
         if (src === "owner") {
-          srcLabel = "Owner";
+          srcLabel = "Your Save";
           srcClass = "is-src-owner";
         } else if (src === "poem") {
           srcLabel = "This Piece";
@@ -6849,7 +6885,7 @@ function renderOwnerSpokenInspector(data, isOwner) {
           srcLabel = "Auto-Learned";
           srcClass = "is-src-auto-learned";
         } else if (src === "mehfil_pack") {
-          srcLabel = "720+ Pack";
+          srcLabel = "Dictionary";
           srcClass = "is-src-pack";
         }
         chip.className = `owner-set-chip ${srcClass}`.trim();
@@ -6883,6 +6919,7 @@ function renderOwnerSpokenInspector(data, isOwner) {
           btn.appendChild(rSpan);
         }
         btn.addEventListener("click", () => {
+          if (typeof closeOwnerSettingsModal === "function") closeOwnerSettingsModal();
           if (typeof openOwnerPronTrainer === "function") openOwnerPronTrainer(w);
         });
         unseenList.appendChild(btn);
@@ -6939,14 +6976,13 @@ function refreshOwnerInspectorAfterSave(data, { word = "", respelling = "" } = {
   const hash8 = String(data?.lexicon_hash || window.__mehfilLexiconHash || "").slice(0, 8) || "—";
   const r2Ok = Boolean(data?.r2_persisted);
   const lexBadge = document.getElementById("inspectorLexHashBadge");
-  if (lexBadge) lexBadge.textContent = `Hash: ${hash8}`;
+  if (lexBadge) lexBadge.textContent = `Sync ID: ${hash8}`;
   const vaultCountEl = document.getElementById("inspectorVaultCount");
   if (vaultCountEl && Number.isFinite(ovCount) && ovCount > 0) vaultCountEl.textContent = String(ovCount);
   const r2Badge = document.getElementById("inspectorR2Badge");
   if (r2Badge && r2Ok) {
-    r2Badge.classList.remove("is-error");
-    r2Badge.classList.add("is-ok");
-    r2Badge.textContent = "R2: connected";
+    r2Badge.className = "owner-set-chip owner-r2-badge is-ok";
+    r2Badge.textContent = "Cloud Sync: Connected";
   }
   const previewList = document.getElementById("inspectorVaultPreviewList");
   if (previewList && word && respelling) {
@@ -6965,8 +7001,8 @@ function refreshOwnerInspectorAfterSave(data, { word = "", respelling = "" } = {
   }
   const metaLine = document.getElementById("inspectorMetaLine");
   if (metaLine) {
-    const r2Tag = r2Ok ? "R2 OK" : String(data?.r2_status || "saved");
-    metaLine.textContent = `Vault: ${ovCount} saved (${r2Tag}) · Hash ${hash8} · Click Give Voice to Verse to re-synthesize`;
+    const r2Tag = r2Ok ? "Cloud synced" : String(data?.r2_status || "saved");
+    metaLine.textContent = `Saved: ${ovCount} word${ovCount === 1 ? "" : "s"} (${r2Tag}) · Re-run to hear change`;
   }
 }
 
@@ -7931,6 +7967,34 @@ function _applyOwnerSettingsView(data) {
   }
 }
 
+async function openOwnerRecitationReport() {
+  await openOwnerSettingsModal();
+  const insp = document.getElementById("ownerSpokenInspector");
+  if (!insp) return;
+  const activeData = window.__mehfilActiveAudio?.data || null;
+  if (activeData) {
+    renderOwnerSpokenInspector(activeData, Boolean(window.MehfilAuthState?.isOwner));
+  } else {
+    insp.classList.remove("hidden");
+    const metaLine = document.getElementById("inspectorMetaLine");
+    if (metaLine && (!metaLine.textContent.trim() || metaLine.textContent.trim() === "No recitation yet")) {
+      metaLine.textContent = "Run Give Voice to Verse first to see details";
+    }
+    const ovEl = document.getElementById("inspectorOverridesList");
+    if (ovEl && !ovEl.children.length) {
+      const chip = document.createElement("span");
+      chip.className = "owner-set-chip";
+      chip.textContent = "No recitation run in this session yet.";
+      ovEl.appendChild(chip);
+    }
+  }
+  insp.setAttribute("open", "");
+  try {
+    insp.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch {}
+}
+window.openOwnerRecitationReport = openOwnerRecitationReport;
+
 async function openOwnerSettingsModal() {
   if (!window.MehfilAuthState?.isOwner) {
     showErrorToast("Owner Instagram sign-in required.");
@@ -8259,6 +8323,7 @@ document.addEventListener("mehfil:voicechange", () => {
 
 document.addEventListener("DOMContentLoaded", () => {
   setContentFormatMode(_loadPersistedContentFormatMode(), { persist: true });
+  onSoundscapeChange();
   syncOwnerControlsVisibility(window.MehfilAuthState || null);
   syncEngineModeUI();
   loadStudioVoicesCatalog({ preserveChoice: true });

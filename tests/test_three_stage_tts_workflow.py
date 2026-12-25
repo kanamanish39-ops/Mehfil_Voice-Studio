@@ -3815,6 +3815,136 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             self.assertFalse(any("\u0900" <= ch <= "\u097F" for ch in recorded_az_f5[0]), recorded_az_f5[0])
             self.assertNotIn('ph="sə.zɑː"', recorded_az_f5[0])
 
+    def test_45_ui_studio_voice_banner_none_bgm_inspector_modal_and_azure_ipa_diff(self):
+        """Verify Studio voice banner resolution, None BGM default, Inspector inside Owner dialog, word-level diff & Azure IPA/dedup."""
+        from html.parser import HTMLParser
+        from backend.edge_tts_diction import build_chirp_poetic_text
+
+        root_dir = Path(__file__).resolve().parent.parent
+        html_text = (root_dir / "static" / "index.html").read_text(encoding="utf-8")
+        app_js = (root_dir / "static" / "app.js").read_text(encoding="utf-8")
+
+        # 1) Quick sample bar no longer shows Open in Recite Master; default BGM is none
+        self.assertNotIn("openReciteMasterFromPlayerBtn", html_text)
+        quick_start = html_text.index('id="quickSampleBar"')
+        quick_end = html_text.index('id="composerMiniPlayer"')
+        self.assertNotIn("Open in Recite Master", html_text[quick_start:quick_end])
+        self.assertRegex(html_text, r'<option\s+value="none"\s+selected')
+        self.assertNotRegex(html_text, r'<option\s+value="khamoshi"\s+selected')
+        self.assertIn('soundscape_id: "none"', app_js)
+        self.assertIn("function _resolveDisplayedVoiceName(", app_js)
+        self.assertIn("function openOwnerRecitationReport(", app_js)
+
+        # 2) #ownerSpokenInspector sits inside #ownerSettingsDialog, keeps hidden, 0 dup IDs, and #ownerOpenInspectorBtn exists
+        seen_ids: list[str] = []
+        id_ancestors: dict[str, list[str]] = {}
+        id_classes: dict[str, set[str]] = {}
+        tag_stack: list[tuple[str, str]] = []
+
+        class _ModalTreeParser(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                d = dict(attrs)
+                el_id = str(d.get("id") or "")
+                if el_id:
+                    seen_ids.append(el_id)
+                    id_classes[el_id] = set(str(d.get("class") or "").split())
+                    id_ancestors[el_id] = [aid for _, aid in tag_stack if aid]
+                if tag not in ("input", "img", "meta", "link", "br", "hr", "source", "track", "path", "svg"):
+                    tag_stack.append((tag, el_id))
+
+            def handle_endtag(self, tag):
+                for idx in range(len(tag_stack) - 1, -1, -1):
+                    if tag_stack[idx][0] == tag:
+                        del tag_stack[idx:]
+                        break
+
+        _ModalTreeParser().feed(html_text)
+        self.assertEqual(len(seen_ids), len(set(seen_ids)))
+        self.assertIn("ownerOpenInspectorBtn", seen_ids)
+        self.assertIn("ownerSettingsDialog", id_ancestors["ownerSpokenInspector"])
+        self.assertNotIn("centerComposerCol", id_ancestors["ownerSpokenInspector"])
+        self.assertIn("hidden", id_classes["ownerSpokenInspector"])
+
+        # 3) Word-level diff (हाल-ए-दिल -> हाले दिल) + रहता untouched on Studio AI + IPA preserved + deduplication on Azure F0 /api/recite
+        poem = (
+            "मैं लफ़्ज़ों में उलझा रहता हूँ,\n"
+            "जवाब क्या दे हाल-ए-दिल का, जब तक़दीर पास होती है,\n"
+            "ख़ुद क़यामत है वो, और हमें रोज़ क़यामत से मिला देती है।"
+        )
+        poetic_txt, _, rules = build_chirp_poetic_text(
+            poem,
+            locale="hi-IN",
+            voice_id="hi-IN-AnanyaNeural",
+            lexicon_entries=[],
+            allow_urdu_ipa=True,
+        )
+        self.assertIn("रहता", poetic_txt)
+        self.assertNotIn("रेहता", poetic_txt)
+        from_vals = [str(r.get("from") or "") for r in rules]
+        self.assertIn("हाल-ए-दिल", from_vals)
+        self.assertFalse(any(len(fv) > 25 for fv in from_vals), f"Unexpected whole-line diff emitted: {rules}")
+        taq_hits = [r for r in rules if r.get("from") == "तक़दीर"]
+        self.assertTrue(taq_hits and taq_hits[0].get("to") == "/təq.diːr/", f"Expected IPA display for तक़दीर: {rules}")
+
+        az_pcm = io.BytesIO()
+        _tone(240, sr=24000).export(az_pcm, format="wav")
+        az_bytes = az_pcm.getvalue()
+
+        class _AzMockClient:
+            def __init__(self, *a, **kw):
+                pass
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *a):
+                return False
+            async def post(self, url, headers=None, content=None, **kw):
+                return type("_Resp", (), {"status_code": 200, "content": az_bytes, "text": "OK"})()
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            out_dir = Path(td) / "out"
+            out_dir.mkdir()
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=self._owner_session()))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=self._owner_session()))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+            stack.enter_context(patch.object(self.tts_engine, "get_azure_speech_credentials", return_value=("az-k", "centralindia")))
+            stack.enter_context(patch("backend.quota_guard.can_spend", return_value=True))
+            stack.enter_context(patch("backend.quota_guard.record_usage"))
+            stack.enter_context(patch("httpx.AsyncClient", _AzMockClient))
+
+            c = TestClient(self.app_main.app)
+            resp = c.post(
+                "/api/recite",
+                json={
+                    "script": poem,
+                    "engine_mode": "auto",
+                    "studio_voice_id": "hi-IN-AnanyaNeural",
+                    "content_mode": "poem",
+                    "soundscape_id": "none",
+                    "add_ambient": False,
+                },
+            )
+            self.assertEqual(resp.status_code, 200, resp.text)
+            body = resp.json()
+            self.assertEqual(body["engine_used"], "azure-f0")
+            ov_list = body.get("overrides_applied") or []
+            taq_ov = [o for o in ov_list if o.get("from") == "तक़दीर"]
+            self.assertTrue(taq_ov and taq_ov[0].get("to") == "/təq.diːr/", f"Missing IPA on Azure live overrides: {ov_list}")
+            qay_ov = [o for o in ov_list if o.get("from") == "क़यामत"]
+            self.assertEqual(len(qay_ov), 1, f"Duplicate क़यामत not deduplicated: {ov_list}")
+            self.assertNotIn("रेहता", body.get("spoken_text_sent", ""))
+
 
 if __name__ == "__main__":
     unittest.main()

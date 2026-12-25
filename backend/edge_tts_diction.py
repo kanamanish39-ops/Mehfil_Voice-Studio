@@ -1575,6 +1575,15 @@ def _apply_chirp_safe_hindi_line_orthography(text: str, *, protected_terms: Opti
     return normalize_devanagari_nfc(norm)
 
 
+# Everyday Hindi `-ता/-ती/-ते` verbs sound most natural without अह->एह gliding on neural Studio AI voices.
+_CHIRP_SKIP_AH_EH_VERBS: frozenset[str] = frozenset({
+    "रहता", "रहती", "रहते",
+    "कहता", "कहती", "कहते",
+    "बहता", "बहती", "बहते",
+    "सहता", "सहती", "सहते",
+})
+
+
 def build_chirp_poetic_text(
     text: str,
     *,
@@ -1664,6 +1673,8 @@ def build_chirp_poetic_text(
         else:
             clean_ipa = raw_ipa
         if not k:
+            return
+        if source in ("mehfil_pack", "auto_learned") and category == "ah_eh_glide" and k in _CHIRP_SKIP_AH_EH_VERBS:
             return
         has_ipa = bool(clean_ipa) and source in ("poem", "owner", "mehfil_pack", "seed")
         if has_ipa:
@@ -1854,24 +1865,31 @@ def build_chirp_poetic_text(
             hi_ln = _apply_chirp_safe_hindi_line_orthography(ln)
             out_lines.append(hi_ln)
             if hi_ln != pre_ln:
+                import difflib
                 pre_u = normalize_indic_nfc(unwrap_pua_placeholders(pre_ln, placeholders)).strip()
                 hi_u = normalize_indic_nfc(unwrap_pua_placeholders(hi_ln, placeholders)).strip()
                 pre_toks = pre_u.split()
                 hi_toks = hi_u.split()
-                if len(pre_toks) == len(hi_toks):
-                    for pt_w, ht_w in zip(pre_toks, hi_toks):
-                        if pt_w != ht_w:
-                            applied_rules.append({
-                                "display": pt_w,
-                                "word": pt_w,
-                                "spoken": ht_w,
-                                "from": pt_w,
-                                "to": ht_w,
-                                "ipa": "",
-                                "mode": "orthography",
-                                "source": "base",
-                            })
-                else:
+                sm = difflib.SequenceMatcher(None, pre_toks, hi_toks, autojunk=False)
+                emitted_any = False
+                for tag, i1, i2, j1, j2 in sm.get_opcodes():
+                    if tag == "equal":
+                        continue
+                    src_span = " ".join(pre_toks[i1:i2]).strip(" ,.;:!?।॥")
+                    dst_span = " ".join(hi_toks[j1:j2]).strip(" ,.;:!?।॥")
+                    if src_span and dst_span and src_span != dst_span:
+                        applied_rules.append({
+                            "display": src_span,
+                            "word": src_span,
+                            "spoken": dst_span,
+                            "from": src_span,
+                            "to": dst_span,
+                            "ipa": "",
+                            "mode": "orthography",
+                            "source": "base",
+                        })
+                        emitted_any = True
+                if not emitted_any and pre_u != hi_u:
                     applied_rules.append({
                         "display": pre_u,
                         "word": pre_u,

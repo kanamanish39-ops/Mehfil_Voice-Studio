@@ -3400,6 +3400,24 @@ input[type="checkbox"][switch]:focus-visible {
   padding: 0.15rem 0;
 }
 
+.owner-inspector-helper {
+  margin: 0;
+}
+
+.owner-tech-details {
+  border-top: 1px dashed var(--border-control);
+  padding-top: 0.35rem;
+}
+
+.owner-tech-summary {
+  cursor: pointer;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: var(--studio-muted);
+  user-select: none;
+}
+
 .mehfil-recite-handoff-btn {
   display: inline-flex;
   align-items: center;

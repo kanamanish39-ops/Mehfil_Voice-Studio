@@ -1144,7 +1144,7 @@ DEFAULT_USER_PREFERENCES: Dict[str, Any] = {
     "voice_id": "hi-IN-SwaraNeural",
     "pitch_hz": 0,
     "tempo": 0.96,
-    "soundscape_id": "khamoshi",
+    "soundscape_id": "none",
     "soundscape_volume": 45,
     "aspect_ratio": "9:16",
     "favorites": [],
@@ -1215,7 +1215,7 @@ def clamp_user_favorites(raw: Any) -> List[Dict[str, Any]]:
             tempo = round(max(0.80, min(1.20, float(entry.get("tempo", 0.96)))), 2)
         except Exception:
             tempo = 0.96
-        sid = str(entry.get("soundscape_id") or "khamoshi").strip()[:64] or "khamoshi"
+        sid = str(entry.get("soundscape_id") or "none").strip()[:64] or "none"
         try:
             vol = max(0, min(100, int(round(float(entry.get("soundscape_volume", 45))))))
         except Exception:
