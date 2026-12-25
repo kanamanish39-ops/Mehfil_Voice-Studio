@@ -24,7 +24,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=23.0">
+  <link rel="stylesheet" href="/static/style.css?v=24.0">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -76,7 +76,7 @@
         </nav>
       </div>
 
-      <!-- Right: Compact EN | हिंदी Toggle + ☆ Saved + Sign in + Publish -->
+      <!-- Right: Compact EN | हिंदी + Poem | Story + ☆ Saved + Sign in + Publish -->
       <span id="voiceCountBadge" class="sr-only">Synced • 21 Voices</span>
       <div class="mehfil-header-actions shrink-0">
 
@@ -86,6 +86,19 @@
           </button>
           <button type="button" id="uiLangBtnHi" onclick="setUiLanguage('hi')" aria-pressed="true" title="इंटरफ़ेस भाषा हिंदी चुनें" class="ui-lang-btn poetry-font is-active">
             हिंदी
+          </button>
+        </div>
+
+        <span class="mehfil-header-divider" aria-hidden="true"></span>
+
+        <div id="contentModeToggle" role="radiogroup" aria-label="Content format" class="ui-lang-switch ui-format-switch">
+          <button type="button" id="contentModePoemBtn" role="radio" aria-checked="true" tabindex="0" data-mode="poem"
+            onclick="setContentFormatMode('poem')" title="Poem / Shayari format" class="ui-lang-btn font-mono is-active">
+            Poem
+          </button>
+          <button type="button" id="contentModeStoryBtn" role="radio" aria-checked="false" tabindex="-1" data-mode="story"
+            onclick="setContentFormatMode('story')" title="Story / Kahani narration format" class="ui-lang-btn font-mono">
+            Story
           </button>
         </div>
 
@@ -174,18 +187,6 @@
               class="owner-trainer-trigger-btn">
               <span>🛠️</span><span>Fix Word</span>
             </button>
-          </div>
-
-          <div class="mehfil-compose-controls-row">
-            <div id="contentModeToggle" role="radiogroup" aria-label="Content format mode" class="mehfil-segmented-pill">
-              <button type="button" id="contentModeAutoBtn" role="radio" aria-checked="true" data-content-mode="auto"
-                onclick="setContentFormatMode('auto')" class="mehfil-seg-btn is-active">Auto</button>
-              <button type="button" id="contentModePoemBtn" role="radio" aria-checked="false" data-content-mode="poem"
-                onclick="setContentFormatMode('poem')" class="mehfil-seg-btn">Poem</button>
-              <button type="button" id="contentModeStoryBtn" role="radio" aria-checked="false" data-content-mode="story"
-                onclick="setContentFormatMode('story')" class="mehfil-seg-btn">Story</button>
-            </div>
-            <span id="detectedFormatBadge" class="hidden mehfil-detected-pill" aria-live="polite">Auto · Poem</span>
           </div>
 
           <div id="scriptModeToolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Editor Tools" class="composer-tools-row">
@@ -612,7 +613,7 @@
             <label for="pacingPresetSelect" class="poetry-font font-semibold text-[#2B1B11]">Pacing Style</label>
             <span id="pacingPresetHint" class="text-[10px] font-mono text-[#785D46] truncate max-w-[60%] text-right">Adapts to Poem &amp; Story mood</span>
           </div>
-          <select id="pacingPresetSelect" onchange="onPacingPresetChange()"
+          <select id="pacingPresetSelect" onchange="onPacingPresetChange(event)"
             class="owner-trainer-input w-full px-2.5 py-2 rounded-xl text-xs font-mono cursor-pointer outline-none">
             <option value="auto">Auto Cadence (Recommended)</option>
           </select>
@@ -1717,7 +1718,7 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=23.0"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=24.0"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>

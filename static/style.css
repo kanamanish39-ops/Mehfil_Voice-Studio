@@ -476,7 +476,25 @@ canvas {
   flex-shrink: 0;
 }
 
+.mehfil-header-divider {
+  display: none;
+  inline-size: 1px;
+  block-size: 18px;
+  background: var(--border-control);
+  flex-shrink: 0;
+}
+
+@media (min-width: 640px) {
+  .mehfil-header-divider {
+    display: inline-block;
+  }
+}
+
 .ui-lang-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
   min-block-size: 30px;
   padding: 0.15rem 0.55rem;
   border-radius: 0.45rem;
@@ -3433,15 +3451,7 @@ dialog::backdrop {
   overscroll-behavior: contain;
 }
 
-/* Segmented Auto | Poem | Story Control */
-.mehfil-compose-controls-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-
+/* Segmented Engine Mode & Format Pills */
 .mehfil-segmented-pill {
   display: inline-flex;
   align-items: center;
@@ -3625,6 +3635,13 @@ dialog::backdrop {
   .inspector-quota-grid {
     grid-template-columns: 1fr;
   }
+  .mehfil-header-actions {
+    gap: 0.35rem;
+    max-width: 100%;
+  }
+  .ui-lang-btn,
+  .mehfil-header-actions > #quickFavMenuBtn,
+  .header-publish-cta,
   .mehfil-seg-btn,
   .studio-voice-select,
   .pron-tweak-chip,

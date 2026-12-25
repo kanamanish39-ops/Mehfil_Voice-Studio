@@ -1846,7 +1846,7 @@ async def _execute_recitation(
         r["to"] for r in locked_ov_rules if r.get("to")
     ]
 
-    effective_cm_for_units = detected_format if req_content_mode == "auto" else req_content_mode
+    effective_cm_for_units = detected_format if req_content_mode in ("", "auto") or req_content_mode not in ("poem", "story") else req_content_mode
     units = parse_into_recitation_units(raw_script, is_auto_format=False, content_mode=effective_cm_for_units)
     if not units or not any(u["type"] == "phrase" for u in units):
         raise HTTPException(status_code=400, detail="No readable poetic lines found in script.")

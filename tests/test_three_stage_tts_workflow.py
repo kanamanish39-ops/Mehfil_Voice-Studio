@@ -2611,6 +2611,120 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
         ):
             self.assertIn(req_dom_id, seen_ids)
 
+    def test_34_top_bar_manual_poem_story_layout_and_explicit_routing(self):
+        """Phase 3: #contentModeToggle sits beside EN/Hindi in top header with ONLY Poem & Story, and backend honors explicit choice."""
+        from html.parser import HTMLParser
+
+        root_dir = Path(__file__).resolve().parent.parent
+        html_text = (root_dir / "static" / "index.html").read_text(encoding="utf-8")
+        js_text = (root_dir / "static" / "app.js").read_text(encoding="utf-8")
+
+        class _HeaderLayoutParser(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.stack = []
+                self.seen_ids = []
+                self.toggle_in_header_actions = False
+                self.lang_before_toggle = False
+                self.seen_lang_switch = False
+                self.toggle_buttons = []
+
+            def handle_starttag(self, tag, attrs):
+                d = dict(attrs)
+                cls = (d.get("class") or "").split()
+                self.stack.append((tag, cls, d.get("id")))
+                if d.get("id"):
+                    self.seen_ids.append(d["id"])
+                if "ui-lang-switch" in cls and d.get("aria-label") == "Choose UI Language":
+                    self.seen_lang_switch = True
+                if d.get("id") == "contentModeToggle":
+                    self.toggle_in_header_actions = any("mehfil-header-actions" in frame[1] for frame in self.stack)
+                    self.lang_before_toggle = self.seen_lang_switch
+                if tag == "button" and any(frame[2] == "contentModeToggle" for frame in self.stack):
+                    self.toggle_buttons.append(d)
+
+            def handle_endtag(self, tag):
+                for idx in range(len(self.stack) - 1, -1, -1):
+                    if self.stack[idx][0] == tag:
+                        del self.stack[idx:]
+                        break
+
+        hp = _HeaderLayoutParser()
+        hp.feed(html_text)
+        self.assertTrue(hp.toggle_in_header_actions, "#contentModeToggle must be inside top .mehfil-header-actions")
+        self.assertTrue(hp.lang_before_toggle, "#contentModeToggle should sit right beside the EN | Hindi language switch")
+        self.assertEqual(len(hp.seen_ids), len(set(hp.seen_ids)), "Duplicate HTML IDs found")
+        self.assertEqual(len(hp.toggle_buttons), 2, f"Expected strictly 2 format buttons (Poem, Story), got: {hp.toggle_buttons}")
+        self.assertEqual(hp.toggle_buttons[0].get("id"), "contentModePoemBtn")
+        self.assertEqual(hp.toggle_buttons[0].get("data-mode"), "poem")
+        self.assertEqual(hp.toggle_buttons[0].get("aria-checked"), "true")
+        self.assertEqual(hp.toggle_buttons[1].get("id"), "contentModeStoryBtn")
+        self.assertEqual(hp.toggle_buttons[1].get("data-mode"), "story")
+        self.assertEqual(hp.toggle_buttons[1].get("aria-checked"), "false")
+
+        for removed_marker in ("contentModeAutoBtn", "detectedFormatBadge", "mehfil-compose-controls-row", 'data-mode="auto"', 'data-content-mode="auto"'):
+            self.assertNotIn(removed_marker, html_text)
+        self.assertIn("mehfil_content_mode", js_text)
+        self.assertNotIn("detectedFormatBadge", js_text)
+
+        # Backend must honor explicit content_mode='poem' even on story-length prose, and 'story' even on a short couplet
+        mp3_buf = io.BytesIO()
+        _tone(220).export(mp3_buf, format="mp3")
+        mp3_bytes = mp3_buf.getvalue()
+
+        class _MockEdge:
+            def __init__(self, text, voice, rate="+0%", pitch="+0Hz", volume="+0%"):
+                pass
+            async def stream(self):
+                yield {"type": "audio", "data": mp3_bytes}
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            out_dir = Path(td) / "out"
+            out_dir.mkdir()
+            owner = self._owner_session()
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.app_main, "require_owner", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=owner))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+            stack.enter_context(patch("backend.tts_engine.edge_tts.Communicate", _MockEdge))
+
+            client = TestClient(self.app_main.app)
+            r_forced_poem = client.post(
+                "/api/recite",
+                json={
+                    "script": '"वह बोला, आज शाम काफ़ी देर हो गई..." और फिर सब लोग चुपचाप लौट आए।',
+                    "content_mode": "poem",
+                    "soundscape_id": "none",
+                    "add_ambient": False,
+                },
+            )
+            self.assertEqual(r_forced_poem.status_code, 200, r_forced_poem.text)
+            self.assertEqual(r_forced_poem.json()["detected_format"], "poem")
+
+            r_forced_story = client.post(
+                "/api/recite",
+                json={
+                    "script": "महफ़िल में शाम है\nदिल को आराम है",
+                    "content_mode": "story",
+                    "soundscape_id": "none",
+                    "add_ambient": False,
+                },
+            )
+            self.assertEqual(r_forced_story.status_code, 200, r_forced_story.text)
+            self.assertEqual(r_forced_story.json()["detected_format"], "story")
+
 
 if __name__ == "__main__":
     unittest.main()

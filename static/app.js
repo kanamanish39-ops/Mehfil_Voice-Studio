@@ -2997,8 +2997,6 @@ function clearInput(opts = {}) {
   window.__mehfilPoemOverrideMeta = {};
   window.__mehfilActiveAudio = null;
   if (typeof renderPoemOverridesStatus === "function") renderPoemOverridesStatus();
-  const fmtBadge = document.getElementById("detectedFormatBadge");
-  if (fmtBadge) fmtBadge.classList.add("hidden");
   const mpBadge = document.getElementById("mainPlayerEngineBadge");
   if (mpBadge) mpBadge.classList.add("hidden");
   const insp = document.getElementById("ownerSpokenInspector");
@@ -3398,8 +3396,6 @@ function closeRecitationModal() {
   window.__mehfilPoemOverrideMeta = {};
   window.__mehfilActiveAudio = null;
   if (typeof renderPoemOverridesStatus === "function") renderPoemOverridesStatus();
-  const fmtBadge = document.getElementById("detectedFormatBadge");
-  if (fmtBadge) fmtBadge.classList.add("hidden");
   const mpBadge = document.getElementById("mainPlayerEngineBadge");
   if (mpBadge) mpBadge.classList.add("hidden");
   const insp = document.getElementById("ownerSpokenInspector");
@@ -3747,7 +3743,6 @@ function applyRecitationResultToOutputs({
   if (typeof renderExtractedPacingCard === "function") {
     renderExtractedPacingCard(data.extracted_pacing_preset || meta.extracted_pacing_preset || null);
   }
-  _updateDetectedFormatBadge(data.detected_format || meta.detected_format || "", getSelectedContentFormatMode());
   if (data.studio_quota_exhausted && window.MehfilAuthState?.isOwner) {
     showFavToast("Studio AI free tier quota reached — rendered cleanly on $0 Edge-TTS", false);
   }
@@ -3961,18 +3956,41 @@ function openReciteMasterHandoff() {
 }
 window.openReciteMasterHandoff = openReciteMasterHandoff;
 
+let _pacingPresetUserExplicit = false;
+
 function getSelectedPacingPresetId() {
   const sel = document.getElementById("pacingPresetSelect");
   return (sel && sel.value) ? String(sel.value).trim() : "auto";
 }
 
-function onPacingPresetChange() {
+function onPacingPresetChange(evt = null) {
   const sel = document.getElementById("pacingPresetSelect");
   const hint = document.getElementById("pacingPresetHint");
-  if (!sel || !hint) return;
+  if (!sel) return;
+  if (evt && evt.isTrusted) {
+    const val = String(sel.value || "auto").trim();
+    _pacingPresetUserExplicit = Boolean(val && val !== "auto" && val !== "default");
+  }
+  if (!hint) return;
   const opt = sel.options[sel.selectedIndex];
   const metaText = opt?.getAttribute("data-hint") || "";
-  hint.textContent = metaText || "Adapts to Poem & Story mood";
+  const fmt = typeof getSelectedContentFormatMode === "function" ? getSelectedContentFormatMode() : "poem";
+  hint.textContent = metaText || (fmt === "story" ? "Storytelling cadence active" : "Poetry cadence active");
+}
+
+function _syncPacingPresetToContentFormat(formatMode) {
+  const sel = document.getElementById("pacingPresetSelect");
+  if (!sel || _pacingPresetUserExplicit) return;
+  const fmt = String(formatMode || "").trim().toLowerCase() === "story" ? "story" : "poem";
+  const curVal = String(sel.value || "auto").trim();
+  if (curVal !== "auto" && curVal !== "default" && curVal !== "mehfil_default" && curVal !== "story_warm") {
+    return;
+  }
+  const desired = fmt === "story" ? "story_warm" : "mehfil_default";
+  if ([...sel.options].some((o) => o.value === desired)) {
+    sel.value = desired;
+  }
+  onPacingPresetChange();
 }
 
 async function refreshPacingPresets(selectId = "") {
@@ -3984,12 +4002,13 @@ async function refreshPacingPresets(selectId = "") {
     const data = await res.json().catch(() => ({}));
     const list = Array.isArray(data.presets) ? data.presets : [];
     const targetVal = selectId || sel.value || "auto";
+    if (selectId) _pacingPresetUserExplicit = true;
     sel.replaceChildren();
 
     const autoOpt = document.createElement("option");
     autoOpt.value = "auto";
     autoOpt.textContent = "Auto Cadence (Recommended)";
-    autoOpt.setAttribute("data-hint", "Adapts automatically to Poem or Story mood");
+    autoOpt.setAttribute("data-hint", "Adapts to selected Poem or Story format");
     sel.appendChild(autoOpt);
 
     const poemList = list.filter((p) => String(p.format || "poem") === "poem");
@@ -4020,7 +4039,11 @@ async function refreshPacingPresets(selectId = "") {
     } else {
       sel.value = "auto";
     }
-    onPacingPresetChange();
+    if (!selectId && !_pacingPresetUserExplicit) {
+      _syncPacingPresetToContentFormat(getSelectedContentFormatMode());
+    } else {
+      onPacingPresetChange();
+    }
   } catch {}
 }
 
@@ -4618,8 +4641,6 @@ function closeQuickSample() {
   window.__mehfilPoemOverrideMeta = {};
   window.__mehfilActiveAudio = null;
   if (typeof renderPoemOverridesStatus === "function") renderPoemOverridesStatus();
-  const fmtBadge = document.getElementById("detectedFormatBadge");
-  if (fmtBadge) fmtBadge.classList.add("hidden");
   const mpBadge = document.getElementById("mainPlayerEngineBadge");
   if (mpBadge) mpBadge.classList.add("hidden");
   const insp = document.getElementById("ownerSpokenInspector");
@@ -5973,25 +5994,65 @@ function updateOwnerEngineBadge(rawEngine, cacheHit = false) {
   if (srcBadge) srcBadge.classList.add("hidden");
 }
 
-window.mehfilContentFormatMode = "auto";
-function getSelectedContentFormatMode() {
-  const m = String(window.mehfilContentFormatMode || "auto").trim().toLowerCase();
-  return (m === "poem" || m === "story") ? m : "auto";
+const _MEHFIL_CONTENT_MODE_STORAGE_KEY = "mehfil_content_mode";
+
+function _normalizeContentFormatMode(rawMode) {
+  return String(rawMode || "").trim().toLowerCase() === "story" ? "story" : "poem";
 }
 
-function setContentFormatMode(mode) {
-  const next = (mode === "poem" || mode === "story") ? mode : "auto";
+function _loadPersistedContentFormatMode() {
+  try {
+    const raw = localStorage.getItem(_MEHFIL_CONTENT_MODE_STORAGE_KEY);
+    const trimmed = String(raw || "").trim().toLowerCase();
+    if (trimmed === "auto") {
+      localStorage.setItem(_MEHFIL_CONTENT_MODE_STORAGE_KEY, "poem");
+      return "poem";
+    }
+    return trimmed === "story" ? "story" : "poem";
+  } catch {
+    return "poem";
+  }
+}
+
+window.mehfilContentFormatMode = _loadPersistedContentFormatMode();
+
+function getSelectedContentFormatMode() {
+  return _normalizeContentFormatMode(window.mehfilContentFormatMode);
+}
+
+function setContentFormatMode(mode, { persist = true } = {}) {
+  const prev = getSelectedContentFormatMode();
+  const next = _normalizeContentFormatMode(mode);
   window.mehfilContentFormatMode = next;
+  if (persist) {
+    try {
+      localStorage.setItem(_MEHFIL_CONTENT_MODE_STORAGE_KEY, next);
+    } catch {}
+  }
   const wrap = document.getElementById("contentModeToggle");
   if (wrap) {
-    wrap.querySelectorAll("[data-content-mode]").forEach((btn) => {
-      const active = btn.getAttribute("data-content-mode") === next;
+    wrap.querySelectorAll('[role="radio"]').forEach((btn) => {
+      const btnMode = btn.getAttribute("data-mode") || btn.getAttribute("data-content-mode") || "poem";
+      const active = btnMode === next;
       btn.setAttribute("aria-checked", active ? "true" : "false");
+      btn.tabIndex = active ? 0 : -1;
       btn.classList.toggle("is-active", active);
     });
   }
   if (typeof updateStudioAutoTuneBadge === "function") {
     updateStudioAutoTuneBadge();
+  }
+  if (typeof _syncPacingPresetToContentFormat === "function") {
+    _syncPacingPresetToContentFormat(next);
+  }
+  if (prev !== next) {
+    cachedReelExport = { key: "", data: null };
+    if (window.__mehfilActiveAudio && typeof window.__mehfilActiveAudio === "object") {
+      window.__mehfilActiveAudio = {
+        ...window.__mehfilActiveAudio,
+        staleForFormat: next,
+      };
+    }
   }
 }
 window.setContentFormatMode = setContentFormatMode;
@@ -6043,7 +6104,7 @@ function updateStudioAutoTuneBadge() {
   const pillEl = document.getElementById("studioVoiceFormatPill");
   const fmtSel = getSelectedContentFormatMode();
   const fmtKey = fmtSel === "story" ? "story" : "poem";
-  const fmtTitle = fmtSel === "story" ? "Story Auto-Tune" : (fmtSel === "poem" ? "Poem Auto-Tune" : "Auto-Detect Cadence");
+  const fmtTitle = fmtKey === "story" ? "Story Auto-Tune" : "Poem Auto-Tune";
   if (pillEl) pillEl.textContent = fmtTitle;
   const voiceId = getSelectedStudioVoiceId() || "smart_auto";
   const list = Array.isArray(_mehfilStudioCatalog.voices) ? _mehfilStudioCatalog.voices : [];
@@ -6207,20 +6268,6 @@ async function loadStudioVoicesCatalog({ preserveChoice = true } = {}) {
   } catch {
     syncEngineModeUI();
   }
-}
-
-function _updateDetectedFormatBadge(detectedFmt, reqMode = "") {
-  const el = document.getElementById("detectedFormatBadge");
-  if (!el) return;
-  const fmt = String(detectedFmt || "").trim().toLowerCase();
-  if (!fmt) {
-    el.classList.add("hidden");
-    return;
-  }
-  const fmtLabel = fmt === "story" ? "Story" : "Poem";
-  const curMode = String(reqMode || getSelectedContentFormatMode()).trim().toLowerCase();
-  el.textContent = curMode === "auto" ? `Auto · ${fmtLabel}` : fmtLabel;
-  el.classList.remove("hidden");
 }
 
 function renderOwnerSpokenInspector(data, isOwner) {
@@ -7797,6 +7844,7 @@ document.addEventListener("mehfil:voicechange", () => {
 });
 
 document.addEventListener("DOMContentLoaded", () => {
+  setContentFormatMode(_loadPersistedContentFormatMode(), { persist: true });
   syncOwnerControlsVisibility(window.MehfilAuthState || null);
   syncEngineModeUI();
   loadStudioVoicesCatalog({ preserveChoice: true });
@@ -7837,7 +7885,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (nextIdx >= 0) {
         evt.preventDefault();
         const nextBtn = radios[nextIdx];
-        setContentFormatMode(nextBtn.getAttribute("data-content-mode") || "auto");
+        setContentFormatMode(nextBtn.getAttribute("data-mode") || nextBtn.getAttribute("data-content-mode") || "poem");
         nextBtn.focus();
       }
     });
