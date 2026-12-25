@@ -417,6 +417,10 @@ class VoiceTeachWordRequest(BaseModel):
     word: str
     pronunciation: str
 
+class StudioFavoriteToggleRequest(BaseModel):
+    voice_id: str = Field(..., min_length=1, max_length=120)
+
+
 class JayRegisterRequest(BaseModel):
     register_mode: str = Field(default="auto", alias="register")
     model_config = ConfigDict(populate_by_name=True)
@@ -807,9 +811,10 @@ async def api_get_voices(request: Request):
 
 @app.get("/api/studio/voices")
 async def api_get_studio_voices(request: Request):
-    """Returns the curated Auto-mode Studio AI voice catalog and Owner-scoped engine availability booleans."""
+    """Returns the curated Auto-mode Studio AI voice catalog, Owner availability, and Owner saved favorites."""
     from backend.quota_guard import is_provider_configured
     from backend.services.auth_guard import is_owner_user
+    from backend.services.studio_favorites import load_owner_favorite_voices
     from backend.voice_registry import list_studio_voices_catalog
 
     sess = await asyncio.to_thread(
@@ -820,22 +825,45 @@ async def api_get_studio_voices(request: Request):
     )
     caller_is_owner = bool(is_owner_user(sess))
     if caller_is_owner:
-        chirp_available, azure_available = await asyncio.gather(
+        chirp_available, azure_available, favorite_voices = await asyncio.gather(
             asyncio.to_thread(is_provider_configured, "google"),
             asyncio.to_thread(is_provider_configured, "azure"),
+            asyncio.to_thread(load_owner_favorite_voices),
         )
     else:
         chirp_available = False
         azure_available = False
+        favorite_voices = []
 
     return {
         "success": True,
         "voices": list_studio_voices_catalog(),
+        "favorite_voices": list(favorite_voices) if caller_is_owner else [],
         "chirp_available": bool(chirp_available),
         "azure_available": bool(azure_available),
         "can_use_auto_mode": caller_is_owner,
         "auto_ready": bool(caller_is_owner and (chirp_available or azure_available)),
     }
+
+
+@app.post("/api/studio/favorites/toggle")
+async def api_toggle_studio_favorite_voice(
+    request: Request,
+    owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
+    """Owner-only endpoint to add/remove a Studio AI voice from R2-backed Saved Favorites."""
+    _ = owner
+    req = await parse_model_after_auth(request, StudioFavoriteToggleRequest)
+    from backend.pronunciation_store import R2PersistenceError
+    from backend.services.studio_favorites import toggle_owner_favorite_voice
+
+    try:
+        res = await asyncio.to_thread(toggle_owner_favorite_voice, req.voice_id)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve), headers=NO_STORE_HEADERS)
+    except R2PersistenceError as r2_exc:
+        raise HTTPException(status_code=503, detail=str(r2_exc), headers=NO_STORE_HEADERS)
+    return JSONResponse({"success": True, **res}, headers=NO_STORE_HEADERS)
 
 
 @app.get("/api/voices/teleprompter")
@@ -1759,7 +1787,7 @@ async def _execute_recitation(
             active_tts_engine = "google-chirp3-hd"
         else:
             active_tts_engine = "azure-f0"
-        if req_studio_vid and req_studio_vid.lower() not in ("smart_auto", "auto"):
+        if req_studio_vid and req_studio_vid.lower() not in ("smart_auto", "auto", "smart_auto_male", "smart_auto_female"):
             try:
                 studio_profile = resolve_studio_voice_profile(
                     req_studio_vid,
@@ -1781,7 +1809,7 @@ async def _execute_recitation(
         )
         eff_chirp_smart = bool(has_chirp_cfg)
         eff_azure_smart = bool(has_azure_cfg)
-        is_smart_sel = (not req_studio_vid) or req_studio_vid.lower() in ("smart_auto", "auto")
+        is_smart_sel = (not req_studio_vid) or req_studio_vid.lower() in ("smart_auto", "auto", "smart_auto_male", "smart_auto_female")
         if is_smart_sel:
             if eff_chirp_smart and not await asyncio.to_thread(can_spend, "google", len(raw_script)):
                 eff_chirp_smart = False

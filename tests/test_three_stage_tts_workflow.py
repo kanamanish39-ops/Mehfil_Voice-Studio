@@ -44,6 +44,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
         import backend.edge_tts_diction as edge_diction
         import backend.pacing_presets as pacing_presets
         import backend.services.r2_audio_cache as r2_cache
+        import backend.services.studio_favorites as studio_favs
 
         cls.app_main = app_main
         cls.tts_engine = tts_engine
@@ -52,12 +53,14 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
         cls.edge_diction = edge_diction
         cls.pacing_presets = pacing_presets
         cls.r2_cache = r2_cache
+        cls.studio_favs = studio_favs
 
     def _isolated_store_ctx(self, td: str):
         local_store = Path(td) / "studio_pronunciation_store.json"
         local_presets = Path(td) / "pacing_presets.json"
         self.pron_store.invalidate_store_memory_cache()
         self.pacing_presets.invalidate_pacing_preset_cache()
+        self.studio_favs.invalidate_studio_favorites_cache()
         return (
             patch.object(self.pron_store, "_STORE_LOCAL_PATH", local_store),
             patch.object(self.pacing_presets, "_local_presets_path", return_value=local_presets),
@@ -2553,6 +2556,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                 stack.enter_context(ctx)
             qg.reset_memory_quota_cache()
             stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            stack.enter_context(patch.object(self.studio_favs, "_FAV_LOCAL_PATH", Path(td) / "studio_favorite_voices.json"))
             owner = self._owner_session()
             stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1"}, clear=False))
             stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
@@ -2724,6 +2728,172 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             )
             self.assertEqual(r_forced_story.status_code, 200, r_forced_story.text)
             self.assertEqual(r_forced_story.json()["detected_format"], "story")
+
+    def test_35_gendered_smart_auto_and_cross_engine_gender_preservation(self):
+        """Phase 3.1: smart_auto_male / smart_auto_female always match requested gender across hi/ur/en & failover."""
+        from backend.voice_registry import resolve_studio_voice_profile, _STUDIO_VOICE_INDEX
+
+        for lang in ("hi", "ur", "en"):
+            for fmt in ("poem", "story"):
+                pm = resolve_studio_voice_profile("smart_auto_male", language=lang, content_format=fmt, has_chirp_key=True, has_azure_key=True, gender_hint="female")
+                self.assertEqual(pm["gender"], "male")
+                self.assertEqual(pm["engine"], "google-chirp3-hd")
+                self.assertEqual(_STUDIO_VOICE_INDEX[pm["fallback_voice_id"]]["gender"], "male")
+
+                pf = resolve_studio_voice_profile("smart_auto_female", language=lang, content_format=fmt, has_chirp_key=True, has_azure_key=True, gender_hint="male")
+                self.assertEqual(pf["gender"], "female")
+                self.assertEqual(pf["engine"], "google-chirp3-hd")
+                self.assertEqual(_STUDIO_VOICE_INDEX[pf["fallback_voice_id"]]["gender"], "female")
+
+                az_m = resolve_studio_voice_profile("smart_auto_male", language=lang, content_format=fmt, has_chirp_key=False, has_azure_key=True)
+                self.assertEqual(az_m["engine"], "azure-f0")
+                self.assertEqual(az_m["gender"], "male")
+
+                az_f = resolve_studio_voice_profile("smart_auto_female", language=lang, content_format=fmt, has_chirp_key=False, has_azure_key=True)
+                self.assertEqual(az_f["engine"], "azure-f0")
+                self.assertEqual(az_f["gender"], "female")
+
+        with self.assertRaises(ValueError):
+            resolve_studio_voice_profile("unknown-fake-voice", language="hi")
+
+        # Verify HTTP /api/recite honors smart_auto_male & smart_auto_female in Auto mode
+        wav_buf = io.BytesIO()
+        _tone(260, sr=24000).export(wav_buf, format="wav")
+        b64_wav = base64.b64encode(wav_buf.getvalue()).decode("ascii")
+        posted_voices: list[str] = []
+
+        class _FakeGenderClient:
+            def __init__(self, *a, **kw):
+                pass
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *a):
+                return False
+            async def post(self, url, headers=None, json=None, content=None):
+                posted_voices.append(str(((json or {}).get("voice") or {}).get("name") or ""))
+                return SimpleNamespace(status_code=200, text="", json=lambda: {"audioContent": b64_wav})
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            out_dir = Path(td) / "out"
+            out_dir.mkdir()
+            owner = self._owner_session()
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1", "GOOGLE_CLOUD_TTS_API_KEY": "gk"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.app_main, "require_owner", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=owner))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+            stack.enter_context(patch("backend.quota_guard.is_provider_configured", side_effect=lambda p, **kw: p == "google"))
+            stack.enter_context(patch("httpx.AsyncClient", _FakeGenderClient))
+
+            c = TestClient(self.app_main.app)
+            rm = c.post("/api/recite", json={"script": "महफ़िल की बात", "engine_mode": "auto", "studio_voice_id": "smart_auto_male", "soundscape_id": "none", "add_ambient": False})
+            self.assertEqual(rm.status_code, 200, rm.text)
+            self.assertEqual(_STUDIO_VOICE_INDEX[rm.json()["studio_voice_selected"]]["gender"], "male")
+
+            rf = c.post("/api/recite", json={"script": "महफ़िल की बात", "engine_mode": "auto", "studio_voice_id": "smart_auto_female", "soundscape_id": "none", "add_ambient": False})
+            self.assertEqual(rf.status_code, 200, rf.text)
+            self.assertEqual(_STUDIO_VOICE_INDEX[rf.json()["studio_voice_selected"]]["gender"], "female")
+            self.assertEqual(len(posted_voices), 2)
+
+    def test_36_owner_favorites_persistence_isolation_vercel_503_and_ui_ids(self):
+        """Phase 3.2: R2 favorites cold-container persistence, 400/403/503 enforcement, non-owner isolation & DOM IDs."""
+        from html.parser import HTMLParser
+
+        r2_store: dict[str, bytes] = {}
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            stack.enter_context(patch.object(self.studio_favs, "_FAV_LOCAL_PATH", Path(td) / "studio_favorite_voices.json"))
+            owner = self._owner_session()
+            viewer = self._non_owner_session("4040")
+
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=owner))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=owner))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=True))
+            stack.enter_context(patch("backend.services.r2_storage.upload_media_bytes", side_effect=lambda b, key="", content_type="": r2_store.__setitem__(key, bytes(b)) or {"key": key, "storage_provider": "r2"}))
+            stack.enter_context(patch("backend.services.r2_storage.download_media_bytes_by_key", side_effect=lambda key, **kw: r2_store[key] if key in r2_store else (_ for _ in ()).throw(FileNotFoundError(key))))
+
+            client = TestClient(self.app_main.app)
+
+            # 1) Reject smart_auto* and unknown IDs cleanly with 400
+            for bad_id in ("smart_auto", "smart_auto_male", "smart_auto_female", "fake-voice-123"):
+                r_bad = client.post("/api/studio/favorites/toggle", json={"voice_id": bad_id})
+                self.assertEqual(r_bad.status_code, 400, f"Expected 400 for {bad_id}: {r_bad.text}")
+
+            # 2) Toggle on -> persists to R2 -> cold-container cache wipe still returns favorite
+            r_add = client.post("/api/studio/favorites/toggle", json={"voice_id": "hi-IN-Chirp3-HD-Charon"})
+            self.assertEqual(r_add.status_code, 200, r_add.text)
+            self.assertTrue(r_add.json()["is_favorite"])
+            self.assertEqual(r_add.json()["favorite_voices"], ["hi-IN-Chirp3-HD-Charon"])
+            self.assertTrue(r_add.json()["r2_persisted"])
+            self.assertIn("studio/owner_favorite_voices.json", r2_store)
+
+            # Wipe in-memory cache + local path to simulate a cold serverless container
+            self.studio_favs.invalidate_studio_favorites_cache()
+            local_p = Path(td) / "studio_favorite_voices.json"
+            if local_p.exists():
+                local_p.unlink()
+
+            r_list = client.get("/api/studio/voices")
+            self.assertEqual(r_list.status_code, 200, r_list.text)
+            self.assertEqual(r_list.json()["favorite_voices"], ["hi-IN-Chirp3-HD-Charon"])
+
+            # 3) Toggle off -> removes cleanly across R2
+            r_rem = client.post("/api/studio/favorites/toggle", json={"voice_id": "hi-IN-Chirp3-HD-Charon"})
+            self.assertEqual(r_rem.status_code, 200, r_rem.text)
+            self.assertFalse(r_rem.json()["is_favorite"])
+            self.assertEqual(r_rem.json()["favorite_voices"], [])
+
+            # 4) VERCEL=1 with broken R2 returns 503 instead of faking success
+            with (
+                patch.dict(os.environ, {"VERCEL": "1"}, clear=False),
+                patch("backend.services.r2_storage.upload_media_bytes", side_effect=RuntimeError("simulated r2 outage")),
+            ):
+                r_503 = client.post("/api/studio/favorites/toggle", json={"voice_id": "hi-IN-Chirp3-HD-Aoede"})
+                self.assertEqual(r_503.status_code, 503, r_503.text)
+
+            # 5) Non-owner strictly blocked (403 on toggle, favorite_voices=[] on catalog GET)
+            with (
+                patch.object(self.app_main, "get_session", return_value=viewer),
+                patch("backend.services.auth_guard.get_session", return_value=viewer),
+            ):
+                r_403 = client.post("/api/studio/favorites/toggle", json={"voice_id": "hi-IN-Chirp3-HD-Charon"})
+                self.assertEqual(r_403.status_code, 403, r_403.text)
+                r_nv = client.get("/api/studio/voices")
+                self.assertEqual(r_nv.status_code, 200)
+                self.assertEqual(r_nv.json()["favorite_voices"], [])
+
+        # Static HTML & JS check
+        root_dir = Path(__file__).resolve().parent.parent
+        html_text = (root_dir / "static" / "index.html").read_text(encoding="utf-8")
+        seen_ids: list[str] = []
+
+        class _FavIdChk(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                d = dict(attrs)
+                if d.get("id"):
+                    seen_ids.append(d["id"])
+
+        _FavIdChk().feed(html_text)
+        self.assertEqual(len(seen_ids), len(set(seen_ids)), "Duplicate HTML IDs found")
+        for req_id in ("studioGenderFilter", "studioVoiceSelect", "studioVoiceFavBtn", "studioGenderAllBtn", "studioGenderMaleBtn", "studioGenderFemaleBtn", "studioGenderFavBtn"):
+            self.assertIn(req_id, seen_ids)
 
 
 if __name__ == "__main__":

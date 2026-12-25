@@ -24,7 +24,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=24.0">
+  <link rel="stylesheet" href="/static/style.css?v=25.0">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -505,20 +505,35 @@
           </div>
         </div>
 
-        <!-- Auto Mode Controls: Studio AI Voice Picker + Format Auto-Tune Readout -->
+        <!-- Auto Mode Controls: Gender / Favorites Filter + Studio AI Voice Picker + Star + Auto-Tune -->
         <div id="studioVoiceSection" class="hidden space-y-2">
           <div class="space-y-1.5">
             <div class="flex items-center justify-between gap-2">
               <label for="studioVoiceSelect" class="block poetry-font font-semibold text-sm text-[var(--studio-text)]">Studio AI Voice</label>
               <span id="studioVoiceFormatPill" class="mehfil-detected-pill">Poem Auto-Tune</span>
             </div>
-            <div class="relative">
-              <select id="studioVoiceSelect" onchange="onStudioVoiceChange()" class="parchment-select studio-voice-select">
-                <option value="smart_auto">Smart Auto (Best Chirp 3: HD / Azure F0)</option>
-              </select>
-              <span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-[var(--studio-muted)]" aria-hidden="true">
-                <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z" clip-rule="evenodd"/></svg>
-              </span>
+            <div id="studioGenderFilter" role="radiogroup" aria-label="Filter Studio AI voices by gender" class="mehfil-segmented-pill studio-gender-filter w-full">
+              <button type="button" id="studioGenderAllBtn" role="radio" aria-checked="true" tabindex="0" data-gender="all"
+                onclick="setStudioGenderFilter('all')" class="mehfil-seg-btn flex-1 is-active">All</button>
+              <button type="button" id="studioGenderMaleBtn" role="radio" aria-checked="false" tabindex="-1" data-gender="male"
+                onclick="setStudioGenderFilter('male')" class="mehfil-seg-btn flex-1">Male</button>
+              <button type="button" id="studioGenderFemaleBtn" role="radio" aria-checked="false" tabindex="-1" data-gender="female"
+                onclick="setStudioGenderFilter('female')" class="mehfil-seg-btn flex-1">Female</button>
+              <button type="button" id="studioGenderFavBtn" role="radio" aria-checked="false" tabindex="-1" data-gender="favorites"
+                onclick="setStudioGenderFilter('favorites')" class="mehfil-seg-btn flex-1">★ Saved</button>
+            </div>
+            <div class="studio-voice-select-row flex items-center gap-1.5">
+              <div class="relative flex-1 min-w-0">
+                <select id="studioVoiceSelect" onchange="onStudioVoiceChange()" class="parchment-select studio-voice-select">
+                  <option value="smart_auto">Smart Auto (Best Voice)</option>
+                </select>
+                <span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-[var(--studio-muted)]" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z" clip-rule="evenodd"/></svg>
+                </span>
+              </div>
+              <button type="button" id="studioVoiceFavBtn" onclick="toggleStudioFavoriteVoice()" aria-pressed="false"
+                aria-label="Add or remove Studio AI voice from Saved Favorites"
+                title="Pick a specific voice to save as favorite" disabled class="studio-fav-star-btn shrink-0">☆</button>
             </div>
           </div>
           <div id="studioAutoTuneBadge" class="studio-autotune-card" role="status" aria-live="polite">
@@ -1718,7 +1733,7 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=24.0"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=25.0"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>

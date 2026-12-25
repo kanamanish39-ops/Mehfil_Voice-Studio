@@ -3619,6 +3619,65 @@ dialog::backdrop {
   padding-inline-start: 0.75rem;
 }
 
+.studio-gender-filter {
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+  gap: 2px;
+}
+
+.studio-gender-filter .mehfil-seg-btn {
+  padding: 0.16rem 0.42rem;
+  font-size: 0.68rem;
+  min-height: 30px;
+  white-space: nowrap;
+}
+
+.studio-voice-select-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.studio-fav-star-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  min-height: 38px;
+  padding: 0 0.55rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border-control);
+  background: var(--surface-control);
+  color: var(--studio-muted);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.studio-fav-star-btn:hover:not(:disabled) {
+  border-color: var(--accent-tint-border);
+  background: var(--accent-tint-bg);
+  color: var(--studio-highlight);
+}
+
+.studio-fav-star-btn.is-favorited {
+  border-color: var(--accent-tint-border);
+  background: var(--accent-tint-bg);
+  color: var(--studio-highlight);
+}
+
+.studio-fav-star-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.studio-fav-star-btn:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 2px;
+}
+
 .studio-autotune-card {
   padding: 0.55rem 0.7rem;
   border-radius: 0.75rem;
@@ -3644,6 +3703,8 @@ dialog::backdrop {
   .header-publish-cta,
   .mehfil-seg-btn,
   .studio-voice-select,
+  .studio-fav-star-btn,
+  .studio-gender-filter .mehfil-seg-btn,
   .pron-tweak-chip,
   .inspector-unseen-chip,
   .mehfil-recite-handoff-btn,

@@ -111,8 +111,19 @@ STUDIO_VOICE_CATALOG: List[Dict[str, Any]] = [
     {"id": "en-IN-AnanyaNeural", "engine": "azure-f0", "lang": "en", "locale": "en-IN", "gender": "female", "label": "Ananya — Warm Conversational", "role_tag": "Warm Conversational", "supports_empathetic": False, "poem": {"ssml_rate": "-5%", "ssml_pitch": "0%"}, "story": {"ssml_rate": "0%", "ssml_pitch": "0%"}},
 ]
 
-_STUDIO_VOICE_INDEX: Dict[str, Dict[str, Any]] = {v["id"]: v for v in STUDIO_VOICE_CATALOG}
+_STUDIO_VOICE_INDEX: Dict[str, Dict[str, Any]] = {
+    v["id"]: {**v, "gender": ("female" if str(v.get("gender") or "").strip().lower() == "female" else "male")}
+    for v in STUDIO_VOICE_CATALOG
+}
 _EMPATHETIC_ALLOWED_MOODS = {"poetic", "dard", "sad", "romantic", "warm", "melancholic", "shayari", "nostalgic", "intimate", "neutral", ""}
+
+
+def is_valid_concrete_studio_voice_id(voice_id: Optional[str]) -> bool:
+    """Returns True only for verified concrete Google Chirp 3: HD or Azure F0 catalog IDs."""
+    clean = str(voice_id or "").strip()
+    if not clean or clean.lower().startswith("smart_auto") or clean.lower() == "auto":
+        return False
+    return clean in _STUDIO_VOICE_INDEX
 
 
 def _norm_studio_lang(language: Optional[str]) -> str:
@@ -155,15 +166,15 @@ def _pick_studio_partner(engine: str, lang: str, gender: str, fmt: str = "poem")
     for v in STUDIO_VOICE_CATALOG:
         if v["engine"] == engine and v["lang"] == lang and v["gender"] == gender:
             return v
-    for v in STUDIO_VOICE_CATALOG:
-        if v["engine"] == engine and v["lang"] == lang:
-            return v
     return None
 
 
 def list_studio_voices_catalog() -> List[Dict[str, Any]]:
     """Returns curated Chirp 3: HD & Azure F0 voice definitions for `/api/studio/voices`."""
-    return [dict(v) for v in STUDIO_VOICE_CATALOG]
+    return [
+        {**v, "gender": ("female" if str(v.get("gender") or "").strip().lower() == "female" else "male")}
+        for v in STUDIO_VOICE_CATALOG
+    ]
 
 
 def resolve_studio_voice_profile(
@@ -176,7 +187,8 @@ def resolve_studio_voice_profile(
     gender_hint: str = "",
 ) -> Dict[str, Any]:
     """
-    Resolves & validates a Studio AI voice + format-specific (`poem` vs `story`) speed/pitch/style profile.
+    Resolves & validates a Studio AI voice (`smart_auto`, `smart_auto_male`, `smart_auto_female`,
+    or explicit catalog ID) + format-specific (`poem` vs `story`) speed/pitch/style profile.
     Raises `ValueError` if an explicit unknown `studio_voice_id` is passed.
     """
     fmt = "story" if str(content_format or "").strip().lower() == "story" else "poem"
@@ -184,17 +196,25 @@ def resolve_studio_voice_profile(
     gender = "female" if str(gender_hint or "").strip().lower().startswith("f") else "male"
     mood_low = str(mood or "neutral").strip().lower()
     raw_sid = str(studio_voice_id or "").strip()
+    raw_low = raw_sid.lower()
 
     entry: Optional[Dict[str, Any]] = None
-    if raw_sid and raw_sid.lower() not in ("smart_auto", "auto"):
-        entry = _STUDIO_VOICE_INDEX.get(raw_sid)
-        if entry is None:
-            raise ValueError(f"Unknown studio_voice_id '{raw_sid}'. Pick a verified Studio voice or 'smart_auto'.")
-    else:
+    if raw_low in ("", "smart_auto", "auto", "smart_auto_male", "smart_auto_female"):
+        if raw_low == "smart_auto_male":
+            gender = "male"
+        elif raw_low == "smart_auto_female":
+            gender = "female"
         if has_chirp_key:
             entry = _pick_studio_partner("google-chirp3-hd", lang, gender, fmt)
-        elif has_azure_key:
+        if entry is None and has_azure_key:
             entry = _pick_studio_partner("azure-f0", lang, gender, fmt)
+    else:
+        entry = _STUDIO_VOICE_INDEX.get(raw_sid)
+        if entry is None:
+            raise ValueError(
+                f"Unknown studio_voice_id '{raw_sid}'. Pick a verified Studio voice, 'smart_auto', 'smart_auto_male', or 'smart_auto_female'."
+            )
+        gender = "female" if entry["gender"] == "female" else "male"
 
     if entry is None:
         edge_map = {
