@@ -29,6 +29,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import main as app_main  # noqa: E402
+from backend import pronunciation_store as ps  # noqa: E402
 from backend import tts_engine as te  # noqa: E402
 from backend import universal_phonetics as uph  # noqa: E402
 from backend.services import r2_audio_cache as rac  # noqa: E402
@@ -227,6 +228,12 @@ class TestR2AudioCacheEndpoints(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.sample_mp3, cls.sample_seg = _make_sample_audio_bytes()
+
+    def setUp(self):
+        ps.invalidate_store_memory_cache()
+
+    def tearDown(self):
+        ps.invalidate_store_memory_cache()
 
     def test_synthesize_3_tier_flow_master_hit_dry_stem_remix_and_quota(self):
         mem_store: Dict[str, Tuple[bytes, str]] = {}

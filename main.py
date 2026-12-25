@@ -506,6 +506,11 @@ class DictionarySaveRequest(BaseModel):
     lock_exact: Optional[bool] = False
 
 
+class DictionarySuggestTweaksRequest(BaseModel):
+    word: str = Field(default="", max_length=80)
+    locale: Optional[str] = "hi-IN"
+
+
 class PacingPresetSaveRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
     intra_sher_ms: int = Field(default=420, ge=280, le=650)
@@ -3282,6 +3287,25 @@ async def api_dictionary_save(
         raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=redact_sensitive_text(exc), headers=NO_STORE_HEADERS)
+
+
+@app.post("/api/dictionary/suggest-tweaks")
+async def api_dictionary_suggest_tweaks(
+    request: Request,
+    owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
+    """Owner-only $0 deterministic Edge-TTS phonetic spelling tweak suggestions (< 5ms)."""
+    req = await parse_model_after_auth(request, DictionarySuggestTweaksRequest)
+    from backend.edge_tts_diction import clean_word_for_tweak_suggestions, generate_edge_tts_spelling_tweaks
+    from backend.pronunciation_store import normalize_store_locale
+
+    loc = normalize_store_locale(req.locale or "hi-IN")
+    cleaned = clean_word_for_tweak_suggestions(req.word)
+    tweaks = generate_edge_tts_spelling_tweaks(cleaned, locale=loc) if cleaned else []
+    return JSONResponse(
+        {"word": cleaned, "locale": loc, "tweaks": tweaks},
+        headers=NO_STORE_HEADERS,
+    )
 
 
 @app.get("/api/pacing-presets")

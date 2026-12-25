@@ -1218,3 +1218,242 @@ def sanitize_edge_tts_text(text: str, voice: str = "") -> str:
     s = re.sub(r"\s+([,।?!\.،۔؟;:])", r"\1", s)
     s = re.sub(r"\s+", " ", s).strip()
     return unicodedata.normalize("NFC", s)
+
+
+# ---------------------------------------------------------------------------
+# Deterministic $0 Edge-TTS Spelling Tweak Generator (Word Fixer Phase 2)
+# ---------------------------------------------------------------------------
+_TWEAK_EDGE_PUNCT_RE = re.compile(
+    r"^[ \t\r\n।॥،؛؟۔,.;:!?\"'“”‘’()\[\]{}\-–—…]+|[ \t\r\n।॥،؛؟۔,.;:!?\"'“”‘’()\[\]{}\-–—…]+$"
+)
+_PERSO_ARABIC_NUQTA_STRIP_RE = re.compile(r"([\u0915\u0916\u0917\u091c\u092b])\u093c")
+_DEV_HALANT_CLUSTER_RE = re.compile(r"([\u0915-\u0939]\u093c?)\u094d(?=[\u0915-\u0939])")
+_DEV_AKSHARA_RE = re.compile(
+    r"[\u0904-\u0939]\u093c?(?:\u094d[\u0915-\u0939]\u093c?)*[\u093a-\u094c\u094e-\u094f\u0955-\u0957\u0962-\u0963\u0901-\u0903]*"
+)
+_UR_CLUSTER_RE = re.compile(
+    r"[\u0620-\u064a\u066e-\u06d3\u06d5\u06ee-\u06fc][\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e8\u06ea-\u06ed]*"
+)
+_UR_AERAB_RE = re.compile(r"[\u064b-\u065f\u0670]")
+_UR_NON_JOINERS = frozenset("اآأإؤدذرزژڑڈوہے\u0627\u0622\u0648\u062f\u0630\u0631\u0632\u0698\u0691\u0688\u06d2")
+
+
+def clean_word_for_tweak_suggestions(raw_word: Any) -> str:
+    """Normalizes input word to clean NFC and trims outer whitespace/punctuation."""
+    s = unicodedata.normalize("NFC", re.sub(r"[\u200b\ufeff]", "", str(raw_word or "")))
+    s = re.sub(r"[\u2010-\u2015\u2212]", "-", s)
+    s = _TWEAK_EDGE_PUNCT_RE.sub("", s).strip()
+    if not s:
+        return ""
+    if _DEV_BLOCK_RE.search(s):
+        s = normalize_devanagari_nfc(s)
+    return s
+
+
+def _devanagari_syllable_splits(word: str) -> List[Tuple[str, str]]:
+    """Splits a single Devanagari token at safe akshara boundaries without breaking conjuncts/nuqtas."""
+    clusters = _DEV_AKSHARA_RE.findall(word)
+    if "".join(clusters) != word or len(clusters) < 2:
+        return []
+    n = len(clusters)
+    split_idx = 1
+    if n >= 3:
+        if re.search(r"[\u093e-\u094c]", clusters[0]):
+            split_idx = 1
+        elif n >= 3 and not re.search(r"[\u093e-\u094c\u094d]", clusters[1]) and re.search(r"[\u093e-\u094c]", clusters[2]):
+            split_idx = 2
+        else:
+            split_idx = max(1, n // 2)
+    left = "".join(clusters[:split_idx])
+    right = "".join(clusters[split_idx:])
+    out: List[Tuple[str, str]] = []
+    if left and right:
+        out.append((f"{left}-{right}", "Syllable pause"))
+        out.append((f"{left} {right}", "Slow split"))
+    if n >= 3 and split_idx != n - 1:
+        tail_l = "".join(clusters[: n - 1])
+        tail_r = clusters[-1]
+        if tail_l and tail_r and re.search(r"[\u093e-\u094c]", tail_r):
+            out.append((f"{tail_l}-{tail_r}", "End clarity"))
+    return out
+
+
+def _urdu_word_splits(word: str) -> List[Tuple[str, str]]:
+    clusters = _UR_CLUSTER_RE.findall(word)
+    if "".join(clusters) != word or len(clusters) < 4:
+        return []
+    n = len(clusters)
+    preferred: Optional[int] = None
+    mid = max(2, n // 2)
+    for off in range(n):
+        for cand in (mid - off, mid + off):
+            if 1 <= cand < n - 1:
+                base_ch = clusters[cand - 1][0]
+                if base_ch in _UR_NON_JOINERS:
+                    preferred = cand
+                    break
+        if preferred is not None:
+            break
+    idx = preferred if preferred is not None else max(1, n // 2)
+    left = "".join(clusters[:idx])
+    right = "".join(clusters[idx:])
+    out: List[Tuple[str, str]] = []
+    if left and right:
+        out.append((f"{left} {right}", "Soft pause"))
+        out.append((f"{left}-{right}", "Syllable break"))
+    # Secondary split if there is another natural non-joiner further right
+    for alt in range(idx + 1, n - 1):
+        if clusters[alt - 1][0] in _UR_NON_JOINERS:
+            l2 = "".join(clusters[:alt])
+            r2 = "".join(clusters[alt:])
+            if l2 and r2:
+                out.append((f"{l2} {r2}", "Articulated"))
+            break
+    return out
+
+
+def _english_word_tweaks(word: str) -> List[Tuple[str, str]]:
+    out: List[Tuple[str, str]] = []
+    low = word.lower()
+    if "-" in word or " " in word:
+        parts = [p for p in re.split(r"[-\s]+", word) if p]
+        if len(parts) >= 3 and parts[1].lower() == "e":
+            out.append((f"{parts[0]}e {' '.join(parts[2:])}", "Smooth compound"))
+            out.append((f"{parts[0]} {' '.join(parts[2:])}", "Spaced"))
+        elif len(parts) >= 2:
+            out.append((" ".join(parts), "Spaced"))
+            if len(parts) == 2 and parts[0] and parts[0][-1].lower() not in "aeiou":
+                out.append((f"{parts[0]}e {parts[1]}", "Izafat glide"))
+        return out
+
+    # Digraph & vowel clarity variants (max 1 change per candidate)
+    swaps = (
+        ("gh", "g", "Hard G"),
+        ("kh", "k", "Soft K"),
+        ("q", "k", "Clear K"),
+        ("aa", "a", "Crisp vowel"),
+    )
+    for src, dst, lbl in swaps:
+        if src in low:
+            out.append((re.sub(src, dst, word, count=1, flags=re.I), lbl))
+    m_short_a = re.search(r"([bcdfghjklmnpqrstvwxyz])a([bcdfghjklmnpqrstvwxyz])", low)
+    if m_short_a and "aa" not in low:
+        pos = m_short_a.start() + 1
+        out.append((f"{word[:pos]}aa{word[pos + 1:]}", "Long vowel"))
+
+    # Syllable pause split around first vowel+consonant onset
+    m_syl = re.match(r"^([bcdfghjklmnpqrstvwxyz]*[aeiou]+)(.{2,})$", word, flags=re.I)
+    if m_syl:
+        l_part, r_part = m_syl.group(1), m_syl.group(2)
+        out.append((f"{l_part}-{r_part}", "Syllable pause"))
+        out.append((f"{l_part} {r_part}", "Slow split"))
+    return out
+
+
+def generate_edge_tts_spelling_tweaks(word: str, locale: str = "hi-IN") -> List[Dict[str, str]]:
+    """
+    Pure-Python ($0, < 5 ms) deterministic Edge-TTS phonetic respelling generator.
+    Produces 3-5 deduplicated, locale-safe candidate tweaks distinct from `word`.
+    Never strips nuqta from retroflex `ड़` (`ड+़`) or `ढ़` (`ढ+़`).
+    """
+    cleaned = clean_word_for_tweak_suggestions(word)
+    if not cleaned:
+        return []
+
+    loc_low = str(locale or "hi-IN").strip().lower()
+    if loc_low.startswith("ur"):
+        lang = "ur"
+        voice_hint = "ur-PK-AsadNeural"
+    elif loc_low.startswith("en"):
+        lang = "en"
+        voice_hint = "en-IN-PrabhatNeural"
+    else:
+        lang = "hi"
+        voice_hint = "hi-IN-MadhurNeural"
+
+    base_cmp = normalize_devanagari_nfc(cleaned) if lang == "hi" else cleaned
+    seen = {base_cmp.lower() if lang == "en" else base_cmp}
+    results: List[Dict[str, str]] = []
+
+    def _add(cand: str, label: str) -> None:
+        if len(results) >= 5:
+            return
+        san = sanitize_edge_tts_text(cand, voice_hint).strip()
+        if not san or not re.sub(r"[-\s]", "", san):
+            return
+        cmp_s = normalize_devanagari_nfc(san) if lang == "hi" else unicodedata.normalize("NFC", san)
+        dedup_k = cmp_s.lower() if lang == "en" else cmp_s
+        if dedup_k in seen:
+            return
+        seen.add(dedup_k)
+        results.append({"spoken": cmp_s, "label": label})
+
+    if lang == "hi":
+        glided_word, _ = prepare_edge_tts_spoken_text(base_cmp, voice=voice_hint, content_mode="word")
+        _add(glided_word, "Ghazal glide")
+
+        if "-" in base_cmp or " " in base_cmp:
+            parts = [p.strip() for p in re.split(r"[-\s]+", base_cmp) if p.strip()]
+            if len(parts) >= 3 and parts[1] == "ए":
+                _add(apply_hindi_ghazal_diction_layer(base_cmp), "Smooth compound")
+                _add(" ".join(parts), "Izafat split")
+                _add(f"{parts[0]}-{' '.join(parts[2:])}", "Short hyphen")
+                _add(f"{parts[0]} {' '.join(parts[2:])}", "Spaced")
+            elif len(parts) >= 2:
+                p0, rest = parts[0], " ".join(parts[1:])
+                if p0.endswith("\u0947"):
+                    _add(f"{p0} {rest}", "Smooth compound")
+                    _add(f"{p0[:-1]} ए {rest}", "Izafat split")
+                elif re.search(r"[\u0915-\u0939]\u093c?\u094d?$", p0):
+                    stem0 = p0[:-1] if p0.endswith("\u094d") else p0
+                    _add(f"{stem0}\u0947 {rest}", "Izafat glide")
+                    _add(f"{stem0}\u0947-{rest}", "Smooth hyphen")
+                _add(" ".join(parts), "Spaced")
+                _add(f"{p0} ए {rest}", "Izafat split")
+        else:
+            # Schwa / cluster easing (e.g. ज़ख़्म -> ज़ख़म, लफ़्ज़ -> लफ़ज़)
+            eased_raw = _DEV_HALANT_CLUSTER_RE.sub(r"\1", base_cmp)
+            if eased_raw != base_cmp:
+                _add(eased_raw, "Clearer ending")
+
+            # Nuqta contrast strictly limited to Perso-Arabic letters (NEVER ड़ / ढ़)
+            nuqta_stripped = _PERSO_ARABIC_NUQTA_STRIP_RE.sub(r"\1", base_cmp)
+            if nuqta_stripped != base_cmp:
+                _add(nuqta_stripped, "Soft nuqta")
+            elif glided_word and glided_word != base_cmp:
+                glided_stripped = _PERSO_ARABIC_NUQTA_STRIP_RE.sub(r"\1", glided_word)
+                if glided_stripped != base_cmp:
+                    _add(glided_stripped, "Clear glide")
+
+            # Syllable pause / slow articulation splits (base & glided)
+            for cand_sp, lbl_sp in _devanagari_syllable_splits(base_cmp):
+                _add(cand_sp, lbl_sp)
+            if glided_word and glided_word != base_cmp and " " not in glided_word:
+                for cand_sp, _ in _devanagari_syllable_splits(glided_word):
+                    _add(cand_sp, "Glided split")
+
+    elif lang == "ur":
+        ur_norm = _prepare_urdu_edge_tts(base_cmp, content_mode="word")
+        _add(ur_norm, "Urdu Nastaliq")
+        plain_ur = _UR_AERAB_RE.sub("", base_cmp)
+        if plain_ur != base_cmp:
+            _add(plain_ur, "Plain Nastaliq")
+        if "-" in base_cmp or " " in base_cmp:
+            parts = [p.strip() for p in re.split(r"[-\s]+", plain_ur) if p.strip()]
+            if len(parts) >= 2:
+                _add(f"{parts[0]}\u0650 {' '.join(parts[1:])}", "Izafat zer")
+                _add(f"{parts[0]} ے {' '.join(parts[1:])}", "Clear Izafat")
+                _add(" ".join(parts), "Spaced")
+                _add(f"{parts[0]}\u0650-{' '.join(parts[1:])}", "Soft pause")
+        else:
+            for cand_sp, lbl_sp in _urdu_word_splits(base_cmp):
+                _add(cand_sp, lbl_sp)
+
+    else:
+        en_glided = _prepare_english_hinglish_edge_tts(base_cmp, content_mode="word")
+        _add(en_glided, "Hinglish diction")
+        for cand_en, lbl_en in _english_word_tweaks(base_cmp):
+            _add(cand_en, lbl_en)
+
+    return results[:5]
+

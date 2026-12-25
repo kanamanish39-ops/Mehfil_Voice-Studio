@@ -1195,6 +1195,165 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                     self.assertNotIn(secret_k, b.get("playback_meta") or {})
                     self.assertNotIn(secret_k, b.get("metadata") or {})
 
+    def test_17_edge_tts_spelling_tweaks_hindi_urdu_english_edge_cases(self):
+        """Deterministic $0 spelling tweak engine covers Hindi, Urdu, English/Hinglish, ड़/ढ़ safety & punctuation edge cases."""
+        from backend.edge_tts_diction import clean_word_for_tweak_suggestions, generate_edge_tts_spelling_tweaks
+        from backend.pronunciation_engine import normalize_indic_nfc
+
+        for w in ("महफ़िल", "दर्द-दिल", "ख़ामोशी", "ज़ख़्म"):
+            tw = generate_edge_tts_spelling_tweaks(w, locale="hi-IN")
+            self.assertGreaterEqual(len(tw), 2, f"Expected >=2 tweaks for {w}, got {tw}")
+            self.assertLessEqual(len(tw), 5, f"Expected <=5 tweaks for {w}, got {tw}")
+            spokens = [item["spoken"] for item in tw]
+            self.assertEqual(len(spokens), len(set(spokens)), f"Duplicate tweaks for {w}: {tw}")
+            cleaned = clean_word_for_tweak_suggestions(w)
+            for item in tw:
+                self.assertTrue(item["spoken"].strip())
+                self.assertTrue(item["label"].strip())
+                self.assertNotEqual(normalize_indic_nfc(item["spoken"]), normalize_indic_nfc(cleaned))
+
+        # ड़ / ढ़ retroflex consonants MUST NEVER have nuqta stripped
+        bada_spokens = [t["spoken"] for t in generate_edge_tts_spelling_tweaks("बड़ा", locale="hi-IN")]
+        self.assertTrue(bada_spokens)
+        for sp in bada_spokens:
+            self.assertIn("ड़ा", sp)
+            self.assertNotIn("बडा", sp.replace("-", "").replace(" ", ""))
+        padhna_spokens = [t["spoken"] for t in generate_edge_tts_spelling_tweaks("पढ़ना", locale="hi-IN")]
+        self.assertTrue(padhna_spokens)
+        for sp in padhna_spokens:
+            self.assertIn("पढ़", sp)
+            self.assertNotIn("पढना", sp.replace("-", "").replace(" ", ""))
+
+        # Urdu & English/Hinglish tweaks
+        ur1 = generate_edge_tts_spelling_tweaks("خاموشی", locale="ur-PK")
+        ur2 = generate_edge_tts_spelling_tweaks("درد-دل", locale="ur-IN")
+        self.assertGreaterEqual(len(ur1), 2, ur1)
+        self.assertGreaterEqual(len(ur2), 2, ur2)
+        en1 = generate_edge_tts_spelling_tweaks("ghazal", locale="en-IN")
+        self.assertGreaterEqual(len(en1), 2, en1)
+        self.assertEqual(len({x["spoken"].lower() for x in en1}), len(en1))
+
+        # Punctuation & blank safety (must never crash)
+        self.assertEqual(generate_edge_tts_spelling_tweaks("", locale="hi-IN"), [])
+        self.assertEqual(generate_edge_tts_spelling_tweaks("   ", locale="hi-IN"), [])
+        self.assertEqual(generate_edge_tts_spelling_tweaks("।,", locale="hi-IN"), [])
+        punct_hi = generate_edge_tts_spelling_tweaks("महफ़िल,", locale="hi-IN")
+        self.assertEqual(punct_hi, generate_edge_tts_spelling_tweaks("महफ़िल", locale="hi-IN"))
+
+    def test_18_suggest_tweaks_endpoint_owner_gate_and_validation(self):
+        """POST /api/dictionary/suggest-tweaks enforces Owner 403, clean 422 on >80 chars, and 0 paid calls."""
+        client = TestClient(self.app_main.app)
+        owner = self._owner_session()
+        non_owner = self._non_owner_session("777")
+
+        cartesia_spy = AsyncMock(side_effect=AssertionError("Cartesia must never be called for suggest-tweaks"))
+        chirp_spy = AsyncMock(side_effect=AssertionError("Chirp must never be called for suggest-tweaks"))
+
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch("backend.cartesia_trainer.synthesize_cartesia_trainer_word", cartesia_spy))
+            stack.enter_context(patch.object(self.tts_engine, "synthesize_google_chirp3_hd", chirp_spy))
+
+            with (
+                patch.object(self.app_main, "get_session", return_value=owner),
+                patch("backend.services.auth_guard.get_session", return_value=owner),
+            ):
+                ok_resp = client.post("/api/dictionary/suggest-tweaks", json={"word": "महफ़िल", "locale": "hi-IN"})
+                self.assertEqual(ok_resp.status_code, 200, ok_resp.text)
+                body = ok_resp.json()
+                self.assertEqual(body["word"], "महफ़िल")
+                self.assertGreaterEqual(len(body["tweaks"]), 2)
+
+                empty_resp = client.post("/api/dictionary/suggest-tweaks", json={"word": "   ", "locale": "hi-IN"})
+                self.assertEqual(empty_resp.status_code, 200, empty_resp.text)
+                self.assertEqual(empty_resp.json()["tweaks"], [])
+
+                over_resp = client.post("/api/dictionary/suggest-tweaks", json={"word": "a" * 81, "locale": "hi-IN"})
+                self.assertIn(over_resp.status_code, (400, 422), over_resp.text)
+
+            with (
+                patch.object(self.app_main, "get_session", return_value=non_owner),
+                patch("backend.services.auth_guard.get_session", return_value=non_owner),
+            ):
+                denied = client.post("/api/dictionary/suggest-tweaks", json={"word": "महफ़िल", "locale": "hi-IN"})
+                self.assertEqual(denied.status_code, 403, denied.text)
+
+        cartesia_spy.assert_not_awaited()
+        chirp_spy.assert_not_awaited()
+
+    def test_19_word_fixer_modal_html_and_wiring_contract(self):
+        """Static proof that #ownerPronTrainerDialog has 1-click Save buttons, tweak chips, 0 dup IDs, and zero dangling refs."""
+        import re as _re
+        from html.parser import HTMLParser
+
+        root = Path(__file__).resolve().parent.parent
+        html = (root / "static" / "index.html").read_text(encoding="utf-8")
+
+        class _ModalParser(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.ids = []
+                self.in_trainer = 0
+                self.trainer_ids = set()
+                self.buttons = {}
+                self.inline_fns = set()
+
+            def handle_starttag(self, tag, attrs):
+                d = dict(attrs)
+                el_id = d.get("id", "")
+                if el_id:
+                    self.ids.append(el_id)
+                if tag == "dialog" and el_id == "ownerPronTrainerDialog":
+                    self.in_trainer += 1
+                elif self.in_trainer > 0 and tag == "dialog":
+                    self.in_trainer += 1
+                if self.in_trainer > 0 and el_id:
+                    self.trainer_ids.add(el_id)
+                if tag == "button" and el_id:
+                    self.buttons[el_id] = d
+                for k, v in attrs:
+                    if k.startswith("on") and v:
+                        m = _re.match(r"\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\(", v)
+                        if m:
+                            self.inline_fns.add(m.group(1))
+
+            def handle_endtag(self, tag):
+                if tag == "dialog" and self.in_trainer > 0:
+                    self.in_trainer -= 1
+
+        p = _ModalParser()
+        p.feed(html)
+        self.assertEqual(len(p.ids), len(set(p.ids)), "Duplicate HTML IDs found in static/index.html")
+        for req_id in (
+            "ownerScopeGlobalBtn",
+            "ownerScopePoemBtn",
+            "pronTweakSuggestionsWrap",
+            "pronTweakSuggestions",
+            "ownerTrainerLockExact",
+        ):
+            self.assertIn(req_id, p.trainer_ids, f"{req_id} missing inside #ownerPronTrainerDialog")
+
+        self.assertNotIn("ownerSaveDictBtn", p.buttons)
+        self.assertEqual(p.buttons["ownerScopeGlobalBtn"].get("type"), "button")
+        self.assertEqual(p.buttons["ownerScopePoemBtn"].get("type"), "button")
+        self.assertIn("saveOwnerDictionaryFix('global')", p.buttons["ownerScopeGlobalBtn"].get("onclick", ""))
+        self.assertIn("saveOwnerDictionaryFix('poem')", p.buttons["ownerScopePoemBtn"].get("onclick", ""))
+
+        # Zero dangling references to removed Save button / toggle pill helper across static/*.js and index.html
+        js_bundle = "\n".join(jf.read_text(encoding="utf-8") for jf in (root / "static").glob("*.js"))
+        self.assertNotIn("ownerSaveDictBtn", js_bundle)
+        self.assertNotIn("setOwnerTrainerSaveScope", html + js_bundle)
+
+        # Every inline onclick/onchange/oninput handler in static/index.html must exist in static/*.js
+        for fn_name in p.inline_fns:
+            found = bool(
+                _re.search(rf"\b(?:async\s+)?function\s+{_re.escape(fn_name)}\b", js_bundle)
+                or _re.search(rf"\bwindow\.{_re.escape(fn_name)}\s*=", js_bundle)
+                or _re.search(rf"\b(?:const|let|var)\s+{_re.escape(fn_name)}\s*=", js_bundle)
+            )
+            self.assertTrue(found, f"Inline HTML handler `{fn_name}` not found in static/*.js")
+
 
 if __name__ == "__main__":
     unittest.main()

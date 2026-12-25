@@ -3234,6 +3234,52 @@ input[type="checkbox"][switch]:focus-visible {
   word-break: break-word;
 }
 
+.pron-tweaks-wrap {
+  padding: 0.45rem 0.55rem;
+  border-radius: 0.65rem;
+  border: 1px solid var(--border-hairline);
+  background: var(--studio-surface);
+}
+
+.pron-tweak-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.pron-tweak-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  min-height: 30px;
+  padding: 0.2rem 0.52rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-control);
+  background: var(--surface-control);
+  color: var(--studio-text);
+  font-size: 0.74rem;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.pron-tweak-chip:hover {
+  border-color: var(--accent-solid);
+  background: var(--accent-tint-bg);
+}
+
+.pron-tweak-chip.is-active {
+  border-color: var(--accent-solid-end);
+  background: var(--accent-solid);
+  color: var(--accent-contrast);
+}
+
+.pron-tweak-label {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.6rem;
+  opacity: 0.78;
+}
+
 @media (max-width: 639px) {
   #ownerPronTrainerDialog .ab-trainer-grid {
     grid-template-columns: 1fr;

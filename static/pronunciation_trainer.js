@@ -1189,12 +1189,20 @@
         const poemOvMap = (window.__mehfilPoemOverrides && typeof window.__mehfilPoemOverrides === "object")
           ? window.__mehfilPoemOverrides
           : {};
-        const poemOvList = Object.values(poemOvMap);
+        const poemMetaMap = (window.__mehfilPoemOverrideMeta && typeof window.__mehfilPoemOverrideMeta === "object")
+          ? window.__mehfilPoemOverrideMeta
+          : {};
+        const poemOvList = (typeof window.getMehfilPoemOverridesList === "function")
+          ? window.getMehfilPoemOverridesList()
+          : Object.entries(poemOvMap).map(([k, v]) => (typeof v === "string" ? { word: k, spoken: v } : v)).filter(Boolean);
         const lexHash = String(window.__mehfilLexiconHash || "");
         const cacheKey = `${targetWord.toLowerCase()}|${scriptMode}|${activeVoiceId}|${useSlow ? "slow" : "norm"}|${lexHash}`;
-        const localPoemOv = poemOvMap[targetWord] || poemOvList.find((o) => nfc(o?.word || "").toLowerCase() === targetWord.toLower());
+        const localPoemOv = poemOvMap[targetWord] || poemOvList.find((o) => nfc(o?.word || "").toLowerCase() === targetWord.toLowerCase());
+        const localPoemMeta = poemMetaMap[targetWord] || {};
         const overrideVal = String(
-          (scriptMode === "urdu" ? localPoemOv?.spoken_ur : (scriptMode === "hinglish" ? localPoemOv?.spoken_en : localPoemOv?.spoken_hi))
+          (typeof localPoemOv === "string"
+            ? localPoemOv
+            : (scriptMode === "urdu" ? (localPoemOv?.spoken_ur || localPoemOv?.spoken) : (scriptMode === "hinglish" ? (localPoemOv?.spoken_en || localPoemOv?.spoken) : (localPoemOv?.spoken_hi || localPoemOv?.spoken))))
           || lp.spoken_override
           || ""
         ).trim();
@@ -1231,9 +1239,9 @@
                 voice_id: activeVoiceId,
                 slow: useSlow,
                 spoken_override: overrideVal,
-                spoken_hi: (localPoemOv?.spoken_hi || lp.spoken_hi || ""),
-                spoken_ur: (localPoemOv?.spoken_ur || lp.spoken_ur || ""),
-                spoken_en: (localPoemOv?.spoken_en || lp.spoken_en || ""),
+                spoken_hi: (localPoemOv?.spoken_hi || localPoemMeta?.spoken_hi || lp.spoken_hi || ""),
+                spoken_ur: (localPoemOv?.spoken_ur || localPoemMeta?.spoken_ur || lp.spoken_ur || ""),
+                spoken_en: (localPoemOv?.spoken_en || localPoemMeta?.spoken_en || lp.spoken_en || ""),
                 expected_lexicon_hash: lexHash || undefined,
                 poem_overrides: poemOvList.length ? poemOvList : undefined,
               }),

@@ -24,7 +24,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=20.9">
+  <link rel="stylesheet" href="/static/style.css?v=21.0">
 </head>
 <body class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -1398,9 +1398,15 @@
                 <option value="google-chirp3-hd">Google Chirp 3 HD</option>
               </select>
             </div>
+            <div id="pronTweakSuggestionsWrap" class="hidden pron-tweaks-wrap space-y-1.5">
+              <p class="text-[10px] font-mono text-[var(--studio-muted)] leading-snug">
+                Cartesia is listen-only reference. Tap any spelling tweak (or edit below) to test on Edge-TTS, then click Save.
+              </p>
+              <div id="pronTweakSuggestions" role="group" aria-label="Suggested Edge-TTS spelling tweaks" class="pron-tweak-chips-row"></div>
+            </div>
             <div class="space-y-1">
               <label id="ownerTrainerRespellingLabel" for="ownerTrainerRespellingInput" class="block text-[11px] font-mono font-bold">Phonetic Respelling (spoken_hi)</label>
-              <input type="text" id="ownerTrainerRespellingInput" maxlength="80"
+              <input type="text" id="ownerTrainerRespellingInput" maxlength="80" oninput="onOwnerTrainerRespellingInput()"
                 placeholder="e.g. मेहफ़िल or दर्दे दिल"
                 class="owner-trainer-input w-full px-3 py-2 rounded-xl text-sm poetry-font outline-none">
               <p id="ownerTrainerHelperCopy" class="text-[10px] font-mono text-[var(--studio-muted)] leading-snug">
@@ -1421,6 +1427,10 @@
             placeholder="e.g. mɛhfɪl or xɑːmoːʃiː"
             class="owner-trainer-input w-full px-3 py-2 rounded-xl text-xs font-mono outline-none">
         </div>
+        <label for="ownerTrainerLockExact" class="flex items-center gap-2 text-[11px] font-mono text-[var(--studio-muted)] cursor-pointer select-none">
+          <input type="checkbox" id="ownerTrainerLockExact" class="accent-[var(--accent-solid)]">
+          <span>Lock exact spelling (allow identical word &amp; block auto-diction)</span>
+        </label>
 
         <p id="ownerTrainerStatus" role="status" aria-live="polite" class="hidden text-[11px] font-mono px-2.5 py-1.5 rounded-lg owner-trainer-status"></p>
       </div>
@@ -1608,12 +1618,12 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=21.7"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=21.9"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
   <script defer src="/static/editor_keyboard_ime.js?v=5.8"></script>
-  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.8"></script>
+  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.9"></script>
   <script defer fetchpriority="low" src="/static/publish_ui.js?v=5.1"></script>
 </body>
 </html>
