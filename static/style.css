@@ -3665,6 +3665,19 @@ dialog::backdrop {
   white-space: nowrap;
 }
 
+.studio-pace-bias-toggle {
+  display: flex;
+  width: 100%;
+  gap: 2px;
+}
+
+.studio-pace-bias-toggle .mehfil-seg-btn {
+  padding: 0.16rem 0.45rem;
+  font-size: 0.68rem;
+  min-height: 30px;
+  white-space: nowrap;
+}
+
 .studio-voice-select-row {
   display: flex;
   align-items: center;
@@ -3737,6 +3750,7 @@ dialog::backdrop {
   .studio-voice-select,
   .studio-fav-star-btn,
   .studio-gender-filter .mehfil-seg-btn,
+  .studio-pace-bias-toggle .mehfil-seg-btn,
   .pron-tweak-chip,
   .inspector-unseen-chip,
   .mehfil-recite-handoff-btn,

@@ -347,6 +347,7 @@ class SynthesizeRequest(BaseModel):
     engine_override: Optional[str] = None
     engine_mode: Optional[str] = "manual"
     studio_voice_id: Optional[str] = None
+    studio_pace_bias: Optional[str] = "poetic"
     emotion: Optional[str] = "neutral"
     emotion_intensity: Optional[str] = "balanced"
     reciter_style: Optional[str] = None
@@ -1404,6 +1405,48 @@ def _compute_spoken_inspector_fields(
     raw_events: List[Dict[str, str]] = []
 
     def _eval_units(seq_units: List[Dict[str, Any]], eff_vid: str, eff_actor: str, eff_meta: Dict[str, Any], cm: str) -> None:
+        if is_chirp_eng:
+            from backend.tts_engine import build_chirp_clean_text, build_chirp_poetic_text
+
+            clean_src = source_script or "\n".join(
+                str(u.get("text") or "").strip()
+                for u in seq_units
+                if u.get("type") == "phrase" and str(u.get("text") or "").strip()
+            )
+            cmap_u = resolve_cloud_voice_mapping(eff_vid, eff_meta)
+            c_loc = str(cmap_u.get("google_language_code") or "hi-IN")
+            poetic_txt, _, chirp_rules = build_chirp_poetic_text(
+                clean_src,
+                locale=c_loc,
+                voice_id=eff_vid,
+                lexicon_entries=lexicon_entries,
+                poem_overrides=poem_overrides,
+                voice_meta=eff_meta,
+                units=seq_units,
+            )
+            spoken_lines.append(str(poetic_txt or build_chirp_clean_text(clean_src, units=seq_units)))
+            for r in chirp_rules or []:
+                src_raw = str(r.get("source") or "base")
+                short_src = (
+                    "poem"
+                    if src_raw in ("poem", "poem_override")
+                    else (
+                        "auto_learned"
+                        if src_raw == "auto_learned"
+                        else (
+                            "mehfil_pack"
+                            if src_raw == "mehfil_pack"
+                            else ("owner" if ("owner" in src_raw or "learned" in src_raw or "per_voice" in src_raw) else "base")
+                        )
+                    )
+                )
+                raw_events.append({
+                    "from": str(r.get("from") or r.get("display") or ""),
+                    "to": str(r.get("to") or r.get("spoken") or ""),
+                    "source": short_src,
+                })
+            return
+
         if is_cloud_paid:
             from backend.pronunciation_store import apply_store_for_provider
             from backend.tts_engine import build_chirp_clean_text
@@ -1416,9 +1459,9 @@ def _compute_spoken_inspector_fields(
             cloud_clean = build_chirp_clean_text(clean_src, units=seq_units)
             if not cloud_clean:
                 return
-            prov_key = "google" if is_chirp_eng else "azure"
+            prov_key = "azure"
             cmap_u = resolve_cloud_voice_mapping(eff_vid, eff_meta)
-            c_loc = str(cmap_u.get("google_language_code" if is_chirp_eng else "locale") or "hi-IN")
+            c_loc = str(cmap_u.get("locale") or "hi-IN")
             st_res = apply_store_for_provider(
                 cloud_clean,
                 locale=c_loc,
@@ -1580,6 +1623,8 @@ async def _build_recitation_payload(
         safe_meta.pop("studio_fallback_reason", None)
         safe_meta.pop("ssml_pitch", None)
         safe_meta.pop("ssml_style", None)
+        safe_meta.pop("chirp_input_mode", None)
+        safe_meta.pop("studio_pace_bias", None)
     eff_detected_fmt = str(safe_meta.get("detected_format") or detected_format or "poem")
 
     payload: Dict[str, Any] = {
@@ -1641,6 +1686,10 @@ async def _build_recitation_payload(
                 payload["ssml_style"] = str(safe_meta["ssml_style"])
             if safe_meta.get("chunk_count") is not None:
                 payload["chunk_count"] = int(safe_meta["chunk_count"])
+            if engine_used == "chirp3_hd" and safe_meta.get("chirp_input_mode"):
+                payload["chirp_input_mode"] = str(safe_meta["chirp_input_mode"])
+            if safe_meta.get("studio_pace_bias"):
+                payload["studio_pace_bias"] = str(safe_meta["studio_pace_bias"])
             if safe_meta.get("tuning_summary"):
                 payload["tuning_summary"] = str(safe_meta["tuning_summary"])
         if safe_meta.get("studio_fallback_reason"):
@@ -1812,7 +1861,8 @@ async def _execute_recitation(
     from backend.pacing_presets import detect_content_format
     from backend.quota_guard import can_spend, is_provider_configured
     from backend.tts_engine import resolve_active_primary_cloud_engine
-    from backend.voice_registry import resolve_studio_voice_profile, resolve_voice_info
+    from backend.voice_registry import normalize_studio_pace_bias, resolve_studio_voice_profile, resolve_voice_info
+    eff_pace_bias = normalize_studio_pace_bias(getattr(req, "studio_pace_bias", "poetic"))
     v_meta_resolved: Optional[Dict[str, Any]] = None
     try:
         v_meta_resolved = resolve_voice_info(unified_voice, extra_voices=extra_custom_voices)
@@ -1845,6 +1895,7 @@ async def _execute_recitation(
                     has_chirp_key=True,
                     has_azure_key=True,
                     gender_hint=str((v_meta_resolved or {}).get("gender") or ""),
+                    pace_bias=eff_pace_bias,
                 )
                 active_tts_engine = str(studio_profile.get("engine") or active_tts_engine)
             except ValueError as sve:
@@ -1878,6 +1929,7 @@ async def _execute_recitation(
                 has_chirp_key=eff_chirp_smart if is_smart_sel else True,
                 has_azure_key=eff_azure_smart if is_smart_sel else True,
                 gender_hint=str((v_meta_resolved or {}).get("gender") or ""),
+                pace_bias=eff_pace_bias,
             )
         except ValueError as sve:
             raise HTTPException(status_code=400, detail=str(sve), headers=NO_STORE_HEADERS)
@@ -2007,6 +2059,7 @@ async def _execute_recitation(
             "dsp_version": dsp_fp,
             "studio_voice_id": str(studio_profile["voice_id"]) if (studio_profile and active_tts_engine in ("google-chirp3-hd", "azure-f0")) else None,
             "content_format": detected_format if (engine_mode_used == "auto") else None,
+            "pace_bias": eff_pace_bias if (engine_mode_used == "auto" or active_tts_engine in ("google-chirp3-hd", "azure-f0")) else None,
         }
         master_mp3_key, master_meta_key, master_sha = build_audio_cache_key(
             "master",
@@ -2050,6 +2103,7 @@ async def _execute_recitation(
                             "lexicon_hash": studio_lex_fp,
                             "studio_voice_id": try_sv,
                             "content_format": try_cf,
+                            "pace_bias": eff_pace_bias,
                         }
                         s_mp3_k, s_meta_k, s_sha = build_audio_cache_key(
                             "master",
@@ -2080,6 +2134,7 @@ async def _execute_recitation(
                     "runtime_mode": "azure-f0",
                     "lexicon_hash": studio_lex_fp,
                     "studio_voice_id": fb_az_sv,
+                    "pace_bias": eff_pace_bias,
                 }
                 az_mp3_k, az_meta_k, az_sha = build_audio_cache_key(
                     "master",
@@ -2251,6 +2306,7 @@ async def _execute_recitation(
                     poem_overrides=norm_poem_ov or None,
                     pacing_preset_id=eff_pacing_preset_id,
                     studio_profile=studio_profile,
+                    pace_bias=eff_pace_bias,
                 )
             else:
                 output_path, duration_sec, file_size, playback_meta = await synthesize_shayari_pipeline(
@@ -2286,6 +2342,7 @@ async def _execute_recitation(
                     poem_overrides=norm_poem_ov or None,
                     pacing_preset_id=eff_pacing_preset_id,
                     studio_profile=studio_profile,
+                    pace_bias=eff_pace_bias,
                 )
             dry_stem_segment = playback_meta.pop("_dry_stem_segment", None)
 

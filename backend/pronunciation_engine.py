@@ -1126,6 +1126,100 @@ def apply_explicit_overrides_locked(
     return "".join(chunks), placeholders, applied
 
 
+_CHIRP_UNSAFE_CATEGORIES: frozenset[str] = frozenset({
+    "cluster",
+    "sakin",
+    "hinglish",
+    "hinglish_compound",
+    "hinglish_literary",
+    "en",
+    "literary_en",
+    "en_phonetic",
+    "edge_only",
+    "syllable_break",
+})
+_CHIRP_SAFE_PACK_CATEGORIES: frozenset[str] = frozenset({
+    "nuqta_fix",
+    "nuqta_story",
+    "nuqta_inflection",
+    "izafat",
+    "ur_izafat",
+    "wao_atf",
+    "wao",
+    "ur_wao",
+    "ur_wao_atf",
+    "glide",
+    "ah_eh_glide",
+    "hindi_auto_diction",
+    "urdu_spacing",
+    "ur_kaf_yeh_norm",
+    "aerab",
+})
+_CHIRP_IPA_OR_XML_RE = re.compile(r"[<>\[\]ːˈˌ̪̯̩̃͡ʔʕʃʒɣŋʈɖɾɲɛɔæɪʊəɑɡ]")
+_CHIRP_INDIC_HYPHEN_RE = re.compile(
+    r"[\u0900-\u097F\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u200C\u200D][-–—]"
+    r"|[-–—][\u0900-\u097F\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u200C\u200D]"
+)
+_CHIRP_RETROFLEX_RE = re.compile(r"\u0921\u093C|\u0922\u093C|ड़|ढ़")
+
+
+def _count_non_nasal_devanagari_halants(text: str) -> int:
+    return re.sub(r"[ङञणनम]\u094D", "", normalize_indic_nfc(text)).count("\u094D")
+
+
+def is_chirp_safe_orthography(raw_word: Any, spoken: Any, *, category: str = "") -> bool:
+    """
+    Accepts genuine Chirp 3: HD orthography improvements (nuqta restoration,
+    izafat/wao-e-atf linking, safe अह->एह glides, Nastaliq Urdu spacing) while
+    strictly rejecting robotic Edge-TTS hacks (`ज़ख़म`/`वक़त` halant drops,
+    `ग़-ज़ल` mid-word hyphens, `ग़ ज़ल` / `ख़ा, मोशी` single-word syllable splits,
+    `guh-zul` / `poy-nyunt` English/Hinglish respellings, and `ह्` insertion).
+    """
+    rw = normalize_indic_nfc(str(raw_word or "")).strip()
+    sp = normalize_indic_nfc(str(spoken or "")).strip()
+    if not rw or not sp:
+        return False
+    if sp.casefold() == rw.casefold():
+        return False
+    if _CHIRP_IPA_OR_XML_RE.search(sp):
+        return False
+
+    cat_low = str(category or "").strip().lower()
+    if cat_low in _CHIRP_UNSAFE_CATEGORIES or cat_low.startswith(("hinglish", "en_", "cluster", "sakin")):
+        return False
+    if cat_low and cat_low not in ("owner", "poem", "manual", "learned", "user") and cat_low not in _CHIRP_SAFE_PACK_CATEGORIES:
+        return False
+
+    if _CHIRP_INDIC_HYPHEN_RE.search(sp):
+        return False
+
+    # Reject single-word syllable/comma splits (e.g. `ग़ज़ल -> ग़ ज़ल`, `ख़ामोशी -> ख़ा, मोशी`)
+    if not re.search(r"[\s\-–—,،]", rw) and re.search(r"[\s,،]", sp):
+        return False
+    if ("," not in rw and "،" not in rw) and ("," in sp or "،" in sp):
+        return False
+
+    if _is_devanagari(rw) or _is_devanagari(sp):
+        # Preserve native retroflex ड़ / ढ़
+        if len(_CHIRP_RETROFLEX_RE.findall(rw)) != len(_CHIRP_RETROFLEX_RE.findall(sp)):
+            return False
+        # Reject Edge-TTS cluster halant-dropping (e.g. `ज़ख़्म -> ज़ख़म`, `वक़्त -> वक़त`, `ख़त्म -> ख़तम`)
+        if _count_non_nasal_devanagari_halants(sp) < _count_non_nasal_devanagari_halants(rw):
+            return False
+        # Reject Edge-TTS `ह्` schwa-suppression insertion (e.g. `महफ़िल -> मेह्फ़िल`)
+        if re.search(r"ह\u094D", sp) and not re.search(r"ह\u094D", rw):
+            return False
+
+    # Keep natural Latin script un-hacked for Chirp 3: HD
+    if _is_latin_only(rw):
+        if "-" in sp and "-" not in rw:
+            return False
+        if " " not in rw and " " in sp:
+            return False
+
+    return True
+
+
 def build_poetry_storyteller_modes(word: str) -> List[Dict[str, Any]]:
     """
     Returns up to 4 built-in Poetry / Storyteller audition modes for any word:

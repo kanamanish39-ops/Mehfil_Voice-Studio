@@ -33,7 +33,11 @@ from backend.pronunciation_engine import (
     INDIC_WORD_CHAR_CLASS,
     apply_explicit_overrides_locked,
     encode_pua_placeholder,
+    is_chirp_safe_orthography,
+    load_mehfil_edge_lexicon,
+    normalize_dashes_for_matching,
     normalize_indic_nfc,
+    normalize_poem_overrides,
     unwrap_pua_placeholders,
 )
 
@@ -1343,6 +1347,379 @@ _UR_CLUSTER_RE = re.compile(
 )
 _UR_AERAB_RE = re.compile(r"[\u064b-\u065f\u0670]")
 _UR_NON_JOINERS = frozenset("اآأإؤدذرزژڑڈوہے\u0627\u0622\u0648\u062f\u0630\u0631\u0632\u0698\u0691\u0688\u06d2")
+
+
+_ALL_CAPS_PLACEHOLDER_RE = re.compile(r"\b[A-Z][A-Z0-9_]{2,}\b")
+
+
+def _shield_caps_placeholders(text: str) -> Tuple[str, List[Tuple[str, str]]]:
+    shields: List[Tuple[str, str]] = []
+    if not text:
+        return text, shields
+
+    def _repl(m: re.Match) -> str:
+        w = m.group(0)
+        ph = f"\uE0E0{chr(0xE180 + len(shields))}\uE0E1"
+        shields.append((ph, w))
+        return ph
+
+    out = _ALL_CAPS_PLACEHOLDER_RE.sub(_repl, text)
+    return out, shields
+
+
+def _prepare_urdu_chirp_orthography(text: str) -> str:
+    """Line/paragraph-preserving Urdu glyph & Nastaliq izafat/wao-e-atf cleanup for Chirp 3: HD."""
+    s = unicodedata.normalize("NFC", str(text or ""))
+    for src_ch, dst_ch in (
+        ("ك", "ک"),
+        ("ي", "ی"),
+        ("ى", "ی"),
+        ("ة", "ہ"),
+        ("ه", "ہ"),
+        ("أ", "ا"),
+        ("إ", "ا"),
+        ("\u0640", ""),
+    ):
+        s = s.replace(src_ch, dst_ch)
+    s = re.sub(r"([\u0600-\u06FF]+)\s*[-–—]+\s*و\s*[-–—]+\s*([\u0600-\u06FF]+)", r"\1 و \2", s)
+
+    def _ur_izafat_join(m: re.Match) -> str:
+        left_w, right_w = m.group(1), m.group(2)
+        if re.search(r"[\u064b-\u065f\u0670]$", left_w) or left_w.endswith(("ا", "آ", "و", "ی", "ے")):
+            return f"{left_w} {right_w}"
+        return f"{left_w}\u0650 {right_w}"
+
+    s = re.sub(r"([\u0600-\u06FF]+)\s*[-–—]+\s*([\u0600-\u06FF]+)", _ur_izafat_join, s)
+    s = re.sub(r"(?<=[\u0600-\u06FF])[-–—]+(?=[\u0600-\u06FF])", " ", s)
+    return unicodedata.normalize("NFC", s)
+
+
+def _apply_chirp_safe_hindi_line_orthography(text: str, *, protected_terms: Optional[List[str]] = None) -> str:
+    """
+    Applies ONLY Chirp-safe orthography enhancements (nuqta fixes, izafat/wao-e-atf spacing,
+    safe अह->एह glides, and soft Noon-e-Ghunna) per line while keeping `\n` and `\n\n` intact.
+    Excludes halant drops (`_EDGE_HI_SAKIN_RULES`) and artificial halant insertions.
+    """
+    if not text or not text.strip():
+        return text
+    allow_terms = list(protected_terms or []) + list(_HINDI_SANSKRIT_ALLOWLIST)
+    norm, shields = _shield_terms(unicodedata.normalize("NFC", text), allow_terms, tag="\uE0D0")
+    norm = normalize_devanagari_nfc(norm)
+    norm = _RE_IZAFAT_RAAZ_EDGE.sub("राज़", norm)
+    for pat, repl in _EDGE_HI_NUQTA_RULES:
+        norm = pat.sub(repl, norm)
+    for _ in range(3):
+        prev = norm
+        norm = _RE_WAO_CONSONANT.sub(r"\1ो \2", norm)
+        norm = _RE_WAO_VOWEL.sub(r"\1ओ \2", norm)
+        norm = _RE_IZAFAT_VOWEL.sub(r"\1ये \2", norm)
+        norm = _RE_IZAFAT_CONSONANT.sub(r"\1े \2", norm)
+        if norm == prev:
+            break
+    for pat, repl in _EDGE_HI_AH_TO_EH_RULES:
+        norm = pat.sub(repl, norm)
+    for pat, repl in _EDGE_HI_NOON_GHUNNA_RULES:
+        norm = pat.sub(repl, norm)
+    norm = _HI_FEM_PLURAL_GHUNNA_RE.sub(r"\1ँ", norm)
+    norm = _HI_FEM_VOWEL_GHUNNA_RE.sub(r"\1ँ", norm)
+    norm = _unshield_terms(norm, shields)
+    return normalize_devanagari_nfc(norm)
+
+
+def build_chirp_poetic_text(
+    text: str,
+    *,
+    locale: str = "hi-IN",
+    voice_id: str = "",
+    lexicon_entries: Optional[List[Dict[str, Any]]] = None,
+    poem_overrides: Optional[Any] = None,
+    voice_meta: Optional[Dict[str, Any]] = None,
+    units: Optional[List[Dict[str, Any]]] = None,
+) -> Tuple[str, Dict[str, str], List[Dict[str, str]]]:
+    """
+    Smart Chirp-Safe Poetic Pronunciation Layer:
+      - Preserves Roman-Hinglish -> Devanagari conversion when target locale is `hi-*`
+        (leaving `en-*` in natural Roman script and shielding genuine English words).
+      - Keeps clean words for Owner Vault / Poem entries with valid `ipa` (emitting IPA map
+        on `hi-IN`/`en-IN`, omitted on `ur-*`).
+      - Strictly filters non-IPA overrides & lexicons via `is_chirp_safe_orthography`
+        (nuqta fixes, izafat, wao-e-atf, safe अह->एह glides, Urdu spacing only —
+        blocking Edge-TTS `ज़ख़म`/`वक़त` cluster hacks, `guh-zul`/`poy-nyunt`,
+        mid-word `ग़-ज़ल` hyphens, and single-word `ग़ ज़ल` / `ख़ा, मोशी` splits).
+      - Returns `(chirp_clean_text, ipa_map, chirp_overrides_applied)`.
+    """
+    raw = normalize_indic_nfc(str(text or "")).replace("\u200b", "").replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
+    if not raw.strip() and units:
+        u_lines: List[str] = []
+        for u in units:
+            if u.get("type") == "phrase":
+                pt = str(u.get("text") or "").strip()
+                if pt:
+                    u_lines.append(pt)
+            elif u.get("type") == "pause" and u.get("pause_type") in ("stanza", "scene_break", "sher"):
+                if u_lines and u_lines[-1] != "":
+                    u_lines.append("")
+        raw = normalize_indic_nfc("\n".join(u_lines))
+
+    cleaned_lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in raw.split("\n")]
+    clean_base = re.sub(r"\n{3,}", "\n\n", "\n".join(cleaned_lines)).strip()
+    if not clean_base:
+        return "", {}, []
+
+    loc_low = str(locale or (voice_meta or {}).get("locale") or voice_id or "hi-IN").strip().lower()
+    if loc_low.startswith("ur-") or "urdu" in loc_low:
+        lang_family = "ur"
+        store_loc = "ur-IN"
+    elif loc_low.startswith("en-"):
+        lang_family = "en"
+        store_loc = "en-IN"
+    else:
+        lang_family = "hi"
+        store_loc = "hi-IN"
+
+    # Step 1: Hinglish -> Devanagari when target Chirp voice is hi-IN (preserving natural en-IN & ALL_CAPS)
+    working = clean_base
+    if lang_family == "hi" and _LATIN_WORD_RE.search(working):
+        working, cap_shields = _shield_caps_placeholders(working)
+        if _LATIN_WORD_RE.search(working):
+            working = _convert_hinglish_tokens_hi(working)
+        working = normalize_indic_nfc(_unshield_terms(working, cap_shields))
+
+    # Step 2: Collect Chirp-safe orthography & IPA rules in strict precedence
+    # Priority: poem (0.0) > owner_store (1.5) > caller lexicon (1.8) > auto_learned (2.25) > mehfil_pack (2.5)
+    rule_map: Dict[str, Dict[str, Any]] = {}
+    is_lat_key = lambda k: bool(re.search(r"[A-Za-z]", k) and not _DEV_BLOCK_RE.search(k) and not _URDU_BLOCK_RE.search(k))
+    pers_nuqta_re = re.compile(r"([\u0915\u0916\u0917\u091c\u092b])\u093c")
+
+    def _add_rule(
+        key: Any,
+        spoken: Any,
+        source: str,
+        priority: float,
+        *,
+        ipa: str = "",
+        category: str = "",
+        enforce_chirp_safe: bool = True,
+    ) -> None:
+        k = normalize_dashes_for_matching(normalize_indic_nfc(key)).strip()
+        sp = normalize_indic_nfc(spoken).strip()
+        clean_ipa = "" if lang_family == "ur" else re.sub(r"[<>\r\n\"']", "", str(ipa or "")).strip().strip("/[] ")
+        if not k:
+            return
+        has_ipa = bool(clean_ipa) and source in ("poem", "owner")
+        if has_ipa:
+            eff_sp = sp if (sp and is_chirp_safe_orthography(k, sp, category=category)) else k
+        else:
+            if not sp:
+                return
+            if enforce_chirp_safe and not is_chirp_safe_orthography(k, sp, category=category):
+                return
+            eff_sp = sp
+
+        lk = k.lower() if is_lat_key(k) else k
+        prev = rule_map.get(lk)
+        if prev is None or priority < prev["priority"]:
+            rule_map[lk] = {
+                "key": k,
+                "spoken": eff_sp,
+                "ipa": clean_ipa if has_ipa else "",
+                "source": source,
+                "priority": priority,
+            }
+        # Nuqta-resilient alias for Owner/Poem Devanagari saves
+        if source in ("poem", "owner") and _DEV_BLOCK_RE.search(k):
+            alias = pers_nuqta_re.sub(r"\1", k)
+            if alias and alias != k and alias not in rule_map:
+                if has_ipa:
+                    rule_map[alias] = {"key": alias, "spoken": k, "ipa": clean_ipa, "source": source, "priority": priority + 0.25}
+                elif is_chirp_safe_orthography(alias, eff_sp, category=category):
+                    rule_map[alias] = {"key": alias, "spoken": eff_sp, "ipa": "", "source": source, "priority": priority + 0.25}
+
+    loc_field = "spoken_ur" if lang_family == "ur" else ("spoken_en" if lang_family == "en" else "spoken_hi")
+
+    for po in normalize_poem_overrides(poem_overrides):
+        pw = normalize_indic_nfc(po.get("word") or "").strip()
+        psp = normalize_indic_nfc(po.get(loc_field) or po.get("respelling") or po.get("spoken") or po.get("spokenHindi") or "").strip()
+        pipa = str(po.get("ipa") or "").strip()
+        if pw and (psp or pipa):
+            _add_rule(pw, psp or pw, "poem", 0.0, ipa=pipa, category="poem")
+
+    try:
+        from backend.pronunciation_store import load_auto_learned_entries, load_store_entries
+        store_bucket = (load_store_entries() or {}).get(store_loc) or {}
+        for sv in store_bucket.values():
+            if not isinstance(sv, dict):
+                continue
+            sw = normalize_indic_nfc(sv.get("word") or "").strip()
+            ssp = normalize_indic_nfc(sv.get(loc_field) or sv.get("respelling") or "").strip()
+            sipa = str(sv.get("ipa") or "").strip()
+            if sw and (ssp or sipa):
+                _add_rule(sw, ssp or sw, "owner", 1.5, ipa=sipa, category="owner")
+    except Exception:
+        pass
+
+    vid_str = str(voice_id or "").strip()
+    eg_key = "ur-PK" if lang_family == "ur" else ("en-IN" if lang_family == "en" else "hi-IN")
+    for le in lexicon_entries or ():
+        if not isinstance(le, dict):
+            continue
+        lw = normalize_indic_nfc(
+            le.get("word") or le.get("display_word") or le.get("hindi") or le.get("urdu") or le.get("hinglish") or ""
+        ).strip()
+        if not lw:
+            continue
+        pvo = le.get("perVoiceOverrides")
+        peo = le.get("perEngineOverrides")
+        lsp = ""
+        if isinstance(pvo, dict) and vid_str:
+            lsp = str(pvo.get(vid_str) or "").strip()
+        if not lsp and isinstance(peo, dict):
+            lsp = str(peo.get(eg_key) or "").strip()
+        if not lsp:
+            lsp = str(le.get(loc_field) or le.get("respelling") or le.get("spokenHindi") or le.get("pronunciation") or "").strip()
+        lipa = str(le.get("ipa") or "").strip()
+        if lsp or lipa:
+            _add_rule(lw, lsp or lw, "owner", 1.8, ipa=lipa, category="owner")
+
+    try:
+        from backend.pronunciation_store import load_auto_learned_entries
+        for ae in (load_auto_learned_entries() or {}).values():
+            if not isinstance(ae, dict):
+                continue
+            al = str(ae.get("lang") or "").strip().lower()
+            if al != lang_family:
+                continue
+            aw = ae.get("word") or ""
+            asp = ae.get(loc_field) or ""
+            _add_rule(aw, asp, "auto_learned", 2.25, category=str(ae.get("category") or ""))
+    except Exception:
+        pass
+
+    try:
+        pack_entries, _ = load_mehfil_edge_lexicon()
+        for pe in pack_entries:
+            pl = pe.get("lang")
+            if pl != lang_family:
+                continue
+            _add_rule(pe.get("word"), pe.get(loc_field), "mehfil_pack", 2.5, category=str(pe.get("category") or ""))
+    except Exception:
+        pass
+
+    ordered = sorted(rule_map.values(), key=lambda r: (-len(r["key"]), r["priority"]))
+    placeholders: List[Tuple[str, str]] = []
+    ipa_map: Dict[str, str] = {}
+    applied_rules: List[Dict[str, str]] = []
+
+    if ordered:
+        dash_alt = r"[-\u2010\u2011\u2012\u2013\u2014\u2015\u2212]"
+        parts: List[str] = []
+        exact_lu: Dict[str, Dict[str, Any]] = {}
+        lower_lu: Dict[str, Dict[str, Any]] = {}
+        for r in ordered:
+            mk = r["key"]
+            pat_tok = "".join(dash_alt if ch == "-" else re.escape(ch) for ch in mk)
+            if is_lat_key(mk):
+                lower_lu[mk.lower()] = r
+                parts.append(f"(?i:{pat_tok})")
+            else:
+                exact_lu[mk] = r
+                parts.append(pat_tok)
+        comb_re = re.compile(rf"(?<![{INDIC_WORD_CHAR_CLASS}])(?:{'|'.join(parts)})(?![{INDIC_WORD_CHAR_CLASS}])")
+        out_chunks: List[str] = []
+        cursor = 0
+        for m in comb_re.finditer(working):
+            st, en = m.span()
+            tok = m.group(0)
+            lk_tok = normalize_dashes_for_matching(tok)
+            out_chunks.append(working[cursor:st])
+            hit = exact_lu.get(lk_tok) or lower_lu.get(lk_tok.lower())
+            if hit:
+                rep_val = hit["spoken"] or tok
+                ph = encode_pua_placeholder(len(placeholders))
+                placeholders.append((ph, rep_val))
+                out_chunks.append(ph)
+                if hit.get("ipa") and rep_val not in ipa_map:
+                    ipa_map[rep_val] = hit["ipa"]
+                applied_rules.append({
+                    "display": tok,
+                    "word": tok,
+                    "spoken": rep_val,
+                    "from": tok,
+                    "to": f"/{hit['ipa']}/" if hit.get("ipa") and rep_val == tok else rep_val,
+                    "ipa": hit.get("ipa") or "",
+                    "mode": "ipa" if hit.get("ipa") else "orthography",
+                    "source": hit["source"],
+                })
+            else:
+                out_chunks.append(tok)
+            cursor = en
+        out_chunks.append(working[cursor:])
+        working = "".join(out_chunks)
+
+    # Step 3: Unlocked Chirp-safe line-preserving auto-diction (hi / ur only; en keeps natural English)
+    if lang_family == "hi":
+        out_lines: List[str] = []
+        for ln in working.split("\n"):
+            if not ln.strip():
+                out_lines.append("")
+                continue
+            pre_ln = ln
+            hi_ln = _apply_chirp_safe_hindi_line_orthography(ln)
+            out_lines.append(hi_ln)
+            if hi_ln != pre_ln:
+                pre_u = normalize_indic_nfc(unwrap_pua_placeholders(pre_ln, placeholders)).strip()
+                hi_u = normalize_indic_nfc(unwrap_pua_placeholders(hi_ln, placeholders)).strip()
+                pre_toks = pre_u.split()
+                hi_toks = hi_u.split()
+                if len(pre_toks) == len(hi_toks):
+                    for pt_w, ht_w in zip(pre_toks, hi_toks):
+                        if pt_w != ht_w:
+                            applied_rules.append({
+                                "display": pt_w,
+                                "word": pt_w,
+                                "spoken": ht_w,
+                                "from": pt_w,
+                                "to": ht_w,
+                                "ipa": "",
+                                "mode": "orthography",
+                                "source": "base",
+                            })
+                else:
+                    applied_rules.append({
+                        "display": pre_u,
+                        "word": pre_u,
+                        "spoken": hi_u,
+                        "from": pre_u,
+                        "to": hi_u,
+                        "ipa": "",
+                        "mode": "orthography",
+                        "source": "base",
+                    })
+        working = "\n".join(out_lines)
+    elif lang_family == "ur":
+        out_lines = []
+        for ln in working.split("\n"):
+            if not ln.strip():
+                out_lines.append("")
+                continue
+            out_lines.append(_prepare_urdu_chirp_orthography(ln))
+        working = "\n".join(out_lines)
+
+    final_clean = normalize_indic_nfc(unwrap_pua_placeholders(working, placeholders)).strip()
+    final_clean = re.sub(r"\n{3,}", "\n\n", final_clean)
+
+    # Filter IPA phrases strictly to those present in final_clean (capped <= 50, empty for ur-*)
+    filtered_ipa: Dict[str, str] = {}
+    if lang_family != "ur" and ipa_map:
+        bnd_l = rf"(?<![{INDIC_WORD_CHAR_CLASS}])"
+        bnd_r = rf"(?![{INDIC_WORD_CHAR_CLASS}])"
+        for phr, ph_val in ipa_map.items():
+            if phr and ph_val and re.search(rf"{bnd_l}{re.escape(phr)}{bnd_r}", final_clean):
+                filtered_ipa[phr] = ph_val
+                if len(filtered_ipa) >= 50:
+                    break
+
+    return final_clean, filtered_ipa, applied_rules
 
 
 def clean_word_for_tweak_suggestions(raw_word: Any) -> str:

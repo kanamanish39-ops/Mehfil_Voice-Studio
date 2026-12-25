@@ -126,34 +126,48 @@ def compute_chirp3_speaking_rate(
     locale: str = "hi-IN",
     requested_speed: Optional[float] = None,
     pacing_preset: Optional[Dict[str, Any]] = None,
+    pace_bias: str = "poetic",
 ) -> float:
     """
-    Computes Chirp 3: HD's natural un-distorted neural `speakingRate` sweet spot:
-      - `poem`:  strictly clamped `[0.90, 0.96]` (default `0.92` for Ghazal/Dard, `0.94` Romantic, `0.96` Nazm/English)
-      - `story`: strictly clamped `[0.95, 1.00]` (default `0.97` Kahani/Dastaan, `1.00` Conversational/English)
+    Computes Chirp 3: HD's authentic poetic/narrative `speakingRate`:
+      - `poem`: Hindi/Urdu in `[0.80, 0.85]` under Poetic (default `0.82`), English verse `[0.86, 0.89]` (`0.87`),
+        with `slow_ghazal` (`-0.05`) / `brisk` (`+0.06`) clamped strictly inside `[0.75, 0.94]`.
+      - `story`: natural narration `[0.92, 0.98]` (clamped `[0.88, 1.04]`).
     """
+    from backend.voice_registry import normalize_studio_pace_bias
+
     cm = str(content_mode or "poem").strip().lower()
     hint = f"{style_hint} {(pacing_preset or {}).get('id', '')} {(pacing_preset or {}).get('name', '')}".strip().lower()
     loc_low = str(locale or "hi-IN").strip().lower()
+    bias = normalize_studio_pace_bias(pace_bias)
+    delta = -0.05 if bias == "slow_ghazal" else (0.06 if bias == "brisk" else 0.0)
 
     if cm == "story":
-        lo, hi = 0.95, 1.00
+        lo, hi = 0.88, 1.04
         if any(k in hint for k in ("suspense", "slow", "noir")):
-            base_rate = 0.95
+            base_rate = 0.93
         elif loc_low.startswith("en-") or any(k in hint for k in ("conversational", "fast", "bright", "crisp")):
-            base_rate = 1.00
-        else:
             base_rate = 0.97
-    else:
-        lo, hi = 0.90, 0.96
-        if any(k in hint for k in ("ghalib", "slow", "dard", "sufi", "deep", "melanch")):
-            base_rate = 0.92
-        elif loc_low.startswith("en-") or any(k in hint for k in ("nazm", "crisp", "bright")):
-            base_rate = 0.96
-        elif any(k in hint for k in ("romantic", "midnight", "soft", "mehfil")):
-            base_rate = 0.94
         else:
-            base_rate = 0.92
+            base_rate = 0.95
+    else:
+        lo, hi = 0.75, 0.94
+        if loc_low.startswith("en-"):
+            if any(k in hint for k in ("ghalib", "slow", "dard", "deep", "melanch")):
+                base_rate = 0.86
+            elif any(k in hint for k in ("nazm", "crisp", "bright")):
+                base_rate = 0.88
+            else:
+                base_rate = 0.87
+        else:
+            if any(k in hint for k in ("ghalib", "slow", "dard", "sufi", "deep", "melanch")):
+                base_rate = 0.81
+            elif any(k in hint for k in ("nazm", "crisp", "bright")):
+                base_rate = 0.84
+            elif any(k in hint for k in ("romantic", "midnight", "soft", "mehfil")):
+                base_rate = 0.82
+            else:
+                base_rate = 0.82
 
     if requested_speed is not None:
         try:
@@ -162,14 +176,12 @@ def compute_chirp3_speaking_rate(
                 base_rate = base_rate * (sp_val / 0.96)
         except Exception:
             pass
-    return round(max(lo, min(hi, base_rate)), 3)
+    return round(max(lo, min(hi, base_rate + delta)), 3)
 
 
 def build_chirp_clean_text(full_script: str, units: Optional[Sequence[Dict[str, Any]]] = None) -> str:
     """
-    Builds clean, natural UTF-8 text for Chirp 3: HD directly from the user's source text.
-    Never applies Edge-TTS spelling hacks, `mehfil_edge_lexicon` respellings, or `prepare_professional_reading`.
-    Preserves stanza breaks (`\\n\\n`), natural punctuation (`।`, `...`, `۔`), and line structure.
+    Builds clean, natural UTF-8 text preserving stanza breaks (`\\n\\n`), punctuation, and lines.
     """
     raw = unicodedata.normalize("NFC", str(full_script or ""))
     raw = raw.replace("\u200b", "").replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
@@ -188,6 +200,148 @@ def build_chirp_clean_text(full_script: str, units: Optional[Sequence[Dict[str, 
     joined = "\n".join(cleaned_lines)
     joined = re.sub(r"\n{3,}", "\n\n", joined)
     return joined.strip()
+
+
+def build_chirp_poetic_text(
+    full_script: str,
+    *,
+    locale: str = "hi-IN",
+    voice_id: str = "",
+    lexicon_entries: Optional[List[Dict[str, Any]]] = None,
+    poem_overrides: Optional[Any] = None,
+    voice_meta: Optional[Dict[str, Any]] = None,
+    units: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Tuple[str, Dict[str, str], List[Dict[str, str]]]:
+    """Delegates to `backend.edge_tts_diction.build_chirp_poetic_text` (lazy zero-cold-start import)."""
+    from backend.edge_tts_diction import build_chirp_poetic_text as _impl
+    return _impl(
+        full_script,
+        locale=locale,
+        voice_id=voice_id,
+        lexicon_entries=lexicon_entries,
+        poem_overrides=poem_overrides,
+        voice_meta=voice_meta,
+        units=list(units) if units is not None else None,
+    )
+
+
+def build_chirp3_ssml(
+    clean_text: str,
+    *,
+    content_format: str = "poem",
+    ipa_map: Optional[Dict[str, str]] = None,
+    pace_bias: str = "poetic",
+) -> str:
+    """
+    Builds ultra-lean synchronous Chirp 3: HD SSML (`<speak>`, `<break time="..."/>`,
+    optional inline `<phoneme alphabet="ipa" ph="...">`).
+    Zero bloated `<p>` or `<s>` tags; preserves story sentence flow.
+    """
+    from xml.sax.saxutils import escape as _xml_escape
+    from backend.pronunciation_engine import INDIC_WORD_CHAR_CLASS, normalize_dashes_for_matching, normalize_indic_nfc
+    from backend.voice_registry import normalize_studio_pace_bias
+
+    fmt = "story" if str(content_format or "").strip().lower() == "story" else "poem"
+    bias = normalize_studio_pace_bias(pace_bias)
+    if fmt == "poem":
+        line_ms = 540 if bias == "slow_ghazal" else (360 if bias == "brisk" else 460)
+        stanza_ms = 1120 if bias == "slow_ghazal" else (860 if bias == "brisk" else 980)
+        ellipsis_ms = 380
+    else:
+        line_ms = 0
+        stanza_ms = 900 if bias == "slow_ghazal" else (660 if bias == "brisk" else 760)
+        ellipsis_ms = 400
+
+    clean = build_chirp_clean_text(clean_text)
+    if not clean:
+        return "<speak></speak>"
+
+    valid_ipa: Dict[str, str] = {}
+    for k, v in (ipa_map or {}).items():
+        ck = normalize_dashes_for_matching(normalize_indic_nfc(str(k or ""))).strip()
+        cv = re.sub(r"[<>\r\n\"']", "", str(v or "")).strip().strip("/[] ")
+        if ck and cv:
+            valid_ipa[ck] = cv
+
+    phoneme_re: Optional[re.Pattern] = None
+    if valid_ipa:
+        dash_alt = r"[-\u2010\u2011\u2012\u2013\u2014\u2015\u2212]"
+        parts = [
+            "".join(dash_alt if ch == "-" else re.escape(ch) for ch in pk)
+            for pk in sorted(valid_ipa.keys(), key=len, reverse=True)
+        ]
+        phoneme_re = re.compile(rf"(?<![{INDIC_WORD_CHAR_CLASS}])(?:{'|'.join(parts)})(?![{INDIC_WORD_CHAR_CLASS}])")
+
+    ellipsis_break = f'<break time="{ellipsis_ms}ms"/>'
+
+    def _render_plain_span(span: str) -> str:
+        chunks: List[str] = []
+        last_e = 0
+        for em in re.finditer(r"\s*(?:…|\.{3,})\s*", span):
+            s_i, e_i = em.span()
+            if s_i > last_e:
+                chunks.append(_xml_escape(span[last_e:s_i]))
+            chunks.append(ellipsis_break)
+            last_e = e_i
+        if last_e < len(span):
+            chunks.append(_xml_escape(span[last_e:]))
+        return "".join(chunks)
+
+    def _render_line_ssml(line_txt: str) -> str:
+        if phoneme_re is None:
+            return _render_plain_span(line_txt)
+        out_p: List[str] = []
+        cur = 0
+        for pm in phoneme_re.finditer(line_txt):
+            st, en = pm.span()
+            if st > cur:
+                out_p.append(_render_plain_span(line_txt[cur:st]))
+            tok = pm.group(0)
+            ph_val = valid_ipa.get(normalize_dashes_for_matching(normalize_indic_nfc(tok)))
+            if ph_val:
+                attr_ph = _xml_escape(ph_val, {"\"": "&quot;", "'": "&apos;"})
+                out_p.append(f'<phoneme alphabet="ipa" ph="{attr_ph}">{_xml_escape(tok)}</phoneme>')
+            else:
+                out_p.append(_xml_escape(tok))
+            cur = en
+        if cur < len(line_txt):
+            out_p.append(_render_plain_span(line_txt[cur:]))
+        return "".join(out_p)
+
+    paragraphs = [p.strip() for p in re.split(r"\n{2,}", clean) if p.strip()]
+    para_ssml: List[str] = []
+    for para in paragraphs:
+        if fmt == "story":
+            joined_para = re.sub(r"[ \t]*\n[ \t]*", " ", para).strip()
+            para_ssml.append(_render_line_ssml(joined_para))
+        else:
+            lines = [ln.strip() for ln in para.split("\n") if ln.strip()]
+            line_joiner = f'<break time="{line_ms}ms"/>'
+            para_ssml.append(line_joiner.join(_render_line_ssml(ln) for ln in lines))
+
+    stanza_joiner = f'<break time="{stanza_ms}ms"/>'
+    return f"<speak>{stanza_joiner.join(para_ssml)}</speak>"
+
+
+def build_chirp3_markup(clean_text: str, *, content_format: str = "poem") -> str:
+    """
+    Fallback-1 Chirp 3: HD `input.markup` using ONLY Google's 3 documented pause tags:
+    `[pause short]`, `[pause]`, `[pause long]` (NEVER invalid `[pause medium]`).
+    """
+    fmt = "story" if str(content_format or "").strip().lower() == "story" else "poem"
+    clean = build_chirp_clean_text(clean_text)
+    if not clean:
+        return ""
+    clean = re.sub(r"[ \t]*(?:…|\.{3,})[ \t]*", " [pause] ", clean)
+    paragraphs = [p.strip() for p in re.split(r"\n{2,}", clean) if p.strip()]
+    if fmt == "story":
+        body = "\n[pause long]\n".join(re.sub(r"[ \t]*\n[ \t]*", " ", p).strip() for p in paragraphs)
+    else:
+        body = "\n[pause long]\n".join(
+            "\n[pause short]\n".join(ln.strip() for ln in p.split("\n") if ln.strip())
+            for p in paragraphs
+        )
+    return "\n".join(re.sub(r"[ \t]+", " ", ln).strip() for ln in body.split("\n")).strip()
 
 
 def master_clean_studio_hd_segment(
@@ -292,23 +446,27 @@ async def synthesize_google_chirp3_hd(
     lexicon_entries: Optional[List[Dict[str, Any]]] = None,
     include_curated_defaults: bool = False,
     poem_overrides: Optional[Any] = None,
+    pace_bias: str = "poetic",
     telemetry_out: Optional[Dict[str, Any]] = None,
 ) -> Tuple[AudioSegment, List[Dict[str, str]], str]:
     """
     Synthesizes poem/story stanzas in full context via Google Cloud TTS Chirp 3: HD (`X-Goog-Api-Key`):
-      - Sends clean original text (never Edge-TTS respelling hacks or diction rewrites)
-      - Keeps each poem in 1 coherent request (splitting on stanza boundaries ONLY > 4,400 UTF-8 bytes)
-      - Requests uncompressed `LINEAR16` with calibrated `speakingRate` (`[0.90, 0.96]` poem / `[0.95, 1.00]` story) and NO `pitch`
-      - Uses Chirp 3 `[pause long]` `input.markup` on multi-stanza breaks without IPA conflicts (auto-falling back to `input.text` on 400)
-      - Attaches ONLY in-chunk valid IPA `customPronunciations` (`<= 50`) for hi-IN/en-IN only (strictly skipping on ur-*)
+      - Applies Chirp-safe orthography only (`build_chirp_poetic_text`: nuqta fixes, izafat/wao-e-atf,
+        safe अह->एह glides, Urdu spacing; strictly excludes Edge-TTS `ज़ख़म`/`वक़त`/`guh-zul`/`ग़ ज़ल` hacks)
+      - Keeps entire poem/story inside 1 coherent request whenever SSML UTF-8 <= 4,800 bytes
+      - Requests uncompressed `LINEAR16` with calibrated poetic/narrative `speakingRate` and NO `pitch`
+      - 3-tier synchronous fallback on HTTP 400:
+          1) Primary: ultra-lean `input.ssml` (`<speak>`, `<break time="..."/>`, `<phoneme>` — NO `customPronunciations`)
+          2) Fallback 1: `input.markup` (`[pause short]`, `[pause]`, `[pause long]` — NEVER `[pause medium]`) + `customPronunciations` (`hi-IN`/`en-IN`)
+          3) Fallback 2: clean punctuated `input.text`
       - Charges `quota_guard` ONLY after HTTP 200 with valid non-empty audio.
     """
+    del include_curated_defaults  # Chirp 3 uses Chirp-safe orthography, never curated Edge hacks
     from backend.processor import split_utf8_stanza_chunks
     from backend.pronunciation_engine import INDIC_WORD_CHAR_CLASS, normalize_indic_nfc
-    from backend.pronunciation_store import apply_store_for_provider
     from backend.quota_guard import can_spend, record_usage
     from backend.services.owner_settings_vault import get_runtime_tts_config
-    from backend.voice_registry import resolve_cloud_voice_mapping
+    from backend.voice_registry import normalize_studio_pace_bias, resolve_cloud_voice_mapping
 
     api_key = str(get_runtime_tts_config().get("google_api_key") or "").strip()
     if not api_key:
@@ -317,29 +475,39 @@ async def synthesize_google_chirp3_hd(
     cmap = resolve_cloud_voice_mapping(voice_id, voice_meta)
     g_lang = cmap["google_language_code"]
     g_voice = cmap["google_voice_name"]
+    cm_low = "story" if str(content_mode or "poem").strip().lower() == "story" else "poem"
+    norm_pace = normalize_studio_pace_bias(pace_bias)
 
-    clean_in = build_chirp_clean_text(text)
-    store_res = apply_store_for_provider(
-        clean_in or text,
+    plain_text, ipa_map, chirp_applied = build_chirp_poetic_text(
+        text,
         locale=g_lang,
-        provider="google",
         voice_id=voice_id,
         lexicon_entries=lexicon_entries,
-        voice_meta=voice_meta,
-        include_curated_defaults=include_curated_defaults,
         poem_overrides=poem_overrides,
-        preserve_clean_text=True,
+        voice_meta=voice_meta,
     )
-    plain_text = (store_res.get("plain_text") or clean_in or text or "").strip()
+    plain_text = (plain_text or build_chirp_clean_text(text) or "").strip()
     all_custom_prons = (
-        list(store_res.get("google_custom_pronunciations") or [])[:50]
+        [
+            {
+                "phrase": phr,
+                "phoneticEncoding": "PHONETIC_ENCODING_IPA",
+                "pronunciation": ph_val,
+            }
+            for phr, ph_val in list(ipa_map.items())[:50]
+        ]
         if g_lang in ("hi-IN", "en-IN")
         else []
     )
     _bnd_left = rf"(?<![{INDIC_WORD_CHAR_CLASS}])"
     _bnd_right = rf"(?![{INDIC_WORD_CHAR_CLASS}])"
 
-    chunks = split_utf8_stanza_chunks(plain_text, max_bytes=4400)
+    # Keep entire piece in 1 single coherent Chirp API call whenever <= 4,400 plain bytes & <= 4,800 SSML bytes
+    single_ssml = build_chirp3_ssml(plain_text, content_format=cm_low, ipa_map=ipa_map, pace_bias=norm_pace)
+    if plain_text and len(plain_text.encode("utf-8")) <= 4400 and len(single_ssml.encode("utf-8")) <= 4800:
+        chunks = [plain_text]
+    else:
+        chunks = split_utf8_stanza_chunks(plain_text, max_bytes=3200)
     if not chunks:
         raise CloudProviderFailover("google-chirp3-hd", "Empty text after clean normalization")
 
@@ -348,15 +516,15 @@ async def synthesize_google_chirp3_hd(
         raise CloudProviderFailover("google-chirp3-hd", "Monthly Google Chirp 3 character cap reached", status_code=429)
 
     if speaking_rate is not None:
-        cm_low = str(content_mode or "poem").strip().lower()
-        lo_r, hi_r = (0.95, 1.00) if cm_low == "story" else (0.90, 1.00)
+        lo_r, hi_r = (0.88, 1.04) if cm_low == "story" else (0.75, 0.94)
         safe_rate = round(max(lo_r, min(hi_r, float(speaking_rate))), 3)
     else:
         safe_rate = compute_chirp3_speaking_rate(
-            content_mode=content_mode,
+            content_mode=cm_low,
             style_hint=style_hint,
             locale=g_lang,
             pacing_preset=pacing_preset,
+            pace_bias=norm_pace,
         )
     headers = {
         "X-Goog-Api-Key": api_key,
@@ -365,25 +533,34 @@ async def synthesize_google_chirp3_hd(
 
     decoded_chunks: List[AudioSegment] = []
     billed_chars = 0
+    last_input_mode = "ssml"
     async with httpx.AsyncClient(timeout=_CLOUD_HTTP_TIMEOUT) as client:
         for chunk_txt in chunks:
             norm_chunk = normalize_indic_nfc(chunk_txt)
-            chunk_custom = [
-                cp for cp in all_custom_prons
-                if cp.get("phrase")
-                and re.search(rf"{_bnd_left}{re.escape(str(cp['phrase']))}{_bnd_right}", norm_chunk)
-            ][:50]
-            has_stanza_breaks = bool(re.search(r"\n{2,}", chunk_txt))
-            use_markup = bool(has_stanza_breaks and not chunk_custom)
-            attach_custom = bool(chunk_custom)
-            max_attempts = 2 if (attach_custom or use_markup) else 1
+            chunk_ipa: Dict[str, str] = {}
+            chunk_custom: List[Dict[str, str]] = []
+            if g_lang in ("hi-IN", "en-IN"):
+                for cp in all_custom_prons:
+                    phr = str(cp.get("phrase") or "")
+                    if phr and re.search(rf"{_bnd_left}{re.escape(phr)}{_bnd_right}", norm_chunk):
+                        chunk_ipa[phr] = str(cp["pronunciation"])
+                        chunk_custom.append(cp)
+                        if len(chunk_custom) >= 50:
+                            break
+
+            ssml_payload = build_chirp3_ssml(chunk_txt, content_format=cm_low, ipa_map=chunk_ipa, pace_bias=norm_pace)
+            markup_payload = build_chirp3_markup(chunk_txt, content_format=cm_low)
+            attempts: List[Tuple[str, Dict[str, Any]]] = [("ssml", {"ssml": ssml_payload})]
+            markup_input: Dict[str, Any] = {"markup": markup_payload}
+            if chunk_custom:
+                markup_input["customPronunciations"] = {"pronunciations": chunk_custom}
+            attempts.append(("markup", markup_input))
+            attempts.append(("text", {"text": chunk_txt}))
+
             resp = None
-            for attempt in range(max_attempts):
-                if use_markup and attempt == 0:
-                    markup_body = re.sub(r"\n{2,}", "\n[pause long]\n", chunk_txt).strip()
-                    input_obj: Dict[str, Any] = {"markup": markup_body}
-                else:
-                    input_obj = {"text": chunk_txt}
+            chunk_mode = "ssml"
+            for mode_name, input_obj in attempts:
+                chunk_mode = mode_name
                 body: Dict[str, Any] = {
                     "input": input_obj,
                     "voice": {"languageCode": g_lang, "name": g_voice},
@@ -392,9 +569,6 @@ async def synthesize_google_chirp3_hd(
                         "speakingRate": safe_rate,
                     },
                 }
-                if attach_custom and attempt == 0:
-                    body["input"]["customPronunciations"] = {"pronunciations": chunk_custom}
-
                 try:
                     resp = await client.post(GOOGLE_TTS_ENDPOINT, headers=headers, json=body)
                 except (httpx.TimeoutException, httpx.ConnectError) as net_exc:
@@ -407,9 +581,7 @@ async def synthesize_google_chirp3_hd(
                         "google-chirp3-hd",
                         f"Google Chirp 3 request failed: {redact_sensitive_text(exc)}",
                     )
-
-                if resp.status_code == 400 and (attach_custom or use_markup) and attempt == 0:
-                    use_markup = False
+                if resp.status_code == 400 and mode_name != "text":
                     continue
                 break
 
@@ -432,6 +604,7 @@ async def synthesize_google_chirp3_hd(
                     f"Google Chirp 3 invalid audio payload: {redact_sensitive_text(dec_exc)}",
                 )
 
+            last_input_mode = chunk_mode
             # Charge strictly on verified HTTP 200 + valid non-empty audio
             record_usage("google", len(chunk_txt))
             billed_chars += len(chunk_txt)
@@ -446,9 +619,11 @@ async def synthesize_google_chirp3_hd(
         telemetry_out["audio_encoding"] = "LINEAR16"
         telemetry_out["dsp_mode"] = "clean_hd_normalize_only"
         telemetry_out["spoken_text_sent"] = plain_text
+        telemetry_out["chirp_input_mode"] = last_input_mode
+        telemetry_out["studio_pace_bias"] = norm_pace
     joined = decoded_chunks[0] if len(decoded_chunks) == 1 else _join_48k_pcm_stanzas(decoded_chunks, stanza_gap_ms=420)
     cleaned = strip_dead_air_silence(joined, keep_tail_ms=90, silence_thresh=-52)
-    return cleaned, list(store_res.get("applied_rules") or []), g_voice
+    return cleaned, chirp_applied, g_voice
 
 
 async def synthesize_azure_f0(
@@ -2704,6 +2879,7 @@ async def synthesize_shayari_pipeline(
     pacing_preset: Optional[Dict[str, Any]] = None,
     pacing_preset_id: Optional[str] = None,
     studio_profile: Optional[Dict[str, Any]] = None,
+    pace_bias: str = "poetic",
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     100% Cloud Neural Shayari Recitation Pipeline:
@@ -2897,6 +3073,8 @@ async def synthesize_shayari_pipeline(
                 override_protected.append(_pw)
 
     studio_prof = dict(studio_profile) if isinstance(studio_profile, dict) else None
+    from backend.voice_registry import normalize_studio_pace_bias
+    eff_pace_bias = normalize_studio_pace_bias((studio_prof or {}).get("pace_bias") or pace_bias)
     chirp_clean_text = build_chirp_clean_text(full_script, units=units)
     chirp_speaking_rate = (
         float(studio_prof["speaking_rate"])
@@ -2907,6 +3085,7 @@ async def synthesize_shayari_pipeline(
             locale=cloud_map["google_language_code"],
             requested_speed=effective_speed,
             pacing_preset=resolved_pacing_preset,
+            pace_bias=eff_pace_bias,
         )
     )
     cloud_prepared_text = chirp_clean_text
@@ -2965,6 +3144,7 @@ async def synthesize_shayari_pipeline(
                     pacing_preset=resolved_pacing_preset,
                     lexicon_entries=pronunciation_lexicon,
                     poem_overrides=poem_overrides,
+                    pace_bias=eff_pace_bias,
                     telemetry_out=chirp_telemetry,
                 )
                 # Extract ghazal/story cadence immediately from dry pre-music PCM before any DSP/soundscape mix
@@ -2987,9 +3167,13 @@ async def synthesize_shayari_pipeline(
                 odd_segs = [g_seg]
                 even_segs = []
                 applied_phonetics = [
-                    {"word": r.get("display", ""), "spoken": r.get("spoken", ""), "source": r.get("source", "")}
+                    {
+                        "word": str(r.get("display") or r.get("word") or ""),
+                        "spoken": str(r.get("to") or r.get("spoken") or ""),
+                        "source": str(r.get("source") or "base"),
+                    }
                     for r in g_rules
-                    if r.get("display") or r.get("spoken")
+                    if r.get("display") or r.get("spoken") or r.get("to")
                 ]
                 actual_tts_engine = "google-chirp3-hd"
                 cloud_actor_used = g_voice
@@ -3174,6 +3358,9 @@ async def synthesize_shayari_pipeline(
             playback_meta["ssml_style"] = tel_ref.get("ssml_style")
         playback_meta["chunk_count"] = int(tel_ref.get("chunk_count") or 1)
         playback_meta["dsp_mode"] = "clean_hd_normalize_only"
+        playback_meta["studio_pace_bias"] = str(tel_ref.get("studio_pace_bias") or eff_pace_bias)
+        if not is_az and tel_ref.get("chirp_input_mode"):
+            playback_meta["chirp_input_mode"] = str(tel_ref["chirp_input_mode"])
         playback_meta["spoken_text_sent"] = str(tel_ref.get("spoken_text_sent") or chirp_clean_text or "").strip()
         playback_meta["overrides_applied"] = [
             {
@@ -3447,6 +3634,7 @@ async def synthesize_dual_voice_master(
     pacing_preset: Optional[Dict[str, Any]] = None,
     pacing_preset_id: Optional[str] = None,
     studio_profile: Optional[Dict[str, Any]] = None,
+    pace_bias: str = "poetic",
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Unified Intro Story + Shayari Seamless Audio Master Pipeline:
@@ -3539,6 +3727,7 @@ async def synthesize_dual_voice_master(
         pacing_preset=pacing_preset,
         pacing_preset_id=pacing_preset_id,
         studio_profile=studio_profile,
+        pace_bias=pace_bias,
     )
 
     v2_coro = synthesize_shayari_pipeline(
@@ -3576,6 +3765,7 @@ async def synthesize_dual_voice_master(
         pacing_preset=pacing_preset,
         pacing_preset_id=pacing_preset_id,
         studio_profile=studio_profile,
+        pace_bias=pace_bias,
     )
 
     if local_sync_dual:

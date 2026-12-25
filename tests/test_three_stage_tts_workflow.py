@@ -6,6 +6,7 @@ import asyncio
 import base64
 from contextlib import ExitStack
 import io
+import inspect
 import json
 import os
 import tempfile
@@ -498,9 +499,11 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                 )
             )
             self.assertEqual(len(post_bodies), 1)
-            cpr = post_bodies[0]["input"].get("customPronunciations", {}).get("pronunciations", [])
-            phrases = [x["phrase"] for x in cpr]
-            self.assertEqual(phrases, ["ख़ामोशी"])
+            # Primary SSML omits customPronunciations per Google spec and embeds only in-poem IPA via <phoneme>
+            self.assertNotIn("customPronunciations", post_bodies[0]["input"])
+            ssml_hi = post_bodies[0]["input"].get("ssml") or ""
+            self.assertIn('<phoneme alphabet="ipa" ph="xɑːmoːʃiː">ख़ामोशी</phoneme>', ssml_hi)
+            self.assertNotIn("नज़्म", ssml_hi)
             self.assertEqual(rec_usage.call_count, 1)
 
             post_bodies.clear()
@@ -511,6 +514,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                 )
             )
             self.assertNotIn("customPronunciations", post_bodies[0]["input"])
+            self.assertNotIn("<phoneme", post_bodies[0]["input"].get("ssml") or "")
 
             # C. Owner /api/recite Chirp 3: HD cache miss -> quota debit, cache hit -> 0 debit + Edge pacing wire
             client = TestClient(self.app_main.app)
@@ -1564,6 +1568,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                 stack.enter_context(ctx)
             qg.reset_memory_quota_cache()
             stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
             stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
 
             presets = self.pacing_presets.list_pacing_presets()
@@ -1910,8 +1915,9 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
         self.assertEqual(ur_pk_map["google_language_code"], "ur-IN")
         self.assertTrue(ur_pk_map["google_voice_name"].startswith("ur-IN-Chirp3-HD-"))
 
-        # Verify cache key bumps cleanly via chirp_studio_v2
-        self.assertEqual(self.r2_cache.CHIRP_PIPELINE_VERSION, "chirp_studio_v2")
+        # Verify cache key bumps cleanly via chirp_studio_v3 & azure_studio_v3
+        self.assertEqual(self.r2_cache.CHIRP_PIPELINE_VERSION, "chirp_studio_v3")
+        self.assertEqual(self.r2_cache.AZURE_PIPELINE_VERSION, "azure_studio_v3")
         k_chirp = self.r2_cache.build_audio_cache_key("master", voice_id="hi-IN-MadhurNeural", engine="google-chirp3-hd", text="महफ़िल में शाम।")
         k_edge = self.r2_cache.build_audio_cache_key("master", voice_id="hi-IN-MadhurNeural", engine="edge-tts", text="महफ़िल में शाम।")
         self.assertNotEqual(k_chirp[2], k_edge[2])
@@ -1934,8 +1940,11 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
 
             async def post(self, url, headers=None, json=None, content=None):
                 recorded_posts.append({"url": url, "json": json})
-                # Verify markup fallback when multi-stanza hits 400 once
-                if json and "markup" in (json.get("input") or {}) and len(recorded_posts) == 1 and "FALLBACK_TEST" in json["input"]["markup"]:
+                inp = (json or {}).get("input") or {}
+                # Verify SSML -> markup -> text 3-tier fallback on HTTP 400
+                if "ssml" in inp and "FALLBACK_TEST" in inp["ssml"]:
+                    return SimpleNamespace(status_code=400, text="ssml fallback test", json=lambda: {})
+                if "markup" in inp and "FALLBACK_TEST" in inp["markup"]:
                     return SimpleNamespace(status_code=400, text="markup unsupported test", json=lambda: {})
                 return SimpleNamespace(status_code=200, text="", json=lambda: {"audioContent": b64_wav})
 
@@ -1977,7 +1986,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             stack.enter_context(patch("backend.quota_guard.record_usage", return_value=120))
             stack.enter_context(patch("httpx.AsyncClient", _MockGoogleChirpClient))
 
-            # Save Edge-TTS respelling overrides — Chirp MUST keep clean original text!
+            # Save Edge-TTS halant/syllable respellings — Chirp MUST block robotic hacks while keeping Chirp-safe orthography!
             self.pron_store.save_store_entry(word="महफ़िल", locale="hi-IN", respelling="मेह्फ़िल", sync_overlay=False)
             self.pron_store.save_store_entry(word="ghazal", locale="en-IN", respelling="guh-zul", sync_overlay=False)
 
@@ -2002,34 +2011,40 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                 self.assertEqual(resp.status_code, 200, resp.text)
                 body = resp.json()
 
-                # 1) Single coherent call (NOT 4 line-by-line calls!)
+                # 1) Single coherent call (NOT 4 line-by-line calls!) using official lean SSML
                 self.assertEqual(len(recorded_posts), 1)
                 sent_payload = recorded_posts[0]["json"]
-                sent_text = (sent_payload.get("input") or {}).get("text") or ""
-                # 2) Clean original text received by Chirp (NO Edge-TTS 'मेह्फ़िल', 'शेहर', 'दर्दे' hacks!)
-                self.assertIn("महफ़िल", sent_text)
-                self.assertIn("शहर", sent_text)
-                self.assertIn("दर्द-ए-ग़ज़ल", sent_text)
-                self.assertNotIn("मेह्फ़िल", sent_text)
-                self.assertNotIn("शेहर", sent_text)
-                # 3) audioConfig omits pitch, uses LINEAR16, clamps speakingRate in [0.90, 0.96] for poem
+                sent_ssml = (sent_payload.get("input") or {}).get("ssml") or ""
+                self.assertTrue(sent_ssml.startswith("<speak>"))
+                self.assertIn('<break time="460ms"/>', sent_ssml)
+                self.assertNotIn("customPronunciations", sent_payload.get("input") or {})
+                # 2) Chirp-safe poetic orthography applied (मेहफ़िल/शेहर/दर्दे ग़ज़ल), Edge-TTS मेह्फ़िल hack blocked, वक़्त intact!
+                self.assertIn("मेहफ़िल", sent_ssml)
+                self.assertIn("शेहर", sent_ssml)
+                self.assertIn("दर्दे ग़ज़ल", sent_ssml)
+                self.assertIn("वक़्त", sent_ssml)
+                self.assertNotIn("मेह्फ़िल", sent_ssml)
+                self.assertNotIn("वक़त", sent_ssml)
+                # 3) audioConfig omits pitch, uses LINEAR16, clamps speakingRate in [0.80, 0.85] for Hindi poem
                 ac = sent_payload["audioConfig"]
                 self.assertNotIn("pitch", ac)
                 self.assertEqual(ac["audioEncoding"], "LINEAR16")
-                self.assertGreaterEqual(ac["speakingRate"], 0.90)
-                self.assertLessEqual(ac["speakingRate"], 0.96)
+                self.assertGreaterEqual(ac["speakingRate"], 0.80)
+                self.assertLessEqual(ac["speakingRate"], 0.85)
                 self.assertEqual(sent_payload["voice"]["name"], "hi-IN-Chirp3-HD-Charon")
 
                 # 4) Owner telemetry fields populated accurately
                 self.assertEqual(body["engine_used"], "chirp3_hd")
                 self.assertEqual(body["dsp_mode"], "clean_hd_normalize_only")
                 self.assertEqual(body["chirp_voice"], "hi-IN-Chirp3-HD-Charon")
+                self.assertEqual(body["chirp_input_mode"], "ssml")
+                self.assertEqual(body["studio_pace_bias"], "poetic")
                 self.assertEqual(body["chunk_count"], 1)
-                self.assertGreaterEqual(body["speaking_rate"], 0.90)
-                self.assertLessEqual(body["speaking_rate"], 0.96)
-                self.assertIn("महफ़िल", body["spoken_text_sent"])
+                self.assertGreaterEqual(body["speaking_rate"], 0.80)
+                self.assertLessEqual(body["speaking_rate"], 0.85)
+                self.assertIn("मेहफ़िल", body["spoken_text_sent"])
 
-                # 5) English/Hinglish poem with Edge respelling also keeps clean original text & Story rate in [0.95, 1.00]
+                # 5) English/Hinglish story keeps clean English script & Story rate in [0.92, 0.98]
                 recorded_posts.clear()
                 r_story = client.post(
                     "/api/recite",
@@ -2044,13 +2059,13 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                 )
                 self.assertEqual(r_story.status_code, 200, r_story.text)
                 st_json = recorded_posts[0]["json"]
-                st_txt = (st_json.get("input") or {}).get("text") or ""
-                self.assertIn("ghazal", st_txt)
-                self.assertNotIn("guh-zul", st_txt)
-                self.assertGreaterEqual(st_json["audioConfig"]["speakingRate"], 0.95)
-                self.assertLessEqual(st_json["audioConfig"]["speakingRate"], 1.00)
+                st_ssml = (st_json.get("input") or {}).get("ssml") or ""
+                self.assertIn("ghazal", st_ssml)
+                self.assertNotIn("guh-zul", st_ssml)
+                self.assertGreaterEqual(st_json["audioConfig"]["speakingRate"], 0.92)
+                self.assertLessEqual(st_json["audioConfig"]["speakingRate"], 0.98)
 
-                # 6) ur-PK voice maps to ur-IN-Chirp3-HD-* & skips customPronunciations + multi-stanza markup fallback works
+                # 6) ur-PK voice maps to ur-IN-Chirp3-HD-* & skips customPronunciations/<phoneme> + 3-tier SSML -> markup -> text fallback works
                 recorded_posts.clear()
                 asyncio.run(
                     self.tts_engine.synthesize_google_chirp3_hd(
@@ -2060,13 +2075,15 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                         poem_overrides=[{"word": "خاموشی", "ipa": "should_skip_ur"}],
                     )
                 )
-                self.assertEqual(len(recorded_posts), 2)
-                self.assertIn("markup", recorded_posts[0]["json"]["input"])
-                self.assertIn("[pause long]", recorded_posts[0]["json"]["input"]["markup"])
-                self.assertIn("text", recorded_posts[1]["json"]["input"])
-                self.assertEqual(recorded_posts[1]["json"]["voice"]["languageCode"], "ur-IN")
-                self.assertTrue(recorded_posts[1]["json"]["voice"]["name"].startswith("ur-IN-Chirp3-HD-"))
-                self.assertNotIn("customPronunciations", recorded_posts[1]["json"]["input"])
+                self.assertEqual(len(recorded_posts), 3)
+                self.assertIn("ssml", recorded_posts[0]["json"]["input"])
+                self.assertIn("markup", recorded_posts[1]["json"]["input"])
+                self.assertIn("[pause long]", recorded_posts[1]["json"]["input"]["markup"])
+                self.assertNotIn("[pause medium]", recorded_posts[1]["json"]["input"]["markup"])
+                self.assertIn("text", recorded_posts[2]["json"]["input"])
+                self.assertEqual(recorded_posts[2]["json"]["voice"]["languageCode"], "ur-IN")
+                self.assertTrue(recorded_posts[2]["json"]["voice"]["name"].startswith("ur-IN-Chirp3-HD-"))
+                self.assertNotIn("customPronunciations", recorded_posts[2]["json"]["input"])
 
             # 7) Non-owner stays locked out (403 on Chirp) and normal Edge-TTS omits Chirp inspector fields
             with (
@@ -2090,7 +2107,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                         self.assertNotIn(secret_fld, nv_b)
 
     def test_28_auto_mode_chirp_aoede_poem_vs_story_tuning_and_clean_text(self):
-        """Phase 4.1: Auto mode Chirp Aoede applies poem (0.93) vs story (0.97), pitch omitted, clean text, clean HD DSP."""
+        """Phase 4.1: Auto mode Chirp Aoede applies poem (0.82) vs story (0.95), pitch omitted, official SSML & Chirp-safe orthography."""
         import httpx
 
         wav_io = io.BytesIO()
@@ -2151,14 +2168,14 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             self.assertEqual(bp["engine_used"], "chirp3_hd")
             self.assertEqual(bp["studio_voice_selected"], "hi-IN-Chirp3-HD-Aoede")
             self.assertEqual(bp["dsp_mode"], "clean_hd_normalize_only")
-            self.assertAlmostEqual(bp["speaking_rate"], 0.93, places=2)
+            self.assertAlmostEqual(bp["speaking_rate"], 0.82, places=2)
             self.assertIn("Poem Auto-Tune", bp.get("tuning_summary", ""))
             g_req = recorded_posts[0]["json"]
             self.assertEqual(g_req["voice"]["name"], "hi-IN-Chirp3-HD-Aoede")
             self.assertNotIn("pitch", g_req["audioConfig"])
-            self.assertAlmostEqual(g_req["audioConfig"]["speakingRate"], 0.93, places=2)
-            self.assertIn("महफ़िल", g_req["input"]["text"])
-            self.assertNotIn("मेहफ़िल", g_req["input"]["text"])
+            self.assertAlmostEqual(g_req["audioConfig"]["speakingRate"], 0.82, places=2)
+            self.assertIn("मेहफ़िल", g_req["input"]["ssml"])
+            self.assertIn("शेहर", g_req["input"]["ssml"])
 
             recorded_posts.clear()
             r_story = client.post(
@@ -2175,9 +2192,9 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             self.assertEqual(r_story.status_code, 200, r_story.text)
             bs = r_story.json()
             self.assertEqual(bs["engine_mode_used"], "auto")
-            self.assertAlmostEqual(bs["speaking_rate"], 0.97, places=2)
+            self.assertAlmostEqual(bs["speaking_rate"], 0.95, places=2)
             self.assertIn("Story Auto-Tune", bs.get("tuning_summary", ""))
-            self.assertAlmostEqual(recorded_posts[0]["json"]["audioConfig"]["speakingRate"], 0.97, places=2)
+            self.assertAlmostEqual(recorded_posts[0]["json"]["audioConfig"]["speakingRate"], 0.95, places=2)
 
     def test_29_auto_mode_azure_clean_ssml_empathetic_ipa_and_r2_hit(self):
         """Phase 4.2: Auto Azure uses clean SSML + IPA <phoneme> + empathetic style + clean_hd_normalize_only + R2 reuse."""
@@ -3268,6 +3285,294 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                 self.assertNotIn("skill_bank_stats", bv)
                 self.assertNotIn("spoken_text_sent", bv)
                 self.assertFalse(any(w == "dict/custom/auto_learned_lexicon.json" for w in r2_writes[writes_before_viewer:]))
+
+    def test_40_chirp3_poetic_rates_pace_bias_ssml_and_3_tier_400_fallback(self):
+        """Phase 4.1: Poetic 0.80-0.85 rates, pace_bias deltas, lean 1-call SSML pauses & 3-tier HTTP 400 fallback."""
+        from backend.voice_registry import resolve_studio_voice_profile
+
+        # 1) Verify Poetic vs Slow Ghazal vs Brisk rates across hi/ur/en & smart_auto_male/female
+        for lang_k in ("hi", "ur"):
+            for sid in ("smart_auto", "smart_auto_male", "smart_auto_female"):
+                p_poetic = resolve_studio_voice_profile(sid, language=lang_k, content_format="poem", pace_bias="poetic", has_chirp_key=True, has_azure_key=False)
+                self.assertTrue(0.80 <= p_poetic["speaking_rate"] <= 0.85, p_poetic)
+                p_slow = resolve_studio_voice_profile(sid, language=lang_k, content_format="poem", pace_bias="slow_ghazal", has_chirp_key=True, has_azure_key=False)
+                self.assertTrue(0.75 <= p_slow["speaking_rate"] <= 0.80, p_slow)
+                p_brisk = resolve_studio_voice_profile(sid, language=lang_k, content_format="poem", pace_bias="brisk", has_chirp_key=True, has_azure_key=False)
+                self.assertGreater(p_brisk["speaking_rate"], p_poetic["speaking_rate"])
+                self.assertLessEqual(p_brisk["speaking_rate"], 0.94)
+                p_story = resolve_studio_voice_profile(sid, language=lang_k, content_format="story", pace_bias="poetic", has_chirp_key=True, has_azure_key=False)
+                self.assertTrue(0.92 <= p_story["speaking_rate"] <= 0.98, p_story)
+
+        p_en_poem = resolve_studio_voice_profile("smart_auto", language="en", content_format="poem", pace_bias="poetic", has_chirp_key=True, has_azure_key=False)
+        self.assertTrue(0.86 <= p_en_poem["speaking_rate"] <= 0.89, p_en_poem)
+        p_en_story = resolve_studio_voice_profile("smart_auto", language="en", content_format="story", pace_bias="poetic", has_chirp_key=True, has_azure_key=False)
+        self.assertTrue(0.92 <= p_en_story["speaking_rate"] <= 0.98, p_en_story)
+
+        # 2) Verify lean SSML structure across biases and 1-call coherent execution
+        ssml_poetic = self.tts_engine.build_chirp3_ssml("पहली बात...\nदूसरी बात\n\nतीसरी बात", content_format="poem", ipa_map={"तीसरी": "tiːsriː"}, pace_bias="poetic")
+        self.assertTrue(ssml_poetic.startswith("<speak>") and ssml_poetic.endswith("</speak>"))
+        self.assertIn('<break time="460ms"/>', ssml_poetic)
+        self.assertIn('<break time="980ms"/>', ssml_poetic)
+        self.assertIn('<break time="380ms"/>', ssml_poetic)
+        self.assertIn('<phoneme alphabet="ipa" ph="tiːsriː">तीसरी</phoneme>', ssml_poetic)
+        self.assertNotIn("<p>", ssml_poetic)
+        self.assertNotIn("<s>", ssml_poetic)
+
+        ssml_slow = self.tts_engine.build_chirp3_ssml("पहली\nदूसरी\n\nतीसरी", content_format="poem", pace_bias="slow_ghazal")
+        self.assertIn('<break time="540ms"/>', ssml_slow)
+        self.assertIn('<break time="1120ms"/>', ssml_slow)
+        ssml_brisk = self.tts_engine.build_chirp3_ssml("पहली\nदूसरी\n\nतीसरी", content_format="poem", pace_bias="brisk")
+        self.assertIn('<break time="360ms"/>', ssml_brisk)
+        self.assertIn('<break time="860ms"/>', ssml_brisk)
+
+        ssml_story = self.tts_engine.build_chirp3_ssml("एक कहानी...\nउसी मोड़ पर रुकी।\n\nअगली सुबह नया उजाला था।", content_format="story", pace_bias="poetic")
+        self.assertIn('<break time="400ms"/>', ssml_story)
+        self.assertIn('<break time="760ms"/>', ssml_story)
+        self.assertNotIn('<break time="460ms"/>', ssml_story)
+
+        # 3) Live 3-tier HTTP 400 fallback: SSML -> markup ([pause short]/[pause]/[pause long]) + customPronunciations -> text
+        wav_buf = io.BytesIO()
+        (_tone(320, sr=24000)).export(wav_buf, format="wav")
+        b64_wav = base64.b64encode(wav_buf.getvalue()).decode("ascii")
+        posts: list[dict] = []
+
+        class _TierClient:
+            def __init__(self, *a, **kw):
+                pass
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *a):
+                return False
+            async def post(self, url, headers=None, json=None, content=None):
+                posts.append(json)
+                inp = (json or {}).get("input") or {}
+                if "ssml" in inp:
+                    return SimpleNamespace(status_code=400, text="ssml invalid", json=lambda: {})
+                if "markup" in inp:
+                    return SimpleNamespace(status_code=400, text="markup invalid", json=lambda: {})
+                return SimpleNamespace(status_code=200, text="", json=lambda: {"audioContent": b64_wav})
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+            stack.enter_context(patch("backend.services.owner_settings_vault.get_runtime_tts_config", return_value={"google_api_key": "g-tier-key"}))
+            stack.enter_context(patch("backend.quota_guard.can_spend", return_value=True))
+            stack.enter_context(patch("backend.quota_guard.record_usage", return_value=80))
+            stack.enter_context(patch("httpx.AsyncClient", _TierClient))
+
+            self.pron_store.save_store_entry(word="ख़ामोशी", locale="hi-IN", respelling="ख़ा-मोशी", ipa="xɑːmoːʃiː", sync_overlay=False)
+            tel: dict = {}
+            asyncio.run(
+                self.tts_engine.synthesize_google_chirp3_hd(
+                    text="ख़ामोशी...\nदूसरी बात\n\nतीसरी बात",
+                    voice_id="hi-IN-Chirp3-HD-Charon",
+                    content_mode="poem",
+                    pace_bias="slow_ghazal",
+                    telemetry_out=tel,
+                )
+            )
+            self.assertEqual(len(posts), 3)
+            self.assertEqual(tel["chirp_input_mode"], "text")
+            self.assertEqual(tel["studio_pace_bias"], "slow_ghazal")
+            self.assertIn("ssml", posts[0]["input"])
+            self.assertNotIn("customPronunciations", posts[0]["input"])
+            mk = posts[1]["input"].get("markup") or ""
+            self.assertIn("[pause short]", mk)
+            self.assertIn("[pause long]", mk)
+            self.assertIn("[pause]", mk)
+            self.assertNotIn("[pause medium]", mk)
+            self.assertIn("customPronunciations", posts[1]["input"])
+            self.assertIn("text", posts[2]["input"])
+            self.assertNotIn("customPronunciations", posts[2]["input"])
+
+    def test_41_chirp_safe_orthography_blocks_edge_hacks_hinglish_conv_and_harvester_xml_safety(self):
+        """Phase 4.1: Blocks Edge-TTS hacks/splits/clusters, applies Chirp orthography, converts Hinglish, & keeps XML out of harvester."""
+        from backend.pronunciation_engine import is_chirp_safe_orthography
+        from backend.services.auto_skill_harvester import harvest_edge_skills_from_text
+
+        self.assertFalse(is_chirp_safe_orthography("ग़ज़ल", "ग़ ज़ल"))
+        self.assertFalse(is_chirp_safe_orthography("ख़ामोशी", "ख़ा, मोशी"))
+        self.assertFalse(is_chirp_safe_orthography("ग़ज़ल", "ग़-ज़ल"))
+        self.assertFalse(is_chirp_safe_orthography("ज़ख़्म", "ज़ख़म"))
+        self.assertFalse(is_chirp_safe_orthography("वक़्त", "वक़त"))
+        self.assertFalse(is_chirp_safe_orthography("महफ़िल", "मेह्फ़िल"))
+        self.assertTrue(is_chirp_safe_orthography("गजल", "ग़ज़ल"))
+        self.assertTrue(is_chirp_safe_orthography("महफ़िल", "मेहफ़िल"))
+        self.assertTrue(is_chirp_safe_orthography("दर्द-दिल", "दर्दे दिल"))
+        self.assertTrue(is_chirp_safe_orthography("शबे-ग़म", "शबे ग़म"))
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+
+            # Owner Vault mixes unsafe Edge syllable hacks + clean IPA override
+            self.pron_store.save_store_entry(word="ग़ज़ल", locale="hi-IN", respelling="ग़ ज़ल", sync_overlay=False)
+            self.pron_store.save_store_entry(word="शबे-ग़म", locale="hi-IN", respelling="शबे-ग़म", sync_overlay=False)
+            self.pron_store.save_store_entry(word="मेहरबाँ", locale="hi-IN", respelling="मेह्रबाँ", ipa="mɛɦərˈbɑ̃ː", sync_overlay=False)
+
+            txt = "खामोशी में भी इक गजल छिपी होती है।\nमगर दर्द-दिल से शबे-ग़म सजी होती है।\nज़ख़्म और वक़्त की महफ़िल सजी है और मेहरबाँ है।"
+            clean_out, ipa_map, rules_out = self.tts_engine.build_chirp_poetic_text(txt, locale="hi-IN")
+            self.assertIn("ख़ामोशी", clean_out)
+            self.assertIn("ग़ज़ल", clean_out)
+            self.assertIn("दर्दे दिल", clean_out)
+            self.assertIn("शबे ग़म", clean_out)
+            self.assertIn("मेहफ़िल", clean_out)
+            self.assertIn("ज़ख़्म", clean_out)
+            self.assertIn("वक़्त", clean_out)
+            self.assertIn("मेहरबाँ", clean_out)
+            self.assertNotIn("ज़ख़म", clean_out)
+            self.assertNotIn("वक़त", clean_out)
+            self.assertNotIn("ग़ ज़ल", clean_out)
+            self.assertNotIn("मेह्रबाँ", clean_out)
+            self.assertEqual(ipa_map.get("मेहरबाँ"), "mɛɦərˈbɑ̃ː")
+            self.assertGreaterEqual(len(rules_out), 4)
+
+            # Hinglish -> Devanagari on hi-IN, while en-IN keeps natural English
+            hl_out, _, _ = self.tts_engine.build_chirp_poetic_text("khamoshi mein bhi ek ghazal chhupi hai", locale="hi-IN")
+            self.assertIn("ख़ामोशी", hl_out)
+            self.assertIn("ग़ज़ल", hl_out)
+            en_out, _, _ = self.tts_engine.build_chirp_poetic_text("A poignant ghazal echoing through solitude.", locale="en-IN")
+            self.assertIn("poignant ghazal", en_out)
+            self.assertNotIn("poy-nyunt", en_out)
+
+            # Harvester strips any XML tags and /api/recite feeds raw_script (never SSML) to _run_auto_skill_harvest_if_owner
+            harv_xml = harvest_edge_skills_from_text("<speak>सपना-ए-यार<break time=\"460ms\"/>नग़मा-ओ-साज़</speak>", existing_keys=set())
+            self.assertTrue(all("<" not in e["word"] and "break" not in e["word"].lower() for e in harv_xml))
+
+            # End-to-end /api/recite in Auto mode must feed raw_script (NEVER SSML!) to harvester
+            wav_h = io.BytesIO()
+            _tone(240, sr=24000).export(wav_h, format="wav")
+            b64_h = base64.b64encode(wav_h.getvalue()).decode("ascii")
+
+            class _HarvChirpClient:
+                def __init__(self, *a, **kw):
+                    pass
+                async def __aenter__(self):
+                    return self
+                async def __aexit__(self, *a):
+                    return False
+                async def post(self, url, headers=None, json=None, content=None):
+                    return SimpleNamespace(status_code=200, text="", json=lambda: {"audioContent": b64_h})
+
+            out_dir = Path(td) / "out_h"
+            out_dir.mkdir()
+            owner = self._owner_session()
+            harv_inputs: list[str] = []
+            orig_harv = self.app_main._run_auto_skill_harvest_if_owner
+
+            async def _spy_harv(**kw):
+                harv_inputs.append(str(kw.get("raw_script") or ""))
+                return await orig_harv(**kw)
+
+            with (
+                patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1", "GOOGLE_CLOUD_TTS_API_KEY": "gk"}, clear=False),
+                patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir),
+                patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir),
+                patch.object(self.app_main, "require_owner", return_value=owner),
+                patch.object(self.app_main, "is_production_auth_enforced", return_value=False),
+                patch.object(self.app_main, "get_session", return_value=owner),
+                patch("backend.services.auth_guard.get_session", return_value=owner),
+                patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]),
+                patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]),
+                patch("backend.quota_guard.is_provider_configured", side_effect=lambda p, **kw: p == "google"),
+                patch("httpx.AsyncClient", _HarvChirpClient),
+                patch.object(self.app_main, "_run_auto_skill_harvest_if_owner", side_effect=_spy_harv),
+            ):
+                c_h = TestClient(self.app_main.app)
+                r_h = c_h.post("/api/recite", json={"script": "सपना-ए-यार की महफ़िल\nनग़मा-ओ-साज़ की बात", "engine_mode": "auto", "studio_pace_bias": "slow_ghazal", "soundscape_id": "none", "add_ambient": False})
+                self.assertEqual(r_h.status_code, 200, r_h.text)
+                self.assertEqual(len(harv_inputs), 1)
+                self.assertNotIn("<speak>", harv_inputs[0])
+                self.assertNotIn("<break", harv_inputs[0])
+                self.assertIn("सपना-ए-यार", harv_inputs[0])
+
+            self.assertEqual(self.r2_cache.CHIRP_PIPELINE_VERSION, "chirp_studio_v3")
+            self.assertEqual(self.r2_cache.AZURE_PIPELINE_VERSION, "azure_studio_v3")
+            k_poetic = self.r2_cache.build_audio_cache_key("master", voice_id="hi-IN-MadhurNeural", engine="google-chirp3-hd", studio_voice_id="hi-IN-Chirp3-HD-Charon", content_format="poem", pace_bias="poetic", text="दिल की बात")
+            k_slow = self.r2_cache.build_audio_cache_key("master", voice_id="hi-IN-MadhurNeural", engine="google-chirp3-hd", studio_voice_id="hi-IN-Chirp3-HD-Charon", content_format="poem", pace_bias="slow_ghazal", text="दिल की बात")
+            self.assertNotEqual(k_poetic[2], k_slow[2])
+            self.assertIn("include_auto_learned", inspect.signature(self.r2_cache.compute_lexicon_fingerprint).parameters)
+
+    def test_42_studio_pace_bias_ui_contract_and_non_owner_redaction(self):
+        """Phase 4.1: Pace bias pill carries .auto-only-control, 0 dup IDs, 100% playsinline & non-owner telemetry lock."""
+        from html.parser import HTMLParser
+
+        root_dir = Path(__file__).resolve().parent.parent
+        html_text = (root_dir / "static" / "index.html").read_text(encoding="utf-8")
+        app_js = (root_dir / "static" / "app.js").read_text(encoding="utf-8")
+
+        seen_ids: list[str] = []
+        id_cls: dict[str, set[str]] = {}
+        missing_pi: list[str] = []
+
+        class _PaceUiParser(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                d = dict(attrs)
+                if tag in ("audio", "video") and "playsinline" not in d:
+                    missing_pi.append(str(d.get("id") or tag))
+                el_id = d.get("id")
+                if el_id:
+                    seen_ids.append(el_id)
+                    id_cls[el_id] = set(str(d.get("class") or "").split())
+
+        _PaceUiParser().feed(html_text)
+        self.assertEqual(len(seen_ids), len(set(seen_ids)), "Duplicate HTML IDs found")
+        self.assertEqual(missing_pi, [])
+        self.assertIn("auto-only-control", id_cls["studioPaceBiasToggle"])
+        self.assertIn("hidden", id_cls["ownerSpokenInspector"])
+        for req_id in ("studioPaceSlowBtn", "studioPacePoeticBtn", "studioPaceBriskBtn", "inspectorChirpInputModeBadge", "inspectorPaceBiasBadge"):
+            self.assertIn(req_id, seen_ids)
+        self.assertIn("mehfil_studio_pace_bias", app_js)
+        self.assertIn("studio_pace_bias", app_js)
+
+        viewer = self._non_owner_session("8899")
+        mp3_buf = io.BytesIO()
+        _tone(200).export(mp3_buf, format="mp3")
+        mp3_bytes = mp3_buf.getvalue()
+
+        class _NonOwnerEdge:
+            def __init__(self, *a, **kw):
+                pass
+            async def stream(self):
+                yield {"type": "audio", "data": mp3_bytes}
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            out_dir = Path(td) / "out"
+            out_dir.mkdir()
+            stack.enter_context(patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1"}, clear=False))
+            stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=viewer))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=viewer))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+            stack.enter_context(patch("backend.tts_engine.edge_tts.Communicate", _NonOwnerEdge))
+
+            c = TestClient(self.app_main.app)
+            self.assertEqual(c.post("/api/recite", json={"script": "दिल की बात", "engine_mode": "auto", "studio_pace_bias": "slow_ghazal"}).status_code, 403)
+            r_nv = c.post("/api/recite", json={"script": "दिल की बात", "soundscape_id": "none", "add_ambient": False})
+            self.assertEqual(r_nv.status_code, 200, r_nv.text)
+            nb = r_nv.json()
+            for k_sec in ("chirp_input_mode", "studio_pace_bias", "spoken_text_sent", "speaking_rate"):
+                self.assertNotIn(k_sec, nb)
 
 
 if __name__ == "__main__":

@@ -293,7 +293,8 @@ def harvest_edge_skills_from_text(
     Execution is pure Python (< 5 ms), $0, zero external I/O.
     """
     del locale  # Harvester classifies each span by its actual script
-    raw = normalize_indic_nfc(re.sub(r"[\u200b\ufeff]", "", str(text or ""))).strip()
+    cleaned_in = re.sub(r"<[^>]{1,240}>", " ", str(text or ""))
+    raw = normalize_indic_nfc(re.sub(r"[\u200b\ufeff]", "", cleaned_in)).strip()
     if not raw or max_harvest <= 0:
         return []
     raw_dash = re.sub(r"[\u2010-\u2015\u2212]", "-", raw)

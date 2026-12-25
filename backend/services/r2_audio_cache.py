@@ -41,9 +41,9 @@ _log = logging.getLogger("mehfil.r2_audio_cache")
 # Bump this constant whenever global DSP, normalization, or flow behavior changes
 # intentionally and needs a clean bucket-wide cache invalidation.
 AUDIO_CACHE_VERSION = "v3"
-# Quality & mastering version specifically for Google Chirp 3: HD cache isolation
-CHIRP_PIPELINE_VERSION = "chirp_studio_v2"
-AZURE_PIPELINE_VERSION = "azure_studio_v2"
+# Quality & mastering version specifically for Google Chirp 3: HD & Azure F0 cache isolation
+CHIRP_PIPELINE_VERSION = "chirp_studio_v3"
+AZURE_PIPELINE_VERSION = "azure_studio_v3"
 # Isolated cache-bust version token strictly for edge-tts pronunciation & diction
 EDGE_TTS_DICTION_VERSION = "edge_ghazal_v5"
 _EDGE_TTS_ENGINE_ALIASES = {
@@ -276,6 +276,7 @@ def build_audio_cache_key(
     stem_ext: str = "flac",
     studio_voice_id: Optional[str] = None,
     content_format: Optional[str] = None,
+    pace_bias: Optional[str] = None,
 ) -> Tuple[str, Optional[str], str]:
     """
     Deterministically builds `(primary_object_key, metadata_object_key, sha256_hex)`.
@@ -337,6 +338,8 @@ def build_audio_cache_key(
             payload["studio_voice_id"] = str(studio_voice_id).strip()
         if content_format:
             payload["content_format"] = str(content_format).strip().lower()
+        if pace_bias:
+            payload["pace_bias"] = str(pace_bias).strip().lower()
         if owner_scoped:
             payload["user_hash"] = resolved_u_hash
         digest = _sha256_hex(payload)
@@ -378,6 +381,8 @@ def build_audio_cache_key(
             payload["studio_voice_id"] = str(studio_voice_id).strip()
         if content_format:
             payload["content_format"] = str(content_format).strip().lower()
+        if pace_bias:
+            payload["pace_bias"] = str(pace_bias).strip().lower()
         if owner_scoped:
             payload["user_hash"] = resolved_u_hash
         digest = _sha256_hex(payload)
@@ -422,6 +427,8 @@ def build_audio_cache_key(
         base_synthesis_payload["studio_voice_id"] = str(studio_voice_id).strip()
     if content_format:
         base_synthesis_payload["content_format"] = str(content_format).strip().lower()
+    if pace_bias:
+        base_synthesis_payload["pace_bias"] = str(pace_bias).strip().lower()
 
     if clean_kind == "dry_stem":
         ext = stem_ext if stem_ext in _DRY_STEM_FORMATS else "flac"

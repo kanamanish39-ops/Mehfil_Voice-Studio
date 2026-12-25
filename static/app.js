@@ -3895,6 +3895,7 @@ function _computeActiveAudioFingerprint({
   contentMode = "",
   engineMode = "",
   studioVoiceId = "",
+  studioPaceBias = "",
 }) {
   const ovNorm = Array.isArray(poemOverrides)
     ? poemOverrides.map((o) => ({
@@ -3924,6 +3925,7 @@ function _computeActiveAudioFingerprint({
     contentMode: String(contentMode || "").trim(),
     engineMode: String(engineMode || "").trim(),
     studioVoiceId: String(studioVoiceId || "").trim(),
+    studioPaceBias: String(studioPaceBias || "").trim(),
   });
 }
 
@@ -4173,6 +4175,7 @@ async function generateSpeech(bypassCache = false, opts = {}) {
     const contentModeSel = getSelectedContentFormatMode();
     const engineModeSel = engineOverride ? "auto" : getEngineMode();
     const studioVoiceSel = engineModeSel === "auto" ? getSelectedStudioVoiceId() : "";
+    const studioPaceBiasSel = engineModeSel === "auto" ? getSelectedStudioPaceBias() : "";
     const fp = _computeActiveAudioFingerprint({
       text: scriptToRecite,
       voice,
@@ -4189,6 +4192,7 @@ async function generateSpeech(bypassCache = false, opts = {}) {
       contentMode: contentModeSel,
       engineMode: engineModeSel,
       studioVoiceId: engineOverride ? "" : studioVoiceSel,
+      studioPaceBias: studioPaceBiasSel,
     });
 
     // Zero-re-synthesis reuse if exact valid active audio already matches (unless forcing bypass or Studio polish)
@@ -4210,6 +4214,7 @@ async function generateSpeech(bypassCache = false, opts = {}) {
       voice: voice,
       engine_mode: engineModeSel,
       studio_voice_id: engineModeSel === "auto" ? (studioVoiceSel || "smart_auto") : undefined,
+      studio_pace_bias: engineModeSel === "auto" ? (studioPaceBiasSel || "poetic") : undefined,
       engine_override: engineOverride || undefined,
       emotion: "neutral",
       emotion_intensity: "balanced",
@@ -4425,6 +4430,7 @@ async function sampleRecitation() {
     const contentModeSel = getSelectedContentFormatMode();
     const engineModeSel = getEngineMode();
     const studioVoiceSel = engineModeSel === "auto" ? getSelectedStudioVoiceId() : "";
+    const studioPaceBiasSel = engineModeSel === "auto" ? getSelectedStudioPaceBias() : "";
     const fp = _computeActiveAudioFingerprint({
       text: scriptToRecite,
       voice,
@@ -4441,6 +4447,7 @@ async function sampleRecitation() {
       contentMode: contentModeSel,
       engineMode: engineModeSel,
       studioVoiceId: studioVoiceSel,
+      studioPaceBias: studioPaceBiasSel,
     });
 
     // Smart Polished-Voice Reuse: play matching Studio AI audio ONLY in Auto mode (never hijack Manual Edge-TTS!)
@@ -4473,6 +4480,7 @@ async function sampleRecitation() {
       voice: voice,
       engine_mode: engineModeSel,
       studio_voice_id: engineModeSel === "auto" ? (studioVoiceSel || "smart_auto") : undefined,
+      studio_pace_bias: engineModeSel === "auto" ? (studioPaceBiasSel || "poetic") : undefined,
       emotion: "neutral",
       emotion_intensity: "balanced",
       speed: speed,
@@ -6098,7 +6106,48 @@ let _mehfilStudioFavorites = (() => {
     return [];
   }
 })();
+let _mehfilStudioPaceBias = (() => {
+  try {
+    const b = String(localStorage.getItem("mehfil_studio_pace_bias") || "poetic").trim().toLowerCase();
+    return ["slow_ghazal", "poetic", "brisk"].includes(b) ? b : "poetic";
+  } catch {
+    return "poetic";
+  }
+})();
 let _studioFavToggleInFlight = false;
+
+function getSelectedStudioPaceBias() {
+  return ["slow_ghazal", "poetic", "brisk"].includes(_mehfilStudioPaceBias) ? _mehfilStudioPaceBias : "poetic";
+}
+window.getSelectedStudioPaceBias = getSelectedStudioPaceBias;
+
+function renderStudioPaceBiasButtons() {
+  const wrap = document.getElementById("studioPaceBiasToggle");
+  if (!wrap) return;
+  const activeBias = getSelectedStudioPaceBias();
+  wrap.querySelectorAll('[role="radio"]').forEach((btn) => {
+    const b = String(btn.getAttribute("data-pace") || "poetic");
+    const isAct = b === activeBias;
+    btn.setAttribute("aria-checked", isAct ? "true" : "false");
+    btn.tabIndex = isAct ? 0 : -1;
+    btn.classList.toggle("is-active", isAct);
+  });
+}
+
+function setStudioPaceBias(bias) {
+  const next = ["slow_ghazal", "poetic", "brisk"].includes(String(bias || "").trim().toLowerCase())
+    ? String(bias).trim().toLowerCase()
+    : "poetic";
+  const changed = _mehfilStudioPaceBias !== next;
+  _mehfilStudioPaceBias = next;
+  try { localStorage.setItem("mehfil_studio_pace_bias", next); } catch {}
+  renderStudioPaceBiasButtons();
+  updateStudioAutoTuneBadge();
+  if (changed && typeof window.invalidateMehfilAudioPreviewCache === "function") {
+    window.invalidateMehfilAudioPreviewCache();
+  }
+}
+window.setStudioPaceBias = setStudioPaceBias;
 
 function getEngineMode() {
   const isOwner = Boolean(window.MehfilAuthState?.isOwner);
@@ -6171,45 +6220,59 @@ function updateStudioAutoTuneBadge() {
   const pillEl = document.getElementById("studioVoiceFormatPill");
   const fmtSel = getSelectedContentFormatMode();
   const fmtKey = fmtSel === "story" ? "story" : "poem";
-  const fmtTitle = fmtKey === "story" ? "Story Auto-Tune" : "Poem Auto-Tune";
-  if (pillEl) pillEl.textContent = fmtTitle;
+  const fmtTitle = fmtKey === "story" ? "Story" : "Poem";
+  const bias = getSelectedStudioPaceBias();
+  const paceLabels = { slow_ghazal: "Slow Ghazal", poetic: "Poetic", brisk: "Brisk" };
+  const paceLabel = paceLabels[bias] || "Poetic";
+  if (pillEl) pillEl.textContent = `${fmtTitle} Auto-Tune`;
   const voiceId = getSelectedStudioVoiceId() || "smart_auto";
   const list = Array.isArray(_mehfilStudioCatalog.voices) ? _mehfilStudioCatalog.voices : [];
   const chosen = list.find((v) => v && v.id === voiceId);
   if (!engEl || !sumEl) return;
-  if (voiceId === "smart_auto_male" || voiceId === "smart_auto_female") {
-    const gLabel = voiceId === "smart_auto_female" ? "Female" : "Male";
+
+  const langNow = _detectActiveStudioLanguage();
+  const adjustChirpRate = (baseVal) => {
+    const delta = bias === "slow_ghazal" ? -0.05 : (bias === "brisk" ? 0.06 : 0.0);
+    const lo = fmtKey === "story" ? 0.88 : 0.75;
+    const hi = fmtKey === "story" ? 1.04 : 0.94;
+    return Math.max(lo, Math.min(hi, Number(baseVal) + delta)).toFixed(2);
+  };
+  const adjustAzRate = (baseStr) => {
+    const m = String(baseStr || "0%").match(/([+-]?\d+)/);
+    const baseNum = m ? Number(m[1]) : 0;
+    const delta = bias === "slow_ghazal" ? -3 : (bias === "brisk" ? 4 : 0);
+    const val = Math.max(-20, Math.min(15, baseNum + delta));
+    return val >= 0 ? `+${val}%` : `${val}%`;
+  };
+
+  if (voiceId === "smart_auto_male" || voiceId === "smart_auto_female" || !chosen || voiceId === "smart_auto") {
+    const gLabel = voiceId === "smart_auto_female" ? "Female" : (voiceId === "smart_auto_male" ? "Male" : "");
+    const smartTitle = gLabel ? `Smart Auto (${gLabel})` : "Smart Auto";
     const readyEngines = [];
     if (_mehfilStudioCatalog.chirp_available) readyEngines.push("Chirp 3: HD");
     if (_mehfilStudioCatalog.azure_available) readyEngines.push("Azure F0");
     engEl.textContent = readyEngines.length
-      ? `Smart Auto (${gLabel}) · ${readyEngines.join(" → ")}`
-      : `Smart Auto (${gLabel}) · Edge Fallback`;
-    sumEl.textContent = fmtKey === "story"
-      ? `Story Auto-Tune: best ${gLabel} narrator, calibrated cadence · Auto-building R2 skills.`
-      : `Poem Auto-Tune: best ${gLabel} poetic voice, calibrated cadence · Auto-building R2 skills.`;
-    return;
-  }
-  if (!chosen || voiceId === "smart_auto") {
-    const readyEngines = [];
-    if (_mehfilStudioCatalog.chirp_available) readyEngines.push("Chirp 3: HD");
-    if (_mehfilStudioCatalog.azure_available) readyEngines.push("Azure F0");
-    engEl.textContent = readyEngines.length ? `Smart Auto · ${readyEngines.join(" → ")}` : "Smart Auto · Ready (Edge Fallback)";
-    sumEl.textContent = fmtKey === "story"
-      ? "Story Auto-Tune: fluent narrative rate, R2 cache first · Auto-building R2 skills for free Edge-TTS."
-      : "Poem Auto-Tune: calm ghazal cadence, R2 cache first · Auto-building R2 skills for free Edge-TTS.";
+      ? `${smartTitle} · ${readyEngines.join(" → ")}`
+      : `${smartTitle} · Ready (Edge Fallback)`;
+    const defChirpRate = adjustChirpRate(
+      fmtKey === "story" ? (langNow === "en" ? 0.97 : 0.95) : (langNow === "en" ? 0.87 : 0.82)
+    );
+    sumEl.textContent = _mehfilStudioCatalog.chirp_available
+      ? `Auto · Chirp 3: HD · ${fmtTitle} · ${defChirpRate}x (${paceLabel}) · Clean SSML`
+      : `${fmtTitle} Auto-Tune (${paceLabel}): calibrated speed, pitch & pauses · Auto-building R2 skills.`;
     return;
   }
   const gTag = String(chosen.gender || "male").toLowerCase() === "female" ? "Female" : "Male";
   const tune = chosen[fmtKey] || chosen.poem || {};
   if (chosen.engine === "google-chirp3-hd") {
     engEl.textContent = `Google Chirp 3: HD · ${gTag} · ${chosen.role_tag || "Studio"}`;
-    const rTxt = tune.rate !== undefined ? Number(tune.rate).toFixed(2) : "0.93";
-    sumEl.textContent = `${fmtKey === "story" ? "Story" : "Poem"} Auto-Tune: rate ${rTxt} · native prosody · Auto-building R2 skills`;
+    const rTxt = adjustChirpRate(tune.rate !== undefined ? Number(tune.rate) : (fmtKey === "story" ? 0.95 : 0.82));
+    sumEl.textContent = `Auto · Chirp 3: HD · ${fmtTitle} · ${rTxt}x (${paceLabel}) · Clean SSML`;
   } else {
     engEl.textContent = `Azure Speech F0 · ${gTag} · ${chosen.role_tag || "Studio"}`;
     const empNote = chosen.supports_empathetic ? " · empathetic" : "";
-    sumEl.textContent = `${fmtKey === "story" ? "Story" : "Poem"} Auto-Tune: rate ${tune.ssml_rate || "-4%"} · pitch ${tune.ssml_pitch || "-1%"}${empNote} · Auto-building R2 skills`;
+    const azRate = adjustAzRate(tune.ssml_rate || "-4%");
+    sumEl.textContent = `${fmtTitle} Auto-Tune: rate ${azRate} (${paceLabel}) · pitch ${tune.ssml_pitch || "-1%"}${empNote} · Clean SSML`;
   }
 }
 
@@ -6649,6 +6712,20 @@ function renderOwnerSpokenInspector(data, isOwner) {
     const showChunk = isStudioEng && chunkRaw !== undefined && chunkRaw !== null;
     chunkBadge.textContent = showChunk ? `Chunks: ${Number(chunkRaw)}` : "Chunks: 1";
     chunkBadge.classList.toggle("hidden", !showChunk);
+  }
+  const inModeRaw = String(data.chirp_input_mode || meta.chirp_input_mode || "").trim().toLowerCase();
+  const inModeBadge = document.getElementById("inspectorChirpInputModeBadge");
+  if (inModeBadge) {
+    const inMap = { ssml: "SSML", markup: "Markup", text: "Text" };
+    inModeBadge.textContent = isChirp && inModeRaw ? `Input: ${inMap[inModeRaw] || inModeRaw}` : "Input: SSML";
+    inModeBadge.classList.toggle("hidden", !isChirp || !inModeRaw);
+  }
+  const paceRaw = String(data.studio_pace_bias || meta.studio_pace_bias || "").trim().toLowerCase();
+  const paceBadge = document.getElementById("inspectorPaceBiasBadge");
+  if (paceBadge) {
+    const pMap = { slow_ghazal: "Slow Ghazal", poetic: "Poetic", brisk: "Brisk" };
+    paceBadge.textContent = isStudioEng && paceRaw ? `Pace: ${pMap[paceRaw] || paceRaw}` : "Pace: Poetic";
+    paceBadge.classList.toggle("hidden", !isStudioEng || !paceRaw);
   }
   const tuningSummary = String(data.tuning_summary || meta.tuning_summary || "").trim();
   const tuningBadge = document.getElementById("inspectorTuningSummaryBadge");
@@ -8186,7 +8263,27 @@ document.addEventListener("DOMContentLoaded", () => {
   syncEngineModeUI();
   loadStudioVoicesCatalog({ preserveChoice: true });
   refreshPacingPresets();
+  renderStudioPaceBiasButtons();
   renderPoemOverridesStatus();
+  const paceToggleWrap = document.getElementById("studioPaceBiasToggle");
+  if (paceToggleWrap) {
+    paceToggleWrap.addEventListener("keydown", (evt) => {
+      const radios = [...paceToggleWrap.querySelectorAll('[role="radio"]')];
+      const idx = radios.indexOf(evt.target);
+      if (idx === -1) return;
+      let nextIdx = -1;
+      if (evt.key === "ArrowRight" || evt.key === "ArrowDown") nextIdx = (idx + 1) % radios.length;
+      else if (evt.key === "ArrowLeft" || evt.key === "ArrowUp") nextIdx = (idx - 1 + radios.length) % radios.length;
+      else if (evt.key === "Home") nextIdx = 0;
+      else if (evt.key === "End") nextIdx = radios.length - 1;
+      if (nextIdx >= 0) {
+        evt.preventDefault();
+        const nextBtn = radios[nextIdx];
+        setStudioPaceBias(nextBtn.getAttribute("data-pace") || "poetic");
+        nextBtn.focus();
+      }
+    });
+  }
   const engineToggleWrap = document.getElementById("engineModeToggle");
   if (engineToggleWrap) {
     engineToggleWrap.addEventListener("keydown", (evt) => {

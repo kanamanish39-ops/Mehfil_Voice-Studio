@@ -24,7 +24,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=26.0">
+  <link rel="stylesheet" href="/static/style.css?v=27.0">
 </head>
 <body data-engine-mode="manual" class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -449,6 +449,8 @@
               <span id="inspectorChirpVoiceBadge" class="owner-set-chip hidden">Voice: —</span>
               <span id="inspectorSpeakingRateBadge" class="owner-set-chip hidden">Rate: —</span>
               <span id="inspectorChunkCountBadge" class="owner-set-chip hidden">Chunks: 1</span>
+              <span id="inspectorChirpInputModeBadge" class="owner-set-chip hidden">Input: SSML</span>
+              <span id="inspectorPaceBiasBadge" class="owner-set-chip hidden">Pace: Poetic</span>
               <span id="inspectorTuningSummaryBadge" class="owner-set-chip hidden"></span>
               <span id="inspectorR2SkillsBadge" class="owner-set-chip hidden"></span>
             </div>
@@ -539,6 +541,20 @@
               <button type="button" id="studioVoiceFavBtn" onclick="toggleStudioFavoriteVoice()" aria-pressed="false"
                 aria-label="Add or remove Studio AI voice from Saved Favorites"
                 title="Pick a specific voice to save as favorite" disabled class="studio-fav-star-btn shrink-0">☆</button>
+            </div>
+          </div>
+          <div class="space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <span id="studioPaceBiasLabel" class="text-[11px] font-mono font-semibold text-[var(--studio-muted)]">Studio Poetic Pace</span>
+              <span class="text-[10px] font-mono text-[var(--studio-muted)]">Auto SSML</span>
+            </div>
+            <div id="studioPaceBiasToggle" role="radiogroup" aria-labelledby="studioPaceBiasLabel" class="mehfil-segmented-pill studio-pace-bias-toggle auto-only-control w-full">
+              <button type="button" id="studioPaceSlowBtn" role="radio" aria-checked="false" tabindex="-1" data-pace="slow_ghazal"
+                onclick="setStudioPaceBias('slow_ghazal')" class="mehfil-seg-btn flex-1">Slow Ghazal</button>
+              <button type="button" id="studioPacePoeticBtn" role="radio" aria-checked="true" tabindex="0" data-pace="poetic"
+                onclick="setStudioPaceBias('poetic')" class="mehfil-seg-btn flex-1 is-active">Poetic</button>
+              <button type="button" id="studioPaceBriskBtn" role="radio" aria-checked="false" tabindex="-1" data-pace="brisk"
+                onclick="setStudioPaceBias('brisk')" class="mehfil-seg-btn flex-1">Brisk</button>
             </div>
           </div>
           <div id="studioAutoTuneBadge" class="studio-autotune-card" role="status" aria-live="polite">
@@ -1738,7 +1754,7 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=26.0"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=27.0"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>

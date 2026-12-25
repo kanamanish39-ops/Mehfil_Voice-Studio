@@ -6,7 +6,7 @@ import logging
 import asyncio
 import importlib.util
 from pathlib import Path
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any, Optional, Tuple
 from datetime import datetime, timezone, timedelta
 import edge_tts
 
@@ -71,25 +71,25 @@ CLOUD_VOICE_MAP: Dict[str, Dict[str, str]] = {
 # Every Chirp 3: HD entry leaves pitch=None (native neural prosody); every Azure entry stores SSML rate/pitch.
 STUDIO_VOICE_CATALOG: List[Dict[str, Any]] = [
     # --- Google Chirp 3: HD — Hindi (hi-IN) ---
-    {"id": "hi-IN-Chirp3-HD-Charon", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Charon — Deep Poetic Baritone", "role_tag": "Deep Ghazal", "supports_empathetic": False, "poem": {"rate": 0.91}, "story": {"rate": 0.96}},
-    {"id": "hi-IN-Chirp3-HD-Orus", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Orus — Classic Ghazal", "role_tag": "Classic Ghazal", "supports_empathetic": False, "poem": {"rate": 0.92}, "story": {"rate": 0.97}},
-    {"id": "hi-IN-Chirp3-HD-Enceladus", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Enceladus — Warm Kahani Narrator", "role_tag": "Warm Narrator", "supports_empathetic": False, "poem": {"rate": 0.93}, "story": {"rate": 0.98}},
-    {"id": "hi-IN-Chirp3-HD-Algenib", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Algenib — Dramatic Dastaan", "role_tag": "Classic Dastaan", "supports_empathetic": False, "poem": {"rate": 0.90}, "story": {"rate": 0.95}},
-    {"id": "hi-IN-Chirp3-HD-Aoede", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "female", "label": "Aoede — Lyrical Shayari", "role_tag": "Lyrical Shayari", "supports_empathetic": False, "poem": {"rate": 0.93}, "story": {"rate": 0.97}},
-    {"id": "hi-IN-Chirp3-HD-Kore", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "female", "label": "Kore — Clear Expressive", "role_tag": "Clear Expressive", "supports_empathetic": False, "poem": {"rate": 0.94}, "story": {"rate": 0.98}},
-    {"id": "hi-IN-Chirp3-HD-Leda", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "female", "label": "Leda — Soft Romantic", "role_tag": "Soft Romantic", "supports_empathetic": False, "poem": {"rate": 0.92}, "story": {"rate": 0.96}},
-    {"id": "hi-IN-Chirp3-HD-Sulafat", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "female", "label": "Sulafat — Warm Intimate", "role_tag": "Warm Intimate", "supports_empathetic": False, "poem": {"rate": 0.92}, "story": {"rate": 0.97}},
+    {"id": "hi-IN-Chirp3-HD-Charon", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Charon — Deep Poetic Baritone", "role_tag": "Deep Ghazal", "supports_empathetic": False, "poem": {"rate": 0.81}, "story": {"rate": 0.94}},
+    {"id": "hi-IN-Chirp3-HD-Orus", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Orus — Classic Ghazal", "role_tag": "Classic Ghazal", "supports_empathetic": False, "poem": {"rate": 0.82}, "story": {"rate": 0.95}},
+    {"id": "hi-IN-Chirp3-HD-Enceladus", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Enceladus — Warm Kahani Narrator", "role_tag": "Warm Narrator", "supports_empathetic": False, "poem": {"rate": 0.83}, "story": {"rate": 0.96}},
+    {"id": "hi-IN-Chirp3-HD-Algenib", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Algenib — Dramatic Dastaan", "role_tag": "Classic Dastaan", "supports_empathetic": False, "poem": {"rate": 0.80}, "story": {"rate": 0.93}},
+    {"id": "hi-IN-Chirp3-HD-Aoede", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "female", "label": "Aoede — Lyrical Shayari", "role_tag": "Lyrical Shayari", "supports_empathetic": False, "poem": {"rate": 0.82}, "story": {"rate": 0.95}},
+    {"id": "hi-IN-Chirp3-HD-Kore", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "female", "label": "Kore — Clear Expressive", "role_tag": "Clear Expressive", "supports_empathetic": False, "poem": {"rate": 0.84}, "story": {"rate": 0.96}},
+    {"id": "hi-IN-Chirp3-HD-Leda", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "female", "label": "Leda — Soft Romantic", "role_tag": "Soft Romantic", "supports_empathetic": False, "poem": {"rate": 0.81}, "story": {"rate": 0.94}},
+    {"id": "hi-IN-Chirp3-HD-Sulafat", "engine": "google-chirp3-hd", "lang": "hi", "locale": "hi-IN", "gender": "female", "label": "Sulafat — Warm Intimate", "role_tag": "Warm Intimate", "supports_empathetic": False, "poem": {"rate": 0.82}, "story": {"rate": 0.95}},
     # --- Google Chirp 3: HD — Urdu (ur-IN) ---
-    {"id": "ur-IN-Chirp3-HD-Orus", "engine": "google-chirp3-hd", "lang": "ur", "locale": "ur-IN", "gender": "male", "label": "Orus — Urdu Ghazal", "role_tag": "Deep Ghazal", "supports_empathetic": False, "poem": {"rate": 0.91}, "story": {"rate": 0.96}},
-    {"id": "ur-IN-Chirp3-HD-Charon", "engine": "google-chirp3-hd", "lang": "ur", "locale": "ur-IN", "gender": "male", "label": "Charon — Deep Urdu Dastaan", "role_tag": "Classic Dastaan", "supports_empathetic": False, "poem": {"rate": 0.90}, "story": {"rate": 0.95}},
-    {"id": "ur-IN-Chirp3-HD-Enceladus", "engine": "google-chirp3-hd", "lang": "ur", "locale": "ur-IN", "gender": "male", "label": "Enceladus — Warm Afsana", "role_tag": "Warm Narrator", "supports_empathetic": False, "poem": {"rate": 0.92}, "story": {"rate": 0.97}},
-    {"id": "ur-IN-Chirp3-HD-Aoede", "engine": "google-chirp3-hd", "lang": "ur", "locale": "ur-IN", "gender": "female", "label": "Aoede — Urdu Shayari", "role_tag": "Lyrical Shayari", "supports_empathetic": False, "poem": {"rate": 0.93}, "story": {"rate": 0.97}},
-    {"id": "ur-IN-Chirp3-HD-Leda", "engine": "google-chirp3-hd", "lang": "ur", "locale": "ur-IN", "gender": "female", "label": "Leda — Soft Urdu", "role_tag": "Soft Romantic", "supports_empathetic": False, "poem": {"rate": 0.92}, "story": {"rate": 0.96}},
+    {"id": "ur-IN-Chirp3-HD-Orus", "engine": "google-chirp3-hd", "lang": "ur", "locale": "ur-IN", "gender": "male", "label": "Orus — Urdu Ghazal", "role_tag": "Deep Ghazal", "supports_empathetic": False, "poem": {"rate": 0.82}, "story": {"rate": 0.95}},
+    {"id": "ur-IN-Chirp3-HD-Charon", "engine": "google-chirp3-hd", "lang": "ur", "locale": "ur-IN", "gender": "male", "label": "Charon — Deep Urdu Dastaan", "role_tag": "Classic Dastaan", "supports_empathetic": False, "poem": {"rate": 0.81}, "story": {"rate": 0.94}},
+    {"id": "ur-IN-Chirp3-HD-Enceladus", "engine": "google-chirp3-hd", "lang": "ur", "locale": "ur-IN", "gender": "male", "label": "Enceladus — Warm Afsana", "role_tag": "Warm Narrator", "supports_empathetic": False, "poem": {"rate": 0.83}, "story": {"rate": 0.96}},
+    {"id": "ur-IN-Chirp3-HD-Aoede", "engine": "google-chirp3-hd", "lang": "ur", "locale": "ur-IN", "gender": "female", "label": "Aoede — Urdu Shayari", "role_tag": "Lyrical Shayari", "supports_empathetic": False, "poem": {"rate": 0.82}, "story": {"rate": 0.95}},
+    {"id": "ur-IN-Chirp3-HD-Leda", "engine": "google-chirp3-hd", "lang": "ur", "locale": "ur-IN", "gender": "female", "label": "Leda — Soft Urdu", "role_tag": "Soft Romantic", "supports_empathetic": False, "poem": {"rate": 0.81}, "story": {"rate": 0.94}},
     # --- Google Chirp 3: HD — English / Hinglish (en-IN) ---
-    {"id": "en-IN-Chirp3-HD-Charon", "engine": "google-chirp3-hd", "lang": "en", "locale": "en-IN", "gender": "male", "label": "Charon — Deep Literary", "role_tag": "Deep Literary", "supports_empathetic": False, "poem": {"rate": 0.94}, "story": {"rate": 0.98}},
-    {"id": "en-IN-Chirp3-HD-Enceladus", "engine": "google-chirp3-hd", "lang": "en", "locale": "en-IN", "gender": "male", "label": "Enceladus — Audiobook Narrator", "role_tag": "Warm Narrator", "supports_empathetic": False, "poem": {"rate": 0.95}, "story": {"rate": 1.00}},
-    {"id": "en-IN-Chirp3-HD-Aoede", "engine": "google-chirp3-hd", "lang": "en", "locale": "en-IN", "gender": "female", "label": "Aoede — Poetic Verse", "role_tag": "Poetic Verse", "supports_empathetic": False, "poem": {"rate": 0.94}, "story": {"rate": 0.99}},
-    {"id": "en-IN-Chirp3-HD-Kore", "engine": "google-chirp3-hd", "lang": "en", "locale": "en-IN", "gender": "female", "label": "Kore — Crisp Storyteller", "role_tag": "Crisp Storyteller", "supports_empathetic": False, "poem": {"rate": 0.95}, "story": {"rate": 1.00}},
+    {"id": "en-IN-Chirp3-HD-Charon", "engine": "google-chirp3-hd", "lang": "en", "locale": "en-IN", "gender": "male", "label": "Charon — Deep Literary", "role_tag": "Deep Literary", "supports_empathetic": False, "poem": {"rate": 0.86}, "story": {"rate": 0.96}},
+    {"id": "en-IN-Chirp3-HD-Enceladus", "engine": "google-chirp3-hd", "lang": "en", "locale": "en-IN", "gender": "male", "label": "Enceladus — Audiobook Narrator", "role_tag": "Warm Narrator", "supports_empathetic": False, "poem": {"rate": 0.88}, "story": {"rate": 0.98}},
+    {"id": "en-IN-Chirp3-HD-Aoede", "engine": "google-chirp3-hd", "lang": "en", "locale": "en-IN", "gender": "female", "label": "Aoede — Poetic Verse", "role_tag": "Poetic Verse", "supports_empathetic": False, "poem": {"rate": 0.86}, "story": {"rate": 0.96}},
+    {"id": "en-IN-Chirp3-HD-Kore", "engine": "google-chirp3-hd", "lang": "en", "locale": "en-IN", "gender": "female", "label": "Kore — Crisp Storyteller", "role_tag": "Crisp Storyteller", "supports_empathetic": False, "poem": {"rate": 0.88}, "story": {"rate": 0.98}},
     # --- Microsoft Azure AI Speech F0 — Hindi (hi-IN) ---
     {"id": "hi-IN-ArjunNeural", "engine": "azure-f0", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Arjun — Grounded Ghazal", "role_tag": "Deep Ghazal", "supports_empathetic": False, "poem": {"ssml_rate": "-8%", "ssml_pitch": "-2%"}, "story": {"ssml_rate": "-4%", "ssml_pitch": "-1%"}},
     {"id": "hi-IN-MadhurNeural", "engine": "azure-f0", "lang": "hi", "locale": "hi-IN", "gender": "male", "label": "Madhur — Classic Studio", "role_tag": "Classic Studio", "supports_empathetic": False, "poem": {"ssml_rate": "-9%", "ssml_pitch": "-2%"}, "story": {"ssml_rate": "-4%", "ssml_pitch": "-1%"}},
@@ -133,6 +133,35 @@ def _norm_studio_lang(language: Optional[str]) -> str:
     if low.startswith("en") or "hinglish" in low or "english" in low:
         return "en"
     return "hi"
+
+
+STUDIO_PACE_BIASES: Tuple[str, ...] = ("slow_ghazal", "poetic", "brisk")
+
+
+def normalize_studio_pace_bias(pace_bias: Any) -> str:
+    low = str(pace_bias or "poetic").strip().lower()
+    if low in STUDIO_PACE_BIASES:
+        return low
+    if low in ("slow", "ghazal", "slow-ghazal"):
+        return "slow_ghazal"
+    if low in ("fast", "quick", "upbeat"):
+        return "brisk"
+    return "poetic"
+
+
+def _pace_bias_label(pace_bias: str) -> str:
+    if pace_bias == "slow_ghazal":
+        return "Slow Ghazal"
+    if pace_bias == "brisk":
+        return "Brisk"
+    return "Poetic"
+
+
+def _shift_ssml_pct(base_pct: str, delta_pct: int) -> str:
+    m = re.match(r"^\s*([+-]?\d+(?:\.\d+)?)\s*%?\s*$", str(base_pct or "0%"))
+    base_val = int(round(float(m.group(1)))) if m else 0
+    shifted = max(-20, min(15, base_val + int(delta_pct)))
+    return f"{shifted:+d}%"
 
 
 def _ssml_pct_to_rate(pct_str: str) -> float:
@@ -185,6 +214,7 @@ def resolve_studio_voice_profile(
     has_chirp_key: bool = True,
     has_azure_key: bool = True,
     gender_hint: str = "",
+    pace_bias: str = "poetic",
 ) -> Dict[str, Any]:
     """
     Resolves & validates a Studio AI voice (`smart_auto`, `smart_auto_male`, `smart_auto_female`,
@@ -195,6 +225,8 @@ def resolve_studio_voice_profile(
     lang = _norm_studio_lang(language)
     gender = "female" if str(gender_hint or "").strip().lower().startswith("f") else "male"
     mood_low = str(mood or "neutral").strip().lower()
+    bias = normalize_studio_pace_bias(pace_bias)
+    pace_lbl = _pace_bias_label(bias)
     raw_sid = str(studio_voice_id or "").strip()
     raw_low = raw_sid.lower()
 
@@ -254,7 +286,9 @@ def resolve_studio_voice_profile(
     partner = _pick_studio_partner(alt_eng, entry["lang"], entry["gender"], fmt) if alt_available else None
 
     if eng == "google-chirp3-hd":
-        rate_f = float(tune["rate"])
+        chirp_delta = -0.05 if bias == "slow_ghazal" else (0.06 if bias == "brisk" else 0.0)
+        lo_r, hi_r = (0.88, 1.04) if fmt == "story" else (0.75, 0.94)
+        rate_f = round(max(lo_r, min(hi_r, float(tune["rate"]) + chirp_delta)), 3)
         pct = int(round((rate_f - 1.0) * 100))
         return {
             "engine": "google-chirp3-hd",
@@ -271,13 +305,15 @@ def resolve_studio_voice_profile(
             "ssml_style": None,
             "dsp_mode": "clean_hd_normalize_only",
             "content_format": fmt,
-            "tuning_summary": f"{fmt_label}: rate {rate_f:.2f} · native prosody · clean HD",
+            "pace_bias": bias,
+            "tuning_summary": f"{fmt_label}: rate {rate_f:.2f} ({pace_lbl}) · native prosody · Clean SSML",
             "fallback_engine": "azure-f0" if partner else "edge-tts",
             "fallback_voice_id": partner["id"] if partner else ("ur-PK-AsadNeural" if entry["lang"] == "ur" else ("en-IN-PrabhatNeural" if entry["lang"] == "en" else "hi-IN-MadhurNeural")),
         }
 
     # azure-f0
-    s_rate = str(tune["ssml_rate"])
+    az_delta = -3 if bias == "slow_ghazal" else (4 if bias == "brisk" else 0)
+    s_rate = _shift_ssml_pct(str(tune["ssml_rate"]), az_delta)
     s_pitch = str(tune["ssml_pitch"])
     use_emp = bool(entry.get("supports_empathetic") and (mood_low in _EMPATHETIC_ALLOWED_MOODS or fmt == "poem"))
     s_style = "empathetic" if use_emp else None
@@ -297,7 +333,8 @@ def resolve_studio_voice_profile(
         "ssml_style": s_style,
         "dsp_mode": "clean_hd_normalize_only",
         "content_format": fmt,
-        "tuning_summary": f"{fmt_label}: rate {s_rate} · pitch {s_pitch}{style_note} · clean HD",
+        "pace_bias": bias,
+        "tuning_summary": f"{fmt_label}: rate {s_rate} ({pace_lbl}) · pitch {s_pitch}{style_note} · clean HD",
         "fallback_engine": "google-chirp3-hd" if partner else "edge-tts",
         "fallback_voice_id": partner["id"] if partner else entry["id"],
     }

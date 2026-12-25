@@ -369,8 +369,11 @@ class TestCloudTTSPipeline(unittest.TestCase):
 
             async def post(self, url, headers=None, json=None, content=None):
                 recorded_reqs.append({"url": url, "headers": dict(headers or {}), "json": json})
-                # Simulate HTTP 400 once when customPronunciations is present
-                if json and "customPronunciations" in json.get("input", {}) and not first_chunk_400_sent["done"]:
+                inp = (json or {}).get("input") or {}
+                # Exercise 3-tier 400 resilience: SSML -> markup + customPronunciations -> clean text
+                if "ssml" in inp:
+                    return _MockHttpxResponse(400, text="ssml fallback test")
+                if "customPronunciations" in inp and not first_chunk_400_sent["done"]:
                     first_chunk_400_sent["done"] = True
                     return _MockHttpxResponse(400, text="unsupported customPronunciations")
                 return _MockHttpxResponse(200, json_data={"audioContent": b64_mp3})
@@ -393,13 +396,16 @@ class TestCloudTTSPipeline(unittest.TestCase):
                 )
                 self.assertEqual(used_voice, "hi-IN-Chirp3-HD-Charon")
                 self.assertEqual(seg_out.frame_rate, 48000)
-                self.assertGreaterEqual(len(recorded_reqs), 3)
+                self.assertGreaterEqual(len(recorded_reqs), 4)
                 self.assertTrue(first_chunk_400_sent["done"])
+                self.assertIn("ssml", recorded_reqs[0]["json"]["input"])
+                self.assertNotIn("customPronunciations", recorded_reqs[0]["json"]["input"])
+                self.assertIn("markup", recorded_reqs[1]["json"]["input"])
+                self.assertIn("customPronunciations", recorded_reqs[1]["json"]["input"])
                 for r in recorded_reqs:
                     self.assertNotIn("?key=", r["url"])
                     self.assertEqual(r["headers"].get("X-Goog-Api-Key"), "secret-g-key")
                     self.assertNotIn("pitch", r["json"]["audioConfig"])
-                    self.assertNotIn("ssml", r["json"]["input"])
 
         # 3. Verify R2 cache key includes tts_engine + v3 and cached replay spends 0 cloud quota
         r2_store: Dict[str, bytes] = {}
