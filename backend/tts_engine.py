@@ -3316,6 +3316,52 @@ async def synthesize_shayari_pipeline(
         and failover_trace
     )
     effective_engine_log = f"{actual_tts_engine}({cloud_actor_used})"
+    actual_tempo = float(effective_speed)
+    actual_pitch_hz = int(effective_pitch)
+    actual_delivery_meta = delivery_profile
+    actual_badge_voice = str(voice_info.get("name", cloud_actor_used))
+    actual_rate_str: Optional[str] = None
+    actual_pitch_log = f"{effective_pitch:+d}Hz"
+    if actual_tts_engine == "google-chirp3-hd":
+        raw_chirp_rate = chirp_telemetry.get("speaking_rate") or (studio_prof or {}).get("speaking_rate") or chirp_speaking_rate
+        actual_tempo = round(float(raw_chirp_rate), 3)
+        pct_delta = int(round((actual_tempo - 1.0) * 100))
+        actual_rate_str = f"{pct_delta:+d}%"
+        actual_pitch_hz = 0
+        actual_pitch_log = "0Hz"
+        studio_role = str(
+            (studio_prof or {}).get("role_tag")
+            or (studio_prof or {}).get("label")
+            or "Chirp 3: HD Studio"
+        )
+        actual_badge_voice = str((studio_prof or {}).get("label") or voice_info.get("name", cloud_actor_used))
+        actual_delivery_meta = {
+            **delivery_profile,
+            "style_label": studio_role,
+            "pitch_hz": 0,
+            "recommended_tempo": actual_tempo,
+        }
+    elif actual_tts_engine == "azure-f0":
+        from backend.voice_registry import _ssml_pct_to_rate
+
+        az_rate_s = str(azure_telemetry.get("ssml_rate") or (studio_prof or {}).get("ssml_rate") or "0%")
+        az_pitch_s = str(azure_telemetry.get("ssml_pitch") or (studio_prof or {}).get("ssml_pitch") or "0%")
+        actual_tempo = round(float(_ssml_pct_to_rate(az_rate_s)), 3)
+        actual_rate_str = az_rate_s
+        actual_pitch_hz = 0
+        actual_pitch_log = f"SSML {az_pitch_s}" if az_pitch_s not in ("0%", "+0%", "-0%", "0Hz") else "0Hz"
+        studio_role = str(
+            (studio_prof or {}).get("role_tag")
+            or (studio_prof or {}).get("label")
+            or "Azure F0 Studio"
+        )
+        actual_badge_voice = str((studio_prof or {}).get("label") or voice_info.get("name", cloud_actor_used))
+        actual_delivery_meta = {
+            **delivery_profile,
+            "style_label": studio_role,
+            "pitch_hz": 0,
+            "recommended_tempo": actual_tempo,
+        }
     playback_meta = {
         "voice_rendered": f"{(studio_prof or {}).get('label') if (studio_prof and actual_tts_engine == studio_prof.get('engine')) else voice_info.get('name', cloud_actor_used)}",
         "voice_id": canonical_vid,
@@ -3339,11 +3385,11 @@ async def synthesize_shayari_pipeline(
         "engine_group": engine_group,
         "requested_voice": voice_key,
         "reciter_style": effective_style,
-        "speed": effective_speed,
-        "tempo": effective_speed,
-        "pitch": effective_pitch,
-        "pitch_hz": effective_pitch,
-        "delivery_meta": delivery_profile,
+        "speed": actual_tempo,
+        "tempo": actual_tempo,
+        "pitch": actual_pitch_hz,
+        "pitch_hz": actual_pitch_hz,
+        "delivery_meta": actual_delivery_meta,
         "pause_scale": effective_pause_scale,
         "emotion": resolved_emotion,
         "emotion_intensity": emotion_intensity,
@@ -3356,8 +3402,8 @@ async def synthesize_shayari_pipeline(
         "soundscape_volume": effective_volume,
         "auto_duck": effective_duck,
         "badge_text": (
-            f"Voice: {voice_info.get('name', cloud_actor_used)} | 🎭 {delivery_profile['style_label']} | "
-            f"⏱️ {effective_speed:.2f}x | ⏸️ {effective_pause_scale:.2f}x | 🎵 {effective_pitch:+d}Hz"
+            f"Voice: {actual_badge_voice} | 🎭 {actual_delivery_meta['style_label']} | "
+            f"⏱️ {actual_tempo:.2f}x | ⏸️ {effective_pause_scale:.2f}x | 🎵 {actual_pitch_log}"
         ),
     }
     playback_meta["flow_pauses_telemetry"] = flow_telemetry
@@ -3603,7 +3649,7 @@ async def synthesize_shayari_pipeline(
 
     print(
         f"[AUDIO] voice={voice_key} | tts_engine={actual_tts_engine} | actor={cloud_actor_used} | "
-        f"style={delivery_profile['style_label']} | rate={overall_rate_str} | pitch={effective_pitch:+d}Hz | "
+        f"style={actual_delivery_meta['style_label']} | rate={actual_rate_str or overall_rate_str} | pitch={actual_pitch_log} | "
         f"bgm={effective_soundscape or 'none'}@{effective_volume:.0f}% | sr={cloud_sr}Hz"
     )
 

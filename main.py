@@ -1903,6 +1903,7 @@ async def _execute_recitation(
     )
     studio_profile: Optional[Dict[str, Any]] = None
     engine_mode_used = "manual"
+    pre_can_spend_google: Optional[bool] = None
     if caller_is_owner and paid_req_for_router:
         engine_mode_used = "auto"
         if paid_req_for_router in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3"):
@@ -1926,18 +1927,33 @@ async def _execute_recitation(
                 raise HTTPException(status_code=400, detail=str(sve), headers=NO_STORE_HEADERS)
     elif caller_is_owner and req_mode_raw == "auto":
         engine_mode_used = "auto"
-        has_chirp_cfg, has_azure_cfg = await asyncio.gather(
-            asyncio.to_thread(is_provider_configured, "google"),
-            asyncio.to_thread(is_provider_configured, "azure"),
-        )
-        eff_chirp_smart = bool(has_chirp_cfg)
-        eff_azure_smart = bool(has_azure_cfg)
         is_smart_sel = (not req_studio_vid) or req_studio_vid.lower() in ("smart_auto", "auto", "smart_auto_male", "smart_auto_female")
         if is_smart_sel:
-            if eff_chirp_smart and not await asyncio.to_thread(can_spend, "google", len(raw_script)):
-                eff_chirp_smart = False
-            if eff_azure_smart and not await asyncio.to_thread(can_spend, "azure", len(raw_script)):
-                eff_azure_smart = False
+            has_chirp_cfg, has_azure_cfg, can_google, can_azure = await asyncio.gather(
+                asyncio.to_thread(is_provider_configured, "google"),
+                asyncio.to_thread(is_provider_configured, "azure"),
+                asyncio.to_thread(can_spend, "google", len(raw_script)),
+                asyncio.to_thread(can_spend, "azure", len(raw_script)),
+            )
+            eff_chirp_smart = bool(has_chirp_cfg and can_google)
+            eff_azure_smart = bool(has_azure_cfg and can_azure)
+            pre_can_spend_google = bool(can_google)
+        elif "chirp" in (req_studio_vid or "").lower():
+            has_chirp_cfg, has_azure_cfg, can_google = await asyncio.gather(
+                asyncio.to_thread(is_provider_configured, "google"),
+                asyncio.to_thread(is_provider_configured, "azure"),
+                asyncio.to_thread(can_spend, "google", len(raw_script)),
+            )
+            eff_chirp_smart = bool(has_chirp_cfg)
+            eff_azure_smart = bool(has_azure_cfg)
+            pre_can_spend_google = bool(can_google)
+        else:
+            has_chirp_cfg, has_azure_cfg = await asyncio.gather(
+                asyncio.to_thread(is_provider_configured, "google"),
+                asyncio.to_thread(is_provider_configured, "azure"),
+            )
+            eff_chirp_smart = bool(has_chirp_cfg)
+            eff_azure_smart = bool(has_azure_cfg)
         s_mode_str = str(req.script_mode or "").strip().lower()
         studio_lang = (
             "ur"
@@ -2109,66 +2125,80 @@ async def _execute_recitation(
             return None
 
         hit_res = await _try_master_hit(master_mp3_key, master_meta_key, master_sha)
-        if hit_res is None and caller_is_owner and engine_mode_used == "auto" and not paid_req_for_router:
-            # In Auto mode (e.g. after Polish or refresh), reuse any cached Studio master for this voice+format
-            for studio_eng in ("google-chirp3-hd", "azure-f0"):
-                cand_sv = (
-                    str(studio_profile.get("voice_id") or "")
-                    if (studio_profile and studio_profile.get("engine") == studio_eng)
-                    else (str(studio_profile.get("fallback_voice_id") or "") if (studio_profile and studio_profile.get("fallback_engine") == studio_eng) else None)
+        if hit_res is None and caller_is_owner and (
+            (engine_mode_used == "auto" and not paid_req_for_router)
+            or active_tts_engine == "google-chirp3-hd"
+        ):
+            # Gather all unique Studio fallback cache candidates (and quota-failover Azure key if needed) concurrently
+            studio_fb_candidates = []
+            seen_studio_mp3_keys = {master_mp3_key}
+            if engine_mode_used == "auto" and not paid_req_for_router:
+                for studio_eng in ("google-chirp3-hd", "azure-f0"):
+                    cand_sv = (
+                        str(studio_profile.get("voice_id") or "")
+                        if (studio_profile and studio_profile.get("engine") == studio_eng)
+                        else (str(studio_profile.get("fallback_voice_id") or "") if (studio_profile and studio_profile.get("fallback_engine") == studio_eng) else None)
+                    )
+                    for try_sv in (([cand_sv, None] if cand_sv else [None])):
+                        for try_cf in (detected_format, None):
+                            st_common = {
+                                **cache_common,
+                                "engine": studio_eng,
+                                "tts_engine": studio_eng,
+                                "runtime_mode": studio_eng,
+                                "lexicon_hash": studio_lex_fp,
+                                "studio_voice_id": try_sv,
+                                "content_format": try_cf,
+                                "pace_bias": eff_pace_bias,
+                            }
+                            s_mp3_k, s_meta_k, s_sha = build_audio_cache_key(
+                                "master",
+                                soundscape_id=eff_soundscape,
+                                soundscape_volume=eff_vol,
+                                auto_duck=eff_duck,
+                                add_ambient=eff_ambient,
+                                **st_common,
+                            )
+                            if s_mp3_k not in seen_studio_mp3_keys:
+                                seen_studio_mp3_keys.add(s_mp3_k)
+                                studio_fb_candidates.append((s_mp3_k, s_meta_k, s_sha))
+            if active_tts_engine == "google-chirp3-hd":
+                can_google_spend = (
+                    pre_can_spend_google
+                    if pre_can_spend_google is not None
+                    else await asyncio.to_thread(can_spend, "google", len(raw_script))
                 )
-                for try_sv in (([cand_sv, None] if cand_sv else [None])):
-                    for try_cf in (detected_format, None):
-                        st_common = {
-                            **cache_common,
-                            "engine": studio_eng,
-                            "tts_engine": studio_eng,
-                            "runtime_mode": studio_eng,
-                            "lexicon_hash": studio_lex_fp,
-                            "studio_voice_id": try_sv,
-                            "content_format": try_cf,
-                            "pace_bias": eff_pace_bias,
-                        }
-                        s_mp3_k, s_meta_k, s_sha = build_audio_cache_key(
-                            "master",
-                            soundscape_id=eff_soundscape,
-                            soundscape_volume=eff_vol,
-                            auto_duck=eff_duck,
-                            add_ambient=eff_ambient,
-                            **st_common,
-                        )
-                        hit_res = await _try_master_hit(s_mp3_k, s_meta_k, s_sha)
-                        if hit_res is not None:
-                            break
-                    if hit_res is not None:
-                        break
-                if hit_res is not None:
-                    break
-        if hit_res is None and caller_is_owner and active_tts_engine == "google-chirp3-hd":
-            if not await asyncio.to_thread(can_spend, "google", len(raw_script)):
-                fb_az_sv = (
-                    str(studio_profile.get("fallback_voice_id") or "")
-                    if (studio_profile and studio_profile.get("fallback_engine") == "azure-f0")
-                    else None
+                if not can_google_spend:
+                    fb_az_sv = (
+                        str(studio_profile.get("fallback_voice_id") or "")
+                        if (studio_profile and studio_profile.get("fallback_engine") == "azure-f0")
+                        else None
+                    )
+                    az_common = {
+                        **cache_common,
+                        "engine": "azure-f0",
+                        "tts_engine": "azure-f0",
+                        "runtime_mode": "azure-f0",
+                        "lexicon_hash": studio_lex_fp,
+                        "studio_voice_id": fb_az_sv,
+                        "pace_bias": eff_pace_bias,
+                    }
+                    az_mp3_k, az_meta_k, az_sha = build_audio_cache_key(
+                        "master",
+                        soundscape_id=eff_soundscape,
+                        soundscape_volume=eff_vol,
+                        auto_duck=eff_duck,
+                        add_ambient=eff_ambient,
+                        **az_common,
+                    )
+                    if az_mp3_k not in seen_studio_mp3_keys:
+                        seen_studio_mp3_keys.add(az_mp3_k)
+                        studio_fb_candidates.append((az_mp3_k, az_meta_k, az_sha))
+            if studio_fb_candidates:
+                fb_results = await asyncio.gather(
+                    *(_try_master_hit(k1, k2, sh) for k1, k2, sh in studio_fb_candidates)
                 )
-                az_common = {
-                    **cache_common,
-                    "engine": "azure-f0",
-                    "tts_engine": "azure-f0",
-                    "runtime_mode": "azure-f0",
-                    "lexicon_hash": studio_lex_fp,
-                    "studio_voice_id": fb_az_sv,
-                    "pace_bias": eff_pace_bias,
-                }
-                az_mp3_k, az_meta_k, az_sha = build_audio_cache_key(
-                    "master",
-                    soundscape_id=eff_soundscape,
-                    soundscape_volume=eff_vol,
-                    auto_duck=eff_duck,
-                    add_ambient=eff_ambient,
-                    **az_common,
-                )
-                hit_res = await _try_master_hit(az_mp3_k, az_meta_k, az_sha)
+                hit_res = next((r for r in fb_results if r is not None), None)
 
         if hit_res is not None:
             cached_mp3, cached_meta, hit_sha, hit_mp3_key = hit_res

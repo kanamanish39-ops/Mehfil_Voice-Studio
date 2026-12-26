@@ -3945,6 +3945,169 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             self.assertEqual(len(qay_ov), 1, f"Duplicate क़यामत not deduplicated: {ov_list}")
             self.assertNotIn("रेहता", body.get("spoken_text_sent", ""))
 
+    def test_46_studio_auto_telemetry_and_parallel_cache_fallback(self):
+        """Server-side fixes #1 & #2: Auto telemetry reports real Studio speed/0Hz/style (not Manual sliders) and R2 fallback lookups are parallel & deduplicated."""
+        import contextlib
+        import httpx
+        from backend.voice_registry import resolve_studio_voice_profile
+
+        wav_io = io.BytesIO()
+        (_tone(340)).set_frame_rate(24000).set_channels(1).set_sample_width(2).export(wav_io, format="wav")
+        wav_bytes = wav_io.getvalue()
+        r2_store: dict[str, bytes] = {}
+        fetched_r2_keys: list[str] = []
+
+        class _FakeStudioHttpClient:
+            def __init__(self, *a, **kw):
+                pass
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *a):
+                return False
+            async def post(self, url, headers=None, json=None, content=None):
+                if "googleapis.com" in str(url):
+                    b64_wav = base64.b64encode(wav_bytes).decode("ascii")
+                    return httpx.Response(200, json={"audioContent": b64_wav})
+                return httpx.Response(200, content=wav_bytes)
+
+        def _spy_get_bytes(key: str):
+            fetched_r2_keys.append(key)
+            return r2_store.get(key)
+
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            import backend.quota_guard as qg
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+            qg.reset_memory_quota_cache()
+            stack.enter_context(patch.object(qg, "DATA_DIR", Path(td)))
+            out_dir = Path(td) / "out"
+            out_dir.mkdir()
+            owner = self._owner_session()
+
+            stack.enter_context(patch.dict(os.environ, {
+                "OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig_1",
+                "GOOGLE_CLOUD_TTS_API_KEY": "gk-test",
+                "AZURE_SPEECH_KEY": "az-test",
+                "AZURE_SPEECH_REGION": "centralindia",
+            }, clear=False))
+            stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.app_main, "require_owner", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "is_production_auth_enforced", return_value=False))
+            stack.enter_context(patch.object(self.app_main, "get_session", return_value=owner))
+            stack.enter_context(patch("backend.services.auth_guard.get_session", return_value=owner))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=True))
+            stack.enter_context(patch("backend.services.r2_storage.upload_media_bytes", side_effect=lambda b, key="", content_type="": r2_store.__setitem__(key, bytes(b)) or {"key": key, "public_https_ready": True, "url": f"https://cdn.example/{key}"}))
+            stack.enter_context(patch("backend.services.r2_storage.download_media_bytes_by_key", side_effect=lambda key, **kw: r2_store[key] if key in r2_store else (_ for _ in ()).throw(FileNotFoundError(key))))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_put_bytes", side_effect=lambda k, b, content_type="": r2_store.__setitem__(k, bytes(b)) or {"key": k, "url": f"https://cdn.example/{k}", "public_https_ready": True}))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_get_bytes", side_effect=_spy_get_bytes))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_put_json", side_effect=lambda k, o: r2_store.__setitem__(k, json.dumps(o).encode("utf-8")) or True))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_get_json", side_effect=lambda k: json.loads(r2_store[k].decode("utf-8")) if k in r2_store else None))
+            stack.enter_context(patch("backend.quota_guard.is_provider_configured", return_value=True))
+            stack.enter_context(patch("httpx.AsyncClient", _FakeStudioHttpClient))
+
+            client = TestClient(self.app_main.app)
+
+            # 1) Google Chirp 3: HD with deliberately extreme Manual sliders must emit Studio rate/0Hz/style, NOT Manual sliders
+            buf_g = io.StringIO()
+            with contextlib.redirect_stdout(buf_g):
+                rg = client.post(
+                    "/api/recite",
+                    json={
+                        "script": "ख़ामोशी में भी इक ग़ज़ल छिपी होती है",
+                        "voice": "hi-IN-MadhurNeural",
+                        "engine_mode": "auto",
+                        "studio_voice_id": "hi-IN-Chirp3-HD-Aoede",
+                        "content_mode": "poem",
+                        "speed": 0.88,
+                        "pitch": -6,
+                        "reciter_style": "serious_deep",
+                        "soundscape_id": "none",
+                        "add_ambient": False,
+                    },
+                )
+            self.assertEqual(rg.status_code, 200, rg.text)
+            bg = rg.json()
+            pm_g = bg.get("playback_meta") or bg
+            self.assertEqual(bg["engine_used"], "chirp3_hd")
+            self.assertEqual(pm_g["pitch_hz"], 0)
+            self.assertEqual(pm_g["pitch"], 0)
+            self.assertAlmostEqual(float(pm_g["tempo"]), float(bg["speaking_rate"]), places=2)
+            self.assertNotAlmostEqual(float(pm_g["tempo"]), 0.88, places=2)
+            self.assertNotEqual((pm_g.get("delivery_meta") or {}).get("style_label"), "Deep Mushaira · Serious Ghazal")
+            self.assertIn("🎵 0Hz", pm_g.get("badge_text", ""))
+            self.assertNotIn("-6Hz", pm_g.get("badge_text", ""))
+            self.assertIn("pitch=0Hz", buf_g.getvalue())
+            self.assertNotIn("pitch=-6Hz", buf_g.getvalue())
+
+            # 2) Azure F0 seed: must also emit Studio rate/0Hz/style AND seed fallback master in R2
+            prof_smart = resolve_studio_voice_profile(
+                "smart_auto",
+                language="hi",
+                content_format="poem",
+                mood="neutral",
+                has_chirp_key=True,
+                has_azure_key=True,
+            )
+            fb_az_vid = str(prof_smart.get("fallback_voice_id") or "hi-IN-KavyaNeural")
+            buf_az = io.StringIO()
+            with contextlib.redirect_stdout(buf_az):
+                raz = client.post(
+                    "/api/recite",
+                    json={
+                        "script": "शाम ढलने लगी और चाँद निकल आया",
+                        "voice": "hi-IN-MadhurNeural",
+                        "engine_mode": "auto",
+                        "studio_voice_id": fb_az_vid,
+                        "content_mode": "poem",
+                        "speed": 0.88,
+                        "pitch": -6,
+                        "reciter_style": "serious_deep",
+                        "soundscape_id": "none",
+                        "add_ambient": False,
+                    },
+                )
+            self.assertEqual(raz.status_code, 200, raz.text)
+            baz = raz.json()
+            pm_az = baz.get("playback_meta") or baz
+            self.assertEqual(baz["engine_used"], "azure-f0")
+            self.assertEqual(pm_az["pitch_hz"], 0)
+            self.assertAlmostEqual(float(pm_az["tempo"]), float(baz["speaking_rate"]), places=2)
+            self.assertNotEqual((pm_az.get("delivery_meta") or {}).get("style_label"), "Deep Mushaira · Serious Ghazal")
+            self.assertNotIn("-6Hz", pm_az.get("badge_text", ""))
+            self.assertNotIn("pitch=-6Hz", buf_az.getvalue())
+
+            # 3) Smart Auto request with Google miss & seeded Azure fallback master hits via parallel deduplicated R2 lookup
+            fetched_r2_keys.clear()
+            with (
+                patch.object(self.tts_engine, "synthesize_google_chirp3_hd", side_effect=AssertionError("Fallback R2 hit must skip Chirp!")),
+                patch.object(self.tts_engine, "synthesize_azure_f0", side_effect=AssertionError("Fallback R2 hit must skip Azure!")),
+            ):
+                rhit = client.post(
+                    "/api/recite",
+                    json={
+                        "script": "शाम ढलने लगी और चाँद निकल आया",
+                        "voice": "hi-IN-MadhurNeural",
+                        "engine_mode": "auto",
+                        "studio_voice_id": "smart_auto",
+                        "content_mode": "poem",
+                        "speed": 0.88,
+                        "pitch": -6,
+                        "reciter_style": "serious_deep",
+                        "soundscape_id": "none",
+                        "add_ambient": False,
+                    },
+                )
+            self.assertEqual(rhit.status_code, 200, rhit.text)
+            bhit = rhit.json()
+            self.assertTrue(bhit["cache_hit"])
+            self.assertEqual(bhit["chars_billed"], 0)
+            self.assertEqual(bhit["engine_used"], "azure-f0")
+            self.assertEqual(len(fetched_r2_keys), len(set(fetched_r2_keys)), f"Duplicate R2 key lookups detected: {fetched_r2_keys}")
+
 
 if __name__ == "__main__":
     unittest.main()
