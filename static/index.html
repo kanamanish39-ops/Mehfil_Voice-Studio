@@ -24,7 +24,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=27.2">
+  <link rel="stylesheet" href="/static/style.css?v=27.3">
 </head>
 <body data-engine-mode="manual" class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -66,91 +66,62 @@
           </span>
         </button>
 
-        <nav aria-label="Primary Studio Navigation" class="hidden sm:flex items-center gap-2 md:gap-4 pl-3 md:pl-5 ml-1 border-l border-[#BE9763]/70 shrink-0 whitespace-nowrap">
-          <button type="button" id="navTabStudio" onclick="setStudioNavView('studio')" data-i18n="navStudio" class="nav-tab-btn is-active">
+        <nav aria-label="Primary Studio Navigation" class="mehfil-primary-nav">
+          <button type="button" id="navTabStudio" onclick="setStudioNavView('studio')" data-i18n="navStudio" aria-current="page" class="nav-tab-btn is-active">
             Studio
           </button>
-          <button type="button" id="navTabVoices" onclick="setStudioNavView('voices')" data-i18n="navVoices" class="nav-tab-btn">
-            Voices
+          <button type="button" id="quickFavMenuBtn" onclick="openFavoritesDialog()" title="Saved Favorites (Alt+F)" class="nav-tab-btn">
+            <span data-i18n="navSaved">Saved</span><span id="quickFavCountBadge" class="nav-tab-count" hidden></span>
           </button>
         </nav>
       </div>
 
-      <!-- Right: Compact EN | हिंदी + Poem | Story + ☆ Saved + Sign in + Publish -->
+      <!-- Right: EN | हिंदी + Unified Auth Slot + Publish -->
       <span id="voiceCountBadge" class="sr-only">Synced • 21 Voices</span>
       <div class="mehfil-header-actions shrink-0">
 
         <div class="ui-lang-switch" role="group" aria-label="Choose UI Language">
-          <button type="button" id="uiLangBtnEn" onclick="setUiLanguage('en')" aria-pressed="false" title="Switch interface to English" class="ui-lang-btn font-mono">
+          <button type="button" id="uiLangBtnEn" onclick="setUiLanguage('en')" aria-pressed="false" title="Switch interface to English" class="ui-lang-btn">
             EN
           </button>
-          <button type="button" id="uiLangBtnHi" onclick="setUiLanguage('hi')" aria-pressed="true" title="इंटरफ़ेस भाषा हिंदी चुनें" class="ui-lang-btn poetry-font is-active">
+          <button type="button" id="uiLangBtnHi" onclick="setUiLanguage('hi')" aria-pressed="true" title="इंटरफ़ेस भाषा हिंदी चुनें" class="ui-lang-btn is-active">
             हिंदी
           </button>
         </div>
 
-        <span class="mehfil-header-divider" aria-hidden="true"></span>
-
-        <div id="contentModeToggle" role="radiogroup" aria-label="Content format" class="ui-lang-switch ui-format-switch">
-          <button type="button" id="contentModePoemBtn" role="radio" aria-checked="true" tabindex="0" data-mode="poem"
-            onclick="setContentFormatMode('poem')" title="Poem / Shayari format" class="ui-lang-btn font-mono is-active">
-            Poem
-          </button>
-          <button type="button" id="contentModeStoryBtn" role="radio" aria-checked="false" tabindex="-1" data-mode="story"
-            onclick="setContentFormatMode('story')" title="Story / Kahani narration format" class="ui-lang-btn font-mono">
-            Story
-          </button>
-        </div>
-
-        <button type="button" id="quickFavMenuBtn" onclick="openFavoritesDialog()" title="Saved Favorites (Alt+F)"
-          class="min-h-[36px] px-2 sm:px-2.5 py-1 rounded-xl bg-transparent hover:bg-[#FAF1DF]/70 text-[#2B1B11] hover:text-[#8C3515] font-serif-brand font-semibold transition text-sm sm:text-base flex items-center gap-1 cursor-pointer shrink-0">
-          <span class="text-[#8C3515] text-lg leading-none">☆</span>
-          <span data-i18n="navSaved" class="hidden md:inline">Saved</span>
-        </button>
-
         <div id="userAccountBar" class="user-account-bar">
-          <div id="googleSignInBtn" class="google-signin-wrap hidden"></div>
-          <button type="button" id="googleSignInFallbackBtn" class="hidden header-clear-btn user-signin-fallback-btn"
-            title="Sign in with Google to use your own Studio AI keys">
+          <div id="googleSignInBtn" hidden class="google-signin-wrap hidden"></div>
+          <button type="button" id="googleSignInFallbackBtn" class="header-clear-btn user-signin-fallback-btn"
+            title="Sign in with Google or Member account">
             <span>Sign in</span>
           </button>
-          <span id="userBadge" class="hidden user-account-badge" title="Signed-in account"></span>
-          <button type="button" id="openByokVaultBtn" class="hidden header-clear-btn user-keys-btn"
-            title="Manage encrypted Studio AI keys (Google Chirp 3: HD / Azure F0)">
-            <span>🔑 Studio Keys</span>
+          <span id="userBadge" hidden class="hidden user-account-badge" title="Signed-in account"></span>
+          <button type="button" id="openByokVaultBtn" hidden class="hidden header-clear-btn user-keys-btn"
+            aria-label="Studio Keys" title="Manage encrypted Studio AI keys (Google Chirp 3: HD / Azure F0)">
+            <svg class="byok-key-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="7.5" cy="15.5" r="4.5"/>
+              <path d="m11 12 9.5-9.5"/>
+              <path d="m17 6 3 3"/>
+              <path d="m14.5 8.5 2.5 2.5"/>
+            </svg>
+            <span class="byok-btn-label">Studio Keys</span>
+            <span id="byokStatusDot" class="byok-status-dot" hidden aria-hidden="true"></span>
           </button>
-          <button type="button" id="userSignOutBtn" class="hidden header-clear-btn user-signout-btn"
+          <button type="button" id="userSignOutBtn" hidden class="hidden user-signout-btn"
             title="Sign out cleanly">
             <span>Sign out</span>
           </button>
         </div>
 
-        <a id="headerAuthBtn" href="/api/auth/instagram/login" title="Sign in with Instagram"
-          class="hidden sm:inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-xl border border-[#C49B63] bg-[#FFFDF8]/85 hover:bg-[#FAF1DF] text-[#2B1B11] font-mono text-[11px] font-semibold transition whitespace-nowrap shrink-0">
-          <span id="headerAuthLabel">IG</span>
-        </a>
-
         <div class="header-publish-pair">
           <button type="button" id="headerPublishBtn" title="Publish Reel / Short / Channel"
-            class="header-publish-cta min-h-[36px] px-2.5 sm:px-3 py-1 rounded-xl font-serif-brand font-bold text-xs sm:text-sm flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0">
+            class="header-publish-cta min-h-[36px] px-2.5 sm:px-3.5 py-1 rounded-xl font-semibold text-xs sm:text-sm flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0">
             <span aria-hidden="true">↗</span>
             <span>Publish</span>
           </button>
         </div>
       </div>
     </div>
-
-    <!-- Mobile 2-Tab Switcher (< 640px) -->
-    <nav aria-label="Mobile Studio Navigation" class="sm:hidden grid grid-cols-2 gap-1.5 mt-2 pt-2 border-t border-[#C9A370]/45">
-      <button type="button" id="mobileNavStudio" onclick="setStudioNavView('studio')" data-i18n="mobileNavStudio"
-        class="mobile-nav-tab is-active">
-        ✍️ Studio
-      </button>
-      <button type="button" id="mobileNavVoices" onclick="setStudioNavView('voices')" data-i18n="mobileNavVoices"
-        class="mobile-nav-tab">
-        🎙️ Voices
-      </button>
-    </nav>
   </header>
 
   <!-- ========================================================================= -->
@@ -458,29 +429,55 @@
           </div>
         </div>
 
-        <!-- Engine Mode Switch: Auto (Chirp 3: HD + Azure F0) vs Manual ($0 Edge-TTS + All R2 Skills) -->
-        <div id="engineModeSection" class="space-y-1.5">
-          <div class="flex items-center justify-between gap-2">
-            <span id="engineModeLabel" class="poetry-font font-semibold text-sm text-[var(--studio-text)]">Engine Mode</span>
-            <span id="engineModeOwnerHint" class="hidden text-[10px] font-mono text-[var(--studio-muted)]">Owner / BYOK</span>
+        <!-- Engine Mode & Content Format Row: Always visible in both Auto & Manual modes -->
+        <div id="engineModeSection" class="voice-delivery-mode-row">
+          <div class="mode-control-group mode-control-engine">
+            <div class="mode-micro-header">
+              <span id="engineModeLabel" class="mode-micro-label">ENGINE</span>
+              <span id="engineModeOwnerHint" class="hidden text-[10px] font-medium text-[var(--studio-muted)]">Owner / BYOK</span>
+            </div>
+            <div id="engineModeToggle" role="radiogroup" aria-labelledby="engineModeLabel" class="mehfil-segmented-pill mehfil-engine-switch">
+              <button type="button" id="engineModeAutoBtn" role="radio" aria-checked="false" tabindex="-1" data-engine-mode="auto"
+                onclick="setEngineMode('auto')" title="Auto · Studio AI (Google Chirp 3: HD + Microsoft Azure F0)" class="mehfil-seg-btn flex-1">
+                Auto
+              </button>
+              <button type="button" id="engineModeManualBtn" role="radio" aria-checked="true" tabindex="0" data-engine-mode="manual"
+                onclick="setEngineMode('manual')" title="Manual · Free Edge-TTS + R2 Skills" class="mehfil-seg-btn flex-1 is-active">
+                Manual
+              </button>
+            </div>
           </div>
-          <div id="engineModeToggle" role="radiogroup" aria-labelledby="engineModeLabel" class="mehfil-segmented-pill mehfil-engine-switch w-full">
-            <button type="button" id="engineModeAutoBtn" role="radio" aria-checked="false" tabindex="-1" data-engine-mode="auto"
-              onclick="setEngineMode('auto')" class="mehfil-seg-btn flex-1">
-              <span>Auto</span><span class="text-[10px] opacity-85 ml-1">· Studio AI</span>
-            </button>
-            <button type="button" id="engineModeManualBtn" role="radio" aria-checked="true" tabindex="0" data-engine-mode="manual"
-              onclick="setEngineMode('manual')" class="mehfil-seg-btn flex-1 is-active">
-              <span>Manual</span><span class="text-[10px] opacity-85 ml-1">· Edge-TTS</span>
-            </button>
+
+          <div class="mode-control-group mode-control-format">
+            <div class="mode-micro-header">
+              <span id="contentModeLabel" class="mode-micro-label">FORMAT</span>
+            </div>
+            <div id="contentModeToggle" role="radiogroup" aria-labelledby="contentModeLabel" class="mehfil-segmented-pill mehfil-format-switch">
+              <button type="button" id="contentModePoemBtn" role="radio" aria-checked="true" tabindex="0" data-mode="poem"
+                onclick="setContentFormatMode('poem')" title="Poem / Shayari format" class="mehfil-seg-btn flex-1 is-active">
+                Poem
+              </button>
+              <button type="button" id="contentModeStoryBtn" role="radio" aria-checked="false" tabindex="-1" data-mode="story"
+                onclick="setContentFormatMode('story')" title="Story / Kahani narration format" class="mehfil-seg-btn flex-1">
+                Story
+              </button>
+            </div>
           </div>
         </div>
 
         <div id="autoModeUnlockBanner" class="byok-unlock-banner hidden" role="status" aria-live="polite">
-          <span id="autoModeUnlockText" class="text-[11px] font-mono leading-snug">Free Edge-TTS active. Sign in with Google &amp; add your own Chirp 3: HD / Azure key to unlock Studio AI Auto.</span>
+          <span id="autoModeUnlockText" class="text-[11px] leading-snug">Free Edge-TTS active. Sign in with Google &amp; add your own Chirp 3: HD / Azure key to unlock Studio AI Auto.</span>
           <div class="flex items-center gap-1.5 flex-wrap">
             <button type="button" id="autoUnlockSignInBtn" class="hidden owner-trainer-secondary">Sign in with Google</button>
-            <button type="button" id="autoUnlockByokBtn" class="hidden owner-trainer-primary">🔑 Add Studio Keys</button>
+            <button type="button" id="autoUnlockByokBtn" class="hidden owner-trainer-primary inline-flex items-center gap-1.5">
+              <svg class="byok-key-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="7.5" cy="15.5" r="4.5"/>
+                <path d="m11 12 9.5-9.5"/>
+                <path d="m17 6 3 3"/>
+                <path d="m14.5 8.5 2.5 2.5"/>
+              </svg>
+              <span>Add Studio Keys</span>
+            </button>
           </div>
         </div>
 
@@ -1869,12 +1866,12 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=27.2"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=27.3"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
   <script defer src="/static/editor_keyboard_ime.js?v=5.9"></script>
   <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.9"></script>
-  <script defer fetchpriority="low" src="/static/publish_ui.js?v=5.4"></script>
+  <script defer fetchpriority="low" src="/static/publish_ui.js?v=5.5"></script>
 </body>
 </html>

@@ -97,10 +97,7 @@ const UI_COPY = {
   en: {
     brandTagline: "Voice to Verse (V2V) • Hindi, Urdu & Hinglish Studio",
     navStudio: "Studio",
-    navVoices: "Voices",
     navSaved: "Saved",
-    mobileNavStudio: "✍️ Studio",
-    mobileNavVoices: "🎙️ Voices",
     quickTemplatesLabel: "Quick Templates",
     templateHinglish: "🔤 Hinglish",
     templateGhazal: "🕯️ Ghazal",
@@ -167,10 +164,7 @@ const UI_COPY = {
   hi: {
     brandTagline: "Voice to Verse (V2V) • हिंदी, उर्दू व हिंग्लिश स्टूडियो",
     navStudio: "स्टूडियो",
-    navVoices: "आवाज़ें",
     navSaved: "सहेजे गए",
-    mobileNavStudio: "✍️ स्टूडियो",
-    mobileNavVoices: "🎙️ आवाज़ें",
     quickTemplatesLabel: "त्वरित नमूने",
     templateHinglish: "🔤 हिंग्लिश",
     templateGhazal: "🕯️ ग़ज़ल",
@@ -1412,14 +1406,17 @@ function updateFavoritesBadges() {
 
   const totalFavs = studioFavorites.length;
 
-  // Quick Menu Saved Button Label & Status (respects EN | हिंदी UI language)
+  // Quick Menu Saved Button Label & Count (matching balanced underline tab typography)
   const quickFavBtn = document.getElementById("quickFavMenuBtn");
   if (quickFavBtn) {
     const savedLabel = tUi("navSaved");
-    const starChar = totalFavs > 0 ? "★" : "☆";
-    quickFavBtn.innerHTML = totalFavs > 0
-      ? `<span class="fav-star-accent text-lg leading-none">${starChar}</span><span class="hidden md:inline font-bold">${savedLabel} (${totalFavs})</span>`
-      : `<span class="fav-star-accent text-lg leading-none">${starChar}</span><span data-i18n="navSaved" class="hidden md:inline">${savedLabel}</span>`;
+    const countBadge = document.getElementById("quickFavCountBadge");
+    if (countBadge) {
+      countBadge.textContent = totalFavs > 0 ? `(${totalFavs})` : "";
+      countBadge.hidden = totalFavs === 0;
+    } else {
+      quickFavBtn.textContent = totalFavs > 0 ? `${savedLabel} (${totalFavs})` : savedLabel;
+    }
     quickFavBtn.title = `${savedLabel} (${totalFavs} / ${MAX_STUDIO_FAVORITE_SLOTS}) — Alt+F`;
   }
 }
@@ -2927,25 +2924,26 @@ function _getEffectiveRecentDrafts() {
 
 function renderRecentDrafts() {}
 
-function setStudioNavView(view) {
-  const safeView = (view === "voices") ? "voices" : "studio";
+function _syncHeaderNavActiveTab(activeTab = "studio") {
+  const studioBtn = document.getElementById("navTabStudio");
+  const favBtn = document.getElementById("quickFavMenuBtn");
+  const isSaved = activeTab === "saved";
+  if (studioBtn) {
+    studioBtn.classList.toggle("is-active", !isSaved);
+    if (isSaved) studioBtn.removeAttribute("aria-current");
+    else studioBtn.setAttribute("aria-current", "page");
+  }
+  if (favBtn) {
+    favBtn.classList.toggle("is-active", isSaved);
+    if (isSaved) favBtn.setAttribute("aria-current", "page");
+    else favBtn.removeAttribute("aria-current");
+  }
+}
+
+function setStudioNavView() {
   const root = document.getElementById("studioViewRoot");
-  if (root) root.dataset.navView = safeView;
-
-  const desktopMap = { studio: "navTabStudio", voices: "navTabVoices" };
-  Object.entries(desktopMap).forEach(([key, id]) => {
-    const el = document.getElementById(id);
-    if (el) el.classList.toggle("is-active", key === safeView);
-  });
-
-  const mobileMap = { studio: "mobileNavStudio", voices: "mobileNavVoices" };
-  Object.entries(mobileMap).forEach(([key, id]) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    el.className = (key === safeView) ? "mobile-nav-tab is-active" : "mobile-nav-tab";
-  });
-
-  if (safeView === "voices") renderVoiceCards();
+  if (root) root.dataset.navView = "studio";
+  _syncHeaderNavActiveTab("studio");
 }
 
 function toggleOrTryHinglishConverter() {
@@ -4753,7 +4751,13 @@ function attachDialogBehavior(dlg) {
 }
 
 function initFavoritesDialog() {
-  attachDialogBehavior(document.getElementById("favoritesDialog"));
+  const dlg = document.getElementById("favoritesDialog");
+  attachDialogBehavior(dlg);
+  if (dlg) {
+    dlg.addEventListener("close", () => {
+      _syncHeaderNavActiveTab("studio");
+    });
+  }
 }
 
 function openFavoritesDialog() {
@@ -4761,6 +4765,7 @@ function openFavoritesDialog() {
   _favoritesReplacePromptOpen = false;
   _editingFavoriteSlotId = null;
   renderFavoritesDialog();
+  _syncHeaderNavActiveTab("saved");
   if (dlg && typeof dlg.showModal === "function" && !dlg.open) {
     dlg.showModal();
   }

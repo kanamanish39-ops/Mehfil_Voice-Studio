@@ -6,6 +6,7 @@
 [data-theme="parchment"],
 .theme-parchment {
   color-scheme: light;
+  --font-ui: 'Inter', 'Noto Sans Devanagari', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --canvas-bg: #EFE0C2;
   --card-bg: rgba(252, 245, 232, 0.96);
   --card-solid: #FAF1DF;
@@ -203,7 +204,7 @@ html {
 }
 
 body {
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: var(--font-ui);
   line-height: 1.5;
   color: var(--ink-primary);
   background-color: var(--canvas-bg);
@@ -307,6 +308,7 @@ canvas {
 
 /* Primary Header Publish CTA */
 .header-publish-cta {
+  font-family: var(--font-ui);
   background: linear-gradient(180deg, var(--accent-solid) 0%, var(--accent-solid-end) 100%);
   color: var(--accent-contrast);
   border: 1px solid var(--accent-solid-end);
@@ -323,14 +325,15 @@ canvas {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 0.35rem;
   min-height: 36px;
   padding: 0.25rem 0.65rem;
-  border-radius: 0.75rem;
+  border-radius: 0.7rem;
   border: 1px solid var(--border-control);
   background: var(--surface-control);
   color: var(--ink-espresso);
-  font-family: "JetBrains Mono", monospace;
-  font-size: 0.75rem;
+  font-family: var(--font-ui);
+  font-size: 0.78rem;
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
@@ -340,8 +343,8 @@ canvas {
 }
 
 .header-clear-btn:hover {
-  color: var(--danger-accent);
-  border-color: color-mix(in oklab, var(--danger-accent) 45%, transparent);
+  color: var(--accent-tint-text);
+  border-color: var(--accent-tint-border);
   background: var(--studio-surface);
 }
 
@@ -350,26 +353,24 @@ canvas {
   outline-offset: 2px;
 }
 
-/* Mobile Navigation Tabs (Tinted-Outline Active Style) */
-.mobile-nav-tab {
-  min-block-size: 38px;
-  padding: 0.25rem 0.5rem;
-  border-radius: 0.5rem;
-  font-family: 'Playfair Display', 'Tiro Devanagari Hindi', Georgia, serif;
-  font-size: 0.75rem;
-  font-weight: 600;
-  background: var(--surface-control);
-  color: var(--ink-espresso);
-  border: 1px solid var(--border-control);
-  cursor: pointer;
-  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+/* Primary Navigation Tabs (Studio & Saved — Balanced Underline Style) */
+.mehfil-primary-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding-inline-start: 0.55rem;
+  margin-inline-start: 0.15rem;
+  border-inline-start: 1px solid var(--border-control);
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
-.mobile-nav-tab.is-active {
-  background: var(--accent-tint-bg);
-  color: var(--accent-tint-text);
-  border: 1.5px solid var(--accent-tint-border);
-  font-weight: 700;
+@media (min-width: 768px) {
+  .mehfil-primary-nav {
+    gap: 0.9rem;
+    padding-inline-start: 1rem;
+    margin-inline-start: 0.25rem;
+  }
 }
 
 @media (min-width: 640px) {
@@ -403,9 +404,9 @@ canvas {
 
 @media (max-width: 767px) {
   .mehfil-header {
-    background: linear-gradient(180deg, rgba(246, 233, 208, 0.88) 0%, rgba(244, 229, 201, 0.72) 100%);
+    background: color-mix(in oklab, var(--studio-surface) 90%, transparent);
     backdrop-filter: blur(6px);
-    border-bottom: 1px solid rgba(196, 155, 99, 0.45);
+    border-bottom: 1px solid var(--border-hairline);
     padding-inline: 0.65rem;
   }
 }
@@ -434,12 +435,18 @@ canvas {
 
 .nav-tab-btn {
   position: relative;
-  padding: 0.35rem 0.75rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 0.35rem 0.6rem;
   min-block-size: 38px;
   font-family: 'Playfair Display', 'Tiro Devanagari Hindi', Georgia, serif;
-  font-size: 1.02rem;
+  font-size: 1rem;
   font-weight: 600;
   color: var(--ink-espresso);
+  background: transparent;
+  border: 0;
   transition: color 0.18s ease;
   cursor: pointer;
 }
@@ -448,12 +455,14 @@ canvas {
   color: var(--sepia-primary);
 }
 
-.nav-tab-btn.is-active {
+.nav-tab-btn.is-active,
+.nav-tab-btn[aria-current="page"] {
   color: var(--accent-solid);
   font-weight: 700;
 }
 
-.nav-tab-btn.is-active::after {
+.nav-tab-btn.is-active::after,
+.nav-tab-btn[aria-current="page"]::after {
   content: "";
   position: absolute;
   left: 0.45rem;
@@ -464,7 +473,14 @@ canvas {
   background: var(--accent-solid);
 }
 
-/* Bilingual UI Language Toggle (EN | हिंदी — Tinted-Outline Active Pill) */
+.nav-tab-count {
+  font-family: var(--font-ui);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--studio-muted);
+}
+
+/* Bilingual UI Language Toggle (EN | हिंदी — Crisp UI Sans) */
 .ui-lang-switch {
   display: inline-flex;
   align-items: center;
@@ -476,20 +492,6 @@ canvas {
   flex-shrink: 0;
 }
 
-.mehfil-header-divider {
-  display: none;
-  inline-size: 1px;
-  block-size: 18px;
-  background: var(--border-control);
-  flex-shrink: 0;
-}
-
-@media (min-width: 640px) {
-  .mehfil-header-divider {
-    display: inline-block;
-  }
-}
-
 .ui-lang-btn {
   display: inline-flex;
   align-items: center;
@@ -499,7 +501,8 @@ canvas {
   padding: 0.15rem 0.55rem;
   border-radius: 0.45rem;
   border: 1px solid transparent;
-  font-size: 0.75rem;
+  font-family: var(--font-ui);
+  font-size: 0.76rem;
   font-weight: 600;
   color: var(--ink-espresso);
   background: transparent;
@@ -3469,13 +3472,48 @@ dialog::backdrop {
   overscroll-behavior: contain;
 }
 
-/* Segmented Engine Mode & Format Pills */
+/* Side-by-Side Engine & Format Row Inside Voice & Delivery */
+.voice-delivery-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.mode-control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  flex: 1 1 124px;
+  min-width: 0;
+}
+
+.mode-micro-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  min-height: 0.95rem;
+  padding-inline: 0.1rem;
+}
+
+.mode-micro-label {
+  font-family: var(--font-ui);
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--studio-muted);
+  line-height: 1.1;
+}
+
+/* Segmented Engine Mode & Format Pills (Quiet Sans Hierarchy) */
 .mehfil-segmented-pill {
   display: inline-flex;
   align-items: center;
   gap: 0.18rem;
   padding: 0.18rem;
-  border-radius: 999px;
+  border-radius: 0.68rem;
   border: 1px solid var(--border-control);
   background: var(--surface-segmented);
 }
@@ -3485,14 +3523,16 @@ dialog::backdrop {
   align-items: center;
   justify-content: center;
   min-height: 32px;
-  padding: 0.2rem 0.72rem;
-  border-radius: 999px;
+  padding: 0.2rem 0.65rem;
+  border-radius: 0.52rem;
   border: 1px solid transparent;
   background: transparent;
   color: var(--studio-muted);
-  font-family: "JetBrains Mono", monospace;
-  font-size: 0.72rem;
-  font-weight: 700;
+  font-family: var(--font-ui);
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
@@ -3501,10 +3541,20 @@ dialog::backdrop {
   color: var(--studio-text);
 }
 
-.mehfil-seg-btn.is-active {
+/* Engine gets strong primary solid active fill; Format uses softer calm tinted fill */
+.mehfil-seg-btn.is-active,
+.mehfil-engine-switch .mehfil-seg-btn.is-active {
   background: var(--accent-solid);
   border-color: var(--accent-solid-end);
   color: var(--accent-contrast);
+  font-weight: 700;
+}
+
+.mehfil-format-switch .mehfil-seg-btn.is-active {
+  background: var(--accent-tint-bg);
+  border-color: var(--accent-tint-border);
+  color: var(--accent-tint-text);
+  font-weight: 700;
 }
 
 .mehfil-detected-pill {
@@ -3515,9 +3565,9 @@ dialog::backdrop {
   border: 1px solid var(--accent-tint-border);
   background: var(--accent-tint-bg);
   color: var(--accent-tint-text);
-  font-family: "JetBrains Mono", monospace;
-  font-size: 0.65rem;
-  font-weight: 700;
+  font-family: var(--font-ui);
+  font-size: 0.68rem;
+  font-weight: 600;
 }
 
 /* Inspector Quota Meter, Source Badges & Rare Unseen Word Chips */
@@ -3763,12 +3813,22 @@ dialog::backdrop {
 }
 
 /* Header Account & Google Sign-In + BYOK Vault Controls */
+header [hidden],
+.mehfil-header [hidden],
+#userAccountBar [hidden],
+.user-account-bar [hidden],
+#userAccountBar .hidden,
+.user-account-bar .hidden {
+  display: none !important;
+}
+
 .user-account-bar {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 0.35rem;
   min-width: 0;
+  flex-shrink: 0;
 }
 
 .google-signin-wrap {
@@ -3780,23 +3840,69 @@ dialog::backdrop {
 .user-account-badge {
   display: inline-flex;
   align-items: center;
-  max-width: 11rem;
+  max-width: 170px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 0.28rem 0.58rem;
+  padding: 0.28rem 0.62rem;
   border-radius: 999px;
-  border: 1px solid var(--accent-tint-border);
-  background: var(--accent-tint-bg);
-  color: var(--accent-tint-text);
-  font-family: "JetBrains Mono", monospace;
-  font-size: 0.7rem;
-  font-weight: 700;
+  border: 1px solid var(--border-control);
+  background: var(--surface-control);
+  color: var(--studio-text);
+  font-family: var(--font-ui);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.user-keys-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.byok-key-icon {
+  flex-shrink: 0;
+  display: block;
+}
+
+.byok-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--success-accent);
+  flex-shrink: 0;
+}
+
+.user-signout-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0.25rem 0.55rem;
+  border-radius: 0.6rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--studio-muted);
+  font-family: var(--font-ui);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: color 0.16s ease, background-color 0.16s ease;
 }
 
 .user-signout-btn:hover {
   color: var(--danger-accent);
-  border-color: color-mix(in oklab, var(--danger-accent) 45%, transparent);
+  background: var(--surface-hover-tint);
+}
+
+.user-signout-btn:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 2px;
 }
 
 .byok-unlock-banner {
@@ -3830,7 +3936,12 @@ dialog::backdrop {
   .mehfil-header-actions {
     gap: 0.35rem;
     max-width: 100%;
+    flex-wrap: wrap;
   }
+  .user-account-bar {
+    flex-wrap: wrap;
+  }
+  .mehfil-primary-nav .nav-tab-btn,
   .user-account-bar button,
   #byokVaultDialog button,
   #byokVaultDialog input,
@@ -3838,7 +3949,6 @@ dialog::backdrop {
   #autoUnlockSignInBtn,
   #autoUnlockByokBtn,
   .ui-lang-btn,
-  .mehfil-header-actions > #quickFavMenuBtn,
   .header-publish-cta,
   .mehfil-seg-btn,
   .studio-voice-select,

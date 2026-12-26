@@ -2650,36 +2650,68 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             self.assertIn(req_dom_id, seen_ids)
 
     def test_34_top_bar_manual_poem_story_layout_and_explicit_routing(self):
-        """Phase 3: #contentModeToggle sits beside EN/Hindi in top header with ONLY Poem & Story, and backend honors explicit choice."""
+        """U1-U6 Header & Mode Row: clean underline nav (Studio | Saved), zero Voices/duplicate handle pills, SVG Keys, unified auth slot, and Poem|Story beside Engine Mode."""
         from html.parser import HTMLParser
 
         root_dir = Path(__file__).resolve().parent.parent
         html_text = (root_dir / "static" / "index.html").read_text(encoding="utf-8")
+        css_text = (root_dir / "static" / "style.css").read_text(encoding="utf-8")
         js_text = (root_dir / "static" / "app.js").read_text(encoding="utf-8")
+        pub_js_text = (root_dir / "static" / "publish_ui.js").read_text(encoding="utf-8")
 
         class _HeaderLayoutParser(HTMLParser):
             def __init__(self):
                 super().__init__()
                 self.stack = []
                 self.seen_ids = []
-                self.toggle_in_header_actions = False
-                self.lang_before_toggle = False
-                self.seen_lang_switch = False
+                self.toggle_in_mode_row = False
+                self.engine_in_mode_row = False
+                self.toggle_in_right_controls = False
+                self.toggle_forbidden_classes = []
+                self.studio_in_primary_nav = False
+                self.saved_in_primary_nav = False
+                self.mode_row_labels = []
                 self.toggle_buttons = []
+                self.open_keys_has_svg = False
+                self.open_keys_svg_aria_hidden = False
+                self.header_ids = set()
 
             def handle_starttag(self, tag, attrs):
                 d = dict(attrs)
                 cls = (d.get("class") or "").split()
-                self.stack.append((tag, cls, d.get("id")))
-                if d.get("id"):
-                    self.seen_ids.append(d["id"])
-                if "ui-lang-switch" in cls and d.get("aria-label") == "Choose UI Language":
-                    self.seen_lang_switch = True
-                if d.get("id") == "contentModeToggle":
-                    self.toggle_in_header_actions = any("mehfil-header-actions" in frame[1] for frame in self.stack)
-                    self.lang_before_toggle = self.seen_lang_switch
+                el_id = d.get("id")
+                self.stack.append((tag, cls, el_id))
+                if el_id:
+                    self.seen_ids.append(el_id)
+                if any(frame[0] == "header" for frame in self.stack) and el_id:
+                    self.header_ids.add(el_id)
+                if el_id == "navTabStudio":
+                    self.studio_in_primary_nav = any("mehfil-primary-nav" in frame[1] for frame in self.stack)
+                if el_id == "quickFavMenuBtn":
+                    self.saved_in_primary_nav = any("mehfil-primary-nav" in frame[1] for frame in self.stack)
+                if el_id == "engineModeToggle":
+                    self.engine_in_mode_row = any("voice-delivery-mode-row" in frame[1] for frame in self.stack)
+                if el_id == "contentModeToggle":
+                    self.toggle_in_mode_row = any("voice-delivery-mode-row" in frame[1] for frame in self.stack)
+                    self.toggle_in_right_controls = any(frame[2] == "rightControlsAside" for frame in self.stack)
+                    for bad_cls in ("edge-only-control", "auto-only-control", "hidden"):
+                        if bad_cls in cls:
+                            self.toggle_forbidden_classes.append(bad_cls)
+                    for frame in self.stack:
+                        if any(c in ("edge-only-control", "auto-only-control") for c in frame[1]):
+                            self.toggle_forbidden_classes.append(frame[2] or frame[0])
                 if tag == "button" and any(frame[2] == "contentModeToggle" for frame in self.stack):
                     self.toggle_buttons.append(d)
+                if tag == "svg" and any(frame[2] == "openByokVaultBtn" for frame in self.stack):
+                    self.open_keys_has_svg = True
+                    if d.get("aria-hidden") == "true":
+                        self.open_keys_svg_aria_hidden = True
+
+            def handle_data(self, data):
+                if any("mode-micro-label" in frame[1] for frame in self.stack):
+                    txt = str(data or "").strip()
+                    if txt:
+                        self.mode_row_labels.append(txt.upper())
 
             def handle_endtag(self, tag):
                 for idx in range(len(self.stack) - 1, -1, -1):
@@ -2689,9 +2721,16 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
 
         hp = _HeaderLayoutParser()
         hp.feed(html_text)
-        self.assertTrue(hp.toggle_in_header_actions, "#contentModeToggle must be inside top .mehfil-header-actions")
-        self.assertTrue(hp.lang_before_toggle, "#contentModeToggle should sit right beside the EN | Hindi language switch")
         self.assertEqual(len(hp.seen_ids), len(set(hp.seen_ids)), "Duplicate HTML IDs found")
+        self.assertTrue(hp.studio_in_primary_nav, "#navTabStudio must sit inside .mehfil-primary-nav")
+        self.assertTrue(hp.saved_in_primary_nav, "#quickFavMenuBtn must sit inside .mehfil-primary-nav")
+        self.assertNotIn("contentModeToggle", hp.header_ids, "#contentModeToggle must be removed from <header>")
+        self.assertTrue(hp.engine_in_mode_row, "#engineModeToggle must sit inside .voice-delivery-mode-row")
+        self.assertTrue(hp.toggle_in_mode_row, "#contentModeToggle must sit inside .voice-delivery-mode-row")
+        self.assertTrue(hp.toggle_in_right_controls, "#contentModeToggle must live in #rightControlsAside")
+        self.assertEqual(hp.toggle_forbidden_classes, [], f"Forbidden isolation classes on #contentModeToggle: {hp.toggle_forbidden_classes}")
+        self.assertEqual(hp.mode_row_labels, ["ENGINE", "FORMAT"])
+        self.assertTrue(hp.open_keys_has_svg and hp.open_keys_svg_aria_hidden, "#openByokVaultBtn must use a monochrome aria-hidden inline SVG")
         self.assertEqual(len(hp.toggle_buttons), 2, f"Expected strictly 2 format buttons (Poem, Story), got: {hp.toggle_buttons}")
         self.assertEqual(hp.toggle_buttons[0].get("id"), "contentModePoemBtn")
         self.assertEqual(hp.toggle_buttons[0].get("data-mode"), "poem")
@@ -2700,10 +2739,26 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
         self.assertEqual(hp.toggle_buttons[1].get("data-mode"), "story")
         self.assertEqual(hp.toggle_buttons[1].get("aria-checked"), "false")
 
-        for removed_marker in ("contentModeAutoBtn", "detectedFormatBadge", "mehfil-compose-controls-row", 'data-mode="auto"', 'data-content-mode="auto"'):
-            self.assertNotIn(removed_marker, html_text)
+        for removed_marker in (
+            "navTabVoices",
+            "mobileNavVoices",
+            "headerAuthBtn",
+            "headerAuthLabel",
+            "mehfil-header-divider",
+            "contentModeAutoBtn",
+            "detectedFormatBadge",
+            "mehfil-compose-controls-row",
+            'data-mode="auto"',
+            'data-content-mode="auto"',
+            "🔑",
+        ):
+            self.assertNotIn(removed_marker, html_text, f"Stale marker still present in index.html: {removed_marker}")
         self.assertIn("mehfil_content_mode", js_text)
         self.assertNotIn("detectedFormatBadge", js_text)
+        self.assertIn("renderUnifiedAccountHeader", pub_js_text)
+        self.assertNotIn("🔑", pub_js_text)
+        self.assertIn("display: none !important", css_text)
+        self.assertIn("#userAccountBar [hidden]", css_text)
 
         # Backend must honor explicit content_mode='poem' even on story-length prose, and 'story' even on a short couplet
         mp3_buf = io.BytesIO()

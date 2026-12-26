@@ -439,6 +439,7 @@
           data.byok.chirp3_hd?.configured || data.byok.azure_f0?.configured
         );
         _renderByokStatusBadges(data.byok, data.allowed_azure_regions || null);
+        renderUnifiedAccountHeader();
       }
     } catch {
       /* offline */
@@ -504,18 +505,84 @@
     }
   }
 
+  function _setElVisible(el, visible) {
+    if (!el) return;
+    el.hidden = !visible;
+    el.classList.toggle("hidden", !visible);
+  }
+
+  function renderUnifiedAccountHeader() {
+    const wrap = $("googleSignInBtn");
+    const fallbackBtn = $("googleSignInFallbackBtn");
+    const userBadge = $("userBadge");
+    const openKeysBtn = $("openByokVaultBtn");
+    const byokDot = $("byokStatusDot");
+    const barSignOutBtn = $("userSignOutBtn");
+
+    const isIgSignedIn = Boolean(authState.user && authState.user.ig_username);
+    const isAnySignedIn = Boolean(authState.authenticated || isIgSignedIn);
+    const isOwnerSession = Boolean(authState.isOwner);
+
+    if (!isAnySignedIn) {
+      _setElVisible(userBadge, false);
+      if (userBadge) {
+        userBadge.textContent = "";
+        userBadge.title = "Signed-in account";
+      }
+      _setElVisible(openKeysBtn, false);
+      if (byokDot) byokDot.hidden = true;
+      _setElVisible(barSignOutBtn, false);
+
+      const cid = String(authState.google_client_id || "").trim();
+      const gsiReady = Boolean(
+        authState.google_signin_enabled && cid && wrap && wrap.childElementCount > 0 && window.google?.accounts?.id
+      );
+      _setElVisible(wrap, gsiReady);
+      _setElVisible(fallbackBtn, !gsiReady);
+      return;
+    }
+
+    _setElVisible(wrap, false);
+    _setElVisible(fallbackBtn, false);
+
+    const handle = isIgSignedIn
+      ? `@${authState.user.ig_username}`
+      : (authState.name || authState.user?.full_name || authState.email || "Signed in");
+    if (userBadge) {
+      userBadge.textContent = handle;
+      userBadge.title = isOwnerSession ? `${handle} (Owner Studio Access)` : handle;
+    }
+    _setElVisible(userBadge, true);
+
+    const showKeys = !isOwnerSession;
+    _setElVisible(openKeysBtn, showKeys);
+    if (openKeysBtn) {
+      openKeysBtn.classList.toggle("is-configured", Boolean(authState.byok_configured));
+      openKeysBtn.title = authState.byok_configured
+        ? "Studio Keys connected — manage encrypted Google Chirp 3: HD & Azure F0 keys"
+        : "Manage encrypted Studio AI keys (Google Chirp 3: HD / Azure F0)";
+    }
+    if (byokDot) {
+      byokDot.hidden = !authState.byok_configured;
+    }
+    _setElVisible(barSignOutBtn, true);
+  }
+  window.renderUnifiedAccountHeader = renderUnifiedAccountHeader;
+
   function _ensureGoogleGsiLoadedAndRendered() {
     const cid = String(authState.google_client_id || "").trim();
     const wrap = $("googleSignInBtn");
-    const fallbackBtn = $("googleSignInFallbackBtn");
-    if (!authState.google_signin_enabled || !cid || authState.authenticated) {
-      if (wrap) wrap.classList.add("hidden");
-      if (fallbackBtn) fallbackBtn.classList.add("hidden");
+    const isAnySignedIn = Boolean(authState.authenticated || (authState.user && authState.user.ig_username));
+    if (!authState.google_signin_enabled || !cid || isAnySignedIn) {
+      renderUnifiedAccountHeader();
       return;
     }
 
     const mountBtn = () => {
-      if (!window.google?.accounts?.id || authState.authenticated) return;
+      if (!window.google?.accounts?.id || authState.authenticated || (authState.user && authState.user.ig_username)) {
+        renderUnifiedAccountHeader();
+        return;
+      }
       if (_gisInitializedClientId !== cid) {
         window.google.accounts.id.initialize({
           client_id: cid,
@@ -532,9 +599,8 @@
           shape: "pill",
           text: "signin_with",
         });
-        wrap.classList.remove("hidden");
-        if (fallbackBtn) fallbackBtn.classList.add("hidden");
       }
+      renderUnifiedAccountHeader();
     };
 
     if (window.google?.accounts?.id) {
@@ -542,7 +608,7 @@
       return;
     }
 
-    if (fallbackBtn) fallbackBtn.classList.remove("hidden");
+    renderUnifiedAccountHeader();
     if (!_gisScriptPromise) {
       _gisScriptPromise = new Promise((resolve) => {
         const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
@@ -561,13 +627,14 @@
     }
     _gisScriptPromise.then((ok) => {
       if (ok) mountBtn();
+      else renderUnifiedAccountHeader();
     });
   }
 
   function promptGoogleSignIn() {
     if (!authState.google_signin_enabled || !authState.google_client_id) {
       if (typeof window.showFavToast === "function") {
-        window.showFavToast("Configure GOOGLE_OAUTH_CLIENT_ID to enable Google Sign-In.", false);
+        window.showFavToast("Sign in via Publish (Instagram) or configure GOOGLE_OAUTH_CLIENT_ID.", false);
       }
       return;
     }
@@ -589,6 +656,7 @@
       });
     } finally {
       _resetAuthStateClean();
+      renderUnifiedAccountHeader();
       try {
         localStorage.removeItem("mehfil_studio_voice_id");
         localStorage.removeItem("mehfil_studio_fav_voices");
@@ -620,53 +688,18 @@
   }
 
   function syncUiFromAuthState() {
-    const headerAuth = $("headerAuthBtn");
-    const headerLabel = $("headerAuthLabel");
     const subtitle = $("publishAccountSubtitle");
     const signOutBtn = $("publishSignOutBtn");
-    const userBadge = $("userBadge");
-    const openKeysBtn = $("openByokVaultBtn");
-    const barSignOutBtn = $("userSignOutBtn");
 
     if (authState.authenticated) {
       const handle = authState.user?.ig_username
         ? `@${authState.user.ig_username}`
         : (authState.name || authState.user?.full_name || authState.email || "Signed in");
-      if (headerAuth) {
-        if (authState.user?.ig_username) {
-          headerAuth.href = "#publish";
-          headerAuth.title = `Signed in as ${handle}`;
-        } else {
-          headerAuth.href = "/api/auth/instagram/login";
-          headerAuth.title = "Connect Instagram for publishing";
-        }
-      }
-      if (headerLabel) headerLabel.textContent = authState.user?.ig_username ? handle : "IG";
       if (subtitle) subtitle.textContent = authState.isOwner ? `${handle} · Owner Studio Access` : `Signed in as ${handle}`;
       if (signOutBtn) signOutBtn.classList.remove("hidden");
-      if (userBadge) {
-        userBadge.textContent = handle;
-        userBadge.classList.remove("hidden");
-      }
-      if (openKeysBtn) {
-        openKeysBtn.textContent = authState.byok_configured ? "🔑 Studio Keys ✓" : "🔑 Studio Keys";
-        openKeysBtn.classList.remove("hidden");
-      }
-      if (barSignOutBtn) barSignOutBtn.classList.remove("hidden");
     } else {
-      if (headerAuth) {
-        headerAuth.href = "/api/auth/instagram/login";
-        headerAuth.title = "Sign in with Instagram";
-      }
-      if (headerLabel) headerLabel.textContent = "IG";
       if (subtitle) subtitle.textContent = "Sign in with Instagram to publish directly";
       if (signOutBtn) signOutBtn.classList.add("hidden");
-      if (userBadge) {
-        userBadge.textContent = "";
-        userBadge.classList.add("hidden");
-      }
-      if (openKeysBtn) openKeysBtn.classList.add("hidden");
-      if (barSignOutBtn) barSignOutBtn.classList.add("hidden");
     }
     _ensureGoogleGsiLoadedAndRendered();
 
@@ -1644,12 +1677,6 @@
       syncAspectRatioButtons(r);
       renderCoverAndGridPreviews();
     });
-    $("headerAuthBtn")?.addEventListener("click", (ev) => {
-      if (authState.authenticated) {
-        ev.preventDefault();
-        openPublishDialog();
-      }
-    });
 
     ["pubDestIg", "pubDestYt", "pubDestWa", "pubDestFb"].forEach((id) => {
       $(id)?.addEventListener("change", updateSubmitButtonLabel);
@@ -2050,6 +2077,7 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     bindEvents();
+    renderUnifiedAccountHeader();
     refreshAuthStatus();
   });
 })();
