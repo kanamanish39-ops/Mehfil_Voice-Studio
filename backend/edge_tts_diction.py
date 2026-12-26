@@ -350,7 +350,8 @@ _EDGE_HI_NUQTA_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
     _hi_word("आजाद", "आज़ाद"),
     _hi_word("आजादी", "आज़ादी"),
     _hi_word("तहजीब", "तहज़ीब"),
-    _hi_word("हजार|हजारों", "हज़ार"),
+    _hi_word("हजार", "हज़ार"),
+    _hi_word("हजारों", "हज़ारों"),
     _hi_word("रोज", "रोज़"),
 )
 
@@ -403,8 +404,6 @@ _EDGE_HI_AH_TO_EH_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
     _hi_word("तहरीरों", "तेहरीरों"),
     _hi_word("महमान|मेहमान", "मेहमान"),
     _hi_word("महमानों|मेहमानों", "मेहमानों"),
-    _hi_word("तहज़ीब", "तेहज़ीब"),
-    _hi_word("तहज़ीबों", "तेहज़ीबों"),
     _hi_word("महरबान", "मेहरबान"),
     _hi_word("महरबाँ|महरबां|मेहरबां", "मेहरबाँ"),
     _hi_word("अहसास", "एहसास"),
@@ -671,6 +670,28 @@ _HINGLISH_GHAZAL_HI_MAP: Dict[str, str] = {
     "gulshan": "गुलशन",
     "chaman": "चमन",
     "shabnam": "शबनम",
+    "ankahi": "अनकही",
+    "ankaha": "अनकहा",
+    "ankahee": "अनकही",
+    "duaaein": "दुआएँ",
+    "duaein": "दुआएँ",
+    "duayein": "दुआएँ",
+    "hawaaein": "हवाएँ",
+    "hawaein": "हवाएँ",
+    "hawayein": "हवाएँ",
+    "khwaahishein": "ख़्वाहिशें",
+    "khwahishein": "ख़्वाहिशें",
+    "khazana": "ख़ज़ाना",
+    "khazaana": "ख़ज़ाना",
+    "taqat": "ताक़त",
+    "taaqat": "ताक़त",
+    "ibaadat": "इबादत",
+    "ibadat": "इबादत",
+    "hasrat": "हसरत",
+    "galti": "ग़लती",
+    "ghalti": "ग़लती",
+    "majboor": "मजबूर",
+    "fursat": "फ़ुर्सत",
 }
 
 _HINGLISH_GHAZAL_UR_MAP: Dict[str, str] = {
@@ -709,6 +730,37 @@ _HINGLISH_GHAZAL_UR_MAP: Dict[str, str] = {
     "bazm": "بزم",
     "sukoon": "سکون",
     "mohabbat": "محبت",
+    "ankahi": "ان کہی",
+    "ankaha": "ان کہا",
+    "duaaein": "دعائیں",
+    "duaein": "دعائیں",
+    "duayein": "دعائیں",
+    "hawaaein": "ہوائیں",
+    "hawaein": "ہوائیں",
+    "hawayein": "ہوائیں",
+    "khwaahishein": "خواہشیں",
+    "khwahishein": "خواہشیں",
+    "khazana": "خزانہ",
+    "khazaana": "خزانہ",
+    "taqat": "طاقت",
+    "taaqat": "طاقت",
+    "ibaadat": "عبادت",
+    "ibadat": "عبادت",
+    "hasrat": "حسرت",
+    "galti": "غلطی",
+    "ghalti": "غلطی",
+    "majboor": "مجبور",
+    "qayamat": "قیامت",
+    "qayaamat": "قیامت",
+    "kayamat": "قیامت",
+    "saza": "سزا",
+    "sazaa": "سزا",
+    "sazaayein": "سزائیں",
+    "sazayein": "سزائیں",
+    "saja": "سجا",
+    "sajaa": "سجا",
+    "sajaayein": "سجائیں",
+    "sajayein": "سجائیں",
     "qayamat": "قِیامَت",
     "qayaamat": "قِیامَت",
     "kayamat": "قِیامَت",
@@ -1409,6 +1461,7 @@ def sanitize_edge_tts_text(text: str, voice: str = "", *, preserve_paragraphs: b
         s = s.replace("।", ".").replace("॥", ".").replace("۔", ".").replace("،", ",").replace("؟", "?").replace("؛", ";")
     elif v_low.startswith("hi-") or not v_low:
         s = _URDU_BLOCK_RE.sub("", s)
+        s = s.replace("\u200c", "")
         s = s.replace("،", ",").replace("۔", "।").replace("؟", "?").replace("؛", ";")
         s = normalize_devanagari_nfc(s)
 
@@ -1418,11 +1471,13 @@ def sanitize_edge_tts_text(text: str, voice: str = "", *, preserve_paragraphs: b
         cleaned_tokens = []
         for tok in tokens:
             norm_tok = tok.replace("–", "-").replace("—", "-")
-            if v_low.startswith("en-") and norm_tok.count("-") > 1 and re.fullmatch(r"[A-Za-z][A-Za-z\-]+", norm_tok):
-                parts = [p for p in norm_tok.split("-") if p]
-                if len(parts) >= 3:
-                    cleaned_tokens.append(" ".join(parts[:-1]) + "-" + parts[-1])
-                    continue
+            if v_low.startswith("en-") and norm_tok.count("-") > 1:
+                m_lat = re.fullmatch(r"([A-Za-z][A-Za-z\-]+)([,.;:!?\"'’”)]*)", norm_tok)
+                if m_lat:
+                    parts = [p for p in m_lat.group(1).split("-") if p]
+                    if len(parts) >= 3:
+                        cleaned_tokens.append(" ".join(parts[:-1]) + "-" + parts[-1] + m_lat.group(2))
+                        continue
             t_clean = _limit_token_hyphens(tok, max_hyphens=1)
             if t_clean:
                 cleaned_tokens.append(t_clean)
@@ -1543,10 +1598,38 @@ def _prepare_urdu_chirp_orthography(text: str) -> str:
     return unicodedata.normalize("NFC", s)
 
 
+# Curated classic ghazal words where neural Studio AI (Chirp 3: HD / Azure F0) benefits from अह->एह glide;
+# everyday Hindi verbs (रहता/कहता/कहना/अनकही/तहज़ीब/तहरीर/महरूम/etc.) stay in authentic native spelling.
+_CHIRP_SAFE_AH_EH_WORDS: frozenset[str] = frozenset({
+    "महफ़िल", "महफ़िलें", "महफ़िलों", "महफ़िले",
+    "महफिल", "महफिलें", "महफिलों", "महफिले",
+    "शहर", "शहरों", "शहरी", "शहरियार",
+    "अहसास", "अहसासों", "अहसासात",
+    "चहरा", "चहरे", "चहरों",
+    "बहतर", "बहतरीन",
+    "महरबान", "महरबाँ", "महरबानी", "महरबानों",
+})
+
+_CHIRP_HI_AH_TO_EH_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
+    _hi_word("महफ़िल|महफिल", "मेहफ़िल"),
+    _hi_word("महफ़िलें|महफिलें", "मेहफ़िलें"),
+    _hi_word("महफ़िलों|महफिलों", "मेहफ़िलों"),
+    _hi_word("महफ़िले|महफिले", "मेहफ़िले"),
+    _hi_word("बहतर", "बेहतर"),
+    _hi_word("बहतरीन", "बेहतरीन"),
+    _hi_word("शहर", "शेहर"),
+    _hi_word("शहरों", "शेहरों"),
+    _hi_word("महरबान", "मेहरबान"),
+    _hi_word("महरबाँ|महरबां|मेहरबां", "मेहरबाँ"),
+    _hi_word("अहसास", "एहसास"),
+    _hi_word("अहसासों", "एहसासों"),
+)
+
+
 def _apply_chirp_safe_hindi_line_orthography(text: str, *, protected_terms: Optional[List[str]] = None) -> str:
     """
     Applies ONLY Chirp-safe orthography enhancements (nuqta fixes, izafat/wao-e-atf spacing,
-    safe अह->एह glides, and soft Noon-e-Ghunna) per line while keeping `\n` and `\n\n` intact.
+    curated classic अह->एह glides, and soft Noon-e-Ghunna) per line while keeping `\n` and `\n\n` intact.
     Excludes halant drops (`_EDGE_HI_SAKIN_RULES`) and artificial halant insertions.
     """
     if not text or not text.strip():
@@ -1565,7 +1648,7 @@ def _apply_chirp_safe_hindi_line_orthography(text: str, *, protected_terms: Opti
         norm = _RE_IZAFAT_CONSONANT.sub(r"\1े \2", norm)
         if norm == prev:
             break
-    for pat, repl in _EDGE_HI_AH_TO_EH_RULES:
+    for pat, repl in _CHIRP_HI_AH_TO_EH_RULES:
         norm = pat.sub(repl, norm)
     for pat, repl in _EDGE_HI_NOON_GHUNNA_RULES:
         norm = pat.sub(repl, norm)
@@ -1575,19 +1658,10 @@ def _apply_chirp_safe_hindi_line_orthography(text: str, *, protected_terms: Opti
     return normalize_devanagari_nfc(norm)
 
 
-# Everyday Hindi `-ता/-ती/-ते` verbs sound most natural without अह->एह gliding on neural Studio AI voices.
-_CHIRP_SKIP_AH_EH_VERBS: frozenset[str] = frozenset({
-    "रहता", "रहती", "रहते",
-    "कहता", "कहती", "कहते",
-    "बहता", "बहती", "बहते",
-    "सहता", "सहती", "सहते",
-})
-
-
 def build_chirp_poetic_text(
     text: str,
     *,
-    locale: str = "hi-IN",
+    locale: Optional[str] = None,
     voice_id: str = "",
     lexicon_entries: Optional[List[Dict[str, Any]]] = None,
     poem_overrides: Optional[Any] = None,
@@ -1624,11 +1698,12 @@ def build_chirp_poetic_text(
     if not clean_base:
         return "", {}, []
 
-    loc_low = str(locale or (voice_meta or {}).get("locale") or voice_id or "hi-IN").strip().lower()
-    if loc_low.startswith("ur-") or "urdu" in loc_low:
+    vid_low = str(voice_id or "").strip().lower()
+    raw_loc = str(locale or (voice_meta or {}).get("locale") or "").strip().lower()
+    if vid_low.startswith("ur-") or raw_loc.startswith("ur-") or "urdu" in raw_loc:
         lang_family = "ur"
         store_loc = "ur-IN"
-    elif loc_low.startswith("en-"):
+    elif (not raw_loc and vid_low.startswith("en-")) or raw_loc.startswith("en-"):
         lang_family = "en"
         store_loc = "en-IN"
     else:
@@ -1674,7 +1749,7 @@ def build_chirp_poetic_text(
             clean_ipa = raw_ipa
         if not k:
             return
-        if source in ("mehfil_pack", "auto_learned") and category == "ah_eh_glide" and k in _CHIRP_SKIP_AH_EH_VERBS:
+        if source in ("mehfil_pack", "auto_learned") and category == "ah_eh_glide" and k not in _CHIRP_SAFE_AH_EH_WORDS:
             return
         has_ipa = bool(clean_ipa) and source in ("poem", "owner", "mehfil_pack", "seed")
         if has_ipa:

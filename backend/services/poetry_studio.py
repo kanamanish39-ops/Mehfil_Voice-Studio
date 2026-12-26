@@ -893,10 +893,10 @@ def _generate_intro_via_gemini(
             parts=[{"text": prompt}],
             temperature=0.6,
             max_output_tokens=480,
-            timeout_sec=5.5,
+            timeout_sec=8.0,
             max_retries_per_model=1,
-            max_models=2,
-            max_total_sec=6.5,
+            max_models=3,
+            max_total_sec=9.5,
             prefer_fast_models=True,
         )
         if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
@@ -932,6 +932,7 @@ def _generate_intro_via_gemini(
             "estimated_seconds": round((full_wc / 2.45) + 2.2, 1),
             "closing_cue": cue,
             "tier_used": f"gemini:{model_used}",
+            "_gemini_authored": True,
         }
     except Exception as exc:
         _intro_log.warning("Gemini 30s intro-story skipped: %s", redact_sensitive_text(str(exc)[:180]))
@@ -1109,10 +1110,11 @@ def generate_poem_intro_story(
             angle=norm_angle,
         )
 
+    used_gemini_author = bool(res.pop("_gemini_authored", False))
     pr = proofread_display_text(
         res["intro_story"],
         script=target_script,
-        use_gemini=True,
+        use_gemini=(not used_gemini_author),
         expected_closing_cue=cue,
     )
     fitted_body = _fit_intro_body_word_count(_strip_trailing_closing_cues(pr["corrected_text"]), script=target_script)

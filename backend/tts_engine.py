@@ -3771,6 +3771,31 @@ async def synthesize_dual_voice_master(
     resolved_poem_tempo = clamp_tempo(tempo if tempo is not None else speed)
     resolved_poem_pitch = clamp_pitch_hz(pitch_hz if pitch_hz is not None else pitch)
 
+    v1_studio_profile: Optional[Dict[str, Any]] = None
+    if isinstance(studio_profile, dict):
+        v1_studio_profile = dict(studio_profile)
+        try:
+            from backend.voice_registry import resolve_studio_voice_profile
+            v1_sp = resolve_studio_voice_profile(
+                str(v1_studio_profile.get("voice_id") or v1_voice or "smart_auto"),
+                language=str(v1_info.get("locale") or v1_studio_profile.get("lang") or "hi"),
+                content_format="story",
+                mood=v1_story_emotion,
+                has_chirp_key=True,
+                has_azure_key=True,
+                gender_hint=str(v1_info.get("gender") or v1_studio_profile.get("gender") or ""),
+                pace_bias=pace_bias,
+            )
+            if str(v1_sp.get("voice_id") or "") == str(v1_studio_profile.get("voice_id") or ""):
+                v1_studio_profile = v1_sp
+            else:
+                v1_studio_profile["content_format"] = "story"
+                v1_studio_profile["speaking_rate"] = v1_studio_profile.get("story_rate") or v1_studio_profile.get("speaking_rate")
+        except Exception:
+            v1_studio_profile["content_format"] = "story"
+            if v1_studio_profile.get("story_rate") is not None:
+                v1_studio_profile["speaking_rate"] = v1_studio_profile.get("story_rate")
+
     v1_coro = synthesize_shayari_pipeline(
         units=intro_units,
         engine=engine,
@@ -3801,7 +3826,7 @@ async def synthesize_dual_voice_master(
         poem_overrides=poem_overrides,
         pacing_preset=pacing_preset,
         pacing_preset_id=pacing_preset_id,
-        studio_profile=studio_profile,
+        studio_profile=v1_studio_profile,
         pace_bias=pace_bias,
     )
 
@@ -3933,9 +3958,19 @@ async def synthesize_dual_voice_master(
     playback_meta["timeline"] = timeline
     d_meta = meta_v2.get("delivery_meta") or {}
     d_style = str(d_meta.get("style_label") or f"{emotion_key.capitalize()}")
+    eff_engine_lbl = str(meta_v2.get("engine_used") or engine or "edge-tts")
+    is_studio_eng = eff_engine_lbl in ("google-chirp3-hd", "azure-f0")
+    disp_rate = float(meta_v2.get("speaking_rate") or meta_v2.get("speed") or 0.96) if is_studio_eng else float(meta_v2.get("speed", 0.96))
+    disp_pitch_lbl = "0Hz · clean HD" if (is_studio_eng or "clean" in str(meta_v2.get("dsp_mode") or "")) else f"{int(meta_v2.get('pitch_hz', resolved_poem_pitch)):+d}Hz"
     playback_meta["badge_text"] = (
         f"🎙️ {meta_v2.get('voice_rendered', poem_voice_key)} (Story + Poem) | "
-        f"🎭 {d_style} | ⏱️ {meta_v2.get('speed', 0.96):.2f}x | 🎵 {int(meta_v2.get('pitch_hz', resolved_poem_pitch)):+d}Hz"
+        f"🎭 {d_style} | ⏱️ {disp_rate:.2f}x | 🎵 {disp_pitch_lbl}"
+    )
+
+    print(
+        f"[AUDIO] dual_voice={v1_voice}->{poem_voice_key} | tts_engine={eff_engine_lbl} | "
+        f"actor={meta_v2.get('voice_rendered', poem_voice_key)} | intro_ms={v1_ms} | "
+        f"duration={total_duration_sec:.2f}s | bgm={effective_soundscape}@{int(effective_volume)}% | sr=44100Hz"
     )
 
     file_size = output_path.stat().st_size

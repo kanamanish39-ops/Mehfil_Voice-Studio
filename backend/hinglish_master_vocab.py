@@ -296,6 +296,23 @@ MASTER_HINGLISH_VOCAB: Dict[str, str] = {
     'khubsurat': 'ख़ूबसूरत', 'naazuk': 'नाज़ुक', 'shokhi': 'शोख़ी', 'nazakat': 'नज़ाकत',
     'shararat': 'शरारत', 'shahadat': 'शहादत', 'hava': 'हवा', 'hawayein': 'हवाएँ',
     'fizaa': 'फ़िज़ा', 'nagma': 'नग़मा', 'ghatayein': 'घटाएँ',
+    'ankahi': 'अनकही', 'ankahee': 'अनकही', 'ankaha': 'अनकहा', 'ansuni': 'अनसुनी', 'ansunee': 'अनसुनी',
+    'andekhi': 'अनदेखी', 'anmol': 'अनमोल', 'anjaan': 'अनजान',
+    'duaaein': 'दुआएँ', 'duaein': 'दुआएँ', 'duayein': 'दुआएँ',
+    'hawaaein': 'हवाएँ', 'hawaein': 'हवाएँ',
+    'fizaayein': 'फ़िज़ाएँ', 'fizaein': 'फ़िज़ाएँ', 'fizayein': 'फ़िज़ाएँ',
+    'wafaayein': 'वफ़ाएँ', 'wafaein': 'वफ़ाएँ', 'wafayein': 'वफ़ाएँ',
+    'adaayein': 'अदाएँ', 'adaein': 'अदाएँ', 'adayein': 'अदाएँ',
+    'sadaayein': 'सदाएँ', 'sadaein': 'सदाएँ', 'sadayein': 'सदाएँ',
+    'jafaayein': 'जफ़ाएँ', 'jafaein': 'जफ़ाएँ', 'jafayein': 'जफ़ाएँ',
+    'khwaahishein': 'ख़्वाहिशें', 'khwahishein': 'ख़्वाहिशें',
+    'khazana': 'ख़ज़ाना', 'khazaana': 'ख़ज़ाना',
+    'taqat': 'ताक़त', 'taaqat': 'ताक़त',
+    'ibaadat': 'इबादत', 'ibadat': 'इबादत',
+    'hasrat': 'हसरत', 'galti': 'ग़लती', 'galati': 'ग़लती', 'ghalti': 'ग़लती',
+    'qayamat': 'क़यामत', 'qayaamat': 'क़यामत', 'kayamat': 'क़यामत', 'kayaamat': 'क़यामत',
+    'saza': 'सज़ा', 'sazaa': 'सज़ा', 'sazaayein': 'सज़ाएँ', 'sazayein': 'सज़ाएँ',
+    'saja': 'सजा', 'sajaa': 'सजा', 'sajaayein': 'सजाएँ', 'sajayein': 'सजाएँ',
 }
 
 # Phonetic digraph transliteration table for unlisted Latin tokens
@@ -459,15 +476,21 @@ def phonetic_transliterate_word(word: str) -> str:
     if w in MASTER_HINGLISH_VOCAB:
         return MASTER_HINGLISH_VOCAB[w]
 
-    # Suffix-aware stem lookup for feminine plurals (-aiyan/-iyan) and oblique (-ein)
+    # Suffix-aware stem lookup for feminine plurals (-aiyan/-iyan) and oblique (-ein / vowel+aein)
     for suffixes, dev_suffix, min_len in _HINGLISH_SUFFIX_RULES:
         for sfx in suffixes:
             if len(w) > min_len and w.endswith(sfx):
                 stem = w[:-len(sfx)]
                 vocab_stem = _lookup_vocab_stem(stem)
-                if vocab_stem:
-                    return vocab_stem + dev_suffix
-                return _transliterate_core(stem) + dev_suffix
+                base = vocab_stem if vocab_stem else _transliterate_core(stem)
+                if dev_suffix == 'ें' and base.endswith(('आ', 'ा', 'इ', 'ई', 'उ', 'ऊ', 'ए', 'ओ')):
+                    return base + 'एँ'
+                if dev_suffix == 'ें' and len(stem) > 2 and stem.endswith(('ay', 'aa')):
+                    alt_stem = stem[:-2] if stem.endswith('aa') else stem[:-1]
+                    alt_base = MASTER_HINGLISH_VOCAB.get(alt_stem) or _transliterate_core(alt_stem)
+                    if alt_base.endswith(('आ', 'ा', 'इ', 'ई', 'उ', 'ऊ', 'ए', 'ओ')):
+                        return alt_base + 'एँ'
+                return base + dev_suffix
 
     # Oblique plural '-on' (excluding '-oon' words like sukoon/junoon and English '-tion/-sion')
     if (

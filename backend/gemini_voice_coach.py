@@ -124,10 +124,24 @@ def get_fast_runtime_gemini_chain() -> List[str]:
     env_fallback = (os.environ.get("GEMINI_COACH_FALLBACK_MODEL") or "").strip()
     coach_primary = (os.environ.get("GEMINI_COACH_MODEL") or "").strip()
     candidates: List[str] = []
-    for m in (explicit_live, "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", env_fallback, coach_primary):
+    for m in (explicit_live, "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", env_fallback, coach_primary):
         if m and m not in candidates:
             candidates.append(m)
     return candidates
+
+
+def _build_thinking_config_for_model(model_name: str, *, prefer_fast: bool) -> Optional[Dict[str, Any]]:
+    """Minimal/low thinking configuration per Gemini model generation to eliminate tail timeouts."""
+    if not prefer_fast:
+        return None
+    low = str(model_name or "").strip().lower()
+    if low.startswith("gemini-3"):
+        return {"thinkingLevel": "MINIMAL"}
+    if low.startswith("gemini-4"):
+        return {"thinkingLevel": "LOW"}
+    if low.startswith("gemini-2.5"):
+        return {"thinkingBudget": 0}
+    return None
 
 
 def _extract_json_from_gemini_response(resp_json: Dict[str, Any]) -> Any:
@@ -200,12 +214,19 @@ def call_gemini_generate_json(
         else:
             req_timeout = float(timeout_sec)
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+        req_body: Dict[str, Any] = {
+            "contents": body["contents"],
+            "generationConfig": dict(body["generationConfig"]),
+        }
+        thinking_cfg = _build_thinking_config_for_model(model_name, prefer_fast=bool(prefer_fast_models))
+        if thinking_cfg is not None:
+            req_body["generationConfig"]["thinkingConfig"] = thinking_cfg
         for attempt in range(max(1, int(max_retries_per_model))):
             try:
-                resp = requests.post(url, headers=headers, json=body, timeout=req_timeout)
+                resp = requests.post(url, headers=headers, json=req_body, timeout=req_timeout)
             except requests.exceptions.Timeout as exc:
                 last_err = redact_sensitive_text(str(exc), max_len=240)
-                _MODEL_COOLDOWN_UNTIL[model_name] = time.time() + 300.0
+                _MODEL_COOLDOWN_UNTIL[model_name] = time.time() + (45.0 if prefer_fast_models else 300.0)
                 break  # Fail over immediately to next fallback model rather than multi-retrying a hung timeout
             except Exception as exc:
                 last_err = redact_sensitive_text(str(exc), max_len=240)
@@ -214,6 +235,18 @@ def call_gemini_generate_json(
                     continue
                 _MODEL_COOLDOWN_UNTIL[model_name] = time.time() + 60.0
                 break
+
+            if resp.status_code == 400 and "thinkingConfig" in req_body["generationConfig"] and "thinking" in (resp.text or "").lower():
+                req_body["generationConfig"].pop("thinkingConfig", None)
+                try:
+                    resp = requests.post(url, headers=headers, json=req_body, timeout=req_timeout)
+                except requests.exceptions.Timeout as exc:
+                    last_err = redact_sensitive_text(str(exc), max_len=240)
+                    _MODEL_COOLDOWN_UNTIL[model_name] = time.time() + (45.0 if prefer_fast_models else 300.0)
+                    break
+                except Exception as exc:
+                    last_err = redact_sensitive_text(str(exc), max_len=240)
+                    break
 
             if resp.status_code == 200:
                 _MODEL_COOLDOWN_UNTIL.pop(model_name, None)

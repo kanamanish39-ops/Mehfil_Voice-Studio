@@ -244,8 +244,8 @@ LITERARY_HINDUSTANI_VOCAB: List[Dict[str, Any]] = [
     _entry("siyaah", "सियाह", "सियाह", "literary_urdu_nuqta", variants=["siyaah", "siyah"], soft_breath=True),
 
     # --- 2. Literary Hindi Tatsam & Storytelling Vocab (45 entries) ---
-    _entry("kalpana", "कल्पना", "कल्प्ना", "literary_hindi_tatsam", wrong_hindi=["कल्पना"], variants=["kalpana", "kalpanaa"], syllable_break="कल्प्ना"),
-    _entry("prarthana", "प्रार्थना", "प्रार्थ्ना", "literary_hindi_tatsam", wrong_hindi=["प्रार्थना", "प्रार्थना"], variants=["prarthana", "praarthana"], syllable_break="प्रार्थ्ना"),
+    _entry("kalpana", "कल्पना", "कल्पना", "literary_hindi_tatsam", wrong_hindi=[], variants=["kalpana", "kalpanaa"], syllable_break=""),
+    _entry("prarthana", "प्रार्थना", "प्रार्थना", "literary_hindi_tatsam", wrong_hindi=[], variants=["prarthana", "praarthana"], syllable_break=""),
     _entry("andhera", "अंधेरा", "अँधेरा", "literary_hindi_tatsam", wrong_hindi=["अंधेरा"], variants=["andhera", "andheraa"]),
     _entry("mohabbat", "मोहब्बत", "मोहब्बत", "literary_hindi_tatsam", wrong_hindi=["मुहब्बत"], variants=["mohabbat", "muhabbat"], ipa="moː.həb.bət"),
     _entry("tanhaai", "तन्हाई", "तन्हाई", "literary_hindi_tatsam", variants=["tanhaai", "tanhai", "tanhaayi"], ipa="tən.hɑː.iː"),

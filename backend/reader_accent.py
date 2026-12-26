@@ -50,9 +50,10 @@ _ARABIC_TO_URDU_GLYPHS: Tuple[Tuple[str, str], ...] = (
 )
 
 # Authentic Urdu/Hindi loanwords requiring exact Devanagari nuqtas (ज़, ख़, ग़, क़, फ़)
-# All patterns use Unicode-aware Indic boundaries (never \b) and match partial-nuqta inputs.
-_DEVANAGARI_BOUNDARY_PREFIX = r"(?<![\u0900-\u097F\u0600-\u06FF\w])"
-_DEVANAGARI_BOUNDARY_SUFFIX = r"(?![\u0900-\u097F\u0600-\u06FF\w])"
+# All patterns use Indic/Urdu-safe boundaries (excluding Devanagari danda ।/॥ and Urdu punct ،؛؟۔)
+_INDIC_BOUNDARY_CHARS = r"\u0900-\u0963\u0966-\u096F\u0971-\u097F\u0610-\u061A\u0620-\u065F\u066E-\u06D3\u06D5-\u06DC\u06DF-\u06E8\u06EA-\u06FC\w"
+_DEVANAGARI_BOUNDARY_PREFIX = rf"(?<![{_INDIC_BOUNDARY_CHARS}])"
+_DEVANAGARI_BOUNDARY_SUFFIX = rf"(?![{_INDIC_BOUNDARY_CHARS}])"
 
 
 def _d_word(pat: str, repl: str) -> Tuple[re.Pattern, str]:
@@ -67,7 +68,7 @@ NUQTA_CANONICAL_PATTERNS: List[Tuple[re.Pattern, str]] = [
     _d_word("खामोश", "ख़ामोश"),
     _d_word("ख्वाब", "ख़्वाब"),
     _d_word("ख्वाबों", "ख़्वाबों"),
-    _d_word("ख्वाहिश|ख़्वाहिश|ख्वाहिश", "ख़्वाहिश"),
+    _d_word("ख्वाहिश|ख़्वाहिश", "ख़्वाहिश"),
     _d_word("ख्वाहिशें|ख़्वाहिशें", "ख़्वाहिशें"),
     _d_word("ख्याल|खयाल", "ख़याल"),
     _d_word("ख्यालों|खयालों", "ख़यालों"),
@@ -84,10 +85,8 @@ NUQTA_CANONICAL_PATTERNS: List[Tuple[re.Pattern, str]] = [
     _d_word("खाक", "ख़ाक"),
     _d_word("तल्ख", "तल्ख़"),
     _d_word("रुख", "रुख़"),
-    _d_word("ग़ज़ल|गज़ल", "ग़ज़ल"),
-    _d_word("ग़जल|गजल", "ग़जल"),
-    _d_word("ग़ज़लें|गज़लें", "ग़ज़लें"),
-    _d_word("ग़जलें|गजलें", "ग़जलें"),
+    _d_word("ग़ज़ल|गज़ल|ग़जल|गजल", "ग़ज़ल"),
+    _d_word("ग़ज़लें|गज़लें|ग़जलें|गजलें", "ग़ज़लें"),
     _d_word("गम", "ग़म"),
     _d_word("गमों", "ग़मों"),
     _d_word("गलत", "ग़लत"),
@@ -105,17 +104,12 @@ NUQTA_CANONICAL_PATTERNS: List[Tuple[re.Pattern, str]] = [
     _d_word("जज़बात", "जज़्बात"),
     _d_word("जज़बा", "जज़्बा"),
     _d_word("लफ़्ज़|लफ\u093c्ज़|लफ्ज़", "लफ़्ज़"),
-    _d_word("लफ्ज", "लफ़्ज"),
-    _d_word("लफ्जों", "लफ़्जों"),
-    _d_word("लफ्ज़ों|लफ़्ज़ों", "लफ़्ज़ों"),
-    _d_word("अल्फाज़", "अल्फ़ाज़"),
-    _d_word("अल्फाज", "अल्फ़ाज"),
-    _d_word("ज़ुल्फ|ज़ुल्फ़", "ज़ुल्फ़"),
-    _d_word("जुल्फ", "जुल्फ़"),
-    _d_word("ज़ुल्फें|ज़ुल्फ़ें", "ज़ुल्फ़ें"),
-    _d_word("जुल्फें", "जुल्फ़ें"),
-    _d_word("ज़ख्म|ज़ख़्म", "ज़ख़्म"),
-    _d_word("जख्म", "जख़्म"),
+    _d_word("लफज|लफ़ज|लफ्ज", "लफ़्ज़"),
+    _d_word("लफजों|लफ़जों|लफ्जों|लफ्ज़ों|लफ़्ज़ों", "लफ़्ज़ों"),
+    _d_word("अल्फाज़|अल्फाज", "अल्फ़ाज़"),
+    _d_word("ज़ुल्फ|ज़ुल्फ़|जुल्फ|जुल्फ़", "ज़ुल्फ़"),
+    _d_word("ज़ुल्फें|ज़ुल्फ़ें|जुल्फें|जुल्फ़ें", "ज़ुल्फ़ें"),
+    _d_word("ज़ख्म|ज़ख़्म|जख्म", "ज़ख़्म"),
     _d_word("फुरसत", "फ़ुर्सत"),
     _d_word("फना", "फ़ना"),
     _d_word("फासले", "फ़ासले"),
@@ -127,13 +121,10 @@ NUQTA_CANONICAL_PATTERNS: List[Tuple[re.Pattern, str]] = [
     _d_word("बेवफाई", "बेवफ़ाई"),
     _d_word("वफा", "वफ़ा"),
     _d_word("फिक्र|फ़िक्र", "फ़िक्र"),
-    _d_word("फर्ज़|फ़र्ज़", "फ़र्ज़"),
-    _d_word("फर्ज", "फ़र्ज"),
-    _d_word("क़र्ज़|कर्ज़", "क़र्ज़"),
-    _d_word("कर्ज", "क़र्ज"),
+    _d_word("फर्ज़|फ़र्ज़|फर्ज", "फ़र्ज़"),
+    _d_word("क़र्ज़|कर्ज़|कर्ज", "क़र्ज़"),
     _d_word("हकीकत|हक़ीकत|हकीक़त", "हक़ीक़त"),
-    _d_word("फज़ल|फज़्ल|फ़ज़्ल", "फ़ज़्ल"),
-    _d_word("फजल|फज्ल", "फ़ज्ल"),
+    _d_word("फज़ल|फज़्ल|फ़ज़्ल|फजल|फज्ल", "फ़ज़्ल"),
     _d_word("अफसोस", "अफ़सोस"),
     _d_word("काफिर", "काफ़िर"),
     _d_word("मुसाफिर", "मुसाफ़िर"),
@@ -157,18 +148,15 @@ NUQTA_CANONICAL_PATTERNS: List[Tuple[re.Pattern, str]] = [
     _d_word("इश्क", "इश्क़"),
     _d_word("आशिक", "आशिक़"),
     _d_word("सिर्फ", "सिर्फ़"),
-    _d_word("ज़ख्मों|ज़ख़्मों", "ज़ख़्मों"),
-    _d_word("जख्मों", "जख़्मों"),
+    _d_word("ज़ख्मों|ज़ख़्मों|जख्मों", "ज़ख़्मों"),
     _d_word("महफिलें|महफ़िलें", "महफ़िलें"),
     _d_word("काफी|काफ़ी", "काफ़ी"),
-    _d_word("हिफाज़त", "हिफ़ाज़त"),
-    _d_word("हिफाजत", "हिफ़ाजत"),
+    _d_word("हिफाज़त|हिफाजत", "हिफ़ाज़त"),
     _d_word("खौफ|ख़ौफ|खौफ़", "ख़ौफ़"),
     _d_word("खफा|ख़फा|खफ़ा", "ख़फ़ा"),
     _d_word("अफसाना|अफ़साना", "अफ़साना"),
     _d_word("कदर", "क़द्र"),
-    _d_word("ज़ौक", "ज़ौक़"),
-    _d_word("जौक", "जौक़"),
+    _d_word("ज़ौक|जौक", "ज़ौक़"),
 ]
 
 # Crisp Hindi/Urdu Nasalization Reinforcement

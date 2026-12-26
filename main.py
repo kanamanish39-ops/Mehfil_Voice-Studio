@@ -327,8 +327,8 @@ async def serve_generated_output(filename: str, request: Request, rt: Optional[s
     )
 
 
-# Mount static files and exports
-app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+# Mount static files and exports (literal "static" enables Vercel FastAPI CDN promotion)
+app.mount("/static", StaticFiles(directory="static"), name="static")
 app.mount("/exports", StaticFiles(directory=str(EXPORTS_DIR)), name="exports")
 
 # Schemas
@@ -1871,10 +1871,44 @@ async def _execute_recitation(
             headers=NO_STORE_HEADERS,
         )
 
-    merged_lexicon = await asyncio.to_thread(_get_caller_merged_lexicon_sync, req.pronunciation_lexicon, request, creator=creator)
+    from backend.pacing_presets import detect_content_format
+    from backend.pronunciation_store import get_store_diagnostics, sync_store_if_stale
+    from backend.quota_guard import can_spend, is_provider_configured
+    from backend.services.rate_limit import get_daily_usage
+    from backend.tts_engine import resolve_active_primary_cloud_engine
+    from backend.voice_registry import normalize_studio_pace_bias, resolve_studio_voice_profile, resolve_voice_info
+
+    paid_req_for_router = req_engine_ov or (
+        req_engine_base
+        if req_engine_base in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3", "azure-f0", "azure", "azure_speech")
+        else None
+    )
+    need_auto_provider_checks = bool(caller_is_owner and not paid_req_for_router and req_mode_raw == "auto")
+    is_smart_sel = (not req_studio_vid) or req_studio_vid.lower() in ("smart_auto", "auto", "smart_auto_male", "smart_auto_female")
+    want_google_spend = bool(need_auto_provider_checks and (is_smart_sel or "chirp" in (req_studio_vid or "").lower()))
+    want_azure_spend = bool(need_auto_provider_checks and is_smart_sel)
+    want_daily_usage = bool(prod_enforced and creator)
+
+    async def _noop_none() -> Any:
+        return None
+
+    (
+        merged_lexicon,
+        cur_u_pre,
+        has_chirp_cfg_pre,
+        has_azure_cfg_pre,
+        can_google_pre,
+        can_azure_pre,
+    ) = await asyncio.gather(
+        asyncio.to_thread(_get_caller_merged_lexicon_sync, req.pronunciation_lexicon, request, creator=creator),
+        asyncio.to_thread(get_daily_usage, creator["profile_id"]) if want_daily_usage else _noop_none(),
+        asyncio.to_thread(is_provider_configured, "google") if need_auto_provider_checks else _noop_none(),
+        asyncio.to_thread(is_provider_configured, "azure") if need_auto_provider_checks else _noop_none(),
+        asyncio.to_thread(can_spend, "google", len(raw_script)) if want_google_spend else _noop_none(),
+        asyncio.to_thread(can_spend, "azure", len(raw_script)) if want_azure_spend else _noop_none(),
+    )
 
     # Guarantee read-your-own-writes across stateless Vercel containers
-    from backend.pronunciation_store import get_store_diagnostics, sync_store_if_stale
     synced_lex_hash = await asyncio.to_thread(
         sync_store_if_stale,
         req.expected_lexicon_hash,
@@ -1882,10 +1916,6 @@ async def _execute_recitation(
         is_owner=caller_is_owner,
     )
 
-    from backend.pacing_presets import detect_content_format
-    from backend.quota_guard import can_spend, is_provider_configured
-    from backend.tts_engine import resolve_active_primary_cloud_engine
-    from backend.voice_registry import normalize_studio_pace_bias, resolve_studio_voice_profile, resolve_voice_info
     eff_pace_bias = normalize_studio_pace_bias(getattr(req, "studio_pace_bias", "poetic"))
     v_meta_resolved: Optional[Dict[str, Any]] = None
     try:
@@ -1896,11 +1926,6 @@ async def _execute_recitation(
     req_content_mode = str(req.content_mode or "auto").strip().lower()
     detected_format = detect_content_format(raw_script, requested_mode=req_content_mode)
 
-    paid_req_for_router = req_engine_ov or (
-        req_engine_base
-        if req_engine_base in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3", "azure-f0", "azure", "azure_speech")
-        else None
-    )
     studio_profile: Optional[Dict[str, Any]] = None
     engine_mode_used = "manual"
     pre_can_spend_google: Optional[bool] = None
@@ -1927,33 +1952,17 @@ async def _execute_recitation(
                 raise HTTPException(status_code=400, detail=str(sve), headers=NO_STORE_HEADERS)
     elif caller_is_owner and req_mode_raw == "auto":
         engine_mode_used = "auto"
-        is_smart_sel = (not req_studio_vid) or req_studio_vid.lower() in ("smart_auto", "auto", "smart_auto_male", "smart_auto_female")
         if is_smart_sel:
-            has_chirp_cfg, has_azure_cfg, can_google, can_azure = await asyncio.gather(
-                asyncio.to_thread(is_provider_configured, "google"),
-                asyncio.to_thread(is_provider_configured, "azure"),
-                asyncio.to_thread(can_spend, "google", len(raw_script)),
-                asyncio.to_thread(can_spend, "azure", len(raw_script)),
-            )
-            eff_chirp_smart = bool(has_chirp_cfg and can_google)
-            eff_azure_smart = bool(has_azure_cfg and can_azure)
-            pre_can_spend_google = bool(can_google)
+            eff_chirp_smart = bool(has_chirp_cfg_pre and can_google_pre)
+            eff_azure_smart = bool(has_azure_cfg_pre and can_azure_pre)
+            pre_can_spend_google = bool(can_google_pre)
         elif "chirp" in (req_studio_vid or "").lower():
-            has_chirp_cfg, has_azure_cfg, can_google = await asyncio.gather(
-                asyncio.to_thread(is_provider_configured, "google"),
-                asyncio.to_thread(is_provider_configured, "azure"),
-                asyncio.to_thread(can_spend, "google", len(raw_script)),
-            )
-            eff_chirp_smart = bool(has_chirp_cfg)
-            eff_azure_smart = bool(has_azure_cfg)
-            pre_can_spend_google = bool(can_google)
+            eff_chirp_smart = bool(has_chirp_cfg_pre)
+            eff_azure_smart = bool(has_azure_cfg_pre)
+            pre_can_spend_google = bool(can_google_pre)
         else:
-            has_chirp_cfg, has_azure_cfg = await asyncio.gather(
-                asyncio.to_thread(is_provider_configured, "google"),
-                asyncio.to_thread(is_provider_configured, "azure"),
-            )
-            eff_chirp_smart = bool(has_chirp_cfg)
-            eff_azure_smart = bool(has_azure_cfg)
+            eff_chirp_smart = bool(has_chirp_cfg_pre)
+            eff_azure_smart = bool(has_azure_cfg_pre)
         s_mode_str = str(req.script_mode or "").strip().lower()
         studio_lang = (
             "ur"
@@ -2043,7 +2052,7 @@ async def _execute_recitation(
     cache_lex_fp = studio_lex_fp if active_tts_engine in ("google-chirp3-hd", "azure-f0") else lex_fp
     pre_quota_info: Optional[Dict[str, Any]] = None
     if prod_enforced and creator:
-        cur_u = await asyncio.to_thread(get_daily_usage, creator["profile_id"])
+        cur_u = cur_u_pre if cur_u_pre is not None else await asyncio.to_thread(get_daily_usage, creator["profile_id"])
         pre_quota_info = {"allowed": int(cur_u.get("tts_remaining", 0)) > 0, "quota": cur_u}
         if not pre_quota_info["allowed"]:
             from backend.services.rate_limit import _polite_limit_message

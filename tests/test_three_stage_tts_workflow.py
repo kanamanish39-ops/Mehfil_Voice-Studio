@@ -4108,6 +4108,207 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             self.assertEqual(bhit["engine_used"], "azure-f0")
             self.assertEqual(len(fetched_r2_keys), len(set(fetched_r2_keys)), f"Duplicate R2 key lookups detected: {fetched_r2_keys}")
 
+    def test_47_exhaustive_pronunciation_and_runtime_audit(self):
+        """Regression guard for Deep Pronunciation Audit (अनकही, सजा/सज़ा, क़यामत, Hinglish, Urdu) + Dual-Voice Story Intro, Gemini thinkingConfig & CDN."""
+        import contextlib
+        from collections import Counter
+        from backend.edge_tts_diction import (
+            build_chirp_poetic_text,
+            generate_edge_tts_spelling_tweaks,
+            prepare_edge_tts_spoken_text,
+            sanitize_edge_tts_text,
+        )
+        from backend.gemini_voice_coach import call_gemini_generate_json
+        from backend.hinglish_master_vocab import phonetic_transliterate_word
+        from backend.hindustani_vocab_normalizer import LITERARY_HINDUSTANI_VOCAB
+        from backend.processor import devanagari_to_urdu_script, transliterate_to_devanagari
+        from backend.reader_accent import prepare_professional_reading
+        from backend.script_sync import convert_poem_all_scripts
+        from backend.services.poetry_studio import generate_poem_intro_story
+        from backend.voice_registry import resolve_studio_voice_profile
+
+        repo_root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
+            for ctx in self._isolated_store_ctx(td):
+                stack.enter_context(ctx)
+
+            # 1) Lexicon JSON purity & quota bounds
+            lex_data = json.loads((repo_root / "data" / "mehfil_edge_lexicon.json").read_text(encoding="utf-8"))
+            entries = lex_data.get("entries") or []
+            counts = Counter(e.get("lang") for e in entries)
+            self.assertGreaterEqual(len(entries), 720)
+            self.assertGreaterEqual(counts["hi"], 400)
+            self.assertGreaterEqual(counts["ur"], 120)
+            self.assertGreaterEqual(counts["hinglish"], 120)
+            self.assertGreaterEqual(counts["en"], 80)
+            forbidden_sp = {"अनकेही", "अनकेहा", "केहो", "केहें", "रेहो", "रेहें", "रफ़तार", "गिरफ़तार", "तफ़तीश", "रोआँ", "तसकीन", "ख़तम", "क़तल", "क़दर", "खَواب"}
+            seen_keys = set()
+            for e in entries:
+                sig = (e.get("lang"), e.get("word"))
+                self.assertNotIn(sig, seen_keys, f"Duplicate lexicon key: {sig}")
+                seen_keys.add(sig)
+                for fld in ("spoken_hi", "spoken_ur", "spoken_en"):
+                    val = str(e.get(fld) or "")
+                    self.assertNotIn(val, forbidden_sp, f"Corrupt spoken value retained in lexicon: {e}")
+                    for tok in val.split():
+                        self.assertLessEqual(tok.count("-"), 1)
+
+            # 2) Edge-TTS, Chirp 3: HD & Word Fixer tweaks on अनकही / कहो / तहज़ीब / हजारों / कल्पना / प्रार्थना / सजा vs सज़ा / क़यामत
+            sample = "अनकही बात कहो और सज़ा या सजा दो, कयामत में हजारों तहज़ीब की कल्पना और प्रार्थना है।"
+            edge_sp, _ = prepare_edge_tts_spoken_text(sample, voice="hi-IN-MadhurNeural", content_mode="poem")
+            for must_keep in ("अनकही", "कहो", "सज़ा", "सजा", "क़यामत", "हज़ारों", "तहज़ीब", "कल्पना", "प्रार्थना"):
+                self.assertIn(must_keep, edge_sp, f"Edge-TTS distorted {must_keep!r} -> {edge_sp!r}")
+            for bad in ("अनकेही", "केहो", "हज़ार ", "तेहज़ीब", "कल्प्ना", "प्रार्थ्ना"):
+                self.assertNotIn(bad, edge_sp, f"Edge-TTS regression {bad!r} in {edge_sp!r}")
+
+            ch_hi, ch_ipa, _ = build_chirp_poetic_text(sample, voice_id="hi-IN-Chirp3-HD-Charon")
+            self.assertIn("अनकही", ch_hi)
+            self.assertIn("कहो", ch_hi)
+            self.assertIn("तहज़ीब", ch_hi)
+            self.assertNotIn("तेहज़ीब", ch_hi)
+            self.assertEqual(ch_ipa.get("क़यामत"), "qə.jɑː.mət")
+            self.assertEqual(ch_ipa.get("सज़ा"), "sə.zɑː")
+            self.assertNotIn("सजा", ch_ipa)
+
+            # Omitting locale on ur-IN Chirp voice still converts cleanly to Urdu Nastaliq
+            ch_ur, ch_ur_ipa, _ = build_chirp_poetic_text("अनकही सज़ा क़यामत", voice_id="ur-IN-Chirp3-HD-Aoede")
+            self.assertFalse(any("\u0900" <= c <= "\u097f" for c in ch_ur), f"Devanagari leaked to ur-IN: {ch_ur!r}")
+            self.assertEqual(ch_ur_ipa, {})
+
+            tw_ank = [c["spoken"] for c in generate_edge_tts_spelling_tweaks("अनकही", locale="hi-IN")]
+            self.assertNotIn("अनकेही", tw_ank)
+            tw_saza = [c["spoken"] for c in generate_edge_tts_spelling_tweaks("सज़ा", locale="hi-IN")]
+            self.assertNotIn("सजा", tw_saza)
+
+            # Sanitizer ZWNJ + punctuated multi-hyphen en-IN + reader_accent Indic boundaries & danda ।
+            self.assertEqual(sanitize_edge_tts_text("अक्स्\u200cर", voice="hi-IN-MadhurNeural"), "अक्स्र")
+            self.assertEqual(sanitize_edge_tts_text("kuh-yaa-mut, aayee.", voice="en-IN-PrabhatNeural"), "kuh yaa-mut, aayee.")
+            ra_out, _ = prepare_professional_reading(
+                "खामोशी। कर्ज। फजल। जुल्फ।",
+                {"id": "hi-IN-SwaraNeural", "engine": "edge_tts", "synthesis_voice_id": "hi-IN-SwaraNeural", "locale": "hi-IN"},
+            )
+            for exp_w in ("ख़ामोशी", "क़र्ज़", "फ़ज़्ल", "ज़ुल्फ़"):
+                self.assertIn(exp_w, ra_out, f"Boundary before danda failed for {exp_w!r}: {ra_out!r}")
+            hv_map = {e["hinglish"]: e for e in LITERARY_HINDUSTANI_VOCAB}
+            self.assertEqual(hv_map["kalpana"]["spokenHindi"], "कल्पना")
+            self.assertEqual(hv_map["prarthana"]["spokenHindi"], "प्रार्थना")
+
+            # 3) Hinglish & HI->UR cross-script accuracy
+            hing_cases = [
+                ("ankahi", "अनकही", "ان کہی"),
+                ("duaaein", "दुआएँ", "دعائیں"),
+                ("hawaaein", "हवाएँ", "ہوائیں"),
+                ("khwaahishein", "ख़्वाहिशें", "خواہشیں"),
+                ("taqat", "ताक़त", "طاقت"),
+                ("khazana", "ख़ज़ाना", "خزانہ"),
+                ("ibaadat", "इबादत", "عبادت"),
+                ("hasrat", "हसरत", "حسرت"),
+                ("fursat", "फ़ुर्सत", "فرصت"),
+                ("galti", "ग़लती", "غلطی"),
+            ]
+            for lat, exp_hi, exp_ur in hing_cases:
+                self.assertEqual(phonetic_transliterate_word(lat), exp_hi, f"phonetic mismatch for {lat}")
+                self.assertEqual(transliterate_to_devanagari(lat).strip(), exp_hi, f"processor mismatch for {lat}")
+                synced = convert_poem_all_scripts(lat, source_script="hinglish")
+                self.assertEqual((synced.get("hindi") or "").strip(), exp_hi)
+                self.assertEqual((synced.get("urdu") or "").strip(), exp_ur)
+            self.assertEqual(devanagari_to_urdu_script("गुज़ारिश").strip(), "گزارش")
+
+        # 4) Gemini thinkingConfig + HTTP 400 strip fallback + single Gemini call in generate_poem_intro_story
+        seen_bodies = []
+        class _FakeResp:
+            def __init__(self, code, payload=None, text=""):
+                self.status_code = code
+                self._payload = payload or {}
+                self.text = text or json.dumps(self._payload)
+                self.headers = {}
+            def json(self):
+                return self._payload
+
+        def _fake_gem_post(url, headers=None, json=None, timeout=None):
+            import copy
+            seen_bodies.append((url, copy.deepcopy(json)))
+            if len(seen_bodies) == 1:
+                return _FakeResp(400, text='{"error":{"message":"thinkingConfig not supported"}}')
+            words55 = " ".join(["दिल"] * 56) + " पेश है"
+            inner = {"intro_story": words55, "cover_headline": "रात की बात", "grounded_motifs": ["रात", "दिल"]}
+            return _FakeResp(200, {"candidates": [{"content": {"parts": [{"text": __import__("json").dumps(inner, ensure_ascii=False)}]}}]})
+
+        with (
+            patch.dict(os.environ, {"GEMINI_API_KEY": "test-gem-key"}, clear=False),
+            patch("backend.gemini_voice_coach.requests.post", side_effect=_fake_gem_post),
+        ):
+            parsed, used_m = call_gemini_generate_json(
+                parts=[{"text": "hi"}],
+                prefer_fast_models=True,
+                model_override="gemini-3.5-flash-lite",
+            )
+            self.assertIn("intro_story", parsed)
+            self.assertEqual(len(seen_bodies), 2)
+            self.assertEqual(seen_bodies[0][1]["generationConfig"].get("thinkingConfig"), {"thinkingLevel": "MINIMAL"})
+            self.assertNotIn("thinkingConfig", seen_bodies[1][1]["generationConfig"])
+
+            with patch("backend.services.poetry_studio.proofread_display_text", wraps=__import__("backend.services.poetry_studio", fromlist=["proofread_display_text"]).proofread_display_text) as spy_pr:
+                seen_bodies.clear()
+                res_intro = generate_poem_intro_story(poem_text="ख़ामोशी में भी इक ग़ज़ल छिपी होती है\nदर्द से ही शायरी सजी होती है", script_mode="hindi")
+                self.assertTrue(res_intro.get("success"))
+                self.assertEqual(spy_pr.call_args.kwargs.get("use_gemini"), False)
+
+        # 5) Dual-Voice Story Intro gets Story rate + emits [AUDIO] log + CDN StaticFiles / pyproject.toml
+        seen_profiles = []
+        base_wav = AudioSegment.silent(duration=350, frame_rate=44100).set_channels(2)
+        async def _fake_synth_pipe(**kwargs):
+            seen_profiles.append((kwargs.get("content_mode"), dict(kwargs.get("studio_profile") or {})))
+            cm = kwargs.get("content_mode") or "poem"
+            prof = kwargs.get("studio_profile") or {}
+            return None, 0.35, 100, {
+                "engine_used": "google-chirp3-hd",
+                "voice_rendered": prof.get("voice_id", "hi-IN-Chirp3-HD-Charon"),
+                "speaking_rate": prof.get("speaking_rate", 0.92),
+                "speed": prof.get("speaking_rate", 0.92),
+                "pitch_hz": 0,
+                "dsp_mode": "clean_hd_normalize_only",
+                "delivery_meta": {"style_label": "Studio AI"},
+                "_dry_audio_segment": base_wav,
+                "spoken_text_sent": f"spoken_{cm}",
+                "overrides_applied": [],
+            }
+
+        poem_prof = resolve_studio_voice_profile("hi-IN-Chirp3-HD-Charon", language="hi", content_format="poem", has_chirp_key=True)
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td)
+            buf = io.StringIO()
+            with (
+                patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir),
+                patch.object(self.tts_engine, "EXPORTS_DIR", out_dir),
+                patch.object(self.tts_engine, "synthesize_shayari_pipeline", side_effect=_fake_synth_pipe),
+                contextlib.redirect_stdout(buf),
+            ):
+                p_out, dur_out, sz_out, dual_meta = asyncio.run(
+                    self.tts_engine.synthesize_dual_voice_master(
+                        intro_text="इक पुरानी शाम की अनकही बात सुनिए, पेश है।",
+                        full_script="ख़ामोशी में भी इक ग़ज़ल छिपी होती है",
+                        poem_units=[{"type": "phrase", "text": "ख़ामोशी में भी इक ग़ज़ल छिपी होती है", "pause_ms": 500}],
+                        engine="google-chirp3-hd",
+                        poem_voice_key="hi-IN-MadhurNeural",
+                        intro_voice_key="hi-IN-MadhurNeural",
+                        soundscape_id="none",
+                        add_ambient=False,
+                        studio_profile=poem_prof,
+                        content_mode="poem",
+                    )
+                )
+            self.assertEqual(seen_profiles[0][0], "story")
+            self.assertGreater(float(seen_profiles[0][1]["speaking_rate"]), float(seen_profiles[1][1]["speaking_rate"]))
+            self.assertIn("0Hz · clean HD", dual_meta.get("badge_text", ""))
+            self.assertIn("[AUDIO] dual_voice=", buf.getvalue())
+
+        pyproj = (repo_root / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn("[tool.vercel.fastapi.static]", pyproj)
+        self.assertIn("cdn = true", pyproj)
+        main_src = (repo_root / "main.py").read_text(encoding="utf-8")
+        self.assertIn('app.mount("/static", StaticFiles(directory="static")', main_src)
+
 
 if __name__ == "__main__":
     unittest.main()
