@@ -15,7 +15,9 @@ from typing import Any, Tuple
 _SECRET_ENV_KEYS: Tuple[str, ...] = (
     "TOKEN_ENCRYPTION_KEY",
     "SETTINGS_ENCRYPTION_KEY",
+    "BYOK_ENCRYPTION_KEY",
     "SESSION_SECRET",
+    "AUTH_SESSION_SECRET",
     "META_APP_SECRET",
     "INSTAGRAM_APP_SECRET",
     "GOOGLE_CLIENT_SECRET",
@@ -27,6 +29,7 @@ _SECRET_ENV_KEYS: Tuple[str, ...] = (
     "WHATSAPP_WEBHOOK_SECRET",
     "WHATSAPP_CHANNEL_JID",
     "OWNER_ALLOWED_INSTAGRAM_IDS",
+    "OWNER_ALLOWED_IG_USERNAMES",
     "AZURE_SPEECH_KEY",
     "CARTESIA_API_KEY",
     "GEMINI_API_KEY",
@@ -61,7 +64,7 @@ def redact_sensitive_text(value: Any, *, max_len: int = 800) -> str:
         raw_val = (os.environ.get(env_key) or "").strip()
         if not raw_val:
             continue
-        if env_key == "OWNER_ALLOWED_INSTAGRAM_IDS":
+        if env_key in ("OWNER_ALLOWED_INSTAGRAM_IDS", "OWNER_ALLOWED_IG_USERNAMES"):
             for item in raw_val.split(","):
                 clean_item = item.strip().lstrip("@")
                 if len(clean_item) >= 4:

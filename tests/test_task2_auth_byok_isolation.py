@@ -256,12 +256,25 @@ class Task2AuthByokIsolationTests(unittest.TestCase):
             self.assertFalse(me_1.json()["is_owner"])
             self.assertIn("Cookie", me_1.headers.get("vary") or "")
 
-            # Dynamic OWNER_EMAILS recomputation without trusting cookie payload
+            # Dynamic OWNER_EMAILS & OWNER_ALLOWED_INSTAGRAM_IDS recomputation
             with patch.dict(os.environ, {"OWNER_EMAILS": "fan@example.com"}, clear=False):
                 me_2 = client.get("/api/auth/me")
                 self.assertTrue(me_2.json()["is_owner"])
             me_3 = client.get("/api/auth/me")
             self.assertFalse(me_3.json()["is_owner"])
+
+            with patch.dict(os.environ, {"OWNER_ALLOWED_INSTAGRAM_IDS": "178414009999"}, clear=False):
+                ig_owner_sess = {
+                    "verified": True,
+                    "is_local_fallback": False,
+                    "auth_type": "instagram",
+                    "profile_id": "owner_prof",
+                    "ig_user_id": "178414009999",
+                    "ig_username": "owner_ig_handle",
+                }
+                with patch("backend.routers.publish_oauth._resolve_creator_session", return_value=ig_owner_sess):
+                    me_ig = client.get("/api/auth/me")
+                    self.assertTrue(me_ig.json()["is_owner"])
 
             # Forged cookie with is_owner:true rejected cleanly
             forged_payload = _b64u(json.dumps({"uid": "g_sub_fan_1", "email": "owner@mehfil.example", "is_owner": True, "exp": now + 3600}).encode())
