@@ -411,7 +411,7 @@ def get_runtime_tts_config(*, force_refresh: bool = False) -> Dict[str, Any]:
     vault_secrets = _safe_decrypt_for_runtime((snap or {}).get("ciphertext") or "")
 
     # 1. Secrets
-    env_g = _env("GOOGLE_CLOUD_TTS_API_KEY")
+    env_g = _env("GOOGLE_CLOUD_TTS_API_KEY") or _env("GOOGLE_TTS_API_KEY")
     v_g = vault_secrets.get("google_api_key", "")
     g_key = v_g or env_g
     g_src = "vault" if v_g else ("env" if env_g else "none")

@@ -6115,6 +6115,7 @@ function setContentFormatMode(mode, { persist = true } = {}) {
 window.setContentFormatMode = setContentFormatMode;
 
 let _mehfilEngineMode = "manual";
+let _studioCatalogFetchSeq = 0;
 let _mehfilStudioCatalog = {
   voices: [],
   favorite_voices: [],
@@ -6123,6 +6124,8 @@ let _mehfilStudioCatalog = {
   can_use_auto_mode: false,
   key_source: "none",
   auto_ready: false,
+  is_owner: false,
+  authenticated: false,
   loaded: false,
 };
 let _mehfilStudioVoiceId = (() => {
@@ -6235,12 +6238,12 @@ function renderStudioGenderFilterCounts() {
 }
 
 function canCallerUseStudioAuto() {
-  const isOwner = Boolean(window.MehfilAuthState?.isOwner);
-  if (isOwner) return true;
   if (_mehfilStudioCatalog.loaded) {
     return Boolean(_mehfilStudioCatalog.can_use_auto_mode);
   }
-  return Boolean(window.MehfilAuthState?.byok_configured);
+  const st = window.MehfilAuthState;
+  if (!st || !st.authenticated) return false;
+  return Boolean(st.byok_configured || st.isOwner);
 }
 
 function syncStudioFavoriteButtonState() {
@@ -6609,25 +6612,52 @@ function syncEngineModeUI() {
     manualBtn.tabIndex = isM ? 0 : -1;
     manualBtn.classList.toggle("is-active", isM);
   }
+  const _setUnlockVisible = (el, visible) => {
+    if (!el) return;
+    el.hidden = !visible;
+    el.classList.toggle("hidden", !visible);
+  };
+  const authResolved = Boolean(window.MehfilAuthState || _mehfilStudioCatalog.loaded);
+  const isAuthenticated = Boolean(window.MehfilAuthState?.authenticated || _mehfilStudioCatalog.authenticated);
+  const isOwner = Boolean(window.MehfilAuthState?.isOwner || _mehfilStudioCatalog.is_owner);
+  const googleOn = Boolean(window.MehfilAuthState?.google_signin_enabled);
+
   if (ownerHint) {
-    ownerHint.textContent = window.MehfilAuthState?.isOwner
+    ownerHint.textContent = isOwner
       ? "Owner"
       : (_mehfilStudioCatalog.key_source === "user_byok" ? "BYOK" : "Owner / BYOK");
     ownerHint.classList.toggle("hidden", canAuto);
   }
   if (unlockBanner) {
-    const showUnlock = !canAuto;
-    unlockBanner.classList.toggle("hidden", !showUnlock);
-    if (showUnlock) {
-      const signedIn = Boolean(window.MehfilAuthState?.authenticated);
-      const googleOn = Boolean(window.MehfilAuthState?.google_signin_enabled);
+    if (canAuto || !authResolved) {
+      // State 1 (unlocked) or pre-auth boot: keep unlock banner completely hidden
+      _setUnlockVisible(unlockBanner, false);
+      _setUnlockVisible(unlockSignInBtn, false);
+      _setUnlockVisible(unlockByokBtn, false);
+    } else if (isOwner) {
+      // State 2: Signed-in Owner with zero cloud keys configured yet
+      _setUnlockVisible(unlockBanner, true);
       if (unlockText) {
-        unlockText.textContent = signedIn
-          ? "Free Edge-TTS active. Add your own Google Chirp 3: HD or Azure Speech key to unlock Studio AI Auto."
-          : "Free Edge-TTS active. Sign in with Google & add your own Chirp 3: HD / Azure key to unlock Studio AI Auto.";
+        unlockText.textContent = "Owner signed in — add GOOGLE_TTS_API_KEY or AZURE_SPEECH_KEY in Vercel env (or Owner Settings) to enable Studio AI Auto.";
       }
-      if (unlockSignInBtn) unlockSignInBtn.classList.toggle("hidden", signedIn || !googleOn);
-      if (unlockByokBtn) unlockByokBtn.classList.toggle("hidden", !signedIn);
+      _setUnlockVisible(unlockSignInBtn, false);
+      _setUnlockVisible(unlockByokBtn, false);
+    } else if (isAuthenticated) {
+      // State 3: Regular signed-in user without BYOK keys
+      _setUnlockVisible(unlockBanner, true);
+      if (unlockText) {
+        unlockText.textContent = "Signed in — add your free Google Chirp 3: HD or Azure F0 key to unlock Studio AI Auto.";
+      }
+      _setUnlockVisible(unlockSignInBtn, false);
+      _setUnlockVisible(unlockByokBtn, true);
+    } else {
+      // State 4: Anonymous visitor
+      _setUnlockVisible(unlockBanner, true);
+      if (unlockText) {
+        unlockText.textContent = "Free Edge-TTS active. Sign in with Google & add your own Chirp 3: HD / Azure key to unlock Studio AI Auto.";
+      }
+      _setUnlockVisible(unlockSignInBtn, googleOn);
+      _setUnlockVisible(unlockByokBtn, false);
     }
   }
   if (studioSec) studioSec.classList.toggle("hidden", effMode !== "auto");
@@ -6662,8 +6692,10 @@ function setEngineMode(mode, { persist = true, silent = false } = {}) {
 window.setEngineMode = setEngineMode;
 
 async function loadStudioVoicesCatalog({ preserveChoice = true } = {}) {
+  const reqSeq = ++_studioCatalogFetchSeq;
   try {
     const res = await fetch("/api/studio/voices", { credentials: "same-origin", cache: "no-store" });
+    if (reqSeq !== _studioCatalogFetchSeq) return;
     if (!res.ok) {
       _mehfilStudioCatalog = { ..._mehfilStudioCatalog, can_use_auto_mode: false, key_source: "none", loaded: true };
       _mehfilEngineMode = "manual";
@@ -6671,6 +6703,7 @@ async function loadStudioVoicesCatalog({ preserveChoice = true } = {}) {
       return;
     }
     const data = await res.json().catch(() => ({}));
+    if (reqSeq !== _studioCatalogFetchSeq) return;
     if (!data || !Array.isArray(data.voices)) {
       _mehfilStudioCatalog = { ..._mehfilStudioCatalog, can_use_auto_mode: false, key_source: "none", loaded: true };
       _mehfilEngineMode = "manual";
@@ -6684,9 +6717,11 @@ async function loadStudioVoicesCatalog({ preserveChoice = true } = {}) {
       can_use_auto_mode: Boolean(data.can_use_auto_mode),
       key_source: String(data.key_source || "none"),
       auto_ready: Boolean(data.auto_ready),
+      is_owner: Boolean(data.is_owner),
+      authenticated: Boolean(data.authenticated),
       loaded: true,
     };
-    const canAutoNow = Boolean(data.can_use_auto_mode || window.MehfilAuthState?.isOwner);
+    const canAutoNow = Boolean(data.can_use_auto_mode);
     const serverFavs = Array.isArray(data.favorite_voices) ? data.favorite_voices.map((x) => String(x || "").trim()).filter(Boolean) : [];
     _mehfilStudioFavorites = canAutoNow ? serverFavs : [];
     _mehfilStudioCatalog.favorite_voices = [..._mehfilStudioFavorites];
@@ -6708,8 +6743,11 @@ async function loadStudioVoicesCatalog({ preserveChoice = true } = {}) {
     populateStudioVoiceSelect();
     syncEngineModeUI();
   } catch {
-    _mehfilEngineMode = "manual";
-    syncEngineModeUI();
+    if (reqSeq === _studioCatalogFetchSeq) {
+      _mehfilStudioCatalog = { ..._mehfilStudioCatalog, can_use_auto_mode: false, key_source: "none", loaded: true };
+      _mehfilEngineMode = "manual";
+      syncEngineModeUI();
+    }
   }
 }
 window.loadStudioVoicesCatalog = loadStudioVoicesCatalog;

@@ -1185,6 +1185,8 @@ async def api_get_studio_voices(request: Request):
     return JSONResponse(
         {
             "success": True,
+            "authenticated": bool(actor.is_authenticated or caller_is_owner),
+            "is_owner": bool(caller_is_owner),
             "voices": list_studio_voices_catalog(),
             "favorite_voices": list(favorite_voices),
             "chirp_available": bool(avail.get("chirp_available")),
@@ -1195,7 +1197,7 @@ async def api_get_studio_voices(request: Request):
                 avail.get("can_use_auto_mode") and (avail.get("chirp_available") or avail.get("azure_available"))
             ),
         },
-        headers=NO_STORE_HEADERS,
+        headers={**NO_STORE_HEADERS, "Vary": "Cookie"},
     )
 
 

@@ -62,7 +62,12 @@ def _resolve_owner_cloud_secret(norm_engine: str) -> Optional[Tuple[str, str]]:
 
     cfg = get_runtime_tts_config()
     if norm_engine == "google-chirp3-hd":
-        key = str(cfg.get("google_api_key") or os.environ.get("GOOGLE_TTS_API_KEY") or "").strip()
+        key = str(
+            cfg.get("google_api_key")
+            or os.environ.get("GOOGLE_TTS_API_KEY")
+            or os.environ.get("GOOGLE_CLOUD_TTS_API_KEY")
+            or ""
+        ).strip()
         if not key:
             try:
                 import backend.tts_engine as _te
@@ -160,9 +165,10 @@ def resolve_studio_availability_for_actor(actor: ActorContext) -> Dict[str, Any]
             is_provider_configured("azure")
             or (resolve_tts_credentials(actor, "azure-f0") is not None)
         )
+        can_auto = bool(ch_ok or az_ok)
         return {
-            "can_use_auto_mode": True,
-            "key_source": "owner",
+            "can_use_auto_mode": can_auto,
+            "key_source": "owner" if can_auto else "none",
             "chirp_available": ch_ok,
             "azure_available": az_ok,
         }

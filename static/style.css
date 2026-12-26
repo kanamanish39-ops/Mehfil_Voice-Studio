@@ -3905,6 +3905,19 @@ header [hidden],
   outline-offset: 2px;
 }
 
+#autoModeUnlockBanner[hidden],
+#autoModeUnlockBanner.hidden,
+.auto-unlock-banner[hidden],
+.auto-unlock-banner.hidden,
+.byok-unlock-banner[hidden],
+.byok-unlock-banner.hidden,
+#autoUnlockSignInBtn[hidden],
+#autoUnlockSignInBtn.hidden,
+#autoUnlockByokBtn[hidden],
+#autoUnlockByokBtn.hidden {
+  display: none !important;
+}
+
 .byok-unlock-banner {
   display: flex;
   flex-direction: column;

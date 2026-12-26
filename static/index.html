@@ -24,7 +24,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=27.3">
+  <link rel="stylesheet" href="/static/style.css?v=27.4">
 </head>
 <body data-engine-mode="manual" class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -465,11 +465,11 @@
           </div>
         </div>
 
-        <div id="autoModeUnlockBanner" class="byok-unlock-banner hidden" role="status" aria-live="polite">
+        <div id="autoModeUnlockBanner" hidden class="byok-unlock-banner auto-unlock-banner hidden" role="status" aria-live="polite">
           <span id="autoModeUnlockText" class="text-[11px] leading-snug">Free Edge-TTS active. Sign in with Google &amp; add your own Chirp 3: HD / Azure key to unlock Studio AI Auto.</span>
           <div class="flex items-center gap-1.5 flex-wrap">
-            <button type="button" id="autoUnlockSignInBtn" class="hidden owner-trainer-secondary">Sign in with Google</button>
-            <button type="button" id="autoUnlockByokBtn" class="hidden owner-trainer-primary inline-flex items-center gap-1.5">
+            <button type="button" id="autoUnlockSignInBtn" hidden class="hidden owner-trainer-secondary">Sign in with Google</button>
+            <button type="button" id="autoUnlockByokBtn" hidden class="hidden owner-trainer-primary inline-flex items-center gap-1.5">
               <svg class="byok-key-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="7.5" cy="15.5" r="4.5"/>
                 <path d="m11 12 9.5-9.5"/>
@@ -1866,7 +1866,7 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=27.3"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=27.4"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>

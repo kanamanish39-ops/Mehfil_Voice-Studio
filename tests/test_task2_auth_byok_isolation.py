@@ -816,6 +816,140 @@ class Task2AuthByokIsolationTests(unittest.TestCase):
                 if "?key=" in line_txt and "never" not in line_txt.lower():
                     self.fail(f"Found forbidden ?key= URL in {p}:{lineno}: {line_txt.strip()}")
 
+    def test_05_google_owner_auto_mode_unlock_no_store_and_4state_banner(self):
+        """Phase 1-3: Google-signed-in Owner with GOOGLE_TTS_API_KEY unlocks Auto mode without BYOK; zero-key Owner gets State 2; banner CSS [hidden] enforced."""
+        import backend.services.owner_settings_vault as osv
+
+        self._clear_rate_buckets()
+        rsa_ctx = _generate_rsa_pair_and_jwk("kid-owner-unlock")
+        wav_bytes = _tiny_wav_bytes(320, 24000)
+        google_keys_used: list[str] = []
+
+        class _OwnerAutoHttp:
+            def __init__(self, *a, **kw):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def post(self, url, headers=None, json=None, content=None, **kw):
+                if "texttospeech.googleapis.com" in url:
+                    google_keys_used.append(str((headers or {}).get("X-Goog-Api-Key") or ""))
+                    return type(
+                        "_GR",
+                        (),
+                        {
+                            "status_code": 200,
+                            "json": lambda s=None: {"audioContent": base64.b64encode(wav_bytes).decode("ascii")},
+                            "text": "OK",
+                        },
+                    )()
+                raise AssertionError(f"Unexpected URL: {url}")
+
+        base_env = {
+            "GOOGLE_OAUTH_CLIENT_ID": self.client_id,
+            "AUTH_SESSION_SECRET": self.session_secret,
+            "BYOK_ENCRYPTION_KEY": self.byok_key_b64,
+            "OWNER_EMAILS": "owner@mehfil.example",
+            "GOOGLE_TTS_API_KEY": "OWNER_GOOGLE_KEY_9911",
+            "GOOGLE_CLOUD_TTS_API_KEY": "",
+            "AZURE_SPEECH_KEY": "",
+            "CARTESIA_API_KEY": "",
+            "VERCEL": "1",
+        }
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, base_env, clear=False), ExitStack() as stack:
+            out_dir = Path(td) / "out"
+            out_dir.mkdir()
+            self.quota_guard.reset_memory_quota_cache()
+            osv.invalidate_runtime_settings_cache()
+            stack.enter_context(patch.object(osv, "_LOCAL_VAULT_PATH", Path(td) / "owner_vault_empty.json"))
+            stack.enter_context(patch.object(self.quota_guard, "DATA_DIR", Path(td)))
+            stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
+            stack.enter_context(patch.object(self.studio_favs, "_FAV_LOCAL_PATH", Path(td) / "owner_fav.json"))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_get_bytes", return_value=None))
+            stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_put_bytes", return_value={"key": "k"}))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_merged_lexicon_sync", return_value=[]))
+            stack.enter_context(patch.object(self.app_main, "_get_caller_custom_voices_sync", return_value=[]))
+            stack.enter_context(patch("httpx.AsyncClient", _OwnerAutoHttp))
+            stack.enter_context(patch.object(self.tts_engine.httpx, "AsyncClient", _OwnerAutoHttp))
+            stack.enter_context(patch("backend.quota_guard.record_usage", return_value=10))
+            stack.enter_context(patch("backend.pacing_presets.record_auto_studio_cadence", return_value=None))
+
+            c_owner = TestClient(self.app_main.app, base_url="https://localhost")
+            c_member = TestClient(self.app_main.app, base_url="https://localhost")
+            csrf_hdrs = {"X-Requested-With": "XMLHttpRequest", "Origin": "https://localhost"}
+
+            self.assertEqual(self._google_signin(c_owner, rsa_ctx, email="owner@mehfil.example", sub="sub_owner_u1", name="Owner").status_code, 200)
+            self.assertEqual(self._google_signin(c_member, rsa_ctx, email="member@example.com", sub="sub_mem_u1", name="Member").status_code, 200)
+
+            r_me = c_owner.get("/api/auth/me").json()
+            self.assertTrue(r_me["authenticated"])
+            self.assertTrue(r_me["is_owner"])
+            self.assertEqual(r_me["auth_source"], "google")
+            self.assertFalse(r_me["byok_configured"])
+
+            # Owner with GOOGLE_TTS_API_KEY unlocks Auto without any BYOK keys & sends no-store + Vary: Cookie
+            r_sv = c_owner.get("/api/studio/voices")
+            self.assertEqual(r_sv.status_code, 200, r_sv.text)
+            self.assertIn("no-store", r_sv.headers.get("cache-control", "").lower())
+            self.assertIn("cookie", r_sv.headers.get("vary", "").lower())
+            sv_body = r_sv.json()
+            self.assertTrue(sv_body["can_use_auto_mode"])
+            self.assertTrue(sv_body["chirp_available"])
+            self.assertTrue(sv_body["is_owner"])
+            self.assertTrue(sv_body["authenticated"])
+            self.assertEqual(sv_body["key_source"], "owner")
+
+            # Auto recitation works cleanly using GOOGLE_TTS_API_KEY without BYOK
+            r_rec = c_owner.post(
+                "/api/recite",
+                json={"script": "ख़ामोशी की बात", "engine_mode": "auto", "soundscape_id": "none", "add_ambient": False},
+                headers=csrf_hdrs,
+            )
+            self.assertEqual(r_rec.status_code, 200, r_rec.text)
+            self.assertEqual(google_keys_used[-1], "OWNER_GOOGLE_KEY_9911")
+
+            # Non-owner member still blocked from Auto/Owner env keys
+            sv_mem = c_member.get("/api/studio/voices").json()
+            self.assertFalse(sv_mem["can_use_auto_mode"])
+            self.assertFalse(sv_mem["is_owner"])
+            self.assertEqual(sv_mem["key_source"], "none")
+            self.assertEqual(
+                c_member.post("/api/recite", json={"script": "दिल की बात", "engine_mode": "auto"}, headers=csrf_hdrs).status_code,
+                403,
+            )
+
+            # Owner with 0 cloud keys configured gets can_use_auto_mode=False, is_owner=True (State 2)
+            with patch.dict(os.environ, {"GOOGLE_TTS_API_KEY": "", "GOOGLE_CLOUD_TTS_API_KEY": "", "AZURE_SPEECH_KEY": ""}, clear=False):
+                osv.invalidate_runtime_settings_cache()
+                sv_zero = c_owner.get("/api/studio/voices").json()
+                self.assertTrue(sv_zero["is_owner"])
+                self.assertTrue(sv_zero["authenticated"])
+                self.assertFalse(sv_zero["can_use_auto_mode"])
+                self.assertFalse(sv_zero["chirp_available"])
+                self.assertEqual(sv_zero["key_source"], "none")
+
+        # Static CSS/HTML/JS assertions for [hidden] & 4-state unlock banner
+        css_text = (ROOT_DIR / "static" / "style.css").read_text(encoding="utf-8")
+        html_text = (ROOT_DIR / "static" / "index.html").read_text(encoding="utf-8")
+        app_js = (ROOT_DIR / "static" / "app.js").read_text(encoding="utf-8")
+
+        self.assertIn("#autoModeUnlockBanner[hidden]", css_text)
+        self.assertIn(".byok-unlock-banner[hidden]", css_text)
+        self.assertIn(".auto-unlock-banner[hidden]", css_text)
+        self.assertIn("Owner signed in — add GOOGLE_TTS_API_KEY or AZURE_SPEECH_KEY", app_js)
+        self.assertIn("Signed in — add your free Google Chirp 3: HD or Azure F0 key", app_js)
+        self.assertIn("_setUnlockVisible(unlockSignInBtn, false)", app_js)
+        self.assertIn('cache: "no-store"', app_js)
+        self.assertRegex(html_text, r'<div[^>]+id="autoModeUnlockBanner"[^>]+hidden')
+        self.assertRegex(html_text, r'<button[^>]+id="autoUnlockSignInBtn"[^>]+hidden')
+
 
 if __name__ == "__main__":
     unittest.main()
