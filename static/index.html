@@ -24,7 +24,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=27.1">
+  <link rel="stylesheet" href="/static/style.css?v=27.2">
 </head>
 <body data-engine-mode="manual" class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -108,9 +108,26 @@
           <span data-i18n="navSaved" class="hidden md:inline">Saved</span>
         </button>
 
+        <div id="userAccountBar" class="user-account-bar">
+          <div id="googleSignInBtn" class="google-signin-wrap hidden"></div>
+          <button type="button" id="googleSignInFallbackBtn" class="hidden header-clear-btn user-signin-fallback-btn"
+            title="Sign in with Google to use your own Studio AI keys">
+            <span>Sign in</span>
+          </button>
+          <span id="userBadge" class="hidden user-account-badge" title="Signed-in account"></span>
+          <button type="button" id="openByokVaultBtn" class="hidden header-clear-btn user-keys-btn"
+            title="Manage encrypted Studio AI keys (Google Chirp 3: HD / Azure F0)">
+            <span>🔑 Studio Keys</span>
+          </button>
+          <button type="button" id="userSignOutBtn" class="hidden header-clear-btn user-signout-btn"
+            title="Sign out cleanly">
+            <span>Sign out</span>
+          </button>
+        </div>
+
         <a id="headerAuthBtn" href="/api/auth/instagram/login" title="Sign in with Instagram"
           class="hidden sm:inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-xl border border-[#C49B63] bg-[#FFFDF8]/85 hover:bg-[#FAF1DF] text-[#2B1B11] font-mono text-[11px] font-semibold transition whitespace-nowrap shrink-0">
-          <span id="headerAuthLabel">Sign in</span>
+          <span id="headerAuthLabel">IG</span>
         </a>
 
         <div class="header-publish-pair">
@@ -456,6 +473,14 @@
               onclick="setEngineMode('manual')" class="mehfil-seg-btn flex-1 is-active">
               <span>Manual</span><span class="text-[10px] opacity-85 ml-1">· Edge-TTS</span>
             </button>
+          </div>
+        </div>
+
+        <div id="autoModeUnlockBanner" class="byok-unlock-banner hidden" role="status" aria-live="polite">
+          <span id="autoModeUnlockText" class="text-[11px] font-mono leading-snug">Free Edge-TTS active. Sign in with Google &amp; add your own Chirp 3: HD / Azure key to unlock Studio AI Auto.</span>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" id="autoUnlockSignInBtn" class="hidden owner-trainer-secondary">Sign in with Google</button>
+            <button type="button" id="autoUnlockByokBtn" class="hidden owner-trainer-primary">🔑 Add Studio Keys</button>
           </div>
         </div>
 
@@ -1761,14 +1786,95 @@
     </div>
   </dialog>
 
+  <!-- BYOK Studio AI Keys Vault Modal (Per-User AES-256-GCM R2 Storage) -->
+  <dialog id="byokVaultDialog" closedby="any" aria-labelledby="byokVaultTitle"
+    class="owner-trainer-dialog byok-vault-dialog m-auto w-[calc(100%-1.25rem)] max-w-lg rounded-2xl p-0 shadow-2xl">
+    <div class="owner-trainer-card p-4 sm:p-5 space-y-3.5 max-h-[88dvh] overflow-y-auto custom-scrollbar">
+      <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-hairline)]">
+        <div class="min-w-0">
+          <h2 id="byokVaultTitle" class="poetry-font text-base sm:text-lg font-bold text-[var(--studio-highlight)]">
+            Studio AI Keys (BYOK Vault)
+          </h2>
+          <p class="text-[11px] font-mono text-[var(--studio-muted)] mt-0.5 leading-snug">
+            Encrypted with AES-256-GCM in your private cloud vault. Keys are never echoed back or shared across accounts.
+          </p>
+        </div>
+        <button type="button" id="byokVaultCloseBtn" aria-label="Close Studio Keys dialog"
+          class="min-h-[44px] min-w-[44px] rounded-xl owner-trainer-secondary flex items-center justify-center shrink-0">✕</button>
+      </div>
+
+      <form id="byokVaultForm" method="post" class="space-y-3.5" novalidate>
+        <section class="owner-trainer-step-card space-y-2" aria-labelledby="byokGoogleHeading">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <h3 id="byokGoogleHeading" class="text-xs font-mono font-bold text-[var(--studio-text)]">Google Cloud TTS (Chirp 3: HD)</h3>
+            <span id="byokGoogleStatusBadge" class="owner-set-chip">Not set</span>
+          </div>
+          <div class="space-y-1">
+            <label for="byokGoogleKeyInput" class="block text-[11px] font-mono font-bold">Google Cloud TTS API Key</label>
+            <div class="flex items-center gap-1.5">
+              <input type="password" id="byokGoogleKeyInput" name="google_api_key"
+                autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done"
+                maxlength="512" placeholder="Paste Google Cloud TTS API key"
+                class="owner-trainer-input byok-key-input flex-1 min-w-0 px-3 py-2 rounded-xl text-xs font-mono outline-none">
+              <button type="button" id="byokGoogleRevealBtn" aria-pressed="false" aria-label="Show Google API key"
+                class="owner-trainer-secondary shrink-0">Show</button>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <button type="button" id="byokGoogleTestBtn" class="owner-trainer-secondary">Test Key (0 chars)</button>
+            <button type="button" id="byokGoogleSaveBtn" class="owner-trainer-primary">Save Encrypted</button>
+            <button type="button" id="byokGoogleRemoveBtn" class="hidden owner-trainer-secondary byok-remove-btn">Remove</button>
+          </div>
+        </section>
+
+        <section class="owner-trainer-step-card space-y-2" aria-labelledby="byokAzureHeading">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <h3 id="byokAzureHeading" class="text-xs font-mono font-bold text-[var(--studio-text)]">Microsoft Azure Speech (Azure F0)</h3>
+            <span id="byokAzureStatusBadge" class="owner-set-chip">Not set</span>
+          </div>
+          <div class="space-y-1">
+            <label for="byokAzureRegionSelect" class="block text-[11px] font-mono font-bold">Azure Speech Region</label>
+            <select id="byokAzureRegionSelect" name="azure_region"
+              class="owner-trainer-input w-full px-3 py-2 rounded-xl text-xs font-mono outline-none">
+              <option value="centralindia">centralindia</option>
+              <option value="southindia">southindia</option>
+              <option value="eastus">eastus</option>
+              <option value="westeurope">westeurope</option>
+              <option value="southeastasia">southeastasia</option>
+            </select>
+          </div>
+          <div class="space-y-1">
+            <label for="byokAzureKeyInput" class="block text-[11px] font-mono font-bold">Azure Subscription Key</label>
+            <div class="flex items-center gap-1.5">
+              <input type="password" id="byokAzureKeyInput" name="azure_api_key"
+                autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done"
+                maxlength="512" placeholder="Paste Azure Speech key"
+                class="owner-trainer-input byok-key-input flex-1 min-w-0 px-3 py-2 rounded-xl text-xs font-mono outline-none">
+              <button type="button" id="byokAzureRevealBtn" aria-pressed="false" aria-label="Show Azure Speech key"
+                class="owner-trainer-secondary shrink-0">Show</button>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <button type="button" id="byokAzureTestBtn" class="owner-trainer-secondary">Test Key (0 chars)</button>
+            <button type="button" id="byokAzureSaveBtn" class="owner-trainer-primary">Save Encrypted</button>
+            <button type="button" id="byokAzureRemoveBtn" class="hidden owner-trainer-secondary byok-remove-btn">Remove</button>
+          </div>
+        </section>
+
+        <p id="byokVaultStatusMsg" role="status" aria-live="polite"
+          class="hidden text-[11px] font-mono px-2.5 py-2 rounded-lg owner-trainer-status"></p>
+      </form>
+    </div>
+  </dialog>
+
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=27.1"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=27.2"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
   <script defer src="/static/editor_keyboard_ime.js?v=5.9"></script>
   <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.9"></script>
-  <script defer fetchpriority="low" src="/static/publish_ui.js?v=5.3"></script>
+  <script defer fetchpriority="low" src="/static/publish_ui.js?v=5.4"></script>
 </body>
 </html>

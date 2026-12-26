@@ -207,3 +207,118 @@ def toggle_owner_favorite_voice(voice_id: str) -> Dict[str, Any]:
             "favorite_voices": list(next_list),
             "r2_persisted": r2_persisted,
         }
+
+
+# ---------------------------------------------------------------------------
+# Per-User Namespaced Studio Favorites (`users/<uid_hash>/favorite_voices.json`)
+# Strictly isolated from `studio/owner_favorite_voices.json`.
+# ---------------------------------------------------------------------------
+
+_USER_FAV_LOCK = threading.RLock()
+
+
+def user_favorites_r2_key(uid_hash: str) -> str:
+    clean_hash = str(uid_hash or "").strip().lower()
+    if not clean_hash:
+        raise ValueError("uid_hash is required")
+    return f"users/{clean_hash}/favorite_voices.json"
+
+
+def _user_fav_local_path(uid_hash: str) -> Path:
+    base_dir = Path(os.getenv("TMPDIR") or "/tmp") / "mehfil_user_favorites" if IS_READONLY_FS else (DATA_DIR / "user_favorites")
+    return base_dir / f"{uid_hash}.json"
+
+
+def load_user_favorite_voices(uid_hash: str) -> List[str]:
+    clean_hash = str(uid_hash or "").strip().lower()
+    if not clean_hash:
+        return []
+    r2_key = user_favorites_r2_key(clean_hash)
+    with _USER_FAV_LOCK:
+        try:
+            from backend.services.r2_storage import download_media_bytes_by_key, is_r2_configured
+
+            if is_r2_configured():
+                try:
+                    raw_bytes = download_media_bytes_by_key(r2_key, timeout=(1.5, 2.8))
+                    doc = json.loads(raw_bytes.decode("utf-8")) if raw_bytes else {}
+                    if isinstance(doc, dict):
+                        return _sanitize_favorite_list(doc.get("favorite_voices"))
+                except FileNotFoundError:
+                    return []
+        except Exception as exc:
+            _log.warning("R2 user favorites read skipped: %s", redact_sensitive_text(exc))
+
+        loc_p = _user_fav_local_path(clean_hash)
+        try:
+            if loc_p.is_file():
+                doc = json.loads(loc_p.read_text(encoding="utf-8"))
+                if isinstance(doc, dict):
+                    return _sanitize_favorite_list(doc.get("favorite_voices"))
+        except Exception:
+            pass
+    return []
+
+
+def toggle_user_favorite_voice(uid_hash: str, voice_id: str) -> Dict[str, Any]:
+    clean_hash = str(uid_hash or "").strip().lower()
+    if not clean_hash:
+        raise ValueError("uid_hash is required")
+    clean_id = str(voice_id or "").strip()
+    if not is_valid_concrete_studio_voice_id(clean_id):
+        raise ValueError(
+            f"Invalid studio voice_id '{clean_id}'. Choose a verified Chirp 3: HD or Azure F0 voice (not Smart Auto)."
+        )
+
+    r2_key = user_favorites_r2_key(clean_hash)
+    vercel_runtime = _is_vercel_runtime()
+    with _USER_FAV_LOCK:
+        cur = load_user_favorite_voices(clean_hash)
+        if clean_id in cur:
+            next_list = [v for v in cur if v != clean_id]
+            is_fav = False
+        else:
+            next_list = list(cur) + [clean_id]
+            if len(next_list) > MAX_STUDIO_FAVORITES:
+                next_list = next_list[-MAX_STUDIO_FAVORITES:]
+            is_fav = True
+
+        payload = {
+            "version": 1,
+            "updated_at": time.time(),
+            "favorite_voices": next_list,
+        }
+        raw_bytes = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+
+        r2_persisted = False
+        try:
+            from backend.services.r2_storage import is_r2_configured, upload_media_bytes
+
+            if is_r2_configured():
+                put_res = upload_media_bytes(raw_bytes, key=r2_key, content_type="application/json")
+                if isinstance(put_res, dict) and put_res.get("storage_provider") == "local_exports":
+                    raise RuntimeError("R2 user favorites upload fell back to local_exports.")
+                r2_persisted = True
+            elif vercel_runtime:
+                raise R2PersistenceError("R2 persistence failed: Cloudflare R2 environment variables are not configured.")
+        except R2PersistenceError:
+            raise
+        except Exception as exc:
+            err_msg = redact_sensitive_text(exc)
+            if vercel_runtime:
+                raise R2PersistenceError(f"R2 persistence failed: {err_msg}") from exc
+            _log.warning("R2 user favorites save failed: %s", err_msg)
+
+        loc_p = _user_fav_local_path(clean_hash)
+        try:
+            loc_p.parent.mkdir(parents=True, exist_ok=True)
+            loc_p.write_text(raw_bytes.decode("utf-8"), encoding="utf-8")
+        except Exception:
+            pass
+
+        return {
+            "voice_id": clean_id,
+            "is_favorite": is_fav,
+            "favorite_voices": list(next_list),
+            "r2_persisted": r2_persisted,
+        }

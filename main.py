@@ -69,9 +69,44 @@ def _is_locked_kavya_voice(voice_id: Optional[str]) -> bool:
     return raw in _LOCKED_KAVYA_VOICES
 
 
+def _creator_dict_from_google(g_sess: Dict[str, Any], *, is_owner: bool) -> Dict[str, Any]:
+    return {
+        "verified": True,
+        "is_local_fallback": False,
+        "auth_type": "google",
+        "profile_id": str(g_sess["uid"]),
+        "user_id": str(g_sess["uid"]),
+        "email": str(g_sess.get("email") or ""),
+        "full_name": str(g_sess.get("name") or ""),
+        "avatar_url": str(g_sess.get("picture") or ""),
+        "isOwner": bool(is_owner),
+    }
+
+
+def _filter_supported_kwargs(fn: Any, extra_kwargs: Dict[str, Any]) -> Dict[str, Any]:
+    import inspect
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return dict(extra_kwargs)
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return dict(extra_kwargs)
+    return {k: v for k, v in extra_kwargs.items() if k in params}
+
+
 async def _dep_require_studio_auth(request: Request) -> Dict[str, Any]:
-    """Enforce same-origin + authenticated creator (or local dev fallback) before body/query parsing."""
+    """Enforce same-origin + authenticated creator (IG/YT or Google Sign-In, or local dev fallback) before body/query parsing."""
     assert_same_origin(request)
+    from backend.services.user_auth import build_actor_context, verify_google_session_cookie
+
+    g_sess = verify_google_session_cookie(request)
+    if g_sess is not None:
+        ig_verified = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=False)
+        if ig_verified and not ig_verified.get("is_local_fallback"):
+            return ig_verified
+        actor = await asyncio.to_thread(build_actor_context, request, ig_session=None)
+        return _creator_dict_from_google(g_sess, is_owner=actor.is_owner)
+
     prod_enforced = is_production_auth_enforced()
     return await asyncio.to_thread(
         require_auth,
@@ -82,8 +117,30 @@ async def _dep_require_studio_auth(request: Request) -> Dict[str, Any]:
 
 
 async def _dep_require_owner(request: Request) -> Dict[str, Any]:
-    """Enforce same-origin + server-verified owner session before body parsing."""
+    """Enforce same-origin + server-verified owner session (IG/YT or OWNER_EMAILS Google Sign-In) before body parsing."""
     assert_same_origin(request)
+    from backend.services.user_auth import build_actor_context, verify_google_session_cookie
+
+    g_sess = verify_google_session_cookie(request)
+    if g_sess is not None:
+        ig_verified = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=False)
+        actor = await asyncio.to_thread(
+            build_actor_context,
+            request,
+            ig_session=ig_verified if (isinstance(ig_verified, dict) and not ig_verified.get("is_local_fallback")) else None,
+        )
+        if actor.is_owner:
+            return (
+                ig_verified
+                if (ig_verified and not ig_verified.get("is_local_fallback"))
+                else _creator_dict_from_google(g_sess, is_owner=True)
+            )
+        raise HTTPException(
+            status_code=403,
+            detail="This action is restricted to authorized Mehfil Studio Owners.",
+            headers=NO_STORE_HEADERS,
+        )
+
     return await asyncio.to_thread(require_owner, request)
 
 @asynccontextmanager
@@ -165,6 +222,7 @@ _FAVICON_SVG = (
 # Smart cache separation & baseline security headers
 _USER_SCOPED_API_PREFIXES = (
     "/api/auth/",
+    "/api/byok/",
     "/api/owner/",
     "/api/studio/",
     "/api/user/",
@@ -188,6 +246,7 @@ async def apply_cache_and_security_headers(request: Request, call_next):
     path = request.url.path
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
     response.headers.setdefault("Permissions-Policy", "microphone=(self)")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
 
@@ -678,10 +737,66 @@ async def api_preview_soundscape(
         filename=f"preview_{bgm_path.name}"
     )
 
+def _resolve_studio_actor_sync(
+    request: Request,
+    *,
+    creator: Optional[Dict[str, Any]] = None,
+    allow_local_owner_fallback: bool = True,
+):
+    """
+    Resolves `(actor, ig_sess, caller_is_owner)` cleanly across Google Sign-In,
+    Instagram/YouTube OAuth, and optional unauthenticated local dev fallback.
+    Whenever a verified Google Sign-In cookie is present, local dev fallback is
+    strictly disabled so signed-in non-owners cannot elevate on localhost.
+    """
+    from backend.services.auth_guard import is_owner_user
+    from backend.services.r2_storage import opaque_user_hash
+    from backend.services.user_auth import ActorContext, build_actor_context, verify_google_session_cookie
+
+    g_sess = verify_google_session_cookie(request)
+    use_fallback = bool(allow_local_owner_fallback and (g_sess is None) and (not is_production_auth_enforced()))
+    ig_sess = (
+        creator
+        if creator is not None
+        else get_session(request, allow_yt_session=True, allow_local_fallback=use_fallback)
+    )
+    ig_verified = (
+        ig_sess
+        if (isinstance(ig_sess, dict) and not ig_sess.get("is_local_fallback") and ig_sess.get("auth_type") != "google")
+        else None
+    )
+    actor = build_actor_context(request, ig_session=ig_verified)
+    caller_is_owner = bool(actor.is_owner or (ig_sess and is_owner_user(ig_sess)))
+    if caller_is_owner and not actor.is_owner:
+        eff_uid = str(
+            (ig_sess or {}).get("profile_id")
+            or (ig_sess or {}).get("user_id")
+            or actor.user_id
+            or "local_dev_owner"
+        )
+        actor = ActorContext(
+            is_authenticated=bool(actor.is_authenticated or (ig_sess and not ig_sess.get("is_local_fallback"))),
+            is_owner=True,
+            user_id=eff_uid,
+            uid_hash=actor.uid_hash or opaque_user_hash(eff_uid),
+            auth_source=actor.auth_source if actor.auth_source != "none" else "instagram",
+            email=actor.email,
+            name=actor.name,
+            picture=actor.picture,
+        )
+    return actor, ig_sess, caller_is_owner
+
+
 def _resolve_caller_uid_sync(request: Request, creator: Optional[Dict[str, Any]] = None) -> str:
     if creator and creator.get("profile_id"):
         return str(creator["profile_id"]).strip()
     try:
+        from backend.services.user_auth import verify_google_session_cookie
+
+        g_sess = verify_google_session_cookie(request)
+        if g_sess is not None:
+            ig_strict = get_session(request, allow_yt_session=True, allow_local_fallback=False)
+            return str((ig_strict or {}).get("profile_id") or g_sess.get("uid") or "").strip()
         sess = get_session(
             request,
             allow_yt_session=True,
@@ -810,56 +925,308 @@ async def api_get_voices(request: Request):
     }
 
 
+class GoogleSignInRequest(BaseModel):
+    credential: Optional[str] = Field(None, max_length=8192)
+    id_token: Optional[str] = Field(None, max_length=8192)
+
+
+class ByokTestRequest(BaseModel):
+    provider: str = Field(..., min_length=2, max_length=32)
+    api_key: Optional[str] = Field(None, max_length=512)
+    region: Optional[str] = Field(None, max_length=64)
+
+
+class ByokSaveRequest(BaseModel):
+    provider: str = Field(..., min_length=2, max_length=32)
+    api_key: str = Field(..., min_length=1, max_length=512)
+    region: Optional[str] = Field(None, max_length=64)
+
+
+@app.post("/api/auth/google")
+async def api_auth_google_signin(request: Request):
+    """Verifies a Google ID token strictly via RS256 JWKS and issues an HttpOnly HMAC session cookie."""
+    assert_same_origin(request)
+    from backend.services.rate_limit import check_ip_user_rate_limit
+    from backend.services.user_auth import (
+        AuthVerificationError,
+        SessionConfigError,
+        issue_user_session_token,
+        parse_owner_emails,
+        set_user_session_cookie,
+        verify_google_id_token,
+    )
+
+    sec_fetch = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if sec_fetch == "cross-site":
+        raise HTTPException(status_code=403, detail="Forbidden: cross-site request blocked.", headers=NO_STORE_HEADERS)
+
+    allowed, retry_after = check_ip_user_rate_limit(
+        request,
+        "auth_google",
+        max_requests=10,
+        window_seconds=60,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many sign-in attempts. Please wait a minute and try again.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
+    req = await parse_model_after_auth(request, GoogleSignInRequest)
+    raw_token = str(req.credential or req.id_token or "").strip()
+    if not raw_token:
+        raise HTTPException(status_code=400, detail="Google credential token is required.", headers=NO_STORE_HEADERS)
+
+    try:
+        identity = await asyncio.to_thread(verify_google_id_token, raw_token)
+        sess_token = await asyncio.to_thread(issue_user_session_token, identity)
+    except SessionConfigError as cfg_exc:
+        raise HTTPException(status_code=503, detail=redact_sensitive_text(cfg_exc), headers=NO_STORE_HEADERS)
+    except AuthVerificationError as auth_exc:
+        raise HTTPException(status_code=401, detail=redact_sensitive_text(auth_exc), headers=NO_STORE_HEADERS)
+
+    is_owner = bool(str(identity.get("email") or "").strip().lower() in parse_owner_emails())
+    resp = JSONResponse(
+        {
+            "success": True,
+            "authenticated": True,
+            "isOwner": is_owner,
+            "is_owner": is_owner,
+            "auth_source": "google",
+            "email": identity.get("email") or "",
+            "name": identity.get("name") or "",
+            "picture": identity.get("picture") or "",
+        },
+        headers=NO_STORE_HEADERS,
+    )
+    set_user_session_cookie(resp, request, sess_token)
+    return resp
+
+
+@app.get("/api/byok/status")
+async def api_byok_status(request: Request):
+    """Returns strictly masked per-user BYOK vault status (never plaintext keys)."""
+    from backend.services.byok_vault import ALLOWED_AZURE_SPEECH_REGIONS, get_byok_status
+
+    actor, _, _ = await asyncio.to_thread(
+        _resolve_studio_actor_sync,
+        request,
+        allow_local_owner_fallback=False,
+    )
+    if not actor.is_authenticated or not actor.user_id:
+        raise HTTPException(status_code=401, detail="Sign in required to view your Studio Keys.", headers=NO_STORE_HEADERS)
+
+    status = await asyncio.to_thread(get_byok_status, actor.user_id)
+    return JSONResponse(
+        {
+            "success": True,
+            "authenticated": True,
+            "byok": status,
+            "allowed_azure_regions": sorted(ALLOWED_AZURE_SPEECH_REGIONS),
+        },
+        headers=NO_STORE_HEADERS,
+    )
+
+
+@app.post("/api/byok/test")
+async def api_byok_test(request: Request):
+    """Verifies a user's Google Cloud TTS or Azure Speech BYOK key live at 0 billed characters."""
+    from backend.services.byok_vault import ByokConfigError, ByokValidationError, verify_byok_key_live
+    from backend.services.credential_resolver import scrub_secrets
+    from backend.services.rate_limit import check_ip_user_rate_limit
+    from backend.services.user_auth import require_csrf_same_origin
+
+    require_csrf_same_origin(request)
+    actor, _, _ = await asyncio.to_thread(
+        _resolve_studio_actor_sync,
+        request,
+        allow_local_owner_fallback=False,
+    )
+    if not actor.is_authenticated or not actor.user_id:
+        raise HTTPException(status_code=401, detail="Sign in required to verify Studio Keys.", headers=NO_STORE_HEADERS)
+
+    allowed, retry_after = check_ip_user_rate_limit(
+        request,
+        "byok_test",
+        user_id=actor.uid_hash,
+        max_requests=10,
+        window_seconds=60,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Rate limit reached for key verification. Please wait a minute.",
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
+    req = await parse_model_after_auth(request, ByokTestRequest)
+    try:
+        res = await verify_byok_key_live(
+            user_id=actor.user_id,
+            provider=req.provider,
+            candidate_key=req.api_key,
+            region=req.region,
+        )
+        return JSONResponse({"success": bool(res.get("valid")), **res}, headers=NO_STORE_HEADERS)
+    except ByokValidationError as ve:
+        raise HTTPException(
+            status_code=400,
+            detail=scrub_secrets(ve, [req.api_key or ""]),
+            headers=NO_STORE_HEADERS,
+        )
+    except ByokConfigError as ce:
+        raise HTTPException(
+            status_code=503,
+            detail=scrub_secrets(ce, [req.api_key or ""]),
+            headers=NO_STORE_HEADERS,
+        )
+
+
+@app.post("/api/byok/keys")
+async def api_byok_save_key(request: Request):
+    """Encrypts and persists the caller's own Studio AI key via AES-256-GCM in per-user R2 storage."""
+    from backend.services.byok_vault import ByokConfigError, ByokValidationError, save_user_byok_key
+    from backend.services.credential_resolver import scrub_secrets
+    from backend.services.user_auth import require_csrf_same_origin
+
+    require_csrf_same_origin(request)
+    actor, _, _ = await asyncio.to_thread(
+        _resolve_studio_actor_sync,
+        request,
+        allow_local_owner_fallback=False,
+    )
+    if not actor.is_authenticated or not actor.user_id:
+        raise HTTPException(status_code=401, detail="Sign in required to save Studio Keys.", headers=NO_STORE_HEADERS)
+
+    req = await parse_model_after_auth(request, ByokSaveRequest)
+    try:
+        res = await asyncio.to_thread(
+            save_user_byok_key,
+            actor.user_id,
+            provider=req.provider,
+            api_key=req.api_key,
+            region=req.region,
+        )
+        return JSONResponse(
+            {
+                "success": True,
+                "r2_persisted": bool(res.get("r2_persisted")),
+                "byok": res.get("status"),
+            },
+            headers=NO_STORE_HEADERS,
+        )
+    except ByokValidationError as ve:
+        raise HTTPException(
+            status_code=400,
+            detail=scrub_secrets(ve, [req.api_key]),
+            headers=NO_STORE_HEADERS,
+        )
+    except ByokConfigError as ce:
+        raise HTTPException(
+            status_code=503,
+            detail=scrub_secrets(ce, [req.api_key]),
+            headers=NO_STORE_HEADERS,
+        )
+
+
+@app.delete("/api/byok/keys/{provider}")
+async def api_byok_delete_key(request: Request, provider: str):
+    """Removes a saved BYOK provider key from the caller's isolated R2 vault."""
+    from backend.services.byok_vault import ByokConfigError, ByokValidationError, delete_user_byok_key
+    from backend.services.user_auth import require_csrf_same_origin
+
+    require_csrf_same_origin(request)
+    actor, _, _ = await asyncio.to_thread(
+        _resolve_studio_actor_sync,
+        request,
+        allow_local_owner_fallback=False,
+    )
+    if not actor.is_authenticated or not actor.user_id:
+        raise HTTPException(status_code=401, detail="Sign in required to manage Studio Keys.", headers=NO_STORE_HEADERS)
+
+    try:
+        res = await asyncio.to_thread(delete_user_byok_key, actor.user_id, provider=provider)
+        return JSONResponse(
+            {
+                "success": True,
+                "removed": bool(res.get("removed")),
+                "r2_persisted": bool(res.get("r2_persisted")),
+                "byok": res.get("status"),
+            },
+            headers=NO_STORE_HEADERS,
+        )
+    except ByokValidationError as ve:
+        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+    except ByokConfigError as ce:
+        raise HTTPException(status_code=503, detail=redact_sensitive_text(ce), headers=NO_STORE_HEADERS)
+
+
 @app.get("/api/studio/voices")
 async def api_get_studio_voices(request: Request):
-    """Returns the curated Auto-mode Studio AI voice catalog, Owner availability, and Owner saved favorites."""
-    from backend.quota_guard import is_provider_configured
-    from backend.services.auth_guard import is_owner_user
-    from backend.services.studio_favorites import load_owner_favorite_voices
+    """Returns curated Auto-mode Studio AI catalog, actor-scoped availability, and actor-scoped favorites."""
+    from backend.services.credential_resolver import resolve_studio_availability_for_actor
+    from backend.services.studio_favorites import load_owner_favorite_voices, load_user_favorite_voices
     from backend.voice_registry import list_studio_voices_catalog
 
-    sess = await asyncio.to_thread(
-        get_session,
+    actor, _, caller_is_owner = await asyncio.to_thread(
+        _resolve_studio_actor_sync,
         request,
-        allow_yt_session=True,
-        allow_local_fallback=not is_production_auth_enforced(),
+        allow_local_owner_fallback=True,
     )
-    caller_is_owner = bool(is_owner_user(sess))
+    avail = await asyncio.to_thread(resolve_studio_availability_for_actor, actor)
     if caller_is_owner:
-        chirp_available, azure_available, favorite_voices = await asyncio.gather(
-            asyncio.to_thread(is_provider_configured, "google"),
-            asyncio.to_thread(is_provider_configured, "azure"),
-            asyncio.to_thread(load_owner_favorite_voices),
-        )
+        favorite_voices = await asyncio.to_thread(load_owner_favorite_voices)
+    elif actor.is_authenticated and actor.uid_hash and avail.get("can_use_auto_mode"):
+        favorite_voices = await asyncio.to_thread(load_user_favorite_voices, actor.uid_hash)
     else:
-        chirp_available = False
-        azure_available = False
         favorite_voices = []
 
-    return {
-        "success": True,
-        "voices": list_studio_voices_catalog(),
-        "favorite_voices": list(favorite_voices) if caller_is_owner else [],
-        "chirp_available": bool(chirp_available),
-        "azure_available": bool(azure_available),
-        "can_use_auto_mode": caller_is_owner,
-        "auto_ready": bool(caller_is_owner and (chirp_available or azure_available)),
-    }
+    return JSONResponse(
+        {
+            "success": True,
+            "voices": list_studio_voices_catalog(),
+            "favorite_voices": list(favorite_voices),
+            "chirp_available": bool(avail.get("chirp_available")),
+            "azure_available": bool(avail.get("azure_available")),
+            "can_use_auto_mode": bool(avail.get("can_use_auto_mode")),
+            "key_source": str(avail.get("key_source") or "none"),
+            "auto_ready": bool(
+                avail.get("can_use_auto_mode") and (avail.get("chirp_available") or avail.get("azure_available"))
+            ),
+        },
+        headers=NO_STORE_HEADERS,
+    )
 
 
 @app.post("/api/studio/favorites/toggle")
-async def api_toggle_studio_favorite_voice(
-    request: Request,
-    owner: Dict[str, Any] = Depends(_dep_require_owner),
-):
-    """Owner-only endpoint to add/remove a Studio AI voice from R2-backed Saved Favorites."""
-    _ = owner
-    req = await parse_model_after_auth(request, StudioFavoriteToggleRequest)
+async def api_toggle_studio_favorite_voice(request: Request):
+    """Adds/removes a Studio AI voice in Owner's R2 store OR the caller's isolated per-user R2 store."""
     from backend.pronunciation_store import R2PersistenceError
-    from backend.services.studio_favorites import toggle_owner_favorite_voice
+    from backend.services.credential_resolver import resolve_studio_availability_for_actor
+    from backend.services.studio_favorites import toggle_owner_favorite_voice, toggle_user_favorite_voice
+    from backend.services.user_auth import require_csrf_same_origin
 
+    require_csrf_same_origin(request)
+    actor, _, caller_is_owner = await asyncio.to_thread(
+        _resolve_studio_actor_sync,
+        request,
+        allow_local_owner_fallback=True,
+    )
+    avail = await asyncio.to_thread(resolve_studio_availability_for_actor, actor)
+    if not (caller_is_owner or (actor.is_authenticated and actor.uid_hash and avail.get("can_use_auto_mode"))):
+        raise HTTPException(
+            status_code=403,
+            detail="Only authenticated Studio Owners or signed-in BYOK Studio users may manage saved favorites.",
+            headers=NO_STORE_HEADERS,
+        )
+
+    req = await parse_model_after_auth(request, StudioFavoriteToggleRequest)
     try:
-        res = await asyncio.to_thread(toggle_owner_favorite_voice, req.voice_id)
+        if caller_is_owner:
+            res = await asyncio.to_thread(toggle_owner_favorite_voice, req.voice_id)
+        else:
+            res = await asyncio.to_thread(toggle_user_favorite_voice, actor.uid_hash, req.voice_id)
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve), headers=NO_STORE_HEADERS)
     except R2PersistenceError as r2_exc:
@@ -1273,19 +1640,33 @@ async def _serve_cached_voice_preview(
             preview_kwargs["pitch_hz"] = safe_pitch_hz
         if safe_tempo is not None:
             preview_kwargs["tempo"] = safe_tempo
-        from backend.services.auth_guard import is_owner_user
-        _prev_sess = await asyncio.to_thread(
-            get_session,
+        actor_prev, _, prev_is_owner = await asyncio.to_thread(
+            _resolve_studio_actor_sync,
             request,
-            allow_yt_session=True,
-            allow_local_fallback=not is_production_auth_enforced(),
+            allow_local_owner_fallback=True,
         )
-        if is_owner_user(_prev_sess):
+        if prev_is_owner:
+            from backend.services.credential_resolver import resolve_tts_credentials
+
+            cg_prev, ca_prev = await asyncio.gather(
+                asyncio.to_thread(resolve_tts_credentials, actor_prev, "google-chirp3-hd"),
+                asyncio.to_thread(resolve_tts_credentials, actor_prev, "azure-f0"),
+            )
             preview_kwargs["allow_paid_fallback"] = True
+            preview_kwargs.update({
+                "google_api_key": cg_prev.api_key if cg_prev else None,
+                "azure_api_key": ca_prev.api_key if ca_prev else None,
+                "azure_region": ca_prev.region if ca_prev else None,
+                "allow_quota_debit": True,
+            })
         try:
-            preview_path = await generate_voice_preview(voice_id, **preview_kwargs)
+            preview_path = await generate_voice_preview(
+                voice_id,
+                **_filter_supported_kwargs(generate_voice_preview, preview_kwargs),
+            )
         except TypeError:
-            preview_kwargs.pop("allow_paid_fallback", None)
+            for opt_k in ("allow_paid_fallback", "google_api_key", "azure_api_key", "azure_region", "allow_quota_debit"):
+                preview_kwargs.pop(opt_k, None)
             preview_path = await generate_voice_preview(voice_id, **preview_kwargs)
         raw_bytes = preview_path.read_bytes()
         is_wav = str(preview_path).lower().endswith(".wav") or raw_bytes[:4] == b"RIFF"
@@ -1606,6 +1987,7 @@ async def _build_recitation_payload(
     poem_overrides_count: int = 0,
     harvest_stats: Optional[Dict[str, Any]] = None,
     r2_audio_cached: Optional[bool] = None,
+    key_source: str = "free",
 ) -> dict:
     ts_ms = int(time.time() * 1000)
     rt_token = ""
@@ -1657,6 +2039,7 @@ async def _build_recitation_payload(
         "tts_engine": resolved_engine,
         "engine_used": engine_used,
         "engine_mode_used": engine_mode_used,
+        "key_source": str(key_source or "free"),
         "chars_billed": chars_billed,
         "lexicon_hash": lexicon_hash,
         "pacing_preset_id": pacing_preset_id or "auto",
@@ -1820,7 +2203,17 @@ async def _execute_recitation(
 
     prod_enforced = is_production_auth_enforced()
     if creator is None:
-        if prod_enforced:
+        from backend.services.user_auth import build_actor_context, verify_google_session_cookie
+
+        g_sess_pre = verify_google_session_cookie(request)
+        if g_sess_pre is not None:
+            ig_pre = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=False)
+            if ig_pre and not ig_pre.get("is_local_fallback"):
+                creator = ig_pre
+            else:
+                pre_actor = await asyncio.to_thread(build_actor_context, request, ig_session=None)
+                creator = _creator_dict_from_google(g_sess_pre, is_owner=pre_actor.is_owner)
+        elif prod_enforced:
             creator = await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
         else:
             creator = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=True)
@@ -1845,11 +2238,17 @@ async def _execute_recitation(
             await asyncio.to_thread(require_kavya_access, request, creator=creator)
         else:
             _assert_voice_owner_access(resolved_intro_voice, request, creator=creator, extra_voices=extra_custom_voices)
-    from backend.services.auth_guard import is_owner_user
-    _caller_sess = creator if creator is not None else await asyncio.to_thread(
-        get_session, request, allow_yt_session=True, allow_local_fallback=not is_production_auth_enforced()
+    from backend.services.credential_resolver import (
+        resolve_studio_availability_for_actor,
+        resolve_tts_credentials,
+        scrub_secrets,
     )
-    caller_is_owner = bool(is_owner_user(_caller_sess))
+    actor, _caller_sess, caller_is_owner = await asyncio.to_thread(
+        _resolve_studio_actor_sync,
+        request,
+        creator=creator,
+        allow_local_owner_fallback=True,
+    )
     req_engine_ov = str(req.engine_override or "").strip().lower()
     req_engine_base = str(req.engine or "").strip().lower()
     req_mode_raw = str(req.engine_mode if req.engine_mode is not None else "manual").strip().lower() or "manual"
@@ -1864,10 +2263,23 @@ async def _execute_recitation(
         req_engine_ov in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3", "azure-f0", "azure", "azure_speech")
         or req_engine_base in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3", "azure-f0", "azure", "azure_speech")
     )
-    if (explicit_paid_req or req_mode_raw == "auto" or req_studio_vid) and not caller_is_owner:
+
+    is_auto_or_cloud_intent = bool(explicit_paid_req or req_mode_raw == "auto" or req_studio_vid)
+    actor_studio_avail = (
+        await asyncio.to_thread(resolve_studio_availability_for_actor, actor)
+        if is_auto_or_cloud_intent
+        else {
+            "can_use_auto_mode": bool(caller_is_owner),
+            "key_source": "free",
+            "chirp_available": False,
+            "azure_available": False,
+        }
+    )
+    can_use_auto = bool(caller_is_owner or actor_studio_avail.get("can_use_auto_mode"))
+    if is_auto_or_cloud_intent and not can_use_auto:
         raise HTTPException(
             status_code=403,
-            detail="Only authenticated Studio Owners can invoke Studio AI Auto mode or paid cloud TTS engines.",
+            detail="Sign in with Google and save your own Studio AI key (BYOK), or switch to free Manual Edge-TTS mode.",
             headers=NO_STORE_HEADERS,
         )
 
@@ -1883,11 +2295,13 @@ async def _execute_recitation(
         if req_engine_base in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3", "azure-f0", "azure", "azure_speech")
         else None
     )
-    need_auto_provider_checks = bool(caller_is_owner and not paid_req_for_router and req_mode_raw == "auto")
+    want_auto_creds = bool(can_use_auto and (paid_req_for_router or req_mode_raw == "auto"))
+    need_owner_provider_checks = bool(caller_is_owner and not paid_req_for_router and req_mode_raw == "auto")
     is_smart_sel = (not req_studio_vid) or req_studio_vid.lower() in ("smart_auto", "auto", "smart_auto_male", "smart_auto_female")
-    want_google_spend = bool(need_auto_provider_checks and (is_smart_sel or "chirp" in (req_studio_vid or "").lower()))
-    want_azure_spend = bool(need_auto_provider_checks and is_smart_sel)
-    want_daily_usage = bool(prod_enforced and creator)
+    want_google_spend = bool(need_owner_provider_checks and (is_smart_sel or "chirp" in (req_studio_vid or "").lower()))
+    want_azure_spend = bool(need_owner_provider_checks and is_smart_sel)
+    is_supabase_creator = bool(creator and str(creator.get("auth_type") or "") != "google")
+    want_daily_usage = bool(prod_enforced and is_supabase_creator)
 
     async def _noop_none() -> Any:
         return None
@@ -1895,18 +2309,30 @@ async def _execute_recitation(
     (
         merged_lexicon,
         cur_u_pre,
-        has_chirp_cfg_pre,
-        has_azure_cfg_pre,
-        can_google_pre,
-        can_azure_pre,
+        cred_google,
+        cred_azure,
+        owner_chirp_cfg_pre,
+        owner_azure_cfg_pre,
+        can_google_owner_pre,
+        can_azure_owner_pre,
     ) = await asyncio.gather(
         asyncio.to_thread(_get_caller_merged_lexicon_sync, req.pronunciation_lexicon, request, creator=creator),
         asyncio.to_thread(get_daily_usage, creator["profile_id"]) if want_daily_usage else _noop_none(),
-        asyncio.to_thread(is_provider_configured, "google") if need_auto_provider_checks else _noop_none(),
-        asyncio.to_thread(is_provider_configured, "azure") if need_auto_provider_checks else _noop_none(),
+        asyncio.to_thread(resolve_tts_credentials, actor, "google-chirp3-hd") if want_auto_creds else _noop_none(),
+        asyncio.to_thread(resolve_tts_credentials, actor, "azure-f0") if want_auto_creds else _noop_none(),
+        asyncio.to_thread(is_provider_configured, "google") if need_owner_provider_checks else _noop_none(),
+        asyncio.to_thread(is_provider_configured, "azure") if need_owner_provider_checks else _noop_none(),
         asyncio.to_thread(can_spend, "google", len(raw_script)) if want_google_spend else _noop_none(),
         asyncio.to_thread(can_spend, "azure", len(raw_script)) if want_azure_spend else _noop_none(),
     )
+    has_chirp_cfg_pre = bool(owner_chirp_cfg_pre or (cred_google is not None)) if caller_is_owner else bool(cred_google is not None)
+    has_azure_cfg_pre = bool(owner_azure_cfg_pre or (cred_azure is not None)) if caller_is_owner else bool(cred_azure is not None)
+    can_google_pre = can_google_owner_pre if caller_is_owner else bool(cred_google is not None)
+    can_azure_pre = can_azure_owner_pre if caller_is_owner else bool(cred_azure is not None)
+    _secret_bag: List[str] = []
+    for _cr in (cred_google, cred_azure):
+        if _cr is not None:
+            _secret_bag.extend(_cr.scrub_values)
 
     # Guarantee read-your-own-writes across stateless Vercel containers
     synced_lex_hash = await asyncio.to_thread(
@@ -1929,7 +2355,7 @@ async def _execute_recitation(
     studio_profile: Optional[Dict[str, Any]] = None
     engine_mode_used = "manual"
     pre_can_spend_google: Optional[bool] = None
-    if caller_is_owner and paid_req_for_router:
+    if can_use_auto and paid_req_for_router:
         engine_mode_used = "auto"
         if paid_req_for_router in ("chirp3_hd", "google-chirp3-hd", "google", "chirp3"):
             active_tts_engine = "google-chirp3-hd"
@@ -1942,27 +2368,29 @@ async def _execute_recitation(
                     language=str(req.script_mode or active_diag_locale),
                     content_format=detected_format,
                     mood=req.emotion or "neutral",
-                    has_chirp_key=True,
-                    has_azure_key=True,
+                    has_chirp_key=True if caller_is_owner else has_chirp_cfg_pre,
+                    has_azure_key=True if caller_is_owner else has_azure_cfg_pre,
                     gender_hint=str((v_meta_resolved or {}).get("gender") or ""),
                     pace_bias=eff_pace_bias,
                 )
                 active_tts_engine = str(studio_profile.get("engine") or active_tts_engine)
             except ValueError as sve:
                 raise HTTPException(status_code=400, detail=str(sve), headers=NO_STORE_HEADERS)
-    elif caller_is_owner and req_mode_raw == "auto":
+    elif can_use_auto and req_mode_raw == "auto":
         engine_mode_used = "auto"
-        if is_smart_sel:
-            eff_chirp_smart = bool(has_chirp_cfg_pre and can_google_pre)
-            eff_azure_smart = bool(has_azure_cfg_pre and can_azure_pre)
-            pre_can_spend_google = bool(can_google_pre)
-        elif "chirp" in (req_studio_vid or "").lower():
-            eff_chirp_smart = bool(has_chirp_cfg_pre)
-            eff_azure_smart = bool(has_azure_cfg_pre)
-            pre_can_spend_google = bool(can_google_pre)
+        if caller_is_owner:
+            if is_smart_sel:
+                eff_chirp_smart = bool(has_chirp_cfg_pre and can_google_pre)
+                eff_azure_smart = bool(has_azure_cfg_pre and can_azure_pre)
+                pre_can_spend_google = bool(can_google_pre)
+            else:
+                eff_chirp_smart = True
+                eff_azure_smart = True
+                pre_can_spend_google = bool(can_google_pre)
         else:
             eff_chirp_smart = bool(has_chirp_cfg_pre)
             eff_azure_smart = bool(has_azure_cfg_pre)
+            pre_can_spend_google = bool(has_chirp_cfg_pre)
         s_mode_str = str(req.script_mode or "").strip().lower()
         studio_lang = (
             "ur"
@@ -1975,8 +2403,8 @@ async def _execute_recitation(
                 language=studio_lang,
                 content_format=detected_format,
                 mood=req.emotion or "neutral",
-                has_chirp_key=eff_chirp_smart if is_smart_sel else True,
-                has_azure_key=eff_azure_smart if is_smart_sel else True,
+                has_chirp_key=eff_chirp_smart,
+                has_azure_key=eff_azure_smart,
                 gender_hint=str((v_meta_resolved or {}).get("gender") or ""),
                 pace_bias=eff_pace_bias,
             )
@@ -1990,6 +2418,26 @@ async def _execute_recitation(
             engine_override=None,
             is_owner=False,
         )
+
+    if not caller_is_owner:
+        if active_tts_engine == "google-chirp3-hd" and cred_google is None:
+            raise HTTPException(
+                status_code=403,
+                detail="Save your Google Cloud TTS BYOK key (or pick a voice for your configured provider).",
+                headers=NO_STORE_HEADERS,
+            )
+        if active_tts_engine == "azure-f0" and cred_azure is None:
+            raise HTTPException(
+                status_code=403,
+                detail="Save your Azure Speech BYOK key (or pick a voice for your configured provider).",
+                headers=NO_STORE_HEADERS,
+            )
+
+    recitation_key_source = (
+        "owner"
+        if caller_is_owner
+        else ("user_byok" if active_tts_engine in ("google-chirp3-hd", "azure-f0") else "free")
+    )
     runtime_mode = active_tts_engine
 
     # Collect explicit override telemetry WITHOUT pre-mutating raw_script before Two-Phase placeholder locking
@@ -2042,7 +2490,10 @@ async def _execute_recitation(
     )
     from backend.services.r2_storage import build_user_r2_key, is_r2_configured, opaque_user_hash, upload_media_bytes
 
-    uid_for_r2 = (creator or {}).get("profile_id") or ("anonymous" if not prod_enforced else "")
+    uid_for_r2 = (
+        (creator or {}).get("profile_id")
+        or (actor.user_id if actor.is_authenticated else ("anonymous" if not prod_enforced else ""))
+    )
     r2_ready = bool(is_r2_configured() and uid_for_r2)
     has_poem_overrides = bool(norm_poem_ov)
     want_cache = bool(r2_ready and not req.bypass_cache and not has_poem_overrides)
@@ -2051,7 +2502,7 @@ async def _execute_recitation(
     studio_lex_fp = compute_lexicon_fingerprint(merged_lexicon, include_auto_learned=False)
     cache_lex_fp = studio_lex_fp if active_tts_engine in ("google-chirp3-hd", "azure-f0") else lex_fp
     pre_quota_info: Optional[Dict[str, Any]] = None
-    if prod_enforced and creator:
+    if want_daily_usage and creator:
         cur_u = cur_u_pre if cur_u_pre is not None else await asyncio.to_thread(get_daily_usage, creator["profile_id"])
         pre_quota_info = {"allowed": int(cur_u.get("tts_remaining", 0)) > 0, "quota": cur_u}
         if not pre_quota_info["allowed"]:
@@ -2081,7 +2532,11 @@ async def _execute_recitation(
     cache_common: Dict[str, Any] = {}
     if want_cache:
         dsp_fp = get_dsp_version_fingerprint()
-        u_hash = opaque_user_hash(uid_for_r2)
+        u_hash = (
+            opaque_user_hash(uid_for_r2)
+            if caller_is_owner
+            else (f"user_{actor.uid_hash}" if (actor.is_authenticated and actor.uid_hash) else opaque_user_hash(uid_for_r2))
+        )
         cache_common = {
             "voice_id": unified_voice,
             "user_hash": u_hash,
@@ -2134,15 +2589,20 @@ async def _execute_recitation(
             return None
 
         hit_res = await _try_master_hit(master_mp3_key, master_meta_key, master_sha)
-        if hit_res is None and caller_is_owner and (
+        if hit_res is None and (caller_is_owner or (engine_mode_used == "auto" and can_use_auto)) and (
             (engine_mode_used == "auto" and not paid_req_for_router)
             or active_tts_engine == "google-chirp3-hd"
         ):
-            # Gather all unique Studio fallback cache candidates (and quota-failover Azure key if needed) concurrently
+            # Gather all unique Studio fallback cache candidates strictly inside caller's namespace & allowed engines
             studio_fb_candidates = []
             seen_studio_mp3_keys = {master_mp3_key}
             if engine_mode_used == "auto" and not paid_req_for_router:
-                for studio_eng in ("google-chirp3-hd", "azure-f0"):
+                allowed_fb_engines: List[str] = []
+                if caller_is_owner or (cred_google is not None):
+                    allowed_fb_engines.append("google-chirp3-hd")
+                if caller_is_owner or (cred_azure is not None):
+                    allowed_fb_engines.append("azure-f0")
+                for studio_eng in allowed_fb_engines:
                     cand_sv = (
                         str(studio_profile.get("voice_id") or "")
                         if (studio_profile and studio_profile.get("engine") == studio_eng)
@@ -2171,7 +2631,7 @@ async def _execute_recitation(
                             if s_mp3_k not in seen_studio_mp3_keys:
                                 seen_studio_mp3_keys.add(s_mp3_k)
                                 studio_fb_candidates.append((s_mp3_k, s_meta_k, s_sha))
-            if active_tts_engine == "google-chirp3-hd":
+            if caller_is_owner and active_tts_engine == "google-chirp3-hd":
                 can_google_spend = (
                     pre_can_spend_google
                     if pre_can_spend_google is not None
@@ -2279,11 +2739,16 @@ async def _execute_recitation(
                 poem_overrides_count=len(norm_poem_ov),
                 harvest_stats=harvest_hit,
                 r2_audio_cached=True,
+                key_source=(
+                    "owner"
+                    if caller_is_owner
+                    else ("user_byok" if cached_engine in ("google-chirp3-hd", "azure-f0") else "free")
+                ),
             )
 
     quota_info: Optional[Dict[str, Any]] = None
     consumed_tts_quota = False
-    if prod_enforced and creator:
+    if want_daily_usage and creator:
         allowed, quota_info = await asyncio.to_thread(check_and_consume_daily_quota, creator["profile_id"], "tts")
         if not allowed:
             raise HTTPException(status_code=429, detail=quota_info["message"], headers=NO_STORE_HEADERS)
@@ -2331,6 +2796,13 @@ async def _execute_recitation(
                         print(f"[TTS-R2] Dry-stem reuse skipped: {redact_sensitive_text(stem_exc)}")
 
         if not dry_hit_loaded:
+            _synth_extra = {
+                "google_api_key": cred_google.api_key if cred_google else None,
+                "azure_api_key": cred_azure.api_key if cred_azure else None,
+                "azure_region": cred_azure.region if cred_azure else None,
+                "allow_quota_debit": bool(caller_is_owner),
+                "allow_owner_learning": bool(caller_is_owner),
+            }
             if use_dual_intro and intro_cfg:
                 from backend.tts_engine import synthesize_dual_voice_master
                 output_path, duration_sec, file_size, playback_meta = await synthesize_dual_voice_master(
@@ -2370,6 +2842,7 @@ async def _execute_recitation(
                     pacing_preset_id=eff_pacing_preset_id,
                     studio_profile=studio_profile,
                     pace_bias=eff_pace_bias,
+                    **_filter_supported_kwargs(synthesize_dual_voice_master, _synth_extra),
                 )
             else:
                 output_path, duration_sec, file_size, playback_meta = await synthesize_shayari_pipeline(
@@ -2406,6 +2879,7 @@ async def _execute_recitation(
                     pacing_preset_id=eff_pacing_preset_id,
                     studio_profile=studio_profile,
                     pace_bias=eff_pace_bias,
+                    **_filter_supported_kwargs(synthesize_shayari_pipeline, _synth_extra),
                 )
             dry_stem_segment = playback_meta.pop("_dry_stem_segment", None)
 
@@ -2558,17 +3032,22 @@ async def _execute_recitation(
             poem_overrides_count=len(norm_poem_ov),
             harvest_stats=harvest_live,
             r2_audio_cached=r2_audio_cached_live,
+            key_source=(
+                "owner"
+                if caller_is_owner
+                else ("user_byok" if rendered_engine in ("google-chirp3-hd", "azure-f0") else recitation_key_source)
+            ),
         )
     except ValueError as ve:
         if consumed_tts_quota and creator:
             await asyncio.to_thread(refund_daily_quota, creator["profile_id"], "tts")
-        safe_ve = redact_sensitive_text(ve)
+        safe_ve = scrub_secrets(ve, _secret_bag)
         print(f"[TTS-ERROR] Validation/Voice error in _execute_recitation: {safe_ve}")
         raise HTTPException(status_code=400, detail=safe_ve, headers=NO_STORE_HEADERS)
     except Exception as e:
         if consumed_tts_quota and creator:
             await asyncio.to_thread(refund_daily_quota, creator["profile_id"], "tts")
-        safe_e = redact_sensitive_text(e)
+        safe_e = scrub_secrets(e, _secret_bag)
         print(f"[TTS-ERROR] Synthesis failed in _execute_recitation: {safe_e}")
         raise HTTPException(status_code=500, detail=safe_e, headers=NO_STORE_HEADERS)
 
@@ -2902,11 +3381,32 @@ async def api_voice_preview_word(
         is_xtts_preview = False
         prepared_text = _prepare_text_for_target_voice(text_to_speak, v_info)
         word_preview_meta: Dict[str, Any] = {}
-        from backend.services.auth_guard import is_owner_user
-        _pw_sess = creator if creator is not None else await asyncio.to_thread(
-            get_session, request, allow_yt_session=True, allow_local_fallback=not is_production_auth_enforced()
+        actor_wp, _, preview_is_owner = await asyncio.to_thread(
+            _resolve_studio_actor_sync,
+            request,
+            creator=creator,
+            allow_local_owner_fallback=True,
         )
-        preview_is_owner = bool(is_owner_user(_pw_sess))
+        wp_google_key = wp_azure_key = wp_azure_region = None
+        if preview_is_owner:
+            from backend.services.credential_resolver import resolve_tts_credentials
+
+            cw_g, cw_a = await asyncio.gather(
+                asyncio.to_thread(resolve_tts_credentials, actor_wp, "google-chirp3-hd"),
+                asyncio.to_thread(resolve_tts_credentials, actor_wp, "azure-f0"),
+            )
+            wp_google_key = cw_g.api_key if cw_g else None
+            wp_azure_key = cw_a.api_key if cw_a else None
+            wp_azure_region = cw_a.region if cw_a else None
+        wp_extra = _filter_supported_kwargs(
+            synthesize_short_preview_with_fallback,
+            {
+                "google_api_key": wp_google_key,
+                "azure_api_key": wp_azure_key,
+                "azure_region": wp_azure_region,
+                "allow_quota_debit": bool(preview_is_owner),
+            },
+        )
         phrase_seg, preview_engine, preview_actor = await synthesize_short_preview_with_fallback(
             text=prepared_text,
             voice_id=v_id,
@@ -2925,6 +3425,7 @@ async def api_voice_preview_word(
             edge_mode_timeouts={"rate_only": 12.0, "bare": 12.0},
             meta_out=word_preview_meta,
             allow_paid_fallback=preview_is_owner,
+            **wp_extra,
         )
         if abs(residual_atempo - 1.0) >= 0.03:
             phrase_seg = apply_clean_atempo(phrase_seg, residual_atempo)
@@ -3165,7 +3666,12 @@ async def api_rewrite_apply(
     """
     req = await parse_model_after_auth(request, RewriteApplyRequest)
     uid = str((creator or {}).get("profile_id") or "local").strip() or "local"
-    owner_flag = bool(is_owner_session(creator))
+    _, _, owner_flag = await asyncio.to_thread(
+        _resolve_studio_actor_sync,
+        request,
+        creator=creator,
+        allow_local_owner_fallback=False,
+    )
 
     from backend.pronunciation_store import R2PersistenceError
     from backend.services.rewrite_dictionary import _resolve_target_lang, apply_rewrite_entry
@@ -3245,10 +3751,12 @@ async def api_dictionary_listen(
     if not clean_word:
         raise HTTPException(status_code=400, detail="Word is required.", headers=NO_STORE_HEADERS)
 
-    _dl_sess = creator if creator is not None else await asyncio.to_thread(
-        get_session, request, allow_yt_session=True, allow_local_fallback=not is_production_auth_enforced()
+    actor_dl, _, caller_is_owner = await asyncio.to_thread(
+        _resolve_studio_actor_sync,
+        request,
+        creator=creator,
+        allow_local_owner_fallback=True,
     )
-    caller_is_owner = bool(is_owner_user(_dl_sess))
     raw_draft = normalize_indic_nfc(str(req.draft_spoken or "")).strip()
     want_bypass_cache = bool(getattr(req, "bypass_cache", False))
     if (want_bypass_cache or raw_draft) and not caller_is_owner:
@@ -3444,6 +3952,27 @@ async def api_dictionary_listen(
 
         dsp_meta = {"locale": sc, "gender": voice_gender, "id": target_voice_id or neutral_voice}
         preview_meta: Dict[str, Any] = {}
+        dl_allow_paid = bool(caller_is_owner and not is_draft_audition)
+        dl_g_key = dl_a_key = dl_a_reg = None
+        if dl_allow_paid:
+            from backend.services.credential_resolver import resolve_tts_credentials
+
+            cdl_g, cdl_a = await asyncio.gather(
+                asyncio.to_thread(resolve_tts_credentials, actor_dl, "google-chirp3-hd"),
+                asyncio.to_thread(resolve_tts_credentials, actor_dl, "azure-f0"),
+            )
+            dl_g_key = cdl_g.api_key if cdl_g else None
+            dl_a_key = cdl_a.api_key if cdl_a else None
+            dl_a_reg = cdl_a.region if cdl_a else None
+        dl_extra = _filter_supported_kwargs(
+            synthesize_short_preview_with_fallback,
+            {
+                "google_api_key": dl_g_key,
+                "azure_api_key": dl_a_key,
+                "azure_region": dl_a_reg,
+                "allow_quota_debit": dl_allow_paid,
+            },
+        )
         seg, preview_engine, preview_actor = await synthesize_short_preview_with_fallback(
             text=prepared_listen_spoken,
             voice_id=target_voice_id or neutral_voice,
@@ -3461,7 +3990,8 @@ async def api_dictionary_listen(
             append_terminal_stop=True,
             edge_mode_timeouts={"rate_only": 12.0, "bare": 12.0},
             meta_out=preview_meta,
-            allow_paid_fallback=False if (is_draft_audition or not caller_is_owner) else True,
+            allow_paid_fallback=dl_allow_paid,
+            **dl_extra,
         )
         actual_rate_str = str(preview_meta.get("rate_applied") or listen_rate_str)
         final_tts_spoken = tts_spoken if is_draft_audition else str(preview_meta.get("tts_spoken") or tts_spoken)
@@ -3577,9 +4107,12 @@ async def api_dictionary_sync_word(
 # --- Owner-Only Encrypted Runtime API Key & Monthly Quota Vault Endpoints ---
 
 @app.get("/api/owner/settings")
-async def api_get_owner_settings(request: Request):
+async def api_get_owner_settings(
+    request: Request,
+    owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
     """Owner-only sanitized runtime vault view (`force_refresh=True`, never returns plaintext keys)."""
-    await asyncio.to_thread(require_owner, request)
+    _ = (request, owner)
     from backend.services.owner_settings_vault import get_owner_settings_public_view
 
     view = await asyncio.to_thread(get_owner_settings_public_view, force_refresh=True)
@@ -3676,6 +4209,7 @@ async def api_trainer_cartesia_word(
     """Owner-only Cartesia Sonic 3.6 reference synthesizer strictly capped at <= 60 characters."""
     req = await parse_model_after_auth(request, CartesiaTrainerRequest)
     from backend.cartesia_trainer import CARTESIA_TRAINER_MAX_CHARS, synthesize_cartesia_trainer_word
+    from backend.services.credential_resolver import resolve_tts_credentials, scrub_secrets
 
     clean_text = str(req.text or "").strip()
     if not clean_text:
@@ -3686,11 +4220,19 @@ async def api_trainer_cartesia_word(
             detail=f"Cartesia Word Trainer allows at most {CARTESIA_TRAINER_MAX_CHARS} characters.",
             headers=NO_STORE_HEADERS,
         )
+    actor_cart, _, _ = await asyncio.to_thread(_resolve_studio_actor_sync, request, creator=owner, allow_local_owner_fallback=True)
+    cred_cart = await asyncio.to_thread(resolve_tts_credentials, actor_cart, "cartesia")
+    cart_key = cred_cart.api_key if cred_cart else None
+    cart_secrets = cred_cart.scrub_values if cred_cart else ()
     try:
         res = await synthesize_cartesia_trainer_word(
             clean_text,
             locale=req.locale or "hi-IN",
             voice_id=req.voice_id,
+            **_filter_supported_kwargs(
+                synthesize_cartesia_trainer_word,
+                {"api_key": cart_key, "allow_quota_debit": True},
+            ),
         )
         return JSONResponse(
             {
@@ -3706,9 +4248,9 @@ async def api_trainer_cartesia_word(
             headers=NO_STORE_HEADERS,
         )
     except ValueError as ve:
-        raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
+        raise HTTPException(status_code=400, detail=scrub_secrets(ve, cart_secrets), headers=NO_STORE_HEADERS)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=redact_sensitive_text(exc), headers=NO_STORE_HEADERS)
+        raise HTTPException(status_code=502, detail=scrub_secrets(exc, cart_secrets), headers=NO_STORE_HEADERS)
 
 
 @app.post("/api/trainer/test-live")
@@ -3722,6 +4264,7 @@ async def api_trainer_test_live(
     """
     req = await parse_model_after_auth(request, LiveTrainerTestRequest)
     from backend.pronunciation_store import normalize_store_locale
+    from backend.services.credential_resolver import resolve_tts_credentials, scrub_secrets
     from backend.tts_engine import (
         CloudProviderFailover,
         apply_universal_crisp_warmth_dsp,
@@ -3743,7 +4286,7 @@ async def api_trainer_test_live(
     if prov not in ("edge-tts", "azure-f0", "google-chirp3-hd"):
         prov = "edge-tts"
 
-    extra_custom_voices = await asyncio.to_thread(_get_caller_custom_voices_sync, request)
+    extra_custom_voices = await asyncio.to_thread(_get_caller_custom_voices_sync, request, creator=owner)
     target_vid = str(req.voice_id or "hi-IN-MadhurNeural").strip() or "hi-IN-MadhurNeural"
     try:
         v_info = resolve_voice_info(target_vid, extra_voices=extra_custom_voices)
@@ -3767,6 +4310,9 @@ async def api_trainer_test_live(
         },
     }
 
+    actor_lt, _, _ = await asyncio.to_thread(_resolve_studio_actor_sync, request, creator=owner, allow_local_owner_fallback=True)
+    cred_lt = await asyncio.to_thread(resolve_tts_credentials, actor_lt, prov) if prov in ("google-chirp3-hd", "azure-f0") else None
+    lt_secrets = cred_lt.scrub_values if cred_lt else ()
     try:
         if prov == "google-chirp3-hd":
             seg, _, used_actor = await synthesize_google_chirp3_hd(
@@ -3775,6 +4321,10 @@ async def api_trainer_test_live(
                 voice_meta=v_info,
                 speaking_rate=compute_chirp3_speaking_rate(content_mode="poem", locale=cmap["google_language_code"]),
                 lexicon_entries=[temp_entry],
+                **_filter_supported_kwargs(
+                    synthesize_google_chirp3_hd,
+                    {"api_key": cred_lt.api_key if cred_lt else None, "allow_quota_debit": True},
+                ),
             )
             seg = master_clean_studio_hd_segment(seg, sample_rate=48000)
         elif prov == "azure-f0":
@@ -3785,8 +4335,16 @@ async def api_trainer_test_live(
                 rate_str="-4%",
                 pitch_str="+0Hz",
                 lexicon_entries=[temp_entry],
+                **_filter_supported_kwargs(
+                    synthesize_azure_f0,
+                    {
+                        "api_key": cred_lt.api_key if cred_lt else None,
+                        "azure_region": cred_lt.region if cred_lt else None,
+                        "allow_quota_debit": True,
+                    },
+                ),
             )
-            seg, _, _ = apply_universal_crisp_warmth_dsp(seg, voice_meta=v_info, tts_engine="azure-f0", sample_rate=48000)
+            seg = master_clean_studio_hd_segment(seg, sample_rate=48000)
         else:
             used_actor = cmap["edge_voice_name"]
             seg = await synthesize_phrase_edge_tts(
@@ -3814,9 +4372,9 @@ async def api_trainer_test_live(
             headers={**NO_STORE_HEADERS, "X-TTS-Engine": prov},
         )
     except CloudProviderFailover as fail:
-        raise HTTPException(status_code=503, detail=redact_sensitive_text(fail.reason), headers=NO_STORE_HEADERS)
+        raise HTTPException(status_code=503, detail=scrub_secrets(fail.reason, lt_secrets), headers=NO_STORE_HEADERS)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=redact_sensitive_text(exc), headers=NO_STORE_HEADERS)
+        raise HTTPException(status_code=500, detail=scrub_secrets(exc, lt_secrets), headers=NO_STORE_HEADERS)
 
 
 @app.post("/api/dictionary/save")

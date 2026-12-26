@@ -48,11 +48,16 @@ async def synthesize_cartesia_trainer_word(
     *,
     locale: str = "hi-IN",
     voice_id: Optional[str] = None,
+    api_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Synthesizes a single word or 3-5 word phrase (`<= 60` chars) with Cartesia
     Sonic 3.6 strictly as an owner pronunciation reference.
+    Requires explicit `api_key` resolved by `credential_resolver.py` (never reads
+    env/Owner Vault fallback inside the low-level synthesizer).
     """
+    from backend.services.credential_resolver import scrub_secrets
+
     clean_text = unicodedata.normalize("NFC", re.sub(r"\s+", " ", str(text or "")).strip())
     if not clean_text:
         raise ValueError("Enter a word or short phrase (1-60 characters) first.")
@@ -62,8 +67,12 @@ async def synthesize_cartesia_trainer_word(
             f"(received {len(clean_text)})."
         )
 
+    clean_api_key = str(api_key or "").strip()
+    if not clean_api_key:
+        raise ValueError("CARTESIA_API_KEY is not configured or missing for this request.")
+
     norm_locale = normalize_store_locale(locale)
-    chosen_voice = resolve_cartesia_voice_id(voice_id)
+    chosen_voice = str(voice_id or "").strip() or CARTESIA_FALLBACK_VOICE_ID
     ref_digest = hashlib.sha256(f"{norm_locale}|{chosen_voice}|{clean_text}".encode("utf-8")).hexdigest()
     r2_ref_key = f"dict/cartesia_ref/{ref_digest}.mp3"
 
@@ -85,10 +94,6 @@ async def synthesize_cartesia_trainer_word(
     except Exception:
         pass
 
-    api_key = get_cartesia_api_key()
-    if not api_key:
-        raise ValueError("CARTESIA_API_KEY is not configured on the server.")
-
     char_cost = len(clean_text)
     if not can_spend("cartesia", char_cost):
         raise ValueError("Monthly Cartesia trainer character cap reached.")
@@ -106,7 +111,7 @@ async def synthesize_cartesia_trainer_word(
         },
     }
     headers = {
-        "X-API-Key": api_key,
+        "X-API-Key": clean_api_key,
         "Cartesia-Version": CARTESIA_API_VERSION,
         "Content-Type": "application/json",
     }
@@ -115,12 +120,12 @@ async def synthesize_cartesia_trainer_word(
         async with httpx.AsyncClient(timeout=_CARTESIA_TIMEOUT) as client:
             resp = await client.post(CARTESIA_TTS_URL, headers=headers, json=payload)
     except (httpx.TimeoutException, httpx.ConnectError) as exc:
-        raise RuntimeError(f"Cartesia network timeout/connection error: {redact_sensitive_text(exc)}")
+        raise RuntimeError(f"Cartesia network timeout/connection error: {scrub_secrets(exc, [clean_api_key])}")
     except Exception as exc:
-        raise RuntimeError(f"Cartesia request error: {redact_sensitive_text(exc)}")
+        raise RuntimeError(f"Cartesia request error: {scrub_secrets(exc, [clean_api_key])}")
 
     if resp.status_code != 200 or not resp.content or len(resp.content) < 64:
-        err_snip = redact_sensitive_text((resp.text or "")[:200])
+        err_snip = scrub_secrets((resp.text or "")[:200], [clean_api_key])
         raise RuntimeError(f"Cartesia HTTP {resp.status_code}: {err_snip or 'empty audio response'}")
 
     updated_used = record_usage("cartesia", char_cost)

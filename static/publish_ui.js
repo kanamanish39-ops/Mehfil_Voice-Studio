@@ -10,11 +10,23 @@
   let authState = {
     authenticated: false,
     isOwner: false,
+    auth_source: "none",
+    email: "",
+    name: "",
+    picture: "",
+    byok_configured: false,
+    byok: null,
+    google_signin_enabled: false,
+    google_client_id: "",
     user: null,
     youtube: { connected: false, configured: false },
     whatsapp: { configured: false, authorized: false, connected: false },
     facebook: { connected: false, page_name: "" },
   };
+  let _gisScriptPromise = null;
+  let _gisInitializedClientId = "";
+  let _byokBusy = false;
+  let _byokBackdropBound = false;
   let customBgDataUrl = "";
   let customCoverDataUrl = "";
   let coverMode = "auto"; // "auto" | "custom" | "scene"
@@ -326,30 +338,337 @@
     if (waOpts) waOpts.classList.toggle("hidden", !$("pubDestWa")?.checked);
   }
 
+  function _resetAuthStateClean() {
+    authState.authenticated = false;
+    authState.isOwner = false;
+    authState.auth_source = "none";
+    authState.email = "";
+    authState.name = "";
+    authState.picture = "";
+    authState.byok_configured = false;
+    authState.byok = null;
+    authState.user = null;
+    authState.youtube = { connected: false };
+    authState.whatsapp = { configured: false, authorized: false };
+    authState.facebook = { connected: false };
+  }
+
+  function _clearByokDialogInputs() {
+    [
+      ["byokGoogleKeyInput", "byokGoogleRevealBtn", "Show Google API key"],
+      ["byokAzureKeyInput", "byokAzureRevealBtn", "Show Azure Speech key"],
+    ].forEach(([inpId, revId, showLbl]) => {
+      const inp = $(inpId);
+      if (inp) {
+        inp.value = "";
+        inp.type = "password";
+      }
+      const rev = $(revId);
+      if (rev) {
+        rev.setAttribute("aria-pressed", "false");
+        rev.setAttribute("aria-label", showLbl);
+        rev.textContent = "Show";
+      }
+    });
+  }
+
+  function _setByokStatusMsg(msg, isError = false, isSuccess = false) {
+    const el = $("byokVaultStatusMsg");
+    if (!el) return;
+    if (!msg) {
+      el.textContent = "";
+      el.classList.add("hidden");
+      el.classList.remove("is-error", "is-success");
+      return;
+    }
+    el.textContent = String(msg);
+    el.classList.remove("hidden");
+    el.classList.toggle("is-error", Boolean(isError));
+    el.classList.toggle("is-success", Boolean(isSuccess && !isError));
+  }
+
+  function _renderByokStatusBadges(byok, allowedRegions = null) {
+    const st = byok || authState.byok || {};
+    const ch = st.chirp3_hd || {};
+    const az = st.azure_f0 || {};
+    const chBadge = $("byokGoogleStatusBadge");
+    const azBadge = $("byokAzureStatusBadge");
+    const chRem = $("byokGoogleRemoveBtn");
+    const azRem = $("byokAzureRemoveBtn");
+    const regSel = $("byokAzureRegionSelect");
+
+    if (Array.isArray(allowedRegions) && allowedRegions.length && regSel) {
+      const curReg = String(az.region || regSel.value || "centralindia");
+      regSel.replaceChildren();
+      allowedRegions.forEach((r) => {
+        const opt = document.createElement("option");
+        opt.value = String(r);
+        opt.textContent = String(r);
+        regSel.appendChild(opt);
+      });
+      if (allowedRegions.includes(curReg)) {
+        regSel.value = curReg;
+      }
+    } else if (regSel && az.region && Array.from(regSel.options).some((o) => o.value === az.region)) {
+      regSel.value = az.region;
+    }
+
+    if (chBadge) {
+      chBadge.textContent = ch.configured
+        ? `Configured (${String(ch.masked || "••••")})`
+        : "Not set";
+    }
+    if (azBadge) {
+      azBadge.textContent = az.configured
+        ? `Configured · ${String(az.region || "centralindia")} (${String(az.masked || "••••")})`
+        : "Not set";
+    }
+    if (chRem) chRem.classList.toggle("hidden", !ch.configured);
+    if (azRem) azRem.classList.toggle("hidden", !az.configured);
+  }
+
+  async function refreshByokVaultStatus() {
+    if (!authState.authenticated) return;
+    try {
+      const res = await fetch("/api/byok/status", { credentials: "same-origin", cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      if (data && data.byok) {
+        authState.byok = data.byok;
+        authState.byok_configured = Boolean(
+          data.byok.chirp3_hd?.configured || data.byok.azure_f0?.configured
+        );
+        _renderByokStatusBadges(data.byok, data.allowed_azure_regions || null);
+      }
+    } catch {
+      /* offline */
+    }
+  }
+
+  function closeByokVaultModal() {
+    _clearByokDialogInputs();
+    _setByokStatusMsg("");
+    const dlg = $("byokVaultDialog");
+    if (dlg && dlg.open) {
+      dlg.close();
+    }
+  }
+
+  async function openByokVaultModal() {
+    if (!authState.authenticated) {
+      promptGoogleSignIn();
+      return;
+    }
+    const dlg = $("byokVaultDialog");
+    if (!dlg) return;
+    _clearByokDialogInputs();
+    _setByokStatusMsg("");
+    _renderByokStatusBadges(authState.byok);
+    if (!dlg.open) {
+      if (typeof dlg.showModal === "function") dlg.showModal();
+      else dlg.setAttribute("open", "");
+    }
+    await refreshByokVaultStatus();
+    $("byokGoogleKeyInput")?.focus();
+  }
+  window.openByokVaultModal = openByokVaultModal;
+
+  async function _handleGoogleCredentialCallback(response) {
+    const cred = String(response?.credential || "").trim();
+    if (!cred) return;
+    try {
+      const res = await fetch("/api/auth/google", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+        },
+        body: JSON.stringify({ credential: cred }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || `Google sign-in failed (HTTP ${res.status})`);
+      }
+      await refreshAuthStatus();
+      if (typeof window.loadStudioVoicesCatalog === "function") {
+        await window.loadStudioVoicesCatalog({ preserveChoice: true });
+      }
+      if (typeof window.showFavToast === "function") {
+        window.showFavToast(`Signed in as ${data.name || data.email || "Member"}`, true);
+      }
+    } catch (err) {
+      if (typeof window.showErrorToast === "function") {
+        window.showErrorToast(err?.message || "Google sign-in failed.");
+      }
+    }
+  }
+
+  function _ensureGoogleGsiLoadedAndRendered() {
+    const cid = String(authState.google_client_id || "").trim();
+    const wrap = $("googleSignInBtn");
+    const fallbackBtn = $("googleSignInFallbackBtn");
+    if (!authState.google_signin_enabled || !cid || authState.authenticated) {
+      if (wrap) wrap.classList.add("hidden");
+      if (fallbackBtn) fallbackBtn.classList.add("hidden");
+      return;
+    }
+
+    const mountBtn = () => {
+      if (!window.google?.accounts?.id || authState.authenticated) return;
+      if (_gisInitializedClientId !== cid) {
+        window.google.accounts.id.initialize({
+          client_id: cid,
+          callback: _handleGoogleCredentialCallback,
+        });
+        _gisInitializedClientId = cid;
+      }
+      if (wrap) {
+        wrap.replaceChildren();
+        window.google.accounts.id.renderButton(wrap, {
+          type: "standard",
+          theme: "outline",
+          size: "medium",
+          shape: "pill",
+          text: "signin_with",
+        });
+        wrap.classList.remove("hidden");
+        if (fallbackBtn) fallbackBtn.classList.add("hidden");
+      }
+    };
+
+    if (window.google?.accounts?.id) {
+      mountBtn();
+      return;
+    }
+
+    if (fallbackBtn) fallbackBtn.classList.remove("hidden");
+    if (!_gisScriptPromise) {
+      _gisScriptPromise = new Promise((resolve) => {
+        const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+        if (existing) {
+          existing.addEventListener("load", () => resolve(true), { once: true });
+          return;
+        }
+        const s = document.createElement("script");
+        s.src = "https://accounts.google.com/gsi/client";
+        s.async = true;
+        s.defer = true;
+        s.onload = () => resolve(true);
+        s.onerror = () => resolve(false);
+        document.head.appendChild(s);
+      });
+    }
+    _gisScriptPromise.then((ok) => {
+      if (ok) mountBtn();
+    });
+  }
+
+  function promptGoogleSignIn() {
+    if (!authState.google_signin_enabled || !authState.google_client_id) {
+      if (typeof window.showFavToast === "function") {
+        window.showFavToast("Configure GOOGLE_OAUTH_CLIENT_ID to enable Google Sign-In.", false);
+      }
+      return;
+    }
+    _ensureGoogleGsiLoadedAndRendered();
+    if (window.google?.accounts?.id) {
+      window.google.accounts.id.prompt();
+    } else if (typeof window.showFavToast === "function") {
+      window.showFavToast("Loading Google Sign-In…", false);
+    }
+  }
+  window.promptGoogleSignIn = promptGoogleSignIn;
+
+  async function performUserLogout() {
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+      });
+    } finally {
+      _resetAuthStateClean();
+      try {
+        localStorage.removeItem("mehfil_studio_voice_id");
+        localStorage.removeItem("mehfil_studio_fav_voices");
+        localStorage.removeItem("mehfil_engine_mode");
+      } catch {}
+      if (window.MehfilAudioBus && typeof window.MehfilAudioBus.stopAll === "function") {
+        window.MehfilAudioBus.stopAll("logout");
+      }
+      window.__mehfilActiveAudio = null;
+      const qBar = $("quickSampleBar");
+      if (qBar) qBar.classList.add("hidden");
+      const stEl = $("statusMessage");
+      if (stEl) stEl.classList.add("hidden");
+      const inspEl = $("ownerSpokenInspector");
+      if (inspEl) {
+        inspEl.classList.add("hidden");
+        inspEl.removeAttribute("open");
+      }
+      closeByokVaultModal();
+      if (typeof window.setEngineMode === "function") {
+        window.setEngineMode("manual", { persist: true, silent: true });
+      }
+      syncUiFromAuthState();
+      await refreshAuthStatus();
+      if (typeof window.loadStudioVoicesCatalog === "function") {
+        await window.loadStudioVoicesCatalog({ preserveChoice: false });
+      }
+    }
+  }
+
   function syncUiFromAuthState() {
     const headerAuth = $("headerAuthBtn");
     const headerLabel = $("headerAuthLabel");
     const subtitle = $("publishAccountSubtitle");
     const signOutBtn = $("publishSignOutBtn");
+    const userBadge = $("userBadge");
+    const openKeysBtn = $("openByokVaultBtn");
+    const barSignOutBtn = $("userSignOutBtn");
 
-    if (authState.authenticated && authState.user) {
-      const handle = authState.user.ig_username ? `@${authState.user.ig_username}` : (authState.user.full_name || "Signed in");
+    if (authState.authenticated) {
+      const handle = authState.user?.ig_username
+        ? `@${authState.user.ig_username}`
+        : (authState.name || authState.user?.full_name || authState.email || "Signed in");
       if (headerAuth) {
-        headerAuth.href = "#publish";
-        headerAuth.title = `Signed in as ${handle}`;
+        if (authState.user?.ig_username) {
+          headerAuth.href = "#publish";
+          headerAuth.title = `Signed in as ${handle}`;
+        } else {
+          headerAuth.href = "/api/auth/instagram/login";
+          headerAuth.title = "Connect Instagram for publishing";
+        }
       }
-      if (headerLabel) headerLabel.textContent = handle;
+      if (headerLabel) headerLabel.textContent = authState.user?.ig_username ? handle : "IG";
       if (subtitle) subtitle.textContent = authState.isOwner ? `${handle} · Owner Studio Access` : `Signed in as ${handle}`;
       if (signOutBtn) signOutBtn.classList.remove("hidden");
+      if (userBadge) {
+        userBadge.textContent = handle;
+        userBadge.classList.remove("hidden");
+      }
+      if (openKeysBtn) {
+        openKeysBtn.textContent = authState.byok_configured ? "🔑 Studio Keys ✓" : "🔑 Studio Keys";
+        openKeysBtn.classList.remove("hidden");
+      }
+      if (barSignOutBtn) barSignOutBtn.classList.remove("hidden");
     } else {
       if (headerAuth) {
         headerAuth.href = "/api/auth/instagram/login";
         headerAuth.title = "Sign in with Instagram";
       }
-      if (headerLabel) headerLabel.textContent = "Sign in";
+      if (headerLabel) headerLabel.textContent = "IG";
       if (subtitle) subtitle.textContent = "Sign in with Instagram to publish directly";
       if (signOutBtn) signOutBtn.classList.add("hidden");
+      if (userBadge) {
+        userBadge.textContent = "";
+        userBadge.classList.add("hidden");
+      }
+      if (openKeysBtn) openKeysBtn.classList.add("hidden");
+      if (barSignOutBtn) barSignOutBtn.classList.add("hidden");
     }
+    _ensureGoogleGsiLoadedAndRendered();
 
     // Instagram
     const igConnected = Boolean(authState.authenticated && authState.user?.ig_username);
@@ -427,6 +746,13 @@
     window.MehfilAuthState = {
       authenticated: Boolean(authState.authenticated),
       isOwner: Boolean(authState.isOwner),
+      auth_source: authState.auth_source || "none",
+      email: authState.email || "",
+      name: authState.name || "",
+      byok_configured: Boolean(authState.byok_configured),
+      byok: authState.byok || null,
+      google_signin_enabled: Boolean(authState.google_signin_enabled),
+      google_client_id: authState.google_client_id || "",
       user: authState.user || null,
     };
     document.dispatchEvent(new CustomEvent("mehfil:authchange", { detail: window.MehfilAuthState }));
@@ -439,6 +765,14 @@
       const data = await res.json();
       authState.authenticated = Boolean(data.authenticated);
       authState.isOwner = Boolean(data.is_owner ?? data.isOwner);
+      authState.auth_source = String(data.auth_source || (data.user ? "instagram" : "none"));
+      authState.email = String(data.email || "");
+      authState.name = String(data.name || data.displayName || "");
+      authState.picture = String(data.picture || "");
+      authState.byok_configured = Boolean(data.byok_configured);
+      authState.byok = data.byok || null;
+      authState.google_signin_enabled = Boolean(data.google_signin_enabled);
+      authState.google_client_id = String(data.google_client_id || "");
       authState.user = data.user || null;
       authState.youtube = data.youtube || { connected: false };
       authState.whatsapp = data.saas?.whatsapp || { configured: false, authorized: false };
@@ -1515,20 +1849,191 @@
       refreshAuthStatus();
     });
 
-    $("publishSignOutBtn")?.addEventListener("click", async () => {
-      try {
-        await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
-      } finally {
-        authState.authenticated = false;
-        authState.isOwner = false;
-        authState.user = null;
-        authState.youtube = { connected: false };
-        authState.whatsapp = { configured: false, authorized: false };
-        authState.facebook = { connected: false };
-        syncUiFromAuthState();
-        refreshAuthStatus();
+    $("publishSignOutBtn")?.addEventListener("click", performUserLogout);
+    $("userSignOutBtn")?.addEventListener("click", performUserLogout);
+    $("openByokVaultBtn")?.addEventListener("click", openByokVaultModal);
+    $("autoUnlockByokBtn")?.addEventListener("click", openByokVaultModal);
+    $("autoUnlockSignInBtn")?.addEventListener("click", promptGoogleSignIn);
+    $("googleSignInFallbackBtn")?.addEventListener("click", promptGoogleSignIn);
+
+    const byokDlg = $("byokVaultDialog");
+    if (byokDlg) {
+      $("byokVaultCloseBtn")?.addEventListener("click", closeByokVaultModal);
+      byokDlg.addEventListener("close", () => {
+        byokDlg.returnValue = "";
+        _clearByokDialogInputs();
+        _setByokStatusMsg("");
+      });
+      if (!_byokBackdropBound && !("closedBy" in HTMLDialogElement.prototype)) {
+        _byokBackdropBound = true;
+        const outside = (ev) => {
+          const r = byokDlg.getBoundingClientRect();
+          return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+        };
+        let pressedOutside = false;
+        byokDlg.addEventListener("pointerdown", (ev) => {
+          pressedOutside = outside(ev);
+        });
+        byokDlg.addEventListener("pointerup", (ev) => {
+          if (pressedOutside && outside(ev)) closeByokVaultModal();
+          pressedOutside = false;
+        });
       }
-    });
+
+      const wireRevealToggle = (btnId, inputId, fieldLabel) => {
+        $(btnId)?.addEventListener("click", () => {
+          const inp = $(inputId);
+          const btn = $(btnId);
+          if (!inp || !btn) return;
+          const nextShow = inp.type === "password";
+          inp.type = nextShow ? "text" : "password";
+          btn.setAttribute("aria-pressed", nextShow ? "true" : "false");
+          btn.setAttribute("aria-label", nextShow ? `Hide ${fieldLabel}` : `Show ${fieldLabel}`);
+          btn.textContent = nextShow ? "Hide" : "Show";
+        });
+      };
+      wireRevealToggle("byokGoogleRevealBtn", "byokGoogleKeyInput", "Google API key");
+      wireRevealToggle("byokAzureRevealBtn", "byokAzureKeyInput", "Azure Speech key");
+
+      const setByokButtonsBusy = (busy) => {
+        _byokBusy = Boolean(busy);
+        [
+          "byokGoogleTestBtn",
+          "byokGoogleSaveBtn",
+          "byokGoogleRemoveBtn",
+          "byokAzureTestBtn",
+          "byokAzureSaveBtn",
+          "byokAzureRemoveBtn",
+        ].forEach((bid) => {
+          const el = $(bid);
+          if (el) el.disabled = _byokBusy;
+        });
+      };
+
+      const runByokTest = async (provider, inputId, regionSelectId = "") => {
+        if (_byokBusy) return;
+        const keyVal = String($(inputId)?.value || "").trim();
+        const regionVal = regionSelectId ? String($(regionSelectId)?.value || "centralindia").trim() : undefined;
+        setByokButtonsBusy(true);
+        _setByokStatusMsg("Verifying key cleanly (0 characters billed)…");
+        try {
+          const res = await fetch("/api/byok/test", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Requested-With": "XMLHttpRequest",
+            },
+            body: JSON.stringify({
+              provider,
+              api_key: keyVal || undefined,
+              region: regionVal,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.detail || `Key verification failed (HTTP ${res.status})`);
+          }
+          _setByokStatusMsg(
+            data.detail || (data.valid ? "Key verified cleanly." : "Key verification rejected."),
+            !data.valid,
+            Boolean(data.valid)
+          );
+        } catch (err) {
+          _setByokStatusMsg(err?.message || "Could not verify key.", true, false);
+        } finally {
+          setByokButtonsBusy(false);
+        }
+      };
+
+      const runByokSave = async (provider, inputId, regionSelectId = "") => {
+        if (_byokBusy) return;
+        const inp = $(inputId);
+        const keyVal = String(inp?.value || "").trim();
+        const regionVal = regionSelectId ? String($(regionSelectId)?.value || "centralindia").trim() : undefined;
+        if (!keyVal) {
+          _setByokStatusMsg("Paste your API key before saving.", true, false);
+          inp?.focus();
+          return;
+        }
+        setByokButtonsBusy(true);
+        _setByokStatusMsg("Encrypting with AES-256-GCM & saving to your vault…");
+        try {
+          const res = await fetch("/api/byok/keys", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Requested-With": "XMLHttpRequest",
+            },
+            body: JSON.stringify({
+              provider,
+              api_key: keyVal,
+              region: regionVal,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.detail || `Failed saving encrypted key (HTTP ${res.status})`);
+          }
+          if (inp) {
+            inp.value = "";
+            inp.type = "password";
+          }
+          authState.byok = data.byok || authState.byok;
+          _renderByokStatusBadges(data.byok);
+          await refreshAuthStatus();
+          if (typeof window.loadStudioVoicesCatalog === "function") {
+            await window.loadStudioVoicesCatalog({ preserveChoice: true });
+          }
+          _setByokStatusMsg("Encrypted key saved cleanly. Auto Studio AI unlocked!", false, true);
+          if (typeof window.showFavToast === "function") {
+            window.showFavToast("Studio AI key saved encrypted — Auto mode ready", true);
+          }
+        } catch (err) {
+          _setByokStatusMsg(err?.message || "Failed saving encrypted key.", true, false);
+        } finally {
+          setByokButtonsBusy(false);
+        }
+      };
+
+      const runByokDelete = async (provider) => {
+        if (_byokBusy) return;
+        setByokButtonsBusy(true);
+        _setByokStatusMsg("Removing saved key from vault…");
+        try {
+          const res = await fetch(`/api/byok/keys/${encodeURIComponent(provider)}`, {
+            method: "DELETE",
+            credentials: "same-origin",
+            headers: { "X-Requested-With": "XMLHttpRequest" },
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.detail || `Failed removing key (HTTP ${res.status})`);
+          }
+          _clearByokDialogInputs();
+          authState.byok = data.byok || authState.byok;
+          _renderByokStatusBadges(data.byok);
+          await refreshAuthStatus();
+          if (typeof window.loadStudioVoicesCatalog === "function") {
+            await window.loadStudioVoicesCatalog({ preserveChoice: true });
+          }
+          _setByokStatusMsg("Saved key removed cleanly.", false, true);
+        } catch (err) {
+          _setByokStatusMsg(err?.message || "Failed removing key.", true, false);
+        } finally {
+          setByokButtonsBusy(false);
+        }
+      };
+
+      $("byokGoogleTestBtn")?.addEventListener("click", () => runByokTest("chirp3_hd", "byokGoogleKeyInput"));
+      $("byokGoogleSaveBtn")?.addEventListener("click", () => runByokSave("chirp3_hd", "byokGoogleKeyInput"));
+      $("byokGoogleRemoveBtn")?.addEventListener("click", () => runByokDelete("chirp3_hd"));
+      $("byokAzureTestBtn")?.addEventListener("click", () => runByokTest("azure_f0", "byokAzureKeyInput", "byokAzureRegionSelect"));
+      $("byokAzureSaveBtn")?.addEventListener("click", () => runByokSave("azure_f0", "byokAzureKeyInput", "byokAzureRegionSelect"));
+      $("byokAzureRemoveBtn")?.addEventListener("click", () => runByokDelete("azure_f0"));
+      $("byokVaultForm")?.addEventListener("submit", (ev) => ev.preventDefault());
+    }
 
     const params = new URLSearchParams(window.location.search);
     if (

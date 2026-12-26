@@ -3753,6 +3753,76 @@ dialog::backdrop {
   background: var(--studio-well);
 }
 
+/* Modal backdrop scroll containment */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Header Account & Google Sign-In + BYOK Vault Controls */
+.user-account-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.google-signin-wrap {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+}
+
+.user-account-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.28rem 0.58rem;
+  border-radius: 999px;
+  border: 1px solid var(--accent-tint-border);
+  background: var(--accent-tint-bg);
+  color: var(--accent-tint-text);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.user-signout-btn:hover {
+  color: var(--danger-accent);
+  border-color: color-mix(in oklab, var(--danger-accent) 45%, transparent);
+}
+
+.byok-unlock-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.75rem;
+  border: 1px dashed var(--accent-tint-border);
+  background: var(--studio-well);
+  color: var(--studio-text);
+}
+
+.byok-key-input {
+  font-size: max(1rem, 1em);
+}
+
+.byok-remove-btn {
+  color: var(--danger-accent);
+  border-color: color-mix(in oklab, var(--danger-accent) 40%, var(--border-control));
+}
+
+.byok-remove-btn:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--danger-accent) 10%, var(--surface-control));
+}
+
 @media (max-width: 639px) {
   .inspector-quota-grid {
     grid-template-columns: 1fr;
@@ -3761,6 +3831,12 @@ dialog::backdrop {
     gap: 0.35rem;
     max-width: 100%;
   }
+  .user-account-bar button,
+  #byokVaultDialog button,
+  #byokVaultDialog input,
+  #byokVaultDialog select,
+  #autoUnlockSignInBtn,
+  #autoUnlockByokBtn,
   .ui-lang-btn,
   .mehfil-header-actions > #quickFavMenuBtn,
   .header-publish-cta,

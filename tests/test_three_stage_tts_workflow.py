@@ -496,6 +496,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                 self.tts_engine.synthesize_google_chirp3_hd(
                     text="ख़ामोशी में बसी शाम",
                     voice_id="hi-IN-MadhurNeural",
+                    api_key="test-gkey",
                 )
             )
             self.assertEqual(len(post_bodies), 1)
@@ -511,6 +512,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                 self.tts_engine.synthesize_google_chirp3_hd(
                     text="خاموشی کی بات",
                     voice_id="ur-PK-AsadNeural",
+                    api_key="test-gkey",
                 )
             )
             self.assertNotIn("customPronunciations", post_bodies[0]["input"])
@@ -1660,12 +1662,12 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_put_bytes", side_effect=lambda k, b, content_type="audio/mpeg": fake_r2.__setitem__(k, b) or {"key": k}))
             stack.enter_context(patch("httpx.AsyncClient", _FakeCartesiaHttp))
 
-            r1 = asyncio.run(ct.synthesize_cartesia_trainer_word("ख़ामोशी", locale="hi-IN"))
+            r1 = asyncio.run(ct.synthesize_cartesia_trainer_word("ख़ामोशी", locale="hi-IN", api_key="c-test-key"))
             self.assertFalse(r1["cache_hit"])
             self.assertEqual(r1["chars_charged"], len("ख़ामोशी"))
             self.assertEqual(len(http_calls), 1)
 
-            r2 = asyncio.run(ct.synthesize_cartesia_trainer_word("ख़ामोशी", locale="hi-IN"))
+            r2 = asyncio.run(ct.synthesize_cartesia_trainer_word("ख़ामोशी", locale="hi-IN", api_key="c-test-key"))
             self.assertTrue(r2["cache_hit"])
             self.assertEqual(r2["chars_charged"], 0)
             self.assertEqual(len(http_calls), 1)
@@ -2082,6 +2084,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                         text="خاموشی میں FALLBACK_TEST\n\nدردِ دل کی بات۔",
                         voice_id="ur-PK-AsadNeural",
                         content_mode="poem",
+                        api_key="test-gkey",
                         poem_overrides=[{"word": "خاموشی", "ipa": "should_skip_ur"}],
                     )
                 )
@@ -2314,6 +2317,8 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                     rate_str="-8%",
                     pitch_str="-1%",
                     ssml_style="empathetic",
+                    api_key="az-test-key",
+                    azure_region="centralindia",
                 )
             )
             self.assertEqual(len(recorded_az), 2)
@@ -2327,6 +2332,8 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                     voice_id="ur-PK-AsadNeural",
                     rate_str="-8%",
                     pitch_str="-2%",
+                    api_key="az-test-key",
+                    azure_region="centralindia",
                     poem_overrides=[{"word": "خاموشی", "ipa": "xɑːmoːʃiː"}],
                 )
             )
@@ -2604,7 +2611,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             ids = {v["id"] for v in cb["voices"]}
             for req_id in ("hi-IN-Chirp3-HD-Charon", "hi-IN-Chirp3-HD-Aoede", "ur-IN-Chirp3-HD-Orus", "en-IN-Chirp3-HD-Enceladus", "hi-IN-ArjunNeural", "ur-PK-AsadNeural", "en-IN-NeerjaNeural"):
                 self.assertIn(req_id, ids)
-            self.assertNotIn("key", json.dumps(cb).lower().replace("keyboard", ""))
+            self.assertNotIn("key", json.dumps(cb).lower().replace("keyboard", "").replace("key_source", ""))
 
             r_bad = client.post(
                 "/api/recite",
@@ -2858,13 +2865,14 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
 
             client = TestClient(self.app_main.app)
 
+            _csrf_hdr = {"X-Requested-With": "XMLHttpRequest"}
             # 1) Reject smart_auto* and unknown IDs cleanly with 400
             for bad_id in ("smart_auto", "smart_auto_male", "smart_auto_female", "fake-voice-123"):
-                r_bad = client.post("/api/studio/favorites/toggle", json={"voice_id": bad_id})
+                r_bad = client.post("/api/studio/favorites/toggle", json={"voice_id": bad_id}, headers=_csrf_hdr)
                 self.assertEqual(r_bad.status_code, 400, f"Expected 400 for {bad_id}: {r_bad.text}")
 
             # 2) Toggle on -> persists to R2 -> cold-container cache wipe still returns favorite
-            r_add = client.post("/api/studio/favorites/toggle", json={"voice_id": "hi-IN-Chirp3-HD-Charon"})
+            r_add = client.post("/api/studio/favorites/toggle", json={"voice_id": "hi-IN-Chirp3-HD-Charon"}, headers=_csrf_hdr)
             self.assertEqual(r_add.status_code, 200, r_add.text)
             self.assertTrue(r_add.json()["is_favorite"])
             self.assertEqual(r_add.json()["favorite_voices"], ["hi-IN-Chirp3-HD-Charon"])
@@ -2882,7 +2890,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             self.assertEqual(r_list.json()["favorite_voices"], ["hi-IN-Chirp3-HD-Charon"])
 
             # 3) Toggle off -> removes cleanly across R2
-            r_rem = client.post("/api/studio/favorites/toggle", json={"voice_id": "hi-IN-Chirp3-HD-Charon"})
+            r_rem = client.post("/api/studio/favorites/toggle", json={"voice_id": "hi-IN-Chirp3-HD-Charon"}, headers=_csrf_hdr)
             self.assertEqual(r_rem.status_code, 200, r_rem.text)
             self.assertFalse(r_rem.json()["is_favorite"])
             self.assertEqual(r_rem.json()["favorite_voices"], [])
@@ -2892,7 +2900,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                 patch.dict(os.environ, {"VERCEL": "1"}, clear=False),
                 patch("backend.services.r2_storage.upload_media_bytes", side_effect=RuntimeError("simulated r2 outage")),
             ):
-                r_503 = client.post("/api/studio/favorites/toggle", json={"voice_id": "hi-IN-Chirp3-HD-Aoede"})
+                r_503 = client.post("/api/studio/favorites/toggle", json={"voice_id": "hi-IN-Chirp3-HD-Aoede"}, headers=_csrf_hdr)
                 self.assertEqual(r_503.status_code, 503, r_503.text)
 
             # 5) Non-owner strictly blocked (403 on toggle, favorite_voices=[] on catalog GET)
@@ -2900,7 +2908,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                 patch.object(self.app_main, "get_session", return_value=viewer),
                 patch("backend.services.auth_guard.get_session", return_value=viewer),
             ):
-                r_403 = client.post("/api/studio/favorites/toggle", json={"voice_id": "hi-IN-Chirp3-HD-Charon"})
+                r_403 = client.post("/api/studio/favorites/toggle", json={"voice_id": "hi-IN-Chirp3-HD-Charon"}, headers=_csrf_hdr)
                 self.assertEqual(r_403.status_code, 403, r_403.text)
                 r_nv = client.get("/api/studio/voices")
                 self.assertEqual(r_nv.status_code, 200)
@@ -3383,6 +3391,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                     voice_id="hi-IN-Chirp3-HD-Charon",
                     content_mode="poem",
                     pace_bias="slow_ghazal",
+                    api_key="g-tier-key",
                     telemetry_out=tel,
                 )
             )
@@ -3808,6 +3817,8 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
                     voice_id="ur-PK-AsadNeural",
                     rate_str="-6%",
                     pitch_str="-1%",
+                    api_key="k",
+                    azure_region="centralindia",
                 )
             )
             self.assertEqual(used_v, "ur-PK-AsadNeural")

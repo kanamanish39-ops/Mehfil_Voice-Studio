@@ -307,15 +307,48 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
         ig_uname = str(
             creator.get("instagram_username") or creator.get("ig_username") or ""
         ).lstrip("@").strip()
+    from backend.services.byok_vault import get_byok_status
+    from backend.services.user_auth import build_actor_context, get_google_client_id
+
+    actor = await asyncio.to_thread(build_actor_context, request, ig_session=creator)
+    is_owner = bool(is_owner or actor.is_owner)
+    can_use_kavya = bool(can_use_kavya or is_owner)
+    auth_authenticated = bool(creator or actor.is_authenticated)
+
+    byok_status: Optional[Dict[str, Any]] = None
+    byok_configured = False
+    if actor.is_authenticated and actor.user_id and not is_owner:
+        try:
+            byok_status = await asyncio.to_thread(get_byok_status, actor.user_id)
+            byok_configured = bool(
+                (byok_status.get("chirp3_hd") or {}).get("configured")
+                or (byok_status.get("azure_f0") or {}).get("configured")
+            )
+        except Exception:
+            byok_status = None
+            byok_configured = False
+
+    google_client_id = get_google_client_id()
+
     display_name = ""
     if creator:
         display_name = str(creator.get("full_name") or ig_uname or "")
+    if not display_name and actor.is_authenticated:
+        display_name = str(actor.name or actor.email or "")
 
     return {
         "success": True,
-        "authenticated": bool(creator),
+        "authenticated": auth_authenticated,
         "isOwner": is_owner,
         "is_owner": is_owner,
+        "auth_source": actor.auth_source if actor.is_authenticated else ("instagram" if creator else "none"),
+        "email": actor.email if actor.auth_source == "google" else "",
+        "name": actor.name or display_name,
+        "picture": actor.picture if actor.auth_source == "google" else "",
+        "byok_configured": byok_configured,
+        "byok": byok_status,
+        "google_signin_enabled": bool(google_client_id),
+        "google_client_id": google_client_id,
         "instagram_username": ig_uname,
         "canUseKavya": bool(can_use_kavya),
         "displayName": display_name,
@@ -379,10 +412,12 @@ def _clear_all_auth_cookies(resp: Response) -> None:
 async def api_auth_logout(request: Request):
     from fastapi.responses import JSONResponse
     from backend.services.auth_guard import NO_STORE_HEADERS
+    from backend.services.user_auth import clear_user_session_cookie, require_csrf_same_origin
 
-    assert_same_origin(request)
+    require_csrf_same_origin(request)
     resp = JSONResponse({"success": True, "authenticated": False}, headers=NO_STORE_HEADERS)
     _clear_all_auth_cookies(resp)
+    clear_user_session_cookie(resp, request)
     return resp
 
 

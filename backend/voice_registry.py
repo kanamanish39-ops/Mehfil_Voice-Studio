@@ -1681,6 +1681,10 @@ async def generate_voice_preview(
     tempo: Optional[float] = None,
     extra_voices: Optional[List[Dict[str, Any]]] = None,
     allow_paid_fallback: bool = False,
+    google_api_key: Optional[str] = None,
+    azure_api_key: Optional[str] = None,
+    azure_region: Optional[str] = None,
+    allow_quota_debit: bool = True,
     **kwargs
 ) -> Path:
     """
@@ -1879,6 +1883,10 @@ async def generate_voice_preview(
             source_text=sample_spoken_in,
             speaking_rate=getattr(prosody, "final_speed", None),
             allow_paid_fallback=bool(allow_paid_fallback),
+            google_api_key=google_api_key,
+            azure_api_key=azure_api_key,
+            azure_region=azure_region,
+            allow_quota_debit=allow_quota_debit,
         )
 
     from backend.emotion_engine import apply_emotion_dsp

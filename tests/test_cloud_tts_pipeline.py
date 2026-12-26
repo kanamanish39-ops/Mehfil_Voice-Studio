@@ -391,6 +391,7 @@ class TestCloudTTSPipeline(unittest.TestCase):
                         text=long_poem,
                         voice_id="jay-poetic-ai",
                         speaking_rate=0.94,
+                        api_key="secret-g-key",
                         lexicon_entries=[{"hindi": "ख़ामोशी", "spokenHindi": "ख़ा-मोशी", "ipa": "xɑːmoːʃiː", "pronunciationMode": "ipa"}],
                     )
                 )

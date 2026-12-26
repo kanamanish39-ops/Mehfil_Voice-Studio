@@ -450,9 +450,13 @@ async def synthesize_google_chirp3_hd(
     poem_overrides: Optional[Any] = None,
     pace_bias: str = "poetic",
     telemetry_out: Optional[Dict[str, Any]] = None,
+    api_key: Optional[str] = None,
+    allow_quota_debit: bool = True,
 ) -> Tuple[AudioSegment, List[Dict[str, str]], str]:
     """
     Synthesizes poem/story stanzas in full context via Google Cloud TTS Chirp 3: HD (`X-Goog-Api-Key`):
+      - Structural Firewall: requires explicit `api_key` resolved by `credential_resolver.py`
+        (NEVER reads Owner Vault or `os.getenv` fallback inside the synthesizer).
       - Applies Chirp-safe orthography only (`build_chirp_poetic_text`: nuqta fixes, izafat/wao-e-atf,
         safe अह->एह glides, Urdu spacing; strictly excludes Edge-TTS `ज़ख़म`/`वक़त`/`guh-zul`/`ग़ ज़ल` hacks)
       - Keeps entire poem/story inside 1 coherent request whenever SSML UTF-8 <= 4,800 bytes
@@ -461,18 +465,18 @@ async def synthesize_google_chirp3_hd(
           1) Primary: ultra-lean `input.ssml` (`<speak>`, `<break time="..."/>`, `<phoneme>` — NO `customPronunciations`)
           2) Fallback 1: `input.markup` (`[pause short]`, `[pause]`, `[pause long]` — NEVER `[pause medium]`) + `customPronunciations` (`hi-IN`/`en-IN`)
           3) Fallback 2: clean punctuated `input.text`
-      - Charges `quota_guard` ONLY after HTTP 200 with valid non-empty audio.
+      - Charges `quota_guard` ONLY after HTTP 200 with valid non-empty audio when `allow_quota_debit=True`.
     """
     del include_curated_defaults  # Chirp 3 uses Chirp-safe orthography, never curated Edge hacks
     from backend.processor import split_utf8_stanza_chunks
     from backend.pronunciation_engine import INDIC_WORD_CHAR_CLASS, normalize_indic_nfc
     from backend.quota_guard import can_spend, record_usage
-    from backend.services.owner_settings_vault import get_runtime_tts_config
+    from backend.services.credential_resolver import scrub_secrets
     from backend.voice_registry import normalize_studio_pace_bias, resolve_cloud_voice_mapping
 
-    api_key = str(get_runtime_tts_config().get("google_api_key") or "").strip()
-    if not api_key:
-        raise CloudProviderFailover("google-chirp3-hd", "GOOGLE_CLOUD_TTS_API_KEY not configured")
+    clean_api_key = str(api_key or "").strip()
+    if not clean_api_key:
+        raise CloudProviderFailover("google-chirp3-hd", "Google Cloud TTS API key is not configured for caller")
 
     cmap = resolve_cloud_voice_mapping(voice_id, voice_meta)
     g_lang = cmap["google_language_code"]
@@ -514,7 +518,7 @@ async def synthesize_google_chirp3_hd(
         raise CloudProviderFailover("google-chirp3-hd", "Empty text after clean normalization")
 
     total_chars = sum(len(c) for c in chunks)
-    if not can_spend("google", total_chars):
+    if allow_quota_debit and not can_spend("google", total_chars):
         raise CloudProviderFailover("google-chirp3-hd", "Monthly Google Chirp 3 character cap reached", status_code=429)
 
     if speaking_rate is not None:
@@ -529,7 +533,7 @@ async def synthesize_google_chirp3_hd(
             pace_bias=norm_pace,
         )
     headers = {
-        "X-Goog-Api-Key": api_key,
+        "X-Goog-Api-Key": clean_api_key,
         "Content-Type": "application/json",
     }
 
@@ -576,12 +580,12 @@ async def synthesize_google_chirp3_hd(
                 except (httpx.TimeoutException, httpx.ConnectError) as net_exc:
                     raise CloudProviderFailover(
                         "google-chirp3-hd",
-                        f"Google Chirp 3 network error: {redact_sensitive_text(net_exc)}",
+                        f"Google Chirp 3 network error: {scrub_secrets(net_exc, [clean_api_key])}",
                     )
                 except Exception as exc:
                     raise CloudProviderFailover(
                         "google-chirp3-hd",
-                        f"Google Chirp 3 request failed: {redact_sensitive_text(exc)}",
+                        f"Google Chirp 3 request failed: {scrub_secrets(exc, [clean_api_key])}",
                     )
                 if resp.status_code == 400 and mode_name != "text":
                     continue
@@ -589,7 +593,7 @@ async def synthesize_google_chirp3_hd(
 
             if resp is None or resp.status_code != 200:
                 code = resp.status_code if resp is not None else None
-                err_txt = redact_sensitive_text((resp.text if resp is not None else "")[:180])
+                err_txt = scrub_secrets((resp.text if resp is not None else "")[:180], [clean_api_key])
                 raise CloudProviderFailover(
                     "google-chirp3-hd",
                     f"Google Chirp 3 HTTP {code}: {err_txt}",
@@ -603,13 +607,14 @@ async def synthesize_google_chirp3_hd(
             except Exception as dec_exc:
                 raise CloudProviderFailover(
                     "google-chirp3-hd",
-                    f"Google Chirp 3 invalid audio payload: {redact_sensitive_text(dec_exc)}",
+                    f"Google Chirp 3 invalid audio payload: {scrub_secrets(dec_exc, [clean_api_key])}",
                 )
 
             last_input_mode = chunk_mode
-            # Charge strictly on verified HTTP 200 + valid non-empty audio
-            record_usage("google", len(chunk_txt))
-            billed_chars += len(chunk_txt)
+            # Charge strictly on verified HTTP 200 + valid non-empty audio (Owner only)
+            if allow_quota_debit:
+                record_usage("google", len(chunk_txt))
+                billed_chars += len(chunk_txt)
             decoded_chunks.append(pcm_seg)
 
     if isinstance(telemetry_out, dict):
@@ -641,25 +646,35 @@ async def synthesize_azure_f0(
     include_curated_defaults: bool = False,
     poem_overrides: Optional[Any] = None,
     telemetry_out: Optional[Dict[str, Any]] = None,
+    api_key: Optional[str] = None,
+    azure_region: Optional[str] = None,
+    allow_quota_debit: bool = True,
 ) -> Tuple[AudioSegment, List[Dict[str, str]], str]:
     """
     Synthesizes poem/story text cleanly via Microsoft Azure AI Speech F0 SSML (`riff-24khz-16bit-mono-pcm`):
+      - Structural Firewall: requires explicit `api_key` & allowlisted `azure_region`
+        resolved by `credential_resolver.py` (never falls back to Owner Vault/env inside).
       - Preserves clean original wording (`preserve_clean_text=True`; never injects Edge-TTS respelling hacks)
       - Emits clean `<prosody rate="..." pitch="...">`, optional `<mstts:express-as style="empathetic">`
         on `hi-IN-SwaraNeural` / `en-IN-NeerjaNeural` (with automatic HTTP 400 fallback to plain `<prosody>`),
         format-aware `<break>` cadence, and inline `<phoneme alphabet="ipa">` across `hi-IN`/`ur-PK`/`ur-IN`/`en-IN`
-      - Decodes to 48 kHz mono 16-bit PCM and charges `quota_guard` ONLY on HTTP 200 valid audio.
+      - Decodes to 48 kHz mono 16-bit PCM and charges `quota_guard` ONLY on HTTP 200 valid audio when `allow_quota_debit=True`.
     """
     del include_curated_defaults  # Azure F0 routes through build_chirp_poetic_text(..., allow_urdu_ipa=True)
     from backend.processor import split_utf8_stanza_chunks
     from backend.pronunciation_engine import INDIC_WORD_CHAR_CLASS, normalize_indic_nfc
     from backend.pronunciation_store import _build_azure_ipa_ssml
     from backend.quota_guard import can_spend, record_usage
+    from backend.services.byok_vault import ALLOWED_AZURE_SPEECH_REGIONS, DEFAULT_AZURE_BYOK_REGION
+    from backend.services.credential_resolver import scrub_secrets
     from backend.voice_registry import resolve_cloud_voice_mapping
 
-    key, region = get_azure_speech_credentials()
+    key = str(api_key or "").strip()
+    region = str(azure_region or DEFAULT_AZURE_BYOK_REGION).strip().lower()
     if not key or not region:
-        raise CloudProviderFailover("azure-f0", "AZURE_SPEECH_KEY not configured")
+        raise CloudProviderFailover("azure-f0", "Azure Speech API key/region not configured for caller")
+    if region not in ALLOWED_AZURE_SPEECH_REGIONS:
+        raise CloudProviderFailover("azure-f0", f"Invalid Azure Speech region '{region}'")
 
     cmap = resolve_cloud_voice_mapping(voice_id, voice_meta)
     az_voice = cmap["azure_voice_name"]
@@ -682,7 +697,7 @@ async def synthesize_azure_f0(
         raise CloudProviderFailover("azure-f0", "Empty text for Azure synthesis")
 
     total_chars = sum(len(c) for c in chunks)
-    if not can_spend("azure", total_chars):
+    if allow_quota_debit and not can_spend("azure", total_chars):
         raise CloudProviderFailover("azure-f0", "Monthly Azure F0 character cap reached", status_code=429)
 
     endpoint = f"https://{region}.tts.speech.microsoft.com/cognitiveservices/v1"
@@ -750,7 +765,7 @@ async def synthesize_azure_f0(
                 except Exception as exc:
                     raise CloudProviderFailover(
                         "azure-f0",
-                        f"Azure F0 request failed: {redact_sensitive_text(exc)}",
+                        f"Azure F0 request failed: {scrub_secrets(exc, [key])}",
                     )
                 if resp.status_code == 400 and use_exp and attempt == 0:
                     continue
@@ -758,7 +773,7 @@ async def synthesize_azure_f0(
 
             if resp is None or resp.status_code != 200 or not resp.content:
                 code = resp.status_code if resp is not None else None
-                err_txt = redact_sensitive_text(((resp.text if resp is not None else "") or "")[:180])
+                err_txt = scrub_secrets(((resp.text if resp is not None else "") or "")[:180], [key])
                 raise CloudProviderFailover(
                     "azure-f0",
                     f"Azure F0 HTTP {code}: {err_txt}",
@@ -770,12 +785,13 @@ async def synthesize_azure_f0(
             except Exception as dec_exc:
                 raise CloudProviderFailover(
                     "azure-f0",
-                    f"Azure F0 invalid audio payload: {redact_sensitive_text(dec_exc)}",
+                    f"Azure F0 invalid audio payload: {scrub_secrets(dec_exc, [key])}",
                 )
 
-            # Charge strictly on verified HTTP 200 + valid non-empty audio
-            record_usage("azure", len(chunk_txt))
-            billed_chars += len(chunk_txt)
+            # Charge strictly on verified HTTP 200 + valid non-empty audio (Owner only)
+            if allow_quota_debit:
+                record_usage("azure", len(chunk_txt))
+                billed_chars += len(chunk_txt)
             decoded_chunks.append(pcm_seg)
 
     if isinstance(telemetry_out, dict):
@@ -802,14 +818,21 @@ def synthesize_phrase_azure_tts(
     volume_str: str = "+0%",
     ssml_body: Optional[str] = None,
     keep_tail_ms: int = 90,
+    api_key: Optional[str] = None,
+    azure_region: Optional[str] = None,
 ) -> AudioSegment:
     """
     Synthesizes a phrase using official Azure AI Speech REST TTS (e.g. Clipchamp Arjun
-    hi-IN-ArjunNeural / en-IN-ArjunNeural) when AZURE_SPEECH_KEY & AZURE_SPEECH_REGION are configured.
+    hi-IN-ArjunNeural / en-IN-ArjunNeural). Requires explicit `api_key` and
+    allowlisted `azure_region` (zero implicit env/vault fallback).
     """
-    key, region = get_azure_speech_credentials()
-    if not key or not region:
-        raise ValueError("Azure Speech credentials (AZURE_SPEECH_KEY + AZURE_SPEECH_REGION) are not configured.")
+    from backend.services.byok_vault import ALLOWED_AZURE_SPEECH_REGIONS, DEFAULT_AZURE_BYOK_REGION
+    from backend.services.credential_resolver import scrub_secrets
+
+    key = str(api_key or "").strip()
+    region = str(azure_region or DEFAULT_AZURE_BYOK_REGION).strip().lower()
+    if not key or not region or region not in ALLOWED_AZURE_SPEECH_REGIONS:
+        raise ValueError("Azure Speech credentials (api_key + allowlisted azure_region) are not configured.")
 
     xml_lang = "en-IN" if str(voice).startswith("en-IN") else "hi-IN"
     escaped = ssml_body if ssml_body else html.escape(text or "")
@@ -828,7 +851,7 @@ def synthesize_phrase_azure_tts(
     }
     resp = requests.post(endpoint, headers=headers, data=ssml.encode("utf-8"), timeout=25)
     if resp.status_code != 200 or not resp.content:
-        raise RuntimeError(f"Azure Speech TTS failed ({resp.status_code}) for {voice}: {resp.text[:200]}")
+        raise RuntimeError(f"Azure Speech TTS failed ({resp.status_code}) for {voice}: {scrub_secrets((resp.text or '')[:200], [key])}")
 
     raw_segment = standardize_pcm_44100_mono(resp.content, input_format="mp3")
     return strip_dead_air_silence(raw_segment, keep_tail_ms=keep_tail_ms, silence_thresh=-48)
@@ -1868,6 +1891,10 @@ async def synthesize_short_preview_with_fallback(
     edge_mode_timeouts: Optional[Dict[str, float]] = None,
     meta_out: Optional[Dict[str, Any]] = None,
     allow_paid_fallback: bool = False,
+    google_api_key: Optional[str] = None,
+    azure_api_key: Optional[str] = None,
+    azure_region: Optional[str] = None,
+    allow_quota_debit: bool = True,
 ) -> Tuple[AudioSegment, str, str]:
     """
     Shared resilient short-preview synthesizer (`edge-tts` $0 primary -> Azure F0 -> Google Chirp 3: HD).
@@ -1934,7 +1961,9 @@ async def synthesize_short_preview_with_fallback(
     if len(clean_text) > _MAX_PAID_PREVIEW_FALLBACK_CHARS:
         raise RuntimeError(f"Preview text exceeds safe fallback cap ({len(clean_text)} chars): {'; '.join(failures)}")
 
-    # Tier 2: Microsoft Azure AI Speech F0 (quota-guarded)
+    # Tier 2: Microsoft Azure AI Speech F0 (quota-guarded for Owner)
+    from backend.services.credential_resolver import scrub_secrets
+    _secret_bag = [s for s in (azure_api_key, google_api_key) if s]
     try:
         az_seg, _, az_actor = await synthesize_azure_f0(
             text=clean_text,
@@ -1944,6 +1973,9 @@ async def synthesize_short_preview_with_fallback(
             pitch_str=pitch_str or "+0Hz",
             lexicon_entries=lexicon_entries,
             include_curated_defaults=include_curated_defaults,
+            api_key=azure_api_key,
+            azure_region=azure_region,
+            allow_quota_debit=allow_quota_debit,
         )
         if az_seg is not None and len(az_seg) >= 20:
             if isinstance(meta_out, dict):
@@ -1952,11 +1984,11 @@ async def synthesize_short_preview_with_fallback(
             return az_seg, "azure-f0", az_actor
         failures.append("azure-f0=empty audio")
     except CloudProviderFailover as az_fail:
-        failures.append(f"azure-f0={redact_sensitive_text(az_fail.reason)}")
+        failures.append(f"azure-f0={scrub_secrets(az_fail.reason, _secret_bag)}")
     except Exception as exc:
-        failures.append(f"azure-f0={redact_sensitive_text(exc)}")
+        failures.append(f"azure-f0={scrub_secrets(exc, _secret_bag)}")
 
-    # Tier 3: Google Cloud Chirp 3: HD (quota-guarded)
+    # Tier 3: Google Cloud Chirp 3: HD (quota-guarded for Owner)
     eff_rate = (
         max(0.65, min(1.50, float(speaking_rate)))
         if speaking_rate is not None
@@ -1970,6 +2002,8 @@ async def synthesize_short_preview_with_fallback(
             speaking_rate=eff_rate,
             lexicon_entries=lexicon_entries,
             include_curated_defaults=include_curated_defaults,
+            api_key=google_api_key,
+            allow_quota_debit=allow_quota_debit,
         )
         if g_seg is not None and len(g_seg) >= 20:
             if isinstance(meta_out, dict):
@@ -1978,9 +2012,9 @@ async def synthesize_short_preview_with_fallback(
             return g_seg, "google-chirp3-hd", g_actor
         failures.append("google-chirp3-hd=empty audio")
     except CloudProviderFailover as g_fail:
-        failures.append(f"google-chirp3-hd={redact_sensitive_text(g_fail.reason)}")
+        failures.append(f"google-chirp3-hd={scrub_secrets(g_fail.reason, _secret_bag)}")
     except Exception as exc:
-        failures.append(f"google-chirp3-hd={redact_sensitive_text(exc)}")
+        failures.append(f"google-chirp3-hd={scrub_secrets(exc, _secret_bag)}")
 
     raise RuntimeError("Audio preview providers exhausted (" + "; ".join(failures) + ")")
 
@@ -2171,6 +2205,8 @@ async def synthesize_single_pass(
     auto_emotional_flow: bool = False,
     poem_overrides: Optional[Any] = None,
     pacing_preset: Optional[Dict[str, Any]] = None,
+    azure_api_key: Optional[str] = None,
+    azure_region: Optional[str] = None,
 ) -> Tuple[AudioSegment, List[AudioSegment], List[AudioSegment], List[Dict[str, str]], float]:
     """
     Renders one full recitation pass using the hard-wired voice profile & compiler,
@@ -2442,6 +2478,8 @@ async def synthesize_single_pass(
                 volume_str=job_vol_str,
                 ssml_body=ssml_body,
                 keep_tail_ms=phrase_keep_tail_ms,
+                api_key=azure_api_key,
+                azure_region=azure_region,
             )
             if abs(job_residual_atempo - 1.0) >= 0.015:
                 seg = await asyncio.to_thread(apply_clean_atempo, seg, job_residual_atempo)
@@ -2893,6 +2931,12 @@ async def synthesize_shayari_pipeline(
     pacing_preset_id: Optional[str] = None,
     studio_profile: Optional[Dict[str, Any]] = None,
     pace_bias: str = "poetic",
+    google_api_key: Optional[str] = None,
+    azure_api_key: Optional[str] = None,
+    azure_region: Optional[str] = None,
+    allow_quota_debit: bool = True,
+    allow_owner_learning: bool = True,
+    key_source: str = "owner",
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     100% Cloud Neural Shayari Recitation Pipeline:
@@ -3159,21 +3203,24 @@ async def synthesize_shayari_pipeline(
                     poem_overrides=poem_overrides,
                     pace_bias=eff_pace_bias,
                     telemetry_out=chirp_telemetry,
+                    api_key=google_api_key,
+                    allow_quota_debit=bool(allow_quota_debit),
                 )
-                # Extract ghazal/story cadence immediately from dry pre-music PCM before any DSP/soundscape mix
+                # Extract ghazal/story cadence immediately from dry pre-music PCM (Owner learning only)
                 try:
                     from backend.pacing_presets import extract_ghazal_pacing_from_dry_pcm
                     extracted_pacing_preset = extract_ghazal_pacing_from_dry_pcm(
                         g_seg,
                         text=chirp_clean_text or full_script,
                     )
-                    record_auto_studio_cadence(
-                        g_seg,
-                        text=chirp_clean_text or full_script,
-                        content_mode=detected_format,
-                        emotion=resolved_emotion,
-                        source="chirp3_hd",
-                    )
+                    if allow_owner_learning:
+                        record_auto_studio_cadence(
+                            g_seg,
+                            text=chirp_clean_text or full_script,
+                            content_mode=detected_format,
+                            emotion=resolved_emotion,
+                            source="chirp3_hd",
+                        )
                 except Exception:
                     extracted_pacing_preset = None
                 assembled_speech = g_seg
@@ -3231,6 +3278,9 @@ async def synthesize_shayari_pipeline(
                     lexicon_entries=pronunciation_lexicon,
                     poem_overrides=poem_overrides,
                     telemetry_out=azure_telemetry,
+                    api_key=azure_api_key,
+                    azure_region=azure_region,
+                    allow_quota_debit=bool(allow_quota_debit),
                 )
                 try:
                     from backend.pacing_presets import extract_ghazal_pacing_from_dry_pcm
@@ -3238,13 +3288,14 @@ async def synthesize_shayari_pipeline(
                         az_seg,
                         text=chirp_clean_text or full_script,
                     )
-                    record_auto_studio_cadence(
-                        az_seg,
-                        text=chirp_clean_text or full_script,
-                        content_mode=detected_format,
-                        emotion=resolved_emotion,
-                        source="azure_f0",
-                    )
+                    if allow_owner_learning:
+                        record_auto_studio_cadence(
+                            az_seg,
+                            text=chirp_clean_text or full_script,
+                            content_mode=detected_format,
+                            emotion=resolved_emotion,
+                            source="azure_f0",
+                        )
                 except Exception:
                     extracted_pacing_preset = None
                 assembled_speech = az_seg
@@ -3297,6 +3348,8 @@ async def synthesize_shayari_pipeline(
                 auto_emotional_flow=bool(auto_emotional_flow),
                 poem_overrides=poem_overrides,
                 pacing_preset=resolved_pacing_preset,
+                azure_api_key=azure_api_key,
+                azure_region=azure_region,
             )
             actual_tts_engine = "edge-tts"
             cloud_actor_used = edge_actor
@@ -3710,6 +3763,12 @@ async def synthesize_dual_voice_master(
     pacing_preset_id: Optional[str] = None,
     studio_profile: Optional[Dict[str, Any]] = None,
     pace_bias: str = "poetic",
+    google_api_key: Optional[str] = None,
+    azure_api_key: Optional[str] = None,
+    azure_region: Optional[str] = None,
+    allow_quota_debit: bool = True,
+    allow_owner_learning: bool = True,
+    key_source: str = "owner",
 ) -> Tuple[Path, float, int, Dict[str, Any]]:
     """
     Unified Intro Story + Shayari Seamless Audio Master Pipeline:
@@ -3828,6 +3887,12 @@ async def synthesize_dual_voice_master(
         pacing_preset_id=pacing_preset_id,
         studio_profile=v1_studio_profile,
         pace_bias=pace_bias,
+        google_api_key=google_api_key,
+        azure_api_key=azure_api_key,
+        azure_region=azure_region,
+        allow_quota_debit=allow_quota_debit,
+        allow_owner_learning=False,
+        key_source=key_source,
     )
 
     v2_coro = synthesize_shayari_pipeline(
@@ -3866,6 +3931,12 @@ async def synthesize_dual_voice_master(
         pacing_preset_id=pacing_preset_id,
         studio_profile=studio_profile,
         pace_bias=pace_bias,
+        google_api_key=google_api_key,
+        azure_api_key=azure_api_key,
+        azure_region=azure_region,
+        allow_quota_debit=allow_quota_debit,
+        allow_owner_learning=allow_owner_learning,
+        key_source=key_source,
     )
 
     if local_sync_dual:
