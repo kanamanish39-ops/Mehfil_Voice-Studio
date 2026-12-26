@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": 1798162500.08,
+  "updated_at": 1798248700.663,
   "calibrations": {
     "hi-IN": {
       "whispering": {
@@ -46,11 +46,11 @@
         "mood_key": "romantic",
         "engine_group": "hi-IN",
         "baseline_score": 8.2,
-        "calibrated_score": 9.2,
-        "contrast_clarity": 9.0,
-        "voice_identity_preserved": 10.0,
-        "model_used": "gemini-3.1-flash-lite",
-        "calibrated_at": 1797809236.639
+        "calibrated_score": 9.425,
+        "contrast_clarity": 9.2,
+        "voice_identity_preserved": 9.8,
+        "model_used": "gemini-3.5-flash-lite",
+        "calibrated_at": 1798248700.663
       },
       "narration": {
         "rate_delta_pct": -2,
