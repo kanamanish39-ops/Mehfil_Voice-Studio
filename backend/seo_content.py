@@ -197,6 +197,30 @@ def get_guide_by_slug(slug: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+@lru_cache(maxsize=1)
+def load_promo_media_meta() -> Dict[str, Any]:
+    """Lazily reads `static/media/mehfil-promo-1x1-meta.json` with safe defaults."""
+    meta_path = ROOT_DIR / "static" / "media" / "mehfil-promo-1x1-meta.json"
+    default = {"width": 1080, "height": 1080, "duration_seconds": 36, "duration_iso": "PT36S"}
+    try:
+        raw = json.loads(meta_path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return default
+        secs = int(raw.get("duration_seconds") or 36)
+        secs = max(5, min(600, secs))
+        iso = str(raw.get("duration_iso") or f"PT{secs}S").strip()
+        if not re.fullmatch(r"PT\d+S", iso):
+            iso = f"PT{secs}S"
+        return {
+            "width": int(raw.get("width") or 1080),
+            "height": int(raw.get("height") or 1080),
+            "duration_seconds": secs,
+            "duration_iso": iso,
+        }
+    except Exception:
+        return default
+
+
 HOMEPAGE_FAQS: List[Dict[str, str]] = [
     {
         "q": "Is Mehfil Voice Studio completely free to use?",

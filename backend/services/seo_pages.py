@@ -20,6 +20,7 @@ import html as _html
 import json
 import os
 import re
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 from xml.sax.saxutils import escape as _xml_escape
 
@@ -35,7 +36,10 @@ from backend.seo_content import (
     get_guide_by_slug,
     get_seo_guides,
     get_support_email,
+    load_promo_media_meta,
 )
+
+STATIC_MEDIA_DIR = Path(__file__).resolve().parent.parent.parent / "static" / "media"
 
 DEFAULT_PUBLIC_BASE_URL = "https://mehfilvoicestudio.com"
 _ADSENSE_PUB_RE = re.compile(r"^pub-\d{10,20}$")
@@ -67,6 +71,32 @@ def get_validated_indexnow_key() -> str:
     if raw.lower() in _RESERVED_KEY_STEMS:
         return ""
     return raw
+
+
+def _validate_promo_media_url(raw: str) -> str:
+    val = (raw or "").strip()
+    if not val or len(val) > 512 or any(ch.isspace() or ord(ch) < 32 for ch in val):
+        return ""
+    lower = val.lower()
+    if lower.startswith("https://") or val.startswith("/static/"):
+        return val
+    return ""
+
+
+def get_validated_promo_video_url() -> str:
+    override = _validate_promo_media_url(os.environ.get("PROMO_VIDEO_URL") or "")
+    if override:
+        return override
+    if (STATIC_MEDIA_DIR / "mehfil-promo-1x1.mp4").is_file():
+        return "/static/media/mehfil-promo-1x1.mp4"
+    return "/static/media/mehfil-promo-1x1.mp4"
+
+
+def get_validated_promo_poster_url() -> str:
+    override = _validate_promo_media_url(os.environ.get("PROMO_VIDEO_POSTER_URL") or "")
+    if override:
+        return override
+    return "/static/media/mehfil-promo-1x1-poster.jpg"
 
 
 def _h(value: Any) -> str:
@@ -103,6 +133,7 @@ def _render_shell(
     include_adsense: bool = False,
     json_ld_objects: Sequence[Any] = (),
     active_nav: str = "about",
+    extra_scripts_html: str = "",
 ) -> str:
     base_url = get_public_base_url()
     clean_path = "/" if canonical_path == "/" else "/" + canonical_path.lstrip("/")
@@ -145,7 +176,7 @@ def _render_shell(
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/seo.css?v=2.0">
+  <link rel="stylesheet" href="/static/seo.css?v=3.0">
   {json_ld_html}
 </head>
 <body>
@@ -186,6 +217,7 @@ def _render_shell(
       </nav>
     </div>
   </footer>
+  {extra_scripts_html}
 </body>
 </html>"""
 
@@ -194,6 +226,13 @@ def render_about_homepage_html() -> str:
     base_url = get_public_base_url()
     rule_badge = get_floored_rule_badge_text()
     guides = get_all_guides_with_meta()
+    promo_meta = load_promo_media_meta()
+    promo_secs = int(promo_meta["duration_seconds"])
+    promo_dur_label = f"0:{promo_secs:02d}"
+    promo_video_url = get_validated_promo_video_url()
+    promo_poster_url = get_validated_promo_poster_url()
+    promo_video_abs = promo_video_url if promo_video_url.startswith("https://") else f"{base_url}{promo_video_url}"
+    promo_poster_abs = promo_poster_url if promo_poster_url.startswith("https://") else f"{base_url}{promo_poster_url}"
 
     guide_cards_html = "\n".join(
         f"""        <article class="seo-card seo-guide-card">
@@ -258,6 +297,43 @@ def render_about_homepage_html() -> str:
     </section>
 
     <div class="seo-container seo-ornate-divider" aria-hidden="true">&#10087;</div>
+
+    <!-- 1.5 Symmetrical 1:1 Voiced Demo Showcase -->
+    <section class="seo-section" id="promo-demo">
+      <div class="seo-container">
+        <div class="seo-promo-card">
+          <div class="seo-promo-grid">
+            <div class="seo-promo-media">
+              <div class="seo-promo-player-shell">
+                <video id="mehfilPromoVideo" class="promo-video-el" controls playsinline webkit-playsinline preload="none" width="1080" height="1080" poster="{_h(promo_poster_url)}">
+                  <source src="{_h(promo_video_url)}" type="video/mp4">
+                  <track kind="captions" src="/static/media/mehfil-promo-1x1.vtt" srclang="hi" label="Hindi / English">
+                </video>
+                <button type="button" class="promo-play-overlay" id="mehfilPromoPlayBtn" aria-label="Play {promo_secs}-second Mehfil Voice Studio demo with sound">
+                  <span class="promo-play-badge" aria-hidden="true">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5z"/></svg>
+                  </span>
+                  <span class="promo-play-label">Play with Sound &middot; {_h(promo_dur_label)}</span>
+                </button>
+              </div>
+            </div>
+            <div class="seo-promo-copy">
+              <span class="seo-pill">1:1 Voiced Demo &middot; {_h(promo_dur_label)}</span>
+              <h2>Hear the Difference in {promo_secs} Seconds</h2>
+              <p>Listen to generic hurried TTS clash against authentic Hindi &amp; Urdu recitation with proper <em>nuqta</em>, breath pauses, and acoustic warmth.</p>
+              <ul class="seo-promo-list">
+                <li><strong>Generic TTS vs. Real Nuqta &amp; Thehraav:</strong> Hear flat <em>सजा</em> side-by-side with luminous <em>ख़ामोशी</em>, <em>सज़ा</em>, and <em>लफ़्ज़</em>.</li>
+                <li><strong>Poem &amp; Story Cadence + 3 Studio Themes:</strong> Switch cleanly across <em>Purana Kagaz</em>, <em>Twilight</em>, and <em>Akashvani '78</em>.</li>
+                <li><strong>Free Forever Edge-TTS + Encrypted BYOK:</strong> $0 open recitation, or plug in your own AES-256-GCM Studio AI key anytime.</li>
+              </ul>
+              <div class="seo-promo-actions">
+                <a href="/studio?sample=nuqta-ghazal" class="seo-btn-primary">Try This Exact Couplet in Studio &rarr;</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <!-- 2. Why Mehfil Exists + 3. Verbatim Founder's Note -->
     <section class="seo-section">
@@ -469,6 +545,22 @@ def render_about_homepage_html() -> str:
         },
         {
             "@context": "https://schema.org",
+            "@type": "VideoObject",
+            "name": "Mehfil Voice Studio — Hindi & Urdu Shayari Pronunciation Demo",
+            "description": "Before/after spoken showcase contrasting generic rushed TTS against Mehfil Voice Studio nuqta clarity and poetic thehraav.",
+            "thumbnailUrl": [promo_poster_abs],
+            "contentUrl": promo_video_abs,
+            "uploadDate": LEGAL_EFFECTIVE_DATE,
+            "duration": promo_meta["duration_iso"],
+            "author": {"@type": "Person", "name": AUTHOR_PEN_NAME},
+            "publisher": {
+                "@type": "Organization",
+                "name": "Mehfil Voice Studio",
+                "logo": {"@type": "ImageObject", "url": f"{base_url}/static/icons/icon-512.png"},
+            },
+        },
+        {
+            "@context": "https://schema.org",
             "@type": "FAQPage",
             "mainEntity": [
                 {
@@ -493,6 +585,7 @@ def render_about_homepage_html() -> str:
         include_adsense=True,
         json_ld_objects=schemas,
         active_nav="about",
+        extra_scripts_html='<script defer src="/static/seo-promo.js?v=1.0"></script>',
     )
 
 

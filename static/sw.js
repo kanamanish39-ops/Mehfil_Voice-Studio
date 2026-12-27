@@ -1,7 +1,7 @@
 /* global self, caches, Response, URL, fetch */
 "use strict";
 
-const CACHE_VERSION = "mehfil-shell-v3";
+const CACHE_VERSION = "mehfil-shell-v4";
 const OFFLINE_URL = "/static/offline.html";
 const PRECACHE_SHELL = [
   OFFLINE_URL,
@@ -14,7 +14,10 @@ function _isNeverCachedPath(pathname) {
     pathname.startsWith("/audio/") ||
     pathname.startsWith("/media/") ||
     pathname.startsWith("/exports/") ||
-    pathname.startsWith("/static/output/")
+    pathname.startsWith("/static/output/") ||
+    pathname.startsWith("/static/media/") ||
+    pathname.endsWith(".mp4") ||
+    pathname.endsWith(".vtt")
   );
 }
 
@@ -22,6 +25,8 @@ function _isCacheableResponse(res) {
   if (!res || res.status !== 200 || res.type !== "basic") return false;
   const cc = (res.headers.get("cache-control") || "").toLowerCase();
   if (cc.includes("no-store") || cc.includes("private")) return false;
+  const ct = (res.headers.get("content-type") || "").toLowerCase();
+  if (ct.startsWith("video/") || ct.startsWith("audio/")) return false;
   return true;
 }
 

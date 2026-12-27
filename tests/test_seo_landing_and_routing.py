@@ -426,11 +426,14 @@ class TestSeoLandingAndRouting(unittest.TestCase):
             self.assertEqual(res_json["submitted_urls"], len(captured_payload["json"]["urlList"]))
 
     def test_07_cold_start_clean_and_locked_files_intact(self) -> None:
-        """S10: Cold-start import main & new SEO modules stay light (zero ML libs, zero PIL in SEO/main), and locked assets stay intact."""
+        """S10: Cold-start import main & new SEO modules stay light (zero ML libs, zero PIL/scripts in SEO/main), and locked assets stay intact."""
         for src_rel in ("main.py", "backend/seo_content.py", "backend/services/seo_pages.py"):
             src_text = (ROOT_DIR / src_rel).read_text(encoding="utf-8")
             self.assertNotIn("import PIL", src_text, f"PIL imported in {src_rel}")
             self.assertNotIn("from PIL", src_text, f"PIL imported in {src_rel}")
+            self.assertNotIn("import numpy", src_text, f"numpy imported in {src_rel}")
+            self.assertNotIn("from numpy", src_text, f"numpy imported in {src_rel}")
+            self.assertNotIn("scripts.build_promo_video", src_text, f"build_promo_video imported in {src_rel}")
 
         proc_seo = subprocess.run(
             [
@@ -439,7 +442,7 @@ class TestSeoLandingAndRouting(unittest.TestCase):
                 "-c",
                 (
                     "import json, sys, backend.seo_content, backend.services.seo_pages; "
-                    "heavy = ('PIL', 'torch', 'torchaudio', 'TTS', 'transformers', 'tensorflow', 'cv2', 'librosa', 'scipy', 'spacy'); "
+                    "heavy = ('PIL', 'numpy', 'torch', 'torchaudio', 'TTS', 'transformers', 'tensorflow', 'cv2', 'librosa', 'scipy', 'spacy'); "
                     "loaded = [m for m in heavy if any(k == m or k.startswith(m + '.') for k in sys.modules)]; "
                     "print(json.dumps({'heavy_loaded': loaded}))"
                 ),
@@ -478,6 +481,84 @@ class TestSeoLandingAndRouting(unittest.TestCase):
         self.assertEqual(data["heavy_loaded"], [], f"Heavy libs loaded on cold start: {data['heavy_loaded']}")
         for locked in ("vercel.json", "data/pronunciation_fixes.json", "data/voices_cache.json"):
             self.assertTrue((ROOT_DIR / locked).is_file(), f"Missing locked asset: {locked}")
+
+    def test_08_promo_video_1x1_embed_range_206_and_binary_contracts(self) -> None:
+        """Phase 2 & 3: Verify 1080x1080 promo video binaries, Range 206 streaming, VideoObject JSON-LD, preload='none' & SW exclusion."""
+        media_dir = ROOT_DIR / "static" / "media"
+        mp4_path = media_dir / "mehfil-promo-1x1.mp4"
+        poster_path = media_dir / "mehfil-promo-1x1-poster.jpg"
+        vtt_path = media_dir / "mehfil-promo-1x1.vtt"
+        meta_path = media_dir / "mehfil-promo-1x1-meta.json"
+
+        for req_file in (mp4_path, poster_path, vtt_path, meta_path):
+            self.assertTrue(req_file.is_file(), f"Missing promo media asset: {req_file}")
+
+        mp4_raw = mp4_path.read_bytes()
+        self.assertEqual(mp4_raw[4:8], b"ftyp", "MP4 missing ISO ftyp box")
+        self.assertNotIn(b"version https://git-lfs", mp4_raw[:128])
+        self.assertLess(len(mp4_raw), int(3.2 * 1024 * 1024), f"MP4 exceeds 3.2 MB ({len(mp4_raw)} bytes)")
+        moov_idx = mp4_raw.find(b"moov")
+        mdat_idx = mp4_raw.find(b"mdat")
+        self.assertGreater(moov_idx, 0)
+        self.assertLess(moov_idx, mdat_idx, "MP4 is not faststart (moov must precede mdat)")
+
+        poster_raw = poster_path.read_bytes()
+        self.assertTrue(poster_raw.startswith(b"\xff\xd8\xff"), "Poster is not a valid JPEG")
+        self.assertLess(len(poster_raw), 75 * 1024, f"Poster exceeds 75 KB ({len(poster_raw)} bytes)")
+
+        vtt_text = vtt_path.read_text(encoding="utf-8")
+        self.assertTrue(vtt_text.startswith("WEBVTT"))
+
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        self.assertEqual(meta["width"], 1080)
+        self.assertEqual(meta["height"], 1080)
+        self.assertGreaterEqual(int(meta["duration_seconds"]), 10)
+        self.assertRegex(str(meta["duration_iso"]), r"^PT\d+S$")
+
+        home_html = self.client.get("/").text
+        self.assertIn('id="mehfilPromoVideo"', home_html)
+        self.assertIn('preload="none"', home_html)
+        self.assertIn('playsinline', home_html)
+        self.assertIn('webkit-playsinline', home_html)
+        self.assertIn('width="1080"', home_html)
+        self.assertIn('height="1080"', home_html)
+        self.assertIn('/static/media/mehfil-promo-1x1.mp4', home_html)
+        self.assertIn('/static/media/mehfil-promo-1x1.vtt', home_html)
+        self.assertIn('class="promo-play-overlay"', home_html)
+        self.assertIn('href="/studio?sample=nuqta-ghazal"', home_html)
+        self.assertIn('/static/seo-promo.js', home_html)
+
+        parsed = _parse_html(home_html)
+        video_objs = []
+        for raw_ld in parsed.json_ld_blocks:
+            doc = json.loads(raw_ld.replace("<\\/", "</"))
+            if isinstance(doc, dict) and doc.get("@type") == "VideoObject":
+                video_objs.append(doc)
+        self.assertEqual(len(video_objs), 1)
+        vo = video_objs[0]
+        self.assertEqual(vo.get("duration"), meta["duration_iso"])
+        self.assertEqual((vo.get("author") or {}).get("name"), "M4N15H")
+
+        with patch.dict(os.environ, {"PROMO_VIDEO_URL": "https://cdn.example.com/custom-1x1.mp4"}, clear=False):
+            overridden_html = self.client.get("/").text
+            self.assertIn('src="https://cdn.example.com/custom-1x1.mp4"', overridden_html)
+
+        with patch.dict(os.environ, {"PROMO_VIDEO_URL": "javascript:alert(1)"}, clear=False):
+            safe_html = self.client.get("/").text
+            self.assertNotIn("javascript:alert(1)", safe_html)
+            self.assertIn('/static/media/mehfil-promo-1x1.mp4', safe_html)
+
+        r_full = self.client.get("/static/media/mehfil-promo-1x1.mp4")
+        self.assertEqual(r_full.status_code, 200)
+        r_range = self.client.get("/static/media/mehfil-promo-1x1.mp4", headers={"Range": "bytes=0-1023"})
+        self.assertEqual(r_range.status_code, 206)
+        self.assertIn("bytes 0-1023/", r_range.headers.get("content-range", ""))
+        self.assertEqual(len(r_range.content), 1024)
+
+        sw_text = (ROOT_DIR / "static" / "sw.js").read_text(encoding="utf-8")
+        self.assertIn('"/static/media/"', sw_text)
+        self.assertIn('".mp4"', sw_text)
+        self.assertNotIn("mehfil-promo-1x1.mp4", sw_text.split("_isNeverCachedPath", 1)[0])
 
 
 if __name__ == "__main__":
