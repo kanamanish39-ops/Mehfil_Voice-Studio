@@ -657,7 +657,7 @@ class TestSeoLandingAndRouting(unittest.TestCase):
         self.assertIn("Hear the difference in 36s", home_html)
 
         # H6 & H8: Immutable ?v= static cache, media 24h cache, no-store on /sw.js & /api/*, A+ security headers
-        for req_path in ("/static/style.css?v=27.7", "/static/seo.css?v=3.2", "/static/seo-promo.js?v=1.1"):
+        for req_path in ("/static/style.css?v=27.7", "/static/seo.css?v=3.3", "/static/seo-promo.js?v=1.2"):
             r_imm = self.client.get(req_path)
             self.assertEqual(r_imm.status_code, 200)
             self.assertEqual(r_imm.headers.get("cache-control"), "public, max-age=31536000, immutable")
@@ -677,34 +677,38 @@ class TestSeoLandingAndRouting(unittest.TestCase):
         self.assertEqual(r_home.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains")
 
     def test_10_calligraphic_folio_hero_preload_subset_font_and_responsive_rules(self) -> None:
-        """Phase 1-3: Assert calligraphic side-by-side folio hero copy, subset Great Vibes, LCP preload & sleeve CSS."""
+        """Phase 1-3: Assert full Great Vibes + Charm calligraphy hero copy, LCP preload, zero cursive fallback & sleeve CSS."""
         resp = self.client.get("/")
         self.assertEqual(resp.status_code, 200)
         home_html = resp.text
         parsed = _parse_html(home_html)
 
-        # Exact verbatim H1 & subheadline without broken split-word span inside 'Give'
-        self.assertIn("section class=\"seo-hero-folio\"", home_html)
-        self.assertRegex(
+        # Exact verbatim H1 & subheadline without split-word span inside 'Give'
+        self.assertIn('class="seo-hero-folio"', home_html)
+        self.assertIn('class="hero-folio-eyebrow"', home_html)
+        self.assertIn(
+            '<h1 class="hero-folio-title">Give Your Hindi, Urdu &amp; Hinglish Shayari <span class="hero-calligraphy-accent">the Voice It Deserves</span></h1>',
             home_html,
-            r'<h1 class="hero-folio-title">Give Your Hindi, Urdu &amp; Hinglish Shayari <span class="hero-calligraphy-accent">the Voice It Deserves<svg class="hero-ink-underline"',
         )
         self.assertIn(
-            'Generic text-to-speech tools rush through couplets, flatten emotion, and mispronounce <em class="literary-term">nuqta</em> and <em class="literary-term">izafat</em>.',
+            '<p class="hero-folio-lead">Generic text-to-speech tools rush through couplets, flatten emotion, and mispronounce <em class="literary-term">nuqta</em> and <em class="literary-term">izafat</em>.',
             home_html,
         )
         self.assertIn("Nuqta Rules &middot; Free Forever &middot; Encrypted BYOK &middot; Hindi, Urdu &amp; Hinglish", home_html)
         self.assertIn('id="hero-try-couplet-cta"', home_html)
+        self.assertIn('class="seo-narrative-heading">Why Mehfil Exists</h2>', home_html)
+        self.assertIn('id="founderNoteHeading" class="seo-narrative-heading">A Note from the Founder</h2>', home_html)
 
-        # Subsetted Great Vibes URL + high-priority poster preload
-        gv_links = [
+        # Combined Great Vibes + Charm font link with display=swap + high-priority poster preload
+        calligraphy_links = [
             ln.get("href", "")
             for ln in parsed.links
-            if "fonts.googleapis.com" in (ln.get("href") or "") and "Great+Vibes" in (ln.get("href") or "")
+            if "fonts.googleapis.com" in (ln.get("href") or "")
+            and "Great+Vibes" in (ln.get("href") or "")
+            and "Charm" in (ln.get("href") or "")
         ]
-        self.assertEqual(len(gv_links), 1, f"Expected 1 subsetted Great Vibes link, got {gv_links}")
-        self.assertIn("text=", gv_links[0])
-        self.assertIn("display=swap", gv_links[0])
+        self.assertEqual(len(calligraphy_links), 1, f"Expected 1 combined Great Vibes + Charm link, got {calligraphy_links}")
+        self.assertIn("display=swap", calligraphy_links[0])
 
         preload_posters = [
             ln for ln in parsed.links if ln.get("rel") == "preload" and ln.get("as") == "image"
@@ -722,13 +726,19 @@ class TestSeoLandingAndRouting(unittest.TestCase):
         self.assertLess(home_html.index('id="mehfilPromoVideo"'), home_html.index("Why Mehfil Exists"))
         self.assertNotIn('id="promo-demo"', home_html)
 
-        # Responsive layout, vinyl-sleeve bounds, reduced motion & scroll-padding-top
+        # Responsive layout, two-hand calligraphy typography (no bare cursive!), vinyl-sleeve bounds, reduced motion & scroll-padding-top
         seo_css = (ROOT_DIR / "static" / "seo.css").read_text(encoding="utf-8")
+        self.assertNotRegex(seo_css, r",\s*cursive\b")
+        self.assertIn("'Great Vibes', Georgia, 'Times New Roman', serif", seo_css)
+        self.assertIn("'Charm', Georgia, 'Times New Roman', serif", seo_css)
+        self.assertRegex(seo_css, r"\.hero-calligraphy-accent\s*\{[^}]*display:\s*inline;")
         self.assertIn("@media (min-width: 960px)", seo_css)
         self.assertIn("order: -1", seo_css)
-        self.assertIn("max-width: min(296px, 80vw)", seo_css)
+        self.assertIn("max-width: min(295px, 82vw)", seo_css)
         self.assertIn("@media (prefers-reduced-motion: reduce)", seo_css)
         self.assertIn("scroll-padding-top:", seo_css)
+        for obsolete in (".seo-hero-panel", ".seo-hero-inner", ".seo-hero-badge", ".seo-proof-strip", ".seo-ornate-divider"):
+            self.assertNotIn(obsolete, seo_css, f"Obsolete CSS rule still present: {obsolete}")
 
         with patch.dict(os.environ, {"PROMO_VIDEO_POSTER_URL": "https://cdn.example.com/custom-poster.jpg"}, clear=False):
             cust_html = self.client.get("/").text

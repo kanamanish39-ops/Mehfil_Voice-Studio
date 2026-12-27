@@ -203,24 +203,6 @@ a:hover {
   color: var(--seo-accent-contrast);
 }
 
-/* Delicate Mughal Hairline Divider matching /studio */
-.seo-ornate-divider {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  color: var(--seo-ochre);
-  font-size: 0.85rem;
-  margin-block: 0.25rem;
-}
-
-.seo-ornate-divider::before,
-.seo-ornate-divider::after {
-  content: "";
-  flex: 1 1 auto;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--seo-border), transparent);
-}
-
 /* Hero */
 .seo-hero {
   padding-block: clamp(2rem, 4.5vw, 3.6rem) clamp(1.5rem, 3.5vw, 2.5rem);
@@ -228,32 +210,6 @@ a:hover {
 
 .seo-hero-compact {
   padding-block: clamp(1.6rem, 3vw, 2.25rem);
-}
-
-.seo-hero-panel {
-  background: var(--seo-panel);
-  backdrop-filter: blur(6px);
-  border: 1px solid var(--seo-border);
-  border-radius: 1.15rem;
-  padding: clamp(1.4rem, 3.5vw, 2.4rem);
-  box-shadow: var(--seo-shadow);
-}
-
-.seo-hero-inner {
-  max-width: 820px;
-}
-
-.seo-hero-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.28rem 0.78rem;
-  border-radius: 999px;
-  background: var(--seo-tint);
-  border: 1px solid var(--seo-border-soft);
-  color: var(--seo-accent-dark);
-  font-size: 0.78rem;
-  font-weight: 600;
-  margin-bottom: 0.9rem;
 }
 
 h1, h2, h3 {
@@ -342,20 +298,6 @@ p {
   color: var(--seo-accent-dark);
 }
 
-.seo-proof-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1.15rem;
-  font-size: 0.84rem;
-  font-weight: 600;
-  color: var(--seo-espresso);
-}
-
-.seo-proof-strip span::before {
-  content: "\2022\00a0";
-  color: var(--seo-accent);
-}
-
 /* Literary Folio Side-by-Side Hero & Archival 1:1 Vinyl Sleeve */
 .seo-hero-folio {
   padding-block: clamp(1rem, 2.5vw, 2.45rem) clamp(1.1rem, 2.8vw, 1.9rem);
@@ -366,9 +308,9 @@ p {
   padding-block: clamp(0.95rem, 2.2vw, 1.75rem);
   border-radius: 1.5rem;
   background: radial-gradient(
-    ellipse 86% 82% at 44% 48%,
-    rgba(252, 247, 236, 0.90) 42%,
-    rgba(248, 241, 225, 0.52) 76%,
+    ellipse 88% 84% at 44% 48%,
+    rgba(252, 247, 236, 0.92) 44%,
+    rgba(248, 241, 225, 0.54) 76%,
     rgba(248, 241, 225, 0) 100%
   );
 }
@@ -383,13 +325,13 @@ p {
 .hero-media-col {
   order: -1;
   width: 100%;
-  max-width: min(296px, 80vw);
+  max-width: min(295px, 82vw);
   margin-inline: auto;
 }
 
 .hero-copy-col {
   width: 100%;
-  max-width: 38rem;
+  max-width: 39rem;
   margin-inline: auto;
   min-width: 0;
 }
@@ -402,7 +344,7 @@ p {
 
 @media (min-width: 960px) {
   .hero-folio-grid {
-    grid-template-columns: minmax(0, 1.22fr) minmax(300px, 400px);
+    grid-template-columns: minmax(0, 1.24fr) minmax(300px, 400px);
     gap: clamp(2rem, 4vw, 3.5rem);
     align-items: center;
   }
@@ -417,17 +359,16 @@ p {
   }
 }
 
-.hero-eyebrow {
+.hero-folio-eyebrow {
   display: inline-flex;
   align-items: center;
   gap: 0.48rem;
-  margin-bottom: 0.6rem;
-  color: #6D260C;
-  font-family: var(--seo-font-ui);
-  font-size: 0.78rem;
+  margin-bottom: 0.5rem;
+  color: #6B4722;
+  font-family: 'Charm', Georgia, 'Times New Roman', serif;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: clamp(1.02rem, 0.94rem + 0.25vw, 1.16rem);
+  line-height: 1.35;
 }
 
 .hero-nib-icon {
@@ -436,67 +377,52 @@ p {
 }
 
 h1.hero-folio-title {
-  font-family: var(--seo-font-display);
-  font-weight: 700;
-  font-size: clamp(1.75rem, 1.25rem + 1.9vw, 2.72rem);
-  line-height: 1.18;
-  color: #2B1B11;
+  font-family: 'Great Vibes', Georgia, 'Times New Roman', serif;
+  font-weight: 400;
+  font-size: clamp(2.35rem, 1.65rem + 2.15vw, 3.4rem);
+  line-height: 1.32;
+  color: #24180F;
   text-wrap: balance;
-  margin-bottom: 0.85rem;
-}
-
-h1.hero-folio-title::first-letter {
-  font-size: 1.32em;
-  line-height: 0.9;
-  color: #8A371C;
-  letter-spacing: -0.02em;
+  overflow: visible;
+  padding-right: 0.14em;
+  margin-bottom: 0.35rem;
 }
 
 .hero-calligraphy-accent {
-  position: relative;
-  display: inline-block;
-  font-family: 'Great Vibes', 'Playfair Display', Georgia, cursive;
-  font-weight: 400;
-  font-size: clamp(2.35rem, 1.48rem + 2.3vw, 3.55rem);
-  line-height: 1.1;
+  display: inline;
   color: #8A371C;
-  padding-right: 0.18em;
-  padding-bottom: 0.16em;
-  margin-top: 0.06em;
-  overflow: visible;
 }
 
 .hero-ink-underline {
-  position: absolute;
-  left: 0;
-  right: 0.14em;
-  bottom: 0;
-  width: calc(100% - 0.14em);
-  height: 0.34em;
+  display: block;
+  width: min(260px, 68%);
+  height: 13px;
   overflow: visible;
   pointer-events: none;
+  margin-bottom: 0.95rem;
 }
 
 .hero-ink-underline path {
   fill: none;
-  stroke: rgba(154, 88, 34, 0.72);
   stroke-width: 2.2;
   stroke-linecap: round;
 }
 
-.hero-folio-sub {
-  font-family: var(--seo-font-display);
-  font-size: clamp(1.02rem, 0.97rem + 0.18vw, 1.14rem);
-  line-height: 1.72;
-  color: #38281D;
+.hero-folio-lead {
+  font-family: 'Charm', Georgia, 'Times New Roman', serif;
+  font-weight: 400;
+  font-size: clamp(1.16rem, 1.06rem + 0.35vw, 1.32rem);
+  line-height: 1.78;
+  word-spacing: 0.025em;
+  color: #2E1F14;
   max-width: 58ch;
-  margin-bottom: 1.25rem;
+  margin-bottom: 1.3rem;
 }
 
 .literary-term {
-  font-style: italic;
-  font-weight: 600;
-  color: #6D260C;
+  font-style: normal;
+  font-weight: 700;
+  color: #8A371C;
 }
 
 .hero-folio-actions {
@@ -553,12 +479,12 @@ h1.hero-folio-title::first-letter {
 }
 
 .hero-colophon-sig {
-  font-family: 'Great Vibes', 'Playfair Display', Georgia, cursive;
-  font-size: 1.28rem;
-  font-weight: 400;
+  font-family: 'Charm', Georgia, 'Times New Roman', serif;
+  font-size: 1.08rem;
+  font-weight: 700;
   text-transform: none;
-  letter-spacing: 0;
-  color: #6D260C;
+  letter-spacing: 0.04em;
+  color: #6B4722;
   white-space: nowrap;
 }
 
@@ -575,7 +501,7 @@ h1.hero-folio-title::first-letter {
   border: 1px solid rgba(182, 134, 62, 0.55);
   background: rgba(252, 247, 236, 0.88);
   box-shadow:
-    0 0 0 1px rgba(182, 134, 62, 0.20) inset,
+    0 0 0 1px rgba(182, 134, 62, 0.22) inset,
     0 20px 44px -12px rgba(72, 42, 18, 0.24),
     0 6px 16px -4px rgba(154, 88, 34, 0.14);
 }
@@ -592,33 +518,36 @@ h1.hero-folio-title::first-letter {
 
 .promo-play-overlay {
   position: absolute;
-  inset: 4px;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   z-index: 2;
-  display: flex;
-  flex-direction: column;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.55rem;
-  width: calc(100% - 8px);
-  height: calc(100% - 8px);
-  border: 0;
-  border-radius: 10px;
-  padding: 1rem;
-  background: rgba(252, 247, 236, 0.14);
-  backdrop-filter: blur(2px);
+  min-height: 48px;
+  max-width: calc(100% - 1.75rem);
+  padding: 0.5rem 1rem;
+  border: 1px solid rgba(182, 134, 62, 0.78);
+  border-radius: 999px;
+  background: rgba(252, 247, 236, 0.90);
+  backdrop-filter: blur(8px);
   color: #2B1B11;
+  box-shadow: 0 10px 26px rgba(68, 40, 16, 0.22);
   cursor: pointer;
   touch-action: manipulation;
-  transition: background-color 0.2s ease;
+  transition: transform 0.2s ease, background-color 0.2s ease;
 }
 
 .promo-play-overlay:hover {
-  background: rgba(252, 247, 236, 0.24);
+  background: rgba(255, 253, 248, 0.97);
+  transform: translate(-50%, -50%) scale(1.03);
 }
 
 .promo-play-overlay:focus-visible {
   outline: 3px solid var(--seo-accent);
-  outline-offset: -3px;
+  outline-offset: 3px;
 }
 
 .promo-play-overlay[hidden] {
@@ -629,45 +558,50 @@ h1.hero-folio-title::first-letter {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 58px;
-  height: 58px;
+  width: 34px;
+  height: 34px;
   border-radius: 999px;
-  background: rgba(255, 253, 248, 0.94);
-  color: #8A371C;
-  border: 1.5px solid rgba(182, 134, 62, 0.85);
-  box-shadow: 0 10px 24px rgba(68, 40, 16, 0.22);
-  transition: transform 0.2s ease, background-color 0.2s ease;
-}
-
-.promo-play-overlay:hover .promo-play-badge {
-  transform: scale(1.06);
-  background: #FFFDF8;
+  background: #8A371C;
+  color: #FFFDF8;
+  border: 1px solid rgba(182, 134, 62, 0.85);
+  flex-shrink: 0;
 }
 
 .promo-play-label {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
-  padding: 0.34rem 0.9rem;
-  border-radius: 999px;
-  background: rgba(255, 253, 248, 0.92);
-  backdrop-filter: blur(6px);
   color: #2B1B11;
-  border: 1px solid rgba(182, 134, 62, 0.72);
   font-family: var(--seo-font-ui);
-  font-size: 0.82rem;
+  font-size: 0.84rem;
   font-weight: 700;
   letter-spacing: 0.01em;
-  box-shadow: 0 4px 12px rgba(68, 40, 16, 0.14);
+  white-space: nowrap;
 }
 
 .hero-video-caption {
   margin-top: 0.58rem;
   text-align: center;
-  font-family: var(--seo-font-display);
-  font-style: italic;
-  font-size: 0.84rem;
-  color: #5C4330;
+  font-family: 'Charm', Georgia, 'Times New Roman', serif;
+  font-size: 1.02rem;
+  line-height: 1.45;
+  color: #543C28;
+}
+
+.seo-narrative-heading {
+  font-family: 'Great Vibes', Georgia, 'Times New Roman', serif;
+  font-weight: 400;
+  font-size: clamp(1.85rem, 1.35rem + 1.45vw, 2.35rem);
+  line-height: 1.28;
+  color: #24180F;
+  margin-bottom: 0.7rem;
+}
+
+.seo-founder-letter {
+  font-family: 'Charm', Georgia, 'Times New Roman', serif;
+  font-weight: 400;
+  font-size: clamp(1.06rem, 0.98rem + 0.25vw, 1.18rem);
+  line-height: 1.72;
+  color: #2E1F14;
 }
 
 .folio-divider {
@@ -710,12 +644,11 @@ h1.hero-folio-title::first-letter {
 
 @media (prefers-reduced-motion: reduce) {
   .promo-play-overlay,
-  .promo-play-badge,
   .hero-btn-ghost {
     transition: none;
   }
-  .promo-play-overlay:hover .promo-play-badge {
-    transform: none;
+  .promo-play-overlay:hover {
+    transform: translate(-50%, -50%);
   }
   .cta-post-play-highlight {
     animation: none;
@@ -781,6 +714,13 @@ h1.hero-folio-title::first-letter {
   border-top: 1px dashed var(--seo-border-soft);
   color: var(--seo-muted);
   font-size: 0.95rem;
+}
+
+.seo-founder-sig strong {
+  font-family: 'Charm', Georgia, 'Times New Roman', serif;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #6B4722;
 }
 
 .seo-pillars-grid,

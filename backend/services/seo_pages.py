@@ -22,7 +22,6 @@ import os
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
-from urllib.parse import quote as _url_quote
 from xml.sax.saxutils import escape as _xml_escape
 
 from backend.seo_content import (
@@ -178,7 +177,7 @@ def _render_shell(
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/seo.css?v=3.2">{extra_head_html}
+  <link rel="stylesheet" href="/static/seo.css?v=3.3">{extra_head_html}
   {json_ld_html}
 </head>
 <body>
@@ -235,14 +234,10 @@ def render_about_homepage_html() -> str:
     promo_poster_url = get_validated_promo_poster_url()
     promo_video_abs = promo_video_url if promo_video_url.startswith("https://") else f"{base_url}{promo_video_url}"
     promo_poster_abs = promo_poster_url if promo_poster_url.startswith("https://") else f"{base_url}{promo_poster_url}"
-    calligraphy_subset_chars = "".join(dict.fromkeys("the Voice It Deserves—M4N15H"))
-    great_vibes_href = (
-        "https://fonts.googleapis.com/css2?family=Great+Vibes"
-        f"&text={_url_quote(calligraphy_subset_chars, safe='')}&display=swap"
-    )
+    calligraphy_fonts_href = "https://fonts.googleapis.com/css2?family=Charm:wght@400;700&family=Great+Vibes&display=swap"
     home_head_html = (
         f'\n  <link rel="preload" as="image" href="{_h(promo_poster_url)}" fetchpriority="high">'
-        f'\n  <link href="{_h(great_vibes_href)}" rel="stylesheet">'
+        f'\n  <link href="{_h(calligraphy_fonts_href)}" rel="stylesheet">'
     )
 
     guide_cards_html = "\n".join(
@@ -286,8 +281,8 @@ def render_about_homepage_html() -> str:
         <div class="hero-folio-wash">
           <div class="hero-folio-grid">
             <div class="hero-copy-col">
-              <p class="hero-eyebrow">
-                <svg class="hero-nib-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <p class="hero-folio-eyebrow">
+                <svg class="hero-nib-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M12 19l7-7 3 3-7 7-3-3z"/>
                   <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/>
                   <path d="M2 2l7.586 7.586"/>
@@ -295,8 +290,18 @@ def render_about_homepage_html() -> str:
                 </svg>
                 <span>Voice to Verse &middot; Mehfil-e-Sukhan</span>
               </p>
-              <h1 class="hero-folio-title">Give Your Hindi, Urdu &amp; Hinglish Shayari <span class="hero-calligraphy-accent">the Voice It Deserves<svg class="hero-ink-underline" viewBox="0 0 260 14" preserveAspectRatio="none" aria-hidden="true"><path d="M4 9.5C58 3.2 146 2.4 254 7.8C194 9.8 112 11.4 22 11.2"/></svg></span></h1>
-              <p class="hero-folio-sub">Generic text-to-speech tools rush through couplets, flatten emotion, and mispronounce <em class="literary-term">nuqta</em> and <em class="literary-term">izafat</em>. Mehfil Voice Studio is a literary voice studio built specifically for ghazals, nazms, spoken-word poetry, and audio stories&mdash;complete with natural poetic pauses (<em class="literary-term">thehraav</em>), verified pronunciation rules, and instant MP3 &amp; Reel exports.</p>
+              <h1 class="hero-folio-title">Give Your Hindi, Urdu &amp; Hinglish Shayari <span class="hero-calligraphy-accent">the Voice It Deserves</span></h1>
+              <svg class="hero-ink-underline" viewBox="0 0 260 14" preserveAspectRatio="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="heroInkGrad" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" stop-color="#8A371C" stop-opacity="0.82"/>
+                    <stop offset="62%" stop-color="#B6863E" stop-opacity="0.72"/>
+                    <stop offset="100%" stop-color="#8A371C" stop-opacity="0.18"/>
+                  </linearGradient>
+                </defs>
+                <path d="M3 9.5C64 2.8 148 2.2 256 7.4C198 10.2 114 11.4 22 10.8" stroke="url(#heroInkGrad)"/>
+              </svg>
+              <p class="hero-folio-lead">Generic text-to-speech tools rush through couplets, flatten emotion, and mispronounce <em class="literary-term">nuqta</em> and <em class="literary-term">izafat</em>. Mehfil Voice Studio is a literary voice studio built specifically for ghazals, nazms, spoken-word poetry, and audio stories&mdash;complete with natural poetic pauses (<em class="literary-term">thehraav</em>), verified pronunciation rules, and instant MP3 &amp; Reel exports.</p>
               <div class="hero-folio-actions">
                 <a href="/studio" class="seo-btn-primary">Open Voice Studio &rarr;</a>
                 <a id="hero-try-couplet-cta" href="/studio?sample=nuqta-ghazal" class="seo-btn-secondary hero-btn-ghost">Try This Couplet</a>
@@ -338,7 +343,7 @@ def render_about_homepage_html() -> str:
     <section class="seo-section">
       <div class="seo-container seo-story-grid">
         <div class="seo-story-copy">
-          <h2>Why Mehfil Exists</h2>
+          <h2 class="seo-narrative-heading">Why Mehfil Exists</h2>
           <p>
             Every poetic tradition carries its own breathing geometry. A two-line Urdu sher does not move at the cadence of a
             product demo or news broadcast: a consonant like <em>क़</em> or <em>ख़</em> carries emotional texture, linked phrases like
@@ -351,15 +356,15 @@ def render_about_homepage_html() -> str:
         </div>
 
         <aside class="seo-founder-card" aria-labelledby="founderNoteHeading">
-          <h2 id="founderNoteHeading">A Note from the Founder</h2>
-          <p>I didn't set out to build a software tool&mdash;I just wanted to hear my own Hindi and Urdu <em>shayari</em> read aloud the way it sounded in my head.</p>
-          <p>
-            Every time I tried standard text-to-speech apps for my spoken-word reels, they rushed past the silence between two lines, dropped the <em>nuqta</em>,
+          <h2 id="founderNoteHeading" class="seo-narrative-heading">A Note from the Founder</h2>
+          <p class="seo-founder-letter">I didn't set out to build a software tool&mdash;I just wanted to hear my own Hindi and Urdu <em class="literary-term">shayari</em> read aloud the way it sounded in my head.</p>
+          <p class="seo-founder-letter">
+            Every time I tried standard text-to-speech apps for my spoken-word reels, they rushed past the silence between two lines, dropped the <em class="literary-term">nuqta</em>,
             and turned heartfelt Urdu couplets into flat announcements. So I started building a quiet corner for myself&mdash;tuning pronunciation rules one word
-            at a time, teaching voices to pause with <em>thehraav</em>, and designing a desk that felt like <em>Purana Kagaz</em> and late-night radio rather than
+            at a time, teaching voices to pause with <em class="literary-term">thehraav</em>, and designing a desk that felt like <em class="literary-term">Purana Kagaz</em> and late-night radio rather than
             a sterile dashboard.
           </p>
-          <p>
+          <p class="seo-founder-letter">
             <strong>Mehfil Voice Studio</strong> is that desk, now open to every poet, storyteller, and creator who believes words deserve patience.
             Whether you are testing a midnight couplet for free or producing your next reel, I hope Mehfil helps your voice carry a little further.
           </p>
@@ -585,7 +590,7 @@ def render_about_homepage_html() -> str:
         json_ld_objects=schemas,
         active_nav="about",
         extra_head_html=home_head_html,
-        extra_scripts_html='<script defer src="/static/seo-promo.js?v=1.1"></script>',
+        extra_scripts_html='<script defer src="/static/seo-promo.js?v=1.2"></script>',
     )
 
 
