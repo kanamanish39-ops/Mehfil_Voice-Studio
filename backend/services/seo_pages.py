@@ -44,6 +44,8 @@ STATIC_MEDIA_DIR = Path(__file__).resolve().parent.parent.parent / "static" / "m
 DEFAULT_PUBLIC_BASE_URL = "https://mehfilvoicestudio.com"
 _ADSENSE_PUB_RE = re.compile(r"^pub-\d{10,20}$")
 _INDEXNOW_KEY_RE = re.compile(r"^[A-Za-z0-9-]{8,128}$")
+_SITE_VERIFICATION_RE = re.compile(r"^[A-Za-z0-9_-]{10,128}$")
+_CF_BEACON_TOKEN_RE = re.compile(r"^[a-fA-F0-9]{32}$")
 _RESERVED_KEY_STEMS = frozenset({"robots", "ads", "llms", "sitemap", "favicon", "manifest", "sw"})
 
 PUBLIC_SEO_CACHE_HEADERS: Dict[str, str] = {
@@ -71,6 +73,21 @@ def get_validated_indexnow_key() -> str:
     if raw.lower() in _RESERVED_KEY_STEMS:
         return ""
     return raw
+
+
+def get_validated_google_site_verification() -> str:
+    raw = (os.environ.get("GOOGLE_SITE_VERIFICATION") or "").strip()
+    return raw if _SITE_VERIFICATION_RE.fullmatch(raw) else ""
+
+
+def get_validated_bing_site_verification() -> str:
+    raw = (os.environ.get("BING_SITE_VERIFICATION") or "").strip()
+    return raw if _SITE_VERIFICATION_RE.fullmatch(raw) else ""
+
+
+def get_validated_cloudflare_analytics_token() -> str:
+    raw = (os.environ.get("CLOUDFLARE_WEB_ANALYTICS_TOKEN") or "").strip()
+    return raw.lower() if _CF_BEACON_TOKEN_RE.fullmatch(raw) else ""
 
 
 def _validate_promo_media_url(raw: str) -> str:
@@ -122,6 +139,32 @@ def _adsense_head_tags(include_adsense: bool) -> str:
     )
 
 
+def _verification_head_tags(include_verification: bool) -> str:
+    if not include_verification:
+        return ""
+    parts: List[str] = []
+    g_tok = get_validated_google_site_verification()
+    b_tok = get_validated_bing_site_verification()
+    if g_tok:
+        parts.append(f'\n  <meta name="google-site-verification" content="{_h(g_tok)}">')
+    if b_tok:
+        parts.append(f'\n  <meta name="msvalidate.01" content="{_h(b_tok)}">')
+    return "".join(parts)
+
+
+def _cloudflare_analytics_script(include_analytics: bool) -> str:
+    if not include_analytics:
+        return ""
+    token = get_validated_cloudflare_analytics_token()
+    if not token:
+        return ""
+    beacon_cfg = json.dumps({"token": token}, separators=(",", ":"))
+    return (
+        f'\n  <script defer src="https://static.cloudflareinsights.com/beacon.min.js" '
+        f"data-cf-beacon='{beacon_cfg}'></script>"
+    )
+
+
 def _render_shell(
     *,
     title: str,
@@ -141,7 +184,10 @@ def _render_shell(
     canonical_url = f"{base_url}{clean_path}"
     og_image_url = f"{base_url}/static/icons/og-card.png"
     json_ld_html = "\n  ".join(_json_ld_tag(item) for item in json_ld_objects)
+    is_indexable = not str(robots or "").strip().lower().startswith("noindex")
     adsense_html = _adsense_head_tags(include_adsense)
+    verification_html = _verification_head_tags(is_indexable)
+    cf_analytics_html = _cloudflare_analytics_script(is_indexable)
 
     nav_about_cls = "seo-nav-link is-active" if active_nav == "about" else "seo-nav-link"
     nav_guides_cls = "seo-nav-link is-active" if active_nav == "guides" else "seo-nav-link"
@@ -155,7 +201,7 @@ def _render_shell(
   <meta name="apple-mobile-web-app-title" content="Mehfil Studio">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="robots" content="{_h(robots)}">{adsense_html}
+  <meta name="robots" content="{_h(robots)}">{verification_html}{adsense_html}
   <title>{_h(title)}</title>
   <meta name="description" content="{_h(description)}">
   <link rel="canonical" href="{_h(canonical_url)}">
@@ -217,7 +263,7 @@ def _render_shell(
         <a href="/sitemap.xml">Sitemap</a>
       </nav>
     </div>
-  </footer>
+  </footer>{cf_analytics_html}
   {extra_scripts_html}
 </body>
 </html>"""

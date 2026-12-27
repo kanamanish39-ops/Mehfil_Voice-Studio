@@ -880,6 +880,48 @@ class TestSeoLandingAndRouting(unittest.TestCase):
             for non_ad in ("/studio", "/privacy-policy", "/terms", "/contact"):
                 self.assertNotIn("googlesyndication.com", self.client.get(non_ad).text)
 
+    def test_12_launch_verification_and_cloudflare_analytics_env_hooks(self) -> None:
+        """Launch prep Phase 1-2: Validate GSC/Bing meta verification, Cloudflare Web Analytics beacon & XSS fail-closed."""
+        valid_env = {
+            "GOOGLE_SITE_VERIFICATION": "gsc-Valid_Token-0123456789",
+            "BING_SITE_VERIFICATION": "BINGVALID0123456789ABCDEF",
+            "CLOUDFLARE_WEB_ANALYTICS_TOKEN": "0123456789abcdef0123456789ABCDEF",
+            "ADSENSE_PUBLISHER_ID": "ca-pub-1234567890123456",
+        }
+        with patch.dict(os.environ, valid_env, clear=False):
+            home_html = self.client.get("/").text
+            self.assertIn('<meta name="google-site-verification" content="gsc-Valid_Token-0123456789">', home_html)
+            self.assertIn('<meta name="msvalidate.01" content="BINGVALID0123456789ABCDEF">', home_html)
+            self.assertIn(
+                '<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon=\'{"token":"0123456789abcdef0123456789abcdef"}\'></script>',
+                home_html,
+            )
+            guides_html = self.client.get("/guides").text
+            self.assertIn("google-site-verification", guides_html)
+            self.assertIn("static.cloudflareinsights.com/beacon.min.js", guides_html)
+            self.assertEqual(
+                self.client.get("/ads.txt").text.strip(),
+                "google.com, pub-1234567890123456, DIRECT, f08c47fec0942fa0",
+            )
+            # Noindex 404 keeps verification/beacon off; /studio & legal routes keep AdSense off
+            missing_html = self.client.get("/guides/nonexistent-launch-check").text
+            self.assertNotIn("static.cloudflareinsights.com", missing_html)
+            self.assertNotIn("google-site-verification", missing_html)
+            for non_ad in ("/studio", "/privacy-policy", "/terms", "/contact"):
+                self.assertNotIn("googlesyndication.com", self.client.get(non_ad).text)
+
+        bad_env = {
+            "GOOGLE_SITE_VERIFICATION": 'bad"><script>alert(1)</script>',
+            "BING_SITE_VERIFICATION": "short",
+            "CLOUDFLARE_WEB_ANALYTICS_TOKEN": "not-32-hex-chars-alert()",
+        }
+        with patch.dict(os.environ, bad_env, clear=False):
+            bad_home = self.client.get("/").text
+            self.assertNotIn("google-site-verification", bad_home)
+            self.assertNotIn("msvalidate.01", bad_home)
+            self.assertNotIn("cloudflareinsights.com", bad_home)
+            self.assertNotIn("<script>alert(1)</script>", bad_home)
+
 
 if __name__ == "__main__":
     unittest.main()
