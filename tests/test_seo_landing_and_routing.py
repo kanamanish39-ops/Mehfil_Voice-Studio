@@ -635,6 +635,8 @@ class TestSeoLandingAndRouting(unittest.TestCase):
             "Consent Management Platform",
             "7 business days",
             "Last Updated:",
+            "2026-12-27",
+            "never sold or used for third-party AI model training",
         ):
             self.assertIn(needle, priv_html, f"Missing DPDPA/processor disclosure '{needle}' in /privacy-policy")
         self.assertNotIn("googlesyndication.com", priv_html)
@@ -666,8 +668,17 @@ class TestSeoLandingAndRouting(unittest.TestCase):
         self.assertEqual(r_med.status_code, 200)
         self.assertEqual(r_med.headers.get("cache-control"), "public, max-age=86400, stale-while-revalidate=604800")
 
+        r_mp4 = self.client.get("/static/media/mehfil-promo-1x1.mp4")
+        self.assertEqual(r_mp4.status_code, 200)
+        self.assertEqual(r_mp4.headers.get("cache-control"), "public, max-age=86400, stale-while-revalidate=604800")
+        r_mp4_part = self.client.get("/static/media/mehfil-promo-1x1.mp4", headers={"Range": "bytes=0-1023"})
+        self.assertEqual(r_mp4_part.status_code, 206)
+        self.assertEqual(r_mp4_part.headers.get("cache-control"), "public, max-age=86400, stale-while-revalidate=604800")
+
         r_sw = self.client.get("/sw.js")
         self.assertIn("no-store", (r_sw.headers.get("cache-control") or "").lower())
+        r_health = self.client.get("/api/health")
+        self.assertIn("no-store", (r_health.headers.get("cache-control") or "").lower())
 
         r_home = self.client.get("/")
         self.assertEqual(r_home.headers.get("x-content-type-options"), "nosniff")

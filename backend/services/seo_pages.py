@@ -849,7 +849,7 @@ def render_privacy_policy_html() -> str:
           <a href="/">Home</a> <span aria-hidden="true">/</span> <span aria-current="page">Privacy Policy</span>
         </nav>
         <h1>Privacy Policy</h1>
-        <p class="seo-meta-muted">Last Updated: {_h(LEGAL_EFFECTIVE_DATE)} &middot; Effective Date: {_h(LEGAL_EFFECTIVE_DATE)} &middot; Mehfil Voice Studio</p>
+        <p class="seo-meta-muted">Last Updated: <time datetime="2026-12-27">2026-12-27</time> &middot; Effective Date: {_h(LEGAL_EFFECTIVE_DATE)} &middot; Mehfil Voice Studio</p>
 
         <p>This Privacy Policy explains how Mehfil Voice Studio (operated by founder and creator <strong>{_h(AUTHOR_PEN_NAME)}</strong>, {_h(OWNER_IG_HANDLE)}) handles information across <code>/</code>, <code>/studio</code>, and <code>/guides/*</code>, including disclosures under India&rsquo;s Digital Personal Data Protection Act, 2023 (DPDPA), Google AdSense policies, and consent frameworks.</p>
 
@@ -875,9 +875,10 @@ def render_privacy_policy_html() -> str:
 
         <h2>4. Data Retention &amp; Deletion</h2>
         <ul>
+          <li><strong>Transient Script Processing:</strong> Submitted poem and story text is processed transiently solely to generate your requested synthesis or transliteration and is never sold or used for third-party AI model training.</li>
           <li><strong>Session Cookies:</strong> Automatically expire after 14 days or clear immediately upon signing out.</li>
           <li><strong>Temporary Studio Outputs:</strong> Ephemeral local files clean up automatically on serverless container recycle or expiration windows.</li>
-          <li><strong>User Vaults &amp; Saved R2 Media:</strong> Encrypted BYOK keys, favorite voice lists, and cached per-user objects are retained until you delete them from Studio settings, disconnect your account, or submit an erasure request.</li>
+          <li><strong>Account, Saved Verses &amp; R2 Vaults:</strong> Account records, saved verses, favorite voice lists, encrypted BYOK keys, and cached per-user R2 objects are kept until you delete them in-app, disconnect your account, or submit an erasure request.</li>
           <li><strong>Erasure Fulfilment:</strong> Verified deletion requests are processed within <strong>7 business days</strong>.</li>
         </ul>
 
@@ -886,7 +887,7 @@ def render_privacy_policy_html() -> str:
         <ul>
           <li><strong>Right to Access:</strong> Request a clear summary of the personal data and processing activities linked to your account.</li>
           <li><strong>Right to Correction &amp; Erasure:</strong> Update inaccurate details or request permanent deletion of your encrypted BYOK vault, creator tokens, and user-scoped R2 objects.</li>
-          <li><strong>Right to Withdraw Consent:</strong> Sign out, delete saved BYOK keys, revoke Instagram/YouTube OAuth permissions, or adjust advertising consent preferences at any time without affecting access to free local Edge-TTS creation tools.</li>
+          <li><strong>Right to Withdraw Consent:</strong> To withdraw consent at any time without losing access to free local Edge-TTS tools, (1) click Sign Out in the header, (2) remove saved BYOK keys inside the Studio Keys dialog, (3) revoke connected social OAuth apps, and (4) clear cookies or opt out via <a href="https://adssettings.google.com" rel="noopener noreferrer">Google Ads Settings</a>.</li>
           <li><strong>Right to Grievance Redressal:</strong> Contact our designated Grievance Officer / creator desk (<strong>{_h(AUTHOR_PEN_NAME)}</strong>) at <a href="mailto:{_h(support_email)}">{_h(support_email)}</a>; we acknowledge and resolve privacy grievances within <strong>7 business days</strong>.</li>
           <li><strong>Right to Nominate:</strong> You may designate a nominee to exercise your privacy rights under the DPDPA in the event of death or incapacity by emailing our grievance desk from your verified address.</li>
         </ul>
