@@ -3,15 +3,20 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#EFE0C2">
+  <meta name="theme-color" id="pwaThemeColorMeta" content="#f6eedc">
+  <meta name="apple-mobile-web-app-title" content="Mehfil Studio">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>Mehfil Voice Studio — Voice to Verse (V2V) | महफ़िल • Hindi, Urdu &amp; Hinglish Shayari Studio</title>
   <meta name="description" content="Mehfil Voice Studio — Voice to Verse (V2V): Compose Hindi, Urdu, and Hinglish shayari with expressive AI voices, studio pronunciation sync, soundscapes, and vertical reels.">
   <meta property="og:title" content="Mehfil Voice Studio — Voice to Verse (V2V)">
   <meta property="og:description" content="Voice to Verse (V2V): Expressive Hindi, Urdu &amp; Hinglish poetry recitation, soundscapes, and reel publishing studio.">
   <meta name="twitter:title" content="Mehfil Voice Studio — Voice to Verse (V2V)">
   <meta name="twitter:description" content="Voice to Verse (V2V): Compose and recite Hindi, Urdu &amp; Hinglish shayari with natural cadence and studio soundscapes.">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/png" href="/static/images/favicon-64.png">
-  <link rel="apple-touch-icon" href="/static/images/apple-touch-icon.png">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
 
   <!-- Preload Key Painted Artwork for Zero Flash -->
   <link rel="preload" as="image" href="/static/images/mehfil-parchment-bg.webp" fetchpriority="high" type="image/webp">
@@ -24,12 +29,24 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=27.4">
+  <link rel="stylesheet" href="/static/style.css?v=27.5">
 </head>
 <body data-engine-mode="manual" class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
   <!-- Toast Notification Container -->
   <div id="toastContainer" class="fixed top-4 right-4 z-50 max-w-md w-[calc(100%-2rem)] pointer-events-none space-y-2">
+    <div id="pwaUpdateToast" hidden role="status" aria-live="polite" class="hidden pointer-events-auto pwa-floating-toast">
+      <span class="text-xs font-medium">Update ready</span>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button type="button" id="pwaUpdateRefreshBtn" class="pwa-toast-action-btn">Refresh</button>
+        <button type="button" id="pwaUpdateDismissBtn" aria-label="Dismiss update notice" class="pwa-toast-close-btn">✕</button>
+      </div>
+    </div>
+
+    <div id="pwaWebViewHint" hidden role="status" aria-live="polite" class="hidden pointer-events-auto pwa-floating-toast">
+      <span id="pwaWebViewHintText" class="text-xs leading-snug">Open in Safari or Chrome to install app &amp; sign in reliably.</span>
+      <button type="button" id="pwaWebViewDismissBtn" aria-label="Dismiss browser notice" class="pwa-toast-close-btn">✕</button>
+    </div>
     <div id="favToast" class="hidden pointer-events-auto bg-[#FAF1DF]/95 border border-[#AE7228]/60 text-[#2B1B11] px-4 py-2.5 rounded-xl text-xs flex items-center justify-between gap-3 shadow-2xl backdrop-blur-md transition-all duration-300 font-mono">
       <div class="flex items-center gap-2 min-w-0">
         <span id="favToastIcon" class="text-[#AE7228] text-sm shrink-0">★</span>
@@ -88,6 +105,16 @@
             हिंदी
           </button>
         </div>
+
+        <button type="button" id="pwaInstallBtn" hidden class="hidden header-clear-btn pwa-install-btn"
+          aria-label="Install Mehfil Studio app" title="Install Mehfil Studio app on your device">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12"/>
+            <path d="m7 10 5 5 5-5"/>
+            <path d="M4 20h16"/>
+          </svg>
+          <span>Install</span>
+        </button>
 
         <div id="userAccountBar" class="user-account-bar">
           <div id="googleSignInBtn" hidden class="google-signin-wrap hidden"></div>
@@ -1864,14 +1891,62 @@
     </div>
   </dialog>
 
+  <!-- iOS / iPadOS Safari Add to Home Screen Instructions Dialog -->
+  <dialog id="pwaIosInstallDialog" closedby="any" aria-labelledby="pwaIosDialogTitle"
+    class="owner-trainer-dialog pwa-ios-dialog m-auto w-[calc(100%-1.25rem)] max-w-md rounded-2xl p-0 shadow-2xl">
+    <div class="owner-trainer-card pwa-ios-card p-4 sm:p-5 space-y-3.5 max-h-[88dvh] overflow-y-auto custom-scrollbar">
+      <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-hairline)]">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <img src="/static/icons/apple-touch-icon.png" alt="Mehfil Studio" width="38" height="38" class="rounded-xl border border-[var(--border-control)] shrink-0">
+          <div class="min-w-0">
+            <h2 id="pwaIosDialogTitle" class="poetry-font text-base sm:text-lg font-bold text-[var(--studio-text)]">
+              Install Mehfil Studio
+            </h2>
+            <p class="text-[11px] text-[var(--studio-muted)] leading-snug">Add to your iPhone or iPad Home Screen</p>
+          </div>
+        </div>
+        <button type="button" id="pwaIosCloseBtn" aria-label="Close install instructions"
+          class="min-h-[44px] min-w-[44px] rounded-xl owner-trainer-secondary flex items-center justify-center shrink-0">✕</button>
+      </div>
+
+      <ol class="pwa-ios-steps space-y-2.5 text-sm leading-snug">
+        <li class="pwa-ios-step">
+          <span class="pwa-ios-step-num" aria-hidden="true">1</span>
+          <span class="inline-flex items-center gap-1.5 flex-wrap">
+            Tap the Safari <strong>Share</strong> icon
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 16V3"/>
+              <path d="m7 8 5-5 5 5"/>
+              <path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>
+            </svg>
+            in the toolbar.
+          </span>
+        </li>
+        <li class="pwa-ios-step">
+          <span class="pwa-ios-step-num" aria-hidden="true">2</span>
+          <span>Scroll down and choose <strong>Add to Home Screen</strong>.</span>
+        </li>
+        <li class="pwa-ios-step">
+          <span class="pwa-ios-step-num" aria-hidden="true">3</span>
+          <span>Tap <strong>Add</strong> in the top corner to launch fullscreen anytime.</span>
+        </li>
+      </ol>
+
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button type="button" id="pwaIosDismissBtn" class="owner-trainer-secondary">Got it</button>
+      </div>
+    </div>
+  </dialog>
+
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=27.4"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=27.5"></script>
+  <script defer src="/static/pwa.js?v=1.0"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
   <script defer src="/static/editor_keyboard_ime.js?v=5.9"></script>
   <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.9"></script>
-  <script defer fetchpriority="low" src="/static/publish_ui.js?v=5.5"></script>
+  <script defer fetchpriority="low" src="/static/publish_ui.js?v=5.6"></script>
 </body>
 </html>

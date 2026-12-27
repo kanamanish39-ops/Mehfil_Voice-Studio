@@ -2040,8 +2040,45 @@ window.MehfilAudioBus = window.MehfilAudioBus || {
         try { pubVid.pause(); } catch {}
       }
     }
+    if (!exceptKey && window.MehfilPWA && typeof window.MehfilPWA.updateMediaSession === "function") {
+      window.MehfilPWA.updateMediaSession({ playbackState: "none" });
+    }
   }
 };
+
+function _syncPwaMediaSessionForAudio(audioEl, playbackState) {
+  if (!window.MehfilPWA || typeof window.MehfilPWA.updateMediaSession !== "function") return;
+  const rawFirstLine = String(document.getElementById("rawInput")?.value || "")
+    .trim()
+    .split(/\r?\n/)[0]
+    ?.trim()
+    .slice(0, 64) || "Mehfil Recitation";
+  const voiceInfo = _resolveDisplayedVoiceName({
+    data: window.__mehfilActiveAudio?.data || {},
+    meta: window.__mehfilActiveAudio?.meta || {},
+    fallbackVoiceId: window.__mehfilActiveAudio?.voice || selectedVoiceId || "",
+  });
+  const artist = voiceInfo ? `Mehfil Voice Studio · ${voiceInfo}` : "Mehfil Voice Studio";
+  const dur = Number(audioEl?.duration);
+  const pos = Number(audioEl?.currentTime || 0);
+  window.MehfilPWA.updateMediaSession({
+    title: rawFirstLine,
+    artist,
+    album: "Voice to Verse (V2V)",
+    playbackState,
+    duration: Number.isFinite(dur) && dur > 0 ? dur : (currentAudioExpectedDuration || 0),
+    position: Number.isFinite(pos) && pos >= 0 ? pos : 0,
+    onPlay: audioEl ? () => {
+      const key = audioEl.id === "mainVerseAudioPlayer" ? "sample" : "main";
+      if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll(key);
+      audioEl.play().catch(() => {});
+    } : null,
+    onPause: audioEl ? () => { try { audioEl.pause(); } catch {} } : null,
+    onStop: () => {
+      if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
+    },
+  });
+}
 
 function updateSpeedPitchBadges() {
   const speedSlider = document.getElementById("speedSlider");
@@ -3314,17 +3351,39 @@ function setupCustomAudioPlayer() {
   audio.addEventListener("play", () => {
     if (icon) icon.innerText = "⏸";
     _syncComposerMiniPlayer();
+    _syncPwaMediaSessionForAudio(audio, "playing");
   });
 
   audio.addEventListener("pause", () => {
     if (icon) icon.innerText = "▶";
     _syncComposerMiniPlayer();
+    _syncPwaMediaSessionForAudio(audio, "paused");
   });
 
   audio.addEventListener("ended", () => {
     if (icon) icon.innerText = "▶";
     _syncComposerMiniPlayer();
+    _syncPwaMediaSessionForAudio(audio, "none");
   });
+
+  const downloadBtn = document.getElementById("downloadBtn");
+  if (downloadBtn && !downloadBtn.dataset.pwaShareBound) {
+    downloadBtn.dataset.pwaShareBound = "1";
+    downloadBtn.addEventListener("click", async (ev) => {
+      const href = downloadBtn.getAttribute("href") || "";
+      if (!href || href === "#") return;
+      if (window.MehfilPWA && typeof window.MehfilPWA.shareOrDownloadFile === "function") {
+        ev.preventDefault();
+        const blobOrUrl = window.__mehfilActiveAudio?.blobUrl || href;
+        await window.MehfilPWA.shareOrDownloadFile(
+          blobOrUrl,
+          downloadBtn.getAttribute("download") || "shayari_voiceover.mp3",
+          "audio/mpeg",
+          "Mehfil Voice Studio Recitation"
+        );
+      }
+    });
+  }
 }
 
 function onComposerMiniPlayClick() {
@@ -3881,6 +3940,12 @@ function _getMainVerseAudioEl() {
     el.playsInline = true;
     el.setAttribute("playsinline", "");
     document.body.appendChild(el);
+  }
+  if (!el.dataset.pwaMediaBound) {
+    el.dataset.pwaMediaBound = "1";
+    el.addEventListener("play", () => _syncPwaMediaSessionForAudio(el, "playing"));
+    el.addEventListener("pause", () => _syncPwaMediaSessionForAudio(el, "paused"));
+    el.addEventListener("ended", () => _syncPwaMediaSessionForAudio(el, "none"));
   }
   return el;
 }
@@ -5731,11 +5796,15 @@ async function downloadInstagramPostPng() {
     const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
     const filename = `mehfil_ig_post_${ts}.png`;
     await new Promise((resolve) => {
-      offscreen.toBlob((blob) => {
+      offscreen.toBlob(async (blob) => {
         if (blob) {
-          const blobUrl = URL.createObjectURL(blob);
-          _triggerBrowserDownload(blobUrl, filename);
-          setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+          if (window.MehfilPWA && typeof window.MehfilPWA.shareOrDownloadFile === "function") {
+            await window.MehfilPWA.shareOrDownloadFile(blob, filename, "image/png", "Mehfil Poetry Card");
+          } else {
+            const blobUrl = URL.createObjectURL(blob);
+            _triggerBrowserDownload(blobUrl, filename);
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+          }
         } else {
           _triggerBrowserDownload(offscreen.toDataURL("image/png"), filename);
         }
@@ -5967,7 +6036,12 @@ async function exportAndDownloadReel() {
   try {
     const data = await _ensureReelExported();
     const dlUrl = data.download_url || data.reel_url;
-    _triggerBrowserDownload(dlUrl, data.filename || "mehfil_reel.mp4");
+    const fname = data.filename || "mehfil_reel.mp4";
+    if (window.MehfilPWA && typeof window.MehfilPWA.shareOrDownloadFile === "function") {
+      await window.MehfilPWA.shareOrDownloadFile(dlUrl, fname, "video/mp4", "Mehfil Shayari Reel");
+    } else {
+      _triggerBrowserDownload(dlUrl, fname);
+    }
     if (statusEl) {
       statusEl.textContent = `✅ Reel ready (${(data.file_size_bytes / 1024).toFixed(0)} KB in ${data.render_time_sec}s)`;
     }

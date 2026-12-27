@@ -635,6 +635,38 @@ async def serve_index():
     )
 
 
+@app.api_route("/manifest.webmanifest", methods=["GET", "HEAD"], include_in_schema=False)
+async def serve_webmanifest():
+    manifest_file = STATIC_DIR / "manifest.webmanifest"
+    if not manifest_file.is_file():
+        raise HTTPException(status_code=404, detail="manifest.webmanifest not found")
+    return FileResponse(
+        str(manifest_file),
+        media_type="application/manifest+json; charset=utf-8",
+        headers={
+            "Cache-Control": "public, max-age=3600",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@app.api_route("/sw.js", methods=["GET", "HEAD"], include_in_schema=False)
+async def serve_service_worker():
+    sw_file = STATIC_DIR / "sw.js"
+    if not sw_file.is_file():
+        raise HTTPException(status_code=404, detail="sw.js not found")
+    return FileResponse(
+        str(sw_file),
+        media_type="application/javascript; charset=utf-8",
+        headers={
+            "Service-Worker-Allowed": "/",
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @app.get("/favicon.ico", include_in_schema=False)
 async def serve_favicon():
     favicon_png = STATIC_DIR / "images" / "favicon-64.png"

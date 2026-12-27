@@ -633,16 +633,20 @@
 
   function promptGoogleSignIn() {
     if (!authState.google_signin_enabled || !authState.google_client_id) {
+      const envHint = window.MehfilPWA?.checkAuthEnvironmentHint?.() || "";
       if (typeof window.showFavToast === "function") {
-        window.showFavToast("Sign in via Publish (Instagram) or configure GOOGLE_OAUTH_CLIENT_ID.", false);
+        window.showFavToast(envHint || "Sign in via Publish (Instagram) or configure GOOGLE_OAUTH_CLIENT_ID.", false);
       }
       return;
     }
     _ensureGoogleGsiLoadedAndRendered();
     if (window.google?.accounts?.id) {
       window.google.accounts.id.prompt();
-    } else if (typeof window.showFavToast === "function") {
-      window.showFavToast("Loading Google Sign-In…", false);
+    } else {
+      const envHint = window.MehfilPWA?.checkAuthEnvironmentHint?.() || "";
+      if (typeof window.showFavToast === "function") {
+        window.showFavToast(envHint || "Loading Google Sign-In…", false);
+      }
     }
   }
   window.promptGoogleSignIn = promptGoogleSignIn;
@@ -657,6 +661,7 @@
     } finally {
       _resetAuthStateClean();
       renderUnifiedAccountHeader();
+      window.MehfilPWA?.clearRuntimeCache?.();
       try {
         localStorage.removeItem("mehfil_studio_voice_id");
         localStorage.removeItem("mehfil_studio_fav_voices");
