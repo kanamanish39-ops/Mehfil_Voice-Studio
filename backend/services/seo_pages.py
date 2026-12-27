@@ -22,6 +22,7 @@ import os
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
+from urllib.parse import quote as _url_quote
 from xml.sax.saxutils import escape as _xml_escape
 
 from backend.seo_content import (
@@ -32,10 +33,10 @@ from backend.seo_content import (
     OWNER_IG_URL,
     SAMPLE_DEEP_LINK_CARDS,
     get_all_guides_with_meta,
-    get_floored_rule_badge_text,
     get_guide_by_slug,
     get_seo_guides,
     get_support_email,
+    get_verified_pronunciation_rule_count,
     load_promo_media_meta,
 )
 
@@ -133,6 +134,7 @@ def _render_shell(
     include_adsense: bool = False,
     json_ld_objects: Sequence[Any] = (),
     active_nav: str = "about",
+    extra_head_html: str = "",
     extra_scripts_html: str = "",
 ) -> str:
     base_url = get_public_base_url()
@@ -176,7 +178,7 @@ def _render_shell(
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/seo.css?v=3.1">
+  <link rel="stylesheet" href="/static/seo.css?v=3.2">{extra_head_html}
   {json_ld_html}
 </head>
 <body>
@@ -224,7 +226,7 @@ def _render_shell(
 
 def render_about_homepage_html() -> str:
     base_url = get_public_base_url()
-    rule_badge = get_floored_rule_badge_text()
+    floored_nuqta_count = max(50, (get_verified_pronunciation_rule_count() // 10) * 10)
     guides = get_all_guides_with_meta()
     promo_meta = load_promo_media_meta()
     promo_secs = int(promo_meta["duration_seconds"])
@@ -233,6 +235,15 @@ def render_about_homepage_html() -> str:
     promo_poster_url = get_validated_promo_poster_url()
     promo_video_abs = promo_video_url if promo_video_url.startswith("https://") else f"{base_url}{promo_video_url}"
     promo_poster_abs = promo_poster_url if promo_poster_url.startswith("https://") else f"{base_url}{promo_poster_url}"
+    calligraphy_subset_chars = "".join(dict.fromkeys("the Voice It Deserves—M4N15H"))
+    great_vibes_href = (
+        "https://fonts.googleapis.com/css2?family=Great+Vibes"
+        f"&text={_url_quote(calligraphy_subset_chars, safe='')}&display=swap"
+    )
+    home_head_html = (
+        f'\n  <link rel="preload" as="image" href="{_h(promo_poster_url)}" fetchpriority="high">'
+        f'\n  <link href="{_h(great_vibes_href)}" rel="stylesheet">'
+    )
 
     guide_cards_html = "\n".join(
         f"""        <article class="seo-card seo-guide-card">
@@ -269,71 +280,59 @@ def render_about_homepage_html() -> str:
     )
 
     body_html = f"""
-    <!-- 1. Hero Section -->
-    <section class="seo-hero">
+    <!-- 1. Borderless Purana Kagaz Literary Folio Hero + Archival 1:1 Vinyl Sleeve -->
+    <section class="seo-hero-folio">
       <div class="seo-container">
-        <div class="seo-hero-panel">
-          <div class="seo-hero-inner">
-            <span class="seo-hero-badge">Voice to Verse (V2V) &middot; Free Web App &amp; Installable PWA</span>
-            <h1>Give Your Hindi, Urdu &amp; Hinglish Shayari the Voice It Deserves</h1>
-            <p class="seo-hero-sub">
-              Generic text-to-speech tools rush through couplets, flatten emotion, and mispronounce <em>nuqta</em> and <em>izafat</em>.
-              Mehfil Voice Studio is a literary voice studio built specifically for ghazals, nazms, spoken-word poetry, and audio
-              stories&mdash;complete with natural poetic pauses (<em>thehraav</em>), verified pronunciation rules, and instant MP3 &amp; Reel exports.
-            </p>
-            <div class="seo-hero-actions">
-              <a href="/studio" class="seo-btn-primary">Open Voice Studio &rarr;</a>
-              <a href="/guides" class="seo-btn-secondary">Read Pronunciation Guides</a>
+        <div class="hero-folio-wash">
+          <div class="hero-folio-grid">
+            <div class="hero-copy-col">
+              <p class="hero-eyebrow">
+                <svg class="hero-nib-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 19l7-7 3 3-7 7-3-3z"/>
+                  <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/>
+                  <path d="M2 2l7.586 7.586"/>
+                  <circle cx="11" cy="11" r="2"/>
+                </svg>
+                <span>Voice to Verse &middot; Mehfil-e-Sukhan</span>
+              </p>
+              <h1 class="hero-folio-title">Give Your Hindi, Urdu &amp; Hinglish Shayari <span class="hero-calligraphy-accent">the Voice It Deserves<svg class="hero-ink-underline" viewBox="0 0 260 14" preserveAspectRatio="none" aria-hidden="true"><path d="M4 9.5C58 3.2 146 2.4 254 7.8C194 9.8 112 11.4 22 11.2"/></svg></span></h1>
+              <p class="hero-folio-sub">Generic text-to-speech tools rush through couplets, flatten emotion, and mispronounce <em class="literary-term">nuqta</em> and <em class="literary-term">izafat</em>. Mehfil Voice Studio is a literary voice studio built specifically for ghazals, nazms, spoken-word poetry, and audio stories&mdash;complete with natural poetic pauses (<em class="literary-term">thehraav</em>), verified pronunciation rules, and instant MP3 &amp; Reel exports.</p>
+              <div class="hero-folio-actions">
+                <a href="/studio" class="seo-btn-primary">Open Voice Studio &rarr;</a>
+                <a id="hero-try-couplet-cta" href="/studio?sample=nuqta-ghazal" class="seo-btn-secondary hero-btn-ghost">Try This Couplet</a>
+                <a href="/guides" class="hero-guide-link">Read Guides</a>
+              </div>
+              <div class="hero-colophon" aria-label="Studio capabilities">
+                <span class="hero-colophon-specs">{floored_nuqta_count}+ Nuqta Rules &middot; Free Forever &middot; Encrypted BYOK &middot; Hindi, Urdu &amp; Hinglish</span>
+                <span class="hero-colophon-sig">&mdash; {_h(AUTHOR_PEN_NAME)}</span>
+              </div>
             </div>
-            <div class="seo-proof-strip" aria-label="Studio capabilities">
-              <span>{_h(rule_badge)}</span>
-              <span>4 Languages: Hindi &middot; Urdu &middot; Hinglish &middot; English</span>
-              <span>$0 Edge-TTS + Encrypted BYOK Studio AI</span>
-              <span>Cross-OS PWA &middot; Portrait &amp; Desktop</span>
+
+            <div class="hero-media-col">
+              <figure class="hero-video-figure">
+                <div class="hero-video-sleeve">
+                  <video id="mehfilPromoVideo" class="promo-video-1x1" controls playsinline webkit-playsinline preload="none" width="1080" height="1080" poster="{_h(promo_poster_url)}">
+                    <source src="{_h(promo_video_url)}" type="video/mp4">
+                    <track kind="captions" src="/static/media/mehfil-promo-1x1.vtt" srclang="hi" label="Hindi / English">
+                  </video>
+                  <button type="button" class="promo-play-overlay" id="mehfilPromoPlayBtn" aria-label="Play {promo_secs}-second Mehfil Voice Studio demo with sound">
+                    <span class="promo-play-badge" aria-hidden="true">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5z"/></svg>
+                    </span>
+                    <span class="promo-play-label">Play with Sound &middot; {_h(promo_dur_label)}</span>
+                  </button>
+                </div>
+                <figcaption class="hero-video-caption">Hear the difference in {promo_secs}s &mdash; Generic AI vs. Mehfil Nuqta &amp; Thehraav</figcaption>
+              </figure>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <div class="seo-container seo-ornate-divider" aria-hidden="true">&#10087;</div>
-
-    <!-- 1.5 Symmetrical 1:1 Voiced Demo Showcase -->
-    <section class="seo-section" id="promo-demo">
-      <div class="seo-container">
-        <div class="seo-promo-card">
-          <div class="seo-promo-grid">
-            <div class="seo-promo-media">
-              <div class="seo-promo-player-shell">
-                <video id="mehfilPromoVideo" class="promo-video-el" controls playsinline webkit-playsinline preload="none" width="1080" height="1080" poster="{_h(promo_poster_url)}">
-                  <source src="{_h(promo_video_url)}" type="video/mp4">
-                  <track kind="captions" src="/static/media/mehfil-promo-1x1.vtt" srclang="hi" label="Hindi / English">
-                </video>
-                <button type="button" class="promo-play-overlay" id="mehfilPromoPlayBtn" aria-label="Play {promo_secs}-second Mehfil Voice Studio demo with sound">
-                  <span class="promo-play-badge" aria-hidden="true">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5z"/></svg>
-                  </span>
-                  <span class="promo-play-label">Play with Sound &middot; {_h(promo_dur_label)}</span>
-                </button>
-              </div>
-            </div>
-            <div class="seo-promo-copy">
-              <span class="seo-pill">1:1 Voiced Demo &middot; {_h(promo_dur_label)}</span>
-              <h2>Hear the Difference in {promo_secs} Seconds</h2>
-              <p>Listen to generic hurried TTS clash against authentic Hindi &amp; Urdu recitation with proper <em>nuqta</em>, breath pauses, and acoustic warmth.</p>
-              <ul class="seo-promo-list">
-                <li><strong>Generic TTS vs. Real Nuqta &amp; Thehraav:</strong> Hear flat <em>सजा</em> side-by-side with luminous <em>ख़ामोशी</em>, <em>सज़ा</em>, and <em>लफ़्ज़</em>.</li>
-                <li><strong>Poem &amp; Story Cadence + 3 Studio Themes:</strong> Switch cleanly across <em>Purana Kagaz</em>, <em>Twilight</em>, and <em>Akashvani '78</em>.</li>
-                <li><strong>Free Forever Edge-TTS + Encrypted BYOK:</strong> $0 open recitation, or plug in your own AES-256-GCM Studio AI key anytime.</li>
-              </ul>
-              <div class="seo-promo-actions">
-                <a href="/studio?sample=nuqta-ghazal" class="seo-btn-primary">Try This Exact Couplet in Studio &rarr;</a>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
+    <div class="seo-container folio-divider" aria-hidden="true">
+      <span class="folio-divider-fleuron">&#10087;</span>
+    </div>
 
     <!-- 2. Why Mehfil Exists + 3. Verbatim Founder's Note -->
     <section class="seo-section">
@@ -585,7 +584,8 @@ def render_about_homepage_html() -> str:
         include_adsense=True,
         json_ld_objects=schemas,
         active_nav="about",
-        extra_scripts_html='<script defer src="/static/seo-promo.js?v=1.0"></script>',
+        extra_head_html=home_head_html,
+        extra_scripts_html='<script defer src="/static/seo-promo.js?v=1.1"></script>',
     )
 
 

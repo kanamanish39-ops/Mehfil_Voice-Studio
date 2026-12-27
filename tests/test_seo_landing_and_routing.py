@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import struct
 import subprocess
 import sys
@@ -654,10 +653,11 @@ class TestSeoLandingAndRouting(unittest.TestCase):
         home_html = self.client.get("/").text
         self.assertNotIn("0:28", home_html)
         self.assertNotIn("28 Seconds", home_html)
-        self.assertIn("36 Seconds", home_html)
+        self.assertIn("Play with Sound &middot; 0:36", home_html)
+        self.assertIn("Hear the difference in 36s", home_html)
 
         # H6 & H8: Immutable ?v= static cache, media 24h cache, no-store on /sw.js & /api/*, A+ security headers
-        for req_path in ("/static/style.css?v=27.7", "/static/seo.css?v=3.1"):
+        for req_path in ("/static/style.css?v=27.7", "/static/seo.css?v=3.2", "/static/seo-promo.js?v=1.1"):
             r_imm = self.client.get(req_path)
             self.assertEqual(r_imm.status_code, 200)
             self.assertEqual(r_imm.headers.get("cache-control"), "public, max-age=31536000, immutable")
@@ -675,6 +675,65 @@ class TestSeoLandingAndRouting(unittest.TestCase):
         self.assertEqual(r_home.headers.get("cross-origin-opener-policy"), "same-origin-allow-popups")
         self.assertEqual(r_home.headers.get("permissions-policy"), "microphone=(self), camera=(), geolocation=()")
         self.assertEqual(r_home.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains")
+
+    def test_10_calligraphic_folio_hero_preload_subset_font_and_responsive_rules(self) -> None:
+        """Phase 1-3: Assert calligraphic side-by-side folio hero copy, subset Great Vibes, LCP preload & sleeve CSS."""
+        resp = self.client.get("/")
+        self.assertEqual(resp.status_code, 200)
+        home_html = resp.text
+        parsed = _parse_html(home_html)
+
+        # Exact verbatim H1 & subheadline without broken split-word span inside 'Give'
+        self.assertIn("section class=\"seo-hero-folio\"", home_html)
+        self.assertRegex(
+            home_html,
+            r'<h1 class="hero-folio-title">Give Your Hindi, Urdu &amp; Hinglish Shayari <span class="hero-calligraphy-accent">the Voice It Deserves<svg class="hero-ink-underline"',
+        )
+        self.assertIn(
+            'Generic text-to-speech tools rush through couplets, flatten emotion, and mispronounce <em class="literary-term">nuqta</em> and <em class="literary-term">izafat</em>.',
+            home_html,
+        )
+        self.assertIn("Nuqta Rules &middot; Free Forever &middot; Encrypted BYOK &middot; Hindi, Urdu &amp; Hinglish", home_html)
+        self.assertIn('id="hero-try-couplet-cta"', home_html)
+
+        # Subsetted Great Vibes URL + high-priority poster preload
+        gv_links = [
+            ln.get("href", "")
+            for ln in parsed.links
+            if "fonts.googleapis.com" in (ln.get("href") or "") and "Great+Vibes" in (ln.get("href") or "")
+        ]
+        self.assertEqual(len(gv_links), 1, f"Expected 1 subsetted Great Vibes link, got {gv_links}")
+        self.assertIn("text=", gv_links[0])
+        self.assertIn("display=swap", gv_links[0])
+
+        preload_posters = [
+            ln for ln in parsed.links if ln.get("rel") == "preload" and ln.get("as") == "image"
+        ]
+        self.assertTrue(
+            any(
+                ln.get("href") == "/static/media/mehfil-promo-1x1-poster.jpg" and ln.get("fetchpriority") == "high"
+                for ln in preload_posters
+            ),
+            f"Missing high-priority poster preload: {preload_posters}",
+        )
+
+        # Strictly ONE <video> placed cleanly inside Hero BEFORE Why Mehfil Exists
+        self.assertEqual(home_html.count("<video "), 1)
+        self.assertLess(home_html.index('id="mehfilPromoVideo"'), home_html.index("Why Mehfil Exists"))
+        self.assertNotIn('id="promo-demo"', home_html)
+
+        # Responsive layout, vinyl-sleeve bounds, reduced motion & scroll-padding-top
+        seo_css = (ROOT_DIR / "static" / "seo.css").read_text(encoding="utf-8")
+        self.assertIn("@media (min-width: 960px)", seo_css)
+        self.assertIn("order: -1", seo_css)
+        self.assertIn("max-width: min(296px, 80vw)", seo_css)
+        self.assertIn("@media (prefers-reduced-motion: reduce)", seo_css)
+        self.assertIn("scroll-padding-top:", seo_css)
+
+        with patch.dict(os.environ, {"PROMO_VIDEO_POSTER_URL": "https://cdn.example.com/custom-poster.jpg"}, clear=False):
+            cust_html = self.client.get("/").text
+            self.assertIn('href="https://cdn.example.com/custom-poster.jpg"', cust_html)
+            self.assertIn('poster="https://cdn.example.com/custom-poster.jpg"', cust_html)
 
 
 if __name__ == "__main__":

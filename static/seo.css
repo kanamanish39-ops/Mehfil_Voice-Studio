@@ -313,15 +313,22 @@ p {
 }
 
 .seo-btn-primary {
-  background: linear-gradient(180deg, #9A3412 0%, #7C2D12 100%);
+  background: linear-gradient(180deg, #8F3B1F 0%, #722D16 100%);
   color: var(--seo-accent-contrast);
-  border: 1px solid #6D260C;
-  box-shadow: 0 3px 12px rgba(124, 45, 18, 0.25);
+  border: 1px solid #5F230F;
+  box-shadow: 0 3px 12px rgba(114, 45, 22, 0.25);
 }
 
 .seo-btn-primary:hover {
-  background: linear-gradient(180deg, #B4431B 0%, #9A3412 100%);
+  background: linear-gradient(180deg, #A34525 0%, #8A371C 100%);
   color: var(--seo-accent-contrast);
+}
+
+.seo-btn-primary:focus-visible,
+.seo-btn-secondary:focus-visible,
+.hero-guide-link:focus-visible {
+  outline: 2px solid var(--seo-accent);
+  outline-offset: 3px;
 }
 
 .seo-btn-secondary {
@@ -349,85 +356,264 @@ p {
   color: var(--seo-accent);
 }
 
-/* Symmetrical 1:1 Voiced Demo Showcase */
-.seo-promo-card {
-  background: var(--seo-panel);
-  backdrop-filter: blur(6px);
-  border: 1px solid var(--seo-border);
-  border-radius: 1.15rem;
-  padding: clamp(1.15rem, 2.8vw, 1.9rem);
-  box-shadow: var(--seo-shadow);
+/* Literary Folio Side-by-Side Hero & Archival 1:1 Vinyl Sleeve */
+.seo-hero-folio {
+  padding-block: clamp(1rem, 2.5vw, 2.45rem) clamp(1.1rem, 2.8vw, 1.9rem);
 }
 
-.seo-promo-grid {
+.hero-folio-wash {
+  padding-inline: clamp(1.1rem, 3.5vw, 2.75rem);
+  padding-block: clamp(0.95rem, 2.2vw, 1.75rem);
+  border-radius: 1.5rem;
+  background: radial-gradient(
+    ellipse 86% 82% at 44% 48%,
+    rgba(252, 247, 236, 0.90) 42%,
+    rgba(248, 241, 225, 0.52) 76%,
+    rgba(248, 241, 225, 0) 100%
+  );
+}
+
+.hero-folio-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 1.35rem;
+  gap: clamp(1.25rem, 3vw, 2rem);
   align-items: center;
 }
 
-@media (min-width: 768px) {
-  .seo-promo-grid {
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 2rem;
+.hero-media-col {
+  order: -1;
+  width: 100%;
+  max-width: min(296px, 80vw);
+  margin-inline: auto;
+}
+
+.hero-copy-col {
+  width: 100%;
+  max-width: 38rem;
+  margin-inline: auto;
+  min-width: 0;
+}
+
+@media (min-width: 768px) and (max-width: 959px) {
+  .hero-media-col {
+    max-width: 340px;
   }
 }
 
-.seo-promo-media {
-  display: flex;
-  justify-content: center;
-  width: 100%;
+@media (min-width: 960px) {
+  .hero-folio-grid {
+    grid-template-columns: minmax(0, 1.22fr) minmax(300px, 400px);
+    gap: clamp(2rem, 4vw, 3.5rem);
+    align-items: center;
+  }
+  .hero-media-col {
+    order: 0;
+    width: 100%;
+    max-width: clamp(300px, 34vw, 400px);
+    margin-inline: auto;
+  }
+  .hero-copy-col {
+    margin-inline: 0;
+  }
 }
 
-.seo-promo-player-shell {
+.hero-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.48rem;
+  margin-bottom: 0.6rem;
+  color: #6D260C;
+  font-family: var(--seo-font-ui);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.hero-nib-icon {
+  color: #8A371C;
+  flex-shrink: 0;
+}
+
+h1.hero-folio-title {
+  font-family: var(--seo-font-display);
+  font-weight: 700;
+  font-size: clamp(1.75rem, 1.25rem + 1.9vw, 2.72rem);
+  line-height: 1.18;
+  color: #2B1B11;
+  text-wrap: balance;
+  margin-bottom: 0.85rem;
+}
+
+h1.hero-folio-title::first-letter {
+  font-size: 1.32em;
+  line-height: 0.9;
+  color: #8A371C;
+  letter-spacing: -0.02em;
+}
+
+.hero-calligraphy-accent {
+  position: relative;
+  display: inline-block;
+  font-family: 'Great Vibes', 'Playfair Display', Georgia, cursive;
+  font-weight: 400;
+  font-size: clamp(2.35rem, 1.48rem + 2.3vw, 3.55rem);
+  line-height: 1.1;
+  color: #8A371C;
+  padding-right: 0.18em;
+  padding-bottom: 0.16em;
+  margin-top: 0.06em;
+  overflow: visible;
+}
+
+.hero-ink-underline {
+  position: absolute;
+  left: 0;
+  right: 0.14em;
+  bottom: 0;
+  width: calc(100% - 0.14em);
+  height: 0.34em;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.hero-ink-underline path {
+  fill: none;
+  stroke: rgba(154, 88, 34, 0.72);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.hero-folio-sub {
+  font-family: var(--seo-font-display);
+  font-size: clamp(1.02rem, 0.97rem + 0.18vw, 1.14rem);
+  line-height: 1.72;
+  color: #38281D;
+  max-width: 58ch;
+  margin-bottom: 1.25rem;
+}
+
+.literary-term {
+  font-style: italic;
+  font-weight: 600;
+  color: #6D260C;
+}
+
+.hero-folio-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 0.9rem;
+  margin-bottom: 1.15rem;
+}
+
+.hero-btn-ghost {
+  background: rgba(255, 253, 248, 0.72);
+  color: #38281D;
+  border: 1px solid rgba(138, 55, 28, 0.42);
+  backdrop-filter: blur(4px);
+}
+
+.hero-btn-ghost:hover {
+  background: rgba(255, 253, 248, 0.96);
+  color: #6D260C;
+  border-color: #8A371C;
+}
+
+.hero-guide-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 0.35rem;
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: #6D260C;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.hero-guide-link:hover {
+  color: #8A371C;
+}
+
+.hero-colophon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.3rem 1rem;
+  padding-top: 0.72rem;
+  border-top: 1px solid rgba(182, 134, 62, 0.44);
+  font-family: var(--seo-font-ui);
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #5C4330;
+}
+
+.hero-colophon-sig {
+  font-family: 'Great Vibes', 'Playfair Display', Georgia, cursive;
+  font-size: 1.28rem;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  color: #6D260C;
+  white-space: nowrap;
+}
+
+.hero-video-figure {
+  margin: 0;
+}
+
+.hero-video-sleeve {
   position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;
-  border-radius: 16px;
-  overflow: hidden;
-  border: 1px solid var(--seo-border);
-  background: #F4E6CC;
-  box-shadow: 0 12px 32px rgba(68, 40, 16, 0.14);
+  padding: 4px;
+  border-radius: 14px;
+  border: 1px solid rgba(182, 134, 62, 0.55);
+  background: rgba(252, 247, 236, 0.88);
+  box-shadow:
+    0 0 0 1px rgba(182, 134, 62, 0.20) inset,
+    0 20px 44px -12px rgba(72, 42, 18, 0.24),
+    0 6px 16px -4px rgba(154, 88, 34, 0.14);
 }
 
-@media (min-width: 768px) {
-  .seo-promo-player-shell {
-    width: clamp(300px, 34vw, 390px);
-    max-width: clamp(300px, 34vw, 390px);
-  }
-}
-
-.promo-video-el {
+.promo-video-1x1 {
   display: block;
   width: 100%;
   height: 100%;
+  aspect-ratio: 1 / 1;
   object-fit: cover;
-  border-radius: 16px;
+  border-radius: 10px;
   background: #EFE0C2;
 }
 
 .promo-play-overlay {
   position: absolute;
-  inset: 0;
+  inset: 4px;
   z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.65rem;
-  width: 100%;
-  height: 100%;
+  gap: 0.55rem;
+  width: calc(100% - 8px);
+  height: calc(100% - 8px);
   border: 0;
+  border-radius: 10px;
   padding: 1rem;
-  background: rgba(43, 27, 17, 0.08);
-  color: #FFFDF8;
+  background: rgba(252, 247, 236, 0.14);
+  backdrop-filter: blur(2px);
+  color: #2B1B11;
   cursor: pointer;
   touch-action: manipulation;
-  transition: background-color 0.18s ease;
+  transition: background-color 0.2s ease;
 }
 
 .promo-play-overlay:hover {
-  background: rgba(43, 27, 17, 0.18);
+  background: rgba(252, 247, 236, 0.24);
 }
 
 .promo-play-overlay:focus-visible {
@@ -443,64 +629,97 @@ p {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 64px;
-  height: 64px;
+  width: 58px;
+  height: 58px;
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(154, 52, 18, 0.96) 0%, rgba(109, 38, 12, 0.98) 100%);
-  color: #FFFDF8;
-  border: 2px solid rgba(255, 253, 248, 0.85);
-  box-shadow: 0 10px 26px rgba(43, 27, 17, 0.34);
-  transition: transform 0.18s ease;
+  background: rgba(255, 253, 248, 0.94);
+  color: #8A371C;
+  border: 1.5px solid rgba(182, 134, 62, 0.85);
+  box-shadow: 0 10px 24px rgba(68, 40, 16, 0.22);
+  transition: transform 0.2s ease, background-color 0.2s ease;
 }
 
 .promo-play-overlay:hover .promo-play-badge {
   transform: scale(1.06);
+  background: #FFFDF8;
 }
 
 .promo-play-label {
   display: inline-flex;
   align-items: center;
-  padding: 0.38rem 0.95rem;
+  min-height: 36px;
+  padding: 0.34rem 0.9rem;
   border-radius: 999px;
-  background: rgba(43, 27, 17, 0.88);
-  color: #FFFDF8;
-  border: 1px solid rgba(196, 155, 100, 0.75);
-  font-size: 0.84rem;
+  background: rgba(255, 253, 248, 0.92);
+  backdrop-filter: blur(6px);
+  color: #2B1B11;
+  border: 1px solid rgba(182, 134, 62, 0.72);
+  font-family: var(--seo-font-ui);
+  font-size: 0.82rem;
   font-weight: 700;
   letter-spacing: 0.01em;
+  box-shadow: 0 4px 12px rgba(68, 40, 16, 0.14);
 }
 
-.seo-promo-copy {
+.hero-video-caption {
+  margin-top: 0.58rem;
+  text-align: center;
+  font-family: var(--seo-font-display);
+  font-style: italic;
+  font-size: 0.84rem;
+  color: #5C4330;
+}
+
+.folio-divider {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: center;
   gap: 0.75rem;
+  margin-block: 0.2rem 0.45rem;
 }
 
-.seo-promo-copy h2 {
-  margin-bottom: 0;
+.folio-divider::before,
+.folio-divider::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(182, 134, 62, 0.58), transparent);
 }
 
-.seo-promo-copy > p {
-  color: var(--seo-espresso);
-  margin-bottom: 0;
+.folio-divider-fleuron {
+  color: #9A5822;
+  font-size: 0.85rem;
+  line-height: 1;
 }
 
-.seo-promo-list {
-  margin: 0.15rem 0 0.25rem;
-  padding-left: 1.25rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.48rem;
-  color: var(--seo-espresso);
-  font-size: 0.94rem;
+@keyframes mehfil-post-play-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(138, 55, 28, 0.32);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(138, 55, 28, 0.14);
+  }
 }
 
-.seo-promo-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  padding-top: 0.25rem;
+.cta-post-play-highlight {
+  border-color: #8A371C;
+  color: #6D260C;
+  background: rgba(255, 253, 248, 0.96);
+  animation: mehfil-post-play-glow 2s ease-in-out 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .promo-play-overlay,
+  .promo-play-badge,
+  .hero-btn-ghost {
+    transition: none;
+  }
+  .promo-play-overlay:hover .promo-play-badge {
+    transform: none;
+  }
+  .cta-post-play-highlight {
+    animation: none;
+  }
 }
 
 /* Sections & Translucent Parchment Cards */
