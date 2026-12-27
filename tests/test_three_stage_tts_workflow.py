@@ -873,8 +873,8 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             stack.enter_context(patch("backend.services.r2_audio_cache.r2_cache_get_json", side_effect=_cget_j))
             stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
 
-            # Verify no-cache header on static/index.html
-            idx_resp = client.get("/")
+            # Verify no-cache header on static/index.html (/studio)
+            idx_resp = client.get("/studio")
             self.assertEqual(idx_resp.status_code, 200)
             self.assertIn("no-cache", idx_resp.headers.get("cache-control", "").lower())
             self.assertIn("must-revalidate", idx_resp.headers.get("cache-control", "").lower())

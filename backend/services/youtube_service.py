@@ -153,7 +153,7 @@ def unseal_youtube_connection(cookie_value: Optional[str]) -> Optional[Dict[str,
 
 def create_youtube_state_token(
     state: str,
-    next_path: str = "/",
+    next_path: str = "/studio",
     *,
     code_verifier: str = "",
     profile_id: Optional[str] = None,

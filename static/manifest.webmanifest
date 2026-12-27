@@ -3,7 +3,7 @@
   "name": "Mehfil Voice Studio",
   "short_name": "Mehfil Studio",
   "description": "Voice to Verse (V2V) — Compose and recite Hindi, Urdu, and Hinglish shayari with expressive AI voices, studio soundscapes, and vertical reels.",
-  "start_url": "/?source=pwa",
+  "start_url": "/studio?source=pwa",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",

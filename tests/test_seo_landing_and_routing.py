@@ -1,0 +1,434 @@
+"""
+Mehfil Voice Studio - Editorial About Homepage (/), Studio Split (/studio), Guides & Discovery Proof (S1-S10)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import unittest
+from html.parser import HTMLParser
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+
+
+class _HtmlInspector(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.seen_ids: list[str] = []
+        self.dup_ids: list[str] = []
+        self.media_missing_playsinline: list[str] = []
+        self.metas: list[dict[str, str]] = []
+        self.links: list[dict[str, str]] = []
+        self.hrefs: list[str] = []
+        self.json_ld_blocks: list[str] = []
+        self._in_json_ld = False
+        self._cur_json_ld: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        d = {k: (v or "") for k, v in attrs}
+        if tag == "meta":
+            self.metas.append(d)
+        elif tag == "link":
+            self.links.append(d)
+        elif tag == "a" and d.get("href"):
+            self.hrefs.append(d["href"])
+        elif tag == "script" and (d.get("type") or "").lower() == "application/ld+json":
+            self._in_json_ld = True
+            self._cur_json_ld = []
+
+        el_id = d.get("id", "")
+        if el_id:
+            if el_id in self.seen_ids:
+                self.dup_ids.append(el_id)
+            self.seen_ids.append(el_id)
+
+        if tag in ("audio", "video") and "playsinline" not in d:
+            self.media_missing_playsinline.append(el_id or tag)
+
+    def handle_data(self, data: str) -> None:
+        if self._in_json_ld:
+            self._cur_json_ld.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script" and self._in_json_ld:
+            self.json_ld_blocks.append("".join(self._cur_json_ld))
+            self._in_json_ld = False
+            self._cur_json_ld = []
+
+
+def _parse_html(html_text: str) -> _HtmlInspector:
+    parser = _HtmlInspector()
+    parser.feed(html_text)
+    return parser
+
+
+class TestSeoLandingAndRouting(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if str(ROOT_DIR) not in sys.path:
+            sys.path.insert(0, str(ROOT_DIR))
+        import main as app_main
+
+        cls.app_main = app_main
+        cls.client = TestClient(app_main.app, base_url="https://localhost")
+
+    def test_01_public_routes_get_head_canonicals_jsonld_and_dom_hygiene(self) -> None:
+        """S1-S4, S7, S9: GET/HEAD return 200 with nosniff, canonical, valid JSON-LD, 0 dup IDs, and 100% playsinline."""
+        from backend.seo_content import AUTHOR_PEN_NAME, HOMEPAGE_FAQS, SEO_GUIDES
+
+        expected_canonicals = {
+            "/": "https://mehfilvoicestudio.com/",
+            "/studio": "https://mehfilvoicestudio.com/studio",
+            "/guides": "https://mehfilvoicestudio.com/guides",
+            "/privacy-policy": "https://mehfilvoicestudio.com/privacy-policy",
+            "/privacy": "https://mehfilvoicestudio.com/privacy-policy",
+            "/terms": "https://mehfilvoicestudio.com/terms",
+            "/terms-of-service": "https://mehfilvoicestudio.com/terms",
+            "/contact": "https://mehfilvoicestudio.com/contact",
+        }
+        for guide in SEO_GUIDES:
+            slug = guide["slug"]
+            expected_canonicals[f"/guides/{slug}"] = f"https://mehfilvoicestudio.com/guides/{slug}"
+
+        for route, expected_canonical in expected_canonicals.items():
+            for method in ("get", "head"):
+                resp = getattr(self.client, method)(route, follow_redirects=False)
+                self.assertEqual(resp.status_code, 200, f"{method.upper()} {route} -> {resp.status_code}")
+                self.assertEqual((resp.headers.get("x-content-type-options") or "").lower(), "nosniff")
+
+            body = self.client.get(route).text
+            parsed = _parse_html(body)
+            self.assertEqual(parsed.dup_ids, [], f"Duplicate IDs on {route}: {parsed.dup_ids}")
+            self.assertEqual(parsed.media_missing_playsinline, [], f"Missing playsinline on {route}")
+
+            canon_hrefs = [ln.get("href") for ln in parsed.links if ln.get("rel") == "canonical"]
+            self.assertEqual(canon_hrefs, [expected_canonical], f"Canonical mismatch on {route}: {canon_hrefs}")
+
+            self.assertGreaterEqual(len(parsed.json_ld_blocks), 1, f"Missing JSON-LD on {route}")
+            for raw_ld in parsed.json_ld_blocks:
+                self.assertNotIn("</", raw_ld, f"Unescaped '</' inside JSON-LD on {route}")
+                decoded = json.loads(raw_ld.replace("<\\/", "</"))
+                self.assertIsInstance(decoded, dict)
+
+            if route == "/":
+                self.assertIn(AUTHOR_PEN_NAME, body)
+                all_faq_questions = []
+                for raw_ld in parsed.json_ld_blocks:
+                    doc = json.loads(raw_ld.replace("<\\/", "</"))
+                    nodes = doc.get("@graph", []) if isinstance(doc.get("@graph"), list) else [doc]
+                    for node in nodes:
+                        if isinstance(node, dict) and node.get("@type") == "FAQPage":
+                            all_faq_questions.extend(node.get("mainEntity") or [])
+                self.assertEqual(len(all_faq_questions), len(HOMEPAGE_FAQS))
+
+    def test_02_zero_broken_internal_links_across_editorial_pages(self) -> None:
+        """S9: Crawl every internal link across /, /guides, guides detail, and legal pages to confirm zero broken targets."""
+        from backend.seo_content import SEO_GUIDES
+
+        pages_to_crawl = ["/", "/guides", "/privacy-policy", "/terms", "/contact"] + [
+            f"/guides/{g['slug']}" for g in SEO_GUIDES
+        ]
+        checked_targets: set[str] = set()
+        for page_route in pages_to_crawl:
+            parsed = _parse_html(self.client.get(page_route).text)
+            for href in parsed.hrefs:
+                if not href.startswith("/") or href.startswith("//"):
+                    continue
+                clean_target = href.split("#", 1)[0]
+                if not clean_target or clean_target in checked_targets:
+                    continue
+                checked_targets.add(clean_target)
+                r = self.client.get(clean_target, follow_redirects=False)
+                self.assertIn(
+                    r.status_code,
+                    (200, 301, 302),
+                    f"Broken internal link {clean_target} discovered on {page_route} (HTTP {r.status_code})",
+                )
+        self.assertIn("/studio", checked_targets)
+        self.assertIn("/guides", checked_targets)
+
+    def test_03_pwa_redirect_trailing_slash_404_and_studio_header_contract(self) -> None:
+        """S1, S3: Verify PWA ?source=pwa redirect, 301 trailing slashes, real 404 on unknown guides, and /studio headers/links."""
+        for method in ("get", "head"):
+            r_pwa = getattr(self.client, method)("/?source=pwa", follow_redirects=False)
+            self.assertEqual(r_pwa.status_code, 302)
+            self.assertEqual(r_pwa.headers.get("location"), "/studio?source=pwa")
+            self.assertIn("no-store", (r_pwa.headers.get("cache-control") or "").lower())
+
+            r_studio_slash = getattr(self.client, method)("/studio/", follow_redirects=False)
+            self.assertEqual(r_studio_slash.status_code, 301)
+            self.assertEqual(r_studio_slash.headers.get("location"), "/studio")
+
+            r_guides_slash = getattr(self.client, method)("/guides/", follow_redirects=False)
+            self.assertEqual(r_guides_slash.status_code, 301)
+            self.assertEqual(r_guides_slash.headers.get("location"), "/guides")
+
+            r_missing = getattr(self.client, method)("/guides/does-not-exist-999", follow_redirects=False)
+            self.assertEqual(r_missing.status_code, 404)
+
+        missing_html = self.client.get("/guides/does-not-exist-999").text
+        missing_parsed = _parse_html(missing_html)
+        robots_meta = next((m.get("content", "") for m in missing_parsed.metas if m.get("name") == "robots"), "")
+        self.assertIn("noindex", robots_meta.lower())
+
+        r_studio = self.client.get("/studio")
+        self.assertEqual(r_studio.status_code, 200)
+        cc = (r_studio.headers.get("cache-control") or "").lower()
+        self.assertIn("no-cache", cc)
+        self.assertIn("must-revalidate", cc)
+        studio_html = r_studio.text
+        studio_parsed = _parse_html(studio_html)
+        self.assertIn("/", studio_parsed.hrefs)
+        self.assertIn("/guides", studio_parsed.hrefs)
+        self.assertIn("navTabStudio", studio_parsed.seen_ids)
+        self.assertIn("quickFavMenuBtn", studio_parsed.seen_ids)
+        self.assertIn("navTabGuides", studio_parsed.seen_ids)
+        self.assertIn("userAccountBar", studio_parsed.seen_ids)
+        self.assertIn("byokVaultDialog", studio_parsed.seen_ids)
+        self.assertIn('href="/api/auth/instagram/login?next=/studio"', studio_html)
+        self.assertIn('href="/api/auth/youtube/login?next=/studio"', studio_html)
+
+    def test_04_manifest_og_card_founder_note_discovery_docs_and_oauth_defaults(self) -> None:
+        """S1, S2, S5, S9: Verify manifest start_url, OG PNG bytes, verbatim Founder's Note (M4N15H), discovery files & OAuth /studio defaults."""
+        manifest = self.client.get("/manifest.webmanifest").json()
+        self.assertEqual(manifest.get("start_url"), "/studio?source=pwa")
+        self.assertEqual(manifest.get("id"), "/")
+        self.assertEqual(manifest.get("scope"), "/")
+
+        og_path = ROOT_DIR / "static" / "icons" / "og-card.png"
+        self.assertTrue(og_path.is_file())
+        og_bytes = og_path.read_bytes()
+        self.assertTrue(og_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(og_bytes[12:16], b"IHDR")
+        self.assertEqual(struct.unpack(">II", og_bytes[16:24]), (1200, 630))
+        self.assertLess(len(og_bytes), 150 * 1024)
+
+        home_html = self.client.get("/").text
+        self.assertIn("I didn't set out to build a software tool", home_html)
+        self.assertIn("&mdash; M4N15H", home_html)
+        self.assertIn("@mehfilvoicestudio", home_html)
+
+        from backend.seo_content import SEO_GUIDES
+
+        for method in ("get", "head"):
+            for endpoint in ("/sitemap.xml", "/robots.txt", "/llms.txt", "/ads.txt"):
+                resp = getattr(self.client, method)(endpoint)
+                self.assertEqual(resp.status_code, 200, f"{method.upper()} {endpoint} failed")
+
+        sitemap_xml = self.client.get("/sitemap.xml").text
+        robots_txt = self.client.get("/robots.txt").text
+        llms_txt = self.client.get("/llms.txt").text
+        self.assertIn("<loc>https://mehfilvoicestudio.com/</loc>", sitemap_xml)
+        self.assertIn("<loc>https://mehfilvoicestudio.com/studio</loc>", sitemap_xml)
+        self.assertIn("<loc>https://mehfilvoicestudio.com/guides</loc>", sitemap_xml)
+        self.assertNotIn("/privacy?", sitemap_xml)
+        self.assertIn("Sitemap: https://mehfilvoicestudio.com/sitemap.xml", robots_txt)
+        self.assertIn("Disallow: /api/", robots_txt)
+        for guide in SEO_GUIDES:
+            self.assertIn(guide["slug"], sitemap_xml)
+            self.assertIn(guide["slug"], llms_txt)
+            self.assertIn(guide["title"], llms_txt)
+
+        from backend.services.instagram_service import create_ig_state_token, verify_ig_state_token
+        from backend.services.youtube_service import create_youtube_state_token, verify_youtube_state_token
+
+        with patch.dict(
+            os.environ,
+            {
+                "PUBLISH_OAUTH_STATE_SECRET": "test-state-secret-key-at-least-32-chars",
+                "AUTH_SESSION_SECRET": "test-auth-secret-key-at-least-32-chars",
+                "OAUTH_TOKEN_ENCRYPTION_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            },
+            clear=False,
+        ):
+            ig_tok = create_ig_state_token("csrf-state-123")
+            yt_tok = create_youtube_state_token("csrf-state-456")
+            self.assertEqual(verify_ig_state_token(ig_tok)["next"], "/studio")
+            self.assertEqual(verify_youtube_state_token(yt_tok)["next"], "/studio")
+
+    def test_05_guide_word_counts_and_lazy_badge_counter(self) -> None:
+        """S3, S9: Every guide has >= 850 words of original content and live rule badge degrades safely."""
+        from backend.seo_content import (
+            SEO_GUIDES,
+            get_floored_rule_badge_text,
+            get_guide_word_count,
+            get_verified_pronunciation_rule_count,
+        )
+
+        self.assertEqual(len(SEO_GUIDES), 5)
+        for guide in SEO_GUIDES:
+            wc = get_guide_word_count(guide)
+            self.assertGreaterEqual(wc, 850, f"Guide {guide['slug']} has only {wc} words (< 850)")
+
+        get_verified_pronunciation_rule_count.cache_clear()
+        try:
+            badge = get_floored_rule_badge_text()
+            self.assertRegex(badge, r"^\d+\+ Verified Fixes$")
+            with patch.object(Path, "read_text", side_effect=OSError("simulated read error")):
+                get_verified_pronunciation_rule_count.cache_clear()
+                fallback_badge = get_floored_rule_badge_text()
+                self.assertEqual(fallback_badge, "50+ Verified Fixes")
+        finally:
+            get_verified_pronunciation_rule_count.cache_clear()
+
+    def test_06_adsense_editorial_only_and_indexnow_security(self) -> None:
+        """S4, S8, S9: AdSense stays strictly editorial-only; invalid IDs fail closed; IndexNow requires Owner + CSRF."""
+        from backend.services.user_auth import USER_SESSION_COOKIE_NAME, issue_user_session_token
+
+        pub_raw = "ca-pub-1234567890123456"
+        with patch.dict(os.environ, {"ADSENSE_PUBLISHER_ID": pub_raw}, clear=False):
+            for allowed in ("/", "/guides", "/guides/nuqta-pronunciation-guide-hindi-urdu-shayari"):
+                html = self.client.get(allowed).text
+                self.assertIn('name="google-adsense-account" content="ca-pub-1234567890123456"', html)
+                self.assertIn("pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1234567890123456", html)
+
+            ads_txt = self.client.get("/ads.txt").text.strip()
+            self.assertEqual(ads_txt, "google.com, pub-1234567890123456, DIRECT, f08c47fec0942fa0")
+
+            for forbidden in ("/studio", "/privacy-policy", "/privacy", "/terms", "/contact", "/guides/missing-page"):
+                html = self.client.get(forbidden).text
+                self.assertNotIn("google-adsense-account", html, f"AdSense meta leaked onto {forbidden}")
+                self.assertNotIn("googlesyndication.com", html, f"AdSense script leaked onto {forbidden}")
+
+        with patch.dict(os.environ, {"ADSENSE_PUBLISHER_ID": 'pub-123"><script>alert(1)</script>'}, clear=False):
+            bad_home = self.client.get("/").text
+            self.assertNotIn("googlesyndication.com", bad_home)
+            self.assertNotIn("<script>alert(1)</script>", bad_home)
+
+        with patch.dict(os.environ, {"INDEXNOW_KEY": "mehfil-indexnow-key-12345678"}, clear=False):
+            r_key = self.client.get("/mehfil-indexnow-key-12345678.txt")
+            self.assertEqual(r_key.status_code, 200)
+            self.assertEqual(r_key.text.strip(), "mehfil-indexnow-key-12345678")
+
+        with patch.dict(os.environ, {"INDEXNOW_KEY": "robots"}, clear=False):
+            r_rob = self.client.get("/robots.txt")
+            self.assertEqual(r_rob.status_code, 200)
+            self.assertIn("User-agent:", r_rob.text)
+
+        # POST /api/seo/ping-indexnow security + mocked push
+        r_anon = self.client.post(
+            "/api/seo/ping-indexnow",
+            headers={"Origin": "https://localhost", "X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertIn(r_anon.status_code, (401, 403))
+
+        env_auth = {
+            "AUTH_SESSION_SECRET": "test-session-secret-0123456789abcdef0123456789abcdef",
+            "OWNER_EMAILS": "owner@mehfil.example",
+            "INDEXNOW_KEY": "mehfil-indexnow-key-12345678",
+        }
+        with patch.dict(os.environ, env_auth, clear=False):
+            non_owner_tok = issue_user_session_token({"uid": "google:non-owner", "email": "guest@mehfil.example", "name": "Guest"})
+            owner_tok = issue_user_session_token({"uid": "google:owner", "email": "owner@mehfil.example", "name": "M4N15H"})
+
+            c_guest = TestClient(self.app_main.app, base_url="https://localhost")
+            c_guest.cookies.set(USER_SESSION_COOKIE_NAME, non_owner_tok)
+            r_guest = c_guest.post(
+                "/api/seo/ping-indexnow",
+                headers={"Origin": "https://localhost", "X-Requested-With": "XMLHttpRequest"},
+            )
+            self.assertEqual(r_guest.status_code, 403)
+
+            c_owner = TestClient(self.app_main.app, base_url="https://localhost")
+            c_owner.cookies.set(USER_SESSION_COOKIE_NAME, owner_tok)
+            r_no_csrf = c_owner.post("/api/seo/ping-indexnow")
+            self.assertEqual(r_no_csrf.status_code, 403)
+
+            captured_payload: dict = {}
+
+            class _FakeAsyncClient:
+                def __init__(self, *a, **kw) -> None:
+                    pass
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *a):
+                    return False
+
+                async def post(self, url, json=None, **kw):
+                    captured_payload["url"] = url
+                    captured_payload["json"] = json
+                    return SimpleNamespace(status_code=200)
+
+            import httpx
+
+            with patch.object(httpx, "AsyncClient", _FakeAsyncClient):
+                r_ok = c_owner.post(
+                    "/api/seo/ping-indexnow",
+                    headers={"Origin": "https://localhost", "X-Requested-With": "XMLHttpRequest"},
+                )
+            self.assertEqual(r_ok.status_code, 200)
+            res_json = r_ok.json()
+            self.assertTrue(res_json.get("success"))
+            self.assertEqual(captured_payload.get("url"), "https://api.indexnow.org/indexnow")
+            self.assertEqual(captured_payload["json"]["key"], "mehfil-indexnow-key-12345678")
+            self.assertEqual(res_json["submitted_urls"], len(captured_payload["json"]["urlList"]))
+
+    def test_07_cold_start_clean_and_locked_files_intact(self) -> None:
+        """S10: Cold-start import main & new SEO modules stay light (zero ML libs, zero PIL in SEO/main), and locked assets stay intact."""
+        for src_rel in ("main.py", "backend/seo_content.py", "backend/services/seo_pages.py"):
+            src_text = (ROOT_DIR / src_rel).read_text(encoding="utf-8")
+            self.assertNotIn("import PIL", src_text, f"PIL imported in {src_rel}")
+            self.assertNotIn("from PIL", src_text, f"PIL imported in {src_rel}")
+
+        proc_seo = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                (
+                    "import json, sys, backend.seo_content, backend.services.seo_pages; "
+                    "heavy = ('PIL', 'torch', 'torchaudio', 'TTS', 'transformers', 'tensorflow', 'cv2', 'librosa', 'scipy', 'spacy'); "
+                    "loaded = [m for m in heavy if any(k == m or k.startswith(m + '.') for k in sys.modules)]; "
+                    "print(json.dumps({'heavy_loaded': loaded}))"
+                ),
+            ],
+            cwd=str(ROOT_DIR),
+            env={**os.environ, "PYTHONUTF8": "1"},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(proc_seo.returncode, 0, proc_seo.stderr)
+        seo_data = json.loads([ln for ln in proc_seo.stdout.splitlines() if ln.strip().startswith("{")][-1])
+        self.assertEqual(seo_data["heavy_loaded"], [], f"SEO modules loaded heavy/PIL libs: {seo_data['heavy_loaded']}")
+
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                (
+                    "import json, sys, main; "
+                    "heavy = ('torch', 'torchaudio', 'TTS', 'transformers', 'tensorflow', 'cv2', 'librosa', 'scipy', 'spacy'); "
+                    "loaded = [m for m in heavy if any(k == m or k.startswith(m + '.') for k in sys.modules)]; "
+                    "print(json.dumps({'heavy_loaded': loaded}))"
+                ),
+            ],
+            cwd=str(ROOT_DIR),
+            env={**os.environ, "PYTHONUTF8": "1"},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        last_line = [ln for ln in proc.stdout.splitlines() if ln.strip().startswith("{")][-1]
+        data = json.loads(last_line)
+        self.assertEqual(data["heavy_loaded"], [], f"Heavy libs loaded on cold start: {data['heavy_loaded']}")
+        for locked in ("vercel.json", "data/pronunciation_fixes.json", "data/voices_cache.json"):
+            self.assertTrue((ROOT_DIR / locked).is_file(), f"Missing locked asset: {locked}")
+
+
+if __name__ == "__main__":
+    unittest.main()

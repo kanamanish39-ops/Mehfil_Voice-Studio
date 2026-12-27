@@ -449,6 +449,7 @@ canvas {
   color: var(--ink-espresso);
   background: transparent;
   border: 0;
+  text-decoration: none;
   transition: color 0.18s ease;
   cursor: pointer;
 }

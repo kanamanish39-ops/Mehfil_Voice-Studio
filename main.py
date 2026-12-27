@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException, Request, Query
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
 import uvicorn
@@ -250,7 +250,7 @@ async def apply_cache_and_security_headers(request: Request, call_next):
     response.headers.setdefault("Permissions-Policy", "microphone=(self)")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
 
-    if path == "/":
+    if path == "/studio":
         response.headers["Cache-Control"] = "no-cache, must-revalidate"
     elif path == "/api/health":
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
@@ -625,7 +625,28 @@ class OwnerProviderTestRequest(BaseModel):
     cartesia_default_voice_id: Optional[str] = Field(default=None, max_length=120)
 
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
-async def serve_index():
+async def serve_about_homepage(request: Request):
+    if (request.query_params.get("source") or "").strip().lower() == "pwa":
+        return RedirectResponse(
+            url="/studio?source=pwa",
+            status_code=302,
+            headers={"Cache-Control": "no-store, private"},
+        )
+    from backend.services.seo_pages import PUBLIC_SEO_CACHE_HEADERS, render_about_homepage_html
+
+    return HTMLResponse(
+        content=render_about_homepage_html(),
+        headers=PUBLIC_SEO_CACHE_HEADERS,
+    )
+
+
+@app.api_route("/studio/", methods=["GET", "HEAD"], include_in_schema=False)
+async def redirect_studio_trailing_slash():
+    return RedirectResponse(url="/studio", status_code=301, headers={"Cache-Control": "public, max-age=300"})
+
+
+@app.api_route("/studio", methods=["GET", "HEAD"], response_class=HTMLResponse)
+async def serve_studio():
     index_file = STATIC_DIR / "index.html"
     if not index_file.exists():
         return HTMLResponse("<h1>Mehfil Voice Studio: static/index.html not found</h1>", status_code=404)
@@ -633,6 +654,146 @@ async def serve_index():
         str(index_file),
         headers={"Cache-Control": "no-cache, must-revalidate"},
     )
+
+
+@app.api_route("/guides/", methods=["GET", "HEAD"], include_in_schema=False)
+async def redirect_guides_trailing_slash():
+    return RedirectResponse(url="/guides", status_code=301, headers={"Cache-Control": "public, max-age=300"})
+
+
+@app.api_route("/guides", methods=["GET", "HEAD"], response_class=HTMLResponse)
+async def serve_guides_index():
+    from backend.services.seo_pages import PUBLIC_SEO_CACHE_HEADERS, render_guides_index_html
+
+    return HTMLResponse(
+        content=render_guides_index_html(),
+        headers=PUBLIC_SEO_CACHE_HEADERS,
+    )
+
+
+@app.api_route("/guides/{slug}", methods=["GET", "HEAD"], response_class=HTMLResponse)
+async def serve_guide_detail(slug: str):
+    from backend.services.seo_pages import (
+        PUBLIC_SEO_CACHE_HEADERS,
+        render_guide_detail_html,
+        render_guide_not_found_html,
+    )
+
+    rendered = render_guide_detail_html(slug)
+    if rendered is None:
+        return HTMLResponse(
+            content=render_guide_not_found_html(slug),
+            status_code=404,
+            headers={"Cache-Control": "no-cache, must-revalidate", "X-Content-Type-Options": "nosniff"},
+        )
+    return HTMLResponse(content=rendered, headers=PUBLIC_SEO_CACHE_HEADERS)
+
+
+@app.api_route("/privacy-policy", methods=["GET", "HEAD"], response_class=HTMLResponse)
+@app.api_route("/privacy", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
+async def serve_privacy_policy_page():
+    from backend.services.seo_pages import PUBLIC_SEO_CACHE_HEADERS, render_privacy_policy_html
+
+    return HTMLResponse(content=render_privacy_policy_html(), headers=PUBLIC_SEO_CACHE_HEADERS)
+
+
+@app.api_route("/terms", methods=["GET", "HEAD"], response_class=HTMLResponse)
+@app.api_route("/terms-of-service", methods=["GET", "HEAD"], response_class=HTMLResponse, include_in_schema=False)
+async def serve_terms_page():
+    from backend.services.seo_pages import PUBLIC_SEO_CACHE_HEADERS, render_terms_html
+
+    return HTMLResponse(content=render_terms_html(), headers=PUBLIC_SEO_CACHE_HEADERS)
+
+
+@app.api_route("/contact", methods=["GET", "HEAD"], response_class=HTMLResponse)
+async def serve_contact_page():
+    from backend.services.seo_pages import PUBLIC_SEO_CACHE_HEADERS, render_contact_html
+
+    return HTMLResponse(content=render_contact_html(), headers=PUBLIC_SEO_CACHE_HEADERS)
+
+
+@app.api_route("/sitemap.xml", methods=["GET", "HEAD"], include_in_schema=False)
+async def serve_sitemap_xml():
+    from backend.services.seo_pages import PUBLIC_SEO_CACHE_HEADERS, build_sitemap_xml
+
+    return Response(
+        content=build_sitemap_xml(),
+        media_type="application/xml; charset=utf-8",
+        headers=PUBLIC_SEO_CACHE_HEADERS,
+    )
+
+
+@app.api_route("/robots.txt", methods=["GET", "HEAD"], include_in_schema=False)
+async def serve_robots_txt():
+    from backend.services.seo_pages import PUBLIC_SEO_CACHE_HEADERS, build_robots_txt
+
+    return PlainTextResponse(content=build_robots_txt(), headers=PUBLIC_SEO_CACHE_HEADERS)
+
+
+@app.api_route("/llms.txt", methods=["GET", "HEAD"], include_in_schema=False)
+async def serve_llms_txt():
+    from backend.services.seo_pages import PUBLIC_SEO_CACHE_HEADERS, build_llms_txt
+
+    return PlainTextResponse(content=build_llms_txt(), headers=PUBLIC_SEO_CACHE_HEADERS)
+
+
+@app.api_route("/ads.txt", methods=["GET", "HEAD"], include_in_schema=False)
+async def serve_ads_txt():
+    from backend.services.seo_pages import PUBLIC_SEO_CACHE_HEADERS, build_ads_txt
+
+    return PlainTextResponse(content=build_ads_txt(), headers=PUBLIC_SEO_CACHE_HEADERS)
+
+
+@app.post("/api/seo/ping-indexnow")
+async def ping_indexnow(
+    request: Request,
+    _owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
+    """Owner-only CSRF-protected helper submitting all public sitemap URLs to IndexNow."""
+    import httpx
+    from urllib.parse import urlparse
+    from backend.services.seo_pages import (
+        get_public_base_url,
+        get_public_sitemap_entries,
+        get_validated_indexnow_key,
+    )
+    from backend.services.user_auth import require_csrf_same_origin
+
+    require_csrf_same_origin(request)
+    key = get_validated_indexnow_key()
+    if not key:
+        raise HTTPException(
+            status_code=400,
+            detail="INDEXNOW_KEY is not configured or invalid.",
+            headers=NO_STORE_HEADERS,
+        )
+
+    base_url = get_public_base_url()
+    host = urlparse(base_url).netloc
+    url_list = [entry["loc"] for entry in get_public_sitemap_entries()]
+    payload = {
+        "host": host,
+        "key": key,
+        "keyLocation": f"{base_url}/{key}.txt",
+        "urlList": url_list,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
+            resp = await client.post("https://api.indexnow.org/indexnow", json=payload)
+        return JSONResponse(
+            {
+                "success": resp.status_code in (200, 202),
+                "status_code": resp.status_code,
+                "submitted_urls": len(url_list),
+            },
+            headers=NO_STORE_HEADERS,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"IndexNow submission failed ({type(exc).__name__}).",
+            headers=NO_STORE_HEADERS,
+        )
 
 
 @app.api_route("/manifest.webmanifest", methods=["GET", "HEAD"], include_in_schema=False)
@@ -4981,6 +5142,17 @@ async def download_file(
 
 from backend.routers.publish_oauth import router as publish_oauth_router
 app.include_router(publish_oauth_router)
+
+
+@app.api_route("/{key_file}", methods=["GET", "HEAD"], include_in_schema=False)
+async def serve_indexnow_key_file(key_file: str):
+    """Serves `{INDEXNOW_KEY}.txt` ONLY when INDEXNOW_KEY matches a validated token."""
+    from backend.services.seo_pages import PUBLIC_SEO_CACHE_HEADERS, get_validated_indexnow_key
+
+    key = get_validated_indexnow_key()
+    if key and key_file == f"{key}.txt":
+        return PlainTextResponse(content=key, headers=PUBLIC_SEO_CACHE_HEADERS)
+    raise HTTPException(status_code=404, detail="Not Found")
 
 if __name__ == "__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

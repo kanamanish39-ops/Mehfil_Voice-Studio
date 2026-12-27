@@ -471,7 +471,7 @@ async def api_auth_delete_account(request: Request):
 
 
 @router.api_route("/api/auth/instagram/login", methods=["GET", "HEAD"])
-async def api_instagram_login(request: Request, next: Optional[str] = Query("/")):
+async def api_instagram_login(request: Request, next: Optional[str] = Query("/studio")):
     """
     Generates a cryptographically random CSRF `state` + sanitized `?next=`,
     stores them in an HttpOnly SameSite=Lax cookie (10 min TTL), and redirects 302 to Instagram Login.
@@ -549,7 +549,7 @@ async def api_instagram_callback(
     <h2 style="margin:0 0 10px;color:#E4B465;">Instagram Sign-In Cancelled</h2>
     <p style="font-size:14px;line-height:1.6;margin:0 0 14px;">{safe_reason}</p>
     <p style="font-size:12px;line-height:1.55;color:#98A0B3;background:rgba(228,180,101,0.08);border:1px solid rgba(228,180,101,0.22);border-radius:10px;padding:12px;margin:0 0 18px;">{safe_hint}</p>
-    <a href="/?ig_error={_quote(str(raw_reason)[:180])}&ig_auth_error={_quote(str(raw_reason)[:180])}" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#E4B465;color:#0D101B;text-decoration:none;font-weight:700;font-size:14px;">Return to Mehfil Voice Studio</a>
+    <a href="/studio?ig_error={_quote(str(raw_reason)[:180])}&ig_auth_error={_quote(str(raw_reason)[:180])}" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#E4B465;color:#0D101B;text-decoration:none;font-weight:700;font-size:14px;">Return to Mehfil Voice Studio</a>
   </div>
 </body></html>""",
             status_code=400,
@@ -603,7 +603,7 @@ async def api_instagram_callback(
     <h2 style="margin:0 0 10px;color:#F87171;">Could Not Complete Instagram Sign-In</h2>
     <p style="font-size:14px;line-height:1.6;margin:0 0 14px;">{safe_msg}</p>
     <p style="font-size:12px;line-height:1.55;color:#98A0B3;background:rgba(228,180,101,0.08);border:1px solid rgba(228,180,101,0.22);border-radius:10px;padding:12px;margin:0 0 18px;">{safe_hint}</p>
-    <a href="/?ig_error={_quote(clean_err[:180])}&ig_auth_error={_quote(clean_err[:180])}" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#E4B465;color:#0D101B;text-decoration:none;font-weight:700;font-size:14px;">Return to Studio</a>
+    <a href="/studio?ig_error={_quote(clean_err[:180])}&ig_auth_error={_quote(clean_err[:180])}" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#E4B465;color:#0D101B;text-decoration:none;font-weight:700;font-size:14px;">Return to Studio</a>
   </div>
 </body></html>""",
             status_code=400,
@@ -691,56 +691,10 @@ async def serve_data_deletion_status(code: str = Query("")):
     <h1 style="margin:0 0 12px;color:#E4B465;font-size:22px;">Instagram Data Deletion Confirmed</h1>
     <p style="line-height:1.65;color:#F5EFE4;">All stored Instagram tokens, creator profile fields, and post history linked to this request have been deleted from Mehfil Voice Studio.</p>
     <p style="font-family:monospace;background:#0D101B;padding:12px;border-radius:8px;border:1px solid rgba(228,180,101,0.2);">Confirmation Code: <strong>{safe_code}</strong></p>
-    <p style="margin-top:20px;"><a href="/" style="color:#E4B465;">← Return to Mehfil Voice Studio</a></p>
+    <p style="margin-top:20px;"><a href="/studio" style="color:#E4B465;">← Return to Mehfil Voice Studio</a></p>
   </main>
 </body></html>""",
         headers=NO_STORE_HEADERS,
-    )
-
-
-@router.get("/privacy", response_class=HTMLResponse)
-@router.get("/privacy-policy", response_class=HTMLResponse)
-async def serve_privacy_policy():
-    return HTMLResponse(
-        """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Privacy Policy • Mehfil Voice Studio</title></head>
-<body style="font-family:system-ui,sans-serif;background:#080A12;color:#F5EFE4;padding:40px 20px;margin:0;line-height:1.65;">
-  <main style="max-width:760px;margin:0 auto;background:#101422;border:1px solid rgba(228,180,101,0.3);border-radius:16px;padding:32px;">
-    <h1 style="margin:0 0 8px;color:#E4B465;font-size:26px;">Privacy Policy — Mehfil Voice Studio</h1>
-    <p style="color:#98A0B3;font-size:13px;margin:0 0 24px;">Effective Date: December 15, 2026 • 100% Free Creator Studio</p>
-    <h2 style="color:#E4B465;font-size:17px;">1. Instagram Login & Permissions</h2>
-    <p>Mehfil Voice Studio is 100% free and does not collect credit cards or payment credentials. When you sign in using <strong>Continue with Instagram</strong>, we request only <code>instagram_business_basic</code> and <code>instagram_business_content_publish</code> to read your Creator/Business profile (@username, avatar, account type) and publish poetry Cards or Reels you explicitly ask to post.</p>
-    <h2 style="color:#E4B465;font-size:17px;">2. Server-Side Token Security & Session Cookies</h2>
-    <p>Your Instagram User Access Token is stored strictly server-side in access-controlled storage so your browser never receives or stores OAuth tokens. Authentication uses a signed, HTTP-only session cookie (<code>mehfil_session</code>).</p>
-    <h2 style="color:#E4B465;font-size:17px;">3. Temporary Cloudflare R2 Media Staging</h2>
-    <p>When exporting cards or publishing Reels to Instagram Graph API, rendered PNG/JPG/MP4 files are staged via Cloudflare R2 HTTPS URLs so Meta servers can ingest them securely.</p>
-    <h2 style="color:#E4B465;font-size:17px;">4. Revoking Access & Data Deletion</h2>
-    <p>You may sign out anytime or remove Mehfil Voice Studio from Instagram Settings → Apps and Websites. Automated Meta deauthorize and data-deletion requests immediately revoke tokens and purge your creator profile and post logs.</p>
-    <p style="margin-top:24px;"><a href="/" style="color:#E4B465;">← Back to Mehfil Voice Studio</a> • <a href="/terms" style="color:#E4B465;">Terms of Use</a></p>
-  </main>
-</body></html>"""
-    )
-
-
-@router.get("/terms", response_class=HTMLResponse)
-@router.get("/terms-of-service", response_class=HTMLResponse)
-async def serve_terms_of_service():
-    return HTMLResponse(
-        """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Terms of Use • Mehfil Voice Studio</title></head>
-<body style="font-family:system-ui,sans-serif;background:#080A12;color:#F5EFE4;padding:40px 20px;margin:0;line-height:1.65;">
-  <main style="max-width:760px;margin:0 auto;background:#101422;border:1px solid rgba(228,180,101,0.3);border-radius:16px;padding:32px;">
-    <h1 style="margin:0 0 8px;color:#E4B465;font-size:26px;">Terms of Use — Mehfil Voice Studio</h1>
-    <p style="color:#98A0B3;font-size:13px;margin:0 0 24px;">Effective Date: December 15, 2026 • Free Creator Access</p>
-    <h2 style="color:#E4B465;font-size:17px;">1. Free Forever Studio & Fair-Use Limits</h2>
-    <p>Mehfil Voice Studio is provided free to poets, storytellers, and spoken-word creators. To prevent automated abuse and keep hosting free for everyone, accounts operate within generous 24-hour fair-use limits (50 full-poem previews or recitations and 15 Reel/Card renders per day).</p>
-    <h2 style="color:#E4B465;font-size:17px;">2. Creator Ownership & Attribution</h2>
-    <p>You retain full rights to your poetry scripts, recitations, cards, and Reels. Optional attribution badges ("Made at mehfilvoicestudio.com") can be toggled ON or OFF freely before export or publish.</p>
-    <h2 style="color:#E4B465;font-size:17px;">3. Meta & Instagram Compliance</h2>
-    <p>Direct publishing requires a free Instagram Creator or Business account per Meta Platform rules. Creators are responsible for ensuring uploaded imagery, poetry, and captions comply with Instagram Community Guidelines.</p>
-    <p style="margin-top:24px;"><a href="/" style="color:#E4B465;">← Back to Mehfil Voice Studio</a> • <a href="/privacy" style="color:#E4B465;">Privacy Policy</a></p>
-  </main>
-</body></html>"""
     )
 
 
@@ -1122,7 +1076,7 @@ async def api_instagram_publish(request: Request):
 # ==============================================================================
 
 @router.api_route("/api/auth/youtube/login", methods=["GET", "HEAD"])
-async def api_youtube_login(request: Request, next: Optional[str] = Query("/")):
+async def api_youtube_login(request: Request, next: Optional[str] = Query("/studio")):
     """
     Generates cryptographically random CSRF `state` + PKCE S256 verifier/challenge,
     seals them in an AES-256-GCM HttpOnly cookie, and redirects to Google OAuth consent.

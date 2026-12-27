@@ -53,7 +53,16 @@ def test_http_routes_headers_and_security():
         r_get = client.get("/")
         assert r_get.status_code == 200
         assert "Mehfil Voice Studio" in r_get.text
-        assert "/static/images/mehfil-logo.png" in r_get.text
+
+        # HEAD /studio and GET /studio
+        r_studio_head = client.head("/studio")
+        assert r_studio_head.status_code == 200, f"HEAD /studio failed: {r_studio_head.status_code}"
+        assert r_studio_head.headers.get("x-content-type-options") == "nosniff"
+
+        r_studio_get = client.get("/studio")
+        assert r_studio_get.status_code == 200
+        assert "Mehfil Voice Studio" in r_studio_get.text
+        assert "/static/images/mehfil-logo.png" in r_studio_get.text
 
         # Favicon (PNG logo)
         r_fav = client.get("/favicon.ico")

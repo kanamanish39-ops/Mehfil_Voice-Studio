@@ -9,11 +9,18 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>Mehfil Voice Studio — Voice to Verse (V2V) | महफ़िल • Hindi, Urdu &amp; Hinglish Shayari Studio</title>
+  <link rel="canonical" href="https://mehfilvoicestudio.com/studio">
   <meta name="description" content="Mehfil Voice Studio — Voice to Verse (V2V): Compose Hindi, Urdu, and Hinglish shayari with expressive AI voices, studio pronunciation sync, soundscapes, and vertical reels.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://mehfilvoicestudio.com/studio">
   <meta property="og:title" content="Mehfil Voice Studio — Voice to Verse (V2V)">
   <meta property="og:description" content="Voice to Verse (V2V): Expressive Hindi, Urdu &amp; Hinglish poetry recitation, soundscapes, and reel publishing studio.">
+  <meta property="og:image" content="https://mehfilvoicestudio.com/static/icons/og-card.png">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Mehfil Voice Studio — Voice to Verse (V2V)">
   <meta name="twitter:description" content="Voice to Verse (V2V): Compose and recite Hindi, Urdu &amp; Hinglish shayari with natural cadence and studio soundscapes.">
+  <meta name="twitter:image" content="https://mehfilvoicestudio.com/static/icons/og-card.png">
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","name":"Mehfil Voice Studio","alternateName":"Voice to Verse (V2V)","url":"https://mehfilvoicestudio.com/studio","applicationCategory":"MultimediaApplication","operatingSystem":"Any","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"inLanguage":["hi","ur","en"],"creator":{"@type":"Person","name":"M4N15H"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"About Mehfil","item":"https://mehfilvoicestudio.com/"},{"@type":"ListItem","position":2,"name":"Voice Studio","item":"https://mehfilvoicestudio.com/studio"}]}]}</script>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/png" href="/static/images/favicon-64.png">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
@@ -29,7 +36,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=27.5">
+  <link rel="stylesheet" href="/static/style.css?v=27.6">
 </head>
 <body data-engine-mode="manual" class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -71,9 +78,9 @@
   <header class="mehfil-header shrink-0">
     <div class="max-w-[1140px] mx-auto mehfil-header-row">
 
-      <!-- Left: Circular Official Mehfil Logo + Italic Serif Brand + Tagline + Studio / Voices Tabs -->
+      <!-- Left: Circular Official Mehfil Logo + Italic Serif Brand + Tagline + Studio / Saved / Guides Tabs -->
       <div class="flex items-center gap-2 sm:gap-3.5 shrink-0 max-w-full">
-        <button type="button" onclick="setStudioNavView('studio')" class="flex items-center gap-2 sm:gap-3 text-left cursor-pointer shrink-0" title="Mehfil Voice Studio">
+        <a href="/" class="flex items-center gap-2 sm:gap-3 text-left cursor-pointer shrink-0 no-underline text-inherit" title="About Mehfil Voice Studio">
           <img src="/static/images/mehfil-logo.png" alt="Mehfil Voice Studio logo" width="46" height="46" class="mehfil-logo-ring shrink-0">
           <span class="mehfil-brand-stack">
             <h1 class="font-serif-brand italic font-bold text-[15px] sm:text-2xl tracking-tight text-[#2B1B11] leading-none whitespace-nowrap">
@@ -81,7 +88,7 @@
             </h1>
             <span class="mehfil-brand-tagline">Voice to Verse (V2V)</span>
           </span>
-        </button>
+        </a>
 
         <nav aria-label="Primary Studio Navigation" class="mehfil-primary-nav">
           <button type="button" id="navTabStudio" onclick="setStudioNavView('studio')" data-i18n="navStudio" aria-current="page" class="nav-tab-btn is-active">
@@ -90,6 +97,7 @@
           <button type="button" id="quickFavMenuBtn" onclick="openFavoritesDialog()" title="Saved Favorites (Alt+F)" class="nav-tab-btn">
             <span data-i18n="navSaved">Saved</span><span id="quickFavCountBadge" class="nav-tab-count" hidden></span>
           </button>
+          <a href="/guides" id="navTabGuides" class="nav-tab-btn no-underline">Guides</a>
         </nav>
       </div>
 
@@ -1280,7 +1288,7 @@
                 <div id="pubIgStatus" class="text-[10px] font-mono text-[#785D46] truncate">Not signed in</div>
               </div>
             </label>
-            <a id="pubIgConnectLink" href="/api/auth/instagram/login" class="shrink-0 min-h-[32px] px-2.5 py-1 rounded-lg bg-[#8C3515] text-[#FFFDF8] text-[10px] font-mono font-bold inline-flex items-center">Connect</a>
+            <a id="pubIgConnectLink" href="/api/auth/instagram/login?next=/studio" class="shrink-0 min-h-[32px] px-2.5 py-1 rounded-lg bg-[#8C3515] text-[#FFFDF8] text-[10px] font-mono font-bold inline-flex items-center">Connect</a>
           </div>
 
           <!-- YouTube Shorts -->
@@ -1292,7 +1300,7 @@
                 <div id="pubYtStatus" class="text-[10px] font-mono text-[#785D46] truncate">Not connected</div>
               </div>
             </label>
-            <a id="pubYtConnectLink" href="/api/auth/youtube/login" class="shrink-0 min-h-[32px] px-2.5 py-1 rounded-lg bg-[#8C3515] text-[#FFFDF8] text-[10px] font-mono font-bold inline-flex items-center">Connect</a>
+            <a id="pubYtConnectLink" href="/api/auth/youtube/login?next=/studio" class="shrink-0 min-h-[32px] px-2.5 py-1 rounded-lg bg-[#8C3515] text-[#FFFDF8] text-[10px] font-mono font-bold inline-flex items-center">Connect</a>
             <button type="button" id="pubYtDisconnectBtn" class="hidden shrink-0 min-h-[32px] px-2 py-1 rounded-lg bg-[#F4E6CC] border border-[#C9A370] text-[10px] font-mono text-[#6D260C] cursor-pointer">Disconnect</button>
           </div>
 

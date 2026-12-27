@@ -42,7 +42,7 @@ class TestPwaReadiness(unittest.TestCase):
                 self.assertEqual(manifest.get("id"), "/")
                 self.assertEqual(manifest.get("name"), "Mehfil Voice Studio")
                 self.assertEqual(manifest.get("short_name"), "Mehfil Studio")
-                self.assertEqual(manifest.get("start_url"), "/?source=pwa")
+                self.assertEqual(manifest.get("start_url"), "/studio?source=pwa")
                 self.assertEqual(manifest.get("scope"), "/")
                 self.assertEqual(manifest.get("display"), "standalone")
                 self.assertEqual(manifest.get("orientation"), "any")
