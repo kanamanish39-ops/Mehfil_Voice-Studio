@@ -130,6 +130,15 @@ def _normalize_guide_record(raw: Any) -> Optional[Dict[str, Any]]:
     if not clean_sections:
         return None
 
+    clean_faqs: List[Dict[str, str]] = []
+    for faq in (raw.get("faqs") or []):
+        if not isinstance(faq, dict):
+            continue
+        q = str(faq.get("q") or "").strip()
+        a = str(faq.get("a") or "").strip()
+        if q and a:
+            clean_faqs.append({"q": q, "a": a})
+
     normalized = {
         "slug": slug,
         "title": title,
@@ -139,6 +148,7 @@ def _normalize_guide_record(raw: Any) -> Optional[Dict[str, Any]]:
         "published_date": str(raw.get("published_date") or LEGAL_EFFECTIVE_DATE).strip(),
         "updated_date": str(raw.get("updated_date") or raw.get("published_date") or LEGAL_EFFECTIVE_DATE).strip(),
         "keywords": [str(k).strip() for k in (raw.get("keywords") or []) if str(k).strip()],
+        "faqs": clean_faqs,
         "sections": clean_sections,
     }
     wc = get_guide_word_count(normalized)

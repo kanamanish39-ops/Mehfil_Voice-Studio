@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
 import unittest
+import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
@@ -284,7 +286,7 @@ class TestSeoLandingAndRouting(unittest.TestCase):
 
         seo_content.clear_seo_guides_cache()
         guides = seo_content.get_seo_guides()
-        self.assertEqual(len(guides), 2)
+        self.assertEqual(len(guides), 5)
         for guide in guides:
             wc = seo_content.get_guide_word_count(guide)
             self.assertGreaterEqual(wc, 900, f"Guide {guide['slug']} has only {wc} words (< 900)")
@@ -310,7 +312,7 @@ class TestSeoLandingAndRouting(unittest.TestCase):
             with patch.object(seo_content, "SEO_GUIDES_DIR", tmp_path):
                 seo_content.clear_seo_guides_cache()
                 try:
-                    self.assertEqual(len(seo_content.get_seo_guides()), 3)
+                    self.assertEqual(len(seo_content.get_seo_guides()), 6)
                     self.assertIn(dropped_slug, self.client.get("/").text)
                     self.assertIn(dropped_slug, self.client.get("/guides").text)
                     self.assertEqual(self.client.get(f"/guides/{dropped_slug}").status_code, 200)
@@ -659,7 +661,7 @@ class TestSeoLandingAndRouting(unittest.TestCase):
         self.assertIn("Hear the difference in 36s", home_html)
 
         # H6 & H8: Immutable ?v= static cache, media 24h cache, no-store on /sw.js & /api/*, A+ security headers
-        for req_path in ("/static/style.css?v=27.7", "/static/seo.css?v=3.3", "/static/seo-promo.js?v=1.2"):
+        for req_path in ("/static/style.css?v=27.7", "/static/seo.css?v=3.4", "/static/seo-promo.js?v=1.2"):
             r_imm = self.client.get(req_path)
             self.assertEqual(r_imm.status_code, 200)
             self.assertEqual(r_imm.headers.get("cache-control"), "public, max-age=31536000, immutable")
@@ -755,6 +757,128 @@ class TestSeoLandingAndRouting(unittest.TestCase):
             cust_html = self.client.get("/").text
             self.assertIn('href="https://cdn.example.com/custom-poster.jpg"', cust_html)
             self.assertIn('poster="https://cdn.example.com/custom-poster.jpg"', cust_html)
+
+    def test_11_five_guide_cluster_word_counts_metadata_sitemap_llms_and_adsense(self) -> None:
+        """Run 2 Phase 1-3: Validate 5-guide literary library, unique meta, JSON-LD, sitemap XML, llms.txt & AdSense boundaries."""
+        from backend.seo_content import get_seo_guides
+
+        expected_slugs = [
+            "nuqta-pronunciation-guide-hindi-urdu-shayari",
+            "ghazal-thehraav-poetic-pacing-voice-recitation",
+            "izafat-pronunciation-guide-urdu-hindi-poetry",
+            "hinglish-to-hindi-urdu-shayari-voice-guide",
+            "shayari-reels-youtube-shorts-voiceover-guide",
+        ]
+        guides = get_seo_guides()
+        self.assertEqual([g["slug"] for g in guides], expected_slugs)
+
+        # /guides index + CollectionPage ItemList JSON-LD
+        r_idx = self.client.get("/guides")
+        self.assertEqual(r_idx.status_code, 200)
+        idx_html = r_idx.text
+        for slug in expected_slugs:
+            self.assertIn(f"/guides/{slug}", idx_html)
+        idx_parsed = _parse_html(idx_html)
+        item_list_urls = []
+        for raw_ld in idx_parsed.json_ld_blocks:
+            doc = json.loads(raw_ld.replace("<\\/", "</"))
+            if isinstance(doc, dict) and doc.get("@type") == "CollectionPage":
+                me = doc.get("mainEntity") or {}
+                if me.get("@type") == "ItemList":
+                    item_list_urls.extend([it.get("url") for it in (me.get("itemListElement") or [])])
+        self.assertEqual(len(item_list_urls), 5)
+
+        seen_titles: set[str] = set()
+        seen_descs: set[str] = set()
+        for static_route in ("/", "/studio", "/guides", "/privacy-policy", "/terms", "/contact"):
+            body = self.client.get(static_route).text
+            p = _parse_html(body)
+            t_m = re.search(r"<title>(.*?)</title>", body, flags=re.S)
+            d_m = next((m.get("content", "") for m in p.metas if m.get("name") == "description"), "")
+            if t_m:
+                seen_titles.add(t_m.group(1).strip())
+            if d_m:
+                seen_descs.add(d_m.strip())
+
+        allowed_samples = {"nuqta-ghazal", "hinglish-couplet", "hindi-story"}
+        for g in guides:
+            slug = g["slug"]
+            route = f"/guides/{slug}"
+            for method in ("get", "head"):
+                res = getattr(self.client, method)(route, follow_redirects=False)
+                self.assertEqual(res.status_code, 200)
+                self.assertIn("text/html; charset=utf-8", (res.headers.get("content-type") or "").lower())
+                self.assertIn("max-age=", (res.headers.get("cache-control") or "").lower())
+
+            html = self.client.get(route).text
+            self.assertNotIn("\ufffd", html, f"Replacement char detected on {route}")
+            self.assertIn("2026-12-27", html)
+            self.assertIn("M4N15H", html)
+            parsed = _parse_html(html)
+            self.assertEqual(parsed.dup_ids, [])
+
+            # Word count >= 900 visible words in article body
+            art_match = re.search(r'<div class="seo-article-body">(.*?)</div>\s*<aside class="seo-article-cta">', html, flags=re.S)
+            self.assertIsNotNone(art_match, f"Missing article body on {route}")
+            plain_words = re.sub(r"<[^>]+>", " ", art_match.group(1)).split()
+            self.assertGreaterEqual(len(plain_words), 900, f"{route} body only has {len(plain_words)} words")
+            if slug in expected_slugs[2:]:
+                self.assertGreaterEqual(int(g["word_count"]), 950, f"New guide {slug} word_count {g['word_count']} < 950")
+                self.assertLessEqual(int(g["word_count"]), 1250, f"New guide {slug} word_count {g['word_count']} too long")
+
+            # Unique <title> & <meta name="description"> + canonical + OG/Twitter
+            title_m = re.search(r"<title>(.*?)</title>", html, flags=re.S)
+            self.assertIsNotNone(title_m)
+            page_title = title_m.group(1).strip()
+            self.assertNotIn(page_title, seen_titles, f"Duplicate title: {page_title}")
+            seen_titles.add(page_title)
+            self.assertTrue(50 <= len(page_title) <= 62, f"Title length {len(page_title)} outside 50-62 range on {route}")
+
+            desc = next((m.get("content", "").strip() for m in parsed.metas if m.get("name") == "description"), "")
+            self.assertNotIn(desc, seen_descs, f"Duplicate description on {route}")
+            seen_descs.add(desc)
+            if slug in expected_slugs[2:]:
+                self.assertTrue(135 <= len(desc) <= 160, f"Desc length {len(desc)} outside 135-160 on {route}")
+
+            canon = [ln.get("href") for ln in parsed.links if ln.get("rel") == "canonical"]
+            self.assertEqual(canon, [f"https://mehfilvoicestudio.com{route}"])
+            meta_props = {m.get("property") or m.get("name") for m in parsed.metas}
+            for tag in ("og:title", "og:description", "og:url", "og:image", "twitter:card", "twitter:title"):
+                self.assertIn(tag, meta_props, f"Missing {tag} on {route}")
+
+            # JSON-LD Article + BreadcrumbList (+ FAQPage on Guides 03-05)
+            ld_types = set()
+            for raw_ld in parsed.json_ld_blocks:
+                self.assertNotIn("</", raw_ld)
+                doc = json.loads(raw_ld.replace("<\\/", "</"))
+                ld_types.add(doc.get("@type"))
+            self.assertIn("Article", ld_types)
+            self.assertIn("BreadcrumbList", ld_types)
+            if slug in expected_slugs[2:]:
+                self.assertIn("FAQPage", ld_types)
+
+            # Verify every /studio?sample=... deep-link uses an allowlisted key & sibling links stay valid
+            for href in parsed.hrefs:
+                if href.startswith("/studio?sample="):
+                    skey = href.split("sample=", 1)[1].split("&", 1)[0]
+                    self.assertIn(skey, allowed_samples, f"Unlisted sample key {skey} on {route}")
+
+        # Sitemap XML parses cleanly & lists all 5 guides + ISO 2026-12-27; llms.txt lists all 5 guides
+        sitemap_xml = self.client.get("/sitemap.xml").text
+        root_xml = ET.fromstring(sitemap_xml)
+        locs = [el.text for el in root_xml.iter() if el.tag.endswith("loc") and el.text]
+        llms_txt = self.client.get("/llms.txt").text
+        for slug in expected_slugs:
+            self.assertIn(f"https://mehfilvoicestudio.com/guides/{slug}", locs)
+            self.assertIn(f"/guides/{slug}", llms_txt)
+
+        # AdSense enabled across all 5 guides when configured; still excluded on /studio & legal pages
+        with patch.dict(os.environ, {"ADSENSE_PUBLISHER_ID": "ca-pub-1234567890123456"}, clear=False):
+            for slug in expected_slugs:
+                g_html = self.client.get(f"/guides/{slug}").text
+                self.assertIn("googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1234567890123456", g_html)
+            for non_ad in ("/studio", "/privacy-policy", "/terms", "/contact"):
+                self.assertNotIn("googlesyndication.com", self.client.get(non_ad).text)
 
 
 if __name__ == "__main__":

@@ -980,6 +980,24 @@ h1.hero-folio-title {
   font-size: 0.9em;
 }
 
+.seo-article-body .seo-table-wrap {
+  margin-block: 1rem 1.25rem;
+  max-width: 100%;
+}
+
+.seo-article-body .seo-table {
+  font-size: 0.88rem;
+}
+
+.seo-article-body .seo-table th,
+.seo-article-body .seo-table td {
+  padding: 0.65rem 0.75rem;
+}
+
+.seo-article-body .seo-faq-list {
+  margin-top: 0.75rem;
+}
+
 .seo-article-cta {
   background: rgba(246, 234, 212, 0.88);
   border: 1px solid var(--seo-border);

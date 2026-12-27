@@ -177,7 +177,7 @@ def _render_shell(
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/seo.css?v=3.3">{extra_head_html}
+  <link rel="stylesheet" href="/static/seo.css?v=3.4">{extra_head_html}
   {json_ld_html}
 </head>
 <body>
@@ -486,7 +486,7 @@ def render_about_homepage_html() -> str:
       <div class="seo-container">
         <div class="seo-section-head">
           <h2>Learn the Craft: Pronunciation &amp; Recitation Guides</h2>
-          <p>Deep practical handbooks for Hindi, Urdu, and Hinglish spoken-word creators.</p>
+          <p>Deep practical handbooks for Hindi, Urdu, and Hinglish spoken-word creators &mdash; <a href="/guides">browse all {len(guides)} literary guides</a>.</p>
         </div>
         <div class="seo-guides-grid">
 {guide_cards_html}
@@ -647,6 +647,19 @@ def render_guides_index_html() -> str:
             "name": "Shayari Pronunciation & Spoken-Word Audio Guides — Mehfil Voice Studio",
             "url": f"{base_url}/guides",
             "description": "Guides on nuqta, izafat, ghazal thehraav pacing, Hinglish voices, and vertical poetry Reels.",
+            "mainEntity": {
+                "@type": "ItemList",
+                "numberOfItems": len(guides),
+                "itemListElement": [
+                    {
+                        "@type": "ListItem",
+                        "position": idx + 1,
+                        "url": f"{base_url}{g['url_path']}",
+                        "name": g["title"],
+                    }
+                    for idx, g in enumerate(guides)
+                ],
+            },
         },
         {
             "@context": "https://schema.org",
@@ -676,7 +689,7 @@ def render_guide_detail_html(slug: str) -> Optional[str]:
         return None
     base_url = get_public_base_url()
     all_guides = get_all_guides_with_meta()
-    related = [g for g in all_guides if g["slug"] != guide["slug"]][:3]
+    related = [g for g in all_guides if g["slug"] != guide["slug"]]
 
     toc_items = "\n".join(
         f'          <li><a href="#{_h(sec["id"])}">{_h(sec["heading"])}</a></li>'
@@ -781,6 +794,22 @@ def render_guide_detail_html(slug: str) -> Optional[str]:
             ],
         },
     ]
+    guide_faqs = guide.get("faqs") or []
+    if guide_faqs:
+        schemas.append(
+            {
+                "@context": "https://schema.org",
+                "@type": "FAQPage",
+                "mainEntity": [
+                    {
+                        "@type": "Question",
+                        "name": faq["q"],
+                        "acceptedAnswer": {"@type": "Answer", "text": faq["a"]},
+                    }
+                    for faq in guide_faqs
+                ],
+            }
+        )
 
     return _render_shell(
         title=f"{guide['short_title']} — Mehfil Voice Studio",
@@ -987,23 +1016,24 @@ def render_contact_html() -> str:
 
 def get_public_sitemap_entries() -> List[Dict[str, str]]:
     base_url = get_public_base_url()
+    iso_date = "2026-12-27"
     entries: List[Dict[str, str]] = [
-        {"loc": f"{base_url}/", "lastmod": LEGAL_EFFECTIVE_DATE, "changefreq": "weekly", "priority": "1.0"},
-        {"loc": f"{base_url}/studio", "lastmod": LEGAL_EFFECTIVE_DATE, "changefreq": "weekly", "priority": "0.9"},
-        {"loc": f"{base_url}/guides", "lastmod": LEGAL_EFFECTIVE_DATE, "changefreq": "weekly", "priority": "0.9"},
+        {"loc": f"{base_url}/", "lastmod": iso_date, "changefreq": "weekly", "priority": "1.0"},
+        {"loc": f"{base_url}/studio", "lastmod": iso_date, "changefreq": "weekly", "priority": "0.9"},
+        {"loc": f"{base_url}/guides", "lastmod": iso_date, "changefreq": "weekly", "priority": "0.9"},
     ]
     for g in get_seo_guides():
         entries.append(
             {
                 "loc": f"{base_url}/guides/{g['slug']}",
-                "lastmod": str(g.get("updated_date") or LEGAL_EFFECTIVE_DATE),
+                "lastmod": str(g.get("updated_date") or iso_date),
                 "changefreq": "monthly",
                 "priority": "0.8",
             }
         )
     for path in ("/privacy-policy", "/terms", "/contact"):
         entries.append(
-            {"loc": f"{base_url}{path}", "lastmod": LEGAL_EFFECTIVE_DATE, "changefreq": "yearly", "priority": "0.4"}
+            {"loc": f"{base_url}{path}", "lastmod": iso_date, "changefreq": "yearly", "priority": "0.4"}
         )
     return entries
 
