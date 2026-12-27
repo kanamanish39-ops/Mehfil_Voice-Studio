@@ -24,8 +24,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
-from PIL import Image, ImageOps
-
 from backend.config import EXPORTS_DIR, FFMPEG_PATH, OUTPUT_STATIC_DIR, STATIC_DIR
 
 OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
@@ -84,6 +82,8 @@ def resolve_platform_aspect_ratio(
 
 def _encode_baseline_jpeg_capped(img: Image.Image, max_bytes: int = 3_500_000) -> bytes:
     """Encodes 8-bit sRGB baseline JPEG (progressive=False) capped under 3.5 MB."""
+    from PIL import Image
+
     rgb = img.convert("RGB")
     out_bytes = b""
     for q in (92, 86, 80, 74):
@@ -105,7 +105,7 @@ def render_bold_cover_overlay(
     Server-side bold cover hook compositor (keeps safe zones clear across all 4 ratios,
     adds dark center contrast scrim + faux-bold stroke + crisp drop shadow).
     """
-    from PIL import ImageDraw, ImageFont
+    from PIL import Image, ImageDraw, ImageFont, ImageOps
 
     ratio = normalize_aspect_ratio(aspect_ratio)
     target_w, target_h = RATIO_DIMENSIONS[ratio]
@@ -179,7 +179,7 @@ def _stamp_poet_name_on_frame(
     clean_poet = re.sub(r"[\r\n\t]+", " ", str(poet_name or "")).strip().lstrip("—- ").strip()[:48]
     if not clean_poet or not frame_path.is_file():
         return
-    from PIL import ImageDraw, ImageFont, ImageStat
+    from PIL import Image, ImageDraw, ImageFont, ImageStat
 
     sig_text = f"— {clean_poet}"
     with Image.open(str(frame_path)) as src_im:
@@ -276,6 +276,8 @@ def _decode_frame_data_url(
         raise ValueError("Invalid image file signature (expected JPEG, PNG, or WEBP).")
 
     try:
+        from PIL import Image, ImageOps
+
         with Image.open(io.BytesIO(img_bytes)) as src:
             transposed = ImageOps.exif_transpose(src)
             rgb_src = transposed.convert("RGB")
@@ -538,6 +540,8 @@ def export_reel_mp4(
             _stamp_poet_name_on_frame(cover_path, poet_name=clean_poet, aspect_ratio=target_ratio)
 
         # Also write crisp sRGB EXIF-stripped baseline JPEG (progressive=False, <=3.5MB) for R2 cover_url upload
+        from PIL import Image
+
         with Image.open(str(cover_path)) as c_img:
             cover_jpg_bytes = _encode_baseline_jpeg_capped(c_img)
             cover_jpg_path.write_bytes(cover_jpg_bytes)

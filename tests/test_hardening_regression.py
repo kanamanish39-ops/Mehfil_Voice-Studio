@@ -387,7 +387,10 @@ class TestPhase4AuditUpgrades(unittest.TestCase):
             with TestClient(app_main.app) as client:
                 r_cfg = client.get("/api/config")
                 self.assertEqual(r_cfg.headers.get("x-frame-options"), "DENY")
-                self.assertEqual(r_cfg.headers.get("permissions-policy"), "microphone=(self)")
+                self.assertEqual(
+                    r_cfg.headers.get("permissions-policy"),
+                    "microphone=(self), camera=(), geolocation=()",
+                )
 
                 for method, path in (
                     ("POST", "/api/instagram/publish"),

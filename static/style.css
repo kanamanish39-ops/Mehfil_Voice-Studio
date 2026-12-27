@@ -1649,7 +1649,12 @@ canvas {
   color: var(--ink-primary);
   font-family: "JetBrains Mono", monospace;
   font-size: 0.7rem;
-  outline: none;
+}
+
+.pub-website-input:focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 2px;
+  border-color: var(--studio-accent);
 }
 
 .pub-website-del-btn {
@@ -4102,5 +4107,67 @@ header [hidden],
   }
   #rawInput {
     min-height: 76px;
+  }
+}
+
+/* Compact Theme-Aware Studio Footer (About, Guides & Legal Links) */
+.mehfil-studio-footer {
+  width: min(1280px, calc(100% - 1.5rem));
+  margin: 0.35rem auto 0.65rem;
+  padding: 0.45rem 0.85rem;
+  border-radius: 0.85rem;
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-panel-opaque);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+  font-family: var(--font-ui);
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.mehfil-studio-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.9rem;
+}
+
+.mehfil-studio-footer-links a {
+  color: var(--ink-espresso);
+  text-decoration: none;
+  font-weight: 500;
+  padding-block: 0.2rem;
+  border-radius: 0.35rem;
+}
+
+.mehfil-studio-footer-links a:hover {
+  color: var(--sepia-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.mehfil-studio-footer-links a:focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 639px) {
+  .mehfil-studio-footer {
+    width: calc(100% - 1rem);
+    justify-content: center;
+    text-align: center;
+    padding-block: 0.55rem;
+  }
+  .mehfil-studio-footer-links {
+    justify-content: center;
+    gap: 0.2rem 0.85rem;
+  }
+  .mehfil-studio-footer-links a {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
   }
 }

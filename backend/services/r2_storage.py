@@ -27,7 +27,6 @@ from urllib.parse import quote, urlparse
 import xml.etree.ElementTree as ET
 
 import requests
-from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from backend.config import EXPORTS_DIR
 from backend.services.security_logger import redact_sensitive_text
@@ -199,6 +198,8 @@ def prepare_branded_card_image(
         "9:16": (1080, 1920),
     }
     target_w, target_h = ratio_map.get(str(aspect_ratio).strip(), (1080, 1920))
+    from PIL import Image, ImageDraw, ImageFont, ImageOps
+
     with Image.open(io.BytesIO(image_bytes)) as raw_src:
         # Apply orientation tag before copying into a clean pixel-only image (strips EXIF, GPS, camera metadata)
         src = ImageOps.exif_transpose(raw_src)

@@ -573,6 +573,7 @@ class Task2AuthByokIsolationTests(unittest.TestCase):
             stack.enter_context(patch.object(self.app_main, "OUTPUT_STATIC_DIR", out_dir))
             stack.enter_context(patch.object(self.tts_engine, "OUTPUT_STATIC_DIR", out_dir))
             stack.enter_context(patch.object(self.app_main, "EXPORTS_DIR", exp_dir))
+            stack.enter_context(patch.object(self.studio_favs, "DATA_DIR", Path(td)))
             stack.enter_context(patch.object(self.studio_favs, "_FAV_LOCAL_PATH", Path(td) / "owner_fav.json"))
             stack.enter_context(patch("backend.services.owner_settings_vault.get_runtime_tts_config", return_value={
                 "google_api_key": "OWNER_SECRET_G",

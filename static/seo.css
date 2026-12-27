@@ -28,6 +28,7 @@ html {
   background-color: var(--seo-bg);
   color: var(--seo-text);
   scroll-behavior: smooth;
+  scroll-padding-top: 5.5rem;
   max-width: 100%;
   overflow-x: clip;
   -webkit-text-size-adjust: 100%;

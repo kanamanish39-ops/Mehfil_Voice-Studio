@@ -29,15 +29,12 @@ import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Set
-from urllib.parse import urlparse
 
 import httpx
 from fastapi import HTTPException, Request
 
 from backend.services.auth_guard import (
     NO_STORE_HEADERS,
-    _allowed_origins,
-    _normalize_origin,
     is_https_request,
     is_owner_user,
     is_production_auth_enforced,

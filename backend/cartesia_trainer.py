@@ -16,7 +16,6 @@ import httpx
 
 from backend.pronunciation_store import normalize_store_locale
 from backend.quota_guard import can_spend, get_quota_status, record_usage
-from backend.services.security_logger import redact_sensitive_text
 
 CARTESIA_TRAINER_MAX_CHARS = 60
 CARTESIA_TTS_URL = "https://api.cartesia.ai/tts/bytes"

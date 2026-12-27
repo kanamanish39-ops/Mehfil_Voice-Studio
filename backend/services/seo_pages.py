@@ -176,7 +176,7 @@ def _render_shell(
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/seo.css?v=3.0">
+  <link rel="stylesheet" href="/static/seo.css?v=3.1">
   {json_ld_html}
 </head>
 <body>
@@ -844,31 +844,59 @@ def render_privacy_policy_html() -> str:
           <a href="/">Home</a> <span aria-hidden="true">/</span> <span aria-current="page">Privacy Policy</span>
         </nav>
         <h1>Privacy Policy</h1>
-        <p class="seo-meta-muted">Effective Date: {_h(LEGAL_EFFECTIVE_DATE)} &middot; Mehfil Voice Studio</p>
+        <p class="seo-meta-muted">Last Updated: {_h(LEGAL_EFFECTIVE_DATE)} &middot; Effective Date: {_h(LEGAL_EFFECTIVE_DATE)} &middot; Mehfil Voice Studio</p>
 
-        <h2>1. Information We Handle</h2>
-        <p>Mehfil Voice Studio can be explored in Manual Edge-TTS mode without creating an account. If you choose to sign in with Google, Instagram, or YouTube, we receive only the account identifiers required to authenticate your session (such as your verified Google email/name or public creator handle).</p>
+        <p>This Privacy Policy explains how Mehfil Voice Studio (operated by founder and creator <strong>{_h(AUTHOR_PEN_NAME)}</strong>, {_h(OWNER_IG_HANDLE)}) handles information across <code>/</code>, <code>/studio</code>, and <code>/guides/*</code>, including disclosures under India&rsquo;s Digital Personal Data Protection Act, 2023 (DPDPA), Google AdSense policies, and consent frameworks.</p>
 
-        <h2>2. Google Sign-In Session Cookies</h2>
-        <p>Sessions are stored in signed, <code>HttpOnly</code>, <code>SameSite=Lax</code> cookies (<code>mehfil_user_session</code> and creator session cookies) verified server-side on every request. Signing out immediately clears active session cookies and client runtime caches.</p>
+        <h2>1. Data Categories &amp; Specific Purposes</h2>
+        <ul>
+          <li><strong>Account &amp; Sign-In Identifiers (Optional):</strong> Exploring Manual Edge-TTS mode requires no account. If you sign in with Google, Instagram, or YouTube, we process only the verified identity fields needed to establish your session (such as verified Google email/display name or connected creator handle).</li>
+          <li><strong>AES-256-GCM Encrypted BYOK Keys:</strong> Signed-in members who supply their own Google Cloud Text-to-Speech or Microsoft Azure Speech keys store those credentials solely inside AES-256-GCM encrypted per-user vaults (unique nonces and per-user/per-provider authenticated data binding). Keys are decrypted strictly in server memory for the single purpose of invoking the cloud speech provider you selected&mdash;never written to browser <code>localStorage</code>, never embedded in URLs, never echoed back in API responses, and never shared across users.</li>
+          <li><strong>Saved Verses, Preferences &amp; Audio Caching:</strong> Active drafts, saved Shayari pieces, voice favorites, theme choices, and studio preferences are stored locally in your browser (<code>localStorage</code>) and, for authenticated users, synced in isolated per-user object namespaces so favorites and cached audio masters work cleanly across reloads.</li>
+          <li><strong>Audio &amp; Visual Exports:</strong> Synthesized MP3s, shared Cards, and vertical MP4 Reels are staged securely using user-scoped storage keys and signed access tokens.</li>
+        </ul>
 
-        <h2>3. AES-256-GCM BYOK Vault Encryption</h2>
-        <p>Signed-in members using Studio AI Auto mode with their own Google Cloud TTS or Microsoft Azure Speech keys store keys exclusively inside encrypted cloud storage (AES-256-GCM with unique nonces and per-user/per-provider authenticated data binding). Plaintext keys are never written to browser <code>localStorage</code>, never embedded in query URLs, never echoed back in responses, and never accessible to other users.</p>
+        <h2>2. Infrastructure &amp; Third-Party Processors</h2>
+        <p>Mehfil Voice Studio relies strictly on the following cloud processors to deliver application hosting, storage, authentication, and optional Studio AI synthesis:</p>
+        <ul>
+          <li><strong>Vercel:</strong> Serverless web hosting, HTTP edge routing, TLS transport, and operational request diagnostics.</li>
+          <li><strong>Cloudflare R2:</strong> Isolated per-user encrypted BYOK vaults, audio master caching, custom voice assets, and exported Card/Reel media staging.</li>
+          <li><strong>Google:</strong> Google Sign-In authentication (ID token verification), optional Bring-Your-Own-Key Google Cloud Text-to-Speech synthesis, and Google AdSense advertising served exclusively on public editorial pages.</li>
+          <li><strong>Microsoft Azure:</strong> Optional Bring-Your-Own-Key Azure Speech F0 neural synthesis when explicitly chosen by a signed-in Studio AI user.</li>
+        </ul>
 
-        <h2>4. Cloudflare R2 Audio &amp; Media Storage</h2>
-        <p>Synthesized audio masters, voice previews, and exported Cards or Reels are stored in isolated per-user object namespaces on Cloudflare R2 when configured so replays and exports succeed without redundant third-party API charges.</p>
+        <h2>3. Signed Session Cookies</h2>
+        <p>Authentication uses signed, <code>HttpOnly</code>, <code>SameSite=Lax</code> cookies (<code>mehfil_user_session</code> and creator session cookies) validated server-side on every request. Signing out clears active session cookies and flushes authenticated client runtime caches immediately.</p>
 
-        <h2>5. Google AdSense &amp; Third-Party Advertising Cookies</h2>
-        <p>To help support free hosting and tools, third-party vendors including Google may serve advertisements on public editorial pages (such as <code>/</code> and <code>/guides/*</code>&mdash;never inside the interactive <code>/studio</code> editor or legal pages). Google uses cookies (including the DoubleClick/advertising cookie) to serve ads based on your prior visits to this website or other websites on the internet.</p>
-        <p>You may opt out of personalized advertising anytime by visiting <a href="https://adssettings.google.com" rel="noopener noreferrer">Google Ads Settings</a>, or manage broader third-party ad vendor cookies via <a href="https://optout.aboutads.info" rel="noopener noreferrer">aboutads.info</a>.</p>
+        <h2>4. Data Retention &amp; Deletion</h2>
+        <ul>
+          <li><strong>Session Cookies:</strong> Automatically expire after 14 days or clear immediately upon signing out.</li>
+          <li><strong>Temporary Studio Outputs:</strong> Ephemeral local files clean up automatically on serverless container recycle or expiration windows.</li>
+          <li><strong>User Vaults &amp; Saved R2 Media:</strong> Encrypted BYOK keys, favorite voice lists, and cached per-user objects are retained until you delete them from Studio settings, disconnect your account, or submit an erasure request.</li>
+          <li><strong>Erasure Fulfilment:</strong> Verified deletion requests are processed within <strong>7 business days</strong>.</li>
+        </ul>
 
-        <h2>6. Data Deletion &amp; Contact</h2>
-        <p>You may revoke Instagram/YouTube access or request deletion of stored creator data and encrypted BYOK keys directly from Studio controls or by emailing <a href="mailto:{_h(support_email)}">{_h(support_email)}</a>.</p>
+        <h2>5. Your Rights Under India&rsquo;s DPDPA 2023</h2>
+        <p>Subject to applicable law, you may exercise the following rights regarding your personal data:</p>
+        <ul>
+          <li><strong>Right to Access:</strong> Request a clear summary of the personal data and processing activities linked to your account.</li>
+          <li><strong>Right to Correction &amp; Erasure:</strong> Update inaccurate details or request permanent deletion of your encrypted BYOK vault, creator tokens, and user-scoped R2 objects.</li>
+          <li><strong>Right to Withdraw Consent:</strong> Sign out, delete saved BYOK keys, revoke Instagram/YouTube OAuth permissions, or adjust advertising consent preferences at any time without affecting access to free local Edge-TTS creation tools.</li>
+          <li><strong>Right to Grievance Redressal:</strong> Contact our designated Grievance Officer / creator desk (<strong>{_h(AUTHOR_PEN_NAME)}</strong>) at <a href="mailto:{_h(support_email)}">{_h(support_email)}</a>; we acknowledge and resolve privacy grievances within <strong>7 business days</strong>.</li>
+          <li><strong>Right to Nominate:</strong> You may designate a nominee to exercise your privacy rights under the DPDPA in the event of death or incapacity by emailing our grievance desk from your verified address.</li>
+        </ul>
+
+        <h2>6. Editorial-Only Google AdSense &amp; CMP Consent Controls</h2>
+        <p>To keep Mehfil Voice Studio free, Google AdSense and accredited vendors may serve advertisements <strong>strictly on public editorial pages</strong> (<code>/</code> and <code>/guides/*</code>)&mdash;never inside the interactive <code>/studio</code> editor, login flows, or legal/error pages.</p>
+        <p>Where required by law (including the EEA, United Kingdom, and Switzerland), consent is collected through a Google-certified Consent Management Platform (CMP) supporting IAB TCF and Google Consent Mode v2. You may also opt out of personalized advertising anytime via <a href="https://adssettings.google.com" rel="noopener noreferrer">Google Ads Settings</a> or <a href="https://optout.aboutads.info" rel="noopener noreferrer">aboutads.info</a>.</p>
+
+        <h2>7. Contact &amp; Grievance Desk</h2>
+        <p>For privacy inquiries, data access, or erasure requests, email <a href="mailto:{_h(support_email)}">{_h(support_email)}</a> (Attn: {_h(AUTHOR_PEN_NAME)}, Mehfil Voice Studio).</p>
       </div>
     </article>"""
     return _render_shell(
         title="Privacy Policy — Mehfil Voice Studio",
-        description="Privacy Policy for Mehfil Voice Studio covering Google Sign-In, AES-256-GCM BYOK key encryption, Cloudflare R2 storage, and Google AdSense disclosures.",
+        description="Privacy Policy for Mehfil Voice Studio covering India DPDPA rights, Google Sign-In, AES-256-GCM BYOK encryption, Vercel & Cloudflare R2 processors, and editorial AdSense CMP disclosures.",
         canonical_path="/privacy-policy",
         body_html=body_html,
         include_adsense=False,

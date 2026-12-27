@@ -48,6 +48,7 @@ from backend.services.auth_guard import (
     NO_STORE_HEADERS,
     assert_same_origin,
     get_session,
+    is_https_request,
     is_owner_session,
     is_production_auth_enforced,
     parse_model_after_auth,
@@ -198,11 +199,15 @@ async def lifespan(app: FastAPI):
     print("=" * 60)
     yield
 
+_disable_openapi_docs = is_production_auth_enforced()
 app = FastAPI(
     title="Mehfil Voice Studio",
     description="Dedicated Hindi/Urdu Shayari-to-Speech generator (taht-ul-lafz style) for Instagram Reels & Mehfil recitations",
     version="3.2.0",
-    lifespan=lifespan
+    docs_url=None if _disable_openapi_docs else "/docs",
+    redoc_url=None if _disable_openapi_docs else "/redoc",
+    openapi_url=None if _disable_openapi_docs else "/openapi.json",
+    lifespan=lifespan,
 )
 
 _PUBLIC_CACHEABLE_API_PATHS = {
@@ -242,13 +247,26 @@ _USER_SCOPED_API_PREFIXES = (
 
 @app.middleware("http")
 async def apply_cache_and_security_headers(request: Request, call_next):
-    response = await call_next(request)
     path = request.url.path
+    if path in ("/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json") and is_production_auth_enforced():
+        return Response(
+            status_code=404,
+            headers={
+                **NO_STORE_HEADERS,
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "DENY",
+                "Referrer-Policy": "strict-origin-when-cross-origin",
+            },
+        )
+
+    response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
-    response.headers.setdefault("Permissions-Policy", "microphone=(self)")
+    response.headers.setdefault("Permissions-Policy", "microphone=(self), camera=(), geolocation=()")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    if is_https_request(request) or is_production_auth_enforced():
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 
     if path == "/studio":
         response.headers["Cache-Control"] = "no-cache, must-revalidate"
@@ -263,7 +281,13 @@ async def apply_cache_and_security_headers(request: Request, call_next):
     elif path.startswith("/static/output/") or path.startswith("/exports/"):
         response.headers["Cache-Control"] = "private, max-age=600"
     elif path.startswith("/static/"):
-        response.headers["Cache-Control"] = "public, max-age=3600, stale-while-revalidate=86400"
+        has_version = bool(str(request.query_params.get("v") or "").strip())
+        if request.method in ("GET", "HEAD") and has_version and response.status_code == 200 and path != "/static/sw.js":
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        elif (path.startswith("/static/media/") or path.startswith("/static/images/")) and response.status_code in (200, 206):
+            response.headers["Cache-Control"] = "public, max-age=86400, stale-while-revalidate=604800"
+        else:
+            response.headers["Cache-Control"] = "public, max-age=3600, stale-while-revalidate=86400"
     return response
 
 def _build_ranged_media_response(
@@ -401,43 +425,44 @@ class IntroStoryRequest(BaseModel):
 
 class SynthesizeRequest(BaseModel):
     script: str = Field(..., max_length=10000)
-    voice: Optional[str] = "hi-IN-MadhurNeural"
-    engine: Optional[str] = "edge_tts"
-    engine_override: Optional[str] = None
-    engine_mode: Optional[str] = "manual"
-    studio_voice_id: Optional[str] = None
-    studio_pace_bias: Optional[str] = "poetic"
-    emotion: Optional[str] = "neutral"
-    emotion_intensity: Optional[str] = "balanced"
-    reciter_style: Optional[str] = None
+    voice: Optional[str] = Field(default="hi-IN-MadhurNeural", max_length=120)
+    engine: Optional[str] = Field(default="edge_tts", max_length=40)
+    engine_override: Optional[str] = Field(default=None, max_length=40)
+    engine_mode: Optional[str] = Field(default="manual", max_length=24)
+    studio_voice_id: Optional[str] = Field(default=None, max_length=120)
+    studio_pace_bias: Optional[str] = Field(default="poetic", max_length=32)
+    emotion: Optional[str] = Field(default="neutral", max_length=48)
+    emotion_intensity: Optional[str] = Field(default="balanced", max_length=32)
+    reciter_style: Optional[str] = Field(default=None, max_length=64)
     speed: Optional[float] = Field(default=None, ge=0.5, le=2.0)
     pitch: Optional[int] = Field(default=None, ge=-12, le=12)
     pitch_hz: Optional[int] = Field(default=None, ge=-6, le=6)
     tempo: Optional[float] = Field(default=None, ge=0.80, le=1.20)
     pause_scale: Optional[float] = Field(default=1.00, ge=0.55, le=1.80)
-    soundscape_id: Optional[str] = "none"
+    soundscape_id: Optional[str] = Field(default="none", max_length=64)
     soundscape_volume: Optional[float] = Field(default=45.0, ge=0.0, le=100.0)
     auto_duck: Optional[bool] = True
     add_ambient: Optional[bool] = True
     ambient_volume_db: Optional[float] = -20.0
     bypass_cache: Optional[bool] = False
     source_script: Optional[str] = Field(default=None, max_length=10000)
-    script_mode: Optional[str] = None
-    content_mode: Optional[str] = "auto"
+    script_mode: Optional[str] = Field(default=None, max_length=32)
+    content_mode: Optional[str] = Field(default="auto", max_length=32)
     auto_emotional_flow: Optional[bool] = False
-    voice_role: Optional[str] = None
-    intro_voice: Optional[str] = None
+    voice_role: Optional[str] = Field(default=None, max_length=64)
+    intro_voice: Optional[str] = Field(default=None, max_length=120)
     include_rhythm_critique: bool = False
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None
     poem_overrides: Optional[Any] = None
-    expected_lexicon_hash: Optional[str] = None
-    pacing_preset_id: Optional[str] = "auto"
+    expected_lexicon_hash: Optional[str] = Field(default=None, max_length=64)
+    pacing_preset_id: Optional[str] = Field(default="auto", max_length=64)
     intro_story: Optional[IntroStoryRequest] = None
 
 
 class TransliterateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     script: str = Field(..., max_length=10000)
-    source_script: Optional[str] = None
+    source_script: Optional[str] = Field(default=None, max_length=32)
 
 class JayFeedbackRequest(BaseModel):
     action: str  # "reinforce" | "retune"
@@ -460,15 +485,15 @@ class VoicePreviewRequest(BaseModel):
 class VoiceWordPreviewRequest(BaseModel):
     word: str = Field(..., max_length=220)
     pronunciation: Optional[str] = Field(default="", max_length=220)
-    voice: Optional[str] = "hi-IN-MadhurNeural"
-    voice_id: Optional[str] = None
-    emotion: Optional[str] = "neutral"
-    emotion_intensity: Optional[str] = "balanced"
+    voice: Optional[str] = Field(default="hi-IN-MadhurNeural", max_length=120)
+    voice_id: Optional[str] = Field(default=None, max_length=120)
+    emotion: Optional[str] = Field(default="neutral", max_length=48)
+    emotion_intensity: Optional[str] = Field(default="balanced", max_length=32)
     speed: Optional[float] = Field(default=None, ge=0.5, le=2.0)
     pitch: Optional[int] = Field(default=None, ge=-12, le=12)
     pitch_hz: Optional[int] = Field(default=None, ge=-6, le=6)
     tempo: Optional[float] = Field(default=None, ge=0.80, le=1.20)
-    pronunciation_mode: Optional[str] = None
+    pronunciation_mode: Optional[str] = Field(default=None, max_length=48)
     raw_baseline: Optional[bool] = False
     literal_spelling: Optional[bool] = False
     pronunciation_lexicon: Optional[List[Dict[str, Any]]] = None
@@ -478,6 +503,7 @@ class VoiceTeachWordRequest(BaseModel):
     pronunciation: str
 
 class StudioFavoriteToggleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     voice_id: str = Field(..., min_length=1, max_length=120)
 
 
@@ -519,8 +545,8 @@ class UserPreferencesRequest(BaseModel):
 
 class DictionaryListenRequest(BaseModel):
     word: str = Field(..., min_length=1, max_length=64)
-    script: Optional[str] = "auto"
-    voice_id: Optional[str] = None
+    script: Optional[str] = Field(default="auto", max_length=24)
+    voice_id: Optional[str] = Field(default=None, max_length=120)
     spoken_override: Optional[str] = Field(default=None, max_length=120)
     draft_spoken: Optional[str] = Field(default=None, max_length=120)
     spoken_hi: Optional[str] = Field(default=None, max_length=120)
@@ -528,7 +554,7 @@ class DictionaryListenRequest(BaseModel):
     spoken_en: Optional[str] = Field(default=None, max_length=120)
     slow: Optional[bool] = False
     bypass_cache: Optional[bool] = False
-    expected_lexicon_hash: Optional[str] = None
+    expected_lexicon_hash: Optional[str] = Field(default=None, max_length=64)
     poem_overrides: Optional[Any] = None
 
 
@@ -546,8 +572,8 @@ class DictionarySyncRequest(BaseModel):
 
 class CartesiaTrainerRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=240)
-    locale: Optional[str] = "hi-IN"
-    voice_id: Optional[str] = None
+    locale: Optional[str] = Field(default="hi-IN", max_length=24)
+    voice_id: Optional[str] = Field(default=None, max_length=120)
 
 
 class LiveTrainerTestRequest(BaseModel):
@@ -3247,10 +3273,44 @@ async def _execute_recitation(
         raise HTTPException(status_code=500, detail=safe_e, headers=NO_STORE_HEADERS)
 
 
+def _enforce_route_rate_limit(
+    request: Request,
+    bucket: str,
+    *,
+    user_id: Optional[str] = None,
+    max_requests: int = 60,
+    window_seconds: int = 60,
+    detail: str = "Too many requests right now. Please wait a moment and try again.",
+) -> None:
+    from backend.services.rate_limit import check_ip_user_rate_limit
+
+    allowed, retry_after = check_ip_user_rate_limit(
+        request,
+        bucket,
+        user_id=user_id,
+        max_requests=max_requests,
+        window_seconds=window_seconds,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=detail,
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
+
+
 @app.post("/api/transliterate")
 async def api_transliterate(req: TransliterateRequest, request: Request):
     """Bidirectionally converts Hindi, Hinglish, or Urdu input across all three scripts preserving exact spacing."""
     assert_same_origin(request)
+    _enforce_route_rate_limit(
+        request,
+        "transliterate",
+        user_id=None,
+        max_requests=90,
+        window_seconds=60,
+        detail="Too many transliteration requests. Please wait a moment.",
+    )
     from backend.script_sync import convert_poem_all_scripts
     res = convert_poem_all_scripts(req.script or "", source_script=req.source_script)
     return {"success": True, **res}
@@ -3263,6 +3323,14 @@ async def api_synthesize(
     creator: Dict[str, Any] = Depends(_dep_require_studio_auth),
 ):
     """Synthesizes full Shayari master MP3 with selected voice, emotion, style, and soundscape."""
+    _enforce_route_rate_limit(
+        request,
+        "studio_recite",
+        user_id=str((creator or {}).get("profile_id") or "local"),
+        max_requests=60,
+        window_seconds=60,
+        detail="Too many synthesis requests. Please pause a few seconds and try again.",
+    )
     req = await parse_model_after_auth(request, SynthesizeRequest)
     return await _execute_recitation(req, request, is_sample=False, response=response, creator=creator)
 
@@ -3274,6 +3342,14 @@ async def api_recite(
     creator: Dict[str, Any] = Depends(_dep_require_studio_auth),
 ):
     """Primary recitation endpoint alias routing to the edge-tts-first 3-stage pipeline."""
+    _enforce_route_rate_limit(
+        request,
+        "studio_recite",
+        user_id=str((creator or {}).get("profile_id") or "local"),
+        max_requests=60,
+        window_seconds=60,
+        detail="Too many recitation requests. Please pause a few seconds and try again.",
+    )
     req = await parse_model_after_auth(request, SynthesizeRequest)
     return await _execute_recitation(req, request, is_sample=False, response=response, creator=creator)
 
@@ -3285,6 +3361,14 @@ async def api_sample(
     creator: Dict[str, Any] = Depends(_dep_require_studio_auth),
 ):
     """Sample Recitation (First 2 Lines / Opening Couplet) reading live from Paste Shayari."""
+    _enforce_route_rate_limit(
+        request,
+        "studio_sample",
+        user_id=str((creator or {}).get("profile_id") or "local"),
+        max_requests=60,
+        window_seconds=60,
+        detail="Too many sample preview requests. Please wait a moment.",
+    )
     req = await parse_model_after_auth(request, SynthesizeRequest)
     return await _execute_recitation(req, request, is_sample=True, response=response, creator=creator)
 
@@ -3331,6 +3415,14 @@ async def api_voice_preview_word(
     When literal_spelling=True (spelling comparison mode), preserves exact native-script spelling
     so the user can hear genuine pronunciation differences between competing spellings.
     """
+    _enforce_route_rate_limit(
+        request,
+        "voice_preview_word",
+        user_id=str((creator or {}).get("profile_id") or "local"),
+        max_requests=60,
+        window_seconds=60,
+        detail="Too many word preview requests. Please wait a moment.",
+    )
     req = await parse_model_after_auth(request, VoiceWordPreviewRequest)
     v_id = req.voice_id or req.voice or "hi-IN-MadhurNeural"
     extra_custom_voices = await asyncio.to_thread(_get_caller_custom_voices_sync, request, creator=creator)
@@ -3348,7 +3440,7 @@ async def api_voice_preview_word(
             apply_universal_crisp_warmth_dsp,
             synthesize_short_preview_with_fallback,
         )
-        from backend.emotion_engine import apply_emotion_dsp, compute_emotion_prosody, resolve_emotion_key
+        from backend.emotion_engine import compute_emotion_prosody
         from backend.pronunciation_engine import apply_pronunciation_rules
         from backend.services.r2_audio_cache import (
             build_audio_cache_key,
@@ -3357,7 +3449,6 @@ async def api_voice_preview_word(
         )
         from backend.services.r2_storage import is_r2_configured
         import base64
-        import hashlib
         import io
         import unicodedata
 
@@ -3924,7 +4015,6 @@ async def api_dictionary_listen(
     from backend.pronunciation_store import sync_store_if_stale
     from backend.services.auth_guard import is_owner_user
     from backend.services.dictionary_service import lookup_dictionary_word
-    from backend.services.rate_limit import check_ip_user_rate_limit
     from backend.services.rewrite_dictionary import lookup_rewrite_free
     from backend.services.r2_audio_cache import (
         build_audio_cache_key,
@@ -3962,19 +4052,14 @@ async def api_dictionary_listen(
         )
 
     caller_uid = await asyncio.to_thread(_resolve_caller_uid_sync, request, creator=creator)
-    allowed, retry_after = check_ip_user_rate_limit(
+    _enforce_route_rate_limit(
         request,
         "dictionary_listen",
         user_id=str((creator or {}).get("profile_id") or caller_uid or "local"),
         max_requests=30,
         window_seconds=60,
+        detail="Too many word audition requests. Please wait a moment.",
     )
-    if not allowed:
-        raise HTTPException(
-            status_code=429,
-            detail="Too many word audition requests. Please wait a moment.",
-            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
-        )
 
     try:
         synced_lex_hash = await asyncio.to_thread(

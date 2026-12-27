@@ -560,6 +560,122 @@ class TestSeoLandingAndRouting(unittest.TestCase):
         self.assertIn('".mp4"', sw_text)
         self.assertNotIn("mehfil-promo-1x1.mp4", sw_text.split("_isNeverCachedPath", 1)[0])
 
+    def test_09_audit_remediation_h1_to_h8_security_privacy_cache_and_cold_start(self) -> None:
+        """H1-H8: Verify prod OpenAPI lock, route rate limits, DPDPA privacy, WCAG/footer, immutable ?v=, HSTS & zero cold PIL."""
+        from backend.services import rate_limit
+
+        # H1: /docs, /redoc, /openapi.json return 404 when production auth is enforced
+        prod_env = {
+            "VERCEL": "1",
+            "INSTAGRAM_APP_ID": "12345",
+            "INSTAGRAM_APP_SECRET": "a" * 32,
+            "OWNER_ALLOWED_INSTAGRAM_IDS": "mehfilvoicestudio",
+        }
+        with patch.dict(os.environ, prod_env, clear=False):
+            for doc_path in ("/docs", "/redoc", "/openapi.json"):
+                r_doc = self.client.get(doc_path)
+                self.assertEqual(r_doc.status_code, 404, f"{doc_path} leaked HTTP {r_doc.status_code} in production")
+            # Also verify cold-start FastAPI construction disables OpenAPI in production
+            prod_cold = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-c",
+                    (
+                        "import json, sys, main; "
+                        "loaded = [m for m in ('PIL', 'torch', 'numpy') if any(k == m or k.startswith(m + '.') for k in sys.modules)]; "
+                        "print(json.dumps({'docs_url': main.app.docs_url, 'openapi_url': main.app.openapi_url, 'heavy': loaded}))"
+                    ),
+                ],
+                cwd=str(ROOT_DIR),
+                env={**os.environ, **prod_env, "PYTHONUTF8": "1"},
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(prod_cold.returncode, 0, prod_cold.stderr)
+            cold_info = json.loads([ln for ln in prod_cold.stdout.splitlines() if ln.strip().startswith("{")][-1])
+            self.assertIsNone(cold_info["docs_url"])
+            self.assertIsNone(cold_info["openapi_url"])
+            # H5: PIL not imported at module cold start
+            self.assertNotIn("PIL", cold_info["heavy"])
+
+        # H2: Abuse rate limiting returns 429 + Retry-After on /api/transliterate & /api/synthesize
+        with rate_limit._SLIDING_LOCK:
+            saved_buckets = dict(rate_limit._SLIDING_BUCKETS)
+            rate_limit._SLIDING_BUCKETS.clear()
+        try:
+            with patch("backend.services.rate_limit.check_ip_user_rate_limit", return_value=(False, 17)):
+                r_tl = self.client.post("/api/transliterate", json={"script": "dil"})
+                self.assertEqual(r_tl.status_code, 429)
+                self.assertEqual(r_tl.headers.get("retry-after"), "17")
+                r_sy = self.client.post("/api/synthesize", json={"script": "dil", "voice": "hi-IN-MadhurNeural"})
+                self.assertEqual(r_sy.status_code, 429)
+                self.assertEqual(r_sy.headers.get("retry-after"), "17")
+                r_vp = self.client.post("/api/voice/preview-word", json={"word": "dil"})
+                self.assertEqual(r_vp.status_code, 429)
+                self.assertEqual(r_vp.headers.get("retry-after"), "17")
+        finally:
+            with rate_limit._SLIDING_LOCK:
+                rate_limit._SLIDING_BUCKETS.clear()
+                rate_limit._SLIDING_BUCKETS.update(saved_buckets)
+
+        # H3: Full India DPDPA + Vercel/R2/Google/Azure + CMP privacy policy, M4N15H pen name only
+        priv_html = self.client.get("/privacy-policy").text
+        for needle in (
+            "Right to Access",
+            "Right to Correction &amp; Erasure",
+            "Right to Withdraw Consent",
+            "Right to Grievance Redressal",
+            "Right to Nominate",
+            "Vercel",
+            "Cloudflare R2",
+            "Google",
+            "Microsoft Azure",
+            "M4N15H",
+            "Consent Management Platform",
+            "7 business days",
+            "Last Updated:",
+        ):
+            self.assertIn(needle, priv_html, f"Missing DPDPA/processor disclosure '{needle}' in /privacy-policy")
+        self.assertNotIn("googlesyndication.com", priv_html)
+
+        # H4 & H7: Studio legal footer + focus-visible + seo.css scroll-padding-top + dynamic promo duration 0:36
+        studio_html = self.client.get("/studio").text
+        studio_parsed = _parse_html(studio_html)
+        self.assertEqual(studio_parsed.dup_ids, [])
+        self.assertEqual(studio_parsed.media_missing_playsinline, [])
+        for legal_href in ("/", "/guides", "/privacy-policy", "/terms", "/contact"):
+            self.assertIn(legal_href, studio_parsed.hrefs)
+        style_css = (ROOT_DIR / "static" / "style.css").read_text(encoding="utf-8")
+        self.assertIn(".pub-website-input:focus-visible", style_css)
+        seo_css = (ROOT_DIR / "static" / "seo.css").read_text(encoding="utf-8")
+        self.assertIn("scroll-padding-top:", seo_css)
+        home_html = self.client.get("/").text
+        self.assertNotIn("0:28", home_html)
+        self.assertNotIn("28 Seconds", home_html)
+        self.assertIn("36 Seconds", home_html)
+
+        # H6 & H8: Immutable ?v= static cache, media 24h cache, no-store on /sw.js & /api/*, A+ security headers
+        for req_path in ("/static/style.css?v=27.7", "/static/seo.css?v=3.1"):
+            r_imm = self.client.get(req_path)
+            self.assertEqual(r_imm.status_code, 200)
+            self.assertEqual(r_imm.headers.get("cache-control"), "public, max-age=31536000, immutable")
+
+        r_med = self.client.get("/static/media/mehfil-promo-1x1-poster.jpg")
+        self.assertEqual(r_med.status_code, 200)
+        self.assertEqual(r_med.headers.get("cache-control"), "public, max-age=86400, stale-while-revalidate=604800")
+
+        r_sw = self.client.get("/sw.js")
+        self.assertIn("no-store", (r_sw.headers.get("cache-control") or "").lower())
+
+        r_home = self.client.get("/")
+        self.assertEqual(r_home.headers.get("x-content-type-options"), "nosniff")
+        self.assertEqual(r_home.headers.get("referrer-policy"), "strict-origin-when-cross-origin")
+        self.assertEqual(r_home.headers.get("cross-origin-opener-policy"), "same-origin-allow-popups")
+        self.assertEqual(r_home.headers.get("permissions-policy"), "microphone=(self), camera=(), geolocation=()")
+        self.assertEqual(r_home.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains")
+
 
 if __name__ == "__main__":
     unittest.main()
