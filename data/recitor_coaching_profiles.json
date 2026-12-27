@@ -18,7 +18,8 @@
         "Halant schwa-drop on Persian/Urdu consonantal codas (वक़्त्, लफ़्ज़, ज़ख़्म, रुख़्सत)",
         "Preserve long aa/oo/ee vowels inside qaafiya syllables",
         "Ensure precise articulation of Urdu gutturals and nasals without over-exaggerating.",
-        "Emphasize precise articulation of Urdu loan words without over-softening native plosives."
+        "Emphasize precise articulation of Urdu loan words without over-softening native plosives.",
+        "Prioritize the distinction between 'क' and 'क़' in all classical Urdu vocabulary to maintain linguistic integrity."
       ],
       "waqfa_guidance": "560-720ms Misra pause; 1100-1320ms couplet pause; poise before final radif",
       "avoid_mistakes": [
@@ -107,7 +108,8 @@
         "Natural conversational scene painting with subtle dialogue warmth shifts",
         "Articulate consonant crispness leading to a poised pre-poem invitation",
         "Vary tempo dynamically to build suspense during narrative peaks.",
-        "Inject theatrical pauses and tonal shifts to heighten dramatic tension in narrative segments."
+        "Inject theatrical pauses and tonal shifts to heighten dramatic tension in narrative segments.",
+        "Incorporate rhythmic pauses before complex nouns to enhance the dramatic tension of the storytelling performance."
       ],
       "talaffuz_focus": [
         "Mixed everyday Hindustani register keeping essential ज़/फ़/ख़/क़ clarity",
