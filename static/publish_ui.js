@@ -2077,6 +2077,9 @@
       params.has("yt_error")
     ) {
       openPublishDialog();
+      if (window.history && typeof window.history.replaceState === "function") {
+        window.history.replaceState(null, "", "/studio");
+      }
     }
   }
 

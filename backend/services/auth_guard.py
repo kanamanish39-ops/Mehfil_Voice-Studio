@@ -69,21 +69,21 @@ def is_https_request(request: Request) -> bool:
 def sanitize_redirect_path(next_path: Optional[str]) -> str:
     """
     Strict internal redirect validator: permits ONLY relative single-slash
-    paths (`/studio`, `/?tab=1`), blocking `//evil.com`, schemes (`https:`,
-    `javascript:`), backslashes, and control characters.
+    paths (`/studio`, `/studio?tab=1`), blocking `//evil.com`, schemes (`https:`,
+    `javascript:`), backslashes, and control characters. Defaults to `/studio`.
     """
     raw = (next_path or "").strip()
     if not raw:
-        return "/"
+        return "/studio"
     if any(ch in raw for ch in ("\r", "\n", "\x00", "\\")):
-        return "/"
+        return "/studio"
     if not raw.startswith("/") or raw.startswith("//"):
-        return "/"
+        return "/studio"
     if _SCHEME_RE.match(raw):
-        return "/"
+        return "/studio"
     parsed = urlparse(raw)
     if parsed.scheme or parsed.netloc:
-        return "/"
+        return "/studio"
     return raw
 
 

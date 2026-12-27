@@ -1,18 +1,23 @@
-/* Mehfil Voice Studio — Lean Purana Kagaz Editorial & SEO Stylesheet */
+/* Mehfil Voice Studio — Exact Purana Kagaz Editorial & SEO Stylesheet */
 :root {
-  --seo-bg: #f6eedc;
-  --seo-surface: #faf1df;
-  --seo-panel: #fffdf8;
-  --seo-border: rgba(190, 151, 99, 0.72);
-  --seo-border-soft: rgba(190, 151, 99, 0.42);
-  --seo-text: #2b1b11;
-  --seo-muted: #785d46;
-  --seo-accent: #8b3a1a;
-  --seo-accent-dark: #6d260c;
-  --seo-accent-contrast: #fffdf8;
-  --seo-tint: rgba(139, 58, 26, 0.08);
-  --seo-font-ui: "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  --seo-font-display: "Playfair Display", "Noto Serif Devanagari", Georgia, serif;
+  --seo-bg: #EFE0C2;
+  --seo-surface: rgba(250, 241, 223, 0.92);
+  --seo-panel: rgba(252, 247, 236, 0.90);
+  --seo-panel-strong: rgba(255, 253, 249, 0.96);
+  --seo-border: rgba(196, 155, 100, 0.72);
+  --seo-border-soft: rgba(196, 155, 100, 0.48);
+  --seo-text: #2B1B11;
+  --seo-espresso: #4C3525;
+  --seo-muted: #785D46;
+  --seo-accent: #9A3412;
+  --seo-accent-dark: #6D260C;
+  --seo-accent-contrast: #FFFDF8;
+  --seo-ochre: #AE7228;
+  --seo-tint: rgba(154, 52, 18, 0.10);
+  --seo-font-ui: "Inter", "Noto Sans Devanagari", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --seo-font-display: "Playfair Display", "Tiro Devanagari Hindi", "Noto Serif Devanagari", Georgia, serif;
+  --seo-font-verse: "Tiro Devanagari Hindi", "Noto Serif Devanagari", Georgia, serif;
+  --seo-shadow: 0 8px 26px rgba(68, 40, 16, 0.08), inset 0 1px 0 rgba(255, 253, 246, 0.82);
 }
 
 *, *::before, *::after {
@@ -20,9 +25,11 @@
 }
 
 html {
-  background: var(--seo-bg);
+  background-color: var(--seo-bg);
   color: var(--seo-text);
   scroll-behavior: smooth;
+  max-width: 100%;
+  overflow-x: clip;
   -webkit-text-size-adjust: 100%;
   overscroll-behavior-y: contain;
 }
@@ -30,14 +37,38 @@ html {
 body {
   margin: 0;
   min-height: 100dvh;
-  background:
-    radial-gradient(circle at top right, rgba(174, 114, 40, 0.08), transparent 44%),
-    var(--seo-bg);
   color: var(--seo-text);
+  background-color: var(--seo-bg);
+  /* Exact Studio Hand-Painted Purana Kagaz Artwork (Botanical Vines, Haveli & Quill) */
+  background-image: url('/static/images/mehfil-parchment-bg.jpg');
+  background-image: image-set(
+    url('/static/images/mehfil-parchment-bg.webp') type('image/webp'),
+    url('/static/images/mehfil-parchment-bg.jpg') type('image/jpeg')
+  );
+  background-size: cover;
+  background-position: center center;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
   font-family: var(--seo-font-ui);
   line-height: 1.65;
   overflow-x: clip;
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Soft translucent veil over full canvas so fine floral artwork remains visible while body text stays >= 4.5:1 */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background: radial-gradient(circle at 50% 25%, rgba(252, 247, 236, 0.34), rgba(239, 224, 194, 0.56));
+}
+
+@media (pointer: coarse), (max-width: 900px) {
+  body {
+    background-attachment: scroll;
+  }
 }
 
 a {
@@ -56,12 +87,12 @@ a:hover {
   padding-inline: max(1rem, env(safe-area-inset-left, 0px)) max(1rem, env(safe-area-inset-right, 0px));
 }
 
-/* Header */
+/* Illuminated Studio Header Bar */
 .seo-header {
   position: sticky;
   top: 0;
   z-index: 20;
-  background: rgba(246, 238, 220, 0.94);
+  background: rgba(250, 241, 223, 0.88);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--seo-border-soft);
   padding-top: env(safe-area-inset-top, 0px);
@@ -85,8 +116,8 @@ a:hover {
 }
 
 .seo-logo {
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   border-radius: 999px;
   border: 1.5px solid var(--seo-border);
   object-fit: cover;
@@ -103,7 +134,7 @@ a:hover {
   font-family: var(--seo-font-display);
   font-style: italic;
   font-weight: 700;
-  font-size: clamp(1.05rem, 0.95rem + 0.6vw, 1.35rem);
+  font-size: clamp(1.05rem, 0.95rem + 0.6vw, 1.4rem);
   color: var(--seo-text);
 }
 
@@ -118,7 +149,7 @@ a:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem 1.1rem;
+  gap: 0.45rem 1.15rem;
 }
 
 .seo-nav-link {
@@ -154,10 +185,12 @@ a:hover {
   align-items: center;
   justify-content: center;
   min-height: 40px;
-  padding: 0.45rem 0.95rem;
+  padding: 0.45rem 1rem;
   border-radius: 0.75rem;
-  background: var(--seo-accent);
+  background: linear-gradient(180deg, #9A3412 0%, #7C2D12 100%);
   color: var(--seo-accent-contrast);
+  border: 1px solid #6D260C;
+  box-shadow: 0 3px 10px rgba(124, 45, 18, 0.24);
   font-size: 0.88rem;
   font-weight: 600;
   text-decoration: none;
@@ -165,18 +198,44 @@ a:hover {
 }
 
 .seo-cta-nav:hover {
-  background: var(--seo-accent-dark);
+  background: linear-gradient(180deg, #B4431B 0%, #9A3412 100%);
   color: var(--seo-accent-contrast);
+}
+
+/* Delicate Mughal Hairline Divider matching /studio */
+.seo-ornate-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: var(--seo-ochre);
+  font-size: 0.85rem;
+  margin-block: 0.25rem;
+}
+
+.seo-ornate-divider::before,
+.seo-ornate-divider::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--seo-border), transparent);
 }
 
 /* Hero */
 .seo-hero {
-  padding-block: clamp(2.25rem, 5vw, 4rem) clamp(1.75rem, 4vw, 3rem);
-  border-bottom: 1px solid var(--seo-border-soft);
+  padding-block: clamp(2rem, 4.5vw, 3.6rem) clamp(1.5rem, 3.5vw, 2.5rem);
 }
 
 .seo-hero-compact {
-  padding-block: clamp(1.75rem, 3.5vw, 2.5rem);
+  padding-block: clamp(1.6rem, 3vw, 2.25rem);
+}
+
+.seo-hero-panel {
+  background: var(--seo-panel);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--seo-border);
+  border-radius: 1.15rem;
+  padding: clamp(1.4rem, 3.5vw, 2.4rem);
+  box-shadow: var(--seo-shadow);
 }
 
 .seo-hero-inner {
@@ -186,7 +245,7 @@ a:hover {
 .seo-hero-badge {
   display: inline-flex;
   align-items: center;
-  padding: 0.28rem 0.72rem;
+  padding: 0.28rem 0.78rem;
   border-radius: 999px;
   background: var(--seo-tint);
   border: 1px solid var(--seo-border-soft);
@@ -199,13 +258,13 @@ a:hover {
 h1, h2, h3 {
   font-family: var(--seo-font-display);
   color: var(--seo-text);
-  line-height: 1.2;
+  line-height: 1.22;
   text-wrap: balance;
   margin-top: 0;
 }
 
 h1 {
-  font-size: clamp(1.85rem, 1.35rem + 2.1vw, 3rem);
+  font-size: clamp(1.85rem, 1.35rem + 2.1vw, 2.95rem);
   margin-bottom: 0.9rem;
 }
 
@@ -215,7 +274,7 @@ h2 {
 }
 
 h3 {
-  font-size: 1.18rem;
+  font-size: 1.16rem;
   margin-bottom: 0.45rem;
 }
 
@@ -225,8 +284,8 @@ p {
 }
 
 .seo-hero-sub {
-  font-size: clamp(1rem, 0.94rem + 0.35vw, 1.15rem);
-  color: var(--seo-muted);
+  font-size: clamp(1rem, 0.94rem + 0.35vw, 1.14rem);
+  color: var(--seo-espresso);
   max-width: 66ch;
   margin-bottom: 1.4rem;
 }
@@ -253,20 +312,26 @@ p {
 }
 
 .seo-btn-primary {
-  background: var(--seo-accent);
+  background: linear-gradient(180deg, #9A3412 0%, #7C2D12 100%);
   color: var(--seo-accent-contrast);
-  border: 1px solid var(--seo-accent-dark);
+  border: 1px solid #6D260C;
+  box-shadow: 0 3px 12px rgba(124, 45, 18, 0.25);
 }
 
 .seo-btn-primary:hover {
-  background: var(--seo-accent-dark);
+  background: linear-gradient(180deg, #B4431B 0%, #9A3412 100%);
   color: var(--seo-accent-contrast);
 }
 
 .seo-btn-secondary {
-  background: var(--seo-panel);
+  background: var(--seo-panel-strong);
   color: var(--seo-text);
   border: 1px solid var(--seo-border);
+}
+
+.seo-btn-secondary:hover {
+  border-color: var(--seo-accent);
+  color: var(--seo-accent-dark);
 }
 
 .seo-proof-strip {
@@ -275,7 +340,7 @@ p {
   gap: 0.5rem 1.15rem;
   font-size: 0.84rem;
   font-weight: 600;
-  color: var(--seo-muted);
+  color: var(--seo-espresso);
 }
 
 .seo-proof-strip span::before {
@@ -283,23 +348,24 @@ p {
   color: var(--seo-accent);
 }
 
-/* Sections & Cards */
+/* Sections & Translucent Parchment Cards */
 .seo-section {
-  padding-block: clamp(2rem, 4vw, 3.25rem);
+  padding-block: clamp(1.75rem, 3.8vw, 3rem);
 }
 
 .seo-section-tinted {
-  background: rgba(250, 241, 223, 0.72);
+  background: rgba(250, 241, 223, 0.68);
+  backdrop-filter: blur(4px);
   border-block: 1px solid var(--seo-border-soft);
 }
 
 .seo-section-head {
   max-width: 64ch;
-  margin-bottom: 1.5rem;
+  margin-bottom: 1.4rem;
 }
 
 .seo-section-head p {
-  color: var(--seo-muted);
+  color: var(--seo-espresso);
 }
 
 .seo-story-grid {
@@ -316,18 +382,28 @@ p {
   }
 }
 
-.seo-founder-card {
+.seo-story-copy {
   background: var(--seo-panel);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--seo-border-soft);
+  border-radius: 1rem;
+  padding: clamp(1.2rem, 2.5vw, 1.75rem);
+  box-shadow: var(--seo-shadow);
+}
+
+.seo-founder-card {
+  background: var(--seo-panel-strong);
+  backdrop-filter: blur(6px);
   border: 1px solid var(--seo-border);
   border-left: 4px solid var(--seo-accent);
   border-radius: 1rem;
   padding: clamp(1.25rem, 2.5vw, 1.85rem);
-  box-shadow: 0 8px 24px rgba(68, 40, 16, 0.06);
+  box-shadow: var(--seo-shadow);
 }
 
 .seo-founder-sig {
   margin-bottom: 0;
-  padding-top: 0.5rem;
+  padding-top: 0.6rem;
   border-top: 1px dashed var(--seo-border-soft);
   color: var(--seo-muted);
   font-size: 0.95rem;
@@ -335,26 +411,54 @@ p {
 
 .seo-pillars-grid,
 .seo-guides-grid,
-.seo-creators-grid {
+.seo-creators-grid,
+.seo-samples-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
   gap: 1rem;
 }
 
 .seo-card {
   background: var(--seo-panel);
-  border: 1px solid var(--seo-border-soft);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--seo-border);
   border-radius: 0.95rem;
   padding: 1.2rem;
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
+  box-shadow: var(--seo-shadow);
 }
 
 .seo-card p {
-  color: var(--seo-muted);
+  color: var(--seo-espresso);
   font-size: 0.95rem;
   margin-bottom: 0;
+}
+
+.seo-sample-card {
+  text-decoration: none;
+  color: var(--seo-text);
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.seo-sample-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--seo-accent);
+  color: var(--seo-text);
+}
+
+.seo-sample-verse {
+  font-family: var(--seo-font-verse);
+  font-size: 1rem;
+  line-height: 1.65;
+  color: var(--seo-text);
+  white-space: pre-line;
+  margin: 0.2rem 0 0.45rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 0.65rem;
+  background: rgba(246, 234, 212, 0.85);
+  border: 1px solid var(--seo-border-soft);
 }
 
 .seo-guide-card h2,
@@ -386,7 +490,7 @@ p {
 .seo-pill {
   display: inline-flex;
   align-items: center;
-  padding: 0.2rem 0.58rem;
+  padding: 0.2rem 0.6rem;
   border-radius: 999px;
   background: var(--seo-tint);
   border: 1px solid var(--seo-border-soft);
@@ -405,6 +509,7 @@ p {
   padding-top: 0.35rem;
   font-weight: 600;
   font-size: 0.9rem;
+  color: var(--seo-accent);
   text-decoration: none;
 }
 
@@ -414,6 +519,8 @@ p {
   border: 1px solid var(--seo-border);
   border-radius: 0.95rem;
   background: var(--seo-panel);
+  backdrop-filter: blur(6px);
+  box-shadow: var(--seo-shadow);
 }
 
 .seo-table {
@@ -431,7 +538,7 @@ p {
 }
 
 .seo-table th {
-  background: var(--seo-surface);
+  background: rgba(246, 234, 212, 0.92);
   font-weight: 700;
   color: var(--seo-text);
 }
@@ -449,9 +556,11 @@ p {
 
 .seo-faq-item {
   background: var(--seo-panel);
-  border: 1px solid var(--seo-border-soft);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--seo-border);
   border-radius: 0.85rem;
   padding: 0.95rem 1.15rem;
+  box-shadow: var(--seo-shadow);
 }
 
 .seo-faq-item summary {
@@ -465,14 +574,20 @@ p {
 .seo-faq-item p {
   margin-top: 0.65rem;
   margin-bottom: 0;
-  color: var(--seo-muted);
+  color: var(--seo-espresso);
   font-size: 0.95rem;
 }
 
 /* Article & Legal Pages */
 .seo-article-container,
 .seo-legal-doc {
-  max-width: 72ch;
+  max-width: 74ch;
+  background: var(--seo-panel);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--seo-border);
+  border-radius: 1.1rem;
+  padding: clamp(1.25rem, 3vw, 2.2rem);
+  box-shadow: var(--seo-shadow);
 }
 
 .seo-breadcrumb {
@@ -498,7 +613,7 @@ p {
 
 .seo-article-dek {
   font-size: 1.08rem;
-  color: var(--seo-muted);
+  color: var(--seo-espresso);
 }
 
 .seo-article-byline {
@@ -507,7 +622,7 @@ p {
 }
 
 .seo-toc {
-  background: var(--seo-surface);
+  background: rgba(246, 234, 212, 0.82);
   border: 1px solid var(--seo-border-soft);
   border-radius: 0.85rem;
   padding: 1rem 1.25rem;
@@ -544,14 +659,15 @@ p {
 
 .seo-article-body code,
 .seo-legal-doc code {
-  background: var(--seo-surface);
+  background: rgba(246, 234, 212, 0.9);
+  border: 1px solid var(--seo-border-soft);
   padding: 0.1rem 0.35rem;
   border-radius: 0.3rem;
   font-size: 0.9em;
 }
 
 .seo-article-cta {
-  background: var(--seo-panel);
+  background: rgba(246, 234, 212, 0.88);
   border: 1px solid var(--seo-border);
   border-radius: 1rem;
   padding: 1.4rem;
@@ -570,19 +686,28 @@ p {
 
 /* Closing CTA & Footer */
 .seo-closing-cta {
-  padding-block: clamp(2rem, 4vw, 3rem);
-  border-top: 1px solid var(--seo-border-soft);
+  padding-block: clamp(1.85rem, 4vw, 2.85rem);
+}
+
+.seo-closing-inner {
+  background: var(--seo-panel);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--seo-border);
+  border-radius: 1.1rem;
+  padding: clamp(1.4rem, 3vw, 2.2rem);
+  box-shadow: var(--seo-shadow);
   text-align: center;
 }
 
 .seo-closing-inner p {
-  color: var(--seo-muted);
+  color: var(--seo-espresso);
   margin-bottom: 1.15rem;
 }
 
 .seo-footer {
   border-top: 1px solid var(--seo-border);
-  background: var(--seo-surface);
+  background: rgba(250, 241, 223, 0.92);
+  backdrop-filter: blur(6px);
   padding-block: 1.75rem;
   font-size: 0.88rem;
   color: var(--seo-muted);

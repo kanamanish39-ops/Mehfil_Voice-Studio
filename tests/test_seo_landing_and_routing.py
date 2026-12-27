@@ -84,7 +84,7 @@ class TestSeoLandingAndRouting(unittest.TestCase):
 
     def test_01_public_routes_get_head_canonicals_jsonld_and_dom_hygiene(self) -> None:
         """S1-S4, S7, S9: GET/HEAD return 200 with nosniff, canonical, valid JSON-LD, 0 dup IDs, and 100% playsinline."""
-        from backend.seo_content import AUTHOR_PEN_NAME, HOMEPAGE_FAQS, SEO_GUIDES
+        from backend.seo_content import AUTHOR_PEN_NAME, HOMEPAGE_FAQS, get_seo_guides
 
         expected_canonicals = {
             "/": "https://mehfilvoicestudio.com/",
@@ -96,7 +96,7 @@ class TestSeoLandingAndRouting(unittest.TestCase):
             "/terms-of-service": "https://mehfilvoicestudio.com/terms",
             "/contact": "https://mehfilvoicestudio.com/contact",
         }
-        for guide in SEO_GUIDES:
+        for guide in get_seo_guides():
             slug = guide["slug"]
             expected_canonicals[f"/guides/{slug}"] = f"https://mehfilvoicestudio.com/guides/{slug}"
 
@@ -133,10 +133,10 @@ class TestSeoLandingAndRouting(unittest.TestCase):
 
     def test_02_zero_broken_internal_links_across_editorial_pages(self) -> None:
         """S9: Crawl every internal link across /, /guides, guides detail, and legal pages to confirm zero broken targets."""
-        from backend.seo_content import SEO_GUIDES
+        from backend.seo_content import get_seo_guides
 
         pages_to_crawl = ["/", "/guides", "/privacy-policy", "/terms", "/contact"] + [
-            f"/guides/{g['slug']}" for g in SEO_GUIDES
+            f"/guides/{g['slug']}" for g in get_seo_guides()
         ]
         checked_targets: set[str] = set()
         for page_route in pages_to_crawl:
@@ -217,8 +217,29 @@ class TestSeoLandingAndRouting(unittest.TestCase):
         self.assertIn("I didn't set out to build a software tool", home_html)
         self.assertIn("&mdash; M4N15H", home_html)
         self.assertIn("@mehfilvoicestudio", home_html)
+        self.assertIn("/static/seo.css", home_html)
+        self.assertIn("/studio?sample=nuqta-ghazal", home_html)
+        self.assertIn("/studio?sample=hinglish-couplet", home_html)
+        self.assertIn("/studio?sample=hindi-story", home_html)
 
-        from backend.seo_content import SEO_GUIDES
+        seo_css = (ROOT_DIR / "static" / "seo.css").read_text(encoding="utf-8")
+        self.assertIn("/static/images/mehfil-parchment-bg.webp", seo_css)
+        self.assertIn("/static/images/mehfil-parchment-bg.jpg", seo_css)
+        self.assertIn("rgba(252, 247, 236, 0.90)", seo_css)
+        self.assertRegex(seo_css, r"@media\s*\(pointer:\s*coarse\)[\s\S]*?background-attachment:\s*scroll")
+
+        app_js = (ROOT_DIR / "static" / "app.js").read_text(encoding="utf-8")
+        pub_js = (ROOT_DIR / "static" / "publish_ui.js").read_text(encoding="utf-8")
+        self.assertIn("MEHFIL_SAMPLE_PRESETS", app_js)
+        self.assertIn('replaceState(null, "", "/studio")', app_js)
+        self.assertIn('replaceState(null, "", "/studio")', pub_js)
+
+        from backend.seo_content import get_seo_guides
+        from backend.services.auth_guard import sanitize_redirect_path
+
+        self.assertEqual(sanitize_redirect_path(None), "/studio")
+        self.assertEqual(sanitize_redirect_path("//evil.example"), "/studio")
+        self.assertEqual(sanitize_redirect_path("https://evil.example"), "/studio")
 
         for method in ("get", "head"):
             for endpoint in ("/sitemap.xml", "/robots.txt", "/llms.txt", "/ads.txt"):
@@ -234,7 +255,7 @@ class TestSeoLandingAndRouting(unittest.TestCase):
         self.assertNotIn("/privacy?", sitemap_xml)
         self.assertIn("Sitemap: https://mehfilvoicestudio.com/sitemap.xml", robots_txt)
         self.assertIn("Disallow: /api/", robots_txt)
-        for guide in SEO_GUIDES:
+        for guide in get_seo_guides():
             self.assertIn(guide["slug"], sitemap_xml)
             self.assertIn(guide["slug"], llms_txt)
             self.assertIn(guide["title"], llms_txt)
@@ -256,30 +277,59 @@ class TestSeoLandingAndRouting(unittest.TestCase):
             self.assertEqual(verify_ig_state_token(ig_tok)["next"], "/studio")
             self.assertEqual(verify_youtube_state_token(yt_tok)["next"], "/studio")
 
-    def test_05_guide_word_counts_and_lazy_badge_counter(self) -> None:
-        """S3, S9: Every guide has >= 850 words of original content and live rule badge degrades safely."""
-        from backend.seo_content import (
-            SEO_GUIDES,
-            get_floored_rule_badge_text,
-            get_guide_word_count,
-            get_verified_pronunciation_rule_count,
-        )
+    def test_05_guide_word_counts_file_driven_auto_upgrade_and_lazy_badge_counter(self) -> None:
+        """S3, S9: Every JSON guide has >= 900 words, dropping a new JSON file auto-wires everywhere, and badge degrades safely."""
+        import shutil
+        import tempfile
+        import backend.seo_content as seo_content
 
-        self.assertEqual(len(SEO_GUIDES), 5)
-        for guide in SEO_GUIDES:
-            wc = get_guide_word_count(guide)
-            self.assertGreaterEqual(wc, 850, f"Guide {guide['slug']} has only {wc} words (< 850)")
+        seo_content.clear_seo_guides_cache()
+        guides = seo_content.get_seo_guides()
+        self.assertEqual(len(guides), 2)
+        for guide in guides:
+            wc = seo_content.get_guide_word_count(guide)
+            self.assertGreaterEqual(wc, 900, f"Guide {guide['slug']} has only {wc} words (< 900)")
 
-        get_verified_pronunciation_rule_count.cache_clear()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            for src_json in (ROOT_DIR / "data" / "seo_guides").glob("*.json"):
+                shutil.copy2(src_json, tmp_path / src_json.name)
+            dropped_slug = "test-izafat-auto-discovered-guide"
+            (tmp_path / "99-test-auto-guide.json").write_text(
+                json.dumps({
+                    "slug": dropped_slug,
+                    "title": "Auto Discovered Izafat & Poetry Cadence Test Guide",
+                    "short_title": "Auto Discovered Test Guide",
+                    "description": "Verifies dropping a standalone JSON guide automatically populates all endpoints.",
+                    "category": "Test Automation",
+                    "published_date": "2026-12-27",
+                    "updated_date": "2026-12-27",
+                    "sections": [{"id": "intro", "heading": "Auto Section", "html": "<p>Test body content.</p>"}],
+                }),
+                encoding="utf-8",
+            )
+            with patch.object(seo_content, "SEO_GUIDES_DIR", tmp_path):
+                seo_content.clear_seo_guides_cache()
+                try:
+                    self.assertEqual(len(seo_content.get_seo_guides()), 3)
+                    self.assertIn(dropped_slug, self.client.get("/").text)
+                    self.assertIn(dropped_slug, self.client.get("/guides").text)
+                    self.assertEqual(self.client.get(f"/guides/{dropped_slug}").status_code, 200)
+                    self.assertIn(dropped_slug, self.client.get("/sitemap.xml").text)
+                    self.assertIn(dropped_slug, self.client.get("/llms.txt").text)
+                finally:
+                    seo_content.clear_seo_guides_cache()
+
+        seo_content.get_verified_pronunciation_rule_count.cache_clear()
         try:
-            badge = get_floored_rule_badge_text()
+            badge = seo_content.get_floored_rule_badge_text()
             self.assertRegex(badge, r"^\d+\+ Verified Fixes$")
             with patch.object(Path, "read_text", side_effect=OSError("simulated read error")):
-                get_verified_pronunciation_rule_count.cache_clear()
-                fallback_badge = get_floored_rule_badge_text()
+                seo_content.get_verified_pronunciation_rule_count.cache_clear()
+                fallback_badge = seo_content.get_floored_rule_badge_text()
                 self.assertEqual(fallback_badge, "50+ Verified Fixes")
         finally:
-            get_verified_pronunciation_rule_count.cache_clear()
+            seo_content.get_verified_pronunciation_rule_count.cache_clear()
 
     def test_06_adsense_editorial_only_and_indexnow_security(self) -> None:
         """S4, S8, S9: AdSense stays strictly editorial-only; invalid IDs fail closed; IndexNow requires Owner + CSRF."""

@@ -19,6 +19,22 @@ saath chhootna to ek dastoor hai,
 par akele rehna kiska ghuroor hai?`
 };
 
+// Strict allowlist map for `/studio?sample=...` deep-links from `/` (never inject raw URL text)
+const MEHFIL_SAMPLE_PRESETS = Object.freeze({
+  "nuqta-ghazal": {
+    mode: "poem",
+    text: `ख़ामोशी में भी इक ग़ज़ल छिपी होती है,\nमगर दर्द-ए-दिल से शब-ए-ग़म सजी होती है।`,
+  },
+  "hinglish-couplet": {
+    mode: "poem",
+    text: `khamoshi mein bhi ek ghazal chhupi hoti hai,\nmagar dard-e-dil se shab-e-gham saji hoti hai...`,
+  },
+  "hindi-story": {
+    mode: "story",
+    text: `बारिश की उस शाम, खिड़की के पास रखी पुरानी किताब खुल गई...\n"कुछ कहानियाँ वक़्त के साथ और गहरी हो जाती हैं।"`,
+  },
+});
+
 const SEEDED_MEHFIL_DRAFTS = [
   {
     id: "seed-1",
@@ -1195,16 +1211,37 @@ document.addEventListener("DOMContentLoaded", () => {
   updateSoundscapeVolumeBadge();
   loadSavedUserPreferences();
   document.querySelectorAll('input[type="range"]').forEach((el) => syncSliderVisual(el));
-  let savedRawScript = null;
+  let appliedSamplePreset = false;
   try {
-    savedRawScript = localStorage.getItem("mehfil_raw_script");
+    const urlParams = new URLSearchParams(window.location.search);
+    const reqSample = String(urlParams.get("sample") || "").trim().toLowerCase();
+    if (reqSample && Object.prototype.hasOwnProperty.call(MEHFIL_SAMPLE_PRESETS, reqSample)) {
+      const preset = MEHFIL_SAMPLE_PRESETS[reqSample];
+      rawInput.value = preset.text;
+      saveRawScriptDraft(preset.text);
+      onRawScriptChanged(preset.text);
+      if (typeof setContentFormatMode === "function") {
+        setContentFormatMode(preset.mode, { persist: true });
+      }
+      appliedSamplePreset = true;
+      if (window.history && typeof window.history.replaceState === "function") {
+        window.history.replaceState(null, "", "/studio");
+      }
+    }
   } catch (e) {}
-  if (savedRawScript !== null && savedRawScript.trim()) {
-    rawInput.value = savedRawScript;
-    saveRawScriptDraft(savedRawScript);
-    onRawScriptChanged(savedRawScript);
-  } else {
-    loadSample('dard');
+
+  if (!appliedSamplePreset) {
+    let savedRawScript = null;
+    try {
+      savedRawScript = localStorage.getItem("mehfil_raw_script");
+    } catch (e) {}
+    if (savedRawScript !== null && savedRawScript.trim()) {
+      rawInput.value = savedRawScript;
+      saveRawScriptDraft(savedRawScript);
+      onRawScriptChanged(savedRawScript);
+    } else {
+      loadSample('dard');
+    }
   }
   initUiLanguage();
 });

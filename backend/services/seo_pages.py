@@ -29,10 +29,11 @@ from backend.seo_content import (
     LEGAL_EFFECTIVE_DATE,
     OWNER_IG_HANDLE,
     OWNER_IG_URL,
-    SEO_GUIDES,
+    SAMPLE_DEEP_LINK_CARDS,
     get_all_guides_with_meta,
     get_floored_rule_badge_text,
     get_guide_by_slug,
+    get_seo_guides,
     get_support_email,
 )
 
@@ -143,8 +144,8 @@ def _render_shell(
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/seo.css?v=1.0">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/seo.css?v=2.0">
   {json_ld_html}
 </head>
 <body>
@@ -215,29 +216,48 @@ def render_about_homepage_html() -> str:
         for item in HOMEPAGE_FAQS
     )
 
+    sample_cards_html = "\n".join(
+        f"""        <a href="/studio?sample={_h(card['key'])}" class="seo-card seo-sample-card">
+          <div class="seo-card-meta">
+            <span class="seo-pill">{_h(card['mode_label'])}</span>
+            <span class="seo-meta-muted">$0 Instant Studio Load</span>
+          </div>
+          <h3>{_h(card['title'])}</h3>
+          <p class="seo-sample-verse">{_h(card['preview'])}</p>
+          <span class="seo-read-more">{_h(card['cta'])}</span>
+        </a>"""
+        for card in SAMPLE_DEEP_LINK_CARDS
+    )
+
     body_html = f"""
     <!-- 1. Hero Section -->
     <section class="seo-hero">
-      <div class="seo-container seo-hero-inner">
-        <span class="seo-hero-badge">Voice to Verse (V2V) &middot; Free Web App &amp; Installable PWA</span>
-        <h1>Give Your Hindi, Urdu &amp; Hinglish Shayari the Voice It Deserves</h1>
-        <p class="seo-hero-sub">
-          Generic text-to-speech tools rush through couplets, flatten emotion, and mispronounce <em>nuqta</em> and <em>izafat</em>.
-          Mehfil Voice Studio is a literary voice studio built specifically for ghazals, nazms, spoken-word poetry, and audio
-          stories&mdash;complete with natural poetic pauses (<em>thehraav</em>), verified pronunciation rules, and instant MP3 &amp; Reel exports.
-        </p>
-        <div class="seo-hero-actions">
-          <a href="/studio" class="seo-btn-primary">Open Voice Studio &rarr;</a>
-          <a href="/guides" class="seo-btn-secondary">Read Pronunciation Guides</a>
-        </div>
-        <div class="seo-proof-strip" aria-label="Studio capabilities">
-          <span>{_h(rule_badge)}</span>
-          <span>4 Languages: Hindi &middot; Urdu &middot; Hinglish &middot; English</span>
-          <span>$0 Edge-TTS + Encrypted BYOK Studio AI</span>
-          <span>Cross-OS PWA &middot; Portrait &amp; Desktop</span>
+      <div class="seo-container">
+        <div class="seo-hero-panel">
+          <div class="seo-hero-inner">
+            <span class="seo-hero-badge">Voice to Verse (V2V) &middot; Free Web App &amp; Installable PWA</span>
+            <h1>Give Your Hindi, Urdu &amp; Hinglish Shayari the Voice It Deserves</h1>
+            <p class="seo-hero-sub">
+              Generic text-to-speech tools rush through couplets, flatten emotion, and mispronounce <em>nuqta</em> and <em>izafat</em>.
+              Mehfil Voice Studio is a literary voice studio built specifically for ghazals, nazms, spoken-word poetry, and audio
+              stories&mdash;complete with natural poetic pauses (<em>thehraav</em>), verified pronunciation rules, and instant MP3 &amp; Reel exports.
+            </p>
+            <div class="seo-hero-actions">
+              <a href="/studio" class="seo-btn-primary">Open Voice Studio &rarr;</a>
+              <a href="/guides" class="seo-btn-secondary">Read Pronunciation Guides</a>
+            </div>
+            <div class="seo-proof-strip" aria-label="Studio capabilities">
+              <span>{_h(rule_badge)}</span>
+              <span>4 Languages: Hindi &middot; Urdu &middot; Hinglish &middot; English</span>
+              <span>$0 Edge-TTS + Encrypted BYOK Studio AI</span>
+              <span>Cross-OS PWA &middot; Portrait &amp; Desktop</span>
+            </div>
+          </div>
         </div>
       </div>
     </section>
+
+    <div class="seo-container seo-ornate-divider" aria-hidden="true">&#10087;</div>
 
     <!-- 2. Why Mehfil Exists + 3. Verbatim Founder's Note -->
     <section class="seo-section">
@@ -273,6 +293,19 @@ def render_about_homepage_html() -> str:
             <span>Poet &amp; Creator, Mehfil Voice Studio (<a href="{_h(OWNER_IG_URL)}" rel="noopener noreferrer">{_h(OWNER_IG_HANDLE)}</a>)</span>
           </p>
         </aside>
+      </div>
+    </section>
+
+    <!-- Interactive "Try a Couplet in Studio" Deep-Link Strip ($0 Cost) -->
+    <section class="seo-section seo-section-tinted" id="try-couplet">
+      <div class="seo-container">
+        <div class="seo-section-head">
+          <h2>Try a Couplet in Studio</h2>
+          <p>Open any curated sample directly inside <a href="/studio">/studio</a>&mdash;automatically matched to Poem or Story cadence at $0 cost.</p>
+        </div>
+        <div class="seo-samples-grid">
+{sample_cards_html}
+        </div>
       </div>
     </section>
 
@@ -570,6 +603,20 @@ def render_guide_detail_html(slug: str) -> Optional[str]:
         for g in related
     )
 
+    related_section_html = ""
+    if related_html:
+        related_section_html = f"""
+    <section class="seo-section seo-section-tinted">
+      <div class="seo-container">
+        <div class="seo-section-head">
+          <h2>More from Mehfil Guides</h2>
+        </div>
+        <div class="seo-guides-grid">
+{related_html}
+        </div>
+      </div>
+    </section>"""
+
     body_html = f"""
     <article class="seo-article-page">
       <div class="seo-container seo-article-container">
@@ -607,18 +654,7 @@ def render_guide_detail_html(slug: str) -> Optional[str]:
           <a href="/studio" class="seo-btn-primary">Open Voice Studio &rarr;</a>
         </aside>
       </div>
-    </article>
-
-    <section class="seo-section seo-section-tinted">
-      <div class="seo-container">
-        <div class="seo-section-head">
-          <h2>More from Mehfil Guides</h2>
-        </div>
-        <div class="seo-guides-grid">
-{related_html}
-        </div>
-      </div>
-    </section>"""
+    </article>{related_section_html}"""
 
     schemas = [
         {
@@ -829,7 +865,7 @@ def get_public_sitemap_entries() -> List[Dict[str, str]]:
         {"loc": f"{base_url}/studio", "lastmod": LEGAL_EFFECTIVE_DATE, "changefreq": "weekly", "priority": "0.9"},
         {"loc": f"{base_url}/guides", "lastmod": LEGAL_EFFECTIVE_DATE, "changefreq": "weekly", "priority": "0.9"},
     ]
-    for g in SEO_GUIDES:
+    for g in get_seo_guides():
         entries.append(
             {
                 "loc": f"{base_url}/guides/{g['slug']}",
@@ -883,7 +919,7 @@ def build_llms_txt() -> str:
     base_url = get_public_base_url()
     guide_lines = "\n".join(
         f"- [{g['title']}]({base_url}/guides/{g['slug']}): {g['description']}"
-        for g in SEO_GUIDES
+        for g in get_seo_guides()
     )
     return (
         "# Mehfil Voice Studio\n\n"
