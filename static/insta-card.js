@@ -40,6 +40,11 @@
     isDirecting: false,
     isRenderingScene: false,
     directorRationale: "",
+    directorModel: "",
+    imageModel: "",
+    visualMedium: "",
+    diagnosticCode: "",
+    diagnosticHint: "",
     fallbackReason: "",
     templateSearchQuery: "minimalist warm parchment vintage poetry",
     canvaUrl: "https://www.canva.com/templates/?query=minimalist+warm+parchment+vintage+poetry",
@@ -174,10 +179,29 @@
     if (!dataUrl) return null;
     return new Promise((resolve) => {
       const img = new Image();
-      img.onload = () => resolve(img);
+      img.crossOrigin = "anonymous";
+      img.onload = async () => {
+        if (typeof img.decode === "function") {
+          try {
+            await img.decode();
+          } catch {}
+        }
+        resolve(img);
+      };
       img.onerror = () => resolve(null);
       img.src = dataUrl;
     });
+  }
+
+  function _formatModelShortName(modelId) {
+    const m = String(modelId || "").toLowerCase();
+    if (!m) return "";
+    if (m.includes("gemma-4")) return "Gemma 4";
+    if (m.includes("llama-4")) return "Llama 4 Scout";
+    if (m.includes("glm-4")) return "GLM-4.7";
+    if (m.includes("flux-2-klein")) return "FLUX.2 Klein 4B";
+    if (m.includes("flux-1-schnell")) return "FLUX.1 Schnell";
+    return m.split("/").pop() || m;
   }
 
   function _buildFontStack(script, sizePx, isDisplay) {
@@ -555,10 +579,17 @@
 
     const rationaleCard = _byId("instaRationaleCard");
     const rationaleTxt = _byId("instaRationaleText");
+    const craftBadge = _byId("instaCraftBadge");
     if (rationaleCard && rationaleTxt) {
       const showR = Boolean(state.directorRationale);
       rationaleCard.classList.toggle("hidden", !showR);
       rationaleTxt.textContent = state.directorRationale || "";
+    }
+    if (craftBadge) {
+      const parts = [_formatModelShortName(state.directorModel), _formatModelShortName(state.imageModel)].filter(Boolean);
+      const craftText = parts.length ? parts.join(" · ") : (state.visualMedium || "");
+      craftBadge.classList.toggle("hidden", !craftText);
+      craftBadge.textContent = craftText;
     }
 
     const fbBanner = _byId("instaFallbackReasonBanner");
@@ -566,7 +597,10 @@
       const showBanner = Boolean(state.fallbackReason);
       fbBanner.classList.toggle("hidden", !showBanner);
       if (showBanner) {
-        fbBanner.textContent = state.directorRationale || "Switched cleanly to $0 Photo & Canva/Adobe Express tools.";
+        fbBanner.textContent =
+          state.diagnosticHint ||
+          state.directorRationale ||
+          "Switched cleanly to $0 Photo & Canva/Adobe Express tools.";
       }
     }
 
@@ -632,7 +666,7 @@
     el.classList.toggle("is-error", Boolean(isError));
   }
 
-  async function _renderSceneByIndex(idx) {
+  async function _renderSceneByIndex(idx, referenceDataUrl) {
     const sc = state.scenes[idx];
     if (!sc || !sc.flux_prompt) return false;
     state.isRenderingScene = true;
@@ -641,6 +675,7 @@
     _setStageStatus(`Painting Slide ${idx + 1} backdrop...`, false);
     try {
       const ctx = _getLiveStudioContext();
+      const refUrl = idx > 0 ? String(referenceDataUrl || state.scenes[0]?.image_data_url || "") : "";
       const res = await fetch("/api/visuals/render-scene", {
         method: "POST",
         credentials: "same-origin",
@@ -653,6 +688,7 @@
           poem_text: ctx.poemText || DEFAULT_POEM,
           mode: ctx.mode,
           mood_hint: state.moodHint,
+          reference_image_data_url: refUrl,
         }),
       });
       const data = await res.json();
@@ -662,8 +698,10 @@
       }
       if (data.quota) state.quota = data.quota;
       if (data.fallback_mode) {
-        state.fallbackReason = String(data.fallback_reason || "daily_quota_exhausted");
-        state.directorRationale = String(data.director_rationale || "");
+        state.fallbackReason = String(data.fallback_reason || data.diagnostic_code || "daily_quota_exhausted_3036");
+        state.diagnosticCode = String(data.diagnostic_code || state.fallbackReason);
+        state.diagnosticHint = String(data.diagnostic_hint || data.director_rationale || "");
+        state.directorRationale = String(data.creative_rationale || data.director_rationale || state.diagnosticHint);
         if (data.template_search_query) {
           state.templateSearchQuery = data.template_search_query;
           state.canvaUrl = data.canva_url || state.canvaUrl;
@@ -671,17 +709,19 @@
         }
         state.activeTab = "fallback";
         _syncControlsUI();
-        _setStageStatus("Switched smoothly to free photo & Canva/Adobe Express tools.", false);
-        void _refreshCanvas();
+        _setStageStatus(state.diagnosticHint || "Switched cleanly to $0 Photo & Canva/Adobe Express tools.", false);
+        await _refreshCanvas();
         return false;
       }
       if (data.image_data_url) {
+        if (data.model) state.imageModel = String(data.model);
         sc.image_data_url = data.image_data_url;
         sc.loadedImage = await _decodeDataUrlImage(data.image_data_url);
         state.previewTransparent = false;
-        _setStageStatus(`Slide ${idx + 1} ready!`, false);
+        const modelLabel = _formatModelShortName(state.imageModel);
+        _setStageStatus(`Slide ${idx + 1} painted${modelLabel ? ` (${modelLabel})` : ""}!`, false);
         _syncControlsUI();
-        void _refreshCanvas();
+        await _refreshCanvas();
         return true;
       }
       return false;
@@ -740,7 +780,8 @@
       }
 
       if (data.quota) state.quota = data.quota;
-      if (data.dominant_palette) state.dominantPalette = data.dominant_palette;
+      const palette = data.global_palette || data.dominant_palette;
+      if (palette) state.dominantPalette = palette;
       if (data.recommended_frame && FRAME_OPTIONS.has(data.recommended_frame)) {
         state.frameStyle = data.recommended_frame;
       }
@@ -749,7 +790,11 @@
       }
       if (data.canva_url) state.canvaUrl = data.canva_url;
       if (data.adobe_express_url) state.adobeUrl = data.adobe_express_url;
-      state.directorRationale = String(data.director_rationale || "");
+      state.directorModel = String(data.director_model || "");
+      state.visualMedium = String(data.visual_medium || "");
+      state.diagnosticCode = String(data.diagnostic_code || "");
+      state.diagnosticHint = String(data.diagnostic_hint || "");
+      state.directorRationale = String(data.creative_rationale || data.director_rationale || "");
 
       const apiScenes = Array.isArray(data.scenes) ? data.scenes : [];
       if (apiScenes.length) {
@@ -766,21 +811,25 @@
       }
 
       if (data.fallback_mode) {
-        state.fallbackReason = String(data.fallback_reason || "unconfigured");
+        state.fallbackReason = String(data.fallback_reason || data.diagnostic_code || "unconfigured");
         state.activeTab = "fallback";
         state.previewTransparent = false;
         _syncControlsUI();
-        _setStageStatus("AI generator offline/capped — Dual Zero-Cost Fallback opened with your exact beats & Canva/Adobe Express links!", false);
-        void _refreshCanvas();
+        _setStageStatus(state.diagnosticHint || "Switched cleanly to $0 Photo & Canva/Adobe Express tools.", false);
+        await _refreshCanvas();
         return;
       }
 
       state.fallbackReason = "";
+      state.diagnosticCode = "ok";
+      state.diagnosticHint = "";
+      state.imageModel = "";
       state.configured = true;
       _syncControlsUI();
       if (goBtn) goBtn.textContent = "Painting Backdrop...";
       for (let i = 0; i < state.scenes.length; i++) {
-        const ok = await _renderSceneByIndex(i);
+        const refImg = i > 0 ? (state.scenes[0]?.image_data_url || "") : "";
+        const ok = await _renderSceneByIndex(i, refImg);
         if (!ok) break;
       }
     } catch (err) {

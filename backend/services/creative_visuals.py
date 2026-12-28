@@ -1,19 +1,20 @@
 """
 Mehfil Voice Studio — Quota-Guarded AI Literary Art Director & Dual Zero-Cost Fallback
 ========================================================================================
-Integrates Cloudflare Workers AI (`@cf/meta/llama-4-scout-17b-16e-instruct` +
-`@cf/black-forest-labs/flux-1-schnell`) for bespoke single Hero cards and
-2–3 slide Evolving Flow Carousels, while seamlessly falling back to zero-cost
-in-app photo finishing and curated Canva / Adobe Express free template handoffs.
+Integrates Cloudflare Workers AI (`@cf/google/gemma-4-26b-a4b-it` ->
+`@cf/meta/llama-4-scout-17b-16e-instruct` -> `@cf/zai-org/glm-4.7-flash` for Stage 1
+Literary Direction, and `@cf/black-forest-labs/flux-2-klein-4b` multipart/form-data ->
+`@cf/black-forest-labs/flux-1-schnell` JSON `{prompt, steps}` for Stage 2 Scene Painting).
 
-Strict serverless hygiene:
-- Zero heavy image/ML imports (pure `httpx` + stdlib JSON/re/hashlib).
+Strict serverless & security hygiene:
+- Zero heavy image/ML imports (pure `httpx` + stdlib JSON/re/asyncio).
 - Strict env validation (`^[a-fA-F0-9]{32}$` account ID) and zero secret leaks.
-- Thread-safe UTC-day global scene cap + per-IP daily caps (`6` guest, `15` user).
+- Thread-safe UTC-day global scene cap (`85`/day default) + per-IP caps (`6` guest, `15` user).
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -35,12 +36,22 @@ _log = logging.getLogger("mehfil.creative_visuals")
 CF_ACCOUNT_ID_RE = re.compile(r"^[a-fA-F0-9]{32}$")
 CF_MODEL_ID_RE = re.compile(r"^@cf/[a-zA-Z0-9._/-]{2,120}$")
 HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+DATA_IMAGE_RE = re.compile(r"^data:(image/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\r\n]+)$", re.IGNORECASE)
 
-DEFAULT_DIRECTOR_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct"
-DEFAULT_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell"
-DEFAULT_DAILY_SCENE_CAP = 140
+DEFAULT_DIRECTOR_MODEL = "@cf/google/gemma-4-26b-a4b-it"
+DIRECTOR_MODEL_CHAIN: Tuple[str, ...] = (
+    "@cf/google/gemma-4-26b-a4b-it",
+    "@cf/meta/llama-4-scout-17b-16e-instruct",
+    "@cf/zai-org/glm-4.7-flash",
+)
+
+DEFAULT_IMAGE_MODEL = "@cf/black-forest-labs/flux-2-klein-4b"
+FALLBACK_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell"
+
+DEFAULT_DAILY_SCENE_CAP = 85
 GUEST_DAILY_SCENE_CAP = 6
 USER_DAILY_SCENE_CAP = 15
+MAX_REF_IMAGE_BYTES = 4 * 1024 * 1024
 
 CANVA_TEMPLATES_BASE = "https://www.canva.com/templates/?query="
 ADOBE_EXPRESS_TEMPLATES_BASE = "https://new.express.adobe.com/search?q="
@@ -53,6 +64,7 @@ ASPECT_RATIO_DIMENSIONS: Dict[str, Tuple[int, int]] = {
 
 ALLOWED_FRAMES = ("mughal-filigree", "minimal-hairline", "art-deco-brass", "ink-wash")
 ALLOWED_TEXT_ZONES = ("center", "upper", "lower")
+PROMPT_SUFFIX_NO_TEXT = "zero text, no letters, no calligraphy, no watermark, unobstructed quiet negative space for typography"
 
 _QUOTA_LOCK = threading.Lock()
 _QUOTA_TMP_PATH = Path(os.environ.get("TMPDIR") or os.environ.get("TEMP") or "/tmp") / "mehfil_cf_visuals_quota.json"
@@ -108,7 +120,7 @@ def _utc_today_str() -> str:
 
 
 def _clean_env(name: str) -> str:
-    return str(os.environ.get(name) or "").strip()
+    return str(os.environ.get(name) or "").strip().strip('"').strip("'").strip()
 
 
 def get_cloudflare_account_id() -> str:
@@ -129,11 +141,28 @@ def get_director_model_id() -> str:
     return DEFAULT_DIRECTOR_MODEL
 
 
+def get_director_model_chain() -> List[str]:
+    primary = get_director_model_id()
+    chain = [primary]
+    for model_id in DIRECTOR_MODEL_CHAIN:
+        if model_id not in chain:
+            chain.append(model_id)
+    return chain
+
+
 def get_image_model_id() -> str:
     raw = _clean_env("CF_VISUAL_IMAGE_MODEL")
     if raw and CF_MODEL_ID_RE.match(raw):
         return raw
     return DEFAULT_IMAGE_MODEL
+
+
+def get_image_model_chain() -> List[str]:
+    primary = get_image_model_id()
+    chain = [primary]
+    if FALLBACK_IMAGE_MODEL not in chain:
+        chain.append(FALLBACK_IMAGE_MODEL)
+    return chain
 
 
 def get_daily_scene_cap() -> int:
@@ -165,10 +194,138 @@ def normalize_content_mode(value: Optional[str]) -> str:
 
 def sanitize_prompt_fragment(text: Optional[str], *, max_len: int = 240) -> str:
     raw = unicodedata.normalize("NFC", str(text or ""))
-    # Strip ASCII control characters & newlines from prompt nudges to avoid prompt injection formatting breaks
     cleaned = re.sub(r"[\x00-\x1f\x7f]+", " ", raw)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned[:max_len]
+
+
+def _scrub_cf_text(text: Any, *, max_len: int = 140) -> str:
+    scrubbed = redact_sensitive_text(str(text or ""))
+    for secret_val in (get_cloudflare_ai_token(), get_cloudflare_account_id()):
+        if secret_val and len(secret_val) >= 6:
+            scrubbed = scrubbed.replace(secret_val, "[REDACTED]")
+    scrubbed = re.sub(r"\s+", " ", scrubbed).strip()
+    return scrubbed[:max_len]
+
+
+def _extract_cf_error_meta(resp: Optional[httpx.Response]) -> Tuple[Optional[int], str]:
+    if resp is None:
+        return None, ""
+    try:
+        payload = resp.json()
+    except Exception:
+        return None, _scrub_cf_text(getattr(resp, "text", "") or "", max_len=120)
+
+    if not isinstance(payload, dict):
+        return None, ""
+    errors = payload.get("errors")
+    if isinstance(errors, list) and errors:
+        first = errors[0] if isinstance(errors[0], dict) else {}
+        raw_code = first.get("code")
+        cf_code: Optional[int] = None
+        if isinstance(raw_code, int) and not isinstance(raw_code, bool):
+            cf_code = raw_code
+        elif isinstance(raw_code, str) and raw_code.strip().isdigit():
+            cf_code = int(raw_code.strip())
+        msg = _scrub_cf_text(first.get("message") or "", max_len=120)
+        return cf_code, msg
+
+    msg = _scrub_cf_text(payload.get("error") or payload.get("message") or "", max_len=120)
+    return None, msg
+
+
+def classify_cloudflare_error(
+    status_code: int = 0,
+    resp: Optional[httpx.Response] = None,
+    *,
+    exc: Optional[BaseException] = None,
+) -> Tuple[str, str, Optional[int], bool]:
+    """
+    Classifies any failed Cloudflare Workers AI response or network exception into
+    a strict `(diagnostic_code, diagnostic_hint, cf_numeric_code, model_fallback_eligible)`
+    tuple with zero sensitive values.
+    """
+    if exc is not None:
+        if isinstance(exc, httpx.TimeoutException):
+            return (
+                "timeout",
+                "Cloudflare Workers AI timed out — your poem beats and $0 Photo / Canva / Adobe Express tools are ready.",
+                None,
+                True,
+            )
+        return (
+            "network_error",
+            "Network issue reaching Cloudflare Workers AI — switched cleanly to $0 Photo / Template fallback.",
+            None,
+            True,
+        )
+
+    cf_code, cf_msg = _extract_cf_error_meta(resp)
+    if status_code == 401:
+        return (
+            "invalid_token_401",
+            "Invalid Cloudflare API token (401) — verify CLOUDFLARE_AI_TOKEN in Vercel Production.",
+            cf_code,
+            False,
+        )
+    if status_code == 403:
+        if cf_code == 5016:
+            return (
+                "model_terms_5016",
+                "Cloudflare Workers AI model license/terms need one-time dashboard acceptance (5016).",
+                5016,
+                True,
+            )
+        if cf_code == 5035:
+            return (
+                "paid_plan_required_5035",
+                "Selected Workers AI model requires paid billing tier (5035); switched cleanly to fallback.",
+                5035,
+                True,
+            )
+        return (
+            "missing_permission_403",
+            "Token needs both Workers AI - Read and Workers AI - Edit permissions (403).",
+            cf_code,
+            True,
+        )
+    if status_code == 400:
+        hint = f"Cloudflare AI rejected payload (400{f' / {cf_code}' if cf_code else ''}): {cf_msg or 'check model schema'}"
+        return ("bad_request_400", hint[:180], cf_code, False)
+    if status_code == 404:
+        return (
+            "model_not_found_404",
+            f"Workers AI model endpoint unavailable (404{f' / {cf_code}' if cf_code else ''}).",
+            cf_code,
+            True,
+        )
+    if status_code == 429:
+        if cf_code == 3036:
+            return (
+                "daily_quota_exhausted_3036",
+                "Daily free 10,000-Neuron cap reached — resets 00:00 UTC (3036).",
+                3036,
+                False,
+            )
+        if cf_code == 3040:
+            return (
+                "capacity_busy_3040",
+                "Cloudflare GPU capacity is momentarily busy (3040) — continue with $0 Photo / Template fallback.",
+                3040,
+                False,
+            )
+        return (
+            "rate_limit_429",
+            "Cloudflare Workers AI rate limit reached (429) — try again shortly or use Photo / Template fallback.",
+            cf_code,
+            False,
+        )
+    return (
+        f"upstream_{status_code}" if status_code else "upstream_error",
+        f"Cloudflare Workers AI returned HTTP {status_code or 'error'}; switched smoothly to $0 Photo / Template fallback.",
+        cf_code,
+        status_code >= 500,
+    )
 
 
 def reset_visuals_quota_state_for_tests() -> None:
@@ -187,7 +344,6 @@ def reset_visuals_quota_state_for_tests() -> None:
 def _sync_quota_day_locked() -> None:
     today = _utc_today_str()
     if not _QUOTA_STATE["utc_date"]:
-        # Best-effort hydrate from /tmp across warm worker reloads if writable
         try:
             if _QUOTA_TMP_PATH.exists():
                 raw = json.loads(_QUOTA_TMP_PATH.read_text(encoding="utf-8"))
@@ -232,7 +388,7 @@ def peek_visuals_quota(client_ip: str, is_authenticated: bool) -> Dict[str, Any]
 
     exhausted_reason: Optional[str] = None
     if global_used >= global_cap:
-        exhausted_reason = "daily_quota_exhausted"
+        exhausted_reason = "daily_quota_exhausted_3036"
     elif caller_used >= caller_cap:
         exhausted_reason = "caller_daily_cap_reached"
 
@@ -265,9 +421,9 @@ def try_reserve_visuals_scene(client_ip: str, is_authenticated: bool) -> Tuple[b
                 "caller_used": caller_used,
                 "caller_cap": caller_cap,
                 "caller_remaining": max(0, caller_cap - caller_used),
-                "exhausted_reason": "daily_quota_exhausted",
+                "exhausted_reason": "daily_quota_exhausted_3036",
             }
-            return False, "daily_quota_exhausted", snap
+            return False, "daily_quota_exhausted_3036", snap
         if caller_used >= caller_cap:
             snap = {
                 "utc_date": _QUOTA_STATE["utc_date"],
@@ -330,7 +486,6 @@ def split_verbatim_beats(poem_text: str, slide_count: int) -> List[str]:
             return ["\n".join(first_lines[:4])]
         return ["\n".join(raw_lines[:6])]
 
-    # Carousel 2 or 3 beats
     if len(raw_lines) == 1:
         single = raw_lines[0]
         parts = [p.strip() for p in re.split(r"[।,|;!?]+", single) if p.strip()]
@@ -385,19 +540,24 @@ def build_fallback_payload(
     mood_hint: str,
     reason: str,
     quota_snapshot: Dict[str, Any],
+    diagnostic_code: Optional[str] = None,
+    diagnostic_hint: Optional[str] = None,
 ) -> Dict[str, Any]:
     beats = split_verbatim_beats(poem_text, slide_count)
     query = build_template_search_query(poem_text, mode=mode, mood_hint=mood_hint)
     canva_url, adobe_url = build_external_template_urls(query)
     zone = "center" if aspect_ratio == "9:16" else "lower"
 
-    rationale_by_reason = {
-        "unconfigured": "Studio AI backdrop generator is offline; your poem beats and free photo / Canva / Adobe Express tools are ready at $0.",
-        "daily_quota_exhausted": "Daily free AI scene pool reached capacity cleanly — continue free with your own photo or Canva & Adobe Express templates.",
+    default_hints = {
+        "unconfigured": "Set 32-hex CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_AI_TOKEN in Vercel Production and Redeploy.",
+        "daily_quota_exhausted_3036": "Daily free 10,000-Neuron cap reached — resets 00:00 UTC.",
         "caller_daily_cap_reached": "Your daily AI backdrop allowance is complete for today — use your own photo or free Canva & Adobe Express handoff.",
-        "upstream_rate_limit": "AI backdrop service is momentarily busy — continue right away with Upload Own Photo or free template handoff.",
-        "upstream_error": "AI backdrop generator took too long — your exact couplet beats and free photo / template tools are ready below.",
     }
+    diag_code = diagnostic_code or reason
+    diag_hint = diagnostic_hint or default_hints.get(
+        reason,
+        "Switched smoothly to $0 Photo Upload & Canva / Adobe Express free templates.",
+    )
 
     scenes = [
         {
@@ -406,7 +566,7 @@ def build_fallback_payload(
             "flux_prompt": "",
             "text_zone": zone,
             "suggested_tint": "sepia-parchment",
-            "art_rationale": "Upload a personal photograph or layer crisp transparent calligraphy on curated free templates.",
+            "art_rationale": diag_hint,
         }
         for idx, beat in enumerate(beats)
     ]
@@ -416,8 +576,16 @@ def build_fallback_payload(
         "fallback_mode": True,
         "fallback_provider": "photo_or_canva_adobe_express",
         "fallback_reason": reason,
-        "director_rationale": rationale_by_reason.get(reason, rationale_by_reason["unconfigured"]),
+        "diagnostic_code": diag_code,
+        "diagnostic_hint": diag_hint,
+        "director_rationale": diag_hint,
+        "creative_rationale": diag_hint,
         "dominant_palette": {
+            "bg_hex": "#2B1B11",
+            "accent_hex": "#D4A373",
+            "text_hex": "#F7EFE1",
+        },
+        "global_palette": {
             "bg_hex": "#2B1B11",
             "accent_hex": "#D4A373",
             "text_hex": "#F7EFE1",
@@ -442,8 +610,10 @@ def _strip_cliche_phrases(prompt: str, poem_text: str) -> str:
     return cleaned
 
 
-def _extract_json_object(raw_text: str) -> Optional[Dict[str, Any]]:
-    text = str(raw_text or "").strip()
+def _extract_json_object(raw_value: Any) -> Optional[Dict[str, Any]]:
+    if isinstance(raw_value, dict):
+        return raw_value
+    text = str(raw_value or "").strip()
     if not text:
         return None
     if text.startswith("```"):
@@ -479,34 +649,49 @@ def _sanitize_palette(raw_palette: Any) -> Dict[str, str]:
 
 
 def _sanitize_flux_prompt(raw_prompt: str, *, aspect_ratio: str, text_zone: str, poem_text: str) -> str:
-    base = sanitize_prompt_fragment(raw_prompt, max_len=520)
+    base = sanitize_prompt_fragment(raw_prompt, max_len=780)
     base = _strip_cliche_phrases(base, poem_text)
     if not base:
-        base = "Intimate warm sandstone veranda at dusk, brass tea cup shadow on worn table, soft golden amber rim light, shallow depth of field, analog 35mm film grain"
-    neg_space_hint = (
-        f"smooth unobstructed negative space in the {text_zone} third for typography, "
-        f"strictly no text, no letters, no calligraphy, no words, no watermark"
-    )
-    if "no text" not in base.lower():
-        base = f"{base}, {neg_space_hint}"
+        base = (
+            "Intimate sandstone veranda at dusk, carved wooden sill and warm brass cup shadow, "
+            "golden amber rim lighting on 50mm lens, handmade paper and 35mm analog grain texture"
+        )
+    base = re.sub(r"[\s,;]+$", "", base)
+    if "no text" not in base.lower() and "zero text" not in base.lower():
+        base = f"{base}, {PROMPT_SUFFIX_NO_TEXT}"
     if aspect_ratio == "9:16" and "vertical" not in base.lower():
-        base = f"{base}, vertical framing"
-    return base[:650]
+        base = f"{base}, tall vertical portrait composition"
+    if len(base) > 900:
+        # Ensure suffix survives length cap cleanly
+        budget = 900 - len(PROMPT_SUFFIX_NO_TEXT) - 2
+        trimmed = re.sub(r"[\s,;]+$", "", base[:max(80, budget)])
+        base = f"{trimmed}, {PROMPT_SUFFIX_NO_TEXT}"
+    return base[:900]
 
 
-def _extract_ai_text_response(payload: Any) -> str:
-    if isinstance(payload, dict):
-        res = payload.get("result")
-        if isinstance(res, dict):
-            if isinstance(res.get("response"), str):
-                return res["response"]
-            choices = res.get("choices")
-            if isinstance(choices, list) and choices:
-                msg = (choices[0] or {}).get("message") or {}
-                if isinstance(msg, dict) and isinstance(msg.get("content"), str):
-                    return msg["content"]
-        if isinstance(payload.get("response"), str):
-            return payload["response"]
+def _extract_ai_text_response(payload: Any) -> Any:
+    """
+    Supports both Cloudflare OpenAI chat-completion envelope
+    (`result.choices[0].message.content`, returned by Gemma 4) AND classic
+    Workers AI envelope (`result.response` string or pre-parsed dict).
+    """
+    if not isinstance(payload, dict):
+        return ""
+    res = payload.get("result")
+    if isinstance(res, dict):
+        choices = res.get("choices")
+        if isinstance(choices, list) and choices:
+            msg = (choices[0] or {}).get("message") or {}
+            if isinstance(msg, dict) and msg.get("content") is not None:
+                return msg["content"]
+        if res.get("response") is not None:
+            return res["response"]
+    if isinstance(payload.get("choices"), list) and payload["choices"]:
+        msg = (payload["choices"][0] or {}).get("message") or {}
+        if isinstance(msg, dict) and msg.get("content") is not None:
+            return msg["content"]
+    if payload.get("response") is not None:
+        return payload["response"]
     return ""
 
 
@@ -525,8 +710,10 @@ async def direct_visuals_with_workers_ai(
     is_authenticated: bool,
 ) -> Dict[str, Any]:
     """
-    Stage 1+2 Art Director: reasons about literary themes, voice persona, and
-    evolving visual narrative; falls back gracefully on any unconfigured/quota/error state.
+    Stage 1 Master Cinematographer & Literary Director:
+    Tries prioritized Cloudflare LLM chain (`gemma-4-26b-a4b-it` -> `llama-4-scout`
+    -> `glm-4.7-flash`), handles both OpenAI and classic Workers AI JSON envelopes,
+    and degrades cleanly with secret-free diagnostic codes.
     """
     clean_ratio = normalize_aspect_ratio(aspect_ratio)
     clean_mode = normalize_content_mode(mode)
@@ -542,6 +729,8 @@ async def direct_visuals_with_workers_ai(
             mode=clean_mode,
             mood_hint=clean_hint,
             reason="unconfigured",
+            diagnostic_code="unconfigured",
+            diagnostic_hint="Set 32-hex CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_AI_TOKEN in Vercel Production and Redeploy.",
             quota_snapshot=quota_snap,
         )
 
@@ -553,47 +742,55 @@ async def direct_visuals_with_workers_ai(
             mode=clean_mode,
             mood_hint=clean_hint,
             reason=str(quota_snap["exhausted_reason"]),
+            diagnostic_code=str(quota_snap["exhausted_reason"]),
             quota_snapshot=quota_snap,
         )
 
     verbatim_beats = split_verbatim_beats(poem_text, clean_slides)
     account_id = get_cloudflare_account_id()
     token = get_cloudflare_ai_token()
-    director_model = get_director_model_id()
+    model_chain = get_director_model_chain()
 
     system_prompt = (
-        "You are an acclaimed South Asian Literary Art Director crafting fine-art editorial backdrops for "
-        "Hindi, Urdu, Hinglish, and English shayari and prose. Respond ONLY with a valid JSON object matching this exact schema:\n"
+        "You are an acclaimed South Asian Master Cinematographer & Literary Art Director crafting bespoke imagery "
+        "for Hindi, Urdu, Hinglish, and English poetry and spoken prose. Deeply interpret the verse subtext, core "
+        "metaphor, sensory textures, spatial setting, cultural era, emotional arc, and reciter voice persona.\n"
+        "Respond ONLY with a valid JSON object matching this schema:\n"
         "{\n"
-        '  "director_rationale": "<1-2 concise insightful sentences explaining visual metaphor, time of day, and voice alignment>",\n'
-        '  "dominant_palette": {"bg_hex": "#RRGGBB", "accent_hex": "#RRGGBB", "text_hex": "#RRGGBB"},\n'
+        '  "creative_rationale": "<1-2 concise sentences explaining imagery metaphor, time of day, and voice harmony>",\n'
+        '  "visual_medium": "<e.g. 35mm Warm Editorial Photography / Mughal Wash Ink Study>",\n'
+        '  "global_palette": {"bg_hex": "#RRGGBB", "accent_hex": "#RRGGBB", "text_hex": "#RRGGBB"},\n'
         '  "recommended_frame": "mughal-filigree | minimal-hairline | art-deco-brass | ink-wash",\n'
-        '  "template_search_query": "<4-6 English words capturing the poem backdrop aesthetic>",\n'
-        '  "scenes": [\n'
-        '    {"scene_index": 1, "flux_prompt": "<50-75 word detailed painterly/35mm prompt with camera, light, texture, mood, and clear unobstructed negative space>", "text_zone": "center|upper|lower", "suggested_tint": "<short mood phrase>"}\n'
+        '  "template_search_query": "<4-6 crisp English keywords capturing the poem visual aesthetic>",\n'
+        + (
+            '  "continuity_bible": {"shared_world": "<consistent location/props>", "lighting_progression": "<dusk->amber->night>", "camera_progression": "<wide->close->detail>"},\n'
+            if clean_slides > 1
+            else ""
+        )
+        + '  "scenes": [\n'
+        '    {"scene_index": 1, "flux_prompt": "<5-part visual prompt: (1) symbolic subject/metaphor, (2) authentic cultural setting, (3) lighting temperature & lens focal length, (4) film grain/brush medium, (5) quiet negative space in text_zone; ZERO words/text>", "text_zone": "center|upper|lower", "suggested_tint": "<short mood>"}\n'
         "  ]\n"
         "}\n"
         "STRICT RULES:\n"
-        "1. NEVER default to lazy rain-on-window, generic clouds, sunny meadow, or neon clichés unless the verse explicitly evokes them. Use authentic concrete metaphors from the piece (courtyard twilight, worn notebook edge, brass chai glass, sandstone jharokha, railway dusk, desert caravanserai, warm candlelight).\n"
-        "2. NEVER include text, letters, signatures, logos, or calligraphy inside flux_prompt — leave clean negative space in text_zone for typography overlay.\n"
+        "1. FORBID generic lazy rain-on-window, sunny meadow, cloudy sky, or neon cyberpunk clichés unless literally named in the verse.\n"
+        "2. ZERO text, letters, calligraphy, signatures, or logos inside flux_prompt — keep unobstructed quiet negative space in text_zone.\n"
         f"3. Aspect ratio is {clean_ratio}. "
-        + ("Always set text_zone to 'center' so Instagram Reels overlays never cover top/bottom edges.\n" if clean_ratio == "9:16" else "")
-        + f"4. Produce exactly {clean_slides} scene(s). "
-        + ("When creating multiple slides, evolve ONE coherent story across slides by shifting lighting, angle, and proximity without random jarring changes.\n" if clean_slides > 1 else "")
-        + "5. Return valid JSON ONLY with no prose outside braces."
+        + ("Always set text_zone to 'center' for Instagram 9:16 safe margins.\n" if clean_ratio == "9:16" else "")
+        + f"4. Return exactly {clean_slides} scene(s). "
+        + ("Maintain ONE visual world evolving smoothly across Slide 1 -> Slide 2 -> Slide 3.\n" if clean_slides > 1 else "")
+        + "5. Output raw valid JSON ONLY."
     )
 
     user_prompt = (
         f"Format: {clean_mode} | Language: {sanitize_prompt_fragment(language, max_len=24)}\n"
-        f"Reciter Voice Persona: {sanitize_prompt_fragment(voice_name, max_len=64)} "
+        f"Voice Persona: {sanitize_prompt_fragment(voice_name, max_len=64)} "
         f"(Tone: {sanitize_prompt_fragment(voice_tone, max_len=64)}, Gender: {sanitize_prompt_fragment(voice_gender, max_len=24)})\n"
         f"Aspect Ratio: {clean_ratio} | Target Slides: {clean_slides}\n"
-        f"Optional Author Mood Nudge: {clean_hint or 'None'}\n\n"
-        "Original Literary Piece (preserve all emotion & cultural nuance):\n"
+        f"Author Visual Nudge: {clean_hint or 'None'}\n\n"
+        "Original Piece:\n"
         f"{unicodedata.normalize('NFC', str(poem_text or '')).strip()[:2000]}"
     )
 
-    url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{director_model}"
     headers = {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
@@ -603,49 +800,67 @@ async def direct_visuals_with_workers_ai(
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        "max_tokens": 900,
-        "temperature": 0.45,
+        "max_tokens": 950,
+        "temperature": 0.42,
     }
 
-    try:
-        async with httpx.AsyncClient(timeout=25.0, follow_redirects=False) as client:
-            resp = await client.post(url, headers=headers, json=body)
-        if resp.status_code == 429:
-            _log.warning("[CF-VISUALS] Director 429 rate-limited; returning dual fallback.")
-            return build_fallback_payload(
-                poem_text=poem_text,
-                slide_count=clean_slides,
-                aspect_ratio=clean_ratio,
-                mode=clean_mode,
-                mood_hint=clean_hint,
-                reason="upstream_rate_limit",
-                quota_snapshot=quota_snap,
-            )
-        if resp.status_code >= 400:
-            _log.warning("[CF-VISUALS] Director HTTP %s", resp.status_code)
-            return build_fallback_payload(
-                poem_text=poem_text,
-                slide_count=clean_slides,
-                aspect_ratio=clean_ratio,
-                mode=clean_mode,
-                mood_hint=clean_hint,
-                reason="upstream_error",
-                quota_snapshot=quota_snap,
-            )
-        payload = resp.json()
-    except Exception as exc:
-        _log.warning("[CF-VISUALS] Director request failed: %s", redact_sensitive_text(exc))
-        return build_fallback_payload(
-            poem_text=poem_text,
-            slide_count=clean_slides,
-            aspect_ratio=clean_ratio,
-            mode=clean_mode,
-            mood_hint=clean_hint,
-            reason="upstream_error",
-            quota_snapshot=quota_snap,
-        )
+    parsed: Optional[Dict[str, Any]] = None
+    used_director_model = model_chain[0]
+    last_diag_code = "upstream_error"
+    last_diag_hint = "Cloudflare Workers AI Director could not respond; switched to $0 fallback."
 
-    parsed = _extract_json_object(_extract_ai_text_response(payload))
+    async with httpx.AsyncClient(timeout=25.0, follow_redirects=False) as client:
+        for candidate_model in model_chain:
+            url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{candidate_model}"
+            retried_3040 = False
+            model_parsed: Optional[Dict[str, Any]] = None
+            stop_all = False
+            try_next_model = False
+
+            while True:
+                try:
+                    resp = await client.post(url, headers=headers, json=body)
+                except Exception as exc:
+                    last_diag_code, last_diag_hint, _, eligible = classify_cloudflare_error(exc=exc)
+                    _log.warning("[CF-VISUALS] Director %s exception (%s)", candidate_model, last_diag_code)
+                    try_next_model = eligible
+                    break
+
+                if resp.status_code < 400:
+                    try:
+                        payload = resp.json()
+                    except Exception:
+                        payload = {}
+                    raw_content = _extract_ai_text_response(payload)
+                    model_parsed = _extract_json_object(raw_content)
+                    if model_parsed:
+                        used_director_model = candidate_model
+                        parsed = model_parsed
+                        break
+                    last_diag_code = "invalid_json_output"
+                    last_diag_hint = f"{candidate_model} returned malformed JSON; trying fallback."
+                    try_next_model = True
+                    break
+
+                diag_code, diag_hint, cf_code, eligible = classify_cloudflare_error(resp.status_code, resp)
+                last_diag_code = diag_code
+                last_diag_hint = diag_hint
+                _log.warning("[CF-VISUALS] Director %s -> %s", candidate_model, diag_code)
+
+                if resp.status_code == 429 and cf_code == 3040 and not retried_3040:
+                    retried_3040 = True
+                    await asyncio.sleep(0.5)
+                    continue
+
+                if eligible:
+                    try_next_model = True
+                else:
+                    stop_all = True
+                break
+
+            if parsed is not None or stop_all or not try_next_model:
+                break
+
     if not parsed:
         return build_fallback_payload(
             poem_text=poem_text,
@@ -653,7 +868,9 @@ async def direct_visuals_with_workers_ai(
             aspect_ratio=clean_ratio,
             mode=clean_mode,
             mood_hint=clean_hint,
-            reason="upstream_error",
+            reason=last_diag_code,
+            diagnostic_code=last_diag_code,
+            diagnostic_hint=last_diag_hint,
             quota_snapshot=quota_snap,
         )
 
@@ -667,6 +884,14 @@ async def direct_visuals_with_workers_ai(
         query = build_template_search_query(poem_text, mode=clean_mode, mood_hint=clean_hint)
     canva_url, adobe_url = build_external_template_urls(query)
 
+    rationale = sanitize_prompt_fragment(
+        parsed.get("creative_rationale") or parsed.get("director_rationale"),
+        max_len=360,
+    ) or "Bespoke warm literary backdrop harmonizing with your reciter cadence and imagery."
+    visual_medium = sanitize_prompt_fragment(parsed.get("visual_medium"), max_len=90) or "35mm Warm Literary Still"
+    palette = _sanitize_palette(parsed.get("global_palette") or parsed.get("dominant_palette"))
+    continuity = parsed.get("continuity_bible") if isinstance(parsed.get("continuity_bible"), dict) else {}
+
     scenes: List[Dict[str, Any]] = []
     for idx, verbatim_line in enumerate(verbatim_beats):
         src = raw_scenes[idx] if idx < len(raw_scenes) and isinstance(raw_scenes[idx], dict) else {}
@@ -676,7 +901,7 @@ async def direct_visuals_with_workers_ai(
         scenes.append(
             {
                 "scene_index": idx + 1,
-                "poem_line": verbatim_line,  # Always preserve literal NFC poem text cleanly
+                "poem_line": verbatim_line,
                 "flux_prompt": _sanitize_flux_prompt(
                     str(src.get("flux_prompt") or ""),
                     aspect_ratio=clean_ratio,
@@ -685,7 +910,7 @@ async def direct_visuals_with_workers_ai(
                 ),
                 "text_zone": zone,
                 "suggested_tint": sanitize_prompt_fragment(src.get("suggested_tint"), max_len=60) or "warm-amber",
-                "art_rationale": sanitize_prompt_fragment(parsed.get("director_rationale"), max_len=280),
+                "art_rationale": rationale[:280],
             }
         )
 
@@ -694,9 +919,15 @@ async def direct_visuals_with_workers_ai(
         "fallback_mode": False,
         "fallback_provider": None,
         "fallback_reason": None,
-        "director_rationale": sanitize_prompt_fragment(parsed.get("director_rationale"), max_len=360)
-        or "Bespoke warm literary backdrop harmonizing with your reciter cadence and imagery.",
-        "dominant_palette": _sanitize_palette(parsed.get("dominant_palette")),
+        "diagnostic_code": "ok",
+        "diagnostic_hint": "",
+        "director_model": used_director_model,
+        "visual_medium": visual_medium,
+        "creative_rationale": rationale,
+        "director_rationale": rationale,
+        "continuity_bible": continuity,
+        "global_palette": palette,
+        "dominant_palette": palette,
         "recommended_frame": rec_frame,
         "aspect_ratio": clean_ratio,
         "template_search_query": query,
@@ -738,6 +969,30 @@ def _decode_flux_image_response(resp: httpx.Response) -> Optional[Tuple[bytes, s
     return None
 
 
+def decode_reference_image_bytes(data_url: Optional[str]) -> Optional[Tuple[bytes, str, str]]:
+    """
+    Validates & decodes optional `data:image/*;base64,...` reference art (`<= 4 MB`)
+    used as `input_image_0` when painting Slides 2–3 on FLUX.2 Klein 4B.
+    """
+    raw = str(data_url or "").strip()
+    if not raw:
+        return None
+    m = DATA_IMAGE_RE.match(raw)
+    if not m:
+        return None
+    mime = m.group(1).lower()
+    if mime == "image/jpg":
+        mime = "image/jpeg"
+    ext = "png" if mime == "image/png" else ("webp" if mime == "image/webp" else "jpg")
+    try:
+        decoded = base64.b64decode(m.group(2), validate=True)
+    except Exception:
+        return None
+    if not (256 <= len(decoded) <= MAX_REF_IMAGE_BYTES):
+        return None
+    return decoded, mime, f"ref_slide_1.{ext}"
+
+
 async def render_scene_with_workers_ai(
     *,
     flux_prompt: str,
@@ -748,11 +1003,14 @@ async def render_scene_with_workers_ai(
     mood_hint: str,
     client_ip: str,
     is_authenticated: bool,
+    reference_image_data_url: str = "",
 ) -> Dict[str, Any]:
     """
-    Stage 3 Renderer: renders ONE text-free FLUX backdrop per call with atomic
-    UTC daily cap & per-IP daily cap protection, automatically refunding &
-    degrading cleanly to `fallback_mode: true` on cap or upstream failures.
+    Stage 2 Scene Painter:
+      - Primary `@cf/black-forest-labs/flux-2-klein-4b`: strictly `multipart/form-data`
+        with `prompt`, `width`, `height`, and optional `input_image_0` (NO `steps`, NO gateway header).
+      - Fallback `@cf/black-forest-labs/flux-1-schnell`: strictly `application/json`
+        with ONLY `{ "prompt": ..., "steps": 4 }` (strictly omitting `width`/`height`/`seed`).
     """
     clean_ratio = normalize_aspect_ratio(aspect_ratio)
     clean_mode = normalize_content_mode(mode)
@@ -767,6 +1025,8 @@ async def render_scene_with_workers_ai(
             mode=clean_mode,
             mood_hint=clean_hint,
             reason="unconfigured",
+            diagnostic_code="unconfigured",
+            diagnostic_hint="Set 32-hex CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_AI_TOKEN in Vercel Production and Redeploy.",
             quota_snapshot=peek_visuals_quota(client_ip, is_authenticated),
         )
 
@@ -778,79 +1038,111 @@ async def render_scene_with_workers_ai(
             aspect_ratio=clean_ratio,
             mode=clean_mode,
             mood_hint=clean_hint,
-            reason=str(cap_reason or "daily_quota_exhausted"),
+            reason=str(cap_reason or "daily_quota_exhausted_3036"),
+            diagnostic_code=str(cap_reason or "daily_quota_exhausted_3036"),
             quota_snapshot=quota_snap,
         )
 
     account_id = get_cloudflare_account_id()
     token = get_cloudflare_ai_token()
-    image_model = get_image_model_id()
+    model_chain = get_image_model_chain()
     safe_prompt = _sanitize_flux_prompt(
         flux_prompt,
         aspect_ratio=clean_ratio,
         text_zone="center" if clean_ratio == "9:16" else "lower",
         poem_text=poem_text,
     )
+    ref_img = decode_reference_image_bytes(reference_image_data_url)
 
-    url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{image_model}"
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
-    }
-    payload = {
-        "prompt": safe_prompt,
-        "num_steps": 4,
-        "width": width,
-        "height": height,
-    }
+    img_res: Optional[Tuple[bytes, str]] = None
+    used_image_model = model_chain[0]
+    used_w, used_h = width, height
+    last_diag_code = "upstream_error"
+    last_diag_hint = "Cloudflare scene renderer unavailable; switched cleanly to $0 fallback."
 
-    try:
-        async with httpx.AsyncClient(timeout=35.0, follow_redirects=False) as client:
-            resp = await client.post(url, headers=headers, json=payload)
-        if resp.status_code == 429:
-            refund_visuals_scene(client_ip)
-            return build_fallback_payload(
-                poem_text=poem_text,
-                slide_count=1,
-                aspect_ratio=clean_ratio,
-                mode=clean_mode,
-                mood_hint=clean_hint,
-                reason="upstream_rate_limit",
-                quota_snapshot=peek_visuals_quota(client_ip, is_authenticated),
-            )
-        if resp.status_code >= 400:
-            refund_visuals_scene(client_ip)
-            return build_fallback_payload(
-                poem_text=poem_text,
-                slide_count=1,
-                aspect_ratio=clean_ratio,
-                mode=clean_mode,
-                mood_hint=clean_hint,
-                reason="upstream_error",
-                quota_snapshot=peek_visuals_quota(client_ip, is_authenticated),
-            )
-        img_res = _decode_flux_image_response(resp)
-        if not img_res:
-            refund_visuals_scene(client_ip)
-            return build_fallback_payload(
-                poem_text=poem_text,
-                slide_count=1,
-                aspect_ratio=clean_ratio,
-                mode=clean_mode,
-                mood_hint=clean_hint,
-                reason="upstream_error",
-                quota_snapshot=peek_visuals_quota(client_ip, is_authenticated),
-            )
-    except Exception as exc:
+    async with httpx.AsyncClient(timeout=38.0, follow_redirects=False) as client:
+        for candidate_model in model_chain:
+            url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{candidate_model}"
+            retried_3040 = False
+            stop_all = False
+            is_klein = "flux-2-klein" in candidate_model
+
+            while True:
+                try:
+                    if is_klein:
+                        # Klein 4B strictly uses multipart/form-data (`files=...`, no JSON Content-Type, no steps)
+                        multipart_fields: List[Tuple[str, Tuple[Optional[str], Any, Optional[str]]]] = [
+                            ("prompt", (None, safe_prompt, None)),
+                            ("width", (None, str(width), None)),
+                            ("height", (None, str(height), None)),
+                        ]
+                        if ref_img is not None:
+                            ref_bytes, ref_mime, ref_fname = ref_img
+                            multipart_fields.append(("input_image_0", (ref_fname, ref_bytes, ref_mime)))
+                        resp = await client.post(
+                            url,
+                            headers={"Authorization": f"Bearer {token}"},
+                            files=multipart_fields,
+                        )
+                    else:
+                        # flux-1-schnell strictly uses application/json with ONLY `prompt` + `steps`
+                        resp = await client.post(
+                            url,
+                            headers={
+                                "Authorization": f"Bearer {token}",
+                                "Content-Type": "application/json",
+                            },
+                            json={
+                                "prompt": safe_prompt,
+                                "steps": 4,
+                            },
+                        )
+                except Exception as exc:
+                    last_diag_code, last_diag_hint, _, eligible = classify_cloudflare_error(exc=exc)
+                    _log.warning("[CF-VISUALS] Render %s exception (%s)", candidate_model, last_diag_code)
+                    if not eligible:
+                        stop_all = True
+                    break
+
+                if resp.status_code < 400:
+                    decoded = _decode_flux_image_response(resp)
+                    if decoded:
+                        img_res = decoded
+                        used_image_model = candidate_model
+                        used_w, used_h = (width, height) if is_klein else (1024, 1024)
+                        break
+                    last_diag_code = "invalid_image_payload"
+                    last_diag_hint = f"{candidate_model} returned an unreadable image payload."
+                    break
+
+                diag_code, diag_hint, cf_code, eligible = classify_cloudflare_error(resp.status_code, resp)
+                last_diag_code = diag_code
+                last_diag_hint = diag_hint
+                _log.warning("[CF-VISUALS] Render %s -> %s", candidate_model, diag_code)
+
+                if resp.status_code == 429 and cf_code == 3040 and not retried_3040:
+                    retried_3040 = True
+                    await asyncio.sleep(0.5)
+                    continue
+
+                if not eligible:
+                    stop_all = True
+                break
+
+            if img_res is not None or stop_all:
+                break
+
+    if not img_res:
         refund_visuals_scene(client_ip)
-        _log.warning("[CF-VISUALS] Render request failed: %s", redact_sensitive_text(exc))
         return build_fallback_payload(
             poem_text=poem_text,
             slide_count=1,
             aspect_ratio=clean_ratio,
             mode=clean_mode,
             mood_hint=clean_hint,
-            reason="upstream_error",
+            reason=last_diag_code,
+            diagnostic_code=last_diag_code,
+            diagnostic_hint=last_diag_hint,
             quota_snapshot=peek_visuals_quota(client_ip, is_authenticated),
         )
 
@@ -859,11 +1151,91 @@ async def render_scene_with_workers_ai(
     return {
         "success": True,
         "fallback_mode": False,
+        "diagnostic_code": "ok",
+        "diagnostic_hint": "",
+        "model": used_image_model,
         "scene_index": max(1, min(3, int(scene_index or 1))),
         "aspect_ratio": clean_ratio,
-        "width": width,
-        "height": height,
+        "width": used_w,
+        "height": used_h,
         "mime": mime,
         "image_data_url": data_uri,
         "quota": quota_snap,
+    }
+
+
+def get_visuals_health_status(client_ip: str = "health", is_authenticated: bool = False) -> Dict[str, Any]:
+    """Returns secret-free Cloudflare Workers AI configuration + daily scene pool counts."""
+    snap = peek_visuals_quota(client_ip, is_authenticated)
+    acct_ok = bool(get_cloudflare_account_id())
+    tok_ok = bool(get_cloudflare_ai_token())
+    return {
+        "success": True,
+        "account_id_valid": acct_ok,
+        "ai_token_set": tok_ok,
+        "configured": bool(acct_ok and tok_ok),
+        "director_model": get_director_model_id(),
+        "director_fallback_chain": get_director_model_chain(),
+        "image_model": get_image_model_id(),
+        "image_fallback_model": FALLBACK_IMAGE_MODEL,
+        "daily_scenes_used": snap["global_used"],
+        "daily_scene_cap": snap["global_cap"],
+        "daily_scenes_remaining": snap["global_remaining"],
+        "utc_date": snap["utc_date"],
+    }
+
+
+async def probe_director_live() -> Dict[str, Any]:
+    """
+    Runs a tiny 16-token Gemma 4 check to verify live Cloudflare Workers AI
+    authentication, terms acceptance, and permissions with zero secret exposure.
+    """
+    account_id = get_cloudflare_account_id()
+    token = get_cloudflare_ai_token()
+    director_model = get_director_model_id()
+    if not account_id or not token:
+        return {
+            "probe_ok": False,
+            "status_code": 0,
+            "diagnostic_code": "unconfigured",
+            "diagnostic_hint": "Set 32-hex CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_AI_TOKEN in Vercel Production and Redeploy.",
+            "director_model": director_model,
+        }
+
+    url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{director_model}"
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    body = {
+        "messages": [{"role": "user", "content": "Reply with OK"}],
+        "max_tokens": 16,
+        "temperature": 0.0,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as client:
+            resp = await client.post(url, headers=headers, json=body)
+    except Exception as exc:
+        code, hint, _, _ = classify_cloudflare_error(exc=exc)
+        return {
+            "probe_ok": False,
+            "status_code": 0,
+            "diagnostic_code": code,
+            "diagnostic_hint": hint,
+            "director_model": director_model,
+        }
+
+    if resp.status_code < 400:
+        return {
+            "probe_ok": True,
+            "status_code": resp.status_code,
+            "diagnostic_code": "ok",
+            "diagnostic_hint": f"Cloudflare Workers AI live check succeeded on {director_model}.",
+            "director_model": director_model,
+        }
+
+    code, hint, _, _ = classify_cloudflare_error(resp.status_code, resp)
+    return {
+        "probe_ok": False,
+        "status_code": resp.status_code,
+        "diagnostic_code": code,
+        "diagnostic_hint": hint,
+        "director_model": director_model,
     }

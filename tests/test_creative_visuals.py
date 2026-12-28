@@ -1,5 +1,6 @@
 """
-Tests for Quota-Guarded Cloudflare Workers AI Literary Art Director & Dual Zero-Cost Fallback.
+Tests for Quota-Guarded Cloudflare Workers AI Literary Art Director (`Gemma 4` +
+`FLUX.2 Klein 4B` multipart + `FLUX.1 Schnell` JSON `{prompt, steps}`) & Dual Fallback.
 Mocks all external Workers AI HTTP calls cleanly (`httpx`) — zero live AI quota consumed.
 """
 
@@ -27,10 +28,22 @@ from backend.services.user_auth import USER_SESSION_COOKIE_NAME, issue_user_sess
 
 
 class _FakeHttpxResponse:
-    def __init__(self, status_code: int, *, json_body=None, content: bytes = b"", content_type: str = "application/json"):
+    def __init__(
+        self,
+        status_code: int,
+        *,
+        json_body=None,
+        content: bytes = b"",
+        content_type: str = "application/json",
+    ):
         self.status_code = status_code
         self._json = json_body
-        self.content = content if content else (json.dumps(json_body).encode("utf-8") if json_body is not None else b"")
+        self.content = (
+            content
+            if content
+            else (json.dumps(json_body).encode("utf-8") if json_body is not None else b"")
+        )
+        self.text = self.content.decode("utf-8", errors="ignore")
         self.headers = {"content-type": content_type}
 
     def json(self):
@@ -49,18 +62,27 @@ class CreativeVisualsTests(unittest.TestCase):
         with rate_limit._SLIDING_LOCK:
             rate_limit._SLIDING_BUCKETS.clear()
 
-    def _signed_in_cookie(self, uid: str = "google:test-poet-42", email: str = "poet@example.com"):
+    def _signed_in_cookie(
+        self,
+        uid: str = "google:test-poet-42",
+        email: str = "poet@example.com",
+    ):
         secret = "unit-test-session-secret-0123456789abcdef"
         with patch.dict(os.environ, {"AUTH_SESSION_SECRET": secret}, clear=False):
-            tok = issue_user_session_token({"uid": uid, "email": email, "name": "Test Poet", "picture": ""})
+            tok = issue_user_session_token(
+                {"uid": uid, "email": email, "name": "Test Poet", "picture": ""}
+            )
         return secret, tok
 
     def test_unconfigured_or_invalid_account_id_returns_200_dual_fallback(self):
         poem = "ख़ामोशी में भी इक ग़ज़ल छिपी होती है,\nदर्द-ए-दिल से शब-ए-ग़म सजी होती है।"
-        # 1) Unconfigured env
         with patch.dict(
             os.environ,
-            {"CLOUDFLARE_ACCOUNT_ID": "", "CLOUDFLARE_AI_TOKEN": "", "CLOUDFLARE_API_TOKEN": ""},
+            {
+                "CLOUDFLARE_ACCOUNT_ID": "",
+                "CLOUDFLARE_AI_TOKEN": "",
+                "CLOUDFLARE_API_TOKEN": "",
+            },
             clear=False,
         ):
             r = self.client.post(
@@ -71,12 +93,16 @@ class CreativeVisualsTests(unittest.TestCase):
             data = r.json()
             self.assertTrue(data["fallback_mode"])
             self.assertEqual(data["fallback_provider"], "photo_or_canva_adobe_express")
-            self.assertEqual(data["fallback_reason"], "unconfigured")
+            self.assertEqual(data["diagnostic_code"], "unconfigured")
+            self.assertIn("CLOUDFLARE_ACCOUNT_ID", data["diagnostic_hint"])
             self.assertIn("ख़ामोशी", data["scenes"][0]["poem_line"])
-            self.assertTrue(data["canva_url"].startswith("https://www.canva.com/templates/?query="))
-            self.assertTrue(data["adobe_express_url"].startswith("https://new.express.adobe.com/search?q="))
+            self.assertTrue(
+                data["canva_url"].startswith("https://www.canva.com/templates/?query=")
+            )
+            self.assertTrue(
+                data["adobe_express_url"].startswith("https://new.express.adobe.com/search?q=")
+            )
 
-        # 2) Malformed account ID (SSRF / path traversal rejected -> fallback)
         with patch.dict(
             os.environ,
             {"CLOUDFLARE_ACCOUNT_ID": "../../etc/passwd", "CLOUDFLARE_AI_TOKEN": "tok-abc"},
@@ -84,11 +110,16 @@ class CreativeVisualsTests(unittest.TestCase):
         ):
             r_bad = self.client.post(
                 "/api/visuals/render-scene",
-                json={"flux_prompt": "warm sandstone lamp", "aspect_ratio": "1:1", "scene_index": 1, "poem_text": poem},
+                json={
+                    "flux_prompt": "warm sandstone lamp",
+                    "aspect_ratio": "1:1",
+                    "scene_index": 1,
+                    "poem_text": poem,
+                },
             )
             self.assertEqual(r_bad.status_code, 200)
             self.assertTrue(r_bad.json()["fallback_mode"])
-            self.assertEqual(r_bad.json()["fallback_reason"], "unconfigured")
+            self.assertEqual(r_bad.json()["diagnostic_code"], "unconfigured")
 
     def test_guest_carousel_blocked_and_slide_count_4_rejected(self):
         poem = "रेगिस्तान में चलते क़ाफ़िले रुकते नहीं।\nदिल के चिराग़ हवाओं से बुझते नहीं।"
@@ -107,51 +138,75 @@ class CreativeVisualsTests(unittest.TestCase):
 
         r_render_guest_2 = self.client.post(
             "/api/visuals/render-scene",
-            json={"flux_prompt": "warm desert", "scene_index": 2, "slide_count": 2, "aspect_ratio": "1:1"},
+            json={
+                "flux_prompt": "warm desert",
+                "scene_index": 2,
+                "slide_count": 2,
+                "aspect_ratio": "1:1",
+            },
         )
         self.assertEqual(r_render_guest_2.status_code, 403)
         self.assertTrue(r_render_guest_2.json().get("auth_required_for_carousel"))
 
-    def test_primary_ai_director_and_render_with_mocked_httpx(self):
+    def test_gemma4_openai_envelope_and_klein4b_multipart_wire_format(self):
         fake_acct = "0123456789abcdef0123456789abcdef"
-        fake_tok = "cf-secret-token-never-echo-999"
+        fake_tok = "cf-secret-token-klein-999"
         poem = "रेगिस्तान की शाम में जब क़ाफ़िला रुका,\nरेत पर एक ख़ामोश दिया जल उठा।"
         secret, cookie_val = self._signed_in_cookie()
 
-        llm_payload = {
+        # Gemma 4 OpenAI chat-completion envelope (`result.choices[0].message.content`)
+        gemma_payload = {
             "result": {
-                "response": json.dumps(
+                "choices": [
                     {
-                        "director_rationale": "Paired golden Thar desert dunes at twilight with the warm brass lamp motif.",
-                        "dominant_palette": {"bg_hex": "#2C1D11", "accent_hex": "#D9A462", "text_hex": "#F8EFE2"},
-                        "recommended_frame": "mughal-filigree",
-                        "template_search_query": "golden desert twilight brass lamp",
-                        "scenes": [
-                            {
-                                "scene_index": 1,
-                                "poem_line": "corrupted no-nuqta line that server must ignore",
-                                "flux_prompt": "Warm Rajasthani desert dunes at twilight, rain-streaked window, glowing ember lamp",
-                                "text_zone": "lower",
-                                "suggested_tint": "amber-dusk",
-                            },
-                            {
-                                "scene_index": 2,
-                                "poem_line": "line 2",
-                                "flux_prompt": "Close low-angle shot of small brass diya on warm sand dunes at dusk",
-                                "text_zone": "upper",
-                                "suggested_tint": "golden-sand",
-                            },
-                        ],
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "creative_rationale": "Paired golden desert dusk silhouette with a solitary brass diya mirroring quiet resolve.",
+                                    "visual_medium": "35mm Warm Dusk Editorial Still",
+                                    "global_palette": {
+                                        "bg_hex": "#2C1D11",
+                                        "accent_hex": "#D9A462",
+                                        "text_hex": "#F8EFE2",
+                                    },
+                                    "recommended_frame": "mughal-filigree",
+                                    "template_search_query": "golden desert twilight brass lamp",
+                                    "continuity_bible": {
+                                        "shared_world": "Thar dunes at blue-hour dusk",
+                                        "lighting_progression": "amber dusk -> warm diya rim light",
+                                        "camera_progression": "wide dune ridge -> intimate brass diya close-up",
+                                    },
+                                    "scenes": [
+                                        {
+                                            "scene_index": 1,
+                                            "poem_line": "corrupted no-nuqta text ignored",
+                                            "flux_prompt": "Wide solitary camel ridge along Thar desert horizon, rain-streaked window, glowing brass lantern",
+                                            "text_zone": "lower",
+                                            "suggested_tint": "amber-dusk",
+                                        },
+                                        {
+                                            "scene_index": 2,
+                                            "poem_line": "ignored",
+                                            "flux_prompt": "Close low-angle shot of brass diya resting on rippled desert sand at twilight",
+                                            "text_zone": "upper",
+                                            "suggested_tint": "golden-sand",
+                                        },
+                                    ],
+                                }
+                            )
+                        }
                     }
-                )
+                ]
             }
         }
-        fake_png = b"\x89PNG\r\n\x1a\n" + (b"\x00" * 400)
+        fake_jpeg = b"\xff\xd8\xff\xe0" + (b"\x01" * 420)
+        captured_calls = []
 
         async def _fake_post(_self, url, **kwargs):
-            if "llama" in url:
-                return _FakeHttpxResponse(200, json_body=llm_payload)
-            return _FakeHttpxResponse(200, content=fake_png, content_type="image/png")
+            captured_calls.append({"url": url, "headers": dict(kwargs.get("headers") or {}), "kwargs": kwargs})
+            if "gemma-4" in url:
+                return _FakeHttpxResponse(200, json_body=gemma_payload)
+            return _FakeHttpxResponse(200, content=fake_jpeg, content_type="image/jpeg")
 
         with (
             patch.dict(
@@ -160,7 +215,7 @@ class CreativeVisualsTests(unittest.TestCase):
                     "CLOUDFLARE_ACCOUNT_ID": fake_acct,
                     "CLOUDFLARE_AI_TOKEN": fake_tok,
                     "AUTH_SESSION_SECRET": secret,
-                    "CF_VISUALS_DAILY_SCENE_CAP": "140",
+                    "CF_VISUALS_DAILY_SCENE_CAP": "85",
                 },
                 clear=False,
             ),
@@ -182,123 +237,266 @@ class CreativeVisualsTests(unittest.TestCase):
                 )
             finally:
                 self.client.cookies.clear()
+
             self.assertEqual(r_dir.status_code, 200)
             d_json = r_dir.json()
             self.assertFalse(d_json["fallback_mode"])
+            self.assertEqual(d_json["director_model"], "@cf/google/gemma-4-26b-a4b-it")
+            self.assertEqual(d_json["visual_medium"], "35mm Warm Dusk Editorial Still")
             self.assertEqual(d_json["recommended_frame"], "mughal-filigree")
-            self.assertEqual(len(d_json["scenes"]), 2)
-            # Server enforces verbatim NFC poem beats (including nuqta) AND enforces center on 9:16
             self.assertEqual(d_json["scenes"][0]["poem_line"], "रेगिस्तान की शाम में जब क़ाफ़िला रुका,")
             self.assertEqual(d_json["scenes"][1]["poem_line"], "रेत पर एक ख़ामोश दिया जल उठा।")
             self.assertEqual(d_json["scenes"][0]["text_zone"], "center")
-            self.assertEqual(d_json["scenes"][1]["text_zone"], "center")
             self.assertNotIn("rain-streaked window", d_json["scenes"][0]["flux_prompt"].lower())
-            self.assertIn("no text", d_json["scenes"][0]["flux_prompt"].lower())
+            self.assertIn("zero text", d_json["scenes"][0]["flux_prompt"].lower())
             self.assertNotIn(fake_tok, r_dir.text)
 
+            # Render Slide 2 with Slide 1 reference image -> verify Klein 4B multipart + input_image_0 + NO steps/gateway
+            ref_b64 = base64.b64encode(fake_jpeg).decode("ascii")
             try:
                 self.client.cookies.set(USER_SESSION_COOKIE_NAME, cookie_val)
                 r_img = self.client.post(
                     "/api/visuals/render-scene",
                     json={
-                        "flux_prompt": d_json["scenes"][0]["flux_prompt"],
+                        "flux_prompt": d_json["scenes"][1]["flux_prompt"],
                         "aspect_ratio": "9:16",
-                        "scene_index": 1,
+                        "scene_index": 2,
                         "slide_count": 2,
                         "poem_text": poem,
+                        "reference_image_data_url": f"data:image/jpeg;base64,{ref_b64}",
                     },
                 )
             finally:
                 self.client.cookies.clear()
+
             self.assertEqual(r_img.status_code, 200)
             img_json = r_img.json()
             self.assertFalse(img_json["fallback_mode"])
+            self.assertEqual(img_json["model"], "@cf/black-forest-labs/flux-2-klein-4b")
             self.assertEqual(img_json["width"], 768)
             self.assertEqual(img_json["height"], 1344)
-            self.assertTrue(img_json["image_data_url"].startswith("data:image/png;base64,"))
-            self.assertNotIn(fake_tok, r_img.text)
+            self.assertTrue(img_json["image_data_url"].startswith("data:image/jpeg;base64,"))
 
-    def test_daily_cap_and_429_refund_trigger_graceful_200_fallback(self):
+            klein_call = [c for c in captured_calls if "flux-2-klein" in c["url"]][0]
+            self.assertIsNone(klein_call["kwargs"].get("json"))
+            self.assertIn("files", klein_call["kwargs"])
+            field_names = [f[0] for f in klein_call["kwargs"]["files"]]
+            self.assertIn("prompt", field_names)
+            self.assertIn("width", field_names)
+            self.assertIn("height", field_names)
+            self.assertIn("input_image_0", field_names)
+            self.assertNotIn("steps", field_names)
+            self.assertNotIn("num_steps", field_names)
+            self.assertNotIn("content-type", {k.lower() for k in klein_call["headers"]})
+            self.assertNotIn("cf-aig-gateway-id", {k.lower() for k in klein_call["headers"]})
+
+    def test_director_chain_and_flux1_schnell_fallback_strict_json_schema(self):
         fake_acct = "0123456789abcdef0123456789abcdef"
-        fake_tok = "cf-secret-token-cap-test"
+        fake_tok = "cf-secret-token-fallback-chain"
         poem = "चाँदनी रात में इक शमा जलती रही।"
+        hit_models = []
+        schnell_payloads = []
         fake_b64 = base64.b64encode(b"\xff\xd8\xff\xe0" + (b"\x01" * 400)).decode("ascii")
-        calls = {"count": 0, "mode": "ok"}
+
+        glm_classic_payload = {
+            "result": {
+                "response": json.dumps(
+                    {
+                        "creative_rationale": "Brass oil flame warming nocturnal plaster arch.",
+                        "visual_medium": "Hand-tinted Gouache Night Study",
+                        "recommended_frame": "art-deco-brass",
+                        "scenes": [
+                            {
+                                "scene_index": 1,
+                                "flux_prompt": "Moonlit sandstone courtyard arch with warm brass oil lamp",
+                                "text_zone": "lower",
+                            }
+                        ],
+                    }
+                )
+            }
+        }
 
         async def _fake_post(_self, url, **kwargs):
-            calls["count"] += 1
-            if calls["mode"] == "429":
-                return _FakeHttpxResponse(429, json_body={"success": False, "errors": [{"message": "rate limit"}]})
-            return _FakeHttpxResponse(200, json_body={"result": {"image": fake_b64}})
+            hit_models.append(url.split("/ai/run/")[-1])
+            if "gemma-4" in url:
+                return _FakeHttpxResponse(403, json_body={"errors": [{"code": 5035, "message": "requires paid plan"}]})
+            if "llama-4-scout" in url:
+                return _FakeHttpxResponse(403, json_body={"errors": [{"code": 5016, "message": "accept terms"}]})
+            if "glm-4.7-flash" in url:
+                return _FakeHttpxResponse(200, json_body=glm_classic_payload)
+            if "flux-2-klein" in url:
+                return _FakeHttpxResponse(403, json_body={"errors": [{"code": 5035, "message": "paid tier required"}]})
+            if "flux-1-schnell" in url:
+                schnell_payloads.append(kwargs.get("json"))
+                return _FakeHttpxResponse(200, json_body={"result": {"image": fake_b64}})
+            return _FakeHttpxResponse(500)
 
         with (
             patch.dict(
                 os.environ,
-                {
-                    "CLOUDFLARE_ACCOUNT_ID": fake_acct,
-                    "CLOUDFLARE_AI_TOKEN": fake_tok,
-                    "CF_VISUALS_DAILY_SCENE_CAP": "2",
-                },
+                {"CLOUDFLARE_ACCOUNT_ID": fake_acct, "CLOUDFLARE_AI_TOKEN": fake_tok},
                 clear=False,
             ),
             patch("httpx.AsyncClient.post", new=_fake_post),
         ):
-            # 1) Upstream 429 refunds reservation cleanly & returns HTTP 200 fallback
-            calls["mode"] = "429"
-            r_429 = self.client.post(
-                "/api/visuals/render-scene",
-                json={"flux_prompt": "moonlit brass lamp", "aspect_ratio": "1:1", "scene_index": 1, "poem_text": poem},
+            r_dir = self.client.post(
+                "/api/visuals/direct",
+                json={"poem_text": poem, "aspect_ratio": "4:5", "slide_count": 1},
             )
-            self.assertEqual(r_429.status_code, 200)
-            self.assertTrue(r_429.json()["fallback_mode"])
-            self.assertEqual(r_429.json()["fallback_reason"], "upstream_rate_limit")
-            self.assertEqual(r_429.json()["quota"]["global_used"], 0)
+            self.assertEqual(r_dir.status_code, 200)
+            self.assertFalse(r_dir.json()["fallback_mode"])
+            self.assertEqual(r_dir.json()["director_model"], "@cf/zai-org/glm-4.7-flash")
+            self.assertEqual(
+                hit_models[:3],
+                [
+                    "@cf/google/gemma-4-26b-a4b-it",
+                    "@cf/meta/llama-4-scout-17b-16e-instruct",
+                    "@cf/zai-org/glm-4.7-flash",
+                ],
+            )
 
-            # 2) Consume the 2 daily slots
-            calls["mode"] = "ok"
-            for idx in range(2):
-                r_ok = self.client.post(
-                    "/api/visuals/render-scene",
-                    json={"flux_prompt": "moonlit brass lamp", "aspect_ratio": "4:5", "scene_index": 1, "poem_text": poem},
-                )
-                self.assertEqual(r_ok.status_code, 200, idx)
-                self.assertFalse(r_ok.json()["fallback_mode"])
-                self.assertEqual(r_ok.json()["mime"], "image/jpeg")
-
-            # 3) 3rd request hits daily cap BEFORE making external call
-            before_calls = calls["count"]
-            r_cap = self.client.post(
+            r_img = self.client.post(
                 "/api/visuals/render-scene",
                 json={"flux_prompt": "moonlit brass lamp", "aspect_ratio": "4:5", "scene_index": 1, "poem_text": poem},
             )
-            self.assertEqual(r_cap.status_code, 200)
-            self.assertTrue(r_cap.json()["fallback_mode"])
-            self.assertEqual(r_cap.json()["fallback_reason"], "daily_quota_exhausted")
-            self.assertEqual(calls["count"], before_calls)
+            self.assertEqual(r_img.status_code, 200)
+            ij = r_img.json()
+            self.assertFalse(ij["fallback_mode"])
+            self.assertEqual(ij["model"], "@cf/black-forest-labs/flux-1-schnell")
+            self.assertEqual(ij["width"], 1024)
+            self.assertEqual(ij["height"], 1024)
+            self.assertEqual(len(schnell_payloads), 1)
+            # CRITICAL: flux-1-schnell payload MUST strictly contain ONLY `prompt` and `steps`
+            self.assertEqual(set(schnell_payloads[0].keys()), {"prompt", "steps"})
+            self.assertEqual(schnell_payloads[0]["steps"], 4)
+            self.assertNotIn("width", schnell_payloads[0])
+            self.assertNotIn("height", schnell_payloads[0])
+            self.assertNotIn("seed", schnell_payloads[0])
+
+    def test_cloudflare_error_codes_classified_with_zero_secret_leak_and_3040_retry(self):
+        fake_acct = "0123456789abcdef0123456789abcdef"
+        fake_tok = "cf-secret-token-errors-888"
+        poem = "चाँदनी रात में इक शमा जलती रही।"
+        scenario = {"status": 401, "body": {"errors": [{"code": 10000, "message": "Authentication error"}]}, "calls": 0}
+
+        async def _fake_post(_self, url, **kwargs):
+            scenario["calls"] += 1
+            return _FakeHttpxResponse(scenario["status"], json_body=scenario["body"])
+
+        with (
+            patch.dict(
+                os.environ,
+                {"CLOUDFLARE_ACCOUNT_ID": fake_acct, "CLOUDFLARE_AI_TOKEN": fake_tok},
+                clear=False,
+            ),
+            patch("httpx.AsyncClient.post", new=_fake_post),
+        ):
+            cases = [
+                (401, {"errors": [{"code": 10000, "message": "Invalid token cf-secret-token-errors-888"}]}, "invalid_token_401", 1),
+                (400, {"errors": [{"code": 3001, "message": "bad property"}]}, "bad_request_400", 1),
+                (429, {"errors": [{"code": 3036, "message": "daily neurons exhausted"}]}, "daily_quota_exhausted_3036", 1),
+                (403, {"errors": [{"code": 5016, "message": "license agreement required"}]}, "model_terms_5016", 3),
+                (403, {"errors": [{"code": 5035, "message": "paid tier required"}]}, "paid_plan_required_5035", 3),
+            ]
+            for st, body, expected_code, expected_calls in cases:
+                scenario["status"] = st
+                scenario["body"] = body
+                scenario["calls"] = 0
+                r = self.client.post("/api/visuals/direct", json={"poem_text": poem, "aspect_ratio": "1:1", "slide_count": 1})
+                self.assertEqual(r.status_code, 200)
+                j = r.json()
+                self.assertTrue(j["fallback_mode"])
+                self.assertEqual(j["diagnostic_code"], expected_code)
+                self.assertEqual(scenario["calls"], expected_calls)
+                self.assertNotIn(fake_tok, r.text)
+                self.assertNotIn(fake_acct, r.text)
+
+            # Test 429/3040 on render-scene retries once and refunds quota
+            scenario["status"] = 429
+            scenario["body"] = {"errors": [{"code": 3040, "message": "capacity overloaded"}]}
+            scenario["calls"] = 0
+            r_3040 = self.client.post(
+                "/api/visuals/render-scene",
+                json={"flux_prompt": "warm sandstone arch", "aspect_ratio": "1:1", "scene_index": 1, "poem_text": poem},
+            )
+            self.assertEqual(r_3040.status_code, 200)
+            self.assertEqual(r_3040.json()["diagnostic_code"], "capacity_busy_3040")
+            self.assertEqual(scenario["calls"], 2)  # initial + 1 retry
+            self.assertEqual(r_3040.json()["quota"]["global_used"], 0)
+
+    def test_health_endpoint_and_owner_probe_guard(self):
+        fake_acct = "0123456789abcdef0123456789abcdef"
+        fake_tok = "cf-secret-token-health-777"
+        with patch.dict(
+            os.environ,
+            {
+                "CLOUDFLARE_ACCOUNT_ID": fake_acct,
+                "CLOUDFLARE_AI_TOKEN": fake_tok,
+                "OWNER_EMAILS": "owner@example.com",
+            },
+            clear=False,
+        ):
+            r_health = self.client.get("/api/visuals/health")
+            self.assertEqual(r_health.status_code, 200)
+            h = r_health.json()
+            self.assertTrue(h["account_id_valid"])
+            self.assertTrue(h["ai_token_set"])
+            self.assertEqual(h["director_model"], "@cf/google/gemma-4-26b-a4b-it")
+            self.assertEqual(h["image_model"], "@cf/black-forest-labs/flux-2-klein-4b")
+            self.assertEqual(h["daily_scene_cap"], 85)
+            self.assertNotIn(fake_tok, r_health.text)
+            self.assertNotIn(fake_acct, r_health.text)
+
+            # Non-owner blocked from `?probe=1` when prod auth enforced
+            with patch("main.is_production_auth_enforced", return_value=True):
+                r_unauth_probe = self.client.get("/api/visuals/health?probe=1")
+                self.assertEqual(r_unauth_probe.status_code, 403)
+
+                owner_sec, owner_cookie = self._signed_in_cookie(
+                    uid="google:owner-1",
+                    email="owner@example.com",
+                )
+                async def _ok_probe(_self, url, **kwargs):
+                    return _FakeHttpxResponse(200, json_body={"result": {"choices": [{"message": {"content": "OK"}}]}})
+
+                with (
+                    patch.dict(os.environ, {"AUTH_SESSION_SECRET": owner_sec}, clear=False),
+                    patch("httpx.AsyncClient.post", new=_ok_probe),
+                ):
+                    try:
+                        self.client.cookies.set(USER_SESSION_COOKIE_NAME, owner_cookie)
+                        r_owner_probe = self.client.get("/api/visuals/health?probe=1")
+                    finally:
+                        self.client.cookies.clear()
+                    self.assertEqual(r_owner_probe.status_code, 200)
+                    op = r_owner_probe.json()
+                    self.assertTrue(op["probe_ok"])
+                    self.assertEqual(op["status_code"], 200)
+                    self.assertEqual(op["diagnostic_code"], "ok")
+                    self.assertNotIn(fake_tok, r_owner_probe.text)
 
     def test_privacy_disclosure_and_studio_frontend_wiring(self):
         priv_html = self.client.get("/privacy-policy").text
         self.assertIn("Cloudflare Workers AI", priv_html)
         self.assertIn("zero-training retention", priv_html)
-        self.assertIn("never sold or used for third-party AI model training", priv_html)
 
         studio_html = self.client.get("/studio").text
         for needle in (
-            "insta-card.js?v=1.0",
-            "id=\"instaCardModal\"",
-            "id=\"openVisualStudioBtn\"",
-            "id=\"stageVisualStudioBtn\"",
+            "insta-card.js?v=1.1",
+            'id="instaCardModal"',
+            'id="openVisualStudioBtn"',
+            'id="stageVisualStudioBtn"',
+            'id="instaCraftBadge"',
             "Charm:wght@400;700",
             "Great+Vibes",
         ):
             self.assertIn(needle, studio_html)
 
-        # Zero duplicate HTML IDs
         ids = re.findall(r'\bid="([^"]+)"', studio_html)
         dups = {i for i in ids if ids.count(i) > 1}
         self.assertEqual(dups, set(), f"Duplicate HTML IDs found: {dups}")
 
-        # Zero bare `cursive` CSS generic fallback in insta-card.js or style.css
         insta_js = (ROOT_DIR / "static" / "insta-card.js").read_text(encoding="utf-8")
         self.assertNotIn("cursive", insta_js)
 

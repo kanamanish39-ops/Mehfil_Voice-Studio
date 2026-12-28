@@ -5246,6 +5246,42 @@ class SceneRenderRequest(BaseModel):
     poem_text: str = Field("", max_length=6000)
     mode: str = Field("poem", max_length=16)
     mood_hint: str = Field("", max_length=240)
+    reference_image_data_url: str = Field("", max_length=6000000)
+
+
+@app.get("/api/visuals/health")
+async def api_visuals_health(request: Request, probe: int = 0):
+    """Secret-free Cloudflare Workers AI readiness check; `?probe=1` runs 16-token Owner check."""
+    from backend.services.creative_visuals import get_visuals_health_status, probe_director_live
+    from backend.services.rate_limit import _hashed_client_ip
+
+    actor, _, caller_is_owner = await asyncio.to_thread(
+        _resolve_studio_actor_sync,
+        request,
+        allow_local_owner_fallback=not is_production_auth_enforced(),
+    )
+    _enforce_route_rate_limit(
+        request,
+        "visuals_health",
+        user_id=actor.user_id or None,
+        max_requests=20,
+        window_seconds=60,
+        detail="Too many visual health checks. Please wait a moment.",
+    )
+    client_ip = _hashed_client_ip(request)
+    status_payload = get_visuals_health_status(client_ip=client_ip, is_authenticated=bool(actor.is_authenticated))
+
+    if probe:
+        if not caller_is_owner:
+            raise HTTPException(
+                status_code=403,
+                detail="Live Cloudflare Workers AI probe (`?probe=1`) requires Owner access.",
+                headers=NO_STORE_HEADERS,
+            )
+        probe_res = await probe_director_live()
+        status_payload.update(probe_res)
+
+    return JSONResponse(status_payload, headers=NO_STORE_HEADERS)
 
 
 @app.get("/api/visuals/status")
@@ -5362,6 +5398,7 @@ async def api_visuals_render_scene(request: Request):
         mood_hint=req.mood_hint,
         client_ip=client_ip,
         is_authenticated=bool(actor.is_authenticated),
+        reference_image_data_url=req.reference_image_data_url,
     )
     return JSONResponse(result, headers=NO_STORE_HEADERS)
 
