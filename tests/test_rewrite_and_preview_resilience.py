@@ -215,11 +215,11 @@ vSel.value = 'hi-IN-MadhurNeural';
 vSel.options = [{ value: 'hi-IN-MadhurNeural', text: 'Madhur' }];
 
 const dictResponses = {
-  'जमाना|hindi': {
-    success: true, found: true, display_word: 'ज़माना', canonical: 'ज़माना',
-    meaning_cue: 'world / era', spoken_hi: 'ज़माना', spoken_ur: 'زَمَانَہ', spoken_en: 'za-maanaa',
+  'खामोशी|hindi': {
+    success: true, found: true, display_word: 'ख़ामोशी', canonical: 'ख़ामोशी',
+    meaning_cue: 'silence / hush', spoken_hi: 'ख़ा-मोशी', spoken_ur: 'خَاموشِی', spoken_en: 'khaa-mo-shee',
     source: 'r2_dict',
-    suggestions: [{ display_word: 'ज़माना', spoken_hi: 'ज़माना', spoken_ur: 'زَمَانَہ', spoken_en: 'za-maanaa', meaning: 'era', source: 'r2_dict' }],
+    suggestions: [{ display_word: 'ख़ामोशी', spoken_hi: 'ख़ा-मोशी', spoken_ur: 'خَاموشِی', spoken_en: 'khaa-mo-shee', meaning: 'silence', source: 'r2_dict' }],
   },
   'خاموشی|urdu': {
     success: true, found: true, display_word: 'خاموشی', canonical: 'خاموشی',
@@ -356,7 +356,7 @@ async function flushTimers() {
   const chipList = docStub.getElementById('rewriteChipList');
 
   const cases = [
-    { boxId: 'convertedHindiText', word: 'जमाना', expectedChip: 'ज़माना', btnId: 'scriptModeBtnHindi' },
+    { boxId: 'convertedHindiText', word: 'खामोशी', expectedChip: 'ख़ामोशी', btnId: 'scriptModeBtnHindi' },
     { boxId: 'convertedUrduText', word: 'خاموشی', expectedChip: 'خاموشی', btnId: 'scriptModeBtnUrdu' },
     { boxId: 'convertedHinglishText', word: 'pronunciation', expectedChip: 'pronunciation', btnId: 'scriptModeBtnHinglish' },
     { boxId: 'convertedHinglishText', word: 'khamoshi', expectedChip: 'khamoshi', btnId: 'scriptModeBtnHinglish' },

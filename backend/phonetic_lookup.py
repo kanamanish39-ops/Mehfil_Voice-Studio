@@ -116,9 +116,12 @@ def offline_rule_phoneticizer(word: str) -> Tuple[str, str]:
     else:
         dev = word.strip()
 
-    # Create rough IPA estimate from Devanagari
+    # Create accurate phonetic IPA estimate from Devanagari (atomic base + optional nuqta)
+    from backend.services.phonetic_guard import normalize_devanagari_for_tts
+    dev = normalize_devanagari_for_tts(dev)
     ipa_map = {
         'क़': 'q', 'ख़': 'x', 'ग़': 'ɣ', 'ज़': 'z', 'फ़': 'f', 'झ़': 'ʒ',
+        'ड़': 'ɽ', 'ढ़': 'ɽʱ',
         'क': 'k', 'ख': 'kʰ', 'ग': 'ɡ', 'घ': 'ɡʱ', 'ङ': 'ŋ',
         'च': 'tʃ', 'छ': 'tʃʰ', 'ज': 'dʒ', 'झ': 'dʒʱ', 'ञ': 'ɲ',
         'ट': 'ʈ', 'ठ': 'ʈʰ', 'ड': 'ɖ', 'ढ': 'ɖʱ', 'ण': 'ɳ',
@@ -126,21 +129,32 @@ def offline_rule_phoneticizer(word: str) -> Tuple[str, str]:
         'प': 'p', 'फ': 'pʰ', 'ब': 'b', 'भ': 'bʱ', 'म': 'm',
         'य': 'j', 'र': 'r', 'ल': 'l', 'व': 'ʋ',
         'श': 'ʃ', 'ष': 'ʂ', 'स': 's', 'ह': 'ɦ',
-        'ा': 'aː', 'ि': 'ɪ', 'ी': 'iː', 'ु': 'ʊ', 'ू': 'uː',
+        'ऋ': 'rɪ', 'ृ': 'rɪ',
+        'ा': 'ɑː', 'ि': 'ɪ', 'ी': 'iː', 'ु': 'ʊ', 'ू': 'uː',
         'े': 'eː', 'ै': 'ɛː', 'ो': 'oː', 'ौ': 'ɔː',
-        'आ': 'aː', 'इ': 'ɪ', 'ई': 'iː', 'उ': 'ʊ', 'ऊ': 'uː',
+        'आ': 'ɑː', 'इ': 'ɪ', 'ई': 'iː', 'उ': 'ʊ', 'ऊ': 'uː',
         'ए': 'eː', 'ऐ': 'ɛː', 'ओ': 'oː', 'औ': 'ɔː', 'अ': 'ə',
         'ँ': '̃', 'ं': '̃', 'ः': 'h'
     }
 
     ipa_chars = []
-    for ch in dev:
-        if ch in ipa_map:
-            ipa_chars.append(ipa_map[ch])
-        elif ch == '्':
+    idx = 0
+    n_dev = len(dev)
+    while idx < n_dev:
+        if idx + 1 < n_dev and dev[idx + 1] == '\u093c':
+            cluster = dev[idx:idx + 2]
+            idx += 2
+        else:
+            cluster = dev[idx]
+            idx += 1
+        if cluster in ipa_map:
+            ipa_chars.append(ipa_map[cluster])
+        elif cluster == '्':
+            pass
+        elif cluster == '\u093c':
             pass
         else:
-            ipa_chars.append(ch)
+            ipa_chars.append(cluster)
 
     derived_ipa = f"/{''.join(ipa_chars)}/"
     return derived_ipa, dev

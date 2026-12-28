@@ -32,6 +32,10 @@ from backend.pronunciation_engine import (
     normalize_indic_nfc,
     normalize_poem_overrides,
 )
+from backend.services.phonetic_guard import (
+    render_single_pass_ssml,
+    sanitize_engine_ipa,
+)
 from backend.services.security_logger import redact_sensitive_text
 
 _log = logging.getLogger("mehfil.pronunciation_store")
@@ -478,11 +482,11 @@ def save_store_entry(
                     ov_entries = {}
                     ov_doc["entries"] = ov_entries
                 lang_short = "ur" if loc == "ur-IN" else ("en" if loc == "en-IN" else "hi")
-                norm_ov_k = normalize_lookup_key(clean_word, lang_short) or key
+                norm_ov_k = key if lang_short == "hi" else (normalize_lookup_key(clean_word, lang_short) or key)
                 ov_key = f"{lang_short}:{norm_ov_k}"
                 legacy_key = f"{lang_short}|{norm_ov_k}"
                 prev_ov = ov_entries.get(ov_key) if isinstance(ov_entries.get(ov_key), dict) else (
-                    ov_entries.pop(legacy_key, {}) if isinstance(ov_entries.get(legacy_key), dict) else {}
+                    ov_entries.pop(legacy_key, {}) if (norm_ov_k == key and isinstance(ov_entries.get(legacy_key), dict)) else {}
                 )
                 merged_ov = dict(prev_ov)
                 eff_hi = normalize_nuqtas(_nfc(spoken_hi)) if _nfc(spoken_hi) else (clean_resp if loc == "hi-IN" else str(prev_ov.get("spoken_hi") or ""))
@@ -1081,26 +1085,19 @@ def _build_azure_ipa_ssml(plain_text: str, ipa_map: Dict[str, str]) -> str:
     """Wraps matched tokens in `<phoneme alphabet="ipa">` without double-escaping XML tags."""
     if not ipa_map:
         return xml_escape(plain_text)
-    ordered_phrases = sorted(ipa_map.keys(), key=len, reverse=True)
-    ssml_pat = re.compile(
-        rf"{_BOUNDARY_LEFT}({'|'.join(re.escape(p) for p in ordered_phrases)}){_BOUNDARY_RIGHT}"
+    clean_map: Dict[str, str] = {}
+    for phrase, raw_ipa in ipa_map.items():
+        clean_ph = sanitize_engine_ipa(raw_ipa, engine="azure-f0", allow_user_tilde=True)
+        if phrase and clean_ph:
+            clean_map[phrase] = clean_ph
+    return render_single_pass_ssml(
+        plain_text,
+        ipa_map=clean_map,
+        line_break_ms=0,
+        stanza_break_ms=0,
+        ellipsis_break_ms=0,
+        preserve_newlines=True,
     )
-    chunks: List[str] = []
-    cursor = 0
-    for m in ssml_pat.finditer(plain_text):
-        st, en = m.span()
-        phrase = m.group(1)
-        chunks.append(xml_escape(plain_text[cursor:st]))
-        ph_ipa = ipa_map.get(phrase, "")
-        if ph_ipa:
-            chunks.append(
-                f'<phoneme alphabet="ipa" ph="{xml_escape(ph_ipa, quote=True)}">{xml_escape(phrase)}</phoneme>'
-            )
-        else:
-            chunks.append(xml_escape(phrase))
-        cursor = en
-    chunks.append(xml_escape(plain_text[cursor:]))
-    return "".join(chunks)
 
 
 def apply_store_for_provider(
@@ -1147,9 +1144,10 @@ def apply_store_for_provider(
         loc_bucket_g = store_doc_g.get(loc) or {}
         ipa_allowed = (loc in ("hi-IN", "en-IN")) if is_google_prov else True
         if ipa_allowed:
+            target_eng = "google-chirp3-hd" if is_google_prov else "azure-f0"
             for po in normalize_poem_overrides(poem_overrides):
                 po_w = _nfc(po.get("word") or po.get("display_word") or "")
-                po_ipa = _sanitize_ipa(str(po.get("ipa") or ""))
+                po_ipa = sanitize_engine_ipa(_sanitize_ipa(str(po.get("ipa") or "")), engine=target_eng, allow_user_tilde=True)
                 if po_w and po_ipa and po_w not in ipa_by_phrase:
                     if re.search(rf"{_BOUNDARY_LEFT}{re.escape(po_w)}{_BOUNDARY_RIGHT}", clean_plain):
                         ipa_by_phrase[po_w] = po_ipa
@@ -1158,7 +1156,7 @@ def apply_store_for_provider(
                 if not isinstance(s_entry, dict):
                     continue
                 sw = _nfc(s_entry.get("word") or "")
-                s_ipa = _sanitize_ipa(str(s_entry.get("ipa") or ""))
+                s_ipa = sanitize_engine_ipa(_sanitize_ipa(str(s_entry.get("ipa") or "")), engine=target_eng, allow_user_tilde=True)
                 if sw and s_ipa and sw not in ipa_by_phrase:
                     if re.search(rf"{_BOUNDARY_LEFT}{re.escape(sw)}{_BOUNDARY_RIGHT}", clean_plain):
                         ipa_by_phrase[sw] = s_ipa
@@ -1167,7 +1165,7 @@ def apply_store_for_provider(
                 if not isinstance(lex_e, dict):
                     continue
                 lw = _nfc(lex_e.get("word") or lex_e.get("display_word") or lex_e.get("display") or lex_e.get("hindi") or lex_e.get("hinglish") or "")
-                l_ipa = _sanitize_ipa(str(lex_e.get("ipa") or ""))
+                l_ipa = sanitize_engine_ipa(_sanitize_ipa(str(lex_e.get("ipa") or "")), engine=target_eng, allow_user_tilde=True)
                 if lw and l_ipa and lw not in ipa_by_phrase:
                     if re.search(rf"{_BOUNDARY_LEFT}{re.escape(lw)}{_BOUNDARY_RIGHT}", clean_plain):
                         ipa_by_phrase[lw] = l_ipa

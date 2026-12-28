@@ -732,7 +732,7 @@ URDU_POETIC_DICTIONARY: dict[str, str] = {
     'नादाँ': 'ناداں', 'नादान': 'نادان',
     'मुश्ताक़': 'مشتاق', 'मुश्ताक': 'مشتاق',
     'बेज़ार': 'بیزار', 'बेजार': 'بیجار',
-    'माजरा': 'ماجرا', 'माज़रा': 'ماجرا',
+    'माजरा': 'ماجرا',
     'इलाही': 'الٰہی',
     'हुस्न': 'حسن',
     'जुनून': 'جنون',
@@ -901,7 +901,8 @@ D2U_BASE: dict[str, str] = {
     'प': 'پ', 'फ': 'پھ', 'ब': 'ب', 'भ': 'بھ', 'म': 'م',
     'य': 'ی', 'र': 'ر', 'ल': 'ل', 'व': 'و',
     'श': 'ش', 'ष': 'ش', 'स': 'س', 'ह': 'ہ',
-    'क़': 'ق', 'ख़': 'خ', 'ग़': 'غ', 'ज़': 'ز', 'ड़': 'ڑ', 'ढ़': 'ڑھ', 'फ़': 'ف',
+    'क़': 'ق', 'ख़': 'خ', 'ग़': 'غ', 'ज़': 'ز', 'ड़': 'ڑ', 'ढ़': 'ڑھ', 'फ़': 'ف', 'झ़': 'ژ',
+    'ऋ': 'ر', 'ृ': 'ر',
     'ा': 'ا', 'ि': '', 'ी': 'ی', 'ु': '', 'ू': 'و', 'ै': 'ی', 'ो': 'و', 'ौ': 'و',
     'अ': 'ا', 'आ': 'آ', 'इ': 'ا', 'ई': 'ای', 'उ': 'ا', 'ऊ': 'او', 'ए': 'اے', 'ऐ': 'اے', 'ओ': 'او', 'औ': 'او',
     'ं': 'ں', 'ँ': 'ں', '्': '', '।': '۔', '…': '...', '?': '؟', '!': '!'
@@ -955,6 +956,8 @@ def _devanagari_token_to_urdu(clean: str) -> str:
         ('ड़', 'ڑ'), ('ड\u093c', 'ڑ'),
         ('ढ़', 'ڑھ'), ('ढ\u093c', 'ڑھ'),
         ('फ़', 'ف'), ('फ\u093c', 'ف'),
+        ('झ़', 'ژ'), ('झ\u093c', 'ژ'),
+        ('ऋ', 'ر'), ('ृ', 'ر'),
     ):
         t = t.replace(k, v)
 
@@ -1089,7 +1092,7 @@ D2R_WORD_DICT: dict[str, str] = {
     'आसमान': 'aasmaan', 'ज़मीन': 'zameen', 'एहसास': 'ehsaas', 'एह्सास': 'ehsaas',
     'मोहताज': 'mohtaaj', 'मोहताज़': 'mohtaaj', 'मोह्ताज': 'mohtaaj', 'मोहताजी': 'mohtaajee',
     'नब्ज़': 'nabz', 'नब्ज': 'nabj', 'नब्ज़्': 'nabz',
-    'राख': 'raakh', 'छोड़': 'chhod', 'फिसल': 'fisal', 'फ़िसल': 'fisal',
+    'राख': 'raakh', 'छोड़': 'chhod', 'फिसल': 'phisal', 'फ़िसल': 'fisal',
     'रहम-ओ-करम': 'reham-o-karam', 'रहमो करम': 'reham-o-karam', 'रहम': 'reham', 'करम': 'karam',
     'मेहमान': 'mehmaan', 'मेह्मान': 'mehmaan', 'रहमत': 'rehmat', 'रेह्मत': 'rehmat',
     'सोहबत': 'sohbat', 'सोह्बत': 'sohbat', 'शहज़ादा': 'shehzaada', 'शेह्ज़ादा': 'shehzaada'
@@ -1103,7 +1106,8 @@ D2R_CONSONANTS: dict[str, str] = {
     'प': 'p', 'फ': 'ph', 'ब': 'b', 'भ': 'bh', 'म': 'm',
     'य': 'y', 'र': 'r', 'ल': 'l', 'व': 'v',
     'श': 'sh', 'ष': 'sh', 'स': 's', 'ह': 'h',
-    'क़': 'q', 'ख़': 'kh', 'ग़': 'gh', 'ज़': 'z', 'ड़': 'r', 'ढ़': 'rh', 'फ़': 'f'
+    'क़': 'q', 'ख़': 'kh', 'ग़': 'gh', 'ज़': 'z', 'ड़': 'r', 'ढ़': 'rh', 'फ़': 'f', 'झ़': 'zh',
+    'ज्ञ': 'gy', 'क्ष': 'ksh', 'त्र': 'tr', 'श्र': 'shr',
 }
 
 D2R_VOWELS: dict[str, str] = {
@@ -1125,7 +1129,8 @@ def devanagari_to_roman_hinglish(text: str) -> str:
     if not text:
         return text
 
-    text = normalize_nuqtas(text)
+    from backend.services.phonetic_guard import normalize_devanagari_for_tts
+    text = normalize_devanagari_for_tts(normalize_nuqtas(text))
     tokens = re.split(r'(\s+|[,\.।?!…۔،])', text)
     result = []
 
@@ -1170,41 +1175,57 @@ def devanagari_to_roman_hinglish(text: str) -> str:
             result.append('!')
             continue
 
-        # Transliterate character by character
-        t = clean
-        for k in ['क़', 'ख़', 'ग़', 'ज़', 'ड़', 'ढ़', 'फ़']:
-            t = t.replace(k, D2R_CONSONANTS[k])
+        # Transliterate using atomic Devanagari grapheme units ([base + optional U+093C] & core conjuncts)
+        # so nuqtas (ज़/फ़/क़/ख़/ग़/ड़/ढ़/झ़), medial halants, and schwa deletion stay intact.
+        t = normalize_devanagari_for_tts(clean)
+        units: list[str] = []
+        idx = 0
+        nt = len(t)
+        while idx < nt:
+            if t[idx:idx + 3] in ('ज्ञ', 'क्ष', 'त्र', 'श्र'):
+                units.append(t[idx:idx + 3])
+                idx += 3
+            elif idx + 1 < nt and t[idx + 1] == '\u093c':
+                units.append(t[idx:idx + 2])
+                idx += 2
+            elif t[idx] == '\u093c':
+                idx += 1
+            else:
+                units.append(t[idx])
+                idx += 1
 
-        chars = list(t)
-        n = len(chars)
+        n = len(units)
         word = []
         i = 0
         while i < n:
-            ch = chars[i]
+            ch = units[i]
             if ch in D2R_VOWELS:
                 word.append(D2R_VOWELS[ch])
                 i += 1
             elif ch in D2R_CONSONANTS:
                 c_str = D2R_CONSONANTS[ch]
                 if i + 1 < n:
-                    nxt = chars[i+1]
+                    nxt = units[i + 1]
                     if nxt in D2R_MATRAS:
                         word.append(c_str + D2R_MATRAS[nxt])
                         i += 2
                     elif nxt == '्':
                         word.append(c_str)
                         i += 2
-                    elif nxt in ['ं', 'ँ']:
+                    elif nxt in ('ं', 'ँ'):
                         word.append(c_str + 'an')
+                        i += 2
+                    elif nxt == 'ः':
+                        word.append(c_str + 'ah')
                         i += 2
                     elif nxt in D2R_CONSONANTS or nxt in D2R_VOWELS:
                         # Hindi medial schwa deletion before C+V syllables (e.g. लगता -> lagtaa, करता -> kartaa)
                         drop_schwa = (
                             i > 0
                             and nxt in D2R_CONSONANTS
-                            and chars[i - 1] != '्'
+                            and units[i - 1] != '्'
                             and i + 2 < n
-                            and chars[i + 2] in D2R_MATRAS
+                            and units[i + 2] in D2R_MATRAS
                         )
                         word.append(c_str if drop_schwa else (c_str + 'a'))
                         i += 1
@@ -1217,8 +1238,13 @@ def devanagari_to_roman_hinglish(text: str) -> str:
             elif ch in D2R_MATRAS:
                 word.append(D2R_MATRAS[ch])
                 i += 1
-            elif ch in ['ं', 'ँ']:
+            elif ch in ('ं', 'ँ'):
                 word.append('n')
+                i += 1
+            elif ch == 'ः':
+                word.append('h')
+                i += 1
+            elif ch == '्':
                 i += 1
             else:
                 word.append(ch)
@@ -1274,12 +1300,15 @@ VOCAL_CRISPNESS_PROFILE = {
         "limiter_release_ms": 50,
     },
     "soundscape_pocket": {
-        "highpass_hz": 70,
-        "pocket_hz": 2600,
+        "highpass_hz": 75,
+        "pocket_low_hz": 1500,
+        "pocket_low_q": 0.9,
+        "pocket_low_db": -2.4,
+        "pocket_hz": 3000,
         "pocket_q": 0.9,
-        "pocket_db": -2.8,
-        "air_roll_hz": 7500,
-        "air_roll_db": -1.8,
+        "pocket_db": -3.4,
+        "air_roll_hz": 6500,
+        "air_roll_db": -2.0,
     },
 }
 

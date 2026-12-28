@@ -366,7 +366,7 @@ HINGLISH_INDIAN_PHONETIC_MAP: Tuple[Tuple[str, str], ...] = (
     ("raakh", "raakh"),
     ("chhor", "chhod"),
     ("chhod", "chhod"),
-    ("phisal", "fisal"),
+    ("phisal", "phisal"),
     ("fisal", "fisal"),
     ("mehman", "mehmaan"),
     ("mehmaan", "mehmaan"),

@@ -34,10 +34,10 @@
     "hi-IN": {
       "अक्सर": {
         "word": "अक्सर",
-        "spoken": "अक्स्‌र",
-        "mode": "syllable_break",
+        "spoken": "अक्सर",
+        "mode": "nuqta",
         "ipa": "",
-        "syllable_break": "अक्स्‌र",
+        "syllable_break": "",
         "engine_group": "hi-IN",
         "before_score": 8,
         "after_score": 9,
@@ -46,10 +46,10 @@
       },
       "मृगतृष्णा": {
         "word": "मृगतृष्णा",
-        "spoken": "मृग्-तृष्णा",
-        "mode": "syllable_break",
+        "spoken": "मृगतृष्णा",
+        "mode": "nuqta",
         "ipa": "",
-        "syllable_break": "मृग्-तृष्णा",
+        "syllable_break": "",
         "engine_group": "hi-IN",
         "before_score": 8,
         "after_score": 9,

@@ -31,12 +31,14 @@ from backend.config import DATA_DIR
 from backend.gemini_voice_coach import get_gemini_model_chain
 from backend.poetic_pronunciation_seed import find_seed_entry
 from backend.pronunciation_engine import CURATED_IZAFAT_RULES
+from backend.services.phonetic_guard import is_cross_homograph_pair, is_protected_plain_homograph
 from backend.services.security_logger import redact_sensitive_text
 
 _log = logging.getLogger("mehfil.dictionary_service")
 
 _DICT_CACHE_FILE = DATA_DIR / "dictionary_cache.json"
 _DICT_CACHE_SCHEMA = "dict_v2"
+_DICT_R2_CACHE_SCHEMA = "dict_v3"
 _GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
 # IPA delimiters/symbols and raw SSML tags are strictly forbidden in free TTS phonetic fields
@@ -104,7 +106,7 @@ _CURATED_POETIC_PHONETIC_BANK: List[Dict[str, Any]] = [
         "spoken_ur": "زَمَانَہ",
         "spoken_en": "za-maanaa",
         "category": "z_nuqta",
-        "aliases": ["जमाना", "zamana", "zamaana", "zamaanaa", "زمانہ", "زَمَانَہ", "ज़-माना"],
+        "aliases": ["zamana", "zamaana", "zamaanaa", "زمانہ", "زَمَانَہ", "ज़-माना"],
     },
     {
         "display_word": "ख़ामोशी",
@@ -324,17 +326,25 @@ _CURATED_POETIC_PHONETIC_BANK: List[Dict[str, Any]] = [
     },
 ]
 
+from backend.services.phonetic_guard import (
+    is_cross_homograph_pair,
+    is_protected_plain_homograph,
+    normalize_devanagari_for_tts,
+    strip_devanagari_nuqta,
+)
+
 _CURATED_INDEX: Dict[str, Dict[str, Any]] = {}
 for _item in _CURATED_POETIC_PHONETIC_BANK:
-    _d = _nfc(_item["display_word"])
+    _d = normalize_devanagari_for_tts(_item["display_word"]).strip()
     _CURATED_INDEX[_d] = _item
     for _al in _item.get("aliases") or []:
-        _a = _nfc(_al)
-        if _a:
-            _CURATED_INDEX[_a] = _item
-            _CURATED_INDEX[_a.lower()] = _item
-    _stripped_d = _nfc(unicodedata.normalize("NFD", _d).replace("\u093C", ""))
-    if _stripped_d:
+        _a = normalize_devanagari_for_tts(_al).strip()
+        if not _a or is_protected_plain_homograph(_a) or is_cross_homograph_pair(_a, _d):
+            continue
+        _CURATED_INDEX[_a] = _item
+        _CURATED_INDEX[_a.lower()] = _item
+    _stripped_d = strip_devanagari_nuqta(_d)
+    if _stripped_d and not is_protected_plain_homograph(_stripped_d) and not is_cross_homograph_pair(_stripped_d, _d):
         _CURATED_INDEX.setdefault(_stripped_d, _item)
 
 
@@ -578,6 +588,9 @@ def _is_valid_gemini_phonetic_payload(parsed: Dict[str, Any], clean_word: str) -
     # For plain Hinglish/ASCII input matching exact raw Latin with zero syllable/phonetic hint
     if _detect_script(clean_word) == "hinglish" and req_vals[3].lower() == clean_word.lower() and len(clean_word) >= 5 and "-" not in req_vals[3]:
         return False
+    # Never let Gemini flip protected plain Hindi words (e.g. सजा -> सज़ा, राज -> राज़)
+    if is_cross_homograph_pair(clean_word, req_vals[1]) or is_cross_homograph_pair(clean_word, req_vals[0]):
+        return False
     return True
 
 
@@ -780,19 +793,23 @@ def lookup_dictionary_word(
     local_cache = _read_local_dict_cache()
     if cache_key in local_cache and isinstance(local_cache[cache_key], dict):
         cached_entry = dict(local_cache[cache_key])
-        cached_entry["tier"] = "tier2_cached"
-        return _finalize_lookup_payload(cached_entry, script)
+        cached_sp_hi = str(cached_entry.get("spoken_hi") or cached_entry.get("spokenHindi") or "")
+        if not is_cross_homograph_pair(clean_word, cached_sp_hi) and not is_cross_homograph_pair(clean_word, str(cached_entry.get("display_word") or "")):
+            cached_entry["tier"] = "tier2_cached"
+            return _finalize_lookup_payload(cached_entry, script)
 
-    r2_key = f"cache/shared/dictionary/{_DICT_CACHE_SCHEMA}_{cache_key}.json"
+    r2_key = f"cache/shared/dictionary/{_DICT_R2_CACHE_SCHEMA}_{cache_key}.json"
     try:
         from backend.services.r2_audio_cache import r2_cache_get_json, r2_cache_put_json
         from backend.services.r2_storage import is_r2_configured
         if is_r2_configured():
             r2_hit = r2_cache_get_json(r2_key)
             if isinstance(r2_hit, dict) and r2_hit.get("display_word"):
-                r2_hit["tier"] = "tier2_r2_cached"
-                _write_local_dict_cache(cache_key, r2_hit)
-                return _finalize_lookup_payload(r2_hit, script)
+                r2_sp_hi = str(r2_hit.get("spoken_hi") or r2_hit.get("spokenHindi") or "")
+                if not is_cross_homograph_pair(clean_word, r2_sp_hi) and not is_cross_homograph_pair(clean_word, str(r2_hit.get("display_word") or "")):
+                    r2_hit["tier"] = "tier2_r2_cached"
+                    _write_local_dict_cache(cache_key, r2_hit)
+                    return _finalize_lookup_payload(r2_hit, script)
     except Exception:
         r2_hit = None
 
@@ -911,8 +928,11 @@ def build_tri_engine_sync_entry(
         unicodedata.normalize("NFD", clean_disp).replace("\u093C", ""),
     ):
         ac = _nfc(a)
-        if ac and ac != clean_disp and ac not in aliases:
-            aliases.append(ac)
+        if not ac or ac == clean_disp or ac in aliases:
+            continue
+        if is_cross_homograph_pair(ac, clean_disp) or is_protected_plain_homograph(ac):
+            continue
+        aliases.append(ac)
 
     eff_hi = forms["hi-IN"] or clean_disp
     eff_ur = forms["ur-PK"]

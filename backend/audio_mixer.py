@@ -89,7 +89,7 @@ def apply_warm_mehfil_acoustics(
     final = direct_voice * dry_mix + reverb * wet_mix
     max_val = np.max(np.abs(final))
     if max_val > 0:
-        final = final / max_val * 31500.0
+        final = final / max_val * 30500.0
     final = np.clip(final, -32767, 32767).astype(np.int16)
 
     return AudioSegment(

@@ -120,7 +120,6 @@ _EN_TOKEN_RE = re.compile(r"\b([A-Za-z]{5,}(?:-[A-Za-z]{3,})?)\b")
 _HINGLISH_VOWEL_SWAPS: tuple[tuple[re.Pattern, str], ...] = (
     (re.compile(r"\bsham\b", re.I), "shaam"),
     (re.compile(r"\bgam\b", re.I), "ghaam"),
-    (re.compile(r"\braj\b", re.I), "raaz"),
     (re.compile(r"\byad\b", re.I), "yaad"),
     (re.compile(r"\bsahil\b", re.I), "saahil"),
     (re.compile(r"\bsehar\b", re.I), "seh-har"),

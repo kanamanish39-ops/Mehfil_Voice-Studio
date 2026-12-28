@@ -23,8 +23,8 @@
 
   const POETIC_PRONUNCIATION_SEED = [
     // 1. Soft "Z" Sound (ज़ vs ज)
-    { hinglish: "zamana", hinglishVariants: ["zamana", "zamaana", "zamaanaa"], wrongHindi: ["जमाना"], displayHindi: "ज़माना", spokenHindi: "ज़माना", syllableBreakFallback: "ज़-माना", ipa: "zə.mɑː.nɑː", softBreathAfter: false, category: "z_nuqta" },
-    { hinglish: "zamaane", hinglishVariants: ["zamane", "zamaane"], wrongHindi: ["जमाने"], displayHindi: "ज़माने", spokenHindi: "ज़माने", syllableBreakFallback: "ज़-माने", ipa: "zə.mɑː.neː", softBreathAfter: false, category: "z_nuqta" },
+    { hinglish: "zamana", hinglishVariants: ["zamana", "zamaana", "zamaanaa"], wrongHindi: [], displayHindi: "ज़माना", spokenHindi: "ज़माना", syllableBreakFallback: "ज़-माना", ipa: "zə.mɑː.nɑː", softBreathAfter: false, category: "z_nuqta" },
+    { hinglish: "zamaane", hinglishVariants: ["zamane", "zamaane"], wrongHindi: [], displayHindi: "ज़माने", spokenHindi: "ज़माने", syllableBreakFallback: "ज़-माने", ipa: "zə.mɑː.neː", softBreathAfter: false, category: "z_nuqta" },
     { hinglish: "zindagi", hinglishVariants: ["zindagi", "zindgi", "jindagi"], wrongHindi: ["जिन्दगी", "जिंदगी"], displayHindi: "ज़िंदगी", spokenHindi: "ज़िंदगी", syllableBreakFallback: "ज़िन्-दगी", ipa: "zɪn.d̪ə.ɡiː", softBreathAfter: false, category: "z_nuqta" },
     { hinglish: "zaroorat", hinglishVariants: ["zaroorat", "zarurat", "jaroorat"], wrongHindi: ["जरुरत", "जरूरत"], displayHindi: "ज़रूरत", spokenHindi: "ज़रूरत", syllableBreakFallback: "ज़-रूरत", ipa: "zə.ruː.rət̪", softBreathAfter: false, category: "z_nuqta" },
     { hinglish: "intezaar", hinglishVariants: ["intezaar", "intezar", "intizaar", "intazaar"], wrongHindi: ["इन्तजार", "इंतजार"], displayHindi: "इंतज़ार", spokenHindi: "इंतज़ार", syllableBreakFallback: "इंत-ज़ार", ipa: "ɪn.t̪ə.zɑːr", softBreathAfter: false, category: "z_nuqta" },

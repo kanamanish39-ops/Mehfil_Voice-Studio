@@ -413,12 +413,12 @@ class TestScopedWriteBackTTSAndUploader(unittest.TestCase):
         1. Exact dict/en/ match (e.g. `pronunciation`) outranks fuzzy dict/hinglish/ (`production` -> प्रॉडक्शन).
         2. Fuzzy cross-language guesses like `pronunciation` -> `production` are rejected.
         3. Urdu script inputs (`خاموشی`) ALWAYS preserve Urdu script as primary display_word.
-        4. Hindi nuqta (`जमाना`) resolves to `ज़माना`, and Hinglish `khamoshi` offers `ख़ामोशी` + `خاموشی`.
+        4. Unambiguous Hindi nuqta (`खामोशी`) resolves to `ख़ामोशी` while protected `जमाना` stays `जमाना`, and Hinglish `khamoshi` offers `ख़ामोशी` + `خاموشی`.
         """
         en_pr_key = compute_shard_key("en", "pronunciation")
         hl_pr_key = compute_shard_key("hinglish", "pronunciation")
         ur_kh_key = compute_shard_key("ur", "خاموشی")
-        hi_jm_key = compute_shard_key("hi", "जमाना")
+        hi_kh_key = compute_shard_key("hi", "खामोशी")
 
         manifest = {
             "version": 1,
@@ -426,7 +426,7 @@ class TestScopedWriteBackTTSAndUploader(unittest.TestCase):
             "shard_counts": {"hi": 1, "ur": 1, "en": 1, "hinglish": 1},
             "total_words": 4,
             "total_shards": 4,
-            "shards": {k: {"sha256": "x"} for k in (en_pr_key, hl_pr_key, ur_kh_key, hi_jm_key)},
+            "shards": {k: {"sha256": "x"} for k in (en_pr_key, hl_pr_key, ur_kh_key, hi_kh_key)},
         }
         initial_r2 = {
             DICT_MANIFEST_KEY: json.dumps(manifest).encode("utf-8"),
@@ -440,8 +440,8 @@ class TestScopedWriteBackTTSAndUploader(unittest.TestCase):
             ur_kh_key: encode_gzip_json_bytes({
                 normalize_lookup_key("خاموشی", "ur"): [{"w": "خاموشی", "ipa": "xɑː.moː.ʃiː", "m": "silence"}]
             }),
-            hi_jm_key: encode_gzip_json_bytes({
-                normalize_lookup_key("जमाना", "hi"): [{"w": "ज़माना", "ipa": "zə.mɑː.nɑː", "m": "era"}]
+            hi_kh_key: encode_gzip_json_bytes({
+                normalize_lookup_key("खामोशी", "hi"): [{"w": "ख़ामोशी", "ipa": "xɑː.moː.ʃiː", "m": "silence"}]
             }),
         }
         _, up_fn, dl_fn, hd_fn = _setup_mock_r2(initial_r2)
@@ -478,10 +478,10 @@ class TestScopedWriteBackTTSAndUploader(unittest.TestCase):
                 self.assertEqual(res_ur["alt_script"], "ख़ामोशी")
                 self.assertEqual(res_ur["ipa"], "xɑː.moː.ʃiː")
 
-                # 3. Hindi nuqta `जमाना` resolves cleanly to `ज़माना`
-                res_hi = rw.lookup_rewrite_free("जमाना", script="hindi")
+                # 3. Unambiguous Hindi nuqta `खामोशी` resolves cleanly to `ख़ामोशी`
+                res_hi = rw.lookup_rewrite_free("खामोशी", script="hindi")
                 self.assertTrue(res_hi["found"])
-                self.assertEqual(res_hi["display_word"], "ज़माना")
+                self.assertEqual(res_hi["display_word"], "ख़ामोशी")
 
                 # 4. Hinglish `khamoshi` returns both `ख़ामोशी` and `خاموشی` candidates cleanly
                 res_hl = rw.lookup_rewrite_free("khamoshi", script="hinglish")

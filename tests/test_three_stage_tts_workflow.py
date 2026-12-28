@@ -3689,7 +3689,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
         self.assertIn("ग़ज़ल हुई", chirp_out)
         self.assertEqual(chirp_ipa.get("सज़ा"), "sə.zɑː")
         self.assertEqual(chirp_ipa.get("क़यामत"), "qə.jɑː.mət")
-        self.assertNotIn("सजा", chirp_ipa)
+        self.assertEqual(chirp_ipa.get("सजा"), "sə.dʒɑː")
 
         # Direct lock call with सज़ा must NOT create nuqta-stripped alias for protected homograph सजा
         locked_txt, slots, _ = apply_explicit_overrides_locked("सजा दो", voice_id="hi-IN-MadhurNeural", lexicon_entries=owner_saza)
@@ -4234,7 +4234,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             self.assertNotIn("तेहज़ीब", ch_hi)
             self.assertEqual(ch_ipa.get("क़यामत"), "qə.jɑː.mət")
             self.assertEqual(ch_ipa.get("सज़ा"), "sə.zɑː")
-            self.assertNotIn("सजा", ch_ipa)
+            self.assertEqual(ch_ipa.get("सजा"), "sə.dʒɑː")
 
             # Omitting locale on ur-IN Chirp voice still converts cleanly to Urdu Nastaliq
             ch_ur, ch_ur_ipa, _ = build_chirp_poetic_text("अनकही सज़ा क़यामत", voice_id="ur-IN-Chirp3-HD-Aoede")

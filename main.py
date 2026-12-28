@@ -4136,9 +4136,14 @@ async def api_dictionary_listen(
         else:
             neutral_voice = str((v_meta or {}).get("synthesis_voice_id") or "")
             if not neutral_voice.startswith("hi-"):
-                neutral_voice = "hi-IN-SwaraNeural"
+                from backend.services.phonetic_guard import is_protected_plain_homograph
+                neutral_voice = (
+                    "hi-IN-MadhurNeural"
+                    if (not target_voice_id and is_protected_plain_homograph(disp_word))
+                    else "hi-IN-SwaraNeural"
+                )
             default_spoken = spoken_hi or disp_word
-            voice_gender = str((v_meta or {}).get("gender") or "Female")
+            voice_gender = str((v_meta or {}).get("gender") or ("Male" if neutral_voice == "hi-IN-MadhurNeural" else "Female"))
 
         if neutral_voice in ("jay-poetic-ai", ""):
             neutral_voice = "hi-IN-MadhurNeural"

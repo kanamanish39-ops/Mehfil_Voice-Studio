@@ -149,16 +149,16 @@ def calculate_bgm_gain_db(volume_pct: float) -> float:
     """
     Calibrated slider-to-dB curve relative to active spoken voice RMS (~ -14 dBFS):
     - 0%   -> Mute (-80.0 dB)
-    - 10%  -> -19.0 dB below voice (whisper bed)
-    - 25%  -> -12.5 dB below voice (soft subtle accompaniment)
-    - 45%  -> -7.5 dB below voice (clear, warm poetic bed - Studio Default)
-    - 75%  -> -3.2 dB below voice (rich cinematic presence)
-    - 100% -> +0.0 dB equal to voice RMS (full foreground music; ducks -4.5dB under speech)
+    - 10%  -> -22.0 dB below voice (whisper bed)
+    - 25%  -> -15.5 dB below voice (soft subtle accompaniment)
+    - 45%  -> -11.0 dB base -> -17.0 dB during active speech (~14% bed, crisp voiceover)
+    - 75%  -> -6.0 dB base -> -12.0 dB during speech
+    - 100% -> -1.5 dB max (ducks -6.0 dB under active speech)
     """
     if volume_pct <= 0:
         return -80.0
     pcts = [0.0, 5.0, 10.0, 25.0, 45.0, 60.0, 75.0, 90.0, 100.0]
-    gains = [-80.0, -25.0, -19.0, -12.5, -7.5, -5.0, -3.2, -1.4, 0.0]
+    gains = [-80.0, -28.0, -22.0, -15.5, -11.0, -8.5, -6.0, -3.5, -1.5]
     v = float(volume_pct)
     if v >= 100.0:
         return gains[-1]
@@ -218,13 +218,13 @@ def get_available_soundscapes() -> List[Dict[str, Any]]:
     return result
 
 
-def _soft_limit_float_array(arr: np.ndarray, threshold: float = 0.90) -> np.ndarray:
-    """Applies transparent soft-knee limiting above threshold without reducing overall track loudness."""
+def _soft_limit_float_array(arr: np.ndarray, threshold: float = 0.88) -> np.ndarray:
+    """Applies transparent soft-knee limiting above threshold with <= 0.94 peak headroom."""
     import numpy as np
     abs_x = np.abs(arr)
     return np.where(
         abs_x > threshold,
-        np.sign(arr) * (threshold + (0.98 - threshold) * np.tanh((abs_x - threshold) / 0.18)),
+        np.sign(arr) * (threshold + (0.94 - threshold) * np.tanh((abs_x - threshold) / 0.18)),
         arr
     )
 
@@ -264,15 +264,15 @@ def mix_voice_with_soundscape(
     Applies professional dynamic auto-ducking BGM mixing:
     - Adds natural poetic intro (1200ms on full / 600ms on sample) and outro (2200ms on full / 1200ms on sample)
     - Full calibrated BGM volume during intro, outro, and waqfa pauses
-    - Smoothly ducked by -4.5dB ONLY during active speech lines (attack=150ms, release=650ms)
-    - Preserves voice level and prevents clipping with clean -1.0 dBFS true-peak protection
+    - Smoothly ducked by -6.0dB during active speech lines (-17.0dB at 45% default = ~14% bed)
+    - Preserves voice level and prevents clipping with clean <= 0.94 peak headroom
     """
     canonical_id = resolve_soundscape_id(soundscape_id)
     metadata = {
         "soundscape_id": canonical_id,
         "bgm_volume_pct": bgm_volume_pct,
         "auto_ducking_applied": False,
-        "ducking_attenuation_db": -4.5 if auto_duck else 0.0,
+        "ducking_attenuation_db": -6.0 if auto_duck else 0.0,
         "is_sample": is_sample
     }
 
@@ -317,6 +317,7 @@ def mix_voice_with_soundscape(
     pocket = VOCAL_CRISPNESS_PROFILE["soundscape_pocket"]
     demask_filter = (
         f"highpass=f={pocket['highpass_hz']},"
+        f"equalizer=f={pocket.get('pocket_low_hz', 1500)}:t=q:w={pocket.get('pocket_low_q', 0.9)}:g={pocket.get('pocket_low_db', -2.4)},"
         f"equalizer=f={pocket['pocket_hz']}:t=q:w={pocket['pocket_q']}:g={pocket['pocket_db']},"
         f"treble=g={pocket['air_roll_db']}:f={pocket['air_roll_hz']}"
     )
@@ -460,8 +461,8 @@ def mix_voice_with_soundscape(
     metadata["applied_gain_db"] = round(base_gain_db, 2)
     metadata["auto_ducking_applied"] = bool(auto_duck)
 
-    # -4.5dB gentle musical ducking during active speech
-    ducked_gain_db = base_gain_db - 4.5 if auto_duck else base_gain_db
+    # -6.0dB gentle musical ducking during active speech (-17.0 dB at 45% default = ~14% bed)
+    ducked_gain_db = base_gain_db - 6.0 if auto_duck else base_gain_db
     ducked_gain = 10.0 ** (ducked_gain_db / 20.0)
 
     speech_ranges = detect_nonsilent(padded_voice, min_silence_len=180, silence_thresh=-48)
@@ -521,10 +522,10 @@ def mix_voice_with_soundscape(
                 g *= max(0.0, (actual_samples - i) / float(out_fade_samples))
             l_val = (stereo_i16[2 * i] / 32768.0) * g
             r_val = (stereo_i16[2 * i + 1] / 32768.0) * g
-            if abs(l_val) > 0.90:
-                l_val = math.copysign(0.90 + 0.08 * math.tanh((abs(l_val) - 0.90) / 0.18), l_val)
-            if abs(r_val) > 0.90:
-                r_val = math.copysign(0.90 + 0.08 * math.tanh((abs(r_val) - 0.90) / 0.18), r_val)
+            if abs(l_val) > 0.88:
+                l_val = math.copysign(0.88 + (0.94 - 0.88) * math.tanh((abs(l_val) - 0.88) / 0.18), l_val)
+            if abs(r_val) > 0.88:
+                r_val = math.copysign(0.88 + (0.94 - 0.88) * math.tanh((abs(r_val) - 0.88) / 0.18), r_val)
             out_i16[2 * i] = max(-32767, min(32767, int(round(l_val * 32767.0))))
             out_i16[2 * i + 1] = max(-32767, min(32767, int(round(r_val * 32767.0))))
         ducked_bgm_segment = AudioSegment(out_i16.tobytes(), frame_rate=sr, sample_width=2, channels=2)

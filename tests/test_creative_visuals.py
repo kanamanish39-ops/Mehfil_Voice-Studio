@@ -485,7 +485,7 @@ class CreativeVisualsTests(unittest.TestCase):
 
         studio_html = self.client.get("/studio").text
         for needle in (
-            "app.js?v=27.8",
+            "app.js?v=27.9",
             "insta-card.js?v=2.1",
             "publish_ui.js?v=5.8",
             "style.css?v=28.1",
@@ -518,7 +518,7 @@ class CreativeVisualsTests(unittest.TestCase):
             self.assertIn(needle, studio_html)
 
         sw_js = (ROOT_DIR / "static" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn("mehfil-shell-v9", sw_js)
+        self.assertIn("mehfil-shell-v10", sw_js)
 
         ids = re.findall(r'\bid="([^"]+)"', studio_html)
         dups = {i for i in ids if ids.count(i) > 1}

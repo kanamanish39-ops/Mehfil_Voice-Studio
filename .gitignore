@@ -22,6 +22,7 @@ exports/*.jpg
 data/saas_local_store.json
 data/agent_style_memory.json
 data/phonetics_cache.json
+data/dictionary_cache.json
 data/.coach_cli_checkpoint.json
 data/gemini_coach_pending.json
 static/output/*.mp3

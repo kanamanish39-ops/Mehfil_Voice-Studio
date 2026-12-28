@@ -39,6 +39,10 @@ from backend.poetic_pronunciation_seed import (
     find_seed_entry,
 )
 from backend.hindustani_vocab_normalizer import normalize_numbers_and_symbols
+from backend.services.phonetic_guard import (
+    PROTECTED_NUQTA_HOMOGRAPHS as _GUARD_PROTECTED_NUQTA_HOMOGRAPHS,
+    normalize_devanagari_for_tts,
+)
 
 MEHFIL_PACK_FILE = Path(__file__).resolve().parent.parent / "data" / "mehfil_edge_lexicon.json"
 _PACK_LOCK = threading.Lock()
@@ -176,40 +180,16 @@ VALID_MODES = {"nuqta", "syllable_break", "ipa", "soft_breath"}
 
 # Words whose bare un-nuqta form is a distinct common Hindi word ("decorate", "rule/secret", "food", etc.).
 # NEVER auto-nuqta them or auto-generate bare lookup aliases from Owner/Seed nuqta words.
-PROTECTED_NUQTA_HOMOGRAPHS: frozenset[str] = frozenset({
-    "सजा",
-    "सजाएं",
-    "सजाएँ",
-    "सजाना",
-    "सजाया",
-    "सजाई",
-    "सजाए",
-    "सजाते",
-    "सजाती",
-    "सजाकर",
-    "सजावट",
-    "राज",
-    "खाना",
-    "खाने",
-    "जंग",
-    "फन",
-    "जरा",
-    "गज",
-    "तेज",
-    "जमा",
-})
+PROTECTED_NUQTA_HOMOGRAPHS: frozenset[str] = _GUARD_PROTECTED_NUQTA_HOMOGRAPHS
 
 
 def normalize_indic_nfc(text: Any) -> str:
     """
-    Canonicalizes text to Unicode NFC and decomposes legacy Devanagari precomposed
+    Canonicalizes text to Unicode NFC, strips invisible format junk (keeping ZWJ/ZWNJ),
+    repairs reversed vowel-nuqta ordering, and decomposes legacy Devanagari precomposed
     nuqta codepoints (U+0958..U+095F -> base + U+093C), collapsing double nuqtas.
     """
-    raw = str(text or "")
-    if not raw:
-        return ""
-    s = unicodedata.normalize("NFC", raw).translate(_PRECOMPOSED_NUQTA_TRANS)
-    return re.sub(r"\u093c+", "\u093c", s)
+    return normalize_devanagari_for_tts(text)
 
 
 def _nfc(text: Any) -> str:

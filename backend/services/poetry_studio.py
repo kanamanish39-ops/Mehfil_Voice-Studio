@@ -433,8 +433,6 @@ CLOSING_CUES_BY_SCRIPT: Dict[str, str] = {
 
 _HI_COMMON_DISPLAY_FIXES: Dict[str, str] = {
     # Nuqta accuracy in literary Hindi/Urdu display copy (strictly safe unambiguous words)
-    "जमाना": "ज़माना",
-    "जमाने": "ज़माने",
     "जिंदगी": "ज़िंदगी",
     "जिन्दगी": "ज़िंदगी",
     "जरुरत": "ज़रूरत",

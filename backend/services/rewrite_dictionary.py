@@ -49,6 +49,11 @@ from backend.services.dict_sharding import (
     strip_hindi_nuqta,
     strip_urdu_aerab,
 )
+from backend.services.phonetic_guard import (
+    is_cross_homograph_pair,
+    is_protected_plain_homograph,
+    normalize_devanagari_for_tts,
+)
 from backend.services.security_logger import redact_sensitive_text
 
 _log = logging.getLogger("mehfil.rewrite_dictionary")
@@ -434,7 +439,7 @@ def _lookup_tier0_trained_store(
             bucket = store_doc.get(loc) or {}
             for s_key, s_entry in bucket.items():
                 w_cand = str((s_entry or {}).get("word") or s_key)
-                if normalize_lookup_key(w_cand, target_lang) == q_norm:
+                if normalize_lookup_key(w_cand, target_lang) == q_norm and not is_cross_homograph_pair(clean_word, w_cand):
                     matched_by_loc[loc] = s_entry
                     if not matched_word:
                         matched_word = w_cand
@@ -483,8 +488,8 @@ def _lookup_tier0_trained_store(
                     str(entry.get("hindi") or ""),
                     *[str(a) for a in (entry.get("aliases") or [])],
                 ]
-                if any(normalize_lookup_key(ck, target_lang) == q_norm for ck in cand_keys if ck):
-                    disp = str(entry.get("display_word") or entry.get("word") or entry.get("hindi") or clean_word).strip()
+                disp = str(entry.get("display_word") or entry.get("word") or entry.get("hindi") or clean_word).strip()
+                if any(normalize_lookup_key(ck, target_lang) == q_norm for ck in cand_keys if ck) and not is_cross_homograph_pair(clean_word, disp):
                     sp_hi_v = str(entry.get("spoken_hi") or entry.get("spokenHindi") or "")
                     sp_ur_v = str(entry.get("spoken_ur") or entry.get("urdu") or "")
                     sp_en_v = str(entry.get("spoken_en") or entry.get("hinglish") or "")
@@ -639,12 +644,19 @@ def _lookup_tier1_r2(clean_word: str, target_lang: str, *, requested_script: str
             elif ratio < 0.55 or len_diff > 2:
                 return False
 
+        norm_clean_hi = normalize_devanagari_for_tts(clean_word)
         for rec in rec_list:
             if not isinstance(rec, dict):
                 continue
             rec_lang = str(rec.get("lang") or entry_lang)
             disp = clean_display_word(str(rec.get("display_word") or rec.get("w") or cand_key))
             if not disp:
+                continue
+            if is_cross_homograph_pair(clean_word, disp):
+                continue
+            norm_disp_hi = normalize_devanagari_for_tts(disp)
+            exact_raw = 0 if norm_disp_hi == norm_clean_hi else 1
+            if target_lang == "hi" and is_protected_plain_homograph(clean_word) and exact_raw != 0:
                 continue
             sp_hi_r = str(rec.get("spoken_hi") or "")
             sp_ur_r = str(rec.get("spoken_ur") or "")
@@ -672,7 +684,7 @@ def _lookup_tier1_r2(clean_word: str, target_lang: str, *, requested_script: str
             # Latin priority: exact en (0) beats exact hinglish (1); both beat any fuzzy match (exact_flag=1).
             lang_prio = 0 if (not is_latin_query or rec_lang == "en") else 1
             penalty = float(dist) - ratio
-            sort_key = (0 if is_exact else 1, 0 if is_overlay else 1, lang_prio, round(penalty, 5), len(disp))
+            sort_key = (exact_raw, 0 if is_exact else 1, 0 if is_overlay else 1, lang_prio, round(penalty, 5), len(disp))
             scored.append((sort_key, cand_obj))
             if is_exact:
                 exact_hit = True

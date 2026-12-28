@@ -33,7 +33,7 @@ POETIC_PRONUNCIATION_SEED: List[Dict[str, Any]] = [
     {
         "hinglish": "zamana",
         "hinglishVariants": ["zamana", "zamaana", "zamaanaa"],
-        "wrongHindi": ["जमाना"],
+        "wrongHindi": [],
         "displayHindi": "ज़माना",
         "spokenHindi": "ज़माना",
         "syllableBreakFallback": "ज़-माना",
@@ -44,7 +44,7 @@ POETIC_PRONUNCIATION_SEED: List[Dict[str, Any]] = [
     {
         "hinglish": "zamaane",
         "hinglishVariants": ["zamane", "zamaane"],
-        "wrongHindi": ["जमाने"],
+        "wrongHindi": [],
         "displayHindi": "ज़माने",
         "spokenHindi": "ज़माने",
         "syllableBreakFallback": "ज़-माने",
@@ -460,24 +460,50 @@ for _lit_entry in LITERARY_HINDUSTANI_VOCAB:
 
 
 def _strip_nuqta(s: str) -> str:
-    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", str(s or "")).replace("\u093C", ""))
+    from backend.services.phonetic_guard import strip_devanagari_nuqta
+    return strip_devanagari_nuqta(s)
 
 
 def find_seed_entry(word: str) -> Optional[Dict[str, Any]]:
-    raw = unicodedata.normalize("NFC", str(word or "")).strip()
+    from backend.services.phonetic_guard import (
+        is_cross_homograph_pair,
+        is_protected_plain_homograph,
+        normalize_devanagari_for_tts,
+    )
+
+    raw = normalize_devanagari_for_tts(word).strip()
     if not raw:
         return None
     low = raw.lower()
-    stripped = _strip_nuqta(raw)
+
+    # Pass 1: Strict exact match (Hinglish or exact NFC Devanagari)
     for entry in POETIC_PRONUNCIATION_SEED:
         if entry["hinglish"] == low or low in entry.get("hinglishVariants", []):
             return entry
-        if entry["displayHindi"] == raw or entry["spokenHindi"] == raw:
+        disp_nfc = normalize_devanagari_for_tts(entry.get("displayHindi", ""))
+        sp_nfc = normalize_devanagari_for_tts(entry.get("spokenHindi", ""))
+        if disp_nfc == raw or sp_nfc == raw:
             return entry
-        if raw in entry.get("wrongHindi", []):
+
+    # Protected plain Hindi homographs (e.g. सजा, सजी, सजाया, राज, जरा, जमाना, फन, फूल, ताक)
+    # must NEVER fall back into wrongHindi or nuqta-stripped seed entries.
+    if is_protected_plain_homograph(raw):
+        return None
+
+    # Pass 2: Explicit wrongHindi typo restoration (still guarded against cross-homograph drift)
+    for entry in POETIC_PRONUNCIATION_SEED:
+        disp_nfc = normalize_devanagari_for_tts(entry.get("displayHindi", ""))
+        wrong_list = [normalize_devanagari_for_tts(wh) for wh in entry.get("wrongHindi", [])]
+        if raw in wrong_list and not is_cross_homograph_pair(raw, disp_nfc):
             return entry
-        if stripped and _strip_nuqta(entry["displayHindi"]) == stripped:
-            return entry
+
+    # Pass 3: Nuqta-stripped fallback ONLY on genuine unambiguous words (never minimal pairs!)
+    stripped = _strip_nuqta(raw)
+    if stripped:
+        for entry in POETIC_PRONUNCIATION_SEED:
+            disp_nfc = normalize_devanagari_for_tts(entry.get("displayHindi", ""))
+            if _strip_nuqta(disp_nfc) == stripped and not is_cross_homograph_pair(raw, disp_nfc):
+                return entry
     return None
 
 

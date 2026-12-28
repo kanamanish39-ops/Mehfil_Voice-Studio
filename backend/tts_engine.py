@@ -1,4 +1,5 @@
 import io
+import logging
 import re
 import html
 import math
@@ -20,6 +21,8 @@ from pydub import AudioSegment
 from pydub.silence import detect_nonsilent
 from pydub.effects import normalize
 from backend.services.security_logger import redact_sensitive_text
+
+_tts_log = logging.getLogger("mehfil.tts_engine")
 
 from backend.config import (
     FFMPEG_PATH,
@@ -241,6 +244,7 @@ def build_chirp3_ssml(
     """
     from xml.sax.saxutils import escape as _xml_escape
     from backend.pronunciation_engine import INDIC_WORD_CHAR_CLASS, normalize_dashes_for_matching, normalize_indic_nfc
+    from backend.services.phonetic_guard import sanitize_engine_ipa
     from backend.voice_registry import normalize_studio_pace_bias
 
     fmt = "story" if str(content_format or "").strip().lower() == "story" else "poem"
@@ -261,7 +265,7 @@ def build_chirp3_ssml(
     valid_ipa: Dict[str, str] = {}
     for k, v in (ipa_map or {}).items():
         ck = normalize_dashes_for_matching(normalize_indic_nfc(str(k or ""))).strip()
-        cv = re.sub(r"[<>\r\n\"']", "", str(v or "")).strip().strip("/[] ")
+        cv = sanitize_engine_ipa(re.sub(r"[<>\r\n\"']", "", str(v or "")).strip().strip("/[] "), engine="google-chirp3-hd", allow_user_tilde=True)
         if ck and cv:
             valid_ipa[ck] = cv
 
@@ -572,6 +576,7 @@ async def synthesize_google_chirp3_hd(
                     "voice": {"languageCode": g_lang, "name": g_voice},
                     "audioConfig": {
                         "audioEncoding": "LINEAR16",
+                        "sampleRateHertz": 24000,
                         "speakingRate": safe_rate,
                     },
                 }
@@ -588,6 +593,12 @@ async def synthesize_google_chirp3_hd(
                         f"Google Chirp 3 request failed: {scrub_secrets(exc, [clean_api_key])}",
                     )
                 if resp.status_code == 400 and mode_name != "text":
+                    _tts_log.warning(
+                        "Google Chirp 3 HTTP 400 on mode=%s (ipa_tokens=%d) — falling back (%s)",
+                        mode_name,
+                        len(chunk_ipa),
+                        scrub_secrets((resp.text or "")[:120], [clean_api_key]),
+                    )
                     continue
                 break
 
@@ -629,7 +640,7 @@ async def synthesize_google_chirp3_hd(
         telemetry_out["chirp_input_mode"] = last_input_mode
         telemetry_out["studio_pace_bias"] = norm_pace
     joined = decoded_chunks[0] if len(decoded_chunks) == 1 else _join_48k_pcm_stanzas(decoded_chunks, stanza_gap_ms=420)
-    cleaned = strip_dead_air_silence(joined, keep_tail_ms=90, silence_thresh=-52)
+    cleaned = strip_dead_air_silence(joined, keep_tail_ms=115, silence_thresh=-54, keep_lead_ms=65)
     return cleaned, chirp_applied, g_voice
 
 
@@ -733,23 +744,32 @@ async def synthesize_azure_f0(
             for phr, ph_val in az_ipa_items:
                 if re.search(rf"{_bnd_left}{re.escape(phr)}{_bnd_right}", norm_chunk):
                     chunk_ipa[phr] = ph_val
-            inner_ssml = _build_azure_ipa_ssml(norm_chunk, chunk_ipa)
+            inner_with_ipa = _build_azure_ipa_ssml(norm_chunk, chunk_ipa)
             # Apply stanza and line breath breaks cleanly without touching inside XML tags
-            inner_ssml = re.sub(r"[ \t]*\n\s*\n+[ \t]*", stanza_break, inner_ssml)
-            inner_ssml = re.sub(r"[ \t]*\n+[ \t]*", line_break, inner_ssml)
+            inner_with_ipa = re.sub(r"[ \t]*\n\s*\n+[ \t]*", stanza_break, inner_with_ipa)
+            inner_with_ipa = re.sub(r"[ \t]*\n+[ \t]*", line_break, inner_with_ipa)
 
-            max_attempts = 2 if allow_empathetic else 1
+            inner_plain_xml = _build_azure_ipa_ssml(norm_chunk, {})
+            inner_plain_xml = re.sub(r"[ \t]*\n\s*\n+[ \t]*", stanza_break, inner_plain_xml)
+            inner_plain_xml = re.sub(r"[ \t]*\n+[ \t]*", line_break, inner_plain_xml)
+
+            ssml_variants: List[Tuple[bool, str, str]] = []
+            if allow_empathetic:
+                ssml_variants.append((True, "empathetic+ipa" if chunk_ipa else "empathetic", inner_with_ipa))
+            ssml_variants.append((False, "prosody+ipa" if chunk_ipa else "prosody", inner_with_ipa))
+            if chunk_ipa:
+                ssml_variants.append((False, "plain_nfc", inner_plain_xml))
+
             resp = None
-            for attempt in range(max_attempts):
-                use_exp = bool(allow_empathetic and attempt == 0)
-                prosody_xml = f"<prosody rate='{html.escape(rate_str, quote=True)}' pitch='{html.escape(pitch_str, quote=True)}'>{inner_ssml}</prosody>"
+            for idx_var, (use_exp, var_label, body_inner) in enumerate(ssml_variants):
+                prosody_xml = f"<prosody rate='{html.escape(rate_str, quote=True)}' pitch='{html.escape(pitch_str, quote=True)}'>{body_inner}</prosody>"
                 if use_exp:
                     ns_attr = "xmlns='http://www.w3.org/2001/10/synthesis' xmlns:mstts='https://www.w3.org/2001/mstts'"
                     body_xml = f"<mstts:express-as style='empathetic'>{prosody_xml}</mstts:express-as>"
                 else:
                     ns_attr = "xmlns='http://www.w3.org/2001/10/synthesis'"
                     body_xml = prosody_xml
-                    if allow_empathetic and attempt > 0:
+                    if allow_empathetic:
                         used_style = None
                 ssml_doc = (
                     f"<speak version='1.0' {ns_attr} xml:lang='{az_loc}'>"
@@ -767,7 +787,13 @@ async def synthesize_azure_f0(
                         "azure-f0",
                         f"Azure F0 request failed: {scrub_secrets(exc, [key])}",
                     )
-                if resp.status_code == 400 and use_exp and attempt == 0:
+                if resp.status_code == 400 and idx_var < len(ssml_variants) - 1:
+                    _tts_log.warning(
+                        "Azure F0 HTTP 400 on variant=%s (ipa_tokens=%d) — falling back (%s)",
+                        var_label,
+                        len(chunk_ipa),
+                        scrub_secrets((resp.text or "")[:120], [key]),
+                    )
                     continue
                 break
 
@@ -806,7 +832,7 @@ async def synthesize_azure_f0(
         telemetry_out["spoken_text_sent"] = az_clean
 
     joined = decoded_chunks[0] if len(decoded_chunks) == 1 else _join_48k_pcm_stanzas(decoded_chunks, stanza_gap_ms=420)
-    cleaned = strip_dead_air_silence(joined, keep_tail_ms=90, silence_thresh=-52)
+    cleaned = strip_dead_air_silence(joined, keep_tail_ms=115, silence_thresh=-54, keep_lead_ms=65)
     return cleaned, az_rules, az_voice
 
 
@@ -1033,28 +1059,28 @@ def cleanup_stale_exports(exports_dir: Path = EXPORTS_DIR, max_age_seconds: int 
 
 def strip_dead_air_silence(
     segment: AudioSegment,
-    keep_tail_ms: int = 90,
-    silence_thresh: int = -48,
-    keep_lead_ms: int = 25,
+    keep_tail_ms: int = 115,
+    silence_thresh: int = -54,
+    keep_lead_ms: int = 65,
 ) -> AudioSegment:
     """
     Strips only true dead silence while strictly preserving breathing margins
-    at the start (`keep_lead_ms`) and end (`keep_tail_ms`) so initial/closing Hindi/Urdu
+    at the start (`keep_lead_ms >= 65ms`) and end (`keep_tail_ms >= 115ms`) so initial/closing Hindi/Urdu
     consonants (क़, ज़, फ़, ख, स, हैं) are never clipped.
     """
     if len(segment) <= 100:
         return segment
     try:
-        eff_thresh = -52 if keep_tail_ms >= 140 else silence_thresh
-        eff_lead = max(25, min(80, int(keep_lead_ms if keep_lead_ms != 25 else (45 if keep_tail_ms >= 140 else 25))))
+        eff_thresh = min(silence_thresh, -54) if keep_tail_ms >= 140 else silence_thresh
+        eff_lead = max(65, min(95, int(keep_lead_ms)))
         ranges = detect_nonsilent(segment, min_silence_len=45 if keep_tail_ms >= 140 else 60, silence_thresh=eff_thresh)
         if ranges:
             start_ms = max(0, ranges[0][0] - eff_lead)
             end_ms = min(len(segment), ranges[-1][1] + keep_tail_ms)
             if end_ms > start_ms:
                 trimmed = segment[start_ms:end_ms]
-                fade_in_len = min(12, len(trimmed) // 6)
-                fade_out_len = min(20, len(trimmed) // 5)
+                fade_in_len = min(6, len(trimmed) // 10)
+                fade_out_len = min(18, len(trimmed) // 5)
                 if fade_in_len > 0 and fade_out_len > 0:
                     trimmed = trimmed.fade_in(fade_in_len).fade_out(fade_out_len)
                 return trimmed

@@ -41,6 +41,13 @@ from backend.pronunciation_engine import (
     normalize_poem_overrides,
     unwrap_pua_placeholders,
 )
+from backend.services.phonetic_guard import (
+    HOMOGRAPH_MINIMAL_PAIR_IPA,
+    PROTECTED_PLAIN_HOMOGRAPHS,
+    normalize_devanagari_for_tts,
+    sanitize_engine_ipa,
+    smooth_izafat_for_tts,
+)
 
 EDGE_TTS_DICTION_VERSION = "edge_ghazal_v5"
 
@@ -79,15 +86,10 @@ def _hi_word(pat: str, repl: str) -> Tuple[re.Pattern, str]:
 
 def normalize_devanagari_nfc(text: str) -> str:
     """
-    Canonicalizes Devanagari to Unicode NFC with explicit base + U+093C nuqtas
-    (converting legacy precomposed U+0958..U+095F and collapsing duplicate nuqtas).
+    Canonicalizes Devanagari to Unicode NFC, removes invisible format junk (keeping ZWJ/ZWNJ),
+    repairs reversed vowel-nuqta order, and decomposes legacy precomposed U+0958..U+095F nuqtas.
     """
-    if not text:
-        return ""
-    s = unicodedata.normalize("NFC", str(text))
-    s = s.translate(_PRECOMPOSED_NUQTA_TRANS)
-    s = re.sub(r"\u093c+", "\u093c", s)
-    return s
+    return normalize_devanagari_for_tts(text or "")
 
 
 # ---------------------------------------------------------------------------
@@ -234,11 +236,8 @@ _CLEAN_UPSTREAM_HALANTS: Tuple[Tuple[re.Pattern, str], ...] = (
     _hi_word("मोह्ताजी", "मोहताजी"),
 )
 
-# High-frequency ghazal auto-nuqta restoration (excludes hard-J Hindi words like राज)
+# High-frequency ghazal auto-nuqta restoration (excludes hard-J Hindi words like राज, सजा, जमाना)
 _EDGE_HI_NUQTA_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
-    _hi_word("जमाना", "ज़माना"),
-    _hi_word("जमाने", "ज़माने"),
-    _hi_word("जमानों", "ज़मानों"),
     _hi_word("जिंदगी|जिन्दगी|ज़िन्दगी", "ज़िंदगी"),
     _hi_word("खामोशी", "ख़ामोशी"),
     _hi_word("खामोश", "ख़ामोश"),
@@ -408,7 +407,8 @@ _EDGE_HI_AH_TO_EH_RULES: Tuple[Tuple[re.Pattern, str], ...] = (
     _hi_word("महरबाँ|महरबां|मेहरबां", "मेहरबाँ"),
     _hi_word("अहसास", "एहसास"),
     _hi_word("अहसासों", "एहसासों"),
-    _hi_word("शहज़ादा|शहजादा", "शेहज़ादा"),
+    _hi_word("शहज़ादा", "शेहज़ादा"),
+    _hi_word("शहजादा", "शेहजादा"),
 )
 
 # Soft Noon-e-Ghunna (ँ) restoration on ghazal words & feminine plurals (-ियाँ)
@@ -508,16 +508,19 @@ def apply_hindi_ghazal_diction_layer(
     if not text or not text.strip():
         return text
 
-    allow_terms = list(protected_terms or []) + list(_HINDI_SANSKRIT_ALLOWLIST)
-    norm, shields = _shield_terms(unicodedata.normalize("NFC", text), allow_terms, tag="\uE0D0")
+    # Disambiguate राज-ए-... -> राज़-ए-... BEFORE shielding standalone homographs
+    norm = normalize_devanagari_nfc(unicodedata.normalize("NFC", text))
+    norm = _RE_IZAFAT_RAAZ_EDGE.sub("राज़", norm)
+
+    allow_terms = list(protected_terms or []) + list(_HINDI_SANSKRIT_ALLOWLIST) + list(PROTECTED_PLAIN_HOMOGRAPHS)
+    norm, shields = _shield_terms(norm, allow_terms, tag="\uE0D0")
     norm = normalize_devanagari_nfc(norm)
 
     # 1. Remove stiff artificial halants from earlier steps on neutral Hindi words
     for pat, repl in _CLEAN_UPSTREAM_HALANTS:
         norm = pat.sub(repl, norm)
 
-    # 2. Disambiguate राज-ए-... -> राज़-ए-... cleanly & auto-nuqta ghazal lexicon
-    norm = _RE_IZAFAT_RAAZ_EDGE.sub("राज़", norm)
+    # 2. Auto-nuqta ghazal lexicon (standalone protected homographs already shielded)
     for pat, repl in _EDGE_HI_NUQTA_RULES:
         norm = pat.sub(repl, norm)
 
@@ -546,6 +549,7 @@ def apply_hindi_ghazal_diction_layer(
     norm = _HI_FEM_VOWEL_GHUNNA_RE.sub(r"\1ँ", norm)
 
     norm = _unshield_terms(norm, shields)
+    norm = smooth_izafat_for_tts(norm)
     return normalize_devanagari_nfc(norm)
 
 
@@ -1634,10 +1638,11 @@ def _apply_chirp_safe_hindi_line_orthography(text: str, *, protected_terms: Opti
     """
     if not text or not text.strip():
         return text
-    allow_terms = list(protected_terms or []) + list(_HINDI_SANSKRIT_ALLOWLIST)
-    norm, shields = _shield_terms(unicodedata.normalize("NFC", text), allow_terms, tag="\uE0D0")
-    norm = normalize_devanagari_nfc(norm)
+    norm = normalize_devanagari_nfc(unicodedata.normalize("NFC", text))
     norm = _RE_IZAFAT_RAAZ_EDGE.sub("राज़", norm)
+    allow_terms = list(protected_terms or []) + list(_HINDI_SANSKRIT_ALLOWLIST) + list(PROTECTED_PLAIN_HOMOGRAPHS)
+    norm, shields = _shield_terms(norm, allow_terms, tag="\uE0D0")
+    norm = normalize_devanagari_nfc(norm)
     for pat, repl in _EDGE_HI_NUQTA_RULES:
         norm = pat.sub(repl, norm)
     for _ in range(3):
@@ -1655,6 +1660,7 @@ def _apply_chirp_safe_hindi_line_orthography(text: str, *, protected_terms: Opti
     norm = _HI_FEM_PLURAL_GHUNNA_RE.sub(r"\1ँ", norm)
     norm = _HI_FEM_VOWEL_GHUNNA_RE.sub(r"\1ँ", norm)
     norm = _unshield_terms(norm, shields)
+    norm = smooth_izafat_for_tts(norm)
     return normalize_devanagari_nfc(norm)
 
 
@@ -1739,7 +1745,12 @@ def build_chirp_poetic_text(
     ) -> None:
         k = normalize_dashes_for_matching(normalize_indic_nfc(key)).strip()
         sp = normalize_indic_nfc(spoken).strip()
-        raw_ipa = re.sub(r"[<>\r\n\"']", "", str(ipa or "")).strip().strip("/[] ")
+        target_ipa_eng = "azure-f0" if allow_urdu_ipa else "google-chirp3-hd"
+        raw_ipa = sanitize_engine_ipa(
+            re.sub(r"[<>\r\n\"']", "", str(ipa or "")).strip().strip("/[] "),
+            engine=target_ipa_eng,
+            allow_user_tilde=(source in ("poem", "owner")),
+        )
         if bad_ipa_diacritics_re.search(raw_ipa):
             raw_ipa = ""
         if lang_family == "ur":
@@ -1751,7 +1762,7 @@ def build_chirp_poetic_text(
             return
         if source in ("mehfil_pack", "auto_learned") and category == "ah_eh_glide" and k not in _CHIRP_SAFE_AH_EH_WORDS:
             return
-        has_ipa = bool(clean_ipa) and source in ("poem", "owner", "mehfil_pack", "seed")
+        has_ipa = bool(clean_ipa) and source in ("poem", "owner", "mehfil_pack", "seed", "homograph_ipa")
         if has_ipa:
             if source in ("poem", "owner"):
                 only_nuqta_diff = bool(sp and _DEV_BLOCK_RE.search(k) and pers_nuqta_re.sub(r"\1", sp) == pers_nuqta_re.sub(r"\1", k))
@@ -1877,6 +1888,10 @@ def build_chirp_poetic_text(
                         _add_rule(wh_n, disp_hi, "seed", 3.0, ipa=sd_ipa, category=sd_cat)
         except Exception:
             pass
+        for hw, h_ipa in HOMOGRAPH_MINIMAL_PAIR_IPA.items():
+            hw_n = normalize_indic_nfc(hw).strip()
+            if hw_n and h_ipa:
+                _add_rule(hw_n, hw_n, "homograph_ipa", 3.2, ipa=h_ipa, category="homograph_minimal_pair")
 
     ordered = sorted(rule_map.values(), key=lambda r: (-len(r["key"]), r["priority"]))
     placeholders: List[Tuple[str, str]] = []

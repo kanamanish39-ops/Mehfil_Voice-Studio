@@ -83,7 +83,8 @@ class TestEdgeTTSPronunciationAndDiction(unittest.TestCase):
 
     def test_hindi_ghazal_diction_rules_and_user_override_priority(self):
         cases = [
-            ("महफिल में शहर का जमाना याद है", ["मेहफ़िल", "शेहर", "ज़माना"]),
+            ("महफिल में शहर का ज़माना और कयामत याद है", ["मेहफ़िल", "शेहर", "ज़माना", "क़यामत"]),
+            ("महफिल में बर्फ जमाना याद है", ["मेहफ़िल", "जमाना"]),
             ("दर्द-ए-दिल और सदा-ए-दिल ने शब-ओ-रोज़ का बयां किया", ["दर्दे दिल", "सदाये दिल", "शबो रोज़", "बयाँ"]),
             ("शाम-ए-ग़म में राज़-ए-उल्फ़त और वफ़ा-ए-यार, ख़ुदा-ए-सुख़न", ["शामे ग़म", "राज़े उल्फ़त", "वफ़ाये यार", "ख़ुदाये सुख़न"]),
             ("दिल-ओ-जाँ से हुस्न-ओ-इश्क़ और ग़म-ओ-ख़ुशी", ["दिलो जाँ", "हुस्नो इश्क़", "ग़मो ख़ुशी"]),
@@ -131,7 +132,7 @@ class TestEdgeTTSPronunciationAndDiction(unittest.TestCase):
 
     def test_mocked_edge_communicate_receives_ghazal_misra_pacing_and_48k_pcm(self):
         ghazal = (
-            "महफिल में आज फिर जमाना याद आया\n"
+            "महफिल में आज फिर ज़माना याद आया\n"
             "दर्द-ए-दिल और सदा-ए-दिल का असर आया\n\n"
             "शब-ओ-रोज़ तेरा बयां और ये जखम मेरा\n"
             "शेहर में रचना तेरी का हर सफ़र आया"
@@ -482,7 +483,7 @@ class TestEdgeTTSPronunciationAndDiction(unittest.TestCase):
                 _RecordingEdgeCommunicate.recorded_calls = []
                 resp = client.post(
                     "/api/synthesize",
-                    json={"script": "महफिल में जमाना याद है\nदर्द-ए-दिल का बयां बाकी है", "voice": "hi-IN-MadhurNeural"},
+                    json={"script": "महफिल में ज़माना याद है\nदर्द-ए-दिल का बयां बाकी है", "voice": "hi-IN-MadhurNeural"},
                 )
                 self.assertEqual(resp.status_code, 200, resp.text)
                 self.assertEqual(resp.headers.get("X-TTS-Engine"), "edge-tts")

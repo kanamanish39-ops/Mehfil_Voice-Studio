@@ -43,7 +43,7 @@ class _FakeResponse:
 
 class TestDictionaryPronunciationPipeline(unittest.TestCase):
     FIVE_PROOF_WORDS = [
-        ("ज़माना", "जमाना", "ज़-माना"),
+        ("ज़माना", "ज़माना", "ज़-माना"),
         ("ख़ामोशी", "खामोशी", "ख़ा-मोशी"),
         ("इश्क़", "इश्क", "इश्क़्"),
         ("रचना", "रचना", "रच्ना"),

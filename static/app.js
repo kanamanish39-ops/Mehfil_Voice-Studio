@@ -143,7 +143,7 @@ const UI_COPY = {
     pauseDeep: "Deep",
     bgmSectionLabel: "Ambient Soundscape (BGM)",
     testBgmBtn: "Test BGM",
-    autoDuckLabel: "⚡ Duck -4.5dB",
+    autoDuckLabel: "⚡ Duck -6dB",
     bgmLevelLabel: "BGM Level",
     voicesGalleryTitle: "🎙️ Studio Voices Roster",
     addYourVoiceBtn: "+ Add Your Voice",
@@ -210,7 +210,7 @@ const UI_COPY = {
     pauseDeep: "गहरा",
     bgmSectionLabel: "संगीत वातावरण (BGM)",
     testBgmBtn: "संगीत सुनें",
-    autoDuckLabel: "⚡ ऑटो-डक -4.5dB",
+    autoDuckLabel: "⚡ ऑटो-डक -6dB",
     bgmLevelLabel: "संगीत स्तर",
     voicesGalleryTitle: "🎙️ स्टूडियो आवाज़ें चुनें",
     addYourVoiceBtn: "+ अपनी आवाज़ जोड़ें",
@@ -2342,7 +2342,7 @@ function updateSoundscapeVolumeBadge() {
   }
   const previewPlayer = document.getElementById("soundscapePreviewPlayer");
   if (previewPlayer && isSoundscapeTesting) {
-    previewPlayer.volume = Math.max(0.0, Math.min(1.0, volPct / 100.0));
+    previewPlayer.volume = Math.max(0.0, Math.min(0.85, volPct / 100.0) * 0.65);
   }
   if (typeof scheduleSaveUserPreferences === "function") scheduleSaveUserPreferences();
 }
@@ -2362,9 +2362,9 @@ function previewSoundscape() {
     return;
   }
 
-  // Set audition player volume matching user's BGM slider (0.0 to 1.0)
+  // Set audition player volume matching calibrated BGM mix level (capped <= 0.85 * 0.65)
   const volumePct = getSelectedSoundscapeVolume();
-  player.volume = Math.max(0.0, Math.min(1.0, volumePct / 100.0));
+  player.volume = Math.max(0.0, Math.min(0.85, volumePct / 100.0) * 0.65);
 
   if (soundscapePreviewTimer) {
     clearTimeout(soundscapePreviewTimer);
@@ -7546,7 +7546,6 @@ function _smartGhazalSuggestion(word, locale) {
       "जख्म": "ज़ख़्म",
       "खामोशी": "ख़ामोशी",
       "वक्त": "वक़्त",
-      "जमाना": "ज़माना",
       "इश्क": "इश्क़",
     };
     return quick[w] || w;
