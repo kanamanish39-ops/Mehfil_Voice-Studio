@@ -15,6 +15,7 @@
     "MehfilAuthState": "writable",
     "MehfilCoverStudio": "writable",
     "MehfilCrossSync": "writable",
+    "MehfilInstaCard": "writable",
     "MehfilPWA": "writable",
     "MehfilPreferences": "writable",
     "MehfilPronunciationEngine": "writable",

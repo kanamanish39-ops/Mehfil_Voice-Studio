@@ -1861,6 +1861,76 @@ function getSelectedVoiceState() {
 }
 window.getSelectedVoiceState = getSelectedVoiceState;
 
+window.getMehfilVisualContext = function getMehfilVisualContext() {
+  const rawEl = document.getElementById("rawInput");
+  const rawVal = String(rawEl?.value || "").trim();
+  const convertedPane = document.getElementById("hinglishConvertedPane");
+  const splitOpen = Boolean(convertedPane && !convertedPane.classList.contains("hidden"));
+  let poemText = rawVal;
+  let language = currentUiLang === "en" ? "english" : "hindi";
+
+  if (splitOpen) {
+    const hiVal = String(document.getElementById("convertedHindiText")?.value || "").trim();
+    const urVal = String(document.getElementById("convertedUrduText")?.value || "").trim();
+    const hgVal = String(document.getElementById("convertedHinglishText")?.value || "").trim();
+    if (hinglishTargetLang === "urdu" && urVal) {
+      poemText = urVal;
+      language = "urdu";
+    } else if (hinglishTargetLang === "hinglish" && hgVal) {
+      poemText = hgVal;
+      language = "hinglish";
+    } else if (hiVal) {
+      poemText = hiVal;
+      language = "hindi";
+    }
+  } else if (/[\u0600-\u06FF]/.test(rawVal)) {
+    language = "urdu";
+  } else if (/[\u0900-\u097F]/.test(rawVal)) {
+    language = "hindi";
+  } else if (rawVal) {
+    language = "hinglish";
+  }
+
+  const mode = typeof getSelectedContentFormatMode === "function" ? getSelectedContentFormatMode() : "poem";
+  const engineMode = typeof getEngineMode === "function" ? getEngineMode() : "manual";
+  let voiceName = "Mehfil Studio";
+  let voiceTone = "Warm Poetic";
+  let voiceGender = "neutral";
+
+  if (engineMode === "auto" && Array.isArray(_mehfilStudioCatalog?.voices)) {
+    const sId = typeof getSelectedStudioVoiceId === "function" ? getSelectedStudioVoiceId() : "";
+    const sVoice = _mehfilStudioCatalog.voices.find((v) => v.id === sId || v.voice_id === sId);
+    if (sVoice) {
+      voiceName = String(sVoice.label || sVoice.name || sId);
+      voiceTone = String(sVoice.tone || sVoice.style || "Studio Poetic");
+      voiceGender = String(sVoice.gender || "neutral");
+    } else if (sId === "smart_auto_male") {
+      voiceGender = "male";
+      voiceName = "Smart Auto Male";
+    } else if (sId === "smart_auto_female") {
+      voiceGender = "female";
+      voiceName = "Smart Auto Female";
+    }
+  } else {
+    const st = getSelectedVoiceState();
+    voiceName = st.name || voiceName;
+    voiceTone = st.styleLabel || voiceTone;
+    const vObj = Array.isArray(allVoices) ? allVoices.find((v) => v.id === st.id) : null;
+    if (vObj && vObj.gender) voiceGender = String(vObj.gender).toLowerCase();
+  }
+
+  const pen = String(document.getElementById("poetHandleInput")?.value || poetHandle || "").trim().slice(0, 40);
+  return {
+    poemText,
+    mode,
+    language,
+    voiceName,
+    voiceTone,
+    voiceGender,
+    penName: pen,
+  };
+};
+
 function onQuickVoiceDropdownChange(voiceId) {
   if (!voiceId) return;
   selectVoice(voiceId);

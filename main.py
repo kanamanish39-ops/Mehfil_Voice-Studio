@@ -5225,6 +5225,147 @@ async def download_file(
         not_found_detail="Requested media file not found.",
     )
 
+
+class VisualDirectionRequest(BaseModel):
+    poem_text: str = Field(..., min_length=1, max_length=6000)
+    mode: str = Field("poem", max_length=16)
+    language: str = Field("hindi", max_length=24)
+    aspect_ratio: str = Field("1:1", max_length=12)
+    slide_count: int = Field(1, ge=1, le=3)
+    voice_name: str = Field("Mehfil Studio", max_length=80)
+    voice_tone: str = Field("Warm Poetic", max_length=80)
+    voice_gender: str = Field("neutral", max_length=24)
+    mood_hint: str = Field("", max_length=240)
+
+
+class SceneRenderRequest(BaseModel):
+    flux_prompt: str = Field(..., min_length=1, max_length=900)
+    aspect_ratio: str = Field("1:1", max_length=12)
+    scene_index: int = Field(1, ge=1, le=3)
+    slide_count: int = Field(1, ge=1, le=3)
+    poem_text: str = Field("", max_length=6000)
+    mode: str = Field("poem", max_length=16)
+    mood_hint: str = Field("", max_length=240)
+
+
+@app.get("/api/visuals/status")
+async def api_visuals_status(request: Request):
+    """Returns non-sensitive Cloudflare Workers AI availability + daily scene quota snapshot."""
+    from backend.services.creative_visuals import is_cf_visuals_configured, peek_visuals_quota
+    from backend.services.rate_limit import _hashed_client_ip
+
+    actor, _, _ = await asyncio.to_thread(
+        _resolve_studio_actor_sync,
+        request,
+        allow_local_owner_fallback=False,
+    )
+    client_ip = _hashed_client_ip(request)
+    return JSONResponse(
+        {
+            "success": True,
+            "configured": is_cf_visuals_configured(),
+            "is_authenticated": bool(actor.is_authenticated),
+            "quota": peek_visuals_quota(client_ip, bool(actor.is_authenticated)),
+        },
+        headers=NO_STORE_HEADERS,
+    )
+
+
+@app.post("/api/visuals/direct")
+async def api_visuals_direct(request: Request):
+    """Stage 1+2 Literary Art Director with quota guard and graceful Canva/Adobe/Photo fallback."""
+    assert_same_origin(request)
+    from backend.services.creative_visuals import direct_visuals_with_workers_ai
+    from backend.services.rate_limit import _hashed_client_ip
+
+    actor, _, _ = await asyncio.to_thread(
+        _resolve_studio_actor_sync,
+        request,
+        allow_local_owner_fallback=False,
+    )
+    _enforce_route_rate_limit(
+        request,
+        "visuals_direct",
+        user_id=actor.user_id or None,
+        max_requests=20,
+        window_seconds=60,
+        detail="Too many Visual Art Director requests right now. Please wait a few seconds.",
+    )
+    req = await parse_model_after_auth(request, VisualDirectionRequest)
+    if req.slide_count > 1 and not actor.is_authenticated:
+        return JSONResponse(
+            {
+                "success": False,
+                "auth_required_for_carousel": True,
+                "detail": "Sign in with Google or Instagram to unlock 2–3 slide Evolving Flow carousels. Free 1-card Hero generation is open to everyone.",
+            },
+            status_code=403,
+            headers=NO_STORE_HEADERS,
+        )
+
+    client_ip = _hashed_client_ip(request)
+    result = await direct_visuals_with_workers_ai(
+        poem_text=req.poem_text,
+        mode=req.mode,
+        language=req.language,
+        aspect_ratio=req.aspect_ratio,
+        slide_count=req.slide_count,
+        voice_name=req.voice_name,
+        voice_tone=req.voice_tone,
+        voice_gender=req.voice_gender,
+        mood_hint=req.mood_hint,
+        client_ip=client_ip,
+        is_authenticated=bool(actor.is_authenticated),
+    )
+    return JSONResponse(result, headers=NO_STORE_HEADERS)
+
+
+@app.post("/api/visuals/render-scene")
+async def api_visuals_render_scene(request: Request):
+    """Stage 3 FLUX backdrop generator (1 image/call) with strict daily/IP caps and dual fallback."""
+    assert_same_origin(request)
+    from backend.services.creative_visuals import render_scene_with_workers_ai
+    from backend.services.rate_limit import _hashed_client_ip
+
+    actor, _, _ = await asyncio.to_thread(
+        _resolve_studio_actor_sync,
+        request,
+        allow_local_owner_fallback=False,
+    )
+    _enforce_route_rate_limit(
+        request,
+        "visuals_render",
+        user_id=actor.user_id or None,
+        max_requests=18,
+        window_seconds=60,
+        detail="Too many visual scene renders in a minute. Please wait a moment.",
+    )
+    req = await parse_model_after_auth(request, SceneRenderRequest)
+    if (req.slide_count > 1 or req.scene_index > 1) and not actor.is_authenticated:
+        return JSONResponse(
+            {
+                "success": False,
+                "auth_required_for_carousel": True,
+                "detail": "Sign in to render multi-slide Evolving Flow carousel scenes.",
+            },
+            status_code=403,
+            headers=NO_STORE_HEADERS,
+        )
+
+    client_ip = _hashed_client_ip(request)
+    result = await render_scene_with_workers_ai(
+        flux_prompt=req.flux_prompt,
+        aspect_ratio=req.aspect_ratio,
+        scene_index=req.scene_index,
+        poem_text=req.poem_text,
+        mode=req.mode,
+        mood_hint=req.mood_hint,
+        client_ip=client_ip,
+        is_authenticated=bool(actor.is_authenticated),
+    )
+    return JSONResponse(result, headers=NO_STORE_HEADERS)
+
+
 from backend.routers.publish_oauth import router as publish_oauth_router
 app.include_router(publish_oauth_router)
 

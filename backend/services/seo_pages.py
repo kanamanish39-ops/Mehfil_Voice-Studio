@@ -941,6 +941,7 @@ def render_privacy_policy_html() -> str:
         <ul>
           <li><strong>Vercel:</strong> Serverless web hosting, HTTP edge routing, TLS transport, and operational request diagnostics.</li>
           <li><strong>Cloudflare R2:</strong> Isolated per-user encrypted BYOK vaults, audio master caching, custom voice assets, and exported Card/Reel media staging.</li>
+          <li><strong>Cloudflare Workers AI:</strong> When generating bespoke literary visuals inside Studio, submitted poem lines and tone hints are processed transiently with zero-training retention to direct and paint text-free scenes.</li>
           <li><strong>Google:</strong> Google Sign-In authentication (ID token verification), optional Bring-Your-Own-Key Google Cloud Text-to-Speech synthesis, and Google AdSense advertising served exclusively on public editorial pages.</li>
           <li><strong>Microsoft Azure:</strong> Optional Bring-Your-Own-Key Azure Speech F0 neural synthesis when explicitly chosen by a signed-in Studio AI user.</li>
         </ul>

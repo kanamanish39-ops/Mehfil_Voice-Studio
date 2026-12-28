@@ -29,14 +29,14 @@
   <link rel="preload" as="image" href="/static/images/mehfil-parchment-bg.webp" fetchpriority="high" type="image/webp">
   <link rel="preload" as="image" href="/static/images/couplet-frame-bg.webp" type="image/webp">
 
-  <!-- Google Fonts: Playfair Display (Regular & Italic), Tiro Devanagari Hindi, Noto Serif Devanagari, Noto Nastaliq Urdu, Inter, JetBrains Mono -->
+  <!-- Google Fonts: Playfair Display, Charm, Great Vibes, Tiro Devanagari Hindi, Noto Serif Devanagari, Noto Nastaliq Urdu, Inter, JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Charm:wght@400;700&family=Great+Vibes&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=27.7">
+  <link rel="stylesheet" href="/static/style.css?v=27.8">
 </head>
 <body data-engine-mode="manual" class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -395,6 +395,15 @@
             class="owner-polish-btn w-full min-h-[38px] px-3 py-1.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer font-serif-brand">
             <span>✨</span>
             <span id="polishChirpBtnText" class="truncate">Polish with Studio AI (Chirp 3: HD)</span>
+          </button>
+        </div>
+
+        <!-- Visual Post Studio Launcher (AI Literary Art Director + Free Photo/Template Fallback) -->
+        <div class="pt-0.5 w-full">
+          <button type="button" id="openVisualStudioBtn"
+            class="insta-studio-launch-btn w-full min-h-[44px] px-3 py-1.5 rounded-xl font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer">
+            <span aria-hidden="true">🎨</span>
+            <span class="truncate">Create Visual Post · AI &amp; Free Templates</span>
           </button>
         </div>
 
@@ -932,6 +941,9 @@
           </button>
           <button type="button" id="downloadPostPngBtn" onclick="downloadInstagramPostPng()" class="stage-action-btn font-bold text-xs cursor-pointer border border-[#8C3515]/50 bg-[#FFFDF8] hover:bg-[#F4E6CC] text-[#6D260C] font-serif-brand">
             <span>🖼️</span><span class="truncate">IG Post (.PNG)</span>
+          </button>
+          <button type="button" id="stageVisualStudioBtn" class="stage-action-btn font-bold text-xs cursor-pointer border border-[#AE7228]/65 bg-[#FFFDF8] hover:bg-[#F4E6CC] text-[#6D260C] font-serif-brand">
+            <span aria-hidden="true">🎨</span><span class="truncate">AI Visual Post</span>
           </button>
           <a id="downloadBtn" href="#" download="shayari_voiceover.mp3" class="stage-action-btn font-bold text-xs cursor-pointer border border-[#C9A370] bg-[#F4E6CC] hover:bg-[#FFFDF8] text-[#2B1B11] font-serif-brand">
             <span>🎵</span><span class="truncate">Master MP3</span>
@@ -1957,10 +1969,206 @@
     </div>
   </dialog>
 
+  <!-- Literary Art Director & Visual Post Studio Modal -->
+  <dialog id="instaCardModal" closedby="any" aria-labelledby="instaCardDialogTitle"
+    class="owner-trainer-dialog insta-card-dialog m-auto rounded-2xl p-0 shadow-2xl">
+    <div class="owner-trainer-card insta-card-shell p-4 sm:p-5 space-y-3.5 max-h-[90dvh] overflow-y-auto custom-scrollbar">
+      <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-hairline)]">
+        <div class="min-w-0">
+          <h2 id="instaCardDialogTitle" class="poetry-font text-base sm:text-lg font-bold text-[var(--studio-highlight)]">
+            Visual Post Studio · Literary Art Director
+          </h2>
+          <p class="text-[11px] font-sans text-[var(--studio-muted)] mt-0.5 leading-snug">
+            Craft bespoke 1080px poetry &amp; story backdrops with AI or export cleanly for Canva &amp; Adobe Express.
+          </p>
+        </div>
+        <button type="button" id="instaCardCloseBtn" aria-label="Close Visual Post Studio"
+          class="min-h-[44px] min-w-[44px] rounded-xl owner-trainer-secondary flex items-center justify-center shrink-0">✕</button>
+      </div>
+
+      <div class="insta-modal-grid">
+        <!-- Live 1080px Preview & Slide Filmstrip -->
+        <div class="insta-modal-preview-col space-y-2.5">
+          <div id="instaPreviewStage" class="insta-preview-stage" data-aspect-ratio="1:1">
+            <canvas id="instaCardCanvas" width="1080" height="1080" aria-label="Live poetry visual card preview"></canvas>
+          </div>
+
+          <div id="instaFilmstripRow" class="hidden insta-filmstrip-row" role="group" aria-label="Carousel slide switcher"></div>
+
+          <p id="instaStageStatusMsg" role="status" aria-live="polite"
+            class="hidden text-xs font-sans px-3 py-2 rounded-lg owner-trainer-status"></p>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="instaDownloadCurrentBtn" class="insta-primary-btn min-h-[44px] flex-1">
+              ⬇️ Download PNG
+            </button>
+            <button type="button" id="instaDownloadAllBtn" class="hidden insta-secondary-btn min-h-[44px]">
+              📦 Download All Slides
+            </button>
+            <button type="button" id="instaShareCurrentBtn" class="insta-secondary-btn min-h-[44px]">
+              ↗ Share
+            </button>
+            <button type="button" id="instaRepaintSlideBtn" class="hidden insta-secondary-btn min-h-[44px]">
+              ↻ Repaint Slide
+            </button>
+          </div>
+        </div>
+
+        <!-- Studio Controls: AI Art Director vs Dual Zero-Cost Fallback -->
+        <div class="insta-modal-controls-col space-y-3">
+          <div role="tablist" aria-label="Visual Post Generation Mode" class="insta-mode-tabs">
+            <button type="button" role="tab" id="instaTabAiBtn" data-tab="ai" aria-selected="true"
+              class="insta-mode-tab is-active min-h-[44px]">✨ AI Art Director</button>
+            <button type="button" role="tab" id="instaTabFallbackBtn" data-tab="fallback" aria-selected="false"
+              class="insta-mode-tab min-h-[44px]">📸 My Photo / Canva &amp; Adobe Express</button>
+          </div>
+
+          <!-- Shared Canvas Aspect Ratio, Frame & Signature Controls -->
+          <div class="owner-trainer-step-card space-y-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-xs font-semibold text-[var(--studio-text)]">Format Ratio</span>
+              <div id="instaAspectGroup" role="radiogroup" aria-label="Card aspect ratio" class="insta-segmented">
+                <button type="button" role="radio" data-ratio="1:1" aria-checked="true" class="insta-seg-btn is-active">1:1 Square</button>
+                <button type="button" role="radio" data-ratio="4:5" aria-checked="false" class="insta-seg-btn">4:5 Portrait</button>
+                <button type="button" role="radio" data-ratio="9:16" aria-checked="false" class="insta-seg-btn">9:16 Reel</button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div class="space-y-1">
+                <label for="instaFrameSelect" class="block text-xs font-semibold text-[var(--studio-text)]">Border Style</label>
+                <select id="instaFrameSelect" class="owner-trainer-input w-full min-h-[44px] px-2.5 py-1.5 rounded-xl text-xs">
+                  <option value="minimal-hairline">Minimal Hairline</option>
+                  <option value="mughal-filigree">Mughal Filigree</option>
+                  <option value="art-deco-brass">Art Deco Brass</option>
+                  <option value="ink-wash">Soft Ink Margin</option>
+                  <option value="none">Clean Edge (No Frame)</option>
+                </select>
+              </div>
+              <div class="space-y-1">
+                <label for="instaPenNameInput" class="block text-xs font-semibold text-[var(--studio-text)]">Pen Name / @Handle</label>
+                <input type="text" id="instaPenNameInput" maxlength="40" placeholder="Optional sign-off (e.g. M4N15H)"
+                  class="owner-trainer-input w-full min-h-[44px] px-2.5 py-1.5 rounded-xl text-xs">
+              </div>
+            </div>
+
+            <label for="instaCreditToggle" class="inline-flex items-center gap-2 text-xs text-[var(--studio-muted)] cursor-pointer min-h-[36px]">
+              <input type="checkbox" id="instaCreditToggle" checked class="w-4 h-4">
+              <span>Show subtle <code class="text-[11px]">Made at mehfilvoicestudio.com</code> footer</span>
+            </label>
+          </div>
+
+          <!-- Panel 1: Cloudflare Workers AI Art Director -->
+          <div id="instaAiPanel" class="owner-trainer-step-card space-y-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-xs font-semibold text-[var(--studio-text)]">Slides</span>
+              <span id="instaQuotaPill" class="insta-quota-pill">Checking daily AI pool...</span>
+            </div>
+
+            <div id="instaSlideCountGroup" role="radiogroup" aria-label="Slide count" class="insta-segmented w-full">
+              <button type="button" role="radio" data-slides="1" aria-checked="true" class="insta-seg-btn is-active flex-1">1 Hero Card</button>
+              <button type="button" role="radio" data-slides="2" aria-checked="false" class="insta-seg-btn flex-1">2 Slides Flow</button>
+              <button type="button" role="radio" data-slides="3" aria-checked="false" class="insta-seg-btn flex-1">3 Slides Flow</button>
+            </div>
+
+            <p id="instaCarouselPerkNote" class="text-[11px] text-[var(--studio-muted)]">
+              Free 1 Hero Card is open to everyone. Sign in to unlock 2–3 slide Evolving Flow carousels.
+            </p>
+
+            <div class="space-y-1">
+              <label for="instaMoodHintInput" class="block text-xs font-semibold text-[var(--studio-text)]">Visual Mood Nudge (Optional)</label>
+              <input type="text" id="instaMoodHintInput" maxlength="240"
+                placeholder="e.g. warm sandstone veranda at dusk, amber lamp glow"
+                class="owner-trainer-input w-full min-h-[44px] px-3 py-1.5 rounded-xl text-xs">
+            </div>
+
+            <button type="button" id="instaDirectRenderBtn" class="insta-primary-btn w-full min-h-[44px]">
+              ✨ Direct &amp; Paint with AI
+            </button>
+
+            <div id="instaRationaleCard" class="hidden insta-rationale-card">
+              <div class="text-[11px] font-semibold uppercase tracking-wide text-[var(--studio-highlight)]">Art Director Note</div>
+              <p id="instaRationaleText" class="text-xs text-[var(--studio-text)] mt-1 leading-relaxed"></p>
+            </div>
+          </div>
+
+          <!-- Panel 2: Dual Zero-Cost Fallback (My Photo + Canva & Adobe Express Handoff) -->
+          <div id="instaFallbackPanel" class="hidden space-y-2.5">
+            <div id="instaFallbackReasonBanner" class="hidden insta-fallback-banner" role="status" aria-live="polite"></div>
+
+            <!-- Fallback Path A: Instant Mobile Photo Finish -->
+            <section class="insta-fallback-card space-y-2" aria-labelledby="instaPhotoCardHeading">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <h3 id="instaPhotoCardHeading" class="text-xs font-bold text-[var(--studio-text)]">Option A · Upload Your Own Photo (10s Finish)</h3>
+                <button type="button" id="instaClearPhotoBtn" class="hidden insta-secondary-btn min-h-[36px] text-xs">Clear Photo</button>
+              </div>
+              <input type="file" id="instaPhotoUploadInput" accept="image/*" class="sr-only">
+              <label for="instaPhotoUploadInput" class="insta-upload-trigger-btn w-full min-h-[44px]">
+                <span aria-hidden="true">📸</span>
+                <span>Upload Your Own Photo (JPG / PNG / WebP)</span>
+              </label>
+              <div id="instaPhotoScrimRow" class="hidden flex items-center justify-between gap-2 flex-wrap pt-1">
+                <span class="text-xs text-[var(--studio-muted)]">Contrast Scrim</span>
+                <div id="instaPhotoScrimGroup" role="radiogroup" aria-label="Photo readability scrim" class="insta-segmented">
+                  <button type="button" role="radio" data-scrim="dark" aria-checked="true" class="insta-seg-btn is-active">Dark Ink Scrim</button>
+                  <button type="button" role="radio" data-scrim="parchment" aria-checked="false" class="insta-seg-btn">Warm Parchment</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Fallback Path B: Canva & Adobe Express Free-Tier Handoff -->
+            <section class="insta-fallback-card space-y-2.5" aria-labelledby="instaCanvaCardHeading">
+              <h3 id="instaCanvaCardHeading" class="text-xs font-bold text-[var(--studio-text)]">Option B · Canva &amp; Adobe Express Free Handoff</h3>
+
+              <div class="space-y-1">
+                <label for="instaTemplateQueryInput" class="block text-xs text-[var(--studio-muted)]">Matched Template Search</label>
+                <input type="text" id="instaTemplateQueryInput" maxlength="90"
+                  class="owner-trainer-input w-full min-h-[44px] px-3 py-1.5 rounded-xl text-xs">
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <a id="instaCanvaLink" href="https://www.canva.com/templates/?query=minimalist+warm+parchment+vintage+poetry"
+                  target="_blank" rel="noopener noreferrer" class="insta-ext-link min-h-[44px]">
+                  <span>Open Free Templates in Canva</span>
+                  <span aria-hidden="true">↗</span>
+                </a>
+                <a id="instaAdobeLink" href="https://new.express.adobe.com/search?q=minimalist+warm+parchment+vintage+poetry"
+                  target="_blank" rel="noopener noreferrer" class="insta-ext-link min-h-[44px]">
+                  <span>Open Free Templates in Adobe Express</span>
+                  <span aria-hidden="true">↗</span>
+                </a>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--border-hairline)]">
+                <button type="button" id="instaCopyVerseBtn" class="insta-secondary-btn min-h-[44px]">
+                  📋 Copy Couplet / Beats
+                </button>
+                <div id="instaInkToneGroup" role="radiogroup" aria-label="Transparent overlay ink color" class="insta-segmented">
+                  <button type="button" role="radio" data-ink="dark" aria-checked="true" class="insta-seg-btn is-active">Espresso Ink</button>
+                  <button type="button" role="radio" data-ink="light" aria-checked="false" class="insta-seg-btn">Warm Ivory Ink</button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button type="button" id="instaPreviewTransparentBtn" class="insta-secondary-btn min-h-[44px]">
+                  👁️ Preview Transparent Overlay
+                </button>
+                <button type="button" id="instaDownloadTransparentBtn" class="insta-primary-btn min-h-[44px]">
+                  ⬇️ Download Transparent Calligraphy PNG
+                </button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=27.6"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=27.7"></script>
   <script defer src="/static/pwa.js?v=1.0"></script>
+  <script defer src="/static/insta-card.js?v=1.0"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
