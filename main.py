@@ -517,6 +517,14 @@ class RhythmFeedbackRequest(BaseModel):
     score: Optional[float] = None
 
 
+class ReelExportSlideItem(BaseModel):
+    image_b64: str
+    char_weight: Optional[int] = 0
+    overlay_mode: Optional[str] = "calligraphy"
+    is_dark_scene: Optional[bool] = True
+    waveform_box: Optional[Dict[str, Any]] = None
+
+
 class ReelExportRequest(BaseModel):
     frame_data_url: str
     audio_url: str
@@ -529,6 +537,8 @@ class ReelExportRequest(BaseModel):
     aspect_ratio: Optional[str] = "9:16"
     platform: Optional[str] = None
     poet_name: Optional[str] = None
+    slides: Optional[List[ReelExportSlideItem]] = None
+    pre_stamped: Optional[bool] = False
 
 
 class UserPreferencesRequest(BaseModel):
@@ -5120,6 +5130,8 @@ async def api_export_reel(
             audio_fallback_url=fb_audio_url,
             aspect_ratio=resolved_ratio,
             poet_name=req.poet_name,
+            slides=[s.model_dump() for s in (req.slides or [])] if req.slides else None,
+            pre_stamped=bool(req.pre_stamped),
         )
         if quota_info and quota_info.get("quota") and isinstance(res, dict):
             res["daily_usage"] = quota_info["quota"]

@@ -334,12 +334,76 @@
    * actually download before synchronous canvas fills.
    * Only exact available weights (Tiro Devanagari Hindi: 400; Noto Serif Devanagari: 500/600) are loaded.
    */
+  function sanitizeSignOffText(raw) {
+    let clean = String(raw || "").replace(/[\r\n\t]+/g, " ").trim();
+    try {
+      clean = clean.replace(/\p{Extended_Pictographic}/gu, "");
+    } catch {}
+    clean = clean
+      .replace(/[\u2600-\u27BF]|\uFE0F/g, "")
+      .replace(/^[\s—–\-\u2010-\u2015]+/, "")
+      .trim();
+    return clean.slice(0, 40);
+  }
+
+  function drawZeroTofuSignOff(ctx, rawText, centerX, y, opts = {}) {
+    const clean = sanitizeSignOffText(rawText);
+    if (!ctx || !clean) return 0;
+    const isDark = opts.isDark !== false;
+    const fontSize = Number(opts.fontSize || 32);
+    const fontStr = opts.fontStr || `400 ${fontSize}px "Charm", Georgia, "Times New Roman", serif`;
+    const dashHex = opts.dashColor || (isDark ? "#F0D39A" : "#8A5E2B");
+    const textHex = opts.textColor || (isDark ? "#F3D598" : "#7A4E1D");
+    const hasShadow = Boolean(opts.hasShadow);
+    const shadowColor = opts.shadowColor || (isDark ? "rgba(0, 0, 0, 0.68)" : "rgba(255, 250, 240, 0.5)");
+    const dashW = Math.round(Number(opts.dashWidth || 22));
+    const gap = Math.round(Number(opts.gap || 12));
+    const maxW = opts.maxWidth ? Number(opts.maxWidth) : 0;
+
+    ctx.save();
+    ctx.globalCompositeOperation = "source-over";
+    ctx.direction = "ltr";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    ctx.font = fontStr;
+    const measuredW = ctx.measureText(clean).width;
+    const textW = maxW > 0 ? Math.min(maxW, measuredW) : measuredW;
+    const totalW = dashW + gap + textW;
+    const startX = Math.round(centerX - totalW / 2);
+
+    ctx.globalAlpha = typeof opts.alpha === "number" ? opts.alpha : 0.90;
+    if (hasShadow) {
+      ctx.shadowColor = shadowColor;
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 1;
+    }
+    ctx.strokeStyle = dashHex;
+    ctx.lineWidth = Number(opts.dashLineWidth || 1.6);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(startX, Math.round(y));
+    ctx.lineTo(startX + dashW, Math.round(y));
+    ctx.stroke();
+
+    ctx.fillStyle = textHex;
+    if (maxW > 0) {
+      ctx.fillText(clean, startX + dashW + gap, y, maxW);
+    } else {
+      ctx.fillText(clean, startX + dashW + gap, y);
+    }
+    ctx.restore();
+    return clean.length;
+  }
+
   async function _preloadCanvasFonts(eyebrowText, poemLine, signOffText) {
     if (!document.fonts || typeof document.fonts.load !== "function") return;
-    const sampleAll = `${eyebrowText || ""} ${poemLine || ""} ${signOffText || ""}`;
-    const latinSample = sampleAll.replace(/[^A-Za-z0-9.,!?\-—@ ]+/g, "").trim() || "Mehfil-e-Sukhan";
+    const cleanSign = sanitizeSignOffText(signOffText);
+    const sampleAll = `${eyebrowText || ""} ${poemLine || ""} ${cleanSign}`;
+    const latinSample = sampleAll.replace(/[^A-Za-z0-9.,!? \-@]+/g, "").trim() || "Mehfil-e-Sukhan";
     const loads = [
       document.fonts.load('400 44px "Great Vibes"', latinSample),
+      document.fonts.load('400 34px "Charm"', cleanSign || latinSample),
       document.fonts.load('400 48px "Charm"', latinSample),
       document.fonts.load('700 48px "Charm"', latinSample),
     ];
@@ -373,31 +437,88 @@
   }
 
   function _tokenizeParagraphKeepingPunctuation(para) {
-    // Glue standalone Hindi/Urdu/Latin sentence-ending punctuation & dashes onto preceding token so they never orphan on a new line.
-    const collapsed = String(para || "").trim().replace(/\s+([।॥?!,;:\u06D4\u061F\u2014\u2013]+)/g, "$1");
+    // Glue trailing Hindi/Urdu/Latin sentence punctuation onto preceding word so punctuation never orphans alone.
+    const collapsed = String(para || "").trim().replace(/\s+([।॥?!,;:\u06D4\u061F\u060C.]+)/g, "$1");
     return collapsed.split(/\s+/).filter(Boolean);
   }
 
-  function _wrapLinesForCanvas(ctx, rawText, maxWidth, fontStr) {
+  function _wrapParagraphGreedy(ctx, words, maxWidth) {
+    const out = [];
+    let current = "";
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        current = candidate;
+      } else {
+        if (current) out.push(current);
+        current = word;
+      }
+    }
+    if (current) out.push(current);
+    return out;
+  }
+
+  function _lineHasOrphanTrailingWord(ctx, lines, words, maxWidth) {
+    if (!words || words.length < 3 || !lines || lines.length < 2) return false;
+    const last = String(lines[lines.length - 1] || "").trim();
+    const lastWords = last.split(/\s+/).filter(Boolean);
+    if (lastWords.length <= 1) return true;
+    return ctx.measureText(last).width < maxWidth * 0.22;
+  }
+
+  function _rebalanceOrphanParagraph(ctx, lines, maxWidth) {
+    if (!lines || lines.length < 2) return lines;
+    const head = lines.slice(0, -2);
+    const tailWords = [...lines[lines.length - 2].split(/\s+/), ...lines[lines.length - 1].split(/\s+/)].filter(Boolean);
+    if (tailWords.length < 3) return lines;
+
+    let bestPair = null;
+    let bestScore = Infinity;
+    for (let splitAt = tailWords.length - 2; splitAt >= 1; splitAt--) {
+      const left = tailWords.slice(0, splitAt).join(" ");
+      const right = tailWords.slice(splitAt).join(" ");
+      const lw = ctx.measureText(left).width;
+      const rw = ctx.measureText(right).width;
+      if (lw > maxWidth || rw > maxWidth) continue;
+      const rightCount = tailWords.length - splitAt;
+      const rightThin = rightCount <= 1 || rw < maxWidth * 0.22;
+      const leftThin = splitAt <= 1 && tailWords.length >= 4;
+      const penalty = (rightThin ? 100000 : 0) + (leftThin ? 20000 : 0);
+      const score = penalty + Math.abs(lw - rw);
+      if (score < bestScore) {
+        bestScore = score;
+        bestPair = [left, right];
+      }
+    }
+    return bestPair ? [...head, bestPair[0], bestPair[1]] : lines;
+  }
+
+  function _wrapLinesForCanvas(ctx, rawText, maxWidth, fontStr, script = "hi", options = {}) {
     ctx.font = fontStr;
+    ctx.direction = script === "ur" ? "rtl" : "ltr";
+    const rebalanceOrphans = options.rebalanceOrphans !== false;
     const paragraphs = String(rawText || "").split(/\n+/);
     const wrapped = [];
+    let orphanCount = 0;
+
     for (const para of paragraphs) {
       const words = _tokenizeParagraphKeepingPunctuation(para);
       if (!words.length) continue;
-      let current = "";
-      for (const word of words) {
-        const candidate = current ? `${current} ${word}` : word;
-        if (ctx.measureText(candidate).width <= maxWidth) {
-          current = candidate;
-        } else {
-          if (current) wrapped.push(current);
-          current = word;
+      let pLines = _wrapParagraphGreedy(ctx, words, maxWidth);
+      if (_lineHasOrphanTrailingWord(ctx, pLines, words, maxWidth)) {
+        if (rebalanceOrphans) {
+          pLines = _rebalanceOrphanParagraph(ctx, pLines, maxWidth);
+        }
+        if (_lineHasOrphanTrailingWord(ctx, pLines, words, maxWidth)) {
+          orphanCount += 1;
         }
       }
-      if (current) wrapped.push(current);
+      wrapped.push(...pLines);
     }
-    return wrapped.length ? wrapped : [String(rawText || "").trim() || DEFAULT_POEM];
+    return {
+      lines: wrapped.length ? wrapped : [String(rawText || "").trim() || DEFAULT_POEM],
+      orphanCount,
+    };
   }
 
   function _fitPoemTypography(ctx, poemLine, script, maxWidth, maxHeight, ratio) {
@@ -405,19 +526,39 @@
       ? (ratio === "9:16" ? 64 : 60)
       : (script === "ur" ? (ratio === "9:16" ? 62 : 58) : (ratio === "9:16" ? 68 : 64));
     const minSize = 28;
+    const stepFloor = Math.max(48, baseSize - 6);
     const lineMult = script === "ur" ? 1.95 : (script === "hi" ? 1.68 : 1.6);
 
     for (let size = baseSize; size >= minSize; size -= 2) {
       const fontStr = _buildFontStack(script, size, false);
-      const lines = _wrapLinesForCanvas(ctx, poemLine, maxWidth, fontStr);
+      const rawGreedy = _wrapLinesForCanvas(ctx, poemLine, maxWidth, fontStr, script, { rebalanceOrphans: false });
       const lh = Math.round(size * lineMult);
-      const totalH = lines.length * lh;
-      if (totalH <= maxHeight && lines.length <= 12) {
-        return { fontStr, lines, size, lineHeight: lh, totalHeight: totalH };
+      const greedyH = rawGreedy.lines.length * lh;
+      if (greedyH <= maxHeight && rawGreedy.lines.length <= 12) {
+        if (rawGreedy.orphanCount === 0) {
+          return { fontStr, lines: rawGreedy.lines, size, lineHeight: lh, totalHeight: greedyH };
+        }
+        // First try uniform step-down up to 6px (>=48px) so all lines keep the exact same size cleanly without rebalancing
+        for (let trySz = size - 2; trySz >= stepFloor; trySz -= 2) {
+          const tryFont = _buildFontStack(script, trySz, false);
+          const stepped = _wrapLinesForCanvas(ctx, poemLine, maxWidth, tryFont, script, { rebalanceOrphans: false });
+          const steppedLh = Math.round(trySz * lineMult);
+          const steppedH = stepped.lines.length * steppedLh;
+          if (stepped.orphanCount === 0 && steppedH <= maxHeight && stepped.lines.length <= rawGreedy.lines.length) {
+            return { fontStr: tryFont, lines: stepped.lines, size: trySz, lineHeight: steppedLh, totalHeight: steppedH };
+          }
+        }
+        // Otherwise apply clean midpoint word re-balance at uniform size
+        const balanced = _wrapLinesForCanvas(ctx, poemLine, maxWidth, fontStr, script, { rebalanceOrphans: true });
+        const balH = balanced.lines.length * lh;
+        if (balH <= maxHeight && balanced.lines.length <= 12) {
+          return { fontStr, lines: balanced.lines, size, lineHeight: lh, totalHeight: balH };
+        }
       }
     }
     const fallbackFont = _buildFontStack(script, minSize, false);
-    const fallbackLines = _wrapLinesForCanvas(ctx, poemLine, maxWidth, fallbackFont).slice(0, 12);
+    const fallbackWrap = _wrapLinesForCanvas(ctx, poemLine, maxWidth, fallbackFont, script, { rebalanceOrphans: true });
+    const fallbackLines = fallbackWrap.lines.slice(0, 12);
     const fallbackLh = Math.round(minSize * lineMult);
     return {
       fontStr: fallbackFont,
@@ -679,6 +820,7 @@
       sourceType = null,
       slideBadgeText = "",
       reelSafeMargins = false,
+      reserveBottomForWaveform = false,
       abortCheck = null,
     } = cfg || {};
 
@@ -687,11 +829,11 @@
 
     if (renderMode !== "asIs") {
       await _preloadCanvasFonts(eyebrowText, poemLine, signOff);
-      if (abortCheck && abortCheck()) return { width: W, height: H, isDarkScene: true };
+      if (abortCheck && abortCheck()) return { width: W, height: H, isDarkScene: true, overlayMode: renderMode, waveformBox: null };
     }
 
     const ctx = canvas.getContext("2d");
-    if (!ctx) return { width: W, height: H, isDarkScene: true };
+    if (!ctx) return { width: W, height: H, isDarkScene: true, overlayMode: renderMode, waveformBox: null };
 
     const resetCtxDefaults = () => {
       ctx.globalAlpha = 1.0;
@@ -706,7 +848,8 @@
     resetCtxDefaults();
     ctx.clearRect(0, 0, W, H);
 
-    // Strict As-Is mode: zero Mehfil calligraphy, zero scrims, zero borders, zero watermark
+    // Strict As-Is mode: zero Mehfil calligraphy, zero scrims, zero borders, zero watermark;
+    // applies 2-step smooth ambient blurred bleed when aspect ratios differ (> 0.03).
     if (renderMode === "asIs" && bgImg && (bgImg.naturalWidth || bgImg.width)) {
       ctx.save();
       resetCtxDefaults();
@@ -716,13 +859,41 @@
       ctx.imageSmoothingQuality = "high";
       const iw = bgImg.naturalWidth || bgImg.width;
       const ih = bgImg.naturalHeight || bgImg.height;
-      const scale = Math.max(W / iw, H / ih);
-      const dw = iw * scale;
-      const dh = ih * scale;
-      ctx.drawImage(bgImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      const srcAspect = iw / ih;
+      const targetAspect = W / H;
+      if (Math.abs(srcAspect - targetAspect) <= 0.03) {
+        const scale = Math.max(W / iw, H / ih);
+        const dw = iw * scale;
+        const dh = ih * scale;
+        ctx.drawImage(bgImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      } else {
+        const bleedW = 24;
+        const bleedH = Math.max(24, Math.round((bleedW * H) / W));
+        const tiny = document.createElement("canvas");
+        tiny.width = bleedW;
+        tiny.height = bleedH;
+        const tctx = tiny.getContext("2d");
+        if (tctx) {
+          const covScale = Math.max(bleedW / iw, bleedH / ih);
+          const bw = iw * covScale;
+          const bh = ih * covScale;
+          tctx.drawImage(bgImg, (bleedW - bw) / 2, (bleedH - bh) / 2, bw, bh);
+          ctx.drawImage(tiny, 0, 0, W, H);
+        }
+        ctx.fillStyle = "rgba(14, 18, 28, 0.34)";
+        ctx.fillRect(0, 0, W, H);
+        const fitScale = Math.min((W * 0.94) / iw, (H * 0.94) / ih);
+        const fgW = iw * fitScale;
+        const fgH = ih * fitScale;
+        ctx.shadowColor = "rgba(0, 0, 0, 0.45)";
+        ctx.shadowBlur = 24;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 8;
+        ctx.drawImage(bgImg, (W - fgW) / 2, (H - fgH) / 2, fgW, fgH);
+      }
       ctx.restore();
       resetCtxDefaults();
-      return { width: W, height: H, isDarkScene: true };
+      return { width: W, height: H, isDarkScene: true, overlayMode: "asIs", waveformBox: null };
     }
 
     const script = _detectScript(poemLine);
@@ -759,11 +930,13 @@
       safeBottom = ratioKey === "9:16" ? Math.round(H * 0.74) : Math.round(H * (ratioKey === "4:5" ? 0.86 : 0.85));
     }
     const padX = Math.round(W * 0.115);
-    const visiblePen = stampSignature ? String(signOff || "").trim().slice(0, 40) : "";
+    const visiblePen = stampSignature ? sanitizeSignOffText(signOff) : "";
+    const reserveWave = Boolean(reserveBottomForWaveform) && renderMode !== "asIs";
+    const waveSlotH = reserveWave ? Math.round(Math.max(52, Math.min(76, H * 0.036))) + 18 : 0;
     const headerReserve = 82;
-    const footerReserve = (visiblePen ? 50 : 0) + (includeCredit ? 38 : 0) + 18;
+    const footerReserve = (visiblePen ? 46 : 0) + waveSlotH + (includeCredit ? 36 : 0) + 18;
     const usableTotalH = Math.max(260, safeBottom - safeTop);
-    const maxPoemH = Math.max(170, usableTotalH - headerReserve - footerReserve);
+    const maxPoemH = Math.max(150, usableTotalH - headerReserve - footerReserve);
     const maxPoemW = W - padX * 2;
 
     const typo = _fitPoemTypography(ctx, poemLine, script, maxPoemW, maxPoemH, ratioKey);
@@ -878,24 +1051,32 @@
     });
     ctx.restore();
 
-    // Layer 7: Sign-off & Quiet Literary Watermark (explicit LTR reset)
-    let metaY = poemEndY + 34;
+    // Layer 7: Sign-off (Zero-Tofu Vector Hairline Dash) & Quiet Waveform-Safe Literary Watermark
+    let cursorMetaY = poemEndY + (visiblePen ? 32 : 18);
     if (visiblePen) {
-      ctx.save();
-      resetCtxDefaults();
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.font = '400 32px "Charm", Georgia, "Times New Roman", serif';
-      ctx.fillStyle = accentColor;
-      ctx.globalAlpha = 0.88;
-      if (hasTextShadow) {
-        ctx.shadowColor = eyebrowShadow;
-        ctx.shadowBlur = 8;
-        ctx.shadowOffsetY = 1;
-      }
-      ctx.fillText(`— ${visiblePen}`, W / 2, metaY);
-      ctx.restore();
-      metaY += 42;
+      drawZeroTofuSignOff(ctx, visiblePen, W / 2, cursorMetaY, {
+        isDark: isDarkScene,
+        dashColor: isDarkScene ? "#F0D39A" : "#8A5E2B",
+        textColor: accentColor,
+        fontSize: 32,
+        dashWidth: 22,
+        dashLineWidth: 1.6,
+        gap: 12,
+        alpha: 0.90,
+        hasShadow: hasTextShadow,
+        shadowColor: eyebrowShadow,
+      });
+      cursorMetaY += 34;
+    }
+
+    let waveformBox = null;
+    if (reserveWave) {
+      const boxH = Math.max(48, Math.round(Math.min(74, Math.max(52, H * 0.035)) / 2) * 2);
+      const boxW = Math.max(360, Math.round((W * 0.64) / 2) * 2);
+      const boxX = Math.round(((W - boxW) / 2) / 2) * 2;
+      const boxY = Math.round((cursorMetaY + 4) / 2) * 2;
+      waveformBox = { x: boxX, y: boxY, width: boxW, height: boxH };
+      cursorMetaY = boxY + boxH + 14;
     }
 
     if (includeCredit) {
@@ -905,13 +1086,13 @@
       ctx.font = '500 18px "Playfair Display", Georgia, "Times New Roman", serif';
       ctx.fillStyle = isDarkScene ? "#FFF9EE" : "#20140B";
       ctx.globalAlpha = 0.50;
-      const creditY = Math.min(safeBottom - 10, metaY + (visiblePen ? 0 : 10));
+      const creditY = Math.min(safeBottom - 10, cursorMetaY + 12);
       _drawTrackedText(ctx, "MEHFILVOICESTUDIO.COM", W / 2, creditY, 3.2);
       ctx.restore();
     }
 
     resetCtxDefaults();
-    return { width: W, height: H, isDarkScene };
+    return { width: W, height: H, isDarkScene, overlayMode: renderMode, waveformBox };
   }
 
   async function renderCanvasToElement(canvas, opts = {}) {
@@ -1010,8 +1191,9 @@
         photoScrimMode: options.photoScrimMode || payload.photoScrimMode || state.photoScrimMode || "auto",
         transparentInkMode: state.transparentInkMode,
         sourceType: payload.sourceType,
-        slideBadgeText: "",
+        slideBadgeText: options.slideBadgeText || "",
         reelSafeMargins: Boolean(options.reelSafeMargins),
+        reserveBottomForWaveform: Boolean(options.reserveBottomForWaveform),
       });
     } finally {
       if (ownedBitmap && typeof ownedBitmap.close === "function") {
@@ -1040,16 +1222,59 @@
     });
   }
 
+  function _serializeSingleSlideSync(slide, idx) {
+    const srcKey = slide?.activeSource && VALID_SOURCES.has(slide.activeSource) ? slide.activeSource : null;
+    const srcEntry = srcKey ? slide.sources?.[srcKey] : null;
+    if (!slide || !srcKey || !srcEntry) return null;
+    if (!srcEntry.blob && srcEntry.dataUrl) {
+      srcEntry.blob = _dataUrlToBlob(srcEntry.dataUrl);
+    }
+    if (!srcEntry.blob) return null;
+
+    let textZone = "auto";
+    if (state.textPositionOverride !== "auto") {
+      textZone = state.textPositionOverride;
+    } else if (srcKey === "ai" && VALID_ZONES.has(srcEntry.textZone || slide.text_zone)) {
+      textZone = srcEntry.textZone || slide.text_zone;
+    }
+
+    return {
+      slideIndex: idx,
+      scene_index: slide.scene_index,
+      sourceType: srcKey,
+      sourceLabel: SOURCE_LABELS[srcKey] || "Visual",
+      overlayMode: slide.overlayMode === "asIs" ? "asIs" : "calligraphy",
+      sourceBlob: srcEntry.blob,
+      blobSize: srcEntry.blob.size || 0,
+      frameStyle: state.frameStyle,
+      photoScrimMode: state.photoScrimMode,
+      textZone,
+      poemText: String(slide.poem_line || DEFAULT_POEM).trim() || DEFAULT_POEM,
+      eyebrow: "Mehfil-e-Sukhan",
+      signOff: sanitizeSignOffText(state.penName),
+      showFooter: Boolean(state.includeCredit),
+      slideCount: state.scenes.length,
+      slideNumber: slide.scene_index,
+    };
+  }
+
   function _buildCoverSyncPayload() {
     const safeCoverIdx = Math.max(0, Math.min(state.scenes.length - 1, Number(state.coverSlideIndex) || 0));
     state.coverSlideIndex = safeCoverIdx;
-    const slide = state.scenes[safeCoverIdx];
-    const srcKey = slide?.activeSource && VALID_SOURCES.has(slide.activeSource) ? slide.activeSource : null;
-    const srcEntry = srcKey ? slide.sources?.[srcKey] : null;
-    if (!slide || !srcKey || !srcEntry) {
+    const readySlides = [];
+    state.scenes.forEach((sc, idx) => {
+      const sObj = _serializeSingleSlideSync(sc, idx);
+      if (sObj) readySlides.push(sObj);
+    });
+
+    const preferredCover = _serializeSingleSlideSync(state.scenes[safeCoverIdx], safeCoverIdx);
+    const lead = preferredCover || readySlides[0] || null;
+    const nowTs = Date.now();
+    if (!lead) {
       return {
         cleared: true,
         coverSlideIndex: safeCoverIdx,
+        readySlides: [],
         sourceType: null,
         sourceLabel: "",
         overlayMode: "calligraphy",
@@ -1061,38 +1286,17 @@
         eyebrow: "Mehfil-e-Sukhan",
         signOff: "",
         showFooter: Boolean(state.includeCredit),
-        updatedAt: Date.now(),
+        updatedAt: nowTs,
       };
     }
 
-    if (!srcEntry.blob && srcEntry.dataUrl) {
-      srcEntry.blob = _dataUrlToBlob(srcEntry.dataUrl);
-    }
-
-    let textZone = "auto";
-    if (state.textPositionOverride !== "auto") {
-      textZone = state.textPositionOverride;
-    } else if (srcKey === "ai" && VALID_ZONES.has(srcEntry.textZone || slide.text_zone)) {
-      textZone = srcEntry.textZone || slide.text_zone;
-    }
-
     return {
-      cleared: !srcEntry.blob,
+      ...lead,
+      cleared: false,
       coverSlideIndex: safeCoverIdx,
-      sourceType: srcKey,
-      sourceLabel: SOURCE_LABELS[srcKey] || "Visual",
-      overlayMode: slide.overlayMode === "asIs" ? "asIs" : "calligraphy",
-      sourceBlob: srcEntry.blob || null,
-      frameStyle: state.frameStyle,
-      photoScrimMode: state.photoScrimMode,
-      textZone,
-      poemText: String(slide.poem_line || DEFAULT_POEM).trim() || DEFAULT_POEM,
-      eyebrow: "Mehfil-e-Sukhan",
-      signOff: String(state.penName || "").trim().slice(0, 40),
-      showFooter: Boolean(state.includeCredit),
+      readySlides: readySlides.map((s) => ({ ...s, updatedAt: nowTs })),
       slideCount: state.scenes.length,
-      slideNumber: slide.scene_index,
-      updatedAt: Date.now(),
+      updatedAt: nowTs,
     };
   }
 
@@ -2979,6 +3183,10 @@
     renderCanvasToElement,
     renderVisualToCanvas,
     renderAndAttachSlide,
+    sanitizeSignOffText,
+    drawZeroTofuSignOff,
+    wrapLinesBalanced: (ctx, text, maxW, fontStr, script) => _wrapLinesForCanvas(ctx, text, maxW, fontStr, script),
+    computePoemTypography: (ctx, poemLine, script, maxW, maxH, ratio) => _fitPoemTypography(ctx, poemLine, script, maxW, maxH, ratio),
     downloadCurrentPng,
     downloadAllSlidesPng,
     runDirectAndPaint,

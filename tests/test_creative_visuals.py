@@ -485,10 +485,10 @@ class CreativeVisualsTests(unittest.TestCase):
 
         studio_html = self.client.get("/studio").text
         for needle in (
-            "app.js?v=28.0",
-            "insta-card.js?v=2.2",
-            "publish_ui.js?v=5.9",
-            "style.css?v=28.2",
+            "app.js?v=28.1",
+            "insta-card.js?v=2.3",
+            "publish_ui.js?v=6.0",
+            "style.css?v=28.3",
             'id="instaCardModal"',
             'id="openVisualStudioBtn"',
             'id="pubManualCoverDrawer"',
@@ -545,7 +545,7 @@ class CreativeVisualsTests(unittest.TestCase):
             self.assertNotIn(removed_id, studio_html)
 
         sw_js = (ROOT_DIR / "static" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn("mehfil-shell-v11", sw_js)
+        self.assertIn("mehfil-shell-v12", sw_js)
 
         ids = re.findall(r'\bid="([^"]+)"', studio_html)
         dups = {i for i in ids if ids.count(i) > 1}
@@ -566,6 +566,9 @@ class CreativeVisualsTests(unittest.TestCase):
             "renderAndAttachSlide",
             "overlayMode",
             "syncPoemEditsIfNeeded",
+            "drawZeroTofuSignOff",
+            "sanitizeSignOffText",
+            "readySlides",
         ):
             self.assertIn(token, insta_js)
         for pub_token in (
@@ -578,6 +581,10 @@ class CreativeVisualsTests(unittest.TestCase):
             "syncPostCoverPreviewPane",
             "syncAudioReadinessUi",
             "setRenderedReelPreview",
+            "computeSlideTimeline",
+            "drawSyncedReelFrame",
+            "bakeAllSyncedSlides",
+            "invalidateReelCache",
         ):
             self.assertIn(pub_token, pub_js)
 
@@ -667,6 +674,83 @@ class CreativeVisualsTests(unittest.TestCase):
             self.assertNotIn("chat_template_kwargs", seen_bodies[1])
             self.assertNotIn("response_format", seen_bodies[1])
             self.assertNotIn(fake_tok, cv._summarize_malformed_payload({"result": {"choices": [{"message": {"content": fake_tok}}]}}))
+
+    def test_multislide_reel_timeline_sanitizer_and_ffmpeg_render(self):
+        import io
+        import math
+        import tempfile
+        import wave
+        from PIL import Image
+        from backend.config import OUTPUT_STATIC_DIR
+        from backend.reel_exporter import compute_slide_timeline, _sanitize_poet_signoff, export_reel_mp4
+
+        self.assertEqual(_sanitize_poet_signoff("✍️ — M4N15H"), "M4N15H")
+        self.assertEqual(_sanitize_poet_signoff("  ✦ – Mir  "), "Mir")
+
+        ivs_1, cf_1 = compute_slide_timeline([{"char_weight": 0, "overlay_mode": "asIs"}], 4.5)
+        self.assertEqual(cf_1, 0.0)
+        self.assertEqual(ivs_1, [{"index": 0, "start_sec": 0.0, "end_sec": 4.5}])
+
+        ivs_asis, cf_asis = compute_slide_timeline(
+            [{"char_weight": 0, "overlay_mode": "asIs"}] * 3,
+            4.5,
+        )
+        self.assertEqual(len(ivs_asis), 3)
+        self.assertTrue(all(not math.isnan(iv["start_sec"]) and not math.isnan(iv["end_sec"]) for iv in ivs_asis))
+        self.assertAlmostEqual(ivs_asis[-1]["end_sec"], 4.5, places=3)
+        self.assertLessEqual(cf_asis, 0.38)
+
+        ivs_short, cf_short = compute_slide_timeline(
+            [{"char_weight": 5}, {"char_weight": 20}, {"char_weight": 5}],
+            1.5,
+        )
+        self.assertLessEqual(cf_short, 0.175)
+        self.assertAlmostEqual(ivs_short[-1]["end_sec"], 1.5, places=3)
+
+        def _solid_jpg_b64(rgb):
+            im = Image.new("RGB", (360, 640), rgb)
+            buf = io.BytesIO()
+            im.save(buf, format="JPEG", quality=88)
+            return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+        with tempfile.TemporaryDirectory() as td:
+            wav_p = Path(td) / "tone.wav"
+            with wave.open(str(wav_p), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(16000)
+                wf.writeframes(b"\x01\x00" * (16000 * 3))
+            audio_local = OUTPUT_STATIC_DIR / f"_test_ms_{os.getpid()}.wav"
+            audio_local.write_bytes(wav_p.read_bytes())
+            res = None
+            try:
+                s1 = _solid_jpg_b64((22, 34, 56))
+                s2 = _solid_jpg_b64((19, 41, 36))
+                s3 = _solid_jpg_b64((243, 231, 211))
+                with patch("backend.services.r2_storage.is_r2_configured", return_value=False):
+                    res = export_reel_mp4(
+                        frame_data_url=s1,
+                        cover_image_b64=s1,
+                        audio_url=f"/static/output/{audio_local.name}",
+                        aspect_ratio="9:16",
+                        include_waveform=True,
+                        pre_stamped=True,
+                        slides=[
+                            {"image_b64": s1, "char_weight": 30, "overlay_mode": "calligraphy", "is_dark_scene": True, "waveform_box": {"x": 194, "y": 1006, "width": 692, "height": 64}},
+                            {"image_b64": s2, "char_weight": 34, "overlay_mode": "calligraphy", "is_dark_scene": True, "waveform_box": {"x": 194, "y": 1060, "width": 692, "height": 64}},
+                            {"image_b64": s3, "char_weight": 28, "overlay_mode": "calligraphy", "is_dark_scene": False, "waveform_box": {"x": 194, "y": 1006, "width": 692, "height": 64}},
+                        ],
+                    )
+                self.assertTrue(res["success"])
+                self.assertEqual((res["width"], res["height"]), (1080, 1920))
+                self.assertGreater(res["file_size_bytes"], 3000)
+            finally:
+                audio_local.unlink(missing_ok=True)
+                if isinstance(res, dict):
+                    for key in ("reel_url", "local_cover_url"):
+                        u = str(res.get(key) or "").split("?")[0]
+                        if u:
+                            (OUTPUT_STATIC_DIR / Path(u).name).unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

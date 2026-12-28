@@ -48,6 +48,9 @@
   let activePreviewSlideIdx = 0;
   let hasRenderedReelVideo = false;
   let lastRenderedReelCoverSig = "";
+  let cachedSlideEntries = []; // <= 3 pre-baked slide canvases matching export dimensions
+  let cachedFrame0Canvas = null;
+  let slideBakeSeq = 0;
   let currentSeoPack = null;
   let currentYtTags = [];
   let lastSeoPoem = "";
@@ -989,16 +992,36 @@
     return `${m}:${String(s).padStart(2, "0")}`;
   }
 
+  function _getPayloadSlideSignature(slide) {
+    if (!slide) return "";
+    return [
+      slide.slideIndex ?? 0,
+      slide.sourceType || "",
+      slide.overlayMode || "",
+      slide.textZone || "",
+      slide.frameStyle || "",
+      slide.photoScrimMode || "",
+      slide.poemText || "",
+      slide.signOff || "",
+      slide.blobSize || slide.sourceBlob?.size || 0,
+      slide.updatedAt || 0,
+    ].join(":");
+  }
+
   function getCurrentCoverSignature() {
     const ratio = getSelectedAspectRatio();
     const head = ($("pubCoverHeadline")?.value || "").trim();
     const sub = ($("pubCoverSubtitle")?.value || "").trim();
-    const wm = $("pubCoverWatermarkToggle")?.checked ?? true ? 1 : 0;
-    const useReelBg = $("pubAlsoUseReelBgToggle")?.checked ?? true ? 1 : 0;
+    const wm = ($("pubCoverWatermarkToggle")?.checked ?? true) ? 1 : 0;
+    const useReelBg = ($("pubAlsoUseReelBgToggle")?.checked ?? true) ? 1 : 0;
+    const readyList = Array.isArray(syncedCoverPayload?.readySlides) && syncedCoverPayload.readySlides.length
+      ? syncedCoverPayload.readySlides
+      : (syncedCoverPayload && !syncedCoverPayload.cleared ? [syncedCoverPayload] : []);
+    const slidesSig = readyList.map(_getPayloadSlideSignature).join(";");
     return [
       syncedCoverPayload?.updatedAt || 0,
-      syncedCoverPayload?.overlayMode || "",
       syncedCoverPayload?.coverSlideIndex ?? 0,
+      slidesSig,
       coverSyncMode,
       coverMode,
       ratio,
@@ -1010,6 +1033,29 @@
       customCoverDataUrl ? customCoverDataUrl.length : 0,
       window.postTheme || "parchment",
     ].join("|");
+  }
+
+  function invalidateReelCache({ showStaleNotice = true } = {}) {
+    window.__mehfilLastRenderedReelValid = false;
+    window.__mehfilLastRenderedReelBlob = null;
+    if (typeof window.invalidateReelExportCache === "function") {
+      window.invalidateReelExportCache();
+    }
+    if (hasRenderedReelVideo) {
+      lastRenderedReelCoverSig = "__invalidated__";
+      const renderBtn = $("pubRenderReelBtn");
+      if (renderBtn && !renderBtn.disabled) {
+        renderBtn.textContent = "🎬 Render / Update Reel (.MP4)";
+      }
+      const statusEl = $("reelExportStatus");
+      if (statusEl && showStaleNotice) {
+        statusEl.textContent = "Visual updated — click Render to rebuild Reel (.MP4)";
+        statusEl.classList.remove("hidden");
+      }
+    } else {
+      lastRenderedReelCoverSig = "";
+    }
+    syncReelStaleState();
   }
 
   function syncAudioReadinessUi() {
@@ -1579,6 +1625,349 @@
     } catch {}
   }
 
+  function _sampleRawImageDarkness(img, W = 1080, H = 1920) {
+    if (!img || !(img.naturalWidth || img.width)) {
+      return { isDarkScene: true, isGenuinelyBrightPaper: false, mean: 0.14, stdDev: 0.05 };
+    }
+    if (window.MehfilInstaCard && typeof window.MehfilInstaCard.sampleTextZoneLuminance === "function") {
+      const lum = window.MehfilInstaCard.sampleTextZoneLuminance(img, W, H, "center");
+      const genuinelyBright = lum.mean >= 0.62 && lum.stdDev <= 0.18;
+      return {
+        isDarkScene: !genuinelyBright,
+        isGenuinelyBrightPaper: genuinelyBright,
+        mean: lum.mean,
+        stdDev: lum.stdDev,
+      };
+    }
+    try {
+      const sw = 64;
+      const sh = 64;
+      const c = document.createElement("canvas");
+      c.width = sw;
+      c.height = sh;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return { isDarkScene: true, isGenuinelyBrightPaper: false, mean: 0.2, stdDev: 0.1 };
+      ctx.drawImage(img, 0, 0, sw, sh);
+      const data = ctx.getImageData(0, 0, sw, sh).data;
+      let sum = 0;
+      const lums = [];
+      for (let i = 0; i < data.length; i += 4) {
+        const lum = (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255.0;
+        sum += lum;
+        lums.push(lum);
+      }
+      const mean = sum / Math.max(1, lums.length);
+      let sq = 0;
+      for (let i = 0; i < lums.length; i++) {
+        const d = lums[i] - mean;
+        sq += d * d;
+      }
+      const stdDev = Math.sqrt(sq / Math.max(1, lums.length));
+      const genuinelyBright = mean >= 0.62 && stdDev <= 0.18;
+      return { isDarkScene: !genuinelyBright, isGenuinelyBrightPaper: genuinelyBright, mean, stdDev };
+    } catch {
+      return { isDarkScene: true, isGenuinelyBrightPaper: false, mean: 0.2, stdDev: 0.1 };
+    }
+  }
+
+  function _drawPublishZeroTofuSignOff(ctx, rawName, centerX, y, hasDarkBg, maxW) {
+    if (window.MehfilInstaCard && typeof window.MehfilInstaCard.drawZeroTofuSignOff === "function") {
+      window.MehfilInstaCard.drawZeroTofuSignOff(ctx, rawName, centerX, y, {
+        isDark: hasDarkBg,
+        dashColor: hasDarkBg ? "#F0D39A" : "#8A5E2B",
+        textColor: hasDarkBg ? "#F3D598" : "#8C3515",
+        fontSize: 30,
+        dashWidth: 22,
+        dashLineWidth: 1.6,
+        gap: 12,
+        maxWidth: maxW,
+        alpha: 0.90,
+        hasShadow: hasDarkBg,
+      });
+      return;
+    }
+    const clean = String(rawName || "")
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/[\u2600-\u27BF]|\uFE0F/g, "")
+      .replace(/^[\s—–\-\u2010-\u2015]+/, "")
+      .trim()
+      .slice(0, 40);
+    if (!clean) return;
+    ctx.save();
+    ctx.direction = "ltr";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    ctx.font = '400 30px "Charm", Georgia, serif';
+    const textW = Math.min(maxW || 800, ctx.measureText(clean).width);
+    const dashW = 22;
+    const gap = 12;
+    const startX = Math.round(centerX - (dashW + gap + textW) / 2);
+    ctx.strokeStyle = hasDarkBg ? "#F0D39A" : "#8A5E2B";
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(startX, Math.round(y));
+    ctx.lineTo(startX + dashW, Math.round(y));
+    ctx.stroke();
+    ctx.fillStyle = hasDarkBg ? "#F3D598" : "#8C3515";
+    ctx.fillText(clean, startX + dashW + gap, y, maxW || undefined);
+    ctx.restore();
+  }
+
+  function _computeBgArtWaveformBox(W, H) {
+    const safeBot = W > H ? (H - 95) : Math.round(H * 0.65);
+    const boxH = Math.max(48, Math.round(Math.min(72, Math.max(52, H * 0.035)) / 2) * 2);
+    const boxW = Math.max(360, Math.round((W * 0.64) / 2) * 2);
+    const boxX = Math.round(((W - boxW) / 2) / 2) * 2;
+    const boxY = Math.round(Math.min(H - boxH - 120, safeBot + 24) / 2) * 2;
+    return { x: boxX, y: boxY, width: boxW, height: boxH };
+  }
+
+  function _releaseExcessSlideEntries(keepCount = 0) {
+    for (let i = keepCount; i < cachedSlideEntries.length; i++) {
+      const c = cachedSlideEntries[i]?.canvas;
+      if (c) {
+        c.width = 0;
+        c.height = 0;
+      }
+    }
+    if (cachedSlideEntries.length > keepCount) {
+      cachedSlideEntries.length = keepCount;
+    }
+    if (keepCount === 0) {
+      cachedFrame0Canvas = null;
+    }
+  }
+
+  async function _decodeSingleSlideBitmap(blob) {
+    if (!blob) return { bmp: null, url: "" };
+    if (typeof createImageBitmap === "function") {
+      try {
+        const b = await createImageBitmap(blob, { imageOrientation: "from-image" });
+        return { bmp: b, url: "" };
+      } catch {
+        try {
+          const b = await createImageBitmap(blob);
+          return { bmp: b, url: "" };
+        } catch {}
+      }
+    }
+    const objUrl = URL.createObjectURL(blob);
+    const img = await new Promise((resolve) => {
+      const im = new Image();
+      im.onload = async () => {
+        if (typeof im.decode === "function") {
+          try { await im.decode(); } catch {}
+        }
+        resolve(im);
+      };
+      im.onerror = () => resolve(null);
+      im.src = objUrl;
+    });
+    if (!img) {
+      try { URL.revokeObjectURL(objUrl); } catch {}
+      return { bmp: null, url: "" };
+    }
+    return { bmp: img, url: objUrl };
+  }
+
+  async function bakeAllSyncedSlides(ratioOverride = null, opts = {}) {
+    const seq = ++slideBakeSeq;
+    const activeRatio = RATIO_DIMENSIONS[ratioOverride] ? ratioOverride : getSelectedAspectRatio();
+    const [W, H] = RATIO_DIMENSIONS[activeRatio] || [1080, 1920];
+    const stampSignature = opts?.stampSignature !== false;
+    const payload = syncedCoverPayload || window.MehfilInstaCard?.getCoverSyncPayload?.() || null;
+    const readyList = Array.isArray(payload?.readySlides) && payload.readySlides.length
+      ? payload.readySlides.slice(0, 3)
+      : (payload && !payload.cleared && payload.sourceBlob ? [payload] : []);
+
+    if (coverSyncMode === "visualCard" && readyList.length > 0 && coverMode !== "custom" && coverMode !== "scene") {
+      const nextEntries = [];
+      for (let idx = 0; idx < readyList.length; idx++) {
+        const sl = readyList[idx];
+        const decoded = await _decodeSingleSlideBitmap(sl.sourceBlob);
+        if (seq !== slideBakeSeq) {
+          _closeBitmapSafely(decoded.bmp, decoded.url);
+          return cachedSlideEntries;
+        }
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = W;
+          canvas.height = H;
+          let meta = { isDarkScene: true, overlayMode: sl.overlayMode || "calligraphy", waveformBox: null };
+          if (sl.overlayMode === "asIs" && decoded.bmp && !(window.MehfilInstaCard?.renderVisualToCanvas)) {
+            _drawAmbientSoftBleedAsIs(canvas.getContext("2d"), decoded.bmp, W, H);
+            meta.overlayMode = "asIs";
+          } else if (window.MehfilInstaCard && typeof window.MehfilInstaCard.renderVisualToCanvas === "function") {
+            meta = await window.MehfilInstaCard.renderVisualToCanvas(canvas, sl, {
+              width: W,
+              height: H,
+              bitmap: decoded.bmp,
+              stampSignature,
+              reelSafeMargins: true,
+              reserveBottomForWaveform: true,
+              showFooter: sl.showFooter,
+            });
+          }
+          nextEntries.push({
+            canvas,
+            isDarkScene: Boolean(meta?.isDarkScene ?? true),
+            overlayMode: meta?.overlayMode === "asIs" ? "asIs" : "calligraphy",
+            waveformBox: meta?.waveformBox || null,
+            poemText: String(sl.poemText || ""),
+            charWeight: meta?.overlayMode === "asIs" ? 0 : String(sl.poemText || "").trim().length,
+            slideIndex: sl.slideIndex ?? idx,
+            scene_index: sl.scene_index ?? (idx + 1),
+          });
+        } finally {
+          _closeBitmapSafely(decoded.bmp, decoded.url);
+        }
+      }
+      _releaseExcessSlideEntries(0);
+      cachedSlideEntries = nextEntries;
+      cachedFrame0Canvas = nextEntries[0]?.canvas || null;
+      return cachedSlideEntries;
+    }
+
+    // Fallback: Bg Art + Cover Text OR Unlinked / Manual Default
+    const f0Canvas = document.createElement("canvas");
+    const renderMeta = await _renderCoverToCanvas(f0Canvas, activeRatio, {
+      stampSignature,
+      forceFallback: Boolean(opts?.forceFallback),
+    });
+    if (seq !== slideBakeSeq) return cachedSlideEntries;
+    _releaseExcessSlideEntries(0);
+    const activePoem = getActivePoemText();
+    cachedSlideEntries = [
+      {
+        canvas: f0Canvas,
+        isDarkScene: Boolean(renderMeta?.isDarkScene ?? true),
+        overlayMode: "calligraphy",
+        waveformBox: renderMeta?.waveformBox || _computeBgArtWaveformBox(W, H),
+        poemText: activePoem,
+        charWeight: activePoem.length,
+        slideIndex: 0,
+        scene_index: 1,
+      },
+    ];
+    cachedFrame0Canvas = f0Canvas;
+    return cachedSlideEntries;
+  }
+
+  function computeSlideTimeline(entries, totalDurationSec) {
+    const list = Array.isArray(entries) && entries.length ? entries : [{}];
+    const totalDur = Math.max(0.5, Number(totalDurationSec) || 0.5);
+    const n = list.length;
+    if (n === 1) {
+      return {
+        intervals: [{ index: 0, startSec: 0, endSec: Number(totalDur.toFixed(4)) }],
+        crossfadeSec: 0,
+      };
+    }
+    const rawWeights = list.map((e) =>
+      String(e?.overlayMode || "").toLowerCase() === "asis"
+        ? 0
+        : Math.max(0, Number(e?.charWeight ?? String(e?.poemText || "").trim().length) || 0)
+    );
+    const sumW = rawWeights.reduce((a, b) => a + b, 0);
+    const baseShares = sumW > 0 ? rawWeights.map((w) => w / sumW) : list.map(() => 1 / n);
+    const minShare = Math.min(0.22, 1 / n);
+    const clamped = baseShares.map((s) => Math.max(minShare, s));
+    const clampedSum = clamped.reduce((a, b) => a + b, 0) || 1;
+    const normShares = clamped.map((c) => c / clampedSum);
+
+    const intervals = [];
+    let cursor = 0;
+    for (let i = 0; i < n; i++) {
+      const endSec = i === n - 1 ? totalDur : Math.min(totalDur, cursor + totalDur * normShares[i]);
+      intervals.push({
+        index: i,
+        startSec: Number(cursor.toFixed(4)),
+        endSec: Number(endSec.toFixed(4)),
+      });
+      cursor = endSec;
+    }
+    const minDur = intervals.reduce((acc, iv) => Math.min(acc, Math.max(0.05, iv.endSec - iv.startSec)), totalDur);
+    const crossfadeSec = Number(Math.min(0.38, minDur * 0.35).toFixed(3));
+    return { intervals, crossfadeSec };
+  }
+
+  function _drawAdaptiveWaveformBar(ctx, box, isDarkScene, elapsedSec, audioEnergy = 0.5) {
+    if (!ctx || !box || !box.width || !box.height) return;
+    const barCount = 36;
+    const stepX = box.width / barCount;
+    const barW = Math.max(3, Math.round(stepX * 0.52));
+    const midY = box.y + box.height / 2;
+    const energy = Math.max(0.15, Math.min(1.0, Number(audioEnergy) || 0.5));
+    ctx.save();
+    ctx.globalAlpha = 0.78;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = isDarkScene ? "#F0D39A" : "#8A5E2B";
+    for (let i = 0; i < barCount; i++) {
+      const env = Math.sin(((i + 0.5) / barCount) * Math.PI);
+      const wave = 0.35 + 0.65 * Math.abs(Math.sin(elapsedSec * 5.2 + i * 0.55));
+      const bh = Math.max(4, Math.round(box.height * 0.84 * env * wave * energy));
+      const bx = Math.round(box.x + i * stepX + (stepX - barW) / 2);
+      const by = Math.round(midY - bh / 2);
+      ctx.fillRect(bx, by, barW, bh);
+    }
+    ctx.restore();
+  }
+
+  function drawSyncedReelFrame(ctx, elapsedSec, audioEnergy = 0.5, totalDurationSec = null) {
+    if (!ctx || !cachedSlideEntries.length) return false;
+    const W = ctx.canvas?.width || cachedSlideEntries[0].canvas.width;
+    const H = ctx.canvas?.height || cachedSlideEntries[0].canvas.height;
+    const totalDur = Number(totalDurationSec) || Number(window.__mehfilCurrentAudioDurSec) || Math.max(4.5, cachedSlideEntries.length * 2.5);
+    const { intervals, crossfadeSec } = computeSlideTimeline(cachedSlideEntries, totalDur);
+    const t = Math.max(0, Math.min(totalDur, Number(elapsedSec) || 0));
+
+    let activeIdx = intervals.length - 1;
+    for (let i = 0; i < intervals.length; i++) {
+      if (t <= intervals[i].endSec || i === intervals.length - 1) {
+        activeIdx = i;
+        break;
+      }
+    }
+    const activeIv = intervals[activeIdx];
+    const activeEntry = cachedSlideEntries[activeIdx];
+    if (!activeEntry?.canvas) return false;
+
+    ctx.save();
+    ctx.globalAlpha = 1.0;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.drawImage(activeEntry.canvas, 0, 0, W, H);
+
+    if (crossfadeSec > 0 && activeIdx < cachedSlideEntries.length - 1) {
+      const fadeStart = activeIv.endSec - crossfadeSec;
+      if (t >= fadeStart && cachedSlideEntries[activeIdx + 1]?.canvas) {
+        const p = Math.max(0, Math.min(1, (t - fadeStart) / crossfadeSec));
+        const eased = 0.5 - 0.5 * Math.cos(Math.PI * p);
+        ctx.globalAlpha = eased;
+        ctx.drawImage(cachedSlideEntries[activeIdx + 1].canvas, 0, 0, W, H);
+        ctx.globalAlpha = 1.0;
+      }
+    }
+    ctx.restore();
+
+    if (activeEntry.overlayMode !== "asIs" && activeEntry.waveformBox) {
+      _drawAdaptiveWaveformBar(ctx, activeEntry.waveformBox, activeEntry.isDarkScene, t, audioEnergy);
+    }
+    return true;
+  }
+
+  function getSlideEntriesForExport(quality = 0.90) {
+    return cachedSlideEntries
+      .filter((e) => e?.canvas && e.canvas.width > 0 && e.canvas.height > 0)
+      .map((e) => ({
+        image_b64: e.canvas.toDataURL("image/jpeg", quality),
+        char_weight: e.overlayMode === "asIs" ? 0 : Math.max(0, Number(e.charWeight) || 0),
+        overlay_mode: e.overlayMode === "asIs" ? "asIs" : "calligraphy",
+        is_dark_scene: Boolean(e.isDarkScene),
+        waveform_box: e.waveformBox || null,
+      }));
+  }
+
   async function _renderCoverToCanvas(canvas, ratioOverride = null, opts = {}) {
     const stampSignature = opts?.stampSignature !== false;
     const forceFallback = Boolean(opts?.forceFallback);
@@ -1588,7 +1977,7 @@
     canvas.width = W;
     canvas.height = H;
     const ctx = canvas.getContext("2d");
-    if (!ctx) return { width: W, height: H };
+    if (!ctx) return { width: W, height: H, isDarkScene: true };
 
     try {
       await _coverDecodePromise;
@@ -1619,24 +2008,34 @@
         if (coverSyncMode === "visualCard") {
           if (syncedCoverPayload.overlayMode === "asIs") {
             _drawAmbientSoftBleedAsIs(ctx, bmp, W, H);
-            return { width: W, height: H, syncedMode: "visualCard-asIs" };
+            return { width: W, height: H, syncedMode: "visualCard-asIs", isDarkScene: true, waveformBox: null };
           }
           if (window.MehfilInstaCard && typeof window.MehfilInstaCard.renderVisualToCanvas === "function") {
-            await window.MehfilInstaCard.renderVisualToCanvas(canvas, syncedCoverPayload, {
+            const meta = await window.MehfilInstaCard.renderVisualToCanvas(canvas, syncedCoverPayload, {
               width: W,
               height: H,
               bitmap: bmp,
               stampSignature,
               reelSafeMargins: true,
+              reserveBottomForWaveform: Boolean(opts?.reserveBottomForWaveform),
               showFooter: syncedCoverPayload.showFooter,
             });
-            return { width: W, height: H, syncedMode: "visualCard-calligraphy" };
+            return {
+              width: W,
+              height: H,
+              syncedMode: "visualCard-calligraphy",
+              isDarkScene: Boolean(meta?.isDarkScene ?? true),
+              waveformBox: meta?.waveformBox || null,
+            };
           }
         } else if (coverSyncMode === "bgArt") {
           const activeTheme = (window.postTheme && ["parchment", "midnight", "mehfil", "custom"].includes(window.postTheme))
             ? window.postTheme
             : "parchment";
-          const hasDarkBg = activeTheme === "midnight" || activeTheme === "mehfil";
+          const lum = _sampleRawImageDarkness(bmp, W, H);
+          const hasDarkBg = (activeTheme === "midnight" || activeTheme === "mehfil")
+            ? true
+            : !lum.isGenuinelyBrightPaper;
 
           const iw = bmp.naturalWidth || bmp.width;
           const ih = bmp.naturalHeight || bmp.height;
@@ -1648,9 +2047,6 @@
             ctx.imageSmoothingEnabled = true;
             ctx.imageSmoothingQuality = "high";
             ctx.drawImage(bmp, (W - dw) / 2, (H - dh) / 2, dw, dh);
-            // Adaptive contrast scrim matched to Cover Page Studio's native text polarity
-            ctx.fillStyle = hasDarkBg ? "rgba(12, 9, 8, 0.56)" : "rgba(250, 241, 223, 0.78)";
-            ctx.fillRect(0, 0, W, H);
             ctx.restore();
           }
 
@@ -1659,16 +2055,22 @@
           const fh = W > H ? (H - 150) : Math.round(H * 0.62);
           const fw = W > H ? (W - 210) : (W - 184);
           ctx.save();
-          ctx.strokeStyle = hasDarkBg ? "rgba(245, 195, 110, 0.48)" : "rgba(174, 114, 40, 0.55)";
-          ctx.lineWidth = 4;
+          ctx.strokeStyle = hasDarkBg ? "rgba(240, 211, 154, 0.50)" : "rgba(138, 94, 43, 0.55)";
+          ctx.lineWidth = 3;
           ctx.strokeRect(fx, fy, fw, fh);
-          ctx.strokeStyle = hasDarkBg ? "rgba(255, 253, 248, 0.22)" : "rgba(140, 53, 21, 0.28)";
-          ctx.lineWidth = 2;
+          ctx.strokeStyle = hasDarkBg ? "rgba(255, 249, 238, 0.22)" : "rgba(138, 94, 43, 0.28)";
+          ctx.lineWidth = 1.5;
           ctx.strokeRect(fx + 14, fy + 14, fw - 28, fh - 28);
           ctx.restore();
 
-          _drawCoverTypographyOverlay(ctx, W, H, isLandscape, activeRatio, hasDarkBg, stampSignature);
-          return { width: W, height: H, syncedMode: "bgArt" };
+          _drawCoverTypographyOverlay(ctx, W, H, isLandscape, activeRatio, hasDarkBg, stampSignature, { singleScrim: true });
+          return {
+            width: W,
+            height: H,
+            syncedMode: "bgArt",
+            isDarkScene: hasDarkBg,
+            waveformBox: _computeBgArtWaveformBox(W, H),
+          };
         }
       }
     }
@@ -1684,7 +2086,7 @@
       const dw = img.width * scale;
       const dh = img.height * scale;
       ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
-      return { width: W, height: H, syncedMode: "manualCustom" };
+      return { width: W, height: H, syncedMode: "manualCustom", isDarkScene: true, waveformBox: _computeBgArtWaveformBox(W, H) };
     }
 
     // Mode 3: Scene Frame (Intro Story Card if active, else main Shayari card)
@@ -1697,7 +2099,7 @@
           scImg.src = dataUrl;
           await scImg.decode();
           ctx.drawImage(scImg, 0, 0, W, H);
-          return { width: W, height: H, syncedMode: "sceneIntro" };
+          return { width: W, height: H, syncedMode: "sceneIntro", isDarkScene: false, waveformBox: _computeBgArtWaveformBox(W, H) };
         }
       }
       const brightUrl = await renderBrightCardFrame916(activeRatio, opts);
@@ -1705,26 +2107,27 @@
       brImg.src = brightUrl;
       await brImg.decode();
       ctx.drawImage(brImg, 0, 0, W, H);
-      return { width: W, height: H, syncedMode: "sceneCard" };
+      return { width: W, height: H, syncedMode: "sceneCard", isDarkScene: false, waveformBox: _computeBgArtWaveformBox(W, H) };
     }
 
     // Default / Fallback: Built-in non-black literary backdrop + bold typography
     const hasDarkBg = await _drawBaseThemeBackdrop(ctx, W, H, forceFallback ? "" : _getLockedUploadedBgUrl());
-    _drawCoverTypographyOverlay(ctx, W, H, isLandscape, activeRatio, hasDarkBg, stampSignature);
-    return { width: W, height: H, syncedMode: forceFallback ? "fallbackDefault" : "autoDefault" };
+    _drawCoverTypographyOverlay(ctx, W, H, isLandscape, activeRatio, hasDarkBg, stampSignature, { singleScrim: false });
+    return { width: W, height: H, syncedMode: forceFallback ? "fallbackDefault" : "autoDefault", isDarkScene: hasDarkBg, waveformBox: _computeBgArtWaveformBox(W, H) };
   }
 
-  function _drawCoverTypographyOverlay(ctx, W, H, isLandscape, activeRatio, hasDarkBg, stampSignature) {
+  function _drawCoverTypographyOverlay(ctx, W, H, isLandscape, activeRatio, hasDarkBg, stampSignature, opts = {}) {
     const safeLeft = isLandscape ? 120 : 65;
     const safeRight = isLandscape ? (W - 120) : (W - 120);
     const safeCenterX = Math.round((safeLeft + safeRight) / 2);
     const maxSafeW = safeRight - safeLeft - 56;
     const safeTop = isLandscape ? 95 : Math.round(H * 0.155);
     const safeBot = isLandscape ? (H - 95) : Math.round(H * 0.65);
-    const inkColor = hasDarkBg ? "#FFFDF8" : "#22140B";
-    const accentColor = hasDarkBg ? "#FBBF24" : "#8C3515";
+    const inkColor = hasDarkBg ? "#FFF9EE" : "#20140B";
+    const accentColor = hasDarkBg ? "#F3D598" : "#8A5E2B";
 
     ctx.save();
+    // Single localized radial scrim directly behind typography (never doubly-stacked)
     const scrimGrad = ctx.createRadialGradient(
       safeCenterX,
       (safeTop + safeBot) / 2,
@@ -1734,11 +2137,11 @@
       Math.round(Math.max(W, H) * 0.44)
     );
     if (hasDarkBg) {
-      scrimGrad.addColorStop(0, "rgba(10, 6, 4, 0.66)");
-      scrimGrad.addColorStop(1, "rgba(10, 6, 4, 0.14)");
+      scrimGrad.addColorStop(0, opts.singleScrim ? "rgba(8, 11, 18, 0.72)" : "rgba(10, 6, 4, 0.66)");
+      scrimGrad.addColorStop(1, opts.singleScrim ? "rgba(8, 11, 18, 0.22)" : "rgba(10, 6, 4, 0.14)");
     } else {
-      scrimGrad.addColorStop(0, "rgba(255, 251, 242, 0.82)");
-      scrimGrad.addColorStop(1, "rgba(250, 241, 223, 0.12)");
+      scrimGrad.addColorStop(0, opts.singleScrim ? "rgba(255, 251, 242, 0.68)" : "rgba(255, 251, 242, 0.82)");
+      scrimGrad.addColorStop(1, opts.singleScrim ? "rgba(250, 241, 223, 0.08)" : "rgba(250, 241, 223, 0.12)");
     }
     ctx.fillStyle = scrimGrad;
     ctx.fillRect(safeLeft, safeTop, safeRight - safeLeft, safeBot - safeTop);
@@ -1749,7 +2152,7 @@
     ctx.font = '800 30px "JetBrains Mono", Georgia, serif';
     ctx.fillText("महफ़िल  •  SHAYARI", safeCenterX, safeTop + 56, maxSafeW);
 
-    ctx.strokeStyle = hasDarkBg ? "rgba(251, 191, 36, 0.68)" : "rgba(140, 53, 21, 0.55)";
+    ctx.strokeStyle = hasDarkBg ? "rgba(240, 211, 154, 0.65)" : "rgba(138, 94, 43, 0.55)";
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(safeCenterX - 150, safeTop + 94);
@@ -1792,18 +2195,14 @@
       ctx.direction = /[\u0600-\u06FF]/.test(rawSubtitle) ? "rtl" : "ltr";
       ctx.font = '600 28px "Noto Serif Devanagari", Georgia, serif';
       ctx.shadowBlur = hasDarkBg ? 10 : 4;
-      ctx.fillStyle = hasDarkBg ? "#FDE68A" : "#6D260C";
+      ctx.fillStyle = hasDarkBg ? "#F3D598" : "#6D260C";
       ctx.fillText(rawSubtitle, safeCenterX, yCursor + 8, maxSafeW);
     }
 
     const showWm = ($("pubCoverWatermarkToggle")?.checked ?? true) && stampSignature;
     const penName = getPenName();
     if (showWm && penName) {
-      ctx.direction = "ltr";
-      ctx.shadowBlur = 0;
-      ctx.font = '700 28px "JetBrains Mono", Georgia, serif';
-      ctx.fillStyle = accentColor;
-      ctx.fillText(`— ${penName}`, safeCenterX, safeBot - 24, maxSafeW);
+      _drawPublishZeroTofuSignOff(ctx, penName, safeCenterX, safeBot - 24, hasDarkBg, maxSafeW);
     }
     ctx.restore();
   }
@@ -1838,19 +2237,17 @@
 
   async function ensureFrameZeroReady(exportCanvasOrCtx = null, opts = {}) {
     const activeRatio = RATIO_DIMENSIONS[opts?.ratio] ? opts.ratio : getSelectedAspectRatio();
-    const offscreen = document.createElement("canvas");
-    await _renderCoverToCanvas(offscreen, activeRatio, {
-      stampSignature: opts?.stampSignature !== false,
-    });
-
+    await bakeAllSyncedSlides(activeRatio, { stampSignature: opts?.stampSignature !== false });
+    let offscreen = cachedFrame0Canvas || document.createElement("canvas");
     let sanity = _verifyFrameZeroPixels(offscreen);
     let usedFallback = false;
-    if (!sanity.ok) {
+    if (!sanity.ok || offscreen.width === 0) {
       usedFallback = true;
-      await _renderCoverToCanvas(offscreen, activeRatio, {
+      await bakeAllSyncedSlides(activeRatio, {
         stampSignature: opts?.stampSignature !== false,
         forceFallback: true,
       });
+      offscreen = cachedFrame0Canvas || offscreen;
       sanity = _verifyFrameZeroPixels(offscreen);
     }
 
@@ -1898,7 +2295,7 @@
       }
     }
 
-    const dataUrl = offscreen.toDataURL("image/jpeg", 0.88);
+    const dataUrl = offscreen.toDataURL("image/jpeg", 0.90);
     return {
       canvas: offscreen,
       dataUrl,
@@ -1908,6 +2305,8 @@
       minAlpha: sanity.minAlpha,
       maxChannel: sanity.maxChannel,
       usedFallback,
+      slideCount: cachedSlideEntries.length,
+      entries: cachedSlideEntries,
     };
   }
 
@@ -1967,6 +2366,8 @@
 
     if (payload.cleared || !payload.sourceBlob) {
       syncedCoverPayload = null;
+      _releaseExcessSlideEntries(0);
+      invalidateReelCache({ showStaleNotice: true });
       const clearTask = _decodePayloadBitmap(null);
       _coverDecodePromise = clearTask;
       return clearTask.then(() => renderCoverAndGridPreviews());
@@ -1976,6 +2377,7 @@
     if (forceResync) {
       _saveCoverSyncModePref("visualCard");
     }
+    invalidateReelCache({ showStaleNotice: true });
     _syncCoverBridgeUi();
     const decodeTask = _decodePayloadBitmap(payload);
     _coverDecodePromise = decodeTask;
@@ -2056,10 +2458,15 @@
       const ov = $("pubReelPosterOverlay");
       const hint = $("pubReelHintNote");
       hasRenderedReelVideo = Boolean(videoUrl);
+      window.__mehfilLastRenderedReelValid = hasRenderedReelVideo;
       lastRenderedReelCoverSig = hasRenderedReelVideo ? getCurrentCoverSignature() : "";
       if (frame0Canvas) {
         frame0Canvas.hidden = hasRenderedReelVideo;
         frame0Canvas.classList.toggle("hidden", hasRenderedReelVideo);
+      }
+      const renderBtn = $("pubRenderReelBtn");
+      if (renderBtn && !renderBtn.disabled) {
+        renderBtn.textContent = hasRenderedReelVideo ? "🎬 Download Updated Reel (.MP4)" : "🎬 Render / Update Reel (.MP4)";
       }
       if (hint) {
         hint.textContent = hasRenderedReelVideo
@@ -2073,9 +2480,16 @@
 
   window.MehfilCoverSync = {
     ensureFrameZeroReady,
+    bakeAllSyncedSlides,
+    computeSlideTimeline,
+    drawSyncedReelFrame,
+    getSlideEntriesForExport,
+    getCachedFrame0Canvas: () => cachedFrame0Canvas,
+    getCachedSlideEntries: () => cachedSlideEntries,
     setSyncMode: (mode) => {
       const prevMode = coverMode;
       _saveCoverSyncModePref(mode);
+      invalidateReelCache({ showStaleNotice: true });
       if (mode !== "unlinked" && prevMode !== "auto") {
         const autoBtn = $("pubCoverModeAuto");
         autoBtn?.click();
@@ -2090,6 +2504,7 @@
         $("pubCoverModeAuto")?.click();
       }
       _saveCoverSyncModePref("visualCard");
+      invalidateReelCache({ showStaleNotice: true });
       if (latest) {
         return applyVisualCoverSyncPayload(latest, { forceResync: true });
       }
@@ -2099,6 +2514,7 @@
       coverSyncMode,
       coverMode,
       hasSyncedPayload: Boolean(syncedCoverPayload && !syncedCoverPayload.cleared && syncedCoverPayload.sourceBlob),
+      readySlideCount: Array.isArray(syncedCoverPayload?.readySlides) ? syncedCoverPayload.readySlides.length : (syncedCoverPayload?.sourceBlob ? 1 : 0),
       sourceType: syncedCoverPayload?.sourceType || null,
       sourceLabel: syncedCoverPayload?.sourceLabel || "",
       overlayMode: syncedCoverPayload?.overlayMode || null,
@@ -2189,10 +2605,8 @@
     const penSig = getPenName();
     const showSig = ($("pubCoverWatermarkToggle")?.checked ?? true) && stampSignature && penSig;
     if (showSig) {
-      ctx.font = `600 26px "JetBrains Mono", Georgia, serif`;
-      ctx.fillStyle = hasDarkBg ? "rgba(255, 253, 248, 0.88)" : "rgba(140, 53, 21, 0.82)";
       const sigYPos = isLandscape ? (H - 96) : (H - 510);
-      ctx.fillText(`— ${penSig}`, W / 2, sigYPos, W * 0.72);
+      _drawPublishZeroTofuSignOff(ctx, penSig, W / 2, sigYPos, hasDarkBg, W * 0.72);
     }
 
     return canvas.toDataURL("image/jpeg", 0.86);
@@ -2253,17 +2667,40 @@
         ? "9:16"
         : selectedRatio;
 
-      setProgress(`Rendering bright Cover Page & ${exportRatio} Shayari frame on Cloudflare R2…`);
+      setProgress(`Rendering bright Cover Page & ${exportRatio} Visual Story frames on Cloudflare R2…`);
       const penNameForExport = ($("pubCoverWatermarkToggle")?.checked ?? true) ? getPenName() : "";
-      const frameDataUrl = await renderBrightCardFrame916(exportRatio, { stampSignature: false });
-      const f0Res = await ensureFrameZeroReady(null, { ratio: exportRatio, stampSignature: false, holdFrames: false });
-      const coverImageB64 = f0Res.dataUrl;
       const introState = typeof window.getIntroStoryState === "function" ? window.getIntroStoryState() : null;
       let introCardB64 = "";
       if (introState?.enabled && introState?.text && typeof window.renderIntroStoryCard1080x1920 === "function") {
         introCardB64 = await window.renderIntroStoryCard1080x1920({ quality: 0.86, aspectRatio: exportRatio });
       }
       const timeline = (typeof window.getActiveSynthesizeTimeline === "function" ? window.getActiveSynthesizeTimeline() : null) || null;
+      const syncStateNow = window.MehfilCoverSync?.getSyncState?.();
+      const useUnifiedVisualSlides = Boolean(
+        !introCardB64 &&
+        syncStateNow?.coverSyncMode !== "unlinked" &&
+        (syncStateNow?.hasSyncedPayload || coverSyncMode === "bgArt")
+      );
+
+      let frameDataUrl = "";
+      let coverImageB64 = "";
+      let slideExports = [];
+      let accentHex = "#8C3515";
+      if (useUnifiedVisualSlides) {
+        const f0Res = await ensureFrameZeroReady(null, { ratio: exportRatio, stampSignature: true, holdFrames: false });
+        coverImageB64 = f0Res.dataUrl;
+        slideExports = getSlideEntriesForExport(0.90);
+        const approxTotal = slideExports.reduce((acc, s) => acc + (s.image_b64?.length || 0), 0);
+        if (approxTotal > 3_100_000) {
+          slideExports = getSlideEntriesForExport(0.84);
+        }
+        frameDataUrl = slideExports[0]?.image_b64 || coverImageB64;
+        accentHex = slideExports[0]?.is_dark_scene ? "#F0D39A" : "#8A5E2B";
+      } else {
+        frameDataUrl = await renderBrightCardFrame916(exportRatio, { stampSignature: false });
+        const f0Res = await ensureFrameZeroReady(null, { ratio: exportRatio, stampSignature: false, holdFrames: false });
+        coverImageB64 = f0Res.dataUrl;
+      }
 
       let videoUrl = "";
       let coverUrl = "";
@@ -2282,10 +2719,12 @@
             timeline: timeline || undefined,
             audio_url: audioUrl,
             audio_fallback_url: audioFallbackUrl || undefined,
-            accent_color: "#8C3515",
+            accent_color: accentHex,
             include_waveform: true,
             aspect_ratio: exportRatio,
-            poet_name: penNameForExport || undefined,
+            poet_name: useUnifiedVisualSlides ? undefined : (penNameForExport || undefined),
+            slides: slideExports.length ? slideExports : undefined,
+            pre_stamped: useUnifiedVisualSlides,
           }),
         });
         const renderData = await renderRes.json().catch(() => ({}));
@@ -2477,6 +2916,7 @@
   window.MehfilPublishUI = {
     openPublishDialog,
     setPreviewTab,
+    invalidateReelCache,
     refreshPreview: () => {
       prefillFromPoem();
       return renderCoverAndGridPreviews();
@@ -2535,7 +2975,7 @@
 
     window.addEventListener("mehfil:post-asset-updated", () => {
       syncPostCoverPreviewPane();
-      syncReelStaleState();
+      invalidateReelCache({ showStaleNotice: true });
       syncAudioReadinessUi();
     });
     document.addEventListener("mehfil:audio-ready", syncAudioReadinessUi);
@@ -2545,12 +2985,14 @@
         if (window.MehfilPreferences && typeof window.MehfilPreferences.setAspectRatio === "function") {
           window.MehfilPreferences.setAspectRatio(r, { save: true });
         }
+        invalidateReelCache({ showStaleNotice: true });
         syncAspectRatioButtons(r);
         renderCoverAndGridPreviews();
       });
     });
     document.addEventListener("mehfil:ratiochange", (ev) => {
       const r = ev?.detail?.aspect_ratio || getSelectedAspectRatio();
+      invalidateReelCache({ showStaleNotice: true });
       syncAspectRatioButtons(r);
       renderCoverAndGridPreviews();
     });
@@ -2652,7 +3094,12 @@
         $("pubGoToVoiceStageBtn")?.focus();
         return;
       }
-      const isUpToDate = hasRenderedReelVideo && lastRenderedReelCoverSig === getCurrentCoverSignature();
+      const isUpToDate = Boolean(
+        hasRenderedReelVideo &&
+        window.__mehfilLastRenderedReelValid &&
+        lastRenderedReelCoverSig &&
+        lastRenderedReelCoverSig === getCurrentCoverSignature()
+      );
       if (typeof window.exportAndDownloadReel === "function") {
         const res = await window.exportAndDownloadReel({ download: isUpToDate });
         if (res && window.innerWidth < 900) {
@@ -2697,10 +3144,11 @@
 
     $("pubAlsoUseReelBgToggle")?.addEventListener("change", (ev) => {
       window.__mehfilUseVisualAsReelBg = Boolean(ev.target?.checked);
-      syncReelStaleState();
+      invalidateReelCache({ showStaleNotice: true });
     });
 
     $("pubCoverSubtitle")?.addEventListener("input", () => {
+      invalidateReelCache({ showStaleNotice: true });
       renderCoverAndGridPreviews();
     });
 
@@ -2759,6 +3207,7 @@
       const inp = $("pubCardBgInput");
       if (inp) inp.value = "";
       $("pubCardBgPreviewRow")?.classList.add("hidden");
+      invalidateReelCache({ showStaleNotice: true });
       renderCoverAndGridPreviews();
     });
 
@@ -2780,6 +3229,7 @@
       });
       $("pubAutoCoverControls")?.classList.toggle("hidden", coverMode !== "auto");
       $("pubCustomCoverUploadWrap")?.classList.toggle("hidden", coverMode !== "custom");
+      invalidateReelCache({ showStaleNotice: true });
       renderCoverAndGridPreviews();
     };
     $("pubCoverModeAuto")?.addEventListener("click", () => setCoverModeUi("auto"));
@@ -2788,9 +3238,13 @@
 
     $("pubCoverHeadline")?.addEventListener("input", () => {
       coverHeadlineManual = Boolean($("pubCoverHeadline")?.value.trim());
+      invalidateReelCache({ showStaleNotice: true });
       renderCoverAndGridPreviews();
     });
-    $("pubCoverWatermarkToggle")?.addEventListener("change", renderCoverAndGridPreviews);
+    $("pubCoverWatermarkToggle")?.addEventListener("change", () => {
+      invalidateReelCache({ showStaleNotice: true });
+      renderCoverAndGridPreviews();
+    });
 
     $("pubCustomCoverInput")?.addEventListener("change", async (ev) => {
       const file = ev.target.files?.[0];

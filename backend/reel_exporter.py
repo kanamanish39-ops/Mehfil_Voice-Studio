@@ -166,6 +166,17 @@ def get_poet_safe_zone_position(target_w: int, target_h: int, aspect_ratio: str 
     return target_w // 2, y, font_sz
 
 
+_SIGN_OFF_PREFIX_STRIP_RE = re.compile(r"^[\s\u2010-\u2015\-–—\u2600-\u27BF]+")
+_PICTOGRAPH_STRIP_RE = re.compile(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]")
+
+
+def _sanitize_poet_signoff(poet_name: Optional[str]) -> str:
+    cleaned = re.sub(r"[\r\n\t]+", " ", str(poet_name or "")).strip()
+    cleaned = _PICTOGRAPH_STRIP_RE.sub("", cleaned)
+    cleaned = _SIGN_OFF_PREFIX_STRIP_RE.sub("", cleaned).strip()
+    return cleaned[:48]
+
+
 def _stamp_poet_name_on_frame(
     frame_path: Path,
     *,
@@ -173,15 +184,14 @@ def _stamp_poet_name_on_frame(
     aspect_ratio: str,
 ) -> None:
     """
-    Subtly renders `— {poet_name}` inside the 2026 platform safe zone on a Cover or Poem PNG frame.
-    Never renders website URLs or descriptions.
+    Subtly renders crisp vector dash + `{poet_name}` inside the 2026 platform safe zone.
+    Never passes U+2014 em-dash or pictographs into bitmap fonts (eliminates missing-glyph tofu boxes).
     """
-    clean_poet = re.sub(r"[\r\n\t]+", " ", str(poet_name or "")).strip().lstrip("—- ").strip()[:48]
+    clean_poet = _sanitize_poet_signoff(poet_name)
     if not clean_poet or not frame_path.is_file():
         return
     from PIL import Image, ImageDraw, ImageFont, ImageStat
 
-    sig_text = f"— {clean_poet}"
     with Image.open(str(frame_path)) as src_im:
         base = src_im.convert("RGBA")
         w, h = base.size
@@ -194,12 +204,30 @@ def _stamp_poet_name_on_frame(
         overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay)
         font = ImageFont.load_default(size=font_sz) if hasattr(ImageFont, "load_default") else ImageFont.load_default()
-        fill_col = (255, 250, 240, 240) if is_dark else (76, 36, 16, 240)
+        try:
+            bbox = draw.textbbox((0, 0), clean_poet, font=font)
+            text_w = max(12, bbox[2] - bbox[0])
+        except Exception:
+            text_w = max(12, int(round(len(clean_poet) * font_sz * 0.56)))
+
+        dash_w = max(16, int(round(font_sz * 0.85)))
+        gap_w = max(8, int(round(font_sz * 0.40)))
+        total_w = dash_w + gap_w + text_w
+        start_x = cx - total_w // 2
+        dash_x0 = start_x
+        dash_x1 = start_x + dash_w
+        text_cx = dash_x1 + gap_w + text_w // 2
+
+        fill_col = (240, 211, 154, 240) if is_dark else (138, 94, 43, 240)
+        text_col = (255, 249, 238, 245) if is_dark else (76, 36, 16, 240)
         stroke_col = (14, 9, 6, 225) if is_dark else (255, 250, 240, 225)
+
+        draw.line([(dash_x0, y), (dash_x1, y)], fill=stroke_col, width=4)
+        draw.line([(dash_x0, y), (dash_x1, y)], fill=fill_col, width=2)
         draw.text(
-            (cx, y),
-            sig_text,
-            fill=fill_col,
+            (text_cx, y),
+            clean_poet,
+            fill=text_col,
             font=font,
             anchor="mm",
             stroke_width=2,
@@ -469,6 +497,55 @@ def _social_ffmpeg_encoding_args(audio_dur_sec: float) -> List[str]:
     ]
 
 
+def compute_slide_timeline(
+    slide_specs: List[Dict[str, Any]],
+    total_duration_sec: float,
+) -> Tuple[List[Dict[str, float]], float]:
+    """
+    Computes chronological non-overlapping slide intervals across `total_duration_sec`
+    weighted by spoken character count (with equal fallback when weights total 0,
+    minimum 22% share per slide, and bounded non-overlapping crossfade).
+    """
+    total_dur = max(0.5, float(total_duration_sec or 0.5))
+    n = len(slide_specs)
+    if n <= 1:
+        return ([{"index": 0, "start_sec": 0.0, "end_sec": round(total_dur, 4)}], 0.0)
+
+    raw_weights: List[float] = []
+    for item in slide_specs:
+        mode = str((item or {}).get("overlay_mode") or "").strip().lower()
+        if mode == "asis":
+            raw_weights.append(0.0)
+        else:
+            raw_weights.append(float(max(0, int((item or {}).get("char_weight") or 0))))
+
+    total_w = sum(raw_weights)
+    if total_w <= 0.0:
+        shares = [1.0 / n for _ in range(n)]
+    else:
+        shares = [w / total_w for w in raw_weights]
+
+    min_share = min(0.22, 1.0 / float(n))
+    clamped = [max(min_share, s) for s in shares]
+    clamped_sum = sum(clamped)
+    norm_shares = [c / clamped_sum for c in clamped]
+
+    intervals: List[Dict[str, float]] = []
+    cursor = 0.0
+    for idx, share in enumerate(norm_shares):
+        end_t = total_dur if idx == n - 1 else min(total_dur, cursor + total_dur * share)
+        intervals.append({
+            "index": idx,
+            "start_sec": round(cursor, 4),
+            "end_sec": round(end_t, 4),
+        })
+        cursor = end_t
+
+    min_slide_dur = min(max(0.05, iv["end_sec"] - iv["start_sec"]) for iv in intervals)
+    crossfade_sec = round(min(0.38, min_slide_dur * 0.35), 3)
+    return intervals, crossfade_sec
+
+
 def export_reel_mp4(
     *,
     frame_data_url: str,
@@ -483,6 +560,8 @@ def export_reel_mp4(
     audio_fallback_url: Optional[str] = None,
     aspect_ratio: str = "9:16",
     poet_name: Optional[str] = None,
+    slides: Optional[List[Dict[str, Any]]] = None,
+    pre_stamped: bool = False,
 ) -> Dict[str, Any]:
     """
     Combines bright Frame-0 Cover, optional Intro Story Card, and Shayari Card
@@ -533,19 +612,6 @@ def export_reel_mp4(
             target_size=(target_w, target_h),
         )
 
-        clean_poet = re.sub(r"[\r\n\t]+", " ", str(poet_name or "")).strip().lstrip("—- ").strip()[:48]
-        if clean_poet:
-            # Stamp editable pen name strictly in 2026 safe zones on Cover & Poem frames ONLY (never Intro or URLs)
-            _stamp_poet_name_on_frame(shayari_path, poet_name=clean_poet, aspect_ratio=target_ratio)
-            _stamp_poet_name_on_frame(cover_path, poet_name=clean_poet, aspect_ratio=target_ratio)
-
-        # Also write crisp sRGB EXIF-stripped baseline JPEG (progressive=False, <=3.5MB) for R2 cover_url upload
-        from PIL import Image
-
-        with Image.open(str(cover_path)) as c_img:
-            cover_jpg_bytes = _encode_baseline_jpeg_capped(c_img)
-            cover_jpg_path.write_bytes(cover_jpg_bytes)
-
         has_intro = bool(intro_card_b64 and intro_card_b64.strip())
         intro_path = tmp_dir / "intro.png"
         if has_intro:
@@ -557,7 +623,21 @@ def export_reel_mp4(
                 target_size=(target_w, target_h),
             )
 
-        has_distinct_cover = bool(cover_image_b64 and cover_image_b64.strip() != frame_data_url.strip())
+        clean_poet = _sanitize_poet_signoff(poet_name)
+        multi_slides = [s for s in (slides or [])[:3] if isinstance(s, dict) and str(s.get("image_b64") or "").strip()]
+        has_distinct_cover = bool((not pre_stamped) and cover_image_b64 and cover_image_b64.strip() != frame_data_url.strip())
+        if clean_poet and not (multi_slides and not has_intro) and not pre_stamped:
+            # Stamp editable pen name strictly in 2026 safe zones on Cover & Poem frames ONLY (never Intro or URLs)
+            _stamp_poet_name_on_frame(shayari_path, poet_name=clean_poet, aspect_ratio=target_ratio)
+            _stamp_poet_name_on_frame(cover_path, poet_name=clean_poet, aspect_ratio=target_ratio)
+
+        # Also write crisp sRGB EXIF-stripped baseline JPEG (progressive=False, <=3.5MB) for R2 cover_url upload
+        from PIL import Image
+
+        with Image.open(str(cover_path)) as c_img:
+            cover_jpg_bytes = _encode_baseline_jpeg_capped(c_img)
+            cover_jpg_path.write_bytes(cover_jpg_bytes)
+
         bounds = _parse_timeline_bounds(timeline, audio_dur_sec, has_intro_card=has_intro)
         cover_end = bounds["cover_end_sec"]
         intro_end = bounds["intro_end_sec"]
@@ -569,7 +649,142 @@ def export_reel_mp4(
         t0 = time.perf_counter()
         enc_args = _social_ffmpeg_encoding_args(audio_dur_sec)
 
-        if has_intro:
+        if multi_slides and not has_intro:
+            slide_paths: List[Path] = []
+            for s_idx, s_item in enumerate(multi_slides):
+                sp = tmp_dir / f"slide_{s_idx}.png"
+                s_luma, _ = _decode_frame_data_url(
+                    str(s_item.get("image_b64") or ""),
+                    sp,
+                    max_bytes=_MAX_FRAME_BYTES,
+                    min_mean_luma=15.0 if s_idx == 0 else None,
+                    output_format="PNG",
+                    target_size=(target_w, target_h),
+                )
+                if s_idx == 0:
+                    cover_luma = s_luma
+                    shutil_src = sp.read_bytes()
+                    cover_path.write_bytes(shutil_src)
+                    with Image.open(str(cover_path)) as c_img:
+                        cover_jpg_bytes = _encode_baseline_jpeg_capped(c_img)
+                        cover_jpg_path.write_bytes(cover_jpg_bytes)
+                if clean_poet and not pre_stamped and str(s_item.get("overlay_mode") or "").lower() != "asis":
+                    _stamp_poet_name_on_frame(sp, poet_name=clean_poet, aspect_ratio=target_ratio)
+                slide_paths.append(sp)
+
+            slide_intervals, crossfade_sec = compute_slide_timeline(multi_slides, audio_dur_sec)
+
+            def _resolve_wb(s_item: Dict[str, Any]) -> Tuple[int, int, int, int]:
+                wb = s_item.get("waveform_box") if isinstance(s_item.get("waveform_box"), dict) else {}
+                raw_w = int(round(float(wb.get("width") or wave_w)))
+                raw_h = int(round(float(wb.get("height") or wave_h)))
+                rw = max(240, min(target_w - 40, (raw_w // 2) * 2))
+                rh = max(44, min(120, (raw_h // 2) * 2))
+                rx = int(round(float(wb.get("x") if wb.get("x") is not None else (target_w - rw) / 2)))
+                rx = max(20, min(target_w - rw - 20, (rx // 2) * 2))
+                ry = int(round(float(wb.get("y") if wb.get("y") is not None else wave_y)))
+                ry = max(40, min(target_h - rh - 40, (ry // 2) * 2))
+                return rx, ry, rw, rh
+
+            def _build_multislide_cmd(use_xfade: bool) -> List[str]:
+                n_s = len(slide_paths)
+                cmd_inputs: List[str] = []
+                norm_parts: List[str] = []
+                for idx in range(n_s):
+                    iv = slide_intervals[idx]
+                    iv_dur = max(0.25, iv["end_sec"] - iv["start_sec"])
+                    if n_s == 1:
+                        seg_t = audio_dur_sec + 0.25
+                    elif use_xfade:
+                        if idx == 0:
+                            seg_t = iv["end_sec"]
+                        elif idx < n_s - 1:
+                            seg_t = iv_dur + crossfade_sec
+                        else:
+                            seg_t = iv_dur + crossfade_sec + 0.25
+                    else:
+                        seg_t = iv_dur + (0.25 if idx == n_s - 1 else 0.0)
+                    cmd_inputs.extend(["-loop", "1", "-framerate", "30", "-t", f"{seg_t:.3f}", "-i", str(slide_paths[idx])])
+                    norm_parts.append(
+                        f"[{idx}:v]{cover_scale_crop},fps=30,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v{idx}];"
+                    )
+
+                audio_in_idx = n_s
+                cmd_inputs.extend(["-i", str(audio_path)])
+
+                if n_s == 1:
+                    seq_part = f"[v0]trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS[vbase];"
+                elif use_xfade and crossfade_sec >= 0.05:
+                    chain = ""
+                    prev_lbl = "v0"
+                    for idx in range(1, n_s):
+                        out_lbl = f"vx{idx}"
+                        offset = max(0.05, slide_intervals[idx - 1]["end_sec"] - crossfade_sec)
+                        chain += f"[{prev_lbl}][v{idx}]xfade=transition=fade:duration={crossfade_sec:.3f}:offset={offset:.3f}[{out_lbl}];"
+                        prev_lbl = out_lbl
+                    seq_part = chain + f"[{prev_lbl}]trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS[vbase];"
+                else:
+                    all_lbls = "".join(f"[v{i}]" for i in range(n_s))
+                    seq_part = f"{all_lbls}concat=n={n_s}:v=1:a=0,trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS[vbase];"
+
+                active_waves = [
+                    (idx, slide_intervals[idx], multi_slides[idx])
+                    for idx in range(n_s)
+                    if str(multi_slides[idx].get("overlay_mode") or "").lower() != "asis"
+                ]
+                if include_waveform and active_waves:
+                    # Group slides cleanly by exact safe-slot coordinates + light/dark polarity so
+                    # multi-line slides (e.g. 2 lines on Slide 2 vs 1 line on Slide 1) never collide with waveform.
+                    wave_groups: List[Tuple[int, int, int, int, bool, List[Dict[str, float]]]] = []
+                    group_map: Dict[Tuple[int, int, int, int, bool], List[Dict[str, float]]] = {}
+                    for _, iv, it in active_waves:
+                        rx, ry, rw, rh = _resolve_wb(it)
+                        is_dk = bool(it.get("is_dark_scene", True))
+                        gkey = (rx, ry, rw, rh, is_dk)
+                        if gkey not in group_map:
+                            group_map[gkey] = []
+                            wave_groups.append((rx, ry, rw, rh, is_dk, group_map[gkey]))
+                        group_map[gkey].append(iv)
+
+                    def _enable_expr(ranges: List[Dict[str, float]]) -> str:
+                        terms = [f"between(t,{r['start_sec']:.3f},{r['end_sec']:.3f})" for r in ranges]
+                        return "+".join(terms) if terms else "0"
+
+                    n_wg = len(wave_groups)
+                    audio_splits = "[a_mix]" + "".join(f"[a_w{k}]" for k in range(n_wg))
+                    parts = [f"[{audio_in_idx}:a]asetpts=PTS-STARTPTS,asplit={n_wg + 1}{audio_splits};"]
+                    prev_v = "vbase"
+                    for k, (rx, ry, rw, rh, is_dk, ranges) in enumerate(wave_groups):
+                        w_hex = "0xF0D39A@0.78" if is_dk else "0x8A5E2B@0.78"
+                        next_v = "vout" if k == n_wg - 1 else f"vw{k}"
+                        tail_fmt = ",setsar=1,format=yuv420p,setpts=PTS-STARTPTS" if k == n_wg - 1 else ""
+                        parts.append(
+                            f"[a_w{k}]aformat=channel_layouts=mono,showwaves=s={rw}x{rh}:mode=cline:rate=30:colors={w_hex}:draw=full[waves_{k}];"
+                            f"[{prev_v}][waves_{k}]overlay=x={rx}:y={ry}:enable='{_enable_expr(ranges)}':shortest=1{tail_fmt}[{next_v}];"
+                        )
+                        prev_v = next_v
+                    wave_part = "".join(parts)
+                else:
+                    wave_part = (
+                        f"[{audio_in_idx}:a]asetpts=PTS-STARTPTS[a_mix];"
+                        f"[vbase]setsar=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
+                    )
+
+                return [
+                    ffmpeg_bin, "-y",
+                    *cmd_inputs,
+                    "-filter_complex", "".join(norm_parts) + seq_part + wave_part,
+                    "-map", "[vout]",
+                    "-map", "[a_mix]",
+                    *enc_args,
+                    str(out_path),
+                ]
+
+            proc = _run_ffmpeg_encode(_build_multislide_cmd(use_xfade=len(slide_paths) >= 2))
+            if proc.returncode != 0 and len(slide_paths) >= 2:
+                print(f"[REEL-EXPORT] multi-slide xfade fallback triggered: {(proc.stderr or '')[-220:]}")
+                proc = _run_ffmpeg_encode(_build_multislide_cmd(use_xfade=False))
+        elif has_intro:
             # Mode 3-Card Dual-Voice Choreography:
             # [0..cover_end] Cover (Frame 0 bright) -> [cover_end..poem_start] Intro -> xfade swell -> Shayari
             handover_dur = max(0.35, poem_start - intro_end)
