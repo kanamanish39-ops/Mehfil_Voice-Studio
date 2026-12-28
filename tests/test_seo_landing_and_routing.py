@@ -661,7 +661,7 @@ class TestSeoLandingAndRouting(unittest.TestCase):
         self.assertIn("Hear the difference in 36s", home_html)
 
         # H6 & H8: Immutable ?v= static cache, media 24h cache, no-store on /sw.js & /api/*, A+ security headers
-        for req_path in ("/static/style.css?v=27.8", "/static/seo.css?v=3.4", "/static/seo-promo.js?v=1.2"):
+        for req_path in ("/static/style.css?v=27.9", "/static/seo.css?v=3.4", "/static/seo-promo.js?v=1.2"):
             r_imm = self.client.get(req_path)
             self.assertEqual(r_imm.status_code, 200)
             self.assertEqual(r_imm.headers.get("cache-control"), "public, max-age=31536000, immutable")

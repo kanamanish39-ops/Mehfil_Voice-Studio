@@ -582,13 +582,11 @@ def build_fallback_payload(
         "creative_rationale": diag_hint,
         "dominant_palette": {
             "bg_hex": "#2B1B11",
-            "accent_hex": "#D4A373",
-            "text_hex": "#F7EFE1",
+            "accent_hex": "#F0D39A",
         },
         "global_palette": {
             "bg_hex": "#2B1B11",
-            "accent_hex": "#D4A373",
-            "text_hex": "#F7EFE1",
+            "accent_hex": "#F0D39A",
         },
         "recommended_frame": "minimal-hairline",
         "aspect_ratio": aspect_ratio,
@@ -638,7 +636,7 @@ def _extract_json_object(raw_value: Any) -> Optional[Dict[str, Any]]:
 
 
 def _sanitize_palette(raw_palette: Any) -> Dict[str, str]:
-    default = {"bg_hex": "#2B1B11", "accent_hex": "#D4A373", "text_hex": "#F7EFE1"}
+    default = {"bg_hex": "#2B1B11", "accent_hex": "#F0D39A"}
     if not isinstance(raw_palette, dict):
         return default
     out: Dict[str, str] = {}
@@ -648,25 +646,44 @@ def _sanitize_palette(raw_palette: Any) -> Dict[str, str]:
     return out
 
 
+def _trim_at_clause_boundary(text: str, max_len: int) -> str:
+    clean = re.sub(r"[\s,;]+$", "", str(text or "").strip())
+    if len(clean) <= max_len:
+        return clean
+    clipped = clean[:max_len]
+    for sep in (". ", ", ", "; ", " "):
+        pos = clipped.rfind(sep)
+        if pos >= int(max_len * 0.55):
+            clipped = clipped[:pos]
+            break
+    return re.sub(r"[\s,;]+$", "", clipped)
+
+
 def _sanitize_flux_prompt(raw_prompt: str, *, aspect_ratio: str, text_zone: str, poem_text: str) -> str:
-    base = sanitize_prompt_fragment(raw_prompt, max_len=780)
+    base = sanitize_prompt_fragment(raw_prompt, max_len=950)
     base = _strip_cliche_phrases(base, poem_text)
     if not base:
         base = (
-            "Intimate sandstone veranda at dusk, carved wooden sill and warm brass cup shadow, "
-            "golden amber rim lighting on 50mm lens, handmade paper and 35mm analog grain texture"
+            "Solitary sandstone arch small in the lower third under vast quiet indigo twilight sky, "
+            "warm doorway amber rim light contrasting cool dusk mist, 50mm editorial lens, 35mm analog grain"
         )
-    base = re.sub(r"[\s,;]+$", "", base)
-    if "no text" not in base.lower() and "zero text" not in base.lower():
-        base = f"{base}, {PROMPT_SUFFIX_NO_TEXT}"
+    # Remove any trailing "no text..." variant before appending canonical clean tail
+    base = re.sub(
+        r",?\s*(?:strictly\s+)?(?:zero|no)\s+text[^.]*$",
+        "",
+        base,
+        flags=re.IGNORECASE,
+    )
+    tail_parts = [PROMPT_SUFFIX_NO_TEXT]
     if aspect_ratio == "9:16" and "vertical" not in base.lower():
-        base = f"{base}, tall vertical portrait composition"
-    if len(base) > 900:
-        # Ensure suffix survives length cap cleanly
-        budget = 900 - len(PROMPT_SUFFIX_NO_TEXT) - 2
-        trimmed = re.sub(r"[\s,;]+$", "", base[:max(80, budget)])
-        base = f"{trimmed}, {PROMPT_SUFFIX_NO_TEXT}"
-    return base[:900]
+        tail_parts.insert(0, f"tall vertical framing with calm negative space inside {text_zone} safe band")
+    tail = ", ".join(tail_parts)
+
+    max_total = 850
+    budget = max(80, max_total - len(tail) - 2)
+    trimmed_body = _trim_at_clause_boundary(base, budget)
+    combined = f"{trimmed_body}, {tail}" if trimmed_body else tail
+    return combined[:max_total]
 
 
 def _extract_ai_text_response(payload: Any) -> Any:
@@ -752,14 +769,14 @@ async def direct_visuals_with_workers_ai(
     model_chain = get_director_model_chain()
 
     system_prompt = (
-        "You are an acclaimed South Asian Master Cinematographer & Literary Art Director crafting bespoke imagery "
+        "You are an acclaimed South Asian Master Cinematographer & Literary Art Director crafting fine-art backdrops "
         "for Hindi, Urdu, Hinglish, and English poetry and spoken prose. Deeply interpret the verse subtext, core "
         "metaphor, sensory textures, spatial setting, cultural era, emotional arc, and reciter voice persona.\n"
         "Respond ONLY with a valid JSON object matching this schema:\n"
         "{\n"
-        '  "creative_rationale": "<1-2 concise sentences explaining imagery metaphor, time of day, and voice harmony>",\n'
+        '  "creative_rationale": "<1-2 concise sentences explaining imagery metaphor, negative-space framing, and voice harmony>",\n'
         '  "visual_medium": "<e.g. 35mm Warm Editorial Photography / Mughal Wash Ink Study>",\n'
-        '  "global_palette": {"bg_hex": "#RRGGBB", "accent_hex": "#RRGGBB", "text_hex": "#RRGGBB"},\n'
+        '  "global_palette": {"bg_hex": "#RRGGBB", "accent_hex": "#RRGGBB"},\n'
         '  "recommended_frame": "mughal-filigree | minimal-hairline | art-deco-brass | ink-wash",\n'
         '  "template_search_query": "<4-6 crisp English keywords capturing the poem visual aesthetic>",\n'
         + (
@@ -768,17 +785,18 @@ async def direct_visuals_with_workers_ai(
             else ""
         )
         + '  "scenes": [\n'
-        '    {"scene_index": 1, "flux_prompt": "<5-part visual prompt: (1) symbolic subject/metaphor, (2) authentic cultural setting, (3) lighting temperature & lens focal length, (4) film grain/brush medium, (5) quiet negative space in text_zone; ZERO words/text>", "text_zone": "center|upper|lower", "suggested_tint": "<short mood>"}\n'
+        '    {"scene_index": 1, "flux_prompt": "<5-part visual prompt <= 650 chars: (1) negative-space poetic framing keeping the primary silhouette/subject small away from text_zone so vast uncluttered dusk sky/wall fills text_zone, (2) authentic South Asian cultural setting, (3) soft luminous rim light & warm doorway glow contrasting cool twilight blue, filmic tonal depth, (4) film grain/painterly texture, (5) quiet uncluttered negative space in text_zone; ZERO words/text>", "text_zone": "upper|center|lower", "suggested_tint": "<short mood>"}\n'
         "  ]\n"
         "}\n"
         "STRICT RULES:\n"
         "1. FORBID generic lazy rain-on-window, sunny meadow, cloudy sky, or neon cyberpunk clichés unless literally named in the verse.\n"
-        "2. ZERO text, letters, calligraphy, signatures, or logos inside flux_prompt — keep unobstructed quiet negative space in text_zone.\n"
-        f"3. Aspect ratio is {clean_ratio}. "
-        + ("Always set text_zone to 'center' for Instagram 9:16 safe margins.\n" if clean_ratio == "9:16" else "")
-        + f"4. Return exactly {clean_slides} scene(s). "
-        + ("Maintain ONE visual world evolving smoothly across Slide 1 -> Slide 2 -> Slide 3.\n" if clean_slides > 1 else "")
-        + "5. Output raw valid JSON ONLY."
+        "2. PREFER OFF-CENTER NEGATIVE-SPACE FRAMING: Keep silhouettes small in the lower third when text_zone='upper' (leaving clean calm sky/wall above), or place low tables/courtyard props away from text_zone='center'/'lower' so typography never collides with busy subjects.\n"
+        "3. ZERO text, letters, calligraphy, signatures, or logos inside flux_prompt.\n"
+        f"4. Aspect ratio is {clean_ratio}. You may choose 'upper', 'center', or 'lower' for text_zone; "
+        + ("on 9:16 Stories/Reels keep negative space inside the middle-upper/middle-lower safe band away from the extreme top/bottom edges.\n" if clean_ratio == "9:16" else "match negative-space placement intentionally to composition.\n")
+        + f"5. Return exactly {clean_slides} scene(s). "
+        + ("Keep a consistent text_zone across all linked carousel slides so input_image_0 continuity evolves lighting cleanly without layout jumps.\n" if clean_slides > 1 else "")
+        + "6. Output raw valid JSON ONLY."
     )
 
     user_prompt = (
@@ -893,11 +911,17 @@ async def direct_visuals_with_workers_ai(
     continuity = parsed.get("continuity_bible") if isinstance(parsed.get("continuity_bible"), dict) else {}
 
     scenes: List[Dict[str, Any]] = []
+    carousel_shared_zone: Optional[str] = None
     for idx, verbatim_line in enumerate(verbatim_beats):
         src = raw_scenes[idx] if idx < len(raw_scenes) and isinstance(raw_scenes[idx], dict) else {}
-        zone = str(src.get("text_zone") or "lower").strip().lower()
-        if clean_ratio == "9:16" or zone not in ALLOWED_TEXT_ZONES:
-            zone = "center" if clean_ratio == "9:16" else "lower"
+        zone = str(src.get("text_zone") or "upper").strip().lower()
+        if zone not in ALLOWED_TEXT_ZONES:
+            zone = "upper" if clean_ratio == "9:16" else "lower"
+        if clean_slides > 1:
+            if carousel_shared_zone is None:
+                carousel_shared_zone = zone
+            else:
+                zone = carousel_shared_zone
         scenes.append(
             {
                 "scene_index": idx + 1,

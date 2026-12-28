@@ -4480,11 +4480,22 @@ header [hidden],
   white-space: nowrap;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .insta-studio-launch-btn {
+    transition: none;
+  }
+}
+
 @media (max-width: 639px) {
   .insta-mode-tabs {
     grid-template-columns: 1fr;
   }
+  .insta-segmented {
+    width: 100%;
+  }
   .insta-seg-btn {
     min-height: 44px;
+    flex: 1 1 auto;
+    text-align: center;
   }
 }

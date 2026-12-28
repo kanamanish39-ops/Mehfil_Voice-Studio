@@ -32,11 +32,11 @@
   <!-- Google Fonts: Playfair Display, Charm, Great Vibes, Tiro Devanagari Hindi, Noto Serif Devanagari, Noto Nastaliq Urdu, Inter, JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Charm:wght@400;700&family=Great+Vibes&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Charm:wght@400;700&family=Great+Vibes&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600&family=Noto+Serif+Devanagari:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=27.8">
+  <link rel="stylesheet" href="/static/style.css?v=27.9">
 </head>
 <body data-engine-mode="manual" class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -2034,6 +2034,16 @@
               </div>
             </div>
 
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-xs font-semibold text-[var(--studio-text)]">Position</span>
+              <div id="instaPositionGroup" role="radiogroup" aria-label="Verse text position" class="insta-segmented">
+                <button type="button" role="radio" data-position="auto" aria-checked="true" class="insta-seg-btn is-active">Auto</button>
+                <button type="button" role="radio" data-position="upper" aria-checked="false" class="insta-seg-btn">Top Sky</button>
+                <button type="button" role="radio" data-position="center" aria-checked="false" class="insta-seg-btn">Center</button>
+                <button type="button" role="radio" data-position="lower" aria-checked="false" class="insta-seg-btn">Lower</button>
+              </div>
+            </div>
+
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div class="space-y-1">
                 <label for="instaFrameSelect" class="block text-xs font-semibold text-[var(--studio-text)]">Border Style</label>
@@ -2113,7 +2123,8 @@
               <div id="instaPhotoScrimRow" class="hidden flex items-center justify-between gap-2 flex-wrap pt-1">
                 <span class="text-xs text-[var(--studio-muted)]">Contrast Scrim</span>
                 <div id="instaPhotoScrimGroup" role="radiogroup" aria-label="Photo readability scrim" class="insta-segmented">
-                  <button type="button" role="radio" data-scrim="dark" aria-checked="true" class="insta-seg-btn is-active">Dark Ink Scrim</button>
+                  <button type="button" role="radio" data-scrim="auto" aria-checked="true" class="insta-seg-btn is-active">Auto Contrast</button>
+                  <button type="button" role="radio" data-scrim="dark" aria-checked="false" class="insta-seg-btn">Dark Scrim</button>
                   <button type="button" role="radio" data-scrim="parchment" aria-checked="false" class="insta-seg-btn">Warm Parchment</button>
                 </div>
               </div>
@@ -2171,7 +2182,7 @@
 
   <script defer fetchpriority="high" src="/static/app.js?v=27.7"></script>
   <script defer src="/static/pwa.js?v=1.0"></script>
-  <script defer src="/static/insta-card.js?v=1.1"></script>
+  <script defer src="/static/insta-card.js?v=1.2"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>

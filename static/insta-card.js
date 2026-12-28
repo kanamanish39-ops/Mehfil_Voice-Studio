@@ -3,9 +3,9 @@
 
 /**
  * Mehfil Voice Studio — Visual Post Studio (AI Literary Art Director + Dual Zero-Cost Fallback)
- * Renders high-DPI 1080px social posts & stories across Devanagari Hindi, RTL Urdu Nastaliq,
- * and Hinglish/English calligraphy, backed by quota-guarded Cloudflare Workers AI OR instant
- * personal photo upload & Canva / Adobe Express transparent overlay exports.
+ * Renders crisp 1080px lossless PNG poetry & story cards across Devanagari Hindi,
+ * RTL Urdu Nastaliq, and Hinglish/English calligraphy with unified pixel-sampled contrast,
+ * Unicode-subset font preloading, and strict photo vs. transparent overlay mode isolation.
  */
 (function initMehfilInstaCardModule() {
   const CARD_DIMENSIONS = {
@@ -22,12 +22,16 @@
     "none",
   ]);
 
+  const VALID_ZONES = new Set(["upper", "center", "lower"]);
+  const VALID_POSITIONS = new Set(["auto", "upper", "center", "lower"]);
+
   const DEFAULT_POEM =
     "ख़ामोशी में भी इक ग़ज़ल छिपी होती है,\nदर्द-ए-दिल से ही शब-ए-ग़म सजी होती है।";
 
   const state = {
     activeTab: "ai", // "ai" | "fallback"
     aspectRatio: "1:1",
+    textPositionOverride: "auto", // "auto" | "upper" | "center" | "lower"
     slideCount: 1,
     activeSlideIndex: 0,
     frameStyle: "minimal-hairline",
@@ -35,7 +39,7 @@
     penName: "",
     moodHint: "",
     transparentInkMode: "dark", // "dark" | "light"
-    photoScrimMode: "dark", // "dark" | "parchment"
+    photoScrimMode: "auto", // "auto" | "dark" | "parchment"
     previewTransparent: false,
     isDirecting: false,
     isRenderingScene: false,
@@ -159,7 +163,7 @@
         scene_index: idx + 1,
         poem_line: line,
         flux_prompt: existing?.flux_prompt || "",
-        text_zone: state.aspectRatio === "9:16" ? "center" : (existing?.text_zone || "lower"),
+        text_zone: existing?.text_zone && VALID_ZONES.has(existing.text_zone) ? existing.text_zone : "center",
         suggested_tint: existing?.suggested_tint || "warm-amber",
         image_data_url: existing?.image_data_url || "",
         loadedImage: existing?.loadedImage || null,
@@ -204,17 +208,53 @@
     return m.split("/").pop() || m;
   }
 
+  /**
+   * Passes exact script sample characters to document.fonts.load() so
+   * Google Fonts' unicode-range `.woff2` subsets (Devanagari / Urdu / Latin)
+   * actually download before synchronous canvas fills.
+   */
+  async function _preloadCanvasFonts(eyebrowText, poemLine, signOffText) {
+    if (!document.fonts || typeof document.fonts.load !== "function") return;
+    const sampleAll = `${eyebrowText || ""} ${poemLine || ""} ${signOffText || ""}`;
+    const latinSample = sampleAll.replace(/[^A-Za-z0-9.,!?\-—@ ]+/g, "").trim() || "Mehfil-e-Sukhan";
+    const loads = [
+      document.fonts.load('400 44px "Great Vibes"', latinSample),
+      document.fonts.load('400 48px "Charm"', latinSample),
+      document.fonts.load('700 48px "Charm"', latinSample),
+    ];
+    if (/[\u0900-\u097F]/.test(sampleAll)) {
+      loads.push(document.fonts.load('400 64px "Tiro Devanagari Hindi"', sampleAll));
+      loads.push(document.fonts.load('500 64px "Noto Serif Devanagari"', sampleAll));
+      loads.push(document.fonts.load('600 64px "Noto Serif Devanagari"', sampleAll));
+    }
+    if (/[\u0600-\u06FF]/.test(sampleAll)) {
+      loads.push(document.fonts.load('400 60px "Noto Nastaliq Urdu"', sampleAll));
+      loads.push(document.fonts.load('600 60px "Noto Nastaliq Urdu"', sampleAll));
+    }
+    const timeoutPromise = new Promise((resolve) => setTimeout(resolve, 3500));
+    try {
+      await Promise.race([Promise.allSettled(loads), timeoutPromise]);
+      await Promise.race([document.fonts.ready, timeoutPromise]);
+    } catch {}
+  }
+
   function _buildFontStack(script, sizePx, isDisplay) {
     if (script === "ur") {
-      return `600 ${sizePx}px 'Noto Nastaliq Urdu', 'Amiri', 'Noto Naskh Arabic', Georgia, 'Times New Roman', serif`;
+      return `600 ${sizePx}px "Noto Nastaliq Urdu", "Amiri", "Noto Naskh Arabic", Georgia, "Times New Roman", serif`;
     }
     if (script === "hi") {
-      return `400 ${sizePx}px 'Tiro Devanagari Hindi', 'Noto Serif Devanagari', Georgia, 'Times New Roman', serif`;
+      return `400 ${sizePx}px "Tiro Devanagari Hindi", "Noto Serif Devanagari", Georgia, "Times New Roman", serif`;
     }
     if (isDisplay) {
-      return `400 ${sizePx}px 'Great Vibes', 'Charm', Georgia, 'Times New Roman', serif`;
+      return `400 ${sizePx}px "Great Vibes", "Charm", Georgia, "Times New Roman", serif`;
     }
-    return `700 ${sizePx}px 'Charm', 'Playfair Display', Georgia, 'Times New Roman', serif`;
+    return `700 ${sizePx}px "Charm", "Playfair Display", Georgia, "Times New Roman", serif`;
+  }
+
+  function _tokenizeParagraphKeepingPunctuation(para) {
+    // Glue standalone Hindi/Urdu sentence-ending punctuation onto preceding word so । / ॥ never orphan onto a new line.
+    const collapsed = String(para || "").trim().replace(/\s+([।॥?!,;:\u06D4\u061F]+)/g, "$1");
+    return collapsed.split(/\s+/).filter(Boolean);
   }
 
   function _wrapLinesForCanvas(ctx, rawText, maxWidth, fontStr) {
@@ -222,7 +262,7 @@
     const paragraphs = String(rawText || "").split(/\n+/);
     const wrapped = [];
     for (const para of paragraphs) {
-      const words = para.trim().split(/\s+/).filter(Boolean);
+      const words = _tokenizeParagraphKeepingPunctuation(para);
       if (!words.length) continue;
       let current = "";
       for (const word of words) {
@@ -240,9 +280,11 @@
   }
 
   function _fitPoemTypography(ctx, poemLine, script, maxWidth, maxHeight, ratio) {
-    const baseSize = ratio === "9:16" ? 56 : (ratio === "4:5" ? 52 : 48);
+    const baseSize = script === "hi"
+      ? (ratio === "9:16" ? 64 : 60)
+      : (script === "ur" ? (ratio === "9:16" ? 62 : 58) : (ratio === "9:16" ? 68 : 64));
     const minSize = 28;
-    const lineMult = script === "ur" ? 1.95 : (script === "hi" ? 1.65 : 1.5);
+    const lineMult = script === "ur" ? 1.95 : (script === "hi" ? 1.68 : 1.6);
 
     for (let size = baseSize; size >= minSize; size -= 2) {
       const fontStr = _buildFontStack(script, size, false);
@@ -265,24 +307,130 @@
     };
   }
 
-  function _drawVectorFrame(ctx, W, H, frameStyle, strokeColor, isLightBg) {
-    if (!frameStyle || frameStyle === "none") return;
-    const inset = Math.round(Math.min(W, H) * 0.044);
-    const inner = inset + 12;
+  /**
+   * Samples drawn image pixels inside the target text zone to derive ONE unified
+   * contrast decision (`isDarkScene`, `isHighVariance`) across scrim, border, eyebrow, and verse.
+   */
+  function _sampleTextZoneLuminance(bgImg, W, H, zone) {
+    if (!bgImg || !(bgImg.naturalWidth || bgImg.width)) {
+      return { isDarkScene: true, isHighVariance: false, mean: 0.12, p15: 0.08, p85: 0.18, stdDev: 0.04 };
+    }
+    const sw = 64;
+    const sh = Math.max(64, Math.round((sw * H) / W));
+    const sampleCanvas = document.createElement("canvas");
+    sampleCanvas.width = sw;
+    sampleCanvas.height = sh;
+    const sctx = sampleCanvas.getContext("2d", { willReadFrequently: true });
+    if (!sctx) {
+      return { isDarkScene: true, isHighVariance: false, mean: 0.15, p15: 0.1, p85: 0.25, stdDev: 0.05 };
+    }
+
+    const iw = bgImg.naturalWidth || bgImg.width;
+    const ih = bgImg.naturalHeight || bgImg.height;
+    const scale = Math.max(sw / iw, sh / ih);
+    const dw = iw * scale;
+    const dh = ih * scale;
+    sctx.drawImage(bgImg, (sw - dw) / 2, (sh - dh) / 2, dw, dh);
+
+    const x0 = Math.round(sw * 0.12);
+    const x1 = Math.round(sw * 0.88);
+    const yFrac = zone === "upper" ? [0.10, 0.48] : (zone === "lower" ? [0.52, 0.90] : [0.28, 0.72]);
+    const y0 = Math.round(sh * yFrac[0]);
+    const y1 = Math.round(sh * yFrac[1]);
+    const imgData = sctx.getImageData(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0)).data;
+
+    const lums = [];
+    let sum = 0;
+    for (let i = 0; i < imgData.length; i += 4) {
+      const lum = (0.2126 * imgData[i] + 0.7152 * imgData[i + 1] + 0.0722 * imgData[i + 2]) / 255.0;
+      lums.push(lum);
+      sum += lum;
+    }
+    if (!lums.length) {
+      return { isDarkScene: true, isHighVariance: false, mean: 0.15, p15: 0.1, p85: 0.25, stdDev: 0.05 };
+    }
+    lums.sort((a, b) => a - b);
+    const mean = sum / lums.length;
+    const p15 = lums[Math.floor(lums.length * 0.15)];
+    const p85 = lums[Math.floor(lums.length * 0.85)];
+    let sq = 0;
+    for (let i = 0; i < lums.length; i++) {
+      const d = lums[i] - mean;
+      sq += d * d;
+    }
+    const stdDev = Math.sqrt(sq / lums.length);
+    const isHighVariance = (p15 < 0.30 && p85 > 0.65) || stdDev > 0.24;
+    const isDarkScene = mean < 0.60 || (p15 < 0.30 && p85 > 0.65);
+    return { isDarkScene, isHighVariance, mean, p15, p85, stdDev };
+  }
+
+  function _drawEdgeVignette(ctx, W, H) {
     ctx.save();
-    ctx.strokeStyle = strokeColor;
-    ctx.fillStyle = strokeColor;
+    ctx.globalAlpha = 1.0;
+    ctx.globalCompositeOperation = "source-over";
+    const rInner = Math.round(Math.min(W, H) * 0.28);
+    const rOuter = Math.round(Math.hypot(W, H) * 0.54);
+    const vig = ctx.createRadialGradient(W / 2, H / 2, rInner, W / 2, H / 2, rOuter);
+    vig.addColorStop(0, "rgba(6, 9, 16, 0)");
+    vig.addColorStop(0.65, "rgba(6, 9, 16, 0.14)");
+    vig.addColorStop(1, "rgba(6, 9, 16, 0.38)");
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+
+  function _drawLocalizedFeatheredScrim(ctx, W, H, blockCenterY, blockHeight, isDarkScene, isHighVariance) {
+    ctx.save();
+    ctx.globalAlpha = 1.0;
+    ctx.globalCompositeOperation = "source-over";
+    const rx = Math.round(W * 0.52);
+    const ry = Math.max(Math.round(H * 0.24), Math.round(blockHeight * 0.92 + 120));
+    const scaleY = ry / Math.max(1, rx);
+
+    ctx.translate(W / 2, blockCenterY);
+    ctx.scale(1, scaleY);
+    const grad = ctx.createRadialGradient(0, 0, Math.round(rx * 0.16), 0, 0, rx);
+    if (isDarkScene) {
+      const peak = isHighVariance ? 0.68 : 0.56;
+      const mid = isHighVariance ? 0.42 : 0.32;
+      grad.addColorStop(0, `rgba(8, 11, 18, ${peak})`);
+      grad.addColorStop(0.55, `rgba(8, 11, 18, ${mid})`);
+      grad.addColorStop(1, "rgba(8, 11, 18, 0)");
+    } else {
+      grad.addColorStop(0, "rgba(250, 244, 232, 0.58)");
+      grad.addColorStop(0.55, "rgba(250, 244, 232, 0.28)");
+      grad.addColorStop(1, "rgba(250, 244, 232, 0)");
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(-W, -H / Math.max(0.25, scaleY), W * 2, (H * 2) / Math.max(0.25, scaleY));
+    ctx.restore();
+  }
+
+  function _drawVectorFrame(ctx, W, H, frameStyle, isDarkScene) {
+    if (!frameStyle || frameStyle === "none") return;
+    const strokeHex = isDarkScene ? "#F0D39A" : "#8A5E2B";
+    const outerAlpha = isDarkScene ? 0.55 : 0.62;
+    const innerAlpha = isDarkScene ? 0.30 : 0.34;
+    const inset = 52;
+    const inner = inset + 12;
+
+    ctx.save();
+    ctx.globalCompositeOperation = "source-over";
+    ctx.strokeStyle = strokeHex;
+    ctx.fillStyle = strokeHex;
 
     if (frameStyle === "minimal-hairline") {
-      ctx.globalAlpha = isLightBg ? 0.52 : 0.45;
+      ctx.globalAlpha = outerAlpha;
       ctx.lineWidth = 2;
       ctx.strokeRect(inset, inset, W - inset * 2, H - inset * 2);
     } else if (frameStyle === "art-deco-brass") {
-      ctx.globalAlpha = isLightBg ? 0.65 : 0.62;
-      ctx.lineWidth = 2.5;
+      ctx.globalAlpha = outerAlpha;
+      ctx.lineWidth = 2.2;
       ctx.strokeRect(inset, inset, W - inset * 2, H - inset * 2);
+      ctx.globalAlpha = innerAlpha;
       ctx.lineWidth = 1.2;
       ctx.strokeRect(inner, inner, W - inner * 2, H - inner * 2);
+      ctx.globalAlpha = outerAlpha;
       const step = 28;
       for (const [cx, cy, sx, sy] of [
         [inset, inset, 1, 1],
@@ -297,12 +445,13 @@
         ctx.stroke();
       }
     } else if (frameStyle === "mughal-filigree") {
-      ctx.globalAlpha = isLightBg ? 0.6 : 0.56;
+      ctx.globalAlpha = outerAlpha;
       ctx.lineWidth = 2;
       ctx.strokeRect(inset, inset, W - inset * 2, H - inset * 2);
+      ctx.globalAlpha = innerAlpha;
       ctx.lineWidth = 1;
       ctx.strokeRect(inner, inner, W - inner * 2, H - inner * 2);
-      // Corner scalloped diamonds (safe architectural ornament)
+      ctx.globalAlpha = outerAlpha;
       for (const [cx, cy] of [
         [inner, inner],
         [W - inner, inner],
@@ -318,28 +467,52 @@
         ctx.stroke();
       }
     } else if (frameStyle === "ink-wash") {
-      ctx.globalAlpha = isLightBg ? 0.35 : 0.32;
+      ctx.globalAlpha = innerAlpha + 0.08;
       ctx.lineWidth = 1.5;
       ctx.strokeRect(inner, inner, W - inner * 2, H - inner * 2);
     }
     ctx.restore();
   }
 
-  function _drawAdaptiveScrim(ctx, W, H, zone, scrimMode) {
-    const isLight = scrimMode === "parchment";
-    const peak = isLight ? "rgba(249, 241, 224, 0.86)" : "rgba(18, 11, 7, 0.78)";
-    const mid = isLight ? "rgba(249, 241, 224, 0.54)" : "rgba(18, 11, 7, 0.48)";
-    const edge = isLight ? "rgba(249, 241, 224, 0.16)" : "rgba(18, 11, 7, 0.18)";
-    const cy = zone === "upper" ? H * 0.34 : (zone === "lower" ? H * 0.68 : H * 0.5);
-    const radius = Math.max(W, H) * 0.66;
-    const rad = ctx.createRadialGradient(W / 2, cy, Math.round(W * 0.08), W / 2, cy, radius);
-    rad.addColorStop(0, peak);
-    rad.addColorStop(0.55, mid);
-    rad.addColorStop(1, edge);
+  function _drawOrnamentalDivider(ctx, cx, y, accentColor, shadowColor, hasShadow) {
     ctx.save();
-    ctx.fillStyle = rad;
-    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = accentColor;
+    ctx.fillStyle = accentColor;
+    ctx.globalAlpha = 0.78;
+    if (hasShadow) {
+      ctx.shadowColor = shadowColor;
+      ctx.shadowBlur = 6;
+      ctx.shadowOffsetY = 1;
+    }
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - 96, y);
+    ctx.lineTo(cx - 12, y);
+    ctx.moveTo(cx + 12, y);
+    ctx.lineTo(cx + 96, y);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(cx, y - 5);
+    ctx.lineTo(cx + 5, y);
+    ctx.lineTo(cx, y + 5);
+    ctx.lineTo(cx - 5, y);
+    ctx.closePath();
+    ctx.fill();
     ctx.restore();
+  }
+
+  function _drawTrackedText(ctx, text, centerX, y, trackingPx) {
+    const chars = Array.from(String(text || ""));
+    if (!chars.length) return;
+    const widths = chars.map((ch) => ctx.measureText(ch).width);
+    const totalWidth = widths.reduce((acc, w) => acc + w, 0) + trackingPx * (chars.length - 1);
+    let cursorX = centerX - totalWidth / 2;
+    ctx.textAlign = "left";
+    for (let i = 0; i < chars.length; i++) {
+      ctx.fillText(chars[i], cursorX, y);
+      cursorX += widths[i] + trackingPx;
+    }
   }
 
   async function renderCanvasToElement(canvas, { transparent = false } = {}) {
@@ -349,144 +522,220 @@
     canvas.width = W;
     canvas.height = H;
 
-    if (document.fonts && typeof document.fonts.load === "function") {
-      try {
-        await Promise.allSettled([
-          document.fonts.ready,
-          document.fonts.load("400 32px 'Great Vibes'"),
-          document.fonts.load("700 44px 'Charm'"),
-          document.fonts.load("400 44px 'Tiro Devanagari Hindi'"),
-          document.fonts.load("600 44px 'Noto Nastaliq Urdu'"),
-        ]);
-      } catch {}
-    }
-    if (seq !== state.renderSeq && canvas.id === "instaCardCanvas") return;
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.clearRect(0, 0, W, H);
-
     const activeScene = state.scenes[state.activeSlideIndex] || state.scenes[0] || {
       scene_index: 1,
       poem_line: DEFAULT_POEM,
       text_zone: "center",
     };
     const poemLine = String(activeScene.poem_line || DEFAULT_POEM).trim() || DEFAULT_POEM;
+    const cleanPen = String(state.penName || "").trim().slice(0, 40);
+    const eyebrowText = "Mehfil-e-Sukhan";
+
+    await _preloadCanvasFonts(eyebrowText, poemLine, cleanPen);
+    if (seq !== state.renderSeq && canvas.id === "instaCardCanvas") return;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const resetCtxDefaults = () => {
+      ctx.globalAlpha = 1.0;
+      ctx.globalCompositeOperation = "source-over";
+      ctx.direction = "ltr";
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+      if ("filter" in ctx) ctx.filter = "none";
+    };
+
+    resetCtxDefaults();
+    ctx.clearRect(0, 0, W, H);
+
+    const renderMode = transparent ? "transparent" : "photo";
     const script = _detectScript(poemLine);
     const ratio = state.aspectRatio;
-    const isReelSafe = ratio === "9:16";
-    const zone = isReelSafe ? "center" : (activeScene.text_zone || "center");
+    const resolvedZone = state.textPositionOverride !== "auto"
+      ? state.textPositionOverride
+      : (VALID_ZONES.has(activeScene.text_zone) ? activeScene.text_zone : "center");
 
     const bgImg = activeScene.loadedImage || state.uploadedPhotoImg || null;
-    const useLightSurface = transparent
-      ? state.transparentInkMode === "dark"
-      : (bgImg && state.photoScrimMode === "parchment");
+    const hasUploadedOnly = Boolean(state.uploadedPhotoImg && !activeScene.loadedImage);
 
-    if (!transparent) {
-      if (bgImg && (bgImg.naturalWidth || bgImg.width)) {
-        const iw = bgImg.naturalWidth || bgImg.width;
-        const ih = bgImg.naturalHeight || bgImg.height;
-        const scale = Math.max(W / iw, H / ih);
-        const dw = iw * scale;
-        const dh = ih * scale;
-        ctx.drawImage(bgImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
-        const scrimStyle = state.uploadedPhotoImg && !activeScene.loadedImage ? state.photoScrimMode : "dark";
-        _drawAdaptiveScrim(ctx, W, H, zone, scrimStyle);
-      } else {
-        // Clean archival solid/gradient slate (never fake weather/nature clichés)
-        const bgHex = state.dominantPalette?.bg_hex || "#2B1B11";
-        const grad = ctx.createLinearGradient(0, 0, 0, H);
-        grad.addColorStop(0, bgHex);
-        grad.addColorStop(1, "#180F0A");
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, W, H);
-      }
-
-      const frameStroke = useLightSurface ? "#6D260C" : (state.dominantPalette?.accent_hex || "#D4A373");
-      _drawVectorFrame(ctx, W, H, state.frameStyle, frameStroke, useLightSurface);
+    // Unified contrast source of truth
+    let isDarkScene = true;
+    let isHighVariance = false;
+    if (renderMode === "transparent") {
+      isDarkScene = state.transparentInkMode === "light";
+    } else if (hasUploadedOnly && (state.photoScrimMode === "dark" || state.photoScrimMode === "parchment")) {
+      isDarkScene = state.photoScrimMode !== "parchment";
+      isHighVariance = false;
+    } else {
+      const lum = _sampleTextZoneLuminance(bgImg, W, H, resolvedZone);
+      isDarkScene = lum.isDarkScene;
+      isHighVariance = lum.isHighVariance;
     }
 
-    const inkColor = transparent
-      ? (state.transparentInkMode === "light" ? "#F6EFE2" : "#24180F")
-      : (useLightSurface ? "#24180F" : (state.dominantPalette?.text_hex || "#F7EFE1"));
-    const accentInk = transparent
-      ? (state.transparentInkMode === "light" ? "rgba(246, 239, 226, 0.86)" : "rgba(36, 24, 15, 0.82)")
-      : (useLightSurface ? "#8C3515" : (state.dominantPalette?.accent_hex || "#E6C79C"));
-
-    const safeTop = isReelSafe ? Math.round(H * 0.16) : Math.round(H * 0.12);
-    const safeBottom = isReelSafe ? Math.round(H * 0.21) : Math.round(H * 0.14);
-    const padX = Math.round(W * 0.11);
-    const usableH = H - safeTop - safeBottom;
-    const footerReserve = 120;
-    const maxPoemH = Math.max(220, usableH - footerReserve);
+    // Compute exact text block geometry + clamp inside safe zones BEFORE drawing photo scrims
+    const safeTop = ratio === "9:16" ? Math.round(H * 0.20) : Math.round(H * (ratio === "4:5" ? 0.10 : 0.11));
+    const safeBottom = ratio === "9:16" ? Math.round(H * 0.74) : Math.round(H * (ratio === "4:5" ? 0.86 : 0.85));
+    const padX = Math.round(W * 0.115);
+    const headerReserve = 82;
+    const footerReserve = (cleanPen ? 50 : 0) + (state.includeCredit ? 38 : 0) + 18;
+    const usableTotalH = Math.max(260, safeBottom - safeTop);
+    const maxPoemH = Math.max(170, usableTotalH - headerReserve - footerReserve);
     const maxPoemW = W - padX * 2;
 
     const typo = _fitPoemTypography(ctx, poemLine, script, maxPoemW, maxPoemH, ratio);
-    let blockStartY;
-    if (isReelSafe || zone === "center") {
-      blockStartY = safeTop + Math.max(40, Math.round((usableH - footerReserve - typo.totalHeight) / 2));
-    } else if (zone === "upper") {
-      blockStartY = safeTop + 56;
+    const minPoemStartY = safeTop + headerReserve;
+    const maxPoemStartY = Math.max(minPoemStartY, safeBottom - footerReserve - typo.totalHeight);
+
+    let poemStartY;
+    if (resolvedZone === "upper") {
+      poemStartY = minPoemStartY + Math.min(28, Math.round((maxPoemStartY - minPoemStartY) * 0.15));
+    } else if (resolvedZone === "lower") {
+      poemStartY = maxPoemStartY - Math.min(24, Math.round((maxPoemStartY - minPoemStartY) * 0.12));
     } else {
-      blockStartY = H - safeBottom - footerReserve - typo.totalHeight;
+      poemStartY = Math.round((minPoemStartY + maxPoemStartY) / 2);
+    }
+    poemStartY = Math.max(minPoemStartY, Math.min(maxPoemStartY, poemStartY));
+
+    const eyebrowY = poemStartY - 62;
+    const dividerY = poemStartY - 30;
+    const poemEndY = poemStartY + typo.totalHeight;
+    const blockCenterY = Math.round((eyebrowY + Math.max(poemEndY, poemEndY + footerReserve * 0.45)) / 2);
+    const fullBlockHeight = (poemEndY + footerReserve) - eyebrowY;
+
+    // ------------------------------------------------------------------------
+    // Strict Z-Order Drawing (`photo` vs `transparent`)
+    // ------------------------------------------------------------------------
+    if (renderMode === "photo") {
+      // Layer 1: Base Photo (with subtle color grade) OR calm archival dark backdrop
+      if (bgImg && (bgImg.naturalWidth || bgImg.width)) {
+        ctx.save();
+        try {
+          resetCtxDefaults();
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
+          if ("filter" in ctx) {
+            ctx.filter = "contrast(1.09) saturate(1.12) brightness(1.03)";
+          }
+          const iw = bgImg.naturalWidth || bgImg.width;
+          const ih = bgImg.naturalHeight || bgImg.height;
+          const scale = Math.max(W / iw, H / ih);
+          const dw = iw * scale;
+          const dh = ih * scale;
+          ctx.drawImage(bgImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+        } finally {
+          if ("filter" in ctx) ctx.filter = "none";
+          ctx.restore();
+        }
+        // Layer 2 & 3: Atmospheric edge vignette + localized feathered scrim behind text bounds
+        _drawEdgeVignette(ctx, W, H);
+        _drawLocalizedFeatheredScrim(ctx, W, H, blockCenterY, fullBlockHeight, isDarkScene, isHighVariance);
+      } else {
+        ctx.save();
+        resetCtxDefaults();
+        const grad = ctx.createLinearGradient(0, 0, 0, H);
+        grad.addColorStop(0, "#241710");
+        grad.addColorStop(1, "#120B07");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+      }
+
+      // Layer 4: Unified scene-matched editorial border
+      _drawVectorFrame(ctx, W, H, state.frameStyle, isDarkScene);
     }
 
+    const accentColor = renderMode === "transparent"
+      ? (state.transparentInkMode === "light" ? "#FFF9EE" : "#20140B")
+      : (isDarkScene ? "#F3D598" : "#7A4E1D");
+    const poemInkColor = isDarkScene ? "#FFF9EE" : "#20140B";
+    const eyebrowShadow = isDarkScene ? "rgba(0, 0, 0, 0.68)" : "rgba(255, 250, 240, 0.5)";
+    const poemShadow = isDarkScene ? "rgba(0, 0, 0, 0.68)" : "rgba(255, 250, 240, 0.5)";
+    const hasTextShadow = renderMode === "photo";
+
+    // Layer 5: Eyebrow + Ornamental Divider
     ctx.save();
+    resetCtxDefaults();
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.direction = script === "ur" ? "rtl" : "ltr";
-
-    // Subtle eyebrow calligraphy for Hinglish/Latin mode inside safe bounds
-    const eyebrowY = Math.max(safeTop + 14, blockStartY - 56);
-    if (!isReelSafe || eyebrowY >= safeTop) {
-      ctx.font = _buildFontStack("latin", 30, true);
-      ctx.fillStyle = accentInk;
-      ctx.fillText("Mehfil-e-Sukhan", W / 2, eyebrowY);
-    }
-
-    ctx.font = typo.fontStr;
-    ctx.fillStyle = inkColor;
-    if (!transparent) {
-      ctx.shadowColor = useLightSurface ? "rgba(255,253,248,0.35)" : "rgba(0,0,0,0.55)";
+    ctx.font = _buildFontStack("latin", 36, true);
+    ctx.fillStyle = accentColor;
+    if (hasTextShadow) {
+      ctx.shadowColor = eyebrowShadow;
       ctx.shadowBlur = 10;
       ctx.shadowOffsetY = 2;
     }
-    typo.lines.forEach((line, idx) => {
-      const ly = blockStartY + idx * typo.lineHeight + Math.round(typo.lineHeight / 2);
-      ctx.fillText(line, W / 2, ly);
-    });
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetY = 0;
+    ctx.fillText(eyebrowText, W / 2, eyebrowY);
+    ctx.restore();
 
-    // Pen-name sign-off & carousel badge inside safe bounds
-    ctx.direction = "ltr";
-    const metaStartY = Math.min(H - safeBottom + 16, blockStartY + typo.totalHeight + 48);
-    const cleanPen = String(state.penName || "").trim().slice(0, 40);
-    if (cleanPen) {
-      ctx.font = "600 28px 'Playfair Display', Georgia, 'Times New Roman', serif";
-      ctx.fillStyle = accentInk;
-      ctx.fillText(`— ${cleanPen}`, W / 2, metaStartY);
+    _drawOrnamentalDivider(ctx, W / 2, dividerY, accentColor, eyebrowShadow, hasTextShadow);
+
+    // Carousel indicator tucked inside top safe band
+    if (renderMode === "photo" && state.scenes.length > 1) {
+      ctx.save();
+      resetCtxDefaults();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = '600 20px "Inter", system-ui, sans-serif';
+      ctx.fillStyle = accentColor;
+      ctx.globalAlpha = 0.85;
+      ctx.fillText(`0${state.activeSlideIndex + 1} / 0${state.scenes.length}`, W / 2, Math.max(84, safeTop - 20));
+      ctx.restore();
     }
 
-    if (state.scenes.length > 1) {
-      ctx.font = "600 22px 'Inter', system-ui, sans-serif";
-      ctx.fillStyle = accentInk;
-      ctx.fillText(
-        `0${state.activeSlideIndex + 1} / 0${state.scenes.length}`,
-        W / 2,
-        safeTop - 16
-      );
+    // Layer 6: Main Poem / Sher (single crisp fillText pass — zero double-pass nuqta blur)
+    ctx.save();
+    resetCtxDefaults();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.direction = script === "ur" ? "rtl" : "ltr";
+    ctx.font = typo.fontStr;
+    ctx.fillStyle = poemInkColor;
+    if (hasTextShadow) {
+      ctx.shadowColor = poemShadow;
+      ctx.shadowBlur = isDarkScene ? 14 : 8;
+      ctx.shadowOffsetY = isDarkScene ? 2 : 1;
+    }
+    typo.lines.forEach((line, idx) => {
+      const ly = poemStartY + idx * typo.lineHeight + Math.round(typo.lineHeight / 2);
+      ctx.fillText(line, W / 2, ly);
+    });
+    ctx.restore();
+
+    // Layer 7: Sign-off & Quiet Literary Watermark (explicit LTR so Urdu RTL never flips)
+    let metaY = poemEndY + 34;
+    if (cleanPen) {
+      ctx.save();
+      resetCtxDefaults();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = '400 32px "Charm", Georgia, "Times New Roman", serif';
+      ctx.fillStyle = accentColor;
+      ctx.globalAlpha = 0.88;
+      if (hasTextShadow) {
+        ctx.shadowColor = eyebrowShadow;
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetY = 1;
+      }
+      ctx.fillText(`— ${cleanPen}`, W / 2, metaY);
+      ctx.restore();
+      metaY += 42;
     }
 
     if (state.includeCredit) {
-      ctx.font = "500 22px 'Inter', system-ui, sans-serif";
-      ctx.fillStyle = transparent
-        ? (state.transparentInkMode === "light" ? "rgba(246, 239, 226, 0.72)" : "rgba(36, 24, 15, 0.68)")
-        : (useLightSurface ? "rgba(76, 53, 37, 0.78)" : "rgba(247, 239, 225, 0.76)");
-      const creditY = cleanPen ? Math.min(H - safeBottom + 54, metaStartY + 42) : Math.min(H - safeBottom + 28, metaStartY + 12);
-      ctx.fillText("Made at mehfilvoicestudio.com", W / 2, creditY);
+      ctx.save();
+      resetCtxDefaults();
+      ctx.textBaseline = "middle";
+      ctx.font = '500 18px "Playfair Display", Georgia, "Times New Roman", serif';
+      ctx.fillStyle = isDarkScene ? "#FFF9EE" : "#20140B";
+      ctx.globalAlpha = 0.50;
+      const creditY = Math.min(safeBottom - 10, metaY + (cleanPen ? 0 : 10));
+      _drawTrackedText(ctx, "MEHFILVOICESTUDIO.COM", W / 2, creditY, 3.2);
+      ctx.restore();
     }
-    ctx.restore();
+
+    resetCtxDefaults();
   }
 
   async function _refreshCanvas() {
@@ -523,6 +772,13 @@
       btn.classList.toggle("is-active", active);
     });
 
+    document.querySelectorAll('#instaPositionGroup [role="radio"]').forEach((btn) => {
+      const val = btn.getAttribute("data-position");
+      const active = val === state.textPositionOverride;
+      btn.setAttribute("aria-checked", active ? "true" : "false");
+      btn.classList.toggle("is-active", active);
+    });
+
     document.querySelectorAll('#instaSlideCountGroup [role="radio"]').forEach((btn) => {
       const n = Number(btn.getAttribute("data-slides") || "1");
       const active = n === state.slideCount;
@@ -539,6 +795,12 @@
 
     document.querySelectorAll('#instaInkToneGroup [role="radio"]').forEach((btn) => {
       const active = btn.getAttribute("data-ink") === state.transparentInkMode;
+      btn.setAttribute("aria-checked", active ? "true" : "false");
+      btn.classList.toggle("is-active", active);
+    });
+
+    document.querySelectorAll('#instaPhotoScrimGroup [role="radio"]').forEach((btn) => {
+      const active = btn.getAttribute("data-scrim") === state.photoScrimMode;
       btn.setAttribute("aria-checked", active ? "true" : "false");
       btn.classList.toggle("is-active", active);
     });
@@ -802,7 +1064,7 @@
           scene_index: Number(sc.scene_index || i + 1),
           poem_line: String(sc.poem_line || DEFAULT_POEM),
           flux_prompt: String(sc.flux_prompt || ""),
-          text_zone: String(sc.text_zone || (state.aspectRatio === "9:16" ? "center" : "lower")),
+          text_zone: VALID_ZONES.has(sc.text_zone) ? sc.text_zone : "center",
           suggested_tint: String(sc.suggested_tint || "warm-amber"),
           image_data_url: "",
           loadedImage: null,
@@ -994,9 +1256,17 @@
         const ratio = btn.getAttribute("data-ratio") || "1:1";
         if (CARD_DIMENSIONS[ratio]) {
           state.aspectRatio = ratio;
-          state.scenes.forEach((sc) => {
-            if (ratio === "9:16") sc.text_zone = "center";
-          });
+          _syncControlsUI();
+          void _refreshCanvas();
+        }
+      });
+    });
+
+    document.querySelectorAll('#instaPositionGroup [role="radio"]').forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pos = String(btn.getAttribute("data-position") || "auto").toLowerCase();
+        if (VALID_POSITIONS.has(pos)) {
+          state.textPositionOverride = pos;
           _syncControlsUI();
           void _refreshCanvas();
         }
@@ -1084,12 +1354,9 @@
 
     document.querySelectorAll('#instaPhotoScrimGroup [role="radio"]').forEach((btn) => {
       btn.addEventListener("click", () => {
-        state.photoScrimMode = btn.getAttribute("data-scrim") === "parchment" ? "parchment" : "dark";
-        document.querySelectorAll('#instaPhotoScrimGroup [role="radio"]').forEach((b) => {
-          const on = b === btn;
-          b.setAttribute("aria-checked", on ? "true" : "false");
-          b.classList.toggle("is-active", on);
-        });
+        const next = btn.getAttribute("data-scrim") || "auto";
+        state.photoScrimMode = ["dark", "parchment"].includes(next) ? next : "auto";
+        _syncControlsUI();
         void _refreshCanvas();
       });
     });
@@ -1174,6 +1441,7 @@
     renderCanvasToElement,
     downloadCurrentPng,
     runDirectAndPaint,
+    sampleTextZoneLuminance: _sampleTextZoneLuminance,
     getState: () => ({
       ...state,
       scenes: state.scenes.map((s) => ({

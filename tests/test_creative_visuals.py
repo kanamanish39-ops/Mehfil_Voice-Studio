@@ -166,8 +166,7 @@ class CreativeVisualsTests(unittest.TestCase):
                                     "visual_medium": "35mm Warm Dusk Editorial Still",
                                     "global_palette": {
                                         "bg_hex": "#2C1D11",
-                                        "accent_hex": "#D9A462",
-                                        "text_hex": "#F8EFE2",
+                                        "accent_hex": "#F0D39A",
                                     },
                                     "recommended_frame": "mughal-filigree",
                                     "template_search_query": "golden desert twilight brass lamp",
@@ -180,15 +179,15 @@ class CreativeVisualsTests(unittest.TestCase):
                                         {
                                             "scene_index": 1,
                                             "poem_line": "corrupted no-nuqta text ignored",
-                                            "flux_prompt": "Wide solitary camel ridge along Thar desert horizon, rain-streaked window, glowing brass lantern",
-                                            "text_zone": "lower",
+                                            "flux_prompt": "Wide solitary camel ridge small in lower third under vast Thar twilight sky, rain-streaked window, glowing brass lantern, " + ("rich sandstone grain texture, deep warm rim light across evening air, " * 14),
+                                            "text_zone": "upper",
                                             "suggested_tint": "amber-dusk",
                                         },
                                         {
                                             "scene_index": 2,
                                             "poem_line": "ignored",
                                             "flux_prompt": "Close low-angle shot of brass diya resting on rippled desert sand at twilight",
-                                            "text_zone": "upper",
+                                            "text_zone": "lower",
                                             "suggested_tint": "golden-sand",
                                         },
                                     ],
@@ -246,7 +245,10 @@ class CreativeVisualsTests(unittest.TestCase):
             self.assertEqual(d_json["recommended_frame"], "mughal-filigree")
             self.assertEqual(d_json["scenes"][0]["poem_line"], "रेगिस्तान की शाम में जब क़ाफ़िला रुका,")
             self.assertEqual(d_json["scenes"][1]["poem_line"], "रेत पर एक ख़ामोश दिया जल उठा।")
-            self.assertEqual(d_json["scenes"][0]["text_zone"], "center")
+            self.assertEqual(d_json["scenes"][0]["text_zone"], "upper")
+            self.assertEqual(d_json["scenes"][1]["text_zone"], "upper")
+            self.assertNotIn("text_hex", d_json["global_palette"])
+            self.assertLessEqual(len(d_json["scenes"][0]["flux_prompt"]), 850)
             self.assertNotIn("rain-streaked window", d_json["scenes"][0]["flux_prompt"].lower())
             self.assertIn("zero text", d_json["scenes"][0]["flux_prompt"].lower())
             self.assertNotIn(fake_tok, r_dir.text)
@@ -483,15 +485,21 @@ class CreativeVisualsTests(unittest.TestCase):
 
         studio_html = self.client.get("/studio").text
         for needle in (
-            "insta-card.js?v=1.1",
+            "insta-card.js?v=1.2",
+            "style.css?v=27.9",
             'id="instaCardModal"',
             'id="openVisualStudioBtn"',
             'id="stageVisualStudioBtn"',
             'id="instaCraftBadge"',
+            'id="instaPositionGroup"',
             "Charm:wght@400;700",
             "Great+Vibes",
+            "Noto+Serif+Devanagari:wght@400;500;600;700",
         ):
             self.assertIn(needle, studio_html)
+
+        sw_js = (ROOT_DIR / "static" / "sw.js").read_text(encoding="utf-8")
+        self.assertIn("mehfil-shell-v7", sw_js)
 
         ids = re.findall(r'\bid="([^"]+)"', studio_html)
         dups = {i for i in ids if ids.count(i) > 1}
