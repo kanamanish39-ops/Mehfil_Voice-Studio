@@ -485,13 +485,23 @@ class CreativeVisualsTests(unittest.TestCase):
 
         studio_html = self.client.get("/studio").text
         for needle in (
-            "insta-card.js?v=1.2",
-            "style.css?v=27.9",
+            "insta-card.js?v=2.0",
+            "style.css?v=28.0",
             'id="instaCardModal"',
             'id="openVisualStudioBtn"',
             'id="stageVisualStudioBtn"',
+            'id="mainAttachedPostCard"',
             'id="instaCraftBadge"',
             'id="instaPositionGroup"',
+            'id="instaTabAiBtn"',
+            'id="instaTabCustomBtn"',
+            'id="instaTabFallbackBtn"',
+            'id="instaOverlayModeGroup"',
+            'id="instaCandidateStrip"',
+            'id="instaPublishTray"',
+            'id="instaTemplateImportInput"',
+            'id="instaCustomDropZone"',
+            'accept="image/png,image/jpeg,image/webp"',
             "Charm:wght@400;700",
             "Great+Vibes",
             "Noto+Serif+Devanagari:wght@400;500;600;700",
@@ -499,7 +509,7 @@ class CreativeVisualsTests(unittest.TestCase):
             self.assertIn(needle, studio_html)
 
         sw_js = (ROOT_DIR / "static" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn("mehfil-shell-v7", sw_js)
+        self.assertIn("mehfil-shell-v8", sw_js)
 
         ids = re.findall(r'\bid="([^"]+)"', studio_html)
         dups = {i for i in ids if ids.count(i) > 1}
@@ -507,6 +517,15 @@ class CreativeVisualsTests(unittest.TestCase):
 
         insta_js = (ROOT_DIR / "static" / "insta-card.js").read_text(encoding="utf-8")
         self.assertNotIn("cursive", insta_js)
+        for token in (
+            "mehfil_visual_posts_v1",
+            "from-image",
+            "mehfil:post-asset-updated",
+            "_chooseCalmestTextZone",
+            "renderAndAttachSlide",
+            "overlayMode",
+        ):
+            self.assertIn(token, insta_js)
 
     def test_reasoning_model_think_strip_null_content_and_400_minimal_retry(self):
         # 1) <think> block containing curly braces must NOT break JSON extraction

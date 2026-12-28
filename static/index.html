@@ -36,7 +36,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=27.9">
+  <link rel="stylesheet" href="/static/style.css?v=28.0">
 </head>
 <body data-engine-mode="manual" class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -399,12 +399,47 @@
         </div>
 
         <!-- Visual Post Studio Launcher (AI Literary Art Director + Free Photo/Template Fallback) -->
-        <div class="pt-0.5 w-full">
+        <div class="pt-0.5 w-full space-y-2">
           <button type="button" id="openVisualStudioBtn"
             class="insta-studio-launch-btn w-full min-h-[44px] px-3 py-1.5 rounded-xl font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer">
             <span aria-hidden="true">🎨</span>
             <span class="truncate">Create Visual Post · AI &amp; Free Templates</span>
           </button>
+
+          <!-- Synced Publish-Ready Post Card (Hidden until >= 1 slide is attached) -->
+          <section id="mainAttachedPostCard" hidden aria-labelledby="mainAttachedHeading"
+            class="hidden insta-main-attached-card">
+            <div class="insta-main-attached-row">
+              <div class="insta-main-thumb-wrap">
+                <img id="mainAttachedThumbImg" alt="Attached publish-ready visual post preview" width="72" height="72"
+                  class="insta-main-thumb-img">
+              </div>
+              <div class="insta-main-attached-info">
+                <div class="insta-main-attached-top">
+                  <h3 id="mainAttachedHeading" class="text-xs font-bold text-[var(--studio-text)]">Publish-Ready Visual Post</h3>
+                  <span id="mainAttachedCountBadge" class="insta-quota-pill">1 slide ready</span>
+                </div>
+                <p id="mainAttachedMeta" class="text-[11px] text-[var(--studio-muted)] mt-0.5"></p>
+                <div class="insta-main-attached-actions">
+                  <button type="button" id="mainAttachedEditBtn" class="insta-secondary-btn min-h-[44px] text-xs">
+                    ✏️ Edit / Change Image
+                  </button>
+                  <button type="button" id="mainAttachedDownloadBtn" class="insta-primary-btn min-h-[44px] text-xs">
+                    ⬇️ Download PNG
+                  </button>
+                  <button type="button" id="mainAttachedDownloadAllBtn" class="hidden insta-secondary-btn min-h-[44px] text-xs">
+                    📦 All Ready Slides
+                  </button>
+                  <button type="button" id="mainAttachedCopyCaptionBtn" class="insta-secondary-btn min-h-[44px] text-xs">
+                    📋 Copy Caption
+                  </button>
+                  <button type="button" id="mainAttachedClearBtn" class="insta-ghost-danger-btn min-h-[44px] text-xs">
+                    🗑️ Clear Draft
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
 
         <!-- Inline Quick Sample Player Bar (Hidden until Give Voice to Verse runs) -->
@@ -1979,7 +2014,7 @@
             Visual Post Studio · Literary Art Director
           </h2>
           <p class="text-[11px] font-sans text-[var(--studio-muted)] mt-0.5 leading-snug">
-            Craft bespoke 1080px poetry &amp; story backdrops with AI or export cleanly for Canva &amp; Adobe Express.
+            Choose AI Art, Your Own Picture, or Canva/Adobe Express — your winner attaches straight to your post.
           </p>
         </div>
         <button type="button" id="instaCardCloseBtn" aria-label="Close Visual Post Studio"
@@ -1987,7 +2022,7 @@
       </div>
 
       <div class="insta-modal-grid">
-        <!-- Live 1080px Preview & Slide Filmstrip -->
+        <!-- Live 1080px Preview, Slide Filmstrip, Candidate Picker & Attached Publish Tray -->
         <div class="insta-modal-preview-col space-y-2.5">
           <div id="instaPreviewStage" class="insta-preview-stage" data-aspect-ratio="1:1">
             <canvas id="instaCardCanvas" width="1080" height="1080" aria-label="Live poetry visual card preview"></canvas>
@@ -1995,36 +2030,88 @@
 
           <div id="instaFilmstripRow" class="hidden insta-filmstrip-row" role="group" aria-label="Carousel slide switcher"></div>
 
+          <!-- Per-Slide Candidate Strip ("Choose Image for Post") -->
+          <section id="instaCandidateSection" class="hidden insta-candidate-section space-y-1.5" aria-labelledby="instaCandidateHeading">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <h3 id="instaCandidateHeading" class="text-[11px] font-bold uppercase tracking-wide text-[var(--studio-muted)]">
+                Choose Image for Post
+              </h3>
+              <span id="instaCandidateHint" class="text-[11px] text-[var(--studio-muted)]">Switch cleanly with 0 API calls</span>
+            </div>
+            <div id="instaCandidateStrip" class="insta-candidate-strip" role="group" aria-label="Slide image candidates"></div>
+          </section>
+
           <p id="instaStageStatusMsg" role="status" aria-live="polite"
             class="hidden text-xs font-sans px-3 py-2 rounded-lg owner-trainer-status"></p>
 
-          <div class="flex flex-wrap items-center gap-2">
-            <button type="button" id="instaDownloadCurrentBtn" class="insta-primary-btn min-h-[44px] flex-1">
-              ⬇️ Download PNG
-            </button>
-            <button type="button" id="instaDownloadAllBtn" class="hidden insta-secondary-btn min-h-[44px]">
-              📦 Download All Slides
-            </button>
-            <button type="button" id="instaShareCurrentBtn" class="insta-secondary-btn min-h-[44px]">
-              ↗ Share
-            </button>
-            <button type="button" id="instaRepaintSlideBtn" class="hidden insta-secondary-btn min-h-[44px]">
-              ↻ Repaint Slide
-            </button>
-          </div>
+          <!-- Synced Publish-Ready Tray -->
+          <section id="instaPublishTray" class="insta-publish-tray space-y-2.5" aria-labelledby="instaPublishTrayHeading">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-2 min-w-0">
+                <h3 id="instaPublishTrayHeading" class="text-xs font-bold text-[var(--studio-text)]">
+                  Attached to Post · Ready to Publish
+                </h3>
+              </div>
+              <span id="instaReadyCountPill" class="insta-quota-pill">0 / 1 slide ready</span>
+            </div>
+
+            <div id="instaAttachedSummary" class="text-[11px] text-[var(--studio-muted)] leading-snug">
+              Pick AI Art, upload your own picture, or import an exported template to attach a 1080px PNG.
+            </div>
+
+            <div class="space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <label for="instaCaptionInput" class="block text-[11px] font-semibold text-[var(--studio-text)]">Post Caption &amp; Hashtags</label>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" id="instaResetCaptionBtn" class="insta-mini-link-btn">Reset Caption</button>
+                  <button type="button" id="instaCopyCaptionBtn" class="insta-mini-link-btn">📋 Copy Caption</button>
+                </div>
+              </div>
+              <textarea id="instaCaptionInput" rows="3" maxlength="2200"
+                placeholder="Auto-filled from your shayari &amp; pen name..."
+                class="owner-trainer-input w-full px-2.5 py-2 rounded-xl text-xs leading-relaxed resize-y"></textarea>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" id="instaDownloadCurrentBtn" class="insta-primary-btn min-h-[44px] flex-1">
+                ⬇️ Download Post PNG
+              </button>
+              <button type="button" id="instaDownloadAllBtn" class="hidden insta-secondary-btn min-h-[44px]">
+                📦 Download All Ready Slides
+              </button>
+              <button type="button" id="instaShareCurrentBtn" hidden class="hidden insta-secondary-btn min-h-[44px]">
+                ↗ Share
+              </button>
+              <button type="button" id="instaRepaintSlideBtn" class="hidden insta-secondary-btn min-h-[44px]">
+                ↻ Repaint AI Slide
+              </button>
+            </div>
+          </section>
         </div>
 
-        <!-- Studio Controls: AI Art Director vs Dual Zero-Cost Fallback -->
+        <!-- Explicit 3-Way Source Chooser & Per-Slide Overlay Controls -->
         <div class="insta-modal-controls-col space-y-3">
-          <div role="tablist" aria-label="Visual Post Generation Mode" class="insta-mode-tabs">
+          <div role="tablist" aria-label="Background Image Source" class="insta-mode-tabs insta-mode-tabs-3">
             <button type="button" role="tab" id="instaTabAiBtn" data-tab="ai" aria-selected="true"
               class="insta-mode-tab is-active min-h-[44px]">✨ AI Art Director</button>
+            <button type="button" role="tab" id="instaTabCustomBtn" data-tab="custom" aria-selected="false"
+              class="insta-mode-tab min-h-[44px]">🖼️ My Own Picture</button>
             <button type="button" role="tab" id="instaTabFallbackBtn" data-tab="fallback" aria-selected="false"
-              class="insta-mode-tab min-h-[44px]">📸 My Photo / Canva &amp; Adobe Express</button>
+              class="insta-mode-tab min-h-[44px]">🎨 Canva / Adobe</button>
           </div>
 
-          <!-- Shared Canvas Aspect Ratio, Frame & Signature Controls -->
+          <!-- Shared Canvas Aspect Ratio, Overlay Mode, Frame & Signature Controls -->
           <div class="owner-trainer-step-card space-y-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-xs font-semibold text-[var(--studio-text)]">Overlay Mode</span>
+              <div id="instaOverlayModeGroup" role="radiogroup" aria-label="Slide typography overlay mode" class="insta-segmented">
+                <button type="button" role="radio" id="instaOverlayCalligraphyBtn" data-overlay="calligraphy" aria-checked="true"
+                  class="insta-seg-btn is-active">✍️ Add Mehfil Calligraphy</button>
+                <button type="button" role="radio" id="instaOverlayAsIsBtn" data-overlay="asIs" aria-checked="false"
+                  class="insta-seg-btn">🖼️ Use Image As-Is</button>
+              </div>
+            </div>
+
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <span class="text-xs font-semibold text-[var(--studio-text)]">Format Ratio</span>
               <div id="instaAspectGroup" role="radiogroup" aria-label="Card aspect ratio" class="insta-segmented">
@@ -2034,38 +2121,40 @@
               </div>
             </div>
 
-            <div class="flex items-center justify-between gap-2 flex-wrap">
-              <span class="text-xs font-semibold text-[var(--studio-text)]">Position</span>
-              <div id="instaPositionGroup" role="radiogroup" aria-label="Verse text position" class="insta-segmented">
-                <button type="button" role="radio" data-position="auto" aria-checked="true" class="insta-seg-btn is-active">Auto</button>
-                <button type="button" role="radio" data-position="upper" aria-checked="false" class="insta-seg-btn">Top Sky</button>
-                <button type="button" role="radio" data-position="center" aria-checked="false" class="insta-seg-btn">Center</button>
-                <button type="button" role="radio" data-position="lower" aria-checked="false" class="insta-seg-btn">Lower</button>
+            <div id="instaTypographyControlsWrap" class="space-y-2.5">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span class="text-xs font-semibold text-[var(--studio-text)]">Position</span>
+                <div id="instaPositionGroup" role="radiogroup" aria-label="Verse text position" class="insta-segmented">
+                  <button type="button" role="radio" data-position="auto" aria-checked="true" class="insta-seg-btn is-active">Auto</button>
+                  <button type="button" role="radio" data-position="upper" aria-checked="false" class="insta-seg-btn">Top Sky</button>
+                  <button type="button" role="radio" data-position="center" aria-checked="false" class="insta-seg-btn">Center</button>
+                  <button type="button" role="radio" data-position="lower" aria-checked="false" class="insta-seg-btn">Lower</button>
+                </div>
               </div>
-            </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <div class="space-y-1">
-                <label for="instaFrameSelect" class="block text-xs font-semibold text-[var(--studio-text)]">Border Style</label>
-                <select id="instaFrameSelect" class="owner-trainer-input w-full min-h-[44px] px-2.5 py-1.5 rounded-xl text-xs">
-                  <option value="minimal-hairline">Minimal Hairline</option>
-                  <option value="mughal-filigree">Mughal Filigree</option>
-                  <option value="art-deco-brass">Art Deco Brass</option>
-                  <option value="ink-wash">Soft Ink Margin</option>
-                  <option value="none">Clean Edge (No Frame)</option>
-                </select>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div class="space-y-1">
+                  <label for="instaFrameSelect" class="block text-xs font-semibold text-[var(--studio-text)]">Border Style</label>
+                  <select id="instaFrameSelect" class="owner-trainer-input w-full min-h-[44px] px-2.5 py-1.5 rounded-xl text-xs">
+                    <option value="minimal-hairline">Minimal Hairline</option>
+                    <option value="mughal-filigree">Mughal Filigree</option>
+                    <option value="art-deco-brass">Art Deco Brass</option>
+                    <option value="ink-wash">Soft Ink Margin</option>
+                    <option value="none">Clean Edge (No Frame)</option>
+                  </select>
+                </div>
+                <div class="space-y-1">
+                  <label for="instaPenNameInput" class="block text-xs font-semibold text-[var(--studio-text)]">Pen Name / @Handle</label>
+                  <input type="text" id="instaPenNameInput" maxlength="40" placeholder="Optional sign-off (e.g. M4N15H)"
+                    class="owner-trainer-input w-full min-h-[44px] px-2.5 py-1.5 rounded-xl text-xs">
+                </div>
               </div>
-              <div class="space-y-1">
-                <label for="instaPenNameInput" class="block text-xs font-semibold text-[var(--studio-text)]">Pen Name / @Handle</label>
-                <input type="text" id="instaPenNameInput" maxlength="40" placeholder="Optional sign-off (e.g. M4N15H)"
-                  class="owner-trainer-input w-full min-h-[44px] px-2.5 py-1.5 rounded-xl text-xs">
-              </div>
-            </div>
 
-            <label for="instaCreditToggle" class="inline-flex items-center gap-2 text-xs text-[var(--studio-muted)] cursor-pointer min-h-[36px]">
-              <input type="checkbox" id="instaCreditToggle" checked class="w-4 h-4">
-              <span>Show subtle <code class="text-[11px]">Made at mehfilvoicestudio.com</code> footer</span>
-            </label>
+              <label for="instaCreditToggle" class="inline-flex items-center gap-2 text-xs text-[var(--studio-muted)] cursor-pointer min-h-[36px]">
+                <input type="checkbox" id="instaCreditToggle" checked class="w-4 h-4">
+                <span>Show subtle <code class="text-[11px]">Made at mehfilvoicestudio.com</code> footer</span>
+              </label>
+            </div>
           </div>
 
           <!-- Panel 1: Cloudflare Workers AI Art Director -->
@@ -2105,34 +2194,42 @@
             </div>
           </div>
 
-          <!-- Panel 2: Dual Zero-Cost Fallback (My Photo + Canva & Adobe Express Handoff) -->
+          <!-- Panel 2: My Own Picture (Self-Developed Art / Photo + Scrim + Drag & Drop / Paste) -->
+          <div id="instaCustomPanel" class="hidden owner-trainer-step-card space-y-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <h3 id="instaPhotoCardHeading" class="text-xs font-bold text-[var(--studio-text)]">
+                My Own Picture · Upload, Drop, or Paste
+              </h3>
+              <button type="button" id="instaClearPhotoBtn" class="hidden insta-secondary-btn min-h-[44px] text-xs">Remove Picture</button>
+            </div>
+
+            <input type="file" id="instaPhotoUploadInput" accept="image/png,image/jpeg,image/webp" class="sr-only">
+            <div id="instaCustomDropZone" class="insta-drop-zone">
+              <label for="instaPhotoUploadInput" class="insta-upload-trigger-btn w-full min-h-[44px]">
+                <span aria-hidden="true">🖼️</span>
+                <span>Upload / Drop Picture (PNG, JPG, WebP · max 15 MB)</span>
+              </label>
+              <p class="text-[11px] text-[var(--studio-muted)] mt-1.5 text-center">
+                Tip: Drag &amp; drop onto this box or press <kbd class="px-1 py-0.5 rounded border border-[var(--border-hairline)]">Ctrl+V</kbd> anywhere inside this dialog to paste an image. Toggle <strong>Use Image As-Is</strong> above for pre-lettered artwork.
+              </p>
+            </div>
+
+            <div id="instaPhotoScrimRow" class="hidden flex items-center justify-between gap-2 flex-wrap pt-1">
+              <span class="text-xs text-[var(--studio-muted)]">Contrast Scrim</span>
+              <div id="instaPhotoScrimGroup" role="radiogroup" aria-label="Photo readability scrim" class="insta-segmented">
+                <button type="button" role="radio" data-scrim="auto" aria-checked="true" class="insta-seg-btn is-active">Auto Contrast</button>
+                <button type="button" role="radio" data-scrim="dark" aria-checked="false" class="insta-seg-btn">Dark Scrim</button>
+                <button type="button" role="radio" data-scrim="parchment" aria-checked="false" class="insta-seg-btn">Warm Parchment</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel 3: Fallback · Canva & Adobe Express Free Handoff + Import Back -->
           <div id="instaFallbackPanel" class="hidden space-y-2.5">
             <div id="instaFallbackReasonBanner" class="hidden insta-fallback-banner" role="status" aria-live="polite"></div>
 
-            <!-- Fallback Path A: Instant Mobile Photo Finish -->
-            <section class="insta-fallback-card space-y-2" aria-labelledby="instaPhotoCardHeading">
-              <div class="flex items-center justify-between gap-2 flex-wrap">
-                <h3 id="instaPhotoCardHeading" class="text-xs font-bold text-[var(--studio-text)]">Option A · Upload Your Own Photo (10s Finish)</h3>
-                <button type="button" id="instaClearPhotoBtn" class="hidden insta-secondary-btn min-h-[36px] text-xs">Clear Photo</button>
-              </div>
-              <input type="file" id="instaPhotoUploadInput" accept="image/*" class="sr-only">
-              <label for="instaPhotoUploadInput" class="insta-upload-trigger-btn w-full min-h-[44px]">
-                <span aria-hidden="true">📸</span>
-                <span>Upload Your Own Photo (JPG / PNG / WebP)</span>
-              </label>
-              <div id="instaPhotoScrimRow" class="hidden flex items-center justify-between gap-2 flex-wrap pt-1">
-                <span class="text-xs text-[var(--studio-muted)]">Contrast Scrim</span>
-                <div id="instaPhotoScrimGroup" role="radiogroup" aria-label="Photo readability scrim" class="insta-segmented">
-                  <button type="button" role="radio" data-scrim="auto" aria-checked="true" class="insta-seg-btn is-active">Auto Contrast</button>
-                  <button type="button" role="radio" data-scrim="dark" aria-checked="false" class="insta-seg-btn">Dark Scrim</button>
-                  <button type="button" role="radio" data-scrim="parchment" aria-checked="false" class="insta-seg-btn">Warm Parchment</button>
-                </div>
-              </div>
-            </section>
-
-            <!-- Fallback Path B: Canva & Adobe Express Free-Tier Handoff -->
             <section class="insta-fallback-card space-y-2.5" aria-labelledby="instaCanvaCardHeading">
-              <h3 id="instaCanvaCardHeading" class="text-xs font-bold text-[var(--studio-text)]">Option B · Canva &amp; Adobe Express Free Handoff</h3>
+              <h3 id="instaCanvaCardHeading" class="text-xs font-bold text-[var(--studio-text)]">1. Design in Canva / Adobe Express (Free Tier)</h3>
 
               <div class="space-y-1">
                 <label for="instaTemplateQueryInput" class="block text-xs text-[var(--studio-muted)]">Matched Template Search</label>
@@ -2172,6 +2269,25 @@
                 </button>
               </div>
             </section>
+
+            <section class="insta-fallback-card space-y-2" aria-labelledby="instaImportTemplateHeading">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <h3 id="instaImportTemplateHeading" class="text-xs font-bold text-[var(--studio-text)]">
+                  2. Import Exported Template Back to Post
+                </h3>
+                <button type="button" id="instaClearTemplateImportBtn" class="hidden insta-secondary-btn min-h-[44px] text-xs">Remove Import</button>
+              </div>
+              <input type="file" id="instaTemplateImportInput" accept="image/png,image/jpeg,image/webp" class="sr-only">
+              <div id="instaTemplateImportDropZone" class="insta-drop-zone">
+                <label for="instaTemplateImportInput" class="insta-upload-trigger-btn w-full min-h-[44px]">
+                  <span aria-hidden="true">📥</span>
+                  <span>Import Exported Template Back to Post (PNG / JPG / WebP)</span>
+                </label>
+                <p class="text-[11px] text-[var(--studio-muted)] mt-1.5 text-center">
+                  Automatically selects <strong>Use Image As-Is</strong> so your Canva / Adobe Express lettering is never doubled.
+                </p>
+              </div>
+            </section>
           </div>
         </div>
       </div>
@@ -2182,7 +2298,7 @@
 
   <script defer fetchpriority="high" src="/static/app.js?v=27.7"></script>
   <script defer src="/static/pwa.js?v=1.0"></script>
-  <script defer src="/static/insta-card.js?v=1.2"></script>
+  <script defer src="/static/insta-card.js?v=2.0"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>

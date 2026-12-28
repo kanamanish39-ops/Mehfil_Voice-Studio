@@ -4195,7 +4195,11 @@ header [hidden],
 .insta-secondary-btn:focus-visible,
 .insta-upload-trigger-btn:focus-visible,
 .insta-ext-link:focus-visible,
-.insta-filmstrip-btn:focus-visible {
+.insta-filmstrip-btn:focus-visible,
+.insta-candidate-btn:focus-visible,
+.insta-candidate-remove:focus-visible,
+.insta-mini-link-btn:focus-visible,
+.insta-ghost-danger-btn:focus-visible {
   outline: 2px solid var(--studio-accent);
   outline-offset: 2px;
 }
@@ -4282,6 +4286,10 @@ header [hidden],
   border-radius: 0.85rem;
   background: var(--surface-segmented);
   border: 1px solid var(--border-hairline);
+}
+
+.insta-mode-tabs-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .insta-mode-tab {
@@ -4481,13 +4489,267 @@ header [hidden],
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .insta-studio-launch-btn {
+  .insta-studio-launch-btn,
+  .insta-candidate-card,
+  .insta-drop-zone {
     transition: none;
   }
 }
 
+.insta-filmstrip-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem;
+  width: 100%;
+}
+
+.insta-filmstrip-tag {
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: var(--studio-accent);
+  white-space: nowrap;
+}
+
+.insta-candidate-section {
+  padding: 0.65rem 0.75rem;
+  border-radius: 0.85rem;
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-accordion);
+}
+
+.insta-candidate-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 0.45rem;
+}
+
+.insta-candidate-card {
+  position: relative;
+  border-radius: 0.7rem;
+  border: 1.5px solid var(--border-hairline);
+  background: var(--surface-control);
+  overflow: hidden;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.insta-candidate-card.is-selected {
+  border-color: var(--studio-accent);
+  background: var(--accent-tint-bg);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--studio-accent) 28%, transparent);
+}
+
+.insta-candidate-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 52px;
+  padding: 0.35rem 1.7rem 0.35rem 0.4rem;
+  border: 0;
+  background: transparent;
+  color: var(--studio-text);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.insta-candidate-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 0.45rem;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--border-hairline);
+  background: #1a110b;
+}
+
+.insta-candidate-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 0.1rem;
+}
+
+.insta-candidate-title {
+  font-size: 0.73rem;
+  font-weight: 700;
+  color: var(--studio-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.insta-candidate-badge {
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: var(--studio-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.insta-candidate-badge.is-selected {
+  color: var(--studio-accent);
+}
+
+.insta-candidate-badge.is-new-ai {
+  color: var(--studio-highlight);
+  font-weight: 700;
+}
+
+.insta-candidate-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-panel-opaque);
+  color: var(--studio-muted);
+  font-size: 0.85rem;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.insta-candidate-remove:hover {
+  color: #b91c1c;
+  border-color: #b91c1c;
+}
+
+.insta-publish-tray {
+  padding: 0.75rem 0.85rem;
+  border-radius: 0.85rem;
+  border: 1px solid var(--border-control);
+  background: var(--surface-accordion);
+}
+
+.insta-quota-pill.is-ready {
+  border-color: var(--studio-accent);
+  background: var(--accent-tint-bg);
+  color: var(--studio-text);
+}
+
+.insta-mini-link-btn {
+  min-height: 32px;
+  padding: 0.15rem 0.5rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-control);
+  color: var(--studio-text);
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.insta-mini-link-btn:hover {
+  border-color: var(--studio-accent);
+  background: var(--accent-tint-bg);
+}
+
+.insta-drop-zone {
+  padding: 0.45rem;
+  border-radius: 0.85rem;
+  border: 1px dashed var(--border-control);
+  background: var(--surface-panel-opaque);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.insta-drop-zone.is-drag-over {
+  border-color: var(--studio-accent);
+  background: var(--accent-tint-bg);
+}
+
+.is-overlay-disabled {
+  opacity: 0.52;
+  pointer-events: none;
+}
+
+.insta-main-attached-card {
+  padding: 0.65rem 0.75rem;
+  border-radius: 0.9rem;
+  border: 1px solid var(--border-control);
+  background: var(--surface-accordion);
+}
+
+.insta-main-attached-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+.insta-main-thumb-wrap {
+  width: 68px;
+  height: 68px;
+  border-radius: 0.65rem;
+  overflow: hidden;
+  border: 1px solid var(--border-hairline);
+  background: #1a110b;
+  flex-shrink: 0;
+}
+
+.insta-main-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.insta-main-attached-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.insta-main-attached-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.insta-main-attached-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.insta-ghost-danger-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border-hairline);
+  background: transparent;
+  color: var(--studio-muted);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.insta-ghost-danger-btn:hover {
+  border-color: #b91c1c;
+  color: #b91c1c;
+}
+
+#instaCardCloseBtn,
+#instaClearPhotoBtn,
+#instaClearTemplateImportBtn {
+  min-height: 44px;
+  min-width: 44px;
+}
+
 @media (max-width: 639px) {
-  .insta-mode-tabs {
+  .insta-mode-tabs,
+  .insta-mode-tabs-3 {
     grid-template-columns: 1fr;
   }
   .insta-segmented {
@@ -4497,5 +4759,16 @@ header [hidden],
     min-height: 44px;
     flex: 1 1 auto;
     text-align: center;
+  }
+  .insta-mini-link-btn {
+    min-height: 44px;
+    padding: 0.35rem 0.65rem;
+  }
+  .insta-main-attached-row {
+    flex-direction: column;
+  }
+  .insta-main-thumb-wrap {
+    width: 84px;
+    height: 84px;
   }
 }

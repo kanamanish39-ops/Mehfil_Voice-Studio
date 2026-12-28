@@ -1,11 +1,14 @@
-/* global window, document, navigator, fetch, Image, File, FileReader, URL, attachDialogBehavior, showFavToast */
+/* global window, document, navigator, fetch, Image, File, Blob, URL, CustomEvent, indexedDB, createImageBitmap, showFavToast, attachDialogBehavior */
 "use strict";
 
 /**
- * Mehfil Voice Studio — Visual Post Studio (AI Literary Art Director + Dual Zero-Cost Fallback)
- * Renders crisp 1080px lossless PNG poetry & story cards across Devanagari Hindi,
- * RTL Urdu Nastaliq, and Hinglish/English calligraphy with unified pixel-sampled contrast,
- * Unicode-subset font preloading, and strict photo vs. transparent overlay mode isolation.
+ * Mehfil Voice Studio — Visual Post Studio (Explicit 3-Way Source Chooser + Auto-Attach Publish Tray)
+ * Supports:
+ *  1) AI Art Director (Cloudflare Workers AI Gemma 4 + FLUX.2 Klein 4B / FLUX.1 Schnell)
+ *  2) My Own Picture (safe raster upload, drag-drop, modal-scoped Ctrl+V paste, EXIF fix, <=1800px)
+ *  3) Fallback · Canva / Adobe Express Free Tier (matched search, transparent PNG overlay, import back as-is)
+ * Zero unrequested AI calls, per-slide Overlay Mode ("calligraphy" vs "asIs"), monotonic renderSeq guard,
+ * lean IndexedDB draft persistence, and synced publish tray inside modal + main /studio composer.
  */
 (function initMehfilInstaCardModule() {
   const CARD_DIMENSIONS = {
@@ -24,12 +27,54 @@
 
   const VALID_ZONES = new Set(["upper", "center", "lower"]);
   const VALID_POSITIONS = new Set(["auto", "upper", "center", "lower"]);
+  const VALID_SOURCES = new Set(["ai", "custom", "templateImport"]);
+  const VALID_OVERLAY_MODES = new Set(["calligraphy", "asIs"]);
+
+  const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+  const MAX_STORED_IMAGE_DIM = 1800;
+  const ALLOWED_RASTER_MIMES = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp"]);
+
+  const IDB_NAME = "mehfil_visual_posts_v1";
+  const IDB_VERSION = 1;
+  const IDB_STORE = "drafts";
+  const IDB_DRAFT_KEY = "activePostDraft";
 
   const DEFAULT_POEM =
     "ख़ामोशी में भी इक ग़ज़ल छिपी होती है,\nदर्द-ए-दिल से ही शब-ए-ग़म सजी होती है।";
 
+  const SOURCE_LABELS = {
+    ai: "AI Art",
+    custom: "Own Picture",
+    templateImport: "Imported Template",
+  };
+
+  const OVERLAY_LABELS = {
+    calligraphy: "Mehfil Calligraphy",
+    asIs: "As-Is (Finished Graphic)",
+  };
+
+  function _createEmptySlide(idx, poemLine) {
+    return {
+      scene_index: idx + 1,
+      poem_line: String(poemLine || DEFAULT_POEM),
+      flux_prompt: "",
+      text_zone: "center",
+      suggested_tint: "warm-amber",
+      activeSource: null,
+      overlayMode: "calligraphy",
+      unseenAiReady: false,
+      renderSeq: 0,
+      sources: {
+        ai: null,
+        custom: null,
+        templateImport: null,
+      },
+      attachedPost: null,
+    };
+  }
+
   const state = {
-    activeTab: "ai", // "ai" | "fallback"
+    activeTab: "ai", // "ai" | "custom" | "fallback"
     aspectRatio: "1:1",
     textPositionOverride: "auto", // "auto" | "upper" | "center" | "lower"
     slideCount: 1,
@@ -53,25 +98,21 @@
     templateSearchQuery: "minimalist warm parchment vintage poetry",
     canvaUrl: "https://www.canva.com/templates/?query=minimalist+warm+parchment+vintage+poetry",
     adobeUrl: "https://new.express.adobe.com/search?q=minimalist+warm+parchment+vintage+poetry",
-    dominantPalette: { bg_hex: "#2B1B11", accent_hex: "#D4A373", text_hex: "#F7EFE1" },
+    dominantPalette: { bg_hex: "#2B1B11", accent_hex: "#D4A373" },
     quota: null,
     configured: false,
-    scenes: [
-      {
-        scene_index: 1,
-        poem_line: DEFAULT_POEM,
-        flux_prompt: "",
-        text_zone: "center",
-        suggested_tint: "warm-amber",
-        image_data_url: "",
-        loadedImage: null,
-      },
-    ],
-    uploadedPhotoUrl: "",
-    uploadedPhotoImg: null,
+    scenes: [_createEmptySlide(0, DEFAULT_POEM)],
+    caption: "",
+    captionDirty: false,
     lastSeedSignature: "",
-    renderSeq: 0,
+    rawInputEditedSinceLoad: false,
+    hydratedFromDb: false,
+    canvasPreviewSeq: 0,
   };
+
+  let _persistTimer = null;
+  let _batchRenderTimer = null;
+  let _readyPromise = null;
 
   const LOCAL_QUERY_RULES = [
     [["रेगिस्तान", "रेत", "क़ाफ़िला", "सहरा", "sahara", "qafila", "desert", "dune", "صحرا", "ریت"], "minimalist golden desert dunes dusk quote"],
@@ -94,6 +135,23 @@
 
   function _byId(id) {
     return document.getElementById(id);
+  }
+
+  function _revokeUrl(url) {
+    if (url && typeof url === "string" && url.startsWith("blob:")) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {}
+    }
+  }
+
+  function _revokeSlideUrls(slide) {
+    if (!slide) return;
+    _revokeUrl(slide.attachedPost?.objectUrl);
+    if (slide.sources) {
+      _revokeUrl(slide.sources.custom?.objectUrl);
+      _revokeUrl(slide.sources.templateImport?.objectUrl);
+    }
   }
 
   function _detectScript(text) {
@@ -152,23 +210,62 @@
     return out;
   }
 
-  function _seedScenesFromLivePoem() {
+  function _hasAnyAttachedSlide() {
+    return state.scenes.some((sc) => Boolean(sc?.activeSource && sc?.attachedPost?.pngBlob));
+  }
+
+  function _getAttachedSlidesList() {
+    const out = [];
+    state.scenes.forEach((sc, idx) => {
+      if (sc?.activeSource && sc?.attachedPost?.pngBlob) {
+        out.push({
+          slideIndex: idx,
+          scene_index: sc.scene_index,
+          sourceType: sc.attachedPost.sourceType,
+          sourceLabel: sc.attachedPost.sourceLabel || SOURCE_LABELS[sc.activeSource] || "Visual",
+          overlayMode: sc.attachedPost.overlayMode || sc.overlayMode || "calligraphy",
+          width: sc.attachedPost.width,
+          height: sc.attachedPost.height,
+          ratio: sc.attachedPost.ratio || state.aspectRatio,
+          objectUrl: sc.attachedPost.objectUrl || "",
+          pngBlob: sc.attachedPost.pngBlob,
+          poem_line: sc.poem_line,
+        });
+      }
+    });
+    return out;
+  }
+
+  function _getSlideActiveSourceEntry(slide) {
+    if (!slide || !slide.activeSource || !VALID_SOURCES.has(slide.activeSource)) return null;
+    return slide.sources?.[slide.activeSource] || null;
+  }
+
+  function _getSlideBgImg(slide) {
+    const entry = _getSlideActiveSourceEntry(slide);
+    return entry?.img || null;
+  }
+
+  function _seedScenesFromLivePoem({ forceKeepExisting = false } = {}) {
     const ctx = _getLiveStudioContext();
     const text = ctx.poemText || DEFAULT_POEM;
     const beats = _splitPoemLocally(text, state.slideCount);
     const prevScenes = state.scenes;
-    state.scenes = beats.map((line, idx) => {
+    const nextScenes = beats.map((line, idx) => {
       const existing = prevScenes[idx];
+      if (!existing) return _createEmptySlide(idx, line);
       return {
+        ...existing,
         scene_index: idx + 1,
-        poem_line: line,
-        flux_prompt: existing?.flux_prompt || "",
-        text_zone: existing?.text_zone && VALID_ZONES.has(existing.text_zone) ? existing.text_zone : "center",
-        suggested_tint: existing?.suggested_tint || "warm-amber",
-        image_data_url: existing?.image_data_url || "",
-        loadedImage: existing?.loadedImage || null,
+        poem_line: forceKeepExisting ? (existing.poem_line || line) : line,
       };
     });
+    if (prevScenes.length > nextScenes.length) {
+      for (let i = nextScenes.length; i < prevScenes.length; i++) {
+        _revokeSlideUrls(prevScenes[i]);
+      }
+    }
+    state.scenes = nextScenes;
     if (state.activeSlideIndex >= state.scenes.length) {
       state.activeSlideIndex = Math.max(0, state.scenes.length - 1);
     }
@@ -179,8 +276,8 @@
     }
   }
 
-  async function _decodeDataUrlImage(dataUrl) {
-    if (!dataUrl) return null;
+  async function _decodeUrlImage(url) {
+    if (!url) return null;
     return new Promise((resolve) => {
       const img = new Image();
       img.crossOrigin = "anonymous";
@@ -193,7 +290,7 @@
         resolve(img);
       };
       img.onerror = () => resolve(null);
-      img.src = dataUrl;
+      img.src = url;
     });
   }
 
@@ -212,6 +309,7 @@
    * Passes exact script sample characters to document.fonts.load() so
    * Google Fonts' unicode-range `.woff2` subsets (Devanagari / Urdu / Latin)
    * actually download before synchronous canvas fills.
+   * Only exact available weights (Tiro Devanagari Hindi: 400; Noto Serif Devanagari: 500/600) are loaded.
    */
   async function _preloadCanvasFonts(eyebrowText, poemLine, signOffText) {
     if (!document.fonts || typeof document.fonts.load !== "function") return;
@@ -252,8 +350,8 @@
   }
 
   function _tokenizeParagraphKeepingPunctuation(para) {
-    // Glue standalone Hindi/Urdu sentence-ending punctuation onto preceding word so । / ॥ never orphan onto a new line.
-    const collapsed = String(para || "").trim().replace(/\s+([।॥?!,;:\u06D4\u061F]+)/g, "$1");
+    // Glue standalone Hindi/Urdu/Latin sentence-ending punctuation & dashes onto preceding token so they never orphan on a new line.
+    const collapsed = String(para || "").trim().replace(/\s+([।॥?!,;:\u06D4\u061F\u2014\u2013]+)/g, "$1");
     return collapsed.split(/\s+/).filter(Boolean);
   }
 
@@ -307,34 +405,27 @@
     };
   }
 
-  /**
-   * Samples drawn image pixels inside the target text zone to derive ONE unified
-   * contrast decision (`isDarkScene`, `isHighVariance`) across scrim, border, eyebrow, and verse.
-   */
-  function _sampleTextZoneLuminance(bgImg, W, H, zone) {
-    if (!bgImg || !(bgImg.naturalWidth || bgImg.width)) {
-      return { isDarkScene: true, isHighVariance: false, mean: 0.12, p15: 0.08, p85: 0.18, stdDev: 0.04 };
-    }
-    const sw = 64;
-    const sh = Math.max(64, Math.round((sw * H) / W));
+  function _computeSampleCanvas(bgImg, W, H) {
+    const sw = 90;
+    const sh = Math.max(90, Math.round((sw * H) / W));
     const sampleCanvas = document.createElement("canvas");
     sampleCanvas.width = sw;
     sampleCanvas.height = sh;
     const sctx = sampleCanvas.getContext("2d", { willReadFrequently: true });
-    if (!sctx) {
-      return { isDarkScene: true, isHighVariance: false, mean: 0.15, p15: 0.1, p85: 0.25, stdDev: 0.05 };
-    }
-
+    if (!sctx) return null;
     const iw = bgImg.naturalWidth || bgImg.width;
     const ih = bgImg.naturalHeight || bgImg.height;
     const scale = Math.max(sw / iw, sh / ih);
     const dw = iw * scale;
     const dh = ih * scale;
     sctx.drawImage(bgImg, (sw - dw) / 2, (sh - dh) / 2, dw, dh);
+    return { sctx, sw, sh };
+  }
 
+  function _sampleZoneFromContext(sctx, sw, sh, zone) {
     const x0 = Math.round(sw * 0.12);
     const x1 = Math.round(sw * 0.88);
-    const yFrac = zone === "upper" ? [0.10, 0.48] : (zone === "lower" ? [0.52, 0.90] : [0.28, 0.72]);
+    const yFrac = zone === "upper" ? [0.10, 0.46] : (zone === "lower" ? [0.54, 0.90] : [0.28, 0.72]);
     const y0 = Math.round(sh * yFrac[0]);
     const y1 = Math.round(sh * yFrac[1]);
     const imgData = sctx.getImageData(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0)).data;
@@ -362,6 +453,38 @@
     const isHighVariance = (p15 < 0.30 && p85 > 0.65) || stdDev > 0.24;
     const isDarkScene = mean < 0.60 || (p15 < 0.30 && p85 > 0.65);
     return { isDarkScene, isHighVariance, mean, p15, p85, stdDev };
+  }
+
+  /**
+   * Samples drawn image pixels inside the target text zone on a 90px-wide offscreen canvas
+   * to derive ONE unified contrast decision (`isDarkScene`, `isHighVariance`).
+   */
+  function _sampleTextZoneLuminance(bgImg, W, H, zone) {
+    if (!bgImg || !(bgImg.naturalWidth || bgImg.width)) {
+      return { isDarkScene: true, isHighVariance: false, mean: 0.12, p15: 0.08, p85: 0.18, stdDev: 0.04 };
+    }
+    const sampled = _computeSampleCanvas(bgImg, W, H);
+    if (!sampled) {
+      return { isDarkScene: true, isHighVariance: false, mean: 0.15, p15: 0.1, p85: 0.25, stdDev: 0.05 };
+    }
+    return _sampleZoneFromContext(sampled.sctx, sampled.sw, sampled.sh, zone);
+  }
+
+  function _chooseCalmestTextZone(bgImg, W, H) {
+    if (!bgImg || !(bgImg.naturalWidth || bgImg.width)) return "center";
+    const sampled = _computeSampleCanvas(bgImg, W, H);
+    if (!sampled) return "center";
+    let bestZone = "center";
+    let bestScore = Infinity;
+    for (const candidate of ["center", "upper", "lower"]) {
+      const stats = _sampleZoneFromContext(sampled.sctx, sampled.sw, sampled.sh, candidate);
+      const calmScore = stats.stdDev + (stats.p85 - stats.p15) * 0.45;
+      if (calmScore < bestScore - 0.015) {
+        bestScore = calmScore;
+        bestZone = candidate;
+      }
+    }
+    return bestZone;
   }
 
   function _drawEdgeVignette(ctx, W, H) {
@@ -515,24 +638,34 @@
     }
   }
 
-  async function renderCanvasToElement(canvas, { transparent = false } = {}) {
+  async function renderCanvasToElement(canvas, opts = {}) {
     if (!canvas) return;
-    const seq = ++state.renderSeq;
+    const isLivePreview = canvas.id === "instaCardCanvas";
+    const previewSeq = isLivePreview ? ++state.canvasPreviewSeq : 0;
+
+    const slideIdx = typeof opts.slideIndex === "number" ? opts.slideIndex : state.activeSlideIndex;
+    const activeScene = state.scenes[slideIdx] || state.scenes[0] || _createEmptySlide(0, DEFAULT_POEM);
+    const bgImg = _getSlideBgImg(activeScene);
+
+    let renderMode = "photo";
+    if (opts.transparent) {
+      renderMode = "transparent";
+    } else if ((opts.asIs || activeScene.overlayMode === "asIs") && bgImg && (bgImg.naturalWidth || bgImg.width)) {
+      renderMode = "asIs";
+    }
+
     const [W, H] = CARD_DIMENSIONS[state.aspectRatio] || [1080, 1080];
     canvas.width = W;
     canvas.height = H;
 
-    const activeScene = state.scenes[state.activeSlideIndex] || state.scenes[0] || {
-      scene_index: 1,
-      poem_line: DEFAULT_POEM,
-      text_zone: "center",
-    };
     const poemLine = String(activeScene.poem_line || DEFAULT_POEM).trim() || DEFAULT_POEM;
     const cleanPen = String(state.penName || "").trim().slice(0, 40);
     const eyebrowText = "Mehfil-e-Sukhan";
 
-    await _preloadCanvasFonts(eyebrowText, poemLine, cleanPen);
-    if (seq !== state.renderSeq && canvas.id === "instaCardCanvas") return;
+    if (renderMode !== "asIs") {
+      await _preloadCanvasFonts(eyebrowText, poemLine, cleanPen);
+      if (isLivePreview && previewSeq !== state.canvasPreviewSeq) return;
+    }
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
@@ -550,22 +683,43 @@
     resetCtxDefaults();
     ctx.clearRect(0, 0, W, H);
 
-    const renderMode = transparent ? "transparent" : "photo";
+    // Strict As-Is mode: zero Mehfil calligraphy, zero scrims, zero borders, zero watermark
+    if (renderMode === "asIs") {
+      ctx.save();
+      resetCtxDefaults();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      const iw = bgImg.naturalWidth || bgImg.width;
+      const ih = bgImg.naturalHeight || bgImg.height;
+      const scale = Math.max(W / iw, H / ih);
+      const dw = iw * scale;
+      const dh = ih * scale;
+      ctx.drawImage(bgImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      ctx.restore();
+      resetCtxDefaults();
+      return;
+    }
+
     const script = _detectScript(poemLine);
     const ratio = state.aspectRatio;
-    const resolvedZone = state.textPositionOverride !== "auto"
-      ? state.textPositionOverride
-      : (VALID_ZONES.has(activeScene.text_zone) ? activeScene.text_zone : "center");
-
-    const bgImg = activeScene.loadedImage || state.uploadedPhotoImg || null;
-    const hasUploadedOnly = Boolean(state.uploadedPhotoImg && !activeScene.loadedImage);
+    let resolvedZone = "center";
+    if (state.textPositionOverride !== "auto") {
+      resolvedZone = state.textPositionOverride;
+    } else if (activeScene.activeSource === "ai" && VALID_ZONES.has(activeScene.sources?.ai?.textZone || activeScene.text_zone)) {
+      resolvedZone = activeScene.sources?.ai?.textZone || activeScene.text_zone;
+    } else if (bgImg && (bgImg.naturalWidth || bgImg.width)) {
+      resolvedZone = _chooseCalmestTextZone(bgImg, W, H);
+    } else if (VALID_ZONES.has(activeScene.text_zone)) {
+      resolvedZone = activeScene.text_zone;
+    }
 
     // Unified contrast source of truth
     let isDarkScene = true;
     let isHighVariance = false;
+    const isCustomSource = activeScene.activeSource === "custom";
     if (renderMode === "transparent") {
       isDarkScene = state.transparentInkMode === "light";
-    } else if (hasUploadedOnly && (state.photoScrimMode === "dark" || state.photoScrimMode === "parchment")) {
+    } else if (isCustomSource && (state.photoScrimMode === "dark" || state.photoScrimMode === "parchment")) {
       isDarkScene = state.photoScrimMode !== "parchment";
       isHighVariance = false;
     } else {
@@ -574,7 +728,6 @@
       isHighVariance = lum.isHighVariance;
     }
 
-    // Compute exact text block geometry + clamp inside safe zones BEFORE drawing photo scrims
     const safeTop = ratio === "9:16" ? Math.round(H * 0.20) : Math.round(H * (ratio === "4:5" ? 0.10 : 0.11));
     const safeBottom = ratio === "9:16" ? Math.round(H * 0.74) : Math.round(H * (ratio === "4:5" ? 0.86 : 0.85));
     const padX = Math.round(W * 0.115);
@@ -604,11 +757,7 @@
     const blockCenterY = Math.round((eyebrowY + Math.max(poemEndY, poemEndY + footerReserve * 0.45)) / 2);
     const fullBlockHeight = (poemEndY + footerReserve) - eyebrowY;
 
-    // ------------------------------------------------------------------------
-    // Strict Z-Order Drawing (`photo` vs `transparent`)
-    // ------------------------------------------------------------------------
     if (renderMode === "photo") {
-      // Layer 1: Base Photo (with subtle color grade) OR calm archival dark backdrop
       if (bgImg && (bgImg.naturalWidth || bgImg.width)) {
         ctx.save();
         try {
@@ -628,7 +777,6 @@
           if ("filter" in ctx) ctx.filter = "none";
           ctx.restore();
         }
-        // Layer 2 & 3: Atmospheric edge vignette + localized feathered scrim behind text bounds
         _drawEdgeVignette(ctx, W, H);
         _drawLocalizedFeatheredScrim(ctx, W, H, blockCenterY, fullBlockHeight, isDarkScene, isHighVariance);
       } else {
@@ -641,8 +789,6 @@
         ctx.fillRect(0, 0, W, H);
         ctx.restore();
       }
-
-      // Layer 4: Unified scene-matched editorial border
       _drawVectorFrame(ctx, W, H, state.frameStyle, isDarkScene);
     }
 
@@ -671,7 +817,6 @@
 
     _drawOrnamentalDivider(ctx, W / 2, dividerY, accentColor, eyebrowShadow, hasTextShadow);
 
-    // Carousel indicator tucked inside top safe band
     if (renderMode === "photo" && state.scenes.length > 1) {
       ctx.save();
       resetCtxDefaults();
@@ -680,11 +825,11 @@
       ctx.font = '600 20px "Inter", system-ui, sans-serif';
       ctx.fillStyle = accentColor;
       ctx.globalAlpha = 0.85;
-      ctx.fillText(`0${state.activeSlideIndex + 1} / 0${state.scenes.length}`, W / 2, Math.max(84, safeTop - 20));
+      ctx.fillText(`0${slideIdx + 1} / 0${state.scenes.length}`, W / 2, Math.max(84, safeTop - 20));
       ctx.restore();
     }
 
-    // Layer 6: Main Poem / Sher (single crisp fillText pass — zero double-pass nuqta blur)
+    // Layer 6: Main Poem / Sher (single crisp pass — zero nuqta blur)
     ctx.save();
     resetCtxDefaults();
     ctx.textAlign = "center";
@@ -703,7 +848,7 @@
     });
     ctx.restore();
 
-    // Layer 7: Sign-off & Quiet Literary Watermark (explicit LTR so Urdu RTL never flips)
+    // Layer 7: Sign-off & Quiet Literary Watermark
     let metaY = poemEndY + 34;
     if (cleanPen) {
       ctx.save();
@@ -749,20 +894,404 @@
     await renderCanvasToElement(canvas, { transparent: Boolean(state.previewTransparent) });
   }
 
+  async function _exportCanvasBlob(canvas) {
+    return new Promise((resolve) => {
+      canvas.toBlob((blob) => resolve(blob), "image/png");
+    });
+  }
+
+  async function renderAndAttachSlide(idx, { syncAfter = true } = {}) {
+    const slide = state.scenes[idx];
+    if (!slide) return null;
+    if (!slide.activeSource || !_getSlideBgImg(slide)) {
+      _revokeUrl(slide.attachedPost?.objectUrl);
+      slide.attachedPost = null;
+      if (idx === state.activeSlideIndex) {
+        await _refreshCanvas();
+      }
+      if (syncAfter) {
+        _syncControlsUI();
+        _syncPublishTrayAndMainCard();
+        _schedulePersistDraft();
+      }
+      return null;
+    }
+
+    const seq = ++slide.renderSeq;
+    const offscreen = document.createElement("canvas");
+    const effectiveMode = slide.overlayMode === "asIs" ? "asIs" : "photo";
+    await renderCanvasToElement(offscreen, {
+      transparent: false,
+      asIs: effectiveMode === "asIs",
+      slideIndex: idx,
+    });
+    if (seq !== slide.renderSeq) return null;
+
+    const blob = await _exportCanvasBlob(offscreen);
+    if (!blob || seq !== slide.renderSeq) return null;
+
+    const [W, H] = CARD_DIMENSIONS[state.aspectRatio] || [1080, 1080];
+    const objectUrl = URL.createObjectURL(blob);
+    if (seq !== slide.renderSeq) {
+      _revokeUrl(objectUrl);
+      return null;
+    }
+
+    _revokeUrl(slide.attachedPost?.objectUrl);
+    slide.attachedPost = {
+      pngBlob: blob,
+      objectUrl,
+      width: W,
+      height: H,
+      sourceType: slide.activeSource,
+      overlayMode: effectiveMode,
+      sourceLabel: SOURCE_LABELS[slide.activeSource] || "Visual",
+      ratio: state.aspectRatio,
+      updatedAt: Date.now(),
+    };
+
+    if (idx === state.activeSlideIndex && !state.previewTransparent) {
+      const liveCanvas = _byId("instaCardCanvas");
+      if (liveCanvas) {
+        liveCanvas.width = W;
+        liveCanvas.height = H;
+        const lctx = liveCanvas.getContext("2d");
+        if (lctx) {
+          lctx.clearRect(0, 0, W, H);
+          lctx.drawImage(offscreen, 0, 0);
+        }
+      }
+      const stage = _byId("instaPreviewStage");
+      if (stage) {
+        stage.classList.remove("is-checkerboard");
+        stage.setAttribute("data-aspect-ratio", state.aspectRatio);
+      }
+    }
+
+    if (syncAfter) {
+      _syncControlsUI();
+      _syncPublishTrayAndMainCard();
+      _schedulePersistDraft();
+    }
+    return slide.attachedPost;
+  }
+
+  async function renderAndAttachAllActiveSlides() {
+    for (let i = 0; i < state.scenes.length; i++) {
+      if (state.scenes[i]?.activeSource && _getSlideBgImg(state.scenes[i])) {
+        await renderAndAttachSlide(i, { syncAfter: false });
+      }
+    }
+    if (!state.scenes[state.activeSlideIndex]?.activeSource || state.previewTransparent) {
+      await _refreshCanvas();
+    }
+    _syncControlsUI();
+    _syncPublishTrayAndMainCard();
+    _schedulePersistDraft();
+  }
+
+  function _scheduleReattachActiveSlides() {
+    if (_batchRenderTimer) clearTimeout(_batchRenderTimer);
+    _batchRenderTimer = setTimeout(() => {
+      _batchRenderTimer = null;
+      void renderAndAttachAllActiveSlides();
+    }, 180);
+  }
+
+  function _buildAutoCaption() {
+    const lines = state.scenes
+      .map((sc) => String(sc?.poem_line || "").trim())
+      .filter(Boolean);
+    const body = lines.join("\n\n").slice(0, 1400) || DEFAULT_POEM;
+    const pen = String(state.penName || "").trim();
+    const sigPart = pen ? `\n— ${pen}` : "";
+    const script = _detectScript(body);
+    let tags = "#MehfilVoiceStudio #Shayari #HindiPoetry #PoetryCommunity";
+    if (script === "ur") {
+      tags = "#MehfilVoiceStudio #UrduShayari #Ghazal #UrduPoetry";
+    } else if (_getLiveStudioContext().mode === "story") {
+      tags = "#MehfilVoiceStudio #Kahani #AudioStory #HindiLiterature";
+    }
+    return `${body}${sigPart}\n\nCreated with Mehfil Voice Studio\n${tags}`;
+  }
+
+  function _supportsNativeFileShare() {
+    if (typeof navigator.share !== "function") return false;
+    if (typeof navigator.canShare !== "function") return false;
+    try {
+      const dummy = new File([new Uint8Array(4)], "test.png", { type: "image/png" });
+      return Boolean(navigator.canShare({ files: [dummy] }));
+    } catch {
+      return false;
+    }
+  }
+
+  function _dispatchPostAssetUpdated() {
+    const attached = _getAttachedSlidesList();
+    try {
+      window.dispatchEvent(
+        new CustomEvent("mehfil:post-asset-updated", {
+          detail: {
+            readyCount: attached.length,
+            totalSlides: state.scenes.length,
+            aspectRatio: state.aspectRatio,
+            activeSlideIndex: state.activeSlideIndex,
+            caption: state.caption,
+            slides: attached,
+          },
+        })
+      );
+    } catch {}
+  }
+
+  function _syncPublishTrayAndMainCard({ skipTextareaWrite = false } = {}) {
+    const attachedList = _getAttachedSlidesList();
+    const readyCount = attachedList.length;
+    const totalSlides = state.scenes.length;
+    const activeSlide = state.scenes[state.activeSlideIndex];
+    const activeAttached = activeSlide?.attachedPost || null;
+
+    if (!state.captionDirty && !state.caption) {
+      state.caption = _buildAutoCaption();
+    }
+
+    const readyPill = _byId("instaReadyCountPill");
+    if (readyPill) {
+      readyPill.textContent = `${readyCount} / ${totalSlides} slide${totalSlides === 1 ? "" : "s"} ready`;
+      readyPill.classList.toggle("is-ready", readyCount > 0);
+    }
+
+    const summaryEl = _byId("instaAttachedSummary");
+    if (summaryEl) {
+      if (activeAttached) {
+        const srcText = activeAttached.sourceLabel || SOURCE_LABELS[activeSlide.activeSource] || "Visual";
+        const modeText = OVERLAY_LABELS[activeAttached.overlayMode] || "Mehfil Calligraphy";
+        summaryEl.textContent = `Slide ${state.activeSlideIndex + 1} attached · ${srcText} · ${modeText} · ${activeAttached.width}×${activeAttached.height} PNG`;
+      } else if (readyCount > 0) {
+        summaryEl.textContent = `Slide ${state.activeSlideIndex + 1} has no image attached yet (${readyCount} other slide${readyCount > 1 ? "s" : ""} ready).`;
+      } else {
+        summaryEl.textContent =
+          "Pick AI Art, upload your own picture, or import an exported template to attach a 1080px PNG.";
+      }
+    }
+
+    const captionInput = _byId("instaCaptionInput");
+    if (captionInput && !skipTextareaWrite && document.activeElement !== captionInput) {
+      captionInput.value = state.caption;
+    }
+
+    const allBtn = _byId("instaDownloadAllBtn");
+    if (allBtn) {
+      const showAll = readyCount >= 1 && (totalSlides > 1 || readyCount > 1);
+      allBtn.classList.toggle("hidden", !showAll);
+      allBtn.textContent = `📦 Download All Ready Slides (${readyCount})`;
+    }
+
+    const shareBtn = _byId("instaShareCurrentBtn");
+    if (shareBtn) {
+      const showShare = _supportsNativeFileShare();
+      shareBtn.hidden = !showShare;
+      shareBtn.classList.toggle("hidden", !showShare);
+    }
+
+    // Sync main /studio composer Publish-Ready Post Card (#mainAttachedPostCard)
+    const mainCard = _byId("mainAttachedPostCard");
+    if (mainCard) {
+      const lead = activeAttached ? activeAttached : (attachedList[0] || null);
+      if (lead && lead.objectUrl) {
+        mainCard.hidden = false;
+        mainCard.classList.remove("hidden");
+        const thumbImg = _byId("mainAttachedThumbImg");
+        if (thumbImg) thumbImg.src = lead.objectUrl;
+        const countBadge = _byId("mainAttachedCountBadge");
+        if (countBadge) {
+          countBadge.textContent = `${readyCount} / ${totalSlides} slide${totalSlides === 1 ? "" : "s"} ready`;
+          countBadge.classList.add("is-ready");
+        }
+        const metaEl = _byId("mainAttachedMeta");
+        if (metaEl) {
+          const srcLabel = lead.sourceLabel || SOURCE_LABELS[lead.sourceType] || "Visual";
+          const modeLabel = OVERLAY_LABELS[lead.overlayMode] || "Mehfil Calligraphy";
+          metaEl.textContent = `${srcLabel} · ${modeLabel} · ${lead.width}×${lead.height} PNG`;
+        }
+        const mainAllBtn = _byId("mainAttachedDownloadAllBtn");
+        if (mainAllBtn) {
+          mainAllBtn.classList.toggle("hidden", readyCount <= 1);
+        }
+      } else {
+        mainCard.hidden = true;
+        mainCard.classList.add("hidden");
+      }
+    }
+
+    _dispatchPostAssetUpdated();
+  }
+
+  function _clearCandidateDom(container) {
+    while (container.firstChild) container.removeChild(container.firstChild);
+  }
+
+  function _renderCandidateStrip() {
+    const section = _byId("instaCandidateSection");
+    const strip = _byId("instaCandidateStrip");
+    if (!section || !strip) return;
+    _clearCandidateDom(strip);
+
+    const activeSlide = state.scenes[state.activeSlideIndex];
+    if (!activeSlide || !activeSlide.sources) {
+      section.classList.add("hidden");
+      return;
+    }
+
+    const keys = ["ai", "custom", "templateImport"].filter((k) => Boolean(activeSlide.sources[k]));
+    if (!keys.length) {
+      section.classList.add("hidden");
+      return;
+    }
+
+    section.classList.remove("hidden");
+    keys.forEach((kind) => {
+      const srcEntry = activeSlide.sources[kind];
+      const isSelected = activeSlide.activeSource === kind;
+      const isUnseenAi = kind === "ai" && Boolean(activeSlide.unseenAiReady) && !isSelected;
+
+      const wrap = document.createElement("div");
+      wrap.className = `insta-candidate-card${isSelected ? " is-selected" : ""}`;
+
+      const selectBtn = document.createElement("button");
+      selectBtn.type = "button";
+      selectBtn.className = "insta-candidate-btn";
+      selectBtn.setAttribute("data-candidate-source", kind);
+      selectBtn.setAttribute("aria-pressed", isSelected ? "true" : "false");
+
+      const thumbUrl = srcEntry.objectUrl || srcEntry.dataUrl || "";
+      if (thumbUrl) {
+        const img = document.createElement("img");
+        img.src = thumbUrl;
+        img.alt = `${SOURCE_LABELS[kind]} candidate thumbnail`;
+        img.className = "insta-candidate-thumb";
+        selectBtn.appendChild(img);
+      }
+
+      const infoCol = document.createElement("div");
+      infoCol.className = "insta-candidate-info";
+
+      const title = document.createElement("span");
+      title.className = "insta-candidate-title";
+      title.textContent =
+        kind === "ai"
+          ? "✨ AI Art"
+          : (kind === "custom" ? "🖼️ Own Pic" : "🎨 Imported");
+      infoCol.appendChild(title);
+
+      const badge = document.createElement("span");
+      badge.className = `insta-candidate-badge${isSelected ? " is-selected" : (isUnseenAi ? " is-new-ai" : "")}`;
+      if (isSelected) {
+        badge.textContent = "Selected for Post";
+      } else if (isUnseenAi) {
+        badge.textContent = "New AI option — click to use";
+      } else {
+        badge.textContent = "Click to use";
+      }
+      infoCol.appendChild(badge);
+      selectBtn.appendChild(infoCol);
+
+      selectBtn.addEventListener("click", () => {
+        const slide = state.scenes[state.activeSlideIndex];
+        if (!slide || !slide.sources?.[kind]) return;
+        slide.activeSource = kind;
+        slide.overlayMode = slide.sources[kind].overlayMode || (kind === "templateImport" ? "asIs" : "calligraphy");
+        if (kind === "ai") slide.unseenAiReady = false;
+        state.previewTransparent = false;
+        _setStageStatus(`Switched Slide ${state.activeSlideIndex + 1} to ${SOURCE_LABELS[kind]}.`, false);
+        _syncControlsUI();
+        void renderAndAttachSlide(state.activeSlideIndex);
+      });
+
+      wrap.appendChild(selectBtn);
+
+      if (kind === "custom" || kind === "templateImport") {
+        const rmBtn = document.createElement("button");
+        rmBtn.type = "button";
+        rmBtn.className = "insta-candidate-remove";
+        rmBtn.setAttribute("aria-label", `Remove ${SOURCE_LABELS[kind]}`);
+        rmBtn.textContent = "×";
+        rmBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          void _removeSlideSource(state.activeSlideIndex, kind);
+        });
+        wrap.appendChild(rmBtn);
+      }
+
+      strip.appendChild(wrap);
+    });
+  }
+
+  async function _removeSlideSource(slideIdx, kind) {
+    const slide = state.scenes[slideIdx];
+    if (!slide || !slide.sources?.[kind]) return;
+    _revokeUrl(slide.sources[kind].objectUrl);
+    slide.sources[kind] = null;
+
+    if (slide.activeSource === kind) {
+      const fallbackOrder = ["custom", "templateImport", "ai"].filter((k) => Boolean(slide.sources[k]));
+      if (fallbackOrder.length) {
+        const nextKind = fallbackOrder[0];
+        slide.activeSource = nextKind;
+        slide.overlayMode = slide.sources[nextKind].overlayMode || (nextKind === "templateImport" ? "asIs" : "calligraphy");
+        if (nextKind === "ai") slide.unseenAiReady = false;
+      } else {
+        slide.activeSource = null;
+        slide.overlayMode = "calligraphy";
+      }
+    }
+    if (kind === "custom") {
+      const inp = _byId("instaPhotoUploadInput");
+      if (inp) inp.value = "";
+    }
+    if (kind === "templateImport") {
+      const imp = _byId("instaTemplateImportInput");
+      if (imp) imp.value = "";
+    }
+    _setStageStatus(`Removed ${SOURCE_LABELS[kind]} from Slide ${slideIdx + 1}.`, false);
+    await renderAndAttachSlide(slideIdx);
+  }
+
   function _syncControlsUI() {
     const authed = _isUserAuthenticated();
-    const tabAi = _byId("instaTabAiBtn");
-    const tabFb = _byId("instaTabFallbackBtn");
-    const aiPanel = _byId("instaAiPanel");
-    const fbPanel = _byId("instaFallbackPanel");
-    if (tabAi && tabFb && aiPanel && fbPanel) {
-      const isAi = state.activeTab === "ai";
-      tabAi.setAttribute("aria-selected", isAi ? "true" : "false");
-      tabAi.classList.toggle("is-active", isAi);
-      tabFb.setAttribute("aria-selected", !isAi ? "true" : "false");
-      tabFb.classList.toggle("is-active", !isAi);
-      aiPanel.classList.toggle("hidden", !isAi);
-      fbPanel.classList.toggle("hidden", isAi);
+    const activeSlide = state.scenes[state.activeSlideIndex] || state.scenes[0];
+    const hasBg = Boolean(_getSlideBgImg(activeSlide));
+
+    const tabBtns = [
+      [_byId("instaTabAiBtn"), "ai", _byId("instaAiPanel")],
+      [_byId("instaTabCustomBtn"), "custom", _byId("instaCustomPanel")],
+      [_byId("instaTabFallbackBtn"), "fallback", _byId("instaFallbackPanel")],
+    ];
+    tabBtns.forEach(([btn, key, panel]) => {
+      const active = state.activeTab === key;
+      if (btn) {
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+        btn.classList.toggle("is-active", active);
+      }
+      if (panel) {
+        panel.classList.toggle("hidden", !active);
+      }
+    });
+
+    const isAsIs = Boolean(activeSlide?.overlayMode === "asIs" && hasBg);
+    document.querySelectorAll('#instaOverlayModeGroup [role="radio"]').forEach((btn) => {
+      const val = btn.getAttribute("data-overlay");
+      const active = (val === "asIs" && isAsIs) || (val === "calligraphy" && !isAsIs);
+      btn.setAttribute("aria-checked", active ? "true" : "false");
+      btn.classList.toggle("is-active", active);
+    });
+
+    const typoWrap = _byId("instaTypographyControlsWrap");
+    if (typoWrap) {
+      typoWrap.classList.toggle("is-overlay-disabled", isAsIs);
+      typoWrap.querySelectorAll("button, input, select").forEach((el) => {
+        el.disabled = isAsIs;
+      });
     }
 
     document.querySelectorAll('#instaAspectGroup [role="radio"]').forEach((btn) => {
@@ -824,9 +1353,14 @@
 
     const clearPhotoBtn = _byId("instaClearPhotoBtn");
     const scrimWrap = _byId("instaPhotoScrimRow");
-    const hasPhoto = Boolean(state.uploadedPhotoImg);
-    if (clearPhotoBtn) clearPhotoBtn.classList.toggle("hidden", !hasPhoto);
-    if (scrimWrap) scrimWrap.classList.toggle("hidden", !hasPhoto);
+    const hasCustomPic = Boolean(activeSlide?.sources?.custom?.img);
+    if (clearPhotoBtn) clearPhotoBtn.classList.toggle("hidden", !hasCustomPic);
+    if (scrimWrap) scrimWrap.classList.toggle("hidden", !(activeSlide?.activeSource === "custom" && !isAsIs));
+
+    const clearImportBtn = _byId("instaClearTemplateImportBtn");
+    if (clearImportBtn) {
+      clearImportBtn.classList.toggle("hidden", !activeSlide?.sources?.templateImport?.img);
+    }
 
     const quotaPill = _byId("instaQuotaPill");
     if (quotaPill) {
@@ -866,24 +1400,19 @@
       }
     }
 
-    const allBtn = _byId("instaDownloadAllBtn");
-    if (allBtn) {
-      allBtn.classList.toggle("hidden", state.scenes.length <= 1);
-    }
-
     const repaintBtn = _byId("instaRepaintSlideBtn");
-    const activeScene = state.scenes[state.activeSlideIndex];
     if (repaintBtn) {
-      repaintBtn.classList.toggle("hidden", !activeScene?.flux_prompt);
+      repaintBtn.classList.toggle("hidden", !activeSlide?.flux_prompt);
     }
 
     _renderFilmstrip();
+    _renderCandidateStrip();
   }
 
   function _renderFilmstrip() {
     const strip = _byId("instaFilmstripRow");
     if (!strip) return;
-    while (strip.firstChild) strip.removeChild(strip.firstChild);
+    _clearCandidateDom(strip);
     if (state.scenes.length <= 1) {
       strip.classList.add("hidden");
       return;
@@ -892,12 +1421,30 @@
     state.scenes.forEach((sc, idx) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `insta-filmstrip-btn${idx === state.activeSlideIndex ? " is-active" : ""}`;
+      const hasAttached = Boolean(sc?.attachedPost?.pngBlob);
+      btn.className = `insta-filmstrip-btn${idx === state.activeSlideIndex ? " is-active" : ""}${hasAttached ? " is-attached" : ""}`;
       btn.setAttribute("aria-pressed", idx === state.activeSlideIndex ? "true" : "false");
+
+      const topRow = document.createElement("span");
+      topRow.className = "insta-filmstrip-top";
       const label = document.createElement("span");
       label.className = "insta-filmstrip-label";
       label.textContent = `Slide ${idx + 1}`;
-      btn.appendChild(label);
+      topRow.appendChild(label);
+
+      if (sc.unseenAiReady && sc.activeSource !== "ai") {
+        const dot = document.createElement("span");
+        dot.className = "insta-filmstrip-tag";
+        dot.textContent = "New AI";
+        topRow.appendChild(dot);
+      } else if (hasAttached) {
+        const tick = document.createElement("span");
+        tick.className = "insta-filmstrip-tag";
+        tick.textContent = "✓ Ready";
+        topRow.appendChild(tick);
+      }
+
+      btn.appendChild(topRow);
       const previewLine = document.createElement("span");
       previewLine.className = "insta-filmstrip-snippet";
       previewLine.textContent = String(sc.poem_line || "").split("\n")[0].slice(0, 28);
@@ -906,6 +1453,7 @@
         state.activeSlideIndex = idx;
         state.previewTransparent = false;
         _syncControlsUI();
+        _syncPublishTrayAndMainCard();
         void _refreshCanvas();
       });
       strip.appendChild(btn);
@@ -928,16 +1476,188 @@
     el.classList.toggle("is-error", Boolean(isError));
   }
 
-  async function _renderSceneByIndex(idx, referenceDataUrl) {
+  // ---------------------------------------------------------------------------
+  // Safe Raster Upload / EXIF Fix / Offscreen Downscale (<= 1800px)
+  // ---------------------------------------------------------------------------
+  function _validateRasterFile(file) {
+    if (!file || !(file instanceof File || file instanceof Blob)) {
+      return { ok: false, error: "No image file provided." };
+    }
+    const typeLow = String(file.type || "").toLowerCase();
+    const nameLow = String(file.name || "").toLowerCase();
+    if (typeLow.includes("svg") || nameLow.endsWith(".svg") || nameLow.endsWith(".svgz")) {
+      return {
+        ok: false,
+        error: "SVG files are blocked for security. Please use a PNG, JPG, or WebP raster image.",
+      };
+    }
+    const hasRasterExt = /\.(png|jpe?g|webp)$/i.test(nameLow);
+    if (!ALLOWED_RASTER_MIMES.has(typeLow) && !(typeLow === "" && hasRasterExt)) {
+      return {
+        ok: false,
+        error: "Unsupported file format. Please choose a valid PNG, JPG, or WebP image.",
+      };
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return {
+        ok: false,
+        error: "Image is larger than 15 MB. Please select a smaller PNG, JPG, or WebP file.",
+      };
+    }
+    if (file.size <= 0) {
+      return {
+        ok: false,
+        error: "The selected image file appears to be empty.",
+      };
+    }
+    return { ok: true, error: "" };
+  }
+
+  async function _normalizeUploadedImage(file, targetKind) {
+    let rawUrl = "";
+    try {
+      let drawSource = null;
+      let srcW = 0;
+      let srcH = 0;
+
+      if (typeof createImageBitmap === "function") {
+        try {
+          drawSource = await createImageBitmap(file, { imageOrientation: "from-image" });
+          srcW = drawSource.width;
+          srcH = drawSource.height;
+        } catch {
+          try {
+            drawSource = await createImageBitmap(file);
+            srcW = drawSource.width;
+            srcH = drawSource.height;
+          } catch {
+            drawSource = null;
+          }
+        }
+      }
+
+      if (!drawSource) {
+        rawUrl = URL.createObjectURL(file);
+        const fallbackImg = await _decodeUrlImage(rawUrl);
+        if (!fallbackImg) return null;
+        drawSource = fallbackImg;
+        srcW = fallbackImg.naturalWidth || fallbackImg.width;
+        srcH = fallbackImg.naturalHeight || fallbackImg.height;
+      }
+
+      if (!srcW || !srcH) {
+        if (drawSource && typeof drawSource.close === "function") drawSource.close();
+        return null;
+      }
+
+      const scale = Math.min(1, MAX_STORED_IMAGE_DIM / Math.max(srcW, srcH));
+      const outW = Math.max(1, Math.round(srcW * scale));
+      const outH = Math.max(1, Math.round(srcH * scale));
+      const offscreen = document.createElement("canvas");
+      offscreen.width = outW;
+      offscreen.height = outH;
+      const octx = offscreen.getContext("2d");
+      if (!octx) {
+        if (drawSource && typeof drawSource.close === "function") drawSource.close();
+        return null;
+      }
+      octx.imageSmoothingEnabled = true;
+      octx.imageSmoothingQuality = "high";
+      octx.drawImage(drawSource, 0, 0, outW, outH);
+      if (drawSource && typeof drawSource.close === "function") drawSource.close();
+
+      const srcType = String(file.type || "").toLowerCase();
+      const outMime =
+        targetKind === "custom" && (srcType === "image/jpeg" || srcType === "image/jpg")
+          ? "image/jpeg"
+          : "image/png";
+      const outQuality = outMime === "image/jpeg" ? 0.92 : undefined;
+
+      const outBlob = await new Promise((resolve) => {
+        offscreen.toBlob((b) => resolve(b), outMime, outQuality);
+      });
+      if (!outBlob) return null;
+
+      const objectUrl = URL.createObjectURL(outBlob);
+      const img = await _decodeUrlImage(objectUrl);
+      if (!img) {
+        _revokeUrl(objectUrl);
+        return null;
+      }
+      return {
+        blob: outBlob,
+        objectUrl,
+        img,
+        fileName: String(file.name || `${targetKind}.png`).slice(0, 80),
+        width: outW,
+        height: outH,
+        mime: outMime,
+      };
+    } finally {
+      _revokeUrl(rawUrl);
+    }
+  }
+
+  async function handleRasterFileForSlide(file, targetKind = "custom") {
+    const valid = _validateRasterFile(file);
+    if (!valid.ok) {
+      _setStageStatus(valid.error, true);
+      if (typeof showFavToast === "function") showFavToast(valid.error, false);
+      return false;
+    }
+    const kind = targetKind === "templateImport" ? "templateImport" : "custom";
+    _setStageStatus(
+      kind === "templateImport" ? "Importing exported template cleanly..." : "Preparing picture cleanly...",
+      false
+    );
+    const normalized = await _normalizeUploadedImage(file, kind);
+    if (!normalized) {
+      const msg = "Could not decode image file. Please try another PNG, JPG, or WebP image.";
+      _setStageStatus(msg, true);
+      return false;
+    }
+
+    const slideIdx = state.activeSlideIndex;
+    const slide = state.scenes[slideIdx];
+    if (!slide) {
+      _revokeUrl(normalized.objectUrl);
+      return false;
+    }
+
+    _revokeUrl(slide.sources[kind]?.objectUrl);
+    const defaultOverlay = kind === "templateImport" ? "asIs" : "calligraphy";
+    slide.sources[kind] = {
+      ...normalized,
+      overlayMode: defaultOverlay,
+    };
+    slide.activeSource = kind;
+    slide.overlayMode = defaultOverlay;
+    state.previewTransparent = false;
+    state.activeTab = kind === "templateImport" ? "fallback" : "custom";
+
+    await renderAndAttachSlide(slideIdx);
+    _setStageStatus(
+      kind === "templateImport"
+        ? `Slide ${slideIdx + 1}: Exported template imported in As-Is mode (zero duplicate text) and attached to Post!`
+        : `Slide ${slideIdx + 1}: Your picture (${normalized.width}×${normalized.height}) layered cleanly and attached to Post!`,
+      false
+    );
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cloudflare Workers AI Direction & Scene Painting (Explicit User Trigger Only)
+  // ---------------------------------------------------------------------------
+  async function _renderSceneByIndex(idx, referenceDataUrl, { forceUseAi = false } = {}) {
     const sc = state.scenes[idx];
     if (!sc || !sc.flux_prompt) return false;
     state.isRenderingScene = true;
     const btn = _byId("instaRepaintSlideBtn");
     if (btn) btn.disabled = true;
-    _setStageStatus(`Painting Slide ${idx + 1} backdrop...`, false);
+    _setStageStatus(`Painting Slide ${idx + 1} AI artwork...`, false);
     try {
       const ctx = _getLiveStudioContext();
-      const refUrl = idx > 0 ? String(referenceDataUrl || state.scenes[0]?.image_data_url || "") : "";
+      const refUrl = idx > 0 ? String(referenceDataUrl || state.scenes[0]?.sources?.ai?.dataUrl || "") : "";
       const res = await fetch("/api/visuals/render-scene", {
         method: "POST",
         credentials: "same-origin",
@@ -977,13 +1697,42 @@
       }
       if (data.image_data_url) {
         if (data.model) state.imageModel = String(data.model);
-        sc.image_data_url = data.image_data_url;
-        sc.loadedImage = await _decodeDataUrlImage(data.image_data_url);
-        state.previewTransparent = false;
+        const img = await _decodeUrlImage(data.image_data_url);
+        if (!img) {
+          _setStageStatus("Could not decode AI scene image.", true);
+          return false;
+        }
+        sc.sources.ai = {
+          dataUrl: data.image_data_url,
+          img,
+          model: state.imageModel,
+          visualMedium: state.visualMedium || "",
+          width: Number(data.width || 1024),
+          height: Number(data.height || 1024),
+          fluxPrompt: sc.flux_prompt,
+          textZone: sc.text_zone,
+          overlayMode: sc.sources.ai?.overlayMode || "calligraphy",
+        };
         const modelLabel = _formatModelShortName(state.imageModel);
-        _setStageStatus(`Slide ${idx + 1} painted${modelLabel ? ` (${modelLabel})` : ""}!`, false);
-        _syncControlsUI();
-        await _refreshCanvas();
+
+        // Non-overwrite protection: if user already selected Own Pic or Imported Template, keep it!
+        if (!forceUseAi && (sc.activeSource === "custom" || sc.activeSource === "templateImport")) {
+          sc.unseenAiReady = true;
+          _syncControlsUI();
+          _schedulePersistDraft();
+          _setStageStatus(
+            `New AI option ready for Slide ${idx + 1}${modelLabel ? ` (${modelLabel})` : ""} — click its thumbnail above to compare or switch.`,
+            false
+          );
+          return true;
+        }
+
+        sc.activeSource = "ai";
+        sc.overlayMode = sc.sources.ai.overlayMode || "calligraphy";
+        sc.unseenAiReady = false;
+        state.previewTransparent = false;
+        await renderAndAttachSlide(idx);
+        _setStageStatus(`Slide ${idx + 1} painted${modelLabel ? ` (${modelLabel})` : ""} and attached to Post!`, false);
         return true;
       }
       return false;
@@ -1060,15 +1809,21 @@
 
       const apiScenes = Array.isArray(data.scenes) ? data.scenes : [];
       if (apiScenes.length) {
-        state.scenes = apiScenes.map((sc, i) => ({
-          scene_index: Number(sc.scene_index || i + 1),
-          poem_line: String(sc.poem_line || DEFAULT_POEM),
-          flux_prompt: String(sc.flux_prompt || ""),
-          text_zone: VALID_ZONES.has(sc.text_zone) ? sc.text_zone : "center",
-          suggested_tint: String(sc.suggested_tint || "warm-amber"),
-          image_data_url: "",
-          loadedImage: null,
-        }));
+        const prev = state.scenes;
+        state.scenes = apiScenes.map((sc, i) => {
+          const old = prev[i] || _createEmptySlide(i, DEFAULT_POEM);
+          return {
+            ...old,
+            scene_index: Number(sc.scene_index || i + 1),
+            poem_line: String(sc.poem_line || old.poem_line || DEFAULT_POEM),
+            flux_prompt: String(sc.flux_prompt || ""),
+            text_zone: VALID_ZONES.has(sc.text_zone) ? sc.text_zone : "center",
+            suggested_tint: String(sc.suggested_tint || "warm-amber"),
+          };
+        });
+        if (prev.length > state.scenes.length) {
+          for (let i = state.scenes.length; i < prev.length; i++) _revokeSlideUrls(prev[i]);
+        }
         state.activeSlideIndex = 0;
       }
 
@@ -1090,7 +1845,7 @@
       _syncControlsUI();
       if (goBtn) goBtn.textContent = "Painting Backdrop...";
       for (let i = 0; i < state.scenes.length; i++) {
-        const refImg = i > 0 ? (state.scenes[0]?.image_data_url || "") : "";
+        const refImg = i > 0 ? (state.scenes[0]?.sources?.ai?.dataUrl || "") : "";
         const ok = await _renderSceneByIndex(i, refImg);
         if (!ok) break;
       }
@@ -1108,73 +1863,102 @@
     }
   }
 
-  async function _exportCanvasBlob(canvas) {
-    return new Promise((resolve) => {
-      canvas.toBlob((blob) => resolve(blob), "image/png");
-    });
+  // ---------------------------------------------------------------------------
+  // Exports & Sharing (Staggered Multi-Slide Download Skipping Empty Slides)
+  // ---------------------------------------------------------------------------
+  function _triggerBlobDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      a.remove();
+      URL.revokeObjectURL(url);
+    }, 3500);
   }
 
   async function downloadCurrentPng({ transparent = false } = {}) {
-    const offscreen = document.createElement("canvas");
-    await renderCanvasToElement(offscreen, { transparent });
-    const blob = await _exportCanvasBlob(offscreen);
+    if (transparent) {
+      // Strictly non-clobbering: renders isolated alpha=0 overlay PNG without touching slide.attachedPost!
+      const offscreen = document.createElement("canvas");
+      await renderCanvasToElement(offscreen, { transparent: true });
+      const blob = await _exportCanvasBlob(offscreen);
+      if (!blob) return;
+      const filename = `mehfil_calligraphy_overlay_${state.aspectRatio.replace(":", "x")}.png`;
+      if (window.MehfilPWA && typeof window.MehfilPWA.shareOrDownloadFile === "function") {
+        await window.MehfilPWA.shareOrDownloadFile(blob, filename, "image/png", "Mehfil Calligraphy Overlay");
+      } else {
+        _triggerBlobDownload(blob, filename);
+      }
+      if (typeof showFavToast === "function") {
+        showFavToast("Downloaded Transparent Calligraphy PNG!", true);
+      }
+      return;
+    }
+
+    const idx = state.activeSlideIndex;
+    const activeSlide = state.scenes[idx];
+    let blob = activeSlide?.attachedPost?.pngBlob || null;
+    if (!blob) {
+      const offscreen = document.createElement("canvas");
+      await renderCanvasToElement(offscreen, { transparent: false, slideIndex: idx });
+      blob = await _exportCanvasBlob(offscreen);
+    }
     if (!blob) return;
-    const tag = transparent ? "calligraphy_overlay" : `visual_slide_${state.activeSlideIndex + 1}`;
-    const ratioTag = state.aspectRatio.replace(":", "x");
-    const filename = `mehfil_${tag}_${ratioTag}.png`;
+    const filename = `mehfil_post_slide_${idx + 1}_${state.aspectRatio.replace(":", "x")}.png`;
     if (window.MehfilPWA && typeof window.MehfilPWA.shareOrDownloadFile === "function") {
       await window.MehfilPWA.shareOrDownloadFile(blob, filename, "image/png", "Mehfil Visual Post");
     } else {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => {
-        a.remove();
-        URL.revokeObjectURL(url);
-      }, 3000);
+      _triggerBlobDownload(blob, filename);
     }
     if (typeof showFavToast === "function") {
-      showFavToast(
-        transparent ? "Downloaded Transparent Calligraphy PNG!" : "Downloaded 1080px Visual Post PNG!",
-        true
-      );
+      showFavToast("Downloaded 1080px Visual Post PNG!", true);
     }
   }
 
   async function downloadAllSlidesPng() {
-    const prevIdx = state.activeSlideIndex;
+    const readyIndices = [];
     for (let i = 0; i < state.scenes.length; i++) {
-      state.activeSlideIndex = i;
-      const offscreen = document.createElement("canvas");
-      await renderCanvasToElement(offscreen, { transparent: false });
-      const blob = await _exportCanvasBlob(offscreen);
-      if (blob) {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `mehfil_carousel_slide_${i + 1}_${state.aspectRatio.replace(":", "x")}.png`;
-        document.body.appendChild(a);
-        a.click();
-        setTimeout(() => {
-          a.remove();
-          URL.revokeObjectURL(url);
-        }, 4000);
+      if (state.scenes[i]?.activeSource && _getSlideBgImg(state.scenes[i])) {
+        readyIndices.push(i);
       }
     }
-    state.activeSlideIndex = prevIdx;
-    void _refreshCanvas();
+    if (!readyIndices.length) {
+      _setStageStatus("Choose an image source for at least one slide before exporting all slides.", true);
+      return;
+    }
+    for (let k = 0; k < readyIndices.length; k++) {
+      const idx = readyIndices[k];
+      const sc = state.scenes[idx];
+      let blob = sc?.attachedPost?.pngBlob || null;
+      if (!blob) {
+        const res = await renderAndAttachSlide(idx, { syncAfter: false });
+        blob = res?.pngBlob || null;
+      }
+      if (blob) {
+        const filename = `mehfil_carousel_slide_${idx + 1}_${state.aspectRatio.replace(":", "x")}.png`;
+        _triggerBlobDownload(blob, filename);
+      }
+      if (k < readyIndices.length - 1) {
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    }
+    _syncPublishTrayAndMainCard();
     if (typeof showFavToast === "function") {
-      showFavToast(`Downloaded all ${state.scenes.length} carousel slides!`, true);
+      showFavToast(`Downloaded ${readyIndices.length} ready slide PNG${readyIndices.length > 1 ? "s" : ""}!`, true);
     }
   }
 
   async function shareCurrentPng() {
-    const offscreen = document.createElement("canvas");
-    await renderCanvasToElement(offscreen, { transparent: Boolean(state.previewTransparent) });
-    const blob = await _exportCanvasBlob(offscreen);
+    const activeSlide = state.scenes[state.activeSlideIndex];
+    let blob = (!state.previewTransparent && activeSlide?.attachedPost?.pngBlob) ? activeSlide.attachedPost.pngBlob : null;
+    if (!blob) {
+      const offscreen = document.createElement("canvas");
+      await renderCanvasToElement(offscreen, { transparent: Boolean(state.previewTransparent) });
+      blob = await _exportCanvasBlob(offscreen);
+    }
     if (!blob) return;
     const filename = `mehfil_post_${state.aspectRatio.replace(":", "x")}.png`;
     if (window.MehfilPWA && typeof window.MehfilPWA.shareOrDownloadFile === "function") {
@@ -1184,11 +1968,34 @@
     if (typeof navigator.share === "function") {
       try {
         const file = new File([blob], filename, { type: "image/png" });
-        await navigator.share({ files: [file], title: "Mehfil Visual Post" });
+        await navigator.share({ files: [file], title: "Mehfil Visual Post", text: state.caption || undefined });
         return;
       } catch {}
     }
     await downloadCurrentPng({ transparent: Boolean(state.previewTransparent) });
+  }
+
+  async function _copyTextClean(text, btnEl, defaultLabel) {
+    const val = String(text || "");
+    if (!val) return;
+    try {
+      await navigator.clipboard.writeText(val);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = val;
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+      } catch {}
+      ta.remove();
+    }
+    if (btnEl) {
+      btnEl.textContent = "✓ Copied!";
+      setTimeout(() => {
+        btnEl.textContent = defaultLabel;
+      }, 1800);
+    }
   }
 
   async function copyVerseAndSignature() {
@@ -1197,25 +2004,294 @@
     );
     const sig = String(state.penName || "").trim();
     if (sig) lines.push(`— ${sig}`);
-    const payload = lines.join("\n\n");
-    try {
-      await navigator.clipboard.writeText(payload);
-    } catch {
-      const ta = document.createElement("textarea");
-      ta.value = payload;
-      document.body.appendChild(ta);
-      ta.select();
+    await _copyTextClean(lines.join("\n\n"), _byId("instaCopyVerseBtn"), "📋 Copy Couplet / Beats");
+  }
+
+  async function copyCaptionText(triggerBtn) {
+    const text = state.caption || _buildAutoCaption();
+    await _copyTextClean(text, triggerBtn || _byId("instaCopyCaptionBtn"), "📋 Copy Caption");
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lean IndexedDB Persistence (Private-Mode Safe, Zero LocalStorage Images)
+  // ---------------------------------------------------------------------------
+  function _openDraftDb() {
+    return new Promise((resolve) => {
+      if (typeof indexedDB === "undefined") {
+        resolve(null);
+        return;
+      }
       try {
-        document.execCommand("copy");
+        const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+        req.onupgradeneeded = () => {
+          try {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(IDB_STORE)) {
+              db.createObjectStore(IDB_STORE, { keyPath: "id" });
+            }
+          } catch {}
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  function _serializeSlideForDb(sc) {
+    return {
+      scene_index: sc.scene_index,
+      poem_line: sc.poem_line,
+      flux_prompt: sc.flux_prompt,
+      text_zone: sc.text_zone,
+      suggested_tint: sc.suggested_tint,
+      activeSource: sc.activeSource,
+      overlayMode: sc.overlayMode,
+      unseenAiReady: Boolean(sc.unseenAiReady),
+      sources: {
+        ai: sc.sources?.ai
+          ? {
+              dataUrl: sc.sources.ai.dataUrl,
+              model: sc.sources.ai.model,
+              visualMedium: sc.sources.ai.visualMedium,
+              width: sc.sources.ai.width,
+              height: sc.sources.ai.height,
+              fluxPrompt: sc.sources.ai.fluxPrompt,
+              textZone: sc.sources.ai.textZone,
+              overlayMode: sc.sources.ai.overlayMode || "calligraphy",
+            }
+          : null,
+        custom: sc.sources?.custom
+          ? {
+              blob: sc.sources.custom.blob,
+              fileName: sc.sources.custom.fileName,
+              width: sc.sources.custom.width,
+              height: sc.sources.custom.height,
+              mime: sc.sources.custom.mime,
+              overlayMode: sc.sources.custom.overlayMode || "calligraphy",
+            }
+          : null,
+        templateImport: sc.sources?.templateImport
+          ? {
+              blob: sc.sources.templateImport.blob,
+              fileName: sc.sources.templateImport.fileName,
+              width: sc.sources.templateImport.width,
+              height: sc.sources.templateImport.height,
+              mime: sc.sources.templateImport.mime,
+              overlayMode: sc.sources.templateImport.overlayMode || "asIs",
+            }
+          : null,
+      },
+      attachedPost: sc.attachedPost?.pngBlob
+        ? {
+            pngBlob: sc.attachedPost.pngBlob,
+            width: sc.attachedPost.width,
+            height: sc.attachedPost.height,
+            sourceType: sc.attachedPost.sourceType,
+            overlayMode: sc.attachedPost.overlayMode,
+            sourceLabel: sc.attachedPost.sourceLabel,
+            ratio: sc.attachedPost.ratio,
+            updatedAt: sc.attachedPost.updatedAt,
+          }
+        : null,
+    };
+  }
+
+  async function persistDraftToDb() {
+    const db = await _openDraftDb();
+    if (!db) return false;
+    try {
+      const payload = {
+        id: IDB_DRAFT_KEY,
+        version: 2,
+        updatedAt: Date.now(),
+        prefs: {
+          activeTab: state.activeTab,
+          aspectRatio: state.aspectRatio,
+          textPositionOverride: state.textPositionOverride,
+          frameStyle: state.frameStyle,
+          includeCredit: state.includeCredit,
+          penName: state.penName,
+          moodHint: state.moodHint,
+          photoScrimMode: state.photoScrimMode,
+          transparentInkMode: state.transparentInkMode,
+          slideCount: state.slideCount,
+          activeSlideIndex: state.activeSlideIndex,
+          caption: state.caption,
+          captionDirty: state.captionDirty,
+          templateSearchQuery: state.templateSearchQuery,
+          directorRationale: state.directorRationale,
+          directorModel: state.directorModel,
+          imageModel: state.imageModel,
+          visualMedium: state.visualMedium,
+        },
+        slides: state.scenes.map(_serializeSlideForDb),
+      };
+      await new Promise((resolve) => {
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        tx.objectStore(IDB_STORE).put(payload);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
+      });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      try {
+        db.close();
       } catch {}
-      ta.remove();
     }
-    const copyBtn = _byId("instaCopyVerseBtn");
-    if (copyBtn) {
-      copyBtn.textContent = "✓ Copied!";
-      setTimeout(() => {
-        copyBtn.textContent = "📋 Copy Couplet / Beats";
-      }, 1800);
+  }
+
+  function _schedulePersistDraft() {
+    if (_persistTimer) clearTimeout(_persistTimer);
+    _persistTimer = setTimeout(() => {
+      _persistTimer = null;
+      void persistDraftToDb();
+    }, 150);
+  }
+
+  async function restoreDraftFromDb() {
+    const db = await _openDraftDb();
+    if (!db) return false;
+    try {
+      const saved = await new Promise((resolve) => {
+        const tx = db.transaction(IDB_STORE, "readonly");
+        const req = tx.objectStore(IDB_STORE).get(IDB_DRAFT_KEY);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      });
+      if (!saved || !Array.isArray(saved.slides) || !saved.slides.length) {
+        return false;
+      }
+
+      const prefs = saved.prefs || {};
+      if (["ai", "custom", "fallback"].includes(prefs.activeTab)) state.activeTab = prefs.activeTab;
+      if (CARD_DIMENSIONS[prefs.aspectRatio]) state.aspectRatio = prefs.aspectRatio;
+      if (VALID_POSITIONS.has(prefs.textPositionOverride)) state.textPositionOverride = prefs.textPositionOverride;
+      if (FRAME_OPTIONS.has(prefs.frameStyle)) state.frameStyle = prefs.frameStyle;
+      if (typeof prefs.includeCredit === "boolean") state.includeCredit = prefs.includeCredit;
+      if (typeof prefs.penName === "string") state.penName = prefs.penName.slice(0, 40);
+      if (typeof prefs.moodHint === "string") state.moodHint = prefs.moodHint.slice(0, 240);
+      if (["auto", "dark", "parchment"].includes(prefs.photoScrimMode)) state.photoScrimMode = prefs.photoScrimMode;
+      if (["dark", "light"].includes(prefs.transparentInkMode)) state.transparentInkMode = prefs.transparentInkMode;
+      state.slideCount = Math.max(1, Math.min(3, Number(prefs.slideCount) || saved.slides.length));
+      state.activeSlideIndex = Math.max(0, Math.min(state.slideCount - 1, Number(prefs.activeSlideIndex) || 0));
+      state.caption = String(prefs.caption || "");
+      state.captionDirty = Boolean(prefs.captionDirty);
+      if (prefs.templateSearchQuery) _applyExternalUrlsFromQuery(prefs.templateSearchQuery);
+      state.directorRationale = String(prefs.directorRationale || "");
+      state.directorModel = String(prefs.directorModel || "");
+      state.imageModel = String(prefs.imageModel || "");
+      state.visualMedium = String(prefs.visualMedium || "");
+
+      const hydratedSlides = [];
+      for (let i = 0; i < saved.slides.length; i++) {
+        const raw = saved.slides[i];
+        const sc = _createEmptySlide(i, raw.poem_line);
+        sc.flux_prompt = String(raw.flux_prompt || "");
+        sc.text_zone = VALID_ZONES.has(raw.text_zone) ? raw.text_zone : "center";
+        sc.suggested_tint = String(raw.suggested_tint || "warm-amber");
+        sc.activeSource = VALID_SOURCES.has(raw.activeSource) ? raw.activeSource : null;
+        sc.overlayMode = VALID_OVERLAY_MODES.has(raw.overlayMode) ? raw.overlayMode : "calligraphy";
+        sc.unseenAiReady = Boolean(raw.unseenAiReady);
+
+        if (raw.sources?.ai?.dataUrl) {
+          const aiImg = await _decodeUrlImage(raw.sources.ai.dataUrl);
+          if (aiImg) {
+            sc.sources.ai = { ...raw.sources.ai, img: aiImg };
+          }
+        }
+        for (const blobKey of ["custom", "templateImport"]) {
+          const savedSrc = raw.sources?.[blobKey];
+          if (savedSrc?.blob) {
+            const objUrl = URL.createObjectURL(savedSrc.blob);
+            const decImg = await _decodeUrlImage(objUrl);
+            if (decImg) {
+              sc.sources[blobKey] = {
+                ...savedSrc,
+                objectUrl: objUrl,
+                img: decImg,
+              };
+            } else {
+              _revokeUrl(objUrl);
+            }
+          }
+        }
+        if (raw.attachedPost?.pngBlob) {
+          sc.attachedPost = {
+            ...raw.attachedPost,
+            objectUrl: URL.createObjectURL(raw.attachedPost.pngBlob),
+          };
+        }
+        if (sc.activeSource && !sc.sources[sc.activeSource]?.img) {
+          sc.activeSource = null;
+          _revokeUrl(sc.attachedPost?.objectUrl);
+          sc.attachedPost = null;
+        }
+        hydratedSlides.push(sc);
+      }
+
+      state.scenes.forEach(_revokeSlideUrls);
+      state.scenes = hydratedSlides;
+      state.hydratedFromDb = _hasAnyAttachedSlide();
+      const penEl = _byId("instaPenNameInput");
+      if (penEl) penEl.value = state.penName;
+      _syncControlsUI();
+      _syncPublishTrayAndMainCard();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      try {
+        db.close();
+      } catch {}
+    }
+  }
+
+  async function clearDraft() {
+    if (_persistTimer) {
+      clearTimeout(_persistTimer);
+      _persistTimer = null;
+    }
+    state.scenes.forEach(_revokeSlideUrls);
+    state.scenes = [_createEmptySlide(0, _getLiveStudioContext().poemText || DEFAULT_POEM)];
+    state.slideCount = 1;
+    state.activeSlideIndex = 0;
+    state.previewTransparent = false;
+    state.captionDirty = false;
+    state.caption = "";
+    state.hydratedFromDb = false;
+
+    const customInp = _byId("instaPhotoUploadInput");
+    if (customInp) customInp.value = "";
+    const impInp = _byId("instaTemplateImportInput");
+    if (impInp) impInp.value = "";
+
+    const db = await _openDraftDb();
+    if (db) {
+      try {
+        await new Promise((resolve) => {
+          const tx = db.transaction(IDB_STORE, "readwrite");
+          tx.objectStore(IDB_STORE).delete(IDB_DRAFT_KEY);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);
+        });
+      } catch {} finally {
+        try {
+          db.close();
+        } catch {}
+      }
+    }
+    _syncControlsUI();
+    _syncPublishTrayAndMainCard();
+    void _refreshCanvas();
+    _setStageStatus("Visual post draft cleared.", false);
+    if (typeof showFavToast === "function") {
+      showFavToast("Visual post draft cleared.", true);
     }
   }
 
@@ -1230,6 +2306,39 @@
     } catch {}
   }
 
+  function _bindDropZone(zoneId, targetKind) {
+    const zone = _byId(zoneId);
+    if (!zone) return;
+    zone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      zone.classList.add("is-drag-over");
+    });
+    zone.addEventListener("dragleave", (e) => {
+      if (e.currentTarget === zone && !zone.contains(e.relatedTarget)) {
+        zone.classList.remove("is-drag-over");
+      }
+    });
+    zone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      zone.classList.remove("is-drag-over");
+      const file = e.dataTransfer?.files?.[0];
+      if (file) {
+        void handleRasterFileForSlide(file, targetKind);
+      }
+    });
+  }
+
+  function _isTextEditingElement(el) {
+    if (!el) return false;
+    const tag = String(el.tagName || "").toUpperCase();
+    if (tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (tag === "INPUT") {
+      const t = String(el.type || "text").toLowerCase();
+      return !["file", "checkbox", "radio", "button", "submit"].includes(t);
+    }
+    return Boolean(el.isContentEditable);
+  }
+
   function _bindEvents() {
     const dlg = _byId("instaCardModal");
     if (!dlg || dlg.dataset.mehfilBound === "1") return;
@@ -1239,25 +2348,54 @@
     }
 
     _byId("instaCardCloseBtn")?.addEventListener("click", () => dlg.close());
-    _byId("instaTabAiBtn")?.addEventListener("click", () => {
-      state.activeTab = "ai";
-      state.previewTransparent = false;
-      _syncControlsUI();
-      void _refreshCanvas();
-    });
-    _byId("instaTabFallbackBtn")?.addEventListener("click", () => {
-      state.activeTab = "fallback";
-      _syncControlsUI();
-      void _refreshCanvas();
+
+    // Track explicit edits inside composer rawInput so persisted drafts aren't clobbered before editing
+    _byId("rawInput")?.addEventListener("input", () => {
+      state.rawInputEditedSinceLoad = true;
     });
 
+    // 3-way Background Source tabs
+    [
+      ["instaTabAiBtn", "ai"],
+      ["instaTabCustomBtn", "custom"],
+      ["instaTabFallbackBtn", "fallback"],
+    ].forEach(([id, key]) => {
+      _byId(id)?.addEventListener("click", () => {
+        state.activeTab = key;
+        if (key !== "fallback") state.previewTransparent = false;
+        _syncControlsUI();
+        void _refreshCanvas();
+      });
+    });
+
+    // Per-slide Overlay Mode toggle
+    document.querySelectorAll('#instaOverlayModeGroup [role="radio"]').forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextMode = btn.getAttribute("data-overlay") === "asIs" ? "asIs" : "calligraphy";
+        const activeSlide = state.scenes[state.activeSlideIndex];
+        if (!activeSlide) return;
+        if (nextMode === "asIs" && !_getSlideBgImg(activeSlide)) {
+          _setStageStatus("Choose AI Art, Own Picture, or Imported Template first to use As-Is mode.", true);
+          return;
+        }
+        activeSlide.overlayMode = nextMode;
+        if (activeSlide.activeSource && activeSlide.sources[activeSlide.activeSource]) {
+          activeSlide.sources[activeSlide.activeSource].overlayMode = nextMode;
+        }
+        state.previewTransparent = false;
+        _syncControlsUI();
+        void renderAndAttachSlide(state.activeSlideIndex);
+      });
+    });
+
+    // Format Ratio (re-renders ALL attached slides so carousel deck stays aspect-locked!)
     document.querySelectorAll('#instaAspectGroup [role="radio"]').forEach((btn) => {
       btn.addEventListener("click", () => {
         const ratio = btn.getAttribute("data-ratio") || "1:1";
-        if (CARD_DIMENSIONS[ratio]) {
+        if (CARD_DIMENSIONS[ratio] && ratio !== state.aspectRatio) {
           state.aspectRatio = ratio;
           _syncControlsUI();
-          void _refreshCanvas();
+          void renderAndAttachAllActiveSlides();
         }
       });
     });
@@ -1268,7 +2406,11 @@
         if (VALID_POSITIONS.has(pos)) {
           state.textPositionOverride = pos;
           _syncControlsUI();
-          void _refreshCanvas();
+          if (state.scenes[state.activeSlideIndex]?.activeSource) {
+            void renderAndAttachSlide(state.activeSlideIndex);
+          } else {
+            void _refreshCanvas();
+          }
         }
       });
     });
@@ -1282,8 +2424,9 @@
         }
         state.slideCount = Math.max(1, Math.min(3, n));
         _seedScenesFromLivePoem();
+        if (!state.captionDirty) state.caption = _buildAutoCaption();
         _syncControlsUI();
-        void _refreshCanvas();
+        void renderAndAttachAllActiveSlides();
       });
     });
 
@@ -1292,18 +2435,23 @@
       if (FRAME_OPTIONS.has(val)) {
         state.frameStyle = val;
         state.previewTransparent = false;
-        void _refreshCanvas();
+        void renderAndAttachAllActiveSlides();
       }
     });
 
     _byId("instaCreditToggle")?.addEventListener("change", (e) => {
       state.includeCredit = Boolean(e.target.checked);
-      void _refreshCanvas();
+      void renderAndAttachAllActiveSlides();
     });
 
     _byId("instaPenNameInput")?.addEventListener("input", (e) => {
       state.penName = String(e.target.value || "").slice(0, 40);
+      if (!state.captionDirty) {
+        state.caption = _buildAutoCaption();
+        _syncPublishTrayAndMainCard();
+      }
       void _refreshCanvas();
+      _scheduleReattachActiveSlides();
     });
 
     _byId("instaMoodHintInput")?.addEventListener("input", (e) => {
@@ -1315,49 +2463,62 @@
     });
 
     _byId("instaRepaintSlideBtn")?.addEventListener("click", () => {
-      void _renderSceneByIndex(state.activeSlideIndex);
+      void _renderSceneByIndex(state.activeSlideIndex, "", { forceUseAi: true });
     });
 
+    // Own Picture upload, clear, scrim, drag-drop
     _byId("instaPhotoUploadInput")?.addEventListener("change", (e) => {
       const file = e.target.files?.[0];
-      if (!file) return;
-      if (!file.type.startsWith("image/")) {
-        _setStageStatus("Please select a valid image file (PNG/JPG/WebP).", true);
+      if (file) void handleRasterFileForSlide(file, "custom");
+    });
+    _byId("instaClearPhotoBtn")?.addEventListener("click", () => {
+      void _removeSlideSource(state.activeSlideIndex, "custom");
+    });
+    _bindDropZone("instaCustomDropZone", "custom");
+
+    // Canva / Adobe Express Template Import upload, clear, drag-drop
+    _byId("instaTemplateImportInput")?.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (file) void handleRasterFileForSlide(file, "templateImport");
+    });
+    _byId("instaClearTemplateImportBtn")?.addEventListener("click", () => {
+      void _removeSlideSource(state.activeSlideIndex, "templateImport");
+    });
+    _bindDropZone("instaTemplateImportDropZone", "templateImport");
+
+    // Modal-scoped Clipboard Image Paste (Ctrl+V) — strictly ignored when modal closed or focus in text inputs
+    document.addEventListener("paste", (e) => {
+      const dialog = _byId("instaCardModal");
+      if (!dialog || !dialog.open) return;
+      if (_isTextEditingElement(document.activeElement) || _isTextEditingElement(e.target)) {
         return;
       }
-      const reader = new FileReader();
-      reader.onload = async (ev) => {
-        const resultUrl = String(ev.target?.result || "");
-        const img = await _decodeDataUrlImage(resultUrl);
-        if (!img) {
-          _setStageStatus("Could not decode the selected image.", true);
-          return;
+      const items = e.clipboardData?.items;
+      if (!items || !items.length) return;
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.kind === "file" && String(item.type || "").startsWith("image/")) {
+          const blobFile = item.getAsFile();
+          if (blobFile) {
+            e.preventDefault();
+            const targetKind = state.activeTab === "fallback" ? "templateImport" : "custom";
+            void handleRasterFileForSlide(blobFile, targetKind);
+          }
+          break;
         }
-        state.uploadedPhotoUrl = resultUrl;
-        state.uploadedPhotoImg = img;
-        state.previewTransparent = false;
-        _setStageStatus("Photo layered smoothly under crisp calligraphy!", false);
-        _syncControlsUI();
-        void _refreshCanvas();
-      };
-      reader.readAsDataURL(file);
-    });
-
-    _byId("instaClearPhotoBtn")?.addEventListener("click", () => {
-      state.uploadedPhotoUrl = "";
-      state.uploadedPhotoImg = null;
-      const inp = _byId("instaPhotoUploadInput");
-      if (inp) inp.value = "";
-      _syncControlsUI();
-      void _refreshCanvas();
+      }
     });
 
     document.querySelectorAll('#instaPhotoScrimGroup [role="radio"]').forEach((btn) => {
       btn.addEventListener("click", () => {
         const next = btn.getAttribute("data-scrim") || "auto";
         state.photoScrimMode = ["dark", "parchment"].includes(next) ? next : "auto";
-        _syncControlsUI();
-        void _refreshCanvas();
+        if (state.scenes[state.activeSlideIndex]?.activeSource === "custom") {
+          void renderAndAttachSlide(state.activeSlideIndex);
+        } else {
+          _syncControlsUI();
+          void _refreshCanvas();
+        }
       });
     });
 
@@ -1376,6 +2537,22 @@
         _syncControlsUI();
         void _refreshCanvas();
       });
+    });
+
+    _byId("instaCaptionInput")?.addEventListener("input", (e) => {
+      state.caption = String(e.target.value || "").slice(0, 2200);
+      state.captionDirty = true;
+      _syncPublishTrayAndMainCard({ skipTextareaWrite: true });
+      _schedulePersistDraft();
+    });
+    _byId("instaResetCaptionBtn")?.addEventListener("click", () => {
+      state.captionDirty = false;
+      state.caption = _buildAutoCaption();
+      _syncPublishTrayAndMainCard();
+      _schedulePersistDraft();
+    });
+    _byId("instaCopyCaptionBtn")?.addEventListener("click", (e) => {
+      void copyCaptionText(e.currentTarget);
     });
 
     _byId("instaCopyVerseBtn")?.addEventListener("click", () => {
@@ -1402,6 +2579,21 @@
       void shareCurrentPng();
     });
 
+    // Main /studio Synced Publish Card controls
+    _byId("mainAttachedEditBtn")?.addEventListener("click", () => openModal());
+    _byId("mainAttachedDownloadBtn")?.addEventListener("click", () => {
+      void downloadCurrentPng({ transparent: false });
+    });
+    _byId("mainAttachedDownloadAllBtn")?.addEventListener("click", () => {
+      void downloadAllSlidesPng();
+    });
+    _byId("mainAttachedCopyCaptionBtn")?.addEventListener("click", (e) => {
+      void copyCaptionText(e.currentTarget);
+    });
+    _byId("mainAttachedClearBtn")?.addEventListener("click", () => {
+      void clearDraft();
+    });
+
     _byId("openVisualStudioBtn")?.addEventListener("click", () => openModal());
     _byId("stageVisualStudioBtn")?.addEventListener("click", () => openModal());
   }
@@ -1416,15 +2608,30 @@
     }
     const penEl = _byId("instaPenNameInput");
     if (penEl) penEl.value = state.penName;
-    if (opts?.tab === "fallback") state.activeTab = "fallback";
+    if (opts?.tab && ["ai", "custom", "fallback"].includes(opts.tab)) {
+      state.activeTab = opts.tab;
+    }
+
     const liveSig = `${ctx.poemText || DEFAULT_POEM}::${state.slideCount}`;
-    if (!state.lastSeedSignature || state.lastSeedSignature !== liveSig || !state.scenes[0]?.loadedImage) {
-      _seedScenesFromLivePoem();
+    const hasAttached = _hasAnyAttachedSlide();
+    if ((!state.hydratedFromDb || state.rawInputEditedSinceLoad || !hasAttached) && state.lastSeedSignature !== liveSig) {
+      _seedScenesFromLivePoem({ forceKeepExisting: false });
       _applyExternalUrlsFromQuery(_inferLocalTemplateQuery(ctx.poemText || DEFAULT_POEM, ctx.mode));
       state.lastSeedSignature = liveSig;
+      if (hasAttached && state.rawInputEditedSinceLoad) {
+        void renderAndAttachAllActiveSlides();
+      }
+    } else if (!state.templateSearchQuery) {
+      _applyExternalUrlsFromQuery(_inferLocalTemplateQuery(ctx.poemText || DEFAULT_POEM, ctx.mode));
     }
+
+    if (!state.captionDirty) {
+      state.caption = _buildAutoCaption();
+    }
+
     _setStageStatus("", false);
     _syncControlsUI();
+    _syncPublishTrayAndMainCard();
     void fetchVisualStatus();
     if (typeof dlg.showModal === "function" && !dlg.open) {
       dlg.showModal();
@@ -1434,21 +2641,39 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     _bindEvents();
+    _readyPromise = restoreDraftFromDb();
   });
 
   window.MehfilInstaCard = {
     openModal,
     renderCanvasToElement,
+    renderAndAttachSlide,
     downloadCurrentPng,
+    downloadAllSlidesPng,
     runDirectAndPaint,
+    clearDraft,
+    handleRasterFileForSlide,
     sampleTextZoneLuminance: _sampleTextZoneLuminance,
+    ready: () => _readyPromise || Promise.resolve(false),
+    getAttachedPostSlides: () => ({
+      readyCount: _getAttachedSlidesList().length,
+      totalSlides: state.scenes.length,
+      aspectRatio: state.aspectRatio,
+      caption: state.caption,
+      slides: _getAttachedSlidesList(),
+    }),
     getState: () => ({
       ...state,
       scenes: state.scenes.map((s) => ({
         scene_index: s.scene_index,
         poem_line: s.poem_line,
         text_zone: s.text_zone,
-        has_image: Boolean(s.loadedImage),
+        activeSource: s.activeSource,
+        overlayMode: s.overlayMode,
+        unseenAiReady: Boolean(s.unseenAiReady),
+        has_image: Boolean(_getSlideBgImg(s)),
+        has_attached: Boolean(s.attachedPost?.pngBlob),
+        available_sources: Object.keys(s.sources || {}).filter((k) => Boolean(s.sources[k])),
       })),
     }),
   };
