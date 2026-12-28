@@ -608,31 +608,66 @@ def _strip_cliche_phrases(prompt: str, poem_text: str) -> str:
     return cleaned
 
 
+_THINK_BLOCK_RE = re.compile(r"<(?:think|thought|reasoning)>.*?</(?:think|thought|reasoning)>", re.IGNORECASE | re.DOTALL)
+_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
+
+
+def _strip_reasoning_wrappers(text: str) -> str:
+    cleaned = _THINK_BLOCK_RE.sub(" ", str(text or ""))
+    # Also drop unclosed <think>... leading prefix if followed later by JSON object
+    if re.search(r"<(?:think|thought|reasoning)>", cleaned, re.IGNORECASE) and "{" in cleaned:
+        idx = cleaned.find("{")
+        if idx > 0:
+            cleaned = cleaned[idx:]
+    return cleaned.strip()
+
+
 def _extract_json_object(raw_value: Any) -> Optional[Dict[str, Any]]:
     if isinstance(raw_value, dict):
         return raw_value
-    text = str(raw_value or "").strip()
-    if not text:
+    raw_str = str(raw_value or "").strip()
+    if not raw_str:
         return None
-    if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
-        text = re.sub(r"\s*```$", "", text)
-    try:
-        parsed = json.loads(text)
-        if isinstance(parsed, dict):
-            return parsed
-    except Exception:
-        pass
-    first = text.find("{")
-    last = text.rfind("}")
-    if first != -1 and last > first:
+
+    candidates: List[str] = [_strip_reasoning_wrappers(raw_str), raw_str]
+    for fence_match in _JSON_FENCE_RE.finditer(raw_str):
+        candidates.insert(0, fence_match.group(1).strip())
+
+    decoder = json.JSONDecoder()
+    fallback_dict: Optional[Dict[str, Any]] = None
+
+    for text in candidates:
+        if not text:
+            continue
+        stripped = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
+        stripped = re.sub(r"\s*```$", "", stripped).strip()
         try:
-            parsed = json.loads(text[first : last + 1])
-            if isinstance(parsed, dict):
-                return parsed
+            direct = json.loads(stripped)
+            if isinstance(direct, dict):
+                if "scenes" in direct or "creative_rationale" in direct or "director_rationale" in direct:
+                    return direct
+                if fallback_dict is None:
+                    fallback_dict = direct
         except Exception:
-            return None
-    return None
+            pass
+
+        pos = 0
+        while True:
+            brace_idx = stripped.find("{", pos)
+            if brace_idx == -1:
+                break
+            try:
+                obj, end_idx = decoder.raw_decode(stripped, brace_idx)
+                if isinstance(obj, dict):
+                    if "scenes" in obj or "creative_rationale" in obj or "director_rationale" in obj:
+                        return obj
+                    if fallback_dict is None:
+                        fallback_dict = obj
+                pos = max(brace_idx + 1, end_idx)
+            except Exception:
+                pos = brace_idx + 1
+
+    return fallback_dict
 
 
 def _sanitize_palette(raw_palette: Any) -> Dict[str, str]:
@@ -686,30 +721,105 @@ def _sanitize_flux_prompt(raw_prompt: str, *, aspect_ratio: str, text_zone: str,
     return combined[:max_total]
 
 
-def _extract_ai_text_response(payload: Any) -> Any:
+def _flatten_content_value(val: Any) -> Any:
+    if isinstance(val, dict):
+        return val
+    if isinstance(val, list):
+        parts: List[str] = []
+        for item in val:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict):
+                itype = str(item.get("type") or "").lower()
+                if itype in ("thinking", "reasoning"):
+                    continue
+                txt = item.get("text") if item.get("text") is not None else item.get("content")
+                if isinstance(txt, str) and txt.strip():
+                    parts.append(txt)
+        return "\n".join(parts).strip()
+    return val if val is not None else ""
+
+
+def _extract_ai_text_candidates(payload: Any) -> List[Any]:
     """
-    Supports both Cloudflare OpenAI chat-completion envelope
-    (`result.choices[0].message.content`, returned by Gemma 4) AND classic
-    Workers AI envelope (`result.response` string or pre-parsed dict).
+    Collects candidate JSON/text payloads in priority order across BOTH
+    OpenAI-style (`result.choices[0].message.content`, list parts, `.text`)
+    and classic Workers AI envelopes (`result.response`), keeping
+    `reasoning_content`/`reasoning` strictly as last-resort fallback.
     """
     if not isinstance(payload, dict):
-        return ""
-    res = payload.get("result")
-    if isinstance(res, dict):
-        choices = res.get("choices")
+        return []
+    primary: List[Any] = []
+    reasoning_fallback: List[Any] = []
+
+    def _collect_from_container(box: Any) -> None:
+        if not isinstance(box, dict):
+            return
+        choices = box.get("choices")
         if isinstance(choices, list) and choices:
-            msg = (choices[0] or {}).get("message") or {}
-            if isinstance(msg, dict) and msg.get("content") is not None:
-                return msg["content"]
-        if res.get("response") is not None:
-            return res["response"]
-    if isinstance(payload.get("choices"), list) and payload["choices"]:
-        msg = (payload["choices"][0] or {}).get("message") or {}
-        if isinstance(msg, dict) and msg.get("content") is not None:
-            return msg["content"]
-    if payload.get("response") is not None:
-        return payload["response"]
-    return ""
+            first_c = choices[0] if isinstance(choices[0], dict) else {}
+            msg = first_c.get("message")
+            if isinstance(msg, dict):
+                if msg.get("content") is not None:
+                    primary.append(_flatten_content_value(msg["content"]))
+                for r_key in ("reasoning_content", "reasoning"):
+                    if isinstance(msg.get(r_key), str) and msg[r_key].strip():
+                        reasoning_fallback.append(msg[r_key])
+            if isinstance(first_c.get("text"), str) and first_c["text"].strip():
+                primary.append(first_c["text"])
+        if box.get("response") is not None:
+            primary.append(_flatten_content_value(box["response"]))
+        if box.get("content") is not None:
+            primary.append(_flatten_content_value(box["content"]))
+
+    _collect_from_container(payload.get("result"))
+    _collect_from_container(payload)
+    return [c for c in (primary + reasoning_fallback) if c not in ("", None)]
+
+
+def _extract_ai_text_response(payload: Any) -> Any:
+    """Returns highest-priority extracted response candidate (backward-compatible helper)."""
+    cands = _extract_ai_text_candidates(payload)
+    return cands[0] if cands else ""
+
+
+def _summarize_malformed_payload(payload: Any) -> str:
+    if not isinstance(payload, dict):
+        return f"non_dict={type(payload).__name__}"
+    res = payload.get("result") if isinstance(payload.get("result"), dict) else {}
+    choices = (res.get("choices") or payload.get("choices") or [])
+    c0 = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+    msg = c0.get("message") if isinstance(c0.get("message"), dict) else {}
+    finish = c0.get("finish_reason") or "-"
+    content = _flatten_content_value(msg.get("content") or res.get("response") or "")
+    content_s = json.dumps(content, ensure_ascii=False) if isinstance(content, dict) else str(content or "")
+    r_text = str(msg.get("reasoning_content") or msg.get("reasoning") or "")
+    preview = _scrub_cf_text(content_s or r_text, max_len=90)
+    return (
+        f"keys={list(payload.keys())[:6]} res_keys={list(res.keys())[:6]} "
+        f"msg_keys={list(msg.keys())[:6]} finish={finish} "
+        f"content_len={len(content_s)} reasoning_len={len(r_text)} preview={preview!r}"
+    )
+
+
+def _build_director_request_body(
+    candidate_model: str,
+    messages: List[Dict[str, str]],
+    *,
+    minimal: bool = False,
+) -> Dict[str, Any]:
+    body: Dict[str, Any] = {
+        "messages": messages,
+        "max_tokens": 2048,
+        "temperature": 0.35,
+    }
+    if minimal:
+        return body
+    body["response_format"] = {"type": "json_object"}
+    low = candidate_model.lower()
+    if any(tok in low for tok in ("gemma-4", "glm-4", "qwen3", "deepseek", "qwq")):
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+    return body
 
 
 async def direct_visuals_with_workers_ai(
@@ -813,31 +923,33 @@ async def direct_visuals_with_workers_ai(
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
     }
-    body = {
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        "max_tokens": 950,
-        "temperature": 0.42,
-    }
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
 
     parsed: Optional[Dict[str, Any]] = None
     used_director_model = model_chain[0]
     last_diag_code = "upstream_error"
     last_diag_hint = "Cloudflare Workers AI Director could not respond; switched to $0 fallback."
 
-    async with httpx.AsyncClient(timeout=25.0, follow_redirects=False) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=5.0), follow_redirects=False) as client:
         for candidate_model in model_chain:
             url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{candidate_model}"
             retried_3040 = False
+            retried_minimal_400 = False
             model_parsed: Optional[Dict[str, Any]] = None
             stop_all = False
             try_next_model = False
 
             while True:
+                req_body = _build_director_request_body(
+                    candidate_model,
+                    messages,
+                    minimal=retried_minimal_400,
+                )
                 try:
-                    resp = await client.post(url, headers=headers, json=body)
+                    resp = await client.post(url, headers=headers, json=req_body)
                 except Exception as exc:
                     last_diag_code, last_diag_hint, _, eligible = classify_cloudflare_error(exc=exc)
                     _log.warning("[CF-VISUALS] Director %s exception (%s)", candidate_model, last_diag_code)
@@ -849,14 +961,21 @@ async def direct_visuals_with_workers_ai(
                         payload = resp.json()
                     except Exception:
                         payload = {}
-                    raw_content = _extract_ai_text_response(payload)
-                    model_parsed = _extract_json_object(raw_content)
+                    for cand in _extract_ai_text_candidates(payload):
+                        model_parsed = _extract_json_object(cand)
+                        if model_parsed:
+                            break
                     if model_parsed:
                         used_director_model = candidate_model
                         parsed = model_parsed
                         break
+                    _log.warning(
+                        "[CF-VISUALS] Director %s malformed output | %s",
+                        candidate_model,
+                        _summarize_malformed_payload(payload),
+                    )
                     last_diag_code = "invalid_json_output"
-                    last_diag_hint = f"{candidate_model} returned malformed JSON; trying fallback."
+                    last_diag_hint = "Art Director models returned unreadable JSON; switched smoothly to $0 Photo & Canva/Adobe Express tools."
                     try_next_model = True
                     break
 
@@ -864,6 +983,11 @@ async def direct_visuals_with_workers_ai(
                 last_diag_code = diag_code
                 last_diag_hint = diag_hint
                 _log.warning("[CF-VISUALS] Director %s -> %s", candidate_model, diag_code)
+
+                # If model rejected optional `response_format`/`chat_template_kwargs` with HTTP 400, retry once with bare OpenAI body
+                if resp.status_code == 400 and not retried_minimal_400:
+                    retried_minimal_400 = True
+                    continue
 
                 if resp.status_code == 429 and cf_code == 3040 and not retried_3040:
                     retried_3040 = True
@@ -1228,14 +1352,19 @@ async def probe_director_live() -> Dict[str, Any]:
 
     url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{director_model}"
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-    body = {
+    body: Dict[str, Any] = {
         "messages": [{"role": "user", "content": "Reply with OK"}],
-        "max_tokens": 16,
+        "max_tokens": 24,
         "temperature": 0.0,
     }
+    if "gemma-4" in director_model.lower() or "glm-4" in director_model.lower():
+        body["chat_template_kwargs"] = {"enable_thinking": False}
     try:
         async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as client:
             resp = await client.post(url, headers=headers, json=body)
+            if resp.status_code == 400 and "chat_template_kwargs" in body:
+                body.pop("chat_template_kwargs", None)
+                resp = await client.post(url, headers=headers, json=body)
     except Exception as exc:
         code, hint, _, _ = classify_cloudflare_error(exc=exc)
         return {

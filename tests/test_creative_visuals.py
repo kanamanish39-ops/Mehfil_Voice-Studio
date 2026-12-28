@@ -396,7 +396,7 @@ class CreativeVisualsTests(unittest.TestCase):
         ):
             cases = [
                 (401, {"errors": [{"code": 10000, "message": "Invalid token cf-secret-token-errors-888"}]}, "invalid_token_401", 1),
-                (400, {"errors": [{"code": 3001, "message": "bad property"}]}, "bad_request_400", 1),
+                (400, {"errors": [{"code": 3001, "message": "bad property"}]}, "bad_request_400", 2),
                 (429, {"errors": [{"code": 3036, "message": "daily neurons exhausted"}]}, "daily_quota_exhausted_3036", 1),
                 (403, {"errors": [{"code": 5016, "message": "license agreement required"}]}, "model_terms_5016", 3),
                 (403, {"errors": [{"code": 5035, "message": "paid tier required"}]}, "paid_plan_required_5035", 3),
@@ -507,6 +507,93 @@ class CreativeVisualsTests(unittest.TestCase):
 
         insta_js = (ROOT_DIR / "static" / "insta-card.js").read_text(encoding="utf-8")
         self.assertNotIn("cursive", insta_js)
+
+    def test_reasoning_model_think_strip_null_content_and_400_minimal_retry(self):
+        # 1) <think> block containing curly braces must NOT break JSON extraction
+        think_wrapped = (
+            "<think>Wait, let me consider {example: invalid json here} and colors.</think>\n"
+            "Here is your scene plan:\n"
+            "```json\n"
+            '{"creative_rationale": "Muted brass courtyard glow.", "scenes": [{"scene_index": 1, "flux_prompt": "Calm desert sandstone courtyard", "text_zone": "upper"}]}\n'
+            "```\nTrailing note {foo}."
+        )
+        parsed_t = cv._extract_json_object(think_wrapped)
+        self.assertIsNotNone(parsed_t)
+        self.assertEqual(parsed_t["creative_rationale"], "Muted brass courtyard glow.")
+        self.assertEqual(parsed_t["scenes"][0]["text_zone"], "upper")
+
+        # 2) content: null + JSON inside reasoning_content (and list content parts)
+        glm_null_content = {
+            "result": {
+                "choices": [
+                    {
+                        "message": {
+                            "content": None,
+                            "reasoning_content": '{"creative_rationale": "From reasoning fallback", "scenes": [{"scene_index": 1, "flux_prompt": "Night verandah lantern", "text_zone": "lower"}]}',
+                        },
+                        "finish_reason": "stop",
+                    }
+                ]
+            }
+        }
+        cands = cv._extract_ai_text_candidates(glm_null_content)
+        self.assertEqual(len(cands), 1)
+        self.assertEqual(cv._extract_json_object(cands[0])["scenes"][0]["text_zone"], "lower")
+
+        # 3) Typed content list + 400 optional-param auto-strip retry on Gemma 4
+        fake_acct = "0123456789abcdef0123456789abcdef"
+        fake_tok = "cf-secret-token-reason-555"
+        seen_bodies = []
+
+        async def _fake_post(_self, url, **kwargs):
+            body = kwargs.get("json") or {}
+            seen_bodies.append(body)
+            if "chat_template_kwargs" in body or "response_format" in body:
+                return _FakeHttpxResponse(400, json_body={"errors": [{"code": 3001, "message": "unsupported optional kwarg"}]})
+            return _FakeHttpxResponse(
+                200,
+                json_body={
+                    "result": {
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": [
+                                        {"type": "thinking", "text": "internal scratchpad"},
+                                        {
+                                            "type": "text",
+                                            "text": '{"creative_rationale": "Warm sandstone arch", "visual_medium": "35mm Film", "scenes": [{"scene_index": 1, "flux_prompt": "Sandstone arch dusk", "text_zone": "upper"}]}',
+                                        },
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                },
+            )
+
+        with (
+            patch.dict(
+                os.environ,
+                {"CLOUDFLARE_ACCOUNT_ID": fake_acct, "CLOUDFLARE_AI_TOKEN": fake_tok},
+                clear=False,
+            ),
+            patch("httpx.AsyncClient.post", new=_fake_post),
+        ):
+            r = self.client.post(
+                "/api/visuals/direct",
+                json={"poem_text": "ख़ामोशी में भी इक ग़ज़ल छिपी होती है।", "aspect_ratio": "1:1", "slide_count": 1},
+            )
+            self.assertEqual(r.status_code, 200)
+            j = r.json()
+            self.assertFalse(j["fallback_mode"])
+            self.assertEqual(j["director_model"], "@cf/google/gemma-4-26b-a4b-it")
+            self.assertEqual(j["creative_rationale"], "Warm sandstone arch")
+            self.assertEqual(len(seen_bodies), 2)
+            self.assertFalse(seen_bodies[0]["chat_template_kwargs"]["enable_thinking"])
+            self.assertGreaterEqual(seen_bodies[0]["max_tokens"], 2048)
+            self.assertNotIn("chat_template_kwargs", seen_bodies[1])
+            self.assertNotIn("response_format", seen_bodies[1])
+            self.assertNotIn(fake_tok, cv._summarize_malformed_payload({"result": {"choices": [{"message": {"content": fake_tok}}]}}))
 
 
 if __name__ == "__main__":
