@@ -1,7 +1,7 @@
 /* global self, caches, Response, URL, fetch */
 "use strict";
 
-const CACHE_VERSION = "mehfil-shell-v10";
+const CACHE_VERSION = "mehfil-shell-v11";
 const OFFLINE_URL = "/static/offline.html";
 const PRECACHE_SHELL = [
   OFFLINE_URL,

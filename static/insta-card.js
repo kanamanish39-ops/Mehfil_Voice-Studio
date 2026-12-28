@@ -116,6 +116,7 @@
   let _persistTimer = null;
   let _batchRenderTimer = null;
   let _readyPromise = null;
+  let _lastTriggerEl = null;
 
   function _dataUrlToBlob(dataUrl) {
     const raw = String(dataUrl || "");
@@ -1341,36 +1342,6 @@
       const showShare = _supportsNativeFileShare();
       shareBtn.hidden = !showShare;
       shareBtn.classList.toggle("hidden", !showShare);
-    }
-
-    // Sync main /studio composer Publish-Ready Post Card (#mainAttachedPostCard)
-    const mainCard = _byId("mainAttachedPostCard");
-    if (mainCard) {
-      const lead = activeAttached ? activeAttached : (attachedList[0] || null);
-      if (lead && lead.objectUrl) {
-        mainCard.hidden = false;
-        mainCard.classList.remove("hidden");
-        const thumbImg = _byId("mainAttachedThumbImg");
-        if (thumbImg) thumbImg.src = lead.objectUrl;
-        const countBadge = _byId("mainAttachedCountBadge");
-        if (countBadge) {
-          countBadge.textContent = `${readyCount} / ${totalSlides} slide${totalSlides === 1 ? "" : "s"} ready`;
-          countBadge.classList.add("is-ready");
-        }
-        const metaEl = _byId("mainAttachedMeta");
-        if (metaEl) {
-          const srcLabel = lead.sourceLabel || SOURCE_LABELS[lead.sourceType] || "Visual";
-          const modeLabel = OVERLAY_LABELS[lead.overlayMode] || "Mehfil Calligraphy";
-          metaEl.textContent = `${srcLabel} · ${modeLabel} · ${lead.width}×${lead.height} PNG`;
-        }
-        const mainAllBtn = _byId("mainAttachedDownloadAllBtn");
-        if (mainAllBtn) {
-          mainAllBtn.classList.toggle("hidden", readyCount <= 1);
-        }
-      } else {
-        mainCard.hidden = true;
-        mainCard.classList.add("hidden");
-      }
     }
 
     _dispatchPostAssetUpdated();
@@ -2604,6 +2575,64 @@
     return Boolean(el.isContentEditable);
   }
 
+  function _returnFocusOnModalClose() {
+    const pubDlg = _byId("publishDialog");
+    if (!pubDlg?.open) {
+      document.body.style.overflow = "";
+    }
+    const candidates = [];
+    if (pubDlg?.open) {
+      const editBtn = _byId("pubAttachedEditBtn");
+      if (editBtn && !editBtn.hidden && !editBtn.classList.contains("hidden")) {
+        candidates.push(editBtn);
+      }
+      if (_lastTriggerEl && pubDlg.contains(_lastTriggerEl)) {
+        candidates.push(_lastTriggerEl);
+      }
+      candidates.push(_byId("openVisualStudioBtn"));
+    } else if (_lastTriggerEl && document.contains(_lastTriggerEl)) {
+      candidates.push(_lastTriggerEl);
+    }
+    for (const el of candidates) {
+      if (el && !el.disabled && el.offsetParent !== null) {
+        try {
+          el.focus({ preventScroll: true });
+          return;
+        } catch {}
+      }
+    }
+  }
+
+  async function syncPoemEditsIfNeeded({ reRenderIfAttached = true } = {}) {
+    const ctx = _getLiveStudioContext();
+    const poemText = String(ctx.poemText || DEFAULT_POEM).trim() || DEFAULT_POEM;
+    const liveSig = `${poemText}::${state.slideCount}`;
+    const hasAttached = _hasAnyAttachedSlide();
+    const hasBg = state.scenes.some((sc) => Boolean(_getSlideBgImg(sc)));
+    const shouldReseed =
+      state.rawInputEditedSinceLoad ||
+      ((!state.hydratedFromDb || !hasAttached) && state.lastSeedSignature !== liveSig);
+    if (!shouldReseed || (state.lastSeedSignature === liveSig && !state.rawInputEditedSinceLoad)) {
+      return false;
+    }
+    _seedScenesFromLivePoem({ forceKeepExisting: false });
+    _applyExternalUrlsFromQuery(_inferLocalTemplateQuery(poemText, ctx.mode));
+    state.lastSeedSignature = liveSig;
+    state.rawInputEditedSinceLoad = false;
+    if (!state.captionDirty) {
+      state.caption = _buildAutoCaption();
+    }
+    _syncControlsUI();
+    _schedulePersistDraft();
+    if (reRenderIfAttached && (hasAttached || hasBg)) {
+      await renderAndAttachAllActiveSlides();
+    } else {
+      _emitCoverSync();
+      _dispatchPostAssetUpdated();
+    }
+    return true;
+  }
+
   function _bindEvents() {
     const dlg = _byId("instaCardModal");
     if (!dlg || dlg.dataset.mehfilBound === "1") return;
@@ -2613,6 +2642,11 @@
     }
 
     _byId("instaCardCloseBtn")?.addEventListener("click", () => dlg.close());
+    dlg.addEventListener("close", () => {
+      _syncPublishTrayAndMainCard();
+      _emitCoverSync();
+      _returnFocusOnModalClose();
+    });
 
     // Track explicit edits inside composer rawInput so persisted drafts aren't clobbered before editing
     _byId("rawInput")?.addEventListener("input", () => {
@@ -2853,40 +2887,44 @@
       _setStageStatus(`Slide ${state.coverSlideIndex + 1} pinned as Cover Page Studio (Frame 0)!`, false);
     });
 
-    _byId("instaJumpCoverStudioBtn")?.addEventListener("click", () => {
+    const applyPublishHandler = async (focusCover) => {
+      const hasAnyBg = state.scenes.some((sc) => Boolean(_getSlideBgImg(sc)));
+      if (hasAnyBg) {
+        await renderAndAttachAllActiveSlides();
+      } else {
+        await renderAndAttachSlide(state.activeSlideIndex, { syncAfter: true, syncCover: true });
+      }
       dlg.close();
       if (window.MehfilPublishUI && typeof window.MehfilPublishUI.openPublishDialog === "function") {
-        window.MehfilPublishUI.openPublishDialog({ focusCover: true });
+        window.MehfilPublishUI.openPublishDialog({ focusCover: Boolean(focusCover), refresh: true });
+      } else {
+        window.MehfilPublishUI?.refreshPreview?.();
       }
+    };
+
+    _byId("instaJumpCoverStudioBtn")?.addEventListener("click", () => {
+      void applyPublishHandler(true);
+    });
+
+    _byId("instaApplyPublishStudioBtn")?.addEventListener("click", () => {
+      void applyPublishHandler(false);
     });
 
     document.addEventListener("mehfil:cover-sync-mode-changed", () => {
       _syncCoverBadgeUi();
     });
 
-    // Main /studio Synced Publish Card controls
-    _byId("mainAttachedEditBtn")?.addEventListener("click", () => openModal());
-    _byId("mainAttachedDownloadBtn")?.addEventListener("click", () => {
-      void downloadCurrentPng({ transparent: false });
+    _byId("openVisualStudioBtn")?.addEventListener("click", (e) => {
+      openModal({ triggerEl: e.currentTarget });
     });
-    _byId("mainAttachedDownloadAllBtn")?.addEventListener("click", () => {
-      void downloadAllSlidesPng();
-    });
-    _byId("mainAttachedCopyCaptionBtn")?.addEventListener("click", (e) => {
-      void copyCaptionText(e.currentTarget);
-    });
-    _byId("mainAttachedClearBtn")?.addEventListener("click", () => {
-      void clearDraft();
-    });
-
-    _byId("openVisualStudioBtn")?.addEventListener("click", () => openModal());
-    _byId("stageVisualStudioBtn")?.addEventListener("click", () => openModal());
   }
 
   function openModal(opts) {
     _bindEvents();
     const dlg = _byId("instaCardModal");
     if (!dlg) return;
+    const activeBefore = document.activeElement;
+    _lastTriggerEl = opts?.triggerEl || (activeBefore && activeBefore !== document.body ? activeBefore : null);
     const ctx = _getLiveStudioContext();
     if (!state.penName && ctx.penName) {
       state.penName = ctx.penName;
@@ -2931,6 +2969,13 @@
 
   window.MehfilInstaCard = {
     openModal,
+    syncPoemEditsIfNeeded,
+    setActiveSlideIndex: (idx) => {
+      const clamped = Math.max(0, Math.min(state.scenes.length - 1, Number(idx) || 0));
+      state.activeSlideIndex = clamped;
+      _syncControlsUI();
+      return state.activeSlideIndex;
+    },
     renderCanvasToElement,
     renderVisualToCanvas,
     renderAndAttachSlide,

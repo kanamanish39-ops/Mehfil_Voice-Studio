@@ -485,14 +485,30 @@ class CreativeVisualsTests(unittest.TestCase):
 
         studio_html = self.client.get("/studio").text
         for needle in (
-            "app.js?v=27.9",
-            "insta-card.js?v=2.1",
-            "publish_ui.js?v=5.8",
-            "style.css?v=28.1",
+            "app.js?v=28.0",
+            "insta-card.js?v=2.2",
+            "publish_ui.js?v=5.9",
+            "style.css?v=28.2",
             'id="instaCardModal"',
             'id="openVisualStudioBtn"',
-            'id="stageVisualStudioBtn"',
-            'id="mainAttachedPostCard"',
+            'id="pubManualCoverDrawer"',
+            'id="pubUnifiedPreviewSection"',
+            'id="pubPreviewTabList"',
+            'id="pubTabPostCoverBtn"',
+            'id="pubTabReelBtn"',
+            'id="pubPostCoverPreviewPane"',
+            'id="pubReelPreviewPane"',
+            'id="pubAttachedPreviewImg"',
+            'id="pubReelFrame0Canvas"',
+            'id="pubReelVideo"',
+            'id="pubAudioReadinessBar"',
+            'id="pubGoToVoiceStageBtn"',
+            'id="pubDownloadPostPngBtn"',
+            'id="pubRenderReelBtn"',
+            'id="pubDownloadMp3Link"',
+            'id="pubAlsoUseReelBgToggle"',
+            'id="pubCoverSubtitle"',
+            'id="instaApplyPublishStudioBtn"',
             'id="instaCraftBadge"',
             'id="instaPositionGroup"',
             'id="instaTabAiBtn"',
@@ -517,8 +533,19 @@ class CreativeVisualsTests(unittest.TestCase):
         ):
             self.assertIn(needle, studio_html)
 
+        self.assertEqual(studio_html.count('id="openVisualStudioBtn"'), 1)
+        for removed_id in (
+            'id="stageVisualStudioBtn"',
+            'id="mainAttachedPostCard"',
+            'id="stagePostThumbCanvas"',
+            'id="stageReelVideoWrap"',
+            'id="stageReelVideo"',
+            'id="previewStageReelBtn"',
+        ):
+            self.assertNotIn(removed_id, studio_html)
+
         sw_js = (ROOT_DIR / "static" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn("mehfil-shell-v10", sw_js)
+        self.assertIn("mehfil-shell-v11", sw_js)
 
         ids = re.findall(r'\bid="([^"]+)"', studio_html)
         dups = {i for i in ids if ids.count(i) > 1}
@@ -538,6 +565,7 @@ class CreativeVisualsTests(unittest.TestCase):
             "_chooseCalmestTextZone",
             "renderAndAttachSlide",
             "overlayMode",
+            "syncPoemEditsIfNeeded",
         ):
             self.assertIn(token, insta_js)
         for pub_token in (
@@ -546,6 +574,10 @@ class CreativeVisualsTests(unittest.TestCase):
             "_drawAmbientSoftBleedAsIs",
             "_closeBitmapSafely",
             "mehfil:visual-cover-sync",
+            "setPreviewTab",
+            "syncPostCoverPreviewPane",
+            "syncAudioReadinessUi",
+            "setRenderedReelPreview",
         ):
             self.assertIn(pub_token, pub_js)
 

@@ -1136,6 +1136,8 @@ document.addEventListener("DOMContentLoaded", () => {
   updateEmotionEngineUI();
   updatePausePresetUI();
   renderSoundscapePills();
+  _remapStaleVisualStage();
+  window.addEventListener("hashchange", _remapStaleVisualStage);
 
   const rawInput = document.getElementById("rawInput");
   const introEl = document.getElementById("introStoryText");
@@ -2138,10 +2140,6 @@ window.MehfilAudioBus = window.MehfilAudioBus || {
       }
     }
     if (exceptKey !== "stage-video") {
-      const stageVid = document.getElementById("stageReelVideo");
-      if (stageVid && !stageVid.paused) {
-        try { stageVid.pause(); } catch {}
-      }
       const pubVid = document.getElementById("pubReelVideo");
       if (pubVid && !pubVid.paused) {
         try { pubVid.pause(); } catch {}
@@ -3084,11 +3082,49 @@ function _syncHeaderNavActiveTab(activeTab = "studio") {
   }
 }
 
+const _STALE_STAGE_KEYS = new Set([
+  "visual", "visual-post", "visualpost", "cover", "cover-studio", "coverstudio",
+  "reel", "reel-studio", "reelstudio", "publish", "publish-studio", "publishstudio",
+]);
+
+function _remapStaleVisualStage() {
+  let targetTab = null;
+  let focusCover = false;
+  let shouldOpenPublish = false;
+  ["mehfil_active_stage", "mehfil_studio_stage", "mehfil_nav_view"].forEach((k) => {
+    try {
+      const val = String(localStorage.getItem(k) || "").trim().toLowerCase().replace(/^#/, "");
+      if (_STALE_STAGE_KEYS.has(val)) {
+        shouldOpenPublish = true;
+        if (val.includes("cover")) focusCover = true;
+        if (val.includes("reel")) targetTab = "reel";
+        localStorage.removeItem(k);
+      }
+    } catch {}
+  });
+  const rawHash = String(window.location.hash || "").trim().toLowerCase().replace(/^#\/?/, "");
+  if (_STALE_STAGE_KEYS.has(rawHash)) {
+    shouldOpenPublish = true;
+    if (rawHash.includes("cover")) focusCover = true;
+    if (rawHash.includes("reel")) targetTab = "reel";
+    try {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    } catch {}
+  }
+  setStudioNavView();
+  if (shouldOpenPublish) {
+    setTimeout(() => {
+      window.MehfilPublishUI?.openPublishDialog?.({ focusCover, previewTab: targetTab || "post" });
+    }, 0);
+  }
+}
+
 function setStudioNavView() {
   const root = document.getElementById("studioViewRoot");
   if (root) root.dataset.navView = "studio";
   _syncHeaderNavActiveTab("studio");
 }
+window.setStudioNavView = setStudioNavView;
 
 function toggleOrTryHinglishConverter() {
   const rawEl = document.getElementById("rawInput");
@@ -3550,10 +3586,9 @@ function closeRecitationModal() {
   if (modal) {
     modal.classList.add("hidden");
   }
-  const stageVid = document.getElementById("stageReelVideo");
-  if (stageVid) {
-    try { stageVid.pause(); } catch {}
-    try { stageVid.currentTime = 0; } catch {}
+  const pubVid = document.getElementById("pubReelVideo");
+  if (pubVid && !pubVid.paused) {
+    try { pubVid.pause(); } catch {}
   }
   hideInlineVoicePlayer();
   window.__mehfilPoemOverrides = {};
@@ -3846,10 +3881,8 @@ function applyRecitationResultToOutputs({
     reelStatus.textContent = "";
     reelStatus.classList.add("hidden");
   }
-  const stageReelWrap = document.getElementById("stageReelVideoWrap");
-  const stageVideo = document.getElementById("stageReelVideo");
-  if (stageReelWrap) stageReelWrap.classList.add("hidden");
-  if (stageVideo) stageVideo.removeAttribute("src");
+  window.MehfilCoverStudio?.setRenderedReelPreview?.("", "");
+  document.dispatchEvent(new CustomEvent("mehfil:audio-ready"));
 
   const audioPlayer = document.getElementById("audioPlayer");
   _inlineVoicePlayerDismissed = isSample ? _inlineVoicePlayerDismissed : false;
@@ -5646,9 +5679,14 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1350, mode = "post",
   const textToDraw = getExportShayariText();
   const isUrdu = /[\u0600-\u06FF]/.test(textToDraw);
 
+  const useSyncedReelVisualBg = isReel && (document.getElementById("pubAlsoUseReelBgToggle")?.checked ?? true);
+  const syncedReelBmp = useSyncedReelVisualBg && window.MehfilCoverSync?.getSyncState?.()?.coverSyncMode !== "unlinked"
+    ? window.MehfilCoverStudio?.getSyncedBgBitmap?.()
+    : null;
+
   // 1. Background Fill / Procedural Texture / Custom Image
-  if (postTheme === "custom" && postCustomBgImage) {
-    const img = postCustomBgImage;
+  if ((postTheme === "custom" && postCustomBgImage) || syncedReelBmp) {
+    const img = (postTheme === "custom" && postCustomBgImage) ? postCustomBgImage : syncedReelBmp;
     const iw = img.naturalWidth || img.width;
     const ih = img.naturalHeight || img.height;
     const scale = Math.max(W / iw, H / ih);
@@ -5656,7 +5694,7 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1350, mode = "post",
     const dh = ih * scale;
     ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
 
-    if (postCustomOverlay === "parchment") {
+    if (postTheme === "custom" && postCustomOverlay === "parchment") {
       const grad = ctx.createRadialGradient(W / 2, H * 0.45, W * 0.12, W / 2, H * 0.5, Math.max(W, H) * 0.72);
       grad.addColorStop(0, "rgba(250, 246, 238, 0.78)");
       grad.addColorStop(1, "rgba(235, 223, 206, 0.90)");
@@ -5664,8 +5702,8 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1350, mode = "post",
       ctx.fillRect(0, 0, W, H);
     } else {
       const grad = ctx.createRadialGradient(W / 2, H * 0.44, W * 0.10, W / 2, H * 0.5, Math.max(W, H) * 0.74);
-      grad.addColorStop(0, "rgba(12, 9, 8, 0.50)");
-      grad.addColorStop(1, "rgba(8, 6, 5, 0.76)");
+      grad.addColorStop(0, "rgba(12, 9, 8, 0.56)");
+      grad.addColorStop(1, "rgba(8, 6, 5, 0.80)");
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, W, H);
     }
@@ -5870,15 +5908,8 @@ async function renderSocialCardCanvas(canvas, W = 1080, H = 1350, mode = "post",
 }
 
 async function renderStagePostThumbnail() {
-  const thumbCanvas = document.getElementById("stagePostThumbCanvas");
-  if (!thumbCanvas) return;
-  const offscreen = document.createElement("canvas");
-  await renderSocialCardCanvas(offscreen, 1080, 1350, "post");
-  const tCtx = thumbCanvas.getContext("2d");
-  if (tCtx) {
-    tCtx.clearRect(0, 0, thumbCanvas.width, thumbCanvas.height);
-    tCtx.drawImage(offscreen, 0, 0, thumbCanvas.width, thumbCanvas.height);
-  }
+  window.MehfilCoverStudio?.renderCoverAndGridPreviews?.();
+  window.MehfilPublishUI?.refreshPreview?.();
 }
 
 function getActiveAccentHex() {
@@ -6025,7 +6056,8 @@ async function renderIntroStoryCard1080x1920({ quality = 0.86, aspectRatio = nul
 window.renderIntroStoryCard1080x1920 = renderIntroStoryCard1080x1920;
 
 async function _ensureReelExported(ratioOverride = null) {
-  if (!currentAudioUrl) {
+  const effectiveAudioUrl = currentAudioUrl || window.__mehfilActiveAudio?.url || window.__mehfilActiveAudio?.fallbackUrl || "";
+  if (!effectiveAudioUrl) {
     throw new Error("Please recite your shayari first to export a Reel MP4.");
   }
   const activeRatio = REEL_RATIO_DIMENSIONS[ratioOverride] ? ratioOverride : getPreferredAspectRatio();
@@ -6036,8 +6068,9 @@ async function _ensureReelExported(ratioOverride = null) {
   const tlKey = activeSynthesizeTimeline ? `${activeSynthesizeTimeline.intro_end_sec}|${activeSynthesizeTimeline.poem_start_sec}` : "";
   const coverHead = (document.getElementById("pubCoverHeadline")?.value || "").trim();
   const activeUploadedBg = window.getActiveUploadedBgDataUrl?.() || postCustomBgDataUrl || "";
+  const useVisualReelBg = document.getElementById("pubAlsoUseReelBgToggle")?.checked ?? true;
   const coverRev = window.__mehfilCoverRevision || 0;
-  const cacheKey = `${activeRatio}|${currentAudioUrl}|${getExportShayariText()}|${postTheme}|${postCustomOverlay}|${poetHandle}|${includeWaveform}|${introState.enabled}|${introState.text}|${coverHead}|${tlKey}|${coverRev}|${activeUploadedBg.slice(0, 48)}`;
+  const cacheKey = `${activeRatio}|${effectiveAudioUrl}|${getExportShayariText()}|${postTheme}|${postCustomOverlay}|${poetHandle}|${includeWaveform}|${introState.enabled}|${introState.text}|${coverHead}|${tlKey}|${coverRev}|${useVisualReelBg ? 1 : 0}|${activeUploadedBg.slice(0, 48)}`;
   if (cachedReelExport.key === cacheKey && cachedReelExport.data) {
     return cachedReelExport.data;
   }
@@ -6069,7 +6102,7 @@ async function _ensureReelExported(ratioOverride = null) {
       cover_image_b64: coverImageB64,
       intro_card_b64: introCardB64 || undefined,
       timeline: activeSynthesizeTimeline || undefined,
-      audio_url: currentAudioUrl,
+      audio_url: effectiveAudioUrl,
       audio_fallback_url: currentAudioR2Url || undefined,
       accent_color: accentColor,
       include_waveform: includeWaveform,
@@ -6089,61 +6122,24 @@ async function _ensureReelExported(ratioOverride = null) {
     window.showFavToast(data.platform_compat.warnings[0], true);
   }
 
-  // Bind bright Zero-Black <video> Stage Preview immediately
-  const stageWrap = document.getElementById("stageReelVideoWrap");
-  const stageVideo = document.getElementById("stageReelVideo");
-  const stagePosterImg = document.getElementById("stageReelPosterImg");
+  // Bind bright Zero-Black <video> Preview directly inside Publish Studio
   const posterSrc = data.cover_url || data.local_cover_url || coverImageB64;
   const videoSrc = data.r2_url || data.reel_url || "";
-  if (stageWrap && videoSrc) stageWrap.classList.remove("hidden");
-  window.MehfilCoverStudio?.bindZeroBlackVideo(stageVideo, stagePosterImg, videoSrc, posterSrc);
-  window.MehfilCoverStudio?.setRenderedReelPreview(videoSrc, posterSrc);
+  window.MehfilCoverStudio?.setRenderedReelPreview?.(videoSrc, posterSrc);
 
   return data;
 }
 
-async function previewStageReelVideo() {
-  const btn = document.getElementById("previewStageReelBtn");
+async function exportAndDownloadReel(opts = {}) {
+  const shouldDownload = opts?.download !== false;
+  const reelBtn = document.getElementById("pubRenderReelBtn");
   const statusEl = document.getElementById("reelExportStatus");
-  const orig = btn ? btn.textContent : "🎬 Preview Video Reel";
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = "⏳ Rendering...";
-  }
-  if (statusEl) {
-    statusEl.textContent = "⏳ Building Story + Poem 9:16 video preview...";
-    statusEl.classList.remove("hidden");
-  }
-  try {
-    const data = await _ensureReelExported();
-    if (statusEl) {
-      statusEl.textContent = `✅ Video preview ready (${(data.file_size_bytes / 1024).toFixed(0)} KB · ${data.render_time_sec}s)`;
-    }
-    const stageVideo = document.getElementById("stageReelVideo");
-    if (stageVideo) {
-      if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("stage-video");
-      stageVideo.play().catch(() => {});
-    }
-  } catch (err) {
-    showErrorToast(err.message || "Reel preview failed.");
-    if (statusEl) statusEl.classList.add("hidden");
-  } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = orig;
-    }
-  }
-}
-window.previewStageReelVideo = previewStageReelVideo;
+  const origLabel = reelBtn ? reelBtn.textContent : "🎬 Render / Update Reel (.MP4)";
 
-async function exportAndDownloadReel() {
-  const reelBtn = document.getElementById("downloadReelBtn");
-  const reelText = document.getElementById("downloadReelText");
-  const statusEl = document.getElementById("reelExportStatus");
-  const origLabel = reelText ? reelText.textContent : "Download Reel (.MP4)";
-
-  if (reelBtn) reelBtn.disabled = true;
-  if (reelText) reelText.textContent = "Rendering 1080p Reel...";
+  if (reelBtn) {
+    reelBtn.disabled = true;
+    reelBtn.textContent = "⏳ Rendering 1080p Reel...";
+  }
   if (statusEl) {
     statusEl.textContent = "⏳ Rendering 1080×1920 Reel (.MP4)...";
     statusEl.classList.remove("hidden");
@@ -6153,49 +6149,63 @@ async function exportAndDownloadReel() {
     const data = await _ensureReelExported();
     const dlUrl = data.download_url || data.reel_url;
     const fname = data.filename || "mehfil_reel.mp4";
-    if (window.MehfilPWA && typeof window.MehfilPWA.shareOrDownloadFile === "function") {
-      await window.MehfilPWA.shareOrDownloadFile(dlUrl, fname, "video/mp4", "Mehfil Shayari Reel");
-    } else {
-      _triggerBrowserDownload(dlUrl, fname);
+    if (shouldDownload && dlUrl) {
+      if (window.MehfilPWA && typeof window.MehfilPWA.shareOrDownloadFile === "function") {
+        await window.MehfilPWA.shareOrDownloadFile(dlUrl, fname, "video/mp4", "Mehfil Shayari Reel");
+      } else {
+        _triggerBrowserDownload(dlUrl, fname);
+      }
     }
+    const kbLabel = Number.isFinite(data.file_size_bytes) ? `${(data.file_size_bytes / 1024).toFixed(0)} KB` : "";
+    const timeLabel = data.render_time_sec ? ` in ${data.render_time_sec}s` : "";
     if (statusEl) {
-      statusEl.textContent = `✅ Reel ready (${(data.file_size_bytes / 1024).toFixed(0)} KB in ${data.render_time_sec}s)`;
+      statusEl.textContent = shouldDownload
+        ? `✅ Reel downloaded (${kbLabel}${timeLabel})`
+        : `✅ Reel preview ready (${kbLabel}${timeLabel}) — click Render again to download .MP4`;
     }
-    showFavToast("🎬 1080×1920 Reel (.MP4) downloaded!", true);
+    showFavToast(shouldDownload ? "🎬 1080×1920 Reel (.MP4) downloaded!" : "🎬 Reel preview ready inside Publish Studio!", true);
+    return data;
   } catch (err) {
     showErrorToast(err.message || "Reel export failed.");
     if (statusEl) statusEl.classList.add("hidden");
+    return null;
   } finally {
-    if (reelBtn) reelBtn.disabled = false;
-    if (reelText) reelText.textContent = origLabel;
+    if (reelBtn) {
+      reelBtn.disabled = false;
+      reelBtn.textContent = origLabel;
+    }
   }
 }
+window.exportAndDownloadReel = exportAndDownloadReel;
 
 async function downloadAllSocialAssets() {
-  const allBtn = document.getElementById("downloadAllBtn");
-  const allText = document.getElementById("downloadAllText");
-  const origLabel = allText ? allText.textContent : "Download All";
+  const allBtn = document.getElementById("pubDownloadAllSlidesBtn");
+  const origLabel = allBtn ? allBtn.textContent : "📦 Download All Slides";
 
-  if (allBtn) allBtn.disabled = true;
-  if (allText) allText.textContent = "Exporting All...";
+  if (allBtn) {
+    allBtn.disabled = true;
+    allBtn.textContent = "Exporting All...";
+  }
 
   try {
     await downloadInstagramPostPng();
     await new Promise(r => setTimeout(r, 350));
 
-    const mp3Href = document.getElementById("downloadBtn")?.getAttribute("href");
+    const mp3Href = document.getElementById("pubDownloadMp3Link")?.getAttribute("href") || document.getElementById("downloadBtn")?.getAttribute("href");
     if (mp3Href && mp3Href !== "#") {
       _triggerBrowserDownload(mp3Href, "shayari_voiceover.mp3");
       await new Promise(r => setTimeout(r, 350));
     }
 
-    await exportAndDownloadReel();
+    await exportAndDownloadReel({ download: true });
     showFavToast("📦 All assets (Reel MP4 + IG Post PNG + Master MP3) downloaded!", true);
   } catch (err) {
     showErrorToast(err.message || "Batch export interrupted.");
   } finally {
-    if (allBtn) allBtn.disabled = false;
-    if (allText) allText.textContent = origLabel;
+    if (allBtn) {
+      allBtn.disabled = false;
+      allBtn.textContent = origLabel;
+    }
   }
 }
 

@@ -43,6 +43,11 @@
   let coverHeadlineManual = false;
   let showSafeZoneOverlay = true;
   let showIgUiOverlay = false;
+  let _lastPublishTriggerEl = null;
+  let activePreviewTab = "post"; // "post" | "reel" (used on viewports < 900px)
+  let activePreviewSlideIdx = 0;
+  let hasRenderedReelVideo = false;
+  let lastRenderedReelCoverSig = "";
   let currentSeoPack = null;
   let currentYtTags = [];
   let lastSeoPoem = "";
@@ -972,6 +977,240 @@
     }
   }
 
+  function _supportsNativeShare() {
+    return typeof navigator !== "undefined" && typeof navigator.share === "function";
+  }
+
+  function _formatDurationClock(sec) {
+    if (!Number.isFinite(sec) || sec <= 0) return "";
+    const total = Math.round(sec);
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return `${m}:${String(s).padStart(2, "0")}`;
+  }
+
+  function getCurrentCoverSignature() {
+    const ratio = getSelectedAspectRatio();
+    const head = ($("pubCoverHeadline")?.value || "").trim();
+    const sub = ($("pubCoverSubtitle")?.value || "").trim();
+    const wm = $("pubCoverWatermarkToggle")?.checked ?? true ? 1 : 0;
+    const useReelBg = $("pubAlsoUseReelBgToggle")?.checked ?? true ? 1 : 0;
+    return [
+      syncedCoverPayload?.updatedAt || 0,
+      syncedCoverPayload?.overlayMode || "",
+      syncedCoverPayload?.coverSlideIndex ?? 0,
+      coverSyncMode,
+      coverMode,
+      ratio,
+      head,
+      sub,
+      wm,
+      useReelBg,
+      customBgDataUrl ? customBgDataUrl.length : 0,
+      customCoverDataUrl ? customCoverDataUrl.length : 0,
+      window.postTheme || "parchment",
+    ].join("|");
+  }
+
+  function syncAudioReadinessUi() {
+    const audioUrl = getActiveAudioUrl();
+    const hasAudio = Boolean(audioUrl);
+    const audioEl = $("audioPlayer") || $("mainVerseAudioPlayer");
+    const durStr = hasAudio ? _formatDurationClock(audioEl?.duration) : "";
+
+    const bar = $("pubAudioReadinessBar");
+    if (bar) bar.classList.toggle("is-ready", hasAudio);
+
+    const statusBadge = $("pubAudioStatusBadge");
+    if (statusBadge) {
+      statusBadge.textContent = hasAudio
+        ? (durStr ? `Audio Ready · ${durStr}` : "Audio Ready")
+        : "No audio yet — Visual Post PNG is ready";
+    }
+
+    const goBtn = $("pubGoToVoiceStageBtn");
+    if (goBtn) {
+      goBtn.hidden = hasAudio;
+      goBtn.classList.toggle("hidden", hasAudio);
+    }
+
+    const mp3Link = $("pubDownloadMp3Link");
+    if (mp3Link) {
+      if (hasAudio) {
+        mp3Link.setAttribute("href", audioUrl);
+        mp3Link.removeAttribute("aria-disabled");
+        mp3Link.classList.remove("opacity-50");
+      } else {
+        mp3Link.setAttribute("href", "#");
+        mp3Link.setAttribute("aria-disabled", "true");
+        mp3Link.classList.add("opacity-50");
+      }
+    }
+  }
+
+  function setPreviewTab(tab) {
+    const next = tab === "reel" ? "reel" : "post";
+    activePreviewTab = next;
+    const grid = $("pubPreviewGrid");
+    if (grid) grid.setAttribute("data-mobile-tab", next);
+
+    const postPane = $("pubPostCoverPreviewPane");
+    const reelPane = $("pubReelPreviewPane");
+    if (postPane) postPane.classList.toggle("is-tab-hidden", next !== "post");
+    if (reelPane) reelPane.classList.toggle("is-tab-hidden", next !== "reel");
+
+    const postBtn = $("pubTabPostCoverBtn");
+    const reelBtn = $("pubTabReelBtn");
+    if (postBtn) {
+      const active = next === "post";
+      postBtn.setAttribute("aria-selected", active ? "true" : "false");
+      postBtn.classList.toggle("is-active", active);
+    }
+    if (reelBtn) {
+      const active = next === "reel";
+      reelBtn.setAttribute("aria-selected", active ? "true" : "false");
+      reelBtn.classList.toggle("is-active", active);
+    }
+
+    if (next !== "reel") {
+      const pubVid = $("pubReelVideo");
+      if (pubVid && !pubVid.paused) {
+        try { pubVid.pause(); } catch {}
+      }
+    }
+  }
+
+  function syncReelStaleState() {
+    const staleEl = $("pubReelStaleBadge");
+    const currentSig = getCurrentCoverSignature();
+    const isStale = Boolean(hasRenderedReelVideo && lastRenderedReelCoverSig && lastRenderedReelCoverSig !== currentSig);
+    if (staleEl) {
+      staleEl.hidden = !isStale;
+      staleEl.classList.toggle("hidden", !isStale);
+    }
+    const reelDot = $("pubTabReelDot");
+    if (reelDot) reelDot.classList.toggle("is-ready", Boolean(hasRenderedReelVideo));
+  }
+
+  function syncPostCoverPreviewPane() {
+    const postData = window.MehfilInstaCard?.getAttachedPostSlides?.() || {
+      readyCount: 0,
+      totalSlides: 1,
+      aspectRatio: getSelectedAspectRatio(),
+      coverSlideIndex: 0,
+      slides: [],
+    };
+    const slides = Array.isArray(postData.slides) ? postData.slides : [];
+    if (activePreviewSlideIdx >= slides.length) activePreviewSlideIdx = 0;
+
+    const hasAttached = slides.length > 0;
+    const showVisualCard = hasAttached && coverSyncMode === "visualCard";
+
+    const img = $("pubAttachedPreviewImg");
+    const safeWrap = $("pubSafePreviewWrap");
+    const emptyState = $("pubPostEmptyState");
+    const carouselNav = $("pubCarouselNav");
+    const slideCounter = $("pubSlideCounter");
+    const coverPinnedBadge = $("pubCoverPinnedBadge");
+    const editBtn = $("pubAttachedEditBtn");
+    const clearBtn = $("pubAttachedClearBtn");
+    const sourceBadge = $("pubPreviewSourceBadge");
+    const resBadge = $("pubPreviewResolutionBadge");
+    const postDot = $("pubTabPostDot");
+
+    const activeRatio = getSelectedAspectRatio();
+    const [ratioW, ratioH] = RATIO_DIMENSIONS[activeRatio] || [1080, 1920];
+
+    if (showVisualCard) {
+      const cur = slides[activePreviewSlideIdx] || slides[0];
+      if (img && cur?.objectUrl) {
+        img.src = cur.objectUrl;
+        img.width = cur.width || ratioW;
+        img.height = cur.height || ratioH;
+        img.hidden = false;
+        img.classList.remove("hidden");
+      }
+      if (safeWrap) {
+        safeWrap.hidden = true;
+        safeWrap.classList.add("hidden");
+      }
+      if (emptyState) {
+        emptyState.hidden = true;
+        emptyState.classList.add("hidden");
+      }
+      if (editBtn) editBtn.textContent = "🎨 Edit / Change Visual";
+      if (clearBtn) {
+        clearBtn.hidden = false;
+        clearBtn.classList.remove("hidden");
+      }
+      if (sourceBadge) {
+        const modeTag = cur.overlayMode === "asIs" ? " · As-Is" : "";
+        sourceBadge.textContent = `${cur.sourceLabel || "Visual Post"}${modeTag}`;
+      }
+      if (resBadge) {
+        resBadge.textContent = `${cur.width || ratioW}×${cur.height || ratioH}`;
+      }
+      if (carouselNav) {
+        const multi = slides.length > 1;
+        carouselNav.hidden = !multi;
+        carouselNav.classList.toggle("hidden", !multi);
+        if (multi) {
+          if (slideCounter) slideCounter.textContent = `Slide ${activePreviewSlideIdx + 1} / ${slides.length}`;
+          if (coverPinnedBadge) {
+            const pinnedIdx = Number(postData.coverSlideIndex) || 0;
+            coverPinnedBadge.textContent = `Cover Frame 0: Slide ${pinnedIdx + 1}`;
+          }
+        }
+      }
+    } else {
+      if (img) {
+        img.removeAttribute("src");
+        img.hidden = true;
+        img.classList.add("hidden");
+      }
+      if (safeWrap) {
+        safeWrap.hidden = false;
+        safeWrap.classList.remove("hidden");
+      }
+      if (emptyState) {
+        emptyState.hidden = hasAttached;
+        emptyState.classList.toggle("hidden", hasAttached);
+      }
+      if (editBtn) editBtn.textContent = hasAttached ? "🎨 Edit / Change Visual" : "🎨 Create Visual Post";
+      if (clearBtn) {
+        clearBtn.hidden = !hasAttached;
+        clearBtn.classList.toggle("hidden", !hasAttached);
+      }
+      if (carouselNav) {
+        carouselNav.hidden = true;
+        carouselNav.classList.add("hidden");
+      }
+      if (sourceBadge) {
+        if (coverMode === "custom") sourceBadge.textContent = "Manual Cover";
+        else if (hasAttached && coverSyncMode === "bgArt") sourceBadge.textContent = "Bg Art + Cover Text";
+        else sourceBadge.textContent = "Cover Default";
+      }
+      if (resBadge) resBadge.textContent = `${ratioW}×${ratioH}`;
+    }
+
+    if (postDot) postDot.classList.toggle("is-ready", hasAttached);
+
+    const allSlidesBtn = $("pubDownloadAllSlidesBtn");
+    if (allSlidesBtn) {
+      const showAll = slides.length > 1;
+      allSlidesBtn.hidden = !showAll;
+      allSlidesBtn.classList.toggle("hidden", !showAll);
+      allSlidesBtn.textContent = `📦 Download All Slides (${slides.length})`;
+    }
+
+    const shareBtn = $("pubShareBtn");
+    if (shareBtn) {
+      const showShare = _supportsNativeShare() && hasAttached;
+      shareBtn.hidden = !showShare;
+      shareBtn.classList.toggle("hidden", !showShare);
+    }
+  }
+
   function prefillFromPoem() {
     const poem = getActivePoemText();
     const captionEl = $("pubCaption");
@@ -988,8 +1227,6 @@
       ytTitleEl.value = `${trimmed}${suffix}`;
       updateYtTitleCount();
     }
-    const audioHint = $("pubAudioHint");
-    if (audioHint) audioHint.classList.toggle("hidden", Boolean(getActiveAudioUrl()));
 
     const headEl = $("pubCoverHeadline");
     if (headEl && !coverHeadlineManual && !headEl.value.trim() && poem) {
@@ -997,6 +1234,8 @@
       const words = firstLine.trim().split(/\s+/).slice(0, 4).join(" ").replace(/[,।.?!]+$/, "");
       if (words) headEl.value = words.slice(0, 44);
     }
+    syncAudioReadinessUi();
+    syncPostCoverPreviewPane();
     renderCoverAndGridPreviews();
   }
 
@@ -1049,7 +1288,7 @@
       btn.classList.toggle("is-active", act);
       btn.setAttribute("aria-pressed", act ? "true" : "false");
     });
-    const stage = $("pubSafePreviewCanvas")?.closest(".cover-preview-stage");
+    const stage = $("pubSafePreviewWrap") || $("pubSafePreviewCanvas")?.closest(".cover-preview-stage");
     if (stage) stage.setAttribute("data-ratio", clean);
     const canvas = $("pubSafePreviewCanvas");
     if (canvas) {
@@ -1057,6 +1296,24 @@
       else if (clean === "3:4") { canvas.width = 360; canvas.height = 480; }
       else if (clean === "1:1") { canvas.width = 360; canvas.height = 360; }
       else { canvas.width = 360; canvas.height = 640; }
+    }
+    const reelShell = $("pubReelMediaShell");
+    if (reelShell) reelShell.setAttribute("data-ratio", clean);
+    const reelFrameCanvas = $("pubReelFrame0Canvas");
+    if (reelFrameCanvas && canvas) {
+      reelFrameCanvas.width = canvas.width;
+      reelFrameCanvas.height = canvas.height;
+    }
+    const vidDims = clean === "16:9" ? [384, 216] : (clean === "3:4" ? [270, 360] : (clean === "1:1" ? [320, 320] : [270, 480]));
+    const reelVid = $("pubReelVideo");
+    if (reelVid) {
+      reelVid.width = vidDims[0];
+      reelVid.height = vidDims[1];
+    }
+    const reelOv = $("pubReelPosterOverlay");
+    if (reelOv) {
+      reelOv.width = vidDims[0];
+      reelOv.height = vidDims[1];
     }
   }
 
@@ -1501,6 +1758,7 @@
 
     const rawHeadline = ($("pubCoverHeadline")?.value || "").trim()
       || (getActivePoemText().split(/\r?\n/).find((l) => l.trim()) || "ख़ामोशी का सच").trim().split(/\s+/).slice(0, 4).join(" ");
+    const rawSubtitle = ($("pubCoverSubtitle")?.value || "").trim();
     const isUrduHead = /[\u0600-\u06FF]/.test(rawHeadline);
     ctx.direction = isUrduHead ? "rtl" : "ltr";
     const headSize = isLandscape
@@ -1509,7 +1767,7 @@
     ctx.font = `900 ${headSize}px "Noto Serif Devanagari", "Playfair Display", "Inter", "Noto Nastaliq Urdu", Georgia, serif`;
     const headLines = _wrapTextBlock(ctx, rawHeadline, maxSafeW, 4);
     const lineH = Math.round(headSize * 1.38);
-    const totalH = headLines.length * lineH;
+    const totalH = headLines.length * lineH + (rawSubtitle ? 44 : 0);
     let yCursor = Math.max(safeTop + 145, Math.min(safeBot - totalH - 40, (safeTop + safeBot) / 2 - totalH / 2 + lineH / 2));
 
     ctx.lineJoin = "round";
@@ -1528,6 +1786,14 @@
         ctx.fillText(line, safeCenterX + 0.7, yCursor, maxSafeW);
       }
       yCursor += lineH;
+    }
+
+    if (rawSubtitle && yCursor <= safeBot - 48) {
+      ctx.direction = /[\u0600-\u06FF]/.test(rawSubtitle) ? "rtl" : "ltr";
+      ctx.font = '600 28px "Noto Serif Devanagari", Georgia, serif';
+      ctx.shadowBlur = hasDarkBg ? 10 : 4;
+      ctx.fillStyle = hasDarkBg ? "#FDE68A" : "#6D260C";
+      ctx.fillText(rawSubtitle, safeCenterX, yCursor + 8, maxSafeW);
     }
 
     const showWm = ($("pubCoverWatermarkToggle")?.checked ?? true) && stampSignature;
@@ -1652,6 +1918,7 @@
     _syncCoverBridgeUi();
     const previewCanvas = $("pubSafePreviewCanvas");
     const gridCanvas = $("pubGridThumbCanvas");
+    const reelFrameCanvas = $("pubReelFrame0Canvas");
     const offscreen = document.createElement("canvas");
     await _renderCoverToCanvas(offscreen, activeRatio, {});
     if (seq !== coverRenderSeq) return "";
@@ -1661,6 +1928,13 @@
       if (pCtx) {
         pCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
         pCtx.drawImage(offscreen, 0, 0, previewCanvas.width, previewCanvas.height);
+      }
+    }
+    if (reelFrameCanvas) {
+      const rCtx = reelFrameCanvas.getContext("2d");
+      if (rCtx) {
+        rCtx.clearRect(0, 0, reelFrameCanvas.width, reelFrameCanvas.height);
+        rCtx.drawImage(offscreen, 0, 0, reelFrameCanvas.width, reelFrameCanvas.height);
       }
     }
     if (gridCanvas) {
@@ -1674,7 +1948,15 @@
         gCtx.drawImage(offscreen, (iw - cropW) / 2, (ih - cropH) / 2, cropW, cropH, 0, 0, gridCanvas.width, gridCanvas.height);
       }
     }
-    return offscreen.toDataURL("image/jpeg", 0.88);
+    const coverDataUrl = offscreen.toDataURL("image/jpeg", 0.88);
+    const reelVid = $("pubReelVideo");
+    if (reelVid && reelVid.getAttribute("src")) {
+      reelVid.setAttribute("poster", coverDataUrl);
+    }
+    syncPostCoverPreviewPane();
+    syncReelStaleState();
+    syncAudioReadinessUi();
+    return coverDataUrl;
   }
 
   function applyVisualCoverSyncPayload(payload, { forceResync = false } = {}) {
@@ -1709,13 +1991,29 @@
     if (!videoEl) return;
     if (coverPosterUrl) {
       videoEl.setAttribute("poster", coverPosterUrl);
-      if (overlayImgEl) overlayImgEl.src = coverPosterUrl;
+    } else {
+      videoEl.removeAttribute("poster");
+    }
+    if (overlayImgEl) {
+      if (coverPosterUrl && videoUrl) {
+        overlayImgEl.src = coverPosterUrl;
+        overlayImgEl.hidden = false;
+        overlayImgEl.classList.remove("hidden");
+      } else {
+        overlayImgEl.removeAttribute("src");
+        overlayImgEl.hidden = true;
+        overlayImgEl.classList.add("hidden");
+      }
     }
     videoEl.setAttribute("playsinline", "");
     videoEl.setAttribute("preload", "metadata");
     if (!videoEl.dataset.zeroBlackBound) {
       videoEl.dataset.zeroBlackBound = "true";
-      const showOverlay = () => overlayImgEl?.classList.remove("is-hidden");
+      const showOverlay = () => {
+        if (overlayImgEl && overlayImgEl.getAttribute("src") && videoEl.getAttribute("src")) {
+          overlayImgEl.classList.remove("is-hidden");
+        }
+      };
       const hideOverlay = () => {
         if (videoEl.getAttribute("src")) overlayImgEl?.classList.add("is-hidden");
       };
@@ -1727,10 +2025,15 @@
     }
     if (videoUrl) {
       videoEl.src = videoUrl;
+      videoEl.hidden = false;
+      videoEl.classList.remove("hidden");
       overlayImgEl?.classList.remove("is-hidden");
     } else {
+      try { videoEl.pause(); } catch {}
       videoEl.removeAttribute("src");
-      overlayImgEl?.classList.remove("is-hidden");
+      videoEl.hidden = true;
+      videoEl.classList.add("hidden");
+      overlayImgEl?.classList.add("is-hidden");
     }
   }
 
@@ -1739,6 +2042,7 @@
     renderCoverAndGridPreviews,
     bindZeroBlackVideo,
     ensureFrameZeroReady,
+    getSyncedBgBitmap: () => syncedCoverBitmap,
     setAutoHeadlineFromStory: (headline) => {
       const headEl = $("pubCoverHeadline");
       if (headEl && headline && !coverHeadlineManual) {
@@ -1747,12 +2051,24 @@
       }
     },
     setRenderedReelPreview: (videoUrl, coverUrl) => {
-      const cont = $("pubReelVideoContainer");
+      const frame0Canvas = $("pubReelFrame0Canvas");
       const vid = $("pubReelVideo");
       const ov = $("pubReelPosterOverlay");
-      if (cont && videoUrl) cont.classList.remove("hidden");
+      const hint = $("pubReelHintNote");
+      hasRenderedReelVideo = Boolean(videoUrl);
+      lastRenderedReelCoverSig = hasRenderedReelVideo ? getCurrentCoverSignature() : "";
+      if (frame0Canvas) {
+        frame0Canvas.hidden = hasRenderedReelVideo;
+        frame0Canvas.classList.toggle("hidden", hasRenderedReelVideo);
+      }
+      if (hint) {
+        hint.textContent = hasRenderedReelVideo
+          ? "Zero-Black Frame 0 synced · Click Play to preview or click Render again to download .MP4"
+          : "Live synced Cover Frame 0 preview. Render MP4 when your recitation audio is ready.";
+      }
       bindZeroBlackVideo(vid, ov, videoUrl, coverUrl);
-    }
+      syncReelStaleState();
+    },
   };
 
   window.MehfilCoverSync = {
@@ -2111,20 +2427,46 @@
     }
   }
 
+  function _stopPublishMedia({ returnFocus = false } = {}) {
+    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
+    const pubVid = $("pubReelVideo");
+    if (pubVid) {
+      try { pubVid.pause(); } catch {}
+    }
+    if (returnFocus && _lastPublishTriggerEl && document.contains(_lastPublishTriggerEl)) {
+      const instaOpen = Boolean($("instaCardModal")?.open);
+      if (!instaOpen) {
+        try { _lastPublishTriggerEl.focus({ preventScroll: true }); } catch {}
+      }
+    }
+  }
+
   function openPublishDialog(opts = {}) {
     const dlg = $("publishDialog");
     if (!dlg) return;
+    if (!dlg.open) {
+      const activeBefore = document.activeElement;
+      _lastPublishTriggerEl = opts?.triggerEl || (activeBefore && activeBefore !== document.body ? activeBefore : null);
+    }
     loadSavedTop3Handles();
     loadCreatorBrandingLocal();
     prefillFromPoem();
-    if (typeof dlg.showModal === "function") dlg.showModal();
-    else dlg.setAttribute("open", "");
+    setPreviewTab(opts?.previewTab === "reel" ? "reel" : "post");
+    if (typeof dlg.showModal === "function" && !dlg.open) {
+      dlg.showModal();
+    } else if (!dlg.open) {
+      dlg.setAttribute("open", "");
+    }
     refreshAuthStatus();
     loadSeoLearningProfile();
     const poem = getActivePoemText();
     if (poem && poem !== lastSeoPoem) {
       generateViralSeo({ preserveManual: false, silent: true });
     }
+    void (async () => {
+      await window.MehfilInstaCard?.syncPoemEditsIfNeeded?.({ reRenderIfAttached: true });
+      await renderCoverAndGridPreviews();
+    })();
     if (opts?.focusCover) {
       setTimeout(() => {
         $("pubCoverStudio")?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -2134,25 +2476,69 @@
 
   window.MehfilPublishUI = {
     openPublishDialog,
+    setPreviewTab,
+    refreshPreview: () => {
+      prefillFromPoem();
+      return renderCoverAndGridPreviews();
+    },
   };
 
-  function _stopPublishMedia() {
-    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
-    const pubVid = $("pubReelVideo");
-    if (pubVid) {
-      try { pubVid.pause(); } catch {}
-      try { pubVid.currentTime = 0; } catch {}
-    }
-  }
-
   function bindEvents() {
-    $("headerPublishBtn")?.addEventListener("click", openPublishDialog);
-    $("masterPublishBtn")?.addEventListener("click", openPublishDialog);
+    const pubDlg = $("publishDialog");
+    if (pubDlg && typeof window.attachDialogBehavior === "function") {
+      window.attachDialogBehavior(pubDlg);
+    }
+    $("headerPublishBtn")?.addEventListener("click", (e) => openPublishDialog({ triggerEl: e.currentTarget }));
+    $("masterPublishBtn")?.addEventListener("click", (e) => openPublishDialog({ triggerEl: e.currentTarget }));
     $("publishCloseBtn")?.addEventListener("click", () => {
-      _stopPublishMedia();
+      _stopPublishMedia({ returnFocus: true });
       $("publishDialog")?.close();
     });
-    $("publishDialog")?.addEventListener("close", _stopPublishMedia);
+    pubDlg?.addEventListener("close", () => {
+      _stopPublishMedia({ returnFocus: true });
+    });
+
+    [$("pubTabPostCoverBtn"), $("pubTabReelBtn")].forEach((tabBtn) => {
+      tabBtn?.addEventListener("click", () => {
+        setPreviewTab(tabBtn.getAttribute("data-preview-tab") || "post");
+      });
+      tabBtn?.addEventListener("keydown", (ev) => {
+        if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") {
+          ev.preventDefault();
+          const nextTab = activePreviewTab === "post" ? "reel" : "post";
+          setPreviewTab(nextTab);
+          (nextTab === "reel" ? $("pubTabReelBtn") : $("pubTabPostCoverBtn"))?.focus();
+        }
+      });
+    });
+
+    $("pubAttachedEditBtn")?.addEventListener("click", (e) => {
+      window.MehfilInstaCard?.openModal?.({ triggerEl: e.currentTarget });
+    });
+    $("pubAttachedClearBtn")?.addEventListener("click", async () => {
+      activePreviewSlideIdx = 0;
+      await window.MehfilInstaCard?.clearDraft?.();
+      await renderCoverAndGridPreviews();
+    });
+    $("pubSlidePrevBtn")?.addEventListener("click", () => {
+      const slides = window.MehfilInstaCard?.getAttachedPostSlides?.()?.slides || [];
+      if (slides.length <= 1) return;
+      activePreviewSlideIdx = (activePreviewSlideIdx - 1 + slides.length) % slides.length;
+      syncPostCoverPreviewPane();
+    });
+    $("pubSlideNextBtn")?.addEventListener("click", () => {
+      const slides = window.MehfilInstaCard?.getAttachedPostSlides?.()?.slides || [];
+      if (slides.length <= 1) return;
+      activePreviewSlideIdx = (activePreviewSlideIdx + 1) % slides.length;
+      syncPostCoverPreviewPane();
+    });
+
+    window.addEventListener("mehfil:post-asset-updated", () => {
+      syncPostCoverPreviewPane();
+      syncReelStaleState();
+      syncAudioReadinessUi();
+    });
+    document.addEventListener("mehfil:audio-ready", syncAudioReadinessUi);
     document.querySelectorAll("#pubAspectRatioGroup .pub-ratio-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const r = btn.getAttribute("data-ratio") || "9:16";
@@ -2202,12 +2588,120 @@
     $("pubAddWebsiteBtn")?.addEventListener("click", addWebsiteRow);
     loadCreatorBrandingLocal();
 
-    $("pubDownloadCardBtn")?.addEventListener("click", async () => {
-      const url = await renderBrightCardFrame916();
+    $("pubCopyCaptionBtn")?.addEventListener("click", async () => {
+      const capEl = $("pubCaption");
+      const btn = $("pubCopyCaptionBtn");
+      const txt = String(capEl?.value || "").trim();
+      if (!txt) return;
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          await navigator.clipboard.writeText(txt);
+        } else if (capEl) {
+          capEl.select();
+          document.execCommand("copy");
+        }
+        if (btn) {
+          const orig = btn.textContent;
+          btn.textContent = "✓ Copied!";
+          setTimeout(() => { btn.textContent = orig || "📋 Copy Caption"; }, 1600);
+        }
+      } catch {}
+    });
+
+    $("pubGoToVoiceStageBtn")?.addEventListener("click", () => {
+      _stopPublishMedia({ returnFocus: false });
+      $("publishDialog")?.close();
+      if (typeof window.setStudioNavView === "function") {
+        window.setStudioNavView("studio");
+      }
+      const focusTarget = $("generateBtn") || $("sampleBtn") || $("rawInput");
+      try { focusTarget?.focus(); } catch {}
+    });
+
+    $("pubDownloadPostPngBtn")?.addEventListener("click", async () => {
+      const attached = window.MehfilInstaCard?.getAttachedPostSlides?.();
+      if (attached && attached.readyCount > 0 && coverSyncMode === "visualCard") {
+        window.MehfilInstaCard?.setActiveSlideIndex?.(activePreviewSlideIdx);
+        await window.MehfilInstaCard.downloadCurrentPng({ transparent: false });
+        return;
+      }
+      const canvas = document.createElement("canvas");
+      await _renderCoverToCanvas(canvas, getSelectedAspectRatio(), {});
+      const pngUrl = canvas.toDataURL("image/png");
       const a = document.createElement("a");
-      a.href = url;
-      a.download = "mehfil_9x16_card.jpg";
+      a.href = pngUrl;
+      a.download = "mehfil_visual_post.png";
       a.click();
+    });
+
+    $("pubDownloadAllSlidesBtn")?.addEventListener("click", () => {
+      void window.MehfilInstaCard?.downloadAllSlidesPng?.();
+    });
+
+    $("pubRenderReelBtn")?.addEventListener("click", async () => {
+      setPreviewTab("reel");
+      if (!getActiveAudioUrl()) {
+        const statusEl = $("reelExportStatus");
+        if (statusEl) {
+          statusEl.textContent = "Recite your poem on the Voice stage first to render a Reel video.";
+          statusEl.classList.remove("hidden");
+        }
+        if (typeof window.showErrorToast === "function") {
+          window.showErrorToast("No audio yet — recite your poem first to render a Reel MP4.");
+        }
+        $("pubGoToVoiceStageBtn")?.focus();
+        return;
+      }
+      const isUpToDate = hasRenderedReelVideo && lastRenderedReelCoverSig === getCurrentCoverSignature();
+      if (typeof window.exportAndDownloadReel === "function") {
+        const res = await window.exportAndDownloadReel({ download: isUpToDate });
+        if (res && window.innerWidth < 900) {
+          $("pubUnifiedPreviewSection")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      }
+    });
+
+    $("pubDownloadMp3Link")?.addEventListener("click", (ev) => {
+      const audioUrl = getActiveAudioUrl();
+      if (!audioUrl) {
+        ev.preventDefault();
+        if (typeof window.showErrorToast === "function") {
+          window.showErrorToast("No recitation audio yet — generate voice first.");
+        }
+        $("pubGoToVoiceStageBtn")?.focus();
+      } else {
+        $("pubDownloadMp3Link")?.setAttribute("href", audioUrl);
+      }
+    });
+
+    $("pubShareBtn")?.addEventListener("click", async () => {
+      const slides = window.MehfilInstaCard?.getAttachedPostSlides?.()?.slides || [];
+      const cur = slides[activePreviewSlideIdx] || slides[0];
+      if (!cur?.pngBlob || !_supportsNativeShare()) return;
+      try {
+        const file = new File([cur.pngBlob], `mehfil_slide_${activePreviewSlideIdx + 1}.png`, { type: "image/png" });
+        if (typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title: "Mehfil Voice Studio",
+            text: String($("pubCaption")?.value || "").trim(),
+          });
+        } else {
+          await navigator.share({
+            title: "Mehfil Voice Studio",
+            text: String($("pubCaption")?.value || "").trim(),
+          });
+        }
+      } catch {}
+    });
+
+    $("pubAlsoUseReelBgToggle")?.addEventListener("change", (ev) => {
+      window.__mehfilUseVisualAsReelBg = Boolean(ev.target?.checked);
+      syncReelStaleState();
+    });
+
+    $("pubCoverSubtitle")?.addEventListener("input", () => {
+      renderCoverAndGridPreviews();
     });
 
     $("pubCardBgInput")?.addEventListener("change", async (ev) => {
