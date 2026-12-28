@@ -6036,7 +6036,8 @@ async function _ensureReelExported(ratioOverride = null) {
   const tlKey = activeSynthesizeTimeline ? `${activeSynthesizeTimeline.intro_end_sec}|${activeSynthesizeTimeline.poem_start_sec}` : "";
   const coverHead = (document.getElementById("pubCoverHeadline")?.value || "").trim();
   const activeUploadedBg = window.getActiveUploadedBgDataUrl?.() || postCustomBgDataUrl || "";
-  const cacheKey = `${activeRatio}|${currentAudioUrl}|${getExportShayariText()}|${postTheme}|${postCustomOverlay}|${poetHandle}|${includeWaveform}|${introState.enabled}|${introState.text}|${coverHead}|${tlKey}|${activeUploadedBg.slice(0, 48)}`;
+  const coverRev = window.__mehfilCoverRevision || 0;
+  const cacheKey = `${activeRatio}|${currentAudioUrl}|${getExportShayariText()}|${postTheme}|${postCustomOverlay}|${poetHandle}|${includeWaveform}|${introState.enabled}|${introState.text}|${coverHead}|${tlKey}|${coverRev}|${activeUploadedBg.slice(0, 48)}`;
   if (cachedReelExport.key === cacheKey && cachedReelExport.data) {
     return cachedReelExport.data;
   }
@@ -6045,9 +6046,17 @@ async function _ensureReelExported(ratioOverride = null) {
   await renderSocialCardCanvas(offscreen, W, H, "reel", { stampSignature: false });
   const frameDataUrl = offscreen.toDataURL("image/jpeg", 0.86);
 
-  const coverImageB64 = window.MehfilCoverStudio?.renderCoverCard1080x1920
-    ? await window.MehfilCoverStudio.renderCoverCard1080x1920(activeRatio, { stampSignature: false })
-    : frameDataUrl;
+  let coverImageB64 = frameDataUrl;
+  if (window.MehfilCoverSync && typeof window.MehfilCoverSync.ensureFrameZeroReady === "function") {
+    const f0Res = await window.MehfilCoverSync.ensureFrameZeroReady(null, {
+      ratio: activeRatio,
+      stampSignature: false,
+      holdFrames: false,
+    });
+    coverImageB64 = f0Res?.dataUrl || frameDataUrl;
+  } else if (window.MehfilCoverStudio?.renderCoverCard1080x1920) {
+    coverImageB64 = await window.MehfilCoverStudio.renderCoverCard1080x1920(activeRatio, { stampSignature: false });
+  }
   const introCardB64 = introState.enabled ? await renderIntroStoryCard1080x1920({ quality: 0.86, aspectRatio: activeRatio }) : "";
   const activePenName = (document.getElementById("pubCoverWatermarkToggle")?.checked ?? true) ? poetHandle.trim() : "";
 

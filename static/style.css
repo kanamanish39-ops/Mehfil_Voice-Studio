@@ -4740,17 +4740,101 @@ header [hidden],
   color: #b91c1c;
 }
 
+.insta-cover-sync-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.pub-cover-sync-bar {
+  padding: 0.55rem 0.65rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border-control);
+  background: var(--surface-panel-opaque);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.pub-cover-sync-pill {
+  font-family: var(--font-ui);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--studio-muted);
+}
+
+.pub-cover-sync-pill.is-active {
+  color: var(--studio-accent);
+  font-weight: 700;
+}
+
+.pub-cover-resync-btn {
+  min-height: 44px;
+  padding: 0.25rem 0.65rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--studio-accent);
+  background: var(--accent-tint-bg);
+  color: var(--studio-text);
+  font-family: var(--font-ui);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pub-cover-sync-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.25rem;
+  padding: 0.2rem;
+  border-radius: 0.65rem;
+  background: var(--surface-segmented);
+  border: 1px solid var(--border-hairline);
+}
+
+.pub-cover-sync-btn {
+  min-height: 44px;
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.5rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--studio-muted);
+  font-family: var(--font-ui);
+  font-size: 0.73rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+}
+
+.pub-cover-sync-btn.is-active {
+  background: var(--accent-solid);
+  color: var(--accent-contrast);
+}
+
+.pub-cover-sync-btn:focus-visible,
+.pub-cover-resync-btn:focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 2px;
+}
+
 #instaCardCloseBtn,
 #instaClearPhotoBtn,
-#instaClearTemplateImportBtn {
+#instaClearTemplateImportBtn,
+#instaJumpCoverStudioBtn {
   min-height: 44px;
   min-width: 44px;
 }
 
-@media (max-width: 639px) {
+@media (max-width: 767px) {
   .insta-mode-tabs,
-  .insta-mode-tabs-3 {
+  .insta-mode-tabs-3,
+  .pub-cover-sync-group {
     grid-template-columns: 1fr;
+  }
+  .pub-cover-sync-btn,
+  .pub-cover-resync-btn {
+    min-height: 44px;
   }
   .insta-segmented {
     width: 100%;

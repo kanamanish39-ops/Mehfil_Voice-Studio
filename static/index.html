@@ -36,7 +36,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=28.0">
+  <link rel="stylesheet" href="/static/style.css?v=28.1">
 </head>
 <body data-engine-mode="manual" class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -1240,6 +1240,19 @@
             </div>
           </div>
 
+          <!-- Auto-Synced Visual Post Bridge Bar -->
+          <div id="pubCoverSyncBar" class="pub-cover-sync-bar">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span id="pubVisualSyncPill" class="pub-cover-sync-pill">No Visual Post attached — using Cover default</span>
+              <button type="button" id="pubCoverResyncBtn" class="hidden pub-cover-resync-btn">↻ Re-sync from Visual Post</button>
+            </div>
+            <div id="pubCoverSyncModeGroup" role="radiogroup" aria-label="Cover Page Sync Mode" class="pub-cover-sync-group">
+              <button type="button" role="radio" id="pubCoverSyncVisualCardBtn" data-sync-mode="visualCard" aria-checked="true" class="pub-cover-sync-btn is-active">Visual Post Card</button>
+              <button type="button" role="radio" id="pubCoverSyncBgArtBtn" data-sync-mode="bgArt" aria-checked="false" class="pub-cover-sync-btn">Bg Art + Cover Text</button>
+              <button type="button" role="radio" id="pubCoverSyncUnlinkedBtn" data-sync-mode="unlinked" aria-checked="false" class="pub-cover-sync-btn">Unlink</button>
+            </div>
+          </div>
+
           <div class="flex items-center justify-between gap-2 flex-wrap text-[10px] font-mono">
             <div class="flex items-center gap-1 flex-wrap" role="group" aria-label="Card Background Preset">
               <button type="button" id="bgPreset-parchment" onclick="setPostBackgroundTheme('parchment')" aria-pressed="true" class="post-bg-swatch is-active px-2 py-0.5 rounded">📜 Parchment</button>
@@ -2030,6 +2043,10 @@
 
           <div id="instaFilmstripRow" class="hidden insta-filmstrip-row" role="group" aria-label="Carousel slide switcher"></div>
 
+          <button type="button" id="instaPinCoverSlideBtn" aria-pressed="false" class="hidden insta-secondary-btn w-full min-h-[44px]">
+            📌 Set Slide 1 as Cover (Frame 0)
+          </button>
+
           <!-- Per-Slide Candidate Strip ("Choose Image for Post") -->
           <section id="instaCandidateSection" class="hidden insta-candidate-section space-y-1.5" aria-labelledby="instaCandidateHeading">
             <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -2057,6 +2074,11 @@
 
             <div id="instaAttachedSummary" class="text-[11px] text-[var(--studio-muted)] leading-snug">
               Pick AI Art, upload your own picture, or import an exported template to attach a 1080px PNG.
+            </div>
+
+            <div class="insta-cover-sync-strip">
+              <span id="instaCoverSyncBadge" class="insta-quota-pill">Attach an image above to auto-sync Cover Page Studio (Frame 0)</span>
+              <button type="button" id="instaJumpCoverStudioBtn" class="insta-mini-link-btn">↗ Cover Page Studio</button>
             </div>
 
             <div class="space-y-1">
@@ -2296,14 +2318,14 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=27.7"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=27.8"></script>
   <script defer src="/static/pwa.js?v=1.0"></script>
-  <script defer src="/static/insta-card.js?v=2.0"></script>
+  <script defer src="/static/insta-card.js?v=2.1"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.0"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.0"></script>
   <script defer src="/static/editor_keyboard_ime.js?v=5.9"></script>
   <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.9"></script>
-  <script defer fetchpriority="low" src="/static/publish_ui.js?v=5.7"></script>
+  <script defer fetchpriority="low" src="/static/publish_ui.js?v=5.8"></script>
 </body>
 </html>

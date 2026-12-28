@@ -485,8 +485,10 @@ class CreativeVisualsTests(unittest.TestCase):
 
         studio_html = self.client.get("/studio").text
         for needle in (
-            "insta-card.js?v=2.0",
-            "style.css?v=28.0",
+            "app.js?v=27.8",
+            "insta-card.js?v=2.1",
+            "publish_ui.js?v=5.8",
+            "style.css?v=28.1",
             'id="instaCardModal"',
             'id="openVisualStudioBtn"',
             'id="stageVisualStudioBtn"',
@@ -501,6 +503,13 @@ class CreativeVisualsTests(unittest.TestCase):
             'id="instaPublishTray"',
             'id="instaTemplateImportInput"',
             'id="instaCustomDropZone"',
+            'id="instaPinCoverSlideBtn"',
+            'id="instaJumpCoverStudioBtn"',
+            'id="instaCoverSyncBadge"',
+            'id="pubCoverSyncBar"',
+            'id="pubCoverSyncModeGroup"',
+            'id="pubCoverResyncBtn"',
+            'id="pubVisualSyncPill"',
             'accept="image/png,image/jpeg,image/webp"',
             "Charm:wght@400;700",
             "Great+Vibes",
@@ -509,23 +518,36 @@ class CreativeVisualsTests(unittest.TestCase):
             self.assertIn(needle, studio_html)
 
         sw_js = (ROOT_DIR / "static" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn("mehfil-shell-v8", sw_js)
+        self.assertIn("mehfil-shell-v9", sw_js)
 
         ids = re.findall(r'\bid="([^"]+)"', studio_html)
         dups = {i for i in ids if ids.count(i) > 1}
         self.assertEqual(dups, set(), f"Duplicate HTML IDs found: {dups}")
 
         insta_js = (ROOT_DIR / "static" / "insta-card.js").read_text(encoding="utf-8")
+        pub_js = (ROOT_DIR / "static" / "publish_ui.js").read_text(encoding="utf-8")
         self.assertNotIn("cursive", insta_js)
         for token in (
             "mehfil_visual_posts_v1",
             "from-image",
             "mehfil:post-asset-updated",
+            "mehfil:visual-cover-sync",
+            "getCoverSyncPayload",
+            "renderVisualToCanvas",
+            "coverSlideIndex",
             "_chooseCalmestTextZone",
             "renderAndAttachSlide",
             "overlayMode",
         ):
             self.assertIn(token, insta_js)
+        for pub_token in (
+            "MehfilCoverSync",
+            "ensureFrameZeroReady",
+            "_drawAmbientSoftBleedAsIs",
+            "_closeBitmapSafely",
+            "mehfil:visual-cover-sync",
+        ):
+            self.assertIn(pub_token, pub_js)
 
     def test_reasoning_model_think_strip_null_content_and_400_minimal_retry(self):
         # 1) <think> block containing curly braces must NOT break JSON extraction

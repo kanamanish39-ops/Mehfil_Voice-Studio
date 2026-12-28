@@ -102,6 +102,9 @@
     quota: null,
     configured: false,
     scenes: [_createEmptySlide(0, DEFAULT_POEM)],
+    coverSlideIndex: 0,
+    preferredCoverSyncMode: "visualCard",
+    lastCoverSyncPayload: null,
     caption: "",
     captionDirty: false,
     lastSeedSignature: "",
@@ -113,6 +116,25 @@
   let _persistTimer = null;
   let _batchRenderTimer = null;
   let _readyPromise = null;
+
+  function _dataUrlToBlob(dataUrl) {
+    const raw = String(dataUrl || "");
+    const commaIdx = raw.indexOf(",");
+    if (!raw.startsWith("data:") || commaIdx === -1) return null;
+    try {
+      const header = raw.slice(5, commaIdx);
+      const mime = header.split(";")[0] || "image/png";
+      const b64 = raw.slice(commaIdx + 1);
+      const bin = window.atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+      return new Blob([bytes], { type: mime });
+    } catch {
+      return null;
+    }
+  }
 
   const LOCAL_QUERY_RULES = [
     [["रेगिस्तान", "रेत", "क़ाफ़िला", "सहरा", "sahara", "qafila", "desert", "dune", "صحرا", "ریت"], "minimalist golden desert dunes dusk quote"],
@@ -638,37 +660,37 @@
     }
   }
 
-  async function renderCanvasToElement(canvas, opts = {}) {
-    if (!canvas) return;
-    const isLivePreview = canvas.id === "instaCardCanvas";
-    const previewSeq = isLivePreview ? ++state.canvasPreviewSeq : 0;
+  async function _composeVisualToCanvas(canvas, cfg) {
+    const {
+      width: W,
+      height: H,
+      bgImg = null,
+      renderMode = "photo", // "photo" | "asIs" | "transparent"
+      poemLine = DEFAULT_POEM,
+      eyebrowText = "Mehfil-e-Sukhan",
+      signOff = "",
+      includeCredit = true,
+      stampSignature = true,
+      resolvedZone = "center",
+      frameStyle = "minimal-hairline",
+      photoScrimMode = "auto",
+      transparentInkMode = "dark",
+      sourceType = null,
+      slideBadgeText = "",
+      reelSafeMargins = false,
+      abortCheck = null,
+    } = cfg || {};
 
-    const slideIdx = typeof opts.slideIndex === "number" ? opts.slideIndex : state.activeSlideIndex;
-    const activeScene = state.scenes[slideIdx] || state.scenes[0] || _createEmptySlide(0, DEFAULT_POEM);
-    const bgImg = _getSlideBgImg(activeScene);
-
-    let renderMode = "photo";
-    if (opts.transparent) {
-      renderMode = "transparent";
-    } else if ((opts.asIs || activeScene.overlayMode === "asIs") && bgImg && (bgImg.naturalWidth || bgImg.width)) {
-      renderMode = "asIs";
-    }
-
-    const [W, H] = CARD_DIMENSIONS[state.aspectRatio] || [1080, 1080];
     canvas.width = W;
     canvas.height = H;
 
-    const poemLine = String(activeScene.poem_line || DEFAULT_POEM).trim() || DEFAULT_POEM;
-    const cleanPen = String(state.penName || "").trim().slice(0, 40);
-    const eyebrowText = "Mehfil-e-Sukhan";
-
     if (renderMode !== "asIs") {
-      await _preloadCanvasFonts(eyebrowText, poemLine, cleanPen);
-      if (isLivePreview && previewSeq !== state.canvasPreviewSeq) return;
+      await _preloadCanvasFonts(eyebrowText, poemLine, signOff);
+      if (abortCheck && abortCheck()) return { width: W, height: H, isDarkScene: true };
     }
 
     const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    if (!ctx) return { width: W, height: H, isDarkScene: true };
 
     const resetCtxDefaults = () => {
       ctx.globalAlpha = 1.0;
@@ -684,9 +706,11 @@
     ctx.clearRect(0, 0, W, H);
 
     // Strict As-Is mode: zero Mehfil calligraphy, zero scrims, zero borders, zero watermark
-    if (renderMode === "asIs") {
+    if (renderMode === "asIs" && bgImg && (bgImg.naturalWidth || bgImg.width)) {
       ctx.save();
       resetCtxDefaults();
+      ctx.fillStyle = "#121622";
+      ctx.fillRect(0, 0, W, H);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "high";
       const iw = bgImg.naturalWidth || bgImg.width;
@@ -697,54 +721,58 @@
       ctx.drawImage(bgImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
       ctx.restore();
       resetCtxDefaults();
-      return;
+      return { width: W, height: H, isDarkScene: true };
     }
 
     const script = _detectScript(poemLine);
-    const ratio = state.aspectRatio;
-    let resolvedZone = "center";
-    if (state.textPositionOverride !== "auto") {
-      resolvedZone = state.textPositionOverride;
-    } else if (activeScene.activeSource === "ai" && VALID_ZONES.has(activeScene.sources?.ai?.textZone || activeScene.text_zone)) {
-      resolvedZone = activeScene.sources?.ai?.textZone || activeScene.text_zone;
+    const ratioKey = W > H ? "16:9" : (Math.abs(W - H) < 4 ? "1:1" : (H / W >= 1.65 ? "9:16" : "4:5"));
+    let finalZone = "center";
+    if (VALID_ZONES.has(resolvedZone)) {
+      finalZone = resolvedZone;
     } else if (bgImg && (bgImg.naturalWidth || bgImg.width)) {
-      resolvedZone = _chooseCalmestTextZone(bgImg, W, H);
-    } else if (VALID_ZONES.has(activeScene.text_zone)) {
-      resolvedZone = activeScene.text_zone;
+      finalZone = _chooseCalmestTextZone(bgImg, W, H);
     }
 
     // Unified contrast source of truth
     let isDarkScene = true;
     let isHighVariance = false;
-    const isCustomSource = activeScene.activeSource === "custom";
+    const isCustomSource = sourceType === "custom";
     if (renderMode === "transparent") {
-      isDarkScene = state.transparentInkMode === "light";
-    } else if (isCustomSource && (state.photoScrimMode === "dark" || state.photoScrimMode === "parchment")) {
-      isDarkScene = state.photoScrimMode !== "parchment";
+      isDarkScene = transparentInkMode === "light";
+    } else if (isCustomSource && (photoScrimMode === "dark" || photoScrimMode === "parchment")) {
+      isDarkScene = photoScrimMode !== "parchment";
       isHighVariance = false;
     } else {
-      const lum = _sampleTextZoneLuminance(bgImg, W, H, resolvedZone);
+      const lum = _sampleTextZoneLuminance(bgImg, W, H, finalZone);
       isDarkScene = lum.isDarkScene;
       isHighVariance = lum.isHighVariance;
     }
 
-    const safeTop = ratio === "9:16" ? Math.round(H * 0.20) : Math.round(H * (ratio === "4:5" ? 0.10 : 0.11));
-    const safeBottom = ratio === "9:16" ? Math.round(H * 0.74) : Math.round(H * (ratio === "4:5" ? 0.86 : 0.85));
+    let safeTop;
+    let safeBottom;
+    if (reelSafeMargins) {
+      safeTop = W > H ? Math.round(H * 0.12) : Math.round(H * 0.185);
+      safeBottom = W > H ? Math.round(H * 0.86) : Math.round(H * 0.78);
+    } else {
+      safeTop = ratioKey === "9:16" ? Math.round(H * 0.20) : Math.round(H * (ratioKey === "4:5" ? 0.10 : 0.11));
+      safeBottom = ratioKey === "9:16" ? Math.round(H * 0.74) : Math.round(H * (ratioKey === "4:5" ? 0.86 : 0.85));
+    }
     const padX = Math.round(W * 0.115);
+    const visiblePen = stampSignature ? String(signOff || "").trim().slice(0, 40) : "";
     const headerReserve = 82;
-    const footerReserve = (cleanPen ? 50 : 0) + (state.includeCredit ? 38 : 0) + 18;
+    const footerReserve = (visiblePen ? 50 : 0) + (includeCredit ? 38 : 0) + 18;
     const usableTotalH = Math.max(260, safeBottom - safeTop);
     const maxPoemH = Math.max(170, usableTotalH - headerReserve - footerReserve);
     const maxPoemW = W - padX * 2;
 
-    const typo = _fitPoemTypography(ctx, poemLine, script, maxPoemW, maxPoemH, ratio);
+    const typo = _fitPoemTypography(ctx, poemLine, script, maxPoemW, maxPoemH, ratioKey);
     const minPoemStartY = safeTop + headerReserve;
     const maxPoemStartY = Math.max(minPoemStartY, safeBottom - footerReserve - typo.totalHeight);
 
     let poemStartY;
-    if (resolvedZone === "upper") {
+    if (finalZone === "upper") {
       poemStartY = minPoemStartY + Math.min(28, Math.round((maxPoemStartY - minPoemStartY) * 0.15));
-    } else if (resolvedZone === "lower") {
+    } else if (finalZone === "lower") {
       poemStartY = maxPoemStartY - Math.min(24, Math.round((maxPoemStartY - minPoemStartY) * 0.12));
     } else {
       poemStartY = Math.round((minPoemStartY + maxPoemStartY) / 2);
@@ -758,6 +786,16 @@
     const fullBlockHeight = (poemEndY + footerReserve) - eyebrowY;
 
     if (renderMode === "photo") {
+      // Opaque base guarantees zero alpha=0 pixels even with transparent user assets
+      ctx.save();
+      resetCtxDefaults();
+      const baseGrad = ctx.createLinearGradient(0, 0, 0, H);
+      baseGrad.addColorStop(0, "#241710");
+      baseGrad.addColorStop(1, "#121622");
+      ctx.fillStyle = baseGrad;
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+
       if (bgImg && (bgImg.naturalWidth || bgImg.width)) {
         ctx.save();
         try {
@@ -779,21 +817,12 @@
         }
         _drawEdgeVignette(ctx, W, H);
         _drawLocalizedFeatheredScrim(ctx, W, H, blockCenterY, fullBlockHeight, isDarkScene, isHighVariance);
-      } else {
-        ctx.save();
-        resetCtxDefaults();
-        const grad = ctx.createLinearGradient(0, 0, 0, H);
-        grad.addColorStop(0, "#241710");
-        grad.addColorStop(1, "#120B07");
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, W, H);
-        ctx.restore();
       }
-      _drawVectorFrame(ctx, W, H, state.frameStyle, isDarkScene);
+      _drawVectorFrame(ctx, W, H, frameStyle, isDarkScene);
     }
 
     const accentColor = renderMode === "transparent"
-      ? (state.transparentInkMode === "light" ? "#FFF9EE" : "#20140B")
+      ? (transparentInkMode === "light" ? "#FFF9EE" : "#20140B")
       : (isDarkScene ? "#F3D598" : "#7A4E1D");
     const poemInkColor = isDarkScene ? "#FFF9EE" : "#20140B";
     const eyebrowShadow = isDarkScene ? "rgba(0, 0, 0, 0.68)" : "rgba(255, 250, 240, 0.5)";
@@ -817,7 +846,7 @@
 
     _drawOrnamentalDivider(ctx, W / 2, dividerY, accentColor, eyebrowShadow, hasTextShadow);
 
-    if (renderMode === "photo" && state.scenes.length > 1) {
+    if (renderMode === "photo" && slideBadgeText) {
       ctx.save();
       resetCtxDefaults();
       ctx.textAlign = "center";
@@ -825,7 +854,7 @@
       ctx.font = '600 20px "Inter", system-ui, sans-serif';
       ctx.fillStyle = accentColor;
       ctx.globalAlpha = 0.85;
-      ctx.fillText(`0${slideIdx + 1} / 0${state.scenes.length}`, W / 2, Math.max(84, safeTop - 20));
+      ctx.fillText(slideBadgeText, W / 2, Math.max(84, safeTop - 20));
       ctx.restore();
     }
 
@@ -848,9 +877,9 @@
     });
     ctx.restore();
 
-    // Layer 7: Sign-off & Quiet Literary Watermark
+    // Layer 7: Sign-off & Quiet Literary Watermark (explicit LTR reset)
     let metaY = poemEndY + 34;
-    if (cleanPen) {
+    if (visiblePen) {
       ctx.save();
       resetCtxDefaults();
       ctx.textAlign = "center";
@@ -863,24 +892,134 @@
         ctx.shadowBlur = 8;
         ctx.shadowOffsetY = 1;
       }
-      ctx.fillText(`— ${cleanPen}`, W / 2, metaY);
+      ctx.fillText(`— ${visiblePen}`, W / 2, metaY);
       ctx.restore();
       metaY += 42;
     }
 
-    if (state.includeCredit) {
+    if (includeCredit) {
       ctx.save();
       resetCtxDefaults();
       ctx.textBaseline = "middle";
       ctx.font = '500 18px "Playfair Display", Georgia, "Times New Roman", serif';
       ctx.fillStyle = isDarkScene ? "#FFF9EE" : "#20140B";
       ctx.globalAlpha = 0.50;
-      const creditY = Math.min(safeBottom - 10, metaY + (cleanPen ? 0 : 10));
+      const creditY = Math.min(safeBottom - 10, metaY + (visiblePen ? 0 : 10));
       _drawTrackedText(ctx, "MEHFILVOICESTUDIO.COM", W / 2, creditY, 3.2);
       ctx.restore();
     }
 
     resetCtxDefaults();
+    return { width: W, height: H, isDarkScene };
+  }
+
+  async function renderCanvasToElement(canvas, opts = {}) {
+    if (!canvas) return;
+    const isLivePreview = canvas.id === "instaCardCanvas";
+    const previewSeq = isLivePreview ? ++state.canvasPreviewSeq : 0;
+
+    const slideIdx = typeof opts.slideIndex === "number" ? opts.slideIndex : state.activeSlideIndex;
+    const activeScene = state.scenes[slideIdx] || state.scenes[0] || _createEmptySlide(0, DEFAULT_POEM);
+    const bgImg = _getSlideBgImg(activeScene);
+
+    let renderMode = "photo";
+    if (opts.transparent) {
+      renderMode = "transparent";
+    } else if ((opts.asIs || activeScene.overlayMode === "asIs") && bgImg && (bgImg.naturalWidth || bgImg.width)) {
+      renderMode = "asIs";
+    }
+
+    const [W, H] = CARD_DIMENSIONS[state.aspectRatio] || [1080, 1080];
+    let resolvedZone = "auto";
+    if (state.textPositionOverride !== "auto") {
+      resolvedZone = state.textPositionOverride;
+    } else if (activeScene.activeSource === "ai" && VALID_ZONES.has(activeScene.sources?.ai?.textZone || activeScene.text_zone)) {
+      resolvedZone = activeScene.sources?.ai?.textZone || activeScene.text_zone;
+    } else if (!bgImg && VALID_ZONES.has(activeScene.text_zone)) {
+      resolvedZone = activeScene.text_zone;
+    }
+
+    await _composeVisualToCanvas(canvas, {
+      width: W,
+      height: H,
+      bgImg,
+      renderMode,
+      poemLine: String(activeScene.poem_line || DEFAULT_POEM).trim() || DEFAULT_POEM,
+      eyebrowText: "Mehfil-e-Sukhan",
+      signOff: String(state.penName || "").trim().slice(0, 40),
+      includeCredit: Boolean(state.includeCredit),
+      stampSignature: true,
+      resolvedZone,
+      frameStyle: state.frameStyle,
+      photoScrimMode: state.photoScrimMode,
+      transparentInkMode: state.transparentInkMode,
+      sourceType: activeScene.activeSource,
+      slideBadgeText: state.scenes.length > 1 ? `0${slideIdx + 1} / 0${state.scenes.length}` : "",
+      reelSafeMargins: false,
+      abortCheck: () => isLivePreview && previewSeq !== state.canvasPreviewSeq,
+    });
+  }
+
+  /**
+   * Reusable target-size renderer for Cover Page Studio (`1080×1920`, `1080×1440`, `1920×1080`, `1080×1080`).
+   * Reuses cached caller bitmap when passed or safely decodes & closes payload.sourceBlob internally.
+   */
+  async function renderVisualToCanvas(targetCanvas, payload, options = {}) {
+    if (!targetCanvas || !payload) return { width: 1080, height: 1920, isDarkScene: true };
+    const W = Math.max(64, Number(options.width || targetCanvas.width || 1080));
+    const H = Math.max(64, Number(options.height || targetCanvas.height || 1920));
+    let ownedBitmap = null;
+    let ownedUrl = "";
+    let drawImg = options.bitmap || null;
+
+    try {
+      if (!drawImg && payload.sourceBlob) {
+        if (typeof createImageBitmap === "function") {
+          try {
+            ownedBitmap = await createImageBitmap(payload.sourceBlob, { imageOrientation: "from-image" });
+            drawImg = ownedBitmap;
+          } catch {
+            try {
+              ownedBitmap = await createImageBitmap(payload.sourceBlob);
+              drawImg = ownedBitmap;
+            } catch {
+              ownedBitmap = null;
+            }
+          }
+        }
+        if (!drawImg) {
+          ownedUrl = URL.createObjectURL(payload.sourceBlob);
+          drawImg = await _decodeUrlImage(ownedUrl);
+        }
+      }
+
+      const mode = payload.overlayMode === "asIs" && drawImg ? "asIs" : "photo";
+      return await _composeVisualToCanvas(targetCanvas, {
+        width: W,
+        height: H,
+        bgImg: drawImg,
+        renderMode: mode,
+        poemLine: String(payload.poemText || DEFAULT_POEM).trim() || DEFAULT_POEM,
+        eyebrowText: String(payload.eyebrow || "Mehfil-e-Sukhan"),
+        signOff: String(payload.signOff || "").trim().slice(0, 40),
+        includeCredit: typeof options.showFooter === "boolean" ? options.showFooter : Boolean(payload.showFooter),
+        stampSignature: options.stampSignature !== false,
+        resolvedZone: VALID_ZONES.has(payload.textZone) ? payload.textZone : "auto",
+        frameStyle: options.frameStyle || payload.frameStyle || state.frameStyle || "minimal-hairline",
+        photoScrimMode: options.photoScrimMode || payload.photoScrimMode || state.photoScrimMode || "auto",
+        transparentInkMode: state.transparentInkMode,
+        sourceType: payload.sourceType,
+        slideBadgeText: "",
+        reelSafeMargins: Boolean(options.reelSafeMargins),
+      });
+    } finally {
+      if (ownedBitmap && typeof ownedBitmap.close === "function") {
+        try {
+          ownedBitmap.close();
+        } catch {}
+      }
+      _revokeUrl(ownedUrl);
+    }
   }
 
   async function _refreshCanvas() {
@@ -900,7 +1039,110 @@
     });
   }
 
-  async function renderAndAttachSlide(idx, { syncAfter = true } = {}) {
+  function _buildCoverSyncPayload() {
+    const safeCoverIdx = Math.max(0, Math.min(state.scenes.length - 1, Number(state.coverSlideIndex) || 0));
+    state.coverSlideIndex = safeCoverIdx;
+    const slide = state.scenes[safeCoverIdx];
+    const srcKey = slide?.activeSource && VALID_SOURCES.has(slide.activeSource) ? slide.activeSource : null;
+    const srcEntry = srcKey ? slide.sources?.[srcKey] : null;
+    if (!slide || !srcKey || !srcEntry) {
+      return {
+        cleared: true,
+        coverSlideIndex: safeCoverIdx,
+        sourceType: null,
+        sourceLabel: "",
+        overlayMode: "calligraphy",
+        sourceBlob: null,
+        frameStyle: state.frameStyle,
+        photoScrimMode: state.photoScrimMode,
+        textZone: "auto",
+        poemText: "",
+        eyebrow: "Mehfil-e-Sukhan",
+        signOff: "",
+        showFooter: Boolean(state.includeCredit),
+        updatedAt: Date.now(),
+      };
+    }
+
+    if (!srcEntry.blob && srcEntry.dataUrl) {
+      srcEntry.blob = _dataUrlToBlob(srcEntry.dataUrl);
+    }
+
+    let textZone = "auto";
+    if (state.textPositionOverride !== "auto") {
+      textZone = state.textPositionOverride;
+    } else if (srcKey === "ai" && VALID_ZONES.has(srcEntry.textZone || slide.text_zone)) {
+      textZone = srcEntry.textZone || slide.text_zone;
+    }
+
+    return {
+      cleared: !srcEntry.blob,
+      coverSlideIndex: safeCoverIdx,
+      sourceType: srcKey,
+      sourceLabel: SOURCE_LABELS[srcKey] || "Visual",
+      overlayMode: slide.overlayMode === "asIs" ? "asIs" : "calligraphy",
+      sourceBlob: srcEntry.blob || null,
+      frameStyle: state.frameStyle,
+      photoScrimMode: state.photoScrimMode,
+      textZone,
+      poemText: String(slide.poem_line || DEFAULT_POEM).trim() || DEFAULT_POEM,
+      eyebrow: "Mehfil-e-Sukhan",
+      signOff: String(state.penName || "").trim().slice(0, 40),
+      showFooter: Boolean(state.includeCredit),
+      slideCount: state.scenes.length,
+      slideNumber: slide.scene_index,
+      updatedAt: Date.now(),
+    };
+  }
+
+  function _emitCoverSync() {
+    const payload = _buildCoverSyncPayload();
+    state.lastCoverSyncPayload = payload;
+    _syncCoverBadgeUi();
+    try {
+      document.dispatchEvent(new CustomEvent("mehfil:visual-cover-sync", { detail: payload }));
+    } catch {}
+    return payload;
+  }
+
+  function _syncCoverBadgeUi() {
+    const pill = _byId("instaCoverSyncBadge");
+    const pinBtn = _byId("instaPinCoverSlideBtn");
+    const safeCoverIdx = Math.max(0, Math.min(state.scenes.length - 1, Number(state.coverSlideIndex) || 0));
+    const coverSlide = state.scenes[safeCoverIdx];
+    const hasCoverSource = Boolean(coverSlide?.activeSource && _getSlideBgImg(coverSlide));
+    const syncState = window.MehfilCoverSync?.getSyncState?.();
+    const isUnlinked = syncState?.coverSyncMode === "unlinked";
+
+    if (pill) {
+      if (!hasCoverSource) {
+        pill.textContent = "Attach an image above to auto-sync Cover Page Studio (Frame 0)";
+        pill.classList.remove("is-ready");
+      } else if (isUnlinked) {
+        pill.textContent = `Visual Slide ${safeCoverIdx + 1} ready · Cover Studio currently Unlinked`;
+        pill.classList.remove("is-ready");
+      } else {
+        const srcText = SOURCE_LABELS[coverSlide.activeSource] || "Visual";
+        pill.textContent = `🖼️ Slide ${safeCoverIdx + 1} (${srcText}) Synced to Cover Page Studio (Frame 0)`;
+        pill.classList.add("is-ready");
+      }
+    }
+
+    if (pinBtn) {
+      const showPin = state.scenes.length > 1;
+      pinBtn.classList.toggle("hidden", !showPin);
+      if (showPin) {
+        const isCurrentPinned = state.activeSlideIndex === safeCoverIdx;
+        pinBtn.setAttribute("aria-pressed", isCurrentPinned ? "true" : "false");
+        pinBtn.classList.toggle("is-active", isCurrentPinned);
+        pinBtn.textContent = isCurrentPinned
+          ? `📌 Slide ${state.activeSlideIndex + 1} Pinned as Cover (Frame 0)`
+          : `📌 Set Slide ${state.activeSlideIndex + 1} as Cover (Frame 0)`;
+      }
+    }
+  }
+
+  async function renderAndAttachSlide(idx, { syncAfter = true, syncCover = true } = {}) {
     const slide = state.scenes[idx];
     if (!slide) return null;
     if (!slide.activeSource || !_getSlideBgImg(slide)) {
@@ -913,6 +1155,9 @@
         _syncControlsUI();
         _syncPublishTrayAndMainCard();
         _schedulePersistDraft();
+      }
+      if (syncCover && idx === state.coverSlideIndex) {
+        _emitCoverSync();
       }
       return null;
     }
@@ -973,13 +1218,16 @@
       _syncPublishTrayAndMainCard();
       _schedulePersistDraft();
     }
+    if (syncCover && idx === state.coverSlideIndex) {
+      _emitCoverSync();
+    }
     return slide.attachedPost;
   }
 
   async function renderAndAttachAllActiveSlides() {
     for (let i = 0; i < state.scenes.length; i++) {
       if (state.scenes[i]?.activeSource && _getSlideBgImg(state.scenes[i])) {
-        await renderAndAttachSlide(i, { syncAfter: false });
+        await renderAndAttachSlide(i, { syncAfter: false, syncCover: false });
       }
     }
     if (!state.scenes[state.activeSlideIndex]?.activeSource || state.previewTransparent) {
@@ -988,6 +1236,7 @@
     _syncControlsUI();
     _syncPublishTrayAndMainCard();
     _schedulePersistDraft();
+    _emitCoverSync();
   }
 
   function _scheduleReattachActiveSlides() {
@@ -1407,6 +1656,7 @@
 
     _renderFilmstrip();
     _renderCandidateStrip();
+    _syncCoverBadgeUi();
   }
 
   function _renderFilmstrip() {
@@ -1422,6 +1672,7 @@
       const btn = document.createElement("button");
       btn.type = "button";
       const hasAttached = Boolean(sc?.attachedPost?.pngBlob);
+      const isCoverPinned = idx === state.coverSlideIndex;
       btn.className = `insta-filmstrip-btn${idx === state.activeSlideIndex ? " is-active" : ""}${hasAttached ? " is-attached" : ""}`;
       btn.setAttribute("aria-pressed", idx === state.activeSlideIndex ? "true" : "false");
 
@@ -1429,7 +1680,7 @@
       topRow.className = "insta-filmstrip-top";
       const label = document.createElement("span");
       label.className = "insta-filmstrip-label";
-      label.textContent = `Slide ${idx + 1}`;
+      label.textContent = isCoverPinned ? `Slide ${idx + 1} · Cover` : `Slide ${idx + 1}`;
       topRow.appendChild(label);
 
       if (sc.unseenAiReady && sc.activeSource !== "ai") {
@@ -1704,6 +1955,7 @@
         }
         sc.sources.ai = {
           dataUrl: data.image_data_url,
+          blob: _dataUrlToBlob(data.image_data_url),
           img,
           model: state.imageModel,
           visualMedium: state.visualMedium || "",
@@ -2118,6 +2370,8 @@
           transparentInkMode: state.transparentInkMode,
           slideCount: state.slideCount,
           activeSlideIndex: state.activeSlideIndex,
+          coverSlideIndex: state.coverSlideIndex,
+          preferredCoverSyncMode: state.preferredCoverSyncMode,
           caption: state.caption,
           captionDirty: state.captionDirty,
           templateSearchQuery: state.templateSearchQuery,
@@ -2179,6 +2433,10 @@
       if (["dark", "light"].includes(prefs.transparentInkMode)) state.transparentInkMode = prefs.transparentInkMode;
       state.slideCount = Math.max(1, Math.min(3, Number(prefs.slideCount) || saved.slides.length));
       state.activeSlideIndex = Math.max(0, Math.min(state.slideCount - 1, Number(prefs.activeSlideIndex) || 0));
+      state.coverSlideIndex = Math.max(0, Math.min(state.slideCount - 1, Number(prefs.coverSlideIndex) || 0));
+      if (["visualCard", "bgArt", "unlinked"].includes(prefs.preferredCoverSyncMode)) {
+        state.preferredCoverSyncMode = prefs.preferredCoverSyncMode;
+      }
       state.caption = String(prefs.caption || "");
       state.captionDirty = Boolean(prefs.captionDirty);
       if (prefs.templateSearchQuery) _applyExternalUrlsFromQuery(prefs.templateSearchQuery);
@@ -2201,7 +2459,11 @@
         if (raw.sources?.ai?.dataUrl) {
           const aiImg = await _decodeUrlImage(raw.sources.ai.dataUrl);
           if (aiImg) {
-            sc.sources.ai = { ...raw.sources.ai, img: aiImg };
+            sc.sources.ai = {
+              ...raw.sources.ai,
+              blob: raw.sources.ai.blob || _dataUrlToBlob(raw.sources.ai.dataUrl),
+              img: aiImg,
+            };
           }
         }
         for (const blobKey of ["custom", "templateImport"]) {
@@ -2241,6 +2503,7 @@
       if (penEl) penEl.value = state.penName;
       _syncControlsUI();
       _syncPublishTrayAndMainCard();
+      _emitCoverSync();
       return true;
     } catch {
       return false;
@@ -2260,6 +2523,7 @@
     state.scenes = [_createEmptySlide(0, _getLiveStudioContext().poemText || DEFAULT_POEM)];
     state.slideCount = 1;
     state.activeSlideIndex = 0;
+    state.coverSlideIndex = 0;
     state.previewTransparent = false;
     state.captionDirty = false;
     state.caption = "";
@@ -2288,6 +2552,7 @@
     }
     _syncControlsUI();
     _syncPublishTrayAndMainCard();
+    _emitCoverSync();
     void _refreshCanvas();
     _setStageStatus("Visual post draft cleared.", false);
     if (typeof showFavToast === "function") {
@@ -2579,6 +2844,26 @@
       void shareCurrentPng();
     });
 
+    _byId("instaPinCoverSlideBtn")?.addEventListener("click", () => {
+      if (state.scenes.length <= 1) return;
+      state.coverSlideIndex = state.activeSlideIndex;
+      _syncControlsUI();
+      _schedulePersistDraft();
+      _emitCoverSync();
+      _setStageStatus(`Slide ${state.coverSlideIndex + 1} pinned as Cover Page Studio (Frame 0)!`, false);
+    });
+
+    _byId("instaJumpCoverStudioBtn")?.addEventListener("click", () => {
+      dlg.close();
+      if (window.MehfilPublishUI && typeof window.MehfilPublishUI.openPublishDialog === "function") {
+        window.MehfilPublishUI.openPublishDialog({ focusCover: true });
+      }
+    });
+
+    document.addEventListener("mehfil:cover-sync-mode-changed", () => {
+      _syncCoverBadgeUi();
+    });
+
     // Main /studio Synced Publish Card controls
     _byId("mainAttachedEditBtn")?.addEventListener("click", () => openModal());
     _byId("mainAttachedDownloadBtn")?.addEventListener("click", () => {
@@ -2647,6 +2932,7 @@
   window.MehfilInstaCard = {
     openModal,
     renderCanvasToElement,
+    renderVisualToCanvas,
     renderAndAttachSlide,
     downloadCurrentPng,
     downloadAllSlidesPng,
@@ -2654,11 +2940,26 @@
     clearDraft,
     handleRasterFileForSlide,
     sampleTextZoneLuminance: _sampleTextZoneLuminance,
+    getCoverSyncPayload: () => state.lastCoverSyncPayload || _buildCoverSyncPayload(),
+    setCoverSyncModePref: (mode) => {
+      if (["visualCard", "bgArt", "unlinked"].includes(mode)) {
+        state.preferredCoverSyncMode = mode;
+        _schedulePersistDraft();
+      }
+    },
+    setCoverSlideIndex: (idx) => {
+      const clamped = Math.max(0, Math.min(state.scenes.length - 1, Number(idx) || 0));
+      state.coverSlideIndex = clamped;
+      _syncControlsUI();
+      _schedulePersistDraft();
+      return _emitCoverSync();
+    },
     ready: () => _readyPromise || Promise.resolve(false),
     getAttachedPostSlides: () => ({
       readyCount: _getAttachedSlidesList().length,
       totalSlides: state.scenes.length,
       aspectRatio: state.aspectRatio,
+      coverSlideIndex: state.coverSlideIndex,
       caption: state.caption,
       slides: _getAttachedSlidesList(),
     }),

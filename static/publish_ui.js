@@ -27,9 +27,19 @@
   let _gisInitializedClientId = "";
   let _byokBusy = false;
   let _byokBackdropBound = false;
+  const COVER_SYNC_PREF_KEY = "mehfil_cover_sync_mode_v1";
   let customBgDataUrl = "";
   let customCoverDataUrl = "";
   let coverMode = "auto"; // "auto" | "custom" | "scene"
+  let coverSyncMode = "visualCard"; // "visualCard" | "bgArt" | "unlinked"
+  let syncedCoverPayload = null;
+  let syncedCoverBitmap = null;
+  let syncedCoverFallbackUrl = "";
+  let syncedCoverBlobRef = null;
+  let coverRenderSeq = 0;
+  let _coverDecodePromise = Promise.resolve(null);
+  let _latestSyncUpdatedAt = 0;
+  let _manualOverrideNote = false;
   let coverHeadlineManual = false;
   let showSafeZoneOverlay = true;
   let showIgUiOverlay = false;
@@ -1109,22 +1119,305 @@
     return hasDarkBg;
   }
 
-  async function renderCoverCard1080x1920(ratioOverride = null, opts = {}) {
+  function _loadCoverSyncModePref() {
+    try {
+      const saved = String(localStorage.getItem(COVER_SYNC_PREF_KEY) || "").trim();
+      if (saved === "visualCard" || saved === "bgArt" || saved === "unlinked") {
+        coverSyncMode = saved;
+      }
+    } catch {}
+  }
+
+  function _saveCoverSyncModePref(mode) {
+    const clean = ["visualCard", "bgArt", "unlinked"].includes(mode) ? mode : "visualCard";
+    coverSyncMode = clean;
+    if (clean !== "unlinked") _manualOverrideNote = false;
+    try {
+      localStorage.setItem(COVER_SYNC_PREF_KEY, clean);
+    } catch {}
+    window.MehfilInstaCard?.setCoverSyncModePref?.(clean);
+    try {
+      document.dispatchEvent(new CustomEvent("mehfil:cover-sync-mode-changed", { detail: { coverSyncMode: clean } }));
+    } catch {}
+  }
+
+  function _closeBitmapSafely(bmp, fbUrl) {
+    if (bmp && typeof bmp.close === "function") {
+      try {
+        bmp.close();
+      } catch {}
+    }
+    if (fbUrl && typeof fbUrl === "string" && fbUrl.startsWith("blob:")) {
+      try {
+        URL.revokeObjectURL(fbUrl);
+      } catch {}
+    }
+  }
+
+  async function _decodePayloadBitmap(payload) {
+    if (!payload || payload.cleared || !payload.sourceBlob) {
+      const oldBmp = syncedCoverBitmap;
+      const oldUrl = syncedCoverFallbackUrl;
+      syncedCoverBitmap = null;
+      syncedCoverFallbackUrl = "";
+      syncedCoverBlobRef = null;
+      _closeBitmapSafely(oldBmp, oldUrl);
+      return null;
+    }
+    if (syncedCoverBlobRef === payload.sourceBlob && syncedCoverBitmap) {
+      return syncedCoverBitmap;
+    }
+    const tokenTs = Number(payload.updatedAt || Date.now());
+    let nextBmp = null;
+    let nextUrl = "";
+    if (typeof createImageBitmap === "function") {
+      try {
+        nextBmp = await createImageBitmap(payload.sourceBlob, { imageOrientation: "from-image" });
+      } catch {
+        try {
+          nextBmp = await createImageBitmap(payload.sourceBlob);
+        } catch {
+          nextBmp = null;
+        }
+      }
+    }
+    if (!nextBmp) {
+      nextUrl = URL.createObjectURL(payload.sourceBlob);
+      nextBmp = await new Promise((resolve) => {
+        const im = new Image();
+        im.onload = async () => {
+          if (typeof im.decode === "function") {
+            try { await im.decode(); } catch {}
+          }
+          resolve(im);
+        };
+        im.onerror = () => resolve(null);
+        im.src = nextUrl;
+      });
+      if (!nextBmp) {
+        _closeBitmapSafely(null, nextUrl);
+        return null;
+      }
+    }
+
+    if (
+      tokenTs < _latestSyncUpdatedAt ||
+      !syncedCoverPayload ||
+      syncedCoverPayload.cleared ||
+      syncedCoverPayload.sourceBlob !== payload.sourceBlob
+    ) {
+      _closeBitmapSafely(nextBmp, nextUrl);
+      return syncedCoverBitmap;
+    }
+
+    const oldBmp = syncedCoverBitmap;
+    const oldUrl = syncedCoverFallbackUrl;
+    syncedCoverBitmap = nextBmp;
+    syncedCoverFallbackUrl = nextUrl;
+    syncedCoverBlobRef = payload.sourceBlob;
+    _closeBitmapSafely(oldBmp, oldUrl);
+    return syncedCoverBitmap;
+  }
+
+  function _drawAmbientSoftBleedAsIs(ctx, img, W, H) {
+    ctx.save();
+    ctx.globalAlpha = 1.0;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "#121622";
+    ctx.fillRect(0, 0, W, H);
+
+    const iw = img.naturalWidth || img.width;
+    const ih = img.naturalHeight || img.height;
+    if (!iw || !ih) {
+      ctx.restore();
+      return;
+    }
+
+    const srcAspect = iw / ih;
+    const targetAspect = W / H;
+    if (Math.abs(srcAspect - targetAspect) <= 0.03) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      const sc = Math.max(W / iw, H / ih);
+      const dw = iw * sc;
+      const dh = ih * sc;
+      ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      ctx.restore();
+      return;
+    }
+
+    // 2-step offscreen soft bleed (zero ctx.filter dependency — Safari & Chrome identical)
+    const bleedW = 24;
+    const bleedH = Math.max(24, Math.round((bleedW * H) / W));
+    const tiny = document.createElement("canvas");
+    tiny.width = bleedW;
+    tiny.height = bleedH;
+    const tctx = tiny.getContext("2d");
+    if (tctx) {
+      const coverScale = Math.max(bleedW / iw, bleedH / ih);
+      const bw = iw * coverScale;
+      const bh = ih * coverScale;
+      tctx.drawImage(img, (bleedW - bw) / 2, (bleedH - bh) / 2, bw, bh);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(tiny, 0, 0, W, H);
+    }
+
+    ctx.fillStyle = "rgba(14, 18, 28, 0.34)";
+    ctx.fillRect(0, 0, W, H);
+
+    const fitScale = Math.min((W * 0.94) / iw, (H * 0.94) / ih);
+    const fgW = iw * fitScale;
+    const fgH = ih * fitScale;
+    ctx.shadowColor = "rgba(0, 0, 0, 0.45)";
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 8;
+    ctx.drawImage(img, (W - fgW) / 2, (H - fgH) / 2, fgW, fgH);
+    ctx.restore();
+  }
+
+  function _syncCoverBridgeUi() {
+    const pill = $("pubVisualSyncPill");
+    const resyncBtn = $("pubCoverResyncBtn");
+    const hasSyncedPayload = Boolean(syncedCoverPayload && !syncedCoverPayload.cleared && syncedCoverPayload.sourceBlob);
+    if (pill) {
+      if (_manualOverrideNote && coverSyncMode === "unlinked") {
+        pill.textContent = "Manual cover active · Re-sync";
+      } else if (!hasSyncedPayload) {
+        pill.textContent = "No Visual Post attached — using Cover default";
+      } else if (coverSyncMode === "unlinked") {
+        pill.textContent = "Visual Post unlinked — keeping manual Cover";
+      } else {
+        const modeTag = syncedCoverPayload.overlayMode === "asIs" && coverSyncMode === "visualCard" ? " · As-Is" : "";
+        pill.textContent = `Synced from Visual Post · ${syncedCoverPayload.sourceLabel || "Visual"}${modeTag}`;
+      }
+      pill.classList.toggle("is-active", hasSyncedPayload && coverSyncMode !== "unlinked");
+    }
+    if (resyncBtn) {
+      resyncBtn.classList.toggle("hidden", !(hasSyncedPayload && (coverSyncMode === "unlinked" || coverMode === "custom")));
+    }
+    document.querySelectorAll('#pubCoverSyncModeGroup [role="radio"]').forEach((btn) => {
+      const m = btn.getAttribute("data-sync-mode");
+      const active = m === coverSyncMode;
+      btn.setAttribute("aria-checked", active ? "true" : "false");
+      btn.classList.toggle("is-active", active);
+    });
+  }
+
+  async function _preloadFontsForCover(sampleText) {
+    if (!document.fonts || typeof document.fonts.ready === "undefined") return;
+    const loads = [];
+    if (typeof document.fonts.load === "function") {
+      const s = String(sampleText || "").trim() || "ख़ामोशी Mehfil";
+      loads.push(document.fonts.load('700 44px "Noto Serif Devanagari"', s));
+      if (/[\u0600-\u06FF]/.test(s)) {
+        loads.push(document.fonts.load('600 44px "Noto Nastaliq Urdu"', s));
+      }
+    }
+    const timer = new Promise((res) => setTimeout(res, 3500));
+    try {
+      if (loads.length) await Promise.race([Promise.allSettled(loads), timer]);
+      await Promise.race([document.fonts.ready, timer]);
+    } catch {}
+  }
+
+  async function _renderCoverToCanvas(canvas, ratioOverride = null, opts = {}) {
     const stampSignature = opts?.stampSignature !== false;
+    const forceFallback = Boolean(opts?.forceFallback);
     const activeRatio = RATIO_DIMENSIONS[ratioOverride] ? ratioOverride : getSelectedAspectRatio();
     const [W, H] = RATIO_DIMENSIONS[activeRatio] || [1080, 1920];
     const isLandscape = W > H;
-    const canvas = document.createElement("canvas");
     canvas.width = W;
     canvas.height = H;
     const ctx = canvas.getContext("2d");
+    if (!ctx) return { width: W, height: H };
 
-    if (document.fonts && document.fonts.ready) {
-      try { await document.fonts.ready; } catch {}
+    try {
+      await _coverDecodePromise;
+    } catch {}
+
+    const rawHeadlineSample = ($("pubCoverHeadline")?.value || "").trim() || getActivePoemText() || "ख़ामोशी";
+    await _preloadFontsForCover(
+      `${rawHeadlineSample} ${syncedCoverPayload?.poemText || ""} ${syncedCoverPayload?.signOff || ""}`
+    );
+
+    // Always paint an opaque base layer so Frame 0 never leaks alpha < 255
+    ctx.save();
+    ctx.globalAlpha = 1.0;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "#121622";
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+
+    const hasSyncedArt = Boolean(syncedCoverPayload && !syncedCoverPayload.cleared && syncedCoverPayload.sourceBlob);
+    const canUseSynced = !forceFallback && hasSyncedArt && coverSyncMode !== "unlinked" && coverMode !== "custom" && coverMode !== "scene";
+
+    if (canUseSynced) {
+      let bmp = syncedCoverBitmap;
+      if (!bmp || syncedCoverBlobRef !== syncedCoverPayload.sourceBlob) {
+        bmp = await _decodePayloadBitmap(syncedCoverPayload);
+      }
+      if (bmp) {
+        if (coverSyncMode === "visualCard") {
+          if (syncedCoverPayload.overlayMode === "asIs") {
+            _drawAmbientSoftBleedAsIs(ctx, bmp, W, H);
+            return { width: W, height: H, syncedMode: "visualCard-asIs" };
+          }
+          if (window.MehfilInstaCard && typeof window.MehfilInstaCard.renderVisualToCanvas === "function") {
+            await window.MehfilInstaCard.renderVisualToCanvas(canvas, syncedCoverPayload, {
+              width: W,
+              height: H,
+              bitmap: bmp,
+              stampSignature,
+              reelSafeMargins: true,
+              showFooter: syncedCoverPayload.showFooter,
+            });
+            return { width: W, height: H, syncedMode: "visualCard-calligraphy" };
+          }
+        } else if (coverSyncMode === "bgArt") {
+          const activeTheme = (window.postTheme && ["parchment", "midnight", "mehfil", "custom"].includes(window.postTheme))
+            ? window.postTheme
+            : "parchment";
+          const hasDarkBg = activeTheme === "midnight" || activeTheme === "mehfil";
+
+          const iw = bmp.naturalWidth || bmp.width;
+          const ih = bmp.naturalHeight || bmp.height;
+          if (iw && ih) {
+            const sc = Math.max(W / iw, H / ih);
+            const dw = iw * sc;
+            const dh = ih * sc;
+            ctx.save();
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = "high";
+            ctx.drawImage(bmp, (W - dw) / 2, (H - dh) / 2, dw, dh);
+            // Adaptive contrast scrim matched to Cover Page Studio's native text polarity
+            ctx.fillStyle = hasDarkBg ? "rgba(12, 9, 8, 0.56)" : "rgba(250, 241, 223, 0.78)";
+            ctx.fillRect(0, 0, W, H);
+            ctx.restore();
+          }
+
+          const fx = W > H ? 105 : 72;
+          const fy = W > H ? 75 : Math.round(H * 0.125);
+          const fh = W > H ? (H - 150) : Math.round(H * 0.62);
+          const fw = W > H ? (W - 210) : (W - 184);
+          ctx.save();
+          ctx.strokeStyle = hasDarkBg ? "rgba(245, 195, 110, 0.48)" : "rgba(174, 114, 40, 0.55)";
+          ctx.lineWidth = 4;
+          ctx.strokeRect(fx, fy, fw, fh);
+          ctx.strokeStyle = hasDarkBg ? "rgba(255, 253, 248, 0.22)" : "rgba(140, 53, 21, 0.28)";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(fx + 14, fy + 14, fw - 28, fh - 28);
+          ctx.restore();
+
+          _drawCoverTypographyOverlay(ctx, W, H, isLandscape, activeRatio, hasDarkBg, stampSignature);
+          return { width: W, height: H, syncedMode: "bgArt" };
+        }
+      }
     }
 
     // Mode 2: Custom Cover upload (center-cropped sRGB)
-    if (coverMode === "custom" && customCoverDataUrl) {
+    if (!forceFallback && coverMode === "custom" && customCoverDataUrl) {
       const img = new Image();
       img.src = customCoverDataUrl;
       await img.decode();
@@ -1134,22 +1427,37 @@
       const dw = img.width * scale;
       const dh = img.height * scale;
       ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
-      return canvas.toDataURL("image/jpeg", 0.86);
+      return { width: W, height: H, syncedMode: "manualCustom" };
     }
 
-    // Mode 3: Scene Frame (Intro Story Card if active, else main Shayari card — always locked BG)
-    if (coverMode === "scene") {
+    // Mode 3: Scene Frame (Intro Story Card if active, else main Shayari card)
+    if (!forceFallback && coverMode === "scene") {
       if (typeof window.getIntroStoryState === "function") {
         const intro = window.getIntroStoryState();
         if (intro?.enabled && intro?.text && typeof window.renderIntroStoryCard1080x1920 === "function") {
-          return window.renderIntroStoryCard1080x1920({ quality: 0.86, aspectRatio: activeRatio });
+          const dataUrl = await window.renderIntroStoryCard1080x1920({ quality: 0.88, aspectRatio: activeRatio });
+          const scImg = new Image();
+          scImg.src = dataUrl;
+          await scImg.decode();
+          ctx.drawImage(scImg, 0, 0, W, H);
+          return { width: W, height: H, syncedMode: "sceneIntro" };
         }
       }
-      return renderBrightCardFrame916(activeRatio, opts);
+      const brightUrl = await renderBrightCardFrame916(activeRatio, opts);
+      const brImg = new Image();
+      brImg.src = brightUrl;
+      await brImg.decode();
+      ctx.drawImage(brImg, 0, 0, W, H);
+      return { width: W, height: H, syncedMode: "sceneCard" };
     }
 
-    // Mode 1: Auto Poetic Cover with bold high-contrast typography across all 4 aspect ratios
-    const hasDarkBg = await _drawBaseThemeBackdrop(ctx, W, H, _getLockedUploadedBgUrl());
+    // Default / Fallback: Built-in non-black literary backdrop + bold typography
+    const hasDarkBg = await _drawBaseThemeBackdrop(ctx, W, H, forceFallback ? "" : _getLockedUploadedBgUrl());
+    _drawCoverTypographyOverlay(ctx, W, H, isLandscape, activeRatio, hasDarkBg, stampSignature);
+    return { width: W, height: H, syncedMode: forceFallback ? "fallbackDefault" : "autoDefault" };
+  }
+
+  function _drawCoverTypographyOverlay(ctx, W, H, isLandscape, activeRatio, hasDarkBg, stampSignature) {
     const safeLeft = isLandscape ? 120 : 65;
     const safeRight = isLandscape ? (W - 120) : (W - 120);
     const safeCenterX = Math.round((safeLeft + safeRight) / 2);
@@ -1159,7 +1467,6 @@
     const inkColor = hasDarkBg ? "#FFFDF8" : "#22140B";
     const accentColor = hasDarkBg ? "#FBBF24" : "#8C3515";
 
-    // High-contrast scrim plate behind headline for unmistakable legibility
     ctx.save();
     const scrimGrad = ctx.createRadialGradient(
       safeCenterX,
@@ -1196,7 +1503,7 @@
       || (getActivePoemText().split(/\r?\n/).find((l) => l.trim()) || "ख़ामोशी का सच").trim().split(/\s+/).slice(0, 4).join(" ");
     const isUrduHead = /[\u0600-\u06FF]/.test(rawHeadline);
     ctx.direction = isUrduHead ? "rtl" : "ltr";
-    let headSize = isLandscape
+    const headSize = isLandscape
       ? (rawHeadline.length > 26 ? 68 : 82)
       : (activeRatio === "1:1" ? (rawHeadline.length > 26 ? 66 : 80) : (rawHeadline.length > 26 ? 78 : 94));
     ctx.font = `900 ${headSize}px "Noto Serif Devanagari", "Playfair Display", "Inter", "Noto Nastaliq Urdu", Georgia, serif`;
@@ -1218,7 +1525,6 @@
       if (yCursor <= safeBot - 68) {
         ctx.strokeText(line, safeCenterX, yCursor, maxSafeW);
         ctx.fillText(line, safeCenterX, yCursor, maxSafeW);
-        // Subtle 0.7px bold pass strengthens Devanagari fonts lacking native 900 weights
         ctx.fillText(line, safeCenterX + 0.7, yCursor, maxSafeW);
       }
       yCursor += lineH;
@@ -1227,43 +1533,176 @@
     const showWm = ($("pubCoverWatermarkToggle")?.checked ?? true) && stampSignature;
     const penName = getPenName();
     if (showWm && penName) {
+      ctx.direction = "ltr";
       ctx.shadowBlur = 0;
       ctx.font = '700 28px "JetBrains Mono", Georgia, serif';
       ctx.fillStyle = accentColor;
       ctx.fillText(`— ${penName}`, safeCenterX, safeBot - 24, maxSafeW);
     }
     ctx.restore();
+  }
 
-    return canvas.toDataURL("image/jpeg", 0.86);
+  async function renderCoverCard1080x1920(ratioOverride = null, opts = {}) {
+    const canvas = document.createElement("canvas");
+    await _renderCoverToCanvas(canvas, ratioOverride, opts);
+    return canvas.toDataURL("image/jpeg", 0.88);
+  }
+
+  function _verifyFrameZeroPixels(srcCanvas) {
+    try {
+      const checkCanvas = document.createElement("canvas");
+      checkCanvas.width = 32;
+      checkCanvas.height = 32;
+      const cctx = checkCanvas.getContext("2d", { willReadFrequently: true });
+      if (!cctx) return { ok: true, minAlpha: 255, maxChannel: 255 };
+      cctx.drawImage(srcCanvas, 0, 0, 32, 32);
+      const data = cctx.getImageData(0, 0, 32, 32).data;
+      let minAlpha = 255;
+      let maxChannel = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] < minAlpha) minAlpha = data[i + 3];
+        const mx = Math.max(data[i], data[i + 1], data[i + 2]);
+        if (mx > maxChannel) maxChannel = mx;
+      }
+      return { ok: minAlpha === 255 && maxChannel > 2, minAlpha, maxChannel };
+    } catch {
+      return { ok: true, minAlpha: 255, maxChannel: 255 };
+    }
+  }
+
+  async function ensureFrameZeroReady(exportCanvasOrCtx = null, opts = {}) {
+    const activeRatio = RATIO_DIMENSIONS[opts?.ratio] ? opts.ratio : getSelectedAspectRatio();
+    const offscreen = document.createElement("canvas");
+    await _renderCoverToCanvas(offscreen, activeRatio, {
+      stampSignature: opts?.stampSignature !== false,
+    });
+
+    let sanity = _verifyFrameZeroPixels(offscreen);
+    let usedFallback = false;
+    if (!sanity.ok) {
+      usedFallback = true;
+      await _renderCoverToCanvas(offscreen, activeRatio, {
+        stampSignature: opts?.stampSignature !== false,
+        forceFallback: true,
+      });
+      sanity = _verifyFrameZeroPixels(offscreen);
+    }
+
+    const paintIntoTarget = (target) => {
+      if (!target) return;
+      let targetCtx = null;
+      let targetW = offscreen.width;
+      let targetH = offscreen.height;
+      if (typeof target.getContext === "function") {
+        if (opts?.preserveTargetSize !== true && (target.width !== offscreen.width || target.height !== offscreen.height)) {
+          target.width = offscreen.width;
+          target.height = offscreen.height;
+        }
+        targetW = target.width || offscreen.width;
+        targetH = target.height || offscreen.height;
+        targetCtx = target.getContext("2d");
+      } else if (target.canvas && typeof target.drawImage === "function") {
+        targetCtx = target;
+        targetW = target.canvas.width || offscreen.width;
+        targetH = target.canvas.height || offscreen.height;
+      }
+      if (targetCtx) {
+        targetCtx.save();
+        targetCtx.globalAlpha = 1.0;
+        targetCtx.globalCompositeOperation = "source-over";
+        targetCtx.fillStyle = "#121622";
+        targetCtx.fillRect(0, 0, targetW, targetH);
+        targetCtx.drawImage(offscreen, 0, 0, targetW, targetH);
+        targetCtx.restore();
+      }
+    };
+
+    if (exportCanvasOrCtx) {
+      paintIntoTarget(exportCanvasOrCtx);
+      if (opts?.holdFrames !== false && typeof window.requestAnimationFrame === "function") {
+        await new Promise((resolve) => {
+          window.requestAnimationFrame(() => {
+            paintIntoTarget(exportCanvasOrCtx);
+            window.requestAnimationFrame(() => {
+              paintIntoTarget(exportCanvasOrCtx);
+              resolve();
+            });
+          });
+        });
+      }
+    }
+
+    const dataUrl = offscreen.toDataURL("image/jpeg", 0.88);
+    return {
+      canvas: offscreen,
+      dataUrl,
+      width: offscreen.width,
+      height: offscreen.height,
+      alphaOk: sanity.minAlpha === 255,
+      minAlpha: sanity.minAlpha,
+      maxChannel: sanity.maxChannel,
+      usedFallback,
+    };
   }
 
   async function renderCoverAndGridPreviews() {
+    const seq = ++coverRenderSeq;
     const activeRatio = getSelectedAspectRatio();
     syncAspectRatioButtons(activeRatio);
+    _syncCoverBridgeUi();
     const previewCanvas = $("pubSafePreviewCanvas");
     const gridCanvas = $("pubGridThumbCanvas");
-    if (!previewCanvas && !gridCanvas) return "";
-    const coverDataUrl = await renderCoverCard1080x1920(activeRatio);
-    const img = new Image();
-    img.src = coverDataUrl;
-    try {
-      await img.decode();
-      if (previewCanvas) {
-        const pCtx = previewCanvas.getContext("2d");
+    const offscreen = document.createElement("canvas");
+    await _renderCoverToCanvas(offscreen, activeRatio, {});
+    if (seq !== coverRenderSeq) return "";
+
+    if (previewCanvas) {
+      const pCtx = previewCanvas.getContext("2d");
+      if (pCtx) {
         pCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
-        pCtx.drawImage(img, 0, 0, previewCanvas.width, previewCanvas.height);
+        pCtx.drawImage(offscreen, 0, 0, previewCanvas.width, previewCanvas.height);
       }
-      if (gridCanvas) {
-        const gCtx = gridCanvas.getContext("2d");
+    }
+    if (gridCanvas) {
+      const gCtx = gridCanvas.getContext("2d");
+      if (gCtx) {
         gCtx.clearRect(0, 0, gridCanvas.width, gridCanvas.height);
-        const iw = img.naturalWidth || img.width || 1080;
-        const ih = img.naturalHeight || img.height || 1920;
+        const iw = offscreen.width || 1080;
+        const ih = offscreen.height || 1920;
         const cropW = Math.min(iw, Math.round(ih * 0.75));
         const cropH = Math.min(ih, Math.round(cropW / 0.75));
-        gCtx.drawImage(img, (iw - cropW) / 2, (ih - cropH) / 2, cropW, cropH, 0, 0, gridCanvas.width, gridCanvas.height);
+        gCtx.drawImage(offscreen, (iw - cropW) / 2, (ih - cropH) / 2, cropW, cropH, 0, 0, gridCanvas.width, gridCanvas.height);
       }
-    } catch {}
-    return coverDataUrl;
+    }
+    return offscreen.toDataURL("image/jpeg", 0.88);
+  }
+
+  function applyVisualCoverSyncPayload(payload, { forceResync = false } = {}) {
+    if (!payload || typeof payload !== "object") return Promise.resolve();
+    const nextTs = Number(payload.updatedAt || Date.now());
+    _latestSyncUpdatedAt = Math.max(_latestSyncUpdatedAt, nextTs);
+    window.__mehfilCoverRevision = (window.__mehfilCoverRevision || 0) + 1;
+
+    if (payload.cleared || !payload.sourceBlob) {
+      syncedCoverPayload = null;
+      const clearTask = _decodePayloadBitmap(null);
+      _coverDecodePromise = clearTask;
+      return clearTask.then(() => renderCoverAndGridPreviews());
+    }
+
+    syncedCoverPayload = payload;
+    if (forceResync) {
+      _saveCoverSyncModePref("visualCard");
+    }
+    _syncCoverBridgeUi();
+    const decodeTask = _decodePayloadBitmap(payload);
+    _coverDecodePromise = decodeTask;
+    return decodeTask.then(() => {
+      if (coverSyncMode !== "unlinked" || forceResync) {
+        return renderCoverAndGridPreviews();
+      }
+      return "";
+    });
   }
 
   function bindZeroBlackVideo(videoEl, overlayImgEl, videoUrl, coverPosterUrl) {
@@ -1299,6 +1738,7 @@
     renderCoverCard1080x1920,
     renderCoverAndGridPreviews,
     bindZeroBlackVideo,
+    ensureFrameZeroReady,
     setAutoHeadlineFromStory: (headline) => {
       const headEl = $("pubCoverHeadline");
       if (headEl && headline && !coverHeadlineManual) {
@@ -1313,6 +1753,42 @@
       if (cont && videoUrl) cont.classList.remove("hidden");
       bindZeroBlackVideo(vid, ov, videoUrl, coverUrl);
     }
+  };
+
+  window.MehfilCoverSync = {
+    ensureFrameZeroReady,
+    setSyncMode: (mode) => {
+      const prevMode = coverMode;
+      _saveCoverSyncModePref(mode);
+      if (mode !== "unlinked" && prevMode !== "auto") {
+        const autoBtn = $("pubCoverModeAuto");
+        autoBtn?.click();
+      } else {
+        _syncCoverBridgeUi();
+        void renderCoverAndGridPreviews();
+      }
+    },
+    resyncFromVisualPost: () => {
+      const latest = window.MehfilInstaCard?.getCoverSyncPayload?.();
+      if (coverMode !== "auto") {
+        $("pubCoverModeAuto")?.click();
+      }
+      _saveCoverSyncModePref("visualCard");
+      if (latest) {
+        return applyVisualCoverSyncPayload(latest, { forceResync: true });
+      }
+      return renderCoverAndGridPreviews();
+    },
+    getSyncState: () => ({
+      coverSyncMode,
+      coverMode,
+      hasSyncedPayload: Boolean(syncedCoverPayload && !syncedCoverPayload.cleared && syncedCoverPayload.sourceBlob),
+      sourceType: syncedCoverPayload?.sourceType || null,
+      sourceLabel: syncedCoverPayload?.sourceLabel || "",
+      overlayMode: syncedCoverPayload?.overlayMode || null,
+      coverSlideIndex: syncedCoverPayload?.coverSlideIndex ?? 0,
+      hasBitmap: Boolean(syncedCoverBitmap),
+    }),
   };
 
   async function renderBrightCardFrame916(ratioOverride = null, opts = {}) {
@@ -1464,7 +1940,8 @@
       setProgress(`Rendering bright Cover Page & ${exportRatio} Shayari frame on Cloudflare R2…`);
       const penNameForExport = ($("pubCoverWatermarkToggle")?.checked ?? true) ? getPenName() : "";
       const frameDataUrl = await renderBrightCardFrame916(exportRatio, { stampSignature: false });
-      const coverImageB64 = await renderCoverCard1080x1920(exportRatio, { stampSignature: false });
+      const f0Res = await ensureFrameZeroReady(null, { ratio: exportRatio, stampSignature: false, holdFrames: false });
+      const coverImageB64 = f0Res.dataUrl;
       const introState = typeof window.getIntroStoryState === "function" ? window.getIntroStoryState() : null;
       let introCardB64 = "";
       if (introState?.enabled && introState?.text && typeof window.renderIntroStoryCard1080x1920 === "function") {
@@ -1634,7 +2111,7 @@
     }
   }
 
-  function openPublishDialog() {
+  function openPublishDialog(opts = {}) {
     const dlg = $("publishDialog");
     if (!dlg) return;
     loadSavedTop3Handles();
@@ -1648,7 +2125,16 @@
     if (poem && poem !== lastSeoPoem) {
       generateViralSeo({ preserveManual: false, silent: true });
     }
+    if (opts?.focusCover) {
+      setTimeout(() => {
+        $("pubCoverStudio")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 60);
+    }
   }
+
+  window.MehfilPublishUI = {
+    openPublishDialog,
+  };
 
   function _stopPublishMedia() {
     if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
@@ -1747,12 +2233,30 @@
           customBgDataUrl = c.toDataURL("image/jpeg", 0.9);
           window.setSharedUploadedBgDataUrl?.(customBgDataUrl);
           $("pubCardBgPreviewRow")?.classList.remove("hidden");
+          _manualOverrideNote = true;
+          _saveCoverSyncModePref("unlinked");
+          _syncCoverBridgeUi();
           renderCoverAndGridPreviews();
         } catch {
           customBgDataUrl = "";
         }
       };
       reader.readAsDataURL(file);
+    });
+
+    // Cover Page Sync Mode Pill Bar (Visual Post Card | Bg Art + Cover Text | Unlink + Re-sync)
+    document.querySelectorAll('#pubCoverSyncModeGroup [role="radio"]').forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.getAttribute("data-sync-mode");
+        if (mode) window.MehfilCoverSync?.setSyncMode(mode);
+      });
+    });
+    $("pubCoverResyncBtn")?.addEventListener("click", () => {
+      void window.MehfilCoverSync?.resyncFromVisualPost();
+    });
+
+    document.addEventListener("mehfil:visual-cover-sync", (ev) => {
+      void applyVisualCoverSyncPayload(ev?.detail);
     });
 
     $("pubCardBgClearBtn")?.addEventListener("click", () => {
@@ -1833,6 +2337,8 @@
           const dh = img.height * sc;
           ctx.drawImage(img, (1080 - dw) / 2, (1920 - dh) / 2, dw, dh);
           customCoverDataUrl = c.toDataURL("image/jpeg", 0.86);
+          _manualOverrideNote = true;
+          _saveCoverSyncModePref("unlinked");
           setCoverModeUi("custom");
         } catch {
           if (errEl) {
@@ -2084,8 +2590,24 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
+    _loadCoverSyncModePref();
     bindEvents();
     renderUnifiedAccountHeader();
     refreshAuthStatus();
+
+    const pullInitial = window.MehfilInstaCard?.getCoverSyncPayload?.();
+    if (pullInitial && !pullInitial.cleared && pullInitial.sourceBlob) {
+      void applyVisualCoverSyncPayload(pullInitial);
+    } else {
+      _syncCoverBridgeUi();
+    }
+    if (window.MehfilInstaCard && typeof window.MehfilInstaCard.ready === "function") {
+      void window.MehfilInstaCard.ready().then(() => {
+        const afterHydrate = window.MehfilInstaCard?.getCoverSyncPayload?.();
+        if (afterHydrate) {
+          void applyVisualCoverSyncPayload(afterHydrate);
+        }
+      });
+    }
   });
 })();
