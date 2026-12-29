@@ -576,7 +576,28 @@
   // Unicode-safe word character matcher:
   // Includes Devanagari letters + all combining matras/halant/nuqta/anusvara/chandrabindu (\u0900-\u0963, \u0966-\u097F),
   // Urdu/Arabic letters & diacritics (excluding Urdu punctuation ،؛؟۔), ZWJ/ZWNJ (\u200C-\u200D), Latin/digits/hyphen/apostrophe.
-  const WORD_CHAR_RE = /[\u0900-\u0963\u0966-\u097F\u0610-\u061A\u0620-\u065F\u066E-\u06D3\u06D5-\u06FF\u0750-\u077F\u08A0-\u08FF\u200C\u200DA-Za-z0-9'-]/;
+  function isWordChar(ch) {
+    if (!ch) return false;
+    const c = ch.charCodeAt(0);
+    return (
+      (c >= 0x0900 && c <= 0x0963) ||
+      (c >= 0x0966 && c <= 0x097F) ||
+      (c >= 0x0610 && c <= 0x061A) ||
+      (c >= 0x0620 && c <= 0x065F) ||
+      (c >= 0x066E && c <= 0x06D3) ||
+      (c >= 0x06D5 && c <= 0x06FF) ||
+      (c >= 0x0750 && c <= 0x077F) ||
+      (c >= 0x08A0 && c <= 0x08FF) ||
+      c === 0x200C ||
+      c === 0x200D ||
+      (c >= 0x41 && c <= 0x5A) ||
+      (c >= 0x61 && c <= 0x7A) ||
+      (c >= 0x30 && c <= 0x39) ||
+      c === 0x27 ||
+      c === 0x2D
+    );
+  }
+  const WORD_CHAR_RE = { test: isWordChar };
 
   let activeEditorEl = null;
   let keyboardTargetEl = null;
@@ -843,10 +864,13 @@
   // 2. Persistent Cross-Sync Triplet Lexicon ({ hinglish, hindi, urdu })
   // =========================================================================
   function cleanLexToken(val) {
-    return String(val || "")
-      .replace(/[\u200B-\u200D\uFEFF\x00-\x1F\x7F]/g, "")
-      .trim()
-      .normalize("NFC");
+    let stripped = "";
+    for (const ch of String(val || "")) {
+      const c = ch.charCodeAt(0);
+      if (c <= 0x1F || c === 0x7F || (c >= 0x200B && c <= 0x200D) || c === 0xFEFF) continue;
+      stripped += ch;
+    }
+    return stripped.trim().normalize("NFC");
   }
 
   function sanitizeLexicon(entries) {

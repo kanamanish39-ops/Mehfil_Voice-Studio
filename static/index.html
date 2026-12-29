@@ -36,7 +36,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=28.5">
+  <link rel="stylesheet" href="/static/style.css?v=28.6">
 </head>
 <body data-engine-mode="manual" class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -828,15 +828,15 @@
   <!-- ========================================================================= -->
   <!-- FLOATING MEHFIL STAGE MODAL (IG Post PNG, MP4 Reel, Master MP3 & Publish) -->
   <!-- ========================================================================= -->
-  <div id="recitationModal" onclick="onModalBackdropClick(event)"
-    class="hidden fixed inset-0 z-50 flex items-center justify-center bg-[#2B1B11]/60 backdrop-blur-sm p-3 sm:p-4 transition-all duration-200">
+  <dialog id="recitationModal" closedby="any" aria-labelledby="recitationModalTitle"
+    class="recitation-stage-dialog custom-scrollbar">
 
-    <div id="outputCard" class="w-full max-w-2xl bg-[#FAF1DF] border border-[#C49B63] rounded-2xl shadow-2xl p-4 sm:p-5 flex flex-col gap-3 max-h-[92dvh] overflow-y-auto custom-scrollbar relative" onclick="event.stopPropagation()">
+    <div id="outputCard" class="w-full bg-[#FAF1DF] border border-[#C49B63] rounded-2xl shadow-2xl p-4 sm:p-5 flex flex-col gap-3 max-h-[92dvh] overflow-y-auto custom-scrollbar relative">
 
       <div class="flex items-center justify-between pb-2 border-b border-[#C9A370] shrink-0 gap-2">
         <div class="flex items-center gap-2 min-w-0">
           <span class="w-2.5 h-2.5 rounded-full bg-[#8C3515] animate-pulse shrink-0"></span>
-          <h2 data-i18n="stageModalTitle" class="text-[#2B1B11] font-bold text-sm sm:text-base font-serif-brand truncate">
+          <h2 id="recitationModalTitle" data-i18n="stageModalTitle" class="text-[#2B1B11] font-bold text-sm sm:text-base font-serif-brand truncate">
             🎙️ Master Recitation Stage (शायरी तैयार है)
           </h2>
           <span id="outputDuration" class="text-[11px] font-mono text-[#8C3515] bg-[#F4E6CC] px-2 py-0.5 rounded border border-[#C9A370] font-semibold shrink-0">0.0s • 0 KB</span>
@@ -916,7 +916,7 @@
       </div>
 
     </div>
-  </div>
+  </dialog>
 
   <!-- Add My Voice — HD Voice Cloning Studio Dialog (Modern Web Guidance: closedby="any", native <dialog>) -->
   <dialog id="addVoiceDialog" closedby="any" aria-labelledby="addVoiceDialogTitle" class="clone-studio-dialog custom-scrollbar">
@@ -2371,13 +2371,13 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=28.2"></script>
-  <script defer src="/static/pwa.js?v=1.1"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=28.3"></script>
+  <script defer src="/static/pwa.js?v=1.2"></script>
   <script defer src="/static/insta-card.js?v=2.4"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.1"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.1"></script>
-  <script defer src="/static/editor_keyboard_ime.js?v=6.0"></script>
+  <script defer src="/static/editor_keyboard_ime.js?v=6.1"></script>
   <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=6.0"></script>
   <script defer fetchpriority="low" src="/static/publish_ui.js?v=6.1"></script>
 </body>

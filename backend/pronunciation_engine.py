@@ -28,7 +28,6 @@ import hashlib
 import json
 import re
 import threading
-import unicodedata
 from html import escape as xml_escape
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple

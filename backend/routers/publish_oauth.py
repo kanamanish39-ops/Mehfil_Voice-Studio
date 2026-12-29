@@ -36,7 +36,6 @@ from backend.services.auth_guard import (
     assert_same_origin,
     get_session,
     is_owner_request,
-    is_owner_session,
     is_production_auth_enforced,
     parse_model_after_auth,
     require_auth,
@@ -472,7 +471,10 @@ async def api_auth_delete_account(request: Request):
 
 
 @router.api_route("/api/auth/instagram/login", methods=["GET", "HEAD"])
-async def api_instagram_login(request: Request, next: Optional[str] = Query("/studio")):
+async def api_instagram_login(
+    request: Request,
+    next_path: Optional[str] = Query("/studio", alias="next"),
+):
     """
     Generates a cryptographically random CSRF `state` + sanitized `?next=`,
     stores them in an HttpOnly SameSite=Lax cookie (10 min TTL), and redirects 302 to Instagram Login.
@@ -491,7 +493,7 @@ async def api_instagram_login(request: Request, next: Optional[str] = Query("/st
         raise HTTPException(status_code=429, detail="Too many login attempts.", headers={"Retry-After": str(retry_after)})
 
     state = generate_oauth_state()
-    safe_next = sanitize_redirect_path(next)
+    safe_next = sanitize_redirect_path(next_path)
     fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/instagram/callback"
     try:
         oauth_url = build_instagram_login_url(state=state, fallback_redirect_uri=fallback_cb)
@@ -1088,7 +1090,10 @@ async def api_instagram_publish(request: Request):
 # ==============================================================================
 
 @router.api_route("/api/auth/youtube/login", methods=["GET", "HEAD"])
-async def api_youtube_login(request: Request, next: Optional[str] = Query("/studio")):
+async def api_youtube_login(
+    request: Request,
+    next_path: Optional[str] = Query("/studio", alias="next"),
+):
     """
     Generates cryptographically random CSRF `state` + PKCE S256 verifier/challenge,
     seals them in an AES-256-GCM HttpOnly cookie, and redirects to Google OAuth consent.
@@ -1108,7 +1113,7 @@ async def api_youtube_login(request: Request, next: Optional[str] = Query("/stud
         raise HTTPException(status_code=429, detail="Too many login attempts.", headers={"Retry-After": str(retry_after)})
 
     state = generate_oauth_state()
-    safe_next = sanitize_redirect_path(next)
+    safe_next = sanitize_redirect_path(next_path)
     code_verifier, code_challenge = generate_pkce_pair()
     assert_same_origin(request)
     creator = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)

@@ -215,6 +215,7 @@
     if (btn) btn.disabled = true;
     userRequestedSwUpdate = true;
     try {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- ServiceWorker.postMessage accepts (message, transfer) only
       waitingServiceWorker.postMessage({ type: "SKIP_WAITING" });
     } catch {
       userRequestedSwUpdate = false;
@@ -227,11 +228,13 @@
       const sw = typeof navigator !== "undefined" ? navigator.serviceWorker : null;
       if (sw) {
         if (sw.controller) {
+          // oxlint-disable-next-line unicorn/require-post-message-target-origin -- ServiceWorker.postMessage accepts (message, transfer) only
           sw.controller.postMessage({ type: "CLEAR_RUNTIME_CACHE" });
         }
         if (typeof sw.getRegistration === "function") {
           const reg = await sw.getRegistration("/");
           if (reg && reg.active) {
+            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- ServiceWorker.postMessage accepts (message, transfer) only
             reg.active.postMessage({ type: "CLEAR_RUNTIME_CACHE" });
           }
         }

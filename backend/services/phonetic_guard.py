@@ -128,6 +128,7 @@ _RAW_PROTECTED_PLAIN_HOMOGRAPHS: Tuple[str, ...] = (
     "नाज",
     "तेज",
     "शहजादा", "जिगर", "माजरा", "मोहताज", "मोहताजी",
+    "साज", "साजों", "बाज",
     # Plain फ (/pʰ/ aspirated Ph) — snake hood, flower, again, fruit, slip
     "फन", "फूल", "फूलों", "फूली", "फूले", "फिर", "फल", "फलों",
     "फिसल", "फिसला", "फिसली", "फिसले", "फिसलना",
@@ -153,6 +154,7 @@ _EXPLICIT_NUQTA_HOMOGRAPH_COUNTERPARTS: frozenset[str] = frozenset(
         "गज़",
         "नाज़",
         "तेज़",
+        "साज़", "साज़ों", "बाज़",
         "ज़ंग",
         "फ़न", "ताक़",
         "ख़ाना", "ख़ाने",
@@ -209,10 +211,10 @@ def is_cross_homograph_pair(query: Any, candidate: Any) -> bool:
 # (ZERO combining dental U+032A or tie-bar U+0361 glyphs).
 
 GOOGLE_HI_IN_IPA_SYMBOLS: frozenset[str] = frozenset(
-    "aəɪiʊuɛeɔoɑdʒtʃzpʰfbpmʋvrɾlsʃkqxyɡɣɳɳɲŋʈɖtdnhɦj̃ˈ.ː"
+    "aəɪiʊuɛeɔoɑdʒtʃzpʰfbpmʋvrɾɽlsʃʂkqxyɡɣɳɲŋʈɖtdnhɦjˈ.ː"
 )
 AZURE_HI_IN_IPA_SYMBOLS: frozenset[str] = frozenset(
-    "aəɪiʊuɛeɔoɑdʒtʃzpʰfbpmʋvrɾlsʃkqxyɡɣɳɲŋʈɖtdnhɦj̃ˈ.ː"
+    "aəɪiʊuɛeɔoɑdʒtʃzpʰfbpmʋvrɾɽlsʃʂkqxyɡɣɳɲŋʈɖtdnhɦjˈ.ː"
 )
 
 _UNSUPPORTED_DIACRITIC_RE = re.compile(r"[\u032a\u0361\u032f\u0329]")
@@ -239,6 +241,8 @@ def sanitize_engine_ipa(ipa: Any, *, engine: str = "google", allow_user_tilde: b
         return ""
     # Validate all characters are known IPA glyphs (allow ASCII fallback phonemes from user input if needed)
     for ch in cleaned:
+        if ch == "\u0303" and allow_user_tilde:
+            continue
         if ch not in allowed_set and not ("a" <= ch <= "z"):
             return ""
     return cleaned
@@ -277,6 +281,9 @@ HOMOGRAPH_MINIMAL_PAIR_IPA: Dict[str, str] = {
     "नाज": "nɑːdʒ",
     "तेज": "teːdʒ",
     "जंग": "dʒəŋɡ",
+    "साज": "sɑːdʒ",
+    "साजों": "sɑː.dʒoːn",
+    "बाज": "bɑːdʒ",
     # Explicit nuqta ज़ (/z/ as in Zara)
     "सज़ा": "sə.zɑː",
     "सज़ाएँ": "sə.zɑː.eːn",
@@ -290,6 +297,9 @@ HOMOGRAPH_MINIMAL_PAIR_IPA: Dict[str, str] = {
     "नाज़": "nɑːz",
     "तेज़": "teːz",
     "ज़ंग": "zəŋɡ",
+    "साज़": "sɑːz",
+    "साज़ों": "sɑː.zoːn",
+    "बाज़": "bɑːz",
     # Plain फ (/pʰ/) vs Nuqta फ़ (/f/)
     "फन": "pʰən",
     "फूल": "pʰuːl",

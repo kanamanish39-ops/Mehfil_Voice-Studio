@@ -661,7 +661,7 @@ class TestSeoLandingAndRouting(unittest.TestCase):
         self.assertIn("Hear the difference in 36s", home_html)
 
         # H6 & H8: Immutable ?v= static cache, media 24h cache, no-store on /sw.js & /api/*, A+ security headers
-        for req_path in ("/static/style.css?v=28.5", "/static/seo.css?v=3.5", "/static/seo-promo.js?v=1.3"):
+        for req_path in ("/static/style.css?v=28.6", "/static/seo.css?v=3.5", "/static/seo-promo.js?v=1.3"):
             r_imm = self.client.get(req_path)
             self.assertEqual(r_imm.status_code, 200)
             self.assertEqual(r_imm.headers.get("cache-control"), "public, max-age=31536000, immutable")
@@ -963,6 +963,28 @@ class TestSeoLandingAndRouting(unittest.TestCase):
         self.assertNotRegex(v_m.group(0), r'\bcontrols\b')
         promo_js = (ROOT_DIR / "static" / "seo-promo.js").read_text(encoding="utf-8")
         self.assertIn("video.controls = true", promo_js)
+
+    def test_14_phase3_recitation_dialog_requirements_and_cold_start(self) -> None:
+        """Phase 3 (BUG-12): Native <dialog closedby='any'> recitation stage, bounded requirements.txt & clean cold start."""
+        studio_html = self.client.get("/studio").text
+        self.assertIn('<dialog id="recitationModal" closedby="any" aria-labelledby="recitationModalTitle"', studio_html)
+        self.assertNotIn("onModalBackdropClick", studio_html)
+        app_js = (ROOT_DIR / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("onModalBackdropClick", app_js)
+        self.assertIn("initRecitationModal", app_js)
+
+        style_css = (ROOT_DIR / "static" / "style.css").read_text(encoding="utf-8")
+        self.assertIn(".recitation-stage-dialog", style_css)
+        self.assertIn(".recitation-stage-dialog:not([open])", style_css)
+
+        reqs = [
+            line.strip()
+            for line in (ROOT_DIR / "requirements.txt").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        self.assertGreaterEqual(len(reqs), 10)
+        for line in reqs:
+            self.assertIn("<", line, f"Missing conservative upper version bound in requirements.txt: {line}")
 
 
 if __name__ == "__main__":

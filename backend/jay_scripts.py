@@ -7,7 +7,6 @@ in Jay's single consistent North Indian poetic accent without mid-poem speaker s
 import re
 import unicodedata
 from typing import List, Dict
-from backend.hinglish_master_vocab import convert_hinglish_to_devanagari
 
 # Script Unicode Ranges
 DEVANAGARI_REGEX = re.compile(r'[\u0900-\u097F]')

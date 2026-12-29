@@ -305,6 +305,19 @@ def test_instagram_token_host_routing_and_error_diagnostics():
         assert fake_token not in printed, "Full access token leaked in stdout log!"
 
 
+def test_oauth_login_accepts_next_query_alias():
+    with (
+        patch.dict(os.environ, {"INSTAGRAM_APP_ID": "123456", "INSTAGRAM_APP_SECRET": "sec", "GOOGLE_CLIENT_ID": "g-cid", "GOOGLE_CLIENT_SECRET": "g-sec"}, clear=False),
+        patch("backend.services.instagram_service.build_instagram_login_url", return_value="https://www.instagram.com/oauth/authorize?state=ok"),
+        patch("backend.services.youtube_service.build_youtube_login_url", return_value="https://accounts.google.com/o/oauth2/v2/auth?state=ok"),
+        TestClient(app_main.app) as client,
+    ):
+        r_ig = client.get("/api/auth/instagram/login?next=/studio", follow_redirects=False)
+        assert r_ig.status_code == 302, r_ig.text
+        r_yt = client.get("/api/auth/youtube/login?next=/studio", follow_redirects=False)
+        assert r_yt.status_code == 302, r_yt.text
+
+
 def run_all():
     test_all_routes_mounted()
     print("PASS test_all_routes_mounted")
@@ -314,7 +327,9 @@ def run_all():
     print("PASS test_website_webhook_content_endpoint_and_publish")
     test_instagram_token_host_routing_and_error_diagnostics()
     print("PASS test_instagram_token_host_routing_and_error_diagnostics")
-    print("\nALL 4/4 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
+    test_oauth_login_accepts_next_query_alias()
+    print("PASS test_oauth_login_accepts_next_query_alias")
+    print("\nALL 5/5 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
 
 
 if __name__ == "__main__":

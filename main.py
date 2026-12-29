@@ -10,7 +10,7 @@ from collections import OrderedDict
 from email.parser import BytesParser
 from email.policy import default as email_default_policy
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlparse
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException, Request, Query
@@ -52,7 +52,6 @@ from backend.services.auth_guard import (
     get_session,
     is_https_request,
     is_owner_request,
-    is_owner_session,
     is_production_auth_enforced,
     parse_model_after_auth,
     require_auth,

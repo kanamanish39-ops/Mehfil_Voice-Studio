@@ -438,6 +438,49 @@ class TestPhoneticsAndReciterClarity(unittest.TestCase):
             self.assertEqual(body.get("voice_used"), "hi-IN-MadhurNeural")
             self.assertTrue(any("सजा" in txt and v == "hi-IN-MadhurNeural" for txt, v in seen_voices))
 
+    def test_09_phase3_ipa_charset_and_saaj_baaj_homograph_shield(self):
+        from backend.services.phonetic_guard import (
+            AZURE_HI_IN_IPA_SYMBOLS,
+            GOOGLE_HI_IN_IPA_SYMBOLS,
+            HOMOGRAPH_MINIMAL_PAIR_IPA,
+        )
+
+        for charset in (GOOGLE_HI_IN_IPA_SYMBOLS, AZURE_HI_IN_IPA_SYMBOLS):
+            self.assertIn("ɽ", charset)
+            self.assertIn("ʂ", charset)
+            self.assertNotIn("\u0303", charset)
+
+        self.assertEqual(sanitize_engine_ipa("ləɽ.kɑː", engine="google-chirp3-hd"), "ləɽ.kɑː")
+        self.assertEqual(sanitize_engine_ipa("bʰɑː.ʂɑː", engine="azure-f0"), "bʰɑː.ʂɑː")
+        self.assertEqual(sanitize_engine_ipa("kəɦɑ̃ː", engine="azure-f0", allow_user_tilde=True), "kəɦɑ̃ː")
+        self.assertEqual(sanitize_engine_ipa("kəɦɑ̃ː", engine="google-chirp3-hd", allow_user_tilde=False), "kəɦɑː")
+
+        for plain_w, nuqta_w, plain_ipa, nuqta_ipa in (
+            ("साज", "साज़", "sɑːdʒ", "sɑːz"),
+            ("बाज", "बाज़", "bɑːdʒ", "bɑːz"),
+        ):
+            self.assertTrue(is_protected_plain_homograph(plain_w))
+            self.assertTrue(is_cross_homograph_pair(plain_w, nuqta_w))
+            self.assertEqual(HOMOGRAPH_MINIMAL_PAIR_IPA.get(plain_w), plain_ipa)
+            self.assertEqual(HOMOGRAPH_MINIMAL_PAIR_IPA.get(nuqta_w), nuqta_ipa)
+
+        pack_rows = json.loads((ROOT_DIR / "data" / "mehfil_edge_lexicon.json").read_text(encoding="utf-8"))["entries"]
+        hi_words = {row.get("word"): row for row in pack_rows if row.get("lang") == "hi"}
+        self.assertNotIn("साज", hi_words)
+        self.assertNotIn("बाज", hi_words)
+        self.assertIn("साज़", hi_words)
+        self.assertIn("साज़-ए-दिल", hi_words)
+
+        txt, ipa_map, _ = build_chirp_poetic_text("साज और साज़ तथा बाज और बाज़", locale="hi-IN", voice_id="hi-IN-Chirp3-HD-Charon")
+        self.assertIn("साज", txt)
+        self.assertIn("साज़", txt)
+        self.assertIn("बाज", txt)
+        self.assertIn("बाज़", txt)
+        self.assertEqual(ipa_map.get("साज"), "sɑːdʒ")
+        self.assertEqual(ipa_map.get("साज़"), "sɑːz")
+        self.assertEqual(ipa_map.get("बाज"), "bɑːdʒ")
+        self.assertEqual(ipa_map.get("बाज़"), "bɑːz")
+
 
 if __name__ == "__main__":
     unittest.main()

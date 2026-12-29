@@ -1167,6 +1167,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initFavoritesManager();
   initAddVoiceDialog();
   initFavoritesDialog();
+  initRecitationModal();
 
   initHinglishConverter();
   fetchConfig();
@@ -1226,7 +1227,10 @@ document.addEventListener("DOMContentLoaded", () => {
         return; // Native top-layer modal handles Esc natively
       }
       const modal = document.getElementById("recitationModal");
-      if (modal && !modal.classList.contains("hidden")) {
+      if (modal && modal.open) {
+        return; // Native top-layer <dialog> handles Esc cleanly and fires "close"
+      }
+      if (modal && !modal.classList.contains("hidden") && typeof modal.showModal !== "function") {
         closeRecitationModal();
       } else {
         hideInlineVoicePlayer();
@@ -1495,35 +1499,6 @@ function updateFavoritesBadges() {
       quickFavBtn.textContent = totalFavs > 0 ? `${savedLabel} (${totalFavs})` : savedLabel;
     }
     quickFavBtn.title = `${savedLabel} (${totalFavs} / ${MAX_STUDIO_FAVORITE_SLOTS}) — Alt+F`;
-  }
-}
-
-function loadMyFavorites(notify = true) {
-  if (studioFavorites.length > 0) {
-    const slot = studioFavorites[0];
-    applyStudioPreset(slot, { save: true, aspectRatio: true });
-    if (notify) {
-      showFavToast(`★ Applied "${slot.name}"`, true);
-    }
-    return;
-  }
-
-  const loaded = [];
-  if (mehfil_fav_voices.length > 0) {
-    selectVoice(mehfil_fav_voices[0]);
-    loaded.push(`Voice: ${_getFavoriteStore("voices").getLabel(mehfil_fav_voices[0])}`);
-  }
-  if (mehfil_fav_bgms.length > 0) {
-    selectSoundscape(mehfil_fav_bgms[0]);
-    loaded.push(`Music: ${_getFavoriteStore("bgms").getLabel(mehfil_fav_bgms[0])}`);
-  }
-
-  if (notify) {
-    if (loaded.length > 0) {
-      showFavToast(`★ Favorites applied (${loaded.join(" • ")})`, true);
-    } else {
-      showFavToast("☆ No favorites saved yet! Open Saved Studio Favorites to + Save Current.", false);
-    }
   }
 }
 
@@ -2603,13 +2578,6 @@ function initHinglishConverter() {
   updateHinglishTargetUI();
 }
 
-function toggleHinglishReciteShift() {
-  const order = ["hindi", "urdu", "hinglish"];
-  const curIdx = order.indexOf(hinglishTargetLang);
-  const next = order[(curIdx + 1) % order.length];
-  setHinglishReciteTarget(next);
-}
-
 function setSplitColumnsVisible(isSplit) {
   const grid = document.getElementById("shayariColumnsGrid");
   const convertedPane = document.getElementById("hinglishConvertedPane");
@@ -3164,17 +3132,6 @@ function setStudioNavView() {
 }
 window.setStudioNavView = setStudioNavView;
 
-function toggleOrTryHinglishConverter() {
-  const rawEl = document.getElementById("rawInput");
-  const rawText = rawEl ? rawEl.value.trim() : "";
-  if (rawText && isHinglishInputText(rawText)) {
-    toggleHinglishReciteShift();
-  } else {
-    loadSample("hinglish");
-    showFavToast(tUi("hinglishToast"), true);
-  }
-}
-
 function clearInput(opts = {}) {
   const rawEl = document.getElementById("rawInput");
   const introEl = document.getElementById("introStoryText");
@@ -3609,17 +3566,11 @@ function formatSeconds(sec) {
   return `${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`;
 }
 
-// Stage Modal Management
-function openRecitationModal() {
-  const modal = document.getElementById("recitationModal");
-  if (modal) {
-    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("recite_master_handoff");
-    modal.classList.remove("hidden");
-    renderStagePostThumbnail();
-  }
-}
+// Native Stage Dialog Management
+let _recitationModalPrevFocus = null;
+let _recitationModalInited = false;
 
-function closeRecitationModal() {
+function _cleanupRecitationStageOnClose() {
   const modal = document.getElementById("recitationModal");
   if (modal) {
     modal.classList.add("hidden");
@@ -3640,12 +3591,52 @@ function closeRecitationModal() {
     insp.classList.add("hidden");
     insp.removeAttribute("open");
   }
+  const prev = _recitationModalPrevFocus;
+  _recitationModalPrevFocus = null;
+  if (prev && typeof prev.focus === "function" && document.contains(prev)) {
+    try { prev.focus({ preventScroll: true }); } catch {}
+  }
 }
 
-function onModalBackdropClick(e) {
-  if (e.target.id === "recitationModal") {
-    closeRecitationModal();
+function initRecitationModal() {
+  const modal = document.getElementById("recitationModal");
+  if (!modal || _recitationModalInited) return;
+  _recitationModalInited = true;
+  attachDialogBehavior(modal);
+  modal.addEventListener("close", _cleanupRecitationStageOnClose);
+}
+
+function openRecitationModal() {
+  initRecitationModal();
+  const modal = document.getElementById("recitationModal");
+  if (modal) {
+    if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("recite_master_handoff");
+    const activeEl = document.activeElement;
+    if (activeEl && !modal.contains(activeEl)) {
+      _recitationModalPrevFocus = activeEl;
+    }
+    modal.classList.remove("hidden");
+    if (typeof modal.showModal === "function") {
+      if (!modal.open) modal.showModal();
+    } else {
+      modal.setAttribute("open", "");
+    }
+    renderStagePostThumbnail();
   }
+}
+
+function closeRecitationModal() {
+  const modal = document.getElementById("recitationModal");
+  if (!modal) {
+    _cleanupRecitationStageOnClose();
+    return;
+  }
+  if (typeof modal.close === "function" && modal.open) {
+    modal.close();
+    return;
+  }
+  modal.removeAttribute("open");
+  _cleanupRecitationStageOnClose();
 }
 
 let introStoryEnabled = false;
@@ -5494,16 +5485,6 @@ function setPostBackgroundTheme(themeKey) {
   window.MehfilCoverStudio?.renderCoverAndGridPreviews?.();
 }
 
-function toggleCustomOverlayMode() {
-  postCustomOverlay = (postCustomOverlay === "dark") ? "parchment" : "dark";
-  cachedReelExport = { key: "", data: null };
-  try {
-    safeStorageSet("mehfil_custom_overlay", postCustomOverlay);
-  } catch (e) {}
-  updatePostCanvasThemeUI();
-  window.MehfilCoverStudio?.renderCoverAndGridPreviews?.();
-}
-
 function clearCustomPostBg() {
   postCustomBgDataUrl = "";
   postCustomBgImage = null;
@@ -5532,59 +5513,6 @@ try {
   Object.defineProperty(window, "postTheme", { get: () => postTheme, configurable: true });
   Object.defineProperty(window, "postCustomBgDataUrl", { get: () => postCustomBgDataUrl, configurable: true });
 } catch (_) {}
-
-function onPostBgFileSelected(event) {
-  const file = event?.target?.files?.[0];
-  if (!file) return;
-  const okTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
-  if (!okTypes.has(file.type) && !/\.(jpe?g|png|webp)$/i.test(file.name || "")) {
-    showErrorToast("Please choose a JPG, PNG, or WEBP background image.");
-    return;
-  }
-  if (file.size > 15 * 1024 * 1024) {
-    showErrorToast("Background image exceeds 15 MB limit.");
-    return;
-  }
-
-  const reader = new FileReader();
-  reader.onload = async (loadEvt) => {
-    const rawUrl = String(loadEvt.target?.result || "");
-    if (!rawUrl.startsWith("data:image/")) return;
-
-    const img = await _loadCustomBgImage(rawUrl);
-    if (!img) {
-      showErrorToast("Could not decode the selected image.");
-      return;
-    }
-
-    // Resize high-megapixel images down to max 2160px edge so canvas & storage stay crisp and fast
-    const maxEdge = 2160;
-    let targetW = img.naturalWidth || img.width;
-    let targetH = img.naturalHeight || img.height;
-    let finalDataUrl = rawUrl;
-    if (Math.max(targetW, targetH) > maxEdge || file.size > 900 * 1024) {
-      const scale = Math.min(1, maxEdge / Math.max(targetW, targetH));
-      targetW = Math.max(1, Math.round(targetW * scale));
-      targetH = Math.max(1, Math.round(targetH * scale));
-      const c = document.createElement("canvas");
-      c.width = targetW;
-      c.height = targetH;
-      c.getContext("2d").drawImage(img, 0, 0, targetW, targetH);
-      finalDataUrl = c.toDataURL("image/jpeg", 0.90);
-      await _loadCustomBgImage(finalDataUrl);
-    }
-
-    postCustomBgDataUrl = finalDataUrl;
-    postTheme = "custom";
-    cachedReelExport = { key: "", data: null };
-    try {
-      safeStorageSet("mehfil_post_theme", "custom");
-      safeStorageSet("mehfil_custom_bg_dataurl", finalDataUrl);
-    } catch (e) {}
-    updatePostCanvasThemeUI();
-  };
-  reader.readAsDataURL(file);
-}
 
 function updatePostCanvasThemeUI() {
   ["parchment", "midnight", "mehfil", "custom"].forEach((key) => {
@@ -6001,34 +5929,6 @@ function _triggerBrowserDownload(url, filename) {
   setTimeout(() => a.remove(), 500);
 }
 
-async function downloadInstagramPostPng() {
-  try {
-    const offscreen = document.createElement("canvas");
-    await renderSocialCardCanvas(offscreen, 1080, 1350, "post");
-    const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const filename = `mehfil_ig_post_${ts}.png`;
-    await new Promise((resolve) => {
-      offscreen.toBlob(async (blob) => {
-        if (blob) {
-          if (window.MehfilPWA && typeof window.MehfilPWA.shareOrDownloadFile === "function") {
-            await window.MehfilPWA.shareOrDownloadFile(blob, filename, "image/png", "Mehfil Poetry Card");
-          } else {
-            const blobUrl = URL.createObjectURL(blob);
-            _triggerBrowserDownload(blobUrl, filename);
-            setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-          }
-        } else {
-          _triggerBrowserDownload(offscreen.toDataURL("image/png"), filename);
-        }
-        resolve();
-      }, "image/png");
-    });
-    showFavToast("🖼️ Downloaded 1080×1350 Instagram Post PNG!", true);
-  } catch (err) {
-    showErrorToast(err.message || "Failed to export Instagram Post PNG.");
-  }
-}
-
 const REEL_RATIO_DIMENSIONS = {
   "9:16": [1080, 1920],
   "3:4": [1080, 1440],
@@ -6298,37 +6198,6 @@ async function exportAndDownloadReel(opts = {}) {
   }
 }
 window.exportAndDownloadReel = exportAndDownloadReel;
-
-async function downloadAllSocialAssets() {
-  const allBtn = document.getElementById("pubDownloadAllSlidesBtn");
-  const origLabel = allBtn ? allBtn.textContent : "📦 Download All Slides";
-
-  if (allBtn) {
-    allBtn.disabled = true;
-    allBtn.textContent = "Exporting All...";
-  }
-
-  try {
-    await downloadInstagramPostPng();
-    await new Promise(r => setTimeout(r, 350));
-
-    const mp3Href = document.getElementById("pubDownloadMp3Link")?.getAttribute("href") || document.getElementById("downloadBtn")?.getAttribute("href");
-    if (mp3Href && mp3Href !== "#") {
-      _triggerBrowserDownload(mp3Href, "shayari_voiceover.mp3");
-      await new Promise(r => setTimeout(r, 350));
-    }
-
-    await exportAndDownloadReel({ download: true });
-    showFavToast("📦 All assets (Reel MP4 + IG Post PNG + Master MP3) downloaded!", true);
-  } catch (err) {
-    showErrorToast(err.message || "Batch export interrupted.");
-  } finally {
-    if (allBtn) {
-      allBtn.disabled = false;
-      allBtn.textContent = origLabel;
-    }
-  }
-}
 
 // =========================================================================
 // Owner-Only Live Engine Status Badge, Quota Popover & Side-by-Side A/B Word Fixer
@@ -8875,4 +8744,62 @@ document.addEventListener("DOMContentLoaded", () => {
       btn.setAttribute("aria-expanded", "false");
     }
   });
+});
+
+// Explicit window exports for HTML inline attributes and template handlers
+Object.assign(window, {
+  setPauseScale,
+  onPitchSliderInput,
+  onSpeedSliderInput,
+  applyRecommendedTempo,
+  onAutoMatchTempoToggle,
+  hideFavToast,
+  refreshVoiceRegistry,
+  onQuickVoiceDropdownChange,
+  toggleFavVoice,
+  setVoiceGenderFilter,
+  setVoiceLangFilter,
+  toggleVoiceMyPicksFilter,
+  resetVoiceFilters,
+  onVoiceSearch,
+  toggleFavBgm,
+  toggleSoundscapeFavFilter,
+  selectSoundscape,
+  previewSoundscape,
+  setHinglishReciteTarget,
+  onConvertedScriptEdit,
+  clearInput,
+  onComposerMiniPlayClick,
+  onSeekComposerMiniAudio,
+  onSeekAudio,
+  saveExtractedPacingPreset,
+  polishWithChirp3Hd,
+  sampleRecitation,
+  seekMainAudioBy,
+  stopMainAudio,
+  seekQuickSampleBy,
+  onSeekQuickSample,
+  toggleQuickSample,
+  openAddVoiceDialog,
+  closeAddVoiceDialog,
+  closeFavoritesDialog,
+  dismissFavoritesReplacePrompt,
+  openSaveCurrentFavoriteFlow,
+  updateFavoriteSlot,
+  startRenameFavoriteSlot,
+  cancelRenameFavoriteSlot,
+  commitRenameFavoriteSlot,
+  applyFavoriteSlot,
+  removeFavoriteSlot,
+  resetControlsFromFavorites,
+  clearAllFavorites,
+  onPoetHandleChanged,
+  toggleOwnerQuotaPopover,
+  downloadOwnerDictTemplate,
+  uploadOwnerCustomDictionaryFile,
+  markOwnerVaultKeyClear,
+  testOwnerSettingsProvider,
+  saveOwnerSettings,
+  openRecitationModal,
+  closeRecitationModal,
 });
