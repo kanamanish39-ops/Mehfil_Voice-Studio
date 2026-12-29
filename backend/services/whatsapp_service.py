@@ -31,7 +31,12 @@ import requests
 from backend.services.auth_guard import is_production_auth_enforced, parse_owner_instagram_ids
 from backend.services.r2_storage import validate_user_owned_r2_url
 from backend.services.security_logger import redact_sensitive_text
-from backend.services.supabase_service import list_webhook_feed_posts, save_post_record
+from backend.services.supabase_service import (
+    _resolve_owner_profile_ids,
+    is_supabase_configured,
+    list_webhook_feed_posts,
+    save_post_record,
+)
 
 WEBSITE_WEBHOOK_PATH = "/api/webhook/content"
 MAX_WHATSAPP_CHANNEL_VIDEO_BYTES = 16 * 1024 * 1024  # 16 MB WhatsApp Channel video limit
@@ -246,8 +251,20 @@ def publish_whatsapp_channel_growth(
 
     saved_id = entry_id
     if profile_id and not _skip_post_record:
+        save_user_id = profile_id
+        if str(profile_id).startswith("google:"):
+            merged_meta["owner_google_webhook"] = True
+        try:
+            uuid.UUID(str(save_user_id))
+            is_uuid_id = True
+        except Exception:
+            is_uuid_id = False
+        if not is_uuid_id and is_supabase_configured():
+            owner_ids = _resolve_owner_profile_ids(parse_owner_instagram_ids())
+            if owner_ids:
+                save_user_id = owner_ids[0]
         saved = save_post_record(
-            user_id=profile_id,
+            user_id=save_user_id,
             title=(title or "Mehfil Shayari Broadcast")[:80],
             script_text=script_text or copy_body or clean_caption,
             caption=clean_caption or copy_body,

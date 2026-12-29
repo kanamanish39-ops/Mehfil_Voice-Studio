@@ -2444,11 +2444,11 @@
   // ---------------------------------------------------------------------------
   function _openDraftDb() {
     return new Promise((resolve) => {
-      if (typeof indexedDB === "undefined") {
-        resolve(null);
-        return;
-      }
       try {
+        if (typeof indexedDB === "undefined") {
+          resolve(null);
+          return;
+        }
         const req = indexedDB.open(IDB_NAME, IDB_VERSION);
         req.onupgradeneeded = () => {
           try {

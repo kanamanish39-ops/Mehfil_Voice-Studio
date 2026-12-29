@@ -49,6 +49,7 @@ from backend.services.auth_guard import (
     assert_same_origin,
     get_session,
     is_https_request,
+    is_owner_request,
     is_owner_session,
     is_production_auth_enforced,
     parse_model_after_auth,
@@ -1497,10 +1498,11 @@ async def api_audit_pronunciation():
 
 
 @app.post("/api/voices/refresh")
-async def api_refresh_voices(request: Request):
+async def api_refresh_voices(
+    request: Request,
+    _owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
     """Forces an immediate Edge-TTS Indian voice discovery and Crikk-style personas refresh."""
-    assert_same_origin(request)
-    await asyncio.to_thread(require_owner, request)
     try:
         catalog = await refresh_voices_cache()
         return {
@@ -3878,7 +3880,7 @@ async def api_rewrite_resolve_capped(
     """Explicit-click ONLY Tier 2B AI fallback (R2 AI cache -> 15/day non-owner cap -> Gemini header auth)."""
     req = await parse_model_after_auth(request, RewriteResolveRequest)
     uid = str((creator or {}).get("profile_id") or "local").strip() or "local"
-    owner_flag = bool(is_owner_session(creator))
+    owner_flag = bool(is_owner_request(request, creator))
 
     from backend.services.rewrite_dictionary import (
         RewriteQuotaError,
@@ -4488,9 +4490,11 @@ async def api_test_owner_settings_provider(
 # --- Owner-Only Cloud TTS Quota Status & Pronunciation Dictionary Trainer Endpoints ---
 
 @app.get("/api/tts/quota-status")
-async def api_tts_quota_status(request: Request):
+async def api_tts_quota_status(
+    request: Request,
+    _owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
     """Owner-only live monthly character quota and provider configuration telemetry."""
-    await asyncio.to_thread(require_owner, request)
     from backend.quota_guard import get_quota_status
     status_doc = await asyncio.to_thread(get_quota_status, force_refresh_config=True)
     return JSONResponse(status_doc, headers=NO_STORE_HEADERS)
@@ -4782,9 +4786,11 @@ async def api_save_pacing_preset(
 
 
 @app.get("/api/owner/dictionary/status")
-async def api_owner_dictionary_status(request: Request):
+async def api_owner_dictionary_status(
+    request: Request,
+    _owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
     """Owner-only live R2 dictionary manifest & custom overlay telemetry."""
-    await asyncio.to_thread(require_owner, request)
     from backend.services.rewrite_dictionary import get_owner_dictionary_status
 
     status_doc = await asyncio.to_thread(get_owner_dictionary_status)
@@ -4792,10 +4798,11 @@ async def api_owner_dictionary_status(request: Request):
 
 
 @app.post("/api/owner/dictionary/upload")
-async def api_owner_dictionary_upload(request: Request):
+async def api_owner_dictionary_upload(
+    request: Request,
+    _owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
     """Owner-only custom CSV / JSON dictionary uploader (`<= 2 MB`, UTF-8 BOM safe)."""
-    assert_same_origin(request)
-    await asyncio.to_thread(require_owner, request)
     from backend.services.rewrite_dictionary import _MAX_UPLOAD_BYTES, ingest_owner_custom_dictionary
 
     ct = (request.headers.get("content-type") or "").lower()
@@ -5014,15 +5021,20 @@ async def api_jay_teach_word(
         raise HTTPException(status_code=500, detail=redact_sensitive_text(e), headers=NO_STORE_HEADERS)
 
 @app.delete("/api/jay/teach-word")
-async def api_jay_delete_word(request: Request, word: str = Query(..., description="Word to delete from Jay's talaffuz memory")):
+async def api_jay_delete_word(
+    request: Request,
+    _owner: Dict[str, Any] = Depends(_dep_require_owner),
+    word: Optional[str] = Query(None, description="Word to delete from Jay's talaffuz memory"),
+):
     """Deletes a taught word from Jay's custom vocabulary."""
-    assert_same_origin(request)
-    await asyncio.to_thread(require_owner, request)
+    clean_word = str(word or "").strip()
+    if not clean_word:
+        raise HTTPException(status_code=422, detail="word query parameter is required.", headers=NO_STORE_HEADERS)
     try:
-        deleted = jay_instance.remove_taught_word(word)
+        deleted = jay_instance.remove_taught_word(clean_word)
         return {
             "success": deleted,
-            "word": word,
+            "word": clean_word,
             "profile": jay_instance.get_profile()
         }
     except Exception as e:
@@ -5046,10 +5058,11 @@ async def api_jay_set_register(
         raise HTTPException(status_code=500, detail=redact_sensitive_text(e), headers=NO_STORE_HEADERS)
 
 @app.post("/api/jay/reset")
-async def api_jay_reset(request: Request):
+async def api_jay_reset(
+    request: Request,
+    _owner: Dict[str, Any] = Depends(_dep_require_owner),
+):
     """Resets Jay's learned memory to factory fresh defaults."""
-    assert_same_origin(request)
-    await asyncio.to_thread(require_owner, request)
     try:
         prof = jay_instance.reset()
         return {

@@ -35,6 +35,7 @@ from backend.services.auth_guard import (
     NO_STORE_HEADERS,
     assert_same_origin,
     get_session,
+    is_owner_request,
     is_owner_session,
     is_production_auth_enforced,
     parse_model_after_auth,
@@ -254,7 +255,7 @@ async def _refund_daily_quota_after_failure(user_id: Optional[str], kind: str) -
 
 
 async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
-    from backend.services.auth_guard import can_access_kavya_voice, is_owner_session
+    from backend.services.auth_guard import can_access_kavya_voice, is_owner_request
     from backend.services.instagram_service import get_instagram_public_config
     from backend.services.r2_storage import is_r2_configured
     from backend.services.rate_limit import DAILY_RENDER_LIMIT, DAILY_TTS_LIMIT, get_daily_usage
@@ -273,7 +274,7 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
         require_auth_if_oauth_configured=False,
         allow_local_fallback=False,
     )
-    is_owner = bool(is_owner_session(creator))
+    is_owner = bool(is_owner_request(request, creator))
     can_use_kavya, _, _ = await asyncio.to_thread(can_access_kavya_voice, request, creator=creator)
     yt_pid = None
     if creator and not str(creator.get("profile_id") or "").startswith("yt_"):
@@ -297,6 +298,11 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
             "reset_at": None,
         }
     )
+    from backend.services.byok_vault import get_byok_status
+    from backend.services.user_auth import build_actor_context, get_google_client_id
+
+    actor = await asyncio.to_thread(build_actor_context, request, ig_session=creator)
+    is_owner = bool(is_owner or actor.is_owner)
     wa_public = (
         {**get_whatsapp_public_config(), "authorized": True}
         if is_owner
@@ -307,11 +313,6 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
         ig_uname = str(
             creator.get("instagram_username") or creator.get("ig_username") or ""
         ).lstrip("@").strip()
-    from backend.services.byok_vault import get_byok_status
-    from backend.services.user_auth import build_actor_context, get_google_client_id
-
-    actor = await asyncio.to_thread(build_actor_context, request, ig_session=creator)
-    is_owner = bool(is_owner or actor.is_owner)
     can_use_kavya = bool(can_use_kavya or is_owner)
     auth_authenticated = bool(creator or actor.is_authenticated)
 
@@ -705,7 +706,7 @@ async def api_stage_card_media(request: Request):
     strips EXIF/GPS metadata, enforces daily quota + rate limit, and uploads to
     Cloudflare R2 under caller-scoped `users/<opaque_user_hash>/`.
     """
-    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_session
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_request
     from backend.services.r2_storage import build_user_r2_key, decode_image_data_url, prepare_branded_card_image, upload_media_bytes
     from backend.services.rate_limit import check_and_consume_daily_quota, check_ip_user_rate_limit
     from backend.services.security_logger import redact_sensitive_text
@@ -716,7 +717,7 @@ async def api_stage_card_media(request: Request):
         request,
         require_auth_if_oauth_configured=_is_production_auth_enforced(),
     )
-    if (os.environ.get("OWNER_ONLY_R2") or "").strip().lower() in ("1", "true", "yes") and not is_owner_session(creator):
+    if (os.environ.get("OWNER_ONLY_R2") or "").strip().lower() in ("1", "true", "yes") and not is_owner_request(request, creator):
         raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
 
     ip_ok, retry_after = check_ip_user_rate_limit(
@@ -825,7 +826,7 @@ async def api_instagram_publish(request: Request):
     anti-SSRF & anti-IDOR media URL ownership validation.
     """
     import base64
-    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_session
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_request
     from backend.services.instagram_service import publish_to_instagram
     from backend.services.r2_storage import (
         build_user_r2_key,
@@ -840,7 +841,7 @@ async def api_instagram_publish(request: Request):
 
     assert_same_origin(request)
     creator = await asyncio.to_thread(_resolve_creator_session, request, require_auth_if_oauth_configured=True)
-    if (os.environ.get("OWNER_ONLY_INSTAGRAM") or "").strip().lower() in ("1", "true", "yes") and not is_owner_session(creator):
+    if (os.environ.get("OWNER_ONLY_INSTAGRAM") or "").strip().lower() in ("1", "true", "yes") and not is_owner_request(request, creator):
         raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
 
     ip_ok, retry_after = check_ip_user_rate_limit(
@@ -1053,6 +1054,17 @@ async def api_instagram_publish(request: Request):
         pub_res["free_tier"] = True
         pub_res["daily_usage"] = quota_info["quota"]
         return pub_res
+    except FacebookNotConnectedError as fce:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "ok": False,
+                "success": False,
+                "code": "FACEBOOK_NOT_CONNECTED",
+                "detail": redact_sensitive_text(fce),
+            },
+            headers=NO_STORE_HEADERS,
+        )
     except PermissionError as pe:
         if consumed_render_quota:
             await _refund_daily_quota_after_failure(creator["profile_id"], "render")
@@ -1268,7 +1280,7 @@ async def api_youtube_publish(request: Request):
     with strict authenticated session, per-user R2 anti-IDOR check, and rate limiting.
     """
     from fastapi.responses import JSONResponse
-    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_session, require_auth
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_request, require_auth
     from backend.services.rate_limit import check_ip_user_rate_limit
     from backend.services.security_logger import redact_sensitive_text
     from backend.services.youtube_service import (
@@ -1282,7 +1294,7 @@ async def api_youtube_publish(request: Request):
 
     assert_same_origin(request)
     creator = await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
-    if (os.environ.get("OWNER_ONLY_YOUTUBE") or "").strip().lower() in ("1", "true", "yes") and not is_owner_session(creator):
+    if (os.environ.get("OWNER_ONLY_YOUTUBE") or "").strip().lower() in ("1", "true", "yes") and not is_owner_request(request, creator):
         raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
 
     ip_ok, retry_after = check_ip_user_rate_limit(
@@ -1365,6 +1377,17 @@ async def api_youtube_publish(request: Request):
             content={"ok": False, "success": False, "code": auth_err.code, "detail": redact_sensitive_text(auth_err.message)},
             headers={**NO_STORE_HEADERS, "X-Mehfil-YouTube-Auth": auth_err.code},
         )
+    except FacebookNotConnectedError as fce:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "ok": False,
+                "success": False,
+                "code": "FACEBOOK_NOT_CONNECTED",
+                "detail": redact_sensitive_text(fce),
+            },
+            headers=NO_STORE_HEADERS,
+        )
     except PermissionError as pe:
         raise HTTPException(status_code=403, detail=str(pe), headers=NO_STORE_HEADERS)
     except ValueError as ve:
@@ -1390,7 +1413,7 @@ async def api_website_webhook_content(request: Request):
     from backend.services.auth_guard import (
         NO_STORE_HEADERS,
         get_session,
-        is_owner_session,
+        is_owner_request,
         is_production_auth_enforced,
     )
     from backend.services.rate_limit import check_ip_user_rate_limit
@@ -1424,7 +1447,7 @@ async def api_website_webhook_content(request: Request):
     owner_sess_ok = False
     if not secret_valid:
         sess = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
-        owner_sess_ok = is_owner_session(sess)
+        owner_sess_ok = is_owner_request(request, sess)
 
     if secret_configured:
         if not (secret_valid or owner_sess_ok):
@@ -1477,17 +1500,19 @@ async def api_whatsapp_status(request: Request):
     for anyone except verified owner sessions.
     """
     from fastapi.responses import JSONResponse
-    from backend.services.auth_guard import NO_STORE_HEADERS, get_session, is_owner_session
+    from backend.services.auth_guard import NO_STORE_HEADERS, get_session, is_owner_request
+    from backend.services.user_auth import verify_google_session_cookie
     from backend.services.whatsapp_service import check_whatsapp_status
 
     sess = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
-    if not sess:
+    g_sess = verify_google_session_cookie(request)
+    if not sess and g_sess is None:
         return JSONResponse(
             status_code=401,
             content={"configured": False, "authorized": False, "connected": False, "error": "Authentication required", "detail": "Authentication required"},
             headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
         )
-    if not is_owner_session(sess):
+    if not is_owner_request(request, sess):
         return JSONResponse(
             status_code=403,
             content={"configured": False, "authorized": False, "connected": False, "error": "Forbidden", "detail": "Forbidden"},
@@ -1727,7 +1752,11 @@ async def api_facebook_publish(request: Request):
     """Owner-only Facebook Page publish (`PHOTO` 1:1 card or `REELS` 9:16 MP4) with `NO_STORE_HEADERS`."""
     from fastapi.responses import JSONResponse
     from backend.services.auth_guard import NO_STORE_HEADERS, require_owner
-    from backend.services.facebook_service import FB_CONN_COOKIE, publish_to_facebook_page
+    from backend.services.facebook_service import (
+        FB_CONN_COOKIE,
+        FacebookNotConnectedError,
+        publish_to_facebook_page,
+    )
     from backend.services.rate_limit import check_ip_user_rate_limit
     from backend.services.security_logger import redact_sensitive_text
 
@@ -1778,6 +1807,17 @@ async def api_facebook_publish(request: Request):
         if isinstance(res, dict):
             res["ratio_used"] = fb_ratio_used
         return JSONResponse(res, headers=NO_STORE_HEADERS)
+    except FacebookNotConnectedError as fce:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "ok": False,
+                "success": False,
+                "code": "FACEBOOK_NOT_CONNECTED",
+                "detail": redact_sensitive_text(fce),
+            },
+            headers=NO_STORE_HEADERS,
+        )
     except PermissionError as pe:
         raise HTTPException(status_code=403, detail=redact_sensitive_text(pe), headers=NO_STORE_HEADERS)
     except ValueError as ve:

@@ -313,25 +313,90 @@ def require_auth(
     return sess
 
 
+def _google_owner_creator_dict(g_sess: Dict[str, Any]) -> Dict[str, Any]:
+    uid = str(g_sess.get("uid") or "").strip()
+    profile_id = uid if uid.startswith("google:") else f"google:{uid}"
+    return {
+        "profile_id": profile_id,
+        "user_id": profile_id,
+        "userId": profile_id,
+        "ig_user_id": "",
+        "ig_username": "",
+        "full_name": str(g_sess.get("name") or g_sess.get("email") or "Mehfil Owner"),
+        "avatar_url": str(g_sess.get("picture") or ""),
+        "account_type": "GOOGLE",
+        "free_tier": False,
+        "ig_connected": False,
+        "yt_connected": False,
+        "verified": True,
+        "is_local_fallback": False,
+        "auth_type": "google",
+        "email": str(g_sess.get("email") or ""),
+        "name": str(g_sess.get("name") or ""),
+        "picture": str(g_sess.get("picture") or ""),
+        "isOwner": True,
+        "is_owner": True,
+    }
+
+
+def is_owner_request(request: Request, session: Optional[Dict[str, Any]] = None) -> bool:
+    """
+    Recomputes verified owner status across Instagram (`OWNER_ALLOWED_INSTAGRAM_IDS`)
+    and Google Sign-In (`OWNER_EMAILS`) fresh from signed cookies on every request.
+    """
+    if is_owner_user(session):
+        return True
+    try:
+        from backend.services.user_auth import build_actor_context, verify_google_session_cookie
+
+        if verify_google_session_cookie(request) is None:
+            return False
+        actor = build_actor_context(request, ig_session=session)
+        return bool(actor.is_owner)
+    except Exception:
+        return False
+
+
 def require_owner(request: Request) -> Dict[str, Any]:
     """
-    Strictly permits only verified owner sessions matching OWNER_ALLOWED_INSTAGRAM_IDS.
+    Strictly permits only verified owner sessions matching `OWNER_ALLOWED_INSTAGRAM_IDS`
+    or `OWNER_EMAILS` (Google Sign-In).
     Returns 401 when unauthenticated and 403 Forbidden (zero detail leak) for non-owners.
     """
     sess = get_session(request, allow_yt_session=False, allow_local_fallback=False)
-    if not sess:
+    if sess and is_owner_user(sess):
+        return sess
+
+    g_sess: Optional[Dict[str, Any]] = None
+    try:
+        from backend.services.user_auth import build_actor_context, verify_google_session_cookie
+
+        g_sess = verify_google_session_cookie(request)
+        if g_sess is not None:
+            actor = build_actor_context(request, ig_session=sess)
+            if actor.is_owner:
+                return _google_owner_creator_dict(g_sess)
+            raise HTTPException(
+                status_code=403,
+                detail="Forbidden",
+                headers=NO_STORE_HEADERS,
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        g_sess = None
+
+    if not sess and g_sess is None:
         raise HTTPException(
             status_code=401,
             detail="Authentication required.",
             headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
         )
-    if not is_owner_user(sess):
-        raise HTTPException(
-            status_code=403,
-            detail="Forbidden",
-            headers=NO_STORE_HEADERS,
-        )
-    return sess
+    raise HTTPException(
+        status_code=403,
+        detail="Forbidden",
+        headers=NO_STORE_HEADERS,
+    )
 
 
 def _allowed_origins() -> Set[str]:
@@ -424,9 +489,12 @@ def can_access_kavya_voice(
         sess = get_session(request, allow_yt_session=True, allow_local_fallback=False)
 
     if sess and sess.get("verified") and not sess.get("is_local_fallback"):
-        if is_owner_user(sess):
+        if is_owner_user(sess) or is_owner_request(request, sess):
             return True, 200, "owner"
         return False, 403, "Kavya is locked and available exclusively to the owner's Instagram account."
+
+    if is_owner_request(request, None):
+        return True, 200, "owner"
 
     if _env("OWNER_ONLY_KAVYA").lower() in ("1", "true", "yes") or is_production_auth_enforced():
         return False, 403, "Kavya is locked. Sign in with the owner's Instagram account to unlock."

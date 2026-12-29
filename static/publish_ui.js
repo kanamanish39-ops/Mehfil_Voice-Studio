@@ -4,6 +4,43 @@
 
   const TOP_TAGS_STORAGE_KEY = "mehfil_top3_reel_tags_v1";
   const CREATOR_BRANDING_STORAGE_KEY = "mehfil_creator_branding_v1";
+  const memoryStorageFallback = new Map();
+
+  function safeStorageGet(key) {
+    try {
+      const st = window.localStorage;
+      if (st && typeof st.getItem === "function") {
+        const val = st.getItem(key);
+        if (val !== null) return val;
+      }
+    } catch {}
+    return memoryStorageFallback.has(key) ? memoryStorageFallback.get(key) : null;
+  }
+
+  function safeStorageSet(key, val) {
+    const strVal = String(val ?? "");
+    memoryStorageFallback.set(key, strVal);
+    try {
+      const st = window.localStorage;
+      if (st && typeof st.setItem === "function") {
+        st.setItem(key, strVal);
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  function safeStorageRemove(key) {
+    memoryStorageFallback.delete(key);
+    try {
+      const st = window.localStorage;
+      if (st && typeof st.removeItem === "function") {
+        st.removeItem(key);
+        return true;
+      }
+    } catch {}
+    return false;
+  }
   const MAX_CREATOR_WEBSITES = 5;
   let creatorWebsites = [];
 
@@ -116,13 +153,13 @@
       if (el) el.value = list[idx] ? `@${list[idx]}` : "";
     });
     try {
-      localStorage.setItem(TOP_TAGS_STORAGE_KEY, JSON.stringify(list));
+      safeStorageSet(TOP_TAGS_STORAGE_KEY, JSON.stringify(list));
     } catch {}
   }
 
   function loadSavedTop3Handles() {
     try {
-      const raw = localStorage.getItem(TOP_TAGS_STORAGE_KEY);
+      const raw = safeStorageGet(TOP_TAGS_STORAGE_KEY);
       if (raw) {
         const arr = JSON.parse(raw);
         if (Array.isArray(arr) && arr.length) setTop3Handles(arr);
@@ -132,7 +169,7 @@
 
   function persistHandlesFromInputs() {
     try {
-      localStorage.setItem(TOP_TAGS_STORAGE_KEY, JSON.stringify(getTop3Handles()));
+      safeStorageSet(TOP_TAGS_STORAGE_KEY, JSON.stringify(getTop3Handles()));
     } catch {}
   }
 
@@ -168,7 +205,7 @@
     const cleanSites = _clampWebsites(creatorWebsites);
     const poetName = getPenName();
     try {
-      localStorage.setItem(CREATOR_BRANDING_STORAGE_KEY, JSON.stringify({ poet_name: poetName, websites: cleanSites }));
+      safeStorageSet(CREATOR_BRANDING_STORAGE_KEY, JSON.stringify({ poet_name: poetName, websites: cleanSites }));
     } catch {}
     if (syncRemote && window.MehfilPreferences && typeof window.MehfilPreferences.setBranding === "function") {
       window.MehfilPreferences.setBranding({ poet_name: poetName, websites: cleanSites }, { save: true });
@@ -245,7 +282,7 @@
 
   function loadCreatorBrandingLocal() {
     try {
-      const raw = localStorage.getItem(CREATOR_BRANDING_STORAGE_KEY);
+      const raw = safeStorageGet(CREATOR_BRANDING_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === "object") {
@@ -681,9 +718,9 @@
       renderUnifiedAccountHeader();
       window.MehfilPWA?.clearRuntimeCache?.();
       try {
-        localStorage.removeItem("mehfil_studio_voice_id");
-        localStorage.removeItem("mehfil_studio_fav_voices");
-        localStorage.removeItem("mehfil_engine_mode");
+        safeStorageRemove("mehfil_studio_voice_id");
+        safeStorageRemove("mehfil_studio_fav_voices");
+        safeStorageRemove("mehfil_engine_mode");
       } catch {}
       if (window.MehfilAudioBus && typeof window.MehfilAudioBus.stopAll === "function") {
         window.MehfilAudioBus.stopAll("logout");
@@ -1424,7 +1461,7 @@
 
   function _loadCoverSyncModePref() {
     try {
-      const saved = String(localStorage.getItem(COVER_SYNC_PREF_KEY) || "").trim();
+      const saved = String(safeStorageGet(COVER_SYNC_PREF_KEY) || "").trim();
       if (saved === "visualCard" || saved === "bgArt" || saved === "unlinked") {
         coverSyncMode = saved;
       }
@@ -1436,7 +1473,7 @@
     coverSyncMode = clean;
     if (clean !== "unlinked") _manualOverrideNote = false;
     try {
-      localStorage.setItem(COVER_SYNC_PREF_KEY, clean);
+      safeStorageSet(COVER_SYNC_PREF_KEY, clean);
     } catch {}
     window.MehfilInstaCard?.setCoverSyncModePref?.(clean);
     try {
@@ -3223,9 +3260,10 @@
         if (!el) return;
         const active = key === coverMode;
         el.setAttribute("aria-pressed", active ? "true" : "false");
-        el.className = active
-          ? "min-h-[36px] px-2 py-1 rounded-lg bg-[#8C3515] text-[#FFFDF8] border border-[#6D260C] text-[11px] font-mono font-bold cursor-pointer"
-          : "min-h-[36px] px-2 py-1 rounded-lg bg-[#FFFDF8] text-[#4C3525] border border-[#C9A370] text-[11px] font-mono font-semibold cursor-pointer";
+        el.classList.add("pub-cover-mode-btn", "min-h-[44px]", "px-2", "py-1", "rounded-lg", "text-xs", "font-mono", "cursor-pointer");
+        el.classList.toggle("is-active", active);
+        el.classList.toggle("font-bold", active);
+        el.classList.toggle("font-semibold", !active);
       });
       $("pubAutoCoverControls")?.classList.toggle("hidden", coverMode !== "auto");
       $("pubCustomCoverUploadWrap")?.classList.toggle("hidden", coverMode !== "custom");
@@ -3312,9 +3350,8 @@
       $("pubSafeZoneOverlay")?.classList.toggle("hidden", !showSafeZoneOverlay);
       if (btn) {
         btn.setAttribute("aria-pressed", showSafeZoneOverlay ? "true" : "false");
-        btn.className = showSafeZoneOverlay
-          ? "min-h-[32px] px-2 py-0.5 rounded bg-[#8C3515] text-[#FFFDF8] text-[10px] font-mono font-semibold cursor-pointer"
-          : "min-h-[32px] px-2 py-0.5 rounded bg-[#FFFDF8] border border-[#C9A370] text-[#4C3525] text-[10px] font-mono font-semibold cursor-pointer";
+        btn.classList.add("pub-cover-overlay-btn", "min-h-[44px]", "px-3", "py-1", "rounded-lg", "text-xs", "font-mono", "font-semibold", "cursor-pointer");
+        btn.classList.toggle("is-active", showSafeZoneOverlay);
       }
     });
 
@@ -3324,9 +3361,8 @@
       $("pubIgUiOverlay")?.classList.toggle("hidden", !showIgUiOverlay);
       if (btn) {
         btn.setAttribute("aria-pressed", showIgUiOverlay ? "true" : "false");
-        btn.className = showIgUiOverlay
-          ? "min-h-[32px] px-2 py-0.5 rounded bg-[#8C3515] text-[#FFFDF8] text-[10px] font-mono font-semibold cursor-pointer"
-          : "min-h-[32px] px-2 py-0.5 rounded bg-[#FFFDF8] border border-[#C9A370] text-[#4C3525] text-[10px] font-mono font-semibold cursor-pointer";
+        btn.classList.add("pub-cover-overlay-btn", "min-h-[44px]", "px-3", "py-1", "rounded-lg", "text-xs", "font-mono", "font-semibold", "cursor-pointer");
+        btn.classList.toggle("is-active", showIgUiOverlay);
       }
     });
 

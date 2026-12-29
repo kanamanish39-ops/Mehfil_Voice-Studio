@@ -62,6 +62,44 @@ const SEEDED_MEHFIL_DRAFTS = [
   }
 ];
 
+const memoryStorageFallback = new Map();
+
+function safeStorageGet(key) {
+  try {
+    const st = window.localStorage;
+    if (st && typeof st.getItem === "function") {
+      const val = st.getItem(key);
+      if (val !== null) return val;
+    }
+  } catch {}
+  return memoryStorageFallback.has(key) ? memoryStorageFallback.get(key) : null;
+}
+
+function safeStorageSet(key, val) {
+  const strVal = String(val ?? "");
+  memoryStorageFallback.set(key, strVal);
+  try {
+    const st = window.localStorage;
+    if (st && typeof st.setItem === "function") {
+      st.setItem(key, strVal);
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+function safeStorageRemove(key) {
+  memoryStorageFallback.delete(key);
+  try {
+    const st = window.localStorage;
+    if (st && typeof st.removeItem === "function") {
+      st.removeItem(key);
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
 // Global UI & Config Options
 
 const SOUNDSCAPES = [
@@ -254,7 +292,7 @@ function tUi(key) {
 function initUiLanguage() {
   let saved = "hi";
   try {
-    const stored = localStorage.getItem("mehfil_ui_lang");
+    const stored = safeStorageGet("mehfil_ui_lang");
     if (stored === "en" || stored === "hi") saved = stored;
   } catch (e) {}
   setUiLanguage(saved, { silent: true });
@@ -264,7 +302,7 @@ function setUiLanguage(lang, opts = {}) {
   const safeLang = (lang === "en") ? "en" : "hi";
   currentUiLang = safeLang;
   try {
-    localStorage.setItem("mehfil_ui_lang", safeLang);
+    safeStorageSet("mehfil_ui_lang", safeLang);
   } catch (e) {}
 
   document.documentElement.lang = safeLang;
@@ -363,31 +401,31 @@ function sanitizeLocalStorage() {
       "sad_sitar": "sitar_tanpura"
     };
 
-    localStorage.removeItem("mehfil_emotion");
-    localStorage.removeItem("mehfil_intensity");
-    localStorage.removeItem("mehfil_fav_emotions");
-    localStorage.removeItem("mehfil_reciter_accent");
+    safeStorageRemove("mehfil_emotion");
+    safeStorageRemove("mehfil_intensity");
+    safeStorageRemove("mehfil_fav_emotions");
+    safeStorageRemove("mehfil_reciter_accent");
 
-    const storedPitch = parseInt(localStorage.getItem("mehfil_pitch_hz") || "0", 10);
+    const storedPitch = parseInt(safeStorageGet("mehfil_pitch_hz") || "0", 10);
     if (!Number.isFinite(storedPitch) || storedPitch < -6 || storedPitch > 6) {
-      localStorage.setItem("mehfil_pitch_hz", "0");
+      safeStorageSet("mehfil_pitch_hz", "0");
     }
-    const storedTempo = parseFloat(localStorage.getItem("mehfil_tempo") || "0.96");
+    const storedTempo = parseFloat(safeStorageGet("mehfil_tempo") || "0.96");
     if (!Number.isFinite(storedTempo) || storedTempo < 0.80 || storedTempo > 1.20) {
-      localStorage.setItem("mehfil_tempo", "0.96");
+      safeStorageSet("mehfil_tempo", "0.96");
     }
 
-    const favVoicesRaw = localStorage.getItem("mehfil_fav_voices");
+    const favVoicesRaw = safeStorageGet("mehfil_fav_voices");
     if (favVoicesRaw) {
       const parsed = JSON.parse(favVoicesRaw);
       if (Array.isArray(parsed)) {
         const cleaned = [...new Set(parsed.map(id => voiceMigrationMap[id] || id))].slice(0, 1);
-        localStorage.setItem("mehfil_fav_voices", JSON.stringify(cleaned));
-        localStorage.setItem("mehfil_pinned_voices", JSON.stringify(cleaned));
+        safeStorageSet("mehfil_fav_voices", JSON.stringify(cleaned));
+        safeStorageSet("mehfil_pinned_voices", JSON.stringify(cleaned));
       }
     }
 
-    const favBgmsRaw = localStorage.getItem("mehfil_fav_bgms");
+    const favBgmsRaw = safeStorageGet("mehfil_fav_bgms");
     if (favBgmsRaw) {
       const parsed = JSON.parse(favBgmsRaw);
       if (Array.isArray(parsed)) {
@@ -397,7 +435,7 @@ function sanitizeLocalStorage() {
             .map(id => bgmMigrationMap[id] || id)
             .filter(id => validBgms.has(id))
         )].slice(0, 1);
-        localStorage.setItem("mehfil_fav_bgms", JSON.stringify(cleanedBgms));
+        safeStorageSet("mehfil_fav_bgms", JSON.stringify(cleanedBgms));
       }
     }
   } catch (e) {
@@ -410,7 +448,7 @@ let currentEmotion = "neutral";
 const PAUSE_SCALE_MAP = { tight: 0.70, normal: 1.00, deep: 1.45 };
 let currentPausePreset = (() => {
   try {
-    const raw = (localStorage.getItem("mehfil_pause_preset") || "normal").toLowerCase();
+    const raw = (safeStorageGet("mehfil_pause_preset") || "normal").toLowerCase();
     return Object.prototype.hasOwnProperty.call(PAUSE_SCALE_MAP, raw) ? raw : "normal";
   } catch (e) {
     return "normal";
@@ -435,7 +473,7 @@ function setPauseScale(presetKey) {
   const safeKey = Object.prototype.hasOwnProperty.call(PAUSE_SCALE_MAP, presetKey) ? presetKey : "normal";
   currentPausePreset = safeKey;
   try {
-    localStorage.setItem("mehfil_pause_preset", safeKey);
+    safeStorageSet("mehfil_pause_preset", safeKey);
   } catch (e) {}
   updatePausePresetUI();
 }
@@ -446,7 +484,7 @@ const TEMPO_MIN = 0.80;
 const TEMPO_MAX = 1.20;
 const TEMPO_DEFAULT = 0.96;
 
-let isAutoMatchTempoEnabled = localStorage.getItem("mehfil_auto_match_tempo") !== "false";
+let isAutoMatchTempoEnabled = safeStorageGet("mehfil_auto_match_tempo") !== "false";
 
 let PITCH_ZONES = [
   {
@@ -637,12 +675,12 @@ function onPitchSliderInput() {
   const speedEl = document.getElementById("speedSlider");
   const pitch = clampPitchHz(pitchEl ? pitchEl.value : 0);
   if (pitchEl) pitchEl.value = String(pitch);
-  try { localStorage.setItem("mehfil_pitch_hz", String(pitch)); } catch (e) {}
+  try { safeStorageSet("mehfil_pitch_hz", String(pitch)); } catch (e) {}
 
   if (isAutoMatchTempoEnabled && speedEl) {
     const prof = getPitchDeliveryProfile(pitch, selectedVoiceId, null);
     speedEl.value = prof.recommended_tempo.toFixed(2);
-    try { localStorage.setItem("mehfil_tempo", speedEl.value); } catch (e) {}
+    try { safeStorageSet("mehfil_tempo", speedEl.value); } catch (e) {}
   }
 
   updateSpeedPitchBadges();
@@ -654,10 +692,10 @@ function onSpeedSliderInput() {
   const speedEl = document.getElementById("speedSlider");
   const tempo = clampTempo(speedEl ? speedEl.value : TEMPO_DEFAULT);
   if (speedEl) speedEl.value = tempo.toFixed(2);
-  try { localStorage.setItem("mehfil_tempo", speedEl ? speedEl.value : "0.96"); } catch (e) {}
+  try { safeStorageSet("mehfil_tempo", speedEl ? speedEl.value : "0.96"); } catch (e) {}
 
   isAutoMatchTempoEnabled = false;
-  try { localStorage.setItem("mehfil_auto_match_tempo", "false"); } catch (e) {}
+  try { safeStorageSet("mehfil_auto_match_tempo", "false"); } catch (e) {}
 
   updateSpeedPitchBadges();
   saveRawScriptDraft(document.getElementById("rawInput")?.value ?? "");
@@ -672,8 +710,8 @@ function applyRecommendedTempo() {
   if (speedEl) speedEl.value = prof.recommended_tempo.toFixed(2);
   isAutoMatchTempoEnabled = true;
   try {
-    localStorage.setItem("mehfil_tempo", prof.recommended_tempo.toFixed(2));
-    localStorage.setItem("mehfil_auto_match_tempo", "true");
+    safeStorageSet("mehfil_tempo", prof.recommended_tempo.toFixed(2));
+    safeStorageSet("mehfil_auto_match_tempo", "true");
   } catch (e) {}
   updateSpeedPitchBadges();
   saveRawScriptDraft(document.getElementById("rawInput")?.value ?? "");
@@ -682,14 +720,14 @@ function applyRecommendedTempo() {
 
 function onAutoMatchTempoToggle(checked) {
   isAutoMatchTempoEnabled = Boolean(checked);
-  try { localStorage.setItem("mehfil_auto_match_tempo", isAutoMatchTempoEnabled ? "true" : "false"); } catch (e) {}
+  try { safeStorageSet("mehfil_auto_match_tempo", isAutoMatchTempoEnabled ? "true" : "false"); } catch (e) {}
   if (isAutoMatchTempoEnabled) {
     const pitch = clampPitchHz(document.getElementById("pitchSlider")?.value || 0);
     const speedEl = document.getElementById("speedSlider");
     const prof = getPitchDeliveryProfile(pitch, selectedVoiceId, null);
     if (speedEl) {
       speedEl.value = prof.recommended_tempo.toFixed(2);
-      try { localStorage.setItem("mehfil_tempo", speedEl.value); } catch (e) {}
+      try { safeStorageSet("mehfil_tempo", speedEl.value); } catch (e) {}
     }
   }
   updateSpeedPitchBadges();
@@ -885,7 +923,7 @@ function applyStudioPreset(preset, opts = {}) {
   try {
     // Keep auto-match inactive while writing Voice/Pitch so saved tempo is never clobbered
     isAutoMatchTempoEnabled = false;
-    try { localStorage.setItem("mehfil_auto_match_tempo", "false"); } catch {}
+    try { safeStorageSet("mehfil_auto_match_tempo", "false"); } catch {}
 
     selectedVoiceId = voiceId;
     const quickSel = document.getElementById("voiceQuickSelect");
@@ -906,7 +944,7 @@ function applyStudioPreset(preset, opts = {}) {
       pitchEl.value = String(pitchHz);
       pitchEl.dispatchEvent(new Event("input", { bubbles: true }));
     } else {
-      try { localStorage.setItem("mehfil_pitch_hz", String(pitchHz)); } catch {}
+      try { safeStorageSet("mehfil_pitch_hz", String(pitchHz)); } catch {}
     }
 
     const speedEl = document.getElementById("speedSlider");
@@ -914,7 +952,7 @@ function applyStudioPreset(preset, opts = {}) {
       speedEl.value = tempo.toFixed(2);
       speedEl.dispatchEvent(new Event("input", { bubbles: true }));
     } else {
-      try { localStorage.setItem("mehfil_tempo", tempo.toFixed(2)); } catch {}
+      try { safeStorageSet("mehfil_tempo", tempo.toFixed(2)); } catch {}
     }
 
     const prof = getPitchDeliveryProfile(pitchHz, selectedVoiceId, tempo);
@@ -922,7 +960,7 @@ function applyStudioPreset(preset, opts = {}) {
       ? opts.autoMatch
       : (Math.abs(tempo - prof.recommended_tempo) < 0.005);
     isAutoMatchTempoEnabled = nextAutoMatch;
-    try { localStorage.setItem("mehfil_auto_match_tempo", nextAutoMatch ? "true" : "false"); } catch {}
+    try { safeStorageSet("mehfil_auto_match_tempo", nextAutoMatch ? "true" : "false"); } catch {}
 
     const bgmSel = document.getElementById("soundscapeSelect");
     if (bgmSel) {
@@ -965,7 +1003,7 @@ function _collectStudioPreferences() {
     websites = window.MehfilPublishBranding.getWebsites?.() || [];
   } else {
     try {
-      const bRaw = localStorage.getItem("mehfil_creator_branding_v1");
+      const bRaw = safeStorageGet("mehfil_creator_branding_v1");
       if (bRaw) {
         const bObj = JSON.parse(bRaw);
         if (typeof bObj?.poet_name === "string" && !poetName) poetName = bObj.poet_name.slice(0, 40);
@@ -997,13 +1035,13 @@ function _applyStudioPreferences(prefs) {
   }
   if (typeof prefs.poet_name === "string" && prefs.poet_name.trim()) {
     poetHandle = prefs.poet_name.trim().slice(0, 40);
-    try { localStorage.setItem("mehfil_poet_handle", poetHandle); } catch {}
+    try { safeStorageSet("mehfil_poet_handle", poetHandle); } catch {}
     const hInp = document.getElementById("poetHandleInput");
     if (hInp && !hInp.value.trim()) hInp.value = poetHandle;
   }
   if (typeof prefs.poet_name === "string" || Array.isArray(prefs.websites)) {
     try {
-      localStorage.setItem(
+      safeStorageSet(
         "mehfil_creator_branding_v1",
         JSON.stringify({
           poet_name: typeof prefs.poet_name === "string" ? prefs.poet_name.slice(0, 40) : poetHandle,
@@ -1024,7 +1062,7 @@ function scheduleSaveUserPreferences() {
   if (_suppressPrefsSave) return;
   const snap = _collectStudioPreferences();
   try {
-    localStorage.setItem(STUDIO_PREFS_STORAGE_KEY, JSON.stringify(snap));
+    safeStorageSet(STUDIO_PREFS_STORAGE_KEY, JSON.stringify(snap));
   } catch {}
   if (_prefsSaveTimer) clearTimeout(_prefsSaveTimer);
   _prefsSaveTimer = setTimeout(async () => {
@@ -1042,7 +1080,7 @@ function scheduleSaveUserPreferences() {
 async function loadSavedUserPreferences() {
   let appliedLocal = false;
   try {
-    const raw = localStorage.getItem(STUDIO_PREFS_STORAGE_KEY);
+    const raw = safeStorageGet(STUDIO_PREFS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === "object") {
@@ -1074,7 +1112,7 @@ async function loadSavedUserPreferences() {
         if (data.preferences && !appliedLocal) {
           _applyStudioPreferences(data.preferences);
           try {
-            localStorage.setItem(
+            safeStorageSet(
               STUDIO_PREFS_STORAGE_KEY,
               JSON.stringify({ ...data.preferences, favorites: _clampStudioFavorites(studioFavorites) })
             );
@@ -1095,16 +1133,16 @@ function resetStudioDefaults() {
 function setCreatorBrandingPref(branding = {}, opts = {}) {
   if (typeof branding.poet_name === "string") {
     poetHandle = branding.poet_name.trim().slice(0, 40);
-    try { localStorage.setItem("mehfil_poet_handle", poetHandle); } catch {}
+    try { safeStorageSet("mehfil_poet_handle", poetHandle); } catch {}
   }
   try {
-    const prevRaw = localStorage.getItem("mehfil_creator_branding_v1");
+    const prevRaw = safeStorageGet("mehfil_creator_branding_v1");
     const prev = prevRaw ? JSON.parse(prevRaw) : {};
     const merged = {
       poet_name: typeof branding.poet_name === "string" ? branding.poet_name.trim().slice(0, 40) : (prev?.poet_name || poetHandle || ""),
       websites: Array.isArray(branding.websites) ? branding.websites.slice(0, 5) : (Array.isArray(prev?.websites) ? prev.websites : []),
     };
-    localStorage.setItem("mehfil_creator_branding_v1", JSON.stringify(merged));
+    safeStorageSet("mehfil_creator_branding_v1", JSON.stringify(merged));
   } catch {}
   if (opts.save !== false) {
     scheduleSaveUserPreferences();
@@ -1143,14 +1181,14 @@ document.addEventListener("DOMContentLoaded", () => {
   const introEl = document.getElementById("introStoryText");
   if (introEl) {
     try {
-      const savedIntro = localStorage.getItem("mehfil_intro_story_text");
+      const savedIntro = safeStorageGet("mehfil_intro_story_text");
       if (savedIntro && savedIntro.trim() && !introEl.value.trim()) {
         introEl.value = savedIntro;
         updateIntroWordMeter();
       }
     } catch {}
     introEl.addEventListener("input", () => {
-      try { localStorage.setItem("mehfil_intro_story_text", introEl.value); } catch {}
+      try { safeStorageSet("mehfil_intro_story_text", introEl.value); } catch {}
     });
   }
 
@@ -1204,8 +1242,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const speedSlider = document.getElementById("speedSlider");
   const pitchSlider = document.getElementById("pitchSlider");
   const autoMatchToggle = document.getElementById("autoMatchTempoToggle");
-  let savedPitch = clampPitchHz(localStorage.getItem("mehfil_pitch_hz") ?? "0");
-  let savedTempo = clampTempo(localStorage.getItem("mehfil_tempo") ?? "0.96");
+  let savedPitch = clampPitchHz(safeStorageGet("mehfil_pitch_hz") ?? "0");
+  let savedTempo = clampTempo(safeStorageGet("mehfil_tempo") ?? "0.96");
   if (pitchSlider) pitchSlider.value = String(savedPitch);
   if (speedSlider) speedSlider.value = savedTempo.toFixed(2);
   if (autoMatchToggle) autoMatchToggle.checked = isAutoMatchTempoEnabled;
@@ -1235,7 +1273,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (!appliedSamplePreset) {
     let savedRawScript = null;
     try {
-      savedRawScript = localStorage.getItem("mehfil_raw_script");
+      savedRawScript = safeStorageGet("mehfil_raw_script");
     } catch (e) {}
     if (savedRawScript !== null && savedRawScript.trim()) {
       rawInput.value = savedRawScript;
@@ -1304,7 +1342,7 @@ function toggleSingleFavorite(category, itemId, e) {
 function saveStudioFavoritesLocal() {
   studioFavorites = _clampStudioFavorites(studioFavorites);
   try {
-    localStorage.setItem(STUDIO_FAVORITES_STORAGE_KEY, JSON.stringify(studioFavorites));
+    safeStorageSet(STUDIO_FAVORITES_STORAGE_KEY, JSON.stringify(studioFavorites));
   } catch (e) {
     console.warn("Could not save studio preset favorites:", e);
   }
@@ -1314,28 +1352,28 @@ function saveStudioFavoritesLocal() {
 function initFavoritesManager() {
   try {
     // 1. Voices (legacy single-select pin for My Picks filter)
-    const savedVoices = localStorage.getItem("mehfil_fav_voices");
+    const savedVoices = safeStorageGet("mehfil_fav_voices");
     if (savedVoices) {
       const parsedV = JSON.parse(savedVoices);
       mehfil_fav_voices = Array.isArray(parsedV) ? parsedV.slice(0, 1) : [];
     } else {
-      const oldPins = localStorage.getItem("mehfil_pinned_voices");
+      const oldPins = safeStorageGet("mehfil_pinned_voices");
       if (oldPins) {
         const parsedOld = JSON.parse(oldPins);
         mehfil_fav_voices = Array.isArray(parsedOld) ? parsedOld.slice(0, 1) : [];
-        localStorage.setItem("mehfil_fav_voices", JSON.stringify(mehfil_fav_voices));
+        safeStorageSet("mehfil_fav_voices", JSON.stringify(mehfil_fav_voices));
       }
     }
 
     // 2. BGMs (restore previously persisted starred track cleanly)
-    const savedBgms = localStorage.getItem("mehfil_fav_bgms");
+    const savedBgms = safeStorageGet("mehfil_fav_bgms");
     if (savedBgms) {
       const parsedB = JSON.parse(savedBgms);
       mehfil_fav_bgms = Array.isArray(parsedB) ? parsedB.slice(0, 1) : [];
     }
 
     // 3. Custom 2-Slot Studio Favorites (Voice + Pitch + Speed + BGM + Volume)
-    const rawPresets = localStorage.getItem(STUDIO_FAVORITES_STORAGE_KEY);
+    const rawPresets = safeStorageGet(STUDIO_FAVORITES_STORAGE_KEY);
     if (rawPresets !== null) {
       const parsedPresets = JSON.parse(rawPresets);
       studioFavorites = _clampStudioFavorites(parsedPresets);
@@ -1352,7 +1390,7 @@ function initFavoritesManager() {
           aspect_ratio: getPreferredAspectRatio(),
         },
       ]);
-      localStorage.setItem(STUDIO_FAVORITES_STORAGE_KEY, JSON.stringify(studioFavorites));
+      safeStorageSet(STUDIO_FAVORITES_STORAGE_KEY, JSON.stringify(studioFavorites));
     } else {
       studioFavorites = [];
     }
@@ -1360,7 +1398,7 @@ function initFavoritesManager() {
     // Pre-select user's pinned voice/BGM only if saved studio preferences don't already define active controls
     let hasSavedStudioPrefs = false;
     try {
-      hasSavedStudioPrefs = Boolean(localStorage.getItem(STUDIO_PREFS_STORAGE_KEY));
+      hasSavedStudioPrefs = Boolean(safeStorageGet(STUDIO_PREFS_STORAGE_KEY));
     } catch {}
     if (!hasSavedStudioPrefs) {
       if (mehfil_fav_voices.length > 0) {
@@ -1384,9 +1422,9 @@ function saveFavorites(category) {
   try {
     const normalized = store.list.slice(0, 1);
     store.list.splice(0, store.list.length, ...normalized);
-    localStorage.setItem(store.key, JSON.stringify(store.list));
+    safeStorageSet(store.key, JSON.stringify(store.list));
     if (store.mirrorKey) {
-      localStorage.setItem(store.mirrorKey, JSON.stringify(store.list));
+      safeStorageSet(store.mirrorKey, JSON.stringify(store.list));
     }
   } catch (e) {
     console.warn("Could not save favorites:", e);
@@ -1549,7 +1587,7 @@ async function loadVoices(forceRefresh = false) {
     // Default only when user has no saved studio preferences yet
     let hasSavedStudioVoice = false;
     try {
-      const rawPrefs = localStorage.getItem(STUDIO_PREFS_STORAGE_KEY);
+      const rawPrefs = safeStorageGet(STUDIO_PREFS_STORAGE_KEY);
       if (rawPrefs) {
         const parsedPrefs = JSON.parse(rawPrefs);
         if (parsedPrefs && typeof parsedPrefs.voice_id === "string" && parsedPrefs.voice_id.trim()) {
@@ -1949,7 +1987,7 @@ function selectVoice(voiceId) {
     const speedEl = document.getElementById("speedSlider");
     if (speedEl) {
       speedEl.value = prof.recommended_tempo.toFixed(2);
-      try { localStorage.setItem("mehfil_tempo", speedEl.value); } catch (e) {}
+      try { safeStorageSet("mehfil_tempo", speedEl.value); } catch (e) {}
     }
   }
   updateSpeedPitchBadges();
@@ -2556,7 +2594,7 @@ function bindSplitEditorControls() {
 
 function initHinglishConverter() {
   try {
-    const saved = localStorage.getItem("mehfil_hinglish_target");
+    const saved = safeStorageGet("mehfil_hinglish_target");
     if (saved === "hindi" || saved === "urdu" || saved === "hinglish") {
       hinglishTargetLang = saved;
     }
@@ -2740,7 +2778,7 @@ function setHinglishReciteTarget(lang) {
   if (lang !== "hindi" && lang !== "urdu" && lang !== "hinglish") return;
   hinglishTargetLang = lang;
   try {
-    localStorage.setItem("mehfil_hinglish_target", lang);
+    safeStorageSet("mehfil_hinglish_target", lang);
   } catch (e) {}
   updateHinglishTargetUI();
   syncVoiceEngineToActiveScript({ render: true });
@@ -2985,9 +3023,9 @@ function _formatCompactDuration(sec) {
 function saveRawScriptDraft(text) {
   try {
     const value = String(text ?? "");
-    localStorage.setItem("mehfil_raw_script", value);
+    safeStorageSet("mehfil_raw_script", value);
     if (value.trim()) {
-      const drafts = JSON.parse(localStorage.getItem("mehfil_recent_drafts") || "[]");
+      const drafts = JSON.parse(safeStorageGet("mehfil_recent_drafts") || "[]");
       const title = value.trim().split(/\r?\n/)[0].slice(0, 42) || "Untitled draft";
       const existingIdx = drafts.findIndex((draft) => draft.id === "current");
       const prev = existingIdx >= 0 ? drafts[existingIdx] : null;
@@ -3001,7 +3039,7 @@ function saveRawScriptDraft(text) {
       }
       if (existingIdx >= 0) drafts.splice(existingIdx, 1);
       drafts.unshift(current);
-      localStorage.setItem("mehfil_recent_drafts", JSON.stringify(drafts.slice(0, 8)));
+      safeStorageSet("mehfil_recent_drafts", JSON.stringify(drafts.slice(0, 8)));
       renderRecentDrafts();
     }
   } catch (e) {}
@@ -3012,7 +3050,7 @@ function _recordDraftAudioMetadata(sourceText, durationSec, audioUrl) {
   const cleanSrc = String(sourceText || "").trim();
   if (!cleanSrc || !Number.isFinite(dur) || dur <= 0) return;
   try {
-    const drafts = JSON.parse(localStorage.getItem("mehfil_recent_drafts") || "[]");
+    const drafts = JSON.parse(safeStorageGet("mehfil_recent_drafts") || "[]");
     if (!Array.isArray(drafts)) return;
     let updated = false;
     drafts.forEach((d) => {
@@ -3025,7 +3063,7 @@ function _recordDraftAudioMetadata(sourceText, durationSec, audioUrl) {
       }
     });
     if (updated) {
-      localStorage.setItem("mehfil_recent_drafts", JSON.stringify(drafts.slice(0, 8)));
+      safeStorageSet("mehfil_recent_drafts", JSON.stringify(drafts.slice(0, 8)));
       renderRecentDrafts();
     }
   } catch (e) {}
@@ -3049,7 +3087,7 @@ function _formatHindiRelativeTime(updatedAt) {
 
 function _getEffectiveRecentDrafts() {
   let drafts = [];
-  try { drafts = JSON.parse(localStorage.getItem("mehfil_recent_drafts") || "[]"); } catch (e) {}
+  try { drafts = JSON.parse(safeStorageGet("mehfil_recent_drafts") || "[]"); } catch (e) {}
   if (!Array.isArray(drafts) || drafts.length < 2) {
     const now = Date.now();
     const existingTexts = new Set((drafts || []).map(d => (d.text || "").trim()));
@@ -3093,12 +3131,12 @@ function _remapStaleVisualStage() {
   let shouldOpenPublish = false;
   ["mehfil_active_stage", "mehfil_studio_stage", "mehfil_nav_view"].forEach((k) => {
     try {
-      const val = String(localStorage.getItem(k) || "").trim().toLowerCase().replace(/^#/, "");
+      const val = String(safeStorageGet(k) || "").trim().toLowerCase().replace(/^#/, "");
       if (_STALE_STAGE_KEYS.has(val)) {
         shouldOpenPublish = true;
         if (val.includes("cover")) focusCover = true;
         if (val.includes("reel")) targetTab = "reel";
-        localStorage.removeItem(k);
+        safeStorageRemove(k);
       }
     } catch {}
   });
@@ -3148,7 +3186,7 @@ function clearInput(opts = {}) {
   if (rawEl) rawEl.value = "";
   if (introEl) {
     introEl.value = "";
-    try { localStorage.removeItem("mehfil_intro_story_text"); } catch {}
+    try { safeStorageRemove("mehfil_intro_story_text"); } catch {}
     if (typeof updateIntroWordMeter === "function") updateIntroWordMeter();
   }
   saveRawScriptDraft("");
@@ -4019,7 +4057,7 @@ function applyRecitationResultToOutputs({
 
 // Global workflow state for cross-container consistency, per-poem overrides & active audio handoff
 try {
-  const _persistedLex = localStorage.getItem("mehfil_lexicon_hash") || "";
+  const _persistedLex = safeStorageGet("mehfil_lexicon_hash") || "";
   if (_persistedLex && !window.__mehfilLexiconHash) {
     window.__mehfilLexiconHash = _persistedLex;
   }
@@ -4033,7 +4071,7 @@ function _setGlobalLexiconHash(hashVal) {
   const clean = String(hashVal || "").trim();
   if (!clean) return;
   window.__mehfilLexiconHash = clean;
-  try { localStorage.setItem("mehfil_lexicon_hash", clean); } catch {}
+  try { safeStorageSet("mehfil_lexicon_hash", clean); } catch {}
 }
 window.setMehfilLexiconHash = _setGlobalLexiconHash;
 
@@ -5378,19 +5416,19 @@ const POST_THEME_PALETTES = {
 
 function initPostCanvasStudio() {
   try {
-    const savedTheme = localStorage.getItem("mehfil_post_theme");
+    const savedTheme = safeStorageGet("mehfil_post_theme");
     if (savedTheme && ["parchment", "midnight", "mehfil", "custom"].includes(savedTheme)) {
       postTheme = savedTheme;
     }
-    const savedOverlay = localStorage.getItem("mehfil_custom_overlay");
+    const savedOverlay = safeStorageGet("mehfil_custom_overlay");
     if (savedOverlay === "dark" || savedOverlay === "parchment") {
       postCustomOverlay = savedOverlay;
     }
-    const savedHandle = localStorage.getItem("mehfil_poet_handle");
+    const savedHandle = safeStorageGet("mehfil_poet_handle");
     if (typeof savedHandle === "string") {
       poetHandle = savedHandle;
     }
-    const savedBg = localStorage.getItem("mehfil_custom_bg_dataurl") || "";
+    const savedBg = safeStorageGet("mehfil_custom_bg_dataurl") || "";
     if (savedBg && savedBg.startsWith("data:image/")) {
       postCustomBgDataUrl = savedBg;
       _loadCustomBgImage(savedBg);
@@ -5416,8 +5454,8 @@ function initPostCanvasStudio() {
     postTheme = "custom";
     cachedReelExport = { key: "", data: null };
     try {
-      localStorage.setItem("mehfil_custom_bg_dataurl", clean);
-      localStorage.setItem("mehfil_post_theme", "custom");
+      safeStorageSet("mehfil_custom_bg_dataurl", clean);
+      safeStorageSet("mehfil_post_theme", "custom");
     } catch {}
     _loadCustomBgImage(clean);
     updatePostCanvasThemeUI();
@@ -5450,7 +5488,7 @@ function setPostBackgroundTheme(themeKey) {
   postTheme = ["parchment", "midnight", "mehfil", "custom"].includes(themeKey) ? themeKey : "parchment";
   cachedReelExport = { key: "", data: null };
   try {
-    localStorage.setItem("mehfil_post_theme", postTheme);
+    safeStorageSet("mehfil_post_theme", postTheme);
   } catch (e) {}
   updatePostCanvasThemeUI();
   window.MehfilCoverStudio?.renderCoverAndGridPreviews?.();
@@ -5460,7 +5498,7 @@ function toggleCustomOverlayMode() {
   postCustomOverlay = (postCustomOverlay === "dark") ? "parchment" : "dark";
   cachedReelExport = { key: "", data: null };
   try {
-    localStorage.setItem("mehfil_custom_overlay", postCustomOverlay);
+    safeStorageSet("mehfil_custom_overlay", postCustomOverlay);
   } catch (e) {}
   updatePostCanvasThemeUI();
   window.MehfilCoverStudio?.renderCoverAndGridPreviews?.();
@@ -5472,7 +5510,7 @@ function clearCustomPostBg() {
   const fileInput = document.getElementById("pubCardBgInput");
   if (fileInput) fileInput.value = "";
   try {
-    localStorage.removeItem("mehfil_custom_bg_dataurl");
+    safeStorageRemove("mehfil_custom_bg_dataurl");
   } catch (e) {}
   setPostBackgroundTheme("parchment");
 }
@@ -5481,7 +5519,7 @@ function onPoetHandleChanged(val) {
   poetHandle = String(val || "").slice(0, 40);
   cachedReelExport = { key: "", data: null };
   try {
-    localStorage.setItem("mehfil_poet_handle", poetHandle);
+    safeStorageSet("mehfil_poet_handle", poetHandle);
   } catch (e) {}
   setCreatorBrandingPref({ poet_name: poetHandle }, { save: true });
   renderStagePostThumbnail();
@@ -5540,8 +5578,8 @@ function onPostBgFileSelected(event) {
     postTheme = "custom";
     cachedReelExport = { key: "", data: null };
     try {
-      localStorage.setItem("mehfil_post_theme", "custom");
-      localStorage.setItem("mehfil_custom_bg_dataurl", finalDataUrl);
+      safeStorageSet("mehfil_post_theme", "custom");
+      safeStorageSet("mehfil_custom_bg_dataurl", finalDataUrl);
     } catch (e) {}
     updatePostCanvasThemeUI();
   };
@@ -6342,10 +6380,10 @@ function _normalizeContentFormatMode(rawMode) {
 
 function _loadPersistedContentFormatMode() {
   try {
-    const raw = localStorage.getItem(_MEHFIL_CONTENT_MODE_STORAGE_KEY);
+    const raw = safeStorageGet(_MEHFIL_CONTENT_MODE_STORAGE_KEY);
     const trimmed = String(raw || "").trim().toLowerCase();
     if (trimmed === "auto") {
-      localStorage.setItem(_MEHFIL_CONTENT_MODE_STORAGE_KEY, "poem");
+      safeStorageSet(_MEHFIL_CONTENT_MODE_STORAGE_KEY, "poem");
       return "poem";
     }
     return trimmed === "story" ? "story" : "poem";
@@ -6366,7 +6404,7 @@ function setContentFormatMode(mode, { persist = true } = {}) {
   window.mehfilContentFormatMode = next;
   if (persist) {
     try {
-      localStorage.setItem(_MEHFIL_CONTENT_MODE_STORAGE_KEY, next);
+      safeStorageSet(_MEHFIL_CONTENT_MODE_STORAGE_KEY, next);
     } catch {}
   }
   const wrap = document.getElementById("contentModeToggle");
@@ -6413,14 +6451,14 @@ let _mehfilStudioCatalog = {
 };
 let _mehfilStudioVoiceId = (() => {
   try {
-    return String(localStorage.getItem("mehfil_studio_voice_id") || "smart_auto").trim() || "smart_auto";
+    return String(safeStorageGet("mehfil_studio_voice_id") || "smart_auto").trim() || "smart_auto";
   } catch {
     return "smart_auto";
   }
 })();
 let _mehfilStudioGenderFilter = (() => {
   try {
-    const f = String(localStorage.getItem("mehfil_studio_gender_filter") || "all").trim().toLowerCase();
+    const f = String(safeStorageGet("mehfil_studio_gender_filter") || "all").trim().toLowerCase();
     return ["all", "male", "female", "favorites"].includes(f) ? f : "all";
   } catch {
     return "all";
@@ -6428,7 +6466,7 @@ let _mehfilStudioGenderFilter = (() => {
 })();
 let _mehfilStudioFavorites = (() => {
   try {
-    const raw = JSON.parse(localStorage.getItem("mehfil_studio_fav_voices") || "[]");
+    const raw = JSON.parse(safeStorageGet("mehfil_studio_fav_voices") || "[]");
     return Array.isArray(raw) ? raw.map((x) => String(x || "").trim()).filter(Boolean) : [];
   } catch {
     return [];
@@ -6436,7 +6474,7 @@ let _mehfilStudioFavorites = (() => {
 })();
 let _mehfilStudioPaceBias = (() => {
   try {
-    const b = String(localStorage.getItem("mehfil_studio_pace_bias") || "poetic").trim().toLowerCase();
+    const b = String(safeStorageGet("mehfil_studio_pace_bias") || "poetic").trim().toLowerCase();
     return ["slow_ghazal", "poetic", "brisk"].includes(b) ? b : "poetic";
   } catch {
     return "poetic";
@@ -6468,7 +6506,7 @@ function setStudioPaceBias(bias) {
     : "poetic";
   const changed = _mehfilStudioPaceBias !== next;
   _mehfilStudioPaceBias = next;
-  try { localStorage.setItem("mehfil_studio_pace_bias", next); } catch {}
+  try { safeStorageSet("mehfil_studio_pace_bias", next); } catch {}
   renderStudioPaceBiasButtons();
   updateStudioAutoTuneBadge();
   if (changed && typeof window.invalidateMehfilAudioPreviewCache === "function") {
@@ -6745,7 +6783,7 @@ function populateStudioVoiceSelect() {
   }
   try {
     if (_mehfilStudioVoiceId) {
-      localStorage.setItem("mehfil_studio_voice_id", _mehfilStudioVoiceId);
+      safeStorageSet("mehfil_studio_voice_id", _mehfilStudioVoiceId);
     }
   } catch {}
   renderStudioGenderFilterCounts();
@@ -6759,7 +6797,7 @@ function setStudioGenderFilter(filter) {
     : "all";
   const prevVoice = _mehfilStudioVoiceId;
   _mehfilStudioGenderFilter = next;
-  try { localStorage.setItem("mehfil_studio_gender_filter", next); } catch {}
+  try { safeStorageSet("mehfil_studio_gender_filter", next); } catch {}
 
   // Ensure selected voice matches newly picked gender/favorites filter
   const lang = _detectActiveStudioLanguage();
@@ -6817,7 +6855,7 @@ async function toggleStudioFavoriteVoice() {
     }
     _mehfilStudioFavorites = Array.isArray(data.favorite_voices) ? data.favorite_voices : [];
     _mehfilStudioCatalog.favorite_voices = [..._mehfilStudioFavorites];
-    try { localStorage.setItem("mehfil_studio_fav_voices", JSON.stringify(_mehfilStudioFavorites)); } catch {}
+    try { safeStorageSet("mehfil_studio_fav_voices", JSON.stringify(_mehfilStudioFavorites)); } catch {}
     populateStudioVoiceSelect();
     showFavToast(data.is_favorite ? "Added to Saved Favorites" : "Removed from Saved Favorites", true);
   } catch (err) {
@@ -6832,7 +6870,7 @@ window.toggleStudioFavoriteVoice = toggleStudioFavoriteVoice;
 function onStudioVoiceChange() {
   const sel = document.getElementById("studioVoiceSelect");
   _mehfilStudioVoiceId = String(sel?.value || "smart_auto").trim() || "smart_auto";
-  try { localStorage.setItem("mehfil_studio_voice_id", _mehfilStudioVoiceId); } catch {}
+  try { safeStorageSet("mehfil_studio_voice_id", _mehfilStudioVoiceId); } catch {}
   updateStudioAutoTuneBadge();
   syncStudioFavoriteButtonState();
   if (typeof window.invalidateMehfilAudioPreviewCache === "function") {
@@ -6965,7 +7003,7 @@ function setEngineMode(mode, { persist = true, silent = false } = {}) {
   const changed = _mehfilEngineMode !== next;
   _mehfilEngineMode = next;
   if (persist) {
-    try { localStorage.setItem("mehfil_engine_mode", next); } catch {}
+    try { safeStorageSet("mehfil_engine_mode", next); } catch {}
   }
   syncEngineModeUI();
   if (changed && typeof window.invalidateMehfilAudioPreviewCache === "function") {
@@ -7009,13 +7047,13 @@ async function loadStudioVoicesCatalog({ preserveChoice = true } = {}) {
     _mehfilStudioFavorites = canAutoNow ? serverFavs : [];
     _mehfilStudioCatalog.favorite_voices = [..._mehfilStudioFavorites];
     try {
-      if (canAutoNow) localStorage.setItem("mehfil_studio_fav_voices", JSON.stringify(_mehfilStudioFavorites));
-      else localStorage.removeItem("mehfil_studio_fav_voices");
+      if (canAutoNow) safeStorageSet("mehfil_studio_fav_voices", JSON.stringify(_mehfilStudioFavorites));
+      else safeStorageRemove("mehfil_studio_fav_voices");
     } catch {}
     let targetMode = "manual";
     if (canAutoNow) {
       let saved = "";
-      try { saved = String(localStorage.getItem("mehfil_engine_mode") || "").trim().toLowerCase(); } catch {}
+      try { saved = String(safeStorageGet("mehfil_engine_mode") || "").trim().toLowerCase(); } catch {}
       if (preserveChoice && (saved === "auto" || saved === "manual")) {
         targetMode = saved;
       } else {

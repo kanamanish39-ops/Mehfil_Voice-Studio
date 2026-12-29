@@ -36,7 +36,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=28.3">
+  <link rel="stylesheet" href="/static/style.css?v=28.4">
 </head>
 <body data-engine-mode="manual" class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -1212,15 +1212,15 @@
 
               <div role="group" aria-label="Cover Page Mode" class="grid grid-cols-3 gap-1.5">
                 <button type="button" id="pubCoverModeAuto" data-cover-mode="auto" aria-pressed="true"
-                  class="min-h-[44px] px-2 py-1 rounded-lg bg-[var(--accent-solid)] text-[var(--accent-contrast)] border border-[var(--accent-solid-end)] text-xs font-mono font-bold cursor-pointer">
+                  class="pub-cover-mode-btn is-active min-h-[44px] px-2 py-1 rounded-lg text-xs font-mono font-bold cursor-pointer">
                   Auto Cover
                 </button>
                 <button type="button" id="pubCoverModeCustom" data-cover-mode="custom" aria-pressed="false"
-                  class="min-h-[44px] px-2 py-1 rounded-lg bg-[var(--surface-control)] text-[var(--studio-text)] border border-[var(--border-control)] text-xs font-mono font-semibold cursor-pointer">
+                  class="pub-cover-mode-btn min-h-[44px] px-2 py-1 rounded-lg text-xs font-mono font-semibold cursor-pointer">
                   Upload Cover
                 </button>
                 <button type="button" id="pubCoverModeScene" data-cover-mode="scene" aria-pressed="false"
-                  class="min-h-[44px] px-2 py-1 rounded-lg bg-[var(--surface-control)] text-[var(--studio-text)] border border-[var(--border-control)] text-xs font-mono font-semibold cursor-pointer">
+                  class="pub-cover-mode-btn min-h-[44px] px-2 py-1 rounded-lg text-xs font-mono font-semibold cursor-pointer">
                   Scene Frame
                 </button>
               </div>
@@ -1260,9 +1260,9 @@
               <div class="flex items-center justify-between gap-3 flex-wrap pt-1">
                 <div class="flex items-center gap-2 flex-wrap">
                   <button type="button" id="pubToggleSafeZoneBtn" aria-pressed="true"
-                    class="min-h-[44px] px-3 py-1 rounded-lg bg-[var(--accent-solid)] text-[var(--accent-contrast)] text-xs font-mono font-semibold cursor-pointer">3:4 Safe Zone</button>
+                    class="pub-cover-overlay-btn is-active min-h-[44px] px-3 py-1 rounded-lg text-xs font-mono font-semibold cursor-pointer">3:4 Safe Zone</button>
                   <button type="button" id="pubToggleIgUiBtn" aria-pressed="false"
-                    class="min-h-[44px] px-3 py-1 rounded-lg bg-[var(--surface-control)] border border-[var(--border-control)] text-[var(--studio-text)] text-xs font-mono font-semibold cursor-pointer">IG UI Overlay</button>
+                    class="pub-cover-overlay-btn min-h-[44px] px-3 py-1 rounded-lg text-xs font-mono font-semibold cursor-pointer">IG UI Overlay</button>
                 </div>
                 <div class="flex items-center gap-2.5">
                   <div class="text-[11px] font-mono font-bold text-[var(--studio-muted)]">3:4 Grid Tile</div>
@@ -2371,14 +2371,14 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=28.1"></script>
-  <script defer src="/static/pwa.js?v=1.0"></script>
-  <script defer src="/static/insta-card.js?v=2.3"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=28.2"></script>
+  <script defer src="/static/pwa.js?v=1.1"></script>
+  <script defer src="/static/insta-card.js?v=2.4"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.1"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.1"></script>
-  <script defer src="/static/editor_keyboard_ime.js?v=5.9"></script>
-  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=5.9"></script>
-  <script defer fetchpriority="low" src="/static/publish_ui.js?v=6.0"></script>
+  <script defer src="/static/editor_keyboard_ime.js?v=6.0"></script>
+  <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=6.0"></script>
+  <script defer fetchpriority="low" src="/static/publish_ui.js?v=6.1"></script>
 </body>
 </html>

@@ -5027,3 +5027,136 @@ header [hidden],
     padding: 0.35rem 0.65rem;
   }
 }
+
+/* ==========================================================================
+   BUG-03: CSS-Variable Arbitrary Utilities & Theme-Aware Publish Toggles
+   ========================================================================== */
+.accent-\[var\(--accent-solid\)\] {
+  accent-color: var(--accent-solid);
+}
+
+.bg-\[var\(--accent-solid\)\] {
+  background-color: var(--accent-solid);
+}
+
+.hover\:bg-\[var\(--accent-solid-hover\)\]:hover {
+  background-color: var(--accent-solid-hover);
+}
+
+.bg-\[var\(--accent-tint-bg\)\] {
+  background-color: var(--accent-tint-bg);
+}
+
+.bg-\[var\(--surface-control\)\] {
+  background-color: var(--surface-control);
+}
+
+.border-\[var\(--accent-solid-end\)\] {
+  border-color: var(--accent-solid-end);
+}
+
+.border-\[var\(--accent-tint-border\)\] {
+  border-color: var(--accent-tint-border);
+}
+
+.border-\[var\(--border-control\)\] {
+  border-color: var(--border-control);
+}
+
+.border-\[var\(--border-hairline\)\] {
+  border-color: var(--border-hairline);
+}
+
+.text-\[var\(--accent-contrast\)\] {
+  color: var(--accent-contrast);
+}
+
+.text-\[var\(--accent-tint-text\)\] {
+  color: var(--accent-tint-text);
+}
+
+.text-\[var\(--danger-accent\)\] {
+  color: var(--danger-accent);
+}
+
+.text-\[var\(--sepia-dark\)\] {
+  color: var(--sepia-dark);
+}
+
+.text-\[var\(--studio-accent\)\] {
+  color: var(--studio-accent);
+}
+
+.pub-cover-mode-btn,
+.pub-cover-overlay-btn {
+  min-height: 44px;
+  background-color: var(--surface-control);
+  color: var(--studio-text);
+  border: 1px solid var(--border-control);
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.pub-cover-mode-btn:hover,
+.pub-cover-overlay-btn:hover {
+  border-color: var(--accent-tint-border);
+  background-color: var(--accent-tint-bg);
+}
+
+.pub-cover-mode-btn.is-active,
+.pub-cover-overlay-btn.is-active {
+  background-color: var(--accent-solid);
+  color: var(--accent-contrast);
+  border-color: var(--accent-solid-end);
+}
+
+.pub-cover-mode-btn.is-active:hover,
+.pub-cover-overlay-btn.is-active:hover {
+  background-color: var(--accent-solid-hover);
+  color: var(--accent-contrast);
+}
+
+.pub-cover-mode-btn:focus-visible,
+.pub-cover-overlay-btn:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   BUG-04: Prevent Explicit Display Rules From Overriding .hidden or [hidden]
+   ========================================================================== */
+.google-signin-wrap.hidden,
+.google-signin-wrap[hidden],
+.header-clear-btn.hidden,
+.header-clear-btn[hidden],
+.insta-filmstrip-row.hidden,
+.insta-filmstrip-row[hidden],
+.insta-ghost-danger-btn.hidden,
+.insta-ghost-danger-btn[hidden],
+.insta-secondary-btn.hidden,
+.insta-secondary-btn[hidden],
+.main-poem-overrides-strip.hidden,
+.main-poem-overrides-strip[hidden],
+.mehfil-autoplay-prompt.hidden,
+.mehfil-autoplay-prompt[hidden],
+.owner-set-chip.hidden,
+.owner-set-chip[hidden],
+.pub-audio-readiness-bar.hidden,
+.pub-audio-readiness-bar[hidden],
+.pub-preview-media-img.hidden,
+.pub-preview-media-img[hidden],
+.pub-preview-video.hidden,
+.pub-preview-video[hidden],
+.pub-reel-stale-badge.hidden,
+.pub-reel-stale-badge[hidden],
+.pwa-floating-toast.hidden,
+.pwa-floating-toast[hidden],
+.stage-engine-badge.hidden,
+.stage-engine-badge[hidden],
+.user-account-badge.hidden,
+.user-account-badge[hidden],
+.user-keys-btn.hidden,
+.user-keys-btn[hidden],
+.user-signout-btn.hidden,
+.user-signout-btn[hidden] {
+  display: none;
+}

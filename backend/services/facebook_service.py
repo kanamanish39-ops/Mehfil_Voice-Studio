@@ -24,6 +24,10 @@ FB_GRAPH_BASE = "https://graph.facebook.com"
 _log = logging.getLogger("mehfil.facebook_service")
 
 
+class FacebookNotConnectedError(ValueError):
+    """Raised when the Owner has no linked Facebook Page OAuth token."""
+
+
 def _parse_json_safe(resp: Optional[requests.Response]) -> Dict[str, Any]:
     if resp is None or not getattr(resp, "content", None):
         return {}
@@ -150,7 +154,7 @@ async def publish_to_facebook_page(
     """
     conn = resolve_facebook_page_connection(profile_id=profile_id, cookie_val=cookie_val)
     if not conn.get("connected") or not conn.get("_page_token") or not conn.get("pageId"):
-        raise PermissionError(
+        raise FacebookNotConnectedError(
             "No linked Facebook Page with publish permission was found. "
             "Reconnect via Meta Login granting `pages_manage_posts`, or use Facebook Group Kit."
         )

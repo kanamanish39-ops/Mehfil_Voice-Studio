@@ -9,6 +9,31 @@
   const LEXICON_MIGRATED_KEY = "mehfil_cross_sync_lexicon_v1_clean3";
   const REWRITE_TOGGLE_KEY = "mehfil_rewrite_bar_open_v1";
   const $ = (id) => document.getElementById(id);
+  const memoryStorageFallback = new Map();
+
+  function safeStorageGet(key) {
+    try {
+      const st = window.localStorage;
+      if (st && typeof st.getItem === "function") {
+        const val = st.getItem(key);
+        if (val !== null) return val;
+      }
+    } catch {}
+    return memoryStorageFallback.has(key) ? memoryStorageFallback.get(key) : null;
+  }
+
+  function safeStorageSet(key, val) {
+    const strVal = String(val ?? "");
+    memoryStorageFallback.set(key, strVal);
+    try {
+      const st = window.localStorage;
+      if (st && typeof st.setItem === "function") {
+        st.setItem(key, strVal);
+        return true;
+      }
+    } catch {}
+    return false;
+  }
 
   // Curated 50-word Poetic Pronunciation & Cross-Sync Lexicon
   // Categories: nuqta (p01-p20), schwa (p21-p34), izafat (p35-p44), vowel_flow (p45-p50)
@@ -915,8 +940,8 @@
     let saved = [];
     let needsMigration = false;
     try {
-      needsMigration = localStorage.getItem(LEXICON_MIGRATED_KEY) !== "1";
-      const raw = localStorage.getItem(LEXICON_STORAGE_KEY);
+      needsMigration = safeStorageGet(LEXICON_MIGRATED_KEY) !== "1";
+      const raw = safeStorageGet(LEXICON_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) saved = parsed;
@@ -1084,9 +1109,7 @@
     if (repairedSavedEntry || needsMigration) saveUserLexicon();
     else updateLexiconBadges();
     if (needsMigration) {
-      try {
-        localStorage.setItem(LEXICON_MIGRATED_KEY, "1");
-      } catch {}
+      safeStorageSet(LEXICON_MIGRATED_KEY, "1");
     }
   }
 
@@ -1106,9 +1129,7 @@
       .filter((e) => e.learned || e.pronunciationTaught || (e.perVoiceOverrides && Object.keys(e.perVoiceOverrides).length > 0))
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
       .slice(0, 400);
-    try {
-      localStorage.setItem(LEXICON_STORAGE_KEY, JSON.stringify(learnedOnly));
-    } catch {}
+    safeStorageSet(LEXICON_STORAGE_KEY, JSON.stringify(learnedOnly));
     updateLexiconBadges();
     emitLexiconChange();
   }
@@ -2544,7 +2565,7 @@
                 window.setMehfilLexiconHash(data.lexicon_hash);
               } else {
                 window.__mehfilLexiconHash = String(data.lexicon_hash);
-                try { localStorage.setItem("mehfil_lexicon_hash", String(data.lexicon_hash)); } catch {}
+                safeStorageSet("mehfil_lexicon_hash", String(data.lexicon_hash));
               }
             }
             if (window.MehfilPronunciationEngine?.invalidateListenAudioCache) {
@@ -2912,9 +2933,7 @@
     const btn = $("rewriteToggleBtn");
     const bar = $("rewriteSuggestionBar");
     if (btn) btn.setAttribute("aria-pressed", rewriteEnabled ? "true" : "false");
-    try {
-      localStorage.setItem(REWRITE_TOGGLE_KEY, rewriteEnabled ? "1" : "0");
-    } catch {}
+    safeStorageSet(REWRITE_TOGGLE_KEY, rewriteEnabled ? "1" : "0");
     if (rewriteEnabled) {
       if (bar) bar.classList.remove("hidden");
       refreshPredictionsForEditor(getActiveEditor(), { explicitSelection: true });
@@ -3338,12 +3357,8 @@
   document.addEventListener("DOMContentLoaded", () => {
     initSpellDictionary();
     loadLexicon();
-    try {
-      const savedToggle = localStorage.getItem(REWRITE_TOGGLE_KEY);
-      rewriteEnabled = savedToggle === "1";
-    } catch {
-      rewriteEnabled = false;
-    }
+    const savedToggle = safeStorageGet(REWRITE_TOGGLE_KEY);
+    rewriteEnabled = savedToggle === "1";
     bindEditorEvents();
     initToolbarFocusFallback();
     renderVirtualKeyboard("hindi");

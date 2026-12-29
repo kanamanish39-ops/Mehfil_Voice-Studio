@@ -950,9 +950,16 @@ def list_webhook_feed_posts(
             if not allow_all_local:
                 owner_ids = set(_resolve_owner_profile_ids(igs))
                 if owner_ids:
-                    rows = [r for r in rows if str(r.get("user_id") or "") in owner_ids]
+                    rows = [
+                        r for r in rows
+                        if str(r.get("user_id") or "") in owner_ids
+                        or (isinstance(r.get("challenge_meta"), dict) and r["challenge_meta"].get("owner_google_webhook") is True)
+                    ]
                 elif igs:
-                    rows = []
+                    rows = [
+                        r for r in rows
+                        if isinstance(r.get("challenge_meta"), dict) and r["challenge_meta"].get("owner_google_webhook") is True
+                    ]
     else:
         owner_ids = _resolve_owner_profile_ids(igs)
         if not owner_ids:

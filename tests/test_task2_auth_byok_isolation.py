@@ -951,6 +951,165 @@ class Task2AuthByokIsolationTests(unittest.TestCase):
         self.assertRegex(html_text, r'<div[^>]+id="autoModeUnlockBanner"[^>]+hidden')
         self.assertRegex(html_text, r'<button[^>]+id="autoUnlockSignInBtn"[^>]+hidden')
 
+    def test_12_google_owner_unified_routes_and_phase1_frontend_contracts(self):
+        """
+        Phase 1 (BUG-01..BUG-04):
+        1. Google-signed-in Owner (zero IG cookie) is authorized on all Owner routes
+           and receives clean 409 JSON (never 500/KeyError) on unlinked Facebook publish.
+        2. Non-Owner Google -> 403; Anonymous -> 401 (including DELETE /api/jay/teach-word).
+        3. Frontend storage guards, CSS var(--*) utilities, and .hidden cascade exist without global override.
+        """
+        import base64
+        import io
+        from PIL import Image
+
+        self._clear_rate_buckets()
+        rsa_ctx = _generate_rsa_pair_and_jwk("kid-p1-owner")
+        img_buf = io.BytesIO()
+        Image.new("RGB", (64, 64), (120, 60, 40)).save(img_buf, format="PNG")
+        tiny_png_b64 = "data:image/png;base64," + base64.b64encode(img_buf.getvalue()).decode("ascii")
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            fake_store = td_path / "saas_store.json"
+            fake_jay = MagicMock()
+            fake_jay.remove_taught_word.return_value = True
+            fake_jay.get_profile.return_value = {"taught_words": {}}
+            fake_jay.reset.return_value = {"taught_words": {}}
+
+            env = {
+                "GOOGLE_OAUTH_CLIENT_ID": self.client_id,
+                "AUTH_SESSION_SECRET": self.session_secret,
+                "OWNER_EMAILS": "owner@mehfil.example",
+                "OWNER_ALLOWED_INSTAGRAM_IDS": "mehfilvoicestudio",
+                "TOKEN_ENCRYPTION_KEY": "a" * 64,
+                "R2_PUBLIC_URL": "https://media.mehfilvoicestudio.com",
+                "VERCEL": "1",
+                "VERCEL_REGION": "bom1",
+                "BYOK_VAULT_LOCAL_DIR": td,
+            }
+            with ExitStack() as stack:
+                stack.enter_context(patch.dict(os.environ, env, clear=False))
+                stack.enter_context(patch.object(self.user_auth.httpx, "Client", self._make_jwks_mock(rsa_ctx["jwks"])))
+                stack.enter_context(patch("backend.services.supabase_service._LOCAL_STORE_PATH", fake_store))
+                stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
+                stack.enter_context(patch.object(self.app_main, "jay_instance", fake_jay))
+                stack.enter_context(
+                    patch.object(
+                        self.app_main,
+                        "refresh_voices_cache",
+                        new=AsyncMock(return_value={"total_count": 21, "last_updated": "2026-12-29", "voices": []}),
+                    )
+                )
+                stack.enter_context(
+                    patch("backend.quota_guard.get_quota_status", return_value={"configured": True, "engines": {}})
+                )
+                stack.enter_context(
+                    patch(
+                        "backend.services.rewrite_dictionary.get_owner_dictionary_status",
+                        return_value={"ok": True, "owner_count": 0},
+                    )
+                )
+                stack.enter_context(
+                    patch(
+                        "backend.services.rewrite_dictionary.ingest_owner_custom_dictionary",
+                        return_value={"ok": True, "imported": 1},
+                    )
+                )
+                from backend.services.r2_storage import opaque_user_hash
+
+                owner_r2_dir = opaque_user_hash("google:sub_owner_all")
+                staged_card_url = f"https://media.mehfilvoicestudio.com/users/{owner_r2_dir}/card.jpg"
+                stack.enter_context(
+                    patch(
+                        "backend.services.r2_storage.upload_media_bytes",
+                        return_value={"url": staged_card_url, "key": f"users/{owner_r2_dir}/card.jpg", "provider": "r2"},
+                    )
+                )
+
+                c_anon = TestClient(self.app_main.app, base_url="https://localhost")
+                c_member = TestClient(self.app_main.app, base_url="https://localhost")
+                c_owner = TestClient(self.app_main.app, base_url="https://localhost")
+                csrf_hdrs = {"Origin": "https://localhost"}
+
+                self.assertEqual(
+                    self._google_signin(c_owner, rsa_ctx, email="owner@mehfil.example", sub="sub_owner_all", name="Owner").status_code,
+                    200,
+                )
+                self.assertEqual(
+                    self._google_signin(c_member, rsa_ctx, email="member@example.com", sub="sub_member_all", name="Member").status_code,
+                    200,
+                )
+
+                # Verify /api/auth/me exposes whatsapp.authorized=True for Google Owner
+                me_owner = c_owner.get("/api/auth/me").json()
+                self.assertTrue(me_owner["is_owner"])
+                self.assertTrue(me_owner["saas"]["whatsapp"]["authorized"])
+                me_member = c_member.get("/api/auth/me").json()
+                self.assertFalse(me_member["is_owner"])
+                self.assertFalse(me_member["saas"]["whatsapp"]["authorized"])
+
+                owner_route_calls = [
+                    ("POST", "/api/voices/refresh", {}),
+                    ("GET", "/api/tts/quota-status", None),
+                    ("GET", "/api/owner/dictionary/status", None),
+                    ("POST", "/api/owner/dictionary/upload", {"entries": []}),
+                    ("DELETE", "/api/jay/teach-word?word=test", None),
+                    ("POST", "/api/jay/reset", {}),
+                    ("POST", "/api/r2/upload", {"frame_data_url": tiny_png_b64, "aspect_ratio": "1:1"}),
+                    ("POST", "/api/r2/stage", {"frame_data_url": tiny_png_b64, "aspect_ratio": "9:16"}),
+                    ("GET", "/api/whatsapp/status", None),
+                    (
+                        "POST",
+                        "/api/whatsapp/publish",
+                        {"broadcastFormat": "status_image_text", "imageUrl": staged_card_url, "statusText": "Test"},
+                    ),
+                    ("GET", "/api/facebook/status", None),
+                    ("POST", "/api/facebook/publish", {"media_type": "PHOTO", "mediaUrl": staged_card_url}),
+                ]
+
+                # Anonymous rejected with 401 (including DELETE /api/jay/teach-word without query)
+                self.assertEqual(c_anon.delete("/api/jay/teach-word", headers=csrf_hdrs).status_code, 401)
+                for method, path, payload in owner_route_calls:
+                    r_a = c_anon.request(method, path, json=payload, headers=csrf_hdrs)
+                    self.assertEqual(r_a.status_code, 401, f"Anon {method} {path} -> {r_a.status_code}")
+
+                # Non-owner Google rejected with 403
+                for method, path, payload in owner_route_calls:
+                    r_m = c_member.request(method, path, json=payload, headers=csrf_hdrs)
+                    self.assertEqual(r_m.status_code, 403, f"Member {method} {path} -> {r_m.status_code}")
+
+                # Webhook content rejects non-owner Google with 401/503 when secret missing & accepts Google Owner
+                self.assertIn(c_member.get("/api/webhook/content").status_code, (401, 503))
+
+                # Google Owner authorized across all 12+ routes + clean 409 on unlinked Facebook publish
+                for method, path, payload in owner_route_calls[:-1]:
+                    r_o = c_owner.request(method, path, json=payload, headers=csrf_hdrs)
+                    self.assertEqual(r_o.status_code, 200, f"Owner {method} {path} -> {r_o.status_code}: {r_o.text}")
+
+                r_fb_pub = c_owner.post(
+                    "/api/facebook/publish",
+                    json={"media_type": "PHOTO", "mediaUrl": staged_card_url},
+                    headers=csrf_hdrs,
+                )
+                self.assertEqual(r_fb_pub.status_code, 409, r_fb_pub.text)
+                self.assertEqual(r_fb_pub.json().get("code"), "FACEBOOK_NOT_CONNECTED")
+
+                r_wh = c_owner.get("/api/webhook/content")
+                self.assertEqual(r_wh.status_code, 200, r_wh.text)
+                self.assertGreaterEqual(r_wh.json().get("count", 0), 1)
+
+        # Static Phase 1 checks (CSS var utilities, targeted .hidden rules, blocked storage helpers)
+        css_text = (ROOT_DIR / "static" / "style.css").read_text(encoding="utf-8")
+        self.assertIn(r".bg-\[var\(--accent-solid\)\]", css_text)
+        self.assertIn(r".hover\:bg-\[var\(--accent-solid-hover\)\]:hover", css_text)
+        self.assertIn(".main-poem-overrides-strip.hidden", css_text)
+        self.assertIn(".insta-filmstrip-row.hidden", css_text)
+        self.assertNotRegex(css_text, r"(?m)^\s*\.hidden\s*\{\s*display\s*:\s*none\s*!important")
+        for js_name in ("app.js", "pwa.js", "editor_keyboard_ime.js", "pronunciation_trainer.js", "publish_ui.js"):
+            js_src = (ROOT_DIR / "static" / js_name).read_text(encoding="utf-8")
+            self.assertIn("function safeStorageGet(", js_src, f"Missing safeStorageGet in {js_name}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,31 @@
   "use strict";
 
   const $ = (id) => document.getElementById(id);
+  const memoryStorageFallback = new Map();
+
+  function safeStorageGet(key) {
+    try {
+      const st = window.localStorage;
+      if (st && typeof st.getItem === "function") {
+        const val = st.getItem(key);
+        if (val !== null) return val;
+      }
+    } catch {}
+    return memoryStorageFallback.has(key) ? memoryStorageFallback.get(key) : null;
+  }
+
+  function safeStorageSet(key, val) {
+    const strVal = String(val ?? "");
+    memoryStorageFallback.set(key, strVal);
+    try {
+      const st = window.localStorage;
+      if (st && typeof st.setItem === "function") {
+        st.setItem(key, strVal);
+        return true;
+      }
+    } catch {}
+    return false;
+  }
 
   // Unicode-safe word boundary helpers (mirrors backend/pronunciation_engine.py, excludes । ॥ ॰ ، ؛ ؟ ۔)
   const WORD_CHAR_CLASS =
@@ -216,7 +241,7 @@
 
   function _readSyncedDictEntries() {
     try {
-      const parsed = JSON.parse(localStorage.getItem(SYNCED_DICT_STORAGE_KEY) || "[]");
+      const parsed = JSON.parse(safeStorageGet(SYNCED_DICT_STORAGE_KEY) || "[]");
       return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
@@ -1260,7 +1285,7 @@
                 window.setMehfilLexiconHash(data.lexicon_hash);
               } else {
                 window.__mehfilLexiconHash = String(data.lexicon_hash);
-                try { localStorage.setItem("mehfil_lexicon_hash", String(data.lexicon_hash)); } catch {}
+                safeStorageSet("mehfil_lexicon_hash", String(data.lexicon_hash));
               }
             }
             const rawBytes = _base64DataUrlToUint8Array(data.audio_data_url);
@@ -1369,9 +1394,7 @@
         if (k) byWord.set(k, { ...byWord.get(k), ...item });
       }
     });
-    try {
-      localStorage.setItem(SYNCED_DICT_STORAGE_KEY, JSON.stringify(Array.from(byWord.values()).slice(-300)));
-    } catch {}
+    safeStorageSet(SYNCED_DICT_STORAGE_KEY, JSON.stringify(Array.from(byWord.values()).slice(-300)));
   }
 
   window.MehfilPronunciationEngine = {

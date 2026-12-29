@@ -17,6 +17,31 @@
   let hiddenAtMs = 0;
 
   const $ = (id) => document.getElementById(id);
+  const memoryStorageFallback = new Map();
+
+  function safeStorageGet(key) {
+    try {
+      const st = window.localStorage;
+      if (st && typeof st.getItem === "function") {
+        const val = st.getItem(key);
+        if (val !== null) return val;
+      }
+    } catch {}
+    return memoryStorageFallback.has(key) ? memoryStorageFallback.get(key) : null;
+  }
+
+  function safeStorageSet(key, val) {
+    const strVal = String(val ?? "");
+    memoryStorageFallback.set(key, strVal);
+    try {
+      const st = window.localStorage;
+      if (st && typeof st.setItem === "function") {
+        st.setItem(key, strVal);
+        return true;
+      }
+    } catch {}
+    return false;
+  }
 
   function _setVisible(el, visible) {
     if (!el) return;
@@ -124,7 +149,7 @@
 
   function closeIosInstallDialog({ persistDismiss = false } = {}) {
     if (persistDismiss) {
-      try { localStorage.setItem(IOS_DISMISS_STORAGE_KEY, "1"); } catch {}
+      safeStorageSet(IOS_DISMISS_STORAGE_KEY, "1");
     }
     const dlg = $("pwaIosInstallDialog");
     if (!dlg) return;
@@ -158,8 +183,7 @@
     const box = $("pwaWebViewHint");
     const msg = $("pwaWebViewHintText");
     if (!box || !msg) return;
-    let dismissed = false;
-    try { dismissed = localStorage.getItem(WEBVIEW_DISMISS_STORAGE_KEY) === "1"; } catch {}
+    const dismissed = safeStorageGet(WEBVIEW_DISMISS_STORAGE_KEY) === "1";
     if (isEmbeddedSocialWebView() && (force || !dismissed)) {
       msg.textContent = "In-app browser detected — open in Safari or Chrome for 1-tap Install and reliable Google Sign-In.";
       _setVisible(box, true);
@@ -200,53 +224,69 @@
 
   async function clearRuntimeCache() {
     try {
-      if ("serviceWorker" in navigator) {
-        if (navigator.serviceWorker.controller) {
-          navigator.serviceWorker.controller.postMessage({ type: "CLEAR_RUNTIME_CACHE" });
+      const sw = typeof navigator !== "undefined" ? navigator.serviceWorker : null;
+      if (sw) {
+        if (sw.controller) {
+          sw.controller.postMessage({ type: "CLEAR_RUNTIME_CACHE" });
         }
-        const reg = await navigator.serviceWorker.getRegistration("/");
-        if (reg && reg.active) {
-          reg.active.postMessage({ type: "CLEAR_RUNTIME_CACHE" });
+        if (typeof sw.getRegistration === "function") {
+          const reg = await sw.getRegistration("/");
+          if (reg && reg.active) {
+            reg.active.postMessage({ type: "CLEAR_RUNTIME_CACHE" });
+          }
         }
       }
-      if (typeof window.caches !== "undefined" && typeof window.caches.keys === "function") {
-        const keys = await window.caches.keys();
-        await Promise.all(keys.map((k) => window.caches.delete(k)));
+      const cacheApi = typeof window !== "undefined" ? window.caches : null;
+      if (cacheApi && typeof cacheApi.keys === "function") {
+        const keys = await cacheApi.keys();
+        await Promise.all(keys.map((k) => cacheApi.delete(k)));
       }
     } catch {}
   }
 
   function _watchInstallingWorker(worker) {
-    if (!worker) return;
+    if (!worker || typeof worker.addEventListener !== "function") return;
     worker.addEventListener("statechange", () => {
-      if (worker.state === "installed" && navigator.serviceWorker.controller) {
-        _showSwUpdateToast(worker);
-      }
+      try {
+        const sw = typeof navigator !== "undefined" ? navigator.serviceWorker : null;
+        if (worker.state === "installed" && sw && sw.controller) {
+          _showSwUpdateToast(worker);
+        }
+      } catch {}
     });
   }
 
   function registerServiceWorker() {
-    if (!("serviceWorker" in navigator)) return;
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (!userRequestedSwUpdate || isSwReloading) return;
-      isSwReloading = true;
-      window.location.reload();
-    });
-    navigator.serviceWorker
-      .register("/sw.js", { scope: "/", updateViaCache: "none" })
-      .then((reg) => {
-        if (!reg) return;
-        if (reg.waiting && navigator.serviceWorker.controller) {
-          _showSwUpdateToast(reg.waiting);
-        }
-        if (reg.installing) {
-          _watchInstallingWorker(reg.installing);
-        }
-        reg.addEventListener("updatefound", () => {
-          _watchInstallingWorker(reg.installing);
+    try {
+      const sw = typeof navigator !== "undefined" ? navigator.serviceWorker : null;
+      if (!sw) return;
+      if (typeof sw.addEventListener === "function") {
+        sw.addEventListener("controllerchange", () => {
+          if (!userRequestedSwUpdate || isSwReloading) return;
+          isSwReloading = true;
+          window.location.reload();
         });
-      })
-      .catch(() => {});
+      }
+      if (typeof sw.register !== "function") return;
+      Promise.resolve(sw.register("/sw.js", { scope: "/", updateViaCache: "none" }))
+        .then((reg) => {
+          if (!reg) return;
+          try {
+            if (reg.waiting && sw.controller) {
+              _showSwUpdateToast(reg.waiting);
+            }
+            if (reg.installing) {
+              _watchInstallingWorker(reg.installing);
+            }
+            if (typeof reg.addEventListener === "function") {
+              reg.addEventListener("updatefound", () => {
+                _watchInstallingWorker(reg.installing);
+              });
+            }
+          } catch {}
+        })
+        .catch(() => {});
+    } catch {}
   }
 
   function preserveDraft() {
@@ -257,7 +297,7 @@
       if (typeof window.saveRawScriptDraft === "function") {
         window.saveRawScriptDraft(val);
       } else {
-        localStorage.setItem("mehfil_raw_script", val);
+        safeStorageSet("mehfil_raw_script", val);
       }
     } catch {}
   }
@@ -460,7 +500,7 @@
     $("pwaUpdateRefreshBtn")?.addEventListener("click", applyPendingUpdate);
     $("pwaUpdateDismissBtn")?.addEventListener("click", () => _setVisible($("pwaUpdateToast"), false));
     $("pwaWebViewDismissBtn")?.addEventListener("click", () => {
-      try { localStorage.setItem(WEBVIEW_DISMISS_STORAGE_KEY, "1"); } catch {}
+      safeStorageSet(WEBVIEW_DISMISS_STORAGE_KEY, "1");
       _setVisible($("pwaWebViewHint"), false);
     });
 
@@ -497,7 +537,7 @@
     shareOrDownloadFile,
     clearRuntimeCache,
     preserveDraft,
-    dismissIosPromptNotice: () => Boolean(localStorage.getItem(IOS_DISMISS_STORAGE_KEY)),
+    dismissIosPromptNotice: () => Boolean(safeStorageGet(IOS_DISMISS_STORAGE_KEY)),
   };
 
   document.addEventListener("DOMContentLoaded", () => {
