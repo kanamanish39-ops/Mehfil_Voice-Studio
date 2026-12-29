@@ -1920,7 +1920,7 @@ async def generate_voice_preview(
     if safe_emotion == "neutral" and safe_intensity == "balanced":
         try:
             base_p = PREVIEWS_DIR / f"{safe_name}.mp3"
-            shutil.copyfile(str(preview_file), str(base_p))
+            await asyncio.to_thread(shutil.copyfile, str(preview_file), str(base_p))
         except Exception:
             pass
 

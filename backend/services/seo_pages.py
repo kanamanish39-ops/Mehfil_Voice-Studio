@@ -223,7 +223,7 @@ def _render_shell(
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600&family=Noto+Serif+Devanagari:wght@400;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/seo.css?v=3.4">{extra_head_html}
+  <link rel="stylesheet" href="/static/seo.css?v=3.5">{extra_head_html}
   {json_ld_html}
 </head>
 <body>
@@ -362,7 +362,7 @@ def render_about_homepage_html() -> str:
             <div class="hero-media-col">
               <figure class="hero-video-figure">
                 <div class="hero-video-sleeve">
-                  <video id="mehfilPromoVideo" class="promo-video-1x1" controls playsinline webkit-playsinline preload="none" width="1080" height="1080" poster="{_h(promo_poster_url)}">
+                  <video id="mehfilPromoVideo" class="promo-video-1x1" playsinline webkit-playsinline preload="none" width="1080" height="1080" poster="{_h(promo_poster_url)}">
                     <source src="{_h(promo_video_url)}" type="video/mp4">
                     <track kind="captions" src="/static/media/mehfil-promo-1x1.vtt" srclang="hi" label="Hindi / English">
                   </video>
@@ -636,7 +636,7 @@ def render_about_homepage_html() -> str:
         json_ld_objects=schemas,
         active_nav="about",
         extra_head_html=home_head_html,
-        extra_scripts_html='<script defer src="/static/seo-promo.js?v=1.2"></script>',
+        extra_scripts_html='<script defer src="/static/seo-promo.js?v=1.3"></script>',
     )
 
 

@@ -661,7 +661,7 @@ class TestSeoLandingAndRouting(unittest.TestCase):
         self.assertIn("Hear the difference in 36s", home_html)
 
         # H6 & H8: Immutable ?v= static cache, media 24h cache, no-store on /sw.js & /api/*, A+ security headers
-        for req_path in ("/static/style.css?v=28.4", "/static/seo.css?v=3.4", "/static/seo-promo.js?v=1.2"):
+        for req_path in ("/static/style.css?v=28.5", "/static/seo.css?v=3.5", "/static/seo-promo.js?v=1.3"):
             r_imm = self.client.get(req_path)
             self.assertEqual(r_imm.status_code, 200)
             self.assertEqual(r_imm.headers.get("cache-control"), "public, max-age=31536000, immutable")
@@ -921,6 +921,48 @@ class TestSeoLandingAndRouting(unittest.TestCase):
             self.assertNotIn("msvalidate.01", bad_home)
             self.assertNotIn("cloudflareinsights.com", bad_home)
             self.assertNotIn("<script>alert(1)</script>", bad_home)
+
+    def test_13_phase2_route_aware_csp_and_promo_controls(self) -> None:
+        """Phase 2 (BUG-05, BUG-06): Route-aware CSP (AdSense excluded on /studio & legal) and clean initial <video> poster."""
+        adsense_markers = (
+            "pagead2.googlesyndication.com",
+            "fundingchoicesmessages.google.com",
+            "googleads.g.doubleclick.net",
+            "tpc.googlesyndication.com",
+            "ep1.adtrafficquality.google",
+            "ep2.adtrafficquality.google",
+        )
+        for route in ("/", "/guides"):
+            res = self.client.get(route)
+            self.assertEqual(res.status_code, 200)
+            csp = res.headers.get("content-security-policy", "")
+            self.assertIn("default-src 'self'", csp)
+            self.assertIn("base-uri 'self'", csp)
+            self.assertIn("object-src 'none'", csp)
+            self.assertIn("frame-ancestors 'none'", csp)
+            for domain in adsense_markers:
+                self.assertIn(domain, csp, f"Missing {domain} on editorial route {route}")
+
+        for route in ("/studio", "/privacy-policy", "/terms", "/contact"):
+            res = self.client.get(route)
+            self.assertEqual(res.status_code, 200)
+            csp = res.headers.get("content-security-policy", "")
+            self.assertIn("default-src 'self'", csp)
+            self.assertIn("object-src 'none'", csp)
+            self.assertIn("frame-ancestors 'none'", csp)
+            self.assertIn("https://accounts.google.com", csp)
+            self.assertIn("blob:", csp)
+            self.assertIn("data:", csp)
+            self.assertIn("worker-src 'self' blob:", csp)
+            for domain in adsense_markers:
+                self.assertNotIn(domain, csp, f"AdSense domain {domain} leaked into {route} CSP")
+
+        home_html = self.client.get("/").text
+        v_m = re.search(r'<video[^>]+id="mehfilPromoVideo"[^>]*>', home_html)
+        self.assertIsNotNone(v_m)
+        self.assertNotRegex(v_m.group(0), r'\bcontrols\b')
+        promo_js = (ROOT_DIR / "static" / "seo-promo.js").read_text(encoding="utf-8")
+        self.assertIn("video.controls = true", promo_js)
 
 
 if __name__ == "__main__":

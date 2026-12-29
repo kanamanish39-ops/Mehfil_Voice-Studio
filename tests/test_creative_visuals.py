@@ -488,7 +488,7 @@ class CreativeVisualsTests(unittest.TestCase):
             "app.js?v=28.2",
             "insta-card.js?v=2.4",
             "publish_ui.js?v=6.1",
-            "style.css?v=28.4",
+            "style.css?v=28.5",
             'id="instaCardModal"',
             'id="openVisualStudioBtn"',
             'id="pubManualCoverDrawer"',
@@ -545,7 +545,7 @@ class CreativeVisualsTests(unittest.TestCase):
             self.assertNotIn(removed_id, studio_html)
 
         sw_js = (ROOT_DIR / "static" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn("mehfil-shell-v13", sw_js)
+        self.assertIn("mehfil-shell-v14", sw_js)
 
         ids = re.findall(r'\bid="([^"]+)"', studio_html)
         dups = {i for i in ids if ids.count(i) > 1}

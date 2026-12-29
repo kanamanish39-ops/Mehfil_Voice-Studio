@@ -944,11 +944,35 @@ def export_reel_mp4(
                 "Instagram Reels discovery prefers 9:16 vertical MP4 between 5s and 90s."
             )
 
+        local_owner = (owner_user_id or "studio").strip() or "studio"
+        rt_mp4_qs = ""
+        rt_cov_qs = ""
+        try:
+            from urllib.parse import quote as _url_quote
+            from backend.services.crypto_service import seal_json_gcm
+
+            rt_mp4_local = seal_json_gcm(
+                {"f": out_internal_name, "u": local_owner},
+                purpose="media_stream",
+                ttl_seconds=7200,
+            )
+            rt_cov_local = seal_json_gcm(
+                {"f": local_cover_name, "u": local_owner},
+                purpose="media_stream",
+                ttl_seconds=7200,
+            )
+            if rt_mp4_local:
+                rt_mp4_qs = f"&rt={_url_quote(rt_mp4_local, safe='')}"
+            if rt_cov_local:
+                rt_cov_qs = f"&rt={_url_quote(rt_cov_local, safe='')}"
+        except Exception:
+            pass
+
         result: Dict[str, Any] = {
             "success": True,
-            "reel_url": f"/static/output/{out_internal_name}?v={ts_ms}",
-            "local_cover_url": f"/static/output/{local_cover_name}?v={ts_ms}",
-            "download_url": f"/api/download/{out_internal_name}?name={friendly_name}",
+            "reel_url": f"/static/output/{out_internal_name}?v={ts_ms}{rt_mp4_qs}",
+            "local_cover_url": f"/static/output/{local_cover_name}?v={ts_ms}{rt_cov_qs}",
+            "download_url": f"/api/download/{out_internal_name}?name={friendly_name}{rt_mp4_qs}",
             "filename": friendly_name,
             "file_size_bytes": size_bytes,
             "render_time_sec": round(elapsed, 2),

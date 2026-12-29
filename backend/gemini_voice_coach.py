@@ -571,11 +571,11 @@ async def _default_batch_word_synthesizer(
         out_mp3 = Path(tmp_dir) / "batch.mp3"
         try:
             combined.export(str(out_mp3), format="mp3", bitrate="64k")
-            return out_mp3.read_bytes(), "audio/mp3"
+            return await asyncio.to_thread(out_mp3.read_bytes), "audio/mp3"
         except Exception:
             out_wav = Path(tmp_dir) / "batch.wav"
             combined.export(str(out_wav), format="wav")
-            return out_wav.read_bytes(), "audio/wav"
+            return await asyncio.to_thread(out_wav.read_bytes), "audio/wav"
 
 
 def _run_batch_synthesizer_sync(

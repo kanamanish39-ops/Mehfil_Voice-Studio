@@ -297,11 +297,11 @@ async def _default_mood_benchmark_synthesizer(
         out_mp3 = Path(tmp_dir) / "cal.mp3"
         try:
             combined.export(str(out_mp3), format="mp3", bitrate="64k")
-            return out_mp3.read_bytes(), "audio/mp3"
+            return await asyncio.to_thread(out_mp3.read_bytes), "audio/mp3"
         except Exception:
             out_wav = Path(tmp_dir) / "cal.wav"
             combined.export(str(out_wav), format="wav")
-            return out_wav.read_bytes(), "audio/wav"
+            return await asyncio.to_thread(out_wav.read_bytes), "audio/wav"
 
 
 def _gemini_grade_mood_audio(
@@ -2026,7 +2026,7 @@ async def async_verify_studio_audio_with_gemini(*, dry_run: bool = False) -> Dic
                 content_mode="poem",
                 auto_emotional_flow=False,
             )
-            audio_bytes = out_path.read_bytes()
+            audio_bytes = await asyncio.to_thread(out_path.read_bytes)
         finally:
             if out_path is not None:
                 try:
@@ -2328,11 +2328,11 @@ async def _synthesize_voice_tone_clip(
         out_mp3 = Path(tmp_dir) / "vtp.mp3"
         try:
             out_seg.export(str(out_mp3), format="mp3", bitrate="64k")
-            return out_mp3.read_bytes(), "audio/mp3"
+            return await asyncio.to_thread(out_mp3.read_bytes), "audio/mp3"
         except Exception:
             out_wav = Path(tmp_dir) / "vtp.wav"
             out_seg.export(str(out_wav), format="wav")
-            return out_wav.read_bytes(), "audio/wav"
+            return await asyncio.to_thread(out_wav.read_bytes), "audio/wav"
 
 
 def _gemini_grade_distinct_voice_pair(

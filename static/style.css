@@ -1004,7 +1004,7 @@ canvas {
   }
 }
 
-@media (pointer: coarse) {
+@media (max-width: 640px), (pointer: coarse) {
   .manuscript-tab-btn,
   .script-mode-btn,
   .script-kb-toggle-btn,
@@ -1012,7 +1012,8 @@ canvas {
   .predict-act-btn,
   .voice-step-pill,
   .emotion-intensity-pill {
-    min-block-size: 40px;
+    min-block-size: 44px;
+    min-height: 44px;
   }
 }
 
@@ -5159,4 +5160,133 @@ header [hidden],
 .user-signout-btn.hidden,
 .user-signout-btn[hidden] {
   display: none;
+}
+
+/* ==========================================================================
+   BUG-07: Mobile (<= 640px) & Coarse-Touch >= 44px Ergonomics + Zero Overflow
+   ========================================================================== */
+@media (max-width: 640px), (pointer: coarse) {
+  html,
+  body,
+  .mehfil-workspace-shell,
+  .mehfil-studio-grid {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  .composer-controls-strip > .composer-primary-row .script-mode-btn,
+  .composer-controls-strip > .composer-primary-row .manuscript-tab-btn,
+  .composer-controls-strip > .composer-tools-row .script-kb-toggle-btn,
+  .composer-primary-row .script-mode-btn,
+  .composer-primary-row .manuscript-tab-btn,
+  .composer-tools-row .script-kb-toggle-btn,
+  .script-mode-btn,
+  .script-kb-toggle-btn,
+  .manuscript-tab-btn,
+  .intro-toggle-btn,
+  .intro-angle-btn,
+  .emotion-intensity-pill,
+  .voice-step-pill,
+  .predict-chip,
+  .predict-act-btn,
+  .vkb-key,
+  .nav-tab-btn,
+  .mehfil-header a,
+  .parchment-select,
+  .ui-lang-btn,
+  .header-clear-btn,
+  .header-publish-cta,
+  .mehfil-seg-btn,
+  .studio-gender-filter .mehfil-seg-btn,
+  .studio-pace-bias-toggle .mehfil-seg-btn,
+  .studio-fav-star-btn,
+  .fav-star-btn,
+  .pitch-tempo-pill,
+  .pitch-automatch-label,
+  .stage-action-btn,
+  .pub-ratio-btn,
+  .pub-cover-sync-btn,
+  .pub-cover-resync-btn,
+  .pub-cover-mode-btn,
+  .pub-cover-overlay-btn,
+  .pub-preview-tab,
+  .pub-slide-nav-btn,
+  .user-signout-btn,
+  .user-keys-btn,
+  .owner-trainer-primary,
+  .owner-trainer-secondary,
+  .owner-set-clear-btn,
+  .insta-primary-btn,
+  .insta-secondary-btn,
+  .insta-upload-trigger-btn,
+  .insta-ghost-danger-btn,
+  .insta-filmstrip-btn,
+  #pacingPresetSelect,
+  #soundscapeFavFilterBtn,
+  #soundscapeGridList button,
+  #resetStudioDefaultsBtn,
+  #quickAddMyVoiceBtn,
+  #sampleBtn,
+  #generateBtn,
+  #polishChirpBtn,
+  #testBgmBtn,
+  #vkbCloseBtn,
+  #autoWriteIntroStoryBtn,
+  #openAddVoiceBtn,
+  #refreshVoiceBtn,
+  #voiceMyPicksBtn,
+  #telePrevCardBtn,
+  #teleNextCardBtn,
+  #cloneRecBtn,
+  #clonePlayTakeBtn,
+  #cloneRetakeBtn,
+  #addVoiceSubmitBtn,
+  #pubCardBgClearBtn,
+  #pubIgConnectLink,
+  #pubYtConnectLink,
+  #pubYtDisconnectBtn,
+  #pubCopyWebhookBtn,
+  #pubGenSeoBtn,
+  #pubSyncLearnBtn,
+  #publishCloseBtn,
+  #publishSignOutBtn,
+  #ownerSettingsCloseBtn,
+  #ownerTrainerCloseBtn,
+  #instaCardCloseBtn,
+  #pause-tight,
+  #pause-normal,
+  #pause-deep,
+  #openInstaCardModalBtn,
+  label[for="autoDuckToggle"],
+  label[for="reelWaveformToggle"],
+  label[for="pubAlsoUseReelBgToggle"],
+  label[for="pubCoverWatermarkToggle"],
+  label[for="instaCreditToggle"],
+  label.owner-trainer-input,
+  #addVoiceDialog button,
+  #addVoiceDialog select,
+  #addVoiceDialog input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  #favoritesDialog button,
+  #publishDialog button:not(.hidden),
+  #publishDialog a,
+  #publishDialog input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  #ownerSettingsDialog button,
+  #ownerSettingsDialog input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
+    min-height: 44px;
+    min-block-size: 44px;
+  }
+
+  .composer-controls-strip > .composer-primary-row .script-mode-group,
+  .composer-controls-strip > .composer-tools-row {
+    flex-wrap: wrap;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.35rem;
+  }
+
+  .composer-tools-row .script-kb-toggle-btn {
+    padding-inline: 0.3rem;
+    font-size: 0.72rem;
+    white-space: normal;
+    line-height: 1.15;
+  }
 }

@@ -978,7 +978,7 @@ async def api_instagram_publish(request: Request):
                     mp4_path = OUTPUT_STATIC_DIR / rel_name
                     staged = await asyncio.to_thread(
                         upload_media_bytes,
-                        mp4_path.read_bytes(),
+                        await asyncio.to_thread(mp4_path.read_bytes),
                         key=build_user_r2_key(creator["profile_id"], ext="mp4", filename=rel_name),
                         content_type="video/mp4",
                         public_base_url=str(request.base_url).rstrip("/"),
@@ -1406,8 +1406,9 @@ async def api_website_webhook_content(request: Request):
     Website-hosted JSON Webhook endpoint (`https://mehfilvoicestudio.com/api/webhook/content`)
     for Make.com / external automations to fetch latest Shayari, Reel MP4 URLs,
     HD Cover images, and WhatsApp captions without storing external Make URLs in backend.
-    Protected by `WEBSITE_WEBHOOK_SECRET` (Bearer / `x-webhook-secret` / `?token=`)
+    Protected by `WEBSITE_WEBHOOK_SECRET` (Authorization Bearer / `x-webhook-secret` header)
     or verified Owner session on production (`NO_STORE_HEADERS`).
+    Query-string secrets (`?token=` / `?secret=`) are deprecated and rejected.
     """
     from fastapi.responses import JSONResponse, Response
     from backend.services.auth_guard import (
@@ -1431,14 +1432,22 @@ async def api_website_webhook_content(request: Request):
             headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
         )
 
+    if (request.query_params.get("token") or "").strip() or (request.query_params.get("secret") or "").strip():
+        return JSONResponse(
+            status_code=400,
+            content={
+                "ok": False,
+                "detail": "Webhook secrets in URL query parameters (?token= / ?secret=) are deprecated and rejected. Pass the secret via Authorization: Bearer or x-webhook-secret header.",
+            },
+            headers=NO_STORE_HEADERS,
+        )
+
     auth_hdr = (request.headers.get("authorization") or "").strip()
     bearer = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
     candidate_secret = (
         bearer
         or (request.headers.get("x-webhook-secret") or "").strip()
         or (request.headers.get("x-api-key") or "").strip()
-        or (request.query_params.get("token") or "").strip()
-        or (request.query_params.get("secret") or "").strip()
     )
 
     secret_configured = is_website_webhook_secret_configured()
@@ -1657,7 +1666,18 @@ async def api_growth_metadata():
 
 @router.post("/api/content/generate-caption")
 async def api_content_generate_caption(request: Request):
+    from backend.services.rate_limit import check_ip_user_rate_limit
+
     assert_same_origin(request)
+    ip_ok, retry_after = check_ip_user_rate_limit(
+        request, "content_caption", max_requests=25, window_seconds=60
+    )
+    if not ip_ok:
+        return JSONResponse(
+            status_code=429,
+            content={"ok": False, "detail": "Too many caption generation requests. Please wait a moment."},
+            headers={**NO_STORE_HEADERS, "Retry-After": str(retry_after)},
+        )
     req = await parse_model_after_auth(request, ContentCaptionRequest)
     try:
         from backend.services.poetry_studio import generate_mehfil_caption_pack

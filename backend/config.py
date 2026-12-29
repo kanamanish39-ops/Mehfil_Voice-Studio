@@ -5,11 +5,26 @@ from pathlib import Path
 from dotenv import load_dotenv
 from pydub import AudioSegment
 
-# Force IPv4 resolution to prevent WinError 64 / connection resets on certain ISPs (e.g. Jio, Airtel)
+def should_force_ipv4(*, os_name: str = "") -> bool:
+    force_flag = (os.environ.get("MEHFIL_FORCE_IPV4") or "").strip().lower() in ("1", "true", "yes")
+    if force_flag:
+        return True
+    is_serverless = bool(
+        os.environ.get("VERCEL")
+        or os.environ.get("VERCEL_ENV")
+        or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
+    )
+    active_os = os_name or os.name
+    return active_os == "nt" and not is_serverless
+
+
+# Force IPv4 resolution ONLY on opt-in (MEHFIL_FORCE_IPV4=1) or local Windows dev
+# (never patch socket.getaddrinfo inside Vercel / AWS Lambda Linux containers).
 _orig_getaddrinfo = socket.getaddrinfo
 def _getaddrinfo_ipv4(host, port, family=0, *args, **kwargs):
     return _orig_getaddrinfo(host, port, socket.AF_INET, *args, **kwargs)
-socket.getaddrinfo = _getaddrinfo_ipv4
+if should_force_ipv4():
+    socket.getaddrinfo = _getaddrinfo_ipv4
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"

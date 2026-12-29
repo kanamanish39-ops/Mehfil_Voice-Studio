@@ -1110,6 +1110,135 @@ class Task2AuthByokIsolationTests(unittest.TestCase):
             js_src = (ROOT_DIR / "static" / js_name).read_text(encoding="utf-8")
             self.assertIn("function safeStorageGet(", js_src, f"Missing safeStorageGet in {js_name}")
 
+    def test_13_phase2_webhook_query_rejection_caption_limit_local_media_auth_and_ipv4(self):
+        """
+        Phase 2 (BUG-08, BUG-09, BUG-10):
+        - Reject ?token= / ?secret= on /api/webhook/content while accepting header Bearer secret.
+        - Enforce IP rate limit on /api/content/generate-caption (429).
+        - Enforce capability token (`rt`) or matching owner session on local OUTPUT_STATIC_DIR media.
+        - Scope socket.getaddrinfo IPv4 monkeypatch out of Vercel serverless non-Windows runtimes unless forced.
+        """
+        import ast
+        import importlib
+        import socket
+        import urllib.parse
+
+        self._clear_rate_buckets()
+        rsa_ctx = _generate_rsa_pair_and_jwk("kid-p2-sec")
+        env = {
+            "GOOGLE_OAUTH_CLIENT_ID": self.client_id,
+            "AUTH_SESSION_SECRET": self.session_secret,
+            "TOKEN_ENCRYPTION_KEY": "b" * 64,
+            "WEBSITE_WEBHOOK_SECRET": "header-only-webhook-secret-99",
+            "VERCEL": "1",
+        }
+        with patch.dict(os.environ, env, clear=False), patch.object(
+            self.user_auth.httpx, "Client", self._make_jwks_mock(rsa_ctx["jwks"])
+        ), patch("backend.services.whatsapp_service.list_webhook_feed_posts", return_value=[]):
+            c_anon = TestClient(self.app_main.app, base_url="https://localhost")
+            c_user_a = TestClient(self.app_main.app, base_url="https://localhost")
+            c_user_b = TestClient(self.app_main.app, base_url="https://localhost")
+            self.assertEqual(
+                self._google_signin(c_user_a, rsa_ctx, email="usera@example.com", sub="sub_media_a", name="UserA").status_code,
+                200,
+            )
+            self.assertEqual(
+                self._google_signin(c_user_b, rsa_ctx, email="userb@example.com", sub="sub_media_b", name="UserB").status_code,
+                200,
+            )
+
+            # 1) Query string webhook secrets must be rejected even if valid
+            self.assertEqual(c_anon.get("/api/webhook/content?token=header-only-webhook-secret-99").status_code, 400)
+            self.assertEqual(c_anon.get("/api/webhook/content?secret=header-only-webhook-secret-99").status_code, 400)
+            r_hdr = c_anon.get("/api/webhook/content", headers={"Authorization": "Bearer header-only-webhook-secret-99"})
+            self.assertEqual(r_hdr.status_code, 200)
+
+            # 2) Rate limit on /api/content/generate-caption
+            cap_hdrs = {"Origin": "https://localhost"}
+            cap_body = {"script": "ख़ामोशी में भी इक ग़ज़ल छिपी होती है।"}
+            last_code = 200
+            for _ in range(28):
+                r_cap = c_anon.post("/api/content/generate-caption", json=cap_body, headers=cap_hdrs)
+                last_code = r_cap.status_code
+                if last_code == 429:
+                    self.assertIn("retry-after", {k.lower() for k in r_cap.headers.keys()})
+                    break
+            self.assertEqual(last_code, 429, "Expected /api/content/generate-caption to trigger 429 rate limit")
+
+            # 3) Local OUTPUT_STATIC_DIR media ownership guard
+            from backend.config import OUTPUT_STATIC_DIR
+            from backend.services.crypto_service import seal_json_gcm
+
+            warm_name = f"p2_media_guard_{os.getpid()}.mp3"
+            warm_path = OUTPUT_STATIC_DIR / warm_name
+            warm_path.write_bytes(b"ID3" + b"\x00" * 64)
+            try:
+                self.app_main.register_local_media_owner(warm_name, "google:sub_media_b")
+
+                # Anon without rt -> 401; signed-in other user without rt -> 403
+                self.assertEqual(c_anon.get(f"/static/output/{warm_name}").status_code, 401)
+                self.assertEqual(c_anon.get(f"/api/download/{warm_name}").status_code, 401)
+                self.assertEqual(c_user_a.get(f"/static/output/{warm_name}").status_code, 403)
+                self.assertEqual(c_user_a.get(f"/api/download/{warm_name}").status_code, 403)
+
+                # Token bound to a different filename fails closed
+                wrong_rt = seal_json_gcm({"f": "other.mp3", "u": "google:sub_media_a"}, purpose="media_stream", ttl_seconds=300)
+                self.assertEqual(
+                    c_user_a.get(f"/static/output/{warm_name}?rt={urllib.parse.quote(wrong_rt, safe='')}").status_code,
+                    403,
+                )
+
+                # Owner session without rt -> 200; any caller with valid capability rt -> 200
+                self.assertEqual(c_user_b.get(f"/static/output/{warm_name}").status_code, 200)
+                self.assertEqual(c_user_b.get(f"/api/download/{warm_name}").status_code, 200)
+                good_rt = seal_json_gcm({"f": warm_name, "u": "google:sub_media_b"}, purpose="media_stream", ttl_seconds=300)
+                self.assertEqual(
+                    c_anon.get(f"/static/output/{warm_name}?rt={urllib.parse.quote(good_rt, safe='')}").status_code,
+                    200,
+                )
+            finally:
+                warm_path.unlink(missing_ok=True)
+
+        # 4) Dead api_pronunciation_reference removed & zero bare sync read_bytes/write_bytes in async def
+        self.assertFalse(hasattr(self.app_main, "api_pronunciation_reference"))
+        for rel in ("main.py", "backend/routers/publish_oauth.py"):
+            tree = ast.parse((ROOT_DIR / rel).read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.AsyncFunctionDef):
+                    for sub in ast.walk(node):
+                        if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
+                            self.assertNotIn(
+                                sub.func.attr,
+                                ("read_bytes", "write_bytes"),
+                                f"Bare .{sub.func.attr}() inside async def {node.name} ({rel}:{sub.lineno})",
+                            )
+
+        # 5) backend.config IPv4 monkeypatch disabled on Vercel / non-Windows unless MEHFIL_FORCE_IPV4=1
+        import backend.config as cfg
+
+        orig_getaddrinfo = socket.getaddrinfo
+        try:
+            with patch("pathlib.Path.mkdir", return_value=None), patch("shutil.copy2", return_value=None):
+                with patch.dict(os.environ, {"VERCEL": "", "VERCEL_ENV": "", "MEHFIL_FORCE_IPV4": ""}, clear=False):
+                    self.assertFalse(cfg.should_force_ipv4(os_name="posix"))
+                    self.assertTrue(cfg.should_force_ipv4(os_name="nt"))
+                with patch.dict(os.environ, {"VERCEL": "1", "MEHFIL_FORCE_IPV4": ""}, clear=False):
+                    self.assertFalse(cfg.should_force_ipv4(os_name="posix"))
+                    self.assertFalse(cfg.should_force_ipv4(os_name="nt"))
+                    base_fn = lambda *a, **kw: []  # noqa: E731
+                    socket.getaddrinfo = base_fn
+                    importlib.reload(cfg)
+                    self.assertIs(socket.getaddrinfo, base_fn)
+
+                with patch.dict(os.environ, {"VERCEL": "1", "MEHFIL_FORCE_IPV4": "1"}, clear=False):
+                    base_fn2 = lambda *a, **kw: []  # noqa: E731
+                    socket.getaddrinfo = base_fn2
+                    importlib.reload(cfg)
+                    self.assertIs(socket.getaddrinfo, cfg._getaddrinfo_ipv4)
+        finally:
+            socket.getaddrinfo = orig_getaddrinfo
+            importlib.reload(cfg)
+
 
 if __name__ == "__main__":
     unittest.main()

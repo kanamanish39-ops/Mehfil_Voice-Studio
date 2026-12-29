@@ -1085,4 +1085,17 @@ h1.hero-folio-title {
   .seo-footer-links a {
     min-height: 44px;
   }
+  .promo-play-overlay {
+    min-height: 48px;
+    max-width: calc(100% - 1.25rem);
+    padding: 0.45rem 0.85rem;
+    gap: 0.45rem;
+  }
+  .promo-play-badge {
+    width: 30px;
+    height: 30px;
+  }
+  .promo-play-label {
+    font-size: 0.8rem;
+  }
 }

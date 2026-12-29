@@ -5,11 +5,13 @@ import json
 import time
 import asyncio
 import base64
+import threading
+from collections import OrderedDict
 from email.parser import BytesParser
 from email.policy import default as email_default_policy
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException, Request, Query
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
@@ -246,6 +248,81 @@ _USER_SCOPED_API_PREFIXES = (
     "/api/seo/",
 )
 
+_LOCAL_MEDIA_OWNERS_LOCK = threading.Lock()
+_LOCAL_MEDIA_OWNERS: OrderedDict[str, str] = OrderedDict()
+
+
+def register_local_media_owner(filename: str, owner_user_id: Optional[str]) -> None:
+    clean_name = Path(str(filename or "")).name
+    clean_owner = str(owner_user_id or "").strip()
+    if not clean_name or not clean_owner:
+        return
+    with _LOCAL_MEDIA_OWNERS_LOCK:
+        _LOCAL_MEDIA_OWNERS[clean_name] = clean_owner
+        _LOCAL_MEDIA_OWNERS.move_to_end(clean_name)
+        while len(_LOCAL_MEDIA_OWNERS) > 2048:
+            _LOCAL_MEDIA_OWNERS.popitem(last=False)
+
+
+def _build_content_security_policy(path: str) -> str:
+    clean_path = (path or "/").strip() or "/"
+    is_editorial = clean_path == "/" or clean_path == "/guides" or clean_path.startswith("/guides/")
+
+    r2_origins: List[str] = ["https://media.mehfilvoicestudio.com"]
+    raw_r2 = (os.environ.get("R2_PUBLIC_URL") or "").strip().rstrip("/")
+    if raw_r2:
+        parsed_r2 = urlparse(raw_r2)
+        if parsed_r2.scheme.lower() == "https" and parsed_r2.netloc:
+            cand = f"https://{parsed_r2.netloc.lower()}"
+            if cand not in r2_origins:
+                r2_origins.append(cand)
+    r2_str = " ".join(r2_origins)
+
+    if is_editorial:
+        adsense_origins = (
+            "https://pagead2.googlesyndication.com "
+            "https://fundingchoicesmessages.google.com "
+            "https://googleads.g.doubleclick.net "
+            "https://tpc.googlesyndication.com "
+            "https://ep1.adtrafficquality.google "
+            "https://ep2.adtrafficquality.google"
+        )
+        directives = [
+            "default-src 'self'",
+            "base-uri 'self'",
+            "object-src 'none'",
+            "frame-ancestors 'none'",
+            "form-action 'self'",
+            f"script-src 'self' {adsense_origins} https://static.cloudflareinsights.com 'unsafe-inline'",
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+            "font-src 'self' data: https://fonts.gstatic.com",
+            f"img-src 'self' data: blob: {r2_str} {adsense_origins}",
+            f"media-src 'self' blob: data: {r2_str}",
+            f"connect-src 'self' blob: data: {r2_str} https://cloudflareinsights.com https://static.cloudflareinsights.com {adsense_origins}",
+            "frame-src 'self' https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://ep2.adtrafficquality.google https://fundingchoicesmessages.google.com",
+            "worker-src 'self' blob:",
+        ]
+        return "; ".join(directives) + ";"
+
+    directives = [
+        "default-src 'self'",
+        "base-uri 'self'",
+        "object-src 'none'",
+        "frame-ancestors 'none'",
+        "form-action 'self'",
+        "script-src 'self' https://accounts.google.com https://static.cloudflareinsights.com",
+        "script-src-attr 'unsafe-inline'",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' data: https://fonts.gstatic.com",
+        f"img-src 'self' data: blob: {r2_str} https://*.googleusercontent.com",
+        f"media-src 'self' blob: data: {r2_str}",
+        f"connect-src 'self' blob: data: {r2_str} https://accounts.google.com https://cloudflareinsights.com https://static.cloudflareinsights.com",
+        "frame-src 'self' https://accounts.google.com",
+        "worker-src 'self' blob:",
+    ]
+    return "; ".join(directives) + ";"
+
+
 @app.middleware("http")
 async def apply_cache_and_security_headers(request: Request, call_next):
     path = request.url.path
@@ -266,6 +343,14 @@ async def apply_cache_and_security_headers(request: Request, call_next):
     response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
     response.headers.setdefault("Permissions-Policy", "microphone=(self), camera=(), geolocation=()")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    ct_lower = (response.headers.get("content-type") or "").lower()
+    is_html_page = (
+        ct_lower.startswith("text/html")
+        or path in ("/", "/studio", "/guides", "/privacy-policy", "/terms", "/contact", "/privacy", "/data-deletion-status")
+        or path.startswith("/guides/")
+    )
+    if is_html_page and response.status_code < 500:
+        response.headers.setdefault("Content-Security-Policy", _build_content_security_policy(path))
     if is_https_request(request) or is_production_auth_enforced():
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 
@@ -358,27 +443,73 @@ async def _serve_local_or_r2_media(
     else:
         media_type = "audio/mpeg"
 
-    if target is not None:
-        if as_attachment and out_filename:
-            return FileResponse(path=str(target), media_type=media_type, filename=out_filename)
-        return FileResponse(str(target), media_type=media_type)
+    # Strict capability-token (`rt`) or verified-owner verification for BOTH local & R2 media
+    r2_key: Optional[str] = None
+    has_valid_rt = False
+    if rt:
+        from backend.services.crypto_service import unseal_json_gcm
+        tok = unseal_json_gcm(rt, expected_purpose="media_stream", check_exp=True)
+        if isinstance(tok, dict) and tok.get("f") == safe_filename:
+            has_valid_rt = True
+            cand_key = str(tok.get("k") or "").strip().lstrip("/")
+            if cand_key.startswith(("users/", "cache/users/")) and ".." not in cand_key:
+                r2_key = cand_key
 
-    # Cross-container serverless fallback: resolve sealed R2 object via rt token or caller session
+    sess_uid = ""
+    if not has_valid_rt:
+        sess = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=False)
+        if sess and not sess.get("is_local_fallback"):
+            sess_uid = str(sess.get("profile_id") or "").strip()
+        if not sess_uid:
+            from backend.services.user_auth import verify_google_session_cookie
+            g_sess = verify_google_session_cookie(request)
+            if g_sess:
+                sess_uid = str(g_sess.get("uid") or "").strip()
+        if not sess_uid:
+            raise HTTPException(
+                status_code=401,
+                detail="Authentication or valid media token required.",
+                headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
+            )
+
+    if target is not None:
+        if has_valid_rt:
+            if as_attachment and out_filename:
+                return FileResponse(path=str(target), media_type=media_type, filename=out_filename)
+            return FileResponse(str(target), media_type=media_type)
+        with _LOCAL_MEDIA_OWNERS_LOCK:
+            recorded_owner = _LOCAL_MEDIA_OWNERS.get(safe_filename)
+        if recorded_owner and recorded_owner == sess_uid:
+            if as_attachment and out_filename:
+                return FileResponse(path=str(target), media_type=media_type, filename=out_filename)
+            return FileResponse(str(target), media_type=media_type)
+        from backend.services.r2_storage import download_media_bytes_by_key, is_r2_configured, opaque_user_hash
+        if is_r2_configured():
+            try:
+                user_r2_key = f"users/{opaque_user_hash(sess_uid)}/{safe_filename}"
+                raw_bytes = await asyncio.to_thread(download_media_bytes_by_key, user_r2_key)
+                if raw_bytes:
+                    return _build_ranged_media_response(
+                        raw_bytes,
+                        media_type=media_type,
+                        range_header=request.headers.get("range"),
+                        download_filename=(out_filename if as_attachment else None),
+                    )
+            except FileNotFoundError:
+                pass
+            except Exception as r2_err:
+                print(f"[MEDIA-PROXY] R2 ownership verify skipped for {safe_filename}: {redact_sensitive_text(r2_err)}")
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden: you do not have access to this media file.",
+            headers=NO_STORE_HEADERS,
+        )
+
+    # Cross-container serverless fallback: resolve sealed R2 object via rt token or verified caller session
     from backend.services.r2_storage import download_media_bytes_by_key, is_r2_configured, opaque_user_hash
     if is_r2_configured():
-        r2_key: Optional[str] = None
-        if rt:
-            from backend.services.crypto_service import unseal_json_gcm
-            tok = unseal_json_gcm(rt, expected_purpose="media_stream", check_exp=True)
-            if isinstance(tok, dict) and tok.get("f") == safe_filename:
-                cand_key = str(tok.get("k") or "").strip().lstrip("/")
-                if cand_key.startswith(("users/", "cache/users/")) and ".." not in cand_key:
-                    r2_key = cand_key
-        if not r2_key:
-            sess = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=False)
-            sess_uid = str((sess or {}).get("profile_id") or "").strip()
-            if sess_uid:
-                r2_key = f"users/{opaque_user_hash(sess_uid)}/{safe_filename}"
+        if not r2_key and sess_uid:
+            r2_key = f"users/{opaque_user_hash(sess_uid)}/{safe_filename}"
 
         if r2_key:
             try:
@@ -1901,7 +2032,7 @@ async def _serve_cached_voice_preview(
             for opt_k in ("allow_paid_fallback", "google_api_key", "azure_api_key", "azure_region", "allow_quota_debit"):
                 preview_kwargs.pop(opt_k, None)
             preview_path = await generate_voice_preview(voice_id, **preview_kwargs)
-        raw_bytes = preview_path.read_bytes()
+        raw_bytes = await asyncio.to_thread(preview_path.read_bytes)
         is_wav = str(preview_path).lower().endswith(".wav") or raw_bytes[:4] == b"RIFF"
         media_type = "audio/wav" if is_wav else "audio/mpeg"
         if preview_key and is_r2_configured() and raw_bytes:
@@ -2221,16 +2352,26 @@ async def _build_recitation_payload(
     harvest_stats: Optional[Dict[str, Any]] = None,
     r2_audio_cached: Optional[bool] = None,
     key_source: str = "free",
+    owner_user_id: Optional[str] = None,
 ) -> dict:
+    if owner_user_id:
+        register_local_media_owner(filename, owner_user_id)
     ts_ms = int(time.time() * 1000)
     rt_token = ""
-    if r2_audio_key:
+    try:
         from backend.services.crypto_service import seal_json_gcm
+        tok_payload: Dict[str, Any] = {"f": filename}
+        if r2_audio_key:
+            tok_payload["k"] = r2_audio_key
+        else:
+            tok_payload["u"] = str(owner_user_id or "sample")
         rt_token = seal_json_gcm(
-            {"f": filename, "k": r2_audio_key},
+            tok_payload,
             purpose="media_stream",
             ttl_seconds=7200,
         )
+    except Exception:
+        rt_token = ""
     rt_suffix = f"&rt={quote(rt_token, safe='')}" if rt_token else ""
     cache_busted_url = f"/static/output/{filename}?v={ts_ms}{rt_suffix}"
     download_url = f"/api/download/{filename}" + (f"?rt={quote(rt_token, safe='')}" if rt_token else "")
@@ -2906,7 +3047,7 @@ async def _execute_recitation(
             cached_mp3, cached_meta, hit_sha, hit_mp3_key = hit_res
             cached_filename = f"{'dual_' if use_dual_intro else ''}cached_{hit_sha[:12]}.mp3"
             try:
-                (OUTPUT_STATIC_DIR / cached_filename).write_bytes(cached_mp3)
+                await asyncio.to_thread((OUTPUT_STATIC_DIR / cached_filename).write_bytes, cached_mp3)
             except Exception:
                 pass
             r2_pub = (os.environ.get("R2_PUBLIC_URL") or "").strip().rstrip("/")
@@ -2977,6 +3118,7 @@ async def _execute_recitation(
                     if caller_is_owner
                     else ("user_byok" if cached_engine in ("google-chirp3-hd", "azure-f0") else "free")
                 ),
+                owner_user_id=uid_for_r2,
             )
 
     quota_info: Optional[Dict[str, Any]] = None
@@ -3117,7 +3259,7 @@ async def _execute_recitation(
             dry_stem_segment = playback_meta.pop("_dry_stem_segment", None)
 
         filename = output_path.name
-        audio_bytes = output_path.read_bytes()
+        audio_bytes = await asyncio.to_thread(output_path.read_bytes)
         r2_audio_url = None
         r2_audio_key = None
 
@@ -3270,6 +3412,7 @@ async def _execute_recitation(
                 if caller_is_owner
                 else ("user_byok" if rendered_engine in ("google-chirp3-hd", "azure-f0") else recitation_key_source)
             ),
+            owner_user_id=uid_for_r2,
         )
     except ValueError as ve:
         if consumed_tts_quota and creator:
@@ -3385,6 +3528,13 @@ async def api_sample(
     return await _execute_recitation(req, request, is_sample=True, response=response, creator=creator)
 
 # --- Universal Pronunciation & Voice Word Fixer Endpoints ---
+
+def _persist_word_preview_file(out_file: Path, mp3_bytes: bytes) -> None:
+    from backend.tts_engine import cleanup_stale_exports
+
+    cleanup_stale_exports(OUTPUT_STATIC_DIR, max_age_seconds=3600)
+    cleanup_stale_exports(EXPORTS_DIR, max_age_seconds=3600)
+    out_file.write_bytes(mp3_bytes)
 
 @app.get("/api/voice/fixes")
 async def api_get_voice_fixes():
@@ -3637,7 +3787,7 @@ async def api_voice_preview_word(
             if cached_word_bytes:
                 out_file = EXPORTS_DIR / f"word_preview_{word_cache_sha[:12]}.mp3"
                 try:
-                    out_file.write_bytes(cached_word_bytes)
+                    await asyncio.to_thread(out_file.write_bytes, cached_word_bytes)
                 except Exception:
                     pass
                 audio_data_url = f"data:audio/mpeg;base64,{base64.b64encode(cached_word_bytes).decode('ascii')}"
@@ -3765,11 +3915,7 @@ async def api_voice_preview_word(
             mp3_bytes = mp3_buf.getvalue()
         actual_word_rate = str(word_preview_meta.get("rate_applied") or rate_str)
         try:
-            from backend.tts_engine import cleanup_stale_exports
-
-            cleanup_stale_exports(OUTPUT_STATIC_DIR, max_age_seconds=3600)
-            cleanup_stale_exports(EXPORTS_DIR, max_age_seconds=3600)
-            out_file.write_bytes(mp3_bytes)
+            await asyncio.to_thread(_persist_word_preview_file, out_file, mp3_bytes)
         except Exception:
             pass
         if is_r2_configured() and word_cache_key and mp3_bytes and not (preview_engine == "edge-tts" and actual_word_rate == "0%" and rate_str not in ("+0%", "0%")):
@@ -4856,114 +5002,6 @@ async def api_owner_dictionary_upload(
         raise HTTPException(status_code=400, detail=redact_sensitive_text(ve), headers=NO_STORE_HEADERS)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=redact_sensitive_text(exc), headers=NO_STORE_HEADERS)
-async def api_pronunciation_reference(request: Request, word: str = Query(..., min_length=1, max_length=80)):
-    """
-    Owner-protected Poetry / Storyteller pronunciation reference lookup.
-    Strictly allowlists https://www.howtopronounce.com/hindi/<slug>, filters any returned
-    community clips strictly to Poetry / Storyteller context keywords, and degrades
-    gracefully with a direct reference link + 4 built-in Poetry/Storyteller audition modes.
-    """
-    import html as html_lib
-    import unicodedata
-    import urllib.request
-    from urllib.parse import quote, urlparse
-    from backend.services.auth_guard import NO_STORE_HEADERS, require_owner
-    from backend.poetic_pronunciation_seed import find_seed_entry
-    from backend.pronunciation_engine import build_poetry_storyteller_modes
-
-    require_owner(request)
-
-    clean_word = unicodedata.normalize("NFC", str(word or "")).strip()
-    if not clean_word or any(ch in clean_word for ch in ("/", "\\", "..", "?", "#", "@", "\r", "\n")):
-        raise HTTPException(status_code=400, detail="Invalid word parameter.", headers=NO_STORE_HEADERS)
-
-    seed_entry = find_seed_entry(clean_word)
-    lookup_slug = (seed_entry.get("displayHindi") if seed_entry else None) or clean_word
-    encoded_slug = quote(lookup_slug, safe="")
-    ref_url = f"https://www.howtopronounce.com/hindi/{encoded_slug}"
-
-    # Strict SSRF allowlist validation before any outbound request
-    parsed_ref = urlparse(ref_url)
-    if (
-        parsed_ref.scheme != "https"
-        or parsed_ref.netloc != "www.howtopronounce.com"
-        or not parsed_ref.path.startswith("/hindi/")
-    ):
-        raise HTTPException(status_code=400, detail="Reference URL failed allowlist check.", headers=NO_STORE_HEADERS)
-
-    POETRY_STORY_KEYWORDS = (
-        "poetry", "poet", "shayari", "ghazal", "nazm",
-        "story", "storyteller", "literary", "recitation", "narrative",
-    )
-
-    curated_entries: List[Dict[str, str]] = []
-    remote_status = "fallback"
-
-    def _fetch_reference_html() -> Tuple[int, str]:
-        class _NoRedirect(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, req, fp, code, msg, headers, newurl):
-                return None
-
-        opener = urllib.request.build_opener(_NoRedirect())
-        req_obj = urllib.request.Request(
-            ref_url,
-            headers={
-                "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
-                "Accept-Language": "hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7",
-            },
-            method="GET",
-        )
-        try:
-            with opener.open(req_obj, timeout=4.5) as resp:
-                raw_bytes = resp.read(250_000)
-                return int(getattr(resp, "status", 200)), raw_bytes.decode("utf-8", errors="ignore")
-        except urllib.error.HTTPError as he:
-            return int(he.code), ""
-
-    try:
-        status_code, body_text = await asyncio.to_thread(_fetch_reference_html)
-        if status_code == 200 and body_text:
-            # Extract candidate audio snippets with nearby context & STRICTLY filter to poetry/storyteller tags
-            audio_matches = list(re.finditer(r'https://www\.howtopronounce\.com/[^"\'\s<>]+\.(?:mp3|ogg|wav)', body_text, re.I))
-            seen_urls = set()
-            for am in audio_matches[:30]:
-                aurl = am.group(0)
-                if aurl in seen_urls:
-                    continue
-                ctx_slice = body_text[max(0, am.start() - 350): min(len(body_text), am.end() + 350)]
-                plain_ctx = html_lib.unescape(re.sub(r"<[^>]+>", " ", ctx_slice)).lower()
-                matched_tags = [kw for kw in POETRY_STORY_KEYWORDS if kw in plain_ctx]
-                if not matched_tags:
-                    continue
-                seen_urls.add(aurl)
-                curated_entries.append({
-                    "audioUrl": aurl,
-                    "style": "Poetry / Storyteller",
-                    "matchedTags": ", ".join(matched_tags[:3]),
-                    "source": "howtopronounce.com",
-                })
-                if len(curated_entries) >= 4:
-                    break
-            remote_status = "matched" if curated_entries else "no_poetry_tagged_clips"
-        else:
-            remote_status = f"http_{status_code}"
-    except Exception:
-        remote_status = "unreachable_fallback"
-
-    payload = {
-        "success": True,
-        "word": clean_word,
-        "lookupWord": lookup_slug,
-        "referenceUrl": ref_url,
-        "referenceLabel": "Open in HowToPronounce (Hindi)",
-        "filterPolicy": "poetry_storyteller_only",
-        "remoteStatus": remote_status,
-        "fallback": len(curated_entries) == 0,
-        "curatedEntries": curated_entries,
-        "seedEntry": seed_entry,
-        "auditionModes": build_poetry_storyteller_modes(clean_word),
-    }
-    return JSONResponse(content=payload, headers=NO_STORE_HEADERS)
 
 # --- Jay Self-Learning Endpoints ---
 
@@ -5146,6 +5184,11 @@ async def api_export_reel(
             slides=[s.model_dump() for s in (req.slides or [])] if req.slides else None,
             pre_stamped=bool(req.pre_stamped),
         )
+        if isinstance(res, dict) and owner_uid:
+            for k in ("reel_url", "local_cover_url", "download_url"):
+                raw_u = str(res.get(k) or "").split("?", 1)[0]
+                if raw_u.startswith("/static/output/") or raw_u.startswith("/api/download/"):
+                    register_local_media_owner(Path(raw_u).name, owner_uid)
         if quota_info and quota_info.get("quota") and isinstance(res, dict):
             res["daily_usage"] = quota_info["quota"]
         return res

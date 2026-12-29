@@ -6,11 +6,13 @@
   if (!video || !overlay) return;
 
   const hideOverlay = () => {
+    video.controls = true;
     overlay.hidden = true;
     if (tryCta) tryCta.classList.remove("cta-post-play-highlight");
   };
 
   overlay.addEventListener("click", () => {
+    video.controls = true;
     const playPromise = video.play();
     if (playPromise && typeof playPromise.catch === "function") {
       playPromise.catch(() => {
