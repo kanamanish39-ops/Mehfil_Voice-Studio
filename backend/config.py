@@ -5,6 +5,13 @@ from pathlib import Path
 from dotenv import load_dotenv
 from pydub import AudioSegment
 
+def is_render_runtime() -> bool:
+    return bool(
+        (os.environ.get("RENDER") or "").strip().lower() in ("1", "true", "yes")
+        or (os.environ.get("RENDER_SERVICE_ID") or "").strip()
+    )
+
+
 def should_force_ipv4(*, os_name: str = "") -> bool:
     force_flag = (os.environ.get("MEHFIL_FORCE_IPV4") or "").strip().lower() in ("1", "true", "yes")
     if force_flag:
@@ -13,6 +20,7 @@ def should_force_ipv4(*, os_name: str = "") -> bool:
         os.environ.get("VERCEL")
         or os.environ.get("VERCEL_ENV")
         or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
+        or is_render_runtime()
     )
     active_os = os_name or os.name
     return active_os == "nt" and not is_serverless
@@ -30,7 +38,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 ASSETS_DIR = BASE_DIR / "assets"
 BGM_DIR = ASSETS_DIR / "bgm"
-IS_READONLY_FS = bool(os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
+IS_READONLY_FS = bool(
+    os.environ.get("VERCEL")
+    or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
+    or is_render_runtime()
+)
 
 if IS_READONLY_FS:
     _WRITABLE_ROOT = Path("/tmp/mehfil_studio")

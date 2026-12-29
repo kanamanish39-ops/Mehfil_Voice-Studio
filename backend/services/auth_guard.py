@@ -54,6 +54,7 @@ def is_production_auth_enforced() -> bool:
         or _env("RAILWAY_SERVICE_ID")
         or _env("FLY_APP_NAME")
         or _env("RENDER")
+        or _env("RENDER_SERVICE_ID")
         or _env("REQUIRE_INSTAGRAM_AUTH") in ("1", "true", "TRUE", "yes")
     )
 
@@ -63,7 +64,12 @@ def is_https_request(request: Request) -> bool:
     if "https" in proto:
         return True
     host = (request.headers.get("host") or "").lower()
-    return "mehfilvoicestudio.com" in host or host.endswith(".vercel.app") or host.endswith(".railway.app")
+    return (
+        "mehfilvoicestudio.com" in host
+        or host.endswith(".vercel.app")
+        or host.endswith(".railway.app")
+        or host.endswith(".onrender.com")
+    )
 
 
 def sanitize_redirect_path(next_path: Optional[str]) -> str:
@@ -401,10 +407,13 @@ def require_owner(request: Request) -> Dict[str, Any]:
 
 def _allowed_origins() -> Set[str]:
     allowed = set(_STATIC_ALLOWED_ORIGINS)
-    for host_env in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+    for host_env in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL", "RENDER_EXTERNAL_HOSTNAME"):
         h = _env(host_env).lower().strip("/")
         if h:
             allowed.add(f"https://{h}")
+    render_ext = _normalize_origin(_env("RENDER_EXTERNAL_URL"))
+    if render_ext:
+        allowed.add(render_ext)
     extra = _env("MEHFIL_ALLOWED_ORIGINS")
     if extra:
         for item in extra.split(","):
@@ -443,7 +452,7 @@ def assert_same_origin(request: Request) -> None:
     req_host = (request.headers.get("host") or "").strip().lower()
     if req_host:
         req_scheme = "https" if is_https_request(request) else (request.url.scheme or "http").lower()
-        if req_host.startswith(("localhost", "127.0.0.1")) or req_host.endswith(("mehfilvoicestudio.com", ".vercel.app", ".railway.app")):
+        if req_host.startswith(("localhost", "127.0.0.1")) or req_host.endswith(("mehfilvoicestudio.com", ".vercel.app", ".railway.app", ".onrender.com")):
             allowed.add(f"{req_scheme}://{req_host}")
 
     origin_hdr = request.headers.get("origin")

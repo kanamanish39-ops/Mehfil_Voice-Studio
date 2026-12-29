@@ -986,6 +986,50 @@ class TestSeoLandingAndRouting(unittest.TestCase):
         for line in reqs:
             self.assertIn("<", line, f"Missing conservative upper version bound in requirements.txt: {line}")
 
+    def test_15_render_runtime_https_origin_and_persistence(self) -> None:
+        """Verify Render runtime (`RENDER=true` / `*.onrender.com`) HTTPS, CSRF origin, R2 persistence & health parity."""
+        from starlette.requests import Request
+        import backend.config as cfg
+        import backend.pronunciation_store as pstore
+        from backend.routers.publish_oauth import _is_https_request
+        from backend.services.auth_guard import assert_same_origin, is_https_request, is_production_auth_enforced
+        import backend.services.rewrite_dictionary as rdict
+        import backend.services.studio_favorites as sfavs
+        import backend.services.r2_storage as r2s
+
+        def _fake_req(method: str = "GET", host: str = "mehfil-staging.onrender.com", headers: dict[str, str] | None = None) -> Request:
+            hdrs = [(b"host", host.encode("ascii"))]
+            for k, v in (headers or {}).items():
+                hdrs.append((k.lower().encode("ascii"), v.encode("ascii")))
+            return Request({"type": "http", "method": method, "scheme": "http", "path": "/api/health", "headers": hdrs, "query_string": b""})
+
+        with patch.dict(os.environ, {"RENDER": "true", "RENDER_EXTERNAL_URL": "https://mehfil-staging.onrender.com", "VERCEL": "", "VERCEL_ENV": ""}, clear=False):
+            self.assertTrue(cfg.is_render_runtime())
+            self.assertFalse(cfg.should_force_ipv4(os_name="nt"))
+            self.assertTrue(is_production_auth_enforced())
+
+            req_render = _fake_req(host="mehfil-staging.onrender.com")
+            self.assertTrue(is_https_request(req_render))
+            self.assertTrue(_is_https_request(req_render))
+            self.assertTrue(_is_https_request(_fake_req(host="10.0.0.5:10000", headers={"x-forwarded-proto": "https"})))
+
+            assert_same_origin(_fake_req(method="POST", host="mehfil-staging.onrender.com", headers={"origin": "https://mehfil-staging.onrender.com"}))
+            assert_same_origin(_fake_req(method="POST", host="mehfilvoicestudio.com", headers={"origin": "https://mehfilvoicestudio.com"}))
+
+            self.assertFalse(pstore._is_vercel_runtime())
+            self.assertTrue(pstore._requires_durable_r2_persistence())
+            with patch.object(r2s, "is_r2_configured", return_value=False):
+                with self.assertRaises(pstore.R2PersistenceError):
+                    sfavs.toggle_owner_favorite_voice("hi-IN-Chirp3-HD-Charon")
+                with self.assertRaises(pstore.R2PersistenceError):
+                    rdict._upsert_owner_overlay_entries([{"word": "ग़ज़ल", "lang": "hi", "spoken": {"hi-IN": "ग़ज़ल"}}])
+
+            rh = self.client.get("/api/health")
+            self.assertEqual(rh.status_code, 200)
+            hb = rh.json()
+            self.assertEqual(hb.get("platform"), "render")
+            self.assertIn(hb.get("mode"), ("render-r2", "render-tmp"))
+
 
 if __name__ == "__main__":
     unittest.main()

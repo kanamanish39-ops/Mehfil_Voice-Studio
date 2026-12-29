@@ -1304,7 +1304,7 @@ def _upsert_owner_overlay_entries(records: List[Dict[str, Any]]) -> Tuple[int, i
     `(added, updated, total, r2_persisted)`. Raises `R2PersistenceError` on `VERCEL=1`
     when R2 is unconfigured or upload fails so client UI never falsely reports success.
     """
-    from backend.pronunciation_store import R2PersistenceError, _is_vercel_runtime
+    from backend.pronunciation_store import R2PersistenceError, _requires_durable_r2_persistence
     from backend.services.r2_storage import is_r2_configured, upload_media_bytes
 
     overlay = _get_owner_overlay_cached(force_refresh=True)
@@ -1326,7 +1326,7 @@ def _upsert_owner_overlay_entries(records: List[Dict[str, Any]]) -> Tuple[int, i
 
     overlay["version"] = 1
     overlay["updated_at"] = int(time.time())
-    vercel_rt = _is_vercel_runtime()
+    vercel_rt = _requires_durable_r2_persistence()
     r2_ok = bool(is_r2_configured())
     if not r2_ok:
         if vercel_rt:

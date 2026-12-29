@@ -35,6 +35,7 @@ from backend.services.auth_guard import (
     NO_STORE_HEADERS,
     assert_same_origin,
     get_session,
+    is_https_request,
     is_owner_request,
     is_production_auth_enforced,
     parse_model_after_auth,
@@ -198,10 +199,7 @@ class IntroStoryGenerateRequest(BaseModel):
 
 
 def _is_https_request(request: Request) -> bool:
-    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
-    if proto == "https":
-        return True
-    return str(request.url.scheme or "").lower() == "https"
+    return is_https_request(request)
 
 
 def _is_production_auth_enforced() -> bool:

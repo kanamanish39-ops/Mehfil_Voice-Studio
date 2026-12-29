@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from backend.config import DATA_DIR, IS_READONLY_FS
-from backend.pronunciation_store import R2PersistenceError, _is_vercel_runtime
+from backend.pronunciation_store import R2PersistenceError, _requires_durable_r2_persistence
 from backend.services.security_logger import redact_sensitive_text
 from backend.voice_registry import is_valid_concrete_studio_voice_id
 
@@ -156,7 +156,7 @@ def toggle_owner_favorite_voice(voice_id: str) -> Dict[str, Any]:
         }
         raw_bytes = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
 
-        vercel_runtime = _is_vercel_runtime()
+        vercel_runtime = _requires_durable_r2_persistence()
         r2_persisted = False
         r2_ok_cfg = False
         try:
@@ -271,7 +271,7 @@ def toggle_user_favorite_voice(uid_hash: str, voice_id: str) -> Dict[str, Any]:
         )
 
     r2_key = user_favorites_r2_key(clean_hash)
-    vercel_runtime = _is_vercel_runtime()
+    vercel_runtime = _requires_durable_r2_persistence()
     with _USER_FAV_LOCK:
         cur = load_user_favorite_voices(clean_hash)
         if clean_id in cur:

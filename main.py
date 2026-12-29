@@ -26,6 +26,7 @@ from backend.config import (
     EMOTION_PRESETS,
     FFMPEG_PATH,
     IS_READONLY_FS,
+    is_render_runtime,
 )
 from backend.processor import parse_into_recitation_units
 from backend.soundscapes import (
@@ -1021,17 +1022,21 @@ async def api_health():
     ready_bgm = sum(1 for s in soundscapes if s.get("id") != "none" and s.get("exists"))
     r2_ok = is_r2_configured()
     persist_health = get_persistence_health()
+    render_rt = is_render_runtime()
+    vercel_rt = bool((os.environ.get("VERCEL") or "").strip() or (os.environ.get("VERCEL_ENV") or "").strip())
     return {
         "ok": True,
         "status": "ok",
         "service": "Mehfil Voice Studio",
-        "region": os.environ.get("VERCEL_REGION") or "bom1",
-        "mode": "vercel-r2" if r2_ok else "vercel-tmp",
+        "platform": "render" if render_rt else ("vercel" if vercel_rt else "local"),
+        "region": os.environ.get("RENDER_REGION") or os.environ.get("VERCEL_REGION") or "bom1",
+        "mode": ("render-r2" if r2_ok else "render-tmp") if render_rt else ("vercel-r2" if r2_ok else "vercel-tmp"),
         "r2Configured": r2_ok,
         "ffmpeg_installed": bool(FFMPEG_PATH),
         "soundscapes_ready": ready_bgm,
         "soundscapes_catalog": max(0, len(SOUNDSCAPE_CATALOG) - 1),
         "serverless": IS_READONLY_FS,
+        "ephemeral_fs": IS_READONLY_FS,
         "persistence_mode": persist_health["mode"],
         "persistence_degraded": persist_health["degraded"],
         "persistence_warnings": persist_health["reasons"],

@@ -98,7 +98,7 @@ _LAST_R2_ETAGS: Dict[str, Optional[str]] = {"store": None, "overlay": None, "aut
 
 
 class R2PersistenceError(RuntimeError):
-    """Raised on Vercel when durable R2 persistence for owner pronunciation writes fails."""
+    """Raised on hosted ephemeral runtimes (Vercel/Render) when durable R2 persistence fails."""
 
 
 def _is_vercel_runtime() -> bool:
@@ -106,6 +106,17 @@ def _is_vercel_runtime() -> bool:
         str(os.environ.get("VERCEL") or "").strip().lower() in ("1", "true", "yes")
         or str(os.environ.get("VERCEL_ENV") or "").strip()
     )
+
+
+def _is_render_runtime() -> bool:
+    return bool(
+        str(os.environ.get("RENDER") or "").strip().lower() in ("1", "true", "yes")
+        or str(os.environ.get("RENDER_SERVICE_ID") or "").strip()
+    )
+
+
+def _requires_durable_r2_persistence() -> bool:
+    return _is_vercel_runtime() or _is_render_runtime()
 
 
 def _nfc(val: Any) -> str:
@@ -435,7 +446,7 @@ def save_store_entry(
         _log.warning("Supabase pronunciation store save fallback: %s", redact_sensitive_text(exc))
 
     r2_persisted = False
-    vercel_runtime = _is_vercel_runtime()
+    vercel_runtime = _requires_durable_r2_persistence()
     r2_ok_cfg = False
     try:
         from backend.services.r2_storage import (

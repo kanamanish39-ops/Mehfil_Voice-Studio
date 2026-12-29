@@ -4,10 +4,8 @@ __pycache__/
 *$py.class
 .pytest_cache/
 # Environment & SaaS runtime state
-.env
-*.env
-.env.local
-.env.*.local
+.vercel
+.env*
 !.env.example
 .venv/
 env/
