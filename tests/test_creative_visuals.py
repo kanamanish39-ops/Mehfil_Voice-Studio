@@ -727,7 +727,22 @@ class CreativeVisualsTests(unittest.TestCase):
                 s1 = _solid_jpg_b64((22, 34, 56))
                 s2 = _solid_jpg_b64((19, 41, 36))
                 s3 = _solid_jpg_b64((243, 231, 211))
-                with patch("backend.services.r2_storage.is_r2_configured", return_value=False):
+
+                from backend import reel_exporter as re_mod
+
+                seen_filtergraphs = []
+                real_run = re_mod.subprocess.run
+
+                def _spy_run(cmd_args, *args, **kwargs):
+                    if isinstance(cmd_args, list) and "-filter_complex" in cmd_args:
+                        fc_idx = cmd_args.index("-filter_complex")
+                        seen_filtergraphs.append(str(cmd_args[fc_idx + 1]))
+                    return real_run(cmd_args, *args, **kwargs)
+
+                with (
+                    patch("backend.services.r2_storage.is_r2_configured", return_value=False),
+                    patch.object(re_mod.subprocess, "run", side_effect=_spy_run),
+                ):
                     res = export_reel_mp4(
                         frame_data_url=s1,
                         cover_image_b64=s1,
@@ -744,6 +759,12 @@ class CreativeVisualsTests(unittest.TestCase):
                 self.assertTrue(res["success"])
                 self.assertEqual((res["width"], res["height"]), (1080, 1920))
                 self.assertGreater(res["file_size_bytes"], 3000)
+                self.assertGreaterEqual(len(seen_filtergraphs), 1)
+                for fc in seen_filtergraphs:
+                    self.assertFalse(fc.startswith(";"), f"Leading semicolon in filtergraph: {fc}")
+                    self.assertFalse(fc.endswith(";"), f"Trailing semicolon in filtergraph (FFmpeg 5.x fatal): {fc}")
+                    self.assertNotIn(";;", fc, f"Empty filter chain in filtergraph: {fc}")
+                    self.assertTrue(all(seg.strip() for seg in fc.split(";")))
             finally:
                 audio_local.unlink(missing_ok=True)
                 if isinstance(res, dict):

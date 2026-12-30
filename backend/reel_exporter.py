@@ -549,6 +549,12 @@ def compute_slide_timeline(
     return intervals, crossfade_sec
 
 
+def _finalize_filter_complex(*segments: str) -> str:
+    """Strips empty/trailing `;` filter chains so FFmpeg 5.x (e.g. Render Linux) never throws `No such filter: ''`."""
+    chains = [seg.strip() for part in segments for seg in str(part or "").split(";") if seg.strip()]
+    return ";".join(chains)
+
+
 def export_reel_mp4(
     *,
     frame_data_url: str,
@@ -761,9 +767,10 @@ def export_reel_mp4(
                         w_hex = "0xF0D39A@0.78" if is_dk else "0x8A5E2B@0.78"
                         next_v = "vout" if k == n_wg - 1 else f"vw{k}"
                         tail_fmt = ",setsar=1,format=yuv420p,setpts=PTS-STARTPTS" if k == n_wg - 1 else ""
+                        sep = ";" if k < n_wg - 1 else ""
                         parts.append(
                             f"[a_w{k}]aformat=channel_layouts=mono,showwaves=s={rw}x{rh}:mode=cline:rate=30:colors={w_hex}:draw=full[waves_{k}];"
-                            f"[{prev_v}][waves_{k}]overlay=x={rx}:y={ry}:enable='{_enable_expr(ranges)}':shortest=1{tail_fmt}[{next_v}];"
+                            f"[{prev_v}][waves_{k}]overlay=x={rx}:y={ry}:enable='{_enable_expr(ranges)}':shortest=1{tail_fmt}[{next_v}]{sep}"
                         )
                         prev_v = next_v
                     wave_part = "".join(parts)
@@ -776,7 +783,7 @@ def export_reel_mp4(
                 return [
                     ffmpeg_bin, "-y",
                     *cmd_inputs,
-                    "-filter_complex", "".join(norm_parts) + seq_part + wave_part,
+                    "-filter_complex", _finalize_filter_complex("".join(norm_parts), seq_part, wave_part),
                     "-map", "[vout]",
                     "-map", "[a_mix]",
                     *enc_args,
@@ -839,7 +846,7 @@ def export_reel_mp4(
                     "-loop", "1", "-framerate", "30", "-t", f"{in1_dur:.3f}", "-i", str(intro_path),
                     "-loop", "1", "-framerate", "30", "-t", f"{in2_dur:.3f}", "-i", str(shayari_path),
                     "-i", str(audio_path),
-                    "-filter_complex", norm_chain + seq_chain + wave_chain,
+                    "-filter_complex", _finalize_filter_complex(norm_chain, seq_chain, wave_chain),
                     "-map", "[vout]",
                     "-map", "[a_mix]",
                     *enc_args,
@@ -879,7 +886,7 @@ def export_reel_mp4(
                 "-loop", "1", "-framerate", "30", "-t", f"{cover_end:.3f}", "-i", str(cover_path),
                 "-loop", "1", "-framerate", "30", "-t", f"{shayari_dur:.3f}", "-i", str(shayari_path),
                 "-i", str(audio_path),
-                "-filter_complex", fc,
+                "-filter_complex", _finalize_filter_complex(fc),
                 "-map", "[vout]",
                 "-map", "[a_mix]",
                 *enc_args,
@@ -906,7 +913,7 @@ def export_reel_mp4(
                 ffmpeg_bin, "-y",
                 "-loop", "1", "-framerate", "30", "-t", f"{audio_dur_sec + 0.25:.3f}", "-i", str(cover_path),
                 "-i", str(audio_path),
-                "-filter_complex", fc,
+                "-filter_complex", _finalize_filter_complex(fc),
                 "-map", "[vout]",
                 "-map", "[a_mix]",
                 *enc_args,
