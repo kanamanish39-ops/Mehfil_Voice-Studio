@@ -307,10 +307,14 @@ def generate_oauth_state() -> str:
     return secrets.token_urlsafe(32)
 
 
-def create_ig_state_token(state: str, next_path: str = "/studio") -> str:
-    """Seals Instagram OAuth CSRF `state` and sanitized internal `?next=` path inside AES-GCM."""
+def create_ig_state_token(state: str, next_path: str = "/studio", *, popup: bool = False) -> str:
+    """Seals Instagram OAuth CSRF `state`, sanitized `?next=` path, and popup mode inside AES-GCM."""
     return seal_json_gcm(
-        {"state": str(state), "next": sanitize_redirect_path(next_path)},
+        {
+            "state": str(state),
+            "next": sanitize_redirect_path(next_path),
+            "popup": bool(popup),
+        },
         purpose="ig_state",
         ttl_seconds=600,
     )
@@ -324,10 +328,11 @@ def verify_ig_state_token(token: Optional[str]) -> Optional[Dict[str, Any]]:
         parsed = unseal_json_gcm(raw, expected_purpose="ig_state", check_exp=True)
         if parsed and parsed.get("state"):
             parsed["next"] = sanitize_redirect_path(parsed.get("next"))
+            parsed["popup"] = bool(parsed.get("popup"))
             return parsed
         return None
     # Backward-compatible plain random state string if set directly
-    return {"state": raw, "next": "/studio"}
+    return {"state": raw, "next": "/studio", "popup": False}
 
 
 def build_instagram_login_url(*, state: str, fallback_redirect_uri: str) -> str:

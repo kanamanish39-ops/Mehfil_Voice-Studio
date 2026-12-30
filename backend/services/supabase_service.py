@@ -539,15 +539,19 @@ def get_creator_profile(profile_id: str, *, include_secrets: bool = False) -> Op
             row = store["profiles"].get(profile_id)
             prof = dict(row) if row else None
     else:
-        base = _supabase_base_url()
-        resp = requests.get(
-            f"{base}/rest/v1/profiles",
-            headers=_service_headers(),
-            params={"id": f"eq.{profile_id}", "select": "*"},
-            timeout=10,
-        )
-        rows = resp.json() if resp.status_code == 200 and resp.content else []
-        prof = rows[0] if isinstance(rows, list) and rows else None
+        try:
+            base = _supabase_base_url()
+            resp = requests.get(
+                f"{base}/rest/v1/profiles",
+                headers=_service_headers(),
+                params={"id": f"eq.{profile_id}", "select": "*"},
+                timeout=10,
+            )
+            rows = resp.json() if resp.status_code == 200 and resp.content else []
+            prof = rows[0] if isinstance(rows, list) and rows else None
+        except Exception as exc:
+            _log.warning("Supabase get_creator_profile fallback (%s)", redact_sensitive_text(str(exc)))
+            prof = None
     if not prof:
         return None
     if include_secrets:
@@ -568,15 +572,19 @@ def get_creator_by_ig_user_id(ig_user_id: str, *, include_secrets: bool = False)
                     prof = dict(row)
                     break
     else:
-        base = _supabase_base_url()
-        resp = requests.get(
-            f"{base}/rest/v1/profiles",
-            headers=_service_headers(),
-            params={"ig_user_id": f"eq.{clean}", "select": "*"},
-            timeout=10,
-        )
-        rows = resp.json() if resp.status_code == 200 and resp.content else []
-        prof = rows[0] if isinstance(rows, list) and rows else None
+        try:
+            base = _supabase_base_url()
+            resp = requests.get(
+                f"{base}/rest/v1/profiles",
+                headers=_service_headers(),
+                params={"ig_user_id": f"eq.{clean}", "select": "*"},
+                timeout=10,
+            )
+            rows = resp.json() if resp.status_code == 200 and resp.content else []
+            prof = rows[0] if isinstance(rows, list) and rows else None
+        except Exception as exc:
+            _log.warning("Supabase get_creator_by_ig_user_id fallback (%s)", redact_sensitive_text(str(exc)))
+            prof = None
     if not prof:
         return None
     if include_secrets:

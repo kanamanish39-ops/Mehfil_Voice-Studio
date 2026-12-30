@@ -265,36 +265,48 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
     )
     from backend.services.whatsapp_service import get_whatsapp_public_config
 
-    creator = await asyncio.to_thread(
-        _resolve_creator_session,
-        request,
-        require_auth_if_oauth_configured=False,
-        allow_local_fallback=False,
-    )
+    try:
+        creator = await asyncio.to_thread(
+            _resolve_creator_session,
+            request,
+            require_auth_if_oauth_configured=False,
+            allow_local_fallback=False,
+        )
+    except Exception:
+        creator = None
     is_owner = bool(is_owner_request(request, creator))
-    can_use_kavya, _, _ = await asyncio.to_thread(can_access_kavya_voice, request, creator=creator)
+    try:
+        can_use_kavya, _, _ = await asyncio.to_thread(can_access_kavya_voice, request, creator=creator)
+    except Exception:
+        can_use_kavya = bool(is_owner)
     yt_pid = None
     if creator and not str(creator.get("profile_id") or "").startswith("yt_"):
         yt_pid = creator["profile_id"]
-    yt_conn = await asyncio.to_thread(
-        resolve_youtube_connection,
-        cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
-        profile_id=yt_pid,
-    )
+    try:
+        yt_conn = await asyncio.to_thread(
+            resolve_youtube_connection,
+            cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
+            profile_id=yt_pid,
+        )
+    except Exception:
+        yt_conn = None
     yt_status = sanitize_youtube_status(yt_conn)
-    daily_usage = (
-        await asyncio.to_thread(get_daily_usage, creator["profile_id"])
-        if creator
-        else {
-            "tts_used": 0,
-            "tts_limit": DAILY_TTS_LIMIT,
-            "tts_remaining": DAILY_TTS_LIMIT,
-            "render_used": 0,
-            "render_limit": DAILY_RENDER_LIMIT,
-            "render_remaining": DAILY_RENDER_LIMIT,
-            "reset_at": None,
-        }
-    )
+    default_usage = {
+        "tts_used": 0,
+        "tts_limit": DAILY_TTS_LIMIT,
+        "tts_remaining": DAILY_TTS_LIMIT,
+        "render_used": 0,
+        "render_limit": DAILY_RENDER_LIMIT,
+        "render_remaining": DAILY_RENDER_LIMIT,
+        "reset_at": None,
+    }
+    if creator:
+        try:
+            daily_usage = await asyncio.to_thread(get_daily_usage, creator["profile_id"])
+        except Exception:
+            daily_usage = default_usage
+    else:
+        daily_usage = default_usage
     from backend.services.byok_vault import get_byok_status
     from backend.services.user_auth import build_actor_context, get_google_client_id
 
@@ -468,10 +480,64 @@ async def api_auth_delete_account(request: Request):
     return resp
 
 
+def _is_popup_oauth_request(popup: Optional[str]) -> bool:
+    return str(popup or "").strip().lower() in ("1", "true", "yes")
+
+
+def _render_oauth_popup_result_html(
+    *,
+    provider: str,
+    ok: bool,
+    detail: str = "",
+    hint: str = "",
+    fallback_url: str = "/studio",
+    status_code: int = 200,
+) -> HTMLResponse:
+    """Renders a strict CSP-safe popup completion page that notifies the PWA/opener without inline JS."""
+    import html as _html
+    from backend.services.auth_guard import NO_STORE_HEADERS, sanitize_redirect_path
+
+    clean_provider = "youtube" if str(provider).strip().lower() == "youtube" else "instagram"
+    provider_label = "YouTube" if clean_provider == "youtube" else "Instagram"
+    safe_fallback = sanitize_redirect_path(fallback_url)
+    title = f"{provider_label} Connected" if ok else f"{provider_label} Sign-In Notice"
+    heading = f"{provider_label} Connected" if ok else f"{provider_label} Sign-In Did Not Complete"
+    body_text = detail or (
+        f"Your {provider_label} publishing connection is active. Returning to Mehfil Voice Studio…"
+        if ok
+        else f"Could not complete {provider_label} sign-in."
+    )
+    hint_block = (
+        f'<p style="font-size:12px;line-height:1.55;color:#98A0B3;background:rgba(228,180,101,0.08);border:1px solid rgba(228,180,101,0.22);border-radius:10px;padding:12px;margin:0 0 18px;">{_html.escape(hint)}</p>'
+        if hint
+        else ""
+    )
+    heading_color = "#E4B465" if ok else "#F87171"
+    return HTMLResponse(
+        f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{_html.escape(title)} • Mehfil Voice Studio</title></head>
+<body style="font-family:system-ui,sans-serif;background:#080A12;color:#F5EFE4;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;">
+  <main id="mehfilOauthPopupData" data-provider="{clean_provider}" data-ok="{'true' if ok else 'false'}" data-error="{_html.escape('' if ok else str(body_text)[:240], quote=True)}" data-detail="{_html.escape(str(body_text)[:240], quote=True)}" data-fallback-url="{_html.escape(safe_fallback, quote=True)}" style="max-width:460px;width:100%;background:#101422;border:1px solid rgba(228,180,101,0.35);border-radius:16px;padding:28px;box-sizing:border-box;">
+    <h2 style="margin:0 0 10px;color:{heading_color};font-size:20px;">{_html.escape(heading)}</h2>
+    <p id="mehfilPopupStatusMsg" style="font-size:14px;line-height:1.6;margin:0 0 14px;">{_html.escape(body_text)}</p>
+    {hint_block}
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+      <button type="button" id="mehfilPopupCloseBtn" style="padding:10px 18px;border-radius:10px;border:none;background:#E4B465;color:#0D101B;font-weight:700;font-size:14px;cursor:pointer;">Close Window</button>
+      <a id="mehfilPopupContinueLink" href="{_html.escape(safe_fallback, quote=True)}" style="display:inline-block;padding:10px 16px;border-radius:10px;border:1px solid rgba(228,180,101,0.35);color:#F5EFE4;text-decoration:none;font-size:13px;font-weight:600;">Open Mehfil Studio</a>
+    </div>
+  </main>
+  <script defer src="/static/oauth_popup_done.js?v=1.0"></script>
+</body></html>""",
+        status_code=status_code,
+        headers=NO_STORE_HEADERS,
+    )
+
+
 @router.api_route("/api/auth/instagram/login", methods=["GET", "HEAD"])
 async def api_instagram_login(
     request: Request,
     next_path: Optional[str] = Query("/studio", alias="next"),
+    popup: Optional[str] = Query(None),
 ):
     """
     Generates a cryptographically random CSRF `state` + sanitized `?next=`,
@@ -492,6 +558,7 @@ async def api_instagram_login(
 
     state = generate_oauth_state()
     safe_next = sanitize_redirect_path(next_path)
+    is_popup = _is_popup_oauth_request(popup)
     fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/instagram/callback"
     try:
         oauth_url = build_instagram_login_url(state=state, fallback_redirect_uri=fallback_cb)
@@ -501,7 +568,7 @@ async def api_instagram_login(
     resp = RedirectResponse(url=oauth_url, status_code=302)
     resp.set_cookie(
         key=OAUTH_STATE_COOKIE_NAME,
-        value=create_ig_state_token(state, safe_next),
+        value=create_ig_state_token(state, safe_next, popup=is_popup),
         max_age=600,
         httponly=True,
         samesite="lax",
@@ -539,26 +606,43 @@ async def api_instagram_callback(
     )
     from backend.services.security_logger import redact_sensitive_text
 
+    state_payload = verify_ig_state_token(request.cookies.get(OAUTH_STATE_COOKIE_NAME))
+    cookie_state = (state_payload or {}).get("state") or ""
+    safe_next = sanitize_redirect_path((state_payload or {}).get("next"))
+    is_popup = bool((state_payload or {}).get("popup"))
+    sep = "&" if "?" in safe_next else "?"
+
     if error:
         raw_reason = redact_sensitive_text(error_description or error_reason or error)
+        fallback_err_url = f"{safe_next}{sep}ig_error={_quote(str(raw_reason)[:180])}&ig_auth_error={_quote(str(raw_reason)[:180])}"
+        if is_popup:
+            pop_err = _render_oauth_popup_result_html(
+                provider="instagram",
+                ok=False,
+                detail=str(raw_reason),
+                hint=PERSONAL_ACCOUNT_HINT,
+                fallback_url=fallback_err_url,
+                status_code=200,
+            )
+            pop_err.delete_cookie(OAUTH_STATE_COOKIE_NAME, path="/")
+            return pop_err
         safe_reason = _html.escape(str(raw_reason))
         safe_hint = _html.escape(PERSONAL_ACCOUNT_HINT)
-        return HTMLResponse(
+        cancel_resp = HTMLResponse(
             f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Instagram Sign-In Notice</title></head>
 <body style="font-family:system-ui,sans-serif;background:#080A12;color:#F5EFE4;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;">
   <div style="max-width:480px;background:#101422;border:1px solid rgba(228,180,101,0.35);border-radius:16px;padding:28px;">
     <h2 style="margin:0 0 10px;color:#E4B465;">Instagram Sign-In Cancelled</h2>
     <p style="font-size:14px;line-height:1.6;margin:0 0 14px;">{safe_reason}</p>
     <p style="font-size:12px;line-height:1.55;color:#98A0B3;background:rgba(228,180,101,0.08);border:1px solid rgba(228,180,101,0.22);border-radius:10px;padding:12px;margin:0 0 18px;">{safe_hint}</p>
-    <a href="/studio?ig_error={_quote(str(raw_reason)[:180])}&ig_auth_error={_quote(str(raw_reason)[:180])}" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#E4B465;color:#0D101B;text-decoration:none;font-weight:700;font-size:14px;">Return to Mehfil Voice Studio</a>
+    <a href="{_html.escape(fallback_err_url, quote=True)}" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#E4B465;color:#0D101B;text-decoration:none;font-weight:700;font-size:14px;">Return to Mehfil Voice Studio</a>
   </div>
 </body></html>""",
             status_code=400,
         )
+        cancel_resp.delete_cookie(OAUTH_STATE_COOKIE_NAME, path="/")
+        return cancel_resp
 
-    state_payload = verify_ig_state_token(request.cookies.get(OAUTH_STATE_COOKIE_NAME))
-    cookie_state = (state_payload or {}).get("state") or ""
-    safe_next = sanitize_redirect_path((state_payload or {}).get("next"))
     if not state or not cookie_state or not _hmac.compare_digest(cookie_state, state):
         raise HTTPException(status_code=403, detail="Invalid or expired Instagram OAuth CSRF state parameter.")
 
@@ -570,8 +654,23 @@ async def api_instagram_callback(
         from backend.services.facebook_service import FB_CONN_COOKIE
 
         res = await asyncio.to_thread(complete_instagram_login, code=code, fallback_redirect_uri=fallback_cb)
-        sep = "&" if "?" in safe_next else "?"
-        resp = RedirectResponse(url=f"{safe_next}{sep}ig_connected=1&ig_login=1", status_code=302)
+        success_url = f"{safe_next}{sep}ig_connected=1&ig_login=1"
+        if is_popup:
+            ig_handle = str(res.get("ig_username") or "").strip()
+            detail_msg = (
+                f"Connected @{ig_handle} for Instagram publishing."
+                if ig_handle
+                else "Connected Instagram for publishing."
+            )
+            resp = _render_oauth_popup_result_html(
+                provider="instagram",
+                ok=True,
+                detail=detail_msg,
+                fallback_url=success_url,
+                status_code=200,
+            )
+        else:
+            resp = RedirectResponse(url=success_url, status_code=302)
         resp.delete_cookie(OAUTH_STATE_COOKIE_NAME, path="/")
         resp.set_cookie(
             key=SESSION_COOKIE_NAME,
@@ -595,6 +694,18 @@ async def api_instagram_callback(
         return resp
     except Exception as exc:
         clean_err = redact_sensitive_text(exc)
+        fallback_err_url = f"{safe_next}{sep}ig_error={_quote(clean_err[:180])}&ig_auth_error={_quote(clean_err[:180])}"
+        if is_popup:
+            err_resp = _render_oauth_popup_result_html(
+                provider="instagram",
+                ok=False,
+                detail=clean_err,
+                hint=PERSONAL_ACCOUNT_HINT,
+                fallback_url=fallback_err_url,
+                status_code=200,
+            )
+            err_resp.delete_cookie(OAUTH_STATE_COOKIE_NAME, path="/")
+            return err_resp
         safe_msg = _html.escape(clean_err)
         safe_hint = _html.escape(PERSONAL_ACCOUNT_HINT)
         err_resp = HTMLResponse(
@@ -604,7 +715,7 @@ async def api_instagram_callback(
     <h2 style="margin:0 0 10px;color:#F87171;">Could Not Complete Instagram Sign-In</h2>
     <p style="font-size:14px;line-height:1.6;margin:0 0 14px;">{safe_msg}</p>
     <p style="font-size:12px;line-height:1.55;color:#98A0B3;background:rgba(228,180,101,0.08);border:1px solid rgba(228,180,101,0.22);border-radius:10px;padding:12px;margin:0 0 18px;">{safe_hint}</p>
-    <a href="/studio?ig_error={_quote(clean_err[:180])}&ig_auth_error={_quote(clean_err[:180])}" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#E4B465;color:#0D101B;text-decoration:none;font-weight:700;font-size:14px;">Return to Studio</a>
+    <a href="{_html.escape(fallback_err_url, quote=True)}" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#E4B465;color:#0D101B;text-decoration:none;font-weight:700;font-size:14px;">Return to Studio</a>
   </div>
 </body></html>""",
             status_code=400,
@@ -1091,6 +1202,7 @@ async def api_instagram_publish(request: Request):
 async def api_youtube_login(
     request: Request,
     next_path: Optional[str] = Query("/studio", alias="next"),
+    popup: Optional[str] = Query(None),
 ):
     """
     Generates cryptographically random CSRF `state` + PKCE S256 verifier/challenge,
@@ -1112,6 +1224,7 @@ async def api_youtube_login(
 
     state = generate_oauth_state()
     safe_next = sanitize_redirect_path(next_path)
+    is_popup = _is_popup_oauth_request(popup)
     code_verifier, code_challenge = generate_pkce_pair()
     assert_same_origin(request)
     creator = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
@@ -1133,6 +1246,7 @@ async def api_youtube_login(
             safe_next,
             code_verifier=code_verifier,
             profile_id=(creator or {}).get("profile_id"),
+            popup=is_popup,
         ),
         max_age=600,
         httponly=True,
@@ -1170,10 +1284,21 @@ async def api_youtube_callback(
 
     state_payload = verify_youtube_state_token(request.cookies.get(YT_STATE_COOKIE_NAME))
     next_path = sanitize_redirect_path((state_payload or {}).get("next"))
+    is_popup = bool((state_payload or {}).get("popup"))
     sep = "&" if "?" in next_path else "?"
 
     if error:
-        resp = RedirectResponse(url=f"{next_path}{sep}yt_error={_quote(str(error)[:120])}", status_code=302)
+        fallback_err_url = f"{next_path}{sep}yt_error={_quote(str(error)[:120])}"
+        if is_popup:
+            resp = _render_oauth_popup_result_html(
+                provider="youtube",
+                ok=False,
+                detail=f"YouTube authorization returned: {str(error)[:120]}",
+                fallback_url=fallback_err_url,
+                status_code=200,
+            )
+        else:
+            resp = RedirectResponse(url=fallback_err_url, status_code=302)
         resp.delete_cookie(YT_STATE_COOKIE_NAME, path="/")
         return resp
 
@@ -1206,7 +1331,23 @@ async def api_youtube_callback(
             existing_connection=existing_conn,
             profile_id=bound_pid,
         )
-        resp = RedirectResponse(url=f"{next_path}{sep}yt_connected=1", status_code=302)
+        success_url = f"{next_path}{sep}yt_connected=1"
+        if is_popup:
+            ch_title = str(res.get("channelTitle") or "").strip()
+            detail_msg = (
+                f"Connected YouTube channel {ch_title} for Shorts & Video publishing."
+                if ch_title
+                else "Connected YouTube for Shorts & Video publishing."
+            )
+            resp = _render_oauth_popup_result_html(
+                provider="youtube",
+                ok=True,
+                detail=detail_msg,
+                fallback_url=success_url,
+                status_code=200,
+            )
+        else:
+            resp = RedirectResponse(url=success_url, status_code=302)
         resp.delete_cookie(YT_STATE_COOKIE_NAME, path="/")
         resp.set_cookie(
             key=YT_TOKEN_COOKIE_NAME,
@@ -1220,7 +1361,17 @@ async def api_youtube_callback(
         return resp
     except Exception as exc:
         clean_err = redact_sensitive_text(exc)
-        resp = RedirectResponse(url=f"{next_path}{sep}yt_error={_quote(clean_err[:180])}", status_code=302)
+        fallback_err_url = f"{next_path}{sep}yt_error={_quote(clean_err[:180])}"
+        if is_popup:
+            resp = _render_oauth_popup_result_html(
+                provider="youtube",
+                ok=False,
+                detail=clean_err,
+                fallback_url=fallback_err_url,
+                status_code=200,
+            )
+        else:
+            resp = RedirectResponse(url=fallback_err_url, status_code=302)
         resp.delete_cookie(YT_STATE_COOKIE_NAME, path="/")
         return resp
 

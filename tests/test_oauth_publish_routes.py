@@ -318,6 +318,137 @@ def test_oauth_login_accepts_next_query_alias():
         assert r_yt.status_code == 302, r_yt.text
 
 
+def test_oauth_popup_mode_and_csp_safe_completion():
+    import re
+    import urllib.parse
+    from backend.services.instagram_service import create_ig_state_token, verify_ig_state_token
+    from backend.services.youtube_service import (
+        create_youtube_state_token,
+        seal_youtube_connection,
+        verify_youtube_state_token,
+    )
+
+    test_env = {
+        "RENDER": "true",
+        "AUTH_SESSION_SECRET": "z" * 48,
+        "SESSION_SECRET": "s" * 48,
+        "TOKEN_ENCRYPTION_KEY": "0123456789abcdef" * 4,
+        "META_APP_ID": "meta-app-1",
+        "META_APP_SECRET": "meta-sec-1",
+        "INSTAGRAM_LOGIN_CONFIG_ID": "998877",
+        "GOOGLE_CLIENT_ID": "yt-cid-1",
+        "GOOGLE_CLIENT_SECRET": "yt-sec-1",
+    }
+    with patch.dict(os.environ, test_env, clear=False):
+        # 1. Sealed state tokens round-trip popup flag + ?source=pwa path
+        ig_tok_pop = create_ig_state_token("st1", "/studio?source=pwa", popup=True)
+        ig_parsed = verify_ig_state_token(ig_tok_pop)
+        assert ig_parsed and ig_parsed["popup"] is True and ig_parsed["next"] == "/studio?source=pwa"
+
+        ig_tok_plain = create_ig_state_token("st2", "/studio")
+        assert verify_ig_state_token(ig_tok_plain)["popup"] is False
+
+        yt_tok_pop = create_youtube_state_token("st3", "/studio?source=pwa", code_verifier="cv1", popup=True)
+        yt_parsed = verify_youtube_state_token(yt_tok_pop)
+        assert yt_parsed and yt_parsed["popup"] is True and yt_parsed["next"] == "/studio?source=pwa"
+
+        # 2. Static CSP helper exists & passes inline script audit
+        with TestClient(app_main.app, base_url="https://mehfilvoicestudio.com", follow_redirects=False) as client:
+            r_js = client.get("/static/oauth_popup_done.js")
+            assert r_js.status_code == 200
+            assert "BroadcastChannel" in r_js.text
+
+            # 3. Instagram popup login -> callback success returns CSP-safe completion HTML + sets session cookie
+            r_ig_login = client.get("/api/auth/instagram/login?next=/studio?source=pwa&popup=1")
+            assert r_ig_login.status_code == 302
+            ig_state = urllib.parse.parse_qs(urllib.parse.urlparse(r_ig_login.headers["location"]).query)["state"][0]
+            with patch(
+                "backend.services.instagram_service.complete_instagram_login",
+                return_value={"session_token": "ig-sess-ok", "ig_username": "poet_test", "profile": {}},
+            ):
+                r_ig_cb = client.get(f"/api/auth/instagram/callback?code=c1&state={ig_state}")
+            assert r_ig_cb.status_code == 200, r_ig_cb.text
+            assert 'id="mehfilOauthPopupData"' in r_ig_cb.text
+            assert 'data-provider="instagram"' in r_ig_cb.text
+            assert 'data-ok="true"' in r_ig_cb.text
+            assert 'data-fallback-url="/studio?source=pwa&amp;ig_connected=1&amp;ig_login=1"' in r_ig_cb.text
+            assert 'src="/static/oauth_popup_done.js?v=1.0"' in r_ig_cb.text
+            assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", r_ig_cb.text, re.IGNORECASE)
+            assert "no-store" in (r_ig_cb.headers.get("cache-control") or "")
+            assert any(sc.startswith("mehfil_session=ig-sess-ok") for sc in r_ig_cb.headers.get_list("set-cookie"))
+
+            # 4. Instagram popup cancel/error escapes XSS cleanly
+            r_ig_login_err = client.get("/api/auth/instagram/login?next=/studio?source=pwa&popup=1")
+            assert r_ig_login_err.status_code == 302
+            r_ig_err = client.get("/api/auth/instagram/callback?error=access_denied&error_description=%3Cscript%3Ealert(1)%3C/script%3E")
+            assert r_ig_err.status_code == 200
+            assert 'data-ok="false"' in r_ig_err.text
+            assert "<script>alert(1)</script>" not in r_ig_err.text
+
+            # 5. YouTube popup login -> callback success & error
+            r_yt_login = client.get("/api/auth/youtube/login?next=/studio?source=pwa&popup=1")
+            assert r_yt_login.status_code == 302
+            yt_state = urllib.parse.parse_qs(urllib.parse.urlparse(r_yt_login.headers["location"]).query)["state"][0]
+            yt_obj = {
+                "access_token": "yt-acc",
+                "refresh_token": "yt-ref",
+                "expires_at": 9999999999,
+                "channelId": "UC123",
+                "channelTitle": "MehfilYT",
+                "thumbnailUrl": "",
+            }
+            yt_obj["sealed_cookie"] = seal_youtube_connection(yt_obj)
+            with patch("backend.services.youtube_service.complete_youtube_login", return_value=yt_obj):
+                r_yt_cb = client.get(f"/api/auth/youtube/callback?code=c2&state={yt_state}")
+            assert r_yt_cb.status_code == 200
+            assert 'data-provider="youtube"' in r_yt_cb.text
+            assert 'data-ok="true"' in r_yt_cb.text
+            assert 'data-fallback-url="/studio?source=pwa&amp;yt_connected=1"' in r_yt_cb.text
+            assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", r_yt_cb.text, re.IGNORECASE)
+            assert any(sc.startswith("mehfil_yt_auth=") for sc in r_yt_cb.headers.get_list("set-cookie"))
+
+            r_yt_login_err = client.get("/api/auth/youtube/login?next=/studio?source=pwa&popup=1")
+            assert r_yt_login_err.status_code == 302
+            r_yt_err = client.get("/api/auth/youtube/callback?error=access_denied")
+            assert r_yt_err.status_code == 200
+            assert 'data-provider="youtube"' in r_yt_err.text
+            assert 'data-ok="false"' in r_yt_err.text
+
+
+def test_auth_me_preserves_google_session_if_supabase_errors():
+    from backend.services.instagram_service import SESSION_COOKIE_NAME, create_session_token
+    from backend.services.user_auth import USER_SESSION_COOKIE_NAME, issue_user_session_token
+
+    test_env = {
+        "RENDER": "true",
+        "AUTH_SESSION_SECRET": "z" * 48,
+        "SESSION_SECRET": "s" * 48,
+        "TOKEN_ENCRYPTION_KEY": "0123456789abcdef" * 4,
+        "OWNER_EMAILS": "owner@example.com",
+        "SUPABASE_URL": "https://example.supabase.co",
+        "SUPABASE_SERVICE_ROLE_KEY": "sb-secret",
+    }
+    with patch.dict(os.environ, test_env, clear=False):
+        tok_g = issue_user_session_token(
+            {"uid": "google:u1", "sub": "u1", "email": "owner@example.com", "name": "Owner", "picture": ""}
+        )
+        tok_ig = create_session_token(profile_id="00000000-0000-0000-0000-000000000001", ig_user_id="1784", ig_username="poet")
+        with (
+            patch("backend.services.supabase_service.requests.get", side_effect=RuntimeError("supabase timeout")),
+            patch("backend.services.rate_limit.requests.get", side_effect=RuntimeError("supabase timeout")),
+            patch("backend.services.r2_storage.is_r2_configured", return_value=False),
+            TestClient(app_main.app, base_url="https://mehfilvoicestudio.com") as client,
+        ):
+            client.cookies.set(USER_SESSION_COOKIE_NAME, tok_g)
+            client.cookies.set(SESSION_COOKIE_NAME, tok_ig)
+            r = client.get("/api/auth/me")
+            assert r.status_code == 200, r.text
+            body = r.json()
+            assert body["authenticated"] is True
+            assert body["auth_source"] == "google"
+            assert body["isOwner"] is True
+
+
 def run_all():
     test_all_routes_mounted()
     print("PASS test_all_routes_mounted")
@@ -329,7 +460,11 @@ def run_all():
     print("PASS test_instagram_token_host_routing_and_error_diagnostics")
     test_oauth_login_accepts_next_query_alias()
     print("PASS test_oauth_login_accepts_next_query_alias")
-    print("\nALL 5/5 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
+    test_oauth_popup_mode_and_csp_safe_completion()
+    print("PASS test_oauth_popup_mode_and_csp_safe_completion")
+    test_auth_me_preserves_google_session_if_supabase_errors()
+    print("PASS test_auth_me_preserves_google_session_if_supabase_errors")
+    print("\nALL 7/7 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
 
 
 if __name__ == "__main__":

@@ -121,40 +121,43 @@ def get_daily_usage(user_id: str) -> Dict[str, Any]:
                 reset_at_iso=str(prof.get("daily_usage_reset_at") or now.isoformat()),
             )
 
-    base = _supabase_base_url()
-    resp = requests.get(
-        f"{base}/rest/v1/profiles",
-        headers=_service_headers(),
-        params={
-            "id": f"eq.{user_id}",
-            "select": "id,daily_tts_count,daily_render_count,daily_usage_reset_at",
-        },
-        timeout=10,
-    )
-    rows = resp.json() if resp.status_code == 200 and resp.content else []
-    if not rows:
-        return _format_quota_payload(tts_used=0, render_used=0, reset_at_iso=now.isoformat())
-    row = rows[0]
-    reset_at = row.get("daily_usage_reset_at")
-    if _window_reset_needed(reset_at, now):
-        patch_resp = requests.patch(
+    try:
+        base = _supabase_base_url()
+        resp = requests.get(
             f"{base}/rest/v1/profiles",
             headers=_service_headers(),
-            params={"id": f"eq.{user_id}"},
-            json={
-                "daily_tts_count": 0,
-                "daily_render_count": 0,
-                "daily_usage_reset_at": now.isoformat(),
+            params={
+                "id": f"eq.{user_id}",
+                "select": "id,daily_tts_count,daily_render_count,daily_usage_reset_at",
             },
             timeout=10,
         )
-        if patch_resp.status_code < 400:
+        rows = resp.json() if resp.status_code == 200 and resp.content else []
+        if not rows:
             return _format_quota_payload(tts_used=0, render_used=0, reset_at_iso=now.isoformat())
-    return _format_quota_payload(
-        tts_used=int(row.get("daily_tts_count") or 0),
-        render_used=int(row.get("daily_render_count") or 0),
-        reset_at_iso=str(reset_at or now.isoformat()),
-    )
+        row = rows[0]
+        reset_at = row.get("daily_usage_reset_at")
+        if _window_reset_needed(reset_at, now):
+            patch_resp = requests.patch(
+                f"{base}/rest/v1/profiles",
+                headers=_service_headers(),
+                params={"id": f"eq.{user_id}"},
+                json={
+                    "daily_tts_count": 0,
+                    "daily_render_count": 0,
+                    "daily_usage_reset_at": now.isoformat(),
+                },
+                timeout=10,
+            )
+            if patch_resp.status_code < 400:
+                return _format_quota_payload(tts_used=0, render_used=0, reset_at_iso=now.isoformat())
+        return _format_quota_payload(
+            tts_used=int(row.get("daily_tts_count") or 0),
+            render_used=int(row.get("daily_render_count") or 0),
+            reset_at_iso=str(reset_at or now.isoformat()),
+        )
+    except Exception:
+        return _format_quota_payload(tts_used=0, render_used=0, reset_at_iso=now.isoformat())
 
 
 def check_and_consume_daily_quota(user_id: str, kind: str) -> Tuple[bool, Dict[str, Any]]:

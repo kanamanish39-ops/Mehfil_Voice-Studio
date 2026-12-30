@@ -157,6 +157,7 @@ def create_youtube_state_token(
     *,
     code_verifier: str = "",
     profile_id: Optional[str] = None,
+    popup: bool = False,
 ) -> str:
     return seal_json_gcm(
         {
@@ -164,6 +165,7 @@ def create_youtube_state_token(
             "next": sanitize_redirect_path(next_path),
             "code_verifier": str(code_verifier or ""),
             "profile_id": str(profile_id or ""),
+            "popup": bool(popup),
         },
         purpose="yt_state",
         ttl_seconds=600,
@@ -175,6 +177,7 @@ def verify_youtube_state_token(token: Optional[str]) -> Optional[Dict[str, Any]]
     if not isinstance(payload, dict) or not payload.get("state"):
         return None
     payload["next"] = sanitize_redirect_path(payload.get("next"))
+    payload["popup"] = bool(payload.get("popup"))
     return payload
 
 

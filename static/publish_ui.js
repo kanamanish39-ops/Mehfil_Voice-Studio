@@ -64,6 +64,12 @@
   let _gisInitializedClientId = "";
   let _byokBusy = false;
   let _byokBackdropBound = false;
+  let oauthPopupRef = null;
+  let oauthPollTimer = 0;
+  let oauthPopupResultSeen = null;
+  let oauthPopupHandled = false;
+  let oauthBroadcastChannel = null;
+  let oauthListenerBound = false;
   const COVER_SYNC_PREF_KEY = "mehfil_cover_sync_mode_v1";
   let customBgDataUrl = "";
   let customCoverDataUrl = "";
@@ -747,9 +753,50 @@
     }
   }
 
+  function buildStudioReturnPath() {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      return sp.get("source") === "pwa" ? "/studio?source=pwa" : "/studio";
+    } catch {
+      return "/studio";
+    }
+  }
+
+  function showPublishOauthNotice(message, isError = false) {
+    const box = $("pubOauthAlert");
+    if (box) {
+      if (!message) {
+        box.textContent = "";
+        box.hidden = true;
+        box.classList.add("hidden");
+      } else {
+        box.textContent = String(message);
+        box.hidden = false;
+        box.classList.remove("hidden");
+        box.style.borderColor = isError ? "var(--danger-accent, #b91c1c)" : "var(--accent-solid, #8c3515)";
+        box.style.color = isError ? "var(--danger-accent, #991b1b)" : "var(--studio-text, #2b1b11)";
+      }
+    }
+    if (!message) return;
+    if (isError && typeof window.showErrorToast === "function") {
+      window.showErrorToast(String(message));
+    } else if (!isError && typeof window.showFavToast === "function") {
+      window.showFavToast(String(message), true);
+    }
+  }
+
+  function syncConnectLinksHref() {
+    const nextParam = encodeURIComponent(buildStudioReturnPath());
+    const igLink = $("pubIgConnectLink");
+    if (igLink) igLink.setAttribute("href", `/api/auth/instagram/login?next=${nextParam}`);
+    const ytLink = $("pubYtConnectLink");
+    if (ytLink) ytLink.setAttribute("href", `/api/auth/youtube/login?next=${nextParam}`);
+  }
+
   function syncUiFromAuthState() {
     const subtitle = $("publishAccountSubtitle");
     const signOutBtn = $("publishSignOutBtn");
+    syncConnectLinksHref();
 
     if (authState.authenticated) {
       const handle = authState.user?.ig_username
@@ -851,41 +898,130 @@
     document.dispatchEvent(new CustomEvent("mehfil:authchange", { detail: window.MehfilAuthState }));
   }
 
-  async function refreshAuthStatus() {
+  function ensureOauthPopupListeners() {
+    if (oauthListenerBound) return;
+    oauthListenerBound = true;
+    window.addEventListener("message", (ev) => {
+      if (ev.origin !== window.location.origin) return;
+      const msg = ev.data;
+      if (!msg || msg.type !== "mehfil_oauth_result") return;
+      if (oauthPopupHandled) return;
+      oauthPopupResultSeen = msg;
+      void finalizePopupOauth(msg.provider, msg);
+    });
     try {
-      const res = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
-      if (!res.ok) return;
-      const data = await res.json();
-      authState.authenticated = Boolean(data.authenticated);
-      authState.isOwner = Boolean(data.is_owner ?? data.isOwner);
-      authState.auth_source = String(data.auth_source || (data.user ? "instagram" : "none"));
-      authState.email = String(data.email || "");
-      authState.name = String(data.name || data.displayName || "");
-      authState.picture = String(data.picture || "");
-      authState.byok_configured = Boolean(data.byok_configured);
-      authState.byok = data.byok || null;
-      authState.google_signin_enabled = Boolean(data.google_signin_enabled);
-      authState.google_client_id = String(data.google_client_id || "");
-      authState.user = data.user || null;
-      authState.youtube = data.youtube || { connected: false };
-      authState.whatsapp = data.saas?.whatsapp || { configured: false, authorized: false };
+      if (typeof BroadcastChannel === "function") {
+        oauthBroadcastChannel = new BroadcastChannel("mehfil_oauth_v1");
+        oauthBroadcastChannel.addEventListener("message", (ev) => {
+          const msg = ev.data;
+          if (!msg || msg.type !== "mehfil_oauth_result") return;
+          if (oauthPopupHandled) return;
+          oauthPopupResultSeen = msg;
+          void finalizePopupOauth(msg.provider, msg);
+        });
+      }
+    } catch {
+      /* BroadcastChannel unsupported */
+    }
+  }
 
-      if (authState.isOwner) {
-        const [waRes, fbRes] = await Promise.allSettled([
-          fetch("/api/whatsapp/status", { credentials: "same-origin", cache: "no-store" }),
-          fetch("/api/facebook/status", { credentials: "same-origin", cache: "no-store" }),
-        ]);
-        if (waRes.status === "fulfilled" && waRes.value.ok) {
-          authState.whatsapp = await waRes.value.json().catch(() => ({}));
+  async function finalizePopupOauth(providerHint, signalResult) {
+    if (oauthPopupHandled) return;
+    oauthPopupHandled = true;
+    if (oauthPollTimer) {
+      window.clearInterval(oauthPollTimer);
+      oauthPollTimer = 0;
+    }
+    if (oauthPopupRef && !oauthPopupRef.closed) {
+      try { oauthPopupRef.close(); } catch {}
+    }
+    oauthPopupRef = null;
+    const latest = await refreshAuthStatus({ maxAttempts: 3 });
+    if (typeof window.loadStudioVoicesCatalog === "function") {
+      await window.loadStudioVoicesCatalog({ preserveChoice: true });
+    }
+    if (!latest) {
+      showPublishOauthNotice(
+        "Could not verify connection status with the server. Refresh the page and check Publish status.",
+        true
+      );
+      return;
+    }
+    const targetProvider = String(signalResult?.provider || providerHint || "instagram");
+    const isNowConnected = targetProvider === "youtube"
+      ? Boolean(latest?.youtube?.connected)
+      : Boolean(latest?.authenticated && latest?.user?.ig_username);
+    if (signalResult && !signalResult.ok) {
+      showPublishOauthNotice(
+        signalResult.error || signalResult.detail || `Could not connect ${targetProvider}.`,
+        true
+      );
+      return;
+    }
+    if (isNowConnected) {
+      const label = targetProvider === "youtube"
+        ? `Connected YouTube (${latest.youtube.channelTitle || "Ready"})`
+        : `Connected Instagram (@${latest.user.ig_username})`;
+      showPublishOauthNotice(label, false);
+      return;
+    }
+    if (signalResult && signalResult.ok) {
+      showPublishOauthNotice(
+        "Authorization finished in the popup window, but this app window uses an isolated cookie session. Open https://mehfilvoicestudio.com/studio in a regular browser tab in this same profile, or re-install the app from this profile.",
+        true
+      );
+    }
+  }
+
+  async function refreshAuthStatus(opts = {}) {
+    const maxAttempts = Math.min(3, Math.max(1, Number(opts?.maxAttempts || 2)));
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const res = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
+        if (!res.ok) {
+          if ((res.status >= 500 || res.status === 429) && attempt < maxAttempts) {
+            await new Promise((r) => window.setTimeout(r, 450 * attempt));
+            continue;
+          }
+          return null;
         }
-        if (fbRes.status === "fulfilled" && fbRes.value.ok) {
-          authState.facebook = await fbRes.value.json().catch(() => ({}));
+        const data = await res.json();
+        authState.authenticated = Boolean(data.authenticated);
+        authState.isOwner = Boolean(data.is_owner ?? data.isOwner);
+        authState.auth_source = String(data.auth_source || (data.user ? "instagram" : "none"));
+        authState.email = String(data.email || "");
+        authState.name = String(data.name || data.displayName || "");
+        authState.picture = String(data.picture || "");
+        authState.byok_configured = Boolean(data.byok_configured);
+        authState.byok = data.byok || null;
+        authState.google_signin_enabled = Boolean(data.google_signin_enabled);
+        authState.google_client_id = String(data.google_client_id || "");
+        authState.user = data.user || null;
+        authState.youtube = data.youtube || { connected: false };
+        authState.whatsapp = data.saas?.whatsapp || { configured: false, authorized: false };
+
+        if (authState.isOwner) {
+          const [waRes, fbRes] = await Promise.allSettled([
+            fetch("/api/whatsapp/status", { credentials: "same-origin", cache: "no-store" }),
+            fetch("/api/facebook/status", { credentials: "same-origin", cache: "no-store" }),
+          ]);
+          if (waRes.status === "fulfilled" && waRes.value.ok) {
+            authState.whatsapp = await waRes.value.json().catch(() => ({}));
+          }
+          if (fbRes.status === "fulfilled" && fbRes.value.ok) {
+            authState.facebook = await fbRes.value.json().catch(() => ({}));
+          }
+        }
+        syncUiFromAuthState();
+        return authState;
+      } catch {
+        if (attempt < maxAttempts) {
+          await new Promise((r) => window.setTimeout(r, 450 * attempt));
+          continue;
         }
       }
-      syncUiFromAuthState();
-    } catch {
-      /* offline or local without auth */
     }
+    return null;
   }
 
   async function loadSeoLearningProfile() {
@@ -3368,8 +3504,59 @@
 
     $("pubYtDisconnectBtn")?.addEventListener("click", async () => {
       await fetch("/api/auth/youtube/disconnect", { method: "POST", credentials: "same-origin" });
+      showPublishOauthNotice("");
       refreshAuthStatus();
     });
+
+    const bindOAuthConnectLink = (elId, provider) => {
+      const el = $(elId);
+      if (!el) return;
+      el.addEventListener("click", (ev) => {
+        syncConnectLinksHref();
+        if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+        ensureOauthPopupListeners();
+        oauthPopupResultSeen = null;
+        oauthPopupHandled = false;
+        showPublishOauthNotice("");
+        const basePath = provider === "youtube" ? "/api/auth/youtube/login" : "/api/auth/instagram/login";
+        const targetUrl = `${basePath}?next=${encodeURIComponent(buildStudioReturnPath())}&popup=1`;
+        const w = 540;
+        const h = 720;
+        const left = Math.max(0, Math.round((window.screenX || 0) + ((window.outerWidth || 1024) - w) / 2));
+        const top = Math.max(0, Math.round((window.screenY || 0) + ((window.outerHeight || 768) - h) / 2));
+        const popupFeatures = `popup=yes,width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`;
+        let win = null;
+        try {
+          win = window.open(targetUrl, `mehfil_oauth_${provider}`, popupFeatures);
+        } catch {
+          win = null;
+        }
+        if (!win || win.closed) {
+          // Popup blocked: fall back to same-window navigation with ?source=pwa preserved
+          return;
+        }
+        ev.preventDefault();
+        oauthPopupRef = win;
+        try { win.focus(); } catch {}
+        if (oauthPollTimer) window.clearInterval(oauthPollTimer);
+        let ticks = 0;
+        oauthPollTimer = window.setInterval(() => {
+          ticks += 1;
+          if (!oauthPopupRef || oauthPopupRef.closed || ticks > 750) {
+            const seen = oauthPopupResultSeen;
+            if (seen) return;
+            window.clearInterval(oauthPollTimer);
+            oauthPollTimer = 0;
+            oauthPopupRef = null;
+            void finalizePopupOauth(provider, null);
+          }
+        }, 400);
+      });
+    };
+
+    bindOAuthConnectLink("pubIgConnectLink", "instagram");
+    bindOAuthConnectLink("pubYtConnectLink", "youtube");
+    syncConnectLinksHref();
 
     $("publishSignOutBtn")?.addEventListener("click", performUserLogout);
     $("userSignOutBtn")?.addEventListener("click", performUserLogout);
@@ -3558,17 +3745,33 @@
     }
 
     const params = new URLSearchParams(window.location.search);
+    const igErrParam = params.get("ig_error") || params.get("ig_auth_error") || "";
+    const ytErrParam = params.get("yt_error") || "";
+    const igOkParam = params.has("ig_connected") || params.has("ig_login");
+    const ytOkParam = params.has("yt_connected");
     if (
-      params.has("ig_connected") ||
-      params.has("ig_login") ||
-      params.has("yt_connected") ||
-      params.has("ig_error") ||
-      params.has("ig_auth_error") ||
-      params.has("yt_error")
+      igOkParam ||
+      ytOkParam ||
+      igErrParam ||
+      ytErrParam
     ) {
       openPublishDialog();
+      if (igErrParam) {
+        showPublishOauthNotice(`Instagram sign-in notice: ${igErrParam}`, true);
+      } else if (ytErrParam) {
+        showPublishOauthNotice(`YouTube connection notice: ${ytErrParam}`, true);
+      } else if (igOkParam) {
+        showPublishOauthNotice("Instagram connected for publishing.", false);
+      } else if (ytOkParam) {
+        showPublishOauthNotice("YouTube connected for publishing.", false);
+      }
       if (window.history && typeof window.history.replaceState === "function") {
-        window.history.replaceState(null, "", "/studio");
+        const cleanReturn = buildStudioReturnPath();
+        if (cleanReturn === "/studio") {
+          window.history.replaceState(null, "", "/studio");
+        } else {
+          window.history.replaceState(null, "", cleanReturn);
+        }
       }
     }
   }
