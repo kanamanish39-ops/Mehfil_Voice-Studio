@@ -46,6 +46,7 @@
 
   let authState = {
     authenticated: false,
+    provider: "none",
     isOwner: false,
     auth_source: "none",
     email: "",
@@ -55,11 +56,14 @@
     byok: null,
     google_signin_enabled: false,
     google_client_id: "",
+    saas: null,
     user: null,
     youtube: { connected: false, configured: false },
     whatsapp: { configured: false, authorized: false, connected: false },
     facebook: { connected: false, page_name: "" },
   };
+  let _lastAuthChooserTriggerEl = null;
+  let _authChooserBackdropBound = false;
   let _gisScriptPromise = null;
   let _gisInitializedClientId = "";
   let _byokBusy = false;
@@ -401,6 +405,7 @@
 
   function _resetAuthStateClean() {
     authState.authenticated = false;
+    authState.provider = "none";
     authState.isOwner = false;
     authState.auth_source = "none";
     authState.email = "";
@@ -538,6 +543,8 @@
   async function _handleGoogleCredentialCallback(response) {
     const cred = String(response?.credential || "").trim();
     if (!cred) return;
+    window.MehfilTabSession?.setOAuthInProgress?.(true);
+    _setAuthChooserStatus("Signing in with Google…", false);
     try {
       const res = await fetch("/api/auth/google", {
         method: "POST",
@@ -552,16 +559,21 @@
       if (!res.ok) {
         throw new Error(data.detail || `Google sign-in failed (HTTP ${res.status})`);
       }
+      window.MehfilTabSession?.setOAuthInProgress?.(false);
+      closeAuthChooserDialog({ restoreFocus: false });
       await refreshAuthStatus();
       if (typeof window.loadStudioVoicesCatalog === "function") {
         await window.loadStudioVoicesCatalog({ preserveChoice: true });
       }
       if (typeof window.showFavToast === "function") {
-        window.showFavToast(`Signed in as ${data.name || data.email || "Member"}`, true);
+        window.showFavToast(`Signed in with Google (${data.name || data.email || "Member"})`, true);
       }
     } catch (err) {
+      window.MehfilTabSession?.setOAuthInProgress?.(false);
+      const errMsg = err?.message || "Google sign-in failed.";
+      _setAuthChooserStatus(errMsg, true);
       if (typeof window.showErrorToast === "function") {
-        window.showErrorToast(err?.message || "Google sign-in failed.");
+        window.showErrorToast(errMsg);
       }
     }
   }
@@ -572,15 +584,71 @@
     el.classList.toggle("hidden", !visible);
   }
 
+  function _setAuthChooserStatus(message, isError = false) {
+    const el = $("authChooserStatus");
+    if (!el) return;
+    const text = String(message || "").trim();
+    if (!text) {
+      el.textContent = "";
+      el.classList.remove("is-error");
+      _setElVisible(el, false);
+      return;
+    }
+    el.textContent = text;
+    el.classList.toggle("is-error", Boolean(isError));
+    _setElVisible(el, true);
+  }
+
+  function openAuthChooserDialog(triggerEl = null) {
+    const dlg = $("authChooserDialog");
+    if (!dlg) return;
+    _lastAuthChooserTriggerEl = triggerEl || document.activeElement || $("googleSignInFallbackBtn");
+    _setAuthChooserStatus("", false);
+    _ensureGoogleGsiLoadedAndRendered();
+    if (!dlg.open) {
+      if (typeof dlg.showModal === "function") dlg.showModal();
+      else dlg.setAttribute("open", "");
+    }
+    const focusTarget = ($("authChooserGoogleBtn") && !$("authChooserGoogleBtn").hidden)
+      ? $("authChooserGoogleBtn")
+      : $("authChooserInstagramBtn");
+    try { focusTarget?.focus(); } catch {}
+  }
+  window.openAuthChooserDialog = openAuthChooserDialog;
+
+  function closeAuthChooserDialog({ restoreFocus = true } = {}) {
+    _setAuthChooserStatus("", false);
+    const dlg = $("authChooserDialog");
+    if (dlg && dlg.open) {
+      if (typeof dlg.close === "function") dlg.close();
+      else dlg.removeAttribute("open");
+    }
+    if (restoreFocus && _lastAuthChooserTriggerEl && document.contains(_lastAuthChooserTriggerEl)) {
+      try { _lastAuthChooserTriggerEl.focus({ preventScroll: true }); } catch {}
+    }
+    _lastAuthChooserTriggerEl = null;
+  }
+
+  function _resolvedActiveProvider() {
+    const p = String(authState.provider || authState.auth_source || "").trim().toLowerCase();
+    if (p === "google" || p === "instagram" || p === "youtube") return p;
+    if (authState.user && authState.user.ig_username) return "instagram";
+    if (authState.email) return "google";
+    if (authState.youtube?.connected) return "youtube";
+    return "none";
+  }
+
   function renderUnifiedAccountHeader() {
     const wrap = $("googleSignInBtn");
-    const fallbackBtn = $("googleSignInFallbackBtn");
+    const fallbackSignInBtn = $("googleSignInFallbackBtn");
+    const googleFallbackOptBtn = $("authChooserGoogleBtn");
     const userBadge = $("userBadge");
     const openKeysBtn = $("openByokVaultBtn");
     const byokDot = $("byokStatusDot");
     const barSignOutBtn = $("userSignOutBtn");
 
-    const isIgSignedIn = Boolean(authState.user && authState.user.ig_username);
+    const activeProvider = _resolvedActiveProvider();
+    const isIgSignedIn = Boolean(activeProvider === "instagram" && authState.user?.ig_username);
     const isAnySignedIn = Boolean(authState.authenticated || isIgSignedIn);
     const isOwnerSession = Boolean(authState.isOwner);
 
@@ -593,22 +661,33 @@
       _setElVisible(openKeysBtn, false);
       if (byokDot) byokDot.hidden = true;
       _setElVisible(barSignOutBtn, false);
+      _setElVisible(fallbackSignInBtn, true);
 
       const cid = String(authState.google_client_id || "").trim();
       const gsiReady = Boolean(
         authState.google_signin_enabled && cid && wrap && wrap.childElementCount > 0 && window.google?.accounts?.id
       );
       _setElVisible(wrap, gsiReady);
-      _setElVisible(fallbackBtn, !gsiReady);
+      _setElVisible(googleFallbackOptBtn, !gsiReady);
       return;
     }
 
     _setElVisible(wrap, false);
-    _setElVisible(fallbackBtn, false);
+    _setElVisible(googleFallbackOptBtn, true);
+    _setElVisible(fallbackSignInBtn, false);
 
-    const handle = isIgSignedIn
-      ? `@${authState.user.ig_username}`
-      : (authState.name || authState.user?.full_name || authState.email || "Signed in");
+    let handle = "Signed in";
+    if (activeProvider === "instagram" && authState.user?.ig_username) {
+      handle = `Instagram · @${authState.user.ig_username}`;
+    } else if (activeProvider === "google") {
+      const gLabel = authState.name || authState.email || authState.user?.full_name || "Member";
+      handle = `Google · ${gLabel}`;
+    } else if (activeProvider === "youtube") {
+      const ytLabel = authState.youtube?.channelTitle || authState.user?.full_name || "Channel";
+      handle = `YouTube · ${ytLabel}`;
+    } else {
+      handle = authState.name || authState.user?.full_name || authState.email || "Signed in";
+    }
     if (userBadge) {
       userBadge.textContent = handle;
       userBadge.title = isOwnerSession ? `${handle} (Owner Studio Access)` : handle;
@@ -656,9 +735,10 @@
         window.google.accounts.id.renderButton(wrap, {
           type: "standard",
           theme: "outline",
-          size: "medium",
+          size: "large",
           shape: "pill",
-          text: "signin_with",
+          text: "continue_with",
+          width: 320,
         });
       }
       renderUnifiedAccountHeader();
@@ -693,57 +773,88 @@
   }
 
   function promptGoogleSignIn() {
-    if (!authState.google_signin_enabled || !authState.google_client_id) {
-      const envHint = window.MehfilPWA?.checkAuthEnvironmentHint?.() || "";
-      if (typeof window.showFavToast === "function") {
-        window.showFavToast(envHint || "Sign in via Publish (Instagram) or configure GOOGLE_OAUTH_CLIENT_ID.", false);
-      }
-      return;
-    }
-    _ensureGoogleGsiLoadedAndRendered();
-    if (window.google?.accounts?.id) {
-      window.google.accounts.id.prompt();
-    } else {
-      const envHint = window.MehfilPWA?.checkAuthEnvironmentHint?.() || "";
-      if (typeof window.showFavToast === "function") {
-        window.showFavToast(envHint || "Loading Google Sign-In…", false);
-      }
-    }
+    openAuthChooserDialog();
   }
   window.promptGoogleSignIn = promptGoogleSignIn;
+
+  function _startGoogleFromChooser() {
+    if (!authState.google_signin_enabled || !authState.google_client_id) {
+      const envHint = window.MehfilPWA?.checkAuthEnvironmentHint?.() || "";
+      _setAuthChooserStatus(
+        envHint || "Google Sign-In is currently unavailable on this server. Choose Continue with Instagram or configure GOOGLE_OAUTH_CLIENT_ID.",
+        true
+      );
+      window.MehfilTabSession?.setOAuthInProgress?.(false);
+      return;
+    }
+    window.MehfilTabSession?.setOAuthInProgress?.(true);
+    _ensureGoogleGsiLoadedAndRendered();
+    if (window.google?.accounts?.id) {
+      _setAuthChooserStatus("Opening Google Sign-In prompt…", false);
+      try {
+        window.google.accounts.id.prompt((notification) => {
+          if (notification && (notification.isNotDisplayed?.() || notification.isSkippedMoment?.())) {
+            window.MehfilTabSession?.setOAuthInProgress?.(false);
+            _setAuthChooserStatus(
+              "Google popup was suppressed by browser settings. Use the Continue with Instagram option or allow popups for this site.",
+              true
+            );
+          }
+        });
+      } catch {
+        window.MehfilTabSession?.setOAuthInProgress?.(false);
+        _setAuthChooserStatus("Could not launch Google Sign-In prompt.", true);
+      }
+    } else {
+      window.MehfilTabSession?.setOAuthInProgress?.(false);
+      _setAuthChooserStatus(
+        "Google Sign-In script could not load (blocked or offline). Try Continue with Instagram.",
+        true
+      );
+    }
+  }
+
+  function _startInstagramFromChooser() {
+    if (authState.saas?.instagram?.configured === false) {
+      window.MehfilTabSession?.setOAuthInProgress?.(false);
+      _setAuthChooserStatus("Instagram Login is currently unavailable on this server. Choose Continue with Google.", true);
+      return;
+    }
+    window.MehfilTabSession?.setOAuthInProgress?.(true);
+    _setAuthChooserStatus("Redirecting to Instagram Login…", false);
+    const targetUrl = `/api/auth/instagram/login?next=${encodeURIComponent(buildStudioReturnPath())}`;
+    window.location.assign(targetUrl);
+  }
 
   async function performUserLogout() {
     try {
       await fetch("/api/auth/logout", {
         method: "POST",
         credentials: "same-origin",
+        cache: "no-store",
         headers: { "X-Requested-With": "XMLHttpRequest" },
       });
     } finally {
+      window.MehfilTabSession?.setOAuthInProgress?.(false);
+      if (window.MehfilTabSession && typeof window.MehfilTabSession.performFreshStartReset === "function") {
+        await window.MehfilTabSession.performFreshStartReset({ clearComposer: true, callLogout: false });
+      } else {
+        window.MehfilPWA?.clearRuntimeCache?.();
+        try {
+          safeStorageRemove("mehfil_studio_voice_id");
+          safeStorageRemove("mehfil_studio_fav_voices");
+          safeStorageRemove("mehfil_engine_mode");
+        } catch {}
+      }
       _resetAuthStateClean();
       renderUnifiedAccountHeader();
-      window.MehfilPWA?.clearRuntimeCache?.();
-      try {
-        safeStorageRemove("mehfil_studio_voice_id");
-        safeStorageRemove("mehfil_studio_fav_voices");
-        safeStorageRemove("mehfil_engine_mode");
-      } catch {}
-      if (window.MehfilAudioBus && typeof window.MehfilAudioBus.stopAll === "function") {
-        window.MehfilAudioBus.stopAll("logout");
-      }
-      window.__mehfilActiveAudio = null;
-      const qBar = $("quickSampleBar");
-      if (qBar) qBar.classList.add("hidden");
-      const stEl = $("statusMessage");
-      if (stEl) stEl.classList.add("hidden");
-      const inspEl = $("ownerSpokenInspector");
-      if (inspEl) {
-        inspEl.classList.add("hidden");
-        inspEl.removeAttribute("open");
-      }
       closeByokVaultModal();
+      closeAuthChooserDialog({ restoreFocus: false });
       if (typeof window.setEngineMode === "function") {
         window.setEngineMode("manual", { persist: true, silent: true });
+      }
+      if (typeof window.MehfilInstaCard?.clearDraft === "function") {
+        try { await window.MehfilInstaCard.clearDraft(); } catch {}
       }
       syncUiFromAuthState();
       await refreshAuthStatus();
@@ -799,10 +910,14 @@
     syncConnectLinksHref();
 
     if (authState.authenticated) {
-      const handle = authState.user?.ig_username
-        ? `@${authState.user.ig_username}`
-        : (authState.name || authState.user?.full_name || authState.email || "Signed in");
-      const hasSocial = Boolean(authState.user?.ig_username || authState.youtube?.connected);
+      const p = _resolvedActiveProvider();
+      const igLabel = authState.user?.ig_username ? `@${authState.user.ig_username}` : "";
+      const handle = p === "instagram" && igLabel
+        ? `Instagram · ${igLabel}`
+        : (p === "google"
+            ? `Google · ${authState.name || authState.email || "Member"}`
+            : (authState.name || authState.user?.full_name || authState.email || "Signed in"));
+      const hasSocial = Boolean((p === "instagram" && igLabel) || authState.youtube?.connected);
       if (subtitle) {
         if (authState.isOwner) {
           subtitle.textContent = hasSocial
@@ -816,7 +931,7 @@
       }
       if (signOutBtn) signOutBtn.classList.remove("hidden");
     } else {
-      if (subtitle) subtitle.textContent = "Sign in with Instagram or Google to render & publish";
+      if (subtitle) subtitle.textContent = "Sign In with Google or Instagram to render & publish";
       if (signOutBtn) signOutBtn.classList.add("hidden");
     }
     _ensureGoogleGsiLoadedAndRendered();
@@ -943,6 +1058,7 @@
   async function finalizePopupOauth(providerHint, signalResult) {
     if (oauthPopupHandled) return;
     oauthPopupHandled = true;
+    window.MehfilTabSession?.setOAuthInProgress?.(false);
     if (oauthPollTimer) {
       window.clearInterval(oauthPollTimer);
       oauthPollTimer = 0;
@@ -989,6 +1105,9 @@
   }
 
   async function refreshAuthStatus(opts = {}) {
+    if (window.__mehfilPendingLogoutPromise) {
+      try { await window.__mehfilPendingLogoutPromise; } catch {}
+    }
     const maxAttempts = Math.min(3, Math.max(1, Number(opts?.maxAttempts || 2)));
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       try {
@@ -1002,6 +1121,7 @@
         }
         const data = await res.json();
         authState.authenticated = Boolean(data.authenticated);
+        authState.provider = String(data.provider || data.auth_source || (data.user ? "instagram" : "none"));
         authState.isOwner = Boolean(data.is_owner ?? data.isOwner);
         authState.auth_source = String(data.auth_source || (data.user ? "instagram" : "none"));
         authState.email = String(data.email || "");
@@ -1011,6 +1131,7 @@
         authState.byok = data.byok || null;
         authState.google_signin_enabled = Boolean(data.google_signin_enabled);
         authState.google_client_id = String(data.google_client_id || "");
+        authState.saas = data.saas || null;
         authState.user = data.user || null;
         authState.youtube = data.youtube || { connected: false };
         authState.whatsapp = data.saas?.whatsapp || { configured: false, authorized: false };
@@ -3534,6 +3655,7 @@
         oauthPopupResultSeen = null;
         oauthPopupHandled = false;
         showPublishOauthNotice("");
+        window.MehfilTabSession?.setOAuthInProgress?.(true);
         const basePath = provider === "youtube" ? "/api/auth/youtube/login" : "/api/auth/instagram/login";
         const targetUrl = `${basePath}?next=${encodeURIComponent(buildStudioReturnPath())}&popup=1`;
         const w = 540;
@@ -3578,8 +3700,44 @@
     $("userSignOutBtn")?.addEventListener("click", performUserLogout);
     $("openByokVaultBtn")?.addEventListener("click", openByokVaultModal);
     $("autoUnlockByokBtn")?.addEventListener("click", openByokVaultModal);
-    $("autoUnlockSignInBtn")?.addEventListener("click", promptGoogleSignIn);
-    $("googleSignInFallbackBtn")?.addEventListener("click", promptGoogleSignIn);
+    $("autoUnlockSignInBtn")?.addEventListener("click", (e) => openAuthChooserDialog(e.currentTarget));
+    $("googleSignInFallbackBtn")?.addEventListener("click", (e) => openAuthChooserDialog(e.currentTarget));
+    $("authChooserCloseBtn")?.addEventListener("click", () => closeAuthChooserDialog({ restoreFocus: true }));
+    $("authChooserGoogleBtn")?.addEventListener("click", _startGoogleFromChooser);
+    $("authChooserInstagramBtn")?.addEventListener("click", _startInstagramFromChooser);
+    $("authChooserGoogleWrap")?.addEventListener("pointerdown", () => {
+      window.MehfilTabSession?.setOAuthInProgress?.(true);
+    });
+
+    const authDlg = $("authChooserDialog");
+    if (authDlg) {
+      authDlg.addEventListener("close", () => {
+        authDlg.returnValue = "";
+        _setAuthChooserStatus("", false);
+        if (!authState.authenticated) {
+          window.MehfilTabSession?.setOAuthInProgress?.(false);
+        }
+        if (_lastAuthChooserTriggerEl && document.contains(_lastAuthChooserTriggerEl)) {
+          try { _lastAuthChooserTriggerEl.focus({ preventScroll: true }); } catch {}
+        }
+        _lastAuthChooserTriggerEl = null;
+      });
+      if (!_authChooserBackdropBound && !("closedBy" in HTMLDialogElement.prototype)) {
+        _authChooserBackdropBound = true;
+        const outsideAuth = (ev) => {
+          const r = authDlg.getBoundingClientRect();
+          return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+        };
+        let pressedOutsideAuth = false;
+        authDlg.addEventListener("pointerdown", (ev) => {
+          pressedOutsideAuth = outsideAuth(ev);
+        });
+        authDlg.addEventListener("pointerup", (ev) => {
+          if (pressedOutsideAuth && outsideAuth(ev)) closeAuthChooserDialog({ restoreFocus: true });
+          pressedOutsideAuth = false;
+        });
+      }
+    }
 
     const byokDlg = $("byokVaultDialog");
     if (byokDlg) {

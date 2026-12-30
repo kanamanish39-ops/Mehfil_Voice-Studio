@@ -309,6 +309,7 @@ class TestR2AudioCacheEndpoints(unittest.TestCase):
                 patch.object(te, "OUTPUT_STATIC_DIR", out_dir),
                 patch.object(te, "EXPORTS_DIR", exp_dir),
                 patch.object(app_main, "require_auth", return_value=fake_creator),
+                patch.object(app_main, "resolve_studio_creator_session", return_value=fake_creator),
                 patch("backend.services.rate_limit.get_daily_usage", side_effect=_fake_get_daily_usage),
                 patch.object(app_main, "check_and_consume_daily_quota", side_effect=_fake_consume),
                 patch.object(app_main, "synthesize_shayari_pipeline", side_effect=_fake_single_synth),

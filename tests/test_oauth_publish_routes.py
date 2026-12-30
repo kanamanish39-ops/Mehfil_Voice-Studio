@@ -533,6 +533,121 @@ def test_google_login_owner_and_publish_prep_routes():
             assert r_ig.status_code == 401, r_ig.text
 
 
+def test_single_provider_switch_ephemeral_cookies_and_logout_beacon():
+    import unittest
+    from backend.services.instagram_service import (
+        OAUTH_STATE_COOKIE_NAME,
+        SESSION_COOKIE_NAME,
+        create_ig_state_token,
+        create_session_token,
+    )
+    from backend.services.user_auth import USER_SESSION_COOKIE_NAME, issue_user_session_token
+
+    test_env = {
+        "RENDER": "true",
+        "AUTH_SESSION_SECRET": "z" * 48,
+        "SESSION_SECRET": "s" * 48,
+        "TOKEN_ENCRYPTION_KEY": "0123456789abcdef" * 4,
+        "GOOGLE_OAUTH_CLIENT_ID": "test-client-id.apps.googleusercontent.com",
+        "OWNER_EMAILS": "owner@example.com",
+    }
+
+    fake_identity = {
+        "uid": "google:sub_switch_1",
+        "sub": "sub_switch_1",
+        "email": "owner@example.com",
+        "name": "Owner",
+        "picture": "",
+    }
+
+    with patch.dict(os.environ, test_env, clear=False):
+        fake_ig_login = {
+            "session_token": create_session_token(profile_id="prof_ig_1", ig_user_id="1784", ig_username="poet_ig"),
+            "ig_username": "poet_ig",
+            "fb_cookie_value": "fb-tok-1",
+            "user": {"profile_id": "prof_ig_1", "ig_username": "poet_ig"},
+        }
+        with (
+            patch("backend.services.user_auth.verify_google_id_token", return_value=fake_identity),
+            patch("backend.services.instagram_service.complete_instagram_login", return_value=fake_ig_login),
+            patch(
+                "backend.services.supabase_service.get_creator_profile",
+                return_value={
+                    "profile_id": "prof_ig_1",
+                    "ig_user_id": "1784",
+                    "ig_username": "poet_ig",
+                    "instagram_user_id": "1784",
+                    "instagram_username": "poet_ig",
+                    "full_name": "Poet IG",
+                },
+            ),
+            patch(
+                "backend.services.supabase_service.get_persisted_instagram_identity",
+                return_value={
+                    "profile_id": "prof_ig_1",
+                    "ig_user_id": "1784",
+                    "ig_username": "poet_ig",
+                    "instagram_user_id": "1784",
+                    "instagram_username": "poet_ig",
+                },
+            ),
+            patch("backend.services.r2_storage.is_r2_configured", return_value=False),
+            TestClient(app_main.app, base_url="https://mehfilvoicestudio.com") as client,
+        ):
+            # 1) Start with Instagram cookie active -> Google login MUST clear Instagram/FB cookies & set ephemeral cookie
+            old_ig = create_session_token(profile_id="prof_ig_1", ig_user_id="1784", ig_username="poet_ig")
+            client.cookies.set(SESSION_COOKIE_NAME, old_ig, domain="mehfilvoicestudio.com")
+            r_g = client.post(
+                "/api/auth/google",
+                json={"credential": "fake.jwt.tok"},
+                headers={"Origin": "https://mehfilvoicestudio.com", "X-Requested-With": "XMLHttpRequest"},
+            )
+            assert r_g.status_code == 200, r_g.text
+            assert r_g.json()["provider"] == "google"
+            g_set_cookies = r_g.headers.get_list("set-cookie")
+            g_cookie_hdr = next(sc for sc in g_set_cookies if sc.startswith(f"{USER_SESSION_COOKIE_NAME}="))
+            assert "max-age=" not in g_cookie_hdr.lower(), f"Google cookie must be ephemeral: {g_cookie_hdr}"
+            assert "expires=" not in g_cookie_hdr.lower(), f"Google cookie must be ephemeral: {g_cookie_hdr}"
+            assert any(sc.startswith(f"{SESSION_COOKIE_NAME}=\"\"") or f"{SESSION_COOKIE_NAME}=; Max-Age=0" in sc or sc.startswith(f"{SESSION_COOKIE_NAME}=;") for sc in g_set_cookies), g_set_cookies
+
+            me_g = client.get("/api/auth/me").json()
+            assert me_g["authenticated"] is True
+            assert me_g["provider"] == "google"
+            assert not client.cookies.get(SESSION_COOKIE_NAME, domain="mehfilvoicestudio.com")
+
+            # 2) Instagram login MUST clear Google cookie & set ephemeral IG cookie
+            st_tok = create_ig_state_token("csrf_switch", "/studio", popup=False)
+            client.cookies.set(OAUTH_STATE_COOKIE_NAME, st_tok, domain="mehfilvoicestudio.com")
+            r_ig = client.get("/api/auth/instagram/callback?code=ok_code&state=csrf_switch", follow_redirects=False)
+            assert r_ig.status_code == 302, r_ig.text
+            ig_set_cookies = r_ig.headers.get_list("set-cookie")
+            ig_cookie_hdr = next(sc for sc in ig_set_cookies if sc.startswith(f"{SESSION_COOKIE_NAME}="))
+            assert "max-age=" not in ig_cookie_hdr.lower(), f"IG cookie must be ephemeral: {ig_cookie_hdr}"
+            assert "expires=" not in ig_cookie_hdr.lower(), f"IG cookie must be ephemeral: {ig_cookie_hdr}"
+            assert any(sc.startswith(f"{USER_SESSION_COOKIE_NAME}=\"\"") or f"{USER_SESSION_COOKIE_NAME}=;" in sc or "max-age=0" in sc.lower() and sc.startswith(f"{USER_SESSION_COOKIE_NAME}=") for sc in ig_set_cookies), ig_set_cookies
+
+            me_ig = client.get("/api/auth/me").json()
+            assert me_ig["authenticated"] is True
+            assert me_ig["provider"] == "instagram"
+            assert not client.cookies.get(USER_SESSION_COOKIE_NAME, domain="mehfilvoicestudio.com")
+
+            # 3) Logout works cleanly for both sendBeacon (Sec-Fetch-Site: same-origin + Origin) & XRW fetch
+            g_tok = issue_user_session_token(fake_identity)
+            client.cookies.set(USER_SESSION_COOKIE_NAME, g_tok, domain="mehfilvoicestudio.com")
+            r_beacon = client.post(
+                "/api/auth/logout",
+                headers={"Origin": "https://mehfilvoicestudio.com", "Sec-Fetch-Site": "same-origin"},
+            )
+            assert r_beacon.status_code == 200, r_beacon.text
+            assert r_beacon.json()["ok"] is True
+            assert r_beacon.json()["signed_out"] is True
+            assert "no-store" in (r_beacon.headers.get("cache-control") or "").lower()
+            out_cookies = r_beacon.headers.get_list("set-cookie")
+            assert any(sc.startswith(f"{USER_SESSION_COOKIE_NAME}=") for sc in out_cookies)
+            assert any(sc.startswith(f"{SESSION_COOKIE_NAME}=") for sc in out_cookies)
+            assert client.get("/api/auth/me").json()["authenticated"] is False
+
+
 def run_all():
     test_all_routes_mounted()
     print("PASS test_all_routes_mounted")
@@ -550,7 +665,17 @@ def run_all():
     print("PASS test_auth_me_preserves_google_session_if_supabase_errors")
     test_google_login_owner_and_publish_prep_routes()
     print("PASS test_google_login_owner_and_publish_prep_routes")
-    print("\nALL 8/8 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
+    test_single_provider_switch_ephemeral_cookies_and_logout_beacon()
+    print("PASS test_single_provider_switch_ephemeral_cookies_and_logout_beacon")
+    print("\nALL 9/9 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
+
+
+import unittest as _unittest
+
+
+class OAuthPublishRoutesTests(_unittest.TestCase):
+    def test_oauth_publish_routes_suite(self):
+        run_all()
 
 
 if __name__ == "__main__":

@@ -100,6 +100,226 @@ function safeStorageRemove(key) {
   return false;
 }
 
+// Unified Tab-Scoped Session Lifecycle & Fresh-Start Wipe (Option 1: Reload keeps login; Tab Close -> New Tab starts fresh)
+const MehfilTabSession = (() => {
+  const TAB_ALIVE_KEY = "mehfil_tab_alive";
+  const OAUTH_IN_PROGRESS_KEY = "mehfil_oauth_in_progress";
+  // Documented user/session/draft/auth keys cleared on fresh-tab boot and explicit Sign Out.
+  // Preserves only non-sensitive display/PWA keys (mehfil_theme, mehfil_ui_lang, pwa dismiss flags).
+  const USER_SESSION_STORAGE_KEYS = [
+    "mehfil_raw_script",
+    "mehfil_recent_drafts",
+    "mehfil_intro_story_text",
+    "mehfil_custom_bg_dataurl",
+    "mehfil_post_theme",
+    "mehfil_custom_overlay",
+    "mehfil_poet_handle",
+    "mehfil_engine_mode",
+    "mehfil_studio_voice_id",
+    "mehfil_studio_fav_voices",
+    "mehfil_studio_gender_filter",
+    "mehfil_user_preferences_v1",
+    "mehfil_studio_favorites_v1",
+    "mehfil_creator_branding_v1",
+    "mehfil_top3_reel_tags_v1",
+    "mehfil_cover_sync_mode_v1",
+    "mehfil_lexicon_hash",
+    "mehfil_dict_synced_entries_v1",
+    "mehfil_cross_sync_lexicon_v1",
+    "mehfil_fav_voices",
+    "mehfil_pinned_voices",
+    "mehfil_fav_bgms",
+    "mehfil_pitch_hz",
+    "mehfil_tempo",
+    "mehfil_auto_match_tempo",
+    "mehfil_pause_preset",
+    "mehfil_content_mode",
+    "mehfil_hinglish_target",
+  ];
+
+  let _skipDraftSave = false;
+
+  function canUseSessionStorage() {
+    try {
+      const ss = window.sessionStorage;
+      if (!ss || typeof ss.getItem !== "function" || typeof ss.setItem !== "function") return false;
+      ss.getItem(TAB_ALIVE_KEY);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function safeSessionGet(key) {
+    try {
+      const ss = window.sessionStorage;
+      return ss && typeof ss.getItem === "function" ? ss.getItem(key) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function safeSessionSet(key, val) {
+    try {
+      const ss = window.sessionStorage;
+      if (ss && typeof ss.setItem === "function") {
+        ss.setItem(key, String(val ?? ""));
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  function safeSessionRemove(key) {
+    try {
+      const ss = window.sessionStorage;
+      if (ss && typeof ss.removeItem === "function") {
+        ss.removeItem(key);
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  function isOAuthCallbackReturn() {
+    try {
+      const sp = new URLSearchParams(window.location.search || "");
+      return (
+        sp.has("ig_connected") ||
+        sp.has("ig_login") ||
+        sp.has("ig_error") ||
+        sp.has("ig_auth_error") ||
+        sp.has("yt_connected") ||
+        sp.has("yt_error")
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function setOAuthInProgress(active) {
+    if (active) safeSessionSet(OAUTH_IN_PROGRESS_KEY, "1");
+    else safeSessionRemove(OAUTH_IN_PROGRESS_KEY);
+  }
+
+  function isOAuthInProgress() {
+    return safeSessionGet(OAUTH_IN_PROGRESS_KEY) === "1";
+  }
+
+  function clearUserLocalStorageKeys() {
+    for (const k of USER_SESSION_STORAGE_KEYS) {
+      safeStorageRemove(k);
+    }
+  }
+
+  async function clearUserClientCaches() {
+    try {
+      if (window.MehfilPWA && typeof window.MehfilPWA.clearRuntimeCache === "function") {
+        await window.MehfilPWA.clearRuntimeCache();
+      } else if (typeof window !== "undefined" && window.caches && typeof window.caches.keys === "function") {
+        const keys = await window.caches.keys();
+        await Promise.all(keys.map((k) => window.caches.delete(k)));
+      }
+    } catch {}
+    try {
+      if (typeof window !== "undefined" && window.indexedDB && typeof window.indexedDB.deleteDatabase === "function") {
+        window.indexedDB.deleteDatabase("mehfilInstaPostDraft_v1");
+      }
+    } catch {}
+  }
+
+  function clearComposerUi() {
+    try {
+      if (window.MehfilAudioBus && typeof window.MehfilAudioBus.stopAll === "function") {
+        window.MehfilAudioBus.stopAll("fresh_start");
+      }
+    } catch {}
+    window.__mehfilActiveAudio = null;
+    ["audioPlayer", "mainVerseAudioPlayer"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) {
+        try { el.pause(); } catch {}
+        el.removeAttribute("src");
+        try { el.load(); } catch {}
+      }
+    });
+    const rawEl = document.getElementById("rawInput");
+    if (rawEl) rawEl.value = "";
+    const introEl = document.getElementById("introStoryInput");
+    if (introEl) introEl.value = "";
+    ["quickSampleBar", "statusMessage", "ownerSpokenInspector"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.classList.add("hidden");
+        if (id === "ownerSpokenInspector") el.removeAttribute("open");
+      }
+    });
+  }
+
+  function performFreshStartReset({ clearComposer = true, callLogout = true } = {}) {
+    _skipDraftSave = Boolean(clearComposer);
+    clearUserLocalStorageKeys();
+    const cacheTask = clearUserClientCaches();
+    if (clearComposer) {
+      clearComposerUi();
+    }
+    let logoutTask = Promise.resolve(true);
+    if (callLogout && typeof fetch === "function") {
+      logoutTask = fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+      })
+        .then(() => true)
+        .catch(() => false);
+    }
+    const combined = Promise.allSettled([logoutTask, cacheTask]);
+    window.__mehfilPendingLogoutPromise = combined;
+    return combined;
+  }
+
+  function markEdited() {
+    _skipDraftSave = false;
+  }
+
+  function shouldSkipDraftSave() {
+    return _skipDraftSave;
+  }
+
+  const hasSS = canUseSessionStorage();
+  const prevTabAlive = hasSS ? safeSessionGet(TAB_ALIVE_KEY) === "1" : true;
+  const prevOauthPending = hasSS ? isOAuthInProgress() : false;
+  const oauthReturn = isOAuthCallbackReturn();
+
+  if (hasSS) {
+    safeSessionSet(TAB_ALIVE_KEY, "1");
+    if (prevOauthPending || oauthReturn) {
+      safeSessionRemove(OAUTH_IN_PROGRESS_KEY);
+    }
+  }
+
+  const isFreshTabStart = Boolean(hasSS && !prevTabAlive && !prevOauthPending && !oauthReturn);
+  window.__mehfilFreshTabStart = isFreshTabStart;
+  if (isFreshTabStart) {
+    performFreshStartReset({ clearComposer: false, callLogout: true });
+  }
+
+  return {
+    USER_SESSION_STORAGE_KEYS,
+    isFreshTabStart,
+    setOAuthInProgress,
+    isOAuthInProgress,
+    clearUserLocalStorageKeys,
+    clearUserClientCaches,
+    clearComposerUi,
+    performFreshStartReset,
+    markEdited,
+    shouldSkipDraftSave,
+  };
+})();
+window.MehfilTabSession = MehfilTabSession;
+
 // Global UI & Config Options
 
 const SOUNDSCAPES = [
@@ -1195,15 +1415,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Raw Input keystroke listeners (silent localStorage auto-recovery)
   rawInput.addEventListener("input", () => {
+    window.MehfilTabSession?.markEdited?.();
     saveRawScriptDraft(rawInput.value);
     onRawScriptChanged(rawInput.value);
   });
 
-  // Global shortcuts + stop active audio cleanly on tab close / hide
+  // Global shortcuts + stop active audio cleanly on tab close / hide (Option 1: keep reload signed in)
   window.addEventListener("beforeunload", () => {
     if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
   });
-  window.addEventListener("pagehide", () => {
+  window.addEventListener("pagehide", (ev) => {
+    if (ev && ev.persisted) return;
+    if (window.MehfilTabSession?.isOAuthInProgress?.()) return;
     if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
   });
   document.addEventListener("visibilitychange", () => {
@@ -1275,16 +1498,21 @@ document.addEventListener("DOMContentLoaded", () => {
   } catch (e) {}
 
   if (!appliedSamplePreset) {
-    let savedRawScript = null;
-    try {
-      savedRawScript = safeStorageGet("mehfil_raw_script");
-    } catch (e) {}
-    if (savedRawScript !== null && savedRawScript.trim()) {
-      rawInput.value = savedRawScript;
-      saveRawScriptDraft(savedRawScript);
-      onRawScriptChanged(savedRawScript);
+    if (window.__mehfilFreshTabStart) {
+      window.MehfilTabSession?.clearComposerUi?.();
+      onRawScriptChanged("");
     } else {
-      loadSample('dard');
+      let savedRawScript = null;
+      try {
+        savedRawScript = safeStorageGet("mehfil_raw_script");
+      } catch (e) {}
+      if (savedRawScript !== null && savedRawScript.trim()) {
+        rawInput.value = savedRawScript;
+        saveRawScriptDraft(savedRawScript);
+        onRawScriptChanged(savedRawScript);
+      } else {
+        loadSample('dard');
+      }
     }
   }
   initUiLanguage();
@@ -6844,7 +7072,7 @@ function syncEngineModeUI() {
       // State 4: Anonymous visitor
       _setUnlockVisible(unlockBanner, true);
       if (unlockText) {
-        unlockText.textContent = "Free Edge-TTS active. Sign in with Google & add your own Chirp 3: HD / Azure key to unlock Studio AI Auto.";
+        unlockText.textContent = "Free Edge-TTS active. Sign In & add your own Chirp 3: HD / Azure key to unlock Studio AI Auto.";
       }
       _setUnlockVisible(unlockSignInBtn, googleOn);
       _setUnlockVisible(unlockByokBtn, false);
@@ -6884,6 +7112,9 @@ window.setEngineMode = setEngineMode;
 async function loadStudioVoicesCatalog({ preserveChoice = true } = {}) {
   const reqSeq = ++_studioCatalogFetchSeq;
   try {
+    if (window.__mehfilPendingLogoutPromise) {
+      try { await window.__mehfilPendingLogoutPromise; } catch {}
+    }
     const res = await fetch("/api/studio/voices", { credentials: "same-origin", cache: "no-store" });
     if (reqSeq !== _studioCatalogFetchSeq) return;
     if (!res.ok) {

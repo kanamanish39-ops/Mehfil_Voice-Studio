@@ -56,7 +56,7 @@ _log = logging.getLogger("mehfil.instagram_service")
 
 SESSION_COOKIE_NAME = "mehfil_session"
 OAUTH_STATE_COOKIE_NAME = "mehfil_ig_oauth_state"
-SESSION_TTL_SECONDS = 30 * 86400
+SESSION_TTL_SECONDS = 24 * 3600  # 24h token cap; browser cookie is ephemeral (no Max-Age/Expires)
 REFRESH_THRESHOLD_SECONDS = 10 * 86400
 
 PERSONAL_ACCOUNT_HINT = (

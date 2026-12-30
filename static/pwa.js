@@ -294,6 +294,7 @@
 
   function preserveDraft() {
     try {
+      if (window.MehfilTabSession?.shouldSkipDraftSave?.()) return;
       const raw = $("rawInput");
       if (!raw) return;
       const val = String(raw.value || "");

@@ -483,6 +483,7 @@ class TestThreeStageTTSWorkflow(unittest.TestCase):
             stack.enter_context(p1)
             stack.enter_context(p2)
             stack.enter_context(patch("backend.services.r2_storage.is_r2_configured", return_value=False))
+            stack.enter_context(patch("backend.services.supabase_service.is_supabase_configured", return_value=False))
             stack.enter_context(patch("backend.services.owner_settings_vault.get_runtime_tts_config", return_value={"google_api_key": "test-gkey"}))
             stack.enter_context(patch("backend.quota_guard.can_spend", return_value=True))
             rec_usage = stack.enter_context(patch("backend.quota_guard.record_usage"))

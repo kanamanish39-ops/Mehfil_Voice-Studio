@@ -1345,6 +1345,7 @@ async def api_auth_google_signin(request: Request):
         {
             "success": True,
             "authenticated": True,
+            "provider": "google",
             "isOwner": is_owner,
             "is_owner": is_owner,
             "auth_source": "google",
@@ -1354,6 +1355,9 @@ async def api_auth_google_signin(request: Request):
         },
         headers=NO_STORE_HEADERS,
     )
+    from backend.services.auth_guard import clear_social_auth_cookies
+
+    clear_social_auth_cookies(resp, request, include_youtube=True)
     set_user_session_cookie(resp, request, sess_token)
     return resp
 

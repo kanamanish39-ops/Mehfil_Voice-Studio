@@ -380,6 +380,31 @@ def resolve_studio_creator_session(
     return None
 
 
+def clear_social_auth_cookies(
+    response: Any,
+    request: Request,
+    *,
+    include_youtube: bool = True,
+) -> None:
+    """Deletes Instagram/Facebook (and optionally YouTube) session & OAuth state cookies with matching flags."""
+    from backend.services.facebook_service import FB_CONN_COOKIE
+    from backend.services.instagram_service import OAUTH_STATE_COOKIE_NAME, SESSION_COOKIE_NAME
+    from backend.services.youtube_service import YT_STATE_COOKIE_NAME, YT_TOKEN_COOKIE_NAME
+
+    secure_flag = is_https_request(request)
+    names = [SESSION_COOKIE_NAME, OAUTH_STATE_COOKIE_NAME, FB_CONN_COOKIE]
+    if include_youtube:
+        names.extend([YT_TOKEN_COOKIE_NAME, YT_STATE_COOKIE_NAME])
+    for ck in names:
+        response.delete_cookie(
+            ck,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=secure_flag,
+        )
+
+
 def is_owner_request(request: Request, session: Optional[Dict[str, Any]] = None) -> bool:
     """
     Recomputes verified owner status across Instagram (`OWNER_ALLOWED_INSTAGRAM_IDS`)

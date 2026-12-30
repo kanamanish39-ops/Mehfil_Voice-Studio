@@ -41,7 +41,7 @@ from backend.services.auth_guard import (
 )
 
 USER_SESSION_COOKIE_NAME = "mehfil_user_session"
-USER_SESSION_TTL_SEC = 14 * 24 * 3600  # 14 days
+USER_SESSION_TTL_SEC = 24 * 3600  # 24h token-level cap; browser cookie itself is session-scoped (no Max-Age/Expires)
 GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 GOOGLE_ISSUERS = frozenset({"https://accounts.google.com", "accounts.google.com"})
 
@@ -369,7 +369,6 @@ def set_user_session_cookie(response: Any, request: Request, token: str) -> None
     response.set_cookie(
         key=USER_SESSION_COOKIE_NAME,
         value=token,
-        max_age=USER_SESSION_TTL_SEC,
         path="/",
         httponly=True,
         samesite="lax",
@@ -476,3 +475,29 @@ def require_csrf_same_origin(request: Request) -> None:
             detail="Forbidden: missing required X-Requested-With header.",
             headers=NO_STORE_HEADERS,
         )
+
+
+def require_logout_csrf_same_origin(request: Request) -> None:
+    """
+    CSRF defense for `POST /api/auth/logout` that works identically for `fetch`,
+    `fetch(..., { keepalive: true })`, and same-origin browser `navigator.sendBeacon`:
+      1) Enforces `assert_same_origin(request)` (`Sec-Fetch-Site`, `Origin`, `Referer`).
+      2) Requires either `X-Requested-With: XMLHttpRequest` OR browser `Sec-Fetch-Site: same-origin`
+         (a Forbidden Header attackers cannot spoof cross-site).
+    """
+    from backend.services.auth_guard import assert_same_origin
+
+    method = (request.method or "GET").upper()
+    if method in ("GET", "HEAD", "OPTIONS"):
+        return
+
+    assert_same_origin(request)
+    xrw = (request.headers.get("x-requested-with") or "").strip().lower()
+    sec_fetch = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if xrw == "xmlhttprequest" or sec_fetch == "same-origin":
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="Forbidden: missing required X-Requested-With or same-origin Sec-Fetch-Site header.",
+        headers=NO_STORE_HEADERS,
+    )

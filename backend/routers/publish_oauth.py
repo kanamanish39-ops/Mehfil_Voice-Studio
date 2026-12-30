@@ -377,18 +377,38 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
 
     google_client_id = get_google_client_id()
 
+    if actor.is_authenticated and actor.auth_source == "google":
+        active_provider = "google"
+        effective_ig_uname = ""
+        effective_creator = None
+    elif creator and (ig_uname or str(creator.get("auth_type") or "").lower() == "instagram"):
+        active_provider = "instagram"
+        effective_ig_uname = ig_uname
+        effective_creator = creator
+    elif creator and str(creator.get("auth_type") or "").lower() == "youtube":
+        active_provider = "youtube"
+        effective_ig_uname = ""
+        effective_creator = creator
+    else:
+        active_provider = "none"
+        effective_ig_uname = ig_uname
+        effective_creator = creator
+
     display_name = ""
-    if creator:
-        display_name = str(creator.get("full_name") or ig_uname or "")
+    if active_provider == "google":
+        display_name = str(actor.name or actor.email or "")
+    elif effective_creator:
+        display_name = str(effective_creator.get("full_name") or effective_ig_uname or "")
     if not display_name and actor.is_authenticated:
         display_name = str(actor.name or actor.email or "")
 
     return {
         "success": True,
         "authenticated": auth_authenticated,
+        "provider": active_provider,
         "isOwner": is_owner,
         "is_owner": is_owner,
-        "auth_source": actor.auth_source if actor.is_authenticated else ("instagram" if creator else "none"),
+        "auth_source": actor.auth_source if actor.is_authenticated else ("instagram" if effective_creator else "none"),
         "email": actor.email if actor.auth_source == "google" else "",
         "name": actor.name or display_name,
         "picture": actor.picture if actor.auth_source == "google" else "",
@@ -396,10 +416,10 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
         "byok": byok_status,
         "google_signin_enabled": bool(google_client_id),
         "google_client_id": google_client_id,
-        "instagram_username": ig_uname,
+        "instagram_username": effective_ig_uname,
         "canUseKavya": bool(can_use_kavya),
         "displayName": display_name,
-        "user": creator,
+        "user": effective_creator,
         "daily_usage": daily_usage,
         "youtube": yt_status,
         "saas": {
@@ -447,23 +467,24 @@ async def api_instagram_status(request: Request):
     }
 
 
-def _clear_all_auth_cookies(resp: Response) -> None:
-    from backend.services.facebook_service import FB_CONN_COOKIE
-    from backend.services.instagram_service import OAUTH_STATE_COOKIE_NAME, SESSION_COOKIE_NAME
-    from backend.services.youtube_service import YT_STATE_COOKIE_NAME, YT_TOKEN_COOKIE_NAME
-    for ck in (SESSION_COOKIE_NAME, OAUTH_STATE_COOKIE_NAME, YT_TOKEN_COOKIE_NAME, YT_STATE_COOKIE_NAME, FB_CONN_COOKIE):
-        resp.delete_cookie(ck, path="/")
+def _clear_all_auth_cookies(resp: Response, request: Request) -> None:
+    from backend.services.auth_guard import clear_social_auth_cookies
+
+    clear_social_auth_cookies(resp, request, include_youtube=True)
 
 
 @router.post("/api/auth/logout")
 async def api_auth_logout(request: Request):
     from fastapi.responses import JSONResponse
     from backend.services.auth_guard import NO_STORE_HEADERS
-    from backend.services.user_auth import clear_user_session_cookie, require_csrf_same_origin
+    from backend.services.user_auth import clear_user_session_cookie, require_logout_csrf_same_origin
 
-    require_csrf_same_origin(request)
-    resp = JSONResponse({"success": True, "authenticated": False}, headers=NO_STORE_HEADERS)
-    _clear_all_auth_cookies(resp)
+    require_logout_csrf_same_origin(request)
+    resp = JSONResponse(
+        {"ok": True, "success": True, "signed_out": True, "authenticated": False},
+        headers=NO_STORE_HEADERS,
+    )
+    _clear_all_auth_cookies(resp, request)
     clear_user_session_cookie(resp, request)
     return resp
 
@@ -475,7 +496,7 @@ async def api_auth_delete_account(request: Request):
     youtube_connections rows + Cloudflare R2 `users/<opaque_user_hash>/` assets, and clears cookies.
     """
     from fastapi.responses import JSONResponse
-    from backend.services.auth_guard import NO_STORE_HEADERS, require_auth
+    from backend.services.auth_guard import NO_STORE_HEADERS, resolve_studio_creator_session
     from backend.services.rate_limit import check_ip_user_rate_limit
     from backend.services.supabase_service import delete_creator_by_profile_id
     from backend.services.youtube_service import (
@@ -485,7 +506,6 @@ async def api_auth_delete_account(request: Request):
     )
 
     assert_same_origin(request)
-    from backend.services.auth_guard import resolve_studio_creator_session
 
     creator = await asyncio.to_thread(
         resolve_studio_creator_session,
@@ -520,12 +540,15 @@ async def api_auth_delete_account(request: Request):
     if yt_conn or yt_pid:
         await asyncio.to_thread(disconnect_youtube_connection, yt_conn, profile_id=yt_pid)
 
+    from backend.services.user_auth import clear_user_session_cookie
+
     del_res = await asyncio.to_thread(delete_creator_by_profile_id, pid)
     resp = JSONResponse(
         {"success": True, "authenticated": False, **del_res},
         headers=NO_STORE_HEADERS,
     )
-    _clear_all_auth_cookies(resp)
+    _clear_all_auth_cookies(resp, request)
+    clear_user_session_cookie(resp, request)
     return resp
 
 
@@ -720,11 +743,19 @@ async def api_instagram_callback(
             )
         else:
             resp = RedirectResponse(url=success_url, status_code=302)
-        resp.delete_cookie(OAUTH_STATE_COOKIE_NAME, path="/")
+        from backend.services.user_auth import clear_user_session_cookie
+
+        clear_user_session_cookie(resp, request)
+        resp.delete_cookie(
+            OAUTH_STATE_COOKIE_NAME,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=_is_https_request(request),
+        )
         resp.set_cookie(
             key=SESSION_COOKIE_NAME,
             value=res["session_token"],
-            max_age=SESSION_TTL_SECONDS,
             httponly=True,
             samesite="lax",
             secure=_is_https_request(request),
@@ -734,7 +765,6 @@ async def api_instagram_callback(
             resp.set_cookie(
                 key=FB_CONN_COOKIE,
                 value=res["fb_cookie_value"],
-                max_age=SESSION_TTL_SECONDS,
                 httponly=True,
                 samesite="lax",
                 secure=_is_https_request(request),
@@ -1403,11 +1433,16 @@ async def api_youtube_callback(
             )
         else:
             resp = RedirectResponse(url=success_url, status_code=302)
-        resp.delete_cookie(YT_STATE_COOKIE_NAME, path="/")
+        resp.delete_cookie(
+            YT_STATE_COOKIE_NAME,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=_is_https_request(request),
+        )
         resp.set_cookie(
             key=YT_TOKEN_COOKIE_NAME,
             value=res["sealed_cookie"],
-            max_age=YT_COOKIE_TTL_SECONDS,
             httponly=True,
             samesite="lax",
             secure=_is_https_request(request),
@@ -1477,8 +1512,14 @@ async def api_youtube_disconnect(request: Request):
         profile_id=(creator or {}).get("profile_id"),
     )
     resp = JSONResponse({"success": True, "connected": False}, headers=NO_STORE_HEADERS)
-    resp.delete_cookie(YT_TOKEN_COOKIE_NAME, path="/")
-    resp.delete_cookie(YT_STATE_COOKIE_NAME, path="/")
+    for ck in (YT_TOKEN_COOKIE_NAME, YT_STATE_COOKIE_NAME):
+        resp.delete_cookie(
+            ck,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=_is_https_request(request),
+        )
     return resp
 
 
@@ -1573,7 +1614,6 @@ async def api_youtube_publish(request: Request):
             resp.set_cookie(
                 key=YT_TOKEN_COOKIE_NAME,
                 value=seal_youtube_connection(updated_conn),
-                max_age=YT_COOKIE_TTL_SECONDS,
                 httponly=True,
                 samesite="lax",
                 secure=_is_https_request(request),

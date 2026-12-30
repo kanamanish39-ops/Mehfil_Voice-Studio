@@ -4222,6 +4222,7 @@ header [hidden],
   }
   .mehfil-primary-nav .nav-tab-btn,
   .user-account-bar button,
+  #authChooserDialog button,
   #byokVaultDialog button,
   #byokVaultDialog input,
   #byokVaultDialog select,
@@ -4339,7 +4340,81 @@ header [hidden],
   flex-shrink: 0;
 }
 
+.auth-chooser-dialog[open] {
+  display: block;
+}
+
+.auth-chooser-dialog::backdrop,
+#authChooserDialog::backdrop {
+  background: rgba(15, 10, 6, 0.62);
+  backdrop-filter: blur(4px);
+}
+
+.auth-chooser-option {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.45rem;
+}
+
+#authChooserDialog .google-signin-wrap {
+  width: 100%;
+  justify-content: center;
+  min-height: 44px;
+}
+
+.auth-provider-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  min-height: 44px;
+  padding: 0.65rem 1rem;
+  border-radius: 0.8rem;
+  border: 1px solid var(--border-control);
+  background: var(--surface-control);
+  color: var(--studio-text);
+  font-family: var(--font-ui);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+.auth-provider-btn:hover:not(:disabled) {
+  background: var(--surface-hover-tint);
+  border-color: var(--accent-solid);
+}
+
+.auth-provider-btn:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 2px;
+}
+
+.auth-provider-btn--instagram {
+  border-color: var(--accent-tint-border);
+  background: var(--accent-tint-bg);
+  color: var(--accent-tint-text);
+}
+
+.auth-chooser-status {
+  border: 1px solid var(--border-control);
+  background: var(--studio-well);
+  color: var(--studio-text);
+}
+
+.auth-chooser-status.is-error {
+  border-color: var(--danger-accent);
+  color: var(--danger-accent);
+}
+
+#authChooserDialog [hidden],
+#authChooserDialog .hidden {
+  display: none !important;
+}
+
 #byokVaultDialog,
+#authChooserDialog,
 #ownerPronTrainerDialog,
 #quickSampleBar,
 .stage-action-bar {
