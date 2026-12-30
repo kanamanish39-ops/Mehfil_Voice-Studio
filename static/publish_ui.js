@@ -802,10 +802,21 @@
       const handle = authState.user?.ig_username
         ? `@${authState.user.ig_username}`
         : (authState.name || authState.user?.full_name || authState.email || "Signed in");
-      if (subtitle) subtitle.textContent = authState.isOwner ? `${handle} · Owner Studio Access` : `Signed in as ${handle}`;
+      const hasSocial = Boolean(authState.user?.ig_username || authState.youtube?.connected);
+      if (subtitle) {
+        if (authState.isOwner) {
+          subtitle.textContent = hasSocial
+            ? `${handle} · Owner Studio Access`
+            : `${handle} · Owner Studio Access (connect Instagram/YouTube below to publish)`;
+        } else {
+          subtitle.textContent = hasSocial
+            ? `Signed in as ${handle}`
+            : `Signed in as ${handle} · Connect Instagram or YouTube below to publish`;
+        }
+      }
       if (signOutBtn) signOutBtn.classList.remove("hidden");
     } else {
-      if (subtitle) subtitle.textContent = "Sign in with Instagram to publish directly";
+      if (subtitle) subtitle.textContent = "Sign in with Instagram or Google to render & publish";
       if (signOutBtn) signOutBtn.classList.add("hidden");
     }
     _ensureGoogleGsiLoadedAndRendered();
@@ -815,7 +826,11 @@
     const igStatus = $("pubIgStatus");
     const igLink = $("pubIgConnectLink");
     const igChk = $("pubDestIg");
-    if (igStatus) igStatus.textContent = igConnected ? `@${authState.user.ig_username}` : "Not signed in";
+    if (igStatus) {
+      igStatus.textContent = igConnected
+        ? `@${authState.user.ig_username}`
+        : (authState.authenticated ? "Not connected" : "Not signed in");
+    }
     if (igLink) igLink.classList.toggle("hidden", igConnected);
     if (igChk) {
       igChk.disabled = !igConnected;
@@ -866,9 +881,9 @@
       } else if (waReady) {
         waStatus.textContent = `Saves to ${waWebhookPath} (add WEBSITE_WEBHOOK_SECRET on Vercel)`;
       } else if (authState.authenticated) {
-        waStatus.textContent = "Owner Instagram account required";
+        waStatus.textContent = "Studio Owner sign-in required";
       } else {
-        waStatus.textContent = "Sign in with owner Instagram to unlock";
+        waStatus.textContent = "Sign in as Studio Owner to unlock";
       }
     }
 
@@ -1023,6 +1038,7 @@
     }
     return null;
   }
+  window.refreshAuthStatus = refreshAuthStatus;
 
   async function loadSeoLearningProfile() {
     try {

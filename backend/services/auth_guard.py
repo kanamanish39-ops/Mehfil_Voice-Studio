@@ -319,7 +319,7 @@ def require_auth(
     return sess
 
 
-def _google_owner_creator_dict(g_sess: Dict[str, Any]) -> Dict[str, Any]:
+def creator_dict_from_google_session(g_sess: Dict[str, Any], *, is_owner: bool) -> Dict[str, Any]:
     uid = str(g_sess.get("uid") or "").strip()
     profile_id = uid if uid.startswith("google:") else f"google:{uid}"
     return {
@@ -328,10 +328,10 @@ def _google_owner_creator_dict(g_sess: Dict[str, Any]) -> Dict[str, Any]:
         "userId": profile_id,
         "ig_user_id": "",
         "ig_username": "",
-        "full_name": str(g_sess.get("name") or g_sess.get("email") or "Mehfil Owner"),
+        "full_name": str(g_sess.get("name") or g_sess.get("email") or "Mehfil Member"),
         "avatar_url": str(g_sess.get("picture") or ""),
         "account_type": "GOOGLE",
-        "free_tier": False,
+        "free_tier": not bool(is_owner),
         "ig_connected": False,
         "yt_connected": False,
         "verified": True,
@@ -340,9 +340,44 @@ def _google_owner_creator_dict(g_sess: Dict[str, Any]) -> Dict[str, Any]:
         "email": str(g_sess.get("email") or ""),
         "name": str(g_sess.get("name") or ""),
         "picture": str(g_sess.get("picture") or ""),
-        "isOwner": True,
-        "is_owner": True,
+        "isOwner": bool(is_owner),
+        "is_owner": bool(is_owner),
     }
+
+
+def _google_owner_creator_dict(g_sess: Dict[str, Any]) -> Dict[str, Any]:
+    return creator_dict_from_google_session(g_sess, is_owner=True)
+
+
+def resolve_studio_creator_session(
+    request: Request,
+    *,
+    allow_yt_session: bool = True,
+    allow_google_session: bool = True,
+    allow_local_fallback: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """
+    Resolves an authenticated creator dict across Instagram/YouTube OAuth cookies,
+    verified Google Sign-In (`mehfil_user_session`), and optional unauthenticated local fallback.
+    """
+    sess = get_session(request, allow_yt_session=allow_yt_session, allow_local_fallback=False)
+    if sess and not sess.get("is_local_fallback"):
+        return sess
+
+    if allow_google_session:
+        try:
+            from backend.services.user_auth import build_actor_context, verify_google_session_cookie
+
+            g_sess = verify_google_session_cookie(request)
+            if g_sess is not None:
+                actor = build_actor_context(request, ig_session=None)
+                return creator_dict_from_google_session(g_sess, is_owner=actor.is_owner)
+        except Exception:
+            pass
+
+    if allow_local_fallback and not is_production_auth_enforced():
+        return get_session(request, allow_yt_session=allow_yt_session, allow_local_fallback=True)
+    return None
 
 
 def is_owner_request(request: Request, session: Optional[Dict[str, Any]] = None) -> bool:

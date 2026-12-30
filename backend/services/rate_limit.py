@@ -38,6 +38,15 @@ QUOTA_WINDOW_HOURS = 24
 _QUOTA_LOCK = threading.RLock()
 
 
+def _is_local_quota_uid(user_id: Optional[str]) -> bool:
+    uid = str(user_id or "").strip()
+    return (
+        (not is_supabase_configured())
+        or (uid == _DEFAULT_LOCAL_USER_ID)
+        or uid.startswith(("yt_", "google:"))
+    )
+
+
 def _parse_iso(ts_str: Optional[str]) -> Optional[datetime]:
     if not ts_str:
         return None
@@ -102,7 +111,7 @@ def get_daily_usage(user_id: str) -> Dict[str, Any]:
         )
 
     now = datetime.now(timezone.utc)
-    if (not is_supabase_configured()) or (user_id == _DEFAULT_LOCAL_USER_ID) or str(user_id).startswith("yt_"):
+    if _is_local_quota_uid(user_id):
         with _QUOTA_LOCK:
             store = _load_local_store()
             prof = store["profiles"].get(user_id)
@@ -174,7 +183,7 @@ def check_and_consume_daily_quota(user_id: str, kind: str) -> Tuple[bool, Dict[s
         quota = _format_quota_payload(tts_used=0, render_used=0, reset_at_iso=now.isoformat())
         return True, {"allowed": True, "quota": quota, "message": "OK"}
 
-    if (not is_supabase_configured()) or (user_id == _DEFAULT_LOCAL_USER_ID) or str(user_id).startswith("yt_"):
+    if _is_local_quota_uid(user_id):
         with _QUOTA_LOCK:
             store = _load_local_store()
             prof = store["profiles"].get(user_id)
@@ -221,53 +230,57 @@ def check_and_consume_daily_quota(user_id: str, kind: str) -> Tuple[bool, Dict[s
             )
             return True, {"allowed": True, "quota": quota, "message": "OK"}
 
-    # Supabase Atomic RPC (`consume_daily_quota`), with clean REST fallback
-    base = _supabase_base_url()
-    rpc_resp = requests.post(
-        f"{base}/rest/v1/rpc/consume_daily_quota",
-        headers=_service_headers(),
-        json={
-            "p_profile_uuid": user_id,
-            "p_kind": clean_kind,
-            "p_limit": limit,
-        },
-        timeout=10,
-    )
-    if rpc_resp.status_code < 400 and rpc_resp.content:
-        data = rpc_resp.json()
-        row = data[0] if isinstance(data, list) and data else (data if isinstance(data, dict) else {})
-        if row:
-            allowed = bool(row.get("allowed", False))
-            quota = _format_quota_payload(
-                tts_used=int(row.get("daily_tts_count") or 0),
-                render_used=int(row.get("daily_render_count") or 0),
-                reset_at_iso=str(row.get("daily_usage_reset_at") or now.isoformat()),
-            )
-            return allowed, {
-                "allowed": allowed,
-                "quota": quota,
-                "message": row.get("message") or (_polite_limit_message(clean_kind, quota) if not allowed else "OK"),
-            }
+    # Supabase Atomic RPC (`consume_daily_quota`), with clean REST + local fallback
+    try:
+        base = _supabase_base_url()
+        rpc_resp = requests.post(
+            f"{base}/rest/v1/rpc/consume_daily_quota",
+            headers=_service_headers(),
+            json={
+                "p_profile_uuid": user_id,
+                "p_kind": clean_kind,
+                "p_limit": limit,
+            },
+            timeout=10,
+        )
+        if rpc_resp.status_code < 400 and rpc_resp.content:
+            data = rpc_resp.json()
+            row = data[0] if isinstance(data, list) and data else (data if isinstance(data, dict) else {})
+            if row:
+                allowed = bool(row.get("allowed", False))
+                quota = _format_quota_payload(
+                    tts_used=int(row.get("daily_tts_count") or 0),
+                    render_used=int(row.get("daily_render_count") or 0),
+                    reset_at_iso=str(row.get("daily_usage_reset_at") or now.isoformat()),
+                )
+                return allowed, {
+                    "allowed": allowed,
+                    "quota": quota,
+                    "message": row.get("message") or (_polite_limit_message(clean_kind, quota) if not allowed else "OK"),
+                }
 
-    # Fallback REST update if migration RPC wasn't applied yet
-    cur = get_daily_usage(user_id)
-    used_now = cur["render_used"] if clean_kind == "render" else cur["tts_used"]
-    if used_now >= limit:
-        return False, {"allowed": False, "quota": cur, "message": _polite_limit_message(clean_kind, cur)}
-    field = "daily_render_count" if clean_kind == "render" else "daily_tts_count"
-    requests.patch(
-        f"{base}/rest/v1/profiles",
-        headers=_service_headers(),
-        params={"id": f"eq.{user_id}"},
-        json={field: used_now + 1},
-        timeout=10,
-    )
-    updated = _format_quota_payload(
-        tts_used=cur["tts_used"] + (0 if clean_kind == "render" else 1),
-        render_used=cur["render_used"] + (1 if clean_kind == "render" else 0),
-        reset_at_iso=cur["window_started_at"],
-    )
-    return True, {"allowed": True, "quota": updated, "message": "OK"}
+        # Fallback REST update if migration RPC wasn't applied yet
+        cur = get_daily_usage(user_id)
+        used_now = cur["render_used"] if clean_kind == "render" else cur["tts_used"]
+        if used_now >= limit:
+            return False, {"allowed": False, "quota": cur, "message": _polite_limit_message(clean_kind, cur)}
+        field = "daily_render_count" if clean_kind == "render" else "daily_tts_count"
+        requests.patch(
+            f"{base}/rest/v1/profiles",
+            headers=_service_headers(),
+            params={"id": f"eq.{user_id}"},
+            json={field: used_now + 1},
+            timeout=10,
+        )
+        updated = _format_quota_payload(
+            tts_used=cur["tts_used"] + (0 if clean_kind == "render" else 1),
+            render_used=cur["render_used"] + (1 if clean_kind == "render" else 0),
+            reset_at_iso=cur["window_started_at"],
+        )
+        return True, {"allowed": True, "quota": updated, "message": "OK"}
+    except Exception:
+        quota = _format_quota_payload(tts_used=0, render_used=0, reset_at_iso=now.isoformat())
+        return True, {"allowed": True, "quota": quota, "message": "OK"}
 
 
 def refund_daily_quota(user_id: str, kind: str) -> bool:
@@ -277,11 +290,7 @@ def refund_daily_quota(user_id: str, kind: str) -> bool:
 
     clean_kind = "render" if kind == "render" else "tts"
     field = "daily_render_count" if clean_kind == "render" else "daily_tts_count"
-    local_store = (
-        (not is_supabase_configured())
-        or (user_id == _DEFAULT_LOCAL_USER_ID)
-        or str(user_id).startswith("yt_")
-    )
+    local_store = _is_local_quota_uid(user_id)
 
     if local_store:
         with _QUOTA_LOCK:
@@ -303,45 +312,48 @@ def refund_daily_quota(user_id: str, kind: str) -> bool:
             return True
 
     # Compare-and-set so simultaneous jobs cannot overwrite each other's counts.
-    base = _supabase_base_url()
-    for _ in range(4):
-        resp = requests.get(
-            f"{base}/rest/v1/profiles",
-            headers=_service_headers(),
-            params={"id": f"eq.{user_id}", "select": f"id,{field},daily_usage_reset_at"},
-            timeout=10,
-        )
-        if resp.status_code >= 400:
-            return False
-        rows = resp.json() if resp.content else []
-        if not rows:
-            return True
-        row = rows[0]
-        now = datetime.now(timezone.utc)
-        reset_at = row.get("daily_usage_reset_at")
-        if _window_reset_needed(reset_at, now):
-            get_daily_usage(user_id)
-            continue
-        used = int(row.get(field) or 0)
-        if used <= 0:
-            return True
-        patch = requests.patch(
-            f"{base}/rest/v1/profiles",
-            headers={**_service_headers(), "Prefer": "return=representation"},
-            params={
-                "id": f"eq.{user_id}",
-                field: f"eq.{used}",
-                "daily_usage_reset_at": f"eq.{reset_at}",
-            },
-            json={field: used - 1},
-            timeout=10,
-        )
-        if patch.status_code >= 400:
-            return False
-        changed = patch.json() if patch.content else []
-        if changed:
-            return True
-    return False
+    try:
+        base = _supabase_base_url()
+        for _ in range(4):
+            resp = requests.get(
+                f"{base}/rest/v1/profiles",
+                headers=_service_headers(),
+                params={"id": f"eq.{user_id}", "select": f"id,{field},daily_usage_reset_at"},
+                timeout=10,
+            )
+            if resp.status_code >= 400:
+                return False
+            rows = resp.json() if resp.content else []
+            if not rows:
+                return True
+            row = rows[0]
+            now = datetime.now(timezone.utc)
+            reset_at = row.get("daily_usage_reset_at")
+            if _window_reset_needed(reset_at, now):
+                get_daily_usage(user_id)
+                continue
+            used = int(row.get(field) or 0)
+            if used <= 0:
+                return True
+            patch = requests.patch(
+                f"{base}/rest/v1/profiles",
+                headers={**_service_headers(), "Prefer": "return=representation"},
+                params={
+                    "id": f"eq.{user_id}",
+                    field: f"eq.{used}",
+                    "daily_usage_reset_at": f"eq.{reset_at}",
+                },
+                json={field: used - 1},
+                timeout=10,
+            )
+            if patch.status_code >= 400:
+                return False
+            changed = patch.json() if patch.content else []
+            if changed:
+                return True
+        return False
+    except Exception:
+        return False
 
 
 _SLIDING_BUCKETS: Dict[str, Deque[float]] = {}

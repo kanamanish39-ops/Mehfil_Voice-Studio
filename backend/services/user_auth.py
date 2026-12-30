@@ -116,12 +116,12 @@ def _get_session_secret(*, require_strict: bool) -> Optional[str]:
 
 
 def parse_owner_emails() -> Set[str]:
-    raw = (os.environ.get("OWNER_EMAILS") or "").strip()
+    raw = (os.environ.get("OWNER_EMAILS") or "").strip().strip("\"'")
     out: Set[str] = set()
     if not raw:
         return out
     for part in re.split(r"[,;\s]+", raw):
-        clean = part.strip().lower()
+        clean = part.strip().strip("\"'").lower()
         if clean and "@" in clean:
             out.add(clean)
     return out

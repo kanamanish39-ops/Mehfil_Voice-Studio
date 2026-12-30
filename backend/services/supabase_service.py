@@ -115,6 +115,23 @@ def _profile_uuid_for_ig_user(ig_user_id: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"https://mehfilvoicestudio.com/ig/{ig_user_id.strip()}"))
 
 
+_UUID_STR_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+def _is_uuid_str(val: Optional[str]) -> bool:
+    return bool(_UUID_STR_RE.fullmatch(str(val or "").strip()))
+
+
+def _is_supabase_schema_or_uuid_error(status_code: int, body_text: str) -> bool:
+    if status_code < 400:
+        return False
+    low = str(body_text or "").lower()
+    return any(
+        tok in low
+        for tok in ("saved_scripts", "42p01", "pgrst205", "22p02", "23503", "invalid input syntax for type uuid")
+    )
+
+
 def _load_local_store() -> Dict[str, Any]:
     with _LOCAL_STORE_LOCK:
         if _LOCAL_STORE_PATH.exists():
@@ -538,6 +555,8 @@ def get_creator_profile(profile_id: str, *, include_secrets: bool = False) -> Op
             store = _load_local_store()
             row = store["profiles"].get(profile_id)
             prof = dict(row) if row else None
+    elif not _is_uuid_str(profile_id):
+        prof = None
     else:
         try:
             base = _supabase_base_url()
@@ -785,6 +804,14 @@ def delete_creator_by_profile_id(profile_id: str) -> Dict[str, Any]:
         )
         return {"deleted": True, "r2_deleted": r2_deleted}
 
+    if not _is_uuid_str(pid):
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            store["posts"] = [p for p in store.get("posts", []) if p.get("user_id") != pid]
+            store["scripts"] = [s for s in store.get("scripts", []) if s.get("user_id") != pid]
+            _save_local_store(store)
+        return {"deleted": True, "r2_deleted": r2_deleted}
+
     requests.delete(
         f"{base}/rest/v1/youtube_connections",
         headers=_service_headers(),
@@ -832,7 +859,7 @@ def save_post_record(
         "bucket": (bucket or "")[:48],
         "challenge_meta": challenge_meta or {},
     }
-    if not is_supabase_configured():
+    if not is_supabase_configured() or not _is_uuid_str(user_id):
         with _LOCAL_STORE_LOCK:
             store = _load_local_store()
             local_rec = {**record, "id": str(uuid.uuid4()), "created_at": _now_iso()}
@@ -856,6 +883,14 @@ def save_post_record(
             json=fallback_rec,
             timeout=10,
         )
+    if _is_supabase_schema_or_uuid_error(resp.status_code, resp.text):
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            local_rec = {**record, "id": str(uuid.uuid4()), "created_at": _now_iso()}
+            store["posts"].insert(0, local_rec)
+            store["posts"] = store["posts"][:100]
+            _save_local_store(store)
+            return local_rec
     if resp.status_code >= 400:
         raise RuntimeError(f"Failed saving post record: {redact_sensitive_text(resp.text[:250])}")
     rows = resp.json() or []
@@ -865,19 +900,23 @@ def save_post_record(
 def list_posts(user_id: str, limit: int = 20) -> List[Dict[str, Any]]:
     if not user_id:
         return []
-    if not is_supabase_configured():
+    if not is_supabase_configured() or not _is_uuid_str(user_id):
         with _LOCAL_STORE_LOCK:
             store = _load_local_store()
             return [p for p in store["posts"] if p.get("user_id") == user_id][:limit]
 
-    url = f"{_supabase_base_url()}/rest/v1/posts"
-    resp = requests.get(
-        url,
-        headers=_service_headers(),
-        params={"user_id": f"eq.{user_id}", "select": "*", "order": "created_at.desc", "limit": str(limit)},
-        timeout=10,
-    )
-    return resp.json() if resp.status_code == 200 and resp.content else []
+    try:
+        url = f"{_supabase_base_url()}/rest/v1/posts"
+        resp = requests.get(
+            url,
+            headers=_service_headers(),
+            params={"user_id": f"eq.{user_id}", "select": "*", "order": "created_at.desc", "limit": str(limit)},
+            timeout=10,
+        )
+        return resp.json() if resp.status_code == 200 and resp.content else []
+    except Exception as exc:
+        _log.warning("Supabase list_posts fallback (%s)", redact_sensitive_text(str(exc)))
+        return []
 
 
 def _resolve_owner_profile_ids(allowed_ig: set[str]) -> List[str]:
@@ -1033,7 +1072,7 @@ def save_script_record(
         "duration_sec": round(max(0.0, float(duration_sec or 0.0)), 2),
         "updated_at": now,
     }
-    if not is_supabase_configured():
+    if not is_supabase_configured() or not _is_uuid_str(user_id):
         with _LOCAL_STORE_LOCK:
             store = _load_local_store()
             scripts = store.setdefault("scripts", [])
@@ -1056,20 +1095,21 @@ def save_script_record(
         json=record,
         timeout=10,
     )
-    if resp.status_code >= 400:
-        # Graceful local hybrid fallback if table hasn't been migrated in Supabase SQL Editor yet
+    if _is_supabase_schema_or_uuid_error(resp.status_code, resp.text):
+        # Graceful local hybrid fallback if table hasn't been migrated or user_id is non-UUID (e.g. google:...)
         if "saved_scripts" in resp.text or "42P01" in resp.text or "PGRST205" in resp.text:
             _mark_degraded_persistence("saved_scripts_table_missing")
-            _log.warning("Supabase saved_scripts unavailable (%s); using local fallback.", resp.status_code)
-            with _LOCAL_STORE_LOCK:
-                store = _load_local_store()
-                scripts = store.setdefault("scripts", [])
-                record["created_at"] = now
-                scripts = [s for s in scripts if s.get("id") != sid]
-                scripts.insert(0, record)
-                store["scripts"] = scripts[:250]
-                _save_local_store(store)
-            return {**record, "storage": "local_fallback"}
+        _log.warning("Supabase saved_scripts unavailable (%s); using local fallback.", resp.status_code)
+        with _LOCAL_STORE_LOCK:
+            store = _load_local_store()
+            scripts = store.setdefault("scripts", [])
+            record["created_at"] = now
+            scripts = [s for s in scripts if s.get("id") != sid]
+            scripts.insert(0, record)
+            store["scripts"] = scripts[:250]
+            _save_local_store(store)
+        return {**record, "storage": "local_fallback"}
+    if resp.status_code >= 400:
         raise RuntimeError(f"Failed saving script record: {redact_sensitive_text(resp.text[:250])}")
     rows = resp.json() or []
     return rows[0] if rows else record
@@ -1119,7 +1159,7 @@ def list_saved_scripts(user_id: str, bucket: Optional[str] = None, limit: int = 
     if not user_id:
         return []
     clean_bucket = (bucket or "").strip()
-    if not is_supabase_configured():
+    if not is_supabase_configured() or not _is_uuid_str(user_id):
         with _LOCAL_STORE_LOCK:
             store = _load_local_store()
             rows = [s for s in store.get("scripts", []) if s.get("user_id") == user_id]
@@ -1140,9 +1180,14 @@ def list_saved_scripts(user_id: str, bucket: Optional[str] = None, limit: int = 
         params["bucket"] = f"eq.{clean_bucket}"
     else:
         params["bucket"] = f"not.in.({','.join(_INTERNAL_SCRIPT_BUCKETS)})"
-    resp = requests.get(url, headers=_service_headers(), params=params, timeout=10)
-    if resp.status_code >= 400 and ("saved_scripts" in resp.text or "42P01" in resp.text or "PGRST205" in resp.text):
-        _mark_degraded_persistence("saved_scripts_table_missing")
+    try:
+        resp = requests.get(url, headers=_service_headers(), params=params, timeout=10)
+    except Exception as exc:
+        _log.warning("Supabase list_saved_scripts fallback (%s)", redact_sensitive_text(str(exc)))
+        return []
+    if _is_supabase_schema_or_uuid_error(resp.status_code, resp.text):
+        if "saved_scripts" in resp.text or "42P01" in resp.text or "PGRST205" in resp.text:
+            _mark_degraded_persistence("saved_scripts_table_missing")
         _log.warning("Supabase list_saved_scripts fallback (%s); reading local store.", resp.status_code)
         with _LOCAL_STORE_LOCK:
             store = _load_local_store()

@@ -41,6 +41,7 @@ from backend.services.auth_guard import (
     parse_model_after_auth,
     require_auth,
     require_owner,
+    resolve_studio_creator_session,
     sanitize_redirect_path,
 )
 from backend.services.security_logger import redact_sensitive_text
@@ -51,21 +52,42 @@ router = APIRouter()
 
 
 async def _dep_require_studio_auth(request: Request) -> Dict[str, Any]:
-    """Enforce same-origin + authenticated creator (or local dev fallback) before handler execution."""
+    """Enforce same-origin + authenticated creator (IG/YT, Google Sign-In, or local dev fallback) before body/query parsing."""
     assert_same_origin(request)
     prod_enforced = _is_production_auth_enforced()
-    return await asyncio.to_thread(
-        require_auth,
+    sess = await asyncio.to_thread(
+        resolve_studio_creator_session,
         request,
         allow_yt_session=True,
-        allow_local_fallback_in_dev=not prod_enforced,
+        allow_google_session=True,
+        allow_local_fallback=not prod_enforced,
     )
+    if not sess:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required. Please sign in with Google or Instagram first.",
+            headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
+        )
+    return sess
 
 
 async def _dep_require_strict_auth(request: Request) -> Dict[str, Any]:
-    """Enforce same-origin + verified session without dev fallback before handler execution."""
+    """Enforce same-origin + verified session (IG/YT or Google Sign-In) without dev fallback."""
     assert_same_origin(request)
-    return await asyncio.to_thread(require_auth, request, allow_yt_session=True)
+    sess = await asyncio.to_thread(
+        resolve_studio_creator_session,
+        request,
+        allow_yt_session=True,
+        allow_google_session=True,
+        allow_local_fallback=False,
+    )
+    if not sess:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required. Please sign in with Google or Instagram first.",
+            headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
+        )
+    return sess
 
 
 class StageCardRequest(BaseModel):
@@ -219,13 +241,23 @@ def _resolve_creator_session(
     *,
     require_auth_if_oauth_configured: bool = True,
     allow_local_fallback: bool = True,
+    allow_google_session: bool = False,
 ) -> Optional[Dict[str, Any]]:
     from backend.services.instagram_service import is_instagram_oauth_configured
 
-    session = get_session(
-        request,
-        allow_yt_session=True,
-        allow_local_fallback=False,
+    session = (
+        resolve_studio_creator_session(
+            request,
+            allow_yt_session=True,
+            allow_google_session=True,
+            allow_local_fallback=False,
+        )
+        if allow_google_session
+        else get_session(
+            request,
+            allow_yt_session=True,
+            allow_local_fallback=False,
+        )
     )
     if session:
         return session
@@ -233,7 +265,7 @@ def _resolve_creator_session(
     if require_auth_if_oauth_configured and (_is_production_auth_enforced() or is_instagram_oauth_configured()):
         raise HTTPException(
             status_code=401,
-            detail="Please sign in with 'Continue with Instagram' to render full audio, export HD Reels/Cards, or publish (100% free).",
+            detail="Please sign in with Google or 'Continue with Instagram' to render full audio, export HD Reels/Cards, or publish (100% free).",
             headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
         )
 
@@ -311,6 +343,11 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
     from backend.services.user_auth import build_actor_context, get_google_client_id
 
     actor = await asyncio.to_thread(build_actor_context, request, ig_session=creator)
+    if not creator and actor.is_authenticated and actor.user_id:
+        try:
+            daily_usage = await asyncio.to_thread(get_daily_usage, actor.user_id)
+        except Exception:
+            daily_usage = default_usage
     is_owner = bool(is_owner or actor.is_owner)
     wa_public = (
         {**get_whatsapp_public_config(), "authorized": True}
@@ -448,9 +485,21 @@ async def api_auth_delete_account(request: Request):
     )
 
     assert_same_origin(request)
+    from backend.services.auth_guard import resolve_studio_creator_session
+
     creator = await asyncio.to_thread(
-        require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False
+        resolve_studio_creator_session,
+        request,
+        allow_yt_session=True,
+        allow_google_session=True,
+        allow_local_fallback=False,
     )
+    if not creator:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required.",
+            headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
+        )
     ip_ok, retry_after = check_ip_user_rate_limit(
         request, "delete_acct", user_id=creator["profile_id"], max_requests=5, window_seconds=60
     )
@@ -827,6 +876,7 @@ async def api_stage_card_media(request: Request):
         _resolve_creator_session,
         request,
         require_auth_if_oauth_configured=_is_production_auth_enforced(),
+        allow_google_session=True,
     )
     if (os.environ.get("OWNER_ONLY_R2") or "").strip().lower() in ("1", "true", "yes") and not is_owner_request(request, creator):
         raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
@@ -951,7 +1001,12 @@ async def api_instagram_publish(request: Request):
     from backend.services.supabase_service import get_creator_profile
 
     assert_same_origin(request)
-    creator = await asyncio.to_thread(_resolve_creator_session, request, require_auth_if_oauth_configured=True)
+    creator = await asyncio.to_thread(
+        _resolve_creator_session,
+        request,
+        require_auth_if_oauth_configured=True,
+        allow_google_session=True,
+    )
     if (os.environ.get("OWNER_ONLY_INSTAGRAM") or "").strip().lower() in ("1", "true", "yes") and not is_owner_request(request, creator):
         raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
 
@@ -1797,6 +1852,7 @@ async def api_list_posts(request: Request):
         request,
         require_auth_if_oauth_configured=is_production_auth_enforced(),
         allow_local_fallback=False,
+        allow_google_session=True,
     )
     if not creator:
         return {"success": True, "posts": []}

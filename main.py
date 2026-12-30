@@ -50,6 +50,7 @@ from backend.rhythmic_learner import (
 from backend.services.auth_guard import (
     NO_STORE_HEADERS,
     assert_same_origin,
+    creator_dict_from_google_session,
     get_session,
     is_https_request,
     is_owner_request,
@@ -58,6 +59,7 @@ from backend.services.auth_guard import (
     require_auth,
     require_kavya_access,
     require_owner,
+    resolve_studio_creator_session,
 )
 from backend.services.rate_limit import (
     check_and_consume_daily_quota,
@@ -73,18 +75,7 @@ def _is_locked_kavya_voice(voice_id: Optional[str]) -> bool:
     return raw in _LOCKED_KAVYA_VOICES
 
 
-def _creator_dict_from_google(g_sess: Dict[str, Any], *, is_owner: bool) -> Dict[str, Any]:
-    return {
-        "verified": True,
-        "is_local_fallback": False,
-        "auth_type": "google",
-        "profile_id": str(g_sess["uid"]),
-        "user_id": str(g_sess["uid"]),
-        "email": str(g_sess.get("email") or ""),
-        "full_name": str(g_sess.get("name") or ""),
-        "avatar_url": str(g_sess.get("picture") or ""),
-        "isOwner": bool(is_owner),
-    }
+_creator_dict_from_google = creator_dict_from_google_session
 
 
 def _filter_supported_kwargs(fn: Any, extra_kwargs: Dict[str, Any]) -> Dict[str, Any]:
@@ -101,23 +92,21 @@ def _filter_supported_kwargs(fn: Any, extra_kwargs: Dict[str, Any]) -> Dict[str,
 async def _dep_require_studio_auth(request: Request) -> Dict[str, Any]:
     """Enforce same-origin + authenticated creator (IG/YT or Google Sign-In, or local dev fallback) before body/query parsing."""
     assert_same_origin(request)
-    from backend.services.user_auth import build_actor_context, verify_google_session_cookie
-
-    g_sess = verify_google_session_cookie(request)
-    if g_sess is not None:
-        ig_verified = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=False)
-        if ig_verified and not ig_verified.get("is_local_fallback"):
-            return ig_verified
-        actor = await asyncio.to_thread(build_actor_context, request, ig_session=None)
-        return _creator_dict_from_google(g_sess, is_owner=actor.is_owner)
-
     prod_enforced = is_production_auth_enforced()
-    return await asyncio.to_thread(
-        require_auth,
+    sess = await asyncio.to_thread(
+        resolve_studio_creator_session,
         request,
         allow_yt_session=True,
-        allow_local_fallback_in_dev=not prod_enforced,
+        allow_google_session=True,
+        allow_local_fallback=not prod_enforced,
     )
+    if not sess:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required. Please sign in with Google or Instagram first.",
+            headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
+        )
+    return sess
 
 
 async def _dep_require_owner(request: Request) -> Dict[str, Any]:

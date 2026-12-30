@@ -449,6 +449,90 @@ def test_auth_me_preserves_google_session_if_supabase_errors():
             assert body["isOwner"] is True
 
 
+def test_google_login_owner_and_publish_prep_routes():
+    import base64
+    import io
+    import main as app_main
+    from PIL import Image
+    from backend.services.user_auth import (
+        USER_SESSION_COOKIE_NAME,
+        issue_user_session_token,
+        parse_owner_emails,
+    )
+    from backend.services.rate_limit import check_and_consume_daily_quota, get_daily_usage, refund_daily_quota
+
+    # Quoted / multi OWNER_EMAILS normalization
+    with patch.dict(os.environ, {"OWNER_EMAILS": '"OwnerOne@gmail.com", \'second@gmail.com\''}, clear=False):
+        parsed = parse_owner_emails()
+        assert parsed == {"ownerone@gmail.com", "second@gmail.com"}, parsed
+
+    test_env = {
+        "RENDER": "true",
+        "AUTH_SESSION_SECRET": "z" * 48,
+        "SESSION_SECRET": "s" * 48,
+        "TOKEN_ENCRYPTION_KEY": "0123456789abcdef" * 4,
+        "OWNER_EMAILS": '"OwnerOne@gmail.com", \'second@gmail.com\'',
+        "SUPABASE_URL": "https://example.supabase.co",
+        "SUPABASE_SERVICE_ROLE_KEY": "sb-secret",
+    }
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (240, 225, 200)).save(buf, format="PNG")
+    tiny_png_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+    with patch.dict(os.environ, test_env, clear=False):
+        # Non-UUID google:<sub> must never raise against Supabase uuid columns
+        q_before = get_daily_usage("google:gmail-sub-1")
+        assert q_before["render_limit"] >= 1
+        ok_q, q_info = check_and_consume_daily_quota("google:gmail-sub-1", "render")
+        assert ok_q and q_info["quota"]["render_used"] >= 1
+        assert refund_daily_quota("google:gmail-sub-1", "render") is True
+
+        tok_owner = issue_user_session_token(
+            {"uid": "google:gmail-sub-1", "sub": "gmail-sub-1", "email": "ownerone@gmail.com", "name": "Owner One", "picture": ""}
+        )
+        with (
+            patch("backend.services.r2_storage.is_r2_configured", return_value=False),
+            patch("backend.services.supabase_service.requests.get", side_effect=AssertionError("unexpected uuid REST call")),
+            patch("backend.services.rate_limit.requests.post", side_effect=AssertionError("unexpected uuid RPC call")),
+            TestClient(app_main.app, base_url="https://mehfilvoicestudio.com") as client,
+        ):
+            client.cookies.set(USER_SESSION_COOKIE_NAME, tok_owner)
+
+            me = client.get("/api/auth/me")
+            assert me.status_code == 200, me.text
+            assert me.json()["authenticated"] is True
+            assert me.json()["isOwner"] is True
+            assert me.json()["is_owner"] is True
+            assert me.json()["user"] is None
+
+            r_posts = client.get("/api/posts")
+            assert r_posts.status_code == 200, r_posts.text
+            assert r_posts.json()["success"] is True
+
+            r_seo = client.post(
+                "/api/seo/generate",
+                json={"script": "ख़ामोशी में भी इक ग़ज़ल है।", "emotion": "neutral", "include_live_trends": False},
+                headers={"Origin": "https://mehfilvoicestudio.com"},
+            )
+            assert r_seo.status_code == 200, r_seo.text
+            assert r_seo.json()["success"] is True
+
+            r_stage = client.post(
+                "/api/media/stage-card",
+                json={"frame_data_url": tiny_png_url, "aspect_ratio": "9:16", "output_format": "JPEG"},
+                headers={"Origin": "https://mehfilvoicestudio.com"},
+            )
+            assert r_stage.status_code == 200, r_stage.text
+
+            # Publishing directly to Instagram without Instagram OAuth still rejects cleanly (never forges IG tokens)
+            r_ig = client.post(
+                "/api/instagram/publish",
+                json={"media_type": "CARD", "frame_data_url": tiny_png_url, "caption": "test"},
+                headers={"Origin": "https://mehfilvoicestudio.com"},
+            )
+            assert r_ig.status_code == 401, r_ig.text
+
+
 def run_all():
     test_all_routes_mounted()
     print("PASS test_all_routes_mounted")
@@ -464,7 +548,9 @@ def run_all():
     print("PASS test_oauth_popup_mode_and_csp_safe_completion")
     test_auth_me_preserves_google_session_if_supabase_errors()
     print("PASS test_auth_me_preserves_google_session_if_supabase_errors")
-    print("\nALL 7/7 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
+    test_google_login_owner_and_publish_prep_routes()
+    print("PASS test_google_login_owner_and_publish_prep_routes")
+    print("\nALL 8/8 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
 
 
 if __name__ == "__main__":
