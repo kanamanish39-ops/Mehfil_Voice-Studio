@@ -559,6 +559,9 @@
       if (!res.ok) {
         throw new Error(data.detail || `Google sign-in failed (HTTP ${res.status})`);
       }
+      if (typeof window.invalidateMehfilAudioPreviewCache === "function") {
+        window.invalidateMehfilAudioPreviewCache();
+      }
       window.MehfilTabSession?.setOAuthInProgress?.(false);
       closeAuthChooserDialog({ restoreFocus: false });
       await refreshAuthStatus();

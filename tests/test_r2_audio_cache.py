@@ -223,6 +223,25 @@ class TestR2AudioCacheKeys(unittest.TestCase):
             self.assertFalse(ok_shared)
             self.assertEqual(code_shared, 403)
 
+            # Non-owner authenticated user audio cache path (user_<sha256(uid)>) is caller-owned & IDOR-isolated
+            import hashlib as _hl
+            g_uid = "google:sub_member_1"
+            g_other = "google:sub_member_2"
+            sha_own = _hl.sha256(g_uid.encode("utf-8")).hexdigest()
+            sha_other = _hl.sha256(g_other.encode("utf-8")).hexdigest()
+            ok_non_owner, code_non_owner, _ = r2s.validate_user_owned_r2_url(
+                f"https://cdn.test-mehfil.example/cache/users/user_{sha_own}/masters/aud123.mp3",
+                user_id=g_uid,
+            )
+            self.assertTrue(ok_non_owner)
+            self.assertEqual(code_non_owner, 200)
+            ok_foreign_non_owner, code_foreign_non_owner, _ = r2s.validate_user_owned_r2_url(
+                f"https://cdn.test-mehfil.example/cache/users/user_{sha_other}/masters/aud123.mp3",
+                user_id=g_uid,
+            )
+            self.assertFalse(ok_foreign_non_owner)
+            self.assertEqual(code_foreign_non_owner, 403)
+
 
 class TestR2AudioCacheEndpoints(unittest.TestCase):
     @classmethod

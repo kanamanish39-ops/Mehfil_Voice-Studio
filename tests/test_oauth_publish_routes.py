@@ -648,6 +648,113 @@ def test_single_provider_switch_ephemeral_cookies_and_logout_beacon():
             assert client.get("/api/auth/me").json()["authenticated"] is False
 
 
+def test_google_login_with_youtube_publish_and_non_owner_cache_ownership():
+    import hashlib
+    from backend.services.r2_storage import opaque_user_hash
+    from backend.services.user_auth import USER_SESSION_COOKIE_NAME, issue_user_session_token
+    from backend.services.youtube_service import YT_TOKEN_COOKIE_NAME, seal_youtube_connection
+
+    test_env = {
+        "RENDER": "true",
+        "AUTH_SESSION_SECRET": "z" * 48,
+        "SESSION_SECRET": "s" * 48,
+        "TOKEN_ENCRYPTION_KEY": "0123456789abcdef" * 4,
+        "GOOGLE_OAUTH_CLIENT_ID": "test-client-id.apps.googleusercontent.com",
+        "OWNER_EMAILS": "owner@example.com",
+        "R2_PUBLIC_URL": "https://cdn.test-mehfil.example",
+        "R2_ACCOUNT_ID": "acc123",
+        "R2_ACCESS_KEY_ID": "key123",
+        "R2_SECRET_ACCESS_KEY": "sec123",
+        "R2_BUCKET_NAME": "mehfil-test",
+    }
+
+    fake_yt_conn = {
+        "channelId": "UC_test_123",
+        "channelTitle": "Test Poet Channel",
+        "thumbnailUrl": "",
+        "access_token": "ya29.fake-access",
+        "refresh_token": "1//fake-refresh",
+        "expires_at": 9999999999,
+    }
+
+    with patch.dict(os.environ, test_env, clear=False):
+        yt_cookie = seal_youtube_connection(fake_yt_conn)
+
+        for uid, email in (
+            ("google:sub_yt_owner_1", "owner@example.com"),
+            ("google:sub_yt_viewer_1", "viewer@example.com"),
+        ):
+            g_tok = issue_user_session_token({"uid": uid, "sub": uid.split(":", 1)[1], "email": email, "name": "Poet"})
+            own_hash = opaque_user_hash(uid)
+            sha_hash = hashlib.sha256(uid.encode("utf-8")).hexdigest()
+            non_owner_audio_r2 = f"https://cdn.test-mehfil.example/cache/users/user_{sha_hash}/masters/aud123.mp3"
+            own_reel_r2 = f"https://cdn.test-mehfil.example/users/{own_hash}/reel_1.mp4"
+            foreign_reel_r2 = f"https://cdn.test-mehfil.example/users/{opaque_user_hash('google:other')}/reel_x.mp4"
+
+            captured_export = {}
+
+            def _fake_export(**kwargs):
+                captured_export.update(kwargs)
+                return {
+                    "success": True,
+                    "reel_url": own_reel_r2,
+                    "r2_url": own_reel_r2,
+                    "cover_url": f"https://cdn.test-mehfil.example/users/{own_hash}/cover_1.jpg",
+                }
+
+            captured_yt = {}
+
+            def _fake_yt_pub(**kwargs):
+                from backend.services.youtube_service import _validate_video_url_access
+
+                _validate_video_url_access(kwargs["video_url"], owner_user_id=kwargs["owner_user_id"])
+                captured_yt.update(kwargs)
+                return {"success": True, "ok": True, "videoId": "yt_vid_1", "url": "https://youtube.com/shorts/yt_vid_1"}
+
+            with (
+                patch("backend.reel_exporter.export_reel_mp4", side_effect=_fake_export),
+                patch("backend.routers.publish_oauth.publish_youtube_short", side_effect=_fake_yt_pub, create=True),
+                patch("backend.services.youtube_service.publish_youtube_short", side_effect=_fake_yt_pub),
+                patch("backend.services.rate_limit.check_and_consume_daily_quota", return_value=(True, {"quota": {}})),
+                patch.object(app_main, "check_and_consume_daily_quota", return_value=(True, {"quota": {}})),
+                patch("backend.services.r2_storage.is_r2_configured", return_value=True),
+                patch("backend.services.supabase_service.is_supabase_configured", return_value=False),
+                TestClient(app_main.app, base_url="https://mehfilvoicestudio.com") as client,
+            ):
+                client.cookies.set(USER_SESSION_COOKIE_NAME, g_tok, domain="mehfilvoicestudio.com")
+                client.cookies.set(YT_TOKEN_COOKIE_NAME, yt_cookie, domain="mehfilvoicestudio.com")
+
+                # 1) /api/export/reel resolves Google session (not yt_<channel>) AND allows non-owner cache/users/user_<sha> URL
+                r_exp = client.post(
+                    "/api/export/reel",
+                    json={
+                        "frame_data_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+                        "audio_url": non_owner_audio_r2,
+                        "aspect_ratio": "9:16",
+                    },
+                    headers={"Origin": "https://mehfilvoicestudio.com", "X-Requested-With": "XMLHttpRequest"},
+                )
+                assert r_exp.status_code == 200, r_exp.text
+                assert captured_export.get("owner_user_id") == uid, captured_export
+
+                # 2) /api/youtube/publish resolves Google session (not yt_<channel>) and succeeds cleanly on own Reel
+                r_pub = client.post(
+                    "/api/youtube/publish",
+                    json={"videoUrl": own_reel_r2, "title": "Test #Shorts", "script_text": "शाम ढली"},
+                    headers={"Origin": "https://mehfilvoicestudio.com", "X-Requested-With": "XMLHttpRequest"},
+                )
+                assert r_pub.status_code == 200, r_pub.text
+                assert captured_yt.get("owner_user_id") == uid, captured_yt
+
+                # 3) Foreign R2 Reel URL STILL strictly blocked with 403
+                r_for = client.post(
+                    "/api/youtube/publish",
+                    json={"videoUrl": foreign_reel_r2, "title": "Test #Shorts", "script_text": "शाम ढली"},
+                    headers={"Origin": "https://mehfilvoicestudio.com", "X-Requested-With": "XMLHttpRequest"},
+                )
+                assert r_for.status_code == 403, r_for.text
+
+
 def run_all():
     test_all_routes_mounted()
     print("PASS test_all_routes_mounted")
@@ -667,7 +774,9 @@ def run_all():
     print("PASS test_google_login_owner_and_publish_prep_routes")
     test_single_provider_switch_ephemeral_cookies_and_logout_beacon()
     print("PASS test_single_provider_switch_ephemeral_cookies_and_logout_beacon")
-    print("\nALL 9/9 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
+    test_google_login_with_youtube_publish_and_non_owner_cache_ownership()
+    print("PASS test_google_login_with_youtube_publish_and_non_owner_cache_ownership")
+    print("\nALL 10/10 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
 
 
 import unittest as _unittest

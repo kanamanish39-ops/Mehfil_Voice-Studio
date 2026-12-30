@@ -151,7 +151,13 @@ def validate_user_owned_r2_url(
     pub_prefix = urlparse(_env("R2_PUBLIC_URL").rstrip("/")).path.rstrip("/")
     rel_key = parsed.path[len(pub_prefix):].lstrip("/") if pub_prefix else parsed.path.lstrip("/")
     u_hash = opaque_user_hash(uid)
-    if not (rel_key.startswith(f"users/{u_hash}/") or rel_key.startswith(f"cache/users/{u_hash}/")):
+    sha_uid_hash = hashlib.sha256(uid.encode("utf-8")).hexdigest()
+    allowed_prefixes = (
+        f"users/{u_hash}/",
+        f"cache/users/{u_hash}/",
+        f"cache/users/user_{sha_uid_hash}/",
+    )
+    if not rel_key.startswith(allowed_prefixes):
         return False, 403, "Forbidden: you may only publish media belonging to your own session."
     return True, 200, ""
 

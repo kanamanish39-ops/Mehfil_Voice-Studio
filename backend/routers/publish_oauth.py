@@ -39,7 +39,6 @@ from backend.services.auth_guard import (
     is_owner_request,
     is_production_auth_enforced,
     parse_model_after_auth,
-    require_auth,
     require_owner,
     resolve_studio_creator_session,
     sanitize_redirect_path,
@@ -1250,17 +1249,6 @@ async def api_instagram_publish(request: Request):
         pub_res["free_tier"] = True
         pub_res["daily_usage"] = quota_info["quota"]
         return pub_res
-    except FacebookNotConnectedError as fce:
-        return JSONResponse(
-            status_code=409,
-            content={
-                "ok": False,
-                "success": False,
-                "code": "FACEBOOK_NOT_CONNECTED",
-                "detail": redact_sensitive_text(fce),
-            },
-            headers=NO_STORE_HEADERS,
-        )
     except PermissionError as pe:
         if consumed_render_quota:
             await _refund_daily_quota_after_failure(creator["profile_id"], "render")
@@ -1293,7 +1281,7 @@ async def api_youtube_login(
     Generates cryptographically random CSRF `state` + PKCE S256 verifier/challenge,
     seals them in an AES-256-GCM HttpOnly cookie, and redirects to Google OAuth consent.
     """
-    from backend.services.auth_guard import get_session, sanitize_redirect_path
+    from backend.services.auth_guard import resolve_studio_creator_session, sanitize_redirect_path
     from backend.services.instagram_service import generate_oauth_state
     from backend.services.rate_limit import check_ip_user_rate_limit
     from backend.services.youtube_service import (
@@ -1312,7 +1300,13 @@ async def api_youtube_login(
     is_popup = _is_popup_oauth_request(popup)
     code_verifier, code_challenge = generate_pkce_pair()
     assert_same_origin(request)
-    creator = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
+    creator = await asyncio.to_thread(
+        resolve_studio_creator_session,
+        request,
+        allow_yt_session=False,
+        allow_google_session=True,
+        allow_local_fallback=False,
+    )
     fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/youtube/callback"
     try:
         oauth_url = build_youtube_login_url(
@@ -1356,7 +1350,7 @@ async def api_youtube_callback(
     """
     import hmac as _hmac
     from urllib.parse import quote as _quote
-    from backend.services.auth_guard import get_session, sanitize_redirect_path
+    from backend.services.auth_guard import resolve_studio_creator_session, sanitize_redirect_path
     from backend.services.security_logger import redact_sensitive_text
     from backend.services.youtube_service import (
         YT_COOKIE_TTL_SECONDS,
@@ -1395,9 +1389,10 @@ async def api_youtube_callback(
         raise HTTPException(status_code=400, detail="Missing Google authorization code.")
 
     creator = await asyncio.to_thread(
-        get_session,
+        resolve_studio_creator_session,
         request,
         allow_yt_session=False,
+        allow_google_session=True,
         allow_local_fallback=False,
     )
     bound_pid = (creator or {}).get("profile_id") or ((state_payload or {}).get("profile_id") or None)
@@ -1469,7 +1464,7 @@ async def api_youtube_callback(
 @router.api_route("/api/auth/youtube/status", methods=["GET", "HEAD"])
 async def api_youtube_status(request: Request):
     """Returns `{ connected, channelTitle?, channelId?, thumbnailUrl? }` without exposing raw tokens."""
-    from backend.services.auth_guard import get_session
+    from backend.services.auth_guard import resolve_studio_creator_session
     from backend.services.youtube_service import (
         YT_TOKEN_COOKIE_NAME,
         resolve_youtube_connection,
@@ -1477,7 +1472,13 @@ async def api_youtube_status(request: Request):
     )
 
     assert_same_origin(request)
-    creator = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
+    creator = await asyncio.to_thread(
+        resolve_studio_creator_session,
+        request,
+        allow_yt_session=False,
+        allow_google_session=True,
+        allow_local_fallback=False,
+    )
     conn = await asyncio.to_thread(
         resolve_youtube_connection,
         cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
@@ -1491,7 +1492,7 @@ async def api_youtube_status(request: Request):
 async def api_youtube_disconnect(request: Request):
     """Revokes YouTube token best-effort and clears encrypted cookie + server storage."""
     from fastapi.responses import JSONResponse
-    from backend.services.auth_guard import NO_STORE_HEADERS, get_session
+    from backend.services.auth_guard import NO_STORE_HEADERS, resolve_studio_creator_session
     from backend.services.youtube_service import (
         YT_STATE_COOKIE_NAME,
         YT_TOKEN_COOKIE_NAME,
@@ -1500,7 +1501,13 @@ async def api_youtube_disconnect(request: Request):
     )
 
     assert_same_origin(request)
-    creator = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
+    creator = await asyncio.to_thread(
+        resolve_studio_creator_session,
+        request,
+        allow_yt_session=False,
+        allow_google_session=True,
+        allow_local_fallback=False,
+    )
     conn = await asyncio.to_thread(
         resolve_youtube_connection,
         cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
@@ -1530,7 +1537,7 @@ async def api_youtube_publish(request: Request):
     with strict authenticated session, per-user R2 anti-IDOR check, and rate limiting.
     """
     from fastapi.responses import JSONResponse
-    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_request, require_auth
+    from backend.services.auth_guard import NO_STORE_HEADERS, is_owner_request, resolve_studio_creator_session
     from backend.services.rate_limit import check_ip_user_rate_limit
     from backend.services.security_logger import redact_sensitive_text
     from backend.services.youtube_service import (
@@ -1543,7 +1550,19 @@ async def api_youtube_publish(request: Request):
     )
 
     assert_same_origin(request)
-    creator = await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
+    creator = await asyncio.to_thread(
+        resolve_studio_creator_session,
+        request,
+        allow_yt_session=True,
+        allow_google_session=True,
+        allow_local_fallback=False,
+    )
+    if not creator:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required. Please sign in with Google, Instagram, or YouTube first.",
+            headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
+        )
     if (os.environ.get("OWNER_ONLY_YOUTUBE") or "").strip().lower() in ("1", "true", "yes") and not is_owner_request(request, creator):
         raise HTTPException(status_code=403, detail="Forbidden", headers=NO_STORE_HEADERS)
 
@@ -1625,17 +1644,6 @@ async def api_youtube_publish(request: Request):
             status_code=401,
             content={"ok": False, "success": False, "code": auth_err.code, "detail": redact_sensitive_text(auth_err.message)},
             headers={**NO_STORE_HEADERS, "X-Mehfil-YouTube-Auth": auth_err.code},
-        )
-    except FacebookNotConnectedError as fce:
-        return JSONResponse(
-            status_code=409,
-            content={
-                "ok": False,
-                "success": False,
-                "code": "FACEBOOK_NOT_CONNECTED",
-                "detail": redact_sensitive_text(fce),
-            },
-            headers=NO_STORE_HEADERS,
         )
     except PermissionError as pe:
         raise HTTPException(status_code=403, detail=str(pe), headers=NO_STORE_HEADERS)
@@ -2113,8 +2121,7 @@ async def api_seo_generate(
     from backend.services.seo_trend_engine import generate_viral_seo_pack
 
     req = await parse_model_after_auth(request, SeoGenerateRequest)
-    sess = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=False)
-    uid = sess.get("profile_id") if sess else None
+    uid = (creator or {}).get("profile_id")
     try:
         pack = await asyncio.to_thread(
             generate_viral_seo_pack,
@@ -2137,7 +2144,13 @@ async def api_seo_learning_profile(request: Request):
     """Returns caller's adaptive SEO learning weights, live trends, and saved top-3 handles."""
     from backend.services.seo_trend_engine import get_learning_summary
 
-    sess = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=False)
+    sess = await asyncio.to_thread(
+        resolve_studio_creator_session,
+        request,
+        allow_yt_session=True,
+        allow_google_session=True,
+        allow_local_fallback=False,
+    )
     uid = sess.get("profile_id") if sess else None
     summary = await asyncio.to_thread(get_learning_summary, uid)
     return JSONResponse(summary, headers=NO_STORE_HEADERS)

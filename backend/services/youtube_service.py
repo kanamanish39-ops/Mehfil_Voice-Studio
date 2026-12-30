@@ -48,6 +48,7 @@ from backend.services.crypto_service import decrypt_secret, encrypt_secret, seal
 from backend.services.r2_storage import validate_user_owned_r2_url
 from backend.services.security_logger import redact_sensitive_text
 from backend.services.supabase_service import (
+    _is_uuid_str,
     _load_local_store,
     _save_local_store,
     _service_headers,
@@ -216,6 +217,8 @@ def _save_connection_store(conn: Dict[str, Any], profile_id: Optional[str] = Non
     try:
         base = _supabase_base_url()
         payload = {k: v for k, v in record.items() if v is not None}
+        if payload.get("profile_id") and not _is_uuid_str(payload["profile_id"]):
+            payload.pop("profile_id", None)
         requests.post(
             f"{base}/rest/v1/youtube_connections",
             headers=_service_headers({"Prefer": "return=minimal,resolution=merge-duplicates"}),
@@ -273,14 +276,15 @@ def _load_connection_store(channel_id: Optional[str] = None, profile_id: Optiona
 
     try:
         base = _supabase_base_url()
+        uuid_pid = profile_id if _is_uuid_str(profile_id) else None
         params: Dict[str, str] = {"select": "*"}
-        if profile_id and channel_id:
+        if uuid_pid and channel_id:
             params["yt_channel_id"] = f"eq.{channel_id}"
-            params["profile_id"] = f"eq.{profile_id}"
+            params["profile_id"] = f"eq.{uuid_pid}"
         elif channel_id:
             params["yt_channel_id"] = f"eq.{channel_id}"
-        elif profile_id:
-            params["profile_id"] = f"eq.{profile_id}"
+        elif uuid_pid:
+            params["profile_id"] = f"eq.{uuid_pid}"
         else:
             return None
         resp = requests.get(
@@ -314,11 +318,12 @@ def _delete_connection_store(channel_id: Optional[str] = None, profile_id: Optio
 
     try:
         base = _supabase_base_url()
+        uuid_pid = profile_id if _is_uuid_str(profile_id) else None
         params = {}
         if channel_id:
             params["yt_channel_id"] = f"eq.{channel_id}"
-        elif profile_id:
-            params["profile_id"] = f"eq.{profile_id}"
+        elif uuid_pid:
+            params["profile_id"] = f"eq.{uuid_pid}"
         else:
             return
         requests.delete(

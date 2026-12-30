@@ -234,6 +234,11 @@ const MehfilTabSession = (() => {
         window.MehfilAudioBus.stopAll("fresh_start");
       }
     } catch {}
+    try {
+      if (typeof window.invalidateMehfilAudioPreviewCache === "function") {
+        window.invalidateMehfilAudioPreviewCache();
+      }
+    } catch {}
     window.__mehfilActiveAudio = null;
     ["audioPlayer", "mainVerseAudioPlayer"].forEach((id) => {
       const el = document.getElementById(id);

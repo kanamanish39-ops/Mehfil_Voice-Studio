@@ -357,10 +357,12 @@ def resolve_studio_creator_session(
     allow_local_fallback: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """
-    Resolves an authenticated creator dict across Instagram/YouTube OAuth cookies,
-    verified Google Sign-In (`mehfil_user_session`), and optional unauthenticated local fallback.
+    Resolves an authenticated creator dict cleanly across primary login sessions
+    (Instagram OAuth OR Google Sign-In `mehfil_user_session`), falling back to a
+    standalone YouTube cookie (`mehfil_yt_auth`) ONLY when neither primary login
+    session is active, and optionally local dev fallback.
     """
-    sess = get_session(request, allow_yt_session=allow_yt_session, allow_local_fallback=False)
+    sess = get_session(request, allow_yt_session=False, allow_local_fallback=False)
     if sess and not sess.get("is_local_fallback"):
         return sess
 
@@ -374,6 +376,11 @@ def resolve_studio_creator_session(
                 return creator_dict_from_google_session(g_sess, is_owner=actor.is_owner)
         except Exception:
             pass
+
+    if allow_yt_session:
+        yt_sess = get_session(request, allow_yt_session=True, allow_local_fallback=False)
+        if yt_sess and not yt_sess.get("is_local_fallback"):
+            return yt_sess
 
     if allow_local_fallback and not is_production_auth_enforced():
         return get_session(request, allow_yt_session=allow_yt_session, allow_local_fallback=True)
