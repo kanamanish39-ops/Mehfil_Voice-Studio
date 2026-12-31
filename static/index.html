@@ -36,7 +36,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=28.8">
+  <link rel="stylesheet" href="/static/style.css?v=28.9">
 </head>
 <body data-engine-mode="manual" class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -164,8 +164,26 @@
   <!-- ========================================================================= -->
   <!-- MAIN WORKSPACE (Airy 2-Col Grid Letting Haveli & Books+Quill Shine!)      -->
   <!-- ========================================================================= -->
-  <main id="studioViewRoot" data-nav-view="studio" data-engine-mode="manual" class="mehfil-workspace-shell">
+  <main id="studioViewRoot" data-nav-view="studio" data-engine-mode="manual" data-wizard-step="1" class="mehfil-workspace-shell">
 
+    <nav id="studioWizardNav" aria-label="Studio workflow steps" class="wizard-stepper-bar">
+      <button type="button" id="wizardTabStep1" data-wizard-step-tab="1" aria-current="step" onclick="setStudioWizardStep(1)" class="wizard-step-pill is-active">
+        <span class="wizard-step-num">1</span>
+        <span>Write &amp; Recite</span>
+      </button>
+      <span class="wizard-step-sep" aria-hidden="true">→</span>
+      <button type="button" id="wizardTabStep2" data-wizard-step-tab="2" onclick="setStudioWizardStep(2)" class="wizard-step-pill is-locked" aria-disabled="true">
+        <span class="wizard-step-num">2</span>
+        <span>Visuals</span>
+      </button>
+      <span class="wizard-step-sep" aria-hidden="true">→</span>
+      <button type="button" id="wizardTabStep3" data-wizard-step-tab="3" onclick="setStudioWizardStep(3)" class="wizard-step-pill">
+        <span class="wizard-step-num">3</span>
+        <span>Publish Studio</span>
+      </button>
+    </nav>
+
+    <section id="wizardStep1Panel" data-wizard-panel="1" class="wizard-step-panel space-y-3" aria-label="Step 1: Write &amp; Recite">
     <div id="studioMainGrid" class="mehfil-studio-grid">
 
       <!-- =================================================================== -->
@@ -370,24 +388,40 @@
 
         <!-- Slim, Responsive Recite & Sample Action Strip -->
         <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-0.5 w-full">
-          <button id="sampleBtn" type="button" onclick="sampleRecitation()"
-            class="sm:col-span-5 min-h-[40px] px-3 py-1.5 rounded-xl font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer border border-[#C9A370] bg-[#FFFDF8]/85 text-[#2B1B11] hover:bg-[#FFFDF8] hover:border-[#8C3515] hover:text-[#8C3515] transition font-serif-brand">
-            <svg id="sampleSpinner" class="hidden animate-spin w-3.5 h-3.5 text-[#8C3515]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
-            </svg>
-            <span id="sampleBtnIcon">🎧</span>
-            <span id="sampleBtnText" data-i18n="sampleBtn" class="truncate">Give Voice to Verse</span>
-          </button>
+          <div class="sm:col-span-5 flex items-center gap-1.5 min-w-0">
+            <button id="sampleBtn" type="button" onclick="sampleRecitation()"
+              class="flex-1 min-h-[44px] px-3 py-1.5 rounded-xl font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer border border-[#C9A370] bg-[#FFFDF8]/85 text-[#2B1B11] hover:bg-[#FFFDF8] hover:border-[#8C3515] hover:text-[#8C3515] transition font-serif-brand">
+              <svg id="sampleSpinner" class="hidden animate-spin w-3.5 h-3.5 text-[#8C3515]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+              </svg>
+              <span id="sampleBtnIcon">🎧</span>
+              <span id="sampleBtnText" data-i18n="sampleBtn" class="truncate">Give Voice to Verse</span>
+            </button>
+            <button id="sampleStopBtn" type="button" onclick="cancelActiveSynthesis('sample')" hidden
+              aria-label="Cancel voice preview" title="Stop and cancel preview request"
+              class="hidden mehfil-stop-cancel-btn min-h-[44px] shrink-0">
+              <span aria-hidden="true">⏹</span>
+              <span>Cancel</span>
+            </button>
+          </div>
 
-          <button id="generateBtn" type="button" onclick="generateSpeech()"
-            class="sm:col-span-7 btn-amber-hero min-h-[40px] px-4 py-1.5 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer font-serif-brand">
-            <svg id="generateSpinner" class="hidden animate-spin w-3.5 h-3.5 text-[#FFFDF8]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
-            </svg>
-            <span id="generateBtnText" data-i18n="reciteMasterBtn" class="truncate">🎙️ Recite &amp; Master MP3</span>
-          </button>
+          <div class="sm:col-span-7 flex items-center gap-1.5 min-w-0">
+            <button id="generateBtn" type="button" onclick="generateSpeech()"
+              class="flex-1 btn-amber-hero min-h-[44px] px-4 py-1.5 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer font-serif-brand">
+              <svg id="generateSpinner" class="hidden animate-spin w-3.5 h-3.5 text-[#FFFDF8]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+              </svg>
+              <span id="generateBtnText" data-i18n="reciteMasterBtn" class="truncate">🎙️ Recite &amp; Master MP3</span>
+            </button>
+            <button id="generateStopBtn" type="button" onclick="cancelActiveSynthesis('main')" hidden
+              aria-label="Stop and cancel synthesis" title="Stop and cancel synthesis &amp; mastering"
+              class="hidden mehfil-stop-cancel-btn min-h-[44px] shrink-0">
+              <span aria-hidden="true">⏹</span>
+              <span>Stop</span>
+            </button>
+          </div>
         </div>
 
         <!-- Owner-Only Stage 3 Polish Upgrade Strip -->
@@ -412,6 +446,7 @@
             </div>
           </div>
           <div class="mehfil-transport-row">
+            <button type="button" id="quickSampleRestartBtn" onclick="restartQuickSample()" aria-label="Restart preview" class="mehfil-seek-btn" title="Restart">⏮</button>
             <button type="button" onclick="seekQuickSampleBy(-5)" aria-label="Rewind 5 seconds" class="mehfil-seek-btn" title="Back 5s">⏪ -5s</button>
             <button type="button" id="quickSamplePlayBtn" onclick="toggleQuickSample()" aria-label="Play or pause preview"
               class="composer-mini-play-btn">
@@ -432,6 +467,7 @@
 
         <!-- Slim Docked Master Audio Playback Strip (Hidden until Master / Sample output exists) -->
         <div id="composerMiniPlayer" class="composer-mini-player hidden is-empty" role="region" aria-label="Master audio playback strip">
+          <button type="button" id="composerMiniRestartBtn" onclick="restartMainAudio()" aria-label="Restart master recitation" class="mehfil-seek-btn" title="Restart">⏮</button>
           <button type="button" onclick="seekMainAudioBy(-5)" aria-label="Rewind master 5 seconds" class="mehfil-seek-btn" title="Back 5s">-5s</button>
           <button type="button" id="composerMiniPlayBtn" onclick="onComposerMiniPlayClick()" aria-label="Play or pause master recitation" aria-disabled="true" class="composer-mini-play-btn">
             <span id="composerMiniPlayIcon" aria-hidden="true">▶</span>
@@ -749,6 +785,583 @@
       </aside>
     </div>
 
+    <div id="wizardStep1Footer" class="wizard-step-footer">
+      <p id="wizardStep1StatusHint" class="text-xs font-mono text-[var(--studio-muted)] leading-snug">
+        Recite audio above to unlock Next → (or pick Skip Audio for a visual post).
+      </p>
+      <div class="flex items-center gap-2 flex-wrap ml-auto">
+        <button type="button" id="wizardSkipAudioBtn" onclick="skipAudioForVisualOnly()"
+          class="insta-secondary-btn min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer">
+          <span>Skip Audio · Visual Only</span><span aria-hidden="true">→</span>
+        </button>
+        <button type="button" id="wizardNextStep1Btn" onclick="setStudioWizardStep(2)" disabled aria-disabled="true"
+          class="btn-amber-hero min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold font-serif-brand cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5">
+          <span>Next: Visuals</span><span aria-hidden="true">→</span>
+        </button>
+      </div>
+    </div>
+    </section>
+
+    <!-- STEP 2: DEDICATED VISUALS WORKSPACE -->
+    <section id="wizardStep2Panel" data-wizard-panel="2" hidden class="hidden wizard-step-panel studio-card p-4 sm:p-5 space-y-4 max-w-[1160px] w-full mx-auto" aria-labelledby="wizardStep2Title">
+      <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-hairline)] flex-wrap">
+        <div class="min-w-0">
+          <h2 id="wizardStep2Title" class="poetry-font text-base sm:text-lg font-bold text-[var(--studio-highlight)]">
+            🎨 Step 2 · Visuals &amp; Artwork
+          </h2>
+          <p class="text-xs font-sans text-[var(--studio-muted)] mt-0.5 leading-snug">
+            Generate poem-matched AI Art, upload your own photo, or apply a saved visual / Canva template. Your poem &amp; audio stay ready.
+          </p>
+        </div>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span id="wizardStep2ModePill" class="insta-quota-pill">Audio + Visual Post</span>
+          <span id="wizardStep2AssetBadge" class="insta-quota-pill">No visual attached yet</span>
+        </div>
+      </div>
+
+      <div class="wizard-step2-grid">
+        <div class="space-y-2">
+          <div class="wizard-step2-preview-frame">
+            <img id="wizardStep2PreviewImg" hidden alt="Attached visual post preview" class="hidden wizard-step2-preview-img">
+            <div id="wizardStep2PreviewPlaceholder" class="text-center space-y-2 max-w-xs p-3">
+              <div class="text-2xl" aria-hidden="true">🖼️</div>
+              <p class="text-sm font-serif-brand font-bold text-[var(--studio-text)]">Choose a Visual Style</p>
+              <p class="text-xs font-sans text-[var(--studio-muted)] leading-relaxed">
+                Pick AI Art, Upload Own Image, or Use Saved Visual / Template — or proceed cleanly with Cover Page Studio defaults.
+              </p>
+            </div>
+          </div>
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span id="wizardStep2SlideCountBadge" class="insta-quota-pill">0 slides ready</span>
+            <button type="button" id="wizardStep2ClearVisualBtn" hidden onclick="void window.MehfilInstaCard?.clearDraft?.()"
+              class="hidden insta-ghost-danger-btn min-h-[44px] text-xs cursor-pointer">
+              🗑️ Clear Attached Visual
+            </button>
+          </div>
+        </div>
+
+        <div class="space-y-2.5">
+          <button type="button" id="wizardStep2AiArtBtn" onclick="window.MehfilInstaCard?.openModal?.({ tab: 'ai', triggerEl: this })"
+            class="wizard-step2-action-btn">
+            <div>
+              <span>✨ Generate AI Art</span>
+              <span class="wizard-step2-action-sub">Literary Art Director + FLUX artwork matched to your couplet &amp; voice</span>
+            </div>
+            <span aria-hidden="true">→</span>
+          </button>
+
+          <button type="button" id="wizardStep2UploadBtn" onclick="window.MehfilInstaCard?.openModal?.({ tab: 'custom', triggerEl: this })"
+            class="wizard-step2-action-btn">
+            <div>
+              <span>🖼️ Upload Own Image</span>
+              <span class="wizard-step2-action-sub">Use your photo or pre-lettered artwork with adaptive readability scrim</span>
+            </div>
+            <span aria-hidden="true">→</span>
+          </button>
+
+          <button type="button" id="wizardStep2TemplateBtn" onclick="window.MehfilInstaCard?.openModal?.({ tab: 'fallback', triggerEl: this })"
+            class="wizard-step2-action-btn">
+            <div>
+              <span>🎨 Use Saved Visual / Template</span>
+              <span class="wizard-step2-action-sub">Canva / Adobe Express free templates, transparent calligraphy PNG &amp; import</span>
+            </div>
+            <span aria-hidden="true">→</span>
+          </button>
+
+          <button type="button" id="openVisualStudioBtn"
+            class="insta-studio-launch-btn w-full min-h-[44px] px-3.5 py-2 rounded-xl font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer">
+            <span aria-hidden="true">🎨</span>
+            <span class="truncate">Create Visual Post · AI &amp; Free Templates</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="wizardStep2Footer" class="wizard-step-footer">
+        <button type="button" id="wizardPrevStep2Btn" onclick="setStudioWizardStep(1)"
+          class="insta-secondary-btn min-h-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer inline-flex items-center gap-1.5">
+          <span aria-hidden="true">←</span><span>Previous: Write &amp; Recite</span>
+        </button>
+        <button type="button" id="wizardNextStep2Btn" onclick="setStudioWizardStep(3, { allowDirect: true, scrollToStep: true })"
+          class="btn-amber-hero min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold font-serif-brand cursor-pointer inline-flex items-center gap-1.5 ml-auto">
+          <span>Next: Publish Studio</span><span aria-hidden="true">→</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- STEP 3: CONSOLIDATED PUBLISH STUDIO STAGE (In-Page Wizard Stage) -->
+    <section id="wizardStep3Panel" data-wizard-panel="3" hidden class="hidden wizard-step-panel studio-card rounded-2xl max-w-[1160px] w-full mx-auto overflow-hidden" aria-labelledby="publishDialogTitle">
+      <div id="publishDialog" class="pub-studio-shell p-4 sm:p-5 space-y-4">
+        <div class="flex items-center justify-between pb-2.5 border-b border-[var(--border-hairline)] gap-2 flex-wrap">
+          <div class="min-w-0">
+            <h2 id="publishDialogTitle" class="text-sm sm:text-base font-bold font-serif-brand flex items-center gap-1.5 text-[var(--studio-text)]">
+              <span aria-hidden="true">↗</span> <span>Publish Studio</span>
+            </h2>
+            <p id="publishAccountSubtitle" class="text-[11px] font-mono text-[var(--studio-muted)] truncate">Checking connected accounts…</p>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0 flex-wrap">
+            <button type="button" id="publishSignOutBtn" class="hidden min-h-[44px] px-3 py-1 rounded-lg bg-[var(--studio-well)] border border-[var(--border-control)] text-xs font-mono text-[var(--danger-accent)] cursor-pointer">Sign out</button>
+            <button type="button" id="publishCloseBtn" aria-label="Back to Visuals step" class="min-h-[44px] px-3 py-1 rounded-lg bg-[var(--studio-well)] border border-[var(--border-control)] text-[var(--studio-text)] text-xs font-mono cursor-pointer inline-flex items-center gap-1">
+              <span aria-hidden="true">←</span><span>Previous: Visuals</span>
+            </button>
+          </div>
+        </div>
+
+      <!-- SECTION 1: PREPARE VISUALS -->
+      <section id="pubPrepareVisualsSection" class="space-y-3" aria-labelledby="pubPrepareHeading">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <h3 id="pubPrepareHeading" class="text-[11px] font-mono font-bold uppercase tracking-wider text-[var(--studio-muted)]">1 · Prepare Visuals &amp; Cover Frame 0</h3>
+          <div class="flex items-center gap-2 flex-wrap">
+            <button type="button" id="wizardStep3EditVisualsBtn" onclick="setStudioWizardStep(2)"
+              class="insta-secondary-btn min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">
+              ← Change Visual in Step 2
+            </button>
+            <button type="button" id="wizardStep3QuickCanvasBtn" onclick="window.MehfilInstaCard?.openModal?.({ triggerEl: this })"
+              class="insta-secondary-btn min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer">
+              🎨 Visual Canvas Studio
+            </button>
+          </div>
+        </div>
+
+        <!-- Compact Cover Page Studio (Zero-Black Frame 0) Sync Bar + Collapsible Manual Drawer -->
+        <div id="pubCoverStudio" class="cover-studio-panel space-y-2.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-[var(--sepia-dark)]">🖼️ Cover Page Studio (Zero-Black Frame 0)</span>
+            <div class="flex items-center gap-2 flex-wrap">
+              <div id="pubAspectRatioGroup" role="group" aria-label="Reel Aspect Ratio" class="pub-ratio-group">
+                <button type="button" data-ratio="9:16" aria-pressed="true" class="pub-ratio-btn min-h-[36px] is-active">9:16</button>
+                <button type="button" data-ratio="3:4" aria-pressed="false" class="pub-ratio-btn min-h-[36px]">3:4</button>
+                <button type="button" data-ratio="16:9" aria-pressed="false" class="pub-ratio-btn min-h-[36px]">16:9</button>
+                <button type="button" data-ratio="1:1" aria-pressed="false" class="pub-ratio-btn min-h-[36px]">1:1</button>
+              </div>
+              <label for="reelWaveformToggle" class="inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-lg bg-[var(--surface-control)] border border-[var(--border-control)] text-[11px] font-mono text-[var(--studio-text)] cursor-pointer">
+                <input type="checkbox" id="reelWaveformToggle" switch checked class="w-3.5 h-3.5 accent-[var(--accent-solid)]">
+                <span>Waveform</span>
+              </label>
+            </div>
+          </div>
+
+          <div id="pubCoverSyncBar" class="pub-cover-sync-bar">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span id="pubVisualSyncPill" class="pub-cover-sync-pill">No Visual Post attached — using Cover default</span>
+              <div class="flex items-center gap-2 flex-wrap">
+                <label for="pubAlsoUseReelBgToggle" class="inline-flex items-center gap-1.5 min-h-[36px] px-2 py-0.5 rounded-md bg-[var(--surface-control)] border border-[var(--border-hairline)] text-[11px] font-mono text-[var(--studio-text)] cursor-pointer">
+                  <input type="checkbox" id="pubAlsoUseReelBgToggle" checked class="w-3.5 h-3.5 accent-[var(--accent-solid)]">
+                  <span>Also use as Reel background</span>
+                </label>
+                <button type="button" id="pubCoverResyncBtn" class="hidden pub-cover-resync-btn">↻ Re-sync from Visual Post</button>
+              </div>
+            </div>
+            <div id="pubCoverSyncModeGroup" role="radiogroup" aria-label="Cover Page Sync Mode" class="pub-cover-sync-group">
+              <button type="button" role="radio" id="pubCoverSyncVisualCardBtn" data-sync-mode="visualCard" aria-checked="true" class="pub-cover-sync-btn is-active">Visual Post Card</button>
+              <button type="button" role="radio" id="pubCoverSyncBgArtBtn" data-sync-mode="bgArt" aria-checked="false" class="pub-cover-sync-btn">Bg Art + Cover Text</button>
+              <button type="button" role="radio" id="pubCoverSyncUnlinkedBtn" data-sync-mode="unlinked" aria-checked="false" class="pub-cover-sync-btn">Unlink</button>
+            </div>
+          </div>
+
+          <!-- Collapsible Manual Cover Text, Theme & Upload Drawer -->
+          <details id="pubManualCoverDrawer" class="pub-manual-cover-drawer">
+            <summary class="pub-manual-drawer-summary min-h-[44px]">
+              <span>Customize Manual Cover Text &amp; Theme</span>
+              <span class="text-[11px] font-mono text-[var(--studio-muted)]">Title · Subtitle · Theme · Upload</span>
+            </summary>
+            <div class="pt-3 space-y-3 border-t border-[var(--border-hairline)] mt-2">
+              <div class="flex items-center justify-between gap-2 flex-wrap text-xs font-mono">
+                <div class="flex items-center gap-1 flex-wrap" role="group" aria-label="Card Background Preset">
+                  <button type="button" id="bgPreset-parchment" onclick="setPostBackgroundTheme('parchment')" aria-pressed="true" class="post-bg-swatch is-active min-h-[36px] px-2.5 py-1 rounded-lg">📜 Parchment</button>
+                  <button type="button" id="bgPreset-midnight" onclick="setPostBackgroundTheme('midnight')" aria-pressed="false" class="post-bg-swatch min-h-[36px] px-2.5 py-1 rounded-lg">🌧️ Midnight</button>
+                  <button type="button" id="bgPreset-mehfil" onclick="setPostBackgroundTheme('mehfil')" aria-pressed="false" class="post-bg-swatch min-h-[36px] px-2.5 py-1 rounded-lg">🕯️ Mehfil</button>
+                </div>
+                <label class="inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-lg bg-[var(--surface-control)] border border-[var(--border-control)] text-xs font-mono text-[var(--studio-text)] cursor-pointer">
+                  <span>Manual Reel BG: Upload</span>
+                  <input type="file" id="pubCardBgInput" accept="image/jpeg,image/png,image/webp" class="hidden">
+                </label>
+              </div>
+
+              <div id="pubCardBgPreviewRow" class="hidden flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--studio-surface)] border border-[var(--border-control)] text-xs font-mono">
+                <span class="truncate text-[var(--studio-text)]">Custom Reel BG active (EXIF stripped)</span>
+                <button type="button" id="pubCardBgClearBtn" class="min-h-[36px] px-2 text-[var(--danger-accent)] font-semibold hover:underline cursor-pointer shrink-0">Remove</button>
+              </div>
+
+              <div role="group" aria-label="Cover Page Mode" class="grid grid-cols-3 gap-1.5">
+                <button type="button" id="pubCoverModeAuto" data-cover-mode="auto" aria-pressed="true"
+                  class="pub-cover-mode-btn is-active min-h-[44px] px-2 py-1 rounded-lg text-xs font-mono font-bold cursor-pointer">
+                  Auto Cover
+                </button>
+                <button type="button" id="pubCoverModeCustom" data-cover-mode="custom" aria-pressed="false"
+                  class="pub-cover-mode-btn min-h-[44px] px-2 py-1 rounded-lg text-xs font-mono font-semibold cursor-pointer">
+                  Upload Cover
+                </button>
+                <button type="button" id="pubCoverModeScene" data-cover-mode="scene" aria-pressed="false"
+                  class="pub-cover-mode-btn min-h-[44px] px-2 py-1 rounded-lg text-xs font-mono font-semibold cursor-pointer">
+                  Scene Frame
+                </button>
+              </div>
+
+              <div id="pubAutoCoverControls" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                <div class="sm:col-span-6 space-y-1">
+                  <label for="pubCoverHeadline" class="block text-[11px] font-mono font-bold text-[var(--studio-text)]">Cover Title / Headline</label>
+                  <input type="text" id="pubCoverHeadline" maxlength="44" placeholder="जैसे: ख़ामोशी का सच"
+                    class="owner-trainer-input w-full min-h-[40px] px-2.5 py-1.5 rounded-lg text-sm poetry-font outline-none">
+                </div>
+                <div class="sm:col-span-6 space-y-1">
+                  <label for="pubCoverSubtitle" class="block text-[11px] font-mono font-bold text-[var(--studio-text)]">Cover Subtitle (Optional)</label>
+                  <input type="text" id="pubCoverSubtitle" maxlength="60" placeholder="e.g. ग़ज़ल · Mehfil Edition"
+                    class="owner-trainer-input w-full min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs outline-none">
+                </div>
+                <div class="sm:col-span-7 space-y-1">
+                  <label for="poetHandleInput" class="block text-[11px] font-mono font-bold text-[var(--studio-text)]">Author / Pen Name</label>
+                  <input type="text" id="poetHandleInput" maxlength="40" autocomplete="nickname" placeholder="e.g. M4N15H" oninput="onPoetHandleChanged(this.value)"
+                    class="owner-trainer-input w-full min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-mono outline-none">
+                </div>
+                <label for="pubCoverWatermarkToggle" class="sm:col-span-5 min-h-[40px] px-2.5 py-1 rounded-lg bg-[var(--surface-control)] border border-[var(--border-control)] text-xs font-mono text-[var(--studio-text)] inline-flex items-center gap-1.5 cursor-pointer">
+                  <input type="checkbox" id="pubCoverWatermarkToggle" checked class="w-3.5 h-3.5 accent-[var(--accent-solid)]">
+                  <span>Show Pen Name</span>
+                </label>
+              </div>
+
+              <div id="pubCustomCoverUploadWrap" class="hidden space-y-1.5">
+                <label for="pubCustomCoverInput" class="block text-[11px] font-mono font-bold text-[var(--studio-text)]">Upload Custom Cover (.jpg, .jpeg, .png, .webp ≤ 3.5 MB)</label>
+                <div class="flex items-center gap-2">
+                  <input type="file" id="pubCustomCoverInput" accept="image/jpeg,image/png,image/webp"
+                    class="flex-1 text-xs font-mono text-[var(--studio-text)] bg-[var(--surface-control)] border border-[var(--border-control)] rounded-lg p-1.5">
+                  <button type="button" id="pubCustomCoverClearBtn" class="min-h-[44px] px-3 py-1 rounded-lg bg-[var(--surface-control)] border border-[var(--border-control)] text-xs font-mono text-[var(--danger-accent)] cursor-pointer">Clear</button>
+                </div>
+                <p id="pubCustomCoverError" class="hidden text-xs font-mono text-[var(--danger-accent)]" role="alert"></p>
+              </div>
+
+              <div class="flex items-center justify-between gap-3 flex-wrap pt-1">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <button type="button" id="pubToggleSafeZoneBtn" aria-pressed="true"
+                    class="pub-cover-overlay-btn is-active min-h-[44px] px-3 py-1 rounded-lg text-xs font-mono font-semibold cursor-pointer">3:4 Safe Zone</button>
+                  <button type="button" id="pubToggleIgUiBtn" aria-pressed="false"
+                    class="pub-cover-overlay-btn min-h-[44px] px-3 py-1 rounded-lg text-xs font-mono font-semibold cursor-pointer">IG UI Overlay</button>
+                </div>
+                <div class="flex items-center gap-2.5">
+                  <div class="text-[11px] font-mono font-bold text-[var(--studio-muted)]">3:4 Grid Tile</div>
+                  <div class="grid-idle-preview-tile">
+                    <canvas id="pubGridThumbCanvas" width="240" height="320" class="w-full h-full block"></canvas>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <!-- SECTION 2: UNIFIED LIVE PRE-PUBLISH PREVIEW (Side-by-Side >= 900px, Tabbed < 900px) -->
+      <section id="pubUnifiedPreviewSection" class="pub-unified-preview-section space-y-2.5" aria-labelledby="pubPreviewHeading">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <h3 id="pubPreviewHeading" class="text-[11px] font-mono font-bold uppercase tracking-wider text-[var(--studio-muted)]">2 · Unified Live Pre-Publish Preview</h3>
+        </div>
+
+        <!-- Mobile/Tablet (< 900px) Segmented Preview Switcher -->
+        <div id="pubPreviewTabList" role="tablist" aria-label="Pre-publish Preview" class="pub-preview-tablist">
+          <button type="button" role="tab" id="pubTabPostCoverBtn" data-preview-tab="post" aria-selected="true" aria-controls="pubPostCoverPreviewPane"
+            class="pub-preview-tab is-active min-h-[44px]">
+            <span>Post / Cover</span>
+            <span id="pubTabPostDot" class="pub-tab-dot" aria-hidden="true"></span>
+          </button>
+          <button type="button" role="tab" id="pubTabReelBtn" data-preview-tab="reel" aria-selected="false" aria-controls="pubReelPreviewPane"
+            class="pub-preview-tab min-h-[44px]">
+            <span>Reel Preview</span>
+            <span id="pubTabReelDot" class="pub-tab-dot" aria-hidden="true"></span>
+          </button>
+        </div>
+
+        <div id="pubPreviewGrid" class="pub-preview-grid">
+          <!-- LEFT: Post & Cover Frame 0 Preview -->
+          <div id="pubPostCoverPreviewPane" role="tabpanel" aria-labelledby="pubTabPostCoverBtn" class="pub-preview-pane space-y-2">
+            <div class="flex items-center justify-between gap-1.5 flex-wrap">
+              <span class="text-xs font-bold text-[var(--studio-text)]">Post &amp; Cover Frame 0 Preview</span>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span id="pubPreviewSourceBadge" class="insta-quota-pill">Cover Default</span>
+                <span id="pubPreviewResolutionBadge" class="insta-quota-pill">1080×1920</span>
+              </div>
+            </div>
+
+            <div id="pubPostMediaBox" class="pub-preview-media-box">
+              <img id="pubAttachedPreviewImg" hidden class="hidden pub-preview-media-img" alt="Attached publish-ready visual post slide preview">
+              <div id="pubSafePreviewWrap" class="cover-preview-stage" data-ratio="9:16">
+                <canvas id="pubSafePreviewCanvas" width="360" height="640" class="pub-preview-canvas block"></canvas>
+                <div id="pubSafeZoneOverlay" class="cover-safe-overlay">
+                  <div class="cover-safe-box-34"><span class="cover-safe-pill">3:4 GRID</span></div>
+                  <div class="cover-safe-box-feed"><span class="cover-safe-pill" style="top:auto;bottom:3px;background:rgba(6,95,70,0.88);">SAFE TEXT</span></div>
+                </div>
+                <div id="pubIgUiOverlay" class="cover-ig-overlay hidden">
+                  <div class="cover-ig-rail" aria-hidden="true"><span>♡</span><span>💬</span><span>↗</span><span>⋯</span></div>
+                  <div class="cover-ig-bottom" aria-hidden="true">@mehfilvoicestudio · Shayari Reel ♫</div>
+                </div>
+              </div>
+            </div>
+
+            <p id="pubPostEmptyState" class="text-[11px] font-sans text-[var(--studio-muted)] leading-snug">
+              Literary empty state · Showing non-black Cover Frame 0 default. Go back to <strong>Step 2 (Visuals)</strong> or click Edit Visual to craft AI Art or import a template.
+            </p>
+
+            <!-- Carousel Slide Navigation & Compact Draft Controls -->
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div id="pubCarouselNav" class="hidden flex items-center gap-1.5 flex-wrap">
+                <button type="button" id="pubSlidePrevBtn" aria-label="Previous visual slide" class="pub-slide-nav-btn min-h-[44px] min-w-[44px]">‹</button>
+                <span id="pubSlideCounter" class="text-xs font-mono font-bold text-[var(--studio-text)] px-1">Slide 1 / 1</span>
+                <button type="button" id="pubSlideNextBtn" aria-label="Next visual slide" class="pub-slide-nav-btn min-h-[44px] min-w-[44px]">›</button>
+                <span id="pubCoverPinnedBadge" class="insta-quota-pill is-ready">Cover Frame 0: Slide 1</span>
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap ml-auto">
+                <button type="button" id="pubAttachedEditBtn" class="insta-secondary-btn min-h-[44px] text-xs">
+                  ✏️ Edit / Change Visual
+                </button>
+                <button type="button" id="pubAttachedClearBtn" hidden class="hidden insta-ghost-danger-btn min-h-[44px] text-xs">
+                  🗑️ Clear Draft
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT: Rendered Reel Preview -->
+          <div id="pubReelPreviewPane" role="tabpanel" aria-labelledby="pubTabReelBtn" class="pub-preview-pane space-y-2">
+            <div class="flex items-center justify-between gap-1.5 flex-wrap">
+              <span class="text-xs font-bold text-[var(--studio-text)]">Rendered Reel Preview</span>
+              <span id="pubReelStaleBadge" hidden class="hidden pub-reel-stale-badge">New visual synced · Render Reel to update</span>
+            </div>
+
+            <div id="pubReelVideoContainer" class="pub-preview-media-box">
+              <div id="pubReelMediaShell" class="reel-video-shell" data-ratio="9:16">
+                <canvas id="pubReelFrame0Canvas" width="360" height="640" class="pub-preview-canvas block"></canvas>
+                <video id="pubReelVideo" hidden controls playsinline preload="metadata" width="270" height="480" class="hidden pub-preview-video"></video>
+                <img id="pubReelPosterOverlay" hidden alt="Reel Bright Cover Frame" width="270" height="480" class="hidden reel-video-poster-overlay">
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span id="reelExportStatus" class="hidden text-[11px] font-mono font-semibold text-[var(--studio-accent)]" role="status" aria-live="polite"></span>
+              <p id="pubReelHintNote" class="text-[11px] font-sans text-[var(--studio-muted)] leading-snug">
+                Frame 0 stamps your synced cover with zero dark fade.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 3: FINAL PUBLISH & EXPORT ACTIONS -->
+      <section id="pubFinalActionsSection" class="space-y-3 pt-2 border-t border-[var(--border-hairline)]" aria-labelledby="pubFinalActionsHeading">
+        <h3 id="pubFinalActionsHeading" class="text-[11px] font-mono font-bold uppercase tracking-wider text-[var(--studio-muted)]">3 · Final Export &amp; Publish</h3>
+
+        <!-- Audio Readiness Pill -->
+        <div id="pubAudioReadinessBar" class="pub-audio-readiness-bar">
+          <span id="pubAudioStatusBadge" class="text-xs font-mono font-semibold text-[var(--studio-text)]">No audio yet — Visual Post PNG is ready</span>
+          <button type="button" id="pubGoToVoiceStageBtn" class="pub-voice-jump-btn min-h-[44px]">Go to Voice Stage</button>
+        </div>
+
+        <!-- Caption & Hashtags -->
+        <div class="space-y-1">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <label for="pubCaption" class="block text-[11px] font-mono font-bold uppercase tracking-wider text-[var(--sepia-dark)]">Caption / Description &amp; Hashtags</label>
+            <div class="flex items-center gap-2 flex-wrap">
+              <span id="pubBestTimeBadge" class="text-[10px] font-mono text-[var(--studio-muted)]"></span>
+              <button type="button" id="pubCopyCaptionBtn" class="insta-mini-link-btn min-h-[44px]">📋 Copy Caption</button>
+            </div>
+          </div>
+          <textarea id="pubCaption" rows="4" placeholder="Shayari caption & hashtags..."
+            class="owner-trainer-input w-full px-3 py-2 rounded-xl text-base leading-relaxed outline-none poetry-font"></textarea>
+        </div>
+
+        <!-- Primary Downloads & Mobile Share -->
+        <div id="pubExportActionRow" class="pub-export-action-row">
+          <button type="button" id="pubDownloadPostPngBtn" class="insta-primary-btn min-h-[44px]">
+            ⬇️ Download Post PNG
+          </button>
+          <button type="button" id="pubDownloadAllSlidesBtn" hidden class="hidden insta-secondary-btn min-h-[44px]">
+            📦 Download All Ready Slides
+          </button>
+          <button type="button" id="pubRenderReelBtn" class="insta-secondary-btn min-h-[44px]">
+            🎬 Render / Download Reel
+          </button>
+          <a id="pubDownloadMp3Link" href="#" download="shayari_voiceover.mp3" class="insta-secondary-btn min-h-[44px] no-underline">
+            🎵 Download MP3
+          </a>
+          <button type="button" id="pubShareBtn" hidden class="hidden insta-secondary-btn min-h-[44px]">
+            ↗ Share
+          </button>
+        </div>
+
+        <!-- Destinations & Viral SEO -->
+        <div class="space-y-2 pt-1">
+          <div class="text-[11px] font-mono font-bold uppercase tracking-wider text-[var(--sepia-dark)]">Connected Destinations</div>
+          <div id="pubOauthAlert" role="status" aria-live="polite" hidden class="hidden rounded-xl border border-[var(--border-control)] bg-[var(--surface-control)] px-3 py-2 text-xs text-[var(--studio-text)]"></div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <!-- Instagram Reels -->
+            <div class="p-2.5 rounded-xl bg-[var(--surface-control)] border border-[var(--border-control)] flex items-center justify-between gap-2 min-h-[52px] flex-wrap sm:flex-nowrap">
+              <label class="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
+                <input type="checkbox" id="pubDestIg" class="w-4 h-4 accent-[var(--accent-solid)] shrink-0">
+                <div class="min-w-0">
+                  <div class="text-xs font-bold font-serif-brand leading-tight">Instagram Reels</div>
+                  <div id="pubIgStatus" class="text-[10px] font-mono text-[var(--studio-muted)] truncate">Not signed in</div>
+                </div>
+              </label>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <a id="pubIgConnectLink" href="/api/auth/instagram/login?next=/studio" class="shrink-0 min-h-[44px] px-2.5 py-1 rounded-lg bg-[var(--accent-solid)] text-[var(--accent-contrast)] text-[10px] font-mono font-bold inline-flex items-center">Connect</a>
+                <button type="button" id="pubIgDisconnectBtn" class="hidden shrink-0 min-h-[44px] px-2 py-1 rounded-lg bg-[var(--studio-well)] border border-[var(--border-control)] text-[10px] font-mono text-[var(--studio-text)] cursor-pointer">Disconnect</button>
+              </div>
+            </div>
+
+            <!-- YouTube Shorts -->
+            <div class="p-2.5 rounded-xl bg-[var(--surface-control)] border border-[var(--border-control)] flex items-center justify-between gap-2 min-h-[52px] flex-wrap sm:flex-nowrap">
+              <label class="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
+                <input type="checkbox" id="pubDestYt" class="w-4 h-4 accent-[var(--accent-solid)] shrink-0">
+                <div class="min-w-0">
+                  <div class="text-xs font-bold font-serif-brand leading-tight">YouTube Shorts</div>
+                  <div id="pubYtStatus" class="text-[10px] font-mono text-[var(--studio-muted)] truncate">Not connected</div>
+                </div>
+              </label>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <a id="pubYtConnectLink" href="/api/auth/youtube/login?next=/studio" class="shrink-0 min-h-[44px] px-2.5 py-1 rounded-lg bg-[var(--accent-solid)] text-[var(--accent-contrast)] text-[10px] font-mono font-bold inline-flex items-center">Connect</a>
+                <button type="button" id="pubYtDisconnectBtn" class="hidden shrink-0 min-h-[44px] px-2 py-1 rounded-lg bg-[var(--studio-well)] border border-[var(--border-control)] text-[10px] font-mono text-[var(--studio-text)] cursor-pointer">Disconnect</button>
+              </div>
+            </div>
+
+            <!-- WhatsApp Channel -->
+            <div id="pubWaCard" class="p-2.5 rounded-xl bg-[var(--surface-control)] border border-[var(--border-control)] flex items-center justify-between gap-2 min-h-[52px]">
+              <label class="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
+                <input type="checkbox" id="pubDestWa" disabled class="w-4 h-4 accent-[var(--accent-solid)] shrink-0">
+                <div class="min-w-0">
+                  <div class="text-xs font-bold font-serif-brand leading-tight">WhatsApp Channel</div>
+                  <div id="pubWaStatus" class="text-[10px] font-mono text-[var(--studio-muted)] truncate">Sign in with owner Instagram to unlock</div>
+                </div>
+              </label>
+              <span class="shrink-0 text-[9px] font-mono px-1.5 py-0.5 rounded bg-[var(--studio-well)] border border-[var(--border-control)] text-[var(--studio-text)]">OWNER</span>
+            </div>
+
+            <!-- Facebook Page -->
+            <div id="pubFbCard" class="hidden p-2.5 rounded-xl bg-[var(--surface-control)] border border-[var(--border-control)] flex items-center justify-between gap-2 min-h-[52px]">
+              <label class="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
+                <input type="checkbox" id="pubDestFb" class="w-4 h-4 accent-[var(--accent-solid)] shrink-0">
+                <div class="min-w-0">
+                  <div class="text-xs font-bold font-serif-brand leading-tight">Facebook Page</div>
+                  <div id="pubFbStatus" class="text-[10px] font-mono text-[var(--studio-muted)] truncate">Connected</div>
+                </div>
+              </label>
+              <span class="shrink-0 text-[9px] font-mono px-1.5 py-0.5 rounded bg-[var(--studio-well)] border border-[var(--border-control)] text-[var(--studio-text)]">PAGE</span>
+            </div>
+          </div>
+        </div>
+
+      <!-- YouTube Shorts Options -->
+      <div id="pubYtOptions" class="hidden p-3 rounded-xl bg-[#F4E6CC]/75 border border-[#C9A370] space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <label for="pubYtTitle" class="text-[11px] font-mono font-bold text-[#4C3525]">YouTube Title</label>
+          <span id="pubYtTitleCount" class="text-[10px] font-mono text-[#785D46]">0/100</span>
+        </div>
+        <input type="text" id="pubYtTitle" maxlength="100" placeholder="Opening line #Shorts"
+          class="w-full px-3 py-2 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-base focus:border-[#8C3515] outline-none">
+        <div class="flex items-center justify-between gap-2">
+          <label for="pubYtPrivacy" class="text-[11px] font-mono text-[#4C3525]">Visibility</label>
+          <select id="pubYtPrivacy" class="px-2.5 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm font-mono">
+            <option value="public">Public</option>
+            <option value="unlisted">Unlisted</option>
+            <option value="private">Private</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- WhatsApp Channel Website Webhook & Format -->
+      <div id="pubWaOptions" class="hidden p-3 rounded-xl bg-[#F4E6CC]/75 border border-[#C9A370] space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <label for="pubWaFormat" class="text-[11px] font-mono font-bold text-[#4C3525]">WhatsApp Format</label>
+          <select id="pubWaFormat" class="px-2.5 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm font-mono">
+            <option value="status_image_and_text">HD Status Image + Text</option>
+            <option value="video_and_text">9:16 Video + Text</option>
+            <option value="video_only">9:16 Video Only</option>
+          </select>
+        </div>
+        <div class="space-y-1 pt-1 border-t border-[#C9A370]/50">
+          <div class="flex items-center justify-between gap-2">
+            <label for="pubWebhookUrlInput" class="text-[10px] font-mono font-bold text-[#6D260C]">Your Website Webhook URL (for Make.com)</label>
+            <span id="pubWebhookSecretHint" class="text-[9px] font-mono text-[#785D46]">Header: x-webhook-secret</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <input type="text" id="pubWebhookUrlInput" readonly value="/api/webhook/content"
+              class="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-[11px] font-mono text-[#2B1B11] outline-none select-all">
+            <button type="button" id="pubCopyWebhookBtn"
+              class="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#FFFDF8] hover:bg-[#FAF1DF] border border-[#C49B63] text-[11px] font-mono font-bold text-[#6D260C] cursor-pointer shrink-0">
+              Copy
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Viral SEO + Adaptive Trend Engine (2026 Algorithm) -->
+      <div class="p-3 rounded-xl bg-[#F4E6CC]/80 border border-[#C9A370] space-y-2.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="min-w-0">
+            <div class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C] flex items-center gap-1.5">
+              <span>⚡ Viral SEO &amp; Self-Learning Trends</span>
+              <span id="pubViralScoreBadge" class="hidden px-1.5 py-0.5 rounded bg-[#8C3515] text-[#FFFDF8] text-[10px]">0/100</span>
+            </div>
+            <div id="pubSeoMetaLine" class="text-[10px] font-mono text-[#785D46] truncate">2026 Signals: DM Shares · 0–3s Hook · 3–5 Niche Tags · YT Search</div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" id="pubGenSeoBtn" class="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] text-[11px] font-mono font-bold cursor-pointer">⚡ Auto SEO</button>
+            <button type="button" id="pubSyncLearnBtn" class="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#FFFDF8] hover:bg-[#FAF1DF] border border-[#C49B63] text-[#6D260C] text-[11px] font-mono font-bold cursor-pointer" title="Sync real Instagram & YouTube stats + live trends to adapt automatically">🧠 Sync &amp; Learn</button>
+          </div>
+        </div>
+
+        <!-- 0-3s On-Screen OCR Hook (baked cleanly on Frame 0) -->
+        <div class="space-y-1">
+          <label for="pubHookInput" class="block text-[10px] font-mono font-bold text-[#4C3525]">0–3s On-Screen Hook (Optional — stops swipe &amp; boosts SEO OCR)</label>
+          <input type="text" id="pubHookInput" maxlength="90" placeholder="e.g. Headphones lagakar sunna — aakhiri misra dil chhoo lega 🎧"
+            class="w-full px-3 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-base focus:border-[#8C3515] outline-none">
+        </div>
+
+        <!-- Tag Top 3 People (@handle) on Reel -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[10px] font-mono font-bold text-[#4C3525]">Tag Top 3 People on Reel (max 3 @handles)</span>
+            <span class="text-[9px] font-mono text-[#785D46]">Reel user_tags + @mentions</span>
+          </div>
+          <div class="grid grid-cols-3 gap-1.5">
+            <input type="text" id="pubTag1" maxlength="31" placeholder="@handle1" aria-label="Tag person 1"
+              class="w-full px-2 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-base sm:text-xs font-mono focus:border-[#8C3515] outline-none">
+            <input type="text" id="pubTag2" maxlength="31" placeholder="@handle2" aria-label="Tag person 2"
+              class="w-full px-2 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-base sm:text-xs font-mono focus:border-[#8C3515] outline-none">
+            <input type="text" id="pubTag3" maxlength="31" placeholder="@handle3" aria-label="Tag person 3"
+              class="w-full px-2 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-base sm:text-xs font-mono focus:border-[#8C3515] outline-none">
+          </div>
+          <div id="pubSuggestedHandles" class="flex flex-wrap gap-1"></div>
+        </div>
+
+        <!-- Live Trends & Learned Insights Summary -->
+        <div id="pubLearningInsights" class="hidden text-[10px] font-mono text-[#4C3525] bg-[#FFFDF8]/90 border border-[#C9A370] rounded-lg px-2.5 py-2 space-y-1"></div>
+      </div>
+
+      <!-- Creator Websites (max 5: IG domain-only, full https links on WA/TG/FB/YT) -->
+      <div class="p-3 rounded-xl bg-[#F4E6CC]/65 border border-[#C9A370] space-y-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="min-w-0">
+            <div class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">🌐 Creator Websites (max 5)</div>
+            <div class="text-[9px] font-mono text-[#785D46]">Clean domain on IG · full clickable URL on WA, Telegram, FB &amp; YT (not shown on video)</div>
+          </div>
+          <button type="button" id="pubAddWebsiteBtn" class="pub-website-add-btn">+ Add Website</button>
+        </div>
+        <div id="pubWebsitesList" class="space-y-1.5"></div>
+      </div>
+
+      <!-- Progress & Independent Per-Platform Results -->
+      <div id="pubStatusBox" class="hidden space-y-1.5 p-3 rounded-xl bg-[var(--surface-control)] border border-[var(--border-control)] text-xs font-mono"></div>
+
+      <!-- Publish Submit & Previous Step Action -->
+      <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border-hairline)]">
+        <button type="button" id="wizardPrevStep3BottomBtn" onclick="setStudioWizardStep(2)"
+          class="insta-secondary-btn min-h-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer inline-flex items-center gap-1.5">
+          <span aria-hidden="true">←</span><span>Previous: Visuals</span>
+        </button>
+        <button type="button" id="pubSubmitBtn" class="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-[var(--accent-solid)] hover:bg-[var(--accent-solid-hover)] text-[var(--accent-contrast)] text-xs sm:text-sm font-serif-brand font-bold shadow cursor-pointer disabled:opacity-60">
+          Publish Now
+        </button>
+      </div>
+    </section>
+      </div>
+    </section>
+
     <!-- ======================================================================= -->
     <!-- VOICES EXPLORER VIEW (Full 21-Voice Gallery when "Voices" tab active)   -->
     <!-- ======================================================================= -->
@@ -892,9 +1505,10 @@
           <canvas id="waveformCanvas" width="460" height="38" class="w-full h-9 block"></canvas>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
+          <button type="button" id="recitRestartBtn" onclick="restartMainAudio()" aria-label="Restart master recitation" class="mehfil-seek-btn" title="Restart">⏮</button>
           <button type="button" onclick="seekMainAudioBy(-5)" aria-label="Rewind 5 seconds" class="mehfil-seek-btn" title="Back 5s">⏪ -5s</button>
           <button type="button" id="playPauseBtn" onclick="togglePlayPause()"
-            class="w-9 h-9 rounded-full bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] flex items-center justify-center font-bold text-xs shrink-0 transition shadow cursor-pointer">
+            class="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] flex items-center justify-center font-bold text-xs shrink-0 transition shadow cursor-pointer">
             <span id="playPauseIcon">▶</span>
           </button>
           <button type="button" onclick="stopMainAudio()" aria-label="Stop and reset master playback" class="mehfil-seek-btn" title="Stop &amp; reset">⏹</button>
@@ -1119,472 +1733,6 @@
             class="btn-amber-hero px-4 py-1.5 rounded-lg text-xs font-bold font-serif-brand cursor-pointer">Close</button>
         </div>
       </div>
-    </div>
-  </dialog>
-
-  <!-- Multi-Platform Publish & Account Dialog (Consolidated Publish Studio Stage) -->
-  <dialog id="publishDialog" closedby="any" aria-labelledby="publishDialogTitle"
-    class="pub-studio-dialog m-auto w-[calc(100%-1rem)] max-w-4xl rounded-2xl p-0 shadow-2xl">
-    <div class="pub-studio-shell p-4 sm:p-5 space-y-4 max-h-[90dvh] overflow-y-auto custom-scrollbar pb-[calc(1rem+env(safe-area-inset-bottom))]">
-      <div class="flex items-center justify-between pb-2.5 border-b border-[var(--border-hairline)] gap-2">
-        <div class="min-w-0">
-          <h2 id="publishDialogTitle" class="text-sm sm:text-base font-bold font-serif-brand flex items-center gap-1.5 text-[var(--studio-text)]">
-            <span aria-hidden="true">↗</span> <span>Publish Studio</span>
-          </h2>
-          <p id="publishAccountSubtitle" class="text-[11px] font-mono text-[var(--studio-muted)] truncate">Checking connected accounts…</p>
-        </div>
-        <div class="flex items-center gap-1.5 shrink-0">
-          <button type="button" id="publishSignOutBtn" class="hidden min-h-[44px] px-3 py-1 rounded-lg bg-[var(--studio-well)] border border-[var(--border-control)] text-xs font-mono text-[var(--danger-accent)] cursor-pointer">Sign out</button>
-          <button type="button" id="publishCloseBtn" aria-label="Close Publish Dialog" class="min-h-[44px] min-w-[44px] px-3 py-1 rounded-lg bg-[var(--studio-well)] border border-[var(--border-control)] text-[var(--studio-text)] text-xs font-mono cursor-pointer">✕</button>
-        </div>
-      </div>
-
-      <!-- SECTION 1: PREPARE VISUALS -->
-      <section id="pubPrepareVisualsSection" class="space-y-3" aria-labelledby="pubPrepareHeading">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <h3 id="pubPrepareHeading" class="text-[11px] font-mono font-bold uppercase tracking-wider text-[var(--studio-muted)]">1 · Prepare Visuals &amp; Cover Frame 0</h3>
-        </div>
-
-        <!-- Single Global Primary Create Visual Post Trigger -->
-        <button type="button" id="openVisualStudioBtn"
-          class="insta-studio-launch-btn w-full min-h-[44px] px-3.5 py-2 rounded-xl font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer">
-          <span aria-hidden="true">🎨</span>
-          <span class="truncate">Create Visual Post · AI &amp; Free Templates</span>
-        </button>
-
-        <!-- Compact Cover Page Studio (Zero-Black Frame 0) Sync Bar + Collapsible Manual Drawer -->
-        <div id="pubCoverStudio" class="cover-studio-panel space-y-2.5">
-          <div class="flex items-center justify-between gap-2 flex-wrap">
-            <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-[var(--sepia-dark)]">🖼️ Cover Page Studio (Zero-Black Frame 0)</span>
-            <div class="flex items-center gap-2 flex-wrap">
-              <div id="pubAspectRatioGroup" role="group" aria-label="Reel Aspect Ratio" class="pub-ratio-group">
-                <button type="button" data-ratio="9:16" aria-pressed="true" class="pub-ratio-btn min-h-[36px] is-active">9:16</button>
-                <button type="button" data-ratio="3:4" aria-pressed="false" class="pub-ratio-btn min-h-[36px]">3:4</button>
-                <button type="button" data-ratio="16:9" aria-pressed="false" class="pub-ratio-btn min-h-[36px]">16:9</button>
-                <button type="button" data-ratio="1:1" aria-pressed="false" class="pub-ratio-btn min-h-[36px]">1:1</button>
-              </div>
-              <label for="reelWaveformToggle" class="inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-lg bg-[var(--surface-control)] border border-[var(--border-control)] text-[11px] font-mono text-[var(--studio-text)] cursor-pointer">
-                <input type="checkbox" id="reelWaveformToggle" switch checked class="w-3.5 h-3.5 accent-[var(--accent-solid)]">
-                <span>Waveform</span>
-              </label>
-            </div>
-          </div>
-
-          <div id="pubCoverSyncBar" class="pub-cover-sync-bar">
-            <div class="flex items-center justify-between gap-2 flex-wrap">
-              <span id="pubVisualSyncPill" class="pub-cover-sync-pill">No Visual Post attached — using Cover default</span>
-              <div class="flex items-center gap-2 flex-wrap">
-                <label for="pubAlsoUseReelBgToggle" class="inline-flex items-center gap-1.5 min-h-[36px] px-2 py-0.5 rounded-md bg-[var(--surface-control)] border border-[var(--border-hairline)] text-[11px] font-mono text-[var(--studio-text)] cursor-pointer">
-                  <input type="checkbox" id="pubAlsoUseReelBgToggle" checked class="w-3.5 h-3.5 accent-[var(--accent-solid)]">
-                  <span>Also use as Reel background</span>
-                </label>
-                <button type="button" id="pubCoverResyncBtn" class="hidden pub-cover-resync-btn">↻ Re-sync from Visual Post</button>
-              </div>
-            </div>
-            <div id="pubCoverSyncModeGroup" role="radiogroup" aria-label="Cover Page Sync Mode" class="pub-cover-sync-group">
-              <button type="button" role="radio" id="pubCoverSyncVisualCardBtn" data-sync-mode="visualCard" aria-checked="true" class="pub-cover-sync-btn is-active">Visual Post Card</button>
-              <button type="button" role="radio" id="pubCoverSyncBgArtBtn" data-sync-mode="bgArt" aria-checked="false" class="pub-cover-sync-btn">Bg Art + Cover Text</button>
-              <button type="button" role="radio" id="pubCoverSyncUnlinkedBtn" data-sync-mode="unlinked" aria-checked="false" class="pub-cover-sync-btn">Unlink</button>
-            </div>
-          </div>
-
-          <!-- Collapsible Manual Cover Text, Theme & Upload Drawer -->
-          <details id="pubManualCoverDrawer" class="pub-manual-cover-drawer">
-            <summary class="pub-manual-drawer-summary min-h-[44px]">
-              <span>Customize Manual Cover Text &amp; Theme</span>
-              <span class="text-[11px] font-mono text-[var(--studio-muted)]">Title · Subtitle · Theme · Upload</span>
-            </summary>
-            <div class="pt-3 space-y-3 border-t border-[var(--border-hairline)] mt-2">
-              <div class="flex items-center justify-between gap-2 flex-wrap text-xs font-mono">
-                <div class="flex items-center gap-1 flex-wrap" role="group" aria-label="Card Background Preset">
-                  <button type="button" id="bgPreset-parchment" onclick="setPostBackgroundTheme('parchment')" aria-pressed="true" class="post-bg-swatch is-active min-h-[36px] px-2.5 py-1 rounded-lg">📜 Parchment</button>
-                  <button type="button" id="bgPreset-midnight" onclick="setPostBackgroundTheme('midnight')" aria-pressed="false" class="post-bg-swatch min-h-[36px] px-2.5 py-1 rounded-lg">🌧️ Midnight</button>
-                  <button type="button" id="bgPreset-mehfil" onclick="setPostBackgroundTheme('mehfil')" aria-pressed="false" class="post-bg-swatch min-h-[36px] px-2.5 py-1 rounded-lg">🕯️ Mehfil</button>
-                </div>
-                <label class="inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-lg bg-[var(--surface-control)] border border-[var(--border-control)] text-xs font-mono text-[var(--studio-text)] cursor-pointer">
-                  <span>Manual Reel BG: Upload</span>
-                  <input type="file" id="pubCardBgInput" accept="image/jpeg,image/png,image/webp" class="hidden">
-                </label>
-              </div>
-
-              <div id="pubCardBgPreviewRow" class="hidden flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--studio-surface)] border border-[var(--border-control)] text-xs font-mono">
-                <span class="truncate text-[var(--studio-text)]">Custom Reel BG active (EXIF stripped)</span>
-                <button type="button" id="pubCardBgClearBtn" class="min-h-[36px] px-2 text-[var(--danger-accent)] font-semibold hover:underline cursor-pointer shrink-0">Remove</button>
-              </div>
-
-              <div role="group" aria-label="Cover Page Mode" class="grid grid-cols-3 gap-1.5">
-                <button type="button" id="pubCoverModeAuto" data-cover-mode="auto" aria-pressed="true"
-                  class="pub-cover-mode-btn is-active min-h-[44px] px-2 py-1 rounded-lg text-xs font-mono font-bold cursor-pointer">
-                  Auto Cover
-                </button>
-                <button type="button" id="pubCoverModeCustom" data-cover-mode="custom" aria-pressed="false"
-                  class="pub-cover-mode-btn min-h-[44px] px-2 py-1 rounded-lg text-xs font-mono font-semibold cursor-pointer">
-                  Upload Cover
-                </button>
-                <button type="button" id="pubCoverModeScene" data-cover-mode="scene" aria-pressed="false"
-                  class="pub-cover-mode-btn min-h-[44px] px-2 py-1 rounded-lg text-xs font-mono font-semibold cursor-pointer">
-                  Scene Frame
-                </button>
-              </div>
-
-              <div id="pubAutoCoverControls" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-                <div class="sm:col-span-6 space-y-1">
-                  <label for="pubCoverHeadline" class="block text-[11px] font-mono font-bold text-[var(--studio-text)]">Cover Title / Headline</label>
-                  <input type="text" id="pubCoverHeadline" maxlength="44" placeholder="जैसे: ख़ामोशी का सच"
-                    class="owner-trainer-input w-full min-h-[40px] px-2.5 py-1.5 rounded-lg text-sm poetry-font outline-none">
-                </div>
-                <div class="sm:col-span-6 space-y-1">
-                  <label for="pubCoverSubtitle" class="block text-[11px] font-mono font-bold text-[var(--studio-text)]">Cover Subtitle (Optional)</label>
-                  <input type="text" id="pubCoverSubtitle" maxlength="60" placeholder="e.g. ग़ज़ल · Mehfil Edition"
-                    class="owner-trainer-input w-full min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs outline-none">
-                </div>
-                <div class="sm:col-span-7 space-y-1">
-                  <label for="poetHandleInput" class="block text-[11px] font-mono font-bold text-[var(--studio-text)]">Author / Pen Name</label>
-                  <input type="text" id="poetHandleInput" maxlength="40" autocomplete="nickname" placeholder="e.g. M4N15H" oninput="onPoetHandleChanged(this.value)"
-                    class="owner-trainer-input w-full min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-mono outline-none">
-                </div>
-                <label for="pubCoverWatermarkToggle" class="sm:col-span-5 min-h-[40px] px-2.5 py-1 rounded-lg bg-[var(--surface-control)] border border-[var(--border-control)] text-xs font-mono text-[var(--studio-text)] inline-flex items-center gap-1.5 cursor-pointer">
-                  <input type="checkbox" id="pubCoverWatermarkToggle" checked class="w-3.5 h-3.5 accent-[var(--accent-solid)]">
-                  <span>Show Pen Name</span>
-                </label>
-              </div>
-
-              <div id="pubCustomCoverUploadWrap" class="hidden space-y-1.5">
-                <label for="pubCustomCoverInput" class="block text-[11px] font-mono font-bold text-[var(--studio-text)]">Upload Custom Cover (.jpg, .jpeg, .png, .webp ≤ 3.5 MB)</label>
-                <div class="flex items-center gap-2">
-                  <input type="file" id="pubCustomCoverInput" accept="image/jpeg,image/png,image/webp"
-                    class="flex-1 text-xs font-mono text-[var(--studio-text)] bg-[var(--surface-control)] border border-[var(--border-control)] rounded-lg p-1.5">
-                  <button type="button" id="pubCustomCoverClearBtn" class="min-h-[44px] px-3 py-1 rounded-lg bg-[var(--surface-control)] border border-[var(--border-control)] text-xs font-mono text-[var(--danger-accent)] cursor-pointer">Clear</button>
-                </div>
-                <p id="pubCustomCoverError" class="hidden text-xs font-mono text-[var(--danger-accent)]" role="alert"></p>
-              </div>
-
-              <div class="flex items-center justify-between gap-3 flex-wrap pt-1">
-                <div class="flex items-center gap-2 flex-wrap">
-                  <button type="button" id="pubToggleSafeZoneBtn" aria-pressed="true"
-                    class="pub-cover-overlay-btn is-active min-h-[44px] px-3 py-1 rounded-lg text-xs font-mono font-semibold cursor-pointer">3:4 Safe Zone</button>
-                  <button type="button" id="pubToggleIgUiBtn" aria-pressed="false"
-                    class="pub-cover-overlay-btn min-h-[44px] px-3 py-1 rounded-lg text-xs font-mono font-semibold cursor-pointer">IG UI Overlay</button>
-                </div>
-                <div class="flex items-center gap-2.5">
-                  <div class="text-[11px] font-mono font-bold text-[var(--studio-muted)]">3:4 Grid Tile</div>
-                  <div class="grid-idle-preview-tile">
-                    <canvas id="pubGridThumbCanvas" width="240" height="320" class="w-full h-full block"></canvas>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </details>
-        </div>
-      </section>
-
-      <!-- SECTION 2: UNIFIED LIVE PRE-PUBLISH PREVIEW (Side-by-Side >= 900px, Tabbed < 900px) -->
-      <section id="pubUnifiedPreviewSection" class="pub-unified-preview-section space-y-2.5" aria-labelledby="pubPreviewHeading">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <h3 id="pubPreviewHeading" class="text-[11px] font-mono font-bold uppercase tracking-wider text-[var(--studio-muted)]">2 · Unified Live Pre-Publish Preview</h3>
-        </div>
-
-        <!-- Mobile/Tablet (< 900px) Segmented Preview Switcher -->
-        <div id="pubPreviewTabList" role="tablist" aria-label="Pre-publish Preview" class="pub-preview-tablist">
-          <button type="button" role="tab" id="pubTabPostCoverBtn" data-preview-tab="post" aria-selected="true" aria-controls="pubPostCoverPreviewPane"
-            class="pub-preview-tab is-active min-h-[44px]">
-            <span>Post / Cover</span>
-            <span id="pubTabPostDot" class="pub-tab-dot" aria-hidden="true"></span>
-          </button>
-          <button type="button" role="tab" id="pubTabReelBtn" data-preview-tab="reel" aria-selected="false" aria-controls="pubReelPreviewPane"
-            class="pub-preview-tab min-h-[44px]">
-            <span>Reel Preview</span>
-            <span id="pubTabReelDot" class="pub-tab-dot" aria-hidden="true"></span>
-          </button>
-        </div>
-
-        <div id="pubPreviewGrid" class="pub-preview-grid">
-          <!-- LEFT: Post & Cover Frame 0 Preview -->
-          <div id="pubPostCoverPreviewPane" role="tabpanel" aria-labelledby="pubTabPostCoverBtn" class="pub-preview-pane space-y-2">
-            <div class="flex items-center justify-between gap-1.5 flex-wrap">
-              <span class="text-xs font-bold text-[var(--studio-text)]">Post &amp; Cover Frame 0 Preview</span>
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <span id="pubPreviewSourceBadge" class="insta-quota-pill">Cover Default</span>
-                <span id="pubPreviewResolutionBadge" class="insta-quota-pill">1080×1920</span>
-              </div>
-            </div>
-
-            <div id="pubPostMediaBox" class="pub-preview-media-box">
-              <img id="pubAttachedPreviewImg" hidden class="hidden pub-preview-media-img" alt="Attached publish-ready visual post slide preview">
-              <div id="pubSafePreviewWrap" class="cover-preview-stage" data-ratio="9:16">
-                <canvas id="pubSafePreviewCanvas" width="360" height="640" class="pub-preview-canvas block"></canvas>
-                <div id="pubSafeZoneOverlay" class="cover-safe-overlay">
-                  <div class="cover-safe-box-34"><span class="cover-safe-pill">3:4 GRID</span></div>
-                  <div class="cover-safe-box-feed"><span class="cover-safe-pill" style="top:auto;bottom:3px;background:rgba(6,95,70,0.88);">SAFE TEXT</span></div>
-                </div>
-                <div id="pubIgUiOverlay" class="cover-ig-overlay hidden">
-                  <div class="cover-ig-rail" aria-hidden="true"><span>♡</span><span>💬</span><span>↗</span><span>⋯</span></div>
-                  <div class="cover-ig-bottom" aria-hidden="true">@mehfilvoicestudio · Shayari Reel ♫</div>
-                </div>
-              </div>
-            </div>
-
-            <p id="pubPostEmptyState" class="text-[11px] font-sans text-[var(--studio-muted)] leading-snug">
-              Literary empty state · Showing non-black Cover Frame 0 default. Click <strong>Create Visual Post</strong> above to craft AI Art or import a template.
-            </p>
-
-            <!-- Carousel Slide Navigation & Compact Draft Controls -->
-            <div class="flex items-center justify-between gap-2 flex-wrap">
-              <div id="pubCarouselNav" class="hidden flex items-center gap-1.5 flex-wrap">
-                <button type="button" id="pubSlidePrevBtn" aria-label="Previous visual slide" class="pub-slide-nav-btn min-h-[44px] min-w-[44px]">‹</button>
-                <span id="pubSlideCounter" class="text-xs font-mono font-bold text-[var(--studio-text)] px-1">Slide 1 / 1</span>
-                <button type="button" id="pubSlideNextBtn" aria-label="Next visual slide" class="pub-slide-nav-btn min-h-[44px] min-w-[44px]">›</button>
-                <span id="pubCoverPinnedBadge" class="insta-quota-pill is-ready">Cover Frame 0: Slide 1</span>
-              </div>
-              <div class="flex items-center gap-1.5 flex-wrap ml-auto">
-                <button type="button" id="pubAttachedEditBtn" class="insta-secondary-btn min-h-[44px] text-xs">
-                  ✏️ Edit / Change Visual
-                </button>
-                <button type="button" id="pubAttachedClearBtn" hidden class="hidden insta-ghost-danger-btn min-h-[44px] text-xs">
-                  🗑️ Clear Draft
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <!-- RIGHT: Rendered Reel Preview -->
-          <div id="pubReelPreviewPane" role="tabpanel" aria-labelledby="pubTabReelBtn" class="pub-preview-pane space-y-2">
-            <div class="flex items-center justify-between gap-1.5 flex-wrap">
-              <span class="text-xs font-bold text-[var(--studio-text)]">Rendered Reel Preview</span>
-              <span id="pubReelStaleBadge" hidden class="hidden pub-reel-stale-badge">New visual synced · Render Reel to update</span>
-            </div>
-
-            <div id="pubReelVideoContainer" class="pub-preview-media-box">
-              <div id="pubReelMediaShell" class="reel-video-shell" data-ratio="9:16">
-                <canvas id="pubReelFrame0Canvas" width="360" height="640" class="pub-preview-canvas block"></canvas>
-                <video id="pubReelVideo" hidden controls playsinline preload="metadata" width="270" height="480" class="hidden pub-preview-video"></video>
-                <img id="pubReelPosterOverlay" hidden alt="Reel Bright Cover Frame" width="270" height="480" class="hidden reel-video-poster-overlay">
-              </div>
-            </div>
-
-            <div class="flex items-center justify-between gap-2 flex-wrap">
-              <span id="reelExportStatus" class="hidden text-[11px] font-mono font-semibold text-[var(--studio-accent)]" role="status" aria-live="polite"></span>
-              <p id="pubReelHintNote" class="text-[11px] font-sans text-[var(--studio-muted)] leading-snug">
-                Frame 0 stamps your synced cover with zero dark fade.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- SECTION 3: FINAL PUBLISH & EXPORT ACTIONS -->
-      <section id="pubFinalActionsSection" class="space-y-3 pt-2 border-t border-[var(--border-hairline)]" aria-labelledby="pubFinalActionsHeading">
-        <h3 id="pubFinalActionsHeading" class="text-[11px] font-mono font-bold uppercase tracking-wider text-[var(--studio-muted)]">3 · Final Export &amp; Publish</h3>
-
-        <!-- Audio Readiness Pill -->
-        <div id="pubAudioReadinessBar" class="pub-audio-readiness-bar">
-          <span id="pubAudioStatusBadge" class="text-xs font-mono font-semibold text-[var(--studio-text)]">No audio yet — Visual Post PNG is ready</span>
-          <button type="button" id="pubGoToVoiceStageBtn" class="pub-voice-jump-btn min-h-[44px]">Go to Voice Stage</button>
-        </div>
-
-        <!-- Caption & Hashtags -->
-        <div class="space-y-1">
-          <div class="flex items-center justify-between gap-2 flex-wrap">
-            <label for="pubCaption" class="block text-[11px] font-mono font-bold uppercase tracking-wider text-[var(--sepia-dark)]">Caption / Description &amp; Hashtags</label>
-            <div class="flex items-center gap-2 flex-wrap">
-              <span id="pubBestTimeBadge" class="text-[10px] font-mono text-[var(--studio-muted)]"></span>
-              <button type="button" id="pubCopyCaptionBtn" class="insta-mini-link-btn min-h-[44px]">📋 Copy Caption</button>
-            </div>
-          </div>
-          <textarea id="pubCaption" rows="4" placeholder="Shayari caption & hashtags..."
-            class="owner-trainer-input w-full px-3 py-2 rounded-xl text-base leading-relaxed outline-none poetry-font"></textarea>
-        </div>
-
-        <!-- Primary Downloads & Mobile Share -->
-        <div id="pubExportActionRow" class="pub-export-action-row">
-          <button type="button" id="pubDownloadPostPngBtn" class="insta-primary-btn min-h-[44px]">
-            ⬇️ Download Post PNG
-          </button>
-          <button type="button" id="pubDownloadAllSlidesBtn" hidden class="hidden insta-secondary-btn min-h-[44px]">
-            📦 Download All Ready Slides
-          </button>
-          <button type="button" id="pubRenderReelBtn" class="insta-secondary-btn min-h-[44px]">
-            🎬 Render / Download Reel
-          </button>
-          <a id="pubDownloadMp3Link" href="#" download="shayari_voiceover.mp3" class="insta-secondary-btn min-h-[44px] no-underline">
-            🎵 Download MP3
-          </a>
-          <button type="button" id="pubShareBtn" hidden class="hidden insta-secondary-btn min-h-[44px]">
-            ↗ Share
-          </button>
-        </div>
-
-        <!-- Destinations & Viral SEO -->
-        <div class="space-y-2 pt-1">
-          <div class="text-[11px] font-mono font-bold uppercase tracking-wider text-[var(--sepia-dark)]">Connected Destinations</div>
-          <div id="pubOauthAlert" role="status" aria-live="polite" hidden class="hidden rounded-xl border border-[var(--border-control)] bg-[var(--surface-control)] px-3 py-2 text-xs text-[var(--studio-text)]"></div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <!-- Instagram Reels -->
-            <div class="p-2.5 rounded-xl bg-[var(--surface-control)] border border-[var(--border-control)] flex items-center justify-between gap-2 min-h-[52px] flex-wrap sm:flex-nowrap">
-              <label class="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
-                <input type="checkbox" id="pubDestIg" class="w-4 h-4 accent-[var(--accent-solid)] shrink-0">
-                <div class="min-w-0">
-                  <div class="text-xs font-bold font-serif-brand leading-tight">Instagram Reels</div>
-                  <div id="pubIgStatus" class="text-[10px] font-mono text-[var(--studio-muted)] truncate">Not signed in</div>
-                </div>
-              </label>
-              <div class="flex items-center gap-1.5 shrink-0">
-                <a id="pubIgConnectLink" href="/api/auth/instagram/login?next=/studio" class="shrink-0 min-h-[44px] px-2.5 py-1 rounded-lg bg-[var(--accent-solid)] text-[var(--accent-contrast)] text-[10px] font-mono font-bold inline-flex items-center">Connect</a>
-                <button type="button" id="pubIgDisconnectBtn" class="hidden shrink-0 min-h-[44px] px-2 py-1 rounded-lg bg-[var(--studio-well)] border border-[var(--border-control)] text-[10px] font-mono text-[var(--studio-text)] cursor-pointer">Disconnect</button>
-              </div>
-            </div>
-
-            <!-- YouTube Shorts -->
-            <div class="p-2.5 rounded-xl bg-[var(--surface-control)] border border-[var(--border-control)] flex items-center justify-between gap-2 min-h-[52px] flex-wrap sm:flex-nowrap">
-              <label class="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
-                <input type="checkbox" id="pubDestYt" class="w-4 h-4 accent-[var(--accent-solid)] shrink-0">
-                <div class="min-w-0">
-                  <div class="text-xs font-bold font-serif-brand leading-tight">YouTube Shorts</div>
-                  <div id="pubYtStatus" class="text-[10px] font-mono text-[var(--studio-muted)] truncate">Not connected</div>
-                </div>
-              </label>
-              <div class="flex items-center gap-1.5 shrink-0">
-                <a id="pubYtConnectLink" href="/api/auth/youtube/login?next=/studio" class="shrink-0 min-h-[44px] px-2.5 py-1 rounded-lg bg-[var(--accent-solid)] text-[var(--accent-contrast)] text-[10px] font-mono font-bold inline-flex items-center">Connect</a>
-                <button type="button" id="pubYtDisconnectBtn" class="hidden shrink-0 min-h-[44px] px-2 py-1 rounded-lg bg-[var(--studio-well)] border border-[var(--border-control)] text-[10px] font-mono text-[var(--studio-text)] cursor-pointer">Disconnect</button>
-              </div>
-            </div>
-
-            <!-- WhatsApp Channel -->
-            <div id="pubWaCard" class="p-2.5 rounded-xl bg-[var(--surface-control)] border border-[var(--border-control)] flex items-center justify-between gap-2 min-h-[52px]">
-              <label class="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
-                <input type="checkbox" id="pubDestWa" disabled class="w-4 h-4 accent-[var(--accent-solid)] shrink-0">
-                <div class="min-w-0">
-                  <div class="text-xs font-bold font-serif-brand leading-tight">WhatsApp Channel</div>
-                  <div id="pubWaStatus" class="text-[10px] font-mono text-[var(--studio-muted)] truncate">Sign in with owner Instagram to unlock</div>
-                </div>
-              </label>
-              <span class="shrink-0 text-[9px] font-mono px-1.5 py-0.5 rounded bg-[var(--studio-well)] border border-[var(--border-control)] text-[var(--studio-text)]">OWNER</span>
-            </div>
-
-            <!-- Facebook Page -->
-            <div id="pubFbCard" class="hidden p-2.5 rounded-xl bg-[var(--surface-control)] border border-[var(--border-control)] flex items-center justify-between gap-2 min-h-[52px]">
-              <label class="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
-                <input type="checkbox" id="pubDestFb" class="w-4 h-4 accent-[var(--accent-solid)] shrink-0">
-                <div class="min-w-0">
-                  <div class="text-xs font-bold font-serif-brand leading-tight">Facebook Page</div>
-                  <div id="pubFbStatus" class="text-[10px] font-mono text-[var(--studio-muted)] truncate">Connected</div>
-                </div>
-              </label>
-              <span class="shrink-0 text-[9px] font-mono px-1.5 py-0.5 rounded bg-[var(--studio-well)] border border-[var(--border-control)] text-[var(--studio-text)]">PAGE</span>
-            </div>
-          </div>
-        </div>
-
-      <!-- YouTube Shorts Options -->
-      <div id="pubYtOptions" class="hidden p-3 rounded-xl bg-[#F4E6CC]/75 border border-[#C9A370] space-y-2">
-        <div class="flex items-center justify-between gap-2">
-          <label for="pubYtTitle" class="text-[11px] font-mono font-bold text-[#4C3525]">YouTube Title</label>
-          <span id="pubYtTitleCount" class="text-[10px] font-mono text-[#785D46]">0/100</span>
-        </div>
-        <input type="text" id="pubYtTitle" maxlength="100" placeholder="Opening line #Shorts"
-          class="w-full px-3 py-2 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-base focus:border-[#8C3515] outline-none">
-        <div class="flex items-center justify-between gap-2">
-          <label for="pubYtPrivacy" class="text-[11px] font-mono text-[#4C3525]">Visibility</label>
-          <select id="pubYtPrivacy" class="px-2.5 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm font-mono">
-            <option value="public">Public</option>
-            <option value="unlisted">Unlisted</option>
-            <option value="private">Private</option>
-          </select>
-        </div>
-      </div>
-
-      <!-- WhatsApp Channel Website Webhook & Format -->
-      <div id="pubWaOptions" class="hidden p-3 rounded-xl bg-[#F4E6CC]/75 border border-[#C9A370] space-y-2.5">
-        <div class="flex items-center justify-between gap-2">
-          <label for="pubWaFormat" class="text-[11px] font-mono font-bold text-[#4C3525]">WhatsApp Format</label>
-          <select id="pubWaFormat" class="px-2.5 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-sm font-mono">
-            <option value="status_image_and_text">HD Status Image + Text</option>
-            <option value="video_and_text">9:16 Video + Text</option>
-            <option value="video_only">9:16 Video Only</option>
-          </select>
-        </div>
-        <div class="space-y-1 pt-1 border-t border-[#C9A370]/50">
-          <div class="flex items-center justify-between gap-2">
-            <label for="pubWebhookUrlInput" class="text-[10px] font-mono font-bold text-[#6D260C]">Your Website Webhook URL (for Make.com)</label>
-            <span id="pubWebhookSecretHint" class="text-[9px] font-mono text-[#785D46]">Header: x-webhook-secret</span>
-          </div>
-          <div class="flex items-center gap-1.5">
-            <input type="text" id="pubWebhookUrlInput" readonly value="/api/webhook/content"
-              class="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-[11px] font-mono text-[#2B1B11] outline-none select-all">
-            <button type="button" id="pubCopyWebhookBtn"
-              class="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#FFFDF8] hover:bg-[#FAF1DF] border border-[#C9A370] text-[11px] font-mono font-bold text-[#6D260C] cursor-pointer shrink-0">
-              Copy
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Viral SEO + Adaptive Trend Engine (2026 Algorithm) -->
-      <div class="p-3 rounded-xl bg-[#F4E6CC]/80 border border-[#C9A370] space-y-2.5">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div class="min-w-0">
-            <div class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C] flex items-center gap-1.5">
-              <span>⚡ Viral SEO &amp; Self-Learning Trends</span>
-              <span id="pubViralScoreBadge" class="hidden px-1.5 py-0.5 rounded bg-[#8C3515] text-[#FFFDF8] text-[10px]">0/100</span>
-            </div>
-            <div id="pubSeoMetaLine" class="text-[10px] font-mono text-[#785D46] truncate">2026 Signals: DM Shares · 0–3s Hook · 3–5 Niche Tags · YT Search</div>
-          </div>
-          <div class="flex items-center gap-1.5 shrink-0">
-            <button type="button" id="pubGenSeoBtn" class="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#8C3515] hover:bg-[#6D260C] text-[#FFFDF8] text-[11px] font-mono font-bold cursor-pointer">⚡ Auto SEO</button>
-            <button type="button" id="pubSyncLearnBtn" class="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#FFFDF8] hover:bg-[#FAF1DF] border border-[#C49B63] text-[#6D260C] text-[11px] font-mono font-bold cursor-pointer" title="Sync real Instagram & YouTube stats + live trends to adapt automatically">🧠 Sync &amp; Learn</button>
-          </div>
-        </div>
-
-        <!-- 0-3s On-Screen OCR Hook (baked cleanly on Frame 0) -->
-        <div class="space-y-1">
-          <label for="pubHookInput" class="block text-[10px] font-mono font-bold text-[#4C3525]">0–3s On-Screen Hook (Optional — stops swipe &amp; boosts SEO OCR)</label>
-          <input type="text" id="pubHookInput" maxlength="90" placeholder="e.g. Headphones lagakar sunna — aakhiri misra dil chhoo lega 🎧"
-            class="w-full px-3 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-base focus:border-[#8C3515] outline-none">
-        </div>
-
-        <!-- Tag Top 3 People (@handle) on Reel -->
-        <div class="space-y-1.5">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-[10px] font-mono font-bold text-[#4C3525]">Tag Top 3 People on Reel (max 3 @handles)</span>
-            <span class="text-[9px] font-mono text-[#785D46]">Reel user_tags + @mentions</span>
-          </div>
-          <div class="grid grid-cols-3 gap-1.5">
-            <input type="text" id="pubTag1" maxlength="31" placeholder="@handle1" aria-label="Tag person 1"
-              class="w-full px-2 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-base sm:text-xs font-mono focus:border-[#8C3515] outline-none">
-            <input type="text" id="pubTag2" maxlength="31" placeholder="@handle2" aria-label="Tag person 2"
-              class="w-full px-2 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-base sm:text-xs font-mono focus:border-[#8C3515] outline-none">
-            <input type="text" id="pubTag3" maxlength="31" placeholder="@handle3" aria-label="Tag person 3"
-              class="w-full px-2 py-1.5 rounded-lg bg-[#FFFDF8] border border-[#C9A370] text-base sm:text-xs font-mono focus:border-[#8C3515] outline-none">
-          </div>
-          <div id="pubSuggestedHandles" class="flex flex-wrap gap-1"></div>
-        </div>
-
-        <!-- Live Trends & Learned Insights Summary -->
-        <div id="pubLearningInsights" class="hidden text-[10px] font-mono text-[#4C3525] bg-[#FFFDF8]/90 border border-[#C9A370] rounded-lg px-2.5 py-2 space-y-1"></div>
-      </div>
-
-      <!-- Creator Websites (max 5: IG domain-only, full https links on WA/TG/FB/YT) -->
-      <div class="p-3 rounded-xl bg-[#F4E6CC]/65 border border-[#C9A370] space-y-2">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div class="min-w-0">
-            <div class="text-[11px] font-mono font-bold uppercase tracking-wider text-[#6D260C]">🌐 Creator Websites (max 5)</div>
-            <div class="text-[9px] font-mono text-[#785D46]">Clean domain on IG · full clickable URL on WA, Telegram, FB &amp; YT (not shown on video)</div>
-          </div>
-          <button type="button" id="pubAddWebsiteBtn" class="pub-website-add-btn">+ Add Website</button>
-        </div>
-        <div id="pubWebsitesList" class="space-y-1.5"></div>
-      </div>
-
-      <!-- Progress & Independent Per-Platform Results -->
-      <div id="pubStatusBox" class="hidden space-y-1.5 p-3 rounded-xl bg-[var(--surface-control)] border border-[var(--border-control)] text-xs font-mono"></div>
-
-      <!-- Publish Submit Action -->
-      <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border-hairline)]">
-        <button type="button" id="pubSubmitBtn" class="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-[var(--accent-solid)] hover:bg-[var(--accent-solid-hover)] text-[var(--accent-contrast)] text-xs sm:text-sm font-serif-brand font-bold shadow cursor-pointer disabled:opacity-60">
-          Publish Now
-        </button>
-      </div>
-    </section>
     </div>
   </dialog>
 
@@ -2424,14 +2572,14 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=28.7"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=28.8"></script>
   <script defer src="/static/pwa.js?v=1.3"></script>
-  <script defer src="/static/insta-card.js?v=2.4"></script>
+  <script defer src="/static/insta-card.js?v=2.5"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
   <script defer src="/static/poetic_pronunciation_seed.js?v=1.1"></script>
   <script defer src="/static/hindustani_spell_dict.js?v=1.1"></script>
   <script defer src="/static/editor_keyboard_ime.js?v=6.1"></script>
   <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=6.0"></script>
-  <script defer fetchpriority="low" src="/static/publish_ui.js?v=6.7"></script>
+  <script defer fetchpriority="low" src="/static/publish_ui.js?v=6.8"></script>
 </body>
 </html>

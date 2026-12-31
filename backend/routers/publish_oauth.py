@@ -766,11 +766,13 @@ async def api_instagram_callback(
     cookie_state = (state_payload or {}).get("state") or ""
     safe_next = sanitize_redirect_path((state_payload or {}).get("next"))
     is_popup = bool((state_payload or {}).get("popup"))
+    purpose = str((state_payload or {}).get("purpose") or "login").strip().lower()
     sep = "&" if "?" in safe_next else "?"
+    err_login_suffix = "&ig_login=1" if purpose != "publish" else ""
 
     if error:
         raw_reason = redact_sensitive_text(error_description or error_reason or error)
-        fallback_err_url = f"{safe_next}{sep}ig_error={_quote(str(raw_reason)[:180])}&ig_auth_error={_quote(str(raw_reason)[:180])}"
+        fallback_err_url = f"{safe_next}{sep}ig_error={_quote(str(raw_reason)[:180])}&ig_auth_error={_quote(str(raw_reason)[:180])}{err_login_suffix}"
         if is_popup:
             pop_err = _render_oauth_popup_result_html(
                 provider="instagram",
@@ -806,7 +808,6 @@ async def api_instagram_callback(
         raise HTTPException(status_code=400, detail="Missing Instagram authorization code.")
 
     fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/instagram/callback"
-    purpose = str((state_payload or {}).get("purpose") or "login").strip().lower()
     try:
         from backend.services.auth_guard import resolve_studio_creator_session
         from backend.services.facebook_service import FB_CONN_COOKIE
@@ -821,14 +822,21 @@ async def api_instagram_callback(
         success_url = (
             f"{safe_next}{sep}ig_connected=1"
             if purpose == "publish"
-            else f"{safe_next}{sep}ig_connected=1&ig_login=1"
+            else f"{safe_next}{sep}ig_login=1"
         )
         if is_popup:
-            detail_msg = (
-                f"Connected @{ig_handle} for Instagram publishing."
-                if ig_handle
-                else "Connected Instagram for publishing."
-            )
+            if purpose == "publish":
+                detail_msg = (
+                    f"Connected @{ig_handle} for Instagram publishing."
+                    if ig_handle
+                    else "Connected Instagram for publishing."
+                )
+            else:
+                detail_msg = (
+                    f"Signed in with Instagram as @{ig_handle}."
+                    if ig_handle
+                    else "Signed in with Instagram."
+                )
             resp = _render_oauth_popup_result_html(
                 provider="instagram",
                 ok=True,
@@ -889,15 +897,17 @@ async def api_instagram_callback(
             return resp
 
         from backend.services.user_auth import clear_user_session_cookie
+        from backend.services.youtube_service import YT_STATE_COOKIE_NAME, YT_TOKEN_COOKIE_NAME
 
         clear_user_session_cookie(resp, request)
-        resp.delete_cookie(
-            IG_PUBLISH_COOKIE_NAME,
-            path="/",
-            httponly=True,
-            samesite="lax",
-            secure=secure_flag,
-        )
+        for stale_ck in (IG_PUBLISH_COOKIE_NAME, YT_TOKEN_COOKIE_NAME, YT_STATE_COOKIE_NAME):
+            resp.delete_cookie(
+                stale_ck,
+                path="/",
+                httponly=True,
+                samesite="lax",
+                secure=secure_flag,
+            )
         resp.set_cookie(
             key=SESSION_COOKIE_NAME,
             value=res["session_token"],
@@ -918,7 +928,7 @@ async def api_instagram_callback(
         return resp
     except Exception as exc:
         clean_err = redact_sensitive_text(exc)
-        fallback_err_url = f"{safe_next}{sep}ig_error={_quote(clean_err[:180])}&ig_auth_error={_quote(clean_err[:180])}"
+        fallback_err_url = f"{safe_next}{sep}ig_error={_quote(clean_err[:180])}&ig_auth_error={_quote(clean_err[:180])}{err_login_suffix}"
         if is_popup:
             err_resp = _render_oauth_popup_result_html(
                 provider="instagram",
@@ -1561,6 +1571,7 @@ async def api_youtube_callback(
         resolve_youtube_connection,
         cookie_value=request.cookies.get(YT_TOKEN_COOKIE_NAME) or "",
         profile_id=bound_pid,
+        allow_store_fallback=True,
     )
     fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/youtube/callback"
     try:

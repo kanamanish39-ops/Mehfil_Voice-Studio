@@ -2781,18 +2781,21 @@
 
   function _returnFocusOnModalClose() {
     const pubDlg = _byId("publishDialog");
+    const step3Panel = _byId("wizardStep3Panel");
+    const inPublishStep = Boolean(pubDlg?.open || (step3Panel && !step3Panel.hidden && !step3Panel.classList.contains("hidden")));
     if (!pubDlg?.open) {
       document.body.style.overflow = "";
     }
     const candidates = [];
-    if (pubDlg?.open) {
+    if (inPublishStep) {
       const editBtn = _byId("pubAttachedEditBtn");
       if (editBtn && !editBtn.hidden && !editBtn.classList.contains("hidden")) {
         candidates.push(editBtn);
       }
-      if (_lastTriggerEl && pubDlg.contains(_lastTriggerEl)) {
+      if (_lastTriggerEl && pubDlg?.contains(_lastTriggerEl)) {
         candidates.push(_lastTriggerEl);
       }
+      candidates.push(_byId("wizardStep3EditVisualsBtn"));
       candidates.push(_byId("openVisualStudioBtn"));
     } else if (_lastTriggerEl && document.contains(_lastTriggerEl)) {
       candidates.push(_lastTriggerEl);

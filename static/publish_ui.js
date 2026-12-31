@@ -3261,15 +3261,23 @@
   function openPublishDialog(opts = {}) {
     const dlg = $("publishDialog");
     if (!dlg) return;
-    if (!dlg.open) {
-      const activeBefore = document.activeElement;
-      _lastPublishTriggerEl = opts?.triggerEl || (activeBefore && activeBefore !== document.body ? activeBefore : null);
+    const activeBefore = document.activeElement;
+    if (activeBefore && activeBefore !== document.body) {
+      _lastPublishTriggerEl = opts?.triggerEl || activeBefore;
+    } else if (opts?.triggerEl) {
+      _lastPublishTriggerEl = opts.triggerEl;
+    }
+    const recitDlg = $("recitationModal");
+    if (recitDlg && typeof recitDlg.close === "function" && recitDlg.open) {
+      try { recitDlg.close(); } catch {}
     }
     loadSavedTop3Handles();
     loadCreatorBrandingLocal();
     prefillFromPoem();
     setPreviewTab(opts?.previewTab === "reel" ? "reel" : "post");
-    if (typeof dlg.showModal === "function" && !dlg.open) {
+    if (typeof window.setStudioWizardStep === "function") {
+      window.setStudioWizardStep(3, { allowDirect: true, skipPublishSync: true });
+    } else if (typeof dlg.showModal === "function" && !dlg.open) {
       dlg.showModal();
     } else if (!dlg.open) {
       dlg.setAttribute("open", "");
@@ -3288,6 +3296,10 @@
       setTimeout(() => {
         $("pubCoverStudio")?.scrollIntoView({ behavior: "smooth", block: "center" });
       }, 60);
+    } else if (opts?.scrollToStep) {
+      setTimeout(() => {
+        $("wizardStep3Panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 30);
     }
   }
 
@@ -3303,14 +3315,18 @@
 
   function bindEvents() {
     const pubDlg = $("publishDialog");
-    if (pubDlg && typeof window.attachDialogBehavior === "function") {
+    if (pubDlg && typeof pubDlg.showModal === "function" && typeof window.attachDialogBehavior === "function") {
       window.attachDialogBehavior(pubDlg);
     }
-    $("headerPublishBtn")?.addEventListener("click", (e) => openPublishDialog({ triggerEl: e.currentTarget }));
-    $("masterPublishBtn")?.addEventListener("click", (e) => openPublishDialog({ triggerEl: e.currentTarget }));
+    $("headerPublishBtn")?.addEventListener("click", (e) => openPublishDialog({ triggerEl: e.currentTarget, scrollToStep: true }));
+    $("masterPublishBtn")?.addEventListener("click", (e) => openPublishDialog({ triggerEl: e.currentTarget, scrollToStep: true }));
     $("publishCloseBtn")?.addEventListener("click", () => {
-      _stopPublishMedia({ returnFocus: true });
-      $("publishDialog")?.close();
+      _stopPublishMedia({ returnFocus: false });
+      if (typeof window.setStudioWizardStep === "function") {
+        window.setStudioWizardStep(2);
+      } else {
+        $("publishDialog")?.close?.();
+      }
     });
     pubDlg?.addEventListener("close", () => {
       _stopPublishMedia({ returnFocus: true });
@@ -3430,8 +3446,12 @@
 
     $("pubGoToVoiceStageBtn")?.addEventListener("click", () => {
       _stopPublishMedia({ returnFocus: false });
-      $("publishDialog")?.close();
-      if (typeof window.setStudioNavView === "function") {
+      if (typeof $("publishDialog")?.close === "function" && $("publishDialog")?.open) {
+        $("publishDialog").close();
+      }
+      if (typeof window.setStudioWizardStep === "function") {
+        window.setStudioWizardStep(1, { allowDirect: true });
+      } else if (typeof window.setStudioNavView === "function") {
         window.setStudioNavView("studio");
       }
       const focusTarget = $("generateBtn") || $("sampleBtn") || $("rawInput");
@@ -3996,24 +4016,12 @@
     const params = new URLSearchParams(window.location.search);
     const igErrParam = params.get("ig_error") || params.get("ig_auth_error") || "";
     const ytErrParam = params.get("yt_error") || "";
-    const igOkParam = params.has("ig_connected") || params.has("ig_login");
+    const isHeaderIgLogin = params.has("ig_login");
+    const igPubOkParam = params.has("ig_connected") && !isHeaderIgLogin;
     const ytOkParam = params.has("yt_connected");
-    if (
-      igOkParam ||
-      ytOkParam ||
-      igErrParam ||
-      ytErrParam
-    ) {
-      openPublishDialog();
-      if (igErrParam) {
-        showPublishOauthNotice(`Instagram sign-in notice: ${igErrParam}`, true);
-      } else if (ytErrParam) {
-        showPublishOauthNotice(`YouTube connection notice: ${ytErrParam}`, true);
-      } else if (igOkParam) {
-        showPublishOauthNotice("Instagram connected for publishing.", false);
-      } else if (ytOkParam) {
-        showPublishOauthNotice("YouTube connected for publishing.", false);
-      }
+    const igPubErrParam = !isHeaderIgLogin ? igErrParam : "";
+
+    const stripOAuthQueryParams = () => {
       if (window.history && typeof window.history.replaceState === "function") {
         const cleanReturn = buildStudioReturnPath();
         if (cleanReturn === "/studio") {
@@ -4022,6 +4030,36 @@
           window.history.replaceState(null, "", cleanReturn);
         }
       }
+    };
+
+    if (isHeaderIgLogin) {
+      if (typeof window.setStudioWizardStep === "function") {
+        window.setStudioWizardStep(1, { allowDirect: true, skipPublishSync: true });
+      }
+      void refreshAuthStatus({ maxAttempts: 2 });
+      if (igErrParam && typeof window.showErrorToast === "function") {
+        window.showErrorToast(`Instagram sign-in notice: ${igErrParam}`);
+      } else if (!igErrParam && typeof window.showFavToast === "function") {
+        window.showFavToast("Signed in with Instagram.", true);
+      }
+      stripOAuthQueryParams();
+    } else if (
+      igPubOkParam ||
+      ytOkParam ||
+      igPubErrParam ||
+      ytErrParam
+    ) {
+      openPublishDialog();
+      if (igPubErrParam) {
+        showPublishOauthNotice(`Instagram publish notice: ${igPubErrParam}`, true);
+      } else if (ytErrParam) {
+        showPublishOauthNotice(`YouTube connection notice: ${ytErrParam}`, true);
+      } else if (igPubOkParam) {
+        showPublishOauthNotice("Instagram connected for publishing.", false);
+      } else if (ytOkParam) {
+        showPublishOauthNotice("YouTube connected for publishing.", false);
+      }
+      stripOAuthQueryParams();
     }
   }
 

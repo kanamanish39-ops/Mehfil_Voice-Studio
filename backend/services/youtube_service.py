@@ -340,10 +340,13 @@ def resolve_youtube_connection(
     *,
     cookie_value: Optional[str] = None,
     profile_id: Optional[str] = None,
+    allow_store_fallback: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """
-    Resolves active YouTube OAuth connection from encrypted HttpOnly cookie first,
+    Resolves active YouTube OAuth connection strictly from encrypted HttpOnly cookie first,
     enriching any missing `refresh_token` from Supabase/local store when available.
+    Never auto-hydrates YouTube from `profile_id` storage without an explicit cookie
+    unless `allow_store_fallback=True`.
     """
     conn = unseal_youtube_connection(cookie_value)
     if conn:
@@ -352,7 +355,7 @@ def resolve_youtube_connection(
             if stored and stored.get("refresh_token"):
                 conn["refresh_token"] = stored["refresh_token"]
         return conn
-    if profile_id:
+    if allow_store_fallback and profile_id:
         return _load_connection_store(profile_id=profile_id)
     return None
 

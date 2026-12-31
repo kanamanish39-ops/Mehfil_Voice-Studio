@@ -371,7 +371,7 @@ def test_oauth_popup_mode_and_csp_safe_completion():
             assert 'id="mehfilOauthPopupData"' in r_ig_cb.text
             assert 'data-provider="instagram"' in r_ig_cb.text
             assert 'data-ok="true"' in r_ig_cb.text
-            assert 'data-fallback-url="/studio?source=pwa&amp;ig_connected=1&amp;ig_login=1"' in r_ig_cb.text
+            assert 'data-fallback-url="/studio?source=pwa&amp;ig_login=1"' in r_ig_cb.text
             assert 'src="/static/oauth_popup_done.js?v=1.0"' in r_ig_cb.text
             assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", r_ig_cb.text, re.IGNORECASE)
             assert "no-store" in (r_ig_cb.headers.get("cache-control") or "")
@@ -1025,6 +1025,78 @@ def test_three_independent_accounts_google_instagram_and_youtube():
             assert client.get("/api/auth/me").json()["authenticated"] is False
 
 
+def test_ig_login_stays_on_studio_and_never_auto_connects_youtube():
+    from backend.services.instagram_service import OAUTH_STATE_COOKIE_NAME, SESSION_COOKIE_NAME, create_ig_state_token, create_session_token
+    from backend.services.youtube_service import YT_TOKEN_COOKIE_NAME, seal_youtube_connection
+
+    test_env = {
+        "RENDER": "true",
+        "AUTH_SESSION_SECRET": "z" * 48,
+        "SESSION_SECRET": "s" * 48,
+        "TOKEN_ENCRYPTION_KEY": "0123456789abcdef" * 4,
+        "IG_APP_ID": "ig-app-1",
+        "IG_APP_SECRET": "ig-sec-1",
+        "GOOGLE_CLIENT_ID": "yt-cid-1",
+        "GOOGLE_CLIENT_SECRET": "yt-sec-1",
+    }
+    ig_pid = "prof_ig_iso_99"
+    stale_yt_row = {
+        "channelId": "UC_STALE_99",
+        "channelTitle": "Stale YT Channel",
+        "access_token": "yt-acc-stale",
+        "refresh_token": "yt-ref-stale",
+        "expires_at": "2099-01-01T00:00:00+00:00",
+    }
+
+    with patch.dict(os.environ, test_env, clear=False):
+        fake_ig_res = {
+            "session_token": create_session_token(profile_id=ig_pid, ig_user_id="178499", ig_username="poet_iso"),
+            "ig_username": "poet_iso",
+            "fb_cookie_value": "",
+            "user": {"id": ig_pid, "profile_id": ig_pid, "ig_username": "poet_iso", "instagram_user_id": "178499"},
+        }
+        stale_yt_cookie = seal_youtube_connection(stale_yt_row)
+        with (
+            patch("backend.services.instagram_service.complete_instagram_login", return_value=fake_ig_res),
+            patch("backend.services.youtube_service._load_connection_store", return_value=dict(stale_yt_row)),
+            patch(
+                "backend.services.supabase_service.get_creator_profile",
+                return_value={"profile_id": ig_pid, "ig_user_id": "178499", "ig_username": "poet_iso", "instagram_user_id": "178499", "instagram_username": "poet_iso"},
+            ),
+            TestClient(app_main.app, base_url="https://mehfilvoicestudio.com", follow_redirects=False) as client,
+        ):
+            # 1) Header Instagram login clears any old mehfil_yt_auth cookie and redirects WITHOUT ig_connected=1
+            client.cookies.set(YT_TOKEN_COOKIE_NAME, stale_yt_cookie, domain="mehfilvoicestudio.com")
+            st_login = create_ig_state_token("csrf_iso_login", "/studio?source=pwa", popup=False, purpose="login")
+            client.cookies.set(OAUTH_STATE_COOKIE_NAME, st_login, domain="mehfilvoicestudio.com")
+            cb = client.get("/api/auth/instagram/callback?code=c_iso&state=csrf_iso_login")
+            assert cb.status_code == 302, cb.text
+            loc = cb.headers.get("location") or ""
+            assert "ig_login=1" in loc and "ig_connected=1" not in loc, loc
+            set_cookies = cb.headers.get_list("set-cookie")
+            assert any(sc.startswith(f"{SESSION_COOKIE_NAME}=") for sc in set_cookies), set_cookies
+            assert any(
+                sc.startswith(f"{YT_TOKEN_COOKIE_NAME}=") and ("max-age=0" in sc.lower() or '=""' in sc or f"{YT_TOKEN_COOKIE_NAME}=;" in sc)
+                for sc in set_cookies
+            ), f"Header IG login must delete mehfil_yt_auth cookie: {set_cookies}"
+
+            # 2) Even if Supabase/local store holds a prior YouTube row for profile_id, without mehfil_yt_auth YouTube MUST stay disconnected
+            assert not client.cookies.get(YT_TOKEN_COOKIE_NAME, domain="mehfilvoicestudio.com")
+            me = client.get("/api/auth/me").json()
+            assert me["authenticated"] is True
+            assert me["provider"] == "instagram"
+            assert me["youtube"]["connected"] is False, me["youtube"]
+            yt_st = client.get("/api/auth/youtube/status").json()
+            assert yt_st["connected"] is False, yt_st
+
+            # 3) Explicit error callback during header login keeps &ig_login=1 so Publish Studio does not pop open
+            st_err = create_ig_state_token("csrf_iso_err", "/studio", popup=False, purpose="login")
+            client.cookies.set(OAUTH_STATE_COOKIE_NAME, st_err, domain="mehfilvoicestudio.com")
+            err_cb = client.get("/api/auth/instagram/callback?error=access_denied")
+            assert err_cb.status_code == 400
+            assert "ig_login=1" in err_cb.text
+
+
 def run_all():
     test_all_routes_mounted()
     print("PASS test_all_routes_mounted")
@@ -1048,7 +1120,9 @@ def run_all():
     print("PASS test_google_login_with_youtube_publish_and_non_owner_cache_ownership")
     test_three_independent_accounts_google_instagram_and_youtube()
     print("PASS test_three_independent_accounts_google_instagram_and_youtube")
-    print("\nALL 11/11 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
+    test_ig_login_stays_on_studio_and_never_auto_connects_youtube()
+    print("PASS test_ig_login_stays_on_studio_and_never_auto_connects_youtube")
+    print("\nALL 12/12 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
 
 
 import unittest as _unittest

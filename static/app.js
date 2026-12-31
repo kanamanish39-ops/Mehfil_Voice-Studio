@@ -346,18 +346,72 @@ let selectedVoiceId = "hi-IN-MadhurNeural"; // Default to Madhur
 let _sampleSynthesisAbort = null;
 let _mainSynthesisAbort = null;
 
+function setSynthesisStopBtnVisible(scope, active) {
+  if (scope === "all" || scope === "sample") {
+    const sBtn = document.getElementById("sampleStopBtn");
+    if (sBtn) {
+      sBtn.hidden = !active;
+      sBtn.classList.toggle("hidden", !active);
+    }
+  }
+  if (scope === "all" || scope === "main") {
+    const gBtn = document.getElementById("generateStopBtn");
+    if (gBtn) {
+      gBtn.hidden = !active;
+      gBtn.classList.toggle("hidden", !active);
+    }
+  }
+}
+
+function cancelActiveSynthesis(scope = "all") {
+  const hadSample = Boolean(_sampleSynthesisAbort);
+  const hadMain = Boolean(_mainSynthesisAbort);
+  abortPendingAudioFetches(scope);
+  setSynthesisStopBtnVisible(scope, false);
+
+  if (scope === "all" || scope === "sample") {
+    const sampleBtn = document.getElementById("sampleBtn");
+    const sampleSpinner = document.getElementById("sampleSpinner");
+    const sampleIcon = document.getElementById("sampleBtnIcon");
+    const sampleText = document.getElementById("sampleBtnText");
+    if (sampleBtn) sampleBtn.disabled = false;
+    if (sampleSpinner) sampleSpinner.classList.add("hidden");
+    if (sampleIcon) sampleIcon.classList.remove("hidden");
+    if (sampleText) sampleText.innerText = typeof tUi === "function" ? tUi("sampleBtn") : "Give Voice to Verse";
+    if (hadSample && typeof showFavToast === "function") {
+      showFavToast("Voice preview cancelled.", true);
+    }
+  }
+
+  if (scope === "all" || scope === "main") {
+    const generateBtn = document.getElementById("generateBtn");
+    const spinner = document.getElementById("generateSpinner");
+    const btnText = document.getElementById("generateBtnText");
+    const statusMsg = document.getElementById("statusMessage");
+    if (generateBtn) generateBtn.disabled = false;
+    if (spinner) spinner.classList.add("hidden");
+    if (btnText && typeof tUi === "function") btnText.innerText = tUi("reciteMasterBtn");
+    if (hadMain && statusMsg) {
+      statusMsg.classList.remove("hidden");
+      statusMsg.innerText = "⏹ Synthesis cancelled — ready when you are.";
+    }
+  }
+}
+
 function abortPendingAudioFetches(scope = "all") {
   if (scope === "all" || scope === "sample") {
     if (_sampleSynthesisAbort) {
       try { _sampleSynthesisAbort.abort(); } catch {}
       _sampleSynthesisAbort = null;
     }
+    setSynthesisStopBtnVisible("sample", false);
   }
   if (scope === "all" || scope === "main") {
     if (_mainSynthesisAbort) {
       try { _mainSynthesisAbort.abort(); } catch {}
       _mainSynthesisAbort = null;
     }
+    setSynthesisStopBtnVisible("main", false);
   }
 }
 let activeVoiceFilter = "all";
@@ -1446,7 +1500,8 @@ document.addEventListener("DOMContentLoaded", () => {
       openFavoritesDialog();
     } else if (e.key === "Escape") {
       const pubDlg = document.getElementById("publishDialog");
-      if (pubDlg && pubDlg.open) {
+      const step3Panel = document.getElementById("wizardStep3Panel");
+      if ((pubDlg && pubDlg.open) || (step3Panel && !step3Panel.hidden)) {
         if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
       }
       const favDlg = document.getElementById("favoritesDialog");
@@ -3358,12 +3413,172 @@ function _remapStaleVisualStage() {
   }
 }
 
+let activeWizardStep = 1;
+let visualOnlySkipped = false;
+
+function isWizardAudioReady() {
+  const mainAudio = document.getElementById("audioPlayer");
+  return Boolean(
+    currentAudioUrl
+    || window.__mehfilActiveAudio?.url
+    || (mainAudio && (mainAudio.currentSrc || mainAudio.getAttribute("src")))
+  );
+}
+
+function isStep2Unlocked() {
+  const attachedCount = Number(window.MehfilInstaCard?.getAttachedPostSlides?.()?.readyCount || 0);
+  return Boolean(isWizardAudioReady() || visualOnlySkipped || attachedCount > 0);
+}
+
+function syncWizardStep2Preview() {
+  const slidesInfo = window.MehfilInstaCard?.getAttachedPostSlides?.() || {};
+  const slides = Array.isArray(slidesInfo.slides) ? slidesInfo.slides : [];
+  const coverIdx = Math.max(0, Math.min(slides.length - 1, Number(slidesInfo.coverSlideIndex || 0)));
+  const activeSlide = slides[coverIdx] || slides[0] || null;
+  const imgEl = document.getElementById("wizardStep2PreviewImg");
+  const emptyEl = document.getElementById("wizardStep2PreviewPlaceholder");
+  const modePill = document.getElementById("wizardStep2ModePill");
+  const assetBadge = document.getElementById("wizardStep2AssetBadge");
+  const slideBadge = document.getElementById("wizardStep2SlideCountBadge");
+  const clearBtn = document.getElementById("wizardStep2ClearVisualBtn");
+
+  if (modePill) {
+    modePill.textContent = isWizardAudioReady() ? "Audio + Visual Post" : "Visual-Only Post";
+  }
+
+  const readyCount = Number(slidesInfo.readyCount || 0);
+  const srcUrl = activeSlide?.attachedPost?.objectUrl || "";
+  if (imgEl && emptyEl) {
+    if (readyCount > 0 && srcUrl) {
+      if (imgEl.getAttribute("src") !== srcUrl) imgEl.setAttribute("src", srcUrl);
+      imgEl.hidden = false;
+      imgEl.classList.remove("hidden");
+      emptyEl.hidden = true;
+      emptyEl.classList.add("hidden");
+    } else {
+      imgEl.removeAttribute("src");
+      imgEl.hidden = true;
+      imgEl.classList.add("hidden");
+      emptyEl.hidden = false;
+      emptyEl.classList.remove("hidden");
+    }
+  }
+  if (assetBadge) {
+    assetBadge.textContent = readyCount > 0
+      ? `${activeSlide?.attachedPost?.sourceLabel || "Visual"} · ${activeSlide?.attachedPost?.ratio || slidesInfo.aspectRatio || "1:1"}`
+      : "No visual attached yet";
+  }
+  if (slideBadge) {
+    slideBadge.textContent = readyCount > 0
+      ? `${readyCount} slide${readyCount > 1 ? "s" : ""} ready`
+      : "0 slides ready";
+  }
+  if (clearBtn) {
+    clearBtn.hidden = readyCount <= 0;
+    clearBtn.classList.toggle("hidden", readyCount <= 0);
+  }
+}
+
+function syncStudioWizardUi() {
+  const root = document.getElementById("studioViewRoot");
+  const step1UnlockedNext = isStep2Unlocked();
+  const audioReady = isWizardAudioReady();
+
+  if (root) {
+    root.dataset.wizardStep = String(activeWizardStep);
+  }
+
+  [1, 2, 3].forEach((n) => {
+    const panel = document.getElementById(`wizardStep${n}Panel`);
+    const active = activeWizardStep === n;
+    if (panel) {
+      panel.hidden = !active;
+      panel.classList.toggle("hidden", !active);
+    }
+    const tab = document.getElementById(`wizardTabStep${n}`);
+    if (tab) {
+      tab.classList.toggle("is-active", active);
+      tab.setAttribute("aria-current", active ? "step" : "false");
+      if (n === 2) {
+        tab.classList.toggle("is-locked", !step1UnlockedNext);
+        tab.setAttribute("aria-disabled", step1UnlockedNext ? "false" : "true");
+      } else {
+        tab.classList.remove("is-locked");
+        tab.setAttribute("aria-disabled", "false");
+      }
+    }
+  });
+
+  const next1Btn = document.getElementById("wizardNextStep1Btn");
+  if (next1Btn) {
+    next1Btn.disabled = !step1UnlockedNext;
+    next1Btn.setAttribute("aria-disabled", step1UnlockedNext ? "false" : "true");
+  }
+  const skipBtn = document.getElementById("wizardSkipAudioBtn");
+  if (skipBtn) {
+    skipBtn.classList.toggle("opacity-75", audioReady);
+  }
+  const hintEl = document.getElementById("wizardStep1StatusHint");
+  if (hintEl) {
+    if (audioReady) {
+      hintEl.textContent = "✓ Master audio ready — continue to Step 2 (Visuals) or Publish Studio.";
+    } else if (visualOnlySkipped) {
+      hintEl.textContent = "✓ Visual-Only mode enabled — click Next → to craft your visual.";
+    } else {
+      hintEl.textContent = "Recite audio above to unlock Next → (or pick Skip Audio for a visual post).";
+    }
+  }
+  if (activeWizardStep === 2) {
+    syncWizardStep2Preview();
+  }
+}
+
+function setStudioWizardStep(step, opts = {}) {
+  const num = Math.max(1, Math.min(3, Number(step) || 1));
+  if (num === 2 && !isStep2Unlocked() && !opts.allowDirect) {
+    if (typeof showFavToast === "function") {
+      showFavToast("Recite audio first or click 'Skip Audio · Visual Only'.", false);
+    }
+    return false;
+  }
+  const root = document.getElementById("studioViewRoot");
+  if (root) root.dataset.navView = "studio";
+  _syncHeaderNavActiveTab("studio");
+
+  if (activeWizardStep === 3 && num !== 3) {
+    const pubVid = document.getElementById("pubReelVideo");
+    if (pubVid && !pubVid.paused) {
+      try { pubVid.pause(); } catch {}
+    }
+  }
+
+  activeWizardStep = num;
+  syncStudioWizardUi();
+
+  if (num === 3 && !opts.skipPublishSync) {
+    window.MehfilPublishUI?.openPublishDialog?.({ scrollToStep: Boolean(opts.scrollToStep) });
+  } else if (num === 2) {
+    syncWizardStep2Preview();
+  }
+  return true;
+}
+
+function skipAudioForVisualOnly() {
+  visualOnlySkipped = true;
+  syncStudioWizardUi();
+  setStudioWizardStep(2, { allowDirect: true });
+}
+
 function setStudioNavView() {
   const root = document.getElementById("studioViewRoot");
   if (root) root.dataset.navView = "studio";
   _syncHeaderNavActiveTab("studio");
+  syncStudioWizardUi();
 }
 window.setStudioNavView = setStudioNavView;
+window.setStudioWizardStep = setStudioWizardStep;
+window.skipAudioForVisualOnly = skipAudioForVisualOnly;
+window.syncStudioWizardUi = syncStudioWizardUi;
 
 function clearInput(opts = {}) {
   const rawEl = document.getElementById("rawInput");
@@ -3393,6 +3608,7 @@ function clearInput(opts = {}) {
   currentAudioUrl = "";
   currentAudioR2Url = "";
   currentAudioExpectedDuration = 0;
+  visualOnlySkipped = false;
   const mainAudio = document.getElementById("audioPlayer");
   if (mainAudio) {
     try { mainAudio.pause(); } catch {}
@@ -3666,6 +3882,7 @@ function _syncComposerMiniPlayer() {
   if (playIcon) {
     playIcon.textContent = (hasAudio && audio && !audio.paused && !audio.ended) ? "⏸" : "▶";
   }
+  if (typeof syncStudioWizardUi === "function") syncStudioWizardUi();
   if (timeEl) {
     if (!hasAudio) {
       timeEl.textContent = "00:00 / 00:00";
@@ -3775,13 +3992,30 @@ function onSeekComposerMiniAudio() {
 
 function togglePlayPause() {
   const audio = document.getElementById("audioPlayer");
-  if (!audio || !audio.src) return;
+  if (!audio || !(audio.currentSrc || audio.getAttribute("src"))) return;
   if (audio.paused) {
     if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("main");
     audio.play().catch(e => console.log("Play failed:", e));
   } else {
     audio.pause();
   }
+}
+
+function restartMainAudio() {
+  const audio = document.getElementById("audioPlayer");
+  if (!audio || !(audio.currentSrc || audio.getAttribute("src"))) return;
+  if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("main");
+  try { audio.currentTime = 0; } catch {}
+  const seekBar = document.getElementById("audioSeekBar");
+  if (seekBar) {
+    seekBar.value = "0";
+    syncSliderVisual(seekBar, "0%");
+  }
+  const timecode = document.getElementById("audioTimecode");
+  const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (currentAudioExpectedDuration || 0);
+  if (timecode) timecode.innerText = `00:00 / ${formatSeconds(dur)}`;
+  if (typeof _syncComposerMiniPlayer === "function") _syncComposerMiniPlayer();
+  audio.play().catch((e) => console.log("Restart failed:", e));
 }
 
 function onSeekAudio() {
@@ -3812,18 +4046,7 @@ function _cleanupRecitationStageOnClose() {
   if (pubVid && !pubVid.paused) {
     try { pubVid.pause(); } catch {}
   }
-  hideInlineVoicePlayer();
-  window.__mehfilPoemOverrides = {};
-  window.__mehfilPoemOverrideMeta = {};
-  window.__mehfilActiveAudio = null;
-  if (typeof renderPoemOverridesStatus === "function") renderPoemOverridesStatus();
-  const mpBadge = document.getElementById("mainPlayerEngineBadge");
-  if (mpBadge) mpBadge.classList.add("hidden");
-  const insp = document.getElementById("ownerSpokenInspector");
-  if (insp) {
-    insp.classList.add("hidden");
-    insp.removeAttribute("open");
-  }
+  if (typeof _syncComposerMiniPlayer === "function") _syncComposerMiniPlayer();
   const prev = _recitationModalPrevFocus;
   _recitationModalPrevFocus = null;
   if (prev && typeof prev.focus === "function" && document.contains(prev)) {
@@ -4144,6 +4367,7 @@ function applyRecitationResultToOutputs({
     reelStatus.classList.add("hidden");
   }
   window.MehfilCoverStudio?.setRenderedReelPreview?.("", "");
+  if (typeof syncStudioWizardUi === "function") syncStudioWizardUi();
   document.dispatchEvent(new CustomEvent("mehfil:audio-ready"));
 
   const audioPlayer = document.getElementById("audioPlayer");
@@ -4667,6 +4891,7 @@ async function generateSpeech(bypassCache = false, opts = {}) {
   generateBtn.disabled = true;
   spinner.classList.remove("hidden");
   btnText.innerText = tUi("generatingMasterBtn");
+  setSynthesisStopBtnVisible("main", true);
   statusMsg.classList.remove("hidden");
   statusMsg.innerText = "⏳ Synthesizing voice with neural vocoder & mastering soundscape...";
 
@@ -4793,7 +5018,13 @@ async function generateSpeech(bypassCache = false, opts = {}) {
     }
 
   } catch (err) {
-    if (err && err.name === "AbortError") return;
+    if (err && err.name === "AbortError") {
+      if (statusMsg) {
+        statusMsg.classList.remove("hidden");
+        statusMsg.innerText = "⏹ Synthesis cancelled — ready when you are.";
+      }
+      return;
+    }
     const rawMsg = String(err && err.message ? err.message : "");
     const friendly = /failed to fetch|networkerror|load failed/i.test(rawMsg)
       ? "Network timeout or connection reset while generating audio — please try again."
@@ -4801,8 +5032,9 @@ async function generateSpeech(bypassCache = false, opts = {}) {
     showErrorToast(friendly);
     statusMsg.innerText = "❌ Synthesis failed. Check the error message above.";
   } finally {
-    if (!controller || _mainSynthesisAbort === controller) {
-      if (controller) _mainSynthesisAbort = null;
+    if (!controller || _mainSynthesisAbort === controller || !_mainSynthesisAbort) {
+      if (controller && _mainSynthesisAbort === controller) _mainSynthesisAbort = null;
+      setSynthesisStopBtnVisible("main", false);
       generateBtn.disabled = false;
       spinner.classList.add("hidden");
       btnText.innerText = tUi("reciteMasterBtn");
@@ -4849,6 +5081,7 @@ async function sampleRecitation() {
   if (sampleSpinner) sampleSpinner.classList.remove("hidden");
   if (sampleIcon) sampleIcon.classList.add("hidden");
   if (sampleText) sampleText.innerText = tUi("samplingBtn");
+  setSynthesisStopBtnVisible("sample", true);
 
   const _bindAndPlayMainVerseBar = async ({ data, samplePlayableSrc, sampleFallbackUrl, resolved, introState, scriptToRecite, fp, reusedChirp }) => {
     const label = document.getElementById("quickSampleLabel");
@@ -5066,15 +5299,18 @@ async function sampleRecitation() {
     });
 
   } catch (err) {
-    if (err && err.name === "AbortError") return;
+    if (err && err.name === "AbortError") {
+      return;
+    }
     const rawMsg = String(err && err.message ? err.message : "");
     const friendly = /failed to fetch|networkerror|load failed/i.test(rawMsg)
       ? "Network timeout or connection reset while reciting — please try again."
       : (rawMsg || "Failed to generate sample.");
     showErrorToast(friendly);
   } finally {
-    if (!controller || _sampleSynthesisAbort === controller) {
-      if (controller) _sampleSynthesisAbort = null;
+    if (!controller || _sampleSynthesisAbort === controller || !_sampleSynthesisAbort) {
+      if (controller && _sampleSynthesisAbort === controller) _sampleSynthesisAbort = null;
+      setSynthesisStopBtnVisible("sample", false);
       if (sampleBtn) sampleBtn.disabled = false;
       if (sampleSpinner) sampleSpinner.classList.add("hidden");
       if (sampleIcon) sampleIcon.classList.remove("hidden");
@@ -5110,7 +5346,7 @@ function stopMainAudio() {
 
 function seekQuickSampleBy(deltaSec) {
   const audio = document.getElementById("mainVerseAudioPlayer");
-  if (!audio || !audio.src) return;
+  if (!audio || !(audio.currentSrc || audio.getAttribute("src"))) return;
   const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (currentAudioExpectedDuration || 0);
   const next = Math.max(0, Math.min(dur || 99999, (audio.currentTime || 0) + Number(deltaSec || 0)));
   try { audio.currentTime = next; } catch {}
@@ -5146,11 +5382,31 @@ function stopQuickSample() {
   if (timeEl) timeEl.innerText = `00:00 / ${formatSeconds(dur)}`;
 }
 
+function restartQuickSample() {
+  const audio = document.getElementById("mainVerseAudioPlayer");
+  const playIcon = document.getElementById("quickSampleIcon");
+  const autoPrompt = document.getElementById("mainPlayerAutoplayPrompt");
+  if (!audio || !(audio.currentSrc || audio.getAttribute("src"))) return;
+  if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("sample");
+  if (autoPrompt) autoPrompt.classList.add("hidden");
+  try { audio.currentTime = 0; } catch {}
+  const sampleSeek = document.getElementById("quickSampleSeek");
+  if (sampleSeek) {
+    sampleSeek.value = "0";
+    syncSliderVisual(sampleSeek, "0%");
+  }
+  const timeEl = document.getElementById("quickSampleTime");
+  const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (currentAudioExpectedDuration || 0);
+  if (timeEl) timeEl.innerText = `00:00 / ${formatSeconds(dur)}`;
+  audio.play().catch(() => {});
+  if (playIcon) playIcon.innerText = "⏸";
+}
+
 function toggleQuickSample() {
   const audio = document.getElementById("mainVerseAudioPlayer");
   const playIcon = document.getElementById("quickSampleIcon");
   const autoPrompt = document.getElementById("mainPlayerAutoplayPrompt");
-  if (!audio || !audio.src) return;
+  if (!audio || !(audio.currentSrc || audio.getAttribute("src"))) return;
 
   if (audio.paused) {
     if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("sample");
@@ -8991,6 +9247,14 @@ document.addEventListener("DOMContentLoaded", () => {
       btn.setAttribute("aria-expanded", "false");
     }
   });
+  window.addEventListener("mehfil:post-asset-updated", () => {
+    syncWizardStep2Preview();
+    syncStudioWizardUi();
+  });
+  document.addEventListener("mehfil:audio-ready", () => {
+    syncStudioWizardUi();
+  });
+  syncStudioWizardUi();
 });
 
 // Explicit window exports for HTML inline attributes and template handlers
@@ -9022,11 +9286,17 @@ Object.assign(window, {
   saveExtractedPacingPreset,
   polishWithChirp3Hd,
   sampleRecitation,
+  cancelActiveSynthesis,
   seekMainAudioBy,
   stopMainAudio,
+  restartMainAudio,
   seekQuickSampleBy,
   onSeekQuickSample,
   toggleQuickSample,
+  restartQuickSample,
+  setStudioWizardStep,
+  skipAudioForVisualOnly,
+  syncStudioWizardUi,
   openAddVoiceDialog,
   closeAddVoiceDialog,
   closeFavoritesDialog,
