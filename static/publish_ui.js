@@ -97,6 +97,7 @@
   let activePreviewSlideIdx = 0;
   let hasRenderedReelVideo = false;
   let lastRenderedReelCoverSig = "";
+  let lastRenderedReelAssets = { sig: "", ratio: "", videoUrl: "", coverUrl: "" };
   let cachedSlideEntries = []; // <= 3 pre-baked slide canvases matching export dimensions
   let cachedFrame0Canvas = null;
   let slideBakeSeq = 0;
@@ -2803,7 +2804,7 @@
         renderCoverAndGridPreviews();
       }
     },
-    setRenderedReelPreview: (videoUrl, coverUrl) => {
+    setRenderedReelPreview: (videoUrl, coverUrl, ratioUsed = "") => {
       const frame0Canvas = $("pubReelFrame0Canvas");
       const vid = $("pubReelVideo");
       const ov = $("pubReelPosterOverlay");
@@ -2811,6 +2812,14 @@
       hasRenderedReelVideo = Boolean(videoUrl);
       window.__mehfilLastRenderedReelValid = hasRenderedReelVideo;
       lastRenderedReelCoverSig = hasRenderedReelVideo ? getCurrentCoverSignature() : "";
+      lastRenderedReelAssets = hasRenderedReelVideo
+        ? {
+            sig: lastRenderedReelCoverSig,
+            ratio: String(ratioUsed || getSelectedAspectRatio() || "9:16"),
+            videoUrl: String(videoUrl || ""),
+            coverUrl: String(coverUrl || ""),
+          }
+        : { sig: "", ratio: "", videoUrl: "", coverUrl: "" };
       if (frame0Canvas) {
         frame0Canvas.hidden = hasRenderedReelVideo;
         frame0Canvas.classList.toggle("hidden", hasRenderedReelVideo);
@@ -3059,32 +3068,50 @@
         if (!audioUrl) {
           throw new Error("Please recite your poem first before publishing a video Reel/Short.");
         }
-        const renderRes = await fetch("/api/export/reel", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            frame_data_url: frameDataUrl,
-            cover_image_b64: coverImageB64,
-            intro_card_b64: introCardB64 || undefined,
-            timeline: timeline || undefined,
-            audio_url: audioUrl,
-            audio_fallback_url: audioFallbackUrl || undefined,
-            accent_color: accentHex,
-            include_waveform: true,
-            aspect_ratio: exportRatio,
-            poet_name: useUnifiedVisualSlides ? undefined : (penNameForExport || undefined),
-            slides: slideExports.length ? slideExports : undefined,
-            pre_stamped: useUnifiedVisualSlides,
-          }),
-        });
-        const renderData = await renderRes.json().catch(() => ({}));
-        if (!renderRes.ok || !renderData.success) {
-          throw new Error(renderData.detail || `Reel render failed (HTTP ${renderRes.status})`);
+        const canReuseRendered = Boolean(
+          hasRenderedReelVideo &&
+          window.__mehfilLastRenderedReelValid &&
+          !introCardB64 &&
+          lastRenderedReelAssets.sig &&
+          lastRenderedReelAssets.sig === getCurrentCoverSignature() &&
+          lastRenderedReelAssets.ratio === exportRatio &&
+          lastRenderedReelAssets.videoUrl.startsWith("https://")
+        );
+        if (canReuseRendered) {
+          videoUrl = lastRenderedReelAssets.videoUrl;
+          coverUrl = lastRenderedReelAssets.coverUrl || "";
+        } else {
+          const omitDupCover = Boolean(useUnifiedVisualSlides && coverImageB64 && coverImageB64 === frameDataUrl);
+          const renderRes = await fetch("/api/export/reel", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              frame_data_url: frameDataUrl,
+              cover_image_b64: omitDupCover ? undefined : coverImageB64,
+              intro_card_b64: introCardB64 || undefined,
+              timeline: timeline || undefined,
+              audio_url: audioUrl,
+              audio_fallback_url: audioFallbackUrl || undefined,
+              accent_color: accentHex,
+              include_waveform: true,
+              aspect_ratio: exportRatio,
+              poet_name: useUnifiedVisualSlides ? undefined : (penNameForExport || undefined),
+              slides: slideExports.length ? slideExports : undefined,
+              pre_stamped: useUnifiedVisualSlides,
+            }),
+          });
+          const renderData = await renderRes.json().catch(() => ({}));
+          if (!renderRes.ok || !renderData.success) {
+            const fallbackMsg = (renderRes.status === 502 || renderRes.status === 504)
+              ? `Server Reel encoder timed out or ran out of memory (HTTP ${renderRes.status}). Please retry once.`
+              : `Reel render failed (HTTP ${renderRes.status})`;
+            throw new Error(renderData.detail || fallbackMsg);
+          }
+          videoUrl = renderData.r2_url || renderData.reel_url || "";
+          coverUrl = renderData.cover_url || "";
+          window.MehfilCoverStudio?.setRenderedReelPreview(videoUrl, coverUrl || coverImageB64, exportRatio);
         }
-        videoUrl = renderData.r2_url || renderData.reel_url || "";
-        coverUrl = renderData.cover_url || "";
-        window.MehfilCoverStudio?.setRenderedReelPreview(videoUrl, coverUrl || coverImageB64);
       }
 
       if (!coverUrl && (wa || !videoUrl)) {

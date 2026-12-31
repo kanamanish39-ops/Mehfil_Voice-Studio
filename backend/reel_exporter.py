@@ -14,7 +14,10 @@ from __future__ import annotations
 
 import base64
 import binascii
+import gc
 import io
+import math
+import os
 import re
 import subprocess
 import tempfile
@@ -30,6 +33,22 @@ if TYPE_CHECKING:
 from backend.config import EXPORTS_DIR, FFMPEG_PATH, OUTPUT_STATIC_DIR, STATIC_DIR
 
 OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _is_constrained_runtime() -> bool:
+    """Returns True on memory/CPU-constrained hosted containers (Render Free 512MB, Vercel, Railway, Fly)."""
+    return any(
+        (os.environ.get(k) or "").strip()
+        for k in (
+            "RENDER",
+            "RENDER_SERVICE_ID",
+            "VERCEL",
+            "VERCEL_ENV",
+            "FLY_APP_NAME",
+            "RAILWAY_ENVIRONMENT",
+            "RAILWAY_SERVICE_ID",
+        )
+    )
 
 _HEX_COLOR_RE = re.compile(r"^#([0-9a-fA-F]{6})$")
 _MAX_FRAME_BYTES = 16 * 1024 * 1024
@@ -237,7 +256,10 @@ def _stamp_poet_name_on_frame(
             stroke_fill=stroke_col,
         )
         composited = Image.alpha_composite(base, overlay).convert("RGB")
-        composited.save(str(frame_path), format="PNG")
+        if frame_path.suffix.lower() in (".jpg", ".jpeg"):
+            composited.save(str(frame_path), format="JPEG", quality=94, optimize=True, progressive=False)
+        else:
+            composited.save(str(frame_path), format="PNG", compress_level=1)
 
 
 def _sanitize_ffmpeg_color(accent_color: str | None) -> str:
@@ -330,7 +352,7 @@ def _decode_frame_data_url(
                 out_bytes = _encode_baseline_jpeg_capped(clean_img)
             else:
                 buf = io.BytesIO()
-                clean_img.save(buf, format="PNG", optimize=False)
+                clean_img.save(buf, format="PNG", compress_level=1)
                 out_bytes = buf.getvalue()
             target_path.write_bytes(out_bytes)
             return mean_luma, out_bytes
@@ -410,6 +432,7 @@ def _measure_audio_duration_pcm(ffmpeg_bin: str, audio_path: Path) -> float:
         [
             ffmpeg_bin,
             "-v", "error",
+            "-threads", "1",
             "-i", str(audio_path),
             "-ar", "22050",
             "-ac", "1",
@@ -473,6 +496,10 @@ def _parse_timeline_bounds(
 
 def _social_ffmpeg_encoding_args(audio_dur_sec: float) -> List[str]:
     """Universal 2026 Instagram/Facebook/YouTube/WhatsApp H.264/AAC flags (Main@4.1, 0 B-frames, 30fps CFR, 2s closed GOP)."""
+    constrained = _is_constrained_runtime()
+    preset = "ultrafast" if constrained else "superfast"
+    x264_threads = "1" if constrained else "2"
+    x264_params = "rc-lookahead=0:ref=1:scenecut=0" if constrained else "rc-lookahead=1:ref=1:scenecut=0"
     return [
         "-c:v", "libx264",
         "-profile:v", "main",
@@ -485,10 +512,13 @@ def _social_ffmpeg_encoding_args(audio_dur_sec: float) -> List[str]:
         "-sc_threshold", "0",
         "-flags", "+cgop",
         "-force_key_frames", "expr:eq(n,0)",
-        "-preset", "superfast",
-        "-crf", "20",
-        "-maxrate", "10M",
-        "-bufsize", "20M",
+        "-preset", preset,
+        "-tune", "stillimage",
+        "-crf", "22" if constrained else "20",
+        "-x264-params", x264_params,
+        "-threads", x264_threads,
+        "-maxrate", "6M",
+        "-bufsize", "6M",
         "-c:a", "aac",
         "-b:a", "192k",
         "-ar", "48000",
@@ -589,6 +619,16 @@ def export_reel_mp4(
     render_id = uuid.uuid4().hex[:10]
     out_internal_name = f"reel_{render_id}.mp4"
     out_path = OUTPUT_STATIC_DIR / out_internal_name
+    constrained = _is_constrained_runtime()
+    ff_thread_args = [
+        "-threads", "1" if constrained else "2",
+        "-filter_threads", "1",
+        "-filter_complex_threads", "1",
+    ]
+    _cleanup_old_reels(max_age_seconds=300)
+
+    def _loop_count(dur_s: float) -> int:
+        return max(1, int(math.ceil(max(0.25, float(dur_s)) * 30.0)))
 
     with tempfile.TemporaryDirectory(prefix="mehfil_reel_") as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
@@ -600,52 +640,54 @@ def export_reel_mp4(
         )
         audio_dur_sec = _measure_audio_duration_pcm(ffmpeg_bin, audio_path)
 
-        shayari_path = tmp_dir / "shayari.png"
-        _decode_frame_data_url(
-            frame_data_url,
-            shayari_path,
-            max_bytes=_MAX_FRAME_BYTES,
-            output_format="PNG",
-            target_size=(target_w, target_h),
-        )
-
-        cover_src = (cover_image_b64 or "").strip() or frame_data_url
-        cover_path = tmp_dir / "cover.png"
-        cover_jpg_path = tmp_dir / "cover.jpg"
-        cover_luma, _ = _decode_frame_data_url(
-            cover_src,
-            cover_path,
-            max_bytes=MAX_COVER_IMAGE_BYTES if cover_image_b64 else _MAX_FRAME_BYTES,
-            min_mean_luma=15.0,
-            output_format="PNG",
-            target_size=(target_w, target_h),
-        )
-
-        has_intro = bool(intro_card_b64 and intro_card_b64.strip())
-        intro_path = tmp_dir / "intro.png"
-        if has_intro:
-            _decode_frame_data_url(
-                intro_card_b64 or "",
-                intro_path,
-                max_bytes=MAX_COVER_IMAGE_BYTES,
-                output_format="PNG",
-                target_size=(target_w, target_h),
-            )
-
         clean_poet = _sanitize_poet_signoff(poet_name)
         multi_slides = [s for s in (slides or [])[:3] if isinstance(s, dict) and str(s.get("image_b64") or "").strip()]
+        has_intro = bool(intro_card_b64 and intro_card_b64.strip())
         has_distinct_cover = bool((not pre_stamped) and cover_image_b64 and cover_image_b64.strip() != frame_data_url.strip())
-        if clean_poet and not (multi_slides and not has_intro) and not pre_stamped:
-            # Stamp editable pen name strictly in 2026 safe zones on Cover & Poem frames ONLY (never Intro or URLs)
-            _stamp_poet_name_on_frame(shayari_path, poet_name=clean_poet, aspect_ratio=target_ratio)
-            _stamp_poet_name_on_frame(cover_path, poet_name=clean_poet, aspect_ratio=target_ratio)
 
-        # Also write crisp sRGB EXIF-stripped baseline JPEG (progressive=False, <=3.5MB) for R2 cover_url upload
         from PIL import Image
 
-        with Image.open(str(cover_path)) as c_img:
-            cover_jpg_bytes = _encode_baseline_jpeg_capped(c_img)
-            cover_jpg_path.write_bytes(cover_jpg_bytes)
+        cover_jpg_path = tmp_dir / "cover.jpg"
+        cover_path = tmp_dir / "cover.jpg"
+        shayari_path = tmp_dir / "shayari.jpg"
+        intro_path = tmp_dir / "intro.jpg"
+        cover_luma = 128.0
+        cover_jpg_bytes = b""
+
+        if multi_slides and not has_intro:
+            # Skip redundant frame_data_url / cover_image_b64 decodes; slide 0 is authoritative Frame 0
+            cover_luma = 128.0
+        else:
+            cover_src = (cover_image_b64 or "").strip() or frame_data_url
+            cover_luma, cover_jpg_bytes = _decode_frame_data_url(
+                cover_src,
+                cover_path,
+                max_bytes=MAX_COVER_IMAGE_BYTES if cover_image_b64 else _MAX_FRAME_BYTES,
+                min_mean_luma=15.0,
+                output_format="JPEG",
+                target_size=(target_w, target_h),
+            )
+            if has_intro or has_distinct_cover:
+                _decode_frame_data_url(
+                    frame_data_url,
+                    shayari_path,
+                    max_bytes=_MAX_FRAME_BYTES,
+                    output_format="JPEG",
+                    target_size=(target_w, target_h),
+                )
+            if has_intro:
+                _decode_frame_data_url(
+                    intro_card_b64 or "",
+                    intro_path,
+                    max_bytes=MAX_COVER_IMAGE_BYTES,
+                    output_format="JPEG",
+                    target_size=(target_w, target_h),
+                )
+            if clean_poet and not pre_stamped:
+                if has_intro or has_distinct_cover:
+                    _stamp_poet_name_on_frame(shayari_path, poet_name=clean_poet, aspect_ratio=target_ratio)
+                _stamp_poet_name_on_frame(cover_path, poet_name=clean_poet, aspect_ratio=target_ratio)
+                cover_jpg_bytes = cover_path.read_bytes()
 
         bounds = _parse_timeline_bounds(timeline, audio_dur_sec, has_intro_card=has_intro)
         cover_end = bounds["cover_end_sec"]
@@ -653,6 +695,7 @@ def export_reel_mp4(
         poem_start = bounds["poem_start_sec"]
 
         def _run_ffmpeg_encode(cmd_args: List[str]) -> subprocess.CompletedProcess:
+            gc.collect()
             return subprocess.run(cmd_args, capture_output=True, text=True, timeout=180)
 
         t0 = time.perf_counter()
@@ -661,24 +704,23 @@ def export_reel_mp4(
         if multi_slides and not has_intro:
             slide_paths: List[Path] = []
             for s_idx, s_item in enumerate(multi_slides):
-                sp = tmp_dir / f"slide_{s_idx}.png"
-                s_luma, _ = _decode_frame_data_url(
+                sp = tmp_dir / f"slide_{s_idx}.jpg"
+                s_luma, s_bytes = _decode_frame_data_url(
                     str(s_item.get("image_b64") or ""),
                     sp,
                     max_bytes=_MAX_FRAME_BYTES,
                     min_mean_luma=15.0 if s_idx == 0 else None,
-                    output_format="PNG",
+                    output_format="JPEG",
                     target_size=(target_w, target_h),
                 )
-                if s_idx == 0:
-                    cover_luma = s_luma
-                    shutil_src = sp.read_bytes()
-                    cover_path.write_bytes(shutil_src)
-                    with Image.open(str(cover_path)) as c_img:
-                        cover_jpg_bytes = _encode_baseline_jpeg_capped(c_img)
-                        cover_jpg_path.write_bytes(cover_jpg_bytes)
                 if clean_poet and not pre_stamped and str(s_item.get("overlay_mode") or "").lower() != "asis":
                     _stamp_poet_name_on_frame(sp, poet_name=clean_poet, aspect_ratio=target_ratio)
+                    s_bytes = sp.read_bytes()
+                if s_idx == 0:
+                    cover_luma = s_luma
+                    cover_jpg_bytes = s_bytes
+                    if sp != cover_jpg_path:
+                        cover_jpg_path.write_bytes(s_bytes)
                 slide_paths.append(sp)
 
             slide_intervals, crossfade_sec = compute_slide_timeline(multi_slides, audio_dur_sec)
@@ -713,9 +755,10 @@ def export_reel_mp4(
                             seg_t = iv_dur + crossfade_sec + 0.25
                     else:
                         seg_t = iv_dur + (0.25 if idx == n_s - 1 else 0.0)
-                    cmd_inputs.extend(["-loop", "1", "-framerate", "30", "-t", f"{seg_t:.3f}", "-i", str(slide_paths[idx])])
+                    cmd_inputs.extend(["-framerate", "30", "-i", str(slide_paths[idx])])
                     norm_parts.append(
-                        f"[{idx}:v]{cover_scale_crop},fps=30,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v{idx}];"
+                        f"[{idx}:v]{cover_scale_crop},format=yuv420p,fps=30,setsar=1,settb=AVTB,"
+                        f"loop=loop={_loop_count(seg_t)}:size=1:start=0,setpts=N/30/TB[v{idx}];"
                     )
 
                 audio_in_idx = n_s
@@ -782,6 +825,7 @@ def export_reel_mp4(
 
                 return [
                     ffmpeg_bin, "-y",
+                    *ff_thread_args,
                     *cmd_inputs,
                     "-filter_complex", _finalize_filter_complex("".join(norm_parts), seq_part, wave_part),
                     "-map", "[vout]",
@@ -790,28 +834,32 @@ def export_reel_mp4(
                     str(out_path),
                 ]
 
-            proc = _run_ffmpeg_encode(_build_multislide_cmd(use_xfade=len(slide_paths) >= 2))
-            if proc.returncode != 0 and len(slide_paths) >= 2:
+            want_xfade = bool(len(slide_paths) >= 2 and not constrained)
+            proc = _run_ffmpeg_encode(_build_multislide_cmd(use_xfade=want_xfade))
+            if proc.returncode != 0 and want_xfade:
                 print(f"[REEL-EXPORT] multi-slide xfade fallback triggered: {(proc.stderr or '')[-220:]}")
                 proc = _run_ffmpeg_encode(_build_multislide_cmd(use_xfade=False))
         elif has_intro:
             # Mode 3-Card Dual-Voice Choreography:
-            # [0..cover_end] Cover (Frame 0 bright) -> [cover_end..poem_start] Intro -> xfade swell -> Shayari
+            # [0..cover_end] Cover (Frame 0 bright) -> [cover_end..poem_start] Intro -> transition -> Shayari
             handover_dur = max(0.35, poem_start - intro_end)
             xfade_dur = round(min(0.85, max(0.35, handover_dur * 0.70)), 3)
-            # Offset where Shayari starts crossfading in (centered inside handover swell)
             xfade_offset = round(max(cover_end + 0.25, intro_end + max(0.05, (handover_dur - xfade_dur) * 0.5)), 3)
             intro_seg_dur = round((xfade_offset + xfade_dur) - cover_end, 3)
             shayari_seg_dur = round(max(0.5, audio_dur_sec - xfade_offset + 0.20), 3)
 
             def _build_3card_cmd(use_xfade: bool) -> List[str]:
+                if use_xfade:
+                    in1_dur = intro_seg_dur
+                    in2_dur = shayari_seg_dur
+                else:
+                    in1_dur = round(max(0.4, poem_start - cover_end), 3)
+                    in2_dur = round(max(0.5, audio_dur_sec - poem_start + 0.25), 3)
+
                 norm_chain = (
-                    f"[0:v]{cover_scale_crop},"
-                    f"fps=30,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v0];"
-                    f"[1:v]{cover_scale_crop},"
-                    f"fps=30,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v1];"
-                    f"[2:v]{cover_scale_crop},"
-                    f"fps=30,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v2];"
+                    f"[0:v]{cover_scale_crop},format=yuv420p,fps=30,setsar=1,settb=AVTB,loop=loop={_loop_count(cover_end)}:size=1:start=0,setpts=N/30/TB[v0];"
+                    f"[1:v]{cover_scale_crop},format=yuv420p,fps=30,setsar=1,settb=AVTB,loop=loop={_loop_count(in1_dur)}:size=1:start=0,setpts=N/30/TB[v1];"
+                    f"[2:v]{cover_scale_crop},format=yuv420p,fps=30,setsar=1,settb=AVTB,loop=loop={_loop_count(in2_dur)}:size=1:start=0,setpts=N/30/TB[v2];"
                 )
                 if use_xfade:
                     seq_chain = (
@@ -819,14 +867,10 @@ def export_reel_mp4(
                         f"[v_pre][v2]xfade=transition=fade:duration={xfade_dur:.3f}:offset={xfade_offset:.3f},"
                         f"trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS[vbase];"
                     )
-                    in1_dur = intro_seg_dur
-                    in2_dur = shayari_seg_dur
                 else:
                     seq_chain = (
                         f"[v0][v1][v2]concat=n=3:v=1:a=0,trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS[vbase];"
                     )
-                    in1_dur = round(max(0.4, poem_start - cover_end), 3)
-                    in2_dur = round(max(0.5, audio_dur_sec - poem_start + 0.25), 3)
 
                 if include_waveform:
                     wave_chain = (
@@ -842,9 +886,10 @@ def export_reel_mp4(
 
                 return [
                     ffmpeg_bin, "-y",
-                    "-loop", "1", "-framerate", "30", "-t", f"{cover_end:.3f}", "-i", str(cover_path),
-                    "-loop", "1", "-framerate", "30", "-t", f"{in1_dur:.3f}", "-i", str(intro_path),
-                    "-loop", "1", "-framerate", "30", "-t", f"{in2_dur:.3f}", "-i", str(shayari_path),
+                    *ff_thread_args,
+                    "-framerate", "30", "-i", str(cover_path),
+                    "-framerate", "30", "-i", str(intro_path),
+                    "-framerate", "30", "-i", str(shayari_path),
                     "-i", str(audio_path),
                     "-filter_complex", _finalize_filter_complex(norm_chain, seq_chain, wave_chain),
                     "-map", "[vout]",
@@ -853,38 +898,38 @@ def export_reel_mp4(
                     str(out_path),
                 ]
 
-            proc = _run_ffmpeg_encode(_build_3card_cmd(use_xfade=True))
-            if proc.returncode != 0:
+            want_3_xfade = not constrained
+            proc = _run_ffmpeg_encode(_build_3card_cmd(use_xfade=want_3_xfade))
+            if proc.returncode != 0 and want_3_xfade:
                 print(f"[REEL-EXPORT] xfade fallback triggered: {(proc.stderr or '')[-220:]}")
                 proc = _run_ffmpeg_encode(_build_3card_cmd(use_xfade=False))
 
         elif has_distinct_cover and audio_dur_sec > 1.2:
             # 2-Card: Bright Cover locked on Frame 0 (0..cover_end) -> clean Shayari card
             shayari_dur = round(max(0.5, audio_dur_sec - cover_end + 0.25), 3)
+            norm_2 = (
+                f"[0:v]{cover_scale_crop},format=yuv420p,fps=30,setsar=1,settb=AVTB,loop=loop={_loop_count(cover_end)}:size=1:start=0,setpts=N/30/TB[v0];"
+                f"[1:v]{cover_scale_crop},format=yuv420p,fps=30,setsar=1,settb=AVTB,loop=loop={_loop_count(shayari_dur)}:size=1:start=0,setpts=N/30/TB[v1];"
+            )
             if include_waveform:
                 fc = (
-                    f"[0:v]{cover_scale_crop},"
-                    "fps=30,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v0];"
-                    f"[1:v]{cover_scale_crop},"
-                    "fps=30,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v1];"
-                    f"[v0][v1]concat=n=2:v=1:a=0,trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS[vbase];"
-                    "[2:a]asetpts=PTS-STARTPTS,asplit=2[a_mix][a_wave];"
-                    f"[a_wave]aformat=channel_layouts=mono,showwaves=s={wave_w}x{wave_h}:mode=cline:rate=30:colors={ff_color}@0.85:draw=full[waves];"
-                    f"[vbase][waves]overlay=x=(W-w)/2:y={wave_y}:enable='gte(t,{cover_end:.3f})':shortest=1,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
+                    norm_2
+                    + f"[v0][v1]concat=n=2:v=1:a=0,trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS[vbase];"
+                    + "[2:a]asetpts=PTS-STARTPTS,asplit=2[a_mix][a_wave];"
+                    + f"[a_wave]aformat=channel_layouts=mono,showwaves=s={wave_w}x{wave_h}:mode=cline:rate=30:colors={ff_color}@0.85:draw=full[waves];"
+                    + f"[vbase][waves]overlay=x=(W-w)/2:y={wave_y}:enable='gte(t,{cover_end:.3f})':shortest=1,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
                 )
             else:
                 fc = (
-                    f"[0:v]{cover_scale_crop},"
-                    "fps=30,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v0];"
-                    f"[1:v]{cover_scale_crop},"
-                    "fps=30,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v1];"
-                    f"[v0][v1]concat=n=2:v=1:a=0,trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[vout];"
-                    "[2:a]asetpts=PTS-STARTPTS[a_mix]"
+                    norm_2
+                    + f"[v0][v1]concat=n=2:v=1:a=0,trim=duration={audio_dur_sec:.3f},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[vout];"
+                    + "[2:a]asetpts=PTS-STARTPTS[a_mix]"
                 )
             cmd = [
                 ffmpeg_bin, "-y",
-                "-loop", "1", "-framerate", "30", "-t", f"{cover_end:.3f}", "-i", str(cover_path),
-                "-loop", "1", "-framerate", "30", "-t", f"{shayari_dur:.3f}", "-i", str(shayari_path),
+                *ff_thread_args,
+                "-framerate", "30", "-i", str(cover_path),
+                "-framerate", "30", "-i", str(shayari_path),
                 "-i", str(audio_path),
                 "-filter_complex", _finalize_filter_complex(fc),
                 "-map", "[vout]",
@@ -895,23 +940,27 @@ def export_reel_mp4(
             proc = _run_ffmpeg_encode(cmd)
         else:
             # 1-Card: Single bright Shayari Card / Cover Frame 0
+            n_loop_1 = _loop_count(audio_dur_sec + 0.25)
+            norm_1 = (
+                f"[0:v]{cover_scale_crop},format=yuv420p,fps=30,setsar=1,settb=AVTB,"
+                f"loop=loop={n_loop_1}:size=1:start=0,setpts=N/30/TB"
+            )
             if include_waveform:
                 fc = (
-                    f"[0:v]{cover_scale_crop},"
-                    "fps=30,setsar=1,setpts=PTS-STARTPTS[bg];"
+                    norm_1 + "[bg];"
                     "[1:a]asetpts=PTS-STARTPTS,asplit=2[a_mix][a_wave];"
                     f"[a_wave]aformat=channel_layouts=mono,showwaves=s={wave_w}x{wave_h}:mode=cline:rate=30:colors={ff_color}@0.85:draw=full[waves];"
                     f"[bg][waves]overlay=x=(W-w)/2:y={wave_y}:shortest=1,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[vout]"
                 )
             else:
                 fc = (
-                    f"[0:v]{cover_scale_crop},"
-                    "fps=30,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[vout];"
+                    norm_1 + "[vout];"
                     "[1:a]asetpts=PTS-STARTPTS[a_mix]"
                 )
             cmd = [
                 ffmpeg_bin, "-y",
-                "-loop", "1", "-framerate", "30", "-t", f"{audio_dur_sec + 0.25:.3f}", "-i", str(cover_path),
+                *ff_thread_args,
+                "-framerate", "30", "-i", str(cover_path),
                 "-i", str(audio_path),
                 "-filter_complex", _finalize_filter_complex(fc),
                 "-map", "[vout]",

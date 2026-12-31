@@ -6358,7 +6358,7 @@ async function _ensureReelExported(ratioOverride = null) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       frame_data_url: frameDataUrl,
-      cover_image_b64: coverImageB64,
+      cover_image_b64: (useUnifiedVisualSlides && coverImageB64 === frameDataUrl) ? undefined : coverImageB64,
       intro_card_b64: introCardB64 || undefined,
       timeline: activeSynthesizeTimeline || undefined,
       audio_url: effectiveAudioUrl,
@@ -6389,7 +6389,7 @@ async function _ensureReelExported(ratioOverride = null) {
   // Bind bright Zero-Black <video> Preview directly inside Publish Studio
   const posterSrc = data.cover_url || data.local_cover_url || coverImageB64;
   const videoSrc = data.r2_url || data.reel_url || "";
-  window.MehfilCoverStudio?.setRenderedReelPreview?.(videoSrc, posterSrc);
+  window.MehfilCoverStudio?.setRenderedReelPreview?.(videoSrc, posterSrc, activeRatio);
 
   return data;
 }
