@@ -302,9 +302,21 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
             request,
             require_auth_if_oauth_configured=False,
             allow_local_fallback=False,
+            allow_google_session=True,
         )
     except Exception:
         creator = None
+    ig_pub_channel = None
+    try:
+        from backend.services.auth_guard import resolve_instagram_publish_channel
+
+        ig_pub_channel = await asyncio.to_thread(
+            resolve_instagram_publish_channel,
+            request,
+            primary_creator=creator,
+        )
+    except Exception:
+        ig_pub_channel = None
     is_owner = bool(is_owner_request(request, creator))
     try:
         can_use_kavya, _, _ = await asyncio.to_thread(can_access_kavya_voice, request, creator=creator)
@@ -380,7 +392,7 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
         active_provider = "google"
         effective_ig_uname = ""
         effective_creator = None
-    elif creator and (ig_uname or str(creator.get("auth_type") or "").lower() == "instagram"):
+    elif creator and str(creator.get("auth_type") or "").lower() == "instagram":
         active_provider = "instagram"
         effective_ig_uname = ig_uname
         effective_creator = creator
@@ -388,10 +400,20 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
         active_provider = "youtube"
         effective_ig_uname = ""
         effective_creator = creator
+    elif creator and str(creator.get("auth_type") or "").lower() == "instagram_publish":
+        active_provider = "instagram_publish"
+        effective_ig_uname = str(creator.get("ig_username") or "").lstrip("@").strip()
+        effective_creator = creator
     else:
         active_provider = "none"
         effective_ig_uname = ig_uname
         effective_creator = creator
+
+    studio_uid = str(
+        (creator or {}).get("profile_id")
+        or (actor.user_id if actor.is_authenticated else "")
+        or ""
+    ).strip()
 
     display_name = ""
     if active_provider == "google":
@@ -401,13 +423,21 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
     if not display_name and actor.is_authenticated:
         display_name = str(actor.name or actor.email or "")
 
+    ig_pub_payload = {
+        "connected": bool(ig_pub_channel and ig_pub_channel.get("ig_username")),
+        "ig_username": str((ig_pub_channel or {}).get("ig_username") or ""),
+        "account_type": str((ig_pub_channel or {}).get("account_type") or ""),
+        "separate_from_login": bool(ig_pub_channel and ig_pub_channel.get("from_publish_cookie")),
+    }
+
     return {
         "success": True,
         "authenticated": auth_authenticated,
         "provider": active_provider,
+        "studio_uid": studio_uid,
         "isOwner": is_owner,
         "is_owner": is_owner,
-        "auth_source": actor.auth_source if actor.is_authenticated else ("instagram" if effective_creator else "none"),
+        "auth_source": actor.auth_source if actor.is_authenticated else (active_provider if effective_creator else "none"),
         "email": actor.email if actor.auth_source == "google" else "",
         "name": actor.name or display_name,
         "picture": actor.picture if actor.auth_source == "google" else "",
@@ -416,6 +446,7 @@ async def _build_auth_status_payload(request: Request) -> Dict[str, Any]:
         "google_signin_enabled": bool(google_client_id),
         "google_client_id": google_client_id,
         "instagram_username": effective_ig_uname,
+        "instagram_publish": ig_pub_payload,
         "canUseKavya": bool(can_use_kavya),
         "displayName": display_name,
         "user": effective_creator,
@@ -450,20 +481,70 @@ async def api_auth_me(request: Request):
 
 @router.api_route("/api/auth/instagram/status", methods=["GET", "HEAD"])
 async def api_instagram_status(request: Request):
-    """Returns minimal caller-scoped Instagram login status without raw tokens or expiry internals."""
-    from backend.services.auth_guard import get_session
-    sess = await asyncio.to_thread(get_session, request, allow_yt_session=False, allow_local_fallback=False)
-    if not sess:
+    """Returns minimal caller-scoped Instagram login & publish channel status without raw tokens."""
+    from backend.services.auth_guard import (
+        is_owner_request,
+        resolve_instagram_publish_channel,
+        resolve_studio_creator_session,
+    )
+
+    primary = await asyncio.to_thread(
+        resolve_studio_creator_session,
+        request,
+        allow_yt_session=True,
+        allow_google_session=True,
+        allow_ig_pub_session=True,
+        allow_local_fallback=False,
+    )
+    ig_pub = await asyncio.to_thread(resolve_instagram_publish_channel, request, primary_creator=primary)
+    if not primary and not ig_pub:
         return {"success": True, "authenticated": False, "connected": False, "isOwner": False}
     return {
         "success": True,
-        "authenticated": True,
-        "connected": bool(sess.get("ig_connected")),
-        "ig_username": sess.get("ig_username") or "",
-        "full_name": sess.get("full_name") or "",
-        "account_type": sess.get("account_type") or "",
-        "isOwner": bool(sess.get("isOwner")),
+        "authenticated": bool(primary or ig_pub),
+        "connected": bool(ig_pub and ig_pub.get("ig_username")),
+        "ig_username": (ig_pub or {}).get("ig_username") or "",
+        "full_name": (primary or {}).get("full_name") or "",
+        "account_type": (ig_pub or primary or {}).get("account_type") or "",
+        "isOwner": bool(is_owner_request(request, primary)),
     }
+
+
+@router.post("/api/auth/instagram/disconnect")
+async def api_instagram_disconnect(request: Request):
+    """Disconnects the Instagram publishing channel without logging out primary Google/Studio sessions."""
+    from fastapi.responses import JSONResponse
+    from backend.services.auth_guard import NO_STORE_HEADERS, resolve_studio_creator_session
+    from backend.services.instagram_service import (
+        IG_PUBLISH_COOKIE_NAME,
+        OAUTH_STATE_COOKIE_NAME,
+        seal_ig_publish_channel,
+    )
+
+    assert_same_origin(request)
+    primary = await asyncio.to_thread(
+        resolve_studio_creator_session,
+        request,
+        allow_yt_session=False,
+        allow_google_session=True,
+        allow_ig_pub_session=False,
+        allow_local_fallback=False,
+    )
+    resp = JSONResponse({"success": True, "connected": False}, headers=NO_STORE_HEADERS)
+    secure_flag = _is_https_request(request)
+    resp.delete_cookie(OAUTH_STATE_COOKIE_NAME, path="/", httponly=True, samesite="lax", secure=secure_flag)
+    if primary and str(primary.get("auth_type") or "") == "instagram" and primary.get("profile_id"):
+        resp.set_cookie(
+            key=IG_PUBLISH_COOKIE_NAME,
+            value=seal_ig_publish_channel(owner_uid=str(primary["profile_id"]), unlinked=True),
+            httponly=True,
+            samesite="lax",
+            secure=secure_flag,
+            path="/",
+        )
+    else:
+        resp.delete_cookie(IG_PUBLISH_COOKIE_NAME, path="/", httponly=True, samesite="lax", secure=secure_flag)
+    return resp
 
 
 def _clear_all_auth_cookies(resp: Response, request: Request) -> None:
@@ -511,6 +592,7 @@ async def api_auth_delete_account(request: Request):
         request,
         allow_yt_session=True,
         allow_google_session=True,
+        allow_ig_pub_session=False,
         allow_local_fallback=False,
     )
     if not creator:
@@ -609,10 +691,12 @@ async def api_instagram_login(
     request: Request,
     next_path: Optional[str] = Query("/studio", alias="next"),
     popup: Optional[str] = Query(None),
+    purpose: Optional[str] = Query("login"),
 ):
     """
-    Generates a cryptographically random CSRF `state` + sanitized `?next=`,
-    stores them in an HttpOnly SameSite=Lax cookie (10 min TTL), and redirects 302 to Instagram Login.
+    Generates a cryptographically random CSRF `state`, sanitized `?next=`,
+    and flow purpose (`login` vs `publish`), stores them in an HttpOnly SameSite=Lax
+    cookie (10 min TTL), and redirects 302 to Instagram Login.
     """
     from backend.services.auth_guard import sanitize_redirect_path
     from backend.services.instagram_service import (
@@ -630,6 +714,7 @@ async def api_instagram_login(
     state = generate_oauth_state()
     safe_next = sanitize_redirect_path(next_path)
     is_popup = _is_popup_oauth_request(popup)
+    clean_purpose = "publish" if str(purpose or "").strip().lower() == "publish" else "login"
     fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/instagram/callback"
     try:
         oauth_url = build_instagram_login_url(state=state, fallback_redirect_uri=fallback_cb)
@@ -639,7 +724,7 @@ async def api_instagram_login(
     resp = RedirectResponse(url=oauth_url, status_code=302)
     resp.set_cookie(
         key=OAUTH_STATE_COOKIE_NAME,
-        value=create_ig_state_token(state, safe_next, popup=is_popup),
+        value=create_ig_state_token(state, safe_next, popup=is_popup, purpose=clean_purpose),
         max_age=600,
         httponly=True,
         samesite="lax",
@@ -721,13 +806,24 @@ async def api_instagram_callback(
         raise HTTPException(status_code=400, detail="Missing Instagram authorization code.")
 
     fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/instagram/callback"
+    purpose = str((state_payload or {}).get("purpose") or "login").strip().lower()
     try:
+        from backend.services.auth_guard import resolve_studio_creator_session
         from backend.services.facebook_service import FB_CONN_COOKIE
+        from backend.services.instagram_service import (
+            IG_PUBLISH_COOKIE_NAME,
+            seal_ig_publish_channel,
+        )
 
         res = await asyncio.to_thread(complete_instagram_login, code=code, fallback_redirect_uri=fallback_cb)
-        success_url = f"{safe_next}{sep}ig_connected=1&ig_login=1"
+        ig_user_obj = res.get("user") if isinstance(res.get("user"), dict) else {}
+        ig_handle = str(res.get("ig_username") or ig_user_obj.get("ig_username") or "").lstrip("@").strip()
+        success_url = (
+            f"{safe_next}{sep}ig_connected=1"
+            if purpose == "publish"
+            else f"{safe_next}{sep}ig_connected=1&ig_login=1"
+        )
         if is_popup:
-            ig_handle = str(res.get("ig_username") or "").strip()
             detail_msg = (
                 f"Connected @{ig_handle} for Instagram publishing."
                 if ig_handle
@@ -742,22 +838,72 @@ async def api_instagram_callback(
             )
         else:
             resp = RedirectResponse(url=success_url, status_code=302)
-        from backend.services.user_auth import clear_user_session_cookie
 
-        clear_user_session_cookie(resp, request)
+        secure_flag = _is_https_request(request)
         resp.delete_cookie(
             OAUTH_STATE_COOKIE_NAME,
             path="/",
             httponly=True,
             samesite="lax",
-            secure=_is_https_request(request),
+            secure=secure_flag,
+        )
+
+        if purpose == "publish":
+            primary_creator = await asyncio.to_thread(
+                resolve_studio_creator_session,
+                request,
+                allow_yt_session=True,
+                allow_google_session=True,
+                allow_ig_pub_session=False,
+                allow_local_fallback=False,
+            )
+            ig_pid = str(ig_user_obj.get("id") or ig_user_obj.get("profile_id") or "").strip()
+            ig_uid = str(
+                ig_user_obj.get("instagram_user_id")
+                or ig_user_obj.get("ig_user_id")
+                or ""
+            ).strip()
+            if not ig_pid or not ig_uid:
+                from backend.services.instagram_service import verify_session_token as _verify_ig_jwt
+
+                tok_data = _verify_ig_jwt(str(res.get("session_token") or ""))
+                if tok_data:
+                    ig_pid = ig_pid or str(tok_data.get("profile_id") or "").strip()
+                    ig_uid = ig_uid or str(tok_data.get("ig_user_id") or "").strip()
+                    ig_handle = ig_handle or str(tok_data.get("ig_username") or "").lstrip("@").strip()
+            pub_cookie_val = seal_ig_publish_channel(
+                profile_id=ig_pid,
+                ig_user_id=ig_uid,
+                ig_username=ig_handle,
+                account_type=str(ig_user_obj.get("account_type") or ""),
+                owner_uid=(primary_creator or {}).get("profile_id") or "",
+            )
+            resp.set_cookie(
+                key=IG_PUBLISH_COOKIE_NAME,
+                value=pub_cookie_val,
+                httponly=True,
+                samesite="lax",
+                secure=secure_flag,
+                path="/",
+            )
+            return resp
+
+        from backend.services.user_auth import clear_user_session_cookie
+
+        clear_user_session_cookie(resp, request)
+        resp.delete_cookie(
+            IG_PUBLISH_COOKIE_NAME,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=secure_flag,
         )
         resp.set_cookie(
             key=SESSION_COOKIE_NAME,
             value=res["session_token"],
             httponly=True,
             samesite="lax",
-            secure=_is_https_request(request),
+            secure=secure_flag,
             path="/",
         )
         if res.get("fb_cookie_value"):
@@ -766,7 +912,7 @@ async def api_instagram_callback(
                 value=res["fb_cookie_value"],
                 httponly=True,
                 samesite="lax",
-                secure=_is_https_request(request),
+                secure=secure_flag,
                 path="/",
             )
         return resp
@@ -1062,13 +1208,25 @@ async def api_instagram_publish(request: Request):
         clean_type = "CARD"
     is_scheduled = bool((req.scheduled_for or "").strip())
 
-    # Validate Instagram login session token & payload URLs BEFORE consuming daily render quota
+    # Validate connected Instagram publish channel token BEFORE consuming daily render quota
+    from backend.services.auth_guard import resolve_instagram_publish_channel
+
+    ig_channel = await asyncio.to_thread(
+        resolve_instagram_publish_channel,
+        request,
+        primary_creator=creator,
+    )
+    ig_target_pid = (ig_channel or {}).get("profile_id") or ""
     if not is_scheduled:
-        full_creator = await asyncio.to_thread(get_creator_profile, creator["profile_id"], include_secrets=True)
+        full_creator = (
+            await asyncio.to_thread(get_creator_profile, ig_target_pid, include_secrets=True)
+            if ig_target_pid
+            else None
+        )
         if not full_creator or not full_creator.get("access_token") or not full_creator.get("ig_user_id"):
             raise HTTPException(
                 status_code=401,
-                detail="Please click 'Continue with Instagram' using a free Instagram Creator or Business account before publishing.",
+                detail="Please connect a free Instagram Creator or Business account in Publish before posting.",
                 headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
             )
 
@@ -1225,7 +1383,8 @@ async def api_instagram_publish(request: Request):
             else {}
         )
         pub_res = await publish_to_instagram(
-            profile_id=creator["profile_id"],
+            profile_id=ig_target_pid or creator["profile_id"],
+            post_owner_id=creator["profile_id"],
             media_type=clean_type,
             media_url=media_url or (slides_urls[0] if slides_urls else ""),
             cover_url=cover_url if clean_type == "REELS" else "",
@@ -1305,6 +1464,7 @@ async def api_youtube_login(
         request,
         allow_yt_session=False,
         allow_google_session=True,
+        allow_ig_pub_session=False,
         allow_local_fallback=False,
     )
     fallback_cb = f"{str(request.base_url).rstrip('/')}/api/auth/youtube/callback"
@@ -1393,6 +1553,7 @@ async def api_youtube_callback(
         request,
         allow_yt_session=False,
         allow_google_session=True,
+        allow_ig_pub_session=False,
         allow_local_fallback=False,
     )
     bound_pid = (creator or {}).get("profile_id") or ((state_payload or {}).get("profile_id") or None)
@@ -1477,6 +1638,7 @@ async def api_youtube_status(request: Request):
         request,
         allow_yt_session=False,
         allow_google_session=True,
+        allow_ig_pub_session=False,
         allow_local_fallback=False,
     )
     conn = await asyncio.to_thread(
@@ -1506,6 +1668,7 @@ async def api_youtube_disconnect(request: Request):
         request,
         allow_yt_session=False,
         allow_google_session=True,
+        allow_ig_pub_session=False,
         allow_local_fallback=False,
     )
     conn = await asyncio.to_thread(
@@ -1555,6 +1718,7 @@ async def api_youtube_publish(request: Request):
         request,
         allow_yt_session=True,
         allow_google_session=True,
+        allow_ig_pub_session=False,
         allow_local_fallback=False,
     )
     if not creator:

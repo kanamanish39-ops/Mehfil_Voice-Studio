@@ -4326,6 +4326,17 @@ window.invalidateMehfilAudioPreviewCache = function invalidateMehfilAudioPreview
   currentAudioUrl = "";
   currentAudioR2Url = "";
   cachedReelExport = { key: "", data: null };
+  ["audioPlayer", "mainVerseAudioPlayer"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) {
+      try { el.pause(); } catch {}
+      el.removeAttribute("src");
+      try { el.load(); } catch {}
+    }
+  });
+  if (typeof window.MehfilCoverStudio?.setRenderedReelPreview === "function") {
+    window.MehfilCoverStudio.setRenderedReelPreview("", "");
+  }
   const autoPrompt = document.getElementById("mainPlayerAutoplayPrompt");
   if (autoPrompt) autoPrompt.classList.add("hidden");
   if (typeof closeQuickSample === "function") closeQuickSample();

@@ -755,6 +755,276 @@ def test_google_login_with_youtube_publish_and_non_owner_cache_ownership():
                 assert r_for.status_code == 403, r_for.text
 
 
+def test_three_independent_accounts_google_instagram_and_youtube():
+    import hashlib
+    from backend.services.instagram_service import (
+        IG_PUBLISH_COOKIE_NAME,
+        OAUTH_STATE_COOKIE_NAME,
+        SESSION_COOKIE_NAME,
+        create_ig_state_token,
+        create_session_token,
+    )
+    from backend.services.r2_storage import opaque_user_hash
+    from backend.services.user_auth import USER_SESSION_COOKIE_NAME, issue_user_session_token
+    from backend.services.youtube_service import YT_TOKEN_COOKIE_NAME, seal_youtube_connection
+
+    test_env = {
+        "RENDER": "true",
+        "AUTH_SESSION_SECRET": "z" * 48,
+        "SESSION_SECRET": "s" * 48,
+        "TOKEN_ENCRYPTION_KEY": "0123456789abcdef" * 4,
+        "GOOGLE_OAUTH_CLIENT_ID": "test-client-id.apps.googleusercontent.com",
+        "OWNER_EMAILS": "owner@example.com",
+        "OWNER_ALLOWED_INSTAGRAM_IDS": "owner_ig,17849999999999999",
+        "INSTAGRAM_APP_ID": "ig-app-123",
+        "INSTAGRAM_APP_SECRET": "ig-sec-123",
+        "R2_PUBLIC_URL": "https://cdn.test-mehfil.example",
+        "R2_ACCOUNT_ID": "acc123",
+        "R2_ACCESS_KEY_ID": "key123",
+        "R2_SECRET_ACCESS_KEY": "sec123",
+        "R2_BUCKET_NAME": "mehfil-test",
+    }
+
+    g_uid = "google:sub_viewer_3acct"
+    g_other_uid = "google:sub_other_3acct"
+    p_ig_1 = "11111111-1111-4111-8111-111111111111"
+    p_ig_2 = "22222222-2222-4222-8222-222222222222"
+
+    ig_prof_1 = {
+        "profile_id": p_ig_1,
+        "id": p_ig_1,
+        "ig_user_id": "17841111111111111",
+        "ig_username": "insta_one",
+        "instagram_user_id": "17841111111111111",
+        "instagram_username": "insta_one",
+        "full_name": "Insta One",
+        "account_type": "CREATOR",
+        "access_token": "IG_TOK_1",
+        "verified": True,
+        "auth_type": "instagram",
+    }
+    ig_prof_2_owner = {
+        "profile_id": p_ig_2,
+        "id": p_ig_2,
+        "ig_user_id": "17849999999999999",
+        "ig_username": "owner_ig",
+        "instagram_user_id": "17849999999999999",
+        "instagram_username": "owner_ig",
+        "full_name": "Owner IG Channel",
+        "account_type": "CREATOR",
+        "access_token": "IG_TOK_2",
+        "verified": True,
+        "auth_type": "instagram",
+    }
+    yt_conn_3 = {
+        "channelId": "UC_CHANNEL_3",
+        "channelTitle": "Third Account YT",
+        "thumbnailUrl": "",
+        "access_token": "ya29.fake-3",
+        "refresh_token": "1//fake-refresh-3",
+        "expires_at": 9999999999,
+    }
+
+    def _lookup_profile(pid, include_secrets=False):
+        row = {p_ig_1: ig_prof_1, p_ig_2: ig_prof_2_owner}.get(str(pid or ""))
+        if not row:
+            return None
+        if include_secrets:
+            return dict(row)
+        return {k: v for k, v in row.items() if k != "access_token"}
+
+    def _lookup_identity(profile_id="", ig_user_id=""):
+        row = _lookup_profile(profile_id, include_secrets=False)
+        if row:
+            return row
+        for cand in (ig_prof_1, ig_prof_2_owner):
+            if ig_user_id and cand["ig_user_id"] == ig_user_id:
+                return dict(cand)
+        return None
+
+    with patch.dict(os.environ, test_env, clear=False):
+        g_tok = issue_user_session_token(
+            {"uid": g_uid, "sub": "sub_viewer_3acct", "email": "viewer@example.com", "name": "Viewer"}
+        )
+        g_other_tok = issue_user_session_token(
+            {"uid": g_other_uid, "sub": "sub_other_3acct", "email": "other@example.com", "name": "Other"}
+        )
+        yt_cookie_3 = seal_youtube_connection(yt_conn_3)
+
+        g_sha = hashlib.sha256(g_uid.encode("utf-8")).hexdigest()
+        g_audio_r2 = f"https://cdn.test-mehfil.example/cache/users/user_{g_sha}/masters/g1.mp3"
+        g_reel_r2 = f"https://cdn.test-mehfil.example/users/{opaque_user_hash(g_uid)}/reel_g.mp4"
+        g_cov_r2 = f"https://cdn.test-mehfil.example/users/{opaque_user_hash(g_uid)}/cov_g.jpg"
+
+        ig1_sha = hashlib.sha256(p_ig_1.encode("utf-8")).hexdigest()
+        ig1_audio_r2 = f"https://cdn.test-mehfil.example/cache/users/user_{ig1_sha}/masters/i1.mp3"
+        ig1_reel_r2 = f"https://cdn.test-mehfil.example/users/{opaque_user_hash(p_ig_1)}/reel_i1.mp4"
+        ig1_cov_r2 = f"https://cdn.test-mehfil.example/users/{opaque_user_hash(p_ig_1)}/cov_i1.jpg"
+
+        export_owners = []
+        ig_calls = []
+        yt_calls = []
+
+        def _fake_export(**kwargs):
+            uid_now = str(kwargs.get("owner_user_id") or "")
+            export_owners.append(uid_now)
+            if uid_now == g_uid:
+                return {"success": True, "reel_url": g_reel_r2, "r2_url": g_reel_r2, "cover_url": g_cov_r2}
+            return {"success": True, "reel_url": ig1_reel_r2, "r2_url": ig1_reel_r2, "cover_url": ig1_cov_r2}
+
+        async def _fake_ig_pub(**kwargs):
+            ig_calls.append(dict(kwargs))
+            return {"success": True, "mode": "published", "ig_media_id": "ig_m_99"}
+
+        def _fake_yt_pub(**kwargs):
+            from backend.services.youtube_service import _validate_video_url_access
+
+            _validate_video_url_access(kwargs["video_url"], owner_user_id=kwargs["owner_user_id"])
+            yt_calls.append(dict(kwargs))
+            return {"success": True, "videoId": "yt_v_99"}
+
+        fake_ig2_login = {
+            "success": True,
+            "session_token": create_session_token(profile_id=p_ig_2, ig_user_id="17849999999999999", ig_username="owner_ig"),
+            "ig_username": "owner_ig",
+            "user": _lookup_profile(p_ig_2),
+        }
+
+        with (
+            patch("backend.services.supabase_service.get_creator_profile", side_effect=_lookup_profile),
+            patch("backend.services.supabase_service.get_persisted_instagram_identity", side_effect=_lookup_identity),
+            patch("backend.services.instagram_service.complete_instagram_login", return_value=fake_ig2_login),
+            patch("backend.services.instagram_service.publish_to_instagram", side_effect=_fake_ig_pub),
+            patch("backend.services.youtube_service.publish_youtube_short", side_effect=_fake_yt_pub),
+            patch("backend.reel_exporter.export_reel_mp4", side_effect=_fake_export),
+            patch("backend.services.rate_limit.check_and_consume_daily_quota", return_value=(True, {"quota": {}})),
+            patch.object(app_main, "check_and_consume_daily_quota", return_value=(True, {"quota": {}})),
+            patch("backend.services.r2_storage.is_r2_configured", return_value=True),
+            patch("backend.services.supabase_service.is_supabase_configured", return_value=False),
+            TestClient(app_main.app, base_url="https://mehfilvoicestudio.com") as client,
+        ):
+            hdrs = {"Origin": "https://mehfilvoicestudio.com", "Sec-Fetch-Site": "same-origin"}
+            frame_1px = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+            # PART A: Google Studio Login (viewer) + Publish IG (@owner_ig) + Publish YT (UC_CHANNEL_3)
+            client.cookies.set(USER_SESSION_COOKIE_NAME, g_tok, domain="mehfilvoicestudio.com")
+            client.cookies.set(YT_TOKEN_COOKIE_NAME, yt_cookie_3, domain="mehfilvoicestudio.com")
+
+            st_pub = create_ig_state_token("csrf_pub_1", "/studio", popup=True, purpose="publish")
+            client.cookies.set(OAUTH_STATE_COOKIE_NAME, st_pub, domain="mehfilvoicestudio.com")
+            cb_pub = client.get("/api/auth/instagram/callback?code=c_pub&state=csrf_pub_1")
+            assert cb_pub.status_code == 200, cb_pub.text
+            sc_list = cb_pub.headers.get_list("set-cookie")
+            pub_ck = next(sc for sc in sc_list if sc.startswith(f"{IG_PUBLISH_COOKIE_NAME}="))
+            assert "max-age=" not in pub_ck.lower() and "expires=" not in pub_ck.lower(), pub_ck
+            # Must NOT delete Google session cookie!
+            assert not any(sc.startswith(f"{USER_SESSION_COOKIE_NAME}=") for sc in sc_list), sc_list
+
+            me_a = client.get("/api/auth/me").json()
+            assert me_a["authenticated"] is True
+            assert me_a["provider"] == "google"
+            assert me_a["studio_uid"] == g_uid
+            assert me_a["isOwner"] is False, "Publish IG channel must NEVER elevate Google non-owner to Owner"
+            assert me_a["user"] is None
+            assert me_a["instagram_publish"]["connected"] is True
+            assert me_a["instagram_publish"]["ig_username"] == "owner_ig"
+            assert me_a["instagram_publish"]["separate_from_login"] is True
+            assert me_a["youtube"]["connected"] is True
+            assert me_a["youtube"]["channelTitle"] == "Third Account YT"
+
+            ig_st = client.get("/api/auth/instagram/status").json()
+            assert ig_st["connected"] is True and ig_st["ig_username"] == "owner_ig" and ig_st["isOwner"] is False
+
+            # Render Reel + Publish BOTH IG (using p_ig_2) & YT (using UC_CHANNEL_3) under Google g_uid
+            r_exp = client.post(
+                "/api/export/reel",
+                headers=hdrs,
+                json={"frame_data_url": frame_1px, "audio_url": "/static/output/g1.mp3", "audio_fallback_url": g_audio_r2},
+            )
+            assert r_exp.status_code == 200, r_exp.text
+            assert export_owners[-1] == g_uid
+
+            r_ig_pub = client.post(
+                "/api/instagram/publish",
+                headers=hdrs,
+                json={"media_type": "REELS", "media_url": g_reel_r2, "cover_url": g_cov_r2, "caption": "ghazal"},
+            )
+            assert r_ig_pub.status_code == 200, r_ig_pub.text
+            assert ig_calls[-1]["profile_id"] == p_ig_2
+            assert ig_calls[-1]["post_owner_id"] == g_uid
+
+            r_yt_pub = client.post(
+                "/api/youtube/publish",
+                headers=hdrs,
+                json={"videoUrl": g_reel_r2, "title": "Ghazal #Shorts"},
+            )
+            assert r_yt_pub.status_code == 200, r_yt_pub.text
+            assert yt_calls[-1]["owner_user_id"] == g_uid
+
+            # Cross-Google boundary: swapped Google cookie must NOT use prior Google user's mehfil_ig_pub!
+            client.cookies.set(USER_SESSION_COOKIE_NAME, g_other_tok, domain="mehfilvoicestudio.com")
+            me_other = client.get("/api/auth/me").json()
+            assert me_other["instagram_publish"]["connected"] is False
+
+            # Restore original Google user & disconnect only IG Publish -> Google + YT remain intact
+            client.cookies.set(USER_SESSION_COOKIE_NAME, g_tok, domain="mehfilvoicestudio.com")
+            disc = client.post("/api/auth/instagram/disconnect", headers=hdrs)
+            assert disc.status_code == 200 and disc.json()["connected"] is False
+            me_after_disc = client.get("/api/auth/me").json()
+            assert me_after_disc["authenticated"] is True
+            assert me_after_disc["provider"] == "google"
+            assert me_after_disc["instagram_publish"]["connected"] is False
+            assert me_after_disc["youtube"]["connected"] is True
+
+            # PART B: Header IG Login (@insta_one) + Switched IG Publish (@owner_ig) + YT (UC_CHANNEL_3)
+            client.cookies.clear()
+            ig1_tok = create_session_token(profile_id=p_ig_1, ig_user_id="17841111111111111", ig_username="insta_one")
+            client.cookies.set(SESSION_COOKIE_NAME, ig1_tok, domain="mehfilvoicestudio.com")
+            client.cookies.set(YT_TOKEN_COOKIE_NAME, yt_cookie_3, domain="mehfilvoicestudio.com")
+            st_pub_2 = create_ig_state_token("csrf_pub_2", "/studio", popup=True, purpose="publish")
+            client.cookies.set(OAUTH_STATE_COOKIE_NAME, st_pub_2, domain="mehfilvoicestudio.com")
+            cb_pub_2 = client.get("/api/auth/instagram/callback?code=c_pub2&state=csrf_pub_2")
+            assert cb_pub_2.status_code == 200
+
+            me_b = client.get("/api/auth/me").json()
+            assert me_b["provider"] == "instagram"
+            assert me_b["studio_uid"] == p_ig_1
+            assert me_b["user"]["ig_username"] == "insta_one"
+            assert me_b["isOwner"] is False, "Primary login @insta_one stays non-owner even when publishing to @owner_ig"
+            assert me_b["instagram_publish"]["connected"] is True
+            assert me_b["instagram_publish"]["ig_username"] == "owner_ig"
+
+            r_exp_b = client.post(
+                "/api/export/reel",
+                headers=hdrs,
+                json={"frame_data_url": frame_1px, "audio_url": "/static/output/i1.mp3", "audio_fallback_url": ig1_audio_r2},
+            )
+            assert r_exp_b.status_code == 200, r_exp_b.text
+            assert export_owners[-1] == p_ig_1
+
+            r_ig_b = client.post(
+                "/api/instagram/publish",
+                headers=hdrs,
+                json={"media_type": "REELS", "media_url": ig1_reel_r2, "cover_url": ig1_cov_r2, "caption": "ghazal"},
+            )
+            assert r_ig_b.status_code == 200, r_ig_b.text
+            assert ig_calls[-1]["profile_id"] == p_ig_2
+            assert ig_calls[-1]["post_owner_id"] == p_ig_1
+
+            # Disconnecting IG publish while Header-signed-in via IG unlinks publishing ONLY (Header login stays active!)
+            disc_b = client.post("/api/auth/instagram/disconnect", headers=hdrs)
+            assert disc_b.status_code == 200
+            me_b_disc = client.get("/api/auth/me").json()
+            assert me_b_disc["authenticated"] is True
+            assert me_b_disc["provider"] == "instagram"
+            assert me_b_disc["instagram_publish"]["connected"] is False
+
+            # Logout clears ALL cookies (including mehfil_ig_pub & mehfil_yt_auth)
+            lo = client.post("/api/auth/logout", headers={"Origin": "https://mehfilvoicestudio.com", "Sec-Fetch-Site": "same-origin"})
+            assert lo.status_code == 200
+            assert client.get("/api/auth/me").json()["authenticated"] is False
+
+
 def run_all():
     test_all_routes_mounted()
     print("PASS test_all_routes_mounted")
@@ -776,7 +1046,9 @@ def run_all():
     print("PASS test_single_provider_switch_ephemeral_cookies_and_logout_beacon")
     test_google_login_with_youtube_publish_and_non_owner_cache_ownership()
     print("PASS test_google_login_with_youtube_publish_and_non_owner_cache_ownership")
-    print("\nALL 10/10 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
+    test_three_independent_accounts_google_instagram_and_youtube()
+    print("PASS test_three_independent_accounts_google_instagram_and_youtube")
+    print("\nALL 11/11 OAUTH & 4-PLATFORM PUBLISH ROUTE TESTS PASSED!")
 
 
 import unittest as _unittest

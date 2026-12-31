@@ -47,6 +47,7 @@
   let authState = {
     authenticated: false,
     provider: "none",
+    studio_uid: "",
     isOwner: false,
     auth_source: "none",
     email: "",
@@ -58,6 +59,7 @@
     google_client_id: "",
     saas: null,
     user: null,
+    instagram_publish: { connected: false, ig_username: "", account_type: "", separate_from_login: false },
     youtube: { connected: false, configured: false },
     whatsapp: { configured: false, authorized: false, connected: false },
     facebook: { connected: false, page_name: "" },
@@ -406,6 +408,7 @@
   function _resetAuthStateClean() {
     authState.authenticated = false;
     authState.provider = "none";
+    authState.studio_uid = "";
     authState.isOwner = false;
     authState.auth_source = "none";
     authState.email = "";
@@ -414,6 +417,7 @@
     authState.byok_configured = false;
     authState.byok = null;
     authState.user = null;
+    authState.instagram_publish = { connected: false, ig_username: "", account_type: "", separate_from_login: false };
     authState.youtube = { connected: false };
     authState.whatsapp = { configured: false, authorized: false };
     authState.facebook = { connected: false };
@@ -634,10 +638,11 @@
 
   function _resolvedActiveProvider() {
     const p = String(authState.provider || authState.auth_source || "").trim().toLowerCase();
-    if (p === "google" || p === "instagram" || p === "youtube") return p;
+    if (p === "google" || p === "instagram" || p === "youtube" || p === "instagram_publish") return p;
     if (authState.user && authState.user.ig_username) return "instagram";
     if (authState.email) return "google";
     if (authState.youtube?.connected) return "youtube";
+    if (authState.instagram_publish?.connected) return "instagram_publish";
     return "none";
   }
 
@@ -682,6 +687,8 @@
     let handle = "Signed in";
     if (activeProvider === "instagram" && authState.user?.ig_username) {
       handle = `Instagram · @${authState.user.ig_username}`;
+    } else if (activeProvider === "instagram_publish" && authState.instagram_publish?.ig_username) {
+      handle = `Instagram · @${authState.instagram_publish.ig_username}`;
     } else if (activeProvider === "google") {
       const gLabel = authState.name || authState.email || authState.user?.full_name || "Member";
       handle = `Google · ${gLabel}`;
@@ -697,7 +704,7 @@
     }
     _setElVisible(userBadge, true);
 
-    const showKeys = !isOwnerSession;
+    const showKeys = !isOwnerSession && activeProvider !== "instagram_publish" && activeProvider !== "youtube";
     _setElVisible(openKeysBtn, showKeys);
     if (openKeysBtn) {
       openKeysBtn.classList.toggle("is-configured", Boolean(authState.byok_configured));
@@ -902,7 +909,7 @@
   function syncConnectLinksHref() {
     const nextParam = encodeURIComponent(buildStudioReturnPath());
     const igLink = $("pubIgConnectLink");
-    if (igLink) igLink.setAttribute("href", `/api/auth/instagram/login?next=${nextParam}`);
+    if (igLink) igLink.setAttribute("href", `/api/auth/instagram/login?next=${nextParam}&purpose=publish`);
     const ytLink = $("pubYtConnectLink");
     if (ytLink) ytLink.setAttribute("href", `/api/auth/youtube/login?next=${nextParam}`);
   }
@@ -912,15 +919,24 @@
     const signOutBtn = $("publishSignOutBtn");
     syncConnectLinksHref();
 
+    const igPubObj = authState.instagram_publish || null;
+    const igHandlePub = String(
+      igPubObj ? (igPubObj.ig_username || "") : (authState.user?.ig_username || "")
+    ).replace(/^@+/, "");
+    const igConnected = Boolean(igPubObj ? igPubObj.connected : (authState.authenticated && igHandlePub));
+    const ytConnected = Boolean(authState.youtube?.connected);
+
     if (authState.authenticated) {
       const p = _resolvedActiveProvider();
-      const igLabel = authState.user?.ig_username ? `@${authState.user.ig_username}` : "";
-      const handle = p === "instagram" && igLabel
-        ? `Instagram · ${igLabel}`
+      const loginIgLabel = authState.user?.ig_username ? `@${authState.user.ig_username}` : "";
+      const handle = p === "instagram" && loginIgLabel
+        ? `Instagram · ${loginIgLabel}`
         : (p === "google"
             ? `Google · ${authState.name || authState.email || "Member"}`
-            : (authState.name || authState.user?.full_name || authState.email || "Signed in"));
-      const hasSocial = Boolean((p === "instagram" && igLabel) || authState.youtube?.connected);
+            : (p === "instagram_publish" && igHandlePub
+                ? `Channel · @${igHandlePub}`
+                : (authState.name || authState.user?.full_name || authState.email || "Signed in")));
+      const hasSocial = Boolean(igConnected || ytConnected);
       if (subtitle) {
         if (authState.isOwner) {
           subtitle.textContent = hasSocial
@@ -928,7 +944,7 @@
             : `${handle} · Owner Studio Access (connect Instagram/YouTube below to publish)`;
         } else {
           subtitle.textContent = hasSocial
-            ? `Signed in as ${handle}`
+            ? `Signed in as ${handle} · Separate publishing channels active`
             : `Signed in as ${handle} · Connect Instagram or YouTube below to publish`;
         }
       }
@@ -939,30 +955,36 @@
     }
     _ensureGoogleGsiLoadedAndRendered();
 
-    // Instagram
-    const igConnected = Boolean(authState.authenticated && authState.user?.ig_username);
+    // Instagram (independent publishing channel)
     const igStatus = $("pubIgStatus");
     const igLink = $("pubIgConnectLink");
+    const igDisc = $("pubIgDisconnectBtn");
     const igChk = $("pubDestIg");
     if (igStatus) {
       igStatus.textContent = igConnected
-        ? `@${authState.user.ig_username}`
+        ? `@${igHandlePub}`
         : (authState.authenticated ? "Not connected" : "Not signed in");
     }
-    if (igLink) igLink.classList.toggle("hidden", igConnected);
+    if (igLink) {
+      igLink.classList.remove("hidden");
+      igLink.textContent = igConnected ? "Switch" : "Connect";
+    }
+    if (igDisc) igDisc.classList.toggle("hidden", !igConnected);
     if (igChk) {
       igChk.disabled = !igConnected;
       if (!igConnected) igChk.checked = false;
     }
 
-    // YouTube
-    const ytConnected = Boolean(authState.youtube?.connected);
+    // YouTube (independent publishing channel)
     const ytStatus = $("pubYtStatus");
     const ytLink = $("pubYtConnectLink");
     const ytDisc = $("pubYtDisconnectBtn");
     const ytChk = $("pubDestYt");
     if (ytStatus) ytStatus.textContent = ytConnected ? (authState.youtube.channelTitle || authState.youtube.channel_title || "Connected") : "Not connected";
-    if (ytLink) ytLink.classList.toggle("hidden", ytConnected);
+    if (ytLink) {
+      ytLink.classList.remove("hidden");
+      ytLink.textContent = ytConnected ? "Switch" : "Connect";
+    }
     if (ytDisc) ytDisc.classList.toggle("hidden", !ytConnected);
     if (ytChk) {
       ytChk.disabled = !ytConnected;
@@ -1018,6 +1040,8 @@
 
     window.MehfilAuthState = {
       authenticated: Boolean(authState.authenticated),
+      provider: _resolvedActiveProvider(),
+      studio_uid: String(authState.studio_uid || ""),
       isOwner: Boolean(authState.isOwner),
       auth_source: authState.auth_source || "none",
       email: authState.email || "",
@@ -1027,6 +1051,7 @@
       google_signin_enabled: Boolean(authState.google_signin_enabled),
       google_client_id: authState.google_client_id || "",
       user: authState.user || null,
+      instagram_publish: authState.instagram_publish || { connected: false, ig_username: "" },
     };
     document.dispatchEvent(new CustomEvent("mehfil:authchange", { detail: window.MehfilAuthState }));
   }
@@ -1070,7 +1095,12 @@
       try { oauthPopupRef.close(); } catch {}
     }
     oauthPopupRef = null;
+    const prevStudioUid = String(authState.studio_uid || "").trim();
     const latest = await refreshAuthStatus({ maxAttempts: 3 });
+    const nextStudioUid = String(latest?.studio_uid || "").trim();
+    if (prevStudioUid !== nextStudioUid && typeof window.invalidateMehfilAudioPreviewCache === "function") {
+      window.invalidateMehfilAudioPreviewCache();
+    }
     if (typeof window.loadStudioVoicesCatalog === "function") {
       await window.loadStudioVoicesCatalog({ preserveChoice: true });
     }
@@ -1082,9 +1112,10 @@
       return;
     }
     const targetProvider = String(signalResult?.provider || providerHint || "instagram");
+    const igHandleNow = String(latest?.instagram_publish?.ig_username || latest?.user?.ig_username || "").replace(/^@+/, "");
     const isNowConnected = targetProvider === "youtube"
       ? Boolean(latest?.youtube?.connected)
-      : Boolean(latest?.authenticated && latest?.user?.ig_username);
+      : Boolean(latest?.instagram_publish?.connected || (latest?.authenticated && igHandleNow));
     if (signalResult && !signalResult.ok) {
       showPublishOauthNotice(
         signalResult.error || signalResult.detail || `Could not connect ${targetProvider}.`,
@@ -1095,7 +1126,7 @@
     if (isNowConnected) {
       const label = targetProvider === "youtube"
         ? `Connected YouTube (${latest.youtube.channelTitle || "Ready"})`
-        : `Connected Instagram (@${latest.user.ig_username})`;
+        : `Connected Instagram (@${igHandleNow})`;
       showPublishOauthNotice(label, false);
       return;
     }
@@ -1125,6 +1156,7 @@
         const data = await res.json();
         authState.authenticated = Boolean(data.authenticated);
         authState.provider = String(data.provider || data.auth_source || (data.user ? "instagram" : "none"));
+        authState.studio_uid = String(data.studio_uid || "");
         authState.isOwner = Boolean(data.is_owner ?? data.isOwner);
         authState.auth_source = String(data.auth_source || (data.user ? "instagram" : "none"));
         authState.email = String(data.email || "");
@@ -1136,6 +1168,12 @@
         authState.google_client_id = String(data.google_client_id || "");
         authState.saas = data.saas || null;
         authState.user = data.user || null;
+        authState.instagram_publish = data.instagram_publish || {
+          connected: Boolean(data.user && data.user.ig_username),
+          ig_username: String(data.user?.ig_username || ""),
+          account_type: String(data.user?.account_type || ""),
+          separate_from_login: false,
+        };
         authState.youtube = data.youtube || { connected: false };
         authState.whatsapp = data.saas?.whatsapp || { configured: false, authorized: false };
 
@@ -3642,10 +3680,16 @@
       }
     });
 
+    $("pubIgDisconnectBtn")?.addEventListener("click", async () => {
+      await fetch("/api/auth/instagram/disconnect", { method: "POST", credentials: "same-origin" });
+      showPublishOauthNotice("");
+      await refreshAuthStatus();
+    });
+
     $("pubYtDisconnectBtn")?.addEventListener("click", async () => {
       await fetch("/api/auth/youtube/disconnect", { method: "POST", credentials: "same-origin" });
       showPublishOauthNotice("");
-      refreshAuthStatus();
+      await refreshAuthStatus();
     });
 
     const bindOAuthConnectLink = (elId, provider) => {
@@ -3660,7 +3704,8 @@
         showPublishOauthNotice("");
         window.MehfilTabSession?.setOAuthInProgress?.(true);
         const basePath = provider === "youtube" ? "/api/auth/youtube/login" : "/api/auth/instagram/login";
-        const targetUrl = `${basePath}?next=${encodeURIComponent(buildStudioReturnPath())}&popup=1`;
+        const purposeParam = provider === "instagram" ? "&purpose=publish" : "";
+        const targetUrl = `${basePath}?next=${encodeURIComponent(buildStudioReturnPath())}&popup=1${purposeParam}`;
         const w = 540;
         const h = 720;
         const left = Math.max(0, Math.round((window.screenX || 0) + ((window.outerWidth || 1024) - w) / 2));

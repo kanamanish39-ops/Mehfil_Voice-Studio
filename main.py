@@ -446,14 +446,16 @@ async def _serve_local_or_r2_media(
 
     sess_uid = ""
     if not has_valid_rt:
-        sess = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=False)
-        if sess and not sess.get("is_local_fallback"):
-            sess_uid = str(sess.get("profile_id") or "").strip()
-        if not sess_uid:
-            from backend.services.user_auth import verify_google_session_cookie
-            g_sess = verify_google_session_cookie(request)
-            if g_sess:
-                sess_uid = str(g_sess.get("uid") or "").strip()
+        resolved = await asyncio.to_thread(
+            resolve_studio_creator_session,
+            request,
+            allow_yt_session=True,
+            allow_google_session=True,
+            allow_ig_pub_session=True,
+            allow_local_fallback=False,
+        )
+        if resolved and not resolved.get("is_local_fallback"):
+            sess_uid = str(resolved.get("profile_id") or "").strip()
         if not sess_uid:
             raise HTTPException(
                 status_code=401,
@@ -1145,15 +1147,11 @@ def _resolve_caller_uid_sync(request: Request, creator: Optional[Dict[str, Any]]
     if creator and creator.get("profile_id"):
         return str(creator["profile_id"]).strip()
     try:
-        from backend.services.user_auth import verify_google_session_cookie
-
-        g_sess = verify_google_session_cookie(request)
-        if g_sess is not None:
-            ig_strict = get_session(request, allow_yt_session=True, allow_local_fallback=False)
-            return str((ig_strict or {}).get("profile_id") or g_sess.get("uid") or "").strip()
-        sess = get_session(
+        sess = resolve_studio_creator_session(
             request,
             allow_yt_session=True,
+            allow_google_session=True,
+            allow_ig_pub_session=True,
             allow_local_fallback=not is_production_auth_enforced(),
         )
         return str((sess or {}).get("profile_id") or "").strip()
@@ -2574,20 +2572,20 @@ async def _execute_recitation(
 
     prod_enforced = is_production_auth_enforced()
     if creator is None:
-        from backend.services.user_auth import build_actor_context, verify_google_session_cookie
-
-        g_sess_pre = verify_google_session_cookie(request)
-        if g_sess_pre is not None:
-            ig_pre = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=False)
-            if ig_pre and not ig_pre.get("is_local_fallback"):
-                creator = ig_pre
-            else:
-                pre_actor = await asyncio.to_thread(build_actor_context, request, ig_session=None)
-                creator = _creator_dict_from_google(g_sess_pre, is_owner=pre_actor.is_owner)
-        elif prod_enforced:
-            creator = await asyncio.to_thread(require_auth, request, allow_yt_session=True, allow_local_fallback_in_dev=False)
-        else:
-            creator = await asyncio.to_thread(get_session, request, allow_yt_session=True, allow_local_fallback=True)
+        creator = await asyncio.to_thread(
+            resolve_studio_creator_session,
+            request,
+            allow_yt_session=True,
+            allow_google_session=True,
+            allow_ig_pub_session=True,
+            allow_local_fallback=not prod_enforced,
+        )
+        if prod_enforced and not creator:
+            raise HTTPException(
+                status_code=401,
+                detail="Authentication required. Please sign in with Google or Instagram first.",
+                headers={**NO_STORE_HEADERS, "X-Mehfil-Auth": "required"},
+            )
 
     extra_custom_voices = await asyncio.to_thread(_get_caller_custom_voices_sync, request, creator=creator)
     if _is_locked_kavya_voice(req.voice):

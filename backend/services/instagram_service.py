@@ -55,6 +55,7 @@ IG_SCOPES = "instagram_business_basic,instagram_business_content_publish"
 _log = logging.getLogger("mehfil.instagram_service")
 
 SESSION_COOKIE_NAME = "mehfil_session"
+IG_PUBLISH_COOKIE_NAME = "mehfil_ig_pub"
 OAUTH_STATE_COOKIE_NAME = "mehfil_ig_oauth_state"
 SESSION_TTL_SECONDS = 24 * 3600  # 24h token cap; browser cookie is ephemeral (no Max-Age/Expires)
 REFRESH_THRESHOLD_SECONDS = 10 * 86400
@@ -299,6 +300,59 @@ def verify_session_token(token: str) -> Optional[Dict[str, Any]]:
     return payload
 
 
+def seal_ig_publish_channel(
+    *,
+    profile_id: str = "",
+    ig_user_id: str = "",
+    ig_username: str = "",
+    account_type: str = "",
+    owner_uid: Optional[str] = None,
+    unlinked: bool = False,
+    ttl_seconds: int = SESSION_TTL_SECONDS,
+) -> str:
+    """Seals caller's linked Instagram publishing channel reference in AES-256-GCM (never stores access tokens)."""
+    payload = {
+        "profile_id": str(profile_id or "").strip(),
+        "ig_user_id": str(ig_user_id or "").strip(),
+        "ig_username": str(ig_username or "").lstrip("@").strip(),
+        "account_type": str(account_type or "").strip(),
+        "owner_uid": str(owner_uid or "").strip(),
+        "unlinked": bool(unlinked),
+    }
+    return seal_json_gcm(payload, purpose="ig_publish_channel", ttl_seconds=ttl_seconds)
+
+
+def unseal_ig_publish_channel(
+    cookie_value: Optional[str],
+    *,
+    expected_owner_uid: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    raw = (cookie_value or "").strip()
+    if not raw:
+        return None
+    parsed = unseal_json_gcm(raw, expected_purpose="ig_publish_channel", check_exp=True)
+    if not isinstance(parsed, dict):
+        return None
+    stored_owner = str(parsed.get("owner_uid") or "").strip()
+    exp_owner = str(expected_owner_uid or "").strip()
+    if stored_owner and exp_owner and stored_owner != exp_owner:
+        return None
+    if parsed.get("unlinked"):
+        return {"unlinked": True, "owner_uid": stored_owner}
+    pid = str(parsed.get("profile_id") or "").strip()
+    ig_uid = str(parsed.get("ig_user_id") or "").strip()
+    if not pid or not ig_uid:
+        return None
+    return {
+        "profile_id": pid,
+        "ig_user_id": ig_uid,
+        "ig_username": str(parsed.get("ig_username") or "").lstrip("@").strip(),
+        "account_type": str(parsed.get("account_type") or "").strip(),
+        "owner_uid": stored_owner,
+        "unlinked": False,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Instagram API with Instagram Login OAuth Flow
 # ---------------------------------------------------------------------------
@@ -307,13 +361,21 @@ def generate_oauth_state() -> str:
     return secrets.token_urlsafe(32)
 
 
-def create_ig_state_token(state: str, next_path: str = "/studio", *, popup: bool = False) -> str:
-    """Seals Instagram OAuth CSRF `state`, sanitized `?next=` path, and popup mode inside AES-GCM."""
+def create_ig_state_token(
+    state: str,
+    next_path: str = "/studio",
+    *,
+    popup: bool = False,
+    purpose: str = "login",
+) -> str:
+    """Seals Instagram OAuth CSRF `state`, sanitized `?next=` path, popup mode, and auth purpose inside AES-GCM."""
+    clean_purpose = "publish" if str(purpose or "").strip().lower() == "publish" else "login"
     return seal_json_gcm(
         {
             "state": str(state),
             "next": sanitize_redirect_path(next_path),
             "popup": bool(popup),
+            "purpose": clean_purpose,
         },
         purpose="ig_state",
         ttl_seconds=600,
@@ -329,10 +391,11 @@ def verify_ig_state_token(token: Optional[str]) -> Optional[Dict[str, Any]]:
         if parsed and parsed.get("state"):
             parsed["next"] = sanitize_redirect_path(parsed.get("next"))
             parsed["popup"] = bool(parsed.get("popup"))
+            parsed["purpose"] = "publish" if str(parsed.get("purpose") or "").strip().lower() == "publish" else "login"
             return parsed
         return None
     # Backward-compatible plain random state string if set directly
-    return {"state": raw, "next": "/studio", "popup": False}
+    return {"state": raw, "next": "/studio", "popup": False, "purpose": "login"}
 
 
 def build_instagram_login_url(*, state: str, fallback_redirect_uri: str) -> str:
@@ -772,6 +835,7 @@ async def publish_to_instagram(
     bucket: str = "",
     challenge_meta: Optional[Dict[str, Any]] = None,
     user_tags: Optional[List[str]] = None,
+    post_owner_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Publishes a staged public HTTPS image (.jpg), 2+ slide Carousel, or Reel (.mp4) directly
@@ -803,7 +867,7 @@ async def publish_to_instagram(
     # Scheduled mode: store post with scheduled_for timestamp without calling Graph publish immediately
     if (scheduled_for or "").strip():
         post = save_post_record(
-            user_id=profile_id,
+            user_id=post_owner_id or profile_id,
             title=title or "Scheduled Mehfil Post",
             script_text=script_text,
             caption=caption,
@@ -995,7 +1059,7 @@ async def publish_to_instagram(
             permalink = perm_data["permalink"]
 
     post = save_post_record(
-        user_id=profile_id,
+        user_id=post_owner_id or profile_id,
         title=title or "Published Mehfil Post",
         script_text=script_text,
         caption=caption,

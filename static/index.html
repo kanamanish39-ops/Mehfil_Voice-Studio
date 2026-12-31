@@ -1418,7 +1418,7 @@
           <div id="pubOauthAlert" role="status" aria-live="polite" hidden class="hidden rounded-xl border border-[var(--border-control)] bg-[var(--surface-control)] px-3 py-2 text-xs text-[var(--studio-text)]"></div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <!-- Instagram Reels -->
-            <div class="p-2.5 rounded-xl bg-[var(--surface-control)] border border-[var(--border-control)] flex items-center justify-between gap-2 min-h-[52px]">
+            <div class="p-2.5 rounded-xl bg-[var(--surface-control)] border border-[var(--border-control)] flex items-center justify-between gap-2 min-h-[52px] flex-wrap sm:flex-nowrap">
               <label class="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
                 <input type="checkbox" id="pubDestIg" class="w-4 h-4 accent-[var(--accent-solid)] shrink-0">
                 <div class="min-w-0">
@@ -1426,11 +1426,14 @@
                   <div id="pubIgStatus" class="text-[10px] font-mono text-[var(--studio-muted)] truncate">Not signed in</div>
                 </div>
               </label>
-              <a id="pubIgConnectLink" href="/api/auth/instagram/login?next=/studio" class="shrink-0 min-h-[36px] px-2.5 py-1 rounded-lg bg-[var(--accent-solid)] text-[var(--accent-contrast)] text-[10px] font-mono font-bold inline-flex items-center">Connect</a>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <a id="pubIgConnectLink" href="/api/auth/instagram/login?next=/studio" class="shrink-0 min-h-[44px] px-2.5 py-1 rounded-lg bg-[var(--accent-solid)] text-[var(--accent-contrast)] text-[10px] font-mono font-bold inline-flex items-center">Connect</a>
+                <button type="button" id="pubIgDisconnectBtn" class="hidden shrink-0 min-h-[44px] px-2 py-1 rounded-lg bg-[var(--studio-well)] border border-[var(--border-control)] text-[10px] font-mono text-[var(--studio-text)] cursor-pointer">Disconnect</button>
+              </div>
             </div>
 
             <!-- YouTube Shorts -->
-            <div class="p-2.5 rounded-xl bg-[var(--surface-control)] border border-[var(--border-control)] flex items-center justify-between gap-2 min-h-[52px]">
+            <div class="p-2.5 rounded-xl bg-[var(--surface-control)] border border-[var(--border-control)] flex items-center justify-between gap-2 min-h-[52px] flex-wrap sm:flex-nowrap">
               <label class="flex items-center gap-2 min-w-0 cursor-pointer flex-1">
                 <input type="checkbox" id="pubDestYt" class="w-4 h-4 accent-[var(--accent-solid)] shrink-0">
                 <div class="min-w-0">
@@ -1438,8 +1441,10 @@
                   <div id="pubYtStatus" class="text-[10px] font-mono text-[var(--studio-muted)] truncate">Not connected</div>
                 </div>
               </label>
-              <a id="pubYtConnectLink" href="/api/auth/youtube/login?next=/studio" class="shrink-0 min-h-[36px] px-2.5 py-1 rounded-lg bg-[var(--accent-solid)] text-[var(--accent-contrast)] text-[10px] font-mono font-bold inline-flex items-center">Connect</a>
-              <button type="button" id="pubYtDisconnectBtn" class="hidden shrink-0 min-h-[36px] px-2 py-1 rounded-lg bg-[var(--studio-well)] border border-[var(--border-control)] text-[10px] font-mono text-[var(--studio-text)] cursor-pointer">Disconnect</button>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <a id="pubYtConnectLink" href="/api/auth/youtube/login?next=/studio" class="shrink-0 min-h-[44px] px-2.5 py-1 rounded-lg bg-[var(--accent-solid)] text-[var(--accent-contrast)] text-[10px] font-mono font-bold inline-flex items-center">Connect</a>
+                <button type="button" id="pubYtDisconnectBtn" class="hidden shrink-0 min-h-[44px] px-2 py-1 rounded-lg bg-[var(--studio-well)] border border-[var(--border-control)] text-[10px] font-mono text-[var(--studio-text)] cursor-pointer">Disconnect</button>
+              </div>
             </div>
 
             <!-- WhatsApp Channel -->
@@ -2417,7 +2422,7 @@
 
   <audio id="soundscapePreviewPlayer" class="hidden" playsinline preload="none"></audio>
 
-  <script defer fetchpriority="high" src="/static/app.js?v=28.5"></script>
+  <script defer fetchpriority="high" src="/static/app.js?v=28.6"></script>
   <script defer src="/static/pwa.js?v=1.3"></script>
   <script defer src="/static/insta-card.js?v=2.4"></script>
   <script defer src="/static/voice_clone_studio.js?v=2.1"></script>
@@ -2425,6 +2430,6 @@
   <script defer src="/static/hindustani_spell_dict.js?v=1.1"></script>
   <script defer src="/static/editor_keyboard_ime.js?v=6.1"></script>
   <script defer fetchpriority="low" src="/static/pronunciation_trainer.js?v=6.0"></script>
-  <script defer fetchpriority="low" src="/static/publish_ui.js?v=6.5"></script>
+  <script defer fetchpriority="low" src="/static/publish_ui.js?v=6.6"></script>
 </body>
 </html>

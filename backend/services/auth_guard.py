@@ -166,8 +166,8 @@ def is_owner_user(user_record: Optional[Dict[str, Any]]) -> bool:
         return False
     if not user_record.get("verified") or user_record.get("is_local_fallback"):
         return False
-    # YouTube-only sessions never grant owner administrative rights
-    if user_record.get("auth_type") == "youtube":
+    # YouTube-only & Instagram-publish-channel cookies never grant owner administrative rights
+    if user_record.get("auth_type") in ("youtube", "instagram_publish"):
         return False
 
     allowed_ig = parse_owner_instagram_ids()
@@ -354,13 +354,15 @@ def resolve_studio_creator_session(
     *,
     allow_yt_session: bool = True,
     allow_google_session: bool = True,
+    allow_ig_pub_session: bool = True,
     allow_local_fallback: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """
     Resolves an authenticated creator dict cleanly across primary login sessions
     (Instagram OAuth OR Google Sign-In `mehfil_user_session`), falling back to a
-    standalone YouTube cookie (`mehfil_yt_auth`) ONLY when neither primary login
-    session is active, and optionally local dev fallback.
+    standalone YouTube cookie (`mehfil_yt_auth`) or standalone Instagram publish
+    channel (`mehfil_ig_pub`) ONLY when neither primary login session is active,
+    and optionally local dev fallback.
     """
     sess = get_session(request, allow_yt_session=False, allow_local_fallback=False)
     if sess and not sess.get("is_local_fallback"):
@@ -382,8 +384,88 @@ def resolve_studio_creator_session(
         if yt_sess and not yt_sess.get("is_local_fallback"):
             return yt_sess
 
+    if allow_ig_pub_session:
+        try:
+            from backend.services.instagram_service import IG_PUBLISH_COOKIE_NAME, unseal_ig_publish_channel
+
+            ig_pub_raw = request.cookies.get(IG_PUBLISH_COOKIE_NAME) or ""
+            ig_pub = unseal_ig_publish_channel(ig_pub_raw) if ig_pub_raw else None
+            if ig_pub and not ig_pub.get("unlinked") and not ig_pub.get("owner_uid"):
+                pid = str(ig_pub["profile_id"])
+                return {
+                    "profile_id": pid,
+                    "user_id": pid,
+                    "userId": pid,
+                    "ig_user_id": str(ig_pub.get("ig_user_id") or ""),
+                    "ig_username": str(ig_pub.get("ig_username") or ""),
+                    "instagram_user_id": str(ig_pub.get("ig_user_id") or ""),
+                    "instagram_username": str(ig_pub.get("ig_username") or ""),
+                    "full_name": f"@{ig_pub['ig_username']}" if ig_pub.get("ig_username") else "Instagram Creator",
+                    "account_type": str(ig_pub.get("account_type") or "CREATOR"),
+                    "ig_connected": True,
+                    "verified": True,
+                    "is_local_fallback": False,
+                    "auth_type": "instagram_publish",
+                    "isOwner": False,
+                    "is_owner": False,
+                }
+        except Exception:
+            pass
+
     if allow_local_fallback and not is_production_auth_enforced():
         return get_session(request, allow_yt_session=allow_yt_session, allow_local_fallback=True)
+    return None
+
+
+def resolve_instagram_publish_channel(
+    request: Request,
+    *,
+    primary_creator: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Resolves the Instagram Creator/Business account used strictly for publishing
+    (independent of Studio Sign-In `primary_creator`).
+    Priority:
+      1. Dedicated `mehfil_ig_pub` cookie (honors explicit `unlinked` state, and
+         enforces `owner_uid` match when bound to a primary Studio login).
+      2. Primary `mehfil_session` when user signed in via Instagram without
+         overriding/disconnecting it in Publish.
+    """
+    from backend.services.instagram_service import IG_PUBLISH_COOKIE_NAME, unseal_ig_publish_channel
+
+    primary_pid = str((primary_creator or {}).get("profile_id") or "").strip() or None
+    ig_pub_raw = request.cookies.get(IG_PUBLISH_COOKIE_NAME) or ""
+    if ig_pub_raw:
+        parsed = unseal_ig_publish_channel(ig_pub_raw, expected_owner_uid=primary_pid)
+        if parsed:
+            if parsed.get("unlinked"):
+                return None
+            return {
+                "profile_id": str(parsed["profile_id"]),
+                "ig_user_id": str(parsed.get("ig_user_id") or ""),
+                "ig_username": str(parsed.get("ig_username") or ""),
+                "account_type": str(parsed.get("account_type") or ""),
+                "from_publish_cookie": True,
+            }
+
+    ig_sess = (
+        primary_creator
+        if (isinstance(primary_creator, dict) and str(primary_creator.get("auth_type") or "") == "instagram")
+        else get_session(request, allow_yt_session=False, allow_local_fallback=False)
+    )
+    if (
+        isinstance(ig_sess, dict)
+        and not ig_sess.get("is_local_fallback")
+        and ig_sess.get("profile_id")
+        and (ig_sess.get("ig_user_id") or ig_sess.get("instagram_user_id"))
+    ):
+        return {
+            "profile_id": str(ig_sess["profile_id"]),
+            "ig_user_id": str(ig_sess.get("instagram_user_id") or ig_sess.get("ig_user_id") or ""),
+            "ig_username": str(ig_sess.get("instagram_username") or ig_sess.get("ig_username") or "").lstrip("@").strip(),
+            "account_type": str(ig_sess.get("account_type") or ""),
+            "from_publish_cookie": False,
+        }
     return None
 
 
@@ -392,14 +474,21 @@ def clear_social_auth_cookies(
     request: Request,
     *,
     include_youtube: bool = True,
+    include_ig_publish: bool = True,
 ) -> None:
-    """Deletes Instagram/Facebook (and optionally YouTube) session & OAuth state cookies with matching flags."""
+    """Deletes Instagram/Facebook (and optionally YouTube & IG Publish) cookies with matching flags."""
     from backend.services.facebook_service import FB_CONN_COOKIE
-    from backend.services.instagram_service import OAUTH_STATE_COOKIE_NAME, SESSION_COOKIE_NAME
+    from backend.services.instagram_service import (
+        IG_PUBLISH_COOKIE_NAME,
+        OAUTH_STATE_COOKIE_NAME,
+        SESSION_COOKIE_NAME,
+    )
     from backend.services.youtube_service import YT_STATE_COOKIE_NAME, YT_TOKEN_COOKIE_NAME
 
     secure_flag = is_https_request(request)
     names = [SESSION_COOKIE_NAME, OAUTH_STATE_COOKIE_NAME, FB_CONN_COOKIE]
+    if include_ig_publish:
+        names.append(IG_PUBLISH_COOKIE_NAME)
     if include_youtube:
         names.extend([YT_TOKEN_COOKIE_NAME, YT_STATE_COOKIE_NAME])
     for ck in names:
