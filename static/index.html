@@ -36,7 +36,7 @@
 
   <!-- Precompiled Static Tailwind Utilities + Parchment Theme CSS -->
   <link rel="stylesheet" href="/static/tailwind.css?v=1.0">
-  <link rel="stylesheet" href="/static/style.css?v=28.7">
+  <link rel="stylesheet" href="/static/style.css?v=28.8">
 </head>
 <body data-engine-mode="manual" class="flex flex-col antialiased selection:bg-[#8C3515] selection:text-[#FFFDF8]">
 
@@ -76,10 +76,10 @@
   <!-- TRANSPARENT ILLUMINATED HEADER (Lets Corner Floral Vines Shine Freely!)   -->
   <!-- ========================================================================= -->
   <header class="mehfil-header shrink-0">
-    <div class="max-w-[1140px] mx-auto mehfil-header-row">
+    <div class="max-w-[1320px] mx-auto mehfil-header-row">
 
-      <!-- Left: Circular Official Mehfil Logo + Italic Serif Brand + Tagline + Studio / Saved / Guides Tabs -->
-      <div class="flex items-center gap-2 sm:gap-3.5 shrink-0 max-w-full">
+      <!-- Left: Circular Official Mehfil Logo + Italic Serif Brand + Studio / Saved / Guides + EN | हिंदी -->
+      <div class="mehfil-header-left">
         <a href="/" class="flex items-center gap-2 sm:gap-3 text-left cursor-pointer shrink-0 no-underline text-inherit" title="About Mehfil Voice Studio">
           <img src="/static/images/mehfil-logo.png" alt="Mehfil Voice Studio logo" width="46" height="46" class="mehfil-logo-ring shrink-0">
           <span class="mehfil-brand-stack">
@@ -90,29 +90,31 @@
           </span>
         </a>
 
-        <nav aria-label="Primary Studio Navigation" class="mehfil-primary-nav">
-          <button type="button" id="navTabStudio" onclick="setStudioNavView('studio')" data-i18n="navStudio" aria-current="page" class="nav-tab-btn is-active">
-            Studio
-          </button>
-          <button type="button" id="quickFavMenuBtn" onclick="openFavoritesDialog()" title="Saved Favorites (Alt+F)" class="nav-tab-btn">
-            <span data-i18n="navSaved">Saved</span><span id="quickFavCountBadge" class="nav-tab-count" hidden></span>
-          </button>
-          <a href="/guides" id="navTabGuides" class="nav-tab-btn no-underline">Guides</a>
-        </nav>
+        <div class="mehfil-nav-lang-cluster">
+          <nav aria-label="Primary Studio Navigation" class="mehfil-primary-nav">
+            <button type="button" id="navTabStudio" onclick="setStudioNavView('studio')" data-i18n="navStudio" aria-current="page" class="nav-tab-btn is-active">
+              Studio
+            </button>
+            <button type="button" id="quickFavMenuBtn" onclick="openFavoritesDialog()" title="Saved Favorites (Alt+F)" class="nav-tab-btn">
+              <span data-i18n="navSaved">Saved</span><span id="quickFavCountBadge" class="nav-tab-count" hidden></span>
+            </button>
+            <a href="/guides" id="navTabGuides" class="nav-tab-btn no-underline">Guides</a>
+          </nav>
+
+          <div class="ui-lang-switch" role="group" aria-label="Choose UI Language">
+            <button type="button" id="uiLangBtnEn" onclick="setUiLanguage('en')" aria-pressed="false" title="Switch interface to English" class="ui-lang-btn">
+              EN
+            </button>
+            <button type="button" id="uiLangBtnHi" onclick="setUiLanguage('hi')" aria-pressed="true" title="इंटरफ़ेस भाषा हिंदी चुनें" class="ui-lang-btn is-active">
+              हिंदी
+            </button>
+          </div>
+        </div>
       </div>
 
-      <!-- Right: EN | हिंदी + Unified Auth Slot + Publish -->
+      <!-- Right: Unified Auth Slot + Publish -->
       <span id="voiceCountBadge" class="sr-only">Synced • 21 Voices</span>
       <div class="mehfil-header-actions shrink-0">
-
-        <div class="ui-lang-switch" role="group" aria-label="Choose UI Language">
-          <button type="button" id="uiLangBtnEn" onclick="setUiLanguage('en')" aria-pressed="false" title="Switch interface to English" class="ui-lang-btn">
-            EN
-          </button>
-          <button type="button" id="uiLangBtnHi" onclick="setUiLanguage('hi')" aria-pressed="true" title="इंटरफ़ेस भाषा हिंदी चुनें" class="ui-lang-btn is-active">
-            हिंदी
-          </button>
-        </div>
 
         <button type="button" id="pwaInstallBtn" hidden class="hidden header-clear-btn pwa-install-btn"
           aria-label="Install Mehfil Studio app" title="Install Mehfil Studio app on your device">
