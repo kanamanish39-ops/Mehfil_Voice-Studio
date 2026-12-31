@@ -485,7 +485,7 @@ class CreativeVisualsTests(unittest.TestCase):
 
         studio_html = self.client.get("/studio").text
         for needle in (
-            "app.js?v=28.9",
+            "app.js?v=29.0",
             "insta-card.js?v=2.5",
             "publish_ui.js?v=6.8",
             "style.css?v=28.9",
@@ -559,7 +559,18 @@ class CreativeVisualsTests(unittest.TestCase):
             self.assertNotIn(removed_id, studio_html)
 
         sw_js = (ROOT_DIR / "static" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn("mehfil-shell-v24", sw_js)
+        self.assertIn("mehfil-shell-v25", sw_js)
+        app_js = (ROOT_DIR / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('reciteMasterBtn: "🎙️ Recite & Master"', app_js)
+        self.assertNotIn("Recite &amp; Master MP3", studio_html)
+        self.assertNotIn("Recite & Master MP3", app_js)
+        gen_m = re.search(r"async function generateSpeech\([^)]*\)\s*\{(?P<body>.*?)\n\}\n", app_js, re.DOTALL)
+        self.assertIsNotNone(gen_m)
+        gen_body = gen_m.group("body")
+        self.assertNotIn("openRecitationModal", gen_body)
+        self.assertNotIn("openReciteMasterHandoff", gen_body)
+        self.assertNotIn("openPublishDialog", gen_body)
+        self.assertNotIn("setStudioWizardStep(3", gen_body)
 
         ids = re.findall(r'\bid="([^"]+)"', studio_html)
         dups = {i for i in ids if ids.count(i) > 1}

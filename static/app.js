@@ -442,8 +442,8 @@ const UI_COPY = {
     rawInputPlaceholder: "Write or paste your shayari in Hindi, Urdu, or Roman Hinglish (e.g. khamoshi mein bhi ek ghazal chhupi hoti hai)...",
     sampleBtn: "Give Voice to Verse",
     samplingBtn: "Combining & Reciting...",
-    reciteMasterBtn: "🎙️ Recite & Master MP3",
-    generatingMasterBtn: "Mastering Broadcast MP3...",
+    reciteMasterBtn: "🎙️ Recite & Master",
+    generatingMasterBtn: "Mastering Recitation...",
     rightPanelTitle: "Voice & Delivery",
     voiceLabel: "Voice",
     addMyVoiceShort: "+ Add My Voice",
@@ -509,8 +509,8 @@ const UI_COPY = {
     rawInputPlaceholder: "अपनी शायरी यहाँ लिखें या हिंग्लिश टाइप करें (जैसे: khamoshi mein bhi ek ghazal chhupi hoti hai)...",
     sampleBtn: "शायरी को आवाज़ दें",
     samplingBtn: "कहानी व शायरी तैयार हो रही है...",
-    reciteMasterBtn: "🎙️ सस्वर पाठ व MP3 बनाएँ",
-    generatingMasterBtn: "मास्टर MP3 तैयार हो रहा है...",
+    reciteMasterBtn: "🎙️ सस्वर पाठ व मास्टर बनाएँ",
+    generatingMasterBtn: "मास्टर पाठ तैयार हो रहा है...",
     rightPanelTitle: "आवाज़ और अंदाज़",
     voiceLabel: "Voice",
     addMyVoiceShort: "+ मेरी आवाज़",
@@ -4963,8 +4963,21 @@ async function generateSpeech(bypassCache = false, opts = {}) {
       && !bypassCache
       && (!engineOverride || String(active.engineUsed || "").toLowerCase().includes("chirp") || String(active.engineUsed || "").toLowerCase().includes("azure"))
     ) {
-      openReciteMasterHandoff();
-      statusMsg.innerText = "✨ Reusing active synthesized audio inside Recite Master (0 re-synthesis).";
+      _inlineVoicePlayerDismissed = false;
+      const audioPlayerElReuse = document.getElementById("audioPlayer");
+      if (audioPlayerElReuse && active.playableSrc) {
+        const curSrc = String(audioPlayerElReuse.getAttribute("src") || audioPlayerElReuse.currentSrc || "");
+        if (curSrc !== active.playableSrc && !curSrc.startsWith(active.playableSrc)) {
+          _setAudioSrcSafe(audioPlayerElReuse, active.playableSrc);
+        }
+      }
+      _syncComposerMiniPlayer();
+      if (typeof syncStudioWizardUi === "function") syncStudioWizardUi();
+      statusMsg.innerText = "✨ Active recitation ready on Step 1 — press Next → when ready.";
+      if (audioPlayerElReuse) {
+        if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("main");
+        _playAudioWithFallback(audioPlayerElReuse, active.url || active.r2Url || "").catch(() => {});
+      }
       return;
     }
 
@@ -5032,10 +5045,10 @@ async function generateSpeech(bypassCache = false, opts = {}) {
       activeFingerprint: fp
     });
 
-    openRecitationModal();
+    if (typeof syncStudioWizardUi === "function") syncStudioWizardUi();
     statusMsg.innerText = introState.enabled
-      ? "✨ Intro Story + Poem master synthesized successfully!"
-      : "✨ Master audio rendition synthesized successfully!";
+      ? "✨ Intro Story + Poem mastered — listen below or click Next → for Visuals."
+      : "✨ Master audio ready on Step 1 — listen below or click Next → for Visuals.";
 
     if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("main");
     const audioPlayer = document.getElementById("audioPlayer");
