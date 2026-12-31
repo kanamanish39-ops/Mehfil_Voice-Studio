@@ -1082,8 +1082,19 @@ h1.hero-folio-title {
   .seo-cta-nav,
   .seo-btn-primary,
   .seo-btn-secondary,
-  .seo-footer-links a {
+  .seo-footer-links a,
+  .seo-read-more,
+  .seo-breadcrumb a,
+  .seo-guide-card h2 a,
+  .seo-guide-card h3 a,
+  .seo-toc a,
+  .seo-contact-link {
     min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .seo-read-more {
+    padding-block: 0.35rem;
   }
   .promo-play-overlay {
     min-height: 48px;

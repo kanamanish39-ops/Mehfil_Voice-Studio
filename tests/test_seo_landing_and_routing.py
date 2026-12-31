@@ -661,7 +661,7 @@ class TestSeoLandingAndRouting(unittest.TestCase):
         self.assertIn("Hear the difference in 36s", home_html)
 
         # H6 & H8: Immutable ?v= static cache, media 24h cache, no-store on /sw.js & /api/*, A+ security headers
-        for req_path in ("/static/style.css?v=28.9", "/static/seo.css?v=3.5", "/static/seo-promo.js?v=1.3"):
+        for req_path in ("/static/style.css?v=28.9", "/static/seo.css?v=3.6", "/static/seo-promo.js?v=1.3"):
             r_imm = self.client.get(req_path)
             self.assertEqual(r_imm.status_code, 200)
             self.assertEqual(r_imm.headers.get("cache-control"), "public, max-age=31536000, immutable")
@@ -899,6 +899,10 @@ class TestSeoLandingAndRouting(unittest.TestCase):
             guides_html = self.client.get("/guides").text
             self.assertIn("google-site-verification", guides_html)
             self.assertIn("static.cloudflareinsights.com/beacon.min.js", guides_html)
+            studio_html_with_cf = self.client.get("/studio").text
+            self.assertIn("static.cloudflareinsights.com/beacon.min.js", studio_html_with_cf)
+            self.assertIn("0123456789abcdef0123456789abcdef", studio_html_with_cf)
+            self.assertNotIn("googlesyndication.com", studio_html_with_cf)
             self.assertEqual(
                 self.client.get("/ads.txt").text.strip(),
                 "google.com, pub-1234567890123456, DIRECT, f08c47fec0942fa0",

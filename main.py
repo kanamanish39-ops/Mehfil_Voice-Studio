@@ -806,9 +806,20 @@ async def redirect_studio_trailing_slash():
 
 @app.api_route("/studio", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def serve_studio():
+    from backend.services.seo_pages import _cloudflare_analytics_script
+
     index_file = STATIC_DIR / "index.html"
     if not index_file.exists():
         return HTMLResponse("<h1>Mehfil Voice Studio: static/index.html not found</h1>", status_code=404)
+    analytics_tag = _cloudflare_analytics_script(True)
+    if analytics_tag:
+        html_text = index_file.read_text(encoding="utf-8")
+        if "static.cloudflareinsights.com/beacon.min.js" not in html_text:
+            html_text = html_text.replace("</head>", f"{analytics_tag}\n</head>", 1)
+        return HTMLResponse(
+            content=html_text,
+            headers={"Cache-Control": "no-cache, must-revalidate", "Vary": "Accept-Encoding"},
+        )
     return FileResponse(
         str(index_file),
         headers={"Cache-Control": "no-cache, must-revalidate"},

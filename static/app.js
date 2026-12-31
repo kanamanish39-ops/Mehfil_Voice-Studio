@@ -1337,14 +1337,25 @@ function _applyStudioPreferences(prefs) {
   });
 }
 
+let userPreferencesRemoteSynced = false;
+
+function canSyncUserPreferencesRemote() {
+  const auth = window.MehfilAuthState;
+  if (auth && (auth.authenticated || auth.isOwner)) return true;
+  const host = String(window.location?.hostname || "").toLowerCase();
+  return host === "127.0.0.1" || host === "localhost";
+}
+
 function scheduleSaveUserPreferences() {
   if (_suppressPrefsSave) return;
   const snap = _collectStudioPreferences();
   try {
     safeStorageSet(STUDIO_PREFS_STORAGE_KEY, JSON.stringify(snap));
   } catch {}
+  if (!canSyncUserPreferencesRemote()) return;
   if (_prefsSaveTimer) clearTimeout(_prefsSaveTimer);
   _prefsSaveTimer = setTimeout(async () => {
+    if (!canSyncUserPreferencesRemote()) return;
     try {
       await fetch("/api/user/preferences", {
         method: "PUT",
@@ -1356,24 +1367,28 @@ function scheduleSaveUserPreferences() {
   }, 500);
 }
 
-async function loadSavedUserPreferences() {
+async function loadSavedUserPreferences(opts = {}) {
   let appliedLocal = false;
-  try {
-    const raw = safeStorageGet(STUDIO_PREFS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object") {
-        _applyStudioPreferences(parsed);
-        appliedLocal = true;
+  if (!opts?.remoteOnly) {
+    try {
+      const raw = safeStorageGet(STUDIO_PREFS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          _applyStudioPreferences(parsed);
+          appliedLocal = true;
+        }
       }
-    }
-  } catch {}
+    } catch {}
+  }
+  if (!canSyncUserPreferencesRemote()) return;
   try {
     const res = await fetch("/api/user/preferences", {
       method: "GET",
       credentials: "same-origin",
     });
     if (res.ok) {
+      userPreferencesRemoteSynced = true;
       const data = await res.json().catch(() => ({}));
       if (data && data.success) {
         const remoteFavs = _clampStudioFavorites(
@@ -1427,6 +1442,17 @@ function setCreatorBrandingPref(branding = {}, opts = {}) {
     scheduleSaveUserPreferences();
   }
 }
+
+document.addEventListener("mehfil:authchange", (evt) => {
+  const detail = evt?.detail || window.MehfilAuthState || {};
+  if (detail.authenticated || detail.isOwner) {
+    if (!userPreferencesRemoteSynced) {
+      void loadSavedUserPreferences({ remoteOnly: true });
+    }
+  } else {
+    userPreferencesRemoteSynced = false;
+  }
+});
 
 window.MehfilPreferences = {
   get: _collectStudioPreferences,
