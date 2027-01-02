@@ -388,6 +388,16 @@ function cancelActiveSynthesis(scope = "all") {
     const spinner = document.getElementById("generateSpinner");
     const btnText = document.getElementById("generateBtnText");
     const statusMsg = document.getElementById("statusMessage");
+    const audioPlayerEl = document.getElementById("audioPlayer");
+    if (audioPlayerEl) {
+      const curAttr = String(audioPlayerEl.getAttribute("src") || "").trim();
+      const curSrc = String(audioPlayerEl.currentSrc || "").trim();
+      if (curAttr === _SILENT_WAV_DATA_URI || curSrc === _SILENT_WAV_DATA_URI) {
+        try { audioPlayerEl.pause(); } catch {}
+        audioPlayerEl.removeAttribute("src");
+        try { audioPlayerEl.load(); } catch {}
+      }
+    }
     if (generateBtn) generateBtn.disabled = false;
     if (spinner) spinner.classList.add("hidden");
     if (btnText && typeof tUi === "function") btnText.innerText = tUi("reciteMasterBtn");
@@ -395,6 +405,7 @@ function cancelActiveSynthesis(scope = "all") {
       statusMsg.classList.remove("hidden");
       statusMsg.innerText = "⏹ Synthesis cancelled — ready when you are.";
     }
+    if (typeof syncStudioWizardUi === "function") syncStudioWizardUi();
   }
 }
 
@@ -641,6 +652,9 @@ let postCustomBgDataUrl = "";
 let postCustomBgImage = null;
 let poetHandle = "";
 let cachedReelExport = { key: "", data: null };
+let reelExportReqSeq = 0;
+let introStoryAbortController = null;
+let introStoryReqSeq = 0;
 
 // Sanitize stale browser localStorage keys on startup
 function sanitizeLocalStorage() {
@@ -1512,6 +1526,7 @@ document.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("pagehide", (ev) => {
     if (ev && ev.persisted) return;
     if (window.MehfilTabSession?.isOAuthInProgress?.()) return;
+    abortPendingAudioFetches("all");
     if (window.MehfilAudioBus) window.MehfilAudioBus.stopAll("");
   });
   document.addEventListener("visibilitychange", () => {
@@ -3444,10 +3459,12 @@ let visualOnlySkipped = false;
 
 function isWizardAudioReady() {
   const mainAudio = document.getElementById("audioPlayer");
+  const mainSrc = mainAudio ? String(mainAudio.getAttribute("src") || mainAudio.currentSrc || "").trim() : "";
+  const hasRealAudioEl = Boolean(mainSrc && mainSrc !== _SILENT_WAV_DATA_URI);
   return Boolean(
     currentAudioUrl
     || window.__mehfilActiveAudio?.url
-    || (mainAudio && (mainAudio.currentSrc || mainAudio.getAttribute("src")))
+    || hasRealAudioEl
   );
 }
 
@@ -4190,6 +4207,12 @@ async function autoWriteIntroStory(opts = {}) {
   }
   const btn = document.getElementById("autoWriteIntroStoryBtn");
   const orig = btn ? btn.textContent : "";
+  if (introStoryAbortController) {
+    try { introStoryAbortController.abort(); } catch {}
+  }
+  const seq = ++introStoryReqSeq;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  introStoryAbortController = controller;
   if (btn) {
     btn.disabled = true;
     btn.textContent = "⏳ Crafting 30s Story...";
@@ -4199,6 +4222,7 @@ async function autoWriteIntroStory(opts = {}) {
     const res = await fetch("/api/content/generate-intro-story", {
       method: "POST",
       credentials: "same-origin",
+      signal: controller ? controller.signal : undefined,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         poem_text: raw,
@@ -4207,7 +4231,9 @@ async function autoWriteIntroStory(opts = {}) {
         angle: introStoryAngle || "scene"
       })
     });
+    if (seq !== introStoryReqSeq) return false;
     const data = await _readResponseJsonSafe(res);
+    if (seq !== introStoryReqSeq) return false;
     if (!res.ok || !data.success) {
       if (res.status === 401 || res.status === 403) {
         throw new Error(data.detail || "Please sign in with your Creator account to generate an Intro Story.");
@@ -4233,14 +4259,20 @@ async function autoWriteIntroStory(opts = {}) {
     }
     return true;
   } catch (err) {
+    if (err && err.name === "AbortError") {
+      return false;
+    }
     if (!opts?.skipErrorToast) {
       showErrorToast(err.message || "Could not generate intro story.");
     }
     return false;
   } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = orig;
+    if (!controller || introStoryAbortController === controller) {
+      introStoryAbortController = null;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
     }
   }
 }
@@ -4575,7 +4607,15 @@ window.invalidateMehfilAudioPreviewCache = function invalidateMehfilAudioPreview
   window.__mehfilActiveAudio = null;
   currentAudioUrl = "";
   currentAudioR2Url = "";
+  reelExportReqSeq += 1;
   cachedReelExport = { key: "", data: null };
+  Object.keys(_mehfilBlobUrlSlots).forEach((slotKey) => {
+    const slotUrl = _mehfilBlobUrlSlots[slotKey];
+    if (slotUrl && typeof slotUrl === "string" && slotUrl.startsWith("blob:")) {
+      try { URL.revokeObjectURL(slotUrl); } catch {}
+    }
+    delete _mehfilBlobUrlSlots[slotKey];
+  });
   ["audioPlayer", "mainVerseAudioPlayer"].forEach((id) => {
     const el = document.getElementById(id);
     if (el) {
@@ -6569,6 +6609,7 @@ async function renderIntroStoryCard1080x1920({ quality = 0.86, aspectRatio = nul
 window.renderIntroStoryCard1080x1920 = renderIntroStoryCard1080x1920;
 
 window.invalidateReelExportCache = function invalidateReelExportCache() {
+  reelExportReqSeq += 1;
   cachedReelExport = { key: "", data: null };
 };
 
@@ -6599,6 +6640,7 @@ async function _ensureReelExported(ratioOverride = null) {
   if (cachedReelExport.key === cacheKey && cachedReelExport.data) {
     return cachedReelExport.data;
   }
+  const reqSeq = ++reelExportReqSeq;
 
   const useUnifiedVisualSlides = Boolean(
     !(introState.enabled && introState.text) &&
@@ -6675,6 +6717,9 @@ async function _ensureReelExported(ratioOverride = null) {
   }
   if (typeof data === "object" && data) {
     data._slide_count = slideExports.length || 1;
+  }
+  if (reqSeq !== reelExportReqSeq) {
+    return data;
   }
   cachedReelExport = { key: cacheKey, data };
   if (Array.isArray(data.platform_compat?.warnings) && data.platform_compat.warnings.length && typeof window.showFavToast === "function") {

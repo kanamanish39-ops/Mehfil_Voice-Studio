@@ -866,7 +866,8 @@ async def publish_to_instagram(
 
     # Scheduled mode: store post with scheduled_for timestamp without calling Graph publish immediately
     if (scheduled_for or "").strip():
-        post = save_post_record(
+        post = await asyncio.to_thread(
+            save_post_record,
             user_id=post_owner_id or profile_id,
             title=title or "Scheduled Mehfil Post",
             script_text=script_text,
@@ -887,7 +888,7 @@ async def publish_to_instagram(
             **share_bundle,
         }
 
-    creator = get_creator_profile(profile_id, include_secrets=True)
+    creator = await asyncio.to_thread(get_creator_profile, profile_id, include_secrets=True)
     if not creator or not creator.get("access_token") or not creator.get("ig_user_id"):
         raise RuntimeError(
             "Please sign in with your Instagram Creator or Business account ('Continue with Instagram') to publish."
@@ -1058,7 +1059,8 @@ async def publish_to_instagram(
         if perm_data.get("permalink"):
             permalink = perm_data["permalink"]
 
-    post = save_post_record(
+    post = await asyncio.to_thread(
+        save_post_record,
         user_id=post_owner_id or profile_id,
         title=title or "Published Mehfil Post",
         script_text=script_text,

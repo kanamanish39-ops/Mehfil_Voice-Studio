@@ -152,7 +152,11 @@ async def publish_to_facebook_page(
     Publishes a 1:1 Quote Card (`/{page-id}/photos`) or 9:16 Reel (`/{page-id}/video_reels`)
     to the connected Facebook Page. Strictly validates caller-owned R2 URLs.
     """
-    conn = resolve_facebook_page_connection(profile_id=profile_id, cookie_val=cookie_val)
+    conn = await asyncio.to_thread(
+        resolve_facebook_page_connection,
+        profile_id=profile_id,
+        cookie_val=cookie_val,
+    )
     if not conn.get("connected") or not conn.get("_page_token") or not conn.get("pageId"):
         raise FacebookNotConnectedError(
             "No linked Facebook Page with publish permission was found. "
@@ -262,7 +266,8 @@ async def publish_to_facebook_page(
         post_kind = "CARD"
 
     try:
-        save_post_record(
+        await asyncio.to_thread(
+            save_post_record,
             user_id=profile_id,
             title=title or "Mehfil Facebook Page Post",
             script_text=script_text or clean_caption,

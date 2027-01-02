@@ -485,10 +485,11 @@ class CreativeVisualsTests(unittest.TestCase):
 
         studio_html = self.client.get("/studio").text
         for needle in (
-            "app.js?v=29.0",
+            "app.js?v=29.1",
             "insta-card.js?v=2.5",
-            "publish_ui.js?v=6.8",
-            "style.css?v=28.9",
+            "publish_ui.js?v=6.9",
+            "voice_clone_studio.js?v=2.2",
+            "style.css?v=29.0",
             'id="instaCardModal"',
             'id="openVisualStudioBtn"',
             'id="pubManualCoverDrawer"',
@@ -559,7 +560,7 @@ class CreativeVisualsTests(unittest.TestCase):
             self.assertNotIn(removed_id, studio_html)
 
         sw_js = (ROOT_DIR / "static" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn("mehfil-shell-v25", sw_js)
+        self.assertIn("mehfil-shell-v26", sw_js)
         app_js = (ROOT_DIR / "static" / "app.js").read_text(encoding="utf-8")
         self.assertIn('reciteMasterBtn: "🎙️ Recite & Master"', app_js)
         self.assertNotIn("Recite &amp; Master MP3", studio_html)
@@ -798,6 +799,36 @@ class CreativeVisualsTests(unittest.TestCase):
                         u = str(res.get(key) or "").split("?")[0]
                         if u:
                             (OUTPUT_STATIC_DIR / Path(u).name).unlink(missing_ok=True)
+
+    def test_reel_exporter_protects_active_audio_and_low_mem_semaphore(self):
+        import os
+        import time
+        from pathlib import Path
+        from unittest.mock import patch
+        from backend import reel_exporter as re_mod
+        from backend.config import OUTPUT_STATIC_DIR
+
+        with patch.dict(os.environ, {"MEHFIL_LOW_MEM_FFMPEG": "1"}, clear=False):
+            self.assertTrue(re_mod._is_constrained_runtime())
+            self.assertIs(re_mod._get_reel_encode_semaphore(), re_mod._CONSTRAINED_REEL_SEMAPHORE)
+        with patch.dict(os.environ, {"MEHFIL_LOW_MEM_FFMPEG": "0", "RENDER": "true"}, clear=False):
+            self.assertFalse(re_mod._is_constrained_runtime())
+
+        protected = OUTPUT_STATIC_DIR / f"_test_active_{os.getpid()}.mp3"
+        stale = OUTPUT_STATIC_DIR / f"_test_stale_{os.getpid()}.mp3"
+        try:
+            protected.write_bytes(b"ID3test")
+            stale.write_bytes(b"ID3old")
+            old_ts = time.time() - 7200
+            os.utime(protected, (old_ts, old_ts))
+            os.utime(stale, (old_ts, old_ts))
+
+            re_mod._cleanup_old_reels(max_age_seconds=300, exclude_names={protected.name})
+            self.assertTrue(protected.exists(), "Active input audio should never be purged mid-export")
+            self.assertFalse(stale.exists(), "Unreferenced stale MP3 older than threshold should be cleaned")
+        finally:
+            protected.unlink(missing_ok=True)
+            stale.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

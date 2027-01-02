@@ -76,6 +76,8 @@
   let oauthPopupHandled = false;
   let oauthBroadcastChannel = null;
   let oauthListenerBound = false;
+  let authRefreshPromise = null;
+  let authRefreshAttempts = 0;
   const COVER_SYNC_PREF_KEY = "mehfil_cover_sync_mode_v1";
   let customBgDataUrl = "";
   let customCoverDataUrl = "";
@@ -1140,66 +1142,81 @@
   }
 
   async function refreshAuthStatus(opts = {}) {
-    if (window.__mehfilPendingLogoutPromise) {
-      try { await window.__mehfilPendingLogoutPromise; } catch {}
-    }
     const maxAttempts = Math.min(3, Math.max(1, Number(opts?.maxAttempts || 2)));
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      try {
-        const res = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
-        if (!res.ok) {
-          if ((res.status >= 500 || res.status === 429) && attempt < maxAttempts) {
+    if (!opts?.force && authRefreshPromise && authRefreshAttempts >= maxAttempts) {
+      return authRefreshPromise;
+    }
+    const run = (async () => {
+      if (window.__mehfilPendingLogoutPromise) {
+        try { await window.__mehfilPendingLogoutPromise; } catch {}
+      }
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+          const res = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
+          if (!res.ok) {
+            if ((res.status >= 500 || res.status === 429) && attempt < maxAttempts) {
+              await new Promise((r) => window.setTimeout(r, 450 * attempt));
+              continue;
+            }
+            return null;
+          }
+          const data = await res.json();
+          authState.authenticated = Boolean(data.authenticated);
+          authState.provider = String(data.provider || data.auth_source || (data.user ? "instagram" : "none"));
+          authState.studio_uid = String(data.studio_uid || "");
+          authState.isOwner = Boolean(data.is_owner ?? data.isOwner);
+          authState.auth_source = String(data.auth_source || (data.user ? "instagram" : "none"));
+          authState.email = String(data.email || "");
+          authState.name = String(data.name || data.displayName || "");
+          authState.picture = String(data.picture || "");
+          authState.byok_configured = Boolean(data.byok_configured);
+          authState.byok = data.byok || null;
+          authState.google_signin_enabled = Boolean(data.google_signin_enabled);
+          authState.google_client_id = String(data.google_client_id || "");
+          authState.saas = data.saas || null;
+          authState.user = data.user || null;
+          authState.instagram_publish = data.instagram_publish || {
+            connected: Boolean(data.user && data.user.ig_username),
+            ig_username: String(data.user?.ig_username || ""),
+            account_type: String(data.user?.account_type || ""),
+            separate_from_login: false,
+          };
+          authState.youtube = data.youtube || { connected: false };
+          authState.whatsapp = data.saas?.whatsapp || { configured: false, authorized: false };
+
+          if (authState.isOwner) {
+            const [waRes, fbRes] = await Promise.allSettled([
+              fetch("/api/whatsapp/status", { credentials: "same-origin", cache: "no-store" }),
+              fetch("/api/facebook/status", { credentials: "same-origin", cache: "no-store" }),
+            ]);
+            if (waRes.status === "fulfilled" && waRes.value.ok) {
+              authState.whatsapp = await waRes.value.json().catch(() => ({}));
+            }
+            if (fbRes.status === "fulfilled" && fbRes.value.ok) {
+              authState.facebook = await fbRes.value.json().catch(() => ({}));
+            }
+          }
+          syncUiFromAuthState();
+          return authState;
+        } catch {
+          if (attempt < maxAttempts) {
             await new Promise((r) => window.setTimeout(r, 450 * attempt));
             continue;
           }
-          return null;
-        }
-        const data = await res.json();
-        authState.authenticated = Boolean(data.authenticated);
-        authState.provider = String(data.provider || data.auth_source || (data.user ? "instagram" : "none"));
-        authState.studio_uid = String(data.studio_uid || "");
-        authState.isOwner = Boolean(data.is_owner ?? data.isOwner);
-        authState.auth_source = String(data.auth_source || (data.user ? "instagram" : "none"));
-        authState.email = String(data.email || "");
-        authState.name = String(data.name || data.displayName || "");
-        authState.picture = String(data.picture || "");
-        authState.byok_configured = Boolean(data.byok_configured);
-        authState.byok = data.byok || null;
-        authState.google_signin_enabled = Boolean(data.google_signin_enabled);
-        authState.google_client_id = String(data.google_client_id || "");
-        authState.saas = data.saas || null;
-        authState.user = data.user || null;
-        authState.instagram_publish = data.instagram_publish || {
-          connected: Boolean(data.user && data.user.ig_username),
-          ig_username: String(data.user?.ig_username || ""),
-          account_type: String(data.user?.account_type || ""),
-          separate_from_login: false,
-        };
-        authState.youtube = data.youtube || { connected: false };
-        authState.whatsapp = data.saas?.whatsapp || { configured: false, authorized: false };
-
-        if (authState.isOwner) {
-          const [waRes, fbRes] = await Promise.allSettled([
-            fetch("/api/whatsapp/status", { credentials: "same-origin", cache: "no-store" }),
-            fetch("/api/facebook/status", { credentials: "same-origin", cache: "no-store" }),
-          ]);
-          if (waRes.status === "fulfilled" && waRes.value.ok) {
-            authState.whatsapp = await waRes.value.json().catch(() => ({}));
-          }
-          if (fbRes.status === "fulfilled" && fbRes.value.ok) {
-            authState.facebook = await fbRes.value.json().catch(() => ({}));
-          }
-        }
-        syncUiFromAuthState();
-        return authState;
-      } catch {
-        if (attempt < maxAttempts) {
-          await new Promise((r) => window.setTimeout(r, 450 * attempt));
-          continue;
         }
       }
+      return null;
+    })();
+    authRefreshPromise = run;
+    authRefreshAttempts = maxAttempts;
+    try {
+      return await run;
+    } finally {
+      if (authRefreshPromise === run) {
+        authRefreshPromise = null;
+        authRefreshAttempts = 0;
+      }
     }
-    return null;
   }
   window.refreshAuthStatus = refreshAuthStatus;
 
@@ -4032,6 +4049,14 @@
       }
     };
 
+    window.addEventListener("pagehide", (ev) => {
+      if (ev && ev.persisted) return;
+      if (oauthPollTimer) {
+        window.clearInterval(oauthPollTimer);
+        oauthPollTimer = 0;
+      }
+    });
+
     if (isHeaderIgLogin) {
       if (typeof window.setStudioWizardStep === "function") {
         window.setStudioWizardStep(1, { allowDirect: true, skipPublishSync: true });
@@ -4043,6 +4068,7 @@
         window.showFavToast("Signed in with Instagram.", true);
       }
       stripOAuthQueryParams();
+      return true;
     } else if (
       igPubOkParam ||
       ytOkParam ||
@@ -4061,13 +4087,16 @@
       }
       stripOAuthQueryParams();
     }
+    return false;
   }
 
   document.addEventListener("DOMContentLoaded", () => {
     _loadCoverSyncModePref();
-    bindEvents();
+    const skippedDefaultRefresh = bindEvents();
     renderUnifiedAccountHeader();
-    refreshAuthStatus();
+    if (!skippedDefaultRefresh) {
+      refreshAuthStatus();
+    }
 
     const pullInitial = window.MehfilInstaCard?.getCoverSyncPayload?.();
     if (pullInitial && !pullInitial.cleared && pullInitial.sourceBlob) {

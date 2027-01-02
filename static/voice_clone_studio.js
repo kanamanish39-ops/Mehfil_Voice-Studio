@@ -730,6 +730,19 @@
       window.attachDialogBehavior(dlg);
     }
     dlg.addEventListener("close", resetStudioMedia);
+    window.addEventListener("pagehide", (ev) => {
+      if (ev && ev.persisted) return;
+      resetStudioMedia();
+      Object.values(state.cardTakes).forEach((t) => {
+        if (t?.url && String(t.url).startsWith("blob:")) {
+          try { URL.revokeObjectURL(t.url); } catch {}
+        }
+      });
+      if (state.mergedUrl && String(state.mergedUrl).startsWith("blob:")) {
+        try { URL.revokeObjectURL(state.mergedUrl); } catch {}
+        state.mergedUrl = "";
+      }
+    });
 
     _byId("cloneTabRecord")?.addEventListener("click", () => setSourceTab("record"));
     _byId("cloneTabUpload")?.addEventListener("click", () => setSourceTab("upload"));

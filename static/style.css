@@ -2483,7 +2483,7 @@ details.parchment-accordion[open] > summary .acc-chevron { transform: rotate(180
 
 .emotion-intensity-pill, .voice-step-pill {
   color: var(--ink-espresso);
-  transition: all 0.18s ease;
+  transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
   user-select: none;
 }
 

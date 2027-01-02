@@ -813,7 +813,7 @@ async def serve_studio():
         return HTMLResponse("<h1>Mehfil Voice Studio: static/index.html not found</h1>", status_code=404)
     analytics_tag = _cloudflare_analytics_script(True)
     if analytics_tag:
-        html_text = index_file.read_text(encoding="utf-8")
+        html_text = await asyncio.to_thread(index_file.read_text, encoding="utf-8")
         if "static.cloudflareinsights.com/beacon.min.js" not in html_text:
             html_text = html_text.replace("</head>", f"{analytics_tag}\n</head>", 1)
         return HTMLResponse(
@@ -3546,7 +3546,7 @@ def _persist_word_preview_file(out_file: Path, mp3_bytes: bytes) -> None:
 async def api_get_voice_fixes():
     """Returns all universal pronunciation corrections."""
     from backend.universal_phonetics import load_all_pronunciation_fixes
-    fixes = load_all_pronunciation_fixes()
+    fixes = await asyncio.to_thread(load_all_pronunciation_fixes)
     return {"success": True, "fixes": fixes, "count": len(fixes)}
 
 @app.post("/api/voice/teach-word")
@@ -3557,7 +3557,7 @@ async def api_voice_teach_word(
     """Saves a pronunciation correction rule applied across all voice models."""
     req = await parse_model_after_auth(request, VoiceTeachWordRequest)
     from backend.universal_phonetics import save_pronunciation_fix
-    res = save_pronunciation_fix(req.word, req.pronunciation)
+    res = await asyncio.to_thread(save_pronunciation_fix, req.word, req.pronunciation)
     return res
 
 @app.delete("/api/voice/teach-word")
@@ -3568,7 +3568,7 @@ async def api_voice_delete_word(
 ):
     """Deletes a pronunciation correction rule."""
     from backend.universal_phonetics import delete_pronunciation_fix
-    ok = delete_pronunciation_fix(word)
+    ok = await asyncio.to_thread(delete_pronunciation_fix, word)
     return {"success": ok, "word": word}
 
 @app.post("/api/voice/preview-word")

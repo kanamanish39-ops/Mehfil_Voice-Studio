@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -37,6 +38,11 @@ OUTPUT_STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
 def _is_constrained_runtime() -> bool:
     """Returns True on memory/CPU-constrained hosted containers (Render Free 512MB, Vercel, Railway, Fly)."""
+    low_mem_override = (os.environ.get("MEHFIL_LOW_MEM_FFMPEG") or "").strip().lower()
+    if low_mem_override in ("1", "true", "yes"):
+        return True
+    if low_mem_override in ("0", "false", "no"):
+        return False
     return any(
         (os.environ.get(k) or "").strip()
         for k in (
@@ -49,6 +55,14 @@ def _is_constrained_runtime() -> bool:
             "RAILWAY_SERVICE_ID",
         )
     )
+
+
+_CONSTRAINED_REEL_SEMAPHORE = threading.BoundedSemaphore(1)
+_STANDARD_REEL_SEMAPHORE = threading.BoundedSemaphore(2)
+
+
+def _get_reel_encode_semaphore() -> threading.BoundedSemaphore:
+    return _CONSTRAINED_REEL_SEMAPHORE if _is_constrained_runtime() else _STANDARD_REEL_SEMAPHORE
 
 _HEX_COLOR_RE = re.compile(r"^#([0-9a-fA-F]{6})$")
 _MAX_FRAME_BYTES = 16 * 1024 * 1024
@@ -450,14 +464,18 @@ def _measure_audio_duration_pcm(ffmpeg_bin: str, audio_path: Path) -> float:
     return max(0.5, float(len(AudioSegment.from_file(str(audio_path)))) / 1000.0)
 
 
-def _cleanup_old_reels(max_age_seconds: int = 3600) -> None:
+def _cleanup_old_reels(
+    max_age_seconds: int = 3600,
+    exclude_names: Optional[set[str]] = None,
+) -> None:
     now = time.time()
+    skip = {str(n).strip() for n in (exclude_names or set()) if str(n or "").strip()}
     for directory in (OUTPUT_STATIC_DIR, EXPORTS_DIR):
         if not directory.is_dir():
             continue
         for pat in ("reel_*.mp4", "*.mp3", "*.mp4"):
             for p in directory.glob(pat):
-                if p.is_file():
+                if p.is_file() and p.name not in skip:
                     try:
                         if (now - p.stat().st_mtime) > max_age_seconds:
                             p.unlink(missing_ok=True)
@@ -625,7 +643,12 @@ def export_reel_mp4(
         "-filter_threads", "1",
         "-filter_complex_threads", "1",
     ]
-    _cleanup_old_reels(max_age_seconds=300)
+    protected_names = {
+        Path(urlparse(str(u).strip()).path).name
+        for u in (audio_url, audio_fallback_url or "")
+        if str(u or "").strip()
+    }
+    _cleanup_old_reels(max_age_seconds=1800, exclude_names=protected_names)
 
     def _loop_count(dur_s: float) -> int:
         return max(1, int(math.ceil(max(0.25, float(dur_s)) * 30.0)))
@@ -695,8 +718,9 @@ def export_reel_mp4(
         poem_start = bounds["poem_start_sec"]
 
         def _run_ffmpeg_encode(cmd_args: List[str]) -> subprocess.CompletedProcess:
-            gc.collect()
-            return subprocess.run(cmd_args, capture_output=True, text=True, timeout=180)
+            with _get_reel_encode_semaphore():
+                gc.collect()
+                return subprocess.run(cmd_args, capture_output=True, text=True, timeout=180)
 
         t0 = time.perf_counter()
         enc_args = _social_ffmpeg_encoding_args(audio_dur_sec)
@@ -975,7 +999,7 @@ def export_reel_mp4(
             err_tail = (proc.stderr or "").strip()[-400:]
             raise RuntimeError(f"FFmpeg Reel encode failed (rc={proc.returncode}): {err_tail}")
 
-        _cleanup_old_reels(max_age_seconds=3600)
+        _cleanup_old_reels(max_age_seconds=3600, exclude_names=protected_names | {out_internal_name})
 
         ts_label = time.strftime("%Y%m%d_%H%M%S")
         ts_ms = int(time.time() * 1000)
